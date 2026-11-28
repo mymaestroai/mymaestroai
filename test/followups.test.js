@@ -1287,6 +1287,9 @@ const restart = () => X.followUpStore()._reload();
 // runs the first scheduled call (the start-up pass) at once; later ones (the re-checks) are only recorded, never run
 const immediate = (waits = []) => { let first = true; return (fn, ms) => { waits.push(ms); if (first) { first = false; setTimeout(fn, 0); } }; };
 // every scheduled call is queued with its wait; tick() runs what is queued now (a re-check queued meanwhile waits for the next tick)
+// The resume pass's own clock (resumeFollowUpNudges({ now })): starts at the real time, moved only by the test, so a slow machine
+// never ages an entry by accident.
+const clock = (start = Date.now()) => { let t = start; const f = () => t; f.add = (ms) => { t += ms; }; return f; };
 const manual = () => {
   const q = [];
   const s = (fn, ms) => { q.push({ fn, ms }); };
@@ -1483,8 +1486,8 @@ test('restart: an entry older than maxAgeMs, or of a hand-off that no longer exi
   const rig = reportRig();
   const old = rig.mkHo(); const missing = 'ho-90ffffff';
   rig.st.addPending(rig.lead, old); rig.st.addPending(rig.lead, missing);
-  await new Promise((r) => setTimeout(r, 25));
-  await X.resumeFollowUpNudges({ schedule: immediate(), maxAgeMs: 10 }); await flush();
+  const c0 = clock(); c0.add(25);   // 25 ms later on the pass's clock
+  await X.resumeFollowUpNudges({ schedule: immediate(), maxAgeMs: 10, now: c0 }); await flush();
   assert.equal(rig.ev.turns.length, 0);
   assert.deepEqual(rig.pend(), []);
   // fresh enough, but missing
@@ -1563,10 +1566,11 @@ test('restart (D): a busy lead is re-checked every retryMs (well past the old tr
   const s2 = manual();
   const lines = []; console.log = (...a) => { lines.push(a.join(' ')); };
   try {
-    const p2 = X.resumeFollowUpNudges({ retryMs: 5, maxAgeMs: 60, schedule: s2 });
+    const c2 = clock(Date.now() + 1000);   // starts just after the entry's stamp: its age is about a second, never negative
+    const p2 = X.resumeFollowUpNudges({ retryMs: 5, maxAgeMs: 60 * 1000, schedule: s2, now: c2 });
     await s2.tick(); await p2;
     assert.equal(b2.pend().length, 1, 'young enough: kept');
-    await new Promise((r) => setTimeout(r, 80));
+    c2.add(60 * 1000);   // past maxAgeMs on the pass's clock
     await s2.tick();
   } finally { console.log = origLog; }
   assert.deepEqual(b2.pend(), []);
@@ -1578,7 +1582,8 @@ test('restart (D): a busy lead is re-checked every retryMs (well past the old tr
 
 test('restart (D): the source has no tries cap, the defaults are 15 s / 60 s / 6 h, and an entry is never checked twice at once', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  assert.match(src, /function resumeFollowUpNudges\(\{ delayMs = 15000, retryMs = 60000, maxAgeMs = 6 \* 3600 \* 1000, schedule = null \} = \{\}\)/);
+  assert.match(src, /function resumeFollowUpNudges\(\{ delayMs = 15000, retryMs = 60000, maxAgeMs = 6 \* 3600 \* 1000, schedule = null, now = Date\.now \} = \{\}\)/);
+  assert.match(src, /if \(now\(\) - p\.at > maxAgeMs\) return drop\('too old'\);/, 'the age check reads the injected clock');
   assert.match(src, /const inFlight = new Set\(\);/);
   assert.match(src, /if \(inFlight\.has\(p\.handOffId\)\) return;/);
   assert.doesNotMatch(src, /tries = 10/);
@@ -1607,10 +1612,11 @@ test('restart (C): a report that is not delivered at the first check, then is re
   // a report that never gets delivered is dropped when the entry is too old
   const old = rig.mkHo({}, 'pending'); rig.st.addPending(rig.lead, old);
   const s2 = manual();
-  const p2 = X.resumeFollowUpNudges({ retryMs: 5, maxAgeMs: 40, schedule: s2 });
+  const c2 = clock(Date.now() + 1000);
+  const p2 = X.resumeFollowUpNudges({ retryMs: 5, maxAgeMs: 60 * 1000, schedule: s2, now: c2 });
   await s2.tick(); await p2;
-  assert.equal(rig.pend().length, 1);
-  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(rig.pend().length, 1, 'young enough: kept');
+  c2.add(60 * 1000);   // past maxAgeMs on the pass's clock
   await s2.tick();
   assert.deepEqual(rig.pend(), []);
   assert.equal(rig.ev.turns.length, 1);
