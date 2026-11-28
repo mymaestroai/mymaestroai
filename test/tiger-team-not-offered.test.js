@@ -130,7 +130,7 @@ test('with the switch on the start tool is back (the engine tests use this)', as
 
 test('the system prompt rules and the tool-routing prompt carry no Tiger Team text', async () => {
   // The always-on rules block of the agent prompt (starts at the NO NARRATION FILLER section).
-  const at = sdk.indexOf('## ✂️ NO NARRATION FILLER');
+  const at = sdk.indexOf(' NO NARRATION FILLER\n');
   const from = sdk.lastIndexOf('systemPrompt += `', at);
   const to = sdk.indexOf('`;', at) + 2;
   assert.ok(from > 0 && to > from);
