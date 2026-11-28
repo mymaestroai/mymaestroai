@@ -47,21 +47,20 @@ test('the top-bar ⋯ menu is gone: no button, no menu, no CSS, no handler; the 
   for (const s of ['id="more-btn"', 'id="more-menu"', 'id="more-wrap"', 'class="more-item"', 'more-sep']) assert.ok(!idx.includes(s), s);
   assert.ok(!/\.more-menu|\.more-wrap|#more-btn|\.more-item/.test(idx), 'no CSS for it');
   assert.ok(!/MoreMenu|moreMenu|more-menu/.test(app), 'no handler in app.js');
-  for (const fn of ['openAboutDialog', 'startDream', 'openGitSync', 'restartHub', 'openWalletPanel', 'openCommsPanel', 'openVoiceSettings']) {
+  for (const fn of ['openAboutDialog', 'openGitSync', 'restartHub', 'openWalletPanel', 'openCommsPanel', 'openVoiceSettings']) {
     assert.match(app + read('comms-panel.js'), new RegExp(`function ${fn}\\(`), fn);
   }
   // an admin's gear still opens everything; the buttons that were hidden for members are no longer drawn for them at all
   const maestro = openSettingsSrc.slice(openSettingsSrc.indexOf('id="st-maestro-section"'), openSettingsSrc.indexOf('id="st-updates-section"'));
   assert.match(maestro, /<h4>This Maestro<\/h4>/);
-  assert.deepStrictEqual([...maestro.matchAll(/id="([a-z-]+-btn)"/g)].map((m) => m[1]), ['about-btn', 'dream-btn', 'git-sync-btn', 'restart-hub-btn']);
+  assert.deepStrictEqual([...maestro.matchAll(/id="([a-z-]+-btn)"/g)].map((m) => m[1]), ['about-btn', 'git-sync-btn', 'restart-hub-btn']);
   assert.deepStrictEqual(G.groupOfSection('st-maestro-section'), { group: 'upkeep', more: false });
   assert.strictEqual(G.GROUPS.find((g) => g.id === 'upkeep').sections[0], 'st-maestro-section');
   assert.match(fnSrc(app, 'function groupSettings(data) {'), /\['st-maestro-section', 'st-users-section'\]/, 'moved to the top of its group');
 });
 
-test('restart, dream and the update dialog work with Settings closed (their button is only in Settings now)', () => {
+test('restart and the update dialog work with Settings closed (their button is only in Settings now)', () => {
   assert.match(fnSrc(app, 'async function restartHub() {'), /getElementById\('restart-hub-btn'\) \|\| document\.createElement\('button'\)/);
-  assert.match(fnSrc(app, 'async function startDream() {'), /getElementById\('dream-btn'\) \|\| document\.createElement\('button'\)/);
   assert.strictEqual((app.match(/getElementById\('restart-hub-btn'\) \|\| document\.createElement\('button'\)/g) || []).length, 3);
   assert.doesNotMatch(app, /Restart it from the ⋯ menu/);
 });

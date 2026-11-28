@@ -1,7 +1,6 @@
 'use strict';
-// Plain words in the desktop page script (app.js): a person reads "your Maestro", never "hub"; one name for the update and
-// Dream actions; the Memory summary is one statement; the spend caps' "Saved" notes keep one timer each and an unchanged
-// Save makes no request.
+// Plain words in the desktop page script (app.js): a person reads "your Maestro", never "hub"; one name for the update action;
+// the Memory summary is one statement; the spend caps' "Saved" notes keep one timer each and an unchanged Save makes no request.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -73,9 +72,8 @@ test('the main strings say your Maestro', () => {
 
 test('one name per action: the Upkeep buttons and the update window', () => {
   assert.match(app, /id="git-sync-btn" title="Check for an update" onclick="openGitSync\(\)">Check for an update<\/button>/);
-  assert.match(app, /id="dream-btn" title="Agents sort what they learned into their long-term memory" onclick="startDream\(\)">Dream: tidy what agents learned<\/button>/);
+  assert.ok(!app.includes('dream-btn') && !app.includes('startDream'), 'the Dream button is gone');
   assert.ok(!app.includes('Update from GitHub</h3>') && !app.includes('>Update from GitHub<') && !app.includes('title="Update from GitHub"'), 'no "Update from GitHub" label or title left');
-  assert.ok(!app.includes('Dream (consolidate learnings)'));
   const titles = app.match(/<h3>⬇(?:\uFE0F|\\uFE0F)? Check for an update<\/h3>/g) || [];
   assert.strictEqual(titles.length, 9, 'every step of the update window is titled "Check for an update"');
 });

@@ -187,7 +187,6 @@ test('lib/sdk-chat.js: no in-box client (no prepare, wrapper, credentials copy o
 test('every place that starts a Claude client routes its options through client-isolation', () => {
   const SITES = {
     'lib/sdk-chat.js': 1,
-    'lib/dream.js': 1,
     'lib/model-discovery.js': 2,
     'lib/plan-usage.js': 1,
     'lib/welcome.js': 1,
@@ -212,10 +211,6 @@ test('every place that starts a Claude client routes its options through client-
     }
   }
   assert.deepStrictEqual(found, SITES, 'the list of places that start a Claude client changed: cover the new one with client-isolation and add it here');
-  // dream passes the agent's own class
-  const dream = read('lib/dream.js');
-  assert.ok(dream.includes('clientIsolation.isolationForAgent(agent'), 'dream uses the agent\'s class');
-  assert.ok(dream.includes('iso || clientIsolation.isolationFor({ internal: true })'), 'and the strictest class when it has none');
 });
 
 test('the gate hook and the allow-list live in one place (policy-gate imports the list from client-isolation)', () => {

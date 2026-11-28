@@ -97,7 +97,6 @@
       --bk-modal-bk-info-border: rgba(57,135,229,0.35);
       --bk-modal-bk-restore-border: rgba(231,76,60,0.5);
       --chat-view-btn-border: #d97757;
-      --dream-modal-border: rgba(138,120,255,0.3);
       --gs-blocker-border: rgba(255,76,76,0.3);
       --gs-ok-border: rgba(0,211,149,0.3);
       --hover-tint: rgba(255,255,255,0.05);
@@ -252,12 +251,6 @@
       --system-notice-notice-round-bg: rgba(156,39,176,0.08);
       --system-notice-notice-round-border: rgba(156,39,176,0.3);
       --system-notice-notice-round-text: #ce93d8;
-      --system-notice-notice-tiger-team-bg: rgba(255,152,0,0.12);
-      --system-notice-notice-tiger-team-border: rgba(255,152,0,0.4);
-      --system-notice-notice-tiger-team-text: #ff9800;
-      --system-notice-notice-tiger-working-bg: rgba(255,152,0,0.08);
-      --system-notice-notice-tiger-working-border: rgba(255,152,0,0.3);
-      --system-notice-notice-tiger-working-text: #ffb74d;
       --system-notice-notice-working-border: rgba(245,166,35,0.35);
       --update-chip-bg: rgba(61,123,255,0.14);
       --update-chip-sec-bg: rgba(201,162,39,0.14);
@@ -701,57 +694,6 @@
 
     /* (Hardware toggle CSS removed) */
 
-    /* Group chat builder */
-    .group-builder {
-      background: var(--bg-input);
-      border-radius: 8px;
-      padding: 15px;
-      margin-bottom: 15px;
-    }
-    .group-builder h3 {
-      font-size: 0.9rem; margin-bottom: 10px;
-      display: flex; align-items: center; gap: 8px;
-    }
-    .group-builder .selected-agents {
-      display: flex; flex-wrap: wrap; gap: 5px;
-      min-height: 30px; margin-bottom: 10px;
-    }
-    .selected-agent {
-      display: flex; align-items: center; gap: 5px;
-      padding: 4px 8px; background: var(--purple);
-      border-radius: 4px; font-size: 0.8rem;
-    }
-    .selected-agent.summarizer { background: var(--blue); }
-    .selected-agent .remove { cursor: pointer; opacity: 0.7; }
-    .selected-agent .remove:hover { opacity: 1; }
-    .tt-pick:hover:not(.tt-picked) { background: var(--bg-card) !important; }
-    .tt-pick.tt-picked:hover { opacity: 0.85; }
-    
-    .group-config { margin: 12px 0; }
-    .group-config label {
-      display: block; margin-bottom: 8px; font-size: 0.85rem;
-    }
-    .group-config select, .group-config input {
-      width: 100%; padding: 8px 10px;
-      background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: 6px; color: var(--text); font-size: 0.85rem;
-    }
-    .group-config .row {
-      display: flex; gap: 10px; margin-bottom: 8px;
-    }
-    .group-config .row > * { flex: 1; }
-    .group-config .hint {
-      font-size: 0.75rem; color: var(--text-dim); margin-top: 4px;
-    }
-    
-    .group-builder button {
-      width: 100%; padding: 10px;
-      background: var(--purple); border: none; border-radius: 6px;
-      color: var(--on-color-text); cursor: pointer; font-weight: 500; transition: all 0.2s;
-    }
-    .group-builder button:hover { opacity: 0.9; }
-    .group-builder button:disabled { background: var(--border); cursor: not-allowed; }
-    
     /* Agent list */
     .agent-group { margin-bottom: 14px; }
     .agent-group-title {
@@ -1152,7 +1094,7 @@
     #hub-toast.on { display: block; }
     @keyframes pulse { 0%,100% { opacity: 0.5; } 50% { opacity: 0.8; } }
 
-    /* A button in Settings that is working (Restart, Dream): dimmed and pulsing until it finishes */
+    /* A button in Settings that is working (Restart): dimmed and pulsing until it finishes */
     .st-test-btn.restarting { opacity: 0.5; pointer-events: none; animation: pulse 1s infinite; }
     /* A door row in Settings: the other page's name and what is on the other side, then Open */
     .st-door { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
@@ -1434,32 +1376,6 @@
       transition: opacity 0.3s ease, max-height 0.5s ease, margin 0.5s ease, padding 0.5s ease, border-width 0.5s ease;
     }
     @media (prefers-reduced-motion: reduce) { .retiring { transition: none; } }
-    .system-notice.notice-tiger-team {
-      background: var(--system-notice-notice-tiger-team-bg);
-      border: 1px solid var(--system-notice-notice-tiger-team-border);
-      color: var(--system-notice-notice-tiger-team-text);
-      text-align: left;
-      white-space: pre-line;
-      font-size: 0.82rem;
-    }
-    .system-notice.notice-round {
-      background: var(--system-notice-notice-round-bg);
-      border: 1px solid var(--system-notice-notice-round-border);
-      color: var(--system-notice-notice-round-text);
-      font-weight: 600;
-      letter-spacing: 0.5px;
-    }
-    .system-notice.notice-tiger-working {
-      background: var(--system-notice-notice-tiger-working-bg);
-      border: 1px solid var(--system-notice-notice-tiger-working-border);
-      color: var(--system-notice-notice-tiger-working-text);
-    }
-    .chat-tab.tiger-team-tab {
-      border-left: 2px solid var(--system-notice-notice-tiger-team-text);
-    }
-    .chat-tab.tiger-team-tab .name {
-      color: var(--system-notice-notice-tiger-working-text);
-    }
     .context-info-box {
       color: var(--text-muted);
       font-size: 0.7rem;
@@ -2823,45 +2739,6 @@
       overflow-y: auto;
       opacity: 0.7;
     }
-    /* ── Dream Modal ── */
-    .dream-overlay {
-      position: fixed;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background: var(--overlay-bg);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 10000;
-      backdrop-filter: blur(4px);
-      animation: fadeIn 0.2s ease;
-    }
-    .dream-modal {
-      background: var(--bg-card);
-      border: 1px solid var(--dream-modal-border);
-      border-radius: 12px;
-      padding: 24px;
-      max-width: 540px;
-      width: 90%;
-      max-height: 80vh;
-      overflow-y: auto;
-    }
-    .dream-modal h3 { margin-bottom: 4px; font-size: 1.1rem; color: var(--text); }
-    .dream-modal .dream-subtitle { color: var(--text-dim); font-size: 0.78rem; margin-bottom: 16px; }
-    .dream-agent-row {
-      display: flex; align-items: center; gap: 8px;
-      padding: 6px 10px; margin-bottom: 4px;
-      background: var(--tint-faintest);
-      border: 1px solid var(--border);
-      border-radius: 6px; font-size: 0.82rem;
-    }
-    .dream-agent-row .dream-agent-name { flex: 1; font-weight: 500; }
-    .dream-agent-row .dream-agent-status { font-size: 0.75rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; }
-    .dream-agent-row .dream-agent-status.pending { color: var(--text-dim); }
-    .dream-agent-row .dream-agent-status.active { color: var(--accent); animation: pulse 1s infinite; }
-    .dream-agent-row .dream-agent-status.done { color: var(--success); }
-    .dream-agent-row .dream-agent-status.skipped { color: var(--text-dim); }
-    .dream-agent-row .dream-agent-status.error { color: var(--error); }
-    .dream-summary { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 0.82rem; color: var(--text-dim); }
 
     /* ── Git Sync Modal ── */
     /* ── Settings Modal ── */
@@ -3589,7 +3466,7 @@
     html.mm-simple .sidebar-header-text > :not(h1),
     html.mm-simple #agents-working, html.mm-simple #spend-today, html.mm-simple #credit-meter, html.mm-simple #update-chip, html.mm-simple #plan-warn,
     html.mm-simple .sidebar-collapse-btn, html.mm-simple .sidebar-resize-handle, html.mm-simple .sidebar-expand-btn,
-    html.mm-simple .sidebar .tabs, html.mm-simple #group-chat-panel, html.mm-simple #guide-panel,
+    html.mm-simple .sidebar .tabs, html.mm-simple #guide-panel,
     html.mm-simple #owner-view, html.mm-simple #account-menu,
     html.mm-simple #agent-list .agent-group-title, html.mm-simple #agent-list .group-action-btn, html.mm-simple #agent-list > div:not([class]),
     html.mm-simple #agent-active-group,
@@ -3602,7 +3479,7 @@
     html.mm-simple .message .tool-stream, html.mm-simple .message .reason-stream, html.mm-simple #rsn-full,
     html.mm-simple .message .live-activity, html.mm-simple .message .token-usage, html.mm-simple .message .inline-thinking,
     html.mm-simple .context-info-box, html.mm-simple .token-usage, html.mm-simple .live-activity,
-    html.mm-simple .system-notice, html.mm-simple .tiger-team-launch-banner,
+    html.mm-simple .system-notice,
     html.mm-simple .step-text.step-intermediate,
     html.mm-simple .message.synthesis,
     html.mm-simple .notify-done-btn, html.mm-simple .chat-view-btn, html.mm-simple .busy-card,
@@ -3932,7 +3809,6 @@
     <div class="tabs">
       <button class="tab active" data-tab="agents">All Agents</button>
       <button class="tab" data-tab="teams">Teams</button>
-      <button class="tab" data-tab="group-chat" hidden>Tiger Team</button>
       <button class="tab" data-tab="guide" hidden>Guide</button>
     </div>
     <div class="simple-view-switch" id="simple-view-switch" role="group" aria-label="Sidebar view">
@@ -3948,100 +3824,6 @@
 
       <div class="tab-panel" id="teams-panel"><div id="teams-list"></div></div>
       
-      <div class="tab-panel" id="group-chat-panel">
-        <div class="group-builder">
-          <h3>Tiger Team Builder</h3>
-          <div style="display:flex; gap:4px; margin-bottom:12px;">
-            <button id="mode-roundtable" class="mode-btn active" onclick="setTigerMode('roundtable')" style="flex:1; padding:6px 10px; font-size:0.8rem; border-radius:4px; cursor:pointer; border:1px solid var(--border); background:var(--purple); color:var(--on-color-text);">Roundtable</button>
-            <button id="mode-led" class="mode-btn" onclick="setTigerMode('led')" style="flex:1; padding:6px 10px; font-size:0.8rem; border-radius:4px; cursor:pointer; border:1px solid var(--border); background:var(--bg-card); color:var(--text);">Led</button>
-          </div>
-          <div id="topic-input-top" style="margin-bottom:10px;">
-            <label style="font-size:0.85rem; color:var(--text-dim);">📋 Topic / Objective</label>
-            <textarea id="discussion-topic" placeholder="What should the team work on?" style="width:100%; min-height:50px; margin-top:4px; padding:8px; background:var(--bg-input); border:1px solid var(--border); border-radius:4px; color:var(--text); font-size:0.85rem; resize:vertical; font-family:inherit;"></textarea>
-          </div>
-          <div id="led-leader-section" style="display:none; margin-bottom:10px;">
-            <label style="font-size:0.85rem;">👑 Leader Agent
-              <select id="led-leader" style="width:100%; margin-top:4px; padding:6px; background:var(--bg-input); border:1px solid var(--border); border-radius:4px; color:var(--text);">
-                <option value="">Select leader...</option>
-              </select>
-            </label>
-            <p style="font-size:0.72rem; color:var(--text-dim); margin-top:4px;">Leader drives the conversation, consulting other agents as needed.</p>
-            <label style="font-size:0.85rem; display:block; margin-top:10px;">🔄 Max Rounds
-              <select id="led-max-rounds" style="width:100%; margin-top:4px; padding:6px; background:var(--bg-input); border:1px solid var(--border); border-radius:4px; color:var(--text);">
-                <option value="0" selected>Until Complete (leader decides)</option>
-                <option value="3">3 rounds</option>
-                <option value="5">5 rounds</option>
-                <option value="10">10 rounds</option>
-                <option value="20">20 rounds</option>
-              </select>
-            </label>
-            <p style="font-size:0.72rem; color:var(--text-dim); margin-top:4px;">Each round = leader thinks + consults support agents.  "Until Complete" lets the leader keep going until it declares the objective solved.</p>
-            <label style="font-size:0.85rem; display:block; margin-top:10px;">⚔️ Challenger (Post-Report Critique)
-              <select id="led-challenger" style="width:100%; margin-top:4px; padding:6px; background:var(--bg-input); border:1px solid var(--border); border-radius:4px; color:var(--text);">
-                <option value="">None (skip critique)</option>
-              </select>
-            </label>
-            <p style="font-size:0.72rem; color:var(--text-dim); margin-top:4px;">After the leader's final report, this agent critiques it.  If gaps are found, the leader gets one more round to address them.</p>
-            <div id="challenger-directive-box" style="display:none; margin-top:8px;">
-              <textarea id="challenger-directive" placeholder="Optional: Add specific instructions for the challenger (e.g., focus on data gaps, challenge assumptions about X...)" style="width:100%; height:50px; padding:8px; background:var(--bg-input); border:1px solid var(--border); border-radius:4px; color:var(--text); font-size:0.8rem; resize:vertical;"></textarea>
-            </div>
-          </div>
-          <div style="margin-bottom:8px;">
-            <label style="font-size:0.85rem; color:var(--text-dim);">👥 Agents</label>
-            <div id="tt-agent-picker" style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-top:6px; max-height:320px; overflow-y:auto; padding:8px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;"></div>
-          </div>
-          <div class="selected-agents" id="selected-agents" style="min-height:0;"></div>
-          <div id="directive-editor" style="display:none; margin:10px 0; padding:10px; background:var(--bg-card); border-radius:6px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span style="font-size:0.85rem; font-weight:500;">Directive for <span id="directive-agent-name"></span>:</span>
-              <span onclick="closeDirectiveEditor()" style="cursor:pointer; opacity:0.6;">✕</span>
-            </div>
-            <textarea id="directive-input" placeholder="e.g., Be very aggressive and contrarian..." style="width:100%; height:60px; padding:8px; background:var(--bg-input); border:1px solid var(--border); border-radius:4px; color:var(--text); font-size:0.85rem; resize:vertical;"></textarea>
-            <button onclick="saveDirective()" style="margin-top:8px; padding:6px 12px; background:var(--purple); border:none; border-radius:4px; color:var(--on-color-text); cursor:pointer; font-size:0.8rem;">Save Directive</button>
-          </div>
-          
-          <div class="group-config">
-            <label>Discussion Type
-              <select id="discussion-type">
-                <option value="free-flowing">Free-flowing (you participate)</option>
-                <option value="autonomous">Autonomous (agents only)</option>
-                <option value="moderated">Moderated (with summarizer)</option>
-              </select>
-            </label>
-            
-            <div class="row">
-              <label>Context Mode
-                <select id="context-mode">
-                  <option value="full">Full history</option>
-                  <option value="summary-only">Summary only (faster)</option>
-                  <option value="last-n">Last N messages</option>
-                </select>
-              </label>
-              <label id="context-n-label" style="display:none;">Messages
-                <input type="number" id="context-n" value="10" min="1" max="50">
-              </label>
-              <label id="rounds-label">Rounds
-                <input type="number" id="rounds-per-trigger" value="1" min="1" max="100">
-              </label>
-            </div>
-            
-
-            
-            <label style="display:flex; align-items:center; gap:8px; margin:10px 0; font-size:0.85rem; cursor:pointer;">
-              <input type="checkbox" id="pause-for-user" style="width:16px; height:16px;">
-              <span>Pause for my turn (30s timeout)</span>
-            </label>
-            
-            <div class="hint" id="config-hint">Select 2+ agents to start</div>
-            <div class="hint" style="margin-top:5px; color:var(--text-dim);">All models routed through multi-provider LLM client</div>
-            <button onclick="testConnection()" style="margin-top:8px; padding:5px 10px; font-size:0.75rem; background:var(--bg-card); border:1px solid var(--border); border-radius:4px; color:var(--text); cursor:pointer;">🔌 Test Connection</button>
-          </div>
-          
-          <button id="start-group-btn" disabled onclick="startGroupChat()">Launch Tiger Team</button>
-          <button id="load-saved-btn" onclick="window.open('/tiger-team?load=true','_blank')" style="margin-left:8px;background:var(--bg-tertiary);color:var(--text-secondary);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;font-size:12px;">📂 Load Saved</button>
-        </div>
-      </div>
-      
       <div class="tab-panel" id="guide-panel">
         <div class="guide-item">
           <h3>🤖 Agents</h3>
@@ -4052,23 +3834,6 @@
         <div class="guide-item">
           <h3>🎙 Voice</h3>
           <p>Talk to any agent: tap the microphone by the message box for a hands-free call, or pick Tap to talk or Dictation in its settings. Voice runs on this computer; an admin can switch it off in Settings, Voice.</p>
-        </div>
-        <div class="guide-item">
-          <h3>💬 Discussion Types</h3>
-          <p><strong>Free-flowing:</strong> You participate alongside agents. Send messages anytime.</p>
-          <p><strong>Autonomous:</strong> Agents discuss on their own. You set the topic and watch.</p>
-          <p><strong>Moderated:</strong> A designated summarizer synthesizes after each round.</p>
-        </div>
-        <div class="guide-item">
-          <h3>📋 Context Modes</h3>
-          <p><strong>Full history:</strong> All agents see everything. Most coherent but slower.</p>
-          <p><strong>Summary only:</strong> Agents only see the latest synthesis. Faster, less tokens.</p>
-          <p><strong>Last N:</strong> Rolling window of recent messages. Balance of speed and context.</p>
-        </div>
-        <div class="guide-item">
-          <h3>🎯 Tiger Team Modes</h3>
-          <p><strong>Roundtable:</strong> All agents speak each round, round-robin style.</p>
-          <p><strong>Led:</strong> One leader agent drives the conversation, consulting others via consult_agent until satisfied.</p>
         </div>
       </div>
 
@@ -4119,7 +3884,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>
         </svg>
-        <p>Select an agent to chat, or build a group discussion</p>
+        <p>Select an agent to chat</p>
       </div>
     </div>
   </div>

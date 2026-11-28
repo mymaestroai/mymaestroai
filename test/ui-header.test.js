@@ -33,7 +33,7 @@ const ids = (block) => Array.from(block.matchAll(/\bid="([^"]+)"/g)).map((m) => 
 // menu split, review r1: reply length and message history have one editor, Settings → Agent Defaults (Max tokens, Context msgs)
 const TUNING = ['prescan-toggle', 'lazy-tools-toggle', 'sdk-workers-select', 'team-guidance-select', 'caveman-toggle'];
 // menu split (gear = what you set, ⋯ = what you do): comms-btn (Messaging) moved to Settings; the ⋯ menu keeps these four actions
-const MOVED_BUTTONS = ['wallet-btn', 'dream-btn', 'git-sync-btn', 'restart-hub-btn'];
+const MOVED_BUTTONS = ['wallet-btn', 'git-sync-btn', 'restart-hub-btn'];
 const LEFT_THE_MENU = ['comms-btn', 'notify-agent-item', 'advanced-toggle', 'more-advanced', 'more-badge'];
 
 test('header-controls holds only Workers, Files, Scheduler, Settings, Help and Reload (shown in the installed app only): no ⋯ button', () => {
@@ -46,10 +46,10 @@ test('header-controls holds only Workers, Files, Scheduler, Settings, Help and R
   assert.strictEqual((html.match(/<div class="header-controls">/g) || []).length, 1);
 });
 
-test('the ⋯ button and #more-menu are gone; Wallets, Dream, Update and Restart live in Settings (Upkeep, Tools)', () => {
+test('the ⋯ button and #more-menu are gone; Wallets, Update and Restart live in Settings (Upkeep, Tools)', () => {
   assert.ok(!html.includes('id="more-btn"') && !html.includes('id="more-menu"') && !html.includes('id="more-badge"'));
   const maestro = app.slice(app.indexOf('id="st-maestro-section"'), app.indexOf('id="st-updates-section"'));
-  for (const [id, fn] of [['dream-btn', 'startDream'], ['git-sync-btn', 'openGitSync'], ['restart-hub-btn', 'restartHub']]) {
+  for (const [id, fn] of [['git-sync-btn', 'openGitSync'], ['restart-hub-btn', 'restartHub']]) {
     assert.match(maestro, new RegExp(`id="${id}"[^>]*onclick="${fn}\\(\\)"`), `${id} -> ${fn}()`);
   }
   assert.match(app, /stDoorHtml\('wallets', 'Wallets', '[^']+', 'openWalletPanel\(\)'\)/);

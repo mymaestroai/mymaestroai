@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -68,7 +69,7 @@ function harness(run = async () => 'A confirmed result.  '.repeat(20)) {
   const ctx = {
     require, console: { log() {}, warn() {}, error() {} }, AbortController, Date, Map, Set,
     setInterval: () => 1, clearInterval() {},
-    ttRecovery: recovery, activeTigerTeams: new Map(), coordinatorToTigerTeam: new Map(), pendingChatRequests: new Set(),
+    ttRecovery: recovery, ttOffered: () => true, activeTigerTeams: new Map(), coordinatorToTigerTeam: new Map(), pendingChatRequests: new Set(),
     ttStore: { read: () => null, list: () => [] },
     checkpointTeam() {},
     getAgents: async () => ['coord', 'part', 'critic'].map(name => ({ name, display: name })),

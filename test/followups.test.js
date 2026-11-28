@@ -435,7 +435,9 @@ test('report_to_owner at call time: a turn the owner typed and a member\'s own t
   await refused({ origin: { kind: 'job_notice', jobId: 'j1' } });
   await refused({ consulted_by: 'zz_studio', consultation_depth: 1 });
   await refused({ origin: { kind: 'consultation', from: 'zz_studio' } });
-  await refused({ tiger_team: true, owner_turn: true }, { userId: 'u-admin', admin: true });
+  // Tiger Team is switched off by default (a chat body's tiger_team is then ignored); the engine, when on, must still refuse its turns
+  L('tiger-team-offered')._setOfferedForTests(true);
+  try { await refused({ tiger_team: true, owner_turn: true }, { userId: 'u-admin', admin: true }); } finally { L('tiger-team-offered')._setOfferedForTests(false); }
   await refused({}, undefined);   // no identity at all (an API token, a program)
   // outside any turn
   assert.deepEqual(X.ownerReportFor('zz_lead', 0), { ok: false, why: 'Not a turn the person typed' });
@@ -964,7 +966,8 @@ test('an install without accounts: the owner\'s own browser turn counts for repo
   await refused({ origin: { kind: 'task', from: 'hub', label: 'Follow-up list' } });
   await refused({ consulted_by: 'zz_studio', consultation_depth: 1 });
   await refused({ consultation_depth: 1 });
-  await refused({ tiger_team: true });
+  L('tiger-team-offered')._setOfferedForTests(true);
+  try { await refused({ tiger_team: true }); } finally { L('tiger-team-offered')._setOfferedForTests(false); }
   await refused({ ephemeral: true });
   r = await inTurn('zz_lead', {}, { accounts: false, browser: true }, () => X.ownerReportFor('zz_lead', 1));
   assert.equal(r.ok, false, 'depth > 0');
@@ -1202,7 +1205,7 @@ test('the voice-call for_owner cue is only for the person who asked (onlyPerson)
     assert.equal(cue(g, pages.unknown, { onlyPerson: 'u_a' }), undefined, `${name}: an unknown person is not the requester`);
     assert.equal(cue(g, pages.unknown, {}), 'cue', `${name}: unknown person, no onlyPerson: cue as before`);
   }
-  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v134';/);
+  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v135';/);
 });
 
 // ── the reminder survives a restart: the pending list ────────────────────────────────────────────────

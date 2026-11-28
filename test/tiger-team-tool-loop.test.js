@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -50,7 +51,7 @@ function harness(respond, toolHandlers = {}) {
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
     temporalWorkers: { isVirtual: () => false }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '' },   // lib/timezone: the person's zone and the TIME section
-    checkpointTeam: () => saves.push(structuredClone(state)), ttRecovery: recovery,
+    checkpointTeam: () => saves.push(structuredClone(state)), ttRecovery: recovery, ttOffered: () => true,
     ttArtifacts: require('../lib/tiger-team-artifacts'), ttLive: require('../lib/tiger-team-live'),
     accumulateToolCallDelta: require('../lib/tool-call-deltas').accumulateToolCallDelta,
     ttStore: { append(id, st, ev) { (st.events ||= []).push(ev); }, artifact() { return { hash: 'test-artifact' }; } },

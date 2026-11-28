@@ -16582,10 +16582,9 @@ async function loadMe() {
       hubMe = await r.json();
       if (window.hubSimple) { try { window.hubSimple.apply(hubMe); } catch { /* the page stays as it is */ } }   // Simple mode and theme classes on <html>
       try { if (window.HubLooks && hubMe) window.HubLooks.rememberDefault(hubMe.look, window.HubLooks.storageOf(window)); } catch { /* looks are optional: the page keeps the look it has */ }   // every load: no default clears the last person's
-      { const ti = $('menu-tiger'); if (ti) ti.hidden = !(hubMe && hubMe.isAdmin === true); }
       try { if (typeof themeNoticeShow === 'function') themeNoticeShow(); } catch { /* the one-time line is optional */ }
       try { paintTwoFactorReminder(); } catch { /* the reminder bar is optional */ }
-      // (the Tiger Teams link above: admins only, the page and its API are admin-only; likewise the Subscriptions entry)
+      // (the Subscriptions entry: admins only)
       { const su = $('menu-subs'); if (su) su.hidden = !(hubMe && hubMe.isAdmin === true); }
       if (isAdmin()) { teamsTabLoad(); teamSetupLoad(); }   // "Show the Teams tab", the Set up teams offer and the setups that can be undone (admins only)
       if (typeof simpleMenuHide === 'function') simpleMenuHide();   // "Switch to Simple" only for a real account (not the legacy single-password login)

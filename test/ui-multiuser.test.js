@@ -75,9 +75,9 @@ test('members: admin surfaces are hidden and approvals / Resume buttons are not 
     assert.ok(app.includes(`'${id}'`), `${id} is hidden for members`);
     assert.ok(html.includes(`id="${id}"`), `${id} exists in index.html`);
   }
-  // P4-11: the ⋯ menu is gone; Wallets, Dream, Update and Restart are buttons in an admin's Settings (a member never gets those sections)
+  // P4-11: the ⋯ menu is gone; Wallets, Update and Restart are buttons in an admin's Settings (a member never gets those sections)
   assert.ok(!html.includes('id="more-wrap"') && !html.includes('id="wallet-btn"'));
-  for (const id of ['dream-btn', 'git-sync-btn', 'restart-hub-btn']) assert.ok(app.includes(`id="${id}"`), `${id} is in Settings`);
+  for (const id of ['git-sync-btn', 'restart-hub-btn']) assert.ok(app.includes(`id="${id}"`), `${id} is in Settings`);
   // P4-5b: the gear is a member's too (it opens their one group "You and this device"), so it is not in the hidden list
   assert.doesNotMatch(app.slice(app.indexOf('function applyMemberView() {'), app.indexOf('function applyMemberView() {') + 1200), /'settings-btn'/);
   assert.ok(html.includes('id="settings-btn"'), 'the gear exists in index.html');
@@ -87,9 +87,9 @@ test('members: admin surfaces are hidden and approvals / Resume buttons are not 
   assert.ok(app.includes('id="st-comms-section"') && app.includes('id="st-tuning-section"') && app.includes('id="st-notify-agent"'), 'the moved items are Settings sections');
   assert.doesNotMatch(app, /Settings are kept by the admins of this Maestro/);
   assert.match(app, /async function openSettings\(\) \{\n\s+if \(!isHubAdmin\(\)\) return openMemberSettings\(\);/);
-  // The ⋯ menu as a whole, the Tiger Team and Guide tabs and the tab strip are hidden for members.
-  assert.match(app, /for \(const t of \['group-chat', 'guide'\]\)/);
-  // changed: members keep the tab strip for All Agents and Teams (Teams view); only the Tiger Team and Guide tabs stay hidden
+  // The ⋯ menu as a whole, the Guide tab and the tab strip are hidden for members.
+  assert.match(app, /for \(const t of \['guide'\]\)/);
+  // changed: members keep the tab strip for All Agents and Teams (Teams view); only the Guide tab stays hidden
   assert.doesNotMatch(app, /document\.querySelector\('\.sidebar \.tabs'\);\s*if \(tabs\) tabs\.style\.display = 'none'/);
   assert.match(app, /const groupActions = !isHubAdmin\(\) \? ''/);
   // changed (P4-2): the agent row's ⋯ menu is gone; Build team (admin-only, never in Simple) is the card's row and the "Solo · Build team" link needs agentCanBuildTeam
@@ -120,5 +120,5 @@ test('mobile: owner query, Security sheet, sign out, member gating, 401 redirect
 });
 
 test('service worker version bumped so phones pick up the new mobile.js', () => {
-  assert.match(sw, /const VERSION = 'hub-mobile-v134';/);
+  assert.match(sw, /const VERSION = 'hub-mobile-v135';/);
 });

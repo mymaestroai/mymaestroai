@@ -301,7 +301,8 @@ test('the job status travels: wake-up meta, origin, log allow-list', () => {
 });
 
 test('pages show the label as text, never as HTML', () => {
-  assert.match(read('app.js'), /function appendSystemNotice\(chatId, text, variant\) \{[\s\S]*?\} else \{\s*div\.textContent = text;/);
+  assert.match(read('app.js'), /function appendSystemNotice\(chatId, text, variant\) \{[\s\S]*?div\.textContent = text;/);
+  assert.doesNotMatch(read('app.js').match(/function appendSystemNotice\(chatId, text, variant\) \{[\s\S]*?\n    \}\n/)[0], /innerHTML/, 'the notice text is never put in as HTML');
   assert.match(read('mobile.js'), /function addNote\(text\) \{[\s\S]*?d\.textContent = text;/);
   assert.match(read('mobile.js'), /act-origin">\$\{esc\(originLabel\(a\.origin\)\)\}/);
 });

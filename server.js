@@ -482,6 +482,12 @@ async function handleHttpRequest(req, res) {
 
   const { pathname } = parseUrl(req.url);
 
+  // Tiger Team is no longer offered (lib/tiger-team-offered): its page and every /api/tiger-team route answer the
+  // not-found answer of an unknown path, before sign-in is looked at. The code behind them stays.
+  if ((pathname === '/tiger-team' || pathname === '/tiger-team.html' || pathname.startsWith('/api/tiger-team')) && !require('./lib/tiger-team-offered').offered()) {
+    return jsonResponse(res, 404, { error: 'Not found' });
+  }
+
   // No CORS: the UI is same-origin. Requests another website makes from a
   // tailnet browser are refused (lib/origin-guard.js).
   const crossOrigin = crossOriginRefusal(req, pathname);
@@ -3051,24 +3057,6 @@ async function handleHttpRequest(req, res) {
     // ── System endpoints continue below ──
 
 
-
-    // ── Agent Dreaming ─────────────────────────────────────────────
-    if (pathname === '/api/dream' && req.method === 'POST') {
-      const { runDreamCycle, getDreamStatus } = require('./lib/dream');
-      const currentStatus = getDreamStatus();
-      if (currentStatus.status === 'running') {
-        return jsonResponse(res, 409, { error: 'Dream cycle already running', status: currentStatus });
-      }
-      const agents = await getAgents();
-      // Don't await — run async, client polls status
-      runDreamCycle(agents).catch(e => console.error('[dream] Error:', e.message));
-      return jsonResponse(res, 202, { status: 'started', message: 'Dream cycle initiated' });
-    }
-
-    if (pathname === '/api/dream/status' && req.method === 'GET') {
-      const { getDreamStatus } = require('./lib/dream');
-      return jsonResponse(res, 200, getDreamStatus());
-    }
 
     // ── System Status ───────────────────────────────────────────────
     // ── Pending Restart Action ─────────────────────────────────────

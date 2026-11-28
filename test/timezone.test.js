@@ -264,7 +264,7 @@ test('recall says when it can\'t read a from/to, instead of searching without it
   assert.match(sdk.recallFor('nobody', { query: 'x', from: '2026-02-30', to: 'soon' }), /^Could not read from "2026-02-30" or to "soon"/);
 });
 
-test('Records, the Files folder index, plan reset times and dreaming use local days and times too', () => {
+test('Records, the Files folder index, plan reset times use local days and times too', () => {
   const rec = L('records');
   const dir = tmp('tz-files-');
   fs.writeFileSync(path.join(dir, 'late.pdf'), 'x');
@@ -278,10 +278,6 @@ test('Records, the Files folder index, plan reset times and dreaming use local d
   assert.strictEqual(plan.whenText('2026-10-29T00:00:00Z', 'America/New_York'), 'Wed 8:00 PM EDT');
   assert.strictEqual(plan.whenText('2026-10-29T00:00:00Z', 'America/Los_Angeles'), 'Wed 5:00 PM PDT');
   assert.match(read('lib/plan-usage.js'), /function whenText\(iso, zone = require\('\.\/timezone'\)\.hubZone\(\)\)/, 'the plan\'s owner: the hub\'s zone');
-  const dream = read('lib/dream.js');
-  assert.ok(dream.includes('const today = tz.localDate(zone, now.getTime());'), 'dreaming counts the same days the notes are dated by');
-  assert.ok(dream.includes('startDate = tz.addDays(watermark, 1);') && dream.includes('d = addDays(d, 1)'), 'in calendar days');
-  assert.doesNotMatch(dream, /now\.toISOString\(\)\.slice\(0, 10\)/);
 });
 
 test('scheduled tasks: "tomorrow at 9am" means 9 AM where the agent\'s person is', async () => {

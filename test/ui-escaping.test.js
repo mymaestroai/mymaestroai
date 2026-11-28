@@ -131,8 +131,7 @@ test('sidebar, tabs, headers and pickers escape every agent field', () => {
   assert.match(app, /const tip = hubEsc\(agent\.blurb \|\|/);
   assert.match(app, /<span class="agent-icon">\$\{hubEsc\(agent\.icon \|\| '🤖'\)\}<\/span>/);
   assert.match(app, /data-agent="\$\{safeName\}" data-model="\$\{safeModel\}"/);
-  assert.match(app, /const display = hubEsc\(a\.display \|\| capName\(a\.name\)\);\s*const icon = hubEsc\(a\.icon \|\| '🤖'\);/, 'agent picker');
-  assert.match(app, /const display = hubEsc\(AGENTS\.find\(ag => ag\.name === a\.name\)\?\.display \|\| capName\(a\.name\)\);/, 'group builder');
+  assert.ok(!app.includes('renderAgentPicker') && !app.includes('updateGroupBuilder'), 'the group builder and its agent picker are retired');
   assert.match(app, /<span class="name">👥 \$\{hubEsc\(shortNames\)\}<\/span>/, 'group tab');
   assert.match(app, /<span class="agent-name-text">\$\{hubEsc\(chat\.display \|\| capName\(chat\.agent\)\)\}<\/span>/, 'chat header');
   assert.match(app, /const display = hubEsc\(agent\?\.display \|\| capName\(name\)\);/, 'orchestration chips');
@@ -204,5 +203,5 @@ test('svg blocks carry no CSS; the sealed html document is built by the hub with
 });
 
 test('service worker cache bumped so phones pick up the new page', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v134';"));
+  assert.ok(sw.includes("const VERSION = 'hub-mobile-v135';"));
 });

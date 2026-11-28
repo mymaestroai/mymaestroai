@@ -393,8 +393,8 @@ test('hint: CSS is in index.html (fixed callout, close button) and the page tick
 // ── Guide, help, welcome ──
 test('Guide: a Voice item after Agents; help.html and welcome.html mention talking to an agent', () => {
   const guide = html.slice(html.indexOf('id="guide-panel"'));
-  const a = guide.indexOf('<h3>🤖 Agents</h3>'), v = guide.indexOf('<h3>🎙 Voice</h3>'), d = guide.indexOf('<h3>💬 Discussion Types</h3>');
-  assert.ok(a > 0 && v > a && v < d, 'after Agents, before Discussion Types');
+  const a = guide.indexOf('<h3>🤖 Agents</h3>'), v = guide.indexOf('<h3>🎙 Voice</h3>');
+  assert.ok(a > 0 && v > a, 'after Agents');
   assert.ok(guide.includes('Talk to any agent: tap the microphone by the message box for a hands-free call, or pick Tap to talk or Dictation in its settings. Voice runs on this computer; an admin can switch it off in Settings, Voice.'));
   assert.match(read('help.html'), /Or talk to it:<\/b> tap the microphone by the message box for a hands-free call/);
   assert.match(read('welcome.html'), /You can talk to your agents by voice too\./);

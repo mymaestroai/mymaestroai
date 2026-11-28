@@ -74,7 +74,7 @@ test('moved rows: Agent Defaults dissolves; every row keeps an element id that o
   assert.deepStrictEqual([to('#st-reasoning').group, to('#st-reasoning').more], ['you', false]);
   assert.strictEqual(to('#st-model-offers').group, 'money');
   for (const s of ['#st-research-remind', '#st-research-ownwork', '#st-research-thorough']) assert.strictEqual(to(s).group, 'tools', s);
-  for (const s of ['#st-sidebar-teams', '#st-sidebar-tiger', '#st-notify-agent']) assert.strictEqual(to(s).group, 'agents', s);
+  for (const s of ['#st-sidebar-teams', '#st-notify-agent']) assert.strictEqual(to(s).group, 'agents', s);
   assert.strictEqual(to('#st-look-new').group, 'safety');
   assert.strictEqual(to('#st-sidebar-guide'), null, 'the Guide tab switch stays in You and this device');
   for (const r of G.ROWS) {

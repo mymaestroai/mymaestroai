@@ -424,7 +424,7 @@ test('leaving the page with a changed dialog (or edits on an editing page) makes
 
 test('wiring: desktop dialogs close through the guard; old ad-hoc Escape handlers are gone', () => {
   const app = read('app.js');
-  assert.match(app, /const dialogGuard = createDialogGuard\(\{ auto: '\.question-overlay, \.gs-overlay, \.st-overlay, \.dream-overlay, #restart-notify-overlay, #resume-popup-overlay' \}\);/);
+  assert.match(app, /const dialogGuard = createDialogGuard\(\{ auto: '\.question-overlay, \.gs-overlay, \.st-overlay, #restart-notify-overlay, #resume-popup-overlay' \}\);/);
   for (const gone of ["overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') overlay.remove(); });", "ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOrPicker(); });",
     "document.addEventListener('keydown', onKey, true);", "onclick=\"this.closest('.question-overlay').remove()\"", "onclick=\"document.getElementById('st-overlay').remove()\""]) assert.ok(!app.includes(gone), gone);
   assert.ok((app.match(/onclick="dialogRequestClose\(this\)"/g) || []).length >= 6, 'Close / Cancel buttons ask the guard');

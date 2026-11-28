@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -50,7 +51,7 @@ function harness(respond, toolHandlers = {}, team = {}) {
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
     temporalWorkers: { isVirtual: () => false }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '' },   // lib/timezone: the person's zone and the TIME section
-    checkpointTeam: () => saves.push(structuredClone(state)), ttRecovery: recovery,
+    checkpointTeam: () => saves.push(structuredClone(state)), ttRecovery: recovery, ttOffered: () => true,
     ttArtifacts: require('../lib/tiger-team-artifacts'), ttLive: require('../lib/tiger-team-live'),
     accumulateToolCallDelta: require('../lib/tool-call-deltas').accumulateToolCallDelta,
     ttStore: { append(id, st, ev) { (st.events ||= []).push(ev); }, artifact() { return { hash: 'test-artifact' }; } },
@@ -275,8 +276,10 @@ test('review r2: the challenger bonus round is granted once per challenge (a Res
 test('review r2: Max Rounds 0 survives agent-started and staged launches (?? instead of ||)', () => {
   const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   const page = fs.readFileSync(path.join(__dirname, '../tiger-team.html'), 'utf8');
-  assert.equal((app.match(/max_rounds \?\? 5\)\.toString\(\)/g) || []).length, 4);
+  // the screen builders in app.js that launched a team are gone (the feature is hidden): no launch path there may fall back with ||
   assert.ok(!/max_rounds \|\| 5\)\.toString\(\)/.test(app));
+  assert.doesNotMatch(app, /max_rounds \?\? 5\)\.toString\(\)/, 'the app.js launch builders are gone');
+  assert.match(page, /max_rounds: maxRounds/, 'the page launch sends the chosen number as is (0 stays 0)');
   assert.match(page, /maxRounds = data\.max_rounds \?\? maxRounds;/);
 });
 

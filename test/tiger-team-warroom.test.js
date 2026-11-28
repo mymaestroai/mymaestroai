@@ -290,24 +290,10 @@ test('the chip strip: one chip per member (the coordinator first, no duplicates)
 });
 
 // ── Phone entry: the ⋮ menu of the phone app ──
-test('mobile.html: #menu-tiger is a link to /tiger-team?from=mobile, hidden by default, with an entity-encoded tiger and the text "Tiger Teams"', () => {
-  const m = /<a id="menu-tiger" href="\/tiger-team\?from=mobile" hidden>([^<]*)<\/a>/.exec(mobileHtml);
-  assert.ok(m, 'the link is in the menu');
-  assert.match(m[1], /^&#x[0-9A-Fa-f]+; Tiger Teams$/);
-  assert.equal(/[\u{1F000}-\u{1FFFF}\uFE0F]/u.test(m[0]), false, 'no raw emoji or variation selector');
-  assert.ok(mobileHtml.indexOf('id="menu-tiger"') > mobileHtml.indexOf('id="menu-recordings"'), 'next to Recordings in the same menu');
-});
-
-test('mobile.js shows #menu-tiger only for an admin (isAdmin === true), and never for a member or before the account is known', () => {
-  const start = mobileJs.indexOf("{ const ti = $('menu-tiger');");
-  assert.ok(start > 0, 'the line is in loadMe');
-  const stmt = mobileJs.slice(start, mobileJs.indexOf('\n', start));
-  assert.ok(mobileJs.indexOf('async function loadMe()') < start && start < mobileJs.indexOf('async function loadMe()') + 600, 'inside loadMe, right after the account is read');
-  const run = (hubMe) => { const link = { hidden: true }; vm.runInNewContext(stmt, { $: (id) => (id === 'menu-tiger' ? link : null), hubMe }); return link.hidden; };
-  assert.equal(run({ isAdmin: true }), false, 'an admin sees it');
-  assert.equal(run({ isAdmin: false }), true, 'a member does not');
-  assert.equal(run({}), true, 'no isAdmin flag: hidden');
-  assert.equal(run(null), true);
+test('mobile.html and mobile.js: the phone menu has no Tiger Team link and nothing unhides one', () => {
+  assert.ok(!mobileHtml.includes('menu-tiger') && !mobileHtml.includes('/tiger-team'), 'no link in the menu');
+  assert.ok(!/Tiger/i.test(mobileHtml), 'no visible Tiger words on the phone page');
+  assert.ok(!mobileJs.includes('menu-tiger'), 'no code that unhides it');
   // the menu's other users are untouched
   assert.match(mobileJs, /const ri = \$\('menu-recordings'\)/);
 });
@@ -397,13 +383,6 @@ test('review r1: a member running two tools keeps showing the one still running 
   const body = page.slice(page.indexOf('function completeTool(callId, result) {'), page.indexOf('function completeTool(callId, result) {') + 900);
   assert.match(body, /const other = \[\.\.\.toolMap\.values\(\)\]\.find\(t => t !== entry && t\.slug === entry\.slug && t\.line && \/\\brunning\\b\/\.test\(t\.line\.className \|\| ''\)\);/);
   assert.match(body, /setMemberStep\(entry\.slug, other \? toolStepText\(other\.name\) : 'thinking…'\);/);
-});
-
-test('review r1: the phone menu link is set after Simple mode is applied (the order the Simple tests pin)', () => {
-  const mob = require('node:fs').readFileSync(require('node:path').join(__dirname, '../mobile.js'), 'utf8');
-  const apply = mob.indexOf("window.hubSimple.apply(hubMe)");
-  const link = mob.indexOf("$('menu-tiger')");
-  assert.ok(apply > 0 && link > apply, 'menu-tiger comes after the Simple apply');
 });
 
 test('proof w1: the coordinator reads "waiting for the team" while a member works, and "done" once they have finished', () => {
