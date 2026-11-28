@@ -45,6 +45,18 @@ test('health: critical is Fix now (the Claude sign-in item gets the sign-in fix)
   assert.strictEqual(r.worst, 'critical');
 });
 
+test('health: an item with action "restart" gets the "Restart your Maestro" fix; the page shows it as a button that runs Settings\' restart (it asks first)', () => {
+  const r = R.build({ health: { items: [item('health-held-messages', 'warn', { action: 'restart' }), item('other', 'warn', { action: 'nonsense' })] }, now: NOW });
+  const held = r.problems.find((p) => p.id === 'health:health-held-messages');
+  assert.deepStrictEqual(held.fix, { label: 'Restart your Maestro', kind: 'restart' });
+  assert.strictEqual(held.tier, 'worth');
+  assert.strictEqual(r.problems.find((p) => p.id === 'health:other').fix, undefined, 'an unknown action string gives no button');
+  const app = read('app.js');
+  assert.match(app, /if \(f\.kind === 'restart'\) return ` <button type="button" class="st-test-btn" data-rv="restart">\$\{esc\(f\.label\)\}<\/button>`;/);
+  assert.match(app, /else if \(t\.dataset\.rv === 'restart'\) restartHub\(\);/);
+  assert.match(app, /async function restartHub\(\) \{\s*if \(!confirm\(/, 'the same restart as Settings, which asks to confirm');
+});
+
 test('security: critical is Fix now, warn is Worth doing and never counts (amber does not colour the gear), no-accounts has its own line', () => {
   const sec = { items: [item('modes', 'warn', { action: { label: 'Tighten', api: '/api/security-check/fix-modes', method: 'POST' } }), item('accounts', 'critical'), item('note', 'info')] };
   const r = R.build({ security: sec, now: NOW });
@@ -581,4 +593,11 @@ test('features: a summary with no sentence end is cut at 240 characters at a wor
   assert.ok(long.startsWith(body) && long.charAt(body.length) === ' ', 'cut at a word boundary');
   assert.strictEqual(t('short'), 'A short one.');
   assert.strictEqual(t('plain'), 'No stop here');
+});
+
+test('phone red banner: a Health item with the restart fix shows a Restart your Maestro button that asks first (confirmRestart), like the menu', () => {
+  const m = require('fs').readFileSync(require('path').join(__dirname, '..', 'mobile.js'), 'utf8');
+  assert.ok(m.includes(`f && f.kind === 'restart' ? ' <button type="button" class="rvb-fix rvb-restart">Restart your Maestro</button>'`));
+  assert.ok(m.includes("if (rs) rs.addEventListener('click', () => confirmRestart());"));
+  assert.ok(m.includes("const act = bar.querySelector('button.rvb-fix:not(.rvb-restart)');"), 'the api fix handler never takes the restart button');
 });

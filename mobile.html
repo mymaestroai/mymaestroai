@@ -307,7 +307,7 @@
     .tm-setup-btn:disabled { opacity: 0.6; }
     .tm-setup-line { margin: 12px 14px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border); font-size: 13px; color: var(--text-dim); }
     .tm-setup-undo, .team-undo-btn { min-height: 44px; padding: 0 6px; font: inherit; font-weight: 600; color: var(--accent-hover); text-decoration: underline; background: transparent; }
-    .team-offer-slot { padding: 8px 10px 0; max-height: 25vh; max-height: calc(var(--vvh, 100dvh) * 0.25); overflow-y: auto; }   /* never more than a quarter of the visible height */
+    .team-offer-slot { padding: 8px 10px 0; max-height: 25vh; max-height: calc(var(--vvh, 100dvh) * 0.25); overflow-y: auto; }   /* the fallback cap until teamOfferSlotFit (mobile.js) sets an inline max-height from the real room above the box; taller content scrolls inside */
     .team-offer-collapsed { padding: 0; }
     .team-offer-expand { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; font-size: 13px; line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; }
     .team-offer-expand b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
