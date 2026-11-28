@@ -3052,24 +3052,6 @@ async function handleHttpRequest(req, res) {
 
 
 
-    // ── Agent Dreaming ─────────────────────────────────────────────
-    if (pathname === '/api/dream' && req.method === 'POST') {
-      const { runDreamCycle, getDreamStatus } = require('./lib/dream');
-      const currentStatus = getDreamStatus();
-      if (currentStatus.status === 'running') {
-        return jsonResponse(res, 409, { error: 'Dream cycle already running', status: currentStatus });
-      }
-      const agents = await getAgents();
-      // Don't await — run async, client polls status
-      runDreamCycle(agents).catch(e => console.error('[dream] Error:', e.message));
-      return jsonResponse(res, 202, { status: 'started', message: 'Dream cycle initiated' });
-    }
-
-    if (pathname === '/api/dream/status' && req.method === 'GET') {
-      const { getDreamStatus } = require('./lib/dream');
-      return jsonResponse(res, 200, getDreamStatus());
-    }
-
     // ── System Status ───────────────────────────────────────────────
     // ── Pending Restart Action ─────────────────────────────────────
     // ── Health check (for restart polling) ──

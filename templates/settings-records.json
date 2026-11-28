@@ -3061,27 +3061,6 @@
       "anchors": []
     },
     {
-      "id": "OPT-0103",
-      "kind": "door",
-      "name": "Tidy up what agents have learned (Dream)",
-      "labels": [
-        "Dream: tidy what agents learned"
-      ],
-      "what": "",
-      "when": "",
-      "risk": "",
-      "def": "",
-      "restart": false,
-      "danger": "everyday",
-      "who": "admin",
-      "lead": "none",
-      "words": [],
-      "scope": "per-device",
-      "home": "Settings > Upkeep",
-      "storedAs": "none",
-      "anchors": []
-    },
-    {
       "id": "OPT-0104",
       "kind": "door",
       "name": "Update Maestro",
@@ -24606,33 +24585,6 @@
         }
       ],
       "mergedInto": "OPT-0096"
-    },
-    {
-      "id": "OPT-0799",
-      "kind": "action",
-      "name": "Dream: tidy what agents learned",
-      "labels": [
-        "Dream: tidy what agents learned"
-      ],
-      "what": "",
-      "when": "",
-      "risk": "",
-      "def": "",
-      "restart": false,
-      "danger": "everyday",
-      "who": "admin",
-      "lead": "apply",
-      "words": [],
-      "scope": "install",
-      "home": "Settings > Upkeep",
-      "storedAs": "none",
-      "anchors": [
-        {
-          "surface": "desktop",
-          "selector": "#dream-btn"
-        }
-      ],
-      "mergedInto": "OPT-0103"
     },
     {
       "id": "OPT-0801",

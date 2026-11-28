@@ -23,7 +23,7 @@ test('claudeClientEnv: no API key, plus the .env-held sign-in token from the sto
 });
 
 test('every Claude client start passes env from claudeClientEnv; the chat client always gets the allow-listed environment', () => {
-  for (const f of ['lib/dream.js', 'lib/model-discovery.js', 'lib/plan-usage.js']) {
+  for (const f of ['lib/model-discovery.js', 'lib/plan-usage.js']) {
     const src = read(f);
     const n = (src.match(/sdk(?:Module)?\.query\(/g) || []).length;
     assert.ok(n > 0, f);

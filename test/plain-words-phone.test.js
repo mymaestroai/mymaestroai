@@ -79,12 +79,11 @@ test('the main phone strings say "your Maestro"', () => {
   assert.ok(read('index.html').includes("Fallback: your Maestro's agents first"));
 });
 
-test('the phone menu keeps "Update your Maestro" and has no old "Update from GitHub" / "Dream (consolidate" wording', () => {
+test('the phone menu keeps "Update your Maestro" and has no old "Update from GitHub" wording', () => {
   const html = read('mobile.html'), js = read('mobile.js');
   assert.ok(html.includes('Update your Maestro<span id="menu-update-note">'));
   for (const src of [html, js]) {
     assert.ok(!/Update from GitHub[^ ]*\s*(?:<|'|")/.test(src.replace(/\/\/.*$/gm, '')), 'no visible "Update from GitHub"');
-    assert.ok(!/Dream \(consolidate/.test(src), 'no "Dream (consolidate learnings)"');
   }
 });
 

@@ -322,7 +322,6 @@ html[data-look="broadsheet"]:not(.mm-simple) {
   --status-info: #2A5C9A;
   --bk-modal-bk-info-border: rgba(42,92,154,0.4);
   --bk-modal-bk-restore-border: rgba(163,38,32,0.55);
-  --dream-modal-border: rgba(106,76,156,0.4);
   --gs-blocker-border: rgba(163,38,32,0.4);
   --gs-ok-border: rgba(31,107,69,0.4);
   --hub-update-card-border: rgba(155,41,40,0.6);

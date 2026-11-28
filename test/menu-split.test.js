@@ -53,9 +53,9 @@ test('the top-bar ⋯ menu is gone (P4-11) and every item has a home in Settings
   assert.ok(!/\.more-menu|\.more-wrap|#more-btn/.test(idx), 'its CSS went too');
   assert.ok(!/toggleMoreMenu|closeMoreMenu|openMoreMenu|isMoreMenuOpen/.test(idx + app), 'its handlers went too');
   for (const id of ['about-btn', 'reload-app-item', 'more-modules-item', 'more-remote-item', 'recordings-item', 'wallet-btn', 'more-voice-item', 'more-moved-item']) assert.ok(!idx.includes(`id="${id}"`), `${id} is not in index.html`);
-  // Upkeep: a section "This Maestro" with About, Dream, Update and Restart calling the same functions
+  // Upkeep: a section "This Maestro" with About, Update and Restart calling the same functions
   const maestro = openSettings.slice(openSettings.indexOf('id="st-maestro-section"'), openSettings.indexOf('id="st-updates-section"'));
-  for (const [id, fn] of [['about-btn', 'openAboutDialog'], ['dream-btn', 'startDream'], ['git-sync-btn', 'openGitSync'], ['restart-hub-btn', 'restartHub']]) {
+  for (const [id, fn] of [['about-btn', 'openAboutDialog'], ['git-sync-btn', 'openGitSync'], ['restart-hub-btn', 'restartHub']]) {
     assert.match(maestro, new RegExp(`id="${id}"[^>]*onclick="${fn}\\(\\)"`), `${id} -> ${fn}()`);
   }
   const G = require('../lib/ui-settings-groups.js');

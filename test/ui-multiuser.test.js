@@ -75,9 +75,9 @@ test('members: admin surfaces are hidden and approvals / Resume buttons are not 
     assert.ok(app.includes(`'${id}'`), `${id} is hidden for members`);
     assert.ok(html.includes(`id="${id}"`), `${id} exists in index.html`);
   }
-  // P4-11: the ⋯ menu is gone; Wallets, Dream, Update and Restart are buttons in an admin's Settings (a member never gets those sections)
+  // P4-11: the ⋯ menu is gone; Wallets, Update and Restart are buttons in an admin's Settings (a member never gets those sections)
   assert.ok(!html.includes('id="more-wrap"') && !html.includes('id="wallet-btn"'));
-  for (const id of ['dream-btn', 'git-sync-btn', 'restart-hub-btn']) assert.ok(app.includes(`id="${id}"`), `${id} is in Settings`);
+  for (const id of ['git-sync-btn', 'restart-hub-btn']) assert.ok(app.includes(`id="${id}"`), `${id} is in Settings`);
   // P4-5b: the gear is a member's too (it opens their one group "You and this device"), so it is not in the hidden list
   assert.doesNotMatch(app.slice(app.indexOf('function applyMemberView() {'), app.indexOf('function applyMemberView() {') + 1200), /'settings-btn'/);
   assert.ok(html.includes('id="settings-btn"'), 'the gear exists in index.html');

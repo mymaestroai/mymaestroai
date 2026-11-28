@@ -4343,7 +4343,6 @@
       html += `<div class="st-section" id="st-maestro-section"><h4>This Maestro</h4>
         <div class="st-hint">Things you do to your Maestro itself, right now.</div>
         <div class="st-row"><label style="flex-basis:150px">About</label><button type="button" class="st-test-btn" id="about-btn" title="Version, channel, commit and update status of your Maestro" onclick="openAboutDialog()">About My Maestro AI</button></div>
-        <div class="st-row"><label style="flex-basis:150px">Dream</label><button type="button" class="st-test-btn" id="dream-btn" title="Agents sort what they learned into their long-term memory" onclick="startDream()">Dream: tidy what agents learned</button></div>
         <div class="st-row"><label style="flex-basis:150px">Update</label><button type="button" class="st-test-btn" id="git-sync-btn" title="Check for an update" onclick="openGitSync()">Check for an update</button></div>
         <div class="st-hint" id="st-update-hint">Shows whether a newer version is ready and what changed; it asks before it updates and restarts your Maestro.</div>
         <div class="st-row"><label style="flex-basis:150px">Restart</label><button type="button" class="st-test-btn" id="restart-hub-btn" title="Restart My Maestro AI" onclick="restartHub()">Restart your Maestro</button></div>
@@ -8112,90 +8111,6 @@
       setTimeout(() => { btn.textContent = 'Test'; btn.className = 'st-test-btn'; }, 4000);
     }
 
-    // ── Agent Dreaming ──
-    async function startDream() {
-      if (!confirm('Start agent dreaming?\n\nAgents will review their recent activity and consolidate learnings into long-term memory.\n\nUses Sonnet 5 — cost ~$0.30 total.')) return;
-      const btn = document.getElementById('dream-btn') || document.createElement('button');   // the button lives in Settings → Upkeep
-      btn.classList.add('restarting');
-
-      let overlay = document.getElementById('dream-overlay');
-      if (overlay) overlay.remove();
-
-      overlay = document.createElement('div');
-      overlay.id = 'dream-overlay';
-      overlay.className = 'dream-overlay';
-      overlay.innerHTML = `
-        <div class="dream-modal">
-          <h3>💤 Agent Dreaming</h3>
-          <p class="dream-subtitle">Agents are consolidating recent learnings...</p>
-          <div id="dream-agents"></div>
-          <div class="dream-summary" id="dream-summary">Starting...</div>
-        </div>
-      `;
-      document.body.appendChild(overlay);
-      overlay.__dialogClose = () => { overlay.remove(); btn.classList.remove('restarting'); };   // Esc and the backdrop: dialogGuard
-
-      try {
-        await fetch('/api/dream', { method: 'POST', credentials: 'include' });
-        // Poll status
-        pollDreamStatus(btn);
-      } catch (e) {
-        document.getElementById('dream-agents').innerHTML = `<div class="dream-agent-row"><span class="dream-agent-name">Error: ${e.message}</span></div>`;
-        btn.classList.remove('restarting');
-      }
-    }
-
-    function pollDreamStatus(btn) {
-      fetch('/api/dream/status', { credentials: 'include' })
-        .then(r => r.json())
-        .then(data => {
-          renderDreamStatus(data);
-          if (data.status === 'running') {
-            setTimeout(() => pollDreamStatus(btn), 2000);
-          } else {
-            btn.classList.remove('restarting');
-          }
-        })
-        .catch(() => { btn.classList.remove('restarting'); });
-    }
-
-    function renderDreamStatus(data) {
-      const container = document.getElementById('dream-agents');
-      const summary = document.getElementById('dream-summary');
-      if (!container) return;
-
-      let html = '';
-      for (const r of data.results || []) {
-        let statusClass, statusText;
-        if (r.skipped) { statusClass = 'skipped'; statusText = r.reason || 'skipped'; }
-        else { statusClass = 'done'; statusText = '✓ learned'; }
-        html += `<div class="dream-agent-row">
-          <span class="dream-agent-name">${r.agent}</span>
-          <span class="dream-agent-status ${statusClass}">${statusText}</span>
-        </div>`;
-      }
-
-      if (data.currentAgent) {
-        html += `<div class="dream-agent-row">
-          <span class="dream-agent-name">${data.currentAgent}</span>
-          <span class="dream-agent-status active">🧠 dreaming...</span>
-        </div>`;
-      }
-      container.innerHTML = html;
-
-      if (summary) {
-        const learned = (data.results || []).filter(r => !r.skipped).length;
-        const skipped = (data.results || []).filter(r => r.skipped).length;
-        if (data.status === 'running') {
-          summary.textContent = `Processing... ${data.results?.length || 0} agents done`;
-        } else if (data.status === 'complete') {
-          summary.innerHTML = `<span style="color:var(--success)">Complete</span> — ${learned} agents learned, ${skipped} skipped`;
-        } else if (data.status === 'error') {
-          summary.innerHTML = `<span style="color:var(--error)">Error: ${data.error}</span>`;
-        }
-      }
-    }
-
     // ── Sidebar resize & collapse ──
     const MOBILE_BP = 1024;
     function isMobile() { return window.innerWidth <= MOBILE_BP; }
@@ -8282,7 +8197,7 @@
 
     // v5.1: All requests go through multi-provider LLM routing
 
-    // The top-bar ⋯ menu is gone (P4-11): About, Dream, Update and Restart are in Settings → Upkeep ("This Maestro"),
+    // The top-bar ⋯ menu is gone (P4-11): About, Update and Restart are in Settings → Upkeep ("This Maestro"),
     // Recordings in Voice and calls, Wallets and the connectors in Tools and connections. The tuning controls wired below sit in
     // #st-tuning-body, which Settings → Agents → Tuning shows (stTuningMount).
 
@@ -21063,7 +20978,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceHintBlocked() {
       if (voiceCallS.active || voiceCallS.starting || voiceCallS.call) return true;
       if (Object.keys(questionOverlays).length > 0 || document.querySelector('.question-overlay, .question-card')) return true;
-      return !!document.querySelector('#st-overlay, #gs-overlay:not(.gs-dock), #dream-overlay, #profile-overlay, #security-overlay, #or-pick-overlay, #restart-notify-overlay, #resume-popup-overlay, dialog[open]');   // Settings, the side panels and the other dialogs: no hint over them
+      return !!document.querySelector('#st-overlay, #gs-overlay:not(.gs-dock), #profile-overlay, #security-overlay, #or-pick-overlay, #restart-notify-overlay, #resume-popup-overlay, dialog[open]');   // Settings, the side panels and the other dialogs: no hint over them
     }
     function voiceHintOk() { return !document.hidden && !voiceHintSeen() && !!activeChat && chats[activeChat] && !voiceHintBlocked() && voiceMicState() === 'ready' && !!voiceHintTarget(); }   // seen first: once done, each tick costs one storage read
     function voiceHintHide() { if (voiceHint.el) { voiceHint.el.remove(); voiceHint.el = null; } voiceHint.chatId = null; voiceHint.due = 0; }
@@ -27160,7 +27075,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') settingsOnlyGoing = ''; }, true);
     // ── settings-only page (end) ──
 
-    const dialogGuard = createDialogGuard({ auto: '.question-overlay, .gs-overlay, .st-overlay, .dream-overlay, #restart-notify-overlay, #resume-popup-overlay' });
+    const dialogGuard = createDialogGuard({ auto: '.question-overlay, .gs-overlay, .st-overlay, #restart-notify-overlay, #resume-popup-overlay' });
     function dialogRequestClose(el, how) { return dialogGuard.requestClose(el, how || 'close'); }
 
     // ── Quick switcher: ⌘K on a Mac (Ctrl+K elsewhere) jumps to any agent's chat, like Slack's "Jump to…". ──

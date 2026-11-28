@@ -472,7 +472,6 @@ html[data-look="quiet"]:not(.mm-simple) {
   --status-info: #2F6EA8;
   --bk-modal-bk-info-border: rgba(47,110,168,0.35);
   --bk-modal-bk-restore-border: rgba(179,38,30,0.50);
-  --dream-modal-border: rgba(112,82,154,0.30);
   --gs-blocker-border: rgba(179,38,30,0.30);
   --gs-ok-border: rgba(42,114,74,0.30);
   --hub-update-card-border: rgba(63,107,77,0.55);
@@ -851,7 +850,6 @@ html[data-look="quiet"].mm-dark:not(.mm-simple) {
   --status-info: #6DB1DD;
   --bk-modal-bk-info-border: rgba(109,177,221,0.40);
   --bk-modal-bk-restore-border: rgba(239,127,114,0.55);
-  --dream-modal-border: rgba(188,162,221,0.35);
   --gs-blocker-border: rgba(239,127,114,0.35);
   --gs-ok-border: rgba(86,186,128,0.35);
   --hub-update-card-border: rgba(143,188,147,0.60);

@@ -97,7 +97,6 @@
       --bk-modal-bk-info-border: rgba(57,135,229,0.35);
       --bk-modal-bk-restore-border: rgba(231,76,60,0.5);
       --chat-view-btn-border: #d97757;
-      --dream-modal-border: rgba(138,120,255,0.3);
       --gs-blocker-border: rgba(255,76,76,0.3);
       --gs-ok-border: rgba(0,211,149,0.3);
       --hover-tint: rgba(255,255,255,0.05);
@@ -1152,7 +1151,7 @@
     #hub-toast.on { display: block; }
     @keyframes pulse { 0%,100% { opacity: 0.5; } 50% { opacity: 0.8; } }
 
-    /* A button in Settings that is working (Restart, Dream): dimmed and pulsing until it finishes */
+    /* A button in Settings that is working (Restart): dimmed and pulsing until it finishes */
     .st-test-btn.restarting { opacity: 0.5; pointer-events: none; animation: pulse 1s infinite; }
     /* A door row in Settings: the other page's name and what is on the other side, then Open */
     .st-door { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
@@ -2823,45 +2822,6 @@
       overflow-y: auto;
       opacity: 0.7;
     }
-    /* ── Dream Modal ── */
-    .dream-overlay {
-      position: fixed;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background: var(--overlay-bg);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 10000;
-      backdrop-filter: blur(4px);
-      animation: fadeIn 0.2s ease;
-    }
-    .dream-modal {
-      background: var(--bg-card);
-      border: 1px solid var(--dream-modal-border);
-      border-radius: 12px;
-      padding: 24px;
-      max-width: 540px;
-      width: 90%;
-      max-height: 80vh;
-      overflow-y: auto;
-    }
-    .dream-modal h3 { margin-bottom: 4px; font-size: 1.1rem; color: var(--text); }
-    .dream-modal .dream-subtitle { color: var(--text-dim); font-size: 0.78rem; margin-bottom: 16px; }
-    .dream-agent-row {
-      display: flex; align-items: center; gap: 8px;
-      padding: 6px 10px; margin-bottom: 4px;
-      background: var(--tint-faintest);
-      border: 1px solid var(--border);
-      border-radius: 6px; font-size: 0.82rem;
-    }
-    .dream-agent-row .dream-agent-name { flex: 1; font-weight: 500; }
-    .dream-agent-row .dream-agent-status { font-size: 0.75rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; }
-    .dream-agent-row .dream-agent-status.pending { color: var(--text-dim); }
-    .dream-agent-row .dream-agent-status.active { color: var(--accent); animation: pulse 1s infinite; }
-    .dream-agent-row .dream-agent-status.done { color: var(--success); }
-    .dream-agent-row .dream-agent-status.skipped { color: var(--text-dim); }
-    .dream-agent-row .dream-agent-status.error { color: var(--error); }
-    .dream-summary { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 0.82rem; color: var(--text-dim); }
 
     /* ── Git Sync Modal ── */
     /* ── Settings Modal ── */
