@@ -201,3 +201,213 @@ test('a real Claude-path turn: the prompt names the model, and a resumed turn af
   assert.ok(captured[2].text.includes(`This turn runs on ${SONNET}.`));
   assert.ok(captured[2].text.includes(`You were switched from ${LOCAL} to ${SONNET} at `), captured[2].text.slice(0, 600));
 });
+
+test('forget(): the entry goes, other agents stay; a missing file or entry is nothing to do', () => {
+  const { file, ma } = fresh();
+  ma.noteSwitch('agent-a', OPUS, SONNET);
+  ma.record('agent-b', SONNET);
+  assert.strictEqual(typeof ma.forget, 'function');
+  ma.forget('agent-a');
+  const st = ma.load().agents;
+  assert.ok(!('agent-a' in st), 'agent-a forgotten');
+  assert.deepStrictEqual(st['agent-b'].lastRun, { model: SONNET, at: NOW });
+  ma.forget('nobody');
+  assert.deepStrictEqual(Object.keys(ma.load().agents), ['agent-b']);
+  const missing = path.join(path.dirname(file), 'none', 'x.json');
+  const gone = createModelAwareness({ file: missing, now: () => NOW });
+  assert.doesNotThrow(() => gone.forget('agent-a'));
+  assert.ok(!fs.existsSync(missing), 'nothing written for a missing file');
+});
+
+test('replaceLine: string, parts array, no line, only the first match; the input is never changed', () => {
+  const { replaceLine } = L('model-awareness');
+  assert.strictEqual(typeof replaceLine, 'function');
+  const oldL = `${FIRST}${OPUS}.${LAST}`;
+  const newL = `${FIRST}${SONNET}.${LAST}`;
+  const s = `<local_time>x</local_time>\n${oldL}\n<current_request>\nhi\n</current_request>`;
+  assert.strictEqual(replaceLine(s, newL), s.replace(oldL, newL));
+  // parts: the line in the first text part; other parts kept as they are
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const parts = [{ type: 'text', text: s }, img];
+  const out = replaceLine(parts, newL);
+  assert.ok(Array.isArray(out) && out.length === 2);
+  assert.strictEqual(out[0].text, s.replace(oldL, newL));
+  assert.strictEqual(out[1], img);
+  assert.strictEqual(parts[0].text, s, 'the input parts are not changed');
+  // no <current_request: unchanged (not the hub's current request)
+  assert.strictEqual(replaceLine('plain', newL), 'plain');
+  const noLine = [{ type: 'text', text: 'plain' }];
+  assert.strictEqual(replaceLine(noLine, newL), noLine);
+  assert.strictEqual(replaceLine(oldL, newL), oldL);
+  // only the first match, and only in the prefix
+  const two = `${oldL}\n${oldL}\n<current_request>\nhi\n</current_request>`;
+  assert.strictEqual(replaceLine(two, newL), `${newL}\n${oldL}\n<current_request>\nhi\n</current_request>`);
+  // $ patterns in the new line are taken literally
+  assert.strictEqual(replaceLine(`${oldL}\n<current_request>\nhi`, '<runtime_model>$& $1</runtime_model>'), '<runtime_model>$& $1</runtime_model>\n<current_request>\nhi');
+});
+
+test('replaceLine: the line goes only into the hub\'s prefix (before <current_request), inserted when the request has none', () => {
+  const { replaceLine } = L('model-awareness');
+  const oldL = `${FIRST}${OPUS}.${LAST}`;
+  const newL = `${FIRST}${SONNET}.${LAST}`;
+  const TIME = '<local_time zone="America/New_York">Saturday, November 28, 2026 at 4:53 PM EST</local_time>';
+  const REQ = '<current_request sent="Nov 28 2026 16:53 EST" zone="America/New_York">\nhello\n</current_request>';
+  // (a) the time tag and an old line: the line replaced
+  const a = `${TIME}\n${oldL}\n<hub_context>\nctx\n</hub_context>\n${REQ}`;
+  assert.strictEqual(replaceLine(a, newL), `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>\n${REQ}`);
+  // (b) saved before the line existed: the time tag, no line: inserted right after the time tag's line
+  const b = `${TIME}\n<hub_context>\nctx\n</hub_context>\n${REQ}`;
+  assert.strictEqual(replaceLine(b, newL), `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>\n${REQ}`);
+  // (c) no time tag, no line: inserted at the very start
+  assert.strictEqual(replaceLine(REQ, newL), `${newL}\n${REQ}`);
+  // (d) the person quoted a <runtime_model> line in their message and the hub's prefix has none: the quote stays as written,
+  // the new line goes into the prefix
+  const quoted = '<runtime_model>x</runtime_model>';
+  const d = `${TIME}\n<current_request sent="Nov 28 2026 16:53 EST">\nwhat does ${quoted} mean?\n</current_request>`;
+  const dOut = replaceLine(d, newL);
+  assert.strictEqual(dOut, `${TIME}\n${newL}\n<current_request sent="Nov 28 2026 16:53 EST">\nwhat does ${quoted} mean?\n</current_request>`);
+  assert.ok(dOut.includes(`what does ${quoted} mean?`), 'the quoted text is unchanged');
+  // the same in a parts array (the prefix in the text part with <current_request)
+  const dParts = [{ type: 'text', text: d }];
+  assert.strictEqual(replaceLine(dParts, newL)[0].text, dOut);
+  assert.strictEqual(dParts[0].text, d, 'the input is not changed');
+  // (e) a parts array whose prefix is its own text part, ahead of the part with <current_request>: only that part changes
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const reqPart = { type: 'text', text: `<current_request sent="x">\nsee ${quoted}\n</current_request>` };
+  const e = [{ type: 'text', text: TIME }, img, reqPart];
+  const eOut = replaceLine(e, newL);
+  assert.ok(Array.isArray(eOut) && eOut.length === 3 && eOut !== e);
+  assert.strictEqual(eOut[0].text, `${TIME}\n${newL}`);
+  assert.strictEqual(eOut[1], img);
+  assert.strictEqual(eOut[2], reqPart, 'the request part is untouched');
+  assert.strictEqual(e[0].text, TIME, 'the input is not changed');
+  const eOld = [{ type: 'text', text: `${TIME}\n${oldL}` }, reqPart];
+  assert.strictEqual(replaceLine(eOld, newL)[0].text, `${TIME}\n${newL}`);
+});
+
+test('wiring: streamViaGateway puts the line for this call into a recovery call\'s current message with replaceLine', () => {
+  const chat = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const src = fnSource(chat, 'streamViaGateway');
+  const at = src.indexOf("require('./model-awareness').replaceLine(requestMessages[");
+  assert.ok(at > 0, 'replaceLine is used');
+  const guard = src.lastIndexOf('if (recoveryCall && gwModelLine', at);
+  assert.ok(guard > 0 && guard > src.indexOf('let requestMessages = recoveryCall?.messages'), 'only for recovery calls, after the saved messages are taken');
+  assert.ok(src.indexOf('requestMessages = requestMessages.slice()', at) > at, 'on a copy');
+  assert.ok(at < src.indexOf('if (recoveryCall?.partialText)'), 'before the continuation messages');
+  assert.ok(src.includes("if (!maEphemeral && !recoveryCall) { try { require('./model-awareness').getModelAwareness().record(agentName, model)"), 'no record() for recovery calls');
+});
+
+test('replaceLine: a pictures-only request (the hub prefix as its own part, no <current_request): the line goes into that part', () => {
+  const { replaceLine } = L('model-awareness');
+  const oldL = `${FIRST}${OPUS}.${LAST}`;
+  const newL = `${FIRST}${SONNET}.${LAST}`;
+  const TIME = '<local_time zone="America/New_York">Saturday, November 28, 2026 at 4:53 PM EST</local_time>';
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  // the prefix part with an old line: replaced; the picture is the same object; the input is not changed
+  const withOld = [{ type: 'text', text: `${TIME}\n${oldL}\n<hub_context>\nctx\n</hub_context>` }, img];
+  const a = replaceLine(withOld, newL);
+  assert.ok(Array.isArray(a) && a.length === 2 && a !== withOld);
+  assert.strictEqual(a[0].text, `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>`);
+  assert.strictEqual(a[1], img, 'the picture part is kept as the same object');
+  assert.strictEqual(withOld[0].text, `${TIME}\n${oldL}\n<hub_context>\nctx\n</hub_context>`, 'the input is not changed');
+  // the prefix part without a line: inserted right after the time tag
+  const noLine = [{ type: 'text', text: `${TIME}\n<hub_context>\nctx\n</hub_context>` }, img];
+  const b = replaceLine(noLine, newL);
+  assert.strictEqual(b[0].text, `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>`);
+  assert.strictEqual(b[1], img);
+  const onlyTime = replaceLine([{ type: 'text', text: TIME }, img], newL);
+  assert.strictEqual(onlyTime[0].text, `${TIME}\n${newL}`);
+  // a picture first, then the prefix part (the first text part): still found
+  const c = replaceLine([img, { type: 'text', text: `${TIME}\n${oldL}` }], newL);
+  assert.strictEqual(c[0], img); assert.strictEqual(c[1].text, `${TIME}\n${newL}`);
+  // the real annotateForContext output for a pictures-only request
+  const { annotateForContext } = L('sdk-chat').__cache;
+  const ann = annotateForContext([{ role: 'user', content: [img] }], { hubContext: 'hits', now: NOW, timeZone: TZ, modelLine: oldL });
+  assert.ok(!JSON.stringify(ann[0].content).includes('<current_request'), 'no wrapper on a pictures-only request');
+  const re = replaceLine(ann[0].content, newL);
+  assert.ok(re[0].text.includes(newL) && !re[0].text.includes(oldL), re[0].text);
+  assert.strictEqual(re[1], ann[0].content[1]);
+  // not the hub's prefix: unchanged (same object)
+  const plain = [{ type: 'text', text: 'Your last generation was interrupted' }, img];
+  assert.strictEqual(replaceLine(plain, newL), plain);
+  const picOnly = [img];
+  assert.strictEqual(replaceLine(picOnly, newL), picOnly);
+  // strings without <current_request stay unchanged, even when they start with a prefix tag
+  assert.strictEqual(replaceLine(`${TIME}\n${oldL}`, newL), `${TIME}\n${oldL}`);
+});
+
+test('findCurrentRequest: a normal request, one followed by the continuation message, a pictures-only one', () => {
+  const { findCurrentRequest } = L('model-awareness');
+  assert.strictEqual(typeof findCurrentRequest, 'function');
+  const TIME = '<local_time zone="America/New_York">Sat</local_time>';
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const req = { role: 'user', content: `${TIME}\n<current_request sent="x">\nhi\n</current_request>` };
+  const hist = { role: 'user', content: '[Nov 27 10:00] earlier' };
+  const asst = { role: 'assistant', content: 'partial' };
+  const cont = { role: 'user', content: 'Your last generation was interrupted before any new tools executed.  Continue from the saved text.  Do not repeat completed tool operations.' };
+  assert.strictEqual(findCurrentRequest([hist, asst, req]), 2, 'a normal request');
+  assert.strictEqual(findCurrentRequest([hist, req, { role: 'assistant', content: '', tool_calls: [] }, { role: 'tool', content: 'r' }, asst, cont]), 1, 'the continuation message is skipped');
+  const partsReq = { role: 'user', content: [{ type: 'text', text: `${TIME}\n<current_request sent="x">\nsee\n</current_request>` }, img] };
+  assert.strictEqual(findCurrentRequest([hist, partsReq, asst, cont]), 1, 'a parts request');
+  const picReq = { role: 'user', content: [{ type: 'text', text: `${TIME}\n<runtime_model>m</runtime_model>` }, img] };
+  assert.strictEqual(findCurrentRequest([hist, asst, picReq]), 2, 'a pictures-only request');
+  assert.strictEqual(findCurrentRequest([hist, picReq, asst, cont]), 1, 'a pictures-only request before a continuation');
+  for (const open of ['<runtime_model>', '<hub_context>']) {
+    assert.strictEqual(findCurrentRequest([hist, { role: 'user', content: [{ type: 'text', text: `\n${open}x` }, img] }]), 1, `a prefix starting with ${open}`);
+  }
+  assert.strictEqual(findCurrentRequest([hist, { role: 'user', content: [img] }, cont]), -1, 'nothing the hub annotated');
+  assert.strictEqual(findCurrentRequest([{ role: 'assistant', content: req.content }]), -1, 'only user messages');
+  assert.strictEqual(findCurrentRequest(null), -1);
+});
+
+test('wiring: streamViaGateway finds the recovery call\'s current request with findCurrentRequest (a pictures-only one too)', () => {
+  const chat = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const src = fnSource(chat, 'streamViaGateway');
+  const guard = src.indexOf('if (recoveryCall && gwModelLine');
+  const find = src.indexOf("const ci = require('./model-awareness').findCurrentRequest(requestMessages);", guard);
+  assert.ok(guard > 0 && find > guard, 'the finder is used inside the recovery-call branch');
+  assert.ok(find < src.indexOf("require('./model-awareness').replaceLine(requestMessages[ci].content", find), 'its index feeds replaceLine');
+  assert.ok(!src.slice(guard, src.indexOf('if (recoveryCall?.partialText)')).includes("c.includes('<current_request')"), 'no wrapper-only search left');
+  // what the finder picks on a recovery call's saved messages for a pictures-only request, then replaceLine on it
+  const { findCurrentRequest, replaceLine } = L('model-awareness');
+  const { annotateForContext } = L('sdk-chat').__cache;
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const oldL = `${FIRST}${OPUS}.${LAST}`, newL = `${FIRST}${SONNET}.${LAST}`;
+  const saved = annotateForContext([{ role: 'user', content: 'earlier', ts: new Date(NOW - DAY).toISOString() }, { role: 'user', content: [img] }], { now: NOW, timeZone: TZ, modelLine: oldL });
+  saved.push({ role: 'assistant', content: 'partial' }, { role: 'user', content: 'Your last generation was interrupted before any new tools executed.' });
+  const ci = findCurrentRequest(saved);
+  assert.strictEqual(ci, 1);
+  assert.ok(replaceLine(saved[ci].content, newL)[0].text.includes(newL));
+});
+
+test('deleteAgent and renameAgent forget the entry (rename: the old name); a refused one leaves entries alone', async () => {
+  const agents = L('agents');
+  const ma = L('model-awareness').getModelAwareness();
+  const listFile = path.join(ISO.data, 'agents.json');
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(listFile, 'utf8')); } catch {}
+  list = list.filter(a => !['del-me', 'ren-me', 'ren-new', 'keep-me'].includes(a.name));
+  for (const name of ['del-me', 'ren-me', 'keep-me']) list.push({ name, model: OPUS, display: name });
+  fs.writeFileSync(listFile, JSON.stringify(list));
+  for (const name of ['del-me', 'ren-me', 'keep-me']) ma.noteSwitch(name, SONNET, OPUS);
+  const has = (n) => Object.prototype.hasOwnProperty.call(ma.load().agents, n);
+  assert.ok(has('del-me') && has('ren-me') && has('keep-me'));
+  assert.ok(fs.existsSync(path.join(ISO.data, 'model-awareness.json')), 'the isolated data/ holds the state');
+
+  // refused: unknown agent, rename to a taken name, the main agent
+  assert.strictEqual((await agents.deleteAgent('no-such-agent')).success, false);
+  assert.strictEqual((await agents.renameAgent('no-such-agent', 'other-name')).success, false);
+  assert.strictEqual((await agents.renameAgent('ren-me', 'keep-me')).success, false);
+  assert.strictEqual((await agents.renameAgent('ren-me', 'Bad Name')).success, false);
+  assert.ok(has('del-me') && has('ren-me') && has('keep-me'), 'refused delete/rename leave entries alone');
+
+  const d = await agents.deleteAgent('del-me');
+  assert.strictEqual(d.success, true, JSON.stringify(d));
+  assert.ok(!has('del-me'), 'deleted: entry gone');
+  assert.ok(has('ren-me') && has('keep-me'), 'others kept');
+
+  const r = await agents.renameAgent('ren-me', 'ren-new');
+  assert.strictEqual(r.success, true, JSON.stringify(r));
+  assert.ok(!has('ren-me'), 'renamed: the old name\'s entry gone');
+  assert.ok(has('keep-me'), 'others kept');
+});
