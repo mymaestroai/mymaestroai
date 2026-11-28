@@ -1085,3 +1085,98 @@ test('server.js marks a member\'s own typed message (member_turn) on both chat r
   assert.match(server, /const memberTurnNow = \(\) => \{ const u = freshUser\(\); return sessionIsUser && !!u && !u\.disabled && !access\.isAdmin\(u\); \};/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8'), /body = \{ \.\.\.w\.body, owner_turn: ot, member_turn: mt \};/);
 });
+
+// ── review r3 fixes ───────────────────────────────────────────────────────────────────────
+
+test('an install without accounts: a requested push for onlyPerson owner reaches a device with no user and one with the legacy password identity; with accounts on, a no-user device is not the owner', async () => {
+  const mk = (hasAccounts) => {
+    const sent = [];
+    const { createPush } = L('push');
+    const push = createPush({
+      dir: tmpDir(), now: () => 1_000_000, log: () => {}, ownerOf: () => null, displayName: (a) => a, hasAccounts,
+      webpush: { generateVAPIDKeys: () => ({ publicKey: 'PUBKEY', privateKey: 'PRIVKEY' }) },
+      sender: async (sub, body) => { sent.push({ endpoint: sub.endpoint, ...JSON.parse(body) }); },
+    });
+    return { push, sent };
+  };
+  const ev = (over) => ({ type: 'for_owner', agent: 'zz_lead', reason: 'Task finished: X', turnId: 't-' + Math.random(), requested: true, ...over });
+  const NOUSER = { endpoint: 'https://push.example.test/send/nouser', keys: { p256dh: 'BPkeyN', auth: 'authN' } };
+  const LEGACY = { endpoint: 'https://push.example.test/send/legacy', keys: { p256dh: 'BPkeyL', auth: 'authL' } };
+  // no accounts, a device stored with no user
+  let r = mk(() => false);
+  r.push.subscribe(NOUSER, null, null);
+  r.push.onEvent(ev({ onlyPerson: 'owner' })); await flush();
+  assert.deepEqual(r.sent.map((s) => s.endpoint), [NOUSER.endpoint], 'no accounts: a device with no user is the owner\'s');
+  // no accounts, a device stored with the legacy identity (server.js: { id: 'legacy', role: 'admin' })
+  r = mk(() => false);
+  r.push.subscribe(LEGACY, null, { id: 'legacy', role: 'admin' });
+  r.push.onEvent(ev({ onlyPerson: 'owner' })); await flush();
+  assert.deepEqual(r.sent.map((s) => s.endpoint), [LEGACY.endpoint], 'no accounts: the legacy password sign-in device is the owner\'s');
+  // a requested notice without onlyPerson is as before
+  r = mk(() => false);
+  r.push.subscribe(LEGACY, null, { id: 'legacy', role: 'admin' });
+  r.push.onEvent(ev({})); await flush();
+  assert.equal(r.sent.length, 1);
+  // accounts on: nobody is 'owner'; a no-user device is not theirs and onlyPerson 'owner' reaches nothing
+  r = mk(() => true);
+  r.push.subscribe(NOUSER, null, null);
+  r.push.subscribe(LEGACY, null, { id: 'legacy', role: 'admin' });
+  r.push.onEvent(ev({ onlyPerson: 'owner' })); await flush();
+  assert.equal(r.sent.length, 0, 'accounts on: a no-user or legacy device is not the owner');
+  // accounts on: an account's own device still gets its own notice; and a failing hasAccounts is treated as accounts on
+  r = mk(() => { throw new Error('x'); });
+  r.push.subscribe(NOUSER, null, null);
+  r.push.onEvent(ev({ onlyPerson: 'owner' })); await flush();
+  assert.equal(r.sent.length, 0);
+  r = mk(() => true);
+  r.push.subscribe({ endpoint: 'https://push.example.test/send/acct', keys: { p256dh: 'BPkeyA', auth: 'authA' } }, null, { id: 'u_admin', role: 'admin' });
+  r.push.onEvent(ev({ onlyPerson: 'u_admin' })); await flush();
+  assert.equal(r.sent.length, 1);
+  // without accounts, an account person's id never matches a no-user device
+  r = mk(() => false);
+  r.push.subscribe(NOUSER, null, null);
+  r.push.onEvent(ev({ onlyPerson: 'u_admin' })); await flush();
+  assert.equal(r.sent.length, 0);
+});
+
+test('the singleton push is wired with the live hasUsers() for the accountless owner test', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'push.js'), 'utf8');
+  assert.match(src, /hasAccounts: \(\) => \{ try \{ return require\('\.\/auth'\)\.getAuth\(\)\.hasUsers\(\); \} catch \{ return true; \} \},/);
+  assert.match(src, /if \(only === 'owner'\) return noAccounts\(\) && \(!sub\.user \|\| String\(sub\.user\.id\) === 'legacy'\);/);
+  assert.match(src, /if \(String\(personId\) === 'owner' && !noAccounts\(\)\) return false;/);
+});
+
+test('the voice-call for_owner cue is only for the person who asked (onlyPerson), on both pages; without onlyPerson it cues as before; sw.js is v115', () => {
+  const root = path.join(__dirname, '..');
+  const mobile = fs.readFileSync(path.join(root, 'mobile.js'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  // run each handler's guard against a fake page
+  const guardOf = (src, startRe) => {
+    const i = src.search(startRe); assert.ok(i > 0, 'handler found');
+    const m = src.slice(i, i + 3000).match(/if \(ev\.onlyPerson\) \{.*\}\n/);
+    assert.ok(m, 'the onlyPerson guard is in the handler');
+    return m[0];
+  };
+  const mg = guardOf(mobile, /function voiceCallForOwner\(ev\)/);
+  const ag = guardOf(app, /case 'for_owner': \{/);
+  assert.ok(app.slice(app.search(/case 'for_owner': \{/)).indexOf(ag) < 800 && mobile.slice(mobile.search(/function voiceCallForOwner/)).indexOf(mg) < 800, 'right after the origin test, before any cue');
+  const cue = (guard, page, ev) => new Function('ev', 'window', 'hubMe', `${guard.replace(/typeof hubMe !== 'undefined' \? hubMe : null/, 'hubMe')} return 'cue';`)(ev, page.window, page.hubMe);
+  const pages = {
+    account: { window: { hubMe: { user: { id: 'u_a' }, accounts: true } }, hubMe: { user: { id: 'u_a' }, accounts: true } },
+    noAccounts: { window: { hubMe: { user: null, accounts: false } }, hubMe: { user: null, accounts: false } },
+    legacy: { window: { hubMe: { user: { id: 'legacy' }, accounts: false } }, hubMe: { user: { id: 'legacy' }, accounts: false } },
+    unknown: { window: { hubMe: null }, hubMe: null },
+  };
+  for (const [name, g] of [['mobile', mg], ['app', ag]]) {
+    assert.equal(cue(g, pages.account, { onlyPerson: 'u_b' }), undefined, `${name}: another person's report: no cue`);
+    assert.equal(cue(g, pages.account, { onlyPerson: 'u_a' }), 'cue', `${name}: the requester is cued`);
+    assert.equal(cue(g, pages.account, {}), 'cue', `${name}: no onlyPerson: cue as before`);
+    assert.equal(cue(g, pages.account, { onlyPerson: 'owner' }), undefined, `${name}: accounts on: nobody is owner`);
+    assert.equal(cue(g, pages.noAccounts, { onlyPerson: 'owner' }), 'cue', `${name}: no accounts: the page's person is owner`);
+    assert.equal(cue(g, pages.legacy, { onlyPerson: 'owner' }), 'cue', `${name}: legacy sign-in without accounts: owner`);
+    assert.equal(cue(g, pages.noAccounts, { onlyPerson: 'u_b' }), undefined, `${name}: no accounts: an account's report is not theirs`);
+    assert.equal(cue(g, pages.unknown, { onlyPerson: 'u_a' }), undefined, `${name}: an unknown person is not the requester`);
+    assert.equal(cue(g, pages.unknown, {}), 'cue', `${name}: unknown person, no onlyPerson: cue as before`);
+  }
+  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v115';/);
+});
