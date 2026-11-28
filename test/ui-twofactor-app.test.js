@@ -127,8 +127,8 @@ test('Simple mode does not hide the reminder bar on either page', () => {
   assert.ok(!/#mm-2fa-reminder[^{]*\{[^}]*display:\s*none/.test(index + mobileHtml));
 });
 
-test('sw.js is bumped to hub-mobile-v125', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v125';/);
+test('sw.js is bumped to hub-mobile-v126', () => {
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v126';/);
 });
 
 test('app.js and mobile.js decide the skip with hubTwoFactor.skipOutcome, ask for the password and send it when given', () => {
