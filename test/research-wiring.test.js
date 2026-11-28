@@ -195,7 +195,7 @@ test('the tool is on both tool lists, the guidance on every route, the person on
 });
 
 // ── review r1: approvals, the person of a typed turn, the card's answerer, the reminder on hub turns ──
-test('review r1: "No thanks" or any ambiguous typed text never approves a start; a later offer ends an earlier yes; the question must match', async () => {
+test('review r1: "No thanks" never approves a start; a typed answer approves only that question at quick level; a later offer ends an earlier yes; the question must match', async () => {
   const subs = ['a', 'b'];
   const T = load({ askAnswer: 'No thanks' });
   T.turn('sam-agent');
@@ -203,8 +203,14 @@ test('review r1: "No thanks" or any ambiguous typed text never approves a start;
   assert.match(await T.ctx.run('sam-agent', T.live, { action: 'start', question: 'Q?', sub_questions: subs }), /^Ask first/);
   const M = load({ askAnswer: 'maybe later' });
   M.turn('sam-agent');
-  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'offer', question: 'Q?' }), /^The person answered "maybe later"/);
-  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Q?', sub_questions: subs }), /^Ask first/);
+  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'offer', question: 'Q?' }), /^The person answered in their own words instead of choosing: "maybe later"/);
+  // a typed answer approves a start for that question, at quick level only
+  assert.doesNotMatch(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'thorough' }), /^Started/, 'thorough is refused');
+  assert.equal(M.started.length, 0);
+  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Other question?', sub_questions: subs, level: 'quick' }), /^Ask first/, 'another question');
+  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'quick' }), /^Started/);
+  assert.equal(M.started.length, 1);
+  assert.equal(M.started[0].startedBy, 'person');
   // a yes, then a second offer answered No: the earlier yes no longer counts
   const L = load({ askAnswer: 'Yes' });
   L.turn('sam-agent');
