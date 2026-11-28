@@ -25,11 +25,11 @@ test('run text: mixed kinds in order, words per kind, no from where none is know
   const r = run({ ts: '2026-11-24T07:02:00Z', turns: 6, kinds: [{ kind: 'consultation', from: 'Beacon', n: 2 }, { kind: 'hand_off', from: 'Maestro', n: 1 }, { kind: 'schedule', from: null, n: 3 }] });
   assert.strictEqual(V.chatViewRunText(r, fmt), '2 consultations from Beacon, 1 task from Maestro, 3 scheduled tasks · 7:02–8:17 AM');
   const j = run({ turns: 3, kinds: [{ kind: 'job_notice', from: null, n: 1 }, { kind: 'other', from: null, n: 2 }, { kind: 'consultation', from: null, n: 1 }] });
-  assert.match(V.chatViewRunText(j, fmt), /^1 job finished, 2 updates, 1 consultation · /);
+  assert.match(V.chatViewRunText(j, fmt), /^1 job result, 2 updates, 1 consultation · /);
   // a hand-off's report and a job report count as the server counts them
   assert.deepStrictEqual(V.chatViewRunKindOf({ kind: 'hand_off_report', from: 'Maestro' }), { kind: 'hand_off', from: 'Maestro' });
   assert.deepStrictEqual(V.chatViewRunKindOf({ kind: 'job_report' }), { kind: 'job_notice', from: null });
-  assert.match(V.chatViewRunText(run({ turns: 3, kinds: [{ kind: 'job_notice', from: null, n: 3 }] }), fmt), /^3 jobs finished · /);
+  assert.match(V.chatViewRunText(run({ turns: 3, kinds: [{ kind: 'job_notice', from: null, n: 3 }] }), fmt), /^3 job results · /);
   assert.match(V.chatViewRunText(run({ turns: 1, kinds: [{ kind: 'schedule', from: null, n: 1 }] }), fmt), /^1 scheduled task · /);
   assert.match(V.chatViewRunText(run({ turns: 1, kinds: [{ kind: 'weird', from: 'x', n: 1 }] }), fmt), /^1 update · /, 'an unknown kind reads as an update');
 });
@@ -95,9 +95,9 @@ test('the helper block, with the run helpers, is byte-identical in lib, app.js a
 test('r2 R5: the line says what the cards say: consultation(s) from X, task(s) from X, scheduled task(s), job(s) finished, update(s)', () => {
   assert.strictEqual(V.chatViewRunText(run({ ts: '2026-11-24T08:09:00Z', last_ts: '2026-11-24T08:17:00Z', turns: 4, kinds: [{ kind: 'consultation', from: 'scout', n: 4 }] }), fmt), '4 consultations from scout · 8:09–8:17 AM');
   assert.strictEqual(V.chatViewRunText(run({ ts: '2026-11-24T08:55:00Z', last_ts: '2026-11-24T08:59:00Z', turns: 6, kinds: [{ kind: 'consultation', from: 'scout', n: 2 }, { kind: 'schedule', from: null, n: 3 }, { kind: 'job_notice', from: null, n: 1 }] }), fmt),
-    '2 consultations from scout, 3 scheduled tasks, 1 job finished · 8:55–8:59 AM');
+    '2 consultations from scout, 3 scheduled tasks, 1 job result · 8:55–8:59 AM');
   assert.strictEqual(V.chatViewRunText(run({ ts: '2026-11-24T09:01:00Z', last_ts: '2026-11-24T09:01:00Z', turns: 1, kinds: [{ kind: 'hand_off', from: 'maestro', n: 1 }] }), fmt), '1 task from maestro · 9:01 AM');
-  assert.match(V.chatViewRunText(run({ turns: 2, kinds: [{ kind: 'hand_off', from: 'maestro', n: 2 }, { kind: 'schedule', from: null, n: 1 }, { kind: 'job_notice', from: null, n: 2 }, { kind: 'other', from: null, n: 1 }] }), fmt), /^2 tasks from maestro, 1 scheduled task, 2 jobs finished, 1 update · /);
+  assert.match(V.chatViewRunText(run({ turns: 2, kinds: [{ kind: 'hand_off', from: 'maestro', n: 2 }, { kind: 'schedule', from: null, n: 1 }, { kind: 'job_notice', from: null, n: 2 }, { kind: 'other', from: null, n: 1 }] }), fmt), /^2 tasks from maestro, 1 scheduled task, 2 job results, 1 update · /);
 });
 
 test('r2 R6: chatViewRunParts gives the kinds and the time range apart; chatViewRunText is both joined', () => {

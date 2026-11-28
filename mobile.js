@@ -3856,7 +3856,7 @@ const CHAT_VIEW_RUN_WORDS = {
   consultation: ['consultation', 'consultations', true],
   hand_off: ['task', 'tasks', true],   // the words of the cards: "Consultation from X", "Task from X", "Scheduled task", "Job finished", update
   schedule: ['scheduled task', 'scheduled tasks', false],
-  job_notice: ['job finished', 'jobs finished', false],
+  job_notice: ['job result', 'job results', false],   // true for a job that finished, stopped or failed (the card inside says which)
   other: ['update', 'updates', false],
 };
 // The kind and sender of a turn the hub started, as a run counts it (origin from turn_start or a saved entry).
@@ -4060,7 +4060,7 @@ function autoWorkOf(entry) {
 function autoSummaryOf(cards) {
   const n = (cards || []).length;
   const workOf = (c) => c.work || (c.kind === 'consultation' ? 'consultation' : c.kind === 'schedule' ? 'schedule' : 'update');
-  const words = [['consultation', 'consultation', 'consultations'], ['task', 'task', 'tasks'], ['schedule', 'scheduled task', 'scheduled tasks'], ['job', 'job finished', 'jobs finished'], ['update', 'update', 'updates']];
+  const words = [['consultation', 'consultation', 'consultations'], ['task', 'task', 'tasks'], ['schedule', 'scheduled task', 'scheduled tasks'], ['job', 'job result', 'job results'], ['update', 'update', 'updates']];
   const parts = [];
   for (const [w, one, many] of words) {
     const c = cards.filter((x) => workOf(x) === w).length;
