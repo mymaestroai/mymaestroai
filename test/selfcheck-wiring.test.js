@@ -326,7 +326,7 @@ test('tools: the disallow list for the Claude client and the hands server leave 
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /twVirtual && twVirtual\.selfCheck === true\) for \(const t of temporalWorkers\.selfCheckSdkDisallowed\(\)\) if \(!blockedTools\.includes\(t\)\) blockedTools\.push\(t\)/);
   assert.match(src, /queryOptions\.disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), \.\.\.blockedTools\]\)\]/);
-  assert.match(src, /buildHandsMcpServer\(sdk, hands\.tools, \{ blocked: blockedTools/);
+  assert.match(src, /buildHandsMcpServer\(sdk, hands\.tools, { blocked: clientSearch \? \[\.\.\.blockedTools, 'WebSearch'\] : blockedTools/);   // member-web-2: the hub's WebSearch is left out when the client's own is kept
   // ...and the client's built-in set itself is exactly the six (ToolSearch alone on hub hands), so a preset tool the
   // disallow list doesn't name can't reach a check agent
   assert.match(src, /twVirtual && twVirtual\.selfCheck === true\) queryOptions\.tools = hubHands \? \['ToolSearch'\] : \[\.\.\.temporalWorkers\.SELFCHECK_TOOLS\]/);
