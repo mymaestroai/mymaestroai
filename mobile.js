@@ -1785,11 +1785,24 @@ function paintPlan() {
 // update have finished, so a later choice always wins.
 // q.pending counts the changes queued and not yet settled (success or failure) and q.target is the latest one queued: a send
 // made meanwhile waits for them (waitForModelChange), so it runs on the model the person just picked, not the old one.
-const modelChanges = {};   // agent -> { seq, chain, pending, target }
+// q.holds are changes still in preparation before they are queued (the OpenRouter sheet's test and list update,
+// holdModelChange): they count as pending too, so a send made during that test waits as well.
+const modelChanges = {};   // agent -> { seq, chain, pending, target, holds }
 function reserveModelChange(name) {
-  const q = modelChanges[name] || (modelChanges[name] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null });
+  const q = modelChanges[name] || (modelChanges[name] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null, holds: new Set() });
   const seq = ++q.seq;
   return { q, stale: () => seq !== q.seq };
+}
+// A change being prepared from the moment it is chosen: q.target is the choice, and a send waits until the returned
+// release function is called (idempotent). The caller releases it in a finally that covers every way out.
+function holdModelChange(name, target) {
+  const q = modelChanges[name] || (modelChanges[name] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null, holds: new Set() });
+  if (!q.holds) q.holds = new Set();
+  q.target = target;
+  let done = null; const hold = new Promise(res => { done = res; });
+  q.holds.add(hold);
+  let released = false;
+  return () => { if (released) return; released = true; q.holds.delete(hold); done(); };
 }
 function queueModelChange(name, choice, opts = {}, slot = null) {
   if (!name || !choice) return Promise.resolve(false);
@@ -1800,11 +1813,16 @@ function queueModelChange(name, choice, opts = {}, slot = null) {
   s.q.chain = run.catch(() => {});
   return run;
 }
-function modelChangePending(name) { const q = modelChanges[name]; return !!(q && q.pending > 0); }
-// Resolves once no change for the agent is queued or running (a change queued meanwhile is waited for too); never rejects.
+function modelChangePending(name) { const q = modelChanges[name]; return !!(q && (q.pending > 0 || (q.holds && q.holds.size > 0))); }
+// Resolves once no change for the agent is queued, running or held in preparation (a change queued or held meanwhile is
+// waited for too); never rejects.
 async function modelChangeSettled(name) {
   const q = modelChanges[name];
-  while (q && q.pending > 0) { try { await q.chain; } catch { /* the chain never rejects */ } }
+  while (q && (q.pending > 0 || (q.holds && q.holds.size > 0))) {
+    const waits = [...(q.holds || [])];
+    if (q.pending > 0) waits.push(q.chain);
+    try { await Promise.race(waits); } catch { /* the chain and the holds never reject */ }
+  }
 }
 async function setAgentAuto(name, on) {   // the agent's Auto setting, as the agent settings page sets it (admins only)
   const r = await api(`/api/agents/${encodeURIComponent(name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoModel: on }) });
@@ -1974,30 +1992,35 @@ async function onOrSheetClick(e) {
   const id = btn.dataset.id; const model = `openrouter/${id}`;
   if (!a) return;
   const slot = reserveModelChange(name);   // its place in the line is now, before the test
-  if (model === a.model) { sheet.close(); await queueModelChange(name, model, { tested: true }, slot); return; }   // its own model: leaves Auto (judged in line, after earlier changes)
-  const v = orSheetView ? orSheetView.view : {};
-  btn.disabled = true; $('ors-msg').textContent = `Testing ${id}…`;
-  const passed = await testBeforeSwitch(model);
-  if (slot.stale()) { btn.disabled = false; sheet.close(); return; }   // another choice was made meanwhile: it wins
-  if (!passed) { btn.disabled = false; $('ors-msg').textContent = `Not switched: ${a.display || name} stays on ${shortModel(a.model)}.`; return; }
-  $('ors-msg').textContent = `Switching ${a.display || name} to ${id}…`;
-  let note = '';
-  if (!(v.chosen || []).includes(id)) {   // add it to the offer first, so the picker lists it from now on
-    note = '. It could not be added to the OpenRouter list';
-    try {
-      if (slot.stale()) throw new Error('superseded');
-      const r = await api('/api/openrouter', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ models: orOfferWith(v.chosen, id) }) });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok && d.ok !== false) { orSheetView = { at: Date.now(), view: d }; if ((d.chosen || []).includes(id)) note = ''; }
-    } catch { /* the note says so */ }
-    _modelListCache = null;
-  }
-  let failed = '';
-  const ok = await queueModelChange(name, model, { tested: true, note, say: (t) => { failed = t; } }, slot);
-  if (!ok && failed) { btn.disabled = false; $('ors-msg').textContent = failed; return; }
-  sheet.close();
-  if (failed) toast(failed);   // switched, but Auto could not be turned off
-  if (current === name) fillModelPick();
+  // A send made from now on waits for this choice, the test and list update included (not only once it is queued). Every
+  // way out below releases it in the finally; queueModelChange raises the pending count before that, so there is no gap.
+  const release = holdModelChange(name, model);
+  try {
+    if (model === a.model) { sheet.close(); await queueModelChange(name, model, { tested: true }, slot); return; }   // its own model: leaves Auto (judged in line, after earlier changes)
+    const v = orSheetView ? orSheetView.view : {};
+    btn.disabled = true; $('ors-msg').textContent = `Testing ${id}…`;
+    const passed = await testBeforeSwitch(model);
+    if (slot.stale()) { btn.disabled = false; sheet.close(); return; }   // another choice was made meanwhile: it wins
+    if (!passed) { btn.disabled = false; $('ors-msg').textContent = `Not switched: ${a.display || name} stays on ${shortModel(a.model)}.`; return; }   // a send waiting on it is not sent (not saved)
+    $('ors-msg').textContent = `Switching ${a.display || name} to ${id}…`;
+    let note = '';
+    if (!(v.chosen || []).includes(id)) {   // add it to the offer first, so the picker lists it from now on
+      note = '. It could not be added to the OpenRouter list';
+      try {
+        if (slot.stale()) throw new Error('superseded');
+        const r = await api('/api/openrouter', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ models: orOfferWith(v.chosen, id) }) });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok && d.ok !== false) { orSheetView = { at: Date.now(), view: d }; if ((d.chosen || []).includes(id)) note = ''; }
+      } catch { /* the note says so */ }
+      _modelListCache = null;
+    }
+    let failed = '';
+    const ok = await queueModelChange(name, model, { tested: true, note, say: (t) => { failed = t; } }, slot);
+    if (!ok && failed) { btn.disabled = false; $('ors-msg').textContent = failed; return; }
+    sheet.close();
+    if (failed) toast(failed);   // switched, but Auto could not be turned off
+    if (current === name) fillModelPick();
+  } finally { release(); }
 }
 
 function displayName(name) {
@@ -10716,9 +10739,11 @@ async function waitForPreparingImages() {
 }
 // A model change for this agent is still being tested or saved (the picker shows the new model already): the send waits until the
 // hub has it, so the message runs on that model. Same lock as the picture wait; a chat switch lets go at once (the caller sees draftGen).
-// After the wait the send goes on whatever model the hub now has (a refused or declined change leaves the old one).
+// Returns 'go' (no change pending, or the latest choice is now saved), 'away' (the person switched chats: the caller says so) or
+// 'unsaved': the latest choice was refused or declined, so the hub still has the old model. Then nothing is sent, the composer
+// (text and pictures, not read yet) stays as it is and a toast says so; a send after that, with no change pending, goes on the old model.
 async function waitForModelChange(agent) {
-  if (!modelChangePending(agent)) return true;
+  if (!modelChangePending(agent)) return 'go';
   const box = $('msg-input');
   const btn = $('send-btn');
   const boxWas = box ? box.readOnly : false;
@@ -10742,7 +10767,17 @@ async function waitForModelChange(agent) {
     const t = $('toast');
     if (t && t.textContent === note) { clearTimeout(toast.timer); t.classList.remove('on'); }   // a notice the change showed meanwhile stays
   }
-  return !switched;   // false: the caller says "Not sent: you switched chats."
+  if (switched) return 'away';   // the caller says "Not sent: you switched chats."
+  // Compared with the latest choice (q.target, read only now that this wait has waited) and the agent record that
+  // applyModelChange's finally reloaded from the hub (loadAgents: model, autoModel).
+  const latest = (modelChanges[agent] || {}).target;
+  const a = agentByName(agent);
+  const saved = !!a && (latest === AUTO_PICK ? !!a.autoModel : a.model === latest);
+  if (saved || latest == null) return 'go';
+  const cur = shortModel(a && a.model) || 'its current model';
+  const want = latest === AUTO_PICK ? 'Auto' : shortModel(latest);
+  toast(`Not sent: ${displayName(agent)} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`, 8000);
+  return 'unsaved';
 }
 
 function addImageFile(file) {
@@ -13959,7 +13994,7 @@ async function sendMessage(fallback) {
     const gen = draftGen;   // this send belongs to the draft it started in
     const ready = await waitForModelChange(agent);
     if (draftGen !== gen) { toast('Not sent: you switched chats.'); return; }   // checked first: a switch also ends the wait early
-    if (!ready) return;
+    if (ready !== 'go') return;   // a refused or declined switch: nothing sent, the composer stays (waitForModelChange said so)
   }
   // While the agent is busy (a turn this phone is streaming or one started elsewhere) the
   // composer interjects into that turn; Stop is in the header.
