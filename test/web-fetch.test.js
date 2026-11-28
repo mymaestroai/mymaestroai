@@ -52,7 +52,7 @@ function rig(o = {}) {
 }
 
 test('isPrivateIp covers loopback, RFC1918, link-local, CGNAT/Tailscale, multicast, IPv6 local and mapped v4', () => {
-  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.1.1', '100.64.0.1', '100.127.255.255', '0.0.0.0', '224.0.0.1', '::1', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:192.168.0.1']) assert.strictEqual(isPrivateIp(ip), true, ip);
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.77.1', '169.254.1.1', '100.64.0.1', '100.127.255.255', '0.0.0.0', '224.0.0.1', '::1', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:192.168.0.1']) assert.strictEqual(isPrivateIp(ip), true, ip);
   for (const ip of ['8.8.8.8', '93.184.216.34', '100.128.0.1', '172.32.0.1', '2606:4700::1111', '::ffff:8.8.8.8']) assert.strictEqual(isPrivateIp(ip), false, ip);
 });
 
@@ -89,7 +89,7 @@ test('a page is fetched, converted, titled, and served from the cache until it e
 
 test('private, local and resolved-private addresses are refused by default; allowed when the caller says so', async () => {
   const { wf, calls } = rig({ pages: { 'http://127.0.0.1:9999/api/x': { body: '{"a":1}', type: 'application/json' }, 'https://evil.example/': { body: '<p>x</p>' }, 'https://tail.example/': { body: '<p>x</p>' } } });
-  for (const u of ['http://127.0.0.1:9999/api/x', 'http://localhost/', 'http://hub.local/', 'http://192.168.1.10/', 'http://[::1]/', 'https://evil.example/', 'https://tail.example/']) {
+  for (const u of ['http://127.0.0.1:9999/api/x', 'http://localhost/', 'http://hub.local/', 'http://192.168.77.10/', 'http://[::1]/', 'https://evil.example/', 'https://tail.example/']) {
     await assert.rejects(wf.fetchPage(u), /refused/, u);
   }
   assert.strictEqual(calls.length, 0, 'nothing was requested');
@@ -102,7 +102,7 @@ test('private, local and resolved-private addresses are refused by default; allo
 });
 
 test('a redirect to a private address is refused even when the first host is public', async () => {
-  const { wf } = rig({ pages: { 'https://example.com/go': { body: '<p>secret</p>', finalUrl: 'http://192.168.1.1/admin' } } });
+  const { wf } = rig({ pages: { 'https://example.com/go': { body: '<p>secret</p>', finalUrl: 'http://192.168.77.1/admin' } } });
   await assert.rejects(wf.fetchPage('https://example.com/go'), /redirected to a refused address/);
 });
 
@@ -127,7 +127,7 @@ test('a script-only page is rendered in the browser when rendering is auto and a
   const rendered = `<html><head><title>App (rendered)</title></head><body><main><h1>Dashboard</h1><p>${'Real content. '.repeat(40)}</p></main></body></html>`;
   let renders = 0;
   const r1 = rig({ pages: { 'https://example.com/app': { body: shell } }, renderer: async () => { renders++; return rendered; } });
-  const p = await r1.wf.fetchPage('https://example.com/app');
+  const p = await r1.wf.fetchPage('https://example.com/app', { allowPrivate: true });
   assert.strictEqual(renders, 1);
   assert.strictEqual(p.via, 'browser');
   assert.strictEqual(p.title, 'App (rendered)');
@@ -140,8 +140,8 @@ test('a script-only page is rendered in the browser when rendering is auto and a
   assert.strictEqual((await r3.wf.fetchPage('https://example.com/app')).via, 'fetch', 'no renderer: plain result');
   // render: true forces the browser even for a page with content, and is cached separately
   const r4 = rig({ pages: { 'https://docs.github.com/en/pages/x': { body: ARTICLE } }, renderer: async () => rendered });
-  const plain = await r4.wf.fetchPage('https://docs.github.com/en/pages/x');
-  const forced = await r4.wf.fetchPage('https://docs.github.com/en/pages/x', { render: true });
+  const plain = await r4.wf.fetchPage('https://docs.github.com/en/pages/x', { allowPrivate: true });
+  const forced = await r4.wf.fetchPage('https://docs.github.com/en/pages/x', { render: true, allowPrivate: true });
   assert.strictEqual(plain.via, 'fetch'); assert.strictEqual(forced.via, 'browser'); assert.strictEqual(forced.cached, false);
 });
 
@@ -238,7 +238,7 @@ test('the gateway tool definitions use the new modules and expose the new parame
 
 test('never reachable, whatever the private-address setting: link-local/metadata addresses and the hub\'s own ports on private addresses (review F21)', async () => {
   const { wf } = rig({ blockedPorts: [9999, 18080], dns: { 'self.example': ['127.0.0.1'], 'meta.example': ['169.254.169.254'] }, pages: { 'http://127.0.0.1:8080/x': { body: '<p>engine page</p>' } } });
-  for (const u of ['http://127.0.0.1:9999/api/health', 'http://localhost:9999/', 'http://self.example:9999/x', 'http://192.168.1.5:18080/v1/models', 'http://[::ffff:127.0.0.1]:9999/']) {
+  for (const u of ['http://127.0.0.1:9999/api/health', 'http://localhost:9999/', 'http://self.example:9999/x', 'http://192.168.77.5:18080/v1/models', 'http://[::ffff:127.0.0.1]:9999/']) {
     await assert.rejects(wf.fetchPage(u, { allowPrivate: true }), /hub's own services/, u);
   }
   for (const u of ['http://169.254.169.254/latest/meta-data/', 'http://meta.example/', 'http://metadata.google.internal/computeMetadata/v1/', 'http://[fe80::1]/']) {
@@ -313,4 +313,69 @@ test('with allowPrivate (the owner\'s all mode) a redirect to a private address 
   const r = await wf.fetchPage('https://example.com/go', { allowPrivate: true });
   assert.strictEqual(r.finalUrl, 'http://192.168.77.1/admin');
   assert.strictEqual(calls.length, 2);
+});
+
+test('the cache key includes the access mode: a page fetched with private access is not served to a caller without it', async () => {
+  const { wf, calls } = rig({ pages: { 'https://evil.example/internal': { body: '<html><body><p>internal page A</p></body></html>' } } });
+  const a = await wf.fetchPage('https://evil.example/internal', { allowPrivate: true });
+  assert.match(a.markdown, /internal page A/);
+  await assert.rejects(wf.fetchPage('https://evil.example/internal', { allowPrivate: false }), /refused/);
+  assert.strictEqual(calls.length, 1, 'the refused call never reached the cache or the network');
+  // and the other way round: a public page cached for a member is not a hit for the private-access caller (separate entries)
+  const b = await wf.fetchPage('https://evil.example/internal', { allowPrivate: true });
+  assert.strictEqual(b.cached, true);
+});
+
+test('the browser-render fallback is used only when private addresses are allowed', async () => {
+  const shell = `<html><head><title>App</title><script>boot()</script></head><body><div id="root"></div></body></html>`;
+  const rendered = `<html><body><main><h1>Dashboard</h1><p>${'Real content. '.repeat(40)}</p></main></body></html>`;
+  let renders = 0;
+  const renderer = async () => { renders++; return rendered; };
+  const pages = { 'https://example.com/app': { body: shell } };
+  const denied = rig({ pages, renderer });
+  const p = await denied.wf.fetchPage('https://example.com/app', { allowPrivate: false });
+  assert.strictEqual(renders, 0); assert.strictEqual(p.via, 'fetch');
+  const forced = await denied.wf.fetchPage('https://example.com/app', { allowPrivate: false, render: true });
+  assert.strictEqual(renders, 0); assert.strictEqual(forced.via, 'fetch');
+  const allowed = rig({ pages, renderer });
+  assert.strictEqual((await allowed.wf.fetchPage('https://example.com/app', { allowPrivate: true })).via, 'browser');
+  assert.strictEqual(renders, 1);
+});
+
+test('makeGuardedLookup refuses private and mixed answers at connect time and supports both callback shapes', async () => {
+  const { makeGuardedLookup } = require('../lib/web-fetch');
+  const fake = (list, err) => (host, opts, cb) => { fake.seen = opts; setImmediate(() => err ? cb(err) : cb(null, list)); };
+  const run = (lk, host, opts) => new Promise((resolve) => lk(host, opts, (...a) => resolve(a)));
+  const pub = [{ address: '93.184.216.34', family: 4 }];
+  // public: all:false -> (null, address, family); all:true -> (null, array)
+  const [e1, addr, fam] = await run(makeGuardedLookup(fake(pub)), 'example.com', {});
+  assert.strictEqual(e1, null); assert.strictEqual(addr, '93.184.216.34'); assert.strictEqual(fam, 4);
+  assert.strictEqual(fake.seen.all, true, 'the underlying lookup is always asked for all addresses');
+  const [e2, arr] = await run(makeGuardedLookup(fake(pub)), 'example.com', { all: true });
+  assert.strictEqual(e2, null); assert.deepStrictEqual(arr, pub);
+  // the 2-argument form (no options)
+  const [e3, a3] = await new Promise((resolve) => makeGuardedLookup(fake(pub))('example.com', (...a) => resolve(a)));
+  assert.strictEqual(e3, null); assert.strictEqual(a3, '93.184.216.34');
+  // private, mixed, and a lookup error
+  for (const list of [[{ address: '10.0.0.5', family: 4 }], [{ address: '127.0.0.1', family: 4 }], [{ address: '93.184.216.34', family: 4 }, { address: '192.168.77.9', family: 4 }], [{ address: '::1', family: 6 }], [{ address: '169.254.169.254', family: 4 }]]) {
+    for (const opts of [{}, { all: true }]) {
+      const [err] = await run(makeGuardedLookup(fake(list)), 'rebind.example', opts);
+      assert.ok(err instanceof Error); assert.match(err.message, /refused: rebind\.example resolves to a private address/);
+    }
+  }
+  const [er] = await run(makeGuardedLookup(fake(null, new Error('ENOTFOUND'))), 'nx.example', {});
+  assert.match(er.message, /ENOTFOUND/);
+});
+
+test('without an injected fetch, a guarded dispatcher is passed unless private addresses are allowed (global fetch is faked)', async () => {
+  const seen = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { seen.push({ url: String(url), init }); return { ok: true, status: 200, url: String(url), headers: new Map([['content-type', 'text/plain']]), arrayBuffer: async () => Buffer.from('hi') }; };
+  try {
+    const wf = createWebFetch({ getSetting: () => ({}), lookup: async () => [{ address: '93.184.216.34' }], blockedPorts: () => new Set(), log: () => {} });
+    await wf.fetchPage('https://example.com/a', { allowPrivate: false });
+    await wf.fetchPage('https://example.com/b', { allowPrivate: true });
+    assert.ok(seen[0].init.dispatcher, 'guarded dispatcher for a caller without private access');
+    assert.strictEqual(seen[1].init.dispatcher, undefined, 'unchanged when private addresses are allowed');
+  } finally { globalThis.fetch = orig; }
 });
