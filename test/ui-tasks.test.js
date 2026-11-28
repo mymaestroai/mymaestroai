@@ -329,7 +329,9 @@ test('desktop: the Tasks panel sits beside the chat (class + width set on open, 
   const app = read('app.js');
   const html = read('index.html');
   const fn = app.slice(app.indexOf('let tasksDockWatch'), app.indexOf('async function openSchedulePanel'));
-  assert.match(fn, /classList\.add\('tasks-docked'\)/, 'the narrowing class goes on when the panel opens');
+  assert.match(fn, /classList\.toggle\('tasks-docked', window\.innerWidth - left - w >= TASKS_MIN_CHAT\)/, 'the chat narrows when the panel opens, only while it keeps 480 px');
+  assert.match(fn, /window\.addEventListener\('resize', size\)/, 'a resize docks or overlays again');
+  assert.match(fn, /window\.removeEventListener\('resize', tasksDockWatch\.size\)/, 'and the listener goes on close');
   assert.match(fn, /--tasks-w/, 'the width variable follows the panel');
   assert.match(fn, /__dialogClose = .*tasksUndock\(\)/, 'Close, Escape and the backdrop (dialogGuard) clear it');
   assert.match(fn, /MutationObserver/, 'another docked panel replacing this one (gsModal removes it) clears it too');

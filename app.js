@@ -2710,7 +2710,7 @@
     // and, for another docked panel replacing this one (gsModal removes the old overlay without asking it), a MutationObserver on <body>.
     let tasksDockWatch = null;
     function tasksUndock() {
-      if (tasksDockWatch) { try { tasksDockWatch.mo.disconnect(); tasksDockWatch.ro && tasksDockWatch.ro.disconnect(); } catch { /* already gone */ } tasksDockWatch = null; }
+      if (tasksDockWatch) { try { tasksDockWatch.mo.disconnect(); tasksDockWatch.ro && tasksDockWatch.ro.disconnect(); window.removeEventListener('resize', tasksDockWatch.size); } catch { /* already gone */ } tasksDockWatch = null; }
       document.documentElement.classList.remove('tasks-docked');
       document.documentElement.style.removeProperty('--tasks-w');
     }
@@ -2721,14 +2721,22 @@
       overlay.classList.add('tasks-dock');
       panel.style.removeProperty('--gs-dock-width');   // the Tasks panel starts at its own width, not the last docked panel's
       const root = document.documentElement;
-      const size = () => root.style.setProperty('--tasks-w', Math.round(panel.getBoundingClientRect().width) + 'px');
-      root.classList.add('tasks-docked');
+      // the chat narrows only while it keeps at least 480 px beside the sidebar and the panel; with less room the panel lies over it
+      const TASKS_MIN_CHAT = 480;
+      const size = () => {
+        const w = Math.round(panel.getBoundingClientRect().width);
+        root.style.setProperty('--tasks-w', w + 'px');
+        const main = document.querySelector('.main');
+        const left = main ? Math.max(0, Math.round(main.getBoundingClientRect().left)) : 0;
+        root.classList.toggle('tasks-docked', window.innerWidth - left - w >= TASKS_MIN_CHAT);
+      };
       size();
       const mo = new MutationObserver(() => { if (!overlay.isConnected) { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); } });
       mo.observe(document.body, { childList: true });
       const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : null;
       if (ro) ro.observe(panel);
-      tasksDockWatch = { mo, ro };
+      window.addEventListener('resize', size);   // a narrower window or a wider sidebar: dock or lie over again
+      tasksDockWatch = { mo, ro, size };
     }
     function openTasksPanel() {
       if (typeof TasksView === 'undefined') return;
