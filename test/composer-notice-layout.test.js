@@ -65,3 +65,37 @@ test('the long-chat select shrinks inside its column', () => {
 test('the backup password hint starts where the fields start', () => {
   assert.match(html, /html:not\(\.mm-settings-only\) \.st-modal:has\(\.st-panes\) \.bk-body > \.st-hint\s*\{\s*margin-left:\s*208px/);
 });
+
+// A stub page: composers with rectangles, the card's style, window sizes. placeTeamCard reads the globals.
+function withPage(composers, run) {
+  const saved = { document: global.document, window: global.window };
+  const rect = (top, height) => ({ getBoundingClientRect: () => ({ top, height }) });
+  const els = composers.map(([id, top, height]) => Object.assign(rect(top, height), { id }));
+  global.document = {
+    getElementById: (id) => els.find((e) => e.id === id) || null,
+    querySelectorAll: (sel) => (sel === '.input-area' ? els.filter((e) => e.id !== 'composer') : []),
+    documentElement: { style: { getPropertyValue: () => '' } },
+  };
+  global.window = { innerHeight: 900, visualViewport: null };
+  const card = { style: {} };
+  const prev = TC.state.card;
+  TC.state.card = card;
+  try { TC.placeTeamCard(); return run(card, els); } finally { TC.state.card = prev; global.document = saved.document; global.window = saved.window; }
+}
+
+test('placement: with several drawn composers the card sits above the highest one (none is covered)', () => {
+  withPage([['a', 700, 80], ['b', 640, 140], ['c', 0, 0]], (card) => {
+    assert.strictEqual(card.style.bottom, (900 - 640 + 12) + 'px');
+  });
+});
+
+test('placement: too little room above the message box hides the card until there is room again', () => {
+  withPage([['composer', 100, 60]], (card) => { assert.strictEqual(card.style.visibility, 'hidden'); });
+  withPage([['composer', 700, 60]], (card) => { assert.strictEqual(card.style.visibility, ''); });
+});
+
+test('placement: the card is placed again while open (a screen change or a growing box resizes no window), and the timer stops on close', () => {
+  const watch = cardSrc.slice(cardSrc.indexOf('function watchPlace'), cardSrc.indexOf('function close'));
+  assert.match(watch, /const tick = setInterval\(on, \d+\)/);
+  assert.match(watch, /clearInterval\(tick\)/);
+});
