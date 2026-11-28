@@ -395,10 +395,8 @@ test('source pin: no mailbox replies into a compression turn; every stream path 
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
   const i = src.indexOf('takeMailbox(agent)');
   assert.ok(i > 0, 'takeMailbox call found');
-  const condLine = src.slice(src.lastIndexOf('\n', i - 1) + 1, i);
-  const ifLine = src.slice(src.lastIndexOf('\n', src.lastIndexOf('\n', i - 1) - 1) + 1, i);
-  const cond = /if \(/.test(condLine) ? condLine : ifLine;
-  assert.match(cond, /!\(\s*ctx && ctx\.compactionTurn === true\s*\)/, 'takeMailbox sits under !(ctx && ctx.compactionTurn === true)');
+  const line = src.slice(src.lastIndexOf('\n', i - 1) + 1, i);
+  assert.match(line, /const replies = ctx && ctx\.compactionTurn === true \? \[\] : consultQueue\.getConsultQueue\(\)\.$/, 'a compression turn takes no mailbox replies');
   for (const fn of ['streamViaGateway', 'streamViaSdk', 'streamViaCodex']) {
     const a = src.search(new RegExp(`function\\s+${fn}\\s*\\(`));
     assert.ok(a >= 0, `${fn} found`);
