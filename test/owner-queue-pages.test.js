@@ -1226,3 +1226,9 @@ test('phone: a new waiting line scrolls the chat (scrollChat, which keeps a read
   assert.ok(lineOf(p.msgs), 'the waiting line is drawn');
   assert.ok(seen.some(s => s.line && !s.force), 'scrollChat() runs, unforced, once the line is in the chat: ' + JSON.stringify(seen));
 });
+
+test('phone: the chat area keeps a reader at the bottom when it gets shorter (ResizeObserver -> scrollChat, which checks stick), and a new waiting line scrolls again on the next frame', () => {
+  assert.match(MOBILE, /new ResizeObserver\(\(\) => scrollChat\(\)\)\.observe\(\$\('chat-scroll'\)\)/);
+  assert.match(MOBILE, /if \(fresh && w\.line\) \{[^}]*scrollChat\(\);[^}]*requestAnimationFrame\(\(\) => scrollChat\(\)\)/);
+  assert.match(MOBILE, /function scrollChat\(force\) \{\s*const s = \$\('chat-scroll'\);\s*if \(force \|\| stick\) s\.scrollTop = s\.scrollHeight;/);
+});

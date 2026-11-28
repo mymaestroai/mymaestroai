@@ -10621,7 +10621,10 @@ function qomPaint(w) {
     else { const c = qomContainer(w); if (c) c.appendChild(line); }
   }
   w.text.textContent = qomLineText(w);
-  if (fresh && w.line) scrollChat();   // a new waiting line must not push the busy line below the bottom; scrollChat keeps a reader who scrolled up where they are
+  if (fresh && w.line) {   // a new waiting line must not push the busy line below the bottom; scrollChat keeps a reader who scrolled up where they are
+    scrollChat();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => scrollChat());   // again after what the same send draws below it
+  }
   // Once pressed (pausing) the button is gone, not just disabled; it returns if the pause fails (pausing false again).
   if (w.refused || w.pausing || w.pausable === false) { if (w.btn) { w.btn.remove(); w.btn = null; } }   // a turn that cannot be paused has no button
   else if (!w.btn) { w.btn = qomButton(w); w.line.appendChild(w.btn); }
@@ -16100,6 +16103,9 @@ function wire() {
     const s = $('chat-scroll');
     stick = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
   });
+  // The chat area itself gets shorter when the message box grows (a two-line placeholder, the keyboard, a panel below):
+  // a reader at the bottom stays at the bottom; one who scrolled up stays where they are (scrollChat checks stick).
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => scrollChat()).observe($('chat-scroll'));
 
   window.addEventListener('popstate', (e) => applyRoute(e.state || routeFromHash()));
   // Coming back from sleep or another app: refresh status, the Activity feed and any lost reply.
