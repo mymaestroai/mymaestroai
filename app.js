@@ -3200,7 +3200,7 @@
     // know lands in Upkeep > More, so a new section can't disappear. The open group is kept per browser (localStorage hub-settings-group).
     // Workers at once (settings.workersAtOnce): one number per AI service, admins only. Rows come from /api/hub/status pacing.caps.
     const WAO_LABELS = { 'claude-sdk': 'Claude subscription', 'codex-cli': 'ChatGPT subscription', anthropic: 'Anthropic API', openai: 'OpenAI API', codex: 'OpenAI Codex API', google: 'Google Gemini', perplexity: 'Perplexity', lmstudio: 'LM Studio', ollama: 'Ollama', local: 'Local' };   // labels only: the saved keys and data-provider values stay as they are
-    const WAO_RECORDS = { 'claude-sdk': 'OPT-0412', 'codex-cli': 'OPT-0413', anthropic: 'OPT-0414', openai: 'OPT-0415', codex: 'OPT-0416', google: 'OPT-0417', perplexity: 'OPT-0418', lmstudio: 'OPT-0419', ollama: 'OPT-0420', local: 'OPT-1097' };
+    const WAO_RECORDS = { 'claude-sdk': 'OPT-0412', 'codex-cli': 'OPT-0413', anthropic: 'OPT-0414', openai: 'OPT-0415', codex: 'OPT-0416', google: 'OPT-0417', perplexity: 'OPT-0418', lmstudio: 'OPT-0419', ollama: 'OPT-0420', local: 'OPT-1099' };
     let waoStored = {};   // the saved map as the page opened; rows for services not listed keep their value
     async function loadWorkersAtOnce() {
       const box = document.getElementById('st-wao-rows');

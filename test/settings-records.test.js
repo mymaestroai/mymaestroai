@@ -420,6 +420,6 @@ test('overrides retire: true takes a record out; refused with other keys or whil
   // the shipped records: the retired switch is gone, the hand-added home-network record and the Local workers record are there
   assert.equal(records.byId('OPT-0153'), null);
   assert.ok(records.byId('OPT-1096') && records.byId('OPT-1096').leadAgentAccess === true);
-  const local = records.byId('OPT-1097');
-  assert.ok(local && local.storedAs === 'settings.workersAtOnce.local' && local.anchors.some((a) => a.selector === '[data-setting="OPT-1097"]'));
+  const local = records.byId('OPT-1099');
+  assert.ok(local && local.storedAs === 'settings.workersAtOnce.local' && local.anchors.some((a) => a.selector === '[data-setting="OPT-1099"]'));
 });

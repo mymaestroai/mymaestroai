@@ -139,7 +139,7 @@ test('credit row: "Renews on day" is a real label like "Month starts on day", on
 });
 test('Workers at once: the Local row has its info button record, and a number box follows the dark page', () => {
   const m = app.match(/const WAO_RECORDS = \{([^}]*)\}/);
-  assert.ok(m && /local: 'OPT-1097'/.test(m[1]), 'Local carries OPT-1097');
+  assert.ok(m && /local: 'OPT-1099'/.test(m[1]), 'Local carries OPT-1099');
   assert.match(idx, /html:not\(\.mm-simple\.mm-light\):not\(\[data-look="broadsheet"\]\):not\(\[data-look="quiet"\]\) \.st-row input\[type="number"\][^{]*\{ color-scheme: dark; \}/);   // light styling is Simple-only, so only Simple's light look is excluded
   assert.match(idx, /html\[data-look="quiet"\]\.mm-dark \.st-row input\[type="number"\] \{ color-scheme: dark; \}/);
   const rule = idx.slice(idx.indexOf('html:not(.mm-simple.mm-light):not([data-look="broadsheet"])'), idx.indexOf('{ color-scheme: dark; }', idx.indexOf('html:not(.mm-simple.mm-light):not([data-look="broadsheet"])')));
