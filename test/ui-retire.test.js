@@ -82,7 +82,7 @@ test('desktop: a question\'s "❓" lines leave once the hub confirms the answer,
 
 test('desktop: a finished worker\'s line leaves; a failed or stopped one stays', () => {
   const app = read('app.js');
-  const done = block(app, "if (oc.type === 'worker_completed') {", '// ── Tiger Team Events ──');
+  const done = block(app, "if (oc.type === 'worker_completed') {", '// Events of the retired multi-agent page');
   assert.match(done, /run\.noticeEl\.className = 'system-notice notice-complete';\s*retireSoon\(run\.noticeEl\);/);
   assert.ok(done.includes("retireSoon(appendSystemNotice(chatId, `${doneIcon} ${label} is Complete`, 'complete'));"));
   assert.doesNotMatch(block(app, "if (oc.type === 'worker_failed') {", 'return false;\n    }'), /retireSoon/);

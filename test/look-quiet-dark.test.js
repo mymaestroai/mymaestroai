@@ -140,7 +140,7 @@ test('the light set did not change: key light values, and the Simple light block
   // both Simple variants keep the light values: the no-class (Simple's own dark variant) and .mm-light, and neither is touched by mm-dark
   assert.ok(lightSimple.sels.includes(SCOPE + '.mm-simple.mm-light'));
   assert.ok(lightSimple.sels.includes(SCOPE + '.mm-simple'));   // untouched: the dark block overrides it (higher specificity, later)
-  assert.strictEqual([...L.keys()].filter((k) => k.startsWith('--')).length, 361, 'the light main block still sets the same variables');
+  assert.strictEqual([...L.keys()].filter((k) => k.startsWith('--')).length, 354, 'the light main block still sets the same variables');
   assert.strictEqual([...LS.keys()].filter((k) => k.startsWith('--')).length, 58, 'the light Simple block still sets the same variables');
   // the light user-message borders keep their raw colour
   assert.ok(/html\[data-look="quiet"\]:not\(\.mm-simple\) \.message\.user\s*\{[^}]*border: 1px solid #D8DFCB/.test(bare));

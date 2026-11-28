@@ -17,7 +17,7 @@ const TOP = ['menu-simple', 'menu-files', 'menu-reload', 'menu-profile', 'menu-s
 const DEVICE = ['menu-look', 'menu-look-pick', 'menu-notify', 'menu-notify-test', 'menu-fold', 'menu-active-top'];
 const GROUPS = {
   chat: ['menu-agentwork', 'menu-recall', 'menu-copy', 'menu-compact', 'menu-clear'],
-  tools: ['menu-activity', 'menu-workers', 'menu-memory', 'menu-subs', 'menu-recordings', 'menu-tiger', 'menu-voice', 'menu-wallet'],
+  tools: ['menu-activity', 'menu-workers', 'menu-memory', 'menu-subs', 'menu-recordings', 'menu-voice', 'menu-wallet'],
   notify: ['menu-notify-prefs', 'menu-notify-agent'],   // menu split, review r1: the member's per-agent entry sits with their other notification items
   account: ['menu-security', 'menu-help', 'menu-about'],
   admin: ['menu-users', 'menu-connectors', 'menu-remote', 'menu-update', 'menu-restart'],
@@ -60,9 +60,9 @@ test('Advanced holds every other item, in its group and order', () => {
   for (const g of ['chat', 'tools', 'notify', 'account', 'admin', 'views']) assert.ok(menu.includes(`data-group="${g}" role="group" aria-labelledby="menu-gt-${g}"`), g);   // named groups for screen readers (review r1)
 });
 
-test('all 36 inventory items appear exactly once, plus the new ones', () => {
+test('all 35 inventory items appear exactly once, plus the new ones', () => {
   const ids = [...TOP.filter(i => i !== 'menu-settings'), ...DEVICE.filter(i => i !== 'menu-look' && i !== 'menu-look-pick'), 'menu-credit', 'menu-2fa-note', 'menu-signout', ...Object.values(GROUPS).flat().filter(k => !k.startsWith('HREF:'))];
-  assert.strictEqual(ids.length + 1, 36);   // the "Open full UI" link has no id: counted by its href
+  assert.strictEqual(ids.length + 1, 35);   // the "Open full UI" link has no id: counted by its href
   for (const id of ids) assert.strictEqual(menu.split('id="' + id + '"').length - 1, 1, id);
   assert.strictEqual(menu.split('href="/?desktop=once"').length - 1, 1);
   for (const id of ['menu-look', 'menu-look-pick', 'menu-look-name', 'menu-adv-toggle', 'menu-adv']) assert.strictEqual(menu.split('id="' + id + '"').length - 1, 1, id);

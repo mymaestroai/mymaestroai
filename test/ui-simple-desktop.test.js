@@ -44,7 +44,7 @@ test('index.html: ONE Simple style block, after the existing styles, every rule 
 
 test('index.html: Simple hides what the spec lists, and has the light theme', () => {
   for (const sel of ['#hub-version', '#plan-warn', '#credit-meter', '#spend-today', '.tool-stream', '.reason-stream', '#worker-tabs', '.main-header',
-    '.sidebar .tabs', '#group-chat-panel', '#guide-panel', '.group-action-btn', '.agent-group-title', '.live-activity', '.context-info-box', '[id^="panel-worker-"]', '.compaction-line'])
+    '.sidebar .tabs', '#guide-panel', '.group-action-btn', '.agent-group-title', '.live-activity', '.context-info-box', '[id^="panel-worker-"]', '.compaction-line'])
     assert.ok(cssBlock.includes(sel), 'hidden: ' + sel);
   assert.match(cssBlock, /display: none !important/);
   assert.match(cssBlock, /html\.mm-simple\.mm-light \{/);

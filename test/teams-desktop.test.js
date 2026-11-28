@@ -129,12 +129,12 @@ const A = (name, over) => Object.assign({ name, display: name[0].toUpperCase() +
 const active = (w) => w.tabs.filter((t) => t.classList.contains('active')).map((t) => t.dataset.tab);
 
 // ---- index.html
-test('tabs: All Agents, Teams, then Tiger Team and Guide hidden by default; panels kept', () => {
+test('tabs: All Agents, Teams, then Guide hidden by default; no Tiger Team tab or panel', () => {
   assert.match(html, /<button class="tab active" data-tab="agents">All Agents<\/button>\s*<button class="tab" data-tab="teams">Teams<\/button>/);
-  assert.match(html, /<button class="tab" data-tab="group-chat" hidden>Tiger Team<\/button>/);
+  assert.ok(!html.includes('data-tab="group-chat"') && !html.includes('Tiger Team'), 'the Tiger Team tab is gone');
   assert.match(html, /<button class="tab" data-tab="guide" hidden>Guide<\/button>/);
   assert.match(html, /<div class="tab-panel" id="teams-panel"><div id="teams-list"><\/div><\/div>/);
-  assert.ok(html.includes('id="group-chat-panel"') && html.includes('id="guide-panel"'));
+  assert.ok(!html.includes('id="group-chat-panel"') && html.includes('id="guide-panel"'));
   assert.doesNotMatch(html, /data-tab="agents">Agents</);
 });
 test('the ui-teams.js script tag sits before app.js, next to ui-simple.js', () => {
@@ -202,7 +202,7 @@ test('setupTabs: storage that throws is survived', () => {
   w.tabs[1].listeners.click();
   assert.deepStrictEqual(active(w), ['teams']);
 });
-test('the Simple switch changes the view with the same key; Simple never lands on Tiger Team or Guide', () => {
+test('the Simple switch changes the view with the same key; Simple never lands on Guide', () => {
   const w = world({ simple: true });
   w.api.setupTabs();
   w.switchBtns[1].listeners.click();
@@ -212,20 +212,19 @@ test('the Simple switch changes the view with the same key; Simple never lands o
   w.api.sidebarViewSet('guide', true);
   assert.deepStrictEqual(active(w), ['agents']);
 });
-test('settings: Tiger Team and Guide tabs show only for admins that turned them on; a hidden active tab falls back', () => {
+test('settings: the Guide tab shows only for admins that turned it on; a hidden active tab falls back', () => {
   const w = world({ stored: [['hub-sidebar-view', 'guide']] });
   w.api.setupTabs();
   assert.deepStrictEqual(active(w), ['agents']);
-  w.api.sidebarTabsApply({ sidebarTigerTeam: true, sidebarGuide: true });
-  assert.strictEqual(w.tabs[2].hidden, false);
+  w.api.sidebarTabsApply({ sidebarGuide: true });
   assert.strictEqual(w.tabs[3].hidden, false);
   assert.deepStrictEqual(active(w), ['guide'], 'the stored view returns once its tab may show');
   w.api.sidebarTabsApply({ sidebarGuide: false });
   assert.strictEqual(w.tabs[3].hidden, true);
   assert.deepStrictEqual(active(w), ['agents']);
   const m = world({ member: true });
-  m.api.sidebarTabsApply({ sidebarTigerTeam: true, sidebarGuide: true });
-  assert.ok(m.tabs[2].hidden && m.tabs[3].hidden, 'members never see them');
+  m.api.sidebarTabsApply({ sidebarGuide: true });
+  assert.ok(m.tabs[3].hidden, 'members never see it');
 });
 
 // ---- renderTeams
@@ -476,10 +475,10 @@ test('repaint hooks: renderAgents, setAgentLive, applyStatusSnapshot and the bus
 });
 
 // ---- Settings and Help
-test('Settings: two save-at-once checkboxes in Appearance, admins only, ignored by the unsaved-changes check', () => {
+test('Settings: save-at-once checkboxes in Appearance, admins only, ignored by the unsaved-changes check', () => {
   assert.match(app, /<h4>Appearance<\/h4><div id="st-looks-body"><\/div>\$\{isHubAdmin\(\) \? sidebarTabsToggleHtml\(data\) : ''\}<\/div>/);
   const s = fnSrc('sidebarTabsToggleHtml');
-  assert.match(s, /'sidebarTigerTeam', 'Show the Tiger Team tab', data\.sidebarTigerTeam === true/);
+  assert.ok(!s.includes('Tiger'), 'no Tiger Team row');
   assert.match(s, /'sidebarGuide', 'Show the Guide tab', data\.sidebarGuide === true/);
   assert.match(s, /type="checkbox" id="st-\$\{id\}" data-no-dirty/);
   assert.match(s, /onchange="saveSidebarTabToggle\('\$\{key\}', this\.checked\)"/);
@@ -489,12 +488,13 @@ test('Settings: two save-at-once checkboxes in Appearance, admins only, ignored 
   assert.match(save, /sidebarTabsApply\(\{ \[key\]: !!on \}\)/);
   const html2 = vm.runInNewContext(`${hubEscLine}\n${s}\nsidebarTabsToggleHtml({ sidebarGuide: true })`);
   assert.match(html2, /id="st-sidebar-guide" data-no-dirty checked/);
-  assert.doesNotMatch(html2, /id="st-sidebar-tiger" data-no-dirty checked/);
+  assert.doesNotMatch(html2, /st-sidebar-tiger/);
 });
 test('Help: "Using the sidebar" carries the Guide text and the two new sentences', () => {
   assert.match(help, /<h3>Using the sidebar<\/h3>/);
   assert.ok(help.includes('All Agents lists every agent you can use. Teams shows who reports to whom: your main agents, their team leaders and the workers under each leader, with shared specialists below.'));
-  for (const t of ['Click an agent', 'Gear icon', 'Free-flowing', 'Autonomous', 'Moderated', 'Full history', 'Summary only', 'Last N', 'Roundtable', 'Led']) assert.ok(help.includes(t), t);
+  for (const t of ['Click an agent', 'Gear icon']) assert.ok(help.includes(t), t);
+  assert.ok(!/Tiger/i.test(help), 'help names no Tiger Team');
 });
 
 test('renderTeams: with storage blocked a fold click still opens the team, and a second click folds it', () => {
@@ -948,7 +948,7 @@ test('item 2 (desktop All Agents): "Solo · Build team" REPLACES the model line 
   const solo = w.api.agentButton(w.ctx.AGENTS[0]), boss = w.api.agentButton(w.ctx.AGENTS[1]);
   assert.doesNotMatch(solo, /class="model"/, 'no model line: the link took its place');
   assert.match(solo, /<span class="agent-build-line"><span class="tbs-prefix">Solo · <\/span><span role="button"[^>]*data-build-team="solo"/);
-  assert.match(solo, /<\/span><\/span>\s*<span class="agent-build-line"[\s\S]*<\/span>\s*<\/span>\s*<span class="actions">/, 'two lines in the info block: the name, then the link; no ⋯ after it');
+  assert.match(solo, /<\/span><\/span>\s*<span class="agent-build-line"[\s\S]*<\/span>\s*<\/span>\s*<\/button>/, 'two lines in the info block: the name, then the link; nothing after it');
   assert.match(boss, /class="model"/);
   assert.doesNotMatch(boss, /agent-build-line/);
   vm.runInContext("teamSetup = { offer: null, lead: null, setups: [], alone: { solo: { at: 'x' } } }", w.ctx);

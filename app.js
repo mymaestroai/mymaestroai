@@ -673,9 +673,9 @@
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
       }
-      // Tiger Team is admin-only and the Guide describes admin features (gear, New/Clone, Tiger Team modes);
+      // The Guide describes admin features (gear, New/Clone);
       // members keep the strip for All Agents and Teams (their own agents' teams).
-      for (const t of ['group-chat', 'guide']) {
+      for (const t of ['guide']) {
         const tab = document.querySelector(`.tab[data-tab="${t}"]`);
         if (tab) tab.style.display = 'none';
       }
@@ -8463,11 +8463,6 @@
     const chats = {};
     let activeChat = null;
     let chatCounter = 0;
-    let selectedGroupAgents = [];
-    let selectedSummarizer = null;
-    let tigerMode = 'roundtable'; // 'roundtable' or 'led'
-    let agentDirectives = {};  // { agentName: "directive text" }
-    let editingDirectiveFor = null;
 
     // (Avatar system removed)
 
@@ -9308,32 +9303,7 @@
       document.body.appendChild(overlay);
     }
 
-    async function testConnection() {
-      const btn = event.target;
-      btn.textContent = '⏳ Testing...';
-      btn.disabled = true;
-      
-      try {
-        const response = await fetch('/api/agents', { credentials: 'include' });
-        const data = await response.json();
-        const agents = data.agents || [];
-        alert(`✅ Connected!\n\n${agents.length} agents available:\n${agents.slice(0,8).map(a => a.name).join(', ')}${agents.length > 8 ? '...' : ''}`);
-        btn.textContent = '✅ Connected';
-      } catch (err) {
-        alert(`❌ Connection failed\n\nError: ${err.message}`);
-        btn.textContent = '❌ Failed';
-      }
-      
-      setTimeout(() => {
-        btn.textContent = '🔌 Test Connection';
-        btn.disabled = false;
-      }, 3000);
-    }
-    
     function setupConfigListeners() {
-      document.getElementById('discussion-type').addEventListener('change', updateConfigUI);
-      document.getElementById('context-mode').addEventListener('change', updateConfigUI);
-      updateConfigUI();
       // Robot selector
       const robotSel = document.getElementById('active-robot-select');
       if (robotSel) {
@@ -9343,62 +9313,6 @@
           } catch (e) { console.error('Failed to switch robot:', e); }
         });
       }
-    }
-    
-    function updateConfigUI() {
-      const type = document.getElementById('discussion-type').value;
-      const contextMode = document.getElementById('context-mode').value;
-      const hint = document.getElementById('config-hint');
-      const topicInput = document.getElementById('topic-input') || document.getElementById('topic-input-top');
-      const contextN = document.getElementById('context-n');
-      
-      if (topicInput) topicInput.style.display = 'block'; // Always visible
-      document.getElementById('context-n-label').style.display = contextMode === 'last-n' ? 'block' : 'none';
-      
-      if (tigerMode === 'led') {
-        const leader = document.getElementById('led-leader')?.value;
-        const workers = selectedGroupAgents.filter(a => a.name !== leader);
-        if (!leader) {
-          hint.textContent = 'Select a leader agent above';
-          hint.style.color = 'var(--warning)';
-        } else if (workers.length === 0) {
-          hint.textContent = 'Add worker agents with [+] buttons';
-          hint.style.color = 'var(--warning)';
-        } else {
-          hint.textContent = `Ready — ${workers.length} worker${workers.length > 1 ? 's' : ''} assigned`;
-          hint.style.color = 'var(--success)';
-        }
-      } else if (type === 'moderated' && !selectedSummarizer) {
-        hint.textContent = 'Select a summarizer with [S] button';
-        hint.style.color = 'var(--warning)';
-      } else if (selectedGroupAgents.length < 1) {
-        hint.textContent = 'Select 1+ agents with [+] buttons';
-        hint.style.color = 'var(--text-dim)';
-      } else {
-        hint.textContent = 'Ready to start!';
-        hint.style.color = 'var(--success)';
-      }
-      
-      updateStartButton();
-    }
-    
-    function updateStartButton() {
-      const type = document.getElementById('discussion-type').value;
-      const btn = document.getElementById('start-group-btn');
-      if (!btn) return;
-      const needsSummarizer = type === 'moderated';
-      
-      let shouldDisable;
-      if (tigerMode === 'led') {
-        const leader = document.getElementById('led-leader')?.value;
-        const workers = selectedGroupAgents.filter(a => a.name !== leader);
-        shouldDisable = !leader;
-        console.log('[updateStartButton] LED mode: leader=', leader, 'workers=', workers.length, 'disable=', shouldDisable);
-      } else {
-        shouldDisable = selectedGroupAgents.length < 1 || (needsSummarizer && !selectedSummarizer);
-        console.log('[updateStartButton] RT mode: agents=', selectedGroupAgents.length, 'disable=', shouldDisable);
-      }
-      btn.disabled = shouldDisable;
     }
     
     function capName(name) { return name.charAt(0).toUpperCase() + name.slice(1); }
@@ -9465,7 +9379,6 @@
       paintActiveSection(true);
       if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon();   // Simple: Primary agents and "More agents"
       if (typeof teamsRepaintSoon === 'function') teamsRepaintSoon();
-      renderAgentPicker();
     }
 
     function toggleCategoryCollapse(key, el) {
@@ -9620,8 +9533,6 @@
     }
     function agentButton(agent) {
       const shortModel = agent.autoModel ? 'Auto' : agent.model.split('/').pop().substring(0, 24);
-      const inGroup = selectedGroupAgents.some(a => a.name === agent.name);
-      const isSummarizer = selectedSummarizer?.name === agent.name;
       // Every agent-supplied field (display, specialty, blurb, icon, model) is escaped: a stored name must
       // never become markup, whatever the server accepted or an older agents.json holds.
       const displayName = hubEsc(agent.display || capName(agent.name));
@@ -9649,7 +9560,7 @@
 
       const tip = hubEsc(agent.blurb || `${capName(agent.category || 'specialist')} agent · ${shortModel}`);
       const buildLine = buildLineHtml(agent);   // a main with no team: 'Solo · Build team' takes the model line's place, so every row has one height
-      return `<button class="agent-btn ${hubEsc(agent.type || '')} ${inGroup ? 'in-group' : ''} ${isSummarizer ? 'is-summarizer' : ''}"
+      return `<button class="agent-btn ${hubEsc(agent.type || '')}"
                       data-agent="${safeName}" data-model="${safeModel}" id="agent-btn-${safeName}" title="${tip}">
         <span class="agent-status" id="agent-status-${safeName}"></span>
         <span class="agent-icon">${hubEsc(agent.icon || '🤖')}</span>
@@ -9657,112 +9568,10 @@
           <span class="name"><span class="name-text"${agentRowNameAttrs(agent)}>${displayName}</span>${agent.lead ? '<span class="lead-badge" title="Lead agent: may schedule tasks for other agents and see, edit or cancel their tasks. Change in this agent\'s settings.">👑</span>' : ''}</span>
           ${buildLine || `<span class="model">${cyberBadge}${subtitle}${statusBadge || sizeLabel}</span>`}
         </span>
-        <span class="actions">
-          <span class="action-btn add-btn" onclick="toggleGroupAgent('${safeName}', '${safeModel}', event)">${inGroup ? '−' : '+'}</span>
-          <span class="action-btn sum-btn" onclick="setSummarizer('${safeName}', '${safeModel}', event)">S</span>
-        </span>
       </button>`;
     }
     
-    function toggleGroupAgent(name, model, event) {
-      event.stopPropagation();
-      const idx = selectedGroupAgents.findIndex(a => a.name === name);
-      if (idx >= 0) {
-        selectedGroupAgents.splice(idx, 1);
-        if (selectedSummarizer?.name === name) selectedSummarizer = null;
-      } else {
-        // Include SOUL data when adding agent
-        const agentData = AGENTS.find(a => a.name === name);
-        selectedGroupAgents.push({ name, model, soul: agentData?.soul || '' });
-      }
-      updateGroupBuilder();
-      renderAgents();
-      updateConfigUI();
-    }
-    
-    function setSummarizer(name, model, event) {
-      event.stopPropagation();
-      if (selectedSummarizer?.name === name) {
-        selectedSummarizer = null;
-      } else {
-        const agentData = AGENTS.find(a => a.name === name);
-        selectedSummarizer = { name, model, soul: agentData?.soul || '' };
-        if (!selectedGroupAgents.some(a => a.name === name)) {
-          selectedGroupAgents.push({ name, model, soul: agentData?.soul || '' });
-        }
-      }
-      updateGroupBuilder();
-      renderAgents();
-      updateConfigUI();
-    }
-    
-    function renderAgentPicker() {
-      const picker = document.getElementById('tt-agent-picker');
-      if (!picker || !AGENTS) return;
-      picker.innerHTML = AGENTS.map(a => {
-        const selected = selectedGroupAgents.some(g => g.name === a.name);
-        const display = hubEsc(a.display || capName(a.name));
-        const icon = hubEsc(a.icon || '🤖');
-        const cat = a.category === 'worker' ? 'Worker' : a.category === 'specialist' ? 'Specialist' : a.category === 'experimental' ? 'Experimental' : 'Primary';
-        return `<div onclick="toggleGroupAgent('${hubEsc(a.name)}', '${hubEsc(a.model || '')}', event)"
-                     class="tt-pick${selected ? ' tt-picked' : ''}"
-                     style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:10px 6px; border-radius:8px; cursor:pointer; 
-                            background:${selected ? 'var(--purple)' : 'var(--bg-card)'}; color:${selected ? 'var(--on-color-text)' : 'var(--text)'}; 
-                            border:1px solid ${selected ? 'var(--purple)' : 'var(--border)'}; transition:all 0.15s ease;">
-          <span style="font-size:22px;">${icon}</span>
-          <span style="font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; text-align:center;">${display}</span>
-          <span style="font-size:9px; opacity:0.6; text-transform:uppercase; letter-spacing:0.5px;">${cat}</span>
-        </div>`;
-      }).join('');
-    }
-
-    function updateGroupBuilder() {
-      const container = document.getElementById('selected-agents');
-      
-      if (selectedGroupAgents.length === 0) {
-        container.innerHTML = '';
-      } else {
-        container.innerHTML = selectedGroupAgents.map((a, i) => {
-          const isSummarizer = selectedSummarizer?.name === a.name;
-          const hasDirective = agentDirectives[a.name];
-          const display = hubEsc(AGENTS.find(ag => ag.name === a.name)?.display || capName(a.name));
-          return `<span class="selected-agent ${isSummarizer ? 'summarizer' : ''}" style="${!isSummarizer ? 'background:' + AGENT_COLORS[i % AGENT_COLORS.length] : ''}">
-            ${isSummarizer ? '📋 ' : ''}${hasDirective ? '📝 ' : ''}<span onclick="openDirectiveEditor('${hubEsc(a.name)}', event)" style="cursor:pointer;" title="${hasDirective ? 'Edit directive' : 'Add directive'}">${display}</span>
-            <span class="remove" onclick="toggleGroupAgent('${hubEsc(a.name)}', '${hubEsc(a.model || '')}', event)">✕</span>
-          </span>`;
-        }).join('');
-      }
-      renderAgentPicker();
-      updateStartButton();
-    }
-    
-    function openDirectiveEditor(agentName, event) {
-      event?.stopPropagation();
-      editingDirectiveFor = agentName;
-      document.getElementById('directive-agent-name').textContent = agentName;
-      document.getElementById('directive-input').value = agentDirectives[agentName] || '';
-      document.getElementById('directive-editor').style.display = 'block';
-      document.getElementById('directive-input').focus();
-    }
-    
-    function closeDirectiveEditor() {
-      document.getElementById('directive-editor').style.display = 'none';
-      editingDirectiveFor = null;
-    }
-    
-    function saveDirective() {
-      if (!editingDirectiveFor) return;
-      const directive = document.getElementById('directive-input').value.trim();
-      if (directive) {
-        agentDirectives[editingDirectiveFor] = directive;
-      } else {
-        delete agentDirectives[editingDirectiveFor];
-      }
-      closeDirectiveEditor();
-      updateGroupBuilder();
-    }
-    
-    // Sidebar views: All Agents (agents), Teams (teams) and, when an admin turns them on in Settings, Tiger Team (group-chat) and Guide.
+    // Sidebar views: All Agents (agents), Teams (teams) and, when an admin turns it on in Settings, Guide.
     // The chosen view is kept per device in localStorage 'hub-sidebar-view'; a stored view that is hidden falls back to All Agents.
     const SIDEBAR_VIEW_KEY = 'hub-sidebar-view';
     let sidebarViewTouched = false;   // the person chose a view on this page: a late settings answer must not move them
@@ -9782,12 +9591,12 @@
       if (remember) { try { localStorage.setItem(SIDEBAR_VIEW_KEY, view); } catch { /* kept for this page only */ } }
       if (view === 'teams') renderTeams();
     }
-    // Admins choose in Settings → Appearance whether the Tiger Team and Guide tabs show (sidebarTigerTeam, sidebarGuide); members never see them.
+    // Admins choose in Settings → Appearance whether the Guide tab shows (sidebarGuide); members never see it.
     let sidebarTabsCfg = {};
     function sidebarTabsApply(cfg) {
       sidebarTabsCfg = Object.assign(sidebarTabsCfg, cfg || {});
       const admin = isHubAdmin();
-      for (const [view, key] of [['group-chat', 'sidebarTigerTeam'], ['guide', 'sidebarGuide']]) {
+      for (const [view, key] of [['guide', 'sidebarGuide']]) {
         const tab = document.querySelector(`.tab[data-tab="${view}"]`);
         if (tab) tab.hidden = !(admin && sidebarTabsCfg[key] === true);
       }
@@ -9807,11 +9616,11 @@
         const r = await fetch('/api/settings', { credentials: 'include' });
         if (!r.ok) return;
         const d = await r.json();
-        sidebarTabsApply({ sidebarTigerTeam: d.sidebarTigerTeam === true, sidebarGuide: d.sidebarGuide === true, sidebarTeams: d.sidebarTeams !== false });
+        sidebarTabsApply({ sidebarGuide: d.sidebarGuide === true, sidebarTeams: d.sidebarTeams !== false });
       } catch { /* the tabs stay hidden */ }
     }
     async function saveSidebarTabToggle(key, on) {
-      const state = document.getElementById(key === 'sidebarGuide' ? 'st-sidebar-guide-state' : key === 'sidebarTeams' ? 'st-sidebar-teams-state' : 'st-sidebar-tiger-state');
+      const state = document.getElementById(key === 'sidebarGuide' ? 'st-sidebar-guide-state' : key === 'sidebarTeams' ? 'st-sidebar-teams-state' : 'st-sidebar-guide-state');
       try {
         const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ [key]: !!on }) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -9825,8 +9634,7 @@
           <label class="toggle-switch"><input type="checkbox" id="st-${id}" data-no-dirty ${on ? 'checked' : ''} onchange="saveSidebarTabToggle('${key}', this.checked)"><span class="toggle-slider"></span></label>
           <span id="st-${id}-state" style="font-size:0.8rem;color:var(--text-dim)">${on ? 'Shown in the sidebar.' : 'Hidden.'}</span>
         </div>`;
-      return row('sidebar-tiger', 'sidebarTigerTeam', 'Show the Tiger Team tab', data.sidebarTigerTeam === true)
-        + row('sidebar-guide', 'sidebarGuide', 'Show the Guide tab', data.sidebarGuide === true)
+      return row('sidebar-guide', 'sidebarGuide', 'Show the Guide tab', data.sidebarGuide === true)
         + row('sidebar-teams', 'sidebarTeams', 'Show the Teams tab', data.sidebarTeams !== false);   // on unless switched off
     }
     function setupTabs() {
@@ -13850,65 +13658,6 @@
       catchUpAll();
     }, TURN_POLL_MS);
     
-    function startGroupChat() {
-      if (selectedGroupAgents.length < 1) return;
-      closeSidebarOnMobile();
-
-      const type = document.getElementById('discussion-type').value;
-      const contextMode = document.getElementById('context-mode').value;
-      const contextN = parseInt(document.getElementById('context-n').value) || 10;
-      const rounds = Math.max(1, parseInt(document.getElementById('rounds-per-trigger').value) || 1);
-      const pauseForUser = document.getElementById('pause-for-user').checked;
-      const topic = document.getElementById('discussion-topic').value.trim();
-      
-      if (type === 'moderated' && !selectedSummarizer) return;
-      
-      const chatId = `chat-${++chatCounter}`;
-      const participants = selectedGroupAgents.filter(a => a.name !== selectedSummarizer?.name);
-      
-      chats[chatId] = {
-        id: chatId,
-        agents: [...selectedGroupAgents],
-        participants: participants,
-        summarizer: selectedSummarizer,
-        messages: [],
-        syntheses: [],
-        status: 'idle',
-        controllers: {},
-        isGroup: true,
-        discussionType: type,
-        contextMode: contextMode,
-        contextN: contextN,
-        roundsPerTrigger: rounds,
-        pauseForUser: pauseForUser,
-        waitingForUser: false,
-        directives: { ...agentDirectives },  // Copy directives for this chat
-        topic: topic,
-        currentRound: 0,
-        cancelled: false
-      };
-      
-      renderGroupChatTab(chatId);
-      renderGroupChatPanel(chatId);
-      switchToChat(chatId);
-      
-      // Clear selection
-      selectedGroupAgents = [];
-      selectedSummarizer = null;
-      agentDirectives = {};
-      closeDirectiveEditor();
-      updateGroupBuilder();
-      renderAgents();
-      updateConfigUI();
-      
-      document.getElementById('empty-state').style.display = 'none';
-      
-      // Auto-start when topic is provided (any mode)
-      if (topic) {
-        startAutonomousDiscussion(chatId, topic);
-      }
-    }
-    
     function renderSoloChatTab(chatId) {
       const chat = chats[chatId];
       const tabs = document.getElementById('chat-tabs');
@@ -14045,7 +13794,7 @@
           <button onclick="cancelGroupRequest('${chatId}')" id="cancel-${chatId}" style="display:none;">⏹️ Stop</button>
           <button onclick="resetChat('${chatId}')" style="background:var(--warning); color:var(--on-light-text);">🔄 Reset</button>
 
-          <span class="group-name">🐯 Tiger Team</span>
+          <span class="group-name">Group chat</span>
         </div>
         <div class="group-header">
           <span class="mode-badge ${chat.discussionType === 'moderated' ? 'moderated' : ''}">${modeLabel}</span>
@@ -14196,7 +13945,7 @@
       let header, content;
       
       if (chat.isGroup) {
-        header = `# Tiger Team (${chat.discussionType})\nParticipants: ${chat.agents.map(a => a.name).join(', ')}\n`;
+        header = `# Group chat (${chat.discussionType})\nParticipants: ${chat.agents.map(a => a.name).join(', ')}\n`;
         if (chat.summarizer) header += `Summarizer: ${chat.summarizer.name}\n`;
         if (chat.topic) header += `Topic: ${chat.topic}\n`;
         header += `Context: ${chat.contextMode}\nDate: ${new Date().toISOString()}\n\n---\n\n`;
@@ -16431,36 +16180,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc.type === 'context_exhausted') { showContextExhausted(chatId, oc); continue; }
               if (oc.type === 'session_interrupted') { showSessionInterrupted(chatId, oc); continue; }
               if (oc.type === 'claude_signin') { showClaudeSignin(chatId, oc, false); continue; }
-              // Tiger Team launch — open war room in new tab
-              if (oc.type === 'open_tiger_team') {
-                const params = new URLSearchParams({
-                  coordinator: oc.coordinator,
-                  participants: (oc.participants || []).join(','),
-                  objective: oc.objective,
-                  maxRounds: (oc.max_rounds ?? 5).toString(),
-                  ...(oc.context ? { context: oc.context } : {}),
-                  ...(oc.challenger ? { challenger: oc.challenger } : {})
-                });
-                const url = `/tiger-team?${params.toString()}`;
-                // window.open from async context gets blocked by popup blocker
-                // Show a clickable launch banner in the chat instead
-                const container = document.getElementById(`messages-${chatId}`);
-                if (container) {
-                  const banner = document.createElement('div');
-                  banner.className = 'tiger-team-launch-banner';
-                  banner.innerHTML = `<div style="background: linear-gradient(135deg, var(--orch-banner-bg-1), var(--orch-banner-bg-2)); border: 1px solid var(--orch-banner-border); border-radius: 8px; padding: 12px 16px; margin: 8px 0; display: flex; align-items: center; gap: 12px; cursor: pointer;" onclick="window.open('${url}', '_blank')">
-                    <span style="font-size: 24px;">🐯</span>
-                    <div style="flex:1">
-                      <div style="color: var(--orch-banner-title); font-weight: 600; font-size: 13px;">Tiger Team Launched</div>
-                      <div style="color: var(--text-muted-alt); font-size: 12px; margin-top: 2px;">${oc.coordinator} coordinating ${(oc.participants||[]).join(', ')}</div>
-                    </div>
-                    <span style="color: var(--orch-banner-border); font-size: 20px;">→</span>
-                  </div>`;
-                  container.appendChild(banner);
-                  autoScroll(container);
-                }
-                continue;
-              }
+              if (oc.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc.type === 'approval_request' || oc.type === 'approval_resolved') {
                 onApprovalEvent(oc);
                 continue;
@@ -16684,37 +16404,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
                 showContextExhausted(chatId, oc2);
                 continue;
               }
-              // Tiger Team launch — show clickable banner
-              if (oc2.type === 'open_tiger_team') {
-                console.log('[TIGER-TEAM-BANNER] chatId:', chatId, 'container exists:', !!document.getElementById(`messages-${chatId}`));
-                const params = new URLSearchParams({
-                  coordinator: oc2.coordinator,
-                  participants: (oc2.participants || []).join(','),
-                  objective: oc2.objective,
-                  maxRounds: (oc2.max_rounds ?? 5).toString(),
-                  ...(oc2.context ? { context: oc2.context } : {}),
-                  ...(oc2.challenger ? { challenger: oc2.challenger } : {})
-                });
-                const url = `/tiger-team?${params.toString()}`;
-                const container = document.getElementById(`messages-${chatId}`);
-                if (container) {
-                  console.log('[TIGER-TEAM-BANNER] Creating banner, url:', url);
-                  const banner = document.createElement('div');
-                  banner.innerHTML = `<div style="background: linear-gradient(135deg, var(--orch-banner-bg-1), var(--orch-banner-bg-2)); border: 1px solid var(--orch-banner-border); border-radius: 8px; padding: 12px 16px; margin: 8px 0; display: flex; align-items: center; gap: 12px; cursor: pointer;" onclick="window.open('${url}', '_blank')">
-                    <span style="font-size: 24px;">🐯</span>
-                    <div style="flex:1">
-                      <div style="color: var(--orch-banner-title); font-weight: 600; font-size: 13px;">Tiger Team Launched</div>
-                      <div style="color: var(--text-muted-alt); font-size: 12px; margin-top: 2px;">${oc2.coordinator} coordinating ${(oc2.participants||[]).join(', ')}</div>
-                    </div>
-                    <span style="color: var(--orch-banner-border); font-size: 20px;">→</span>
-                  </div>`;
-                  container.appendChild(banner);
-                  autoScroll(container);
-                } else {
-                  console.error('[TIGER-TEAM-BANNER] Container NOT FOUND for chatId:', chatId);
-                }
-                continue;
-              }
+              if (oc2.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc2.type === 'auto_model') {
                 const modelShort = oc2.model.split('/').pop();
                 // Stash for context-info-box to pick up
@@ -16953,18 +16643,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc3.type === 'context_exhausted') { showContextExhausted(chatId, oc3); continue; }
               if (oc3.type === 'session_interrupted') { showSessionInterrupted(chatId, oc3); continue; }
               if (oc3.type === 'claude_signin') { showClaudeSignin(chatId, oc3, false); continue; }
-              // Tiger Team launch — open war room in new tab
-              if (oc3.type === 'open_tiger_team') {
-                const params = new URLSearchParams({
-                  coordinator: oc3.coordinator,
-                  participants: (oc3.participants || []).join(','),
-                  objective: oc3.objective,
-                  maxRounds: (oc3.max_rounds ?? 5).toString(),
-                  ...(oc3.context ? { context: oc3.context } : {})
-                });
-                window.open(`/tiger-team?${params.toString()}`, '_blank');
-                continue;
-              }
+              if (oc3.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc3.type === 'approval_request' || oc3.type === 'approval_resolved') {
                 onApprovalEvent(oc3);
                 continue;
@@ -23371,15 +23050,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // "sent from another device" (hubTurnNotice) is a quiet grey note, not an amber bar
       if (!variant && typeof text === 'string' && /^⚡ (sent from another device|sent from outside this chat)/.test(text)) variant = 'note';   // (and the small label of a held outside message)
       div.className = 'system-notice' + (variant ? ` notice-${variant}` : '');
-      // Tiger team notices use simple HTML formatting (escape first, then apply bold/br)
-      if (variant === 'tiger-team') {
-        div.innerHTML = text
-          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-          .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-          .replace(/\n/g, '<br>');
-      } else {
-        div.textContent = text;
-      }
+      div.textContent = text;
       container.appendChild(div);
       busyCardKeepLast(container);
       autoScroll(container);
@@ -24849,7 +24520,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
 
       // "Working" notice in the caller's chat
       const label = chat.agentLabel || 'Agent';
-      const noticeEl = appendSystemNotice(chatId, `${chat.isTigerTeam ? '🐯' : '⏳'} ${label} is Working...`, chat.isTigerTeam ? 'tiger-working' : 'working');
+      const noticeEl = appendSystemNotice(chatId, `⏳ ${label} is Working...`, 'working');
 
       const startedAt = Date.now();
       chat.runs[workerId] = { id: workerId, parentChatId: chatId, externalSource: chat.externalSource, msgId, promptMsgId, promptShown: !!oc.prompt, text: '', tools: [], turnTools: null, noticeEl, startedAt, status: 'running' };
@@ -24899,7 +24570,6 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         const workerChatId = `worker-${workerId}`;
         if (chats[workerChatId]) return true;
-        const isTigerTeam = !!oc.tiger_team;
 
         chats[workerChatId] = {
           id: workerChatId,
@@ -24910,7 +24580,6 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           status: 'thinking',
           isWorker: true,
           externalSource: oc.external_source || null,
-          isTigerTeam,
           workerId,
           parentChatId: chatId,
           workerPrompt: oc.prompt || oc.description || '',
@@ -24980,7 +24649,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
 
         // Update the working notice
         const label = chat.agentLabel || 'Agent';
-        const doneIcon = chat.isTigerTeam ? '🐯 ✅' : '✅';
+        const doneIcon = '✅';
         // It leaves a few seconds later: finished workers piled up under a long reply (a failed or stopped one stays)
         if (run.noticeEl) {
           run.noticeEl.textContent = `${doneIcon} ${label} is Complete`;
@@ -24992,24 +24661,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         return true;
       }
 
-      // ── Tiger Team Events ──
-      if (oc.type === 'tiger_team_started') {
-        const teamNotice = `🐯 **Tiger Team Launched**\n👑 Lead: ${oc.coordinator_display}\n👥 Team: ${(oc.participant_displays || []).join(', ')}\n🎯 ${oc.objective || ''}`;
-        appendSystemNotice(chatId, teamNotice, 'tiger-team');
-        return true;
-      }
-      if (oc.type === 'tiger_team_round') {
-        appendSystemNotice(chatId, `━━━ Round ${oc.round} — ${oc.agent_display || oc.agent} ━━━`, 'round');
-        return true;
-      }
-      if (oc.type === 'tiger_team_completed') {
-        appendSystemNotice(chatId, `✅ Tiger Team Complete — ${oc.coordinator_display} delivered ${oc.result_length} chars`, 'complete');
-        return true;
-      }
-      if (oc.type === 'tiger_team_error') {
-        appendSystemNotice(chatId, `❌ Tiger Team Error: ${oc.error}`, 'failed');
-        return true;
-      }
+      // Events of the retired multi-agent page are swallowed: nothing is shown for them.
+      if (typeof oc.type === 'string' && oc.type.indexOf('tiger_team_') === 0) return true;
 
       if (oc.type === 'worker_failed') {
         const w = workerRunOf(oc.worker_id);
@@ -25054,7 +24707,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const chat = chats[workerChatId];
       const workerBar = document.getElementById('worker-tabs');
       const tab = document.createElement('div');
-      tab.className = 'chat-tab worker' + (chat.isTigerTeam ? ' tiger-team-tab' : '');
+      tab.className = 'chat-tab worker';
       tab.id = `tab-${workerChatId}`;
       const desc = chat.display || 'Worker';
       tab.innerHTML = '<span class="status thinking"></span><span class="name"></span><span class="close-tab">&#x2715;</span>';
@@ -28191,33 +27844,7 @@ Report what you found, did, or discovered.`;
                   onApprovalEvent(gw);
                   continue;
                 }
-                // Tiger Team launch — show clickable banner
-                if (gw.type === 'open_tiger_team') {
-                  const params = new URLSearchParams({
-                    coordinator: gw.coordinator,
-                    participants: (gw.participants || []).join(','),
-                    objective: gw.objective,
-                    maxRounds: (gw.max_rounds ?? 5).toString(),
-                    ...(gw.context ? { context: gw.context } : {}),
-                    ...(gw.challenger ? { challenger: gw.challenger } : {})
-                  });
-                  const url = `/tiger-team?${params.toString()}`;
-                  const container = document.getElementById(`messages-${chatId}`);
-                  if (container) {
-                    const banner = document.createElement('div');
-                    banner.innerHTML = `<div style="background: linear-gradient(135deg, var(--orch-banner-bg-1), var(--orch-banner-bg-2)); border: 1px solid var(--orch-banner-border); border-radius: 8px; padding: 12px 16px; margin: 8px 0; display: flex; align-items: center; gap: 12px; cursor: pointer;" onclick="window.open('${url}', '_blank')">
-                      <span style="font-size: 24px;">🐯</span>
-                      <div style="flex:1">
-                        <div style="color: var(--orch-banner-title); font-weight: 600; font-size: 13px;">Tiger Team Launched</div>
-                        <div style="color: var(--text-muted-alt); font-size: 12px; margin-top: 2px;">${gw.coordinator} coordinating ${(gw.participants||[]).join(', ')}</div>
-                      </div>
-                      <span style="color: var(--orch-banner-border); font-size: 20px;">→</span>
-                    </div>`;
-                    container.appendChild(banner);
-                    autoScroll(container);
-                  }
-                  continue;
-                }
+                if (gw.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
                 if (gw.type === 'tool_start') {
                   displayContent += `\n⚡ ${gw.tool}`;
                   updateOrchContent(displayContent);
@@ -28347,98 +27974,4 @@ Report what you found, did, or discovered.`;
       }
     }
     
-    // Tiger Team mode management
-    function setTigerMode(mode) {
-      tigerMode = mode;
-      document.getElementById('mode-roundtable').className = mode === 'roundtable' ? 'mode-btn active' : 'mode-btn';
-      document.getElementById('mode-led').className = mode === 'led' ? 'mode-btn active' : 'mode-btn';
-      document.getElementById('mode-roundtable').style.background = mode === 'roundtable' ? 'var(--purple)' : 'var(--bg-card)';
-      document.getElementById('mode-roundtable').style.color = mode === 'roundtable' ? 'var(--on-color-text)' : 'var(--text)';
-      document.getElementById('mode-led').style.background = mode === 'led' ? 'var(--purple)' : 'var(--bg-card)';
-      document.getElementById('mode-led').style.color = mode === 'led' ? 'var(--on-color-text)' : 'var(--text)';
-      document.getElementById('led-leader-section').style.display = mode === 'led' ? 'block' : 'none';
-      // In Led mode, hide discussion type / rounds (leader drives autonomously)
-      document.getElementById('discussion-type').closest('label').style.display = mode === 'led' ? 'none' : '';
-      document.getElementById('rounds-label').style.display = mode === 'led' ? 'none' : '';
-      document.getElementById('pause-for-user').closest('label').style.display = mode === 'led' ? 'none' : '';
-      updateGroupBuilder();
-    }
-    
-    function populateLedLeader() {
-      const select = document.getElementById('led-leader');
-      if (!select) return;
-      select.innerHTML = '<option value="">Select leader...</option>';
-      AGENTS.forEach(a => {
-        const opt = document.createElement('option');
-        opt.value = a.name;
-        opt.textContent = `${a.icon || '🤖'} ${a.display || capName(a.name)}`;
-        select.appendChild(opt);
-      });
-      select.addEventListener('change', updateGroupBuilder);
-      populateLedChallenger();
-    }
-
-    function populateLedChallenger() {
-      const select = document.getElementById('led-challenger');
-      if (!select) return;
-      select.innerHTML = '<option value="">None (skip critique)</option>';
-      AGENTS.forEach(a => {
-        const opt = document.createElement('option');
-        opt.value = a.name;
-        opt.textContent = `${a.icon || '🤖'} ${a.display || capName(a.name)}`;
-        select.appendChild(opt);
-      });
-      select.onchange = () => {
-        const box = document.getElementById('challenger-directive-box');
-        if (box) box.style.display = select.value ? 'block' : 'none';
-      };
-    }
-    
-    // Override startGroupChat — ALL modes open in Tiger Team tab
-    function startGroupChatWrapper() {
-      const topic = document.getElementById('discussion-topic').value.trim();
-      if (!topic) { alert('Enter an objective for the Tiger Team'); return; }
-      
-      if (tigerMode === 'led') {
-        const leader = document.getElementById('led-leader').value;
-        if (!leader || selectedGroupAgents.length < 1) return;
-        const workers = selectedGroupAgents.filter(a => a.name !== leader).map(a => a.name);
-        const maxRoundsEl = document.getElementById('led-max-rounds');
-        const maxRounds = maxRoundsEl ? parseInt(maxRoundsEl.value, 10) : 5;
-        const challenger = document.getElementById('led-challenger')?.value || '';
-        const challengerDirective = document.getElementById('challenger-directive')?.value?.trim() || '';
-        
-        const params = new URLSearchParams({
-          coordinator: leader,
-          participants: workers.join(','),
-          objective: topic,
-          maxRounds: maxRounds.toString(),
-        });
-        if (challenger) params.set('challenger', challenger);
-        if (challengerDirective) params.set('challengerDirective', challengerDirective);
-        if (Object.keys(agentDirectives).length > 0) params.set('directives', JSON.stringify(agentDirectives));
-        window.open(`/tiger-team?${params.toString()}`, '_blank');
-      } else {
-        // Roundtable: first selected agent is coordinator, rest are participants
-        if (selectedGroupAgents.length < 1) return;
-        const allNames = selectedGroupAgents.map(a => a.name);
-        const params = new URLSearchParams({
-          mode: 'roundtable',
-          coordinator: allNames[0],
-          participants: allNames.slice(1).join(','),
-          objective: topic,
-          maxRounds: document.getElementById('rounds-per-trigger')?.value || '3',
-        });
-        window.open(`/tiger-team?${params.toString()}`, '_blank');
-      }
-      
-    }
-    document.getElementById('start-group-btn').onclick = startGroupChatWrapper;
-
-    // Initialize orchestration dropdowns after agents load
-    const origLoadAgents = loadAgents;
-    loadAgents = async function() {
-      await origLoadAgents();
-      populateLedLeader();
-    };
 

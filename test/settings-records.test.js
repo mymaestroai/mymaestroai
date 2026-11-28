@@ -272,7 +272,7 @@ test('access, spending, credentials and recording consent are never everyday + a
   // the risk text of any record that is applied at once must not say it grants access, sends data out or costs money, unless the override says applyOk
   // (phase 2 widened the words: cost more, plan or money, more runs, spend, download, install, build, update the software)
   const RISKY = /costs? money|per use|are sent|sent there|can (see|read|hear|download|use)|who can|recipients|address|cost more|costs more|plan or money|more runs|spend|download|install|build|update the software/i;
-  const applyOk = ['OPT-0645', 'OPT-0129', 'OPT-0160'];
+  const applyOk = ['OPT-0645'];
   for (const r of records.all()) if (r.lead === 'apply' && RISKY.test(r.risk || '')) assert.ok(applyOk.includes(r.id), `${r.id} ${r.name}: lead apply with risk "${r.risk}"`);
   // the generator refuses it too
   const gen = fs.readFileSync(path.join(ROOT, 'scripts', 'build-settings-records.js'), 'utf8');
@@ -348,15 +348,14 @@ const gen = require('../scripts/build-settings-records.js');
 test('records that raise recurring spending or download/build/install software are confirm or screen, never apply (and care or more)', () => {
   // [id, name it must still have]: the carried items and the ones found by risk text or by name
   const named = [
-    ['OPT-0164', 'Discussion type'], ['OPT-0729', 'Discussion Type'], ['OPT-0162', 'Most rounds'], ['OPT-0247', 'Run health checks'],
+    ['OPT-0247', 'Run health checks'],
     ['OPT-0270', 'Run the self-check'], ['OPT-0271', 'After every start'], ['OPT-0272', 'Nightly check time'], ['OPT-0273', 'Self-check: lead agents'],
     ['OPT-0274', 'Self-check: ordinary agents'], ['OPT-0275', 'Self-check: agents in a box'], ['OPT-0276', 'Self-check: shared agents'],
     ['OPT-0626', 'Requests table'], ['OPT-0651', 'Install llama-swap'], ['OPT-0652', 'Build llama.cpp'], ['OPT-0684', 'Download everything'],
     ['OPT-0281', 'Update Codex now'], ['OPT-0280', 'Codex updates'], ['OPT-0105', 'Update channel'], ['OPT-0767', 'Which channel?'],
     ['OPT-0227', 'Voice on or off for everyone'], ['OPT-0292', 'Retry voice set-up'], ['OPT-0245', 'Checklist fix button'],
     ['OPT-0081', 'Records limit for this agent'], ['OPT-0381', 'Past messages (all agents)'], ['OPT-0954', 'Records limit for all agents'],
-    ['OPT-0159', 'Discussion style'], ['OPT-0161', 'Leader agent'], ['OPT-0163', 'Challenger'], ['OPT-0728', 'Agents in the group'],
-    ['OPT-0719', 'Tell the team something'], ['OPT-0452', "Claude's built-in helpers"], ['OPT-0963', 'Reuse earlier text'],
+    ['OPT-0452', "Claude's built-in helpers"], ['OPT-0963', 'Reuse earlier text'],
   ];
   for (const [id, name] of named) {
     const r = records.byId(id);
@@ -371,7 +370,7 @@ test('records that raise recurring spending or download/build/install software a
 
 test('the generator refuses an apply record whose risk text says it costs more, spends, downloads, builds or installs; the shipped records pass', () => {
   for (const w of ['it will cost more', 'it costs more', 'uses plan or money', 'more runs', 'you spend', 'a download', 'to install it', 'a build', 'costs money', 'per use']) assert.match(w, gen.APPLY_RISK_RE, w);
-  const applyOk = ['OPT-0129', 'OPT-0160', 'OPT-0645'];   // each has an applyOk override with a reason (overrides.json)
+  const applyOk = ['OPT-0645'];   // each has an applyOk override with a reason (overrides.json)
   for (const r of records.all()) {
     if (r.lead !== 'apply' || !gen.APPLY_RISK_RE.test(r.risk || '')) continue;
     assert.ok(applyOk.includes(r.id), `${r.id} ${r.name}: lead apply but its risk text matches the apply-risk check (${gen.APPLY_RISK_RE.exec(r.risk)[0]})`);

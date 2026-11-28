@@ -36,7 +36,7 @@ fs.writeFileSync(AGENTS_FILE, JSON.stringify([
 ]));
 
 // Records used below (see templates/settings-records.json)
-const TIGER = 'OPT-0129';       // settings.sidebarTigerTeam: lead apply, everyday, admin
+const TIGER = 'OPT-0130';       // settings.sidebarGuide (stands in for the hidden Tiger Team tab): lead apply, everyday, admin
 const BLURB = 'OPT-0005';       // agents[].blurb: lead apply, everyday, admin (a member may tune their own agent's)
 const WORKERS = 'OPT-0412';     // settings.workersAtOnce.claude-sdk: lead confirm
 const THEME = 'OPT-0237';       // prefs.theme: lead apply, both
@@ -121,16 +121,16 @@ test('sdk-chat: change_setting is in the lead\'s tool list on both paths in a pe
   const out = await stale.handler({ action: 'set', setting: TIGER, value: true, reason: 'x' });
   assert.match(out, /only be changed in a turn/);
   assert.notEqual(t1.turnId, S.turnRegistry.get('maestro').turnId);
-  assert.equal(onDisk().sidebarTigerTeam, undefined);
+  assert.equal(onDisk().sidebarGuide, undefined);
 });
 
 // ── find / get ──────────────────────────────────────────────────────────────────────────────────────
 test('find: up to 8 records with id, name, class, current value and home; a secret shows only set / not set; get gives the help and the door for a screen-only one', async () => {
   startTurn('maestro');
-  const f = JSON.parse(await call(fakeRes(), { action: 'find', words: 'tiger team' }));
+  const f = JSON.parse(await call(fakeRes(), { action: 'find', words: 'guide tab' }));
   assert.ok(f.records.length >= 1 && f.records.length <= 8);
   const hit = f.records.find((r) => r.id === TIGER);
-  assert.ok(hit, 'the Tiger Team tab record is found');
+  assert.ok(hit, 'the Guide tab record is found');
   assert.deepEqual(Object.keys(hit).sort(), ['class', 'current', 'home', 'id', 'name', 'scope']);
   assert.equal(hit.class, 'at once');
   const k = JSON.parse(await call(fakeRes(), { action: 'find', words: 'anthropic key' }));
@@ -153,15 +153,15 @@ test('an apply record changes at once: journaled as the lead with the reason, on
   const turn = startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
   const res = fakeRes();
   const before = entries().length;
-  const out = await call(res, { action: 'set', setting: TIGER, value: true, reason: 'the owner asked for the Tiger Team tab' });
-  assert.match(out, /^Turned on .*Tiger Team.*\. Undo is in the chat for 24 hours\.$/, out);
-  assert.equal(onDisk().sidebarTigerTeam, true);
+  const out = await call(res, { action: 'set', setting: TIGER, value: true, reason: 'the owner asked for the Guide tab' });
+  assert.match(out, /^Turned on .*Guide tab.*\. Undo is in the chat for 24 hours\.$/, out);
+  assert.equal(onDisk().sidebarGuide, true);
   const added = entries().slice(0, entries().length - before);
   assert.equal(added.length, 1);
   const e = added[0];
   assert.deepEqual({ kind: e.who.kind, agent: e.who.agent, user: e.who.user, turn: e.who.turn }, { kind: 'lead', agent: 'maestro', user: String(admin.id), turn: turn.turnId });
   assert.equal(e.why, 'asked in chat', 'the journal holds the fixed words, never the agent\'s free reason');
-  assert.equal(e.key, 'sidebarTigerTeam');
+  assert.equal(e.key, 'sidebarGuide');
   assert.equal(e.record, TIGER);
   const ev = changedOf(res);
   assert.equal(ev.length, 1);
@@ -175,7 +175,7 @@ test('an apply record changes at once: journaled as the lead with the reason, on
   startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} off.` });
   const off = await call(fakeRes(), { action: 'set', setting: TIGER, value: 'false', reason: 'off again' });
   assert.match(off, /^Turned off /);
-  assert.equal(onDisk().sidebarTigerTeam, false);
+  assert.equal(onDisk().sidebarGuide, false);
 });
 
 test('a per-agent record needs the agent; the display name works; the line names the agent', async () => {
@@ -350,6 +350,7 @@ test('screen, none, dangerous, secret and device records are refused with the do
 
 // ── who may ─────────────────────────────────────────────────────────────────────────────────────────
 test('a member: their own preference yes, an admin record no, their own agent yes, another person\'s agent no', async () => {
+  settings.updateSettings({ sidebarGuide: false });   // an earlier test left it on; the member's refused set must leave it as it is
   startTurn('maestro', { personKey: sam.id, typed: `Set ${records.byId(THEME).name} to dark.` });   // "theme" alone is also a word of two other records: that would be the card
   const n = entries().length;
   const own = await call(fakeRes(), { action: 'set', setting: THEME, value: 'dark', reason: 'dark please' });
@@ -358,7 +359,7 @@ test('a member: their own preference yes, an admin record no, their own agent ye
   assert.equal(entries().filter((e) => e.store === 'prefs' && e.who.kind === 'lead' && e.who.user === String(sam.id)).length, 1);
   const adminRec = await call(fakeRes(), { action: 'set', setting: TIGER, value: true, reason: 'r' });
   assert.match(adminRec, /Only an admin/);
-  assert.equal(onDisk().sidebarTigerTeam, false);
+  assert.equal(onDisk().sidebarGuide, false);
   startTurn('maestro', { personKey: sam.id, typed: 'Set short description to samnote for Tester.' });
   const mine = await call(fakeRes(), { action: 'set', setting: BLURB, agent: 'tester', value: 'samnote', reason: 'r' });
   assert.match(mine, /^Changed Short description for Tester/, mine);
@@ -368,7 +369,7 @@ test('a member: their own preference yes, an admin record no, their own agent ye
   assert.match(harbor, /^Not changed:/, 'an admin\'s agent');
   assert.equal(entries().length, n + 2);
   // find hides what a member cannot see; get on an admin setting says it is the admin's
-  const f = JSON.parse(await call(fakeRes(), { action: 'find', words: 'tiger team' }));
+  const f = JSON.parse(await call(fakeRes(), { action: 'find', words: 'guide tab' }));
   assert.ok(!f.records.some((r) => r.id === TIGER));
   const g = JSON.parse(await call(fakeRes(), { action: 'get', setting: TIGER }));
   assert.equal(g.current, null);
@@ -459,7 +460,7 @@ test('research, notify and voice preferences are journaled (prefs.<user>.<store>
 
 // ── GET /api/settings-journal?by=lead&since= ───────────────────────────────────────────────────────
 test('the journal: by=lead and since filter, and the display fields the chat strip reads', async () => {
-  settings.updateSettings({ sidebarTigerTeam: false });
+  settings.updateSettings({ sidebarGuide: false });
   const t0 = Date.now();
   await new Promise((r) => setTimeout(r, 5));
   startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
@@ -471,7 +472,7 @@ test('the journal: by=lead and since filter, and the display fields the chat str
   assert.equal(lead.length, 2);
   assert.ok(lead[0].at >= lead[1].at, 'newest first');
   const views = lead.map((e) => journal.viewEntry(e, require(path.join(inst.lib, 'agents')).getAgentsSync()));
-  const tiger = views.find((v) => v.key === 'sidebarTigerTeam');
+  const tiger = views.find((v) => v.key === 'sidebarGuide');
   assert.deepEqual(Object.keys(tiger).sort(), ['after', 'agent', 'agentName', 'at', 'before', 'id', 'key', 'name', 'record', 'restorable', 'store', 'undoUntil', 'who', 'why']);
   assert.equal(tiger.name, records.byId(TIGER).name);
   assert.equal(tiger.agentName, null);
@@ -486,7 +487,7 @@ test('the journal: by=lead and since filter, and the display fields the chat str
   // Undo through the route's function; the entry then reads as put back
   const r = journal.restoreFor(tiger.id, { user: String(admin.id), isAdmin: true, isAdminSession: false });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(onDisk().sidebarTigerTeam, false);
+  assert.equal(onDisk().sidebarGuide, false);
   assert.ok(journal.restoredIds(t0).has(tiger.id));
   assert.equal(journal.restoreFor(tiger.id, { user: String(admin.id), isAdmin: true }).status, 409);
   assert.equal(journal.restoreFor(tiger.id, { user: String(admin.id), isAdmin: true }).error, 'It has changed since, so it was left as it is.');
@@ -518,20 +519,20 @@ test('records route says leadTool is true; the lead brief names the tool and the
 test('G1: at once only when the typed message names the setting AND asks for a change; a question, another setting and a voice turn get the card', async () => {
   const name = records.byId(TIGER).name;
   assert.equal(tool.intentFor({ typed: `Turn ${name} on.`, record: records.byId(TIGER), value: true }), 'at_once');
-  assert.equal(tool.intentFor({ typed: 'what is the tiger team for?', record: records.byId(TIGER), value: true }), 'card', 'no change asked');
+  assert.equal(tool.intentFor({ typed: 'what is the guide tab for?', record: records.byId(TIGER), value: true }), 'card', 'no change asked');
   assert.equal(tool.intentFor({ typed: 'turn on something else', record: records.byId(TIGER), value: true }), 'card', 'not named');
-  for (const [typed, voice, why] of [['what is the tiger team for?', false, 'a question'], ['please switch the dashboard theme thing', false, 'another setting'], [`turn on ${name}`, true, 'a voice turn'], ['', false, 'no typed words']]) {
-    settings.updateSettings({ sidebarTigerTeam: false });
+  for (const [typed, voice, why] of [['what is the guide tab for?', false, 'a question'], ['please switch the dashboard theme thing', false, 'another setting'], [`turn on ${name}`, true, 'a voice turn'], ['', false, 'no typed words']]) {
+    settings.updateSettings({ sidebarGuide: false });
     startTurn('maestro', { typed, voice });
     const res = fakeRes();
     const p = call(res, { action: 'set', setting: TIGER, value: true, reason: 'r' });
     const card = await until(() => cardsOf(res)[0]);
-    assert.equal(onDisk().sidebarTigerTeam, false, `${why}: nothing changed before Confirm`);
+    assert.equal(onDisk().sidebarGuide, false, `${why}: nothing changed before Confirm`);
     assert.equal(answer(card, 'Cancel').success, true);
     assert.match(await p, /^Not changed/, why);
   }
   // typed words that name it and ask: at once
-  settings.updateSettings({ sidebarTigerTeam: false });
+  settings.updateSettings({ sidebarGuide: false });
   startTurn('maestro', { typed: `Please TURN ${name} ON.` });
   assert.match(await call(fakeRes(), { action: 'set', setting: TIGER, value: true, reason: 'r' }), /^Turned on /);
   // typedText drops pasted blocks; the turn record keeps the typed words, the call flag and attachments taint
@@ -581,11 +582,11 @@ test('R2-1: two records that answer the same words go to the card even for a who
 });
 
 test('R2-2: a get on a record with free text (OPT-0005) taints the turn; a later set on an everyday record goes to the card; boolean and fixed-choice values do not taint', async () => {
-  settings.updateSettings({ sidebarTigerTeam: false });
+  settings.updateSettings({ sidebarGuide: false });
   const turn = startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
   JSON.parse(await call(fakeRes(), { action: 'get', setting: TIGER }));
   assert.equal(turn.tainted, false, 'a boolean value does not taint');
-  JSON.parse(await call(fakeRes(), { action: 'find', words: 'tiger team' }));
+  JSON.parse(await call(fakeRes(), { action: 'find', words: 'guide tab' }));
   assert.equal(turn.tainted, false, 'find with booleans does not taint');
   JSON.parse(await call(fakeRes(), { action: 'get', setting: THEME }));
   assert.equal(turn.tainted, false, 'a fixed choice (the theme) does not taint');
@@ -594,7 +595,7 @@ test('R2-2: a get on a record with free text (OPT-0005) taints the turn; a later
   const res = fakeRes();
   const p = call(res, { action: 'set', setting: TIGER, value: true, reason: 'r' });
   const card = await until(() => cardsOf(res)[0]);
-  assert.equal(onDisk().sidebarTigerTeam, false, 'not changed before Confirm');
+  assert.equal(onDisk().sidebarGuide, false, 'not changed before Confirm');
   answer(card, 'Cancel'); await p;
   // find with a free-text value taints too
   const t2 = startTurn('maestro');
@@ -644,10 +645,10 @@ test('G3: Confirm after the person was demoted or disabled changes nothing; Conf
 });
 
 test('G5: the lead\'s journal why is the fixed text; the agent\'s free reason (a secret here) never reaches the journal', async () => {
-  settings.updateSettings({ sidebarTigerTeam: false });
+  settings.updateSettings({ sidebarGuide: false });
   startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
   await call(fakeRes(), { action: 'set', setting: TIGER, value: true, reason: 'token sk-ant-api03-abcdefghijklmnopqrstuvwx1234' });
-  const e = entries().find((x) => x.key === 'sidebarTigerTeam' && x.who.kind === 'lead');
+  const e = entries().find((x) => x.key === 'sidebarGuide' && x.who.kind === 'lead');
   assert.equal(e.why, tool.JOURNAL_WHY);
   assert.equal(tool.JOURNAL_WHY, 'asked in chat');
   assert.doesNotMatch(JSON.stringify(entries()), /sk-ant-api03/);
@@ -658,12 +659,12 @@ test('S1: the Codex path taints the turn and notes the tools of the bridge; ever
   assert.match(src, /try \{ settingsToolLib\.taint\(turnRegistry\.get\(agentName\)\); \} catch \{ \/\* best effort \*\/ \}\n    bridge = codexBridge\.register\(/);
   assert.match(src, /beforeCall: \(name, args\) => \{ noteToolForSettings\(agentName, name\); return /);
   // a tainted turn (what the Codex path leaves behind) shows the card even when the typed words name and ask
-  settings.updateSettings({ sidebarTigerTeam: false });
+  settings.updateSettings({ sidebarGuide: false });
   startTurn('maestro', { tainted: true, typed: `turn on ${records.byId(TIGER).name}` });
   const res = fakeRes();
   const p = call(res, { action: 'set', setting: TIGER, value: true, reason: 'r' });
   const card = await until(() => cardsOf(res)[0]);
-  assert.equal(onDisk().sidebarTigerTeam, false);
+  assert.equal(onDisk().sidebarGuide, false);
   answer(card, 'Cancel'); await p;
 });
 
@@ -767,7 +768,7 @@ test('R3-1 follow-up: a set that echoes free text (the old or the new text) tain
   const t1 = startTurn('maestro', { typed: 'Set short description to tt1 for Harbor.' });
   assert.match(await call(fakeRes(), { action: 'set', setting: BLURB, agent: 'harbor', value: 'tt1', reason: 'r' }), /^Changed /);
   assert.equal(t1.tainted, true, 'the result holds the old and new free text');
-  settings.updateSettings({ sidebarTigerTeam: false });
+  settings.updateSettings({ sidebarGuide: false });
   const t2 = startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
   assert.match(await call(fakeRes(), { action: 'set', setting: TIGER, value: true, reason: 'r' }), /^Turned on /);
   assert.equal(t2.tainted, false, 'a boolean echoes no free text');

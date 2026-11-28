@@ -87,9 +87,9 @@ test('members: admin surfaces are hidden and approvals / Resume buttons are not 
   assert.ok(app.includes('id="st-comms-section"') && app.includes('id="st-tuning-section"') && app.includes('id="st-notify-agent"'), 'the moved items are Settings sections');
   assert.doesNotMatch(app, /Settings are kept by the admins of this Maestro/);
   assert.match(app, /async function openSettings\(\) \{\n\s+if \(!isHubAdmin\(\)\) return openMemberSettings\(\);/);
-  // The ⋯ menu as a whole, the Tiger Team and Guide tabs and the tab strip are hidden for members.
-  assert.match(app, /for \(const t of \['group-chat', 'guide'\]\)/);
-  // changed: members keep the tab strip for All Agents and Teams (Teams view); only the Tiger Team and Guide tabs stay hidden
+  // The ⋯ menu as a whole, the Guide tab and the tab strip are hidden for members.
+  assert.match(app, /for \(const t of \['guide'\]\)/);
+  // changed: members keep the tab strip for All Agents and Teams (Teams view); only the Guide tab stays hidden
   assert.doesNotMatch(app, /document\.querySelector\('\.sidebar \.tabs'\);\s*if \(tabs\) tabs\.style\.display = 'none'/);
   assert.match(app, /const groupActions = !isHubAdmin\(\) \? ''/);
   // changed (P4-2): the agent row's ⋯ menu is gone; Build team (admin-only, never in Simple) is the card's row and the "Solo · Build team" link needs agentCanBuildTeam

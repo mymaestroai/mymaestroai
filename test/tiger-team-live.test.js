@@ -1,6 +1,7 @@
 'use strict';
 // lib/tiger-team-live: a run's own event stream (journal + pages that attach, drop and replay), frame tags,
 // the team folder path, the busy wait and the tools that cannot change anything.
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

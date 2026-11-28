@@ -242,7 +242,7 @@ function tabsWorld(admin) {
   vm.runInContext(`let sidebarTabsCfg = {}; ${fnFrom(app, 'sidebarTabsApply')}; ${fnFrom(app, 'sidebarTabsToggleHtml')}; this.api = { sidebarTabsApply, sidebarTabsToggleHtml };`, ctx);
   return { api: ctx.api, tabs, sw };
 }
-test('setting "Show the Teams tab": on by default; off hides the tab and its Simple button for an admin; Tiger Team and Guide stay as they were', () => {
+test('setting "Show the Teams tab": on by default; off hides the tab and its Simple button for an admin; Guide stays as it was', () => {
   const w = tabsWorld(true);
   w.api.sidebarTabsApply({});
   assert.strictEqual(w.tabs.teams.hidden, false);
@@ -254,16 +254,17 @@ test('setting "Show the Teams tab": on by default; off hides the tab and its Sim
   assert.strictEqual(w.tabs.teams.hidden, false);
   assert.strictEqual(w.sw[1].hidden, false);
   assert.strictEqual(w.tabs.guide.hidden, false);
-  assert.strictEqual(w.tabs['group-chat'].hidden, true);
+  assert.ok(!app.includes('group-chat'), 'the retired group-chat tab is gone from app.js');
 });
-test('setting "Show the Teams tab": sits beside the Tiger Team and Guide switches in Settings → Appearance, checked unless off', () => {
+test('setting "Show the Teams tab": sits beside the Guide switch in Settings → Appearance, checked unless off', () => {
   const w = tabsWorld(true);
   const on = w.api.sidebarTabsToggleHtml({});
-  const tiger = on.indexOf('Show the Tiger Team tab'), guide = on.indexOf('Show the Guide tab'), teams = on.indexOf('Show the Teams tab');
-  assert.ok(tiger > 0 && guide > tiger && teams > guide);
+  const guide = on.indexOf('Show the Guide tab'), teams = on.indexOf('Show the Teams tab');
+  assert.ok(guide > 0 && teams > guide);
+  assert.ok(!on.includes('Tiger'), 'no Tiger Team row');
   assert.match(on, /id="st-sidebar-teams" data-no-dirty checked onchange="saveSidebarTabToggle\('sidebarTeams', this\.checked\)"/);
   assert.doesNotMatch(w.api.sidebarTabsToggleHtml({ sidebarTeams: false }), /id="st-sidebar-teams" data-no-dirty checked/);
-  assert.match(app, /sidebarTabsApply\(\{ sidebarTigerTeam: d\.sidebarTigerTeam === true, sidebarGuide: d\.sidebarGuide === true, sidebarTeams: d\.sidebarTeams !== false \}\)/);
+  assert.match(app, /sidebarTabsApply\(\{ sidebarGuide: d\.sidebarGuide === true, sidebarTeams: d\.sidebarTeams !== false \}\)/);
   assert.match(app, /key === 'sidebarTeams' \? 'st-sidebar-teams-state'/);
 });
 test('setting "Show the Teams tab": a member never has it hidden by the setting', () => {

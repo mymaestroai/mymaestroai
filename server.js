@@ -482,6 +482,12 @@ async function handleHttpRequest(req, res) {
 
   const { pathname } = parseUrl(req.url);
 
+  // Tiger Team is no longer offered (lib/tiger-team-offered): its page and every /api/tiger-team route answer the
+  // not-found answer of an unknown path, before sign-in is looked at. The code behind them stays.
+  if ((pathname === '/tiger-team' || pathname === '/tiger-team.html' || pathname.startsWith('/api/tiger-team')) && !require('./lib/tiger-team-offered').offered()) {
+    return jsonResponse(res, 404, { error: 'Not found' });
+  }
+
   // No CORS: the UI is same-origin. Requests another website makes from a
   // tailnet browser are refused (lib/origin-guard.js).
   const crossOrigin = crossOriginRefusal(req, pathname);

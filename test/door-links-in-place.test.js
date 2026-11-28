@@ -27,6 +27,6 @@ test('the phone chat renderer writes door links in place on /mobile, other links
 });
 
 test('which links count as doors', () => {
-  for (const u of ['/#agent-card=hazel&row=OPT-0053', '/mobile#agent-card=hazel', '/#settings-for=OPT-0129', '/#settings-group=review']) assert.ok(DOOR.test(u), u);
+  for (const u of ['/#agent-card=hazel&row=OPT-0053', '/mobile#agent-card=hazel', '/#settings-for=OPT-0130', '/#settings-group=review']) assert.ok(DOOR.test(u), u);
   for (const u of ['https://example.com/#agent-card=x', '/users', '/#ask-lead=hi', '//example.com/#agent-card=x', 'javascript:alert(1)']) assert.ok(!DOOR.test(u), u);
 });

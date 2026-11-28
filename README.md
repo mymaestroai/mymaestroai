@@ -57,7 +57,6 @@ agents, models, reminders, the phone app, and what to do when something is wrong
 | **Agent delegation** | Agents delegate to named worker agents inside the platform, with a live roster of who is free |
 | **Temporal workers** | Agents spawn parallel, ephemeral workers and **choose the model for each** — Claude, OpenAI, Gemini, local — so delegation is not tied to one vendor |
 | **Interjection** | Type while an agent is working; it takes your message into account mid-turn (Claude SDK and gateway agents) |
-| **Tiger Team recovery** | Durable checkpoints: multi-agent runs resume after a crash, disconnect or restart without redoing finished work |
 | **Tool confirmation** | Toggle auto-approve vs manual confirmation for mutating operations |
 | **Multi-provider LLM** | Route to Anthropic, OpenAI, Google, Perplexity, OpenRouter (one key, hundreds of models from many vendors), LM Studio, Ollama |
 | **Claude SDK** | Direct Claude SDK integration via OAuth for Claude Pro/Max subscribers; always loads the newest SDK installed |
