@@ -116,3 +116,17 @@ test('review r1: accounts known but the agent\'s owner not in them = refused lik
   assert.strictEqual(tp.policyFor(member, { ...memberOpts(true), ownerKnown: () => { throw new Error('x'); } }).rules.web, 'deny');
   assert.deepStrictEqual(tp.policyFor(lead, opts).rules, tp.policyFor(lead, memberOpts(true)).rules);
 });
+
+test('review r2 (GPT-6): a save over a file that holds no list of accounts is refused; the file stays as it was and the cached refusals hold', () => {
+  const d = tmpDir();
+  const f = path.join(d, 'users.json');
+  fs.writeFileSync(f, JSON.stringify(GOOD));
+  const a = createAuth({ dataDir: d, log: quiet });
+  assert.ok(a.getUser('u-sam'));
+  const bad = '{}                                                              ';
+  fs.writeFileSync(f, bad);
+  assert.throws(() => a.createUser({ login: 'alex@example.com', name: 'Alex', password: 'a long enough password 1', role: 'member' }), /holds no list of accounts/);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), bad, 'byte for byte unchanged');
+  assert.strictEqual(a.accountsKnown(), true);
+  assert.strictEqual(a.getUser('u-sam').grants.policy.web, 'deny');
+});
