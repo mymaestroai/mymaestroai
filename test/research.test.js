@@ -208,15 +208,18 @@ test('decide: every answer', async () => {
   for (const a of ['Yes, quick', ' YES, QUICK ']) { const { d, store } = await run(a); assert.deepEqual(d, { run: true, by: 'yes', level: 'quick' }); assert.equal(store.calls.length, 0); }
   for (const a of ['Yes, thorough', ' yes, THOROUGH ']) { const { d, store } = await run(a); assert.deepEqual(d, { run: true, by: 'yes', level: 'thorough' }); assert.equal(store.calls.length, 0); }
   { const d = await research.decide({ choice: 'ask', alwaysLevel: 'thorough', canAsk: true, ask: askOf('Always yes'), store: fakeStore(), personKey: 'u_sam' }); assert.deepEqual(d, { run: true, by: 'always-now', level: 'thorough' }); }
-  assert.deepEqual(await research.decide({ choice: 'ask', canAsk: true, ask: askOf('yes, deep'), store: fakeStore(), personKey: 'u_sam' }), { run: false, by: 'typed', text: 'yes, deep' });
+  assert.deepEqual(await research.decide({ choice: 'ask', canAsk: true, ask: askOf('what about deep sea'), store: fakeStore(), personKey: 'u_sam' }), { run: false, by: 'typed', text: 'what about deep sea', mayStart: false });
   for (const a of ['Always yes', 'always', ' yes always ']) { const { d, store } = await run(a); assert.deepEqual(d, { run: true, by: 'always-now', level: 'quick' }); assert.deepEqual(store.calls, [['u_sam', 'always']]); }
   for (const a of ['Never', 'no always', 'NEVER ASK']) { const { d, store } = await run(a); assert.deepEqual(d, { run: false, by: 'never-now' }); assert.deepEqual(store.calls, [['u_sam', 'never']]); }
   for (const a of ['No', ' no ']) { const { d, store } = await run(a); assert.deepEqual(d, { run: false, by: 'no' }); assert.equal(store.calls.length, 0); }
   for (const a of ['SKIPPED', 'NO_ANSWER', '', '   ', undefined, null]) { const { d } = await run(a); assert.deepEqual(d, { run: false, by: 'no-answer' }, String(a)); }
   const typed = await run('  do the first part only ');
-  assert.deepEqual(typed.d, { run: false, by: 'typed', text: 'do the first part only' });
+  assert.deepEqual(typed.d, { run: false, by: 'typed', text: 'do the first part only', mayStart: false });
   const long = await run('z'.repeat(500));
   assert.equal(long.d.text.length, 300);
+  // a bare yes typed in words runs; a bare no declines
+  assert.deepEqual((await run('yeah')).d, { run: true, by: 'yes', level: 'quick', instructions: '' });
+  assert.deepEqual((await run('Nope')).d, { run: false, by: 'no' });
 });
 
 test('decide: a failing store keeps the decision and says saved: false', async () => {
@@ -262,9 +265,65 @@ test('offerText: every outcome', () => {
   assert.equal(o({ run: false, by: 'no' }), 'The person said no to deep research this time. Answer normally now.');
   assert.match(o({ run: false, by: 'no-one-to-ask' }), /No one can be asked right now.*offering a deep research run/);
   assert.match(o({ run: false, by: 'no-answer' }), /^No answer came\./);
-  // review r1: typed text is never a yes; the agent may offer again so the person can choose Yes
-  assert.equal(o({ run: false, by: 'typed', text: 'no thanks' }), 'The person typed "no thanks" instead of choosing. That is not a yes: answer normally now. If their words ask for research, call deep_research with action "offer" again so they can choose Yes.');
-  assert.doesNotMatch(o({ run: false, by: 'typed', text: 'x' }), /action "start"/);
+  // ambiguous typed text is the person's answer: act on it, never offer again for this question in this turn
+  const typedOf = (text, may) => `The person answered in their own words instead of choosing: ${JSON.stringify(text)}. Read it as their answer. ` + (may ? 'If it agrees to the research, call deep_research with action "start" (a quick run of this question is approved in this turn) and follow their words as instructions. If it does not, do not start it and act on their words. ' : 'Act on their words; no research run is approved for it. ') + 'Do not offer research again for this question in this turn.';
+  assert.equal(o({ run: false, by: 'typed', text: 'maybe later', mayStart: false }), typedOf('maybe later', false));
+  assert.equal(o({ run: false, by: 'typed', text: 'maybe later' }), typedOf('maybe later', false));
+  assert.match(o({ run: false, by: 'typed', text: 'maybe later', mayStart: false }), /no research run is approved/);
+  assert.equal(o({ run: false, by: 'typed', text: 'Yes, for 24 hours', mayStart: true }), typedOf('Yes, for 24 hours', true));
+  assert.match(o({ run: false, by: 'typed', text: 'Yes, for 24 hours', mayStart: true }), /a quick run of this question is approved in this turn/);
+  assert.match(o({ run: false, by: 'typed', text: 'x', mayStart: false }), /Do not offer research again for this question in this turn\.$/);
+  // a yes with instructions
+  assert.match(o({ run: true, by: 'yes', level: 'quick', instructions: 'use lower-cost workers' }), /The person also said: "use lower-cost workers"\. Follow it when you plan and run the research\./);
+  assert.doesNotMatch(o({ run: true, by: 'yes', level: 'quick', instructions: '' }), /also said/);
+});
+
+test('decide: a bare typed yes runs at the named or recommended level (quick without one); anything longer is typed', async () => {
+  const d = (answer, extra = {}, store = fakeStore()) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store, personKey: 'u_sam', ...extra });
+  for (const t of ['Yes please, use lower-cost workers', 'yes, go ahead, use lower-cost workers', 'grant 24 hours, use lower-cost workers', 'Yes, for 24 hours, use lower-cost workers']) assert.deepEqual(await d(t), { run: false, by: 'typed', text: t, mayStart: true }, t);
+  assert.deepEqual(await d('yes, thorough sources only please'), { run: false, by: 'typed', text: 'yes, thorough sources only please', mayStart: false });
+  assert.deepEqual(await d('yes, less thorough please'), { run: false, by: 'typed', text: 'yes, less thorough please', mayStart: false });
+  assert.deepEqual(await d('sure, thorough please'), { run: true, by: 'yes', level: 'thorough', instructions: '' });
+  assert.deepEqual(await d('ok, go ahead please'), { run: true, by: 'yes', level: 'quick', instructions: '' });
+  assert.deepEqual(await d('Yes, focus on prices from 2025', { recommend: 'thorough' }), { run: false, by: 'typed', text: 'Yes, focus on prices from 2025', mayStart: false });
+  assert.deepEqual(await d('go ahead', { recommend: 'thorough' }), { run: true, by: 'yes', level: 'thorough', instructions: '' });
+  assert.deepEqual(await d('Sure!', { recommend: 'quick' }), { run: true, by: 'yes', level: 'quick', instructions: '' });
+  assert.equal((await d('ok, thorough', { recommend: 'quick' })).level, 'thorough');
+  assert.equal((await d('yes, in-depth please', {})).level, 'thorough');
+  assert.equal((await d('yes in depth', {})).level, 'thorough');
+  assert.equal((await d('yep quick one', { recommend: 'thorough' })).level, 'quick');
+  for (const t of ['yeah', 'Yep.', 'okay', 'Go for it', 'do it', 'Granted', 'approved', 'Please do', 'proceed']) assert.equal((await d(t)).by, 'yes', t);
+  const long = await d('yes, use ' + 'z'.repeat(500));
+  assert.equal(long.by, 'typed');
+  assert.equal(long.text.length, 300);
+  for (const t of ['maybe later', 'How much would a thorough run cost?', 'how much would a thorough run cost', 'not now, maybe later', "no, don't", 'yes if it is cheap']) assert.equal((await d(t)).mayStart, false, t);
+  for (const t of ['I grant you 24 hours, use lower-cost workers', 'Sure, use lower-cost workers', 'granted for 24 hours']) assert.equal((await d(t)).mayStart, true, t);
+  // a typed reply is never stored as always
+  const store = fakeStore();
+  await d('yes, always from now on', {}, store);
+  assert.equal(store.calls.length, 0);
+});
+
+test('typed answers: a negation or hedge anywhere approves nothing (review r5)', async () => {
+  const d = (answer) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', recommend: 'thorough' });
+  for (const t of ['I decline to approve this research.', 'ok, use your existing knowledge only', 'ok, focus on what you already know', 'yes, forget it', 'Please do not run it', 'please do not run it.', 'sure, but not now', "ok, I'll do it myself", 'ok, forget the research', 'yes later', 'go ahead without the research', 'ok, rather not']) {
+    const r = await d(t);
+    assert.equal(r.by, 'typed', t);
+    assert.equal(r.mayStart, false, t);
+  }
+  for (const t of ['Yes, go ahead, use lower-cost workers', 'I grant you 24 hours, use lower-cost workers', 'granted for 24 hours']) assert.equal((await d(t)).mayStart, true, t);
+});
+
+test('decide: a typed clear no (checked first) and ambiguous text', async () => {
+  const d = (answer, extra = {}) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', ...extra });
+  for (const t of ['Nope', 'not now', 'never mind', 'Cancel', 'No thanks', 'no, thank you', 'no, not this time']) assert.deepEqual(await d(t), { run: false, by: 'no' }, t);
+  for (const t of ['maybe', 'yesterday I asked', 'okayish', 'notes first', 'what does it cost?']) assert.equal((await d(t)).by, 'typed', t);
+  // hedged or mixed replies stay the person's own words (review r1): never a start, never a no
+  for (const t of ["OK, don't start yet", 'Go back to my original question', "Yes, quick only, don't do a thorough run", 'yes quick not thorough', 'yes, quick or thorough', 'no problem, go ahead', 'no worries, do it', 'no rush, quick is fine', 'go away', 'sure, but first tell me X', 'ok what would thorough cost?', 'yes if it is under a dollar', 'I grant you 24 hours, use lower-cost workers',
+    // review r2: only a yes with nothing after it, fillers, one level word or an instruction for the research starts a run
+    'OK, just answer from what you already know', 'ok how much will that cost', 'ok, let me think about it', "sure, I'll do it myself", 'yes that sounds expensive', 'ok what does thorough cost', 'sure how long does it take', 'do it yourself', 'yes, less thorough please', 'OK, forget the research', 'OK, use your existing knowledge only', 'ok 20 dollars sounds like a lot', 'ok, stay out of it', 'ok for now', 'yes, always from now on',
+    // and only a bare no (or no thanks / not now) declines
+    "don't hesitate", 'no objections, run it', 'no need to ask, just start it', "no, don't", 'skip it', 'do not']) assert.equal((await d(t, { recommend: 'quick' })).by, 'typed', t);
 });
 
 // ── chooseHelperModel ──
@@ -326,6 +385,17 @@ test('synthesisBrief: numbered sub-questions, findings, report order, and the 60
   const big = research.synthesisBrief('Q?', ['a', 'b'], 'x'.repeat(60001));
   assert.ok(big.includes('x'.repeat(60000) + '\n[cut]'));
   assert.ok(!big.includes('x'.repeat(60001)));
+});
+
+test('briefs and a started run carry the person\'s extra instructions', async () => {
+  assert.match(research.helperBrief('Q?', 'sub', 'use lower-cost workers'), /The person also said: use lower-cost workers/);
+  assert.match(research.synthesisBrief('Q?', ['a', 'b'], 'F', 'use lower-cost workers'), /The person also said: use lower-cost workers/);
+  assert.doesNotMatch(research.helperBrief('Q?', 'sub'), /also said/);
+  const { runner, spawns } = makeRunner();
+  const r = runner.start({ agent: 'a1', question: 'Q?', subQuestions: SUBS, instructions: ' use  lower-cost workers ' });
+  assert.equal(runner.get(r.id).instructions, 'use lower-cost workers');
+  await until(() => runner.get(r.id).state === 'delivered');
+  assert.ok(spawns.every((s) => s.workers.every((w) => /The person also said: use lower-cost workers/.test(w.task))), 'helpers and summary');
 });
 
 // ── reportMessage ──
