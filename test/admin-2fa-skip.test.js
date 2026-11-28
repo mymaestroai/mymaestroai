@@ -17,11 +17,12 @@ const REAL = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(REAL, 'server.js'), 'utf8');
 const DAY = 86400000;
 
-function rig({ settings = {}, user = { id: 'u1', login: 'owner@example.com', name: 'Owner', role: 'admin', createdAt: new Date().toISOString() }, loginAs = { ok: true } } = {}) {
-  const calls = { writes: [], audits: [], notices: [], logs: [], logins: [] };
+function rig({ settings = {}, user = { id: 'u1', login: 'owner@example.com', name: 'Owner', role: 'admin', createdAt: new Date().toISOString() }, loginAs = { ok: true }, markAs = { ok: true } } = {}) {
+  const calls = { writes: [], audits: [], notices: [], logs: [], logins: [], marks: [] };
   const auth = {
     getUser: (id) => (user && id === user.id ? user : null),
     login: (...a) => { calls.logins.push(a); return loginAs; },
+    setTwoFactorSkipped: (id, at) => { calls.marks.push(id); if (markAs && markAs.ok && user) user.twoFactorSkippedAt = at; return markAs; },
     audit: (...a) => calls.audits.push(a),
   };
   const a = createAdmin2fa({
@@ -41,7 +42,8 @@ test('skip: an admin without two-factor makes it optional, audited once, no pass
   assert.strictEqual(r.calls.notices.length, 1);
   assert.match(r.calls.notices[0].title, /now optional/);
   assert.match(r.calls.notices[0].body, /Owner skipped it/);
-  assert.match(r.calls.logs[0], /optional \(skipped by owner@example\.com\)/);
+  assert.match(r.calls.logs[0], /optional \(skipped by owner@example\.com at sign-up\)/);
+  assert.deepStrictEqual(r.calls.marks, ['u1'], 'the passwordless skip is spent on the account');
   assert.deepStrictEqual(r.calls.logins, []);
   assert.strictEqual(r.a.required(), false);
 });
@@ -214,4 +216,41 @@ test('skip after sign-up: an account older than an hour needs its password (miss
   assert.deepStrictEqual(skip(r), { status: 200, body: { ok: true, required: false, changed: true } }, 'a new account (first-run setup, an invite) skips without it');
   assert.deepStrictEqual(r.calls.logins, []);
   assert.ok(server.includes("password: typeof b.password === 'string' ? b.password : undefined"), 'the route passes the typed password');
+});
+
+test('the passwordless skip is single use: after an owner turns the rule back on, the same new account needs its password', () => {
+  const settings = {};
+  const r = rig({ settings });
+  assert.strictEqual(skip(r).status, 200);
+  settings.requireAdmin2fa = true;   // an owner turns it back on ten minutes later
+  assert.deepStrictEqual(skip(r), { status: 403, body: { error: 'password_required' } });
+  assert.deepStrictEqual(r.calls.writes, [{ requireAdmin2fa: false }], 'the second, passwordless try changes nothing');
+  assert.strictEqual(skip(r, { password: 'right password' }).status, 200);
+  assert.match(r.calls.notices[1].body, /skipped it \(password checked\)/, 'the notice says what happened, not "at sign-up"');
+  assert.match(r.calls.logs[1], /skipped by owner@example\.com, password checked/);
+});
+
+test('if the spent skip cannot be saved, nothing changes', () => {
+  const r = rig({ markAs: { ok: false, error: 'busy' } });
+  assert.deepStrictEqual(skip(r), { status: 500, body: { error: 'save_failed' } });
+  assert.deepStrictEqual(r.calls.writes, []);
+  assert.deepStrictEqual(r.calls.audits, []);
+});
+
+test('auth.setTwoFactorSkipped keeps the time on the account across a reload; a real store with a new admin skips once, then needs the password', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-2fa-skip-'));
+  const mk = () => A.createAuth({ dataDir: dir, log: () => {} });
+  const auth = mk();
+  const u = auth.createUser({ login: 'new@example.com', role: 'admin', password: 'correct horse battery staple' }).user;
+  const t = Date.now();
+  assert.deepStrictEqual(auth.setTwoFactorSkipped(u.id, t), { ok: true, at: t });
+  assert.strictEqual(mk().getUser(u.id).twoFactorSkippedAt, t);
+  assert.strictEqual(auth.setTwoFactorSkipped('nobody').ok, false);
+  const u2 = auth.createUser({ login: 'fresh@example.com', role: 'admin', password: 'correct horse battery staple' }).user;
+  const settings = {};
+  const a = createAdmin2fa({ getSetting: (k, d) => (k in settings ? settings[k] : d), updateSettings: (p) => Object.assign(settings, p), auth });
+  assert.strictEqual(a.skip({ actorId: u2.id, isAdmin: true }).status, 200, 'just made: no password');
+  settings.requireAdmin2fa = true;
+  assert.strictEqual(a.skip({ actorId: u2.id, isAdmin: true }).body.error, 'password_required', 'spent: the password now');
+  assert.strictEqual(a.skip({ actorId: u2.id, isAdmin: true, password: 'correct horse battery staple' }).status, 200);
 });
