@@ -265,8 +265,25 @@ test('turning the rule back on spends every outstanding passwordless skip (an in
   assert.strictEqual(a.skip({ actorId: invited.id, isAdmin: true }).body.changed, false, 'skipping while optional changes nothing and spends nothing');
   assert.strictEqual(auth.getUser(invited.id).twoFactorSkippedAt, undefined);
   assert.strictEqual(a.setRequired({ actorId: owner.id, isAdmin: true, want: true }).ok, true, 'the owner turns it back on');
-  assert.ok(auth.getUser(invited.id).twoFactorSkippedAt, 'the invited admin\'s passwordless skip is spent');
+  assert.ok(settings.requireAdmin2faSince >= Date.parse(auth.getUser(invited.id).createdAt), 'the restore saves when, in the same write as the rule');
   assert.strictEqual(a.skip({ actorId: invited.id, isAdmin: true }).body.error, 'password_required');
   assert.strictEqual(settings.requireAdmin2fa, true, 'nothing turned it off');
   assert.strictEqual(a.skip({ actorId: invited.id, isAdmin: true, password: 'another long passphrase' }).status, 200, 'with the password it still works');
+});
+
+test('the restore time is saved in the same write as the rule; accounts made after it keep their one passwordless skip; the key is guarded like the rule', () => {
+  const r = rig({ settings: { requireAdmin2fa: false } });
+  const res = r.a.setRequired({ actorId: 'u1', isAdmin: true, want: true });
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(r.calls.writes.length, 1, 'one write');
+  assert.deepStrictEqual(Object.keys(r.calls.writes[0]).sort(), ['requireAdmin2fa', 'requireAdmin2faSince']);
+  assert.strictEqual(r.calls.writes[0].requireAdmin2fa, true);
+  // an account made before the restore (even a disabled one re-enabled later): password; one made after: skips once without it
+  const before = rig({ settings: { requireAdmin2fa: true, requireAdmin2faSince: Date.now() + 1000 } });
+  assert.strictEqual(skip(before).body.error, 'password_required');
+  const after = rig({ settings: { requireAdmin2fa: true, requireAdmin2faSince: Date.now() - 60000 } });
+  assert.strictEqual(skip(after).status, 200);
+  const apply = fs.readFileSync(path.join(REAL, 'lib', 'settings-apply.js'), 'utf8');
+  assert.ok(apply.includes("requireAdmin2faSince: '[settings] ignored requireAdmin2faSince in /api/settings patch"), '/api/settings cannot set it');
+  for (const f of ['lib/backup/apply.js', 'lib/backup/restore.js']) assert.ok(fs.readFileSync(path.join(REAL, f), 'utf8').includes("if ('requireAdmin2faSince' in lset) sset.requireAdmin2faSince = lset.requireAdmin2faSince; else delete sset.requireAdmin2faSince;"), `${f}: a restore keeps today's value`);
 });
