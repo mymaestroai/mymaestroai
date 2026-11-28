@@ -107,8 +107,7 @@ test('2: ownerSentTs gives the hold time of a released waiting message, nothing 
 test('2: the hold stamps the time, the release hands it to the turn, the saved entry keeps it as sentAt (its ts stays the save time: the log pages by ts)', () => {
   assert.match(fnSource(sdkSrc, 'holdOwnerRequest'), /queuedAt: new Date\(\)\.toISOString\(\)/);
   assert.match(fnSource(sdkSrc, 'pumpOwnerWaiters'), /ctx = \{ \.\.\.ctx, ownerQueuedAt: w\.queuedAt \}/);
-  assert.match(sdkSrc, /const sentTs = ownerSentTs\(ctx\);/);
-  assert.match(sdkSrc, /\.\.\.\(sentTs \? \{ sentAt: sentTs \} : \{\}\)/);
+  assert.match(sdkSrc, /\.\.\.\(ownerSentTs\(ctx\) \? \{ sentAt: ownerSentTs\(ctx\) \} : \{\}\) \};/);
   assert.doesNotMatch(sdkSrc, /sentTs \? \{ ts: sentTs \}/);
   // the page never supplies it: it comes from ctx, not the request body
   assert.doesNotMatch(sdkSrc, /body\.queued_at|body\.ownerQueuedAt/);
