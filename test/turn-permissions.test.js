@@ -238,10 +238,12 @@ function extractFn(src, header) {
   }
   throw new Error('unbalanced');
 }
-const pageFns = {
-  'app.js hubOriginLabel': new Function(`${extractFn(read('app.js'), 'function hubOriginLabel(origin)')}; return hubOriginLabel;`)(),
-  'mobile.js originLabel': new Function(`${extractFn(read('mobile.js'), 'function originLabel(origin)')}; return originLabel;`)(),
-};
+// The page's own lookups are passed in: app.js reads the AGENTS list, mobile.js calls displayName(id); with none the id stays.
+const makeLabels = (agents) => ({
+  'app.js hubOriginLabel': new Function('AGENTS', `${extractFn(read('app.js'), 'function hubOriginLabel(origin)')}; return hubOriginLabel;`)(agents),
+  'mobile.js originLabel': new Function('displayName', `${extractFn(read('mobile.js'), 'function originLabel(origin)')}; return originLabel;`)(agents ? (id) => (agents.find((a) => a.name === id) || {}).display || id : undefined),
+});
+const pageFns = makeLabels(undefined);
 for (const [name, label] of Object.entries(pageFns)) {
   test(`labels (${name}): schedule, task, alert, job notice, and the old shapes`, () => {
     // the owner's scheduler identity is '@owner' (lib/scheduled-tasks); a plain 'owner' is an agent of that name
@@ -268,6 +270,35 @@ for (const [name, label] of Object.entries(pageFns)) {
     assert.strictEqual(label(null), 'turn from your Maestro');
   });
 }
+
+for (const [name, label] of Object.entries(makeLabels([{ name: 'asker', display: 'Asker Prime' }, { name: 'helper', display: 'Helper One' }]))) {
+  test(`labels (${name}): a stopped, failed, timed-out or lost job says so; agents show their display names`, () => {
+    const job = (jobStatus) => label({ kind: 'job_notice', jobName: 'backup', ...(jobStatus ? { jobStatus } : {}) });
+    assert.strictEqual(job('cancelled'), 'your job stopped: backup');
+    assert.strictEqual(job('failed'), 'your job failed: backup');
+    assert.strictEqual(job('timed_out'), 'your job timed out: backup');
+    assert.strictEqual(job('lost'), 'your job was lost: backup');
+    assert.strictEqual(job('finished'), 'your job finished: backup');
+    assert.strictEqual(job(), 'your job finished: backup', 'an old turn has no status');
+    assert.strictEqual(label({ kind: 'job_notice', jobStatus: 'cancelled' }), 'your job stopped');
+    assert.strictEqual(label({ kind: 'consultation', from: 'asker' }), 'consulted by Asker Prime');
+    assert.strictEqual(label({ kind: 'hand_off', from: 'helper' }), 'task from Helper One');
+    assert.strictEqual(label({ kind: 'hand_off_report', from: 'helper' }), 'task finished: Helper One');
+    assert.strictEqual(label({ kind: 'job_report', from: 'helper', jobName: 'x' }), 'job report from Helper One (x)');
+    assert.strictEqual(label({ kind: 'task', from: 'helper' }), 'queued task from Helper One');
+    assert.strictEqual(label({ kind: 'alert', from: 'helper' }), 'alert from Helper One');
+    assert.strictEqual(label({ kind: 'consultation', from: 'stranger' }), 'consulted by stranger', 'an unknown agent keeps its id');
+    assert.strictEqual(label({ kind: 'consultation' }), 'consulted by another agent');
+  });
+}
+
+test('the job status travels: wake-up meta, origin, log allow-list', () => {
+  const sdk = read('lib/sdk-chat.js');
+  const logOriginOf = new Function(`${extractFn(sdk, 'function logOriginOf(origin)')}; return logOriginOf;`)();
+  assert.deepStrictEqual(logOriginOf({ kind: 'job_notice', jobName: 'x', jobStatus: 'cancelled' }), { kind: 'job_notice', jobName: 'x', jobStatus: 'cancelled' });
+  assert.match(extractFn(sdk, 'function wakeAgent(agentName, message, onReply, meta = null)'), /meta\?\.jobStatus \? \{ jobStatus: String\(meta\.jobStatus\) \}/);
+  assert.match(read('lib/jobs.js'), /jobStatus: j\.status/);
+});
 
 test('pages show the label as text, never as HTML', () => {
   assert.match(read('app.js'), /function appendSystemNotice\(chatId, text, variant\) \{[\s\S]*?\} else \{\s*div\.textContent = text;/);

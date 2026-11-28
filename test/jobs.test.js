@@ -764,3 +764,28 @@ describe('run_job: a job whose wrapper starts late (a busy computer) is neither 
     } finally { await ended; await removeWhenJobsGone(t.dataDir, t.runner); }
   });
 });
+
+describe('the wake-up for a job carries how the job ended', () => {
+  let r; const metas = [];
+  before(() => {
+    r = rig({ notify: async (agent, message, onReply, meta) => { metas.push(meta); } });
+    r.runner.start();
+  });
+  after(() => removeWhenJobsGone(r.dataDir, r.runner));
+
+  it('a job that ran to the end says finished, a failing one says failed', async () => {
+    const ok = await r.runner.run({ owner: 'trader', name: 'fine-job', command: 'echo ok' });
+    assert.ok(await until(() => metas.some(m => m.jobId === ok.id)), 'notified');
+    assert.equal(metas.find(m => m.jobId === ok.id).jobStatus, 'finished');
+    const bad = await r.runner.run({ owner: 'trader', name: 'bad-job', command: 'exit 3' });
+    assert.ok(await until(() => metas.some(m => m.jobId === bad.id)), 'notified');
+    assert.equal(metas.find(m => m.jobId === bad.id).jobStatus, 'failed');
+  });
+
+  it('a job the owner stopped says cancelled', async () => {
+    const j = await r.runner.run({ owner: 'trader', name: 'long-job', command: 'sleep 30' });
+    r.runner.cancel(j.id, 'trader');
+    assert.ok(await until(() => metas.some(m => m.jobId === j.id), 15000), 'notified');
+    assert.equal(metas.find(m => m.jobId === j.id).jobStatus, 'cancelled');
+  });
+});

@@ -55,7 +55,7 @@ test('panelModel: rows come in order hand-offs, jobs, helpers; kind labels and b
 
 test('panelModel: a hand-off without a display name uses its name; the target is the last fallback', () => {
   assert.equal(H.panelModel({ handOffs: [ho({ targetName: 'scout-1' })] }, { now: NOW }).rows[0].kindLabel, 'Handed to scout-1');
-  assert.equal(H.panelModel({ handOffs: [ho({})] }, { now: NOW }).rows[0].kindLabel, 'Handed to scout');
+  assert.equal(H.panelModel({ handOffs: [ho({})] }, { now: NOW }).rows[0].kindLabel, 'Handed to Scout', 'no name given: the id with a capital');
 });
 
 test('panelModel: a member gets one jobs row (a count, no names, no buttons)', () => {
@@ -77,14 +77,14 @@ test('panelModel: the next check shows after the count, in the given format', ()
 
 test('panelModel: the hand-off sub reads state and when it changed; the target\'s status text is never quoted', () => {
   const sub = (o) => H.panelModel({ handOffs: [ho(o)] }, { now: NOW, fmt }).rows[0].sub;
-  assert.equal(sub({ statusLine: 'Reading the third report' }), 'Running · changed 12 min ago');
+  assert.equal(sub({ statusLine: 'Reading the third report' }), 'Running · updated 12 min ago');
   assert.ok(!sub({ statusLine: 'Reading the third report' }).includes('Reading'), 'no status text in the sub line');
-  assert.equal(sub({ statusLine: null }), 'Running · changed 12 min ago');
-  assert.equal(sub({ statusLine: '   ' }), 'Running · changed 12 min ago');
-  assert.equal(sub({ changedAt: iso(20 * 1000) }), 'Running · changed just now');
-  assert.equal(sub({ changedAt: iso(3 * HOUR) }), 'Running · changed 3 h ago');
+  assert.equal(sub({ statusLine: null }), 'Running · updated 12 min ago');
+  assert.equal(sub({ statusLine: '   ' }), 'Running · updated 12 min ago');
+  assert.equal(sub({ changedAt: iso(20 * 1000) }), 'Running · updated just now');
+  assert.equal(sub({ changedAt: iso(3 * HOUR) }), 'Running · updated 3 h ago');
   assert.equal(sub({ changedAt: undefined }), 'Running');
-  assert.equal(sub({ state: 'waiting', next: { kind: 'task', at: NOW + 30 * MIN }, statusLine: 'Next: check mail' }), 'Waiting for its next step (12:30) · changed 12 min ago');
+  assert.equal(sub({ state: 'waiting', next: { kind: 'task', at: NOW + 30 * MIN }, statusLine: 'Next: check mail' }), 'Waiting for its next step (12:30) · updated 12 min ago');
 });
 
 test('panelModel: the quiet line shows for 10 minutes after the last item, then hidden; hidden when never had', () => {
@@ -172,8 +172,8 @@ test('renderPanel: collapsed header with the ring, the summary and the chevron; 
   assert.equal(find(box, 'ho-list')[0].hidden, true);
   const rows = find(box, 'wo-row');
   assert.equal(rows.length, 3);
-  assert.equal(textOf(find(rows[0], 'wo-kind')[0]), 'Handed to scout');
-  assert.equal(textOf(find(rows[0], 'wo-sub')[0]), 'Running · changed 12 min ago');
+  assert.equal(textOf(find(rows[0], 'wo-kind')[0]), 'Handed to Scout');
+  assert.equal(textOf(find(rows[0], 'wo-sub')[0]), 'Running · updated 12 min ago');
   assert.equal(textOf(find(rows[1], 'wo-title')[0]), 'Nightly sync');
   assert.equal(textOf(find(rows[2], 'wo-sub')[0]), 'Research · Draft · since 11:30');
   const tags = new Set(); (function walk(n) { if (n.tag) tags.add(n.tag); (n.children || []).forEach(walk); })(box);
@@ -661,4 +661,69 @@ test('styles: the list stops growing and scrolls inside (it grows up from a head
   assert.match(phone, /#composer\.composer-tight \.handoff-cards \.ho-list \{ max-height: max\(96px, calc\(var\(--vvh, 100dvh\) \* 0\.2\)\); \}/);
   assert.match(desk, /\.handoff-cards \.wo-row \.wo-stop \{ color: var\(--error\); border: 1px solid var\(--error\); \}/);
   assert.match(desk, /\.wo-stop-yes \{ color: var\(--error\)/);
+});
+
+// ── Stop question inside a capped, scrolling list: its buttons are brought into view by the LIST's scrollTop ──
+// A fake layout: the list shows `view` px of its content; the row sits at content y rowY with height rowH; the question's buttons
+// are the last 40 px of the row (36 px tall each, one line). Element rects follow list.scrollTop like a real scrolled box.
+function scrollBox({ view, rowY, rowH }) {
+  const doc = fakeDoc(); const real = doc.createElement.bind(doc);
+  const TOP = 1000; let list = null; let scrollIntoViewCalls = 0;
+  doc.createElement = (tag) => {
+    const e = real(tag);
+    e.scrollIntoView = () => { scrollIntoViewCalls++; };
+    e.getBoundingClientRect = () => {
+      const cls = e.className.split(' ');
+      const at = (y, h) => ({ top: TOP + y - (list.scrollTop || 0), bottom: TOP + y + h - (list.scrollTop || 0), height: h });
+      if (cls.includes('ho-list')) return { top: TOP, bottom: TOP + view, height: view };
+      if (cls.includes('wo-row')) return at(rowY, rowH);
+      if (cls.includes('wo-keep') || cls.includes('wo-stop-yes')) return at(rowY + rowH - 36, 36);
+      return at(rowY, 0);
+    };
+    if (tag === 'div') Object.defineProperty(e, 'clientHeight', { get: () => (e.className.split(' ').includes('ho-list') ? view : 0) });
+    return e;
+  };
+  const box = doc.createElement('div');
+  H.renderPanel(box, FULL(), { now: NOW, fmt, storage: memStorage(), expanded: true, agent: 'sam', stopJob: async () => {}, stopWorker: async () => {}, isAdmin: () => true });
+  list = find(box, 'ho-list')[0]; list.scrollTop = 0;
+  return { box, list, row: () => find(box, 'wo-row')[1], calls: () => scrollIntoViewCalls };
+}
+
+test('Stop question in a scrolling list: the list scrolls so the question\'s last button is fully visible; nothing else scrolls', () => {
+  const t = scrollBox({ view: 100, rowY: 150, rowH: 80 });   // buttons end at content y 230, the list shows 0..100
+  find(t.row(), 'wo-stop')[0].click();
+  assert.equal(t.list.scrollTop, 130, 'scrolled by 230 - 100 so the last button ends at the bottom edge');
+  assert.equal(t.calls(), 0, 'never scrollIntoView (that would scroll the page too)');
+});
+
+test('Stop question in a scrolling list: a row taller than the list shows its top; a button already in view leaves the list alone', () => {
+  const tall = scrollBox({ view: 100, rowY: 150, rowH: 200 });
+  find(tall.row(), 'wo-stop')[0].click();
+  assert.equal(tall.list.scrollTop, 150, 'the row\'s top is the list\'s top');
+  const seen = scrollBox({ view: 300, rowY: 100, rowH: 80 });   // buttons end at 180 < 300
+  find(seen.row(), 'wo-stop')[0].click();
+  assert.equal(seen.list.scrollTop, 0);
+});
+
+test('panelModel: "Handed to <name>" uses nameOf(id) when given, else the id with a capital', () => {
+  const names = { helper: 'Helper Bot' };
+  const nameOf = (id) => names[id] || '';
+  const row = (o, opts) => H.panelModel({ handOffs: [ho({ target: 'helper', ...o })] }, { now: NOW, ...opts }).rows[0].kindLabel;
+  assert.equal(row({}, { nameOf }), 'Handed to Helper Bot');
+  assert.equal(row({}, {}), 'Handed to Helper');
+  assert.equal(row({}, { nameOf: () => '' }), 'Handed to Helper', 'an empty answer falls back to the id');
+  assert.equal(row({}, { nameOf: () => { throw new Error('x'); } }), 'Handed to Helper');
+  // and through renderPanel (what the pages call, via track)
+  const doc = fakeDoc(); const box = doc.createElement('div');
+  H.renderPanel(box, { handOffs: [ho({ target: 'helper' })] }, { now: NOW, fmt, expanded: true, nameOf });
+  assert.equal(textOf(find(box, 'wo-kind')[0]), 'Handed to Helper Bot');
+});
+
+test('desktop styles: every row button of the panel is at least 36 px tall; the phone rules are untouched', () => {
+  const fs = require('fs'); const path = require('path');
+  const desk = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const phone = fs.readFileSync(path.join(__dirname, '..', 'mobile.html'), 'utf8');
+  const rule = desk.split('\n').find((l) => /\.handoff-cards \.wo-row \.ho-status, \.handoff-cards \.wo-row \.wo-stop, \.handoff-cards \.wo-ask button \{[^}]*min-height: 36px/.test(l));
+  assert.ok(rule, 'Status, Stop, Keep running and the confirm Stop (.wo-ask button) get min-height: 36px');
+  assert.ok(!phone.includes('.handoff-cards .wo-row .ho-status, .handoff-cards .wo-row .wo-stop, .handoff-cards .wo-ask button { min-height: 36px'), 'the desktop rule was not copied into the phone file');
 });

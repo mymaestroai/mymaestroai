@@ -91,7 +91,7 @@ test('report_to is trimmed/recorded and scopes list/status/cancel; the master ca
   assert.strictEqual(r.runner.cancel(a.id, 'trader').status, 'cancelling');
   assert.ok(await until(async () => { await r.runner._tick(); return r.runner.jobs.get(a.id).status === 'cancelled' && r.state.notes.length === 3; }));
   const report = r.state.notes.find(n => n.agent === 'trader');
-  assert.deepStrictEqual(report.meta, { kind: 'job_report', jobId: a.id, jobName: 'a', from: 'auditor' });
+  assert.deepStrictEqual(report.meta, { kind: 'job_report', jobId: a.id, jobName: 'a', from: 'auditor', jobStatus: 'cancelled' });
   assert.deepStrictEqual(r.state.notes.filter(n => n.agent === 'auditor').map(n => [n.meta.kind, n.meta.from, n.withReply]).sort(), [['job_notice', null, false], ['job_notice', null, true]]);
   const self = JSON.parse(await runTool(r.runner, TOOL_SPECS[0], 'trader', { name: 'self', command: 'true' }, { consultedBy: 'trader' }));
   assert.strictEqual(self.reportTo, null);

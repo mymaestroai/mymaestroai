@@ -177,7 +177,7 @@ test('the Simple agent model counts the hidden agents\' background work, not tha
 });
 
 test('track gets isAdmin, stopJob and stopWorker; stopJob posts /api/jobs/cancel and stopWorker /api/cancel-worker', async () => {
-  assert.match(js, /HandOffCard\.track\(\{[^}]*isAdmin: \(\) => isAdmin\(\),\s*stopJob: \(id\) => handOffStopJob\(id\),\s*stopWorker: \(id, agent\) => handOffStopWorker\(id, agent\)/);
+  assert.match(js, /HandOffCard\.track\(\{[^}]*isAdmin: \(\) => isAdmin\(\),\s*nameOf: [^\n]*\n\s*stopJob: \(id\) => handOffStopJob\(id\),\s*stopWorker: \(id, agent\) => handOffStopWorker\(id, agent\)/);
   const ctx = setup();
   load(ctx, 'handOffStopJob', 'handOffStopWorker');
   await vm.runInContext("handOffStopJob('ab12cd34')", ctx);
@@ -192,7 +192,7 @@ test('track gets isAdmin, stopJob and stopWorker; stopJob posts /api/jobs/cancel
 });
 
 test('the phone service worker is v79 and the panel has its CSS', () => {
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v125'/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v126'/);
   for (const c of ['.wo-ring', '.wo-row', '.wo-kind', '.wo-title', '.wo-sub', '.wo-quiet', '.wo-stop']) assert.ok(html.includes(c), c);
   assert.match(html, /\.wo-quiet \{[^}]*dashed/);
 });

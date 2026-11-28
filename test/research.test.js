@@ -314,6 +314,23 @@ test('typed answers: a negation or hedge anywhere approves nothing (review r5)',
   for (const t of ['Yes, go ahead, use lower-cost workers', 'I grant you 24 hours, use lower-cost workers', 'granted for 24 hours']) assert.equal((await d(t)).mayStart, true, t);
 });
 
+test('typed answers: a comma-less grant approves exactly like the same words with commas', async () => {
+  const d = (answer) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', recommend: 'thorough' });
+  const approve = ['yes go ahead use lower-cost workers', 'I grant you 24 hours use lower-cost workers', 'go ahead keep it cheap thanks', 'yes go ahead use lower cost workers for 24 hours', 'sure go ahead spend up to $5 please', 'yes for 24 hours use lower-cost workers', 'approved thanks use cheaper models'];
+  for (const t of approve) {
+    const r = await d(t);
+    assert.equal(r.by, 'typed', t);
+    assert.equal(r.mayStart, true, t);
+  }
+  assert.equal((await d('yes, go ahead, use lower-cost workers')).mayStart, true);
+  const refuse = ['yes but not now use lower-cost workers', 'yes go ahead if it is cheap', 'do not go ahead use lower-cost workers', 'yes maybe use lower-cost workers', 'yes go ahead and email my boss', 'yes go ahead use lower-cost workers?', 'yes go ahead use lower-cost workers 好', 'go ahead use lower-cost workers but not today', 'use lower-cost workers go ahead', 'yes go ahead use lower-cost workers email my boss', 'yes go ahead without use lower-cost workers', 'yes use lower-cost workers go ahead'];
+  for (const t of refuse) {
+    const r = await d(t);
+    assert.equal(r.by, 'typed', t);
+    assert.equal(r.mayStart, false, t);
+  }
+});
+
 test('decide: a typed clear no (checked first) and ambiguous text', async () => {
   const d = (answer, extra = {}) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', ...extra });
   for (const t of ['Nope', 'not now', 'never mind', 'Cancel', 'No thanks', 'no, thank you', 'no, not this time']) assert.deepEqual(await d(t), { run: false, by: 'no' }, t);
@@ -2302,4 +2319,17 @@ test('I7 runner: a group where one source has hub text goes to the reader with t
 test('cardFor: a lead cost line replaces the general cost sentence; the time ceiling follows thoroughHours', () => {
   const c = research.cardFor('openai/test-mini', { thoroughCost: 'Pay-per-use: a typical Thorough run costs about $1.00 to $2.00 on these models, at most about $5 at its limits.', thoroughHours: 3 });
   assert.ok(c.question.endsWith('(at most 3 hours). Pay-per-use: a typical Thorough run costs about $1.00 to $2.00 on these models, at most about $5 at its limits.'));
+});
+
+test('typed answers: politeness alone never approves, and a grouped amount decides alike with or without its commas (review r1)', async () => {
+  const d = (answer) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', recommend: 'thorough' });
+  for (const t of ['please thank you', 'please, thanks', 'please budget $5, thanks', 'please spend up to $5', 'please, please, thanks', 'please use lower-cost workers']) {
+    const r = await d(t);
+    assert.equal(r.mayStart, false, t);
+  }
+  for (const t of ['yes please use lower-cost workers', 'yes, please, use lower-cost workers']) assert.equal((await d(t)).mayStart, true, t);
+  assert.equal((await d('go ahead please')).mayStart, (await d('go ahead, please')).mayStart, 'go ahead please vs go ahead, please');
+  for (const [a, b] of [['yes go ahead spend up to $1000', 'yes, go ahead, spend up to $1,000'], ['go ahead spend up to $25000 thanks', 'go ahead, spend up to $25,000, thanks'], ['yes go ahead budget 1000 dollars', 'yes, go ahead, budget 1,000 dollars'], ['yes go ahead spend up to 25000 dollars', 'yes, go ahead, spend up to 25,000 dollars'], ['yes go ahead spend up to $1000.50', 'yes, go ahead, spend up to $1,000.50']]) {
+    assert.equal((await d(a)).mayStart, (await d(b)).mayStart, a + ' vs ' + b);
+  }
 });

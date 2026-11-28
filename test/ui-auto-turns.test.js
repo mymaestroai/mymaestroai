@@ -40,6 +40,10 @@ test('origin labels', () => {
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'schedule' } })).label, 'Scheduled task');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1' } })).label, 'Job finished: suite 1');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice' } })).label, 'Job finished');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'cancelled' } })).label, 'Job stopped: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'failed' } })).label, 'Job failed: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'timed_out' } })).label, 'Job timed out: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'lost' } })).label, 'Job was lost: suite 1');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report', jobName: 'nightly' } })).label, 'Job report: nightly');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report' } })).label, 'Job report');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'context compression' } })).label, 'Resumed after compression');
@@ -191,7 +195,7 @@ test('3 consecutive cards stack with summary; 2 stay cards', () => {
   assert.equal(items.length, 1);
   assert.equal(items[0].type, 'stack');
   assert.equal(items[0].cards.length, 4);
-  assert.equal(items[0].summary, '4 automatic turns: 2 consultations, 1 scheduled task, 1 job finished');
+  assert.equal(items[0].summary, '4 automatic turns: 2 consultations, 1 scheduled task, 1 job result');
   const two = autoGroupHistory(h.slice(0, 4));
   assert.deepEqual(two.map((x) => x.type), ['card', 'card']);
   const three = autoGroupHistory([consult(), a('1'), consult(), a('2'), consult(), a('3')]);
@@ -218,9 +222,9 @@ test('r4 E4: the summary uses the run line\'s words, from each card\'s origin ki
     o('job_notice'), a('5'), o('job_report'), a('6'), o('alert'), a('7')];
   const items = autoGroupHistory(h);
   assert.equal(items.length, 1);
-  assert.equal(items[0].summary, '7 automatic turns: 1 consultation, 2 tasks, 1 scheduled task, 2 jobs finished, 1 update');
+  assert.equal(items[0].summary, '7 automatic turns: 1 consultation, 2 tasks, 1 scheduled task, 2 job results, 1 update');
   const two = autoSummaryOf([{ kind: 'notice', work: 'job' }, { kind: 'notice', work: 'job' }, { kind: 'consultation', work: 'consultation' }]);
-  assert.equal(two, '3 automatic turns: 1 consultation, 2 jobs finished');
+  assert.equal(two, '3 automatic turns: 1 consultation, 2 job results');
   assert.ok(!/hub notice/.test(autoSummaryOf([{ kind: 'notice' }])), 'no "hub" in what a person reads');
 });
 
