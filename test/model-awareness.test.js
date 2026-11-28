@@ -201,3 +201,90 @@ test('a real Claude-path turn: the prompt names the model, and a resumed turn af
   assert.ok(captured[2].text.includes(`This turn runs on ${SONNET}.`));
   assert.ok(captured[2].text.includes(`You were switched from ${LOCAL} to ${SONNET} at `), captured[2].text.slice(0, 600));
 });
+
+test('forget(): the entry goes, other agents stay; a missing file or entry is nothing to do', () => {
+  const { file, ma } = fresh();
+  ma.noteSwitch('agent-a', OPUS, SONNET);
+  ma.record('agent-b', SONNET);
+  assert.strictEqual(typeof ma.forget, 'function');
+  ma.forget('agent-a');
+  const st = ma.load().agents;
+  assert.ok(!('agent-a' in st), 'agent-a forgotten');
+  assert.deepStrictEqual(st['agent-b'].lastRun, { model: SONNET, at: NOW });
+  ma.forget('nobody');
+  assert.deepStrictEqual(Object.keys(ma.load().agents), ['agent-b']);
+  const missing = path.join(path.dirname(file), 'none', 'x.json');
+  const gone = createModelAwareness({ file: missing, now: () => NOW });
+  assert.doesNotThrow(() => gone.forget('agent-a'));
+  assert.ok(!fs.existsSync(missing), 'nothing written for a missing file');
+});
+
+test('replaceLine: string, parts array, no line, only the first match; the input is never changed', () => {
+  const { replaceLine } = L('model-awareness');
+  assert.strictEqual(typeof replaceLine, 'function');
+  const oldL = `${FIRST}${OPUS}.${LAST}`;
+  const newL = `${FIRST}${SONNET}.${LAST}`;
+  const s = `<local_time>x</local_time>\n${oldL}\n<current_request>\nhi\n</current_request>`;
+  assert.strictEqual(replaceLine(s, newL), s.replace(oldL, newL));
+  // parts: the line in the first text part; other parts kept as they are
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const parts = [{ type: 'text', text: s }, img];
+  const out = replaceLine(parts, newL);
+  assert.ok(Array.isArray(out) && out.length === 2);
+  assert.strictEqual(out[0].text, s.replace(oldL, newL));
+  assert.strictEqual(out[1], img);
+  assert.strictEqual(parts[0].text, s, 'the input parts are not changed');
+  // no line: unchanged
+  assert.strictEqual(replaceLine('plain', newL), 'plain');
+  const noLine = [{ type: 'text', text: 'plain' }];
+  assert.deepStrictEqual(replaceLine(noLine, newL), noLine);
+  // only the first match
+  const two = `${oldL}\nquoted: ${oldL}`;
+  assert.strictEqual(replaceLine(two, newL), `${newL}\nquoted: ${oldL}`);
+  // $ patterns in the new line are taken literally
+  assert.strictEqual(replaceLine(oldL, '<runtime_model>$& $1</runtime_model>'), '<runtime_model>$& $1</runtime_model>');
+});
+
+test('wiring: streamViaGateway puts the line for this call into a recovery call\'s current message with replaceLine', () => {
+  const chat = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const src = fnSource(chat, 'streamViaGateway');
+  const at = src.indexOf("require('./model-awareness').replaceLine(requestMessages[");
+  assert.ok(at > 0, 'replaceLine is used');
+  const guard = src.lastIndexOf('if (recoveryCall && gwModelLine', at);
+  assert.ok(guard > 0 && guard > src.indexOf('let requestMessages = recoveryCall?.messages'), 'only for recovery calls, after the saved messages are taken');
+  assert.ok(src.indexOf('requestMessages = requestMessages.slice()', at) > at, 'on a copy');
+  assert.ok(at < src.indexOf('if (recoveryCall?.partialText)'), 'before the continuation messages');
+  assert.ok(src.includes("if (!maEphemeral && !recoveryCall) { try { require('./model-awareness').getModelAwareness().record(agentName, model)"), 'no record() for recovery calls');
+});
+
+test('deleteAgent and renameAgent forget the entry (rename: the old name); a refused one leaves entries alone', async () => {
+  const agents = L('agents');
+  const ma = L('model-awareness').getModelAwareness();
+  const listFile = path.join(ISO.data, 'agents.json');
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(listFile, 'utf8')); } catch {}
+  list = list.filter(a => !['del-me', 'ren-me', 'ren-new', 'keep-me'].includes(a.name));
+  for (const name of ['del-me', 'ren-me', 'keep-me']) list.push({ name, model: OPUS, display: name });
+  fs.writeFileSync(listFile, JSON.stringify(list));
+  for (const name of ['del-me', 'ren-me', 'keep-me']) ma.noteSwitch(name, SONNET, OPUS);
+  const has = (n) => Object.prototype.hasOwnProperty.call(ma.load().agents, n);
+  assert.ok(has('del-me') && has('ren-me') && has('keep-me'));
+  assert.ok(fs.existsSync(path.join(ISO.data, 'model-awareness.json')), 'the isolated data/ holds the state');
+
+  // refused: unknown agent, rename to a taken name, the main agent
+  assert.strictEqual((await agents.deleteAgent('no-such-agent')).success, false);
+  assert.strictEqual((await agents.renameAgent('no-such-agent', 'other-name')).success, false);
+  assert.strictEqual((await agents.renameAgent('ren-me', 'keep-me')).success, false);
+  assert.strictEqual((await agents.renameAgent('ren-me', 'Bad Name')).success, false);
+  assert.ok(has('del-me') && has('ren-me') && has('keep-me'), 'refused delete/rename leave entries alone');
+
+  const d = await agents.deleteAgent('del-me');
+  assert.strictEqual(d.success, true, JSON.stringify(d));
+  assert.ok(!has('del-me'), 'deleted: entry gone');
+  assert.ok(has('ren-me') && has('keep-me'), 'others kept');
+
+  const r = await agents.renameAgent('ren-me', 'ren-new');
+  assert.strictEqual(r.success, true, JSON.stringify(r));
+  assert.ok(!has('ren-me'), 'renamed: the old name\'s entry gone');
+  assert.ok(has('keep-me'), 'others kept');
+});

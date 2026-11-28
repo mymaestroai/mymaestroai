@@ -1833,6 +1833,17 @@ async function modelChangeSettled(name) {
     try { await Promise.race(waits); } catch { /* the chain and the holds never reject */ }
   }
 }
+// A model saved outside the queue (the agent card's Model row and model offer, lib/ui-agent-card-basics.js): it holds this page's
+// sends for that agent from the moment it is chosen (holdModelChange). The release it returns first reloads the agents from the hub,
+// as applyModelChange's finally does, so a waiting send compares against what the hub now has (a refused save: "Not sent");
+// idempotent, never rejects. opts.keepAuto: the save leaves Auto as it is.
+function holdModelSave(name, target, opts) {
+  const release = holdModelChange(name, target);
+  if (opts && opts.keepAuto) modelChanges[name].targetAuto = null;
+  let done = null;
+  return () => done || (done = Promise.resolve().then(() => loadAgents()).catch(() => { /* the next agent_updated repaints */ }).then(release));
+}
+if (typeof window !== 'undefined') window.hubHoldModelChange = (name, target, opts) => holdModelSave(name, target, opts);
 async function setAgentAuto(name, on) {   // the agent's Auto setting, as the agent settings page sets it (admins only)
   const r = await api(`/api/agents/${encodeURIComponent(name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoModel: on }) });
   const d = await r.json().catch(() => ({}));
@@ -10751,6 +10762,19 @@ async function waitForPreparingImages() {
 // Returns 'go' (no change pending, or the latest choice is now saved), 'away' (the person switched chats: the caller says so) or
 // 'unsaved': the latest choice was refused or declined, so the hub still has the old model. Then nothing is sent, the composer
 // (text and pictures, not read yet) stays as it is and a toast says so; a send after that, with no change pending, goes on the old model.
+// A way out of a switch that hangs: the switching toast carries a Cancel (tapping the toast cancels: cancelModelWait), and after
+// MODEL_WAIT_MS the wait ends by itself. Either way nothing is sent and the composer stays ('cancelled' / 'timeout'); the switch goes on.
+const MODEL_WAIT_MS = 120000;
+let cancelModelWaitNow = null;   // the waiting send's cancel (one waiting send per composer)
+function cancelModelWait() { if (cancelModelWaitNow) cancelModelWaitNow(); }
+function modelWaitCancelMark() {   // a visible "Cancel" at the end of the toast (the whole toast is the tap target)
+  const t = $('toast');
+  if (!t || typeof t.appendChild !== 'function' || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+  const b = document.createElement('span');
+  b.className = 'toast-cancel'; b.textContent = 'Cancel';
+  b.style.cssText = 'display:inline-block;margin-left:10px;padding:2px 10px;border:1px solid currentColor;border-radius:6px;font-weight:600';
+  t.appendChild(b);
+}
 async function waitForModelChange(agent) {
   if (!modelChangePending(agent)) return 'go';
   const box = $('msg-input');
@@ -10760,23 +10784,38 @@ async function waitForModelChange(agent) {
   const target = (modelChanges[agent] || {}).target;
   const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
   const note = `Switching ${displayName(agent)} to ${short}… your message goes as soon as the switch is saved.`;
-  let switched = false;
+  let switched = false, ended = null, timer = null;
   try {
     sendWaiting = true;
-    toast(note, 120000);
+    toast(note, MODEL_WAIT_MS + 5000, () => cancelModelWait());
+    modelWaitCancelMark();
     if (box) box.readOnly = true;
     if (btn) btn.disabled = true;
     const away = new Promise(res => { releaseSendWait = () => { switched = true; res(); }; });
-    await Promise.race([modelChangeSettled(agent), away]);
+    const out = new Promise(res => {
+      cancelModelWaitNow = () => { if (!ended) ended = 'cancelled'; res(); };
+      timer = setTimeout(() => { if (!ended) ended = 'timeout'; res(); }, MODEL_WAIT_MS);
+    });
+    await Promise.race([modelChangeSettled(agent), away, out]);
   } finally {
+    clearTimeout(timer);
+    cancelModelWaitNow = null;
     releaseSendWait = null;
     sendWaiting = false;
     if (box) box.readOnly = boxWas;
     if (btn) btn.disabled = btnWas;
     const t = $('toast');
-    if (t && t.textContent === note) { clearTimeout(toast.timer); t.classList.remove('on'); }   // a notice the change showed meanwhile stays
+    if (t && String(t.textContent || '').startsWith(note)) { clearTimeout(toast.timer); t.classList.remove('on'); t.onclick = null; t.style && (t.style.cursor = ''); }   // a notice the change showed meanwhile stays
   }
   if (switched) return 'away';   // the caller says "Not sent: you switched chats."
+  if (ended) {
+    const t = (modelChanges[agent] || {}).target;
+    const to = t === AUTO_PICK ? 'Auto' : String(t || target || 'the new model').split('/').pop();
+    toast(ended === 'cancelled'
+      ? `Not sent: you cancelled while ${displayName(agent)} was switching to ${to}. Your message is still in the box.`
+      : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`, 8000);
+    return ended;
+  }
   // Compared with the latest choice (q.target, read only now that this wait has waited) and the agent record that
   // applyModelChange's finally reloaded from the hub (loadAgents: model, autoModel).
   const latest = (modelChanges[agent] || {}).target;
