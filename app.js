@@ -3266,8 +3266,18 @@
       overlay.className = 'st-overlay';
       overlay.innerHTML = `<div class="st-modal">${inner}</div>`;
       document.body.appendChild(overlay);   // Esc, the backdrop and Close: dialogGuard
+      syncSettingsOpen();
       return overlay;
     }
+    // html.mm-settings-open while a Settings dialog (#st-overlay, admin or member) is on the page: the two-factor reminder bar
+    // steps aside (index.html) and the banner stack is laid out again. Any removal of the overlay is caught by the observer below.
+    function syncSettingsOpen() {
+      const html = document.documentElement, open = !!document.getElementById('st-overlay');
+      if (html.classList.contains('mm-settings-open') === open) return;
+      html.classList.toggle('mm-settings-open', open);
+      layoutBanners();
+    }
+    new MutationObserver(() => syncSettingsOpen()).observe(document.body, { childList: true });
 
     const PROVIDERS = [
       { id: 'anthropic',  label: 'Anthropic', hasKey: true, hasUrl: false },
@@ -3462,7 +3472,7 @@
     const ST_SUM_ORDER = {
       'review-checks': ['setup', 'security', 'health'],
       upkeep: ['last', 'selfcheck', 'updates', 'memory'],   // 'last' is the backups part
-      safety: ['a2fa', 'a2fa-me', 'sb', 'appr'],   // the admin's own two-factor advice right after the rule
+      safety: ['a2fa', 'sb', 'appr'],   // the two-factor part carries the admin's own advice (': set yours up')
       money: ['prov', 'or', 'plan', 'local', 'spend', 'caps', 'credit', 'month'],
       you: ['q', 'push'],
       tools: ['search', 'cx'],
@@ -3588,13 +3598,13 @@
         ? 'Admins who have two-factor can\'t remove it from their own account. An admin without it is asked to set it up.'
         : 'An admin may remove two-factor from their own account and then signs in with a password alone.';
     }
-    // The Settings list line for two-factor: the rule as it is now, and (as advice, not a fault) a second part when the
-    // signed-in admin has none. Both places that paint it call this, so the words are the same everywhere.
+    // The Settings list line for two-factor: the rule as it is now, in one phrase; when the signed-in admin has none it ends
+    // ": set yours up" (advice, not a fault, so never drawn red). Both places that paint it call this, so the words are the same everywhere.
     function stAdmin2faSummary(required) {
-      stSum('security', 'a2fa', required ? 'Two-factor required for admins' : 'Two-factor optional for admins');
       const me = window.hubMe;
       const none = !!(me && me.isAdmin && me.user && me.user.totpEnabled === false);   // only an account that can set it up (a Basic-auth admin has no totpEnabled)
-      stSum('security', 'a2fa-me', none ? "You haven't set up two-factor" : '', false);
+      const rule = required ? 'Two-factor required for admins' : 'Two-factor optional for admins';
+      stSum('security', 'a2fa', none ? `${rule}: set yours up` : rule, false);
     }
     function stAdmin2faBusy(busy) {
       stA2faBusy = busy;
@@ -4253,7 +4263,7 @@
       // Setup checklist (lib/readiness): what this machine is missing and what to do about it, in its own words.
       html += `<div class="st-section" id="st-ready-section"><h4>Setup checklist</h4>
         <div class="st-hint">Your Maestro checks its own machine: accounts and two-factor, a way to run models, Docker and the box setup for member agents, PDF and web reading, how it is restarted. Each line says what is missing and the exact step to fix it on this computer.</div>
-        <div id="st-ready-list" class="st-hint" style="margin-left:0">Checking…</div>
+        <div id="st-ready-list" class="st-hint">Checking…</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="loadReadiness()">Check again</button><span id="st-ready-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
       // Health (lib/system-health): the nightly look at this computer itself; admins only.
@@ -4315,8 +4325,8 @@
       // Software your Maestro relies on (lib/component-watch): the Codex and Claude clients, what is installed and what is out; admins only.
       if (isHubAdmin()) {
         html += `<div class="st-section" id="st-components-section"><h4>Software your Maestro relies on</h4>
-        <div class="st-hint" style="margin-left:0">Newer versions of the Claude and Codex apps can unlock newer models. Your Maestro looks now and then and shows here what is installed and what is out.</div>
-        <div id="st-cw-list" class="st-hint" style="margin-left:0">Checking…</div>
+        <div class="st-hint">Newer versions of the Claude and Codex apps can unlock newer models. Your Maestro looks now and then and shows here what is installed and what is out.</div>
+        <div id="st-cw-list" class="st-hint">Checking…</div>
         <div id="st-cw-codex" hidden></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" id="st-cw-check" onclick="checkComponentsNow(this)">Check now</button><span id="st-cw-state" role="status" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
@@ -4348,7 +4358,7 @@
       setTimeout(loadUpdateCheck, 0);
       // Backups (lib/backup): one encrypted file with everything; restore with a warning first (app.js loadBackups).
       html += `<div class="st-section" id="st-backups-section"><h4>Backups</h4>
-        <div class="st-hint" style="margin-left:0">Everything that makes this My Maestro yours, in one encrypted file: agents and their memories, chats, Files folders, settings, keys and AI sign-ins. Restoring it brings the whole setup back, here or on another computer. From a terminal: <code>mymaestro backup</code>, <code>mymaestro restore</code>.</div>
+        <div class="st-hint">Everything that makes this My Maestro yours, in one encrypted file: agents and their memories, chats, Files folders, settings, keys and AI sign-ins. Restoring it brings the whole setup back, here or on another computer. From a terminal: <code>mymaestro backup</code>, <code>mymaestro restore</code>.</div>
         <div id="bk-body" class="bk-body">Checking…</div>
       </div>`;
       setTimeout(loadBackups, 0);

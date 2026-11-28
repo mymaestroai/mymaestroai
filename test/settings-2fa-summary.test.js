@@ -44,9 +44,9 @@ async function run({ site, required, totp, admin = true }) {
 
 const CASES = [
   { name: 'required, admin has two-factor', required: true, totp: true, text: 'Two-factor required for admins' },
-  { name: 'required, admin has none', required: true, totp: false, text: "Two-factor required for admins · You haven't set up two-factor" },
+  { name: 'required, admin has none', required: true, totp: false, text: 'Two-factor required for admins: set yours up' },
   { name: 'optional, admin has two-factor', required: false, totp: true, text: 'Two-factor optional for admins' },
-  { name: 'optional, admin has none', required: false, totp: false, text: "Two-factor optional for admins · You haven't set up two-factor" },
+  { name: 'optional, admin has none', required: false, totp: false, text: 'Two-factor optional for admins: set yours up' },
   // a legacy Basic-auth admin: /api/me carries no totpEnabled (no account to set it up on), so no advice (review r1)
   { name: 'required, Basic-auth admin (no totpEnabled)', required: true, totp: undefined, text: 'Two-factor required for admins' },
 ];
@@ -83,5 +83,6 @@ test('the summary words are written once, in one helper, and both call sites use
   assert.strictEqual(app.split("'Two-factor optional for admins'").length - 1, 1);
   assert.strictEqual(app.match(/^\s+stAdmin2faSummary\(required\);/gm).length, 2);
   assert.strictEqual(app.split("stSum('security', 'a2fa',").length - 1, 1, 'no second place writes the line');
-  assert.match(app, /stSum\('security', 'a2fa-me', [^\n]*, false\)/, 'passes crit false');
+  assert.match(app, /stSum\('security', 'a2fa', [^\n]*, false\)/, 'passes crit false');
+  assert.doesNotMatch(app, /a2fa-me/);
 });
