@@ -110,23 +110,52 @@ test('the data connectors count is sent with no warning flag', () => {
 });
 
 // ── 4. spend caps ───────────────────────────────────────────────────────────────────
-test('spend caps: one "Save caps" button on its own line after the monthly cap and its day row', () => {
+test('spend caps: no button of their own; the dialog footer Save is the one save, and a dim "Saved" text follows the month row', () => {
   const sec = sectionSrc('st-spend-section');
   const at = (s) => sec.indexOf(s);
-  assert.ok(at('id="st-cap-agent"') < at('id="st-cap-hub"') && at('id="st-cap-hub"') < at('id="st-cap-month"') && at('id="st-cap-month"') < at('id="st-cap-month-day"') && at('id="st-cap-month-day"') < at('id="st-caps-save"'), 'the button comes after the day box');
-  const hubRow = sec.slice(sec.lastIndexOf('<div class="st-row"', at('id="st-cap-hub"')), at('id="st-cap-hub"') + 200);
-  assert.ok(!hubRow.includes('st-caps-save'), 'not beside the whole-Maestro cap any more');
-  const own = sec.slice(sec.lastIndexOf('<div class="st-row"', at('id="st-caps-save"')), sec.indexOf('</div>', at('id="st-caps-save"')));
-  assert.strictEqual((own.match(/<(input|select)\b/g) || []).length, 0, 'a line of its own: no box in its row');
-  assert.match(sec, /<button class="st-test-btn" id="st-caps-save" onclick="saveSpendCaps\(\)">Save caps<\/button>/);
-  assert.ok(!/id="st-caps-save"[^>]*>Save</.test(sec));
+  assert.ok(at('id="st-cap-agent"') < at('id="st-cap-hub"') && at('id="st-cap-hub"') < at('id="st-cap-month"') && at('id="st-cap-month"') < at('id="st-cap-month-day"') && at('id="st-cap-month-day"') < at('id="st-caps-saved"'), 'the note comes after the day box');
+  assert.ok(!sec.includes('st-caps-save"') && !sec.includes('Save caps'), 'the caps\' own button is gone');
+  assert.ok(!app.includes('st-caps-save"') && !app.includes("'st-caps-save'"), 'nothing in app.js looks for it');
+  assert.match(sec, /<span id="st-caps-saved" style="display:none;font-size:0\.78rem;color:var\(--text-dim\)">Saved<\/span>/, 'dim text, not a button');
+  const noteRow = sec.slice(sec.lastIndexOf('<div class="st-row"', at('id="st-caps-saved"')), at('id="st-caps-saved"'));
+  assert.ok(noteRow.startsWith('<div class="st-row" data-search-group="caps">') && noteRow.includes('id="st-cap-month-day"'), 'it sits in the month-start row, still in the caps search group');
+  assert.ok(!/<button[^>]*>[^<]*<\/button>[\s\S]*id="st-month-spend"/.test(sec.slice(at('id="st-cap-agent"'), at('id="st-month-spend"'))), 'no button among the cap rows');
+  assert.match(app, /label: 'Spend caps'[^\n]*save: \(o\) => saveSpendCaps\(o\)/, 'the footer Save still saves typed caps');
 });
-test('spend caps: the button goes back to "Save caps", not "Save", after Saved', () => {
+test('spend caps: saving shows the dim "Saved" note and hides it again; a failure shows none', () => {
   const f = fnSrc('saveSpendCaps', 'async ');
-  assert.match(f, /btn\.textContent = 'Saving…'/);
-  assert.match(f, /btn\.textContent = 'Saved'/);
-  assert.match(f, /btn\.textContent = 'Save caps'; \}, 3000\)/);
-  assert.ok(!/btn\.textContent = 'Save'; \}, 3000\)/.test(f));
+  assert.match(f, /const savedNote = document\.getElementById\('st-caps-saved'\)/);
+  assert.match(f, /savedNote\.style\.display = ''; setTimeout\(\(\) => \{ savedNote\.style\.display = 'none'; \}, 3000\)/);
+  assert.ok(!/\bbtn\b/.test(f), 'no button left to disable or relabel');
+});
+test('credit row: "Renews on day" is a real label like "Month starts on day", on its own row with the box and Save after it', () => {
+  const sec = sectionSrc('st-spend-section');
+  assert.ok(!/renews on day/.test(sec), 'no lower-case span');
+  assert.match(sec, /<div class="st-row">\s*<label style="flex-basis:150px" for="st-credit-day">Renews on day<\/label>\s*<input type="text" id="st-credit-day"[^>]*>\s*<span id="st-credit-saved" style="display:none;[^"]*">Saved<\/span>/);
+  assert.ok(!/st-credit-save"/.test(app), 'the credit has no Save button of its own: the bottom Save saves it (Easel)');
+  assert.match(app, /\{ label: 'API credit', fields: /, 'the bottom Save list still holds the credit');
+  assert.match(sec, /id="st-credit-provider"[\s\S]*id="st-credit-amount"[^>]*>\s*<\/div>/, 'the amount row ends after the amount box');
+  assert.match(app, /document\.getElementById\('st-credit-day'\)\?\.value/, 'saveCredit still reads the day box');
+});
+test('Workers at once: the Local row has its info button record, and a number box follows the dark page', () => {
+  const m = app.match(/const WAO_RECORDS = \{([^}]*)\}/);
+  assert.ok(m && /local: 'OPT-1099'/.test(m[1]), 'Local carries OPT-1099');
+  assert.match(idx, /html:not\(\.mm-simple\.mm-light\):not\(\[data-look="broadsheet"\]\):not\(\[data-look="quiet"\]\) \.st-row input\[type="number"\][^{]*\{ color-scheme: dark; \}/);   // light styling is Simple-only, so only Simple's light look is excluded
+  assert.match(idx, /html\[data-look="quiet"\]\.mm-dark \.st-row input\[type="number"\] \{ color-scheme: dark; \}/);
+  const rule = idx.slice(idx.indexOf('html:not(.mm-simple.mm-light):not([data-look="broadsheet"])'), idx.indexOf('{ color-scheme: dark; }', idx.indexOf('html:not(.mm-simple.mm-light):not([data-look="broadsheet"])')));
+  assert.ok(rule.includes('html:not(.mm-simple.mm-light)') && !/(^|[^(])\.mm-light/.test(rule.replace('html:not(.mm-simple.mm-light)', '')), 'never forced dark in the light look (html.mm-light only appears inside :not())');
+});
+test('wording: "your Maestro", not "hub", in the This Maestro section and the phone Update and Restart entries', () => {
+  const sec = sectionSrc('st-maestro-section');
+  assert.ok(sec.includes('Things you do to your Maestro itself, right now.'));
+  assert.match(sec, /id="restart-hub-btn" title="Restart My Maestro AI" onclick="restartHub\(\)">Restart your Maestro<\/button>/);
+  assert.ok(!/title="[^"]*\bhub\b/.test(sec) && !/>[^<]*\bhub\b[^<]*</.test(sec.replace(/id="[^"]*"/g, '')), 'no visible hub word in the section');
+  const mh = fs.readFileSync(path.join(__dirname, '..', 'mobile.html'), 'utf8');
+  assert.ok(mh.includes('&#x21BB; Restart your Maestro</button>') && mh.includes('Update your Maestro<span id="menu-update-note">'));
+  assert.ok(!/Restart hub|Update hub/.test(mh));
+  const mj = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
+  assert.ok(mj.includes('Your Maestro is unavailable for about 15 seconds.') && mj.includes("'Restarting your Maestro…'") && mj.includes("'Your Maestro is back'"));
+  assert.ok(app.includes('`Your Maestro refused to restart:') && app.includes("'Your Maestro did not come back.'"));
 });
 test('spend caps: no "whole hub" on screen; the month start day is its own labelled row', () => {
   const sec = sectionSrc('st-spend-section');
@@ -173,4 +202,22 @@ test('Notice-long-waits checkbox: the box and its words on one line, its ⓘ aft
   const m = app.match(/<label class="gs-sub st-check"([^>]*)><input type="checkbox" id="st-hw-notice"[^>]*> Tell the lead when an agent has no build partner<\/label>/);
   assert.ok(m, 'the label wraps the box and the words (no span: the help script puts the ⓘ after the label, at the right edge of the row)');
   assert.ok(/flex-basis:auto/.test(m[1]), 'the label is as wide as its words (not the 100 px label column), so the ⓘ follows on the same line');
+});
+
+test('spend caps with no Save of their own: a refreshed untouched box moves the guard baseline, and the footer Save also asks capChanged (review r1)', () => {
+  const cl = app.slice(app.indexOf('function capLoaded('), app.indexOf('function capChanged('));
+  assert.match(cl, /if \(inp\.dataset\.edited !== '1'\) \{\s*inp\.value = text;\s*try \{ dialogGuard\.markLoaded\(\[inp\]\); \}/, 'the server value replaces an untouched box and becomes its baseline');
+  assert.match(app, /\{ label: 'Spend caps', fields: [^\n]*changed: \(\) => typeof capChanged === 'function' && \['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'\]\.some\(\(id\) => capChanged\(document\.getElementById\(id\)\)\)/);
+  assert.match(app, /if \(\(entry\.changed && entry\.changed\(\)\) \|\| dialogGuard\.changed\(entry\.fields\(\)\)\) sections\.push\(entry\);/);
+  // the old wording pointed at a menu item that no longer exists
+  assert.ok(!require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'security-check.js'), 'utf8').includes('Restart hub'));
+});
+
+test('Update and Restart say what happens, in a help line under each (actions get no info button)', () => {
+  const sec = sectionSrc('st-maestro-section');
+  assert.match(sec, /id="git-sync-btn"[^\n]*<\/div>\s*<div class="st-hint" id="st-update-hint">Shows whether a newer version is ready and what changed; it asks before it updates and restarts your Maestro\.<\/div>/);
+  assert.match(sec, /id="restart-hub-btn"[^\n]*<\/div>\s*<div class="st-hint" id="st-restart-hint">Your Maestro is away for about 15 seconds\. Saved chats, memory and notes are kept; a reply being written at that moment stops\.<\/div>/);
+  const sc = app.slice(app.indexOf('async function saveCredit('), app.indexOf('async function paintSpendSettings('));
+  assert.ok(!/btn/.test(sc), 'saveCredit no longer drives a button');
+  assert.match(sc, /savedNote\.style\.display = ''/);
 });

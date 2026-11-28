@@ -1487,14 +1487,14 @@
         const pr = await postRestart(); const r = pr.r;
         started = pr.d;
         if (pr.cancelled) { btn.classList.remove('restarting'); btn.title = 'Restart My Maestro AI'; return; }
-        if (!r.ok) { restartFailed(btn, `The hub refused to restart: ${(started && started.error) || r.status}`); return; }
+        if (!r.ok) { restartFailed(btn, `Your Maestro refused to restart: ${(started && started.error) || r.status}`); return; }
         if (started && started.bootId) before = started.bootId;
       } catch (e) { /* the server may already be going down */ }
       setTimeout(() => pollForRestart(btn, 0, before), 4000);
     }
     function pollForRestart(btn, attempts = 0, before = null) {
       // Up to ~2 minutes: skills take ~10 s to init, a cold Mac longer.
-      if (attempts > 55) { restartFailed(btn, before ? 'The hub did not restart: the same server process is still answering.' : 'The hub did not come back.'); return; }
+      if (attempts > 55) { restartFailed(btn, before ? 'Your Maestro did not restart: the same server process is still answering.' : 'Your Maestro did not come back.'); return; }
       fetch('/api/health', { credentials: 'include' })
         .then(r => r.ok ? r.json() : Promise.reject(new Error('not ready')))
         .then(h => {
@@ -3200,7 +3200,7 @@
     // know lands in Upkeep > More, so a new section can't disappear. The open group is kept per browser (localStorage hub-settings-group).
     // Workers at once (settings.workersAtOnce): one number per AI service, admins only. Rows come from /api/hub/status pacing.caps.
     const WAO_LABELS = { 'claude-sdk': 'Claude subscription', 'codex-cli': 'ChatGPT subscription', anthropic: 'Anthropic API', openai: 'OpenAI API', codex: 'OpenAI Codex API', google: 'Google Gemini', perplexity: 'Perplexity', lmstudio: 'LM Studio', ollama: 'Ollama', local: 'Local' };   // labels only: the saved keys and data-provider values stay as they are
-    const WAO_RECORDS = { 'claude-sdk': 'OPT-0412', 'codex-cli': 'OPT-0413', anthropic: 'OPT-0414', openai: 'OPT-0415', codex: 'OPT-0416', google: 'OPT-0417', perplexity: 'OPT-0418', lmstudio: 'OPT-0419', ollama: 'OPT-0420' };
+    const WAO_RECORDS = { 'claude-sdk': 'OPT-0412', 'codex-cli': 'OPT-0413', anthropic: 'OPT-0414', openai: 'OPT-0415', codex: 'OPT-0416', google: 'OPT-0417', perplexity: 'OPT-0418', lmstudio: 'OPT-0419', ollama: 'OPT-0420', local: 'OPT-1099' };
     let waoStored = {};   // the saved map as the page opened; rows for services not listed keep their value
     async function loadWorkersAtOnce() {
       const box = document.getElementById('st-wao-rows');
@@ -4214,11 +4214,13 @@
       }
       // This Maestro (moved from the top-bar ⋯ menu): the things you do to the hub itself; the buttons call the same functions as before.
       html += `<div class="st-section" id="st-maestro-section"><h4>This Maestro</h4>
-        <div class="st-hint">Things you do to the hub itself, right now.</div>
-        <div class="st-row"><label style="flex-basis:150px">About</label><button type="button" class="st-test-btn" id="about-btn" title="Version, channel, commit and update status of this hub" onclick="openAboutDialog()">About My Maestro AI</button></div>
+        <div class="st-hint">Things you do to your Maestro itself, right now.</div>
+        <div class="st-row"><label style="flex-basis:150px">About</label><button type="button" class="st-test-btn" id="about-btn" title="Version, channel, commit and update status of your Maestro" onclick="openAboutDialog()">About My Maestro AI</button></div>
         <div class="st-row"><label style="flex-basis:150px">Dream</label><button type="button" class="st-test-btn" id="dream-btn" title="Agent Dreaming: agents consolidate what they learned into long-term memory" onclick="startDream()">Dream (consolidate learnings)</button></div>
         <div class="st-row"><label style="flex-basis:150px">Update</label><button type="button" class="st-test-btn" id="git-sync-btn" title="Update from GitHub" onclick="openGitSync()">Update from GitHub</button></div>
-        <div class="st-row"><label style="flex-basis:150px">Restart</label><button type="button" class="st-test-btn" id="restart-hub-btn" title="Restart My Maestro AI" onclick="restartHub()">Restart hub</button></div>
+        <div class="st-hint" id="st-update-hint">Shows whether a newer version is ready and what changed; it asks before it updates and restarts your Maestro.</div>
+        <div class="st-row"><label style="flex-basis:150px">Restart</label><button type="button" class="st-test-btn" id="restart-hub-btn" title="Restart My Maestro AI" onclick="restartHub()">Restart your Maestro</button></div>
+        <div class="st-hint" id="st-restart-hint">Your Maestro is away for about 15 seconds. Saved chats, memory and notes are kept; a reply being written at that moment stops.</div>
       </div>`;
       // Updates (lib/update-check): the daily look at GitHub behind the "Update available" card.
       html += `<div class="st-section" id="st-updates-section"><h4>Updates</h4>
@@ -4586,10 +4588,7 @@
         <div class="st-row" data-search-group="caps">
           <label style="flex-basis:150px" for="st-cap-month-day">Month starts on day</label>
           <input type="text" id="st-cap-month-day" placeholder="1" inputmode="numeric" class="st-narrow" style="max-width:52px" title="1 to 28; 1 is the calendar month" disabled>
-        </div>
-        <div class="st-row" data-search-group="caps">
-          <label style="flex-basis:150px"></label>
-          <button class="st-test-btn" id="st-caps-save" onclick="saveSpendCaps()">Save caps</button>
+          <span id="st-caps-saved" style="display:none;font-size:0.78rem;color:var(--text-dim)">Saved</span>
         </div>
         <div class="st-row" data-search-group="caps">
           <label style="flex-basis:150px"></label>
@@ -4599,9 +4598,11 @@
           <label style="flex-basis:150px" title="A monthly API credit, for example the one that comes with a Claude Max plan. The header then shows this period's spend through the hub against it.">Monthly API credit ($)</label>
           <select id="st-credit-provider" onchange="fillCreditInputs()" style="max-width:120px">${CREDIT_PROVIDERS.map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select>
           <input type="text" id="st-credit-amount" placeholder="none" inputmode="decimal" style="max-width:80px">
-          <span style="font-size:0.78rem;color:var(--text-dim)">renews on day</span>
+        </div>
+        <div class="st-row">
+          <label style="flex-basis:150px" for="st-credit-day">Renews on day</label>
           <input type="text" id="st-credit-day" placeholder="1" inputmode="numeric" class="st-narrow" style="max-width:52px">
-          <button class="st-test-btn" id="st-credit-save" onclick="saveCredit()">Save</button>
+          <span id="st-credit-saved" style="display:none;font-size:0.78rem;color:var(--text-dim)">Saved</span>   <!-- the Save at the bottom of Settings saves the credit, like the caps -->
         </div>
         <div class="st-row">
           <label style="flex-basis:150px"></label>
@@ -7575,13 +7576,13 @@
     }
     async function saveCredit(opts = {}) {
       let result = true;
-      const btn = document.getElementById('st-credit-save');
+      const savedNote = document.getElementById('st-credit-saved');   // the bottom Save saves the credit; a dim "Saved" shows after it
       const body = {
         provider: document.getElementById('st-credit-provider')?.value,
         monthlyUsd: (document.getElementById('st-credit-amount')?.value || '').trim(),
         resetDay: (document.getElementById('st-credit-day')?.value || '').trim(),
       };
-      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      if (savedNote) savedNote.style.display = 'none';
       try {
         const r = await stSaveFetch('/api/ledger/credits', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
@@ -7589,13 +7590,11 @@
         if (spendToday) spendToday.credits = d.credits || [];
         paintCreditMeter(); paintSpendSettings(false); fillCreditInputs();
         dialogGuard.markLoaded(['st-credit-provider', 'st-credit-amount', 'st-credit-day'].map(id => document.getElementById(id)));   // refilled from the hub's answer
-        if (btn) { btn.className = 'st-test-btn ok'; btn.textContent = 'Saved'; }
+        if (savedNote) { savedNote.style.display = ''; setTimeout(() => { savedNote.style.display = 'none'; }, 3000); }
       } catch (e) {
-        if (btn) { btn.className = 'st-test-btn fail'; btn.textContent = 'Failed'; }
         result = e.message;
         if (!opts.quiet) alert(`Could not save the credit: ${e.message}`);
       }
-      if (btn) { btn.disabled = false; setTimeout(() => { btn.className = 'st-test-btn'; btn.textContent = 'Save'; }, 3000); }
       return result;
     }
     async function paintSpendSettings(fetchFirst = true) {
@@ -7647,7 +7646,10 @@
       if (!inp.dataset.editWired) { inp.dataset.editWired = '1'; inp.addEventListener('input', () => { inp.dataset.inputs = String((Number(inp.dataset.inputs) || 0) + 1); const value = inp.value.trim().replace(/^\$/, ''); if (value === inp.dataset.loaded) delete inp.dataset.edited; else inp.dataset.edited = '1'; }); }
       inp.dataset.loaded = text; inp.disabled = false;
       // Not edited by the person: the server's value shows, focused or not. Edited: their value stays, only the baseline moves.
-      if (inp.dataset.edited !== '1') inp.value = text;
+      if (inp.dataset.edited !== '1') {
+        inp.value = text;
+        try { dialogGuard.markLoaded([inp]); } catch { /* no guard on this page */ }   // the guard's baseline follows the server's value, so a box typed back to an older value still counts as changed
+      }
     }
     // The value to send for a cap box: only one the person edited and that differs from what the server held.
     function capChanged(inp) { return !!inp && inp.dataset.edited === '1' && inp.dataset.loaded !== undefined && !inp.disabled && inp.value.trim().replace(/^\$/, '') !== inp.dataset.loaded; }
@@ -7670,7 +7672,7 @@
     async function saveSpendCaps(opts = {}) {
       let result = true;
       const saved = dialogGuard.savePoint(['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].map(id => document.getElementById(id)));
-      const btn = document.getElementById('st-caps-save');
+      const savedNote = document.getElementById('st-caps-saved');
       const val = (id) => { const v = (document.getElementById(id)?.value || '').trim().replace(/^\$/, ''); return v === '' ? null : Number(v); };
       // Only what the person changed since it loaded goes to the hub; a blank that was never changed is not "clear this cap".
       const send = {};
@@ -7682,7 +7684,7 @@
         if (!opts.quiet) alert(m);
         return m;
       }
-      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      if (savedNote) savedNote.style.display = 'none';
       try {
         // Only the boxes in this POST are tracked; a counter that only the person's own input events move tells a typed change from a background repaint.
         const capSnapshot = [['perAgentDailyUsd', 'st-cap-agent'], ['hubDailyUsd', 'st-cap-hub'], ['monthlyUsd', 'st-cap-month'], ['monthlyResetDay', 'st-cap-month-day']]
@@ -7715,17 +7717,15 @@
           if ('monthlyResetDay' in send) capLoaded(document.getElementById('st-cap-month-day'), d.monthly.resetDay && d.monthly.resetDay !== 1 ? String(d.monthly.resetDay) : '');
           await refreshSpendToday();
         }
-        if (btn) { btn.className = 'st-test-btn ok'; btn.textContent = 'Saved'; }
+        if (savedNote) { savedNote.style.display = ''; setTimeout(() => { savedNote.style.display = 'none'; }, 3000); }
         if (!opts.quiet) {
           document.getElementById('st-saved')?.classList.add('show');
           setTimeout(() => document.getElementById('st-saved')?.classList.remove('show'), 2000);
         }
       } catch (e) {
-        if (btn) { btn.className = 'st-test-btn fail'; btn.textContent = 'Failed'; }
         result = e.message;
         if (!opts.quiet) alert(`Could not save caps: ${e.message}`);
       }
-      if (btn) { btn.disabled = false; setTimeout(() => { btn.className = 'st-test-btn'; btn.textContent = 'Save caps'; }, 3000); }
       return result;
     }
     setInterval(refreshSpendToday, SPEND_REFRESH_MS);   // the Spend section's data too (a read that failed comes again), so also on the settings-only page
@@ -7823,7 +7823,8 @@
       { label: 'Sandbox defaults', fields: () => ['st-sb-member', 'st-sb-admin', 'st-tools-default'].map(id => document.getElementById(id)), save: (o) => saveSandboxDefaults(o) },
       { label: 'Command lockbox default', fields: () => [document.getElementById('st-lb-default')], save: (o) => saveLockboxDefault(o) },
       { label: 'Plan usage warning', fields: () => [document.getElementById('st-plan-warn')], save: (o) => savePlanWarn(o) },
-      { label: 'Spend caps', fields: () => ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].map(id => document.getElementById(id)), save: (o) => saveSpendCaps(o) },
+      // changed: a cap the person edited counts even when the guard's baseline missed a refresh (the caps have no Save of their own any more)
+      { label: 'Spend caps', fields: () => ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].map(id => document.getElementById(id)), changed: () => typeof capChanged === 'function' && ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].some((id) => capChanged(document.getElementById(id))), save: (o) => saveSpendCaps(o) },
       { label: 'API credit', fields: () => ['st-credit-provider', 'st-credit-amount', 'st-credit-day'].map(id => document.getElementById(id)), save: (o) => saveCredit(o) },
       { label: 'System health', fields: () => hlFieldEls(), save: (o) => saveHealthSettings(o) },
       { label: 'Self-check', fields: () => scFieldEls(), save: (o) => saveSelfCheckSettings(o) },
@@ -7853,7 +7854,7 @@
       // (the dialog takes no typing meanwhile) and marks exactly those saved (its own savePoint).
       const sections = [];
       for (const entry of ST_SECTION_SAVES) {
-        try { if (dialogGuard.changed(entry.fields())) sections.push(entry); }
+        try { if ((entry.changed && entry.changed()) || dialogGuard.changed(entry.fields())) sections.push(entry); }
         catch (e) { failures.push(`${entry.label}: ${e && e.message ? e.message : e}`); }
       }
       const patch = { providers: {} };

@@ -123,9 +123,9 @@ test('Startup values placeholder: a default that is not one number leaves the bo
 
 test('Startup values: a read-only row keeps its words in the same layout', () => {
   const html = X.expertHtml(X.models([row('PORT', { value: '3000', set: true, readonly: true, running: '3000' })], records, null));
-  assert.ok(html.includes('<div class="st-row st-xrow" data-readonly="PORT"><div class="st-xl"><label for="st-ro-PORT">Port</label>'));   // data-setting is on the value (see the info-button test below)
+  assert.ok(html.includes('<div class="st-row st-xrow" data-readonly="PORT"><div class="st-xl"><label id="st-ro-lbl-PORT" for="st-ro-PORT">Port</label>'));   // data-setting is on the value (see the info-button test below)
   assert.ok(html.includes('The port your Maestro listens on.') && html.includes(X.FILE_HELP.replace(/'/g, '&#39;')));
-  assert.match(html, /<div class="st-xr"><span class="st-value" id="st-ro-PORT" data-setting="OPT-0800">3000<\/span><\/div>/);
+  assert.match(html, /<div class="st-xr"><output class="st-value" id="st-ro-PORT" aria-labelledby="st-ro-lbl-PORT" data-setting="OPT-0800">3000<\/output><\/div>/);
 });
 
 test('checkValue: numbers refused outside range, empty accepted', () => {
@@ -399,10 +399,11 @@ test('the page hands its loaded records as a Map (hubSettingsHelp.load): rows st
 
 test('read-only and protected rows: data-setting sits on the value and the label points at it, so the info button lands after the label', () => {
   const html = X.expertHtml(X.models([row('PORT', { value: '3000', set: true, readonly: true, running: '3000' }), row('HUB_AUTH_PASSWORD', { set: true, danger: true, readonly: true })], records, null));
-  assert.ok(html.includes('<div class="st-row st-xrow" data-readonly="PORT"><div class="st-xl"><label for="st-ro-PORT">Port</label>'));
-  assert.ok(html.includes('<span class="st-value" id="st-ro-PORT" data-setting="OPT-0800">3000</span>'));
+  assert.ok(html.includes('<div class="st-row st-xrow" data-readonly="PORT"><div class="st-xl"><label id="st-ro-lbl-PORT" for="st-ro-PORT">Port</label>'));
+  assert.ok(html.includes('<output class="st-value" id="st-ro-PORT" aria-labelledby="st-ro-lbl-PORT" data-setting="OPT-0800">3000</output>'), 'an output (labelable) named by the label through aria-labelledby');
   assert.ok(!/data-readonly="[A-Z_]+" data-setting/.test(html), 'not on the row');
-  assert.ok(/<label for="st-ro-HUB_AUTH_PASSWORD">/.test(html) && /id="st-ro-HUB_AUTH_PASSWORD" data-setting="OPT-0900"/.test(html), 'protected rows too');
+  assert.ok(/<label id="st-ro-lbl-HUB_AUTH_PASSWORD" for="st-ro-HUB_AUTH_PASSWORD">/.test(html) && /id="st-ro-HUB_AUTH_PASSWORD" aria-labelledby="st-ro-lbl-HUB_AUTH_PASSWORD" data-setting="OPT-0900"/.test(html), 'protected rows too');
+  assert.ok(!/<span class="st-value"/.test(html), 'no span value left: a label cannot point at a span');
 });
 
 test('Startup values: only the first sentence of a record default is the Default; a trailing sentence follows as plain help', () => {

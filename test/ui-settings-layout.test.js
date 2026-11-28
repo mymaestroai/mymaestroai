@@ -139,7 +139,7 @@ test('7. search: a group whose title matches comes first; the rest show only mat
   assert.deepStrictEqual(G.searchRows('month starts', caps), [true, true, true, true, true, true, true, true, false]);
   assert.deepStrictEqual(G.searchRows('api credit', caps), [false, false, false, false, false, false, false, false, true], 'a group nothing found stays hidden');
   const app = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.js'), 'utf8');
-  for (const id of ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day', 'st-caps-save']) {
+  for (const id of ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day', 'st-caps-saved']) {
     const at = app.indexOf(`id="${id}"`);
     const row = app.lastIndexOf('<div class="st-row"', at);
     assert.ok(app.slice(row, at).startsWith('<div class="st-row" data-search-group="caps">'), `${id} sits in a row of the caps search group`);

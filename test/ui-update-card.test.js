@@ -45,7 +45,7 @@ test('desktop: Settings → Status → Updates has the switch and Check now', ()
 
 test('phone: a card on the agent list, a note on the menu, and the notification opens the choice once', () => {
   assert.match(mhtml, /<div id="update-card" hidden><\/div>/);
-  assert.match(mhtml, /<button id="menu-update">[^<]*Update hub<span id="menu-update-note"><\/span><\/button>/);
+  assert.match(mhtml, /<button id="menu-update">[^<]*Update your Maestro<span id="menu-update-note"><\/span><\/button>/);
   assert.match(mobile, /data-uc="now">Update now</);
   assert.match(mobile, /data-uc="later">Later</);
   assert.match(mobile, NOTES_ESCAPED);
