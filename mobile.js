@@ -3479,13 +3479,14 @@ function show(name) {
   if (name !== 'chat' && typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp();   // leaving the chat view ends a hands-free call
   screen = name;
   if (typeof voiceHintSync === 'function') voiceHintSync();
-  for (const s of ['agents', 'chat', 'activity']) {
+  for (const s of ['agents', 'chat', 'activity', 'tasks']) {
     $(`screen-${s}`).classList.toggle('active', s === name);
     $(`tab-${s}`)?.classList.toggle('active', s === name);   // Activity has no tab: it opens from the ⋮ menu
   }
   $('menu').classList.remove('open');
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
+  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true, heading: false, viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner') }); else TasksView.close(); }   // Tasks: live only while its screen shows
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
 }
@@ -3493,6 +3494,7 @@ function show(name) {
 function hashFor(name, agent) {
   if (name === 'chat' && agent) return `#chat=${encodeURIComponent(agent)}`;
   if (name === 'activity') return '#activity';
+  if (name === 'tasks') return '#tasks';
   return location.pathname + location.search;
 }
 
@@ -3505,7 +3507,7 @@ function navigate(name, agent) {
   if (name === 'agents' && screen === 'chat' && window.history.state?.pushed) { window.history.back(); return; }
   const state = { screen: name, agent: agent || null };
   const url = hashFor(name, agent);
-  if (name === 'chat' && screen !== 'chat') pushRoute(state, url);
+  if ((name === 'chat' && screen !== 'chat') || (name === 'tasks' && screen !== 'tasks')) pushRoute(state, url);   // Tasks opens on top too: back returns to where it was opened
   else replaceRoute(state, url);
   applyRoute(state);
 }
@@ -3519,7 +3521,7 @@ function applyRoute(state) {
     show('chat');
     return openChat(state.agent);
   }
-  else show(state.screen === 'activity' ? 'activity' : 'agents');
+  else show(state.screen === 'activity' ? 'activity' : state.screen === 'tasks' ? 'tasks' : 'agents');
 }
 
 // "Ask Maestro about this" (the ⓘ sheet, lib/ui-settings-help.js): open the lead agent's chat and put the question in its message
@@ -3588,6 +3590,7 @@ function routeFromHash() {
   const m = h.match(/^#chat=(.+)$/);
   if (m) return { screen: 'chat', agent: decodeURIComponent(m[1]) };
   if (h === '#activity') return { screen: 'activity', agent: null };
+  if (h === '#tasks') return { screen: 'tasks', agent: null };
   return { screen: 'agents', agent: null };
 }
 
@@ -15295,6 +15298,7 @@ function connectEvents() {
   on('provider_recovered', (ev) => { if (ev && ev.provider) clearPacing(ev.provider); });
   on('turn_start', onTurnStart);
   on('background', onBackgroundEvent);
+  on('tasks_changed', () => { if (typeof TasksView !== 'undefined') TasksView.onChanged(); });   // the Tasks screen looks again (about a second later)
   on('turn_delta', onTurnDelta);
   on('turn_reasoning', onTurnReasoning);
   on('turn_activity', onTurnActivity);
@@ -16318,6 +16322,8 @@ async function paintPush() {
 function wire() {
   $('tab-agents').addEventListener('click', () => { navigate('agents'); if (approvals.size && approvalsHidden) { approvalsHidden = false; paintApprovals(); } });
   $('tab-chat').addEventListener('click', () => navigate('chat'));
+  $('menu-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
+  $('tasks-back')?.addEventListener('click', () => { if (window.history.state?.pushed) window.history.back(); else navigate('agents'); });
   $('menu-activity')?.addEventListener('click', (e) => { e.preventDefault(); navigate('activity'); });   // a #activity link: one history entry
   $('tab-activity')?.addEventListener('click', () => navigate('activity'));   // a page cached before the move still has the tab
   $('chat-back').addEventListener('click', goBackFromChat);
@@ -16419,6 +16425,7 @@ function wire() {
   });
   $('push-banner-on').addEventListener('click', enablePush);
   $('push-banner-later').addEventListener('click', () => { saveJson(PUSH_PREF, 'later'); paintPush(); });
+  $('chip-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
   $('working-chip').addEventListener('click', () => { workingFilter = !workingFilter; renderAgents(); });
   $('confirm-no').addEventListener('click', () => $('confirm').close());
   $('confirm-yes').addEventListener('click', clearSession);
@@ -18704,6 +18711,7 @@ function simpleTopEnsure() {
     '<button type="button" id="simple-pill" class="st-pill" aria-haspopup="dialog"><span class="st-to">Talking to:</span><span class="st-pic"></span><span class="st-pname"></span><span class="st-chev" aria-hidden="true">⌄</span></button>' +
     '<button type="button" class="mode-toggle" role="switch" aria-checked="true" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button>' +
     '<button type="button" class="simple-theme-btn" hidden><span class="stb-ic" aria-hidden="true"></span><span class="stb-lab"></span></button>' +
+    '<button type="button" class="simple-tasks-btn" aria-label="Tasks"><span class="stk-ic" aria-hidden="true">\u2611</span><span class="stk-lab">Tasks</span></button>' +
     '<button type="button" id="simple-avatar" class="st-avatar" aria-label="Settings" aria-haspopup="dialog"></button>';
   document.body.insertBefore(top, document.body.firstChild);
   if (typeof forYouPaint === 'function') forYouPaint();   // Simple: the bar goes under this top bar
@@ -18714,6 +18722,7 @@ function simpleTopEnsure() {
     simpleAgentsOpen();
   });
   top.querySelector('.simple-theme-btn').addEventListener('click', simpleThemeTap);
+  top.querySelector('.simple-tasks-btn').addEventListener('click', () => navigate('tasks'));   // the Tasks screen, like the Settings row
   $('simple-avatar').addEventListener('click', simpleSettingsOpen);
   return top;
 }
@@ -19088,6 +19097,7 @@ function simpleSettingsOpen() {
     '<div class="ss-sec" id="ss-style-sec"><div class="ss-title">Look of the interface</div><div id="ss-style"></div></div>' +
     '<div class="ss-sec"><div class="ss-title">Name</div><div class="ss-val"></div></div>' +
     '<div class="ss-sec ss-rhint" id="ss-notes-sec">Each agent’s notifications are on its card: tap the agent’s name in its chat.</div>' +   // Deep research (researchSimplePaint) goes under this line
+    '<button type="button" class="ss-row" id="ss-tasks"><b>Tasks</b><small>What your Maestro is working on, and for whom</small></button>' +
     '<button type="button" class="ss-row" id="ss-adv"><b>Switch to Advanced</b><small>All tools, agents’ work and settings</small></button>' +
     '<button type="button" class="ss-row" id="ss-out"><b>Sign out</b></button>' +
     '<h4 class="ss-gh" id="ss-g-voice">Voice and calls</h4>' +
@@ -19130,6 +19140,7 @@ function simpleSettingsOpen() {
     simpleToggleSync();
     paint();
   }));
+  $('ss-tasks')?.addEventListener('click', () => { d.close(); navigate('tasks'); });   // the Tasks screen, with its own back arrow
   $('ss-adv').addEventListener('click', async () => { if (await simplePrefsPost({ uiMode: 'advanced' })) simpleReload(); else toast('Could not switch'); });
   $('ss-out').addEventListener('click', () => { signOut(); });
   const paintReviewLine = () => {

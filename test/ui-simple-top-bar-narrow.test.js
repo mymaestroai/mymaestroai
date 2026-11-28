@@ -54,8 +54,8 @@ test('the bar wraps; under 700px the pill takes its own full-width second row un
   for (const r of R) if (hides(r) && r.media !== '@media (min-width: 700px)') assert.ok(!/\.st-mark\b/.test(r.sel), 'mark hidden by ' + r.media);
 });
 
-test('under 350px the theme button moves out of the bar (the settings sheet keeps Appearance)', () => {
-  const n = R.find((r) => /max-width:\s*349px/.test(r.media) && /simple-theme-btn/.test(r.sel));
+test('up to 430px the theme button moves out of the bar (the settings sheet keeps Appearance)', () => {
+  const n = R.find((r) => /max-width:\s*430px/.test(r.media) && /simple-theme-btn/.test(r.sel));
   assert.ok(n && hides(n));
   const js = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
   assert.match(js, /<div class="ss-title">Light or dark<\/div>/);
