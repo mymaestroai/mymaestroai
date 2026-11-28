@@ -85,6 +85,8 @@ test('the words for one entry: reply, question; for three entries; escaped', () 
   assert.match(closed, /aria-expanded="false"/);
   assert.doesNotMatch(closed, /<ul/);
   assert.doesNotMatch(closed, /data-fy-open/, 'several entries: Open sits in the list');
+  assert.match(closed, /<button[^>]*fy-toggle[^>]*>3 replies for you <span class="fy-open">Open<\/span><\/button>/, 'the toggle shows the same Open class as the one-entry form');
+  assert.match(one, /class="fy-open"[^>]*>Open</);
   const open = html(three, true);
   assert.match(open, /aria-expanded="true"/);
   assert.strictEqual((open.match(/<li>/g) || []).length, 3, 'one line per entry');

@@ -25184,7 +25184,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (t.single) {
         h = `<span class="fy-text">${esc1(t.text)}</span><button type="button" class="fy-open" data-fy-open="${esc1(t.single.agent)}" aria-label="Open ${esc1(t.single.label)}'s chat">Open</button>`;
       } else {
-        h = `<button type="button" class="fy-text fy-toggle" data-fy-toggle="1" aria-expanded="${open ? 'true' : 'false'}">${esc1(t.text)}</button>`;
+        h = `<button type="button" class="fy-text fy-toggle" data-fy-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${esc1(t.text + (open ? ', hide the list' : ', show the list'))}">${esc1(t.text)} <span class="fy-open">Open</span></button>`;
       }
       h += '<button type="button" class="fy-x" data-fy-dismiss="1" aria-label="Dismiss" title="Dismiss">✕</button>';
       if (!t.single && open) {

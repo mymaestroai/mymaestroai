@@ -9794,7 +9794,7 @@ function ownerNoticeParse(json) {
 }
 // ── owner notices helpers (end) ──
 // The "for you" bar (under the header, every screen, Simple too): what is waiting for the person, until they dismiss it.
-// forYouBarHtml(list, open) is the pure part (escaped): one entry "Hazel has a reply for you · Open · ✕"; several "3 replies for you · ✕"
+// forYouBarHtml(list, open) is the pure part (escaped): one entry "Hazel has a reply for you · Open · ✕"; several "3 replies for you · Open · ✕" (the Open is part of the toggle button)
 // and, when open, a list with one line and one Open each (newest last).
 function forYouBarHtml(list, open) {
   const t = ownerNoticeText(list);
@@ -9805,7 +9805,7 @@ function forYouBarHtml(list, open) {
     return `<span class="fy-text">${esc(t.text)}</span><button type="button" class="fy-open" data-fy-open="${esc(e.agent)}" aria-label="${esc(`Open ${e.label}'s chat`)}">Open</button>${x}`;
   }
   const rows = open ? `<ul class="fy-list">${list.map((e) => `<li><span class="fy-line">${esc(ownerNoticeText([e]).text)}</span><button type="button" class="fy-open" data-fy-open="${esc(e.agent)}" aria-label="${esc(`Open ${e.label}'s chat`)}">Open</button></li>`).join('')}</ul>` : '';
-  return `<div class="fy-row"><button type="button" class="fy-text fy-toggle" data-fy-toggle aria-expanded="${open ? 'true' : 'false'}" aria-label="${esc(t.text + (open ? ', hide the list' : ', show the list'))}">${esc(t.text)}</button>${x}</div>${rows}`;
+  return `<div class="fy-row"><button type="button" class="fy-text fy-toggle" data-fy-toggle aria-expanded="${open ? 'true' : 'false'}" aria-label="${esc(t.text + (open ? ', hide the list' : ', show the list'))}">${esc(t.text)} <span class="fy-open">Open</span></button>${x}</div>${rows}`;
 }
 // The entries (newest last), stored per account (ownerNoticeKey: 'hub-for-you:<account id>'). Nothing is read or written
 // until /api/me says who is signed in, so one person's notices never show to another on a shared phone; the old

@@ -109,6 +109,10 @@ test('6: the "for you" notice looks the same on both pages: no underline, a poin
   assert.match(p(' button'), /min-height:\s*44px/);
   assert.match(p(' button'), /min-width:\s*44px/);
   assert.match(d(' \\.fy-open'), /min-height:\s*28px/);
+  assert.match(d(' \\.fy-text \\.fy-open'), /inline-block/);
+  assert.match(p(' \\.fy-open'), /color:\s*var\(--accent\)/);
+  assert.match(p(' \\.fy-text \\.fy-open'), /border:\s*1px solid var\(--accent\)/);
+  for (const src of [app, mobileJs]) assert.match(src, /\$\{(esc1?)\(t\.text\)\} <span class="fy-open">Open<\/span><\/button>/);
   // the same words on both pages: one text function each, the same sentence parts
   for (const src of [app, mobileJs]) { assert.match(src, /replies for you/); assert.match(src, /has a reply for you/); }
 });

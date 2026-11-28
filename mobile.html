@@ -244,7 +244,8 @@
     #for-you .fy-row { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; min-width: 0; }
     #for-you button { min-height: 44px; min-width: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-dim); font: inherit; cursor: pointer; }
     #for-you button.fy-text { border-color: transparent; padding: 0; color: var(--text); }
-    #for-you button.fy-open { color: var(--accent); border-color: var(--accent); }
+    #for-you .fy-open { color: var(--accent); border-color: var(--accent); }
+    #for-you .fy-text .fy-open { display: inline-block; padding: 0 10px; border: 1px solid var(--accent); border-radius: 8px; margin-left: 4px; }   /* the Open inside the several-replies toggle: same look as the one-entry Open button */
     #for-you button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     #for-you .fy-list { flex: 1 1 100%; list-style: none; margin: 0; padding: 0; }
     #for-you .fy-list li { display: flex; align-items: center; gap: 8px; min-height: 44px; }
