@@ -2320,3 +2320,16 @@ test('cardFor: a lead cost line replaces the general cost sentence; the time cei
   const c = research.cardFor('openai/test-mini', { thoroughCost: 'Pay-per-use: a typical Thorough run costs about $1.00 to $2.00 on these models, at most about $5 at its limits.', thoroughHours: 3 });
   assert.ok(c.question.endsWith('(at most 3 hours). Pay-per-use: a typical Thorough run costs about $1.00 to $2.00 on these models, at most about $5 at its limits.'));
 });
+
+test('typed answers: politeness alone never approves, and a grouped amount decides alike with or without its commas (review r1)', async () => {
+  const d = (answer) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', recommend: 'thorough' });
+  for (const t of ['please thank you', 'please, thanks', 'please budget $5, thanks', 'please spend up to $5', 'please, please, thanks', 'please use lower-cost workers']) {
+    const r = await d(t);
+    assert.equal(r.mayStart, false, t);
+  }
+  for (const t of ['yes please use lower-cost workers', 'yes, please, use lower-cost workers']) assert.equal((await d(t)).mayStart, true, t);
+  assert.equal((await d('go ahead please')).mayStart, (await d('go ahead, please')).mayStart, 'go ahead please vs go ahead, please');
+  for (const [a, b] of [['yes go ahead spend up to $1000', 'yes, go ahead, spend up to $1,000'], ['go ahead spend up to $25000 thanks', 'go ahead, spend up to $25,000, thanks']]) {
+    assert.equal((await d(a)).mayStart, (await d(b)).mayStart, a + ' vs ' + b);
+  }
+});

@@ -25,7 +25,7 @@ test('chat header: the name block takes the free room first, the buttons never s
 test('chat header: tight gaps, every button at least 36 px wide, stop button too', () => {
   assert.match(rule('#chat-head { gap'), /gap: 2px/);
   const w = (s) => Number(/min-width: (\d+)px/.exec(s)[1]);
-  assert.ok(w(rule('#chat-head > .iconbtn { min-width')) >= 36);
+  assert.ok(w(rule('#chat-head > .iconbtn:not(.stop-remote) { min-width')) >= 36);
   assert.ok(w(rule('#chat-head.has-mode-toggle .iconbtn')) >= 36);
   const m = /@media \(max-width: 430px\) \{[^}]*\}[^}]*#chat-head \.iconbtn\.stop-remote \{([^}]*)\}/.exec(html);
   assert.ok(m && w(m[1]) >= 36, 'stop button keeps 36 px or more');
