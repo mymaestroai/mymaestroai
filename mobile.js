@@ -10892,12 +10892,12 @@ function qomQueueMessage(agent, textIn, imagesIn, opts) {
     scrollChat(true);
   }
   const s = live[agent] || {};
-  const hub = qomHubTurn(agent);
-  const kind = hub ? hub.kind : String((opts && opts.kind) || 'consultation');   // a late re-route may find the status gone: the refusal's kind, else the consultation's words
-  const from = (hub && hub.from) || s.consultedBy || '';
+  const ht = qomHubTurn(agent);
+  const kind = ht ? ht.kind : String((opts && opts.kind) || 'consultation');   // a late re-route may find the status gone: the refusal's kind, else the consultation's words
+  const from = (ht && ht.from) || s.consultedBy || '';
   return qomEnqueue({ agent, message: text, images, userEl, ts, client_id: qomNewId(), behindName: qomName(agent), fromName: from ? qomName(from) : 'another agent', kind, pausable: kind === 'consultation' });
 }
-// The hub refused a send as busy: is the agent answering a consultation? The status the phone has, else a fresh one.
+// The ht refused a send as busy: is the agent answering a consultation? The status the phone has, else a fresh one.
 async function qomStatusConsult(agent) {
   if (qomOnConsult(agent)) return true;
   try {

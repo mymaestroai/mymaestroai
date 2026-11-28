@@ -15058,11 +15058,11 @@
       const input = document.getElementById(`input-${chat.id}`);
       if (qomOnConsult(chat.agent, chat)) {
         const st = agentStatus[chat.agent] || {};
-        const hub = qomHubTurn(chat.agent);
+        const ht = qomHubTurn(chat.agent);
         if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = 'Send'; sendBtn.style.background = ''; sendBtn.style.color = ''; }
-        if (input) input.placeholder = hub && hub.kind !== 'consultation'
+        if (input) input.placeholder = ht && ht.kind !== 'consultation'
           ? `${qomName(chat.agent)} is busy. Your message waits its turn.`
-          : `${qomName(chat.agent)} is answering ${st.consultedBy ? qomName(st.consultedBy) : (hub && hub.from ? qomName(hub.from) : 'another agent')}. Your message waits its turn.`;
+          : `${qomName(chat.agent)} is answering ${st.consultedBy ? qomName(st.consultedBy) : (ht && ht.from ? qomName(ht.from) : 'another agent')}. Your message waits its turn.`;
         return;
       }
       if (sendBtn) { sendBtn.textContent = '⚡ Interject'; sendBtn.style.background = 'var(--warning)'; sendBtn.style.color = 'var(--on-light-text)'; }
@@ -15100,9 +15100,9 @@
         setMessageTime(userEl, msgTimeLabel(ts));
       }
       const st = agentStatus[chat.agent] || {};
-      const hub = qomHubTurn(chat.agent);
-      const kind = hub ? hub.kind : String((opts && opts.kind) || 'consultation');   // a late re-route may find the status gone: the refusal's kind, else the consultation's words
-      const from = (hub && hub.from) || st.consultedBy || '';
+      const ht = qomHubTurn(chat.agent);
+      const kind = ht ? ht.kind : String((opts && opts.kind) || 'consultation');   // a late re-route may find the status gone: the refusal's kind, else the consultation's words
+      const from = (ht && ht.from) || st.consultedBy || '';
       return qomEnqueue({ chatId, agent: chat.agent, message: content, images: [...images], userEl, ts, client_id: qomNewId(), behindName: qomName(chat.agent), fromName: from ? qomName(from) : 'another agent', kind, pausable: kind === 'consultation' });
     }
     // Answer me now lives only on the waiting line under the message: the header offers none (it only clears an old one).
