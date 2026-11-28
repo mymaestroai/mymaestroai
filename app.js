@@ -2198,7 +2198,7 @@
     // Paperclip helper: a non-image file goes to the files root and its server path is appended to the chat message.
     function chatFileStatus(chatId, text, kind) {
       const area = document.getElementById(`image-preview-${chatId}`); if (!area) return;
-      let el = area.querySelector('.chat-file-status');
+      let el = area.querySelector('.chat-file-status:not([data-wait-id])');   // a waiting send's own line is not this one (modelWaitLine)
       if (!text) { if (el) el.remove(); return; }
       if (!el) { el = document.createElement('div'); el.className = 'chat-file-status'; area.appendChild(el); }
       el.textContent = text; el.className = 'chat-file-status' + (kind ? ' ' + kind : '');
@@ -10548,8 +10548,9 @@
       chat.autoModel = on;
     }
     // What the hub has now for an agent: { model, autoModel }, or null when it can't be read.
-    async function agentStateFromHub(name) {
-      const r = await fetch('/api/agents', { credentials: 'include' });
+    // opts.signal: aborts the request (readBackForSend's time limit).
+    async function agentStateFromHub(name, opts) {
+      const r = await fetch('/api/agents', { credentials: 'include', ...(opts && opts.signal ? { signal: opts.signal } : {}) });
       if (!r.ok) return null;
       const d = await r.json().catch(() => ({}));
       const a = (d.agents || []).find(x => x && x.name === name);
@@ -14128,6 +14129,7 @@
       if (opened && !opened.isGroup && !opened.isWorker && !opened.isHistory && opened.agent) { try { busyCardRefresh(opened); } catch {} }   // the status line and card follow the hub's feed on arrival
       activeChat = chatId;
       window.__activeChatId = chatId;
+      try { voiceWordsRestore(chatId); } catch { /* the words stay kept for the next open */ }   // spoken words of a chat of this agent closed during a model wait
       try { if (window.HandOffCard && typeof HandOffCard.follow === 'function') HandOffCard.follow(); } catch { /* the panel follows at once; a failure leaves the timer tick */ }
       if (document.getElementById('files-panel')) filesRefresh(); // the Files panel follows the active chat's agent
       if (opened && !opened.isGroup && !opened.isWorker && !opened.isHistory && opened.agent) { try { ownerNoticeClearFor(opened.agent); } catch { /* the notice is cosmetic */ } }   // opening that agent's chat any way clears its "for you" entries
@@ -14659,7 +14661,7 @@
         if (box) box.readOnly = boxWas;
         if (btn) btn.disabled = btnWas;
       }
-      const st = document.getElementById(`image-preview-${chatId}`)?.querySelector('.chat-file-status');
+      const st = document.getElementById(`image-preview-${chatId}`)?.querySelector('.chat-file-status:not([data-wait-id])');
       if (st && st.textContent === 'Adding the picture…') chatFileStatus(chatId, '');   // a decode error shown meanwhile stays
       if (!done) { chatFileStatus(chatId, 'A picture took too long to prepare and was left out. Attach it again, or press Send to send without it.', 'error'); return false; }
       return true;
@@ -14669,30 +14671,57 @@
     // or the latest choice is now saved), 'closed' (the chat was closed meanwhile) or 'unsaved': the latest choice was refused or
     // declined, so the hub still has the old model. Then nothing is sent and the composer (text and pictures, not read yet) stays
     // as it is, with a line saying so; a send after that, with no change pending, goes on the old model.
-    // A way out of a switch that hangs: the waiting line has a Cancel button (cancelModelWait), and after MODEL_WAIT_MS the wait
+    // A way out of a switch that hangs: the waiting line has a Cancel button (that wait's own cancel), and after MODEL_WAIT_MS the wait
     // ends by itself. Either way nothing is sent and the composer stays ('cancelled' / 'timeout'); the switch itself goes on.
     // opts.voice: a voice send, whose words are already taken: the composer is neither locked nor marked as waiting.
+    // Each waiting send (a voice send and a typed one can wait in the same chat at once) has its OWN line in the chat's preview area
+    // (modelWaitLine: a div.chat-file-status with data-wait-id), holding its words and its Cancel; that Cancel ends only that wait, and
+    // when the wait ends only its own line goes (or becomes its own "Not sent ..." line). chatFileStatus never touches these lines.
     const MODEL_WAIT_MS = 120000;
+    const MODEL_READBACK_MS = 15000;   // the final read-back's time limit: no answer by then = not confirmed ("Not sent")
     const modelWaitCancels = {};   // chatId -> the cancel functions of the sends waiting there
-    function cancelModelWait(chatId) { for (const f of [...(modelWaitCancels[chatId] || [])]) f(); }
-    function modelWaitCancelButton(chatId) {
-      const el = document.getElementById(`image-preview-${chatId}`)?.querySelector('.chat-file-status');
+    let modelWaitSeq = 0;   // the id of each wait's own line (data-wait-id)
+    function cancelModelWait(chatId) { for (const f of [...(modelWaitCancels[chatId] || [])]) f(); }   // every wait in the chat
+    // One wait's own line: created on first use, its text (and kind) replaced after; text '' removes it. Returns the element (or null).
+    function modelWaitLine(chatId, waitId, text, kind) {
+      const area = document.getElementById(`image-preview-${chatId}`);
+      if (!area || typeof area.querySelector !== 'function') return null;
+      let el = area.querySelector(`.chat-file-status[data-wait-id="${waitId}"]`);
+      if (!text) { if (el) el.remove(); return null; }
+      if (!el) {
+        if (typeof document.createElement !== 'function' || typeof area.appendChild !== 'function') return null;
+        el = document.createElement('div');
+        el.setAttribute('data-wait-id', String(waitId));
+        area.appendChild(el);
+      }
+      el.className = 'chat-file-status' + (kind ? ' ' + kind : '');
+      el.textContent = text;   // a result replaces the waiting words and its Cancel
+      if (kind) el.setAttribute('data-wait-done', '1');
+      return el;
+    }
+    // The Cancel button at the end of one wait's line: it calls that wait's own cancel only.
+    function modelWaitCancelButton(el, onCancel) {
       if (!el || typeof el.appendChild !== 'function' || typeof document.createElement !== 'function') return;
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'chat-file-status-cancel'; b.textContent = 'Cancel';
       b.style.cssText = 'margin-left:8px;padding:1px 8px;font-size:inherit;cursor:pointer;border:1px solid currentColor;border-radius:4px;background:transparent;color:inherit';
-      b.onclick = () => cancelModelWait(chatId);
+      b.onclick = () => onCancel();
       el.appendChild(b);
     }
     // The hub's state for an agent, read into every chat of that agent (as syncChatsFromHub): { model, autoModel }, or null when it
-    // could not be read (throws or reads nothing). Never rejects.
+    // could not be read (throws, reads nothing, or no answer within MODEL_READBACK_MS: the request is aborted and a late answer is
+    // never read into the chats). Never rejects.
     async function readBackForSend(agent) {
+      let timer = null;
       try {
-        const st = await agentStateFromHub(agent);
+        const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(MODEL_READBACK_MS) : undefined;
+        const late = new Promise(res => { timer = setTimeout(() => res(null), MODEL_READBACK_MS); });
+        if (timer && typeof timer.unref === 'function') timer.unref();   // (Node only, the tests: a pending limit does not hold the process)
+        const st = await Promise.race([agentStateFromHub(agent, { signal }), late]);
         if (!st) return null;
         for (const c of Object.values(chats)) if (c && c.agent === agent) { c.model = st.model; c.autoModel = st.autoModel; if (!st.autoModel) c.lastAutoModel = null; }
         return { model: st.model, autoModel: !!st.autoModel };
-      } catch (e) { return null; }
+      } catch (e) { return null; } finally { clearTimeout(timer); }
     }
     async function waitForModelChange(chatId, opts = {}) {
       const chat = chats[chatId];
@@ -14706,11 +14735,13 @@
       const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
       const note = `Switching ${chat.display || chat.agent} to ${short}… your message goes as soon as the switch is saved.`;
       const cancels = modelWaitCancels[chatId] || (modelWaitCancels[chatId] = new Set());
+      const waitId = ++modelWaitSeq;   // this wait's own line
       let ended = null, timer = null, cancel = null, final = null;
       try {
         if (!voice) chat.sendWaiting = true;   // one waiting send per composer (sendSoloMessage / sendInterjection check this)
-        chatFileStatus(chatId, note);
-        modelWaitCancelButton(chatId);
+        const area = document.getElementById(`image-preview-${chatId}`);   // a result line of an earlier wait goes (a wait still on keeps its line)
+        if (area && typeof area.querySelectorAll === 'function') for (const old of area.querySelectorAll('.chat-file-status[data-wait-done]')) old.remove();
+        modelWaitCancelButton(modelWaitLine(chatId, waitId, note), () => { if (cancel) cancel(); });
         if (box && !voice) box.readOnly = true;
         if (btn && !voice) btn.disabled = true;
         const out = new Promise(res => {
@@ -14737,31 +14768,31 @@
         if (box && !voice) box.readOnly = boxWas;
         if (btn && !voice) btn.disabled = btnWas;
       }
-      const st = document.getElementById(`image-preview-${chatId}`)?.querySelector('.chat-file-status');
-      if (st && String(st.textContent || '').startsWith(note)) chatFileStatus(chatId, '');   // another notice shown meanwhile stays (the line ends with its Cancel button)
-      if (chats[chatId] !== chat) return 'closed';
+      // This wait's own line only: it goes, or becomes this wait's "Not sent ..." line (another wait's line and other notices stay).
+      const result = (text) => modelWaitLine(chatId, waitId, text, 'error');
+      if (chats[chatId] !== chat) { modelWaitLine(chatId, waitId, ''); return 'closed'; }
       if (ended) {
         const t = (modelChanges[chat.agent] || {}).target;
         const to = t === AUTO_PICK ? 'Auto' : String(t || target || 'the new model').split('/').pop();
-        chatFileStatus(chatId, ended === 'cancelled'
+        result(ended === 'cancelled'
           ? `Not sent: you cancelled while ${chat.display || chat.agent} was switching to ${to}. Your message is still in the box.`
-          : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`, 'error');
+          : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`);
         return ended;
       }
       // Compared with the latest choice (q.target, read only now that this wait has waited) and ONLY the final read-back's state.
       if (!final || final === 'failed') {   // the hub's state could not be read back: not confirmed
-        chatFileStatus(chatId, `Not sent: your Maestro couldn't confirm which model ${chat.display || chat.agent} is on now. Your message is still in the box; check the picker and send again.`, 'error');
+        result(`Not sent: your Maestro couldn't confirm which model ${chat.display || chat.agent} is on now. Your message is still in the box; check the picker and send again.`);
         return 'unsaved';
       }
       const latest = (modelChanges[chat.agent] || {}).target;
       const wantAuto = (modelChanges[chat.agent] || {}).targetAuto;
       const saved = latest === AUTO_PICK ? !!final.autoModel : (final.model === latest && (wantAuto == null || !!final.autoModel === wantAuto));
-      if (saved || latest == null) return 'go';
+      if (saved || latest == null) { modelWaitLine(chatId, waitId, ''); return 'go'; }
       const cur = String(final.model || 'its current model').split('/').pop();
       const want = latest === AUTO_PICK ? 'Auto' : String(latest).split('/').pop();
-      chatFileStatus(chatId, final.model === latest
+      result(final.model === latest
         ? `Not sent: Auto is still on for ${chat.display || chat.agent}; turning it off didn't go through. Send again to let Auto pick.`
-        : `Not sent: ${chat.display || chat.agent} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`, 'error');
+        : `Not sent: ${chat.display || chat.agent} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`);
       return 'unsaved';
     }
     // A voice send that did not go (its model switch failed, was cancelled or timed out): the spoken words go into the message box after
@@ -14773,6 +14804,38 @@
       const prev = String(input.value || '').replace(/\s+$/, '');
       input.value = prev ? prev + ' ' + words : words;
       try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch { /* the box is filled all the same */ }
+    }
+    // A voice send whose chat was closed while it waited for a model switch ('closed'): its words are never dropped. closeChat keeps
+    // no draft, so the words are kept for that agent in localStorage ('hub-unsent-voice:<agent>', added after any words already kept
+    // there, never cut) and go back into the box when a chat for that agent opens again (voiceWordsRestore). No localStorage (or it
+    // throws): the notice shows the words whole.
+    function voiceWordsChatClosed(agent, name, text) {
+      const words = String(text || '').trim();
+      if (!words) return;
+      try {
+        const key = 'hub-unsent-voice:' + agent;
+        const prev = String(localStorage.getItem(key) || '').trim();
+        localStorage.setItem(key, prev ? prev + ' ' + words : words);
+      } catch {
+        hubToast(`Your spoken words were not sent: ${name}'s chat closed before they were sent. What you said: ${words}`, 12000);
+        return;
+      }
+      hubToast(`Your spoken words were kept: they go back into ${name}'s message box when you open that chat again.`, 12000);
+    }
+    // A chat for an agent opened (or created): spoken words kept by voiceWordsChatClosed go into its box after any text, then the key goes.
+    function voiceWordsRestore(chatId) {
+      const chat = chats[chatId];
+      if (!chat || chat.isGroup || chat.isWorker || chat.isHistory || !chat.agent) return;
+      if (!document.getElementById(`input-${chatId}`)) return;
+      let words = '';
+      try {
+        const key = 'hub-unsent-voice:' + chat.agent;
+        words = String(localStorage.getItem(key) || '').trim();
+        if (!words) return;
+        localStorage.removeItem(key);
+      } catch { return; }
+      voiceWordsToBox(chatId, words);
+      chatFileStatus(chatId, 'Your spoken words from before were put back in the box.');
     }
     
     function removeImageFromChat(chatId, index) {
@@ -14787,18 +14850,16 @@
       const chat = chats[chatId];
       const container = document.getElementById(`image-preview-${chatId}`);
       if (!container || !chat.pendingImages) return;
+      // The model-wait lines (modelWaitLine) live in this area too: the same elements go back after the redraw, so each keeps its Cancel.
+      const waits = typeof container.querySelectorAll === 'function' ? [...container.querySelectorAll('.chat-file-status[data-wait-id]')] : [];
       
-      if (chat.pendingImages.length === 0) {
-        container.innerHTML = '';
-        return;
-      }
-      
-      container.innerHTML = chat.pendingImages.map((img, i) => `
+      container.innerHTML = chat.pendingImages.length === 0 ? '' : chat.pendingImages.map((img, i) => `
         <div class="image-preview">
           <img src="${img}" alt="Preview ${i+1}">
           <button class="remove-preview" onclick="removeImageFromChat('${chatId}', ${i})">×</button>
         </div>
       `).join('') + '<span class="paste-hint">Images will be sent with your message</span>';
+      for (const w of waits) container.appendChild(w);
     }
     
     function clearPendingImages(chatId) {
@@ -15611,6 +15672,7 @@
         const w = await waitForModelChange(chatId, { voice: true });
         if (w !== 'go') {
           if (w !== 'closed') voiceWordsToBox(chatId, snap.text);
+          else voiceWordsChatClosed(chat.agent, chat.display || capName(chat.agent), snap.text);   // the chat is gone: the words are kept for its agent, never dropped
           notify(new Error(w === 'closed' ? 'chat closed' : 'model not switched'));
           return;
         }

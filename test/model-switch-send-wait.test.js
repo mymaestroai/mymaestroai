@@ -41,16 +41,43 @@ const QUEUE_APP = ['expectAutoAfter', 'reserveModelChange', 'holdModelChange', '
 const QUEUE_MOB = QUEUE_APP;
 
 // ── Desktop ──
+// The chat's preview area (image-preview-c1) as a small DOM: each waiting send's own line (modelWaitLine) is a div in it, found by its
+// data-wait-id. status logs every text a line shows, and '' when a line goes (as the chatFileStatus stand-in logs its texts).
+function fakeEl(tag, status) {
+  const el = { tag, attrs: {}, kids: [], style: {}, className: '', text: '', parent: null,
+    setAttribute(k, v) { el.attrs[k] = String(v); },
+    appendChild(c) { el.kids.push(c); },
+    remove() { if (!el.parent) return; el.parent.kids = el.parent.kids.filter(k => k !== el); el.parent = null; if (tag === 'div') status.push(''); },
+    get textContent() { return el.text + el.kids.map(k => k.textContent).join(''); },
+    set textContent(t) { el.text = t; el.kids = []; if (tag === 'div') status.push(t); },
+  };
+  return el;
+}
+function previewArea() {
+  const area = { kids: [] };
+  area.querySelector = (sel) => { const m = /data-wait-id="([^"]+)"/.exec(sel); return m ? area.kids.find(k => k.attrs['data-wait-id'] === m[1]) || null : null; };
+  area.querySelectorAll = (sel) => (/data-wait-done/.test(sel) ? area.kids.filter(k => k.attrs['data-wait-done'])
+    : /data-wait-id/.test(sel) ? area.kids.filter(k => k.attrs['data-wait-id']) : []);
+  // As in a page: setting innerHTML takes every element out of the area (renderImagePreviews redraws the pictures this way).
+  Object.defineProperty(area, 'innerHTML', { get: () => area.html || '', set: (h) => { for (const k of area.kids) k.parent = null; area.kids = []; area.html = String(h); } });
+  area.appendChild = (el) => { el.parent = area; area.kids.push(el); };
+  area.lines = () => area.kids.map(k => k.text);   // each line's words (its Cancel button aside)
+  area.cancelOf = (i) => (area.kids[i] && area.kids[i].kids.find(k => k.textContent === 'Cancel')) || null;
+  return area;
+}
 function desktop() {
   const calls = [], status = [], bodies = [];
   const input = { value: 'hello there', style: {}, placeholder: '', readOnly: false };
   const btn = { disabled: false };
   const chats = { c1: { id: 'c1', agent: 'alice', display: 'Alice', status: 'idle', messages: [], pendingImages: [], model: 'claude-sdk/sonnet' } };
-  const gates = [];
+  const gates = [], toasts = [];
+  const area = previewArea();
+  const store = memStore();
   const base = {
-    chats, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, MODEL_WAIT_MS: 120000, modelWaitCancels: {},
-    document: { getElementById: (id) => (id === 'input-c1' ? input : id === 'send-c1' ? btn
-      : id === 'image-preview-c1' ? { querySelector: () => (status.length && status[status.length - 1] ? { textContent: status[status.length - 1] } : null) } : null) },
+    localStorage: store,
+    chats, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, MODEL_WAIT_MS: 120000, MODEL_READBACK_MS: 15000, modelWaitCancels: {}, modelWaitSeq: 0,
+    document: { getElementById: (id) => (id === 'input-c1' ? input : id === 'send-c1' ? btn : id === 'image-preview-c1' ? area : null), createElement: (tag) => fakeEl(tag, status) },
+    hubToast: (t) => toasts.push(t), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
     chatFileStatus: (id, t) => status.push(t),
     // Stand-in for applyModelChange: a release(true) is a saved change (its finally reads the new model back into the chat).
     applyModelChange: async (chatId, chat, choice) => {
@@ -64,8 +91,13 @@ function desktop() {
     // The hub's state for the final read-back (waitForModelChange): what the stand-in applyModelChange saved into the chat.
     agentStateFromHub: async () => (chats.c1 ? { model: chats.c1.model, autoModel: !!chats.c1.autoModel } : null),
   };
-  const f = load(fnApp, [...QUEUE_APP, 'cancelModelWait', 'modelWaitCancelButton', 'voiceWordsToBox', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage'], base);
-  return { f, base, calls, status, bodies, input, btn, chats, gates, queue: (m) => f.queueModelChange('c1', m) };
+  const f = load(fnApp, [...QUEUE_APP, 'cancelModelWait', 'modelWaitLine', 'modelWaitCancelButton', 'voiceWordsToBox', 'voiceWordsChatClosed', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage', 'renderImagePreviews'], base);
+  return { f, base, calls, status, bodies, input, btn, chats, gates, area, toasts, store, queue: (m) => f.queueModelChange('c1', m) };
+}
+// localStorage stand-in (a Map behind getItem / setItem / removeItem).
+function memStore(init = {}) {
+  const m = new Map(Object.entries(init));
+  return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } };
 }
 
 test('desktop: the pending count goes up while a change runs and back to 0 when it succeeds or fails', async () => {
@@ -200,8 +232,19 @@ function phone() {
   const btn = { disabled: false };
   const toastEl = { textContent: '', on: false, classList: { add() { toastEl.on = true; }, remove() { toastEl.on = false; } } };
   const gates = [];
-  const els = { 'msg-input': input, 'send-btn': btn, toast: toastEl };
+  // #composer: the waiting bar (modelWaitBar) is put first in it and found by its id.
+  const composer = { firstChild: null, insertBefore(el) { el.parent = composer; if (el.id) els[el.id] = el; } };
+  const els = { 'msg-input': input, 'send-btn': btn, toast: toastEl, composer };
+  const phoneEl = () => {
+    const el = { id: '', attrs: {}, kids: [], style: {}, text: '', parent: null,
+      setAttribute(k, v) { el.attrs[k] = String(v); }, appendChild(c) { el.kids.push(c); },
+      remove() { if (el.id && els[el.id] === el) delete els[el.id]; el.parent = null; },
+      get textContent() { return el.text + el.kids.map(k => k.textContent).join(''); },
+      set textContent(t) { el.text = t; el.kids = []; } };
+    return el;
+  };
   const base = {
+    document: { createElement: () => phoneEl() }, MODEL_READBACK_MS: 15000,
     current: 'bob', $: (id) => els[id] || null, draftGen: 0, sendWaiting: false, releaseSendWait: null, imagesPreparing: new Set(),
     MODEL_WAIT_MS: 120000, cancelModelWaitNow: null,
     toast: (t, ms, onTap) => { toasts.push(t); toastEl.textContent = t; toastEl.on = true; toastEl.onTap = onTap || null; },
@@ -220,8 +263,10 @@ function phone() {
     addUserBubble: () => ({ remove() {} }), addAssistantBubble: () => ({ el: { remove() {}, classList: { add() {} } }, body: {} }),
     voiceCall: null, stick: false, tzSentAt: 0, voiceAutoReadGen: 0,
   };
-  const f = load(fnMob, [...QUEUE_MOB, 'shortModel', 'cancelModelWait', 'modelWaitCancelMark', 'readBackForSend', 'waitForModelChange', 'sendMessage'], base);
-  return { f, base, calls, toasts, toastEl, input, btn, gates, queue: (m) => f.queueModelChange('bob', m) };
+  const f = load(fnMob, [...QUEUE_MOB, 'shortModel', 'cancelModelWait', 'modelWaitBar', 'readBackForSend', 'waitForModelChange', 'sendMessage'], base);
+  // The waiting bar: null when none, else { text, cancel } (cancel: its Cancel button).
+  const bar = () => { const b = els['model-wait-bar']; return b ? { el: b, text: b.kids[0] ? b.kids[0].textContent : '', cancel: b.kids.find(k => k.textContent === 'Cancel') || null } : null; };
+  return { f, base, calls, toasts, toastEl, input, btn, gates, els, bar, queue: (m) => f.queueModelChange('bob', m) };
 }
 
 test('phone: the pending count goes up while a change runs and back to 0 when it succeeds or fails', async () => {
@@ -254,7 +299,8 @@ test('phone: a send during a pending change waits, shows the switching note, and
   p.queue('lmstudio/local-x'); await tick();
   p.f.sendMessage(); await tick();
   assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing sent yet');
-  assert.strictEqual(p.toasts[0], 'Switching Bob to local-x… your message goes as soon as the switch is saved.');
+  assert.strictEqual(p.bar().text, 'Switching Bob to local-x… your message goes as soon as the switch is saved.');
+  assert.ok(p.bar().cancel, 'the waiting bar has its Cancel');
   assert.strictEqual(p.input.readOnly, true); assert.strictEqual(p.btn.disabled, true);
   assert.strictEqual(p.base.sendWaiting, true);
   await p.f.sendMessage();   // a second press while one waits returns at once
@@ -263,7 +309,7 @@ test('phone: a send during a pending change waits, shows the switching note, and
   assert.strictEqual(p.input.value, '', 'the composer was read after the wait');
   assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.btn.disabled, false);
   assert.strictEqual(p.base.sendWaiting, false);
-  assert.strictEqual(p.toastEl.on, false, 'the switching note is taken down');
+  assert.strictEqual(p.bar(), null, 'the waiting bar is taken down');
 });
 
 test('phone: a chat switch during the wait sends nothing ("Not sent: you switched chats.")', async () => {
@@ -315,8 +361,8 @@ function desktopReal({ admin = false, auto = false } = {}) {
   });
   const overlay = { dataset: { chat: 'c1' } }, msg = { textContent: '' };
   const getEl = d.base.document.getElementById;
-  d.base.document = { getElementById: (id) => (id === 'or-pick-overlay' ? overlay : id === 'or-pick-msg' ? msg : getEl(id)), querySelectorAll: () => [] };
-  d.f = load(fnApp, [...QUEUE_APP, 'applyModelChange', 'chooseOrModel', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage'], d.base);
+  d.base.document = { ...d.base.document, getElementById: (id) => (id === 'or-pick-overlay' ? overlay : id === 'or-pick-msg' ? msg : getEl(id)), querySelectorAll: () => [] };
+  d.f = load(fnApp, [...QUEUE_APP, 'applyModelChange', 'chooseOrModel', 'modelWaitLine', 'modelWaitCancelButton', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage'], d.base);
   return Object.assign(d, { hub, posts, tests, autos, msg });
 }
 const NOT_SENT_APP = "Not sent: Alice is still on sonnet; the switch to local-x didn't go through. Send again to use sonnet.";
@@ -437,7 +483,7 @@ function phoneReal({ admin = false, auto = false } = {}) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) });
     },
   });
-  p.f = load(fnMob, [...QUEUE_MOB, 'shortModel', 'applyModelChange', 'onOrSheetClick', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
+  p.f = load(fnMob, [...QUEUE_MOB, 'shortModel', 'applyModelChange', 'onOrSheetClick', 'cancelModelWait', 'modelWaitBar', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
   return Object.assign(p, { hub, posts, tests, autos, msg, sheet, click: (id) => p.f.onOrSheetClick({ target: { closest: () => ({ dataset: { id }, disabled: false }) } }) });
 }
 const NOT_SENT_MOB = "Not sent: Bob is still on sonnet; the switch to local-x didn't go through. Send again to use sonnet.";
@@ -489,7 +535,7 @@ test('phone: holdModelChange holds a send until the change it prepares is saved;
   assert.strictEqual(p.f.modelChangePending('bob'), true);
   p.f.sendMessage(); await tick();
   assert.deepStrictEqual(p.calls, []);
-  assert.strictEqual(p.toasts[0], 'Switching Bob to local-x… your message goes as soon as the switch is saved.');
+  assert.strictEqual(p.bar().text, 'Switching Bob to local-x… your message goes as soon as the switch is saved.');
   p.queue('lmstudio/local-x');
   release(); release(); await tick();
   assert.strictEqual(p.f.modelChanges.bob.holds.size, 0);
@@ -629,21 +675,12 @@ const CANCEL_APP = 'Not sent: you cancelled while Alice was switching to local-x
 const CANCEL_MOB = 'Not sent: you cancelled while Bob was switching to local-x. Your message is still in the box.';
 const TIMEOUT_LINE = "Not sent: the switch to local-x didn't finish. Your message is still in the box; send it again when the model shows in the picker.";
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-// The desktop's status line as an element: the Cancel button is appended to it.
-function withLine(d) {
-  const line = { text: '', kids: [], get textContent() { return this.text + this.kids.map(k => k.textContent).join(''); }, appendChild(c) { this.kids.push(c); } };
-  d.base.chatFileStatus = (id, t) => { d.status.push(t); line.text = t; line.kids = []; };
-  const getEl = d.base.document.getElementById;
-  d.base.document = { getElementById: (id) => (id === 'image-preview-c1' ? { querySelector: () => (line.text ? line : null) } : getEl(id)), createElement: () => ({ style: {} }) };
-  return line;
-}
 
 test('desktop: Cancel on the waiting line ends the wait at once: nothing posted, the text stays, the cancel line shows', async () => {
   const d = desktop();
-  const line = withLine(d);
   d.queue('lmstudio/local-x'); await tick();
   d.f.sendSoloMessage('c1'); await tick();
-  const btn = line.kids.find(k => k.textContent === 'Cancel');
+  const btn = d.area.cancelOf(0);
   assert.ok(btn, 'a Cancel button right after the waiting text');
   btn.onclick(); await tick();
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
@@ -668,12 +705,13 @@ test('desktop: a switch that does not settle within MODEL_WAIT_MS: nothing poste
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'the switch went on, the message did not');
 });
 
-test('phone: Cancel (tapping the switching toast) ends the wait at once: nothing posted, the text stays, the cancel line shows', async () => {
+test('phone: Cancel on the waiting bar ends the wait at once: nothing posted, the text stays, the cancel line shows', async () => {
   const p = phone();
   p.queue('lmstudio/local-x'); await tick();
   const send = p.f.sendMessage(); await tick();
-  assert.strictEqual(typeof p.toastEl.onTap, 'function', 'the switching toast can be tapped to cancel');
-  p.toastEl.onTap(); await send;
+  assert.strictEqual(typeof p.bar().cancel.onclick, 'function', 'the waiting bar has a Cancel');
+  p.bar().cancel.onclick(); await send;
+  assert.strictEqual(p.bar(), null, 'the bar goes when the wait ends');
   assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model']);
   assert.strictEqual(p.input.value, 'hello there');
   assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.base.sendWaiting, false);
@@ -728,7 +766,7 @@ function desktopCard() {
   const hub = { model: 'claude-sdk/sonnet', autoModel: false };
   delete d.base.applyModelChange;
   d.base.agentStateFromHub = async () => ({ ...hub });
-  d.f = load(fnApp, [...QUEUE_APP, 'syncChatsFromHub', 'holdModelSave', 'planAgentModel', 'cancelModelWait', 'modelWaitCancelButton', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage'], d.base);
+  d.f = load(fnApp, [...QUEUE_APP, 'syncChatsFromHub', 'holdModelSave', 'planAgentModel', 'cancelModelWait', 'modelWaitLine', 'modelWaitCancelButton', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage'], d.base);
   globalThis.window = { hubHoldModelChange: (a, t, o) => d.f.holdModelSave(a, t, o) };
   return Object.assign(d, { hub }, cardCtx('alice', hub));
 }
@@ -805,7 +843,7 @@ test('phone: the agent card Model row holds a send until its POST answers; a ref
     const hub = { model: 'claude-sdk/sonnet', autoModel: false };
     p.base.loadAgents = async () => { const a = p.base.agentByName('bob'); a.model = hub.model; a.autoModel = hub.autoModel; };
     p.base.isAdmin = () => true;
-    p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitCancelMark', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
+    p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitBar', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
     globalThis.window = { hubHoldModelChange: (a, tg, o) => p.f.holdModelSave(a, tg, o) };
     const c = cardCtx('bob', hub);
     const save = B.ROWS['OPT-0047'].save({ name: 'bob', model: 'claude-sdk/sonnet' }, 'lmstudio/local-x', c.ctx); await tick();
@@ -847,7 +885,7 @@ for (const how of ['throws', 'reads nothing']) {
     p.base.agentByName('bob').model = 'lmstudio/local-x';   // stale page state
     p.base.loadAgents = how === 'throws' ? async () => { throw new Error('offline'); } : async () => false;
     p.base.isAdmin = () => true;
-    p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitCancelMark', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
+    p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitBar', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
     globalThis.window = { hubHoldModelChange: (a, tg, o) => p.f.holdModelSave(a, tg, o) };
     const c = cardCtx('bob', hub);
     const save = B.ROWS['OPT-0047'].save({ name: 'bob', model: 'claude-sdk/sonnet' }, 'lmstudio/local-x', c.ctx); await tick();
@@ -1035,13 +1073,12 @@ test('desktop: the normal path sends exactly once after one final read-back', as
 
 test('desktop: Cancel while the final read-back is out ends the wait; its answer later sends nothing', async () => {
   const d = desktop();
-  const line = withLine(d);
   const h = heldReads(); d.base.agentStateFromHub = h.fn;
   d.queue('lmstudio/local-x'); await tick();
   d.f.sendSoloMessage('c1'); await tick();
   await d.gates[0].release(true);
   assert.strictEqual(h.reads.length, 1);
-  line.kids.find(k => k.textContent === 'Cancel').onclick(); await tick();
+  d.area.cancelOf(0).onclick(); await tick();
   assert.strictEqual(d.status[d.status.length - 1], CANCEL_APP);
   await h.reads[0].answer({ ...LOCAL_X });
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing sent');
@@ -1059,7 +1096,7 @@ test('phone: an earlier reload answering after a later failed save does not let 
   t.after(noWindow);
   const p = phone();
   p.base.isAdmin = () => true;
-  p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitCancelMark', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
+  p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitBar', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
   const reads = phoneHeldReads(p);
   const r1 = p.f.holdModelSave('bob', 'lmstudio/local-x');
   const send = p.f.sendMessage(); await tick();
@@ -1128,4 +1165,188 @@ test('phone: a chat switch while the final reload is out sends nothing', async (
   assert.strictEqual(p.toasts[p.toasts.length - 1], 'Not sent: you switched chats.');
   await reads[0].answer({ ...LOCAL_X });
   assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model']);
+});
+
+// ── Each waiting send has its own line and Cancel (desktop), the phone's way to cancel survives another toast, voice words of a
+// chat closed during the wait are kept, and the final read-back has a time limit (MODEL_READBACK_MS, shortened here) ──
+const NOTE_APP = 'Switching Alice to local-x… your message goes as soon as the switch is saved.';
+
+test('desktop: a voice wait and a typed wait each have their own line and Cancel; cancelling one leaves the other\'s Cancel working', async () => {
+  const d = desktop();
+  d.input.value = 'typed words';
+  d.queue('lmstudio/local-x'); await tick();
+  const heard = voiceSend(d, 'spoken words'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  assert.deepStrictEqual(d.area.lines(), [NOTE_APP, NOTE_APP], 'one line per waiting send');
+  const voiceCancel = d.area.cancelOf(0), typedCancel = d.area.cancelOf(1);
+  assert.ok(voiceCancel && typedCancel && voiceCancel !== typedCancel, 'each line has its own Cancel');
+  voiceCancel.onclick(); await tick();
+  assert.strictEqual(heard(), 'model not switched', 'the voice send ended');
+  assert.deepStrictEqual(d.area.lines(), [CANCEL_APP, NOTE_APP], 'the voice wait\'s own line became its Not sent line; the typed wait\'s line stays');
+  assert.strictEqual(d.chats.c1.sendWaiting, true, 'the typed send still waits');
+  assert.ok(d.area.cancelOf(1), 'the typed wait still has its Cancel');
+  d.area.cancelOf(1).onclick(); await tick();
+  assert.strictEqual(d.chats.c1.sendWaiting, false);
+  assert.strictEqual(d.input.readOnly, false);
+  assert.deepStrictEqual(d.area.lines(), [CANCEL_APP, CANCEL_APP]);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
+  assert.strictEqual(d.input.value, 'typed words spoken words', 'the spoken words went into the box after the typed ones');
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'the save finishing later sends nothing');
+});
+
+test('desktop: a wait ending (its time limit) leaves the other wait\'s line and Cancel; that one then goes on the save', async () => {
+  const d = desktop();
+  d.input.value = 'typed words';
+  d.queue('lmstudio/local-x'); await tick();
+  d.base.MODEL_WAIT_MS = 40;   // the voice wait's limit
+  const heard = voiceSend(d, 'spoken words'); await tick();
+  d.base.MODEL_WAIT_MS = 120000;   // the typed wait's limit
+  d.f.sendSoloMessage('c1'); await tick();
+  await sleep(80); await tick();
+  assert.strictEqual(heard(), 'model not switched', 'the voice wait timed out');
+  assert.deepStrictEqual(d.area.lines(), [TIMEOUT_LINE, NOTE_APP], 'only the voice wait\'s line changed');
+  assert.ok(d.area.cancelOf(1), 'the typed wait keeps its Cancel');
+  assert.strictEqual(d.chats.c1.sendWaiting, true);
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'the typed message goes after the save');
+  assert.strictEqual(d.bodies[0].message, 'typed words spoken words');
+  assert.deepStrictEqual(d.area.lines(), [TIMEOUT_LINE], 'the typed wait\'s line went; the voice wait\'s result line stays');
+});
+
+test('phone: another toast during the wait does not take the way to cancel away (the waiting bar keeps its Cancel)', async () => {
+  const p = phone();
+  p.queue('lmstudio/local-x'); await tick();
+  const send = p.f.sendMessage(); await tick();
+  p.base.toast('Something else happened');   // another notice replaces whatever the toast showed
+  await tick();
+  assert.ok(p.bar(), 'the waiting bar is still there');
+  assert.strictEqual(p.bar().text, 'Switching Bob to local-x… your message goes as soon as the switch is saved.');
+  assert.ok(p.bar().cancel, 'with its Cancel');
+  p.bar().cancel.onclick(); await send;
+  assert.strictEqual(p.toasts[p.toasts.length - 1], CANCEL_MOB);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model']);
+  assert.strictEqual(p.input.value, 'hello there');
+  assert.strictEqual(p.bar(), null);
+});
+
+const KEPT_TOAST = "Your spoken words were kept: they go back into Alice's message box when you open that chat again.";
+test('desktop: voice words of a chat closed during the wait are kept for its agent in localStorage (added after earlier ones, never cut)', async () => {
+  const d = desktop();
+  d.store.setItem('hub-unsent-voice:alice', 'earlier words');
+  const long = 'x'.repeat(150) + ' ' + 'y'.repeat(149);   // 300 characters
+  d.queue('lmstudio/local-x'); await tick();
+  const heard = voiceSend(d, long); await tick();
+  delete d.chats.c1;
+  await d.gates[0].release(true);
+  assert.strictEqual(heard(), 'chat closed');
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
+  assert.strictEqual(long.length, 300);
+  assert.strictEqual(d.store.getItem('hub-unsent-voice:alice'), 'earlier words ' + long, 'appended with a space, the 300 characters whole');
+  assert.deepStrictEqual(d.toasts, [KEPT_TOAST]);
+  assert.deepStrictEqual(d.area.lines(), [], 'its waiting line went');
+});
+
+test('desktop: no usable localStorage: the notice shows the closed chat\'s spoken words whole (no 200-character cut)', async () => {
+  const d = desktop();
+  d.base.localStorage = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }, removeItem() {} };
+  const long = 'z'.repeat(300);
+  d.queue('lmstudio/local-x'); await tick();
+  voiceSend(d, long); await tick();
+  delete d.chats.c1;
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.toasts, [`Your spoken words were not sent: Alice's chat closed before they were sent. What you said: ${long}`]);
+});
+
+// startSoloChat (with the real switchToChat) for an agent whose closed chat kept spoken words.
+function reopenDesktop(kept, boxText = '') {
+  const store = memStore(kept === undefined ? {} : { 'hub-unsent-voice:alice': kept });
+  const input = { value: boxText, events: [], dispatchEvent(e) { input.events.push(e.type); }, focus() {} };
+  const status = [], chats = {};
+  const base = {
+    localStorage: store, chats, chatCounter: 0, AGENTS: [{ name: 'alice', display: 'Alice' }],
+    document: { getElementById: (id) => (id === 'input-chat-1' ? input : id === 'empty-state' ? { style: {} } : null), querySelectorAll: () => [] },
+    chatFileStatus: (id, t) => status.push(`${id}: ${t}`), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
+    soloHistoryLoad: async () => {},
+  };
+  const f = load(fnApp, ['voiceWordsToBox', 'voiceWordsRestore', 'switchToChat', 'startSoloChat'], base);
+  return { f, base, store, input, status, chats };
+}
+
+test('desktop: opening that agent\'s chat again puts the kept spoken words into the box and clears the key', () => {
+  const r = reopenDesktop('earlier words ' + 'w'.repeat(300));
+  const id = r.f.startSoloChat('alice', 'claude-sdk/sonnet');
+  assert.strictEqual(id, 'chat-1');
+  assert.strictEqual(r.input.value, 'earlier words ' + 'w'.repeat(300), 'the words are in the box, whole');
+  assert.deepStrictEqual(r.input.events, ['input'], 'an input event went');
+  assert.strictEqual(r.store.getItem('hub-unsent-voice:alice'), null, 'the key is gone');
+  assert.deepStrictEqual(r.status, ['chat-1: Your spoken words from before were put back in the box.']);
+  r.f.switchToChat('chat-1');
+  assert.strictEqual(r.input.value, 'earlier words ' + 'w'.repeat(300), 'a second open adds nothing');
+});
+
+test('desktop: the kept spoken words go after text already in the box (a space between); no key, nothing changes', () => {
+  const r = reopenDesktop('spoken words', 'typed');
+  r.f.startSoloChat('alice', 'claude-sdk/sonnet');
+  assert.strictEqual(r.input.value, 'typed spoken words');
+  assert.strictEqual(r.store.getItem('hub-unsent-voice:alice'), null);
+  const r2 = reopenDesktop(undefined, 'typed');
+  r2.f.startSoloChat('alice', 'claude-sdk/sonnet');
+  assert.strictEqual(r2.input.value, 'typed');
+  assert.deepStrictEqual(r2.status, []);
+  assert.deepStrictEqual(r2.input.events, []);
+});
+
+test('desktop: a picture added during a voice wait (renderImagePreviews) keeps the wait line, and its Cancel still cancels', async () => {
+  const d = desktop();
+  d.queue('lmstudio/local-x'); await tick();
+  const heard = voiceSend(d, 'spoken words'); await tick();
+  assert.deepStrictEqual(d.area.lines(), [NOTE_APP]);
+  const line = d.area.kids[0], cancel = d.area.cancelOf(0);
+  d.chats.c1.pendingImages.push('data:image/png;base64,AAAA');
+  d.f.renderImagePreviews('c1');
+  assert.match(d.area.innerHTML, /image-preview/, 'the picture is drawn');
+  assert.deepStrictEqual(d.area.lines(), [NOTE_APP], 'the wait line is still there');
+  assert.strictEqual(d.area.kids[0], line, 'the same element');
+  assert.strictEqual(d.area.cancelOf(0), cancel, 'with the same Cancel');
+  d.chats.c1.pendingImages.length = 0;
+  d.f.renderImagePreviews('c1');   // the picture removed again: the line still stays
+  assert.deepStrictEqual(d.area.lines(), [NOTE_APP]);
+  cancel.onclick(); await tick();
+  assert.strictEqual(heard(), 'model not switched', 'the Cancel ended the voice wait');
+  assert.deepStrictEqual(d.area.lines(), [CANCEL_APP]);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
+  assert.strictEqual(d.input.value, 'hello there spoken words', 'the words went into the box');
+});
+
+test('desktop: a final read-back with no answer within MODEL_READBACK_MS: Not sent (could not confirm), the composer kept', async () => {
+  const d = desktop();
+  d.base.MODEL_READBACK_MS = 30; d.base.MODEL_WAIT_MS = 2000;
+  d.queue('lmstudio/local-x'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  let opts = null;
+  d.base.agentStateFromHub = (a, o) => { opts = o; return new Promise(() => {}); };   // the hub never answers
+  await d.gates[0].release(true);
+  await sleep(80); await tick();
+  assert.ok(opts && opts.signal instanceof AbortSignal, 'the request is given an abort signal');
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
+  assert.strictEqual(d.status[d.status.length - 1], UNCONFIRMED_APP);
+  assert.strictEqual(d.input.value, 'hello there');
+  assert.strictEqual(d.input.readOnly, false); assert.strictEqual(d.chats.c1.sendWaiting, false);
+});
+
+test('phone: a final reload with no answer within MODEL_READBACK_MS: Not sent (could not confirm), the composer kept', async () => {
+  const p = phone();
+  p.base.MODEL_READBACK_MS = 30; p.base.MODEL_WAIT_MS = 2000;
+  p.queue('lmstudio/local-x'); await tick();
+  const send = p.f.sendMessage(); await tick();
+  p.base.loadAgents = () => new Promise(() => {});   // the hub never answers
+  await p.gates[0].release(true);
+  await sleep(80); await tick();
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing posted');
+  assert.strictEqual(p.toasts[p.toasts.length - 1], UNCONFIRMED_MOB);
+  assert.strictEqual(p.input.value, 'hello there');
+  assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.base.sendWaiting, false);
+  assert.strictEqual(p.bar(), null);
+  await send;
 });
