@@ -4593,7 +4593,7 @@
         const sbd = (data && data.sandboxDefaults) || {};
         const selSb = (id, opts, cur) => `<select id="${id}" style="padding:4px">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         const mp = (data && data.memberPolicy) || {};
-        const mpSel = (k) => `<select id="st-mp-${k}" style="padding:4px">${[['', 'deny (built-in)'], ['ask', 'ask (approval card)'], ['allow', 'allow'], ['deny', 'deny']].map(([v, l]) => `<option value="${v}" ${(mp[k] || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+        const mpSel = (k) => `<select id="st-mp-${k}" style="padding:4px">${[['', k === 'web' ? 'allow (built-in)' : 'deny (built-in)'], ['ask', 'ask (approval card)'], ['allow', 'allow'], ['deny', 'deny']].map(([v, l]) => `<option value="${v}" ${(mp[k] || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         html += `<div class="st-section" id="st-mp-section"><h4>Member agents: permissions</h4>
         <div class="st-hint">What every agent owned by a member may do beyond its own folders, unless that member's grant (Users page → Agent permissions) or the agent's own settings say otherwise. Changing your Maestro, destructive actions and money are never allowed for member agents. <b>ask</b> puts an approval card on an admin's screen.</div>
         <div class="st-row"><label style="flex-basis:150px">Web search and fetch</label>${mpSel('web')}</div>

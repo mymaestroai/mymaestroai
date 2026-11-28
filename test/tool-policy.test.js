@@ -44,7 +44,7 @@ test('roles and defaults: worker denies, head asks, lead asks incl. destroy, wal
   assert.deepStrictEqual(tp.policyFor(lead).rules, { read_outside: 'allow', web: 'allow', write_outside: 'ask', send: 'ask', admin: 'ask', destroy: 'ask', money: 'deny' });
   const member = { name: 'sam_doc', category: 'primary', owner: 'u_sam' };
   assert.strictEqual(tp.roleOf(member, { isMemberOwned: () => true }), 'member');
-  assert.deepStrictEqual(tp.policyFor(member, { isMemberOwned: () => true }).rules, { read_outside: 'deny', web: 'deny', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny', money: 'deny' });
+  assert.deepStrictEqual(tp.policyFor(member, { isMemberOwned: () => true }).rules, { read_outside: 'deny', web: 'allow', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny', money: 'deny' });   // web allowed for members since 2026-11-28 (owner's request)
   assert.strictEqual(tp.policyFor(trader, { isWalletAgent: isWallet }).rules.money, 'firewall');
   // overrides from agents.json, only valid values
   const p = tp.policyFor({ ...worker, policy: { overrides: { send: 'ask', destroy: 'bogus' }, roots: ['~/scratch'] } });
@@ -123,7 +123,8 @@ test('classifyCommand: reads, inside writes, outside writes, sends, destroys', (
   assert.strictEqual(c('git add -A && git commit -m x && git push origin main'), 'send');
   assert.strictEqual(c('curl -s -X POST https://api.example.com/v1 -d @payload.json'), 'send');
   assert.strictEqual(c('curl -s -X POST http://127.0.0.1:9999/api/chat -d @t.json'), 'write_inside', 'local hub API is inside');
-  assert.strictEqual(c('curl -s https://example.com/page'), 'read', 'GET is a read (web class is for WebFetch/WebSearch)');
+  assert.strictEqual(c('curl -s https://example.com/page'), 'web', 'a download from the internet is web, like WebFetch (a refused web must hold for a shell too)');
+  assert.strictEqual(c('curl -s http://127.0.0.1:8790/health'), 'read', 'a local GET is a read');
   assert.strictEqual(c('scp report.pdf owner@laptop:/tmp/'), 'send');
   assert.strictEqual(c('rsync -av ./out/ backup:/srv/'), 'send');
   assert.strictEqual(c('rm -rf /tmp/build'), 'destroy');
@@ -205,7 +206,8 @@ test('decide: always-allowed classes, role rules, wallet firewall, allowances, c
   assert.strictEqual(d(memberAgent, 'Read', { file_path: path.join(tp.HUB_HOME, 'medical/patients/pat.md') }, asMember).decision, 'deny', 'the admin\'s patient files');
   assert.strictEqual(d(memberAgent, 'Bash', { command: 'cat ' + path.join(tp.HUB_HOME, 'medical/patients/pat.md') }, asMember).decision, 'deny');
   assert.strictEqual(d(memberAgent, 'Bash', { command: 'cat ' + path.join(HUB, '.env') }, asMember).decision, 'deny');
-  assert.strictEqual(d(memberAgent, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'deny', 'web is a grant, off by default');
+  assert.strictEqual(d(memberAgent, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'allow', 'web is on by default for members since 2026-11-28');
+  assert.strictEqual(d({ ...memberAgent, policy: { overrides: { web: 'deny' } } }, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'deny', 'an owner can still refuse it');
   assert.strictEqual(d(memberAgent, 'slack__slack_list_channels', {}, asMember).decision, 'deny');
   assert.strictEqual(d(memberAgent, 'consult_agent', { agent: 'sam_labs', prompt: 'x' }, asMember).decision, 'allow');
   assert.strictEqual(d(memberAgent, 'read_shared_memory', {}, asMember).decision, 'allow', 'their own pool');
