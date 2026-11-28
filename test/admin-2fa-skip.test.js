@@ -254,3 +254,19 @@ test('auth.setTwoFactorSkipped keeps the time on the account across a reload; a 
   assert.strictEqual(a.skip({ actorId: u2.id, isAdmin: true }).body.error, 'password_required', 'spent: the password now');
   assert.strictEqual(a.skip({ actorId: u2.id, isAdmin: true, password: 'correct horse battery staple' }).status, 200);
 });
+
+test('turning the rule back on spends every outstanding passwordless skip (an invited admin who skipped while it was optional)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-2fa-skip-'));
+  const auth = A.createAuth({ dataDir: dir, log: () => {} });
+  const owner = auth.createUser({ login: 'owner@example.com', role: 'admin', password: 'correct horse battery staple' }).user;
+  const settings = { requireAdmin2fa: false };   // already optional
+  const a = createAdmin2fa({ getSetting: (k, d) => (k in settings ? settings[k] : d), updateSettings: (p) => Object.assign(settings, p), auth });
+  const invited = auth.createUser({ login: 'invited@example.com', role: 'admin', password: 'another long passphrase' }).user;
+  assert.strictEqual(a.skip({ actorId: invited.id, isAdmin: true }).body.changed, false, 'skipping while optional changes nothing and spends nothing');
+  assert.strictEqual(auth.getUser(invited.id).twoFactorSkippedAt, undefined);
+  assert.strictEqual(a.setRequired({ actorId: owner.id, isAdmin: true, want: true }).ok, true, 'the owner turns it back on');
+  assert.ok(auth.getUser(invited.id).twoFactorSkippedAt, 'the invited admin\'s passwordless skip is spent');
+  assert.strictEqual(a.skip({ actorId: invited.id, isAdmin: true }).body.error, 'password_required');
+  assert.strictEqual(settings.requireAdmin2fa, true, 'nothing turned it off');
+  assert.strictEqual(a.skip({ actorId: invited.id, isAdmin: true, password: 'another long passphrase' }).status, 200, 'with the password it still works');
+});
