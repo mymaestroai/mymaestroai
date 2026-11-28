@@ -102,7 +102,7 @@ test('5. a snoozed feature keeps Turn on and Leave off; one wording: "I\'ll ask 
 });
 
 test('6. "the hub" on screen becomes "your Maestro" in exactly the three named places', () => {
-  assert.ok(app.includes('A key typed into <code>.env</code> moves here when your Maestro starts.'));
+  assert.ok(app.includes('A key typed into the <code>.env</code> file moves there when your Maestro starts.'));
   assert.ok(app.includes('Once a day your Maestro checks GitHub for a new version'));
   assert.ok(!app.includes('moves here when the hub starts') && !app.includes('Once a day the hub checks GitHub'));
   const sec = read('lib/security-check.js');

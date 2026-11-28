@@ -15,7 +15,7 @@ test('Settings has a Custom connectors (advanced) section with a plain-language 
   const at = app.indexOf('id="st-cx-section"');
   const hint = app.slice(at, at + 1500);
   assert.match(hint, /passphrase/);
-  assert.match(hint, /connectorsUnlockMinutes, default 240/);
+  assert.match(hint, /Connector unlock time, default 240/);
   assert.match(hint, /open to the lead agents always and to the other agents you name/);
   assert.match(app, /setTimeout\(loadConnectors, 0\);/, 'box loads after the modal opens');
   assert.match(app, /onclick="cxLockAll\(\)">Lock everything<\/button>/);

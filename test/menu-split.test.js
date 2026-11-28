@@ -109,7 +109,7 @@ test('phone: a "This device" group for everyone; Notification settings, Notifica
 
 test('words people use find the moved items in Settings search (it matches a section\'s text)', () => {
   const tuning = openSettings.slice(openSettings.indexOf('id="st-tuning-section"'), openSettings.indexOf('id="st-emergency-section"'));
-  for (const w of ['tuning', 'pre-scan', 'lazy tools', 'sdk workers', 'team guidance', 'terse', 'reply length', 'message history', 'agent defaults']) assert.ok(tuning.toLowerCase().includes(w), w);
+  for (const w of ['tuning', 'first look', 'tools on demand', "claude's built-in helpers", 'team guidance', 'shorter answers', 'reply length', 'earlier messages', 'agent defaults']) assert.ok(tuning.toLowerCase().includes(w), w);
   const comms = openSettings.slice(openSettings.indexOf('id="st-comms-section"'), openSettings.indexOf('id="st-modules-section"'));
   for (const w of ['messaging', 'channels', 'telegram']) assert.ok(comms.toLowerCase().includes(w), w);
   const notify = openSettings.slice(openSettings.indexOf('id="st-notify-agent"'), openSettings.indexOf('st-nb-agent-box'));

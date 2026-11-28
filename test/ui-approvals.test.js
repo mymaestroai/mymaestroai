@@ -74,7 +74,7 @@ test('mobile: one bottom sheet for every screen, badge on the Agents tab, servic
   assert.match(mobile, /ap\.classList\.toggle\('on', approvals\.size > 0\)/);
   assert.ok(mobile.includes('sheet.show()'), 'non-modal: the rest of the app stays usable');
   assert.ok(mobile.includes("api('/api/approvals'"), 'pending list fetched on poll / foreground');
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v120'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v121'/);
 });
 
 // removed (P4-2): 'agent settings: tool policy section reads /api/policy/<agent> and PATCHes policy' pinned the old page's source; the card's Access rows
@@ -91,5 +91,5 @@ test('desktop: spend readout and caps come from /api/ledger', () => {
   assert.match(app, /const SPEND_REFRESH_MS = 60000/);
   assert.match(app, /'turn_end'[^\n]*scheduleSpendRefresh\(\)/, 'refreshed after each turn_end');
   assert.ok(app.includes('id="st-cap-agent"') && app.includes('id="st-cap-hub"') && app.includes('placeholder="unlimited"'));
-  assert.ok(app.includes('switch to ask for the rest of the day'));
+  assert.ok(app.includes('ask you first for the rest of the day'));
 });

@@ -167,6 +167,24 @@ test('lockbox: works only through the confirm path; a direct call without the to
   assert.equal(agentOf('hazel').lockbox, 'enforce');
 });
 
+test('lockbox "inherit" names the default for all agents as it is now, not "your Maestro\'s default"', async () => {
+  reset();
+  const settings = L('settings');
+  const before = settings.getSetting('lockboxDefault');
+  settings.setPath('lockboxDefault', 'watch');
+  try {
+    await run({ action: 'set', setting: LOCK, agent: 'hazel', value: 'enforce', reason: 'x' });
+    const back = await run({ action: 'set', setting: LOCK, agent: 'hazel', value: 'inherit', reason: 'x' });
+    const meaning = back.cards[0].change.meaning;
+    assert.match(meaning, /^Hazel would follow the command lockbox default for all agents, now watch \(only report\)\./);
+    assert.ok(!JSON.stringify(back.cards[0]).includes("your Maestro's default"), 'the card never says only "your Maestro\'s default"');
+    assert.match(back.out, /^Changed /, back.out);
+    assert.match(back.out, /the default for all agents, now watch \(only report\)/, back.out);
+  } finally {
+    if (before === undefined) settings.setPath('lockboxDefault', null, { remove: true }); else settings.setPath('lockboxDefault', before);
+  }
+});
+
 test('lockbox on the member\'s agent through the tool is refused as before (no card, nothing written)', async () => {
   reset();
   const r = await run({ action: 'set', setting: LOCK, agent: 'samagent', value: 'off', reason: 'x' });
