@@ -239,15 +239,15 @@
     @supports (height: 100dvh) { html { --vvh: 100dvh; } }   /* JS sets --vvh inline; without dvh the fallback is vh, never an invalid height */
     .sa-row { --d: 0; }   /* Simple's rows read their depth from --d (set per row inline) */
     /* The "for you" bar (under the header, every screen, Simple too) and the dot on a Teams row whose agent has something for the person. */
-    #for-you { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 12px; background: var(--bg-card); border-bottom: 1px solid var(--border); color: var(--text); font-size: 14px; line-height: 20px; }
+    #for-you { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; background: var(--bg-card); border-bottom: 1px solid var(--border); color: var(--text); font-size: 14px; line-height: 20px; }   /* same look as the desktop pill: no underline, a pointer; 44px tap area here (36px there) */
     #for-you .fy-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
     #for-you .fy-row { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; min-width: 0; }
-    #for-you button { min-height: 32px; min-width: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-dim); font: inherit; cursor: pointer; }
+    #for-you button { min-height: 44px; min-width: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-dim); font: inherit; cursor: pointer; }
     #for-you button.fy-text { border-color: transparent; padding: 0; color: var(--text); }
     #for-you button.fy-open { color: var(--accent); border-color: var(--accent); }
     #for-you button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     #for-you .fy-list { flex: 1 1 100%; list-style: none; margin: 0; padding: 0; }
-    #for-you .fy-list li { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+    #for-you .fy-list li { display: flex; align-items: center; gap: 8px; min-height: 44px; }
     #for-you .fy-line { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .agent-row.has-for-you .agent-name::after, .sa-row.has-for-you .sa-txt b::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
     .tm-line { position: relative; --tm-h: 60px; --tm-from: 48px; --tm-x1: 32px; --tm-x2: 78px; }

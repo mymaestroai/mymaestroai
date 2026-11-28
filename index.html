@@ -948,7 +948,7 @@
     }
     
     /* Main area */
-    .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; min-width: 0; }
+    .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; min-width: 0; position: relative; }   /* relative: the frame of the "for you" notice (#for-you, overlaid) */
     .main-header {
       padding: 10px 20px 0 20px; border-bottom: 1px solid var(--border);
       display: flex; flex-direction: column;
@@ -1173,12 +1173,16 @@
     .chat-tab.active { border-color: var(--accent); background: var(--chat-tab-active-bg); }
     .chat-tab.unread .name::after { content: ' ●'; color: var(--accent); font-size: 0.7em; vertical-align: middle; }
     /* The "for you" notice: a small calm bar under the top bar, right-aligned, above the chat (it never opens a chat by itself) */
-    #for-you { align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; max-width: min(100%, 520px); box-sizing: border-box; margin: 4px 10px 0 auto; padding: 3px 6px 3px 12px; font-size: 12.5px; color: var(--text); background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; }
+    /* Overlaid on the chat column (.main is its frame), under the chat's own bars: it takes no room in the flow, so when it arrives nothing
+       moves (the header, the status line, the messages stay put). app.js ownerNoticePlace sets --fy-top. Same look as the phone's bar:
+       no underline (the whole pill is the button: a pointer), 36px high here (44px on the phone). */
+    html { --fy-top: 96px; }   /* where the notice sits until ownerNoticePlace measures (the inline top it sets wins) */
+    #for-you { position: absolute; top: var(--fy-top, 96px); right: 10px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; max-width: min(calc(100% - 20px), 520px); min-height: 36px; box-sizing: border-box; padding: 3px 6px 3px 12px; font-size: 12.5px; color: var(--text); background: var(--bg-card); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 2px 8px var(--shadow-color); }
     #for-you .fy-text { background: none; border: 0; padding: 2px 0; color: inherit; font: inherit; }
-    #for-you .fy-toggle { cursor: pointer; text-decoration: underline dotted; }
+    #for-you .fy-toggle { cursor: pointer; align-self: stretch; min-height: 28px; }
     #for-you button { cursor: pointer; }
-    #for-you .fy-open { background: transparent; border: 1px solid var(--accent); color: var(--accent); border-radius: 10px; padding: 1px 10px; font: inherit; }
-    #for-you .fy-x { background: none; border: 0; color: var(--text-dim); font: inherit; padding: 1px 6px; border-radius: 10px; }
+    #for-you .fy-open { background: transparent; border: 1px solid var(--accent); color: var(--accent); border-radius: 10px; padding: 1px 10px; min-height: 28px; font: inherit; }
+    #for-you .fy-x { background: none; border: 0; color: var(--text-dim); font: inherit; padding: 1px 6px; min-height: 28px; border-radius: 10px; }
     #for-you .fy-open:hover, #for-you .fy-x:hover { background: var(--agent-btn-hover-bg); }
     #for-you button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     #for-you .fy-list { flex-basis: 100%; list-style: none; margin: 2px 0 0; padding: 4px 0 2px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
@@ -3330,7 +3334,10 @@
       .sidebar.open { left: 0; }
       .sidebar-overlay.open { display: block; }
       body { height: 100vh; height: 100dvh; }
-      .main { width: 100%; min-width: 0; height: calc(100vh - var(--banner-h, 0px)); height: calc(100dvh - var(--banner-h, 0px)); max-height: calc(100vh - var(--banner-h, 0px)); max-height: calc(100dvh - var(--banner-h, 0px)); }
+      /* No height of its own: the body (100dvh, its padding-top already holds the notices) is the one place the height is taken,
+         and .main fills what is left of it. A second height here (100dvh minus the notices again) differs from the body's content
+         height whenever --banner-h changes (the padding-top eases for .22s, the notices' sum moves) and pushed the message box out. */
+      .main { width: 100%; min-width: 0; min-height: 0; }
       .main-header {
         padding: 10px 10px 0 56px;
         display: flex; flex-direction: column;

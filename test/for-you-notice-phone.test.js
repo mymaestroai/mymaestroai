@@ -103,9 +103,9 @@ test('the bar is a status element under the header on every screen; Teams rows g
   assert.match(fn('simpleTeamsFill'), /forYouRowsMark\(list\)/);
 });
 
-test('CSS: the bar, 32 px tap targets, the dot on Teams rows', () => {
+test('CSS: the bar, 44 px tap targets, the dot on Teams rows', () => {
   assert.match(html, /#for-you \{/);
-  assert.match(html, /#for-you button \{[^}]*min-height: 32px/);
+  assert.match(html, /#for-you button \{[^}]*min-height: 44px/);
   assert.match(html, /\.agent-row\.has-for-you \.agent-name::after/);
   assert.match(html, /\.sa-row\.has-for-you/);
   assert.match(html, /#for-you button:focus-visible/);
