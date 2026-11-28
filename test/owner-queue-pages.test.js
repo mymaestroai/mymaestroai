@@ -1242,3 +1242,8 @@ test('phone: the person\'s own queued send forces the chat to its bottom once th
   await tick();
   assert.ok(seen.some(s => s.line && s.force && s.stick === true), 'a forced scrollChat(true) with stick set again, after the line: ' + JSON.stringify(seen));
 });
+
+test('phone: scroll anchoring is off while the chat is stuck to its bottom (the browser would pull it 18 px up when content changes) and back on for a reader who scrolled up', () => {
+  assert.match(MOBILE, /stick = s\.scrollHeight - s\.scrollTop - s\.clientHeight < 80;\s*s\.style\.overflowAnchor = stick \? 'none' : '';/);
+  assert.match(MOBILE, /\$\('chat-scroll'\)\.style\.overflowAnchor = 'none';/);
+});

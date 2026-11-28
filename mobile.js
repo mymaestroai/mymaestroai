@@ -16108,7 +16108,9 @@ function wire() {
   $('chat-scroll').addEventListener('scroll', () => {
     const s = $('chat-scroll');
     stick = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+    s.style.overflowAnchor = stick ? 'none' : '';   // at the bottom the page keeps its own place (scrollChat); the browser's scroll anchoring would pull it off the bottom
   });
+  $('chat-scroll').style.overflowAnchor = 'none';   // stick starts true
   // The chat area itself gets shorter when the message box grows (a two-line placeholder, the keyboard, a panel below):
   // a reader at the bottom stays at the bottom; one who scrolled up stays where they are (scrollChat checks stick).
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => scrollChat()).observe($('chat-scroll'));
