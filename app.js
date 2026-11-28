@@ -14129,11 +14129,11 @@
       if (opened && !opened.isGroup && !opened.isWorker && !opened.isHistory && opened.agent) { try { busyCardRefresh(opened); } catch {} }   // the status line and card follow the hub's feed on arrival
       activeChat = chatId;
       window.__activeChatId = chatId;
-      try { voiceWordsRestore(chatId); } catch { /* the words stay kept for the next open */ }   // spoken words of a chat of this agent closed during a model wait
       try { if (window.HandOffCard && typeof HandOffCard.follow === 'function') HandOffCard.follow(); } catch { /* the panel follows at once; a failure leaves the timer tick */ }
       if (document.getElementById('files-panel')) filesRefresh(); // the Files panel follows the active chat's agent
       if (opened && !opened.isGroup && !opened.isWorker && !opened.isHistory && opened.agent) { try { ownerNoticeClearFor(opened.agent); } catch { /* the notice is cosmetic */ } }   // opening that agent's chat any way clears its "for you" entries
       if (opened && !opened.isGroup && !opened.isWorker && !opened.isHistory && opened.agent) qsNoteOpened(opened.agent);   // the quick switcher's recents (⌘K)
+      try { voiceWordsRestore(chatId); } catch { /* the words stay kept for the next open */ }   // spoken words of a chat of this agent closed during a model wait
       if (opened && !opened.isGroup && !opened.isWorker && opened.agent) { researchLinePaint(); researchLineLoad(opened.agent); }   // the deep research progress line
       if (opened && !opened.isGroup && !opened.isWorker && opened.agent) changeStripRefresh();   // what the lead changed in the last 24 h (the lead's chat only)
       if (document.getElementById('recall-panel') && chats[chatId] && !chats[chatId].isGroup && chats[chatId].agent && String(chats[chatId].agent) !== recallState.agent) openRecallPanel(chatId); // so does Recall
