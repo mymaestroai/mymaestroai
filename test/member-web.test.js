@@ -195,12 +195,12 @@ test('a grant for one class never opens another the command also needs (review r
 
 test("wiring: a member's agent without the hub's hands fetches pages with the hub's WebFetch, not the client's own (review round 3)", () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  const m = src.match(/if \(memberOwned && !scopedWorker && \(!hubHands \|\| sandboxWithheld\)\) \{([\s\S]{0,400}?)\n    \}/);
+  const m = src.match(/if \(memberOwned && !scopedWorker && \(!hubHands \|\| sandboxWithheld\)\) \{([\s\S]{0,600}?)\n    \}/);
   assert.ok(m, 'the member block is there');
   assert.match(m[1], /extraHands\.push\('WebFetch'\)/);
   assert.match(m[1], /disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), 'WebFetch'\]\)\]/);
-  // a boxed agent whose box is withheld has no client built-ins: it searches with the hub's WebSearch
-  assert.match(m[1], /if \(sandboxWithheld && !extraHands\.includes\('WebSearch'\)\) extraHands\.push\('WebSearch'\);/);
+  // a boxed agent whose box is withheld has no client built-ins: it searches with the hub's WebSearch, unless the client's own was kept (member-web-2)
+  assert.match(m[1], /if \(sandboxWithheld && !clientSearch && !extraHands\.includes\('WebSearch'\)\) extraHands\.push\('WebSearch'\);/);
   assert.ok(src.indexOf("if (memberOwned && !scopedWorker && (!hubHands || sandboxWithheld))") < src.indexOf('withSearchBoth(queryOptions, extraHands.length > 0'), 'set before the hub tools are added');
   // review round 4: a worker without tools and a check agent keep exactly their tool scope
   assert.match(src, /const scopedWorker = !!\(twVirtual && \(twVirtual\.toolScope === 'none' \|\| twVirtual\.selfCheck === true\)\);/);
@@ -231,4 +231,30 @@ test("the owner's 'every agent' private-address choice lets members reach home p
     });
   } finally { settings.getSetting = real; }
   withProviders(NOT_SET, () => assert.strictEqual(decide(member(), 'WebFetch', { url: 'http://192.168.77.1/' }).decision, 'deny', 'without that choice it stays refused'));
+});
+
+// member-web-2: a boxed member's agent on the Claude client keeps the client's own WebSearch (no search key needed); WebFetch stays the
+// hub's; a refused member's agent never gets it.
+test("member-web-2: a boxed client's allow-list holds WebSearch only when asked, and only for a boxed client", () => {
+  const ci = require('../lib/client-isolation');
+  assert.deepStrictEqual(ci.isolationFor({ boxed: true }).tools, ['ToolSearch']);
+  assert.deepStrictEqual(ci.isolationFor({ boxed: true, clientWebSearch: true }).tools, ['ToolSearch', 'WebSearch']);
+  assert.strictEqual(ci.isolationFor({ boxed: false, clientWebSearch: true }).tools, undefined, 'a host client keeps its normal built-ins');
+  assert.ok(!ci.isolationFor({ boxed: true, clientWebSearch: true }).tools.includes('WebFetch'), 'never the client WebFetch');
+});
+
+test("member-web-2 wiring: the client's WebSearch is kept for a boxed member's agent whose web is allowed, and the hub's WebSearch is left out", () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  assert.match(src, /const clientSearch = !!\(memberOwned && !scopedWorker && \(hubHands \|\| sandboxWithheld\) && !blockedTools\.includes\('WebSearch'\) && !memberWebRefused\(agentName\)\);/);
+  assert.match(src, /if \(clientSearch\) \{\n      queryOptions\.disallowedTools = \(queryOptions\.disallowedTools \|\| \[\]\)\.filter\(\(t\) => t !== 'WebSearch'\);\n      queryOptions\.allowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.allowedTools \|\| \[\]\), 'WebSearch'\]\)\];/);
+  assert.match(src, /buildHandsMcpServer\(sdk, hands\.tools, \{ blocked: clientSearch \? \[\.\.\.blockedTools, 'WebSearch'\] : blockedTools,/);
+  assert.match(src, /clientIsolation\.isolationFor\(\{ boxed: !!hands\.sandboxed, [^\n]*clientWebSearch: clientSearch \}\)/);
+  // decided before the hub's tools are built
+  assert.ok(src.indexOf('const clientSearch = ') < src.indexOf('queryOptions.mcpServers.hub = buildHandsMcpServer('));
+  // refused (or unknown) web: no client search
+  const fn = src.match(/function memberWebRefused\(agentName\) \{[\s\S]*?\n\}/);
+  assert.ok(fn, 'memberWebRefused is there');
+  assert.match(fn[0], /return !\(p && p\.rules && \(p\.rules\.web === 'allow' \|\| p\.rules\.web === 'ask'\)\);/);
+  assert.match(fn[0], /\} catch \{ return true; \}/);
+  assert.match(fn[0], /if \(!rec\) return true;/);
 });
