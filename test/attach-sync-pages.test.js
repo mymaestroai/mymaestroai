@@ -52,7 +52,7 @@ function deskTurnStart(ev) {
     activeTurnStart() {}, openTurns: {}, busyRun: {}, chatViewIsHubOrigin: () => false, hubTurns: {}, setAgentLive() {}, hubOriginLabel: () => 'Another device',
     findSoloChat: () => chat, AGENTS: [], chats: { c1: chat }, foldSamePrompt: () => false, chatViewGet: () => 'all',
     localStorage: {}, foldAutoOn: () => false, autoKindOfOrigin: () => null,
-    appendMessage: (cid, role) => `m${++n}-${role}`, setMessageTime() {}, msgTimeLabel: () => 't', appendSystemNotice() {}, hubTurnTime: () => 't',
+    appendMessage: (cid, role) => `m${++n}-${role}`, setMessageTime() {}, msgTimeLabel: () => 't', appendSystemNotice() {}, hubTurnTime: () => 't', hubTurnNotice: () => 'n',
     hubTurnCards: {}, hubForOwnerPending: {}, busyCardKeepLast() {}, busyCardRefresh() {}, catchUpTurn() {}, setStatus() {}, markTabUnread() {},
     turnTrack: () => ({ items: new Map() }), turnActivityApply() {}, paintTurn() {},
     imageGalleryHtml: (urls, style) => `<gallery style="${style}">${urls.join(',')}</gallery>`,

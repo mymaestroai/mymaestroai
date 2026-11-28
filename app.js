@@ -11205,7 +11205,7 @@
             const draw = (i, { into = null, notice = true, push = pushDefault, show = true } = {}) => {
               const msg = history[i];
               if (msg.role === 'hidden_run') { soloRunLine(chatId, msg, into); return null; }   // one quiet line, not a message
-              if (notice) { if (msg.role === 'user' && msg.origin?.kind) appendSystemNotice(chatId, `⚡ ${hubOriginLabel(msg.origin)} — ${hubTurnTime(msg.ts)}`); }
+              if (notice) { if (msg.role === 'user' && msg.origin?.kind) appendSystemNotice(chatId, hubTurnNotice(msg.origin, msg.ts)); }
               if (push) chats[chatId].messages.push({ role: msg.role, content: msg.content });
               if (!show) return null;
               const ijView = interjectionView(msg);   // an interjection: the person's bubble with the interjection marker
@@ -13033,6 +13033,16 @@
       }
     }
 
+    // The line above a turn the page did not start itself. A person's own message sent from another device (its waiting message the hub
+    // ran when the agent was free) says so, as on the phone; nothing "woke" the agent for it.
+    function hubTurnNotice(origin, ts) {
+      if (origin && origin.kind === 'user') {
+        const d = ts ? new Date(ts) : new Date();
+        return `⚡ sent from another device${isNaN(d) ? '' : ` — ${d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}`;
+      }
+      return `⚡ ${hubOriginLabel(origin)} — ${hubTurnTime(ts)}`;
+    }
+
     function hubTurnTime(ts) {
       const d = ts ? new Date(ts) : new Date();
       if (isNaN(d)) return 'your Maestro woke this agent';
@@ -13116,7 +13126,7 @@
           if (umEl) umEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(ev.images), 'max-height:200px;'));
         }
       }
-      if (!card) appendSystemNotice(chat.id, `⚡ ${hubOriginLabel(ev.origin)} — ${hubTurnTime()}`);
+      if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
       const msgId = appendMessage(chat.id, 'assistant', '…', card && card.body);
       try { window.FeatureCard && FeatureCard.messageArrived(document.getElementById(`messages-${chat.id}`)); } catch { /* cosmetic */ }   // a live hub-started turn's reply bubble just landed
       hubTurns[ev.turnId] = { chatId: chat.id, msgId, text: '', startedAt: Date.parse(ev.startedAt), card, prompt: ev.message };
@@ -14978,6 +14988,8 @@
       const pausable = typeof b.pausable === 'boolean' ? b.pausable : kind === 'consultation';
       const first = pausable ? '' : ' and has to finish that first';
       const n = Math.floor(Number(b.position)) || 1;
+      // behind a memory tidying the line keeps saying why (Easel): "Waiting: <Agent> is tidying its memory. 1 message is ahead of yours."
+      if (n >= 2 && kind === 'compaction') return `Waiting: ${agentName} is tidying its memory. ${n - 1} message${n - 1 === 1 ? ' is' : 's are'} ahead of yours.`;
       if (n >= 2) return `Your message runs after ${n - 1} other message${n - 1 === 1 ? '' : 's'}.`;
       let what;
       if (kind === 'consultation') what = `is answering ${from}`;

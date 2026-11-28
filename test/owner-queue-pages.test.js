@@ -1040,7 +1040,8 @@ test('both pages: a message held behind the agent\'s memory tidying (kind compac
   const pw = load(MOBILE, ['qomBehindWords'], {}).api.qomBehindWords;
   for (const w of [dw, pw]) {
     assert.strictEqual(w({ kind: 'compaction', from: null, position: 1, pausable: false }, 'Lead'), 'Waiting: Lead is tidying its memory and has to finish that first. Your message is next.');
-    assert.strictEqual(w({ kind: 'compaction', from: null, position: 2, pausable: false }, 'Lead'), 'Your message runs after 1 other message.');
+    assert.strictEqual(w({ kind: 'compaction', from: null, position: 2, pausable: false }, 'Lead'), 'Waiting: Lead is tidying its memory. 1 message is ahead of yours.');
+    assert.strictEqual(w({ kind: 'compaction', from: null, position: 3, pausable: false }, 'Lead'), 'Waiting: Lead is tidying its memory. 2 messages are ahead of yours.');
   }
   const d = desk({ status: { busy: true, hubTurn: { kind: 'compaction', from: null } }, chatOver: { status: 'thinking' } });
   const p = phone({ live: { lead: { busy: true, hubTurn: { kind: 'compaction', from: null } } } });
@@ -1054,7 +1055,7 @@ test('both pages: a message held behind the agent\'s memory tidying (kind compac
     assert.strictEqual(btnsOf(root).length, 0, `${page}: no Answer me now`);
     streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'compaction', from: null, pausable: false }, position: 2, client_id: id });
     await tick();
-    assert.strictEqual(lineOf(root).textContent, 'Your message runs after 1 other message.', `${page}: position 2`);
+    assert.strictEqual(lineOf(root).textContent, 'Waiting: Lead is tidying its memory. 1 message is ahead of yours.', `${page}: position 2`);
     assert.strictEqual(btnsOf(root).length, 0, `${page}: no Answer me now at position 2`);
   }
 });

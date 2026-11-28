@@ -305,8 +305,11 @@ test('hub-started turns keep their origin in the conversation log; the reloaded 
     { kind: 'schedule', from: 'HYPE follow-up', taskId: 'st_1' });
   assert.match(src, /const logOrigin = \(origin && typeof origin === 'object' && origin\.kind\) \? \{ origin: logOriginOf\(origin\) \} : undefined;\n(?:\s*\/\/[^\n]*\n)+\s*const logMeta = \{ \.\.\.\(tiger_team \? \{ tiger_team: true \} : \{\}\), \.\.\.logOrigin, [^\n]*\n\s*appendConversationLog\(agent, 'user', message, false, Object\.keys\(logMeta\)\.length \? logMeta : undefined\)/);
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-  assert.match(app, /if \(msg\.role === 'user' && msg\.origin\?\.kind\) appendSystemNotice\(chatId, `⚡ \$\{hubOriginLabel\(msg\.origin\)\} — \$\{hubTurnTime\(msg\.ts\)\}`\);/);
-  assert.match(app, /appendSystemNotice\(chat\.id, `⚡ \$\{hubOriginLabel\(ev\.origin\)\} — \$\{hubTurnTime\(\)\}`\);/);
+  // (compress-queue, Easel: both lines go through hubTurnNotice, which keeps this wording for every hub-started origin and says
+  // "sent from another device" for a person's own released message)
+  assert.match(app, /if \(msg\.role === 'user' && msg\.origin\?\.kind\) appendSystemNotice\(chatId, hubTurnNotice\(msg\.origin, msg\.ts\)\);/);
+  assert.match(app, /appendSystemNotice\(chat\.id, hubTurnNotice\(ev\.origin\)\);/);
+  assert.match(app, /return `⚡ \$\{hubOriginLabel\(origin\)\} — \$\{hubTurnTime\(ts\)\}`;/);
 });
 
 test('retarget: a renamed agent\'s tasks, and its runs waiting to be delivered, wake it under the new name; saved for the next start', async () => {

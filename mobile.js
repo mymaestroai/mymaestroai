@@ -10759,6 +10759,8 @@ function qomBehindWords(behind, agentName) {
   const pausable = typeof b.pausable === 'boolean' ? b.pausable : kind === 'consultation';
   const first = pausable ? '' : ' and has to finish that first';
   const n = Math.floor(Number(b.position)) || 1;
+  // behind a memory tidying the line keeps saying why (Easel): "Waiting: <Agent> is tidying its memory. 1 message is ahead of yours."
+  if (n >= 2 && kind === 'compaction') return `Waiting: ${agentName} is tidying its memory. ${n - 1} message${n - 1 === 1 ? ' is' : 's are'} ahead of yours.`;
   if (n >= 2) return `Your message runs after ${n - 1} other message${n - 1 === 1 ? '' : 's'}.`;
   let what;
   if (kind === 'consultation') what = `is answering ${from}`;
