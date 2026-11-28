@@ -245,7 +245,9 @@ test("member-web-2: a boxed client's allow-list holds WebSearch only when asked,
 
 test("member-web-2 wiring: the client's WebSearch is kept for a boxed member's agent whose web is allowed, and the hub's WebSearch is left out", () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  assert.match(src, /const clientSearch = !!\(memberOwned && !scopedWorker && \(hubHands \|\| sandboxWithheld\) && !blockedTools\.includes\('WebSearch'\) && !memberWebRefused\(agentName\)\);/);
+  assert.match(src, /const clientSearch = !!\(memberOwned && !scopedWorker && \(hands\.sandboxed \|\| sandboxWithheld\) && !blockedTools\.includes\('WebSearch'\) && !memberWebRefused\(agentName\)\);/);
+  // review r1 (GPT-6): boxed only; hubHands alone (the hub's tools without a box) keeps the hub's search
+  assert.ok(!/const clientSearch = [^\n]*hubHands/.test(src), 'not keyed on hubHands');
   assert.match(src, /if \(clientSearch\) \{\n      queryOptions\.disallowedTools = \(queryOptions\.disallowedTools \|\| \[\]\)\.filter\(\(t\) => t !== 'WebSearch'\);\n      queryOptions\.allowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.allowedTools \|\| \[\]\), 'WebSearch'\]\)\];/);
   assert.match(src, /buildHandsMcpServer\(sdk, hands\.tools, \{ blocked: clientSearch \? \[\.\.\.blockedTools, 'WebSearch'\] : blockedTools,/);
   assert.match(src, /clientIsolation\.isolationFor\(\{ boxed: !!hands\.sandboxed, [^\n]*clientWebSearch: clientSearch \}\)/);
