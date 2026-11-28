@@ -67,21 +67,76 @@ test('the backup password hint starts where the fields start', () => {
 });
 
 // A stub page: composers with rectangles, the card's style, window sizes. placeTeamCard reads the globals.
-function withPage(composers, run) {
+function withPage(composers, run, opts = {}) {
   const saved = { document: global.document, window: global.window };
   const rect = (top, height) => ({ getBoundingClientRect: () => ({ top, height, bottom: top + height }) });
   const els = composers.map(([id, top, height]) => Object.assign(rect(top, height), { id }));
+  // other questions on screen: { width, height, cls, inside } (inside: a child of the team card itself)
+  const qs = (opts.questions || []).map((q) => ({ cls: q.cls || 'team-offer-card', inside: !!q.inside, getBoundingClientRect: () => ({ top: 0, height: q.height, width: q.width === undefined ? 300 : q.width, bottom: q.height }) }));
   global.document = {
     getElementById: (id) => els.find((e) => e.id === id) || null,
-    querySelectorAll: (sel) => (sel === '.input-area' ? els.filter((e) => e.id !== 'composer' && e.id !== 'chat-head') : []),
+    querySelectorAll: (sel) => (sel === '.input-area' ? els.filter((e) => e.id !== 'composer' && e.id !== 'chat-head') : sel === '.team-offer-card, .question-modal, .question' ? qs : []),
     documentElement: { style: { getPropertyValue: () => '' } },
   };
   global.window = { innerHeight: 900, visualViewport: null };
-  const card = { style: {} };
-  const prev = TC.state.card;
-  TC.state.card = card;
-  try { TC.placeTeamCard(); return run(card, els); } finally { TC.state.card = prev; global.document = saved.document; global.window = saved.window; }
+  const classes = new Set();
+  const card = { style: {}, attrs: {}, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c), toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); } },
+    setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, contains: (e) => !!(e && e.inside) };
+  const prev = TC.state.card, prevUnfolded = TC.state.unfolded;
+  TC.state.card = card; TC.state.unfolded = !!opts.unfolded;
+  try { TC.placeTeamCard(); return run(card, els); } finally { TC.state.card = prev; TC.state.unfolded = prevUnfolded; global.document = saved.document; global.window = saved.window; }
 }
+
+// room above the message box = composer top - 20 (12 gap + 8 top limit) on this 900px page
+test('one at a time: a drawn question hides the team card, an undrawn one or one inside the card does not', () => {
+  const calm = [['composer', 700, 60]];
+  withPage(calm, (card) => { assert.strictEqual(card.style.visibility, 'hidden'); assert.strictEqual(card.attrs['aria-hidden'], 'true'); }, { questions: [{ height: 80 }] });
+  withPage(calm, (card) => { assert.strictEqual(card.style.visibility, 'hidden'); }, { questions: [{ height: 80, cls: 'question-modal' }] });
+  withPage(calm, (card) => { assert.strictEqual(card.style.visibility, ''); assert.strictEqual(card.attrs['aria-hidden'], undefined); }, { questions: [{ height: 0 }] });
+  withPage(calm, (card) => { assert.strictEqual(card.style.visibility, ''); }, { questions: [{ height: 80, width: 0 }] });
+  withPage(calm, (card) => { assert.strictEqual(card.style.visibility, ''); }, { questions: [{ height: 80, inside: true }] });
+  withPage(calm, (card) => { assert.strictEqual(card.style.visibility, ''); }, {});
+});
+
+test('one at a time: questionShowing is safe when querySelectorAll is missing', () => {
+  const saved = global.document;
+  global.document = {};
+  try { assert.strictEqual(TC.questionShowing(null), false); } finally { global.document = saved; }
+});
+
+test('fold: little room folds the card to one line, plenty of room or an unfolded card does not', () => {
+  withPage([['composer', 220, 60]], (card) => { assert.ok(card.classList.contains('tc-folded'), 'room 200 folds'); assert.strictEqual(card.style.visibility, ''); });
+  withPage([['composer', 520, 60]], (card) => { assert.ok(!card.classList.contains('tc-folded'), 'room 500 does not'); });
+  withPage([['composer', 220, 60]], (card) => { assert.ok(!card.classList.contains('tc-folded'), 'unfolded stays open'); }, { unfolded: true });
+  withPage([['composer', 100, 60]], (card) => { assert.strictEqual(card.style.visibility, 'hidden', 'below MIN_ROOM still hides'); });
+});
+
+test('fold: the one line reads "Set up your team · Tap to open", is a full-width 44px button, and tapping it unfolds the card', async () => {
+  const mk = (tag) => ({ tag, className: '', id: '', hidden: false, textContent: '', children: [], listeners: {}, attrs: {}, style: {}, parentNode: null,
+    appendChild(c) { c.parentNode = this; this.children.push(c); return c; }, removeChild(c) { this.children = this.children.filter((x) => x !== c); return c; },
+    replaceChildren(...c) { this.children = c; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    find(p, out = []) { if (p(this)) out.push(this); this.children.forEach((c) => c.find && c.find(p, out)); return out; },
+    get text() { return this.textContent + this.children.map((c) => (c.text !== undefined ? c.text : c.textContent || '')).join(''); } });
+  const body = mk('body');
+  const saved = { document: global.document, window: global.window, fetch: global.fetch };
+  global.document = { body, createElement: mk, createTextNode: (t) => ({ textContent: t }), getElementById: () => null };
+  global.window = { innerHeight: 900, visualViewport: null };
+  global.fetch = async () => ({ status: 200, json: async () => ({ ok: true, show: true, plan: [] }) });
+  try {
+    assert.strictEqual(await TC.start(), true);
+    const fold = TC.state.card.find((n) => /(^| )tc-fold( |$)/.test(n.className))[0];
+    assert.ok(fold, 'a fold row exists');
+    assert.strictEqual(fold.tag, 'button');
+    assert.strictEqual(fold.type, 'button');
+    assert.strictEqual(fold.text, 'Set up your team · Tap to open');
+    assert.ok(fold.find((n) => /tc-fold-more/.test(n.className)).length === 1, 'Tap to open is styled as a link');
+    assert.ok(/min-height: 44px/.test(fs.readFileSync(path.join(root, 'lib', 'ui-team-card.js'), 'utf8').match(/#team-card \.tc-fold \{[^}]*\}/)[0]));
+    assert.strictEqual(TC.state.unfolded, false);
+    fold.listeners.click[0]();
+    assert.strictEqual(TC.state.unfolded, true);
+  } finally { TC.close(); TC.state.unfolded = false; global.document = saved.document; global.window = saved.window; global.fetch = saved.fetch; }
+});
 
 test('placement: with several drawn composers the card sits above the highest one (none is covered)', () => {
   withPage([['a', 700, 80], ['b', 640, 140], ['c', 0, 0]], (card) => {
