@@ -900,7 +900,7 @@
       const tf = window.hubTwoFactor;
       if (!box || !tf) return;
       box.textContent = '';
-      const w = tf.buildWarning(document, { onSetup: () => beginTwoFactor(), onSkip: () => skipTwoFactor() });
+      const w = twoFactorSkipBox = tf.buildWarning(document, { onSetup: () => beginTwoFactor(), onSkip: (password) => skipTwoFactor(password) });
       box.appendChild(w);
       const msg = document.createElement('div');
       msg.className = 'sec-msg'; msg.id = 'sec-2fa-msg';
@@ -908,18 +908,24 @@
       try { w.focusFirst(); } catch { /* not focusable */ }
     }
     let twoFactorSkipBusy = false;
-    async function skipTwoFactor() {
+    let twoFactorSkipBox = null;
+    async function skipTwoFactor(password) {
       if (twoFactorSkipBusy) return;
       twoFactorSkipBusy = true;
+      const tf = window.hubTwoFactor;
+      const payload = { confirm: true };
+      if (typeof password === 'string') payload.password = password;
+      let status = 0, data = {};
       try {
-        await authPost('/api/security/admin-2fa/skip', { confirm: true });
-      } catch (e) {
-        twoFactorSkipBusy = false;
-        const tf = window.hubTwoFactor;
-        secMsg('sec-2fa-msg', tf ? tf.TEXT.skipFailed : '');
-        return;
-      }
+        // fetch directly: authPost throws away the status and body the password answers need
+        const r = await fetch('/api/security/admin-2fa/skip', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        status = r.status;
+        try { data = await r.json(); } catch (e) { data = {}; }
+      } catch (e) { /* network error: failed below */ }
       twoFactorSkipBusy = false;
+      const outcome = tf ? tf.skipOutcome(status, data) : { kind: 'failed' };
+      if (outcome.kind === 'password') { if (twoFactorSkipBox) twoFactorSkipBox.askPassword(outcome.why); return; }
+      if (outcome.kind !== 'ok') { secMsg('sec-2fa-msg', tf ? tf.TEXT.skipFailed : ''); return; }
       try {
         const r = await fetch('/api/me', { credentials: 'include' });
         if (r.ok) window.hubMe = await r.json();

@@ -17889,7 +17889,7 @@ function twoFactorShowWarning() {
   const tf = window.hubTwoFactor;
   if (!box || !tf) return;
   box.textContent = '';
-  const w = tf.buildWarning(document, { onSetup: () => beginTwoFactor(), onSkip: () => skipTwoFactor() });
+  const w = twoFactorSkipBox = tf.buildWarning(document, { onSetup: () => beginTwoFactor(), onSkip: (password) => skipTwoFactor(password) });
   box.appendChild(w);
   const msg = document.createElement('div');
   msg.className = 'sec-msg'; msg.id = 'sec-2fa-msg';
@@ -17897,18 +17897,24 @@ function twoFactorShowWarning() {
   try { w.focusFirst(); } catch { /* not focusable */ }
 }
 let twoFactorSkipBusy = false;
-async function skipTwoFactor() {
+let twoFactorSkipBox = null;
+async function skipTwoFactor(password) {
   if (twoFactorSkipBusy) return;
   twoFactorSkipBusy = true;
+  const tf = window.hubTwoFactor;
+  const payload = { confirm: true };
+  if (typeof password === 'string') payload.password = password;
+  let status = 0, data = {};
   try {
-    await authPost('/api/security/admin-2fa/skip', { confirm: true });
-  } catch {
-    twoFactorSkipBusy = false;
-    const tf = window.hubTwoFactor;
-    secMsg('sec-2fa-msg', tf ? tf.TEXT.skipFailed : '');
-    return;
-  }
+    // api() directly: authPost throws away the status and body the password answers need
+    const r = await api('/api/security/admin-2fa/skip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    status = r.status;
+    try { data = await r.json(); } catch { data = {}; }
+  } catch { /* network error: failed below */ }
   twoFactorSkipBusy = false;
+  const outcome = tf ? tf.skipOutcome(status, data) : { kind: 'failed' };
+  if (outcome.kind === 'password') { if (twoFactorSkipBox) twoFactorSkipBox.askPassword(outcome.why); return; }
+  if (outcome.kind !== 'ok') { secMsg('sec-2fa-msg', tf ? tf.TEXT.skipFailed : ''); return; }
   if (hubMe) hubMe.admin2faRequired = false;   // in case the refresh below fails
   await loadMe();
   if (hubMe) hubMe.twoFactorReminder = false;

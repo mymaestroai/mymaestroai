@@ -292,13 +292,24 @@ test('no other file builds a password input in script', () => {
       if (e.name.startsWith('.') || skip.has(e.name)) continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else if (/\.(html|js)$/.test(e.name) && !Object.keys(TYPED).concat(Object.keys(KEYS)).includes(path.relative(root, p)) && e.name !== 'password-eye.js') {
+      else if (/\.(html|js)$/.test(e.name) && !Object.keys(TYPED).concat(Object.keys(KEYS)).includes(path.relative(root, p)) && e.name !== 'password-eye.js' && !BUILT_TYPED.includes(path.relative(root, p))) {
         if (/<input\b[^>]*\btype="password"|\btype\s*:\s*['"]password['"]|\.type\s*=\s*'password'/.test(fs.readFileSync(p, 'utf8'))) hits.push(path.relative(root, p));
       }
     }
   };
   walk(root);
   assert.deepStrictEqual(hits, [], 'a password input in a file this test does not list');
+});
+
+// Shared modules that build a typed-password input with the DOM (not a tag): each must mark it data-eye.
+const BUILT_TYPED = ['lib/ui-twofactor.js'];   // the skip-two-factor warning's password field (pages load password-eye.js, which watches for it)
+test('a shared module that builds a typed-password input marks it data-eye', () => {
+  for (const f of BUILT_TYPED) {
+    const src = read(f);
+    assert.match(src, /\.type = 'password'/, `${f} builds a password input`);
+    assert.match(src, /\.setAttribute\('data-eye', ''\)/, `${f}: its typed password carries data-eye`);
+  }
+  for (const page of ['welcome.html', 'login.html', 'index.html', 'mobile.html']) assert.ok(read(page).includes('/password-eye.js'), `${page} loads the eye`);
 });
 
 test('the phone wallet sheet empties a shown field too and hides it again when it closes', () => {

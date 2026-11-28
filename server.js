@@ -3133,7 +3133,7 @@ async function handleHttpRequest(req, res) {
       if (b.confirm !== true) return jsonResponse(res, 400, { error: 'confirm_required' });
       // the sign-in must still stand now (it could have been signed out or revoked while the body arrived)
       if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'admin_only' });
-      const r = admin2fa.skip({ actorId: req.hubUser.id, isAdmin: true, ip: req.socket && req.socket.remoteAddress });
+      const r = admin2fa.skip({ actorId: req.hubUser.id, isAdmin: true, ip: req.socket && req.socket.remoteAddress, password: typeof b.password === 'string' ? b.password : undefined });
       return jsonResponse(res, r.status, r.body);
     }
     if (pathname === '/api/security/2fa-reminder/dismiss' && req.method === 'POST') {

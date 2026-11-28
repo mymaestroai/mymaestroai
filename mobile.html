@@ -318,10 +318,13 @@
     #review-banner { flex-shrink: 0; box-sizing: border-box; width: 100%; padding: 6px 12px; background: var(--health-notice-bg); color: var(--on-health-notice); font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
     #review-banner[hidden] { display: none; }
     /* The two-factor reminder bar (mobile.js paintTwoFactorReminder): next to the review banner, never blocking, shown in Simple mode too */
-    #hub-2fa-reminder { flex-shrink: 0; box-sizing: border-box; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; background: var(--bg-card); color: var(--text); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.35; }
-    #hub-2fa-reminder .tf-remind-text { flex: 1 1 200px; overflow-wrap: anywhere; }
+    #hub-2fa-reminder { flex-shrink: 0; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 6px 8px; padding: 6px 12px; background: var(--bg-card); color: var(--text); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.35; }
+    #hub-2fa-reminder .tf-remind-text { grid-column: 1 / -1; overflow-wrap: anywhere; }
     #hub-2fa-reminder button { min-height: 36px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
     #hub-2fa-reminder .tf-remind-setup { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+    #security-sheet .tf-password { margin: 8px 0; }
+    #security-sheet .tf-password label { display: block; margin: 8px 0 4px; font-size: 14px; color: var(--text-dim); }
+    #security-sheet .tf-password input { display: block; width: 100%; box-sizing: border-box; min-height: 44px; padding: 8px 10px; font-size: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); color: var(--text); }
     #security-sheet .tf-warning h2 { margin: 0 0 6px; font-size: 16px; }
     #security-sheet .tf-warning p { margin: 0 0 6px; font-size: 14px; }
     #security-sheet .tf-warning-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }

@@ -17,11 +17,11 @@ const REAL = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(REAL, 'server.js'), 'utf8');
 const DAY = 86400000;
 
-function rig({ settings = {}, user = { id: 'u1', login: 'owner@example.com', name: 'Owner', role: 'admin' } } = {}) {
+function rig({ settings = {}, user = { id: 'u1', login: 'owner@example.com', name: 'Owner', role: 'admin', createdAt: new Date().toISOString() }, loginAs = { ok: true } } = {}) {
   const calls = { writes: [], audits: [], notices: [], logs: [], logins: [] };
   const auth = {
     getUser: (id) => (user && id === user.id ? user : null),
-    login: (...a) => { calls.logins.push(a); return { ok: true }; },
+    login: (...a) => { calls.logins.push(a); return loginAs; },
     audit: (...a) => calls.audits.push(a),
   };
   const a = createAdmin2fa({
@@ -191,4 +191,27 @@ test('/ui-twofactor.js is served publicly (ALIASES + PUBLIC_EXACT)', () => {
   assert.ok(access.PUBLIC_EXACT.has('/ui-twofactor.js'));
   // the two new routes are not public: they need a signed-in session
   for (const p of ['/api/security/admin-2fa/skip', '/api/security/2fa-reminder/dismiss']) assert.ok(!access.PUBLIC_EXACT.has(p), p);
+});
+
+test('skip after sign-up: an account older than an hour needs its password (missing, wrong, locked, right)', () => {
+  const { SKIP_FRESH_MS } = require(path.join(ISO.lib, 'admin-2fa'));
+  const old = () => ({ id: 'u1', login: 'owner@example.com', name: 'Owner', role: 'admin', createdAt: new Date(Date.now() - SKIP_FRESH_MS - 60000).toISOString() });
+  let r = rig({ user: old() });
+  assert.deepStrictEqual(skip(r), { status: 403, body: { error: 'password_required' } });
+  assert.deepStrictEqual(r.calls.writes, [], 'nothing changes without the password');
+  r = rig({ user: old(), loginAs: { ok: false } });
+  assert.deepStrictEqual(skip(r, { password: 'nope' }), { status: 403, body: { error: 'password_wrong' } });
+  assert.deepStrictEqual(r.calls.writes, []);
+  r = rig({ user: old(), loginAs: { ok: false, locked: true, error: 'locked' } });
+  assert.deepStrictEqual(skip(r, { password: 'x' }), { status: 429, body: { error: 'locked' } });
+  r = rig({ user: old() });
+  assert.deepStrictEqual(skip(r, { password: 'right password' }), { status: 200, body: { ok: true, required: false, changed: true } });
+  assert.deepStrictEqual(r.calls.logins[0].slice(0, 2), ['owner@example.com', 'right password']);
+  assert.deepStrictEqual(r.calls.audits, [['u1', 'security.admin2fa', 'optional (skipped, password checked)', '10.0.0.1']]);
+  r = rig({ user: { id: 'u1', login: 'o@example.com', name: 'O', role: 'admin' } });
+  assert.strictEqual(skip(r).body.error, 'password_required', 'no creation time: never counted as sign-up');
+  r = rig();
+  assert.deepStrictEqual(skip(r), { status: 200, body: { ok: true, required: false, changed: true } }, 'a new account (first-run setup, an invite) skips without it');
+  assert.deepStrictEqual(r.calls.logins, []);
+  assert.ok(server.includes("password: typeof b.password === 'string' ? b.password : undefined"), 'the route passes the typed password');
 });

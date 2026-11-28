@@ -52,7 +52,8 @@ test('the skip and reminder words come from hubTwoFactor.TEXT, none is written i
 
 test('both pages post the skip with confirm:true and the dismiss', () => {
   for (const [name, src] of [['app.js', app], ['mobile.js', mobile]]) {
-    assert.match(src, /authPost\('\/api\/security\/admin-2fa\/skip', \{ confirm: true \}\)/, `${name} skip`);
+    assert.match(src, /'\/api\/security\/admin-2fa\/skip', \{ method: 'POST'/, `${name} skip`);
+    assert.match(src, /const payload = \{ confirm: true \};/, `${name} skip sends confirm:true`);
     assert.ok(src.includes('/api/security/2fa-reminder/dismiss'), `${name} dismiss`);
     assert.match(src, /later\.setAttribute\('aria-label', tf\.TEXT\.remindLaterLabel\)/, `${name} Not now label`);
   }
@@ -128,4 +129,25 @@ test('Simple mode does not hide the reminder bar on either page', () => {
 
 test('sw.js is bumped to hub-mobile-v119', () => {
   assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v119';/);
+});
+
+test('app.js and mobile.js decide the skip with hubTwoFactor.skipOutcome, ask for the password and send it when given', () => {
+  for (const [name, src] of [['app.js', app], ['mobile.js', mobile]]) {
+    assert.match(src, /tf\.skipOutcome\(status, data\)/, `${name}: uses skipOutcome`);
+    assert.match(src, /outcome\.kind === 'password'[^\n]*askPassword\(outcome\.why\)/, `${name}: asks for the password`);
+    assert.match(src, /typeof password === 'string'\) payload\.password = password/, `${name}: sends the password when given`);
+    assert.match(src, /onSkip: \(password\) => skipTwoFactor\(password\)/, `${name}: passes the typed password on`);
+  }
+});
+
+test('desktop and phone style the password field; the phone input is 16px so iOS does not zoom', () => {
+  assert.match(index, /\.security-modal \.tf-password input \{[^}]*width: 100%/);
+  assert.match(mobileHtml, /#security-sheet \.tf-password input \{[^}]*width: 100%[^}]*font-size: 16px/);
+});
+
+test('mobile.html: the reminder bar is one short line with both buttons on one row beneath it', () => {
+  const bar = mobileHtml.match(/#hub-2fa-reminder \{[^}]*\}/)[0];
+  assert.match(bar, /display: grid/);
+  assert.match(bar, /grid-template-columns: 1fr 1fr/);
+  assert.match(mobileHtml, /#hub-2fa-reminder \.tf-remind-text \{[^}]*grid-column: 1 \/ -1/);
 });

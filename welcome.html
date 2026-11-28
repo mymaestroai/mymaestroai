@@ -90,6 +90,11 @@
   .tf-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: middle; background: rgba(0,211,149,.12); border: 1px solid rgba(0,211,149,.35); color: var(--success); }
   .tf-warning h2 { font-size: 21px; font-weight: 600; margin-bottom: 8px; color: var(--warning); }
   .tf-warning p { font-size: 14px; line-height: 1.5; color: var(--text-dim); margin-bottom: 8px; }
+  .tf-password { margin: 8px 0; }
+  .tf-password label { display: block; margin: 8px 0 5px; }
+  .tf-password input { display: block; width: 100%; box-sizing: border-box; }
+  #s-totp .tf-badge { display: block; width: fit-content; margin: 0 0 10px; }
+  #s-totp .skip .link { min-height: 36px; padding: 8px 12px; }
   .tf-warning-buttons { display: flex; flex-direction: column; gap: 4px; }
   .tf-warning-buttons .secondary { width: 100%; margin-top: 8px; padding: 11px; }
   .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
@@ -179,7 +184,8 @@
 
   <!-- Step 1b: two-factor -->
   <section id="s-totp">
-    <h2>Protect it with two-factor<span class="tf-badge" id="tf-recommended"></span></h2>
+    <h2>Protect it with two-factor</h2>
+    <span class="tf-badge" id="tf-recommended"></span>
     <p class="sub" id="tf-offer"></p>
     <p class="sub">Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or similar), add an account, and scan this code. From now on, signing in also needs the six-digit code the app shows.</p>
     <div class="qr"><div class="box" id="qr"></div><div style="flex:1;min-width:200px"><div class="hint">Can't scan? Type this key into the app instead:</div><div class="secret" id="secret"></div></div></div>
@@ -548,16 +554,21 @@
   $('tf-offer').textContent = TF.TEXT.offer;
   $('totp-skip').textContent = TF.TEXT.skipForNow;
   function backToTotp() { show('s-totp', 1); }
-  async function skipTotp() {
+  let skipBox = null;
+  async function skipTotp(password) {
     clear('totp-skip-msg');
-    const res = await api('POST', '/api/security/admin-2fa/skip', { confirm: true });
-    if (res.status !== 200) return say('totp-skip-msg', TF.TEXT.skipFailed, 'warn');
+    const payload = { confirm: true };
+    if (typeof password === 'string') payload.password = password;
+    const res = await api('POST', '/api/security/admin-2fa/skip', payload);
+    const outcome = TF.skipOutcome(res.status, res.body);
+    if (outcome.kind === 'password') { if (skipBox) skipBox.askPassword(outcome.why); return; }
+    if (outcome.kind !== 'ok') return say('totp-skip-msg', TF.TEXT.skipFailed, 'warn');
     const st = await api('GET', '/api/welcome/state'); state = st.body || state;
     startAi();
   }
   $('totp-skip').addEventListener('click', () => {
     clear('totp-skip-msg');
-    const box = TF.buildWarning(document, { onSetup: backToTotp, onSkip: skipTotp });
+    const box = skipBox = TF.buildWarning(document, { onSetup: backToTotp, onSkip: skipTotp });
     $('totp-skip-slot').replaceChildren(box);
     show('s-totp-skip', 1);
     box.focusFirst();

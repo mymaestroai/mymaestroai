@@ -54,7 +54,8 @@ for (const [name, page] of [['welcome.html', welcome], ['login.html', login]]) {
     assert.match(page, /TF\.TEXT\.skipForNow|TF\.TEXT\.recommended/);
     assert.match(page, /TF\.buildWarning\(document, \{ onSetup/);
     assert.match(page, /TF\.TEXT\.skipFailed/);
-    assert.match(page, /'\/api\/security\/admin-2fa\/skip', \{ confirm: true \}/);
+    assert.match(page, /const payload = \{ confirm: true \};/);
+    assert.match(page, /'\/api\/security\/admin-2fa\/skip', payload\)/);
     assert.ok(!page.includes(tf.TEXT.skipAnyway), 'no hard-coded Skip anyway');
     assert.ok(!page.includes(tf.TEXT.skipFailed), 'no hard-coded failure text');
     assert.ok(!page.includes(tf.TEXT.offer), 'no hard-coded offer text');
@@ -66,19 +67,19 @@ for (const [name, page] of [['welcome.html', welcome], ['login.html', login]]) {
 test('welcome.html: reload only enrols while two-factor is required; skip continues like the recovery codes', () => {
   assert.match(welcome, /if \(!state\.totp && state\.admin2faRequired !== false\) return startTotp\(\);/);
   assert.match(welcome, /id="s-totp-skip"/);
-  assert.match(welcome, /onSetup: backToTotp, onSkip: skipTotp/);
+  assert.match(welcome, /onSetup: backToTotp, onSkip: skipTotp \}/);
   assert.match(welcome, /box\.focusFirst\(\)/);
-  assert.match(welcome, /if \(res\.status !== 200\) return say\('totp-skip-msg', TF\.TEXT\.skipFailed, 'warn'\);/);
+  assert.match(welcome, /if \(outcome\.kind !== 'ok'\) return say\('totp-skip-msg', TF\.TEXT\.skipFailed, 'warn'\);/);
   assert.equal((welcome.match(/innerHTML\s*=/g) || []).length, 2, 'innerHTML stays at the spinner and the QR');
 });
 
 test('login.html: an admin invitee is offered two-factor; skip goes on to the destination', () => {
   assert.match(login, /if \(res\.body\.needsTotpEnrol \|\| res\.body\.offerTotpEnrol\) \{ tfAlreadyOptional = res\.body\.needsTotpEnrol !== true; showTwoFactorOffer\(\); return; \}/, 'every new admin without two-factor is offered it, also once it is optional');
-  assert.match(login, /buildWarning\(document, \{ onSetup: goSetUp, onSkip: skipTwoFactor, alreadyOptional: tfAlreadyOptional \}\)/);
+  assert.match(login, /skipBox = TF\.buildWarning\(document, \{ onSetup: goSetUp, onSkip: skipTwoFactor, alreadyOptional: tfAlreadyOptional \}\)/);
   assert.match(login, /if \(tfAlreadyOptional\) \{ location\.href = destination\(\); return; \}/, 'nothing to change when it is already optional');
   assert.ok(!login.includes("needsTotpEnrol ? '/?security=1'"));
   assert.match(login, /function goSetUp\(\) \{ location\.href = '\/\?security=1'; \}/);
-  assert.match(login, /if \(res\.status === 200\) \{ location\.href = destination\(\); return; \}/);
+  assert.match(login, /if \(outcome\.kind === 'ok'\) \{ location\.href = destination\(\); return; \}/);
   assert.match(login, /id="f-invite"/);
   assert.match(login, /box\.focusFirst\(\)/);
   assert.equal((login.match(/innerHTML\s*=/g) || []).length, 0);
@@ -98,4 +99,44 @@ test('the Security box says "Required for admins." only while two-factor is requ
   assert.ok(app.includes("${me.isAdmin && me.admin2faRequired !== false ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}"));
   assert.ok(mobile.includes("${hubMe.isAdmin && hubMe.admin2faRequired !== false ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}"));
   assert.ok(!/\$\{(me|hubMe)\.isAdmin \? 'Required for admins\.'/.test(app + mobile));
+});
+
+test('the warning asks for the password only when the hub says so; skipOutcome maps the answers', () => {
+  const got = [];
+  const box = tf.buildWarning(fakeDoc, { onSkip: (pw) => got.push(pw) });
+  const pwWrap = box.children.find(c => c.className === 'tf-password');
+  assert.strictEqual(pwWrap.hidden, true);
+  box.all('button')[1].fire('click');
+  assert.deepStrictEqual(got, [undefined], 'no password field: nothing typed is sent');
+  box.askPassword('password_required');
+  assert.strictEqual(pwWrap.hidden, false);
+  assert.strictEqual(pwWrap.children[0].textContent, tf.TEXT.passwordAsk);
+  pwWrap.children[2].value = 'secret pass';
+  box.all('button')[1].fire('click');
+  assert.deepStrictEqual(got, [undefined, 'secret pass']);
+  box.askPassword('password_wrong');
+  assert.strictEqual(pwWrap.children[0].textContent, tf.TEXT.passwordWrong);
+  assert.strictEqual(pwWrap.children[2].value, '', 'a wrong password is cleared');
+  box.askPassword('locked');
+  assert.strictEqual(pwWrap.children[0].textContent, tf.TEXT.passwordLocked);
+  assert.deepStrictEqual(tf.skipOutcome(200, { ok: true }), { kind: 'ok' });
+  for (const e of ['password_required', 'password_wrong', 'locked']) assert.deepStrictEqual(tf.skipOutcome(e === 'locked' ? 429 : 403, { error: e }), { kind: 'password', why: e });
+  assert.deepStrictEqual(tf.skipOutcome(403, { error: 'admin_only' }), { kind: 'failed' });
+  assert.deepStrictEqual(tf.skipOutcome(500, null), { kind: 'failed' });
+});
+
+test('welcome.html and login.html decide the skip with skipOutcome, ask for the password and send it when given', () => {
+  for (const [name, src] of [['welcome', welcome], ['login', login]]) {
+    assert.match(src, /TF\.skipOutcome\(res\.status, res\.body\)/, `${name}: uses skipOutcome`);
+    assert.match(src, /skipBox\.askPassword\(outcome\.why\)/, `${name}: asks for the password`);
+    assert.match(src, /typeof password === 'string'\) payload\.password = password/, `${name}: sends the password when given`);
+    assert.match(src, /\.tf-password input \{[^}]*width: 100%/, `${name}: styles the password field`);
+  }
+  assert.match(login, /if \(tfAlreadyOptional\) \{ location\.href = destination\(\); return; \}/, 'login keeps the already-optional shortcut');
+});
+
+test('welcome.html: the Recommended pill is on its own line and the skip link is at least 36px tall', () => {
+  assert.match(welcome, /#s-totp \.tf-badge \{[^}]*display: block[^}]*margin: 0 0 10px/);
+  const m = welcome.match(/#s-totp \.skip \.link \{[^}]*min-height: (\d+)px/);
+  assert.ok(m && Number(m[1]) >= 36, 'skip link min-height >= 36px');
 });

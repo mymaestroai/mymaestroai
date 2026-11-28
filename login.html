@@ -72,6 +72,9 @@
   .tf-skiprow { text-align: center; }
   .tf-warning h2 { font-size: 19px; font-weight: 600; margin-bottom: 8px; color: var(--warning); }
   .tf-warning p { font-size: 13px; line-height: 1.45; color: var(--text-dim); margin-bottom: 8px; }
+  .tf-password { margin: 8px 0; }
+  .tf-password label { margin: 8px 0 5px; }
+  .tf-password input { display: block; width: 100%; box-sizing: border-box; }
   .tf-warning-buttons { display: flex; flex-direction: column; gap: 4px; }
   .tf-warning-buttons .secondary { width: 100%; margin-top: 8px; padding: 11px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; cursor: pointer; }
 </style>
@@ -283,16 +286,21 @@
   $('tf-skip').addEventListener('click', () => {
     const slot = $('tf-warn-slot');
     setError('tf-warn-error', '');
-    const box = TF.buildWarning(document, { onSetup: goSetUp, onSkip: skipTwoFactor, alreadyOptional: tfAlreadyOptional });
+    const box = skipBox = TF.buildWarning(document, { onSetup: goSetUp, onSkip: skipTwoFactor, alreadyOptional: tfAlreadyOptional });
     slot.replaceChildren(box);
     show('f-invite-2fa-warn');
     box.focusFirst();
   });
-  async function skipTwoFactor() {
+  let skipBox = null;
+  async function skipTwoFactor(password) {
     setError('tf-warn-error', '');
     if (tfAlreadyOptional) { location.href = destination(); return; }   // nothing to change: two-factor is already optional
-    const res = await post('/api/security/admin-2fa/skip', { confirm: true });
-    if (res.status === 200) { location.href = destination(); return; }
+    const payload = { confirm: true };
+    if (typeof password === 'string') payload.password = password;
+    const res = await post('/api/security/admin-2fa/skip', payload);
+    const outcome = TF.skipOutcome(res.status, res.body);
+    if (outcome.kind === 'ok') { location.href = destination(); return; }
+    if (outcome.kind === 'password') { if (skipBox) skipBox.askPassword(outcome.why); return; }
     setError('tf-warn-error', TF.TEXT.skipFailed, 'warn');
   }
 
