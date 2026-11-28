@@ -42,7 +42,7 @@ test('at start no setup code is made and no setup link printed while the account
 
 test('the Welcome page shows the reason and no setup form', () => {
   const i = page.indexOf('if (state.accountsUnreadable)');
-  assert.ok(i > 0 && i < page.indexOf("if (!state.accounts) return show(state.codeOk ? 's-start' : 's-code', 0);"));
+  assert.ok(i > 0 && i < page.indexOf("if (!state.accounts) return state.codeOk ? show('s-account', 1) : show('s-code', 0);"));
   assert.match(page.slice(i, i + 300), /\$\('loading'\)\.textContent = state\.detail/);
 });
 
