@@ -49,9 +49,9 @@ test('Simple phone: the top bar has a Tasks button (44 px) that opens the Tasks 
   assert.match(mobile, /html\.mm-simple #simple-top \.simple-tasks-btn \{ order: \d+; \}/);
 });
 
-test('Simple phone: the bar is one row at 320 px (the word stays; the theme button moves into Settings below 390 px)', () => {
-  assert.match(mobile, /@media \(max-width: 389px\) \{ html\.mm-simple #simple-top \.simple-theme-btn \{ display: none; \} \}/);
-  assert.match(mobile, /@media \(min-width: 390px\) and \(max-width: 439px\)[^{]*\{[^}]*\.simple-tasks-btn \.stk-lab \{ display: none; \}/);
+test('Simple phone: the Tasks word is always shown (the theme button moves into Settings up to 430 px; no rule hides .stk-lab)', () => {
+  assert.match(mobile, /@media \(max-width: 430px\) \{ html\.mm-simple #simple-top \.simple-theme-btn \{ display: none; \} \}/);
+  assert.doesNotMatch(mobile, /\.stk-lab\s*\{[^}]*display:\s*none/);
 });
 
 test('the Settings rows stay', () => {

@@ -1448,10 +1448,8 @@ html.mm-simple #simple-top .st-mark { margin-inline-end: 2px; }
   html.mm-simple #simple-top .st-avatar { order: 5; }
   html.mm-simple #simple-top .st-pill { order: 6; flex: 1 1 100%; width: 100%; }
 }
-/* A very narrow phone (under 350px; measured: mark 34 + switch 89 + theme button 121 + avatar 44 + gaps and padding 42 = 330px): row 1 cannot hold the theme button's words, so the button is not in the bar; the same three choices stay in the settings sheet (Appearance). */
-@media (max-width: 389px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
-/* The Tasks button joins row 1 (measured: mark 34 + switch 89 + theme button 121 + Tasks 44 + avatar 44 + 4 gaps 24 + padding 24 = 380px with the word cut to its icon; with the word about 416px). Under 390px the theme button is not in the bar, so Tasks keeps its word (34 + 89 + about 80 + 44 + 18 + 24 = 289px, room at 320px); from 390px to 439px both are in the bar and Tasks is icon-sized (its aria-label is always Tasks); from 440px both have their words. */
-@media (min-width: 390px) and (max-width: 439px) { html.mm-simple #simple-top .simple-tasks-btn .stk-lab { display: none; } }
+/* The Tasks button always shows its word (measured: mark 34 + switch 89 + Tasks about 88 + avatar 44 + 3 gaps 18 + padding 24 = about 297px, room at 320px). With the theme button's words (121px) row 1 would be about 418px, too tight under 431px, so up to 430px the theme button is not in the bar; the same three choices stay in the settings sheet (Appearance). */
+@media (max-width: 430px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
 
 /* Agent list screen (only reached when there is no chat to open) */
 html.mm-simple #screen-agents .view-switch { display: none; }

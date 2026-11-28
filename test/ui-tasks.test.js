@@ -340,3 +340,15 @@ test('desktop: the Tasks panel sits beside the chat (class + width set on open, 
   assert.match(html, /@media \(min-width: 900px\)[^{]*\{[^}]*html\.tasks-docked \.main \{[^}]*margin-right: var\(--tasks-w/s, 'only at 900 px and wider; below that it overlays');
   assert.match(html, /tasks-dock \.gs-modal \{[^}]*width: min\(420px, 45vw\)/s);
 });
+
+test('docked Tasks panel: the header controls wrap and the chat tabs shrink, only under html.tasks-docked', () => {
+  const html = read('index.html');
+  const m = /@media \(min-width: 900px\) \{\s*(html\.tasks-docked \.main-header-top \{[\s\S]*?)\n    \}/.exec(html);
+  assert.ok(m, 'the docked header block exists');
+  const lines = m[1].split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const l of lines) assert.match(l, /^html\.tasks-docked /, 'every rule is scoped to the docked panel: ' + l);
+  assert.match(m[1], /html\.tasks-docked \.main-header-top \{[^}]*flex-wrap: wrap;[^}]*row-gap: 6px/);
+  assert.match(m[1], /\.header-controls \{[^}]*flex-wrap: wrap;[^}]*max-width: 100%/);
+  assert.match(m[1], /\.chat-tab \.name \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis/);
+  assert.match(m[1], /\.active-chats \{ min-width: 0; \}/);
+});

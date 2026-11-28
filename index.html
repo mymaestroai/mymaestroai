@@ -3114,6 +3114,14 @@
     .gs-overlay.gs-dock.tasks-dock .gs-modal { width: min(420px, 45vw); max-width: 45vw; box-shadow: none; }
     @media (max-width: 899px) { .gs-overlay.gs-dock.tasks-dock .gs-modal { width: min(420px, 100vw); max-width: 100vw; box-shadow: -12px 0 32px var(--shadow-color-pop); } }
     @media (min-width: 900px) { html.tasks-docked .main { margin-right: var(--tasks-w, 420px); } }
+    /* Docked, the chat area is narrower: the chat tabs shrink (name cut with an ellipsis) and the header controls wrap onto a second line if they still do not fit, so every header control stays whole inside the chat area. Scoped to the docked panel; nothing changes when it is closed. */
+    @media (min-width: 900px) {
+      html.tasks-docked .main-header-top { flex-wrap: wrap; column-gap: 12px; row-gap: 6px; min-width: 0; }
+      html.tasks-docked .main-header-top .active-chats { min-width: 0; }
+      html.tasks-docked .main-header-top .chat-tab { min-width: 0; max-width: 100%; }
+      html.tasks-docked .main-header-top .chat-tab .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      html.tasks-docked .main-header-top .header-controls { flex-wrap: wrap; row-gap: 6px; max-width: 100%; }
+    }
     /* Files panel (docked, see openFilesPanel in app.js) */
     #files-panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
     #files-panel .files-root { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
