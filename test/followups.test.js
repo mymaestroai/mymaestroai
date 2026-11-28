@@ -1621,7 +1621,7 @@ test('restart: the wiring pins: the report turn adds the entry at admission and 
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /admitted = true; if \(handOff\) handOffHook\('started', handOff, null, agentName\); if \(reportRec\) \{ try \{ if \(followUpsOffered\(reportRec\.caller, 0\)\) followUpStore\(\)\.addPending\(reportRec\.caller, reportRec\.id\);/);
   assert.match(src, /onReply = \(text, ok\) => \{\n\s+if \(ok === true\) followUpNudge\(rec\);\n\s+else \{ try \{ followUpStore\(\)\.removePending\(rec\.caller, rec\.id\);/);
-  assert.match(src, /store\.given\(lead, record\.id, day\);/);
+  assert.match(src, /if \(!store\.given\(lead, record\.id, day\)\) retryFollowUpSave\(/);
   assert.match(src, /await followUpNudgeBody\(record, resume\);\n  \} finally \{[\s\S]*?try \{ if \(record && record\.id && record\.caller\) followUpStore\(\)\.removePending\(record\.caller, record\.id\);/);
   assert.equal(typeof sdkChat.resumeFollowUpNudges, 'function');
   assert.equal(X.resumeFollowUpNudges, sdkChat.resumeFollowUpNudges);
@@ -1633,4 +1633,35 @@ test('start-up resumes owed reminders right after the hand-off runner starts (se
   const resume = src.indexOf("try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }");
   assert.ok(runner > 0, 'the hand-off runner start');
   assert.ok(resume > runner, 'the reminders resume after the runner has re-read its hand-offs');
+});
+
+test('a given reminder whose save fails is written again until it is on disk: after a reload one reminder and one day count, never the old owed entry', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'followups.json');
+  const s = fu.createFollowUps({ file, now: () => T0 });
+  s.add('lead', { text: 'Write the notes' });
+  assert.equal(s.addPending('lead', 'ho-a1'), true);
+  assert.equal(s.markNudged('lead', 'ho-a1'), true);
+  const realRename = fs.renameSync;
+  let failing = 2;
+  fs.renameSync = function (...a) { if (failing > 0) { failing--; throw new Error('ENOSPC: no space left on device'); } return realRename.apply(this, a); };
+  const waits = [];
+  try {
+    assert.equal(s.given('lead', 'ho-a1', '2026-11-20'), false, 'the first write fails');
+    X.retryFollowUpSave(s, 'lead ho-a1', { ms: 7, later: (fn, ms) => { waits.push(ms); fn(); } });
+  } finally { fs.renameSync = realRename; }
+  assert.deepEqual(waits, [7, 7], 'tried again until the write went through (one more failure, then saved)');
+  const fresh = fu.createFollowUps({ file, now: () => T0 });
+  assert.deepEqual(fresh.pendingList(), [], 'the owed entry is gone on disk');
+  assert.equal(fresh.countOn('lead', '2026-11-20'), 1, 'the day counted once');
+  assert.equal(fresh.wasNudged('lead', 'ho-a1'), true);
+});
+
+test('retryFollowUpSave gives up after its tries and never throws; followUpNudgeBody retries when given() fails', () => {
+  let n = 0;
+  const store = { flush: () => { n++; if (n === 2) throw new Error('boom'); return false; } };
+  assert.doesNotThrow(() => X.retryFollowUpSave(store, 'x', { left: 3, ms: 1, later: (fn) => fn() }));
+  assert.equal(n, 3, 'three tries, a throw counts as a failed one');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  assert.match(src, /if \(!store\.given\(lead, record\.id, day\)\) retryFollowUpSave\(store, `\$\{lead\} \$\{record\.id\}`\);/);
 });
