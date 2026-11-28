@@ -121,7 +121,7 @@ test('the words of each step: numbered, one action per line', () => {
 
 test('the automatic check on arrival is quiet when nothing is signed in yet: no red box before the person did anything', () => {
   assert.ok(script.includes("claudeCheck('Claude Code is on this computer: checking that it is signed in…', true);"));
-  assert.ok(script.includes("chatgptCheck('Codex is on this computer: checking that it is signed in…', true);"));
+  assert.ok(script.includes("chatgptCheck('ChatGPT is on this computer: checking that it is signed in…', true);"));
   assert.ok(script.includes("else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('claude-msg');"));
   assert.ok(script.includes("else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('chatgpt-msg');"));
   assert.ok(script.includes("$('claude-check').addEventListener('click', () => claudeCheck());"), 'the Check button is never quiet');
@@ -314,4 +314,52 @@ test("the checks' answers on this page never name a command: missing, signed out
     assert.match(ctx.checkAdvice({ body: { ok: false, state: 'missing', error: 'x' } }, who, ''), new RegExp('Press the blue Sign in with ' + who + ' button'));
   }
   assert.strictEqual(ctx.checkAdvice({ body: { ok: false, state: 'limit', error: 'Plan limit reached.' } }, 'Claude', ''), 'Plan limit reached.');
+});
+
+// ── "Codex" is the client's name, not the person's: the page and the shared check words say ChatGPT ──
+test('welcome.html says ChatGPT, never Codex, outside the collapsed "For experts" sections', () => {
+  const visible = page.replace(/<details class="so-hand">[\s\S]*?<\/details>/g, '');
+  assert.ok(!/Codex/.test(visible), 'no "Codex" anywhere else on the page: ' + (visible.match(/.{0,40}Codex.{0,40}/) || [''])[0]);
+  assert.ok(page.includes('<span class="d">Uses your paid ChatGPT plan. No per-message charges.</span>'));
+  assert.ok(page.includes("chatgptCheck('ChatGPT is on this computer: checking that it is signed in…', true);"));
+  const hands = aiSection.match(/<details class="so-hand">[\s\S]*?<\/details>/g) || [];
+  assert.ok(hands.some(h => /Codex/.test(h)), 'the expert steps keep the real name');
+});
+
+test('the check words people read (lib/welcome.js) and the ChatGPT sign-in words (lib/codex-signin.js) never say Codex', () => {
+  const welcomeSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'welcome.js'), 'utf8');
+  // every string that goes to a person: the error: '...' answers
+  const answers = [...welcomeSrc.matchAll(/error: (['"])((?:(?!\1)[^\\]|\\.)*)\1/g)].map(m => m[2]);   // single- or double-quoted
+  assert.ok(answers.length > 20);
+  for (const a of answers) assert.ok(!/Codex/.test(a), a);
+  assert.ok(answers.includes("ChatGPT is signed in but isn't ready yet. Wait a minute, then press the blue Sign in with ChatGPT button again."));
+  const walk = (v, out) => { if (typeof v === 'string') out.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(x => walk(x, out)); return out; };
+  for (const t of walk(require('../lib/codex-signin').WORDS, [])) assert.ok(!/Codex/.test(t), t);
+});
+
+// ── installed but won't start: 'broken' ──
+test("a check that found the client but could not start it is 'broken': one sentence, with the card's blue button", () => {
+  const vm = require('vm');
+  const pick = (name) => { const s = page.indexOf('  function ' + name + '('); return page.slice(s, page.indexOf('\n  }', s) + 4); };
+  const one = (name) => { const s = page.indexOf('  function ' + name + '('); return page.slice(s, page.indexOf('\n', s)); };
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(one('adviceText') + '\n' + pick('checkAdvice'), ctx);
+  assert.strictEqual(ctx.checkAdvice({ body: { ok: false, state: 'broken', error: 'x' } }, 'Claude', ''), "Claude isn't working on this computer yet. Press the blue Sign in with Claude button to fix it.");
+  assert.strictEqual(ctx.checkAdvice({ body: { ok: false, state: 'broken', error: 'x' } }, 'ChatGPT', ''), "ChatGPT isn't working on this computer yet. Press the blue Sign in with ChatGPT button to fix it.");
+  // the quiet check on arrival still hides only "missing" and "signed-out": a broken client is shown, with its way out
+  assert.ok(script.includes("['missing', 'signed-out'].includes(res.body.state)) clear('claude-msg')"));
+});
+
+test("lib/welcome.js answers 'broken' (not 'missing') for a client that is there but cannot start, in the sign-in's own words", () => {
+  const { createWelcome } = require('../lib/welcome');
+  const w = createWelcome({ dataDir: fs.mkdtempSync(path.join(require('os').tmpdir(), 'wob-')), env: {}, settings: { getSettings: () => ({}), updateSettings: () => {} }, claudeAuth: { getClaudeAuthStatus: () => ({}) } });
+  const claude = w.classifyClaude('spawn claude ENOENT');
+  const gpt = w.classifyChatGPT('spawn codex ENOENT');
+  assert.deepStrictEqual([claude.state, gpt.state], ['broken', 'broken']);
+  // the check names the card's blue button (on screen there); the sign-in's own words say to start the sign-in again (its button differs per page)
+  assert.strictEqual(claude.error, "Claude isn't working on this computer yet. Press the blue Sign in with Claude button to fix it.");
+  assert.strictEqual(gpt.error, "ChatGPT isn't working on this computer yet. Press the blue Sign in with ChatGPT button to fix it.");
+  assert.strictEqual(require('../lib/claude-signin').WORDS.failed.broken, "Claude isn't working on this computer yet. Start the sign-in again to fix it.");
+  assert.strictEqual(require('../lib/codex-signin').WORDS.failed.broken, "ChatGPT isn't working on this computer yet. Start the sign-in again to fix it.");
 });

@@ -277,7 +277,7 @@
         </div>
       </div>
       <div class="option" id="o-chatgpt">
-        <button class="head" type="button"><span><span class="t">A ChatGPT subscription</span><span class="d">Uses your paid ChatGPT plan through OpenAI's Codex. No per-message charges.</span></span></button>
+        <button class="head" type="button"><span><span class="t">A ChatGPT subscription</span><span class="d">Uses your paid ChatGPT plan. No per-message charges.</span></span></button>
         <div class="body">
           <p class="hint so-lead" style="margin:0 0 4px">Press the button and sign in. That is all.</p>
           <button class="primary so-start" id="g-start" type="button">Sign in with ChatGPT</button>
@@ -530,6 +530,7 @@
     const button = 'the blue Sign in with ' + who + ' button';
     const st = res.body && res.body.state;
     if (st === 'missing') return who + ' isn\'t set up on this computer yet. Press ' + button + ': it sets up what is needed and signs you in.';
+    if (st === 'broken') return who + ' isn\'t working on this computer yet. Press ' + button + ' to fix it.';   // found on this computer, could not start
     if (st === 'signed-out') return who + ' isn\'t signed in on this computer yet. Press ' + button + '.';
     if (st === 'api-key') return who + ' on this computer is signed in with an API key, not your ' + who + ' plan. Press ' + button + ' to sign in with your plan.';
     const t = adviceText(res, fallback);
@@ -748,7 +749,7 @@
       claudeCheck('Claude Code is on this computer: checking that it is signed in…', true);
     } else if (p.chatgpt) {
       $('o-chatgpt').classList.add('open');
-      chatgptCheck('Codex is on this computer: checking that it is signed in…', true);
+      chatgptCheck('ChatGPT is on this computer: checking that it is signed in…', true);
     }
     claudeSignIn.resume(); chatgptSignIn.resume();
   }

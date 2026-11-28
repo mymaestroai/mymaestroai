@@ -366,7 +366,7 @@ for (const file of ['app.js', 'mobile.js']) {
     page.report();
     assert.strictEqual(env.sent.length, 6, 'and one the hub failed (HTTP 500) too');
     const sends = (src.match(/(?:fetch|api)\('\/api\/chat\/stream', \{[\s\S]{0,200}?\.\.\.zoneHeader\(\) \}/g) || []).length;
-    assert.strictEqual(sends, file === 'app.js' ? 5 : 2, 'every message carries the device\'s zone');
+    assert.strictEqual(sends, file === 'app.js' ? 6 : 3, 'every message carries the device\'s zone');   // (+1 each: hubSendKept, the restart's kept messages)
     assert.strictEqual((src.match(/(?:fetch|api)\('\/api\/chat\/stream'/g) || []).length, sends, '...every one');
     page.cameBack(); page.report();
     assert.deepStrictEqual(page.zoneHeader(), {}, 'a tap that is not a send: the page\'s own requests say nothing');

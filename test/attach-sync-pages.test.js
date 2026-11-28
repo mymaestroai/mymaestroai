@@ -493,7 +493,7 @@ test('phone: a send with nothing preparing does not wait (no await before the co
 });
 
 test('service worker: version bumped to v78', () => {
-  assert.match(SW, /const VERSION = 'hub-mobile-v146';/);
+  assert.match(SW, /const VERSION = 'hub-mobile-v147';/);
 });
 
 // ── round 3: a wait abandons only what it waited for; a voice send never takes the waiting message's pictures; the flag is set in the try ──
@@ -720,6 +720,7 @@ test('desktop sendSoloMessage: a typed send keeps its own voice flag when chat.v
     appendSystemNotice: () => ({}), skipInterjectOnce: new Set(), agentStatus: {}, tzSentAt: 0, zoneHeader: () => ({}),
     setStatus() {}, setAgentStatus() {}, startToolTracker() {}, appendMessage: () => 'm1', elapsedLabel: () => '',
     voiceFacePackBody: () => ({ face: 1 }),
+    qomNewId: () => 'q1', hubRestarting: false,   // (the send's own client_id, and the update bar's restarting state: both are page globals)
     fetch: async (url, o) => { bodies.push(JSON.parse(o.body)); throw new Error('stop after the request is built'); },
   });
   h.chat.status = 'idle'; h.chat.messages = [];
