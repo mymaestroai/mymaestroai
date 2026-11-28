@@ -11206,10 +11206,13 @@
               const msg = history[i];
               if (msg.role === 'hidden_run') { soloRunLine(chatId, msg, into); return null; }   // one quiet line, not a message
               if (notice) { if (msg.role === 'user' && msg.origin?.kind) appendSystemNotice(chatId, hubTurnNotice(msg.origin, msg.ts)); }
+              const heldView = interjectionHeld(msg);   // an outside message held while the agent tidied its memory: a plain user message under a small label, no "[Interjection]"
+              if (heldView && notice) appendSystemNotice(chatId, heldInterjectionNotice(heldView, msg.ts));
+              if (heldView && msg.interjection.id) (chats[chatId].heldDrawn || (chats[chatId].heldDrawn = new Set())).add(String(msg.interjection.id));   // the live draw at the end of a tidying does not repeat it
               if (push) chats[chatId].messages.push({ role: msg.role, content: msg.content });
               if (!show) return null;
               const ijView = interjectionView(msg);   // an interjection: the person's bubble with the interjection marker
-              const hid = appendMessage(chatId, msg.role, ijView ? interjectionBubbleText(ijView) : msg.content, into);
+              const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? interjectionBubbleText(ijView) : msg.content, into);
               if (msg.role === 'user' && Array.isArray(msg.images) && msg.images.length) {   // the pictures this line was sent with (an interjection's or a normal message's)
                 const picEl = document.getElementById(hid);
                 if (picEl) picEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(msg.images), 'max-height:200px;'));
@@ -11250,11 +11253,15 @@
               for (const item of autoGroupHistory(history)) {
                 if (item.type === 'entry') draw(item.index);
                 else if (item.type === 'card') foldRenderHistoryCard(draw, item, panelEl, remember);
+                else if (item.type === 'tidy') foldRenderHistoryTidy(draw, item, panelEl);
                 else foldRenderHistoryStack(draw, item, panelEl, remember);
               }
             } else {
-              for (const [i, msg] of history.entries()) {
-                if (!msg.inProgress) draw(i);
+              for (let i = 0; i < history.length; i++) {
+                if (history[i].inProgress) continue;
+                const tidy = autoTidyRun(history, i);   // a finished memory tidying is one quiet line here too, not its prompt and reply
+                if (tidy) { foldRenderHistoryTidy(draw, tidy, panelEl); for (const h of tidy.held) draw(h); i = tidy.end - 1; continue; }
+                draw(i);
               }
             }
             // Scroll to bottom after loading history
@@ -11308,9 +11315,16 @@
         const list = (st.entries || []).filter(e => e && !e.inProgress);
         const draw = chat.makeDraw ? chat.makeDraw(list, msgTimeLines(list), false) : null;
         if (draw) {
-          if (typeof simpleOn === 'function' && simpleOn()) list.forEach((e, i) => draw(i, { into: body, notice: false }));
+          if (typeof simpleOn === 'function' && simpleOn()) {
+            for (let i = 0; i < list.length; i++) {
+              const tidy = autoTidyRun(list, i);
+              if (tidy) { foldRenderHistoryTidy(draw, tidy, body); for (const h of tidy.held) draw(h, { into: body, notice: false }); i = tidy.end - 1; continue; }
+              draw(i, { into: body, notice: false });
+            }
+          }
           else for (const item of autoGroupHistory(list)) {
             if (item.type === 'entry') draw(item.index, { into: body, notice: false });
+            else if (item.type === 'tidy') foldRenderHistoryTidy(draw, item, body);
             else if (item.type === 'card') foldRenderHistoryCard(draw, item, body, null, soloRunTime);
             else for (const c of item.cards) foldRenderHistoryCard(draw, c, body, null, soloRunTime);
           }
@@ -12745,6 +12759,10 @@
       const m = /"([^"\n]*)"/.exec(s || '');
       return m ? m[1] : null;
     }
+    // The hub's memory-tidying prompt ("[Context compression, from the hub] …", and the assisted mode's "[Context compression, part 2 of 3, from the hub]" / "…, final step, …").
+    function autoIsTidyText(text) {
+      return /^\[Context compression(?:, [^\]\n]*)?, from the \w+\]/.test(typeof text === 'string' ? text.trimStart() : '');
+    }
     function autoInfoOf(entry) {
       if (!entry || entry.role !== 'user' || entry.ask === true || entry.interjection) return null;
       const o = entry.origin;
@@ -12753,11 +12771,13 @@
         if (!kind) return null;
         const from = o.from || o.jobName || null;
         let label;
+        // a saved archive row keeps only the origin's kind ('task'), so the prompt's own words say it is a memory tidying too
+        const tidy = o.kind === 'task' && (o.label === 'context compression' || autoIsTidyText(entry.content));
         if (kind === 'consultation') label = `Consultation from ${from || 'another agent'}`;
         else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
         else if (o.kind === 'job_notice') label = `Job ${{ cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[o.jobStatus] || 'finished'}${from ? ': ' + from : ''}`;
         else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
-        else if (o.kind === 'task') label = o.label === 'context compression' ? 'Tidying its memory' : `Maestro task${o.label ? ': ' + o.label : ''}`;
+        else if (o.kind === 'task') label = tidy ? 'Tidying its memory' : `Maestro task${o.label ? ': ' + o.label : ''}`;
         else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
         // on screen a hand-off reads "task" (the owner's wording); the hub's own label starts "Hand-off from X: " or "Hand-off done: "
         else if (o.kind === 'hand_off') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : `Task from ${from || 'another agent'}`;
@@ -12778,7 +12798,7 @@
           }
           return { kind, from, label, noFrom: true, note };
         }
-        return { kind, from, label };
+        return { kind, from, label, ...(tidy ? { tidy: true } : {}) };
       }
       const text = typeof entry.content === 'string' ? entry.content.trimStart() : '';
       let m = /^\[Consultation from agent "([^"\n]*)"/.exec(text);
@@ -12795,6 +12815,7 @@
         const name = jm ? jm[1] : null;
         return { kind: 'notice', from: name, label: `${finished ? 'Job finished' : 'Job ended'}${name ? ': ' + name : ''}` };
       }
+      if (autoIsTidyText(text)) return { kind: 'notice', from: null, label: 'Tidying its memory', tidy: true };
       if (text.startsWith('[Resumed after compression, from the hub]')) return { kind: 'notice', from: null, label: 'Back after tidying its memory' };
       if (text.startsWith('[Delivery turn started by the hub')) return { kind: 'notice', from: null, label: 'Consultation replies delivered' };
       m = /^\[Queued consultation reply from agent "([^"\n]*)"/.exec(text);
@@ -12852,6 +12873,32 @@
       }
       return kindsInfoLabel || '';
     }
+    // A finished memory tidying in history: the hub's prompt and the agent's reply (assisted mode: its several prompts and replies) are
+    // ONE quiet line, "✓ Memory tidied" ("…, fresh session started" when the resume prompt follows), as the live banner reads at its end.
+    // null while the run is still going (no reply yet, or a reply in progress): the live banner covers that.
+    // → { indexes, held (indexes of held outside messages saved inside the run), end (the index after the run), reset, text }
+    function autoTidyRun(history, i) {
+      const n = Array.isArray(history) ? history.length : 0;
+      const first = history && history[i];
+      const fi = first ? autoInfoOf(first) : null;
+      if (!fi || fi.tidy !== true) return null;
+      const indexes = [i], held = [];
+      let j = i + 1, replied = false, running = false;
+      for (; j < n; j++) {
+        const x = history[j];
+        if (!x) break;
+        if (x.inProgress) { running = true; continue; }
+        // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
+        if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
+        if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
+        if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoInfoOf(x); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
+        break;
+      }
+      if (running || !replied) return null;
+      const next = history[j];
+      const reset = !!next && next.role === 'user' && typeof next.content === 'string' && next.content.trimStart().startsWith('[Resumed after compression, from the hub]');
+      return { indexes, held, end: j, reset, text: reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied' };
+    }
     function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {}) {
       const items = [];
       const n = Array.isArray(history) ? history.length : 0;
@@ -12861,6 +12908,10 @@
         if (!e || e.inProgress) { i++; continue; }
         const info = autoInfoOf(e);
         if (!info) { items.push({ type: 'entry', index: i }); i++; continue; }
+        if (info.tidy === true) {
+          const t = autoTidyRun(history, i);
+          if (t) { items.push({ type: 'tidy', indexes: t.indexes, text: t.text, reset: t.reset, ts: e.ts }); for (const h of t.held) items.push({ type: 'entry', index: h }); i = t.end; continue; }
+        }
         let last = info, lastWork = autoWorkOf(e), firstTs = e.ts, hasAsst = false;
         const indexes = [i];
         let j = i + 1;
@@ -12999,6 +13050,19 @@
       const a = Date.parse(ts), b = Date.parse(startedAt);
       return !isNaN(a) && !isNaN(b) && Math.abs(a - b) <= 10 * 60 * 1000;
     }
+    function foldIsTidyOrigin(origin) { return !!origin && origin.kind === 'task' && origin.label === 'context compression'; }
+    // A memory tidying reads as the start banner, then "✓ Memory tidied" (as after a reload): its card, with the prompt and reply, stays out of sight.
+    function foldHideTidy(card, info) { if (info && info.tidy === true && card && card.wrap) card.wrap.classList.add('chat-view-hidden'); }
+    // A finished memory tidying: its prompt and reply are kept in chat.messages (not drawn) and ONE green line stands in their place,
+    // the same "✓ Memory tidied" the live banner turns into (settleCompactionNotice).
+    function foldRenderHistoryTidy(draw, t, parent) {
+      for (const k of t.indexes) draw(k, { notice: false, show: false });
+      const line = document.createElement('div');
+      line.className = 'system-notice notice-complete';
+      line.textContent = t.text;
+      parent.appendChild(line);
+      return line;
+    }
     function foldRenderHistoryStack(draw, s, panel, remember = null) {
       const wrap = document.createElement('div');
       wrap.className = 'auto-stack';
@@ -13043,6 +13107,13 @@
       return `⚡ ${hubOriginLabel(origin)} — ${hubTurnTime(ts)}`;
     }
 
+    // The small label above an outside (API / mail-watcher) message that was held while the agent tidied its memory and went in with its next
+    // turn: "⚡ operator message — Sat, Nov 28, 1:12 PM". A quiet grey note, like "sent from another device".
+    function heldInterjectionNotice(view, ts) {
+      const d = ts ? new Date(ts) : new Date();
+      return `⚡ ${view && view.label ? view.label : 'operator message'}${isNaN(d) ? '' : ` — ${d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}`;
+    }
+
     function hubTurnTime(ts) {
       const d = ts ? new Date(ts) : new Date();
       if (isNaN(d)) return 'your Maestro woke this agent';
@@ -13080,7 +13151,7 @@
       // Main view: a hub-started turn is still followed (its card), but hidden unless its reply is marked for the owner.
       // (Build Team, Set up teams and Optimize team are the exception: the person pressed them, so their card and reply stay in view.)
       const hubMain = chatViewGet(localStorage) === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team';
-      const autoKind = foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : null;
+      const autoKind = foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : foldIsTidyOrigin(ev.origin) ? autoKindOfOrigin(ev.origin) : null;   // a memory tidying is always a (hidden) card, whatever the fold setting
       if (autoKind) {
         const info = autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' });
         if (info) {
@@ -13099,6 +13170,8 @@
             card = foldBuildCard(panel, { kind: info.kind, label: info.label, ts: Date.now(), firstLine: 'working…', ...reportBits });
             if (hubMain) { card.wrap.classList.add('chat-view-hidden'); card.hiddenMsgs = []; }
           }
+          // A memory tidying reads as the start banner, then "✓ Memory tidied" (as after a reload): its prompt and reply stay out of sight.
+          foldHideTidy(card, info);
           chat.lastAutoCard = null;
           if (hubMain && !dup) soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId);   // the quiet line at the end of the chat counts it
           // The card now shows this turn live: the waiting bubble of a re-attach would be a second copy of the reply.
@@ -13616,7 +13689,8 @@
       const chat = findSoloChat(ev.agent);
       if (!chat) return;
       const who = chat.display || capName(ev.agent);
-      chat.compactionNotice = appendSystemNotice(chat.id, `⚙ ${who} is tidying its memory${ev.mode === 'dry' ? ' (notes only)' : ''}…`, 'working');
+      chat.compactionStartedAt = Date.now();   // messages held from here on are drawn when the tidying ends (compactionDrawHeld)
+      chat.compactionNotice = appendSystemNotice(chat.id, `⚙ ${who} is tidying its memory…`, 'working');
       if (chat.compactionNotice) chat.compactionNotice.dataset.compaction = 'run';   // marks the start banner so the end can find it again
       if (chat.compaction) { chat.compaction.running = true; renderCompactionLine(chat.id, chat.compaction); }
     }
@@ -13647,7 +13721,33 @@
       if (ev.busy) settleCompactionNotice(chat, `⏸ memory tidying postponed: ${ev.error || 'the agent stayed busy'}`, 'working');   // not a failure: it runs again after a later turn
       else if (ev.ok === false || ev.error) settleCompactionNotice(chat, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`, 'failed');
       else settleCompactionNotice(chat, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied', 'complete');
+      if (!ev.busy && ev.ok !== false && !ev.error) compactionDrawHeld(chat);
       compactionRefresh(chat.id);
+    }
+    // Outside (API / mail-watcher) messages that arrived while the agent tidied are held and go in with its next turn. The hub saved each one in
+    // the history when it arrived and sends no event for it, so when the tidying ends the page reads the newest history and draws the ones it has
+    // not drawn yet: a plain user message under a small label, as a reload shows it (never "[Interjection]").
+    async function compactionDrawHeld(chat) {
+      let list;
+      try {
+        const r = await fetch(`/api/history/${encodeURIComponent(chat.agent)}?view=all&limit=30`, { credentials: 'include', signal: AbortSignal.timeout(8000) });
+        if (!r.ok) return;
+        list = (await r.json()).history || [];
+      } catch { return; }
+      const since = chat.compactionStartedAt || Date.now() - 30 * 60 * 1000;
+      for (const m of list) {
+        const held = interjectionHeld(m);
+        const id = held && m.interjection.id ? String(m.interjection.id) : '';
+        if (!id || !(Date.parse(m.ts) >= since - 2000)) continue;
+        if (!chats[chat.id]) return;   // closed meanwhile
+        const seen = chat.heldDrawn || (chat.heldDrawn = new Set());
+        if (seen.has(id)) continue;
+        seen.add(id);
+        appendSystemNotice(chat.id, heldInterjectionNotice(held, m.ts));
+        chat.messages.push({ role: 'user', content: m.content });
+        const hid = appendMessage(chat.id, 'user', held.text);
+        setMessageTime(document.getElementById(hid), msgTimeLabel(Date.parse(m.ts) || Date.now()));
+      }
     }
 
     let hubEventSource = null;
@@ -14852,6 +14952,14 @@
       const m = /^\[([^\]\n]*)\]: ?([\s\S]*)$/.exec(entry.content);
       const emergency = entry.interjection.priority === 'emergency' || (!!m && /^EMERGENCY/i.test(m[1]));
       return { text: m ? m[2] : entry.content, emergency };
+    }
+    // A held message: an outside (API / mail-watcher) interjection that arrived while the agent was tidying its memory and went in with its next
+    // turn (its saved mark says transport 'after-compression'). The pages draw it as a plain user message under a small label, never the bracketed
+    // "[Interjection]" text. null for any other entry.
+    function interjectionHeld(entry) {
+      const v = interjectionView(entry);
+      if (!v || entry.interjection.transport !== 'after-compression') return null;
+      return { text: v.text, emergency: v.emergency, label: v.emergency ? 'operator message (emergency)' : 'operator message' };
     }
     // ── interjection helpers (end) ──
     // A saved picture file as the page loads it: /api/image/<base64(path)> (serveImage allows data/uploads).
@@ -23345,6 +23453,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const container = document.getElementById(`messages-${chatId}`);
       if (!container) return;
       const div = document.createElement('div');
+      // "sent from another device" (hubTurnNotice) is a quiet grey note, not an amber bar
+      if (!variant && typeof text === 'string' && /^⚡ (sent from another device|operator message)/.test(text)) variant = 'note';   // (and the small label of a held outside message)
       div.className = 'system-notice' + (variant ? ` notice-${variant}` : '');
       // Tiger team notices use simple HTML formatting (escape first, then apply bold/br)
       if (variant === 'tiger-team') {

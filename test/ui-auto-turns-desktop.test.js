@@ -36,7 +36,10 @@ test('history: folding on goes through autoGroupHistory; entries, cards and stac
   assert.match(loop, /item\.type === 'entry'/);
   assert.match(loop, /item\.type === 'card'/);
   assert.match(loop, /foldRenderHistoryStack\(/);
-  assert.match(loop, /history\.entries\(\)/, 'folding off keeps every entry in full');
+  // tidy-followups: the loop is an index loop now so a finished memory tidying (its prompt and reply) can be drawn as ONE line (autoTidyRun);
+  // every other entry is still drawn in full by draw(i).
+  assert.match(loop, /autoTidyRun\(history, i\)/);
+  assert.match(loop, /\n\s*draw\(i\);/, 'folding off keeps every entry in full');
   assert.match(app, /document\.getElementById\(`messages-\$\{chatId\}`\);\s*if \(panel && !keepScroll\) setTimeout\(\(\) => panel\.scrollTop = panel\.scrollHeight, 100\)/, 'still lands at the bottom');
 });
 
@@ -198,7 +201,8 @@ test('the remembered card carries the prompt time', () => {
 test('chat.messages never holds an inProgress entry, so onHubTurnStart `last` is a saved entry', () => {
   const load = block(app, 'for (const msg of history) {', 'const draw = (i,');
   assert.match(load, /if \(msg\.inProgress\) \{[^}]*\}[^}]*\}?\s*continue;\s*\}/);
-  assert.match(app, /for \(const \[i, msg\] of history\.entries\(\)\) \{\s*if \(!msg\.inProgress\) draw\(i\);/);
+  // tidy-followups: the folding-off loop is an index loop (a finished memory tidying is one line); it still skips inProgress entries
+  assert.match(app, /for \(let i = 0; i < history\.length; i\+\+\) \{\s*if \(history\[i\]\.inProgress\) continue;/);
   assert.match(block(app, 'async function onHubTurnStart(', 'function onHubTurnDelta('), /never holds an inProgress entry/);
 });
 

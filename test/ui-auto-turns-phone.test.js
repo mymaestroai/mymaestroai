@@ -33,7 +33,8 @@ test('renderHistory groups with autoGroupHistory when folding is on, and draws c
   assert.match(rh, /renderEntry\(chatHistory\[it\.index\], times\[it\.index\]\)/);
   assert.match(rh, /renderAutoCard\(it, times\)/);
   assert.match(rh, /renderAutoStack\(it, times\)/);
-  assert.match(rh, /for \(let i = start; i < chatHistory\.length; i\+\+\) renderEntry\(chatHistory\[i\], times\[i\]\)/, 'folding off renders every entry as before');
+  // tidy-followups: a block loop now (a finished memory tidying is one note, via autoTidyRun); every other entry is rendered as before
+  assert.match(rh, /for \(let i = start; i < chatHistory\.length; i\+\+\) \{[\s\S]*?autoTidyRun\(chatHistory, i\)[\s\S]*?renderEntry\(chatHistory\[i\], times\[i\]\);/, 'folding off renders every entry as before');
 });
 
 test('cards: header button with kind class, closed body, open entries after it under a "from" line', () => {

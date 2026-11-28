@@ -270,7 +270,8 @@ test('busy card: wired to turn_start (origin kept per agent), turn_end (cleared)
   const start = src.slice(src.indexOf('async function onHubTurnStart('), src.indexOf('function onHubTurnDelta('));
   assert.match(start, /busyRun\[ev\.agent\] = \{ turnId: ev\.turnId, origin: ev\.origin, since: Date\.parse\(ev\.startedAt\) \|\| Date\.now\(\), own: !chatViewIsHubOrigin\(ev\.origin\) \};/);
   assert.match(start, /busyCardKeepLast\([^)]*\)\);\s*busyCardRefresh\(chat\);/);
-  const end = src.slice(src.indexOf('function onHubTurnEnd('), src.indexOf('Context compression'));
+  // tidy-followups: the page's auto-turn helpers now carry the words "Context compression" earlier in the file (the tidying prompt's marker), so the end is the section heading
+  const end = src.slice(src.indexOf('function onHubTurnEnd('), src.indexOf('Context compression (agent-authored'));
   assert.match(end, /delete busyRun\[ev\.agent\];\s*\{ const c = findSoloChat\(ev\.agent\); if \(c\) busyCardRefresh\(c\); \}/);
   assert.match(extract('setAgentLive'), /busyCardRefresh\(c\)/);
   assert.match(extract('appendMessage'), /busyCardKeepLast\(container\)/);

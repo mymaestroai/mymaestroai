@@ -51,7 +51,7 @@ function deskTurnStart(ev) {
   const { api, ctx } = load(APP, ['savedImageUrls', 'onHubTurnStart'], {
     activeTurnStart() {}, openTurns: {}, busyRun: {}, chatViewIsHubOrigin: () => false, hubTurns: {}, setAgentLive() {}, hubOriginLabel: () => 'Another device',
     findSoloChat: () => chat, AGENTS: [], chats: { c1: chat }, foldSamePrompt: () => false, chatViewGet: () => 'all',
-    localStorage: {}, foldAutoOn: () => false, autoKindOfOrigin: () => null,
+    localStorage: {}, foldAutoOn: () => false, autoKindOfOrigin: () => null, foldIsTidyOrigin: () => false, foldHideTidy() {},   // tidy-followups: the two helpers onHubTurnStart asks
     appendMessage: (cid, role) => `m${++n}-${role}`, setMessageTime() {}, msgTimeLabel: () => 't', appendSystemNotice() {}, hubTurnTime: () => 't', hubTurnNotice: () => 'n',
     hubTurnCards: {}, hubForOwnerPending: {}, busyCardKeepLast() {}, busyCardRefresh() {}, catchUpTurn() {}, setStatus() {}, markTabUnread() {},
     turnTrack: () => ({ items: new Map() }), turnActivityApply() {}, paintTurn() {},

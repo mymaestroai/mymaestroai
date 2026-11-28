@@ -180,6 +180,7 @@ test('phone: history entries with images draw them in the bubble (an interjectio
   const calls = [];
   const { api } = load(MOBILE, ['savedImageUrls', 'renderEntry'], {
     interjectionView: (m) => (m.interjection ? { text: 'words', emergency: false } : null),
+    interjectionHeld: () => null, heldInterjectionNote: () => '', heldDrawn: new Set(),   // tidy-followups: renderEntry asks whether it is a held message
     addUserBubble: (t, imgs) => { calls.push([t, imgs]); return {}; }, setBubbleTime() {}, addNote: () => ({ classList: { add() {} } }), originLabel: () => '', timeLabel: () => '',
   });
   api.renderEntry({ role: 'user', content: 'see', images: ['/d/u/a.png'] }, '');

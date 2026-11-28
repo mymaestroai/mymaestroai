@@ -1412,6 +1412,15 @@
       color: var(--auto-time-text);
       font-weight: 400;
     }
+    /* a quiet grey note ("sent from another device"): muted text, no amber background or border */
+    .system-notice.notice-note {
+      background: transparent;
+      border: 0;
+      color: var(--auto-time-text);
+      font-weight: 400;
+      padding: 2px 16px;
+      margin: 6px 0;
+    }
     /* A line that has done its job folds away, then leaves (lib/ui-retire.js retireSoon) */
     .retiring {
       opacity: 0;
