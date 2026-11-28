@@ -16,6 +16,14 @@ const CLAUDE_URL = 'https://registry.npmjs.org/@anthropic-ai%2fclaude-agent-sdk'
 const SWAP_URL = 'https://api.github.com/repos/mostlygeek/llama-swap/releases/latest';
 const CPP_URL = 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest';
 
+// The quiet-hub and Claude client dependencies, injected in every watch built here: a check otherwise reads this install's own
+// data/ (settings.json, agents) and loads the real client staging. 'off' keeps the automatic restart out of these tests.
+const QUIET_DEPS = {
+  activeAgents: () => [], researchBusy: () => false, signInBusy: () => false, restartBlocked: () => false,
+  clientUpdateRestart: () => 'off', publish: () => {},
+  clientStaging: { readReady: () => null, stageClient: async () => ({ ok: false, skipped: true }) },
+};
+
 function make(over = {}) {
   const calls = { fetched: [], updates: [], timers: [], discovers: 0, recovers: 0 };
   const docs = over.docs || {
@@ -42,6 +50,7 @@ function make(over = {}) {
     claudeInstalled: () => (over.claude === undefined ? '1.0.0' : over.claude),
     claudeOffered: () => over.offered || null,
     localStatus: async () => over.local || null,
+    ...QUIET_DEPS,
     setTimer: (fn, ms) => { const t = { fn, ms, unref() {} }; calls.timers.push(t); return t; },
     clearTimer: (t) => { t.cleared = true; },
     log: () => {},
@@ -261,11 +270,11 @@ test('state is saved (mode 600), kept across instances, and an unreadable file i
   assert.equal(byId(c.w.items(), 'codex').latest, '0.170.0');
 });
 
-test('start schedules the first check at 10 minutes then every 24 hours; stop clears', async () => {
+test('start schedules the first check at 60 s (Claude client never checked; 10 minutes once it was) then every 24 hours; stop clears', async () => {
   const { w, calls } = make({ setting: { codex: 'notify' } });
   w.start();
   assert.equal(calls.timers.length, 1);
-  assert.equal(calls.timers[0].ms, 10 * 60 * 1000);
+  assert.equal(calls.timers[0].ms, 60 * 1000);
   calls.timers[0].fn();
   await new Promise(r => setImmediate(r));
   assert.equal(calls.timers[1].ms, 24 * 3600 * 1000);
@@ -280,6 +289,7 @@ test('lead: an asynchronous Claude client lookup reaches the item; llama.cpp is 
   const now = Date.parse('2026-11-19T12:00:00Z');
   const doc = { time: { '0.3.322': '2026-10-01T00:00:00Z', '0.3.330': '2026-11-10T00:00:00Z' } };
   const w = createComponentWatch({
+    ...QUIET_DEPS,
     stateFile: path.join(dir, 'cw.json'), now: () => now, fetchJson: async () => doc,
     setting: () => ({ codex: 'off' }), codexInstalled: () => null,
     claudeInstalled: () => '0.3.322', claudeOffered: () => Promise.resolve('0.3.330'),
@@ -393,7 +403,7 @@ test('B2: start runs one recovery before the first check timer and logs a recove
   await new Promise(r => setImmediate(r));
   assert.equal(calls.recovers, 1);
   assert.equal(calls.timers.length, 1);
-  assert.equal(calls.timers[0].ms, 10 * 60 * 1000);
+  assert.equal(calls.timers[0].ms, 60 * 1000);   // a state that never checked the Claude client: the first check is soon
   assert.ok(logs.some(m => /put back|recovered/i.test(m)));
   w2.stop(); w.stop();
 });
@@ -407,6 +417,7 @@ test('r4: an update only starts from a check that reached the registry; a check 
   const doc = { time: { '0.156.1': '2026-10-01T00:00:00Z', '0.170.0': '2026-11-10T00:00:00Z' } };
   let online = true; let updates = 0;
   const w = createComponentWatch({
+    ...QUIET_DEPS,
     stateFile: path.join(dir, 'cw.json'), now: () => now, fetchJson: async () => (online ? doc : null),
     setting: () => ({ codex: 'auto' }), codexInstalled: () => '0.156.1', codexManaged: () => true, codexInUse: () => false,
     updateCodex: async () => { updates++; return { ok: false, from: '0.156.1', to: null, error: 'npm failed' }; },
@@ -443,6 +454,7 @@ test('r5: Update Codex now needs a check that reached the registry, and waits fo
   const doc = { time: { '0.156.1': '2026-10-01T00:00:00Z', '0.170.0': '2026-11-10T00:00:00Z' } };
   let online = true; let updates = 0;
   const w = createComponentWatch({
+    ...QUIET_DEPS,
     stateFile: path.join(dir, 'cw.json'), now: () => now, fetchJson: async () => (online ? doc : null),
     setting: () => ({ codex: 'notify' }), codexInstalled: () => '0.156.1', codexManaged: () => true, codexInUse: () => false,
     updateCodex: async () => { updates++; return { ok: true, from: '0.156.1', to: '0.170.0' }; },

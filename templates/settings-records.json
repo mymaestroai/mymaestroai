@@ -1,5 +1,5 @@
 {
-  "version": "1d20a64fc90aca0224a61d359d9bc7784fb914e3",
+  "version": "8aa191dc7eceb840943ad26ee7fcdfddbfc0aafd",
   "records": [
     {
       "id": "OPT-0001",
@@ -21315,9 +21315,9 @@
     {
       "id": "OPT-0690",
       "kind": "setting",
-      "name": "Set up new or restore",
+      "name": "Restore from a backup at setup",
       "labels": [
-        "Set up a new My Maestro"
+        "Restore from a backup instead"
       ],
       "what": "On first run, chooses between setting up a new Maestro or restoring one from a backup.",
       "when": "Choose Set up new on a first install. Choose Restore if you have a backup from another computer.",
@@ -21343,7 +21343,7 @@
       "anchors": [
         {
           "surface": "welcome",
-          "selector": "#start-new"
+          "selector": "#start-restore"
         }
       ],
       "facts": "welcome.html:120 (audit; not re-read). Not confirmed beyond audit text."

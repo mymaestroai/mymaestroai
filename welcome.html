@@ -62,6 +62,21 @@
   .cmd { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
   .cmd code { flex: 1; font-family: ui-monospace, Menlo, monospace; font-size: 13px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; overflow-x: auto; white-space: nowrap; }
   .cmd button { flex: none; }
+  .so-start { margin-top: 6px; } .so-flow { margin-top: 12px; } .so-flow[hidden], #c-linkbox[hidden], #g-linkbox[hidden] { display: none; }
+  .so-status { font-size: 14px; color: var(--text-dim); } .so-step { margin: 10px 0 6px; font-size: 14px; }
+  .so-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .so-main { flex: 1; min-width: 200px; }
+  .so-link { display: inline-block; padding: 12px 18px; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: 16px; font-weight: 600; text-decoration: none; }
+  .so-qr { text-align: center; } .so-qr .box { background: #fff; border-radius: 8px; padding: 6px; line-height: 0; display: inline-block; } .so-qr .box:empty { display: none; }
+  .so-code { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .so-code input { flex: 1; min-width: 160px; }
+  .so-usercode { font-family: ui-monospace, Menlo, monospace; font-size: 26px; font-weight: 700; letter-spacing: 3px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); }
+  .so-hand { margin-top: 14px; font-size: 13px; color: var(--text-dim); } .so-hand summary { cursor: pointer; }
+  .so-flow [hidden] { display: none; }
+  .body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }
+  ol.so-steps { margin: 8px 0 8px 22px; padding: 0; font-size: 15px; } ol.so-steps li { margin: 8px 0; }
+  .so-big { display: block; width: 100%; padding: 16px 18px; font-size: 18px; margin: 10px 0; }
+  .so-other { margin-top: 12px; font-size: 13px; color: var(--text-dim); } .so-other summary { cursor: pointer; } .so-other .so-row { margin-top: 8px; }
+  @media (max-width: 600px) { .so-link { display: block; text-align: center; width: 100%; } .so-main { min-width: 100%; } .so-qr { width: 100%; } .so-qr .box svg { width: 160px; height: 160px; } .so-usercode { font-size: 22px; } }
   .engines label.engine { display: flex; gap: 10px; align-items: center; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; color: var(--text); cursor: pointer; }
   .reply { margin-top: 14px; padding: 14px 16px; border-radius: 10px; background: var(--bg-soft); border: 1px solid var(--border); white-space: pre-wrap; font-size: 14px; }
   .reply .who { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
@@ -103,13 +118,15 @@
   @media (max-width: 480px) { .choices { grid-template-columns: 1fr; } }
   input[type="file"] { width: 100%; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text-dim); font-size: 14px; }
   ul.notes { margin: 10px 0 0 18px; font-size: 13px; color: var(--text-dim); } ul.notes li { margin: 5px 0; }
+  /* the update bar: one slim line at the very top, never over the page's inputs */
+  #hub-update-bar { position: fixed; top: env(safe-area-inset-top, 0px); left: 50%; transform: translateX(-50%); z-index: 100000; max-width: calc(100% - 16px); padding: 5px 16px; border: 1px solid var(--border-strong); border-top: 0; border-radius: 0 0 10px 10px; background: var(--bg-card); color: var(--text); font-size: 13px; line-height: 1.3; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,.25); pointer-events: none; }
 </style>
 </head>
 <body>
 <div class="card">
   <div class="brand"><div class="logo">🧠</div><h1>My Maestro AI</h1></div>
   <div class="steps" id="steps" hidden><span data-s="1">1 · Your account</span><span data-s="2">2 · Your AI</span><span data-s="3">3 · Meet Maestro</span></div>
-  <p class="resume" id="resume" hidden>Bookmark this page. If it gets closed or replaced, open <b class="origin">your Maestro's address</b> again, or the <b>My Maestro AI</b> shortcut on your Desktop: setup continues where you left off.</p>
+  <p class="resume" id="resume" hidden>If this page gets closed, open the <b>My Maestro AI</b> shortcut on your Desktop, or go to <b class="origin">your Maestro's address</b> again. Setup carries on where you left off.</p>
   <div id="loading" class="sub"><span class="spin"></span>Loading…</div>
 
   <!-- No setup code -->
@@ -123,15 +140,7 @@
     <div class="msg" id="code-msg"></div>
   </section>
 
-  <!-- A new setup, or a backup brought back (lib/backup; only while no account exists) -->
-  <section id="s-start">
-    <h2>Welcome to My Maestro AI</h2>
-    <p class="sub">Start fresh, or bring back a setup you backed up.</p>
-    <div class="choices">
-      <button class="choice" id="start-new"><span class="t">Set up a new My Maestro</span><span class="d">Create your account, connect an AI and meet Maestro.</span></button>
-      <button class="choice" id="start-restore"><span class="t">Restore from a backup</span><span class="d">Everything comes back: accounts, agents, chats, files and keys.</span></button>
-    </div>
-  </section>
+  <!-- A backup brought back (lib/backup; only while no account exists): reached from the small link under the account form -->
   <section id="s-restore">
     <h2>Restore from a backup</h2>
     <p class="sub">Choose the backup file (my-maestro-ai-….age) from this computer, an external disk, or a cloud folder (iCloud Drive, Google Drive, Dropbox: download it to this computer first if it isn't synced here).</p>
@@ -180,6 +189,7 @@
       <button class="primary" type="submit">Create account</button>
     </form>
     <div class="msg" id="account-msg"></div>
+    <p class="hint" style="margin-top:14px"><a href="#" class="link" id="start-restore">Restore from a backup instead</a></p>
   </section>
 
   <!-- Step 1b: two-factor -->
@@ -222,28 +232,95 @@
       <div class="option" id="o-claude">
         <button class="head" type="button"><span><span class="t">A Claude subscription</span><span class="d">Uses your Claude Pro or Max plan. No per-message charges.</span></span><span class="tag">Recommended</span></button>
         <div class="body">
-          <ol class="how">
-            <li>Install Claude Code on this computer:
-              <div class="cmd"><code>curl -fsSL https://claude.ai/install.sh | bash</code><button class="secondary" data-copy="curl -fsSL https://claude.ai/install.sh | bash">Copy</button></div></li>
-            <li>Open a <b>new</b> terminal window, type <code>claude</code> and press Enter. Choose your Claude account, sign in in the browser, then type <code>/exit</code>.</li>
-            <li>Press Check. My Maestro AI asks Claude a one-word question to confirm it works.</li>
-          </ol>
-          <p class="hint" style="margin:0 0 10px">Claude's sign-in opens in your browser and may take over this page. That's fine: once Claude says you're signed in, press <b>Back</b> or open <b class="origin">your Maestro's address</b> again. This page continues at this step and checks Claude by itself.</p>
-          <button class="secondary" id="claude-check">Check</button>
+          <p class="hint so-lead" style="margin:0 0 4px">Press the button and sign in. That is all.</p>
+          <button class="primary so-start" id="c-start" type="button">Sign in with Claude</button>
           <div class="msg" id="claude-msg"></div>
+          <div class="so-flow" id="c-flow" hidden>
+            <div id="c-blocked" hidden>
+              <p class="so-step">Your browser did not open the sign-in window by itself.</p>
+              <button class="primary so-big" id="c-open" type="button">Open the sign-in window</button>
+            </div>
+            <ol class="so-steps" id="c-steps">
+              <li>In the window that opens, sign in with your Claude account (the one with your Pro or Max plan).</li>
+              <li>Press the orange "Authorize" button.</li>
+              <li>The window closes by itself and this page carries on.<span class="so-kiosk" hidden> If it does not, press Back to My Maestro.</span></li>
+            </ol>
+            <p class="so-status" id="c-status"></p>
+            <div id="c-linkbox" hidden>
+              <ol class="so-steps">
+                <li>In the sign-in window, press the Copy button next to the code.</li>
+                <li>Come back to this page.</li>
+                <li>Press and hold in the box below (or click it) and choose Paste.</li>
+                <li>Press the blue Finish button.</li>
+              </ol>
+              <div class="so-code"><input type="text" id="c-code" autocomplete="off" spellcheck="false" aria-label="The code Claude shows"><button class="primary" id="c-finish" type="button">Finish</button></div>
+            </div>
+            <details class="so-other" id="c-other" hidden><summary>The sign-in window didn't work, or you're on another computer?</summary>
+              <p class="so-step">Claude can give you a code to paste here instead of finishing by itself.</p>
+              <button class="secondary" id="c-usecode" type="button">Use a code instead</button>
+              <div class="so-row" id="c-otherrow" hidden>
+                <div class="so-main"><p class="so-step"><a class="so-link" id="c-link" target="_blank" rel="noopener">Open Claude's sign-in</a></p></div>
+                <div class="so-qr"><div class="box" id="c-qr"></div><div class="hint">Or scan this with your phone</div></div>
+              </div>
+            </details>
+            <div class="row"><button class="secondary" id="c-retry" type="button" hidden>Try again</button><button class="link" id="c-cancel" type="button">Cancel</button></div>
+          </div>
+          <details class="so-hand"><summary>For experts: use a terminal</summary>
+            <ol class="how">
+              <li>Install Claude Code on this computer:
+                <div class="cmd"><code>curl -fsSL https://claude.ai/install.sh | bash</code><button class="secondary" data-copy="curl -fsSL https://claude.ai/install.sh | bash">Copy</button></div></li>
+              <li>Open a <b>new</b> terminal window, type <code>claude</code> and press Enter. Choose your Claude account, sign in in the browser, then type <code>/exit</code>.</li>
+              <li>Press Check. My Maestro AI asks Claude a one-word question to confirm it works.</li>
+            </ol>
+            <button class="secondary" id="claude-check">Check</button>
+          </details>
         </div>
       </div>
       <div class="option" id="o-chatgpt">
         <button class="head" type="button"><span><span class="t">A ChatGPT subscription</span><span class="d">Uses your paid ChatGPT plan through OpenAI's Codex. No per-message charges.</span></span></button>
         <div class="body">
-          <ol class="how">
-            <li>Open a <b>new</b> terminal window on this computer and run:
-              <div class="cmd"><code>mymaestro connect chatgpt</code><button class="secondary" data-copy="mymaestro connect chatgpt">Copy</button></div></li>
-            <li>It installs Codex, then asks you to sign in to ChatGPT in your browser.</li>
-            <li>Press Check. My Maestro AI asks ChatGPT a one-word question to confirm it works.</li>
-          </ol>
-          <button class="secondary" id="chatgpt-check">Check</button>
+          <p class="hint so-lead" style="margin:0 0 4px">Press the button and sign in. That is all.</p>
+          <button class="primary so-start" id="g-start" type="button">Sign in with ChatGPT</button>
           <div class="msg" id="chatgpt-msg"></div>
+          <div class="so-flow" id="g-flow" hidden>
+            <div id="g-blocked" hidden>
+              <p class="so-step">Your browser did not open the sign-in window by itself.</p>
+              <button class="primary so-big" id="g-open" type="button">Open the sign-in window</button>
+            </div>
+            <ol class="so-steps" id="g-steps">
+              <li>In the window that opens, sign in with your ChatGPT account (the one with your paid plan).</li>
+              <li>Press the button that allows access.</li>
+              <li>The window closes by itself and this page carries on.<span class="so-kiosk" hidden> If it does not, press Back to My Maestro.</span></li>
+            </ol>
+            <p class="so-status" id="g-status"></p>
+            <div id="g-linkbox" hidden>
+              <div class="so-code"><span class="so-usercode" id="g-usercode"></span><button class="primary" id="g-copy" type="button">Copy</button></div>
+              <ol class="so-steps">
+                <li>Press Copy.</li>
+                <li>In the sign-in window, click in the code box and paste.</li>
+                <li>Press Continue.</li>
+              </ol>
+              <p class="hint">This page carries on by itself once you approve.</p>
+            </div>
+            <details class="so-other" id="g-other" hidden><summary>The sign-in window didn't work, or you're on another computer?</summary>
+              <p class="so-step">ChatGPT can give you a short code to type into its sign-in page instead.</p>
+              <button class="secondary" id="g-usecode" type="button">Use a code instead</button>
+              <div class="so-row" id="g-otherrow" hidden>
+                <div class="so-main"><p class="so-step"><a class="so-link" id="g-link" target="_blank" rel="noopener">Open ChatGPT's sign-in</a></p></div>
+                <div class="so-qr"><div class="box" id="g-qr"></div><div class="hint">Or scan this with your phone</div></div>
+              </div>
+            </details>
+            <div class="row"><button class="secondary" id="g-retry" type="button" hidden>Try again</button><button class="link" id="g-cancel" type="button">Cancel</button></div>
+          </div>
+          <details class="so-hand"><summary>For experts: use a terminal</summary>
+            <ol class="how">
+              <li>Open a <b>new</b> terminal window on this computer and run:
+                <div class="cmd"><code>mymaestro connect chatgpt</code><button class="secondary" data-copy="mymaestro connect chatgpt">Copy</button></div></li>
+              <li>It installs Codex, then asks you to sign in to ChatGPT in your browser.</li>
+              <li>Press Check. My Maestro AI asks ChatGPT a one-word question to confirm it works.</li>
+            </ol>
+            <button class="secondary" id="chatgpt-check">Check</button>
+          </details>
         </div>
       </div>
       <div class="option" id="o-key">
@@ -332,17 +409,79 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
+  // The setup code arrives in the link (the installer and the kiosk open it): read it once, keep it for this tab only
+  // (sessionStorage, so a reload still works) and take it out of the address bar at once, so it never shows.
   let setupCode = params.get('token') || '';
+  try { if (setupCode) sessionStorage.setItem('mm-setup-code', setupCode); else setupCode = sessionStorage.getItem('mm-setup-code') || ''; } catch { /* storage off: the in-memory code still works */ }
+  if (params.has('token')) { params.delete('token'); const q = params.toString(); history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash); }
   let state = null;
   let chosenModel = '';
 
   async function api(method, url, body) {
     const init = { method, credentials: 'include', headers: url.startsWith('/api/welcome/restore/') ? { 'X-Setup-Token': setupCode } : {} };
     if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
-    let r; try { r = await fetch(url, init); } catch (e) { return { status: 0, body: { error: 'Could not reach My Maestro AI. Is it still running?' } }; }
+    let r; try { r = await fetch(url, init); } catch (e) {
+      // The server went away on a setup call: most likely it is restarting for an update (before an account exists there is no event stream).
+      if (RESTART_URLS.test(url)) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(true); }
+      return { status: 0, body: { error: 'Could not reach My Maestro AI. Is it still running?' } };
+    }
     let j = {}; try { j = await r.json(); } catch { /* not JSON */ }
+    // 503 { restarting: true, error }: the server refuses new work while it restarts. The caller shows j.error and keeps what the person typed.
+    if (r.status === 503 && j && j.restarting === true) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
     return { status: r.status, body: j };
   }
+  const RESTART_URLS = /^\/api\/(welcome|claude-signin|codex-signin)(\/|\?|$)/;
+  // ── The update bar (same words as the other pages): the hub updates a client by itself ("hub_update") ──
+  // This page never reloads for it, so nothing typed here is lost: after "restarting" the bar waits (GET /api/health every
+  // 3 s) for a NEW boot id and then goes. Before an account exists the event stream may refuse this page; it is tried again later.
+  const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.' };
+  let hubUpdateBarEl = null, hubUpdatePoll = null, hubBoot = null;
+  function hubUpdateShow(text) {
+    if (!hubUpdateBarEl) {
+      hubUpdateBarEl = document.createElement('div');
+      hubUpdateBarEl.id = 'hub-update-bar';
+      hubUpdateBarEl.setAttribute('role', 'status');
+      hubUpdateBarEl.setAttribute('aria-live', 'polite');
+      document.body.prepend(hubUpdateBarEl);
+    }
+    hubUpdateBarEl.textContent = text;
+  }
+  function hubUpdateHide() {
+    if (hubUpdatePoll) { clearInterval(hubUpdatePoll); hubUpdatePoll = null; }
+    if (hubUpdateBarEl) { hubUpdateBarEl.remove(); hubUpdateBarEl = null; }
+  }
+  function hubUpdateWaitForBoot(alreadyDown) {
+    if (hubUpdatePoll) return;
+    let before = hubBoot, sawDown = alreadyDown === true;   // a network error on a request already saw the server down
+    if (alreadyDown === true) before = null;
+    const startedAt = Date.now();
+    if (!before) fetch('/api/health', { credentials: 'include', cache: 'no-store' }).then(r => r.json()).then(h => { if (!before && !sawDown && h && h.bootId) before = h.bootId; }).catch(() => {});
+    hubUpdatePoll = setInterval(async () => {
+      if (Date.now() - startedAt > 180000) { hubUpdateHide(); return; }
+      try {
+        const r = await fetch('/api/health', { credentials: 'include', cache: 'no-store' });
+        if (!r.ok) { sawDown = true; return; }
+        const h = await r.json();
+        if (before ? (h.bootId && h.bootId !== before) : (sawDown && h.bootId)) hubUpdateHide();   // a new process answers
+      } catch { sawDown = true; }
+    }, 3000);
+  }
+  function hubUpdateOnEvent(ev) {
+    if (!ev) return;
+    if (ev.phase === 'updating') hubUpdateShow(ev.what === 'codex' ? HUB_UPDATE_WORDS.codex : HUB_UPDATE_WORDS.claude);
+    else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
+    else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }
+  }
+  let hubUpdateTries = 0;
+  function hubUpdateListen() {
+    if (typeof EventSource === 'undefined') return;
+    const source = new EventSource('/api/events', { withCredentials: true });
+    const read = (e) => { try { return JSON.parse(e.data); } catch { return null; } };
+    source.addEventListener('hello', (e) => { const ev = read(e); if (ev && ev.boot) hubBoot = ev.boot; });
+    source.addEventListener('hub_update', (e) => hubUpdateOnEvent(read(e)));
+    source.onerror = () => { if (source.readyState === EventSource.CLOSED && ++hubUpdateTries < 10) setTimeout(hubUpdateListen, 30000); };   // refused (no sign-in yet): later again; an open stream reconnects by itself
+  }
+  hubUpdateListen();
   function show(id, step) {
     $('loading').hidden = true;
     document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === id));
@@ -385,6 +524,17 @@
   function errText(res, fallback) { return (res.body && (res.body.detail || res.body.error)) || fallback; }
   // The Claude and API-key checks answer { error: what to do, detail: the raw text }: show the advice, the raw text under Details.
   function adviceText(res, fallback) { return (res.body && (res.body.error || res.body.detail)) || fallback; }
+  // The checks' answers are shared with the command line (`mymaestro`), where a command is the way. On this page the way is
+  // always the card's blue button (it installs what is missing and signs in), so the page says that instead of any command.
+  function checkAdvice(res, who, fallback) {
+    const button = 'the blue Sign in with ' + who + ' button';
+    const st = res.body && res.body.state;
+    if (st === 'missing') return who + ' isn\'t set up on this computer yet. Press ' + button + ': it sets up what is needed and signs you in.';
+    if (st === 'signed-out') return who + ' isn\'t signed in on this computer yet. Press ' + button + '.';
+    if (st === 'api-key') return who + ' on this computer is signed in with an API key, not your ' + who + ' plan. Press ' + button + ' to sign in with your plan.';
+    const t = adviceText(res, fallback);
+    return /mymaestro|command above|terminal|\bRun:/i.test(t) ? who + ' did not answer. Press ' + button + ' to try again.' : t;
+  }
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-copy]'); if (!b) return;
@@ -408,10 +558,11 @@
     const res = await api('GET', '/api/welcome/state' + (setupCode ? `?token=${encodeURIComponent(setupCode)}` : ''));
     if (res.status !== 200) { $('loading').textContent = errText(res, 'Could not reach My Maestro AI. Reload this page.'); return; }
     state = res.body;
-    if (!state.accounts) return show(state.codeOk ? 's-start' : 's-code', 0);
+    // The setup code is always needed: the installer and the kiosk open the link with it in, so normally the code screen is never seen.
+    if (!state.accounts) return state.codeOk ? show('s-account', 1) : show('s-code', 0);
     if (!state.signedIn) { location.replace('/login?next=' + encodeURIComponent('/welcome')); return; }
     if (!state.isAdmin) return show('s-member', 0);
-    if (!state.totp && state.admin2faRequired !== false) return startTotp();
+    if (!state.totp && state.admin2faRequired !== false && state.firstRunTwoFactor !== 'later') return startTotp();
     if (!state.hasProvider) return startAi();
     if (state.unfinished === false) return show('s-done', 0);
     return startMeet();
@@ -423,14 +574,14 @@
     if (!c) return say('code-msg', 'Paste the setup code, or the whole setup link.');
     setupCode = c;
     const res = await api('GET', `/api/welcome/state?token=${encodeURIComponent(c)}`);
-    if (res.body && res.body.codeOk) { history.replaceState(null, '', `/welcome?token=${encodeURIComponent(c)}`); show('s-start', 0); }
+    if (res.body && res.body.codeOk) { try { sessionStorage.setItem('mm-setup-code', c); } catch { /* in memory only */ } show('s-account', 1); }
     else say('code-msg', 'That setup code is not right. Run "mymaestro setup-link" on the computer running My Maestro AI and use the link it shows.');
   });
 
-  // ── Start fresh, or restore a backup (/api/welcome/restore/*: the setup code, and only while no account exists) ──
-  $('start-new').addEventListener('click', () => show('s-account', 1));
-  $('start-restore').addEventListener('click', () => show('s-restore', 0));
-  $('r-back').addEventListener('click', () => show('s-start', 0));
+  // ── Restore a backup (/api/welcome/restore/*: the setup code, and only while no account exists) ──
+  // Reached from the small link under the account form; Back returns to the account form.
+  $('start-restore').addEventListener('click', (e) => { e.preventDefault(); show('s-restore', 0); });
+  $('r-back').addEventListener('click', () => show('s-account', 1));
   const size = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
   let restoreUpload = null, restorePrep = null;
   $('r-file').addEventListener('change', async () => {
@@ -513,7 +664,13 @@
     const res = await api('POST', '/api/auth/setup', { name, login, password, setupToken: setupCode });
     btn.disabled = false;
     if (res.status !== 200 || !res.body.ok) return say('account-msg', errText(res, 'Could not create the account.'));
-    history.replaceState(null, '', '/welcome');
+    try { sessionStorage.removeItem('mm-setup-code'); } catch { /* nothing kept */ }   // the account exists: the setup code is spent
+    history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params.toString() : ''));
+    // firstRunTwoFactor 'later': two-factor is not in the setup path (the reminder bar offers it afterwards): straight to the AI.
+    if (state && state.firstRunTwoFactor === 'later') {
+      const st = await api('GET', '/api/welcome/state'); state = st.body || state;
+      return startAi();
+    }
     startTotp();
   });
 
@@ -586,11 +743,12 @@
       // Claude Code is on this computer: find out right away whether it is signed in (one tiny question) instead of
       // asking the owner to press Check. Signed out, the answer says what to do; coming back re-checks by itself.
       $('o-claude').classList.add('open');
-      claudeCheck('Claude Code is on this computer: checking that it is signed in…');
+      claudeCheck('Claude Code is on this computer: checking that it is signed in…', true);
     } else if (p.chatgpt) {
       $('o-chatgpt').classList.add('open');
-      chatgptCheck('Codex is on this computer: checking that it is signed in…');
+      chatgptCheck('Codex is on this computer: checking that it is signed in…', true);
     }
+    claudeSignIn.resume(); chatgptSignIn.resume();
   }
 
   // ── Step 2: one AI ──
@@ -601,30 +759,190 @@
   }));
   function aiReady(model, note) { chosenModel = model; $('ai-go').disabled = false; if (note) $('ai-go').textContent = note; }
   let claudeOk = false, claudeBusy = false, leftForSignIn = false;
-  async function claudeCheck(note) {
+  async function claudeCheck(note, quiet) {
     if (claudeBusy || claudeOk) return;
     claudeBusy = true; $('claude-check').disabled = true;
     busy('claude-msg', note || 'Asking Claude a one-word question… this can take up to a minute the first time.');
     const res = await api('POST', '/api/welcome/claude-check', {});
     claudeBusy = false; $('claude-check').disabled = false;
     if (res.body && res.body.ok) { claudeOk = true; say('claude-msg', '✓ Claude is connected through your subscription.', 'ok'); aiReady(offerModels('claude', 'Claude (subscription)', res.body.models || [res.body.model || 'claude-sdk/default'], res.body.suggested || res.body.model || 'claude-sdk/default')); }
-    else say('claude-msg', adviceText(res, 'Claude did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
+    else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('claude-msg');
+    else say('claude-msg', checkAdvice(res, 'Claude', 'Claude did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
   }
   $('claude-check').addEventListener('click', () => claudeCheck());
   let chatgptOk = false, chatgptBusy = false;
-  async function chatgptCheck(note) {
+  async function chatgptCheck(note, quiet) {
     if (chatgptBusy || chatgptOk) return;
     chatgptBusy = true; $('chatgpt-check').disabled = true;
     busy('chatgpt-msg', note || 'Asking ChatGPT a one-word question… this can take up to a minute the first time.');
     const res = await api('POST', '/api/welcome/chatgpt-check', {});
     chatgptBusy = false; $('chatgpt-check').disabled = false;
     if (res.body && res.body.ok) { chatgptOk = true; say('chatgpt-msg', '✓ ChatGPT is connected through your subscription.', 'ok'); aiReady(offerModels('chatgpt', 'ChatGPT (subscription)', res.body.models, res.body.suggested)); }
-    else say('chatgpt-msg', adviceText(res, 'ChatGPT did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
+    else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('chatgpt-msg');
+    else say('chatgpt-msg', checkAdvice(res, 'ChatGPT', 'ChatGPT did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
   }
   $('chatgpt-check').addEventListener('click', () => chatgptCheck());
-  // Signing in happens in a terminal and the browser: when the owner comes back to this page with that card open, check by itself.
+
+  // ── The one-button sign-ins (Claude: /api/claude-signin/*, ChatGPT: /api/codex-signin/*) ──
+  // One press starts it on the server, this page polls every 1.5 s and draws the attempt: every server string goes in with
+  // textContent. The pasted Claude code is cleared from the field the moment it is sent and never kept.
+  function oneButton(o) {
+    const el = (s) => $(o.p + '-' + s);
+    let polling = 0, gen = 0, attemptId = null, shownLink = null, win = null, winLink = null;
+    const flowText = (t) => { el('status').textContent = t; };
+    const safeLink = (l) => (typeof l === 'string' && (/^https:\/\//i.test(l) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(l))) ? l : null;
+    // The second window on this same screen. It is opened inside the person's own press (so it is not blocked), shows a short plain page,
+    // and is sent to the sign-in link when the link arrives. null when the browser blocked it.
+    function openWin() {
+      let w = null;
+      try { w = window.open('', 'mm-signin', 'popup,width=560,height=760'); } catch { w = null; }
+      if (!w) { win = null; winLink = null; return false; }
+      win = w; winLink = null;
+      try { w.document.open(); w.document.write('<!doctype html><meta charset="utf-8"><title>Sign in</title><body style="font:20px system-ui,sans-serif;margin:32px">Opening ' + o.name + '\'s sign-in…</body>'); w.document.close(); } catch { /* a page we cannot write to is still a window */ }
+      return true;
+    }
+    const winOpen = () => { try { return !!(win && !win.closed); } catch { return false; } };
+    function closeWin() { try { if (win && !win.closed) win.close(); } catch { /* already gone */ } win = null; winLink = null; }
+    function sendWin(link) {
+      if (!winOpen() || !safeLink(link) || winLink === link) return;
+      try { win.location.href = link; winLink = link; } catch { /* the window cannot be steered: the button below opens it again */ }
+    }
+    function reset() { gen++; clearTimeout(polling); closeWin(); attemptId = null; shownLink = null; el('flow').hidden = true; el('start').hidden = false; el('start').disabled = false; el('linkbox').hidden = true; el('blocked').hidden = true; el('steps').hidden = false; el('other').hidden = true; el('otherrow').hidden = true; el('other').open = false; el('retry').hidden = true; el('cancel').hidden = false; }
+    async function paintLink(link) {
+      if (shownLink === link) return;
+      shownLink = link;
+      const a = el('link'); a.href = link;
+      await loadQr();
+      const box = el('qr');
+      if (window.qrcode && shownLink === link) box.innerHTML = window.qrcode.svg(link, { size: 160, margin: 2, dark: '#000', light: '#fff' });
+      else if (!window.qrcode) box.textContent = '';
+    }
+    // The Claude routes answer with the engine's 'idle' state when nothing runs: that is no attempt (the button shows).
+    const RUNNING = ['starting', 'installing', 'link', 'checking'];
+    function draw(a) {
+      if (!a || a.state === 'idle') return reset();
+      attemptId = a.id || null;
+      el('start').hidden = true; el('flow').hidden = false;
+      const words = (typeof a.words === 'string' && a.words) || (typeof a.message === 'string' && a.message) || '';
+      const link = safeLink(a.link);
+      el('retry').hidden = true; el('cancel').hidden = false;
+      const waiting = a.state !== 'checking';   // the person still has something to do (or the link is not here yet)
+      const manual = a.state === 'link' && !!link && a.finishesByItself !== true;
+      // The exact steps while waiting; the paste steps and field only for a manual attempt.
+      el('steps').hidden = !waiting || manual;
+      el('linkbox').hidden = !manual;
+      // The window: sent to the link when it arrives; if there is none (blocked or closed), one big button opens it from that press.
+      if (a.state === 'link' && link) sendWin(link);
+      el('blocked').hidden = !waiting || winOpen();
+      // The collapsed "didn't work / another computer" details: there in every mode while an attempt runs (and after it fails).
+      // The link and QR inside it (for another device) only for an attempt another device can finish.
+      el('other').hidden = false;
+      el('otherrow').hidden = !(a.state === 'link' && link && a.finishesByItself !== true);
+      if (a.state === 'link' && link) {
+        clear(o.msg); flowText(manual ? '' : 'Waiting for you to finish signing in…');
+        paintLink(link);
+        if (manual && o.userCode) { el('usercode').textContent = typeof a.userCode === 'string' ? a.userCode : ''; el('copy').dataset.copy = typeof a.userCode === 'string' ? a.userCode : ''; }
+      } else if (a.state === 'checking') {
+        flowText(o.checking);
+      } else if (a.state === 'done') {
+        gen++; clearTimeout(polling); closeWin();
+        el('linkbox').hidden = true; el('blocked').hidden = true; el('other').hidden = true; el('otherrow').hidden = true; el('cancel').hidden = true; flowText('');
+        el('flow').hidden = true; el('start').hidden = false; el('start').disabled = false;
+        o.check();
+        return;
+      } else if (a.state === 'failed' || a.state === 'cancelled') {
+        gen++; clearTimeout(polling); closeWin();
+        el('linkbox').hidden = true; el('blocked').hidden = true; el('steps').hidden = true; el('otherrow').hidden = true; el('cancel').hidden = true;
+        if (a.state === 'cancelled') return reset();
+        el('other').hidden = false;   // after a failure the code way stays reachable
+        flowText('');
+        el('retry').hidden = false;
+        say(o.msg, words || o.failed, 'err');
+        return;
+      } else {   // starting, installing, or a link not here yet
+        flowText(o.getting);
+      }
+      schedule();
+    }
+    // The big button: opens the sign-in window from this press (and goes straight to the link when it is already known).
+    function openFromButton() {
+      if (!openWin()) { say(o.msg, 'Your browser blocked the sign-in window. Allow pop-ups for this page, then press the button again.', 'warn'); return; }
+      clear(o.msg); el('blocked').hidden = true;
+      if (shownLink) sendWin(shownLink);
+    }
+    function schedule() {
+      const mine = gen; clearTimeout(polling);
+      polling = setTimeout(async () => {
+        if (mine !== gen) return;
+        const res = await api('GET', o.base);
+        if (mine !== gen) return;
+        if (res.body && res.body.attempt) draw(res.body.attempt); else if (res.status === 200) reset(); else schedule();
+      }, 1500);
+    }
+    // start(true) = "Use a code instead": the running attempt is cancelled first, then a new one starts with { useCode: true }
+    // (the server then takes the safe path: the code is pasted here). Any other argument (a click event) is a plain start.
+    async function start(forceCode) {
+      const opened = openWin();   // first thing, inside the press and before any await, so the browser lets it open
+      const useCode = forceCode === true;
+      const oldId = useCode ? attemptId : null;
+      clear(o.msg); gen++; const mine = gen; clearTimeout(polling);
+      el('start').disabled = true; el('retry').disabled = true;
+      el('flow').hidden = false; el('start').hidden = true; el('linkbox').hidden = true; el('other').hidden = false; el('otherrow').hidden = true; el('steps').hidden = false; el('blocked').hidden = opened; el('retry').hidden = true; el('cancel').hidden = false; flowText(o.getting);
+      if (oldId) await api('POST', o.base + '/cancel', { id: oldId });
+      if (mine !== gen) return;
+      const res = await api('POST', o.base + '/start', useCode ? { useCode: true } : {});
+      el('retry').disabled = false;
+      if (mine !== gen) return;
+      if (res.body && res.body.attempt) return draw(res.body.attempt);
+      reset();
+      say(o.msg, (res.body && (res.body.error || res.body.words)) || o.failed, 'err');
+    }
+    el('start').addEventListener('click', start);
+    el('retry').addEventListener('click', start);
+    el('usecode').addEventListener('click', () => start(true));
+    el('open').addEventListener('click', openFromButton);
+    el('cancel').addEventListener('click', async () => {
+      const id = attemptId; const mine = ++gen; clearTimeout(polling);
+      if (id) await api('POST', o.base + '/cancel', { id });
+      if (mine === gen) reset();
+    });
+    if (o.finish) {
+      el('finish').addEventListener('click', async () => {
+        const field = el('code'); const code = field.value.trim(); field.value = '';
+        if (!code || !attemptId) return;
+        const res = await api('POST', o.base + '/code', { code, id: attemptId });
+        if (res.body && res.body.attempt) draw(res.body.attempt);
+        else if (res.body && res.body.ok === false) {
+          if (res.status === 503 && res.body.restarting === true) field.value = code;   // the server is restarting: keep what was pasted
+          say(o.msg, res.body.error || res.body.words || o.failed, 'err');
+        }
+      });
+    }
+    // The page was reloaded or came back mid-sign-in: carry on with the attempt the server still has.
+    async function resume() {
+      const res = await api('GET', o.base);
+      const a = res.body && res.body.attempt;
+      if (a && RUNNING.includes(a.state)) draw(a);
+    }
+    return { resume };
+  }
+  const claudeSignIn = oneButton({ p: 'c', name: 'Claude', base: '/api/claude-signin', msg: 'claude-msg', finish: true, check: () => claudeCheck(),
+    getting: 'Getting Claude ready…', checking: 'Checking that Claude answers…', failed: 'Claude sign-in did not work. Press Try again.' });
+  const chatgptSignIn = oneButton({ p: 'g', name: 'ChatGPT', base: '/api/codex-signin', msg: 'chatgpt-msg', userCode: true, check: () => chatgptCheck(),
+    getting: 'Getting ChatGPT ready…', checking: 'Checking that ChatGPT answers…', failed: 'ChatGPT sign-in did not work. Press Try again.' });
+  // Kiosk (the screen on the machine itself): ?kiosk=1, remembered in localStorage 'mm-kiosk'. The same window flow as everywhere
+  // (the QR lives only in the collapsed "Signing in from another device?"); the kiosk's Back control returns to setup, and says so.
+  const kiosk = (() => {
+    const asked = params.get('kiosk') === '1';
+    try { if (asked) localStorage.setItem('mm-kiosk', '1'); return asked || localStorage.getItem('mm-kiosk') === '1'; } catch { return asked; }
+  })();
+  if (kiosk) {
+    document.querySelectorAll('.so-kiosk').forEach((el) => { el.hidden = false; });
+    $('resume').textContent = 'If this page ever disappears, press Back to My Maestro.';
+  }
+  // Coming back to this page with a card open re-checks by itself, except while that card's own sign-in is still running (it finishes on its own).
   const cardOpen = (id) => $('s-ai').classList.contains('on') && $(id).classList.contains('open');
-  const checkForOpenCard = () => cardOpen('o-claude') ? claudeCheck : cardOpen('o-chatgpt') ? chatgptCheck : null;
+  const checkForOpenCard = () => cardOpen('o-claude') && $('c-flow').hidden ? claudeCheck : cardOpen('o-chatgpt') && $('g-flow').hidden ? chatgptCheck : null;
   const cameBack = () => { const check = checkForOpenCard(); if (leftForSignIn && check) { leftForSignIn = false; check(); } };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') { if (checkForOpenCard()) leftForSignIn = true; return; }

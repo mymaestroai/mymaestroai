@@ -196,7 +196,17 @@ check_codex() {
   [ "$DRY" = 1 ] && return 0
   grep -q "codex-check" "$DIR/scripts/hub-cli.js" 2>/dev/null || return 0
   # it says itself what is missing and the one command that fixes it; the install goes on either way
-  "$NODE" "$DIR/scripts/hub-cli.js" codex-check --repair --quiet || true
+  # --install-missing: Codex is put in when it is missing, not only when something already uses it
+  "$NODE" "$DIR/scripts/hub-cli.js" codex-check --repair --install-missing --quiet || true
+}
+
+# The newest Claude client straight into node_modules (nothing runs yet, so nothing is staged), and Codex when missing:
+# scripts/hub-cli.js clients --latest prints one line each. It never stops the install.
+install_clients() {
+  [ "$DRY" = 1 ] && { info "would install the newest Claude client and Codex if it is missing"; return 0; }
+  grep -q "clients" "$DIR/scripts/hub-cli.js" 2>/dev/null || return 0
+  step "Installing the AI clients"
+  ( cd "$DIR" && PATH="$NODE_DIR/bin:$PATH" "$NODE" "$DIR/scripts/hub-cli.js" clients --latest ) || true
 }
 
 find_repo_access() {
@@ -448,6 +458,7 @@ main() {
   find_repo_access
   get_code
   install_packages
+  install_clients
   configure
   install_command
   check_codex

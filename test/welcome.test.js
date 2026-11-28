@@ -174,8 +174,8 @@ test('resume: "/" sends an admin with unfinished setup back to /welcome; the pag
   assert.ok(!/'\/api\/welcome\/finish'/.test(access), 'finish is not public: admins only, like the other Welcome writes');
 
   const page = fs.readFileSync(path.join(root, 'welcome.html'), 'utf8');
-  assert.ok(page.includes('<p class="resume" id="resume" hidden>Bookmark this page. If it gets closed or replaced, open <b class="origin">'), 'how to get back, on every setup step');
-  assert.ok(page.includes("Claude's sign-in opens in your browser and may take over this page."), 'the warning in the Claude card');
+  assert.ok(page.includes('<p class="resume" id="resume" hidden>If this page gets closed, open the <b>My Maestro AI</b> shortcut on your Desktop, or go to <b class="origin">'), 'how to get back, on every setup step');
+  assert.ok(!page.includes('may take over this page'), 'the one-button sign-in no longer takes over this page: the warning is gone');
   assert.ok(page.includes("window.addEventListener('pageshow', (e) => { if (e.persisted) route(); });"), 'Back after the sign-in: the hub decides the step');
   assert.match(page, /const check = checkForOpenCard\(\); if \(leftForSignIn && check\) \{ leftForSignIn = false; check\(\); \}/, 'checks by itself on return');
   assert.ok(page.includes("await finishSetup('done');   // the interview has started"), 'finished at the first answer');
@@ -208,10 +208,11 @@ test('Claude counts as ready only when really signed in or a Welcome check passe
 
 test('the Welcome page checks Claude by itself when Claude Code is found (no Check press needed)', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8');
-  assert.match(page, /if \(p\.claude\) \{[\s\S]{0,400}claudeCheck\('Claude Code is on this computer: checking that it is signed in…'\);/);
+  assert.match(page, /if \(p\.claude\) \{[\s\S]{0,400}claudeCheck\('Claude Code is on this computer: checking that it is signed in…', true\);/);
   assert.ok(page.includes("$('claude-check').addEventListener('click', () => claudeCheck());"), 'the button passes no event as the message');
   assert.ok(!page.includes('Press Check to confirm it is signed in'), 'the old "press Check" note is gone');
-  assert.ok(page.includes("say('claude-msg', adviceText(res, 'Claude did not answer.')") && page.includes("say('key-msg', adviceText(res, 'The key did not work.')"), 'a failed check shows the advice, the raw text under Details');
+  // The Claude check's advice goes through checkAdvice (no commands on this page; it points to the card's button), the raw text under Details.
+  assert.ok(page.includes("say('claude-msg', checkAdvice(res, 'Claude', 'Claude did not answer.')") && page.includes("say('key-msg', adviceText(res, 'The key did not work.')"), 'a failed check shows the advice, the raw text under Details');
   assert.match(page, /function adviceText\(res, fallback\) \{ return \(res\.body && \(res\.body\.error \|\| res\.body\.detail\)\) \|\| fallback; \}/);
 });
 

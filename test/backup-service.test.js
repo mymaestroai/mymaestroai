@@ -413,7 +413,9 @@ test('the routes: admin only, the password asked again for restore, undo and dow
   assert.ok(fin.indexOf('rotationTickets.delete') > fin.indexOf('await svc.finishRotation('));
   const wel = server.slice(welcomeAt, welcomeAt + 2500);
   assert.match(wel, /if \(hubAuth\.hasUsers\(\)\) return jsonResponse\(res, 403/);
-  assert.match(wel, /if \(hubAuth\.hasUsers\(\)\) return jsonResponse\(res, 403[^\n]*\n[^\n]*\n\s+if \(!welcome\.checkSetupToken\(String\(req\.headers\['x-setup-token'\] \|\| ''\)\)\) return jsonResponse\(res, 403/, 'the setup code, from a header, before any body is read, on every step');
+  // the setup code, from a header, before any body is read, on every step (no exemption at the machine)
+  assert.match(wel, /if \(hubAuth\.hasUsers\(\)\) return jsonResponse\(res, 403[\s\S]*?const sentToken = String\(req\.headers\['x-setup-token'\] \|\| ''\);\s*if \(!welcome\.checkSetupToken\(sentToken\)\) return jsonResponse\(res, 403/, 'the setup code, from a header, before any body is read, on every step');
+  assert.ok(wel.indexOf('checkSetupToken(sentToken)') < wel.indexOf('acceptUpload'), 'checked before the body is read');
   assert.match(wel, /checkStagedAdmin\(\{ login: b\.login, password: b\.password, code: b\.code \}\)[\s\S]{0,80}confirmRestore/);
 });
 

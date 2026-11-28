@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const FILES = ['lib/component-watch.js', 'lib/codex-cli/update.js', 'lib/codex-cli/update-lock.js', 'lib/claude-offered.js', 'lib/codex-cli/setup.js'];
+const FILES = ['lib/component-watch.js', 'lib/codex-cli/update.js', 'lib/codex-cli/update-lock.js', 'lib/claude-offered.js', 'lib/codex-cli/setup.js', 'lib/client-staging.js'];
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 test('component watch and Codex update: nothing Linux-only', () => {
@@ -30,5 +30,5 @@ test('the programs started are fixed ones, with argument lists', () => {
     for (const m of src.matchAll(/\b(?:execFile|spawnChild|spawn)\(\s*([^,\n]+),/g)) programs.add(m[1].trim());
   }
   assert.ok(programs.size >= 4, `found the starts: ${[...programs].join(', ')}`);
-  for (const p of programs) assert.match(p, /^(?:'git'|bin|srv\.path|npm)$/, `unexpected program ${p}`);
+  for (const p of programs) assert.match(p, /^(?:'git'|bin|srv\.path|npm|npmCommand\(\))$/, `unexpected program ${p}`);
 });

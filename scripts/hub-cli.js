@@ -11,6 +11,7 @@
  *   mymaestro connect chatgpt        use your ChatGPT subscription: installs Codex and signs it in (--device-auth: sign in with a code)
  *   mymaestro connect claude         sign Claude in on this computer (its own sign-in: a link, then paste the code) and check it answers
  *   mymaestro codex-check [--repair] is Codex where this install needs it? --repair reinstalls it (the installer runs this)
+ *   mymaestro clients --latest       install the newest Claude client into node_modules and Codex when missing (the installer runs this)
  *   mymaestro update [--channel stable|experimental] [--put-aside]   newest version of the channel, then restart (the Update button); --put-aside: first put changed files aside (git stash, never put back)
  *   mymaestro doctor                 security and setup checks (scripts/security-check.js)
  *   mymaestro backup [--to <dir>]    an encrypted backup of everything that makes this install yours (--setup: choose the backup password)
@@ -496,7 +497,7 @@ const commands = {
     const setup = require(path.join(DIR, 'lib', 'codex-cli', 'setup'));
     const quiet = flag('--quiet');
     if (flag('--repair') && !quiet) out('Checking Codex…');
-    const r = setup.checkCodex({ env: process.env, dataDir: path.join(DIR, 'data'), binDirs: binDirsForCodex(), nodeDirs: nodeDirsForCodex(), repair: flag('--repair') });
+    const r = setup.checkCodex({ env: process.env, dataDir: path.join(DIR, 'data'), binDirs: binDirsForCodex(), nodeDirs: nodeDirsForCodex(), repair: flag('--repair'), installMissing: flag('--install-missing') });
     for (const l of r.relinked) out(`Codex link ${l} now points at ${path.join(setup.codexPrefix(), 'bin', 'codex')}.`);
     if (r.installed) out(`Codex reinstalled in ${setup.codexPrefix()}.`);
     if (!r.needed) { if (!quiet) out(r.bin ? `Codex: ${r.bin}` : 'Codex: not used by this install.'); return; }
@@ -505,6 +506,19 @@ const commands = {
     if (!r.inUse) { if (!quiet) out(`Codex (the ChatGPT client) is not installed. To let your agents use your ChatGPT plan: ${r.fix}`); return; }
     out(`Codex is not installed, and this install uses it (an agent on ChatGPT). Fix: ${r.fix}`);
     process.exitCode = 1;
+  },
+  // The installer's step after the packages: the newest Claude client straight into node_modules (the hub is not running,
+  // so nothing is staged), and Codex when it is missing. One line each; a failure is said and never stops the install.
+  async clients() {
+    if (!flag('--latest')) fail('Usage: mymaestro clients --latest');
+    const cs = require(path.join(DIR, 'lib', 'client-staging'));
+    const r = await cs.installLatestDirect({ installDir: DIR, run: cs.defaultRun });   // run by a person or the installer: the real npm is passed in on purpose
+    out(r.ok ? `Claude client ${r.version}${r.from && r.from === r.version ? ' (already the newest)' : ''} is installed.` : `Claude client: could not install the newest (${r.error}); the version that came with this release is used.`);
+    const codex = require(path.join(DIR, 'lib', 'codex-cli'));
+    const setup = require(path.join(DIR, 'lib', 'codex-cli', 'setup'));
+    if (codex.resolveBinary(codex.withNode(process.env))) { out('Codex (the ChatGPT client) is already installed.'); return; }
+    const c = setup.checkCodex({ env: process.env, dataDir: path.join(DIR, 'data'), binDirs: binDirsForCodex(), nodeDirs: nodeDirsForCodex(), repair: true, installMissing: true });
+    out(c.installed ? `Codex (the ChatGPT client) is installed in ${setup.codexPrefix()}.` : `Codex (the ChatGPT client): could not install it now; it is retried when your Maestro runs, or run: ${setup.FIX_COMMAND}`);
   },
   async update() {
     const gs = require(path.join(DIR, 'lib', 'git-sync'));
@@ -811,8 +825,8 @@ const commands = {
     out(unfinished ? `To create the missing ones, open ${URL_BASE}/welcome on this computer.` : `To add them, open ${URL_BASE}/?team=setup on this computer and choose Set up your team.`);
   },
   version() { const { v, commit, channel } = version(); out(`${PRODUCT} ${v} (${commit}, ${channel} channel)`); },
-  // The help is the comment block at the top of this file: lines 4 to 28 (one more than before `connect claude` was listed).
-  help() { out(fs.readFileSync(__filename, 'utf8').split('\n').slice(3, 28).map(l => l.replace(/^ \* ?/, '')).join('\n')); },
+  // The help is the comment block at the top of this file: everything from line 4 to the closing star-slash, so a new command line needs no count changed.
+  help() { const L = fs.readFileSync(__filename, 'utf8').split('\n'); out(L.slice(3, L.indexOf(' */')).map(l => l.replace(/^ \* ?/, '')).join('\n')); },
 };
 
 module.exports = { resetPassword, connectClaude, defaultCheck, readHidden, endHidden, rootOwnerNote };   // for tests: the command's logic with an injectable password reader

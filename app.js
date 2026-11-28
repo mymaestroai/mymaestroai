@@ -13473,6 +13473,51 @@
       }
     }
 
+    // ── The update bar: the hub updates a client by itself ("hub_update" on the event stream) ──
+    // One slim line at the top, the same words on every page. After "restarting" it stays until the server answers again
+    // with a NEW boot id (GET /api/health); then it goes and the existing reconnect (the hello event) carries on.
+    const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.' };
+    let hubUpdateBarEl = null, hubUpdatePoll = null, hubUpdateHideTimer = null;
+    function hubUpdateShow(text) {
+      if (hubUpdateHideTimer) { clearTimeout(hubUpdateHideTimer); hubUpdateHideTimer = null; }
+      if (!hubUpdateBarEl) {
+        hubUpdateBarEl = document.createElement('div');
+        hubUpdateBarEl.id = 'hub-update-bar';
+        hubUpdateBarEl.setAttribute('role', 'status');
+        hubUpdateBarEl.setAttribute('aria-live', 'polite');
+        document.body.prepend(hubUpdateBarEl);
+      }
+      hubUpdateBarEl.textContent = text;
+    }
+    function hubUpdateHide() {
+      if (hubUpdatePoll) { clearInterval(hubUpdatePoll); hubUpdatePoll = null; }
+      if (hubUpdateHideTimer) { clearTimeout(hubUpdateHideTimer); hubUpdateHideTimer = null; }
+      if (hubUpdateBarEl) { hubUpdateBarEl.remove(); hubUpdateBarEl = null; }
+    }
+    function hubUpdateWaitForBoot() {
+      if (hubUpdatePoll) return;
+      let before = window.__hubBoot || null, sawDown = false;
+      const startedAt = Date.now();
+      if (!before) fetch('/api/health', { credentials: 'include', cache: 'no-store' }).then(r => r.json()).then(h => { if (!before && !sawDown && h && h.bootId) before = h.bootId; }).catch(() => {});
+      hubUpdatePoll = setInterval(async () => {
+        if (Date.now() - startedAt > 180000) { hubUpdateHide(); return; }   // it never came back: the existing reconnect and the Restart button's messages take over
+        try {
+          const r = await fetch('/api/health', { credentials: 'include', cache: 'no-store' });
+          if (!r.ok) { sawDown = true; return; }
+          const h = await r.json();
+          if (before ? (h.bootId && h.bootId !== before) : (sawDown && h.bootId)) hubUpdateHide();   // a new process answers; the old one answering is not a restart
+        } catch { sawDown = true; }
+      }, 3000);
+    }
+    function hubUpdateOnEvent(ev) {
+      if (!ev) return;
+      if (ev.phase === 'updating') { hubUpdateShow(ev.what === 'codex' ? HUB_UPDATE_WORDS.codex : HUB_UPDATE_WORDS.claude); }
+      else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
+      else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
+    }
+    // A draft in any message box: the page is not reloaded under it.
+    function hubDraftExists() { return Array.from(document.querySelectorAll('textarea[id^="input-"]')).some(t => String(t.value || '').trim()); }
+
     let hubEventSource = null;
     let hubLastEventAt = 0;          // when the last event of any kind (the hub's 15 s ping included) arrived
     let hubLastSeq = 0;              // sequence of the last ring event seen: a deliberate reconnect asks for ?since= it, so nothing is lost
@@ -13494,13 +13539,14 @@
           else if (ev.boot !== window.__hubBoot && !window.__hubReloading) {
             window.__hubReloading = true;
             hubToast('Your Maestro restarted. Reloading this page to the new version…');
-            const busy = () => Object.values(chats).some(c => c && c.controller) || dialogGuard.hasChanges();
+            const busy = () => Object.values(chats).some(c => c && c.controller) || dialogGuard.hasChanges() || hubDraftExists();
             const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };   // checked again just before
             go();
           }
         }
       });
       source.addEventListener('ping', e => { parse(e); });
+      source.addEventListener('hub_update', e => { hubUpdateOnEvent(parse(e)); });
       source.addEventListener('status_snapshot', e => { const ev = parse(e); if (ev) { applyStatusSnapshot(ev.agents); if ('halted' in ev) paintHubHalt(!!ev.halted, ev.haltReason); if (ev.pacing) applyPacing(ev.pacing.paced); if (ev.approvals) applyApprovals(ev.approvals); } });
       source.addEventListener('hub_halted', e => { const ev = parse(e); paintHubHalt(true, ev && ev.reason); });
       source.addEventListener('hub_resumed', e => { parse(e); paintHubHalt(false); });
