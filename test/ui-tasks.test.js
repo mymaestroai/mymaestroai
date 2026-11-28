@@ -25,7 +25,7 @@ test('header: Tasks, a Refresh button with its own name, and the Updated time', 
   const h = T.render(view([task()]));
   assert.match(h, /<h2 class="tv-name">Tasks<\/h2>/);
   assert.match(h, /aria-label="Refresh"/);
-  assert.match(text(h), /Updated 12:41/);
+  assert.match(text(h), /Updated 12:41 PM/);
 });
 
 test('a task row: title, "Lead · step", asked time and the estimate', () => {
@@ -33,8 +33,8 @@ test('a task row: title, "Lead · step", asked time and the estimate', () => {
   const t = text(h);
   assert.match(t, /Price check/);
   assert.match(t, /Helper · Reading the price lists/);
-  assert.match(t, /asked 11:05/);
-  assert.match(t, /done by about 14:30/);
+  assert.match(t, /asked 11:05 AM/);
+  assert.match(t, /done by about 2:30 PM/);
 });
 
 test('no step says Working; late says running late in the warning colour class; no estimate says so', () => {
@@ -48,19 +48,19 @@ test('no step says Working; late says running late in the warning colour class; 
 
 test('ended tasks: Done, Failed, Stopped with their time; no estimate line', () => {
   const done = text(T.render(view([task({ state: 'done', endedAt: at(12, 10), step: 'All done' })])));
-  assert.match(done, /Done 12:10/);
+  assert.match(done, /Done 12:10 PM/);
   assert.doesNotMatch(done, /no estimate yet|done by about/);
-  assert.match(text(T.render(view([task({ state: 'failed', endedAt: at(12, 10) })]))), /Failed 12:10/);
-  assert.match(text(T.render(view([task({ state: 'cancelled', endedAt: at(12, 10) })]))), /Stopped 12:10/);
-  assert.match(text(T.render(view([task({ state: 'interrupted', endedAt: at(12, 10) })]))), /Stopped 12:10/);
+  assert.match(text(T.render(view([task({ state: 'failed', endedAt: at(12, 10) })]))), /Failed 12:10 PM/);
+  assert.match(text(T.render(view([task({ state: 'cancelled', endedAt: at(12, 10) })]))), /Stopped 12:10 PM/);
+  assert.match(text(T.render(view([task({ state: 'interrupted', endedAt: at(12, 10) })]))), /Stopped 12:10 PM/);
 });
 
 test('times on another day carry the day', () => {
   const day = new Date(at(18, 5, 27)).getDay();
   const name = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day];
-  assert.equal(T.fmtTime(at(18, 5, 27), NOW), name + ' 18:05');
-  assert.equal(T.fmtTime(at(9, 3), NOW), '09:03');
-  assert.match(text(T.render(view([task({ askedAt: at(18, 5, 27) })]))), new RegExp('asked ' + name + ' 18:05'));
+  assert.equal(T.fmtTime(at(18, 5, 27), NOW), name + ' 6:05 PM');
+  assert.equal(T.fmtTime(at(9, 3), NOW), '9:03 AM');
+  assert.match(text(T.render(view([task({ askedAt: at(18, 5, 27) })]))), new RegExp('asked ' + name + ' 6:05 PM'));
 });
 
 test('an admin sees who asked; a member sees no asker line', () => {
@@ -93,8 +93,8 @@ test('work behind it: one collapsed line with counts, then the children (childre
   assert.match(t, /Job cn suite 4/);
   assert.match(t, /Helper Draft/);
   assert.match(t, /Lead/);
-  assert.match(t, /done by about 14:00/);
-  assert.match(t, /started 11:20/);
+  assert.match(t, /done by about 2:00 PM/);
+  assert.match(t, /started 11:20 AM/);
   const o = T.render(view([task({ children: kids })]), { open: { 'ho-1': true, 'work:ho-1': true } });
   assert.doesNotMatch(o, /id="tv-w-ho-1" hidden/);
   assert.equal(T.workSummary([item(), item({ kind: 'hand_off' }), item({ kind: 'scheduled' }), item({ kind: 'research' })]), '1 task, 1 job, 1 scheduled task, 1 research run');
@@ -143,12 +143,12 @@ test('a chat (kind turn) row reads like a task: title, "Lead · Answering you", 
   const s = text(h);
   assert.match(s, /Plan my trip/);
   assert.match(s, /Helper · Answering you/);
-  assert.match(s, /asked 12:30/);
+  assert.match(s, /asked 12:30 PM/);
   assert.doesNotMatch(s, /no estimate yet|done by about|running late/);
   assert.doesNotMatch(h, /tv-end/);
   assert.match(text(T.render(view([task({ id: 'turn-t2', kind: 'turn', title: '', step: 'Reading the news' })]))), /Helper · Reading the news/);
   assert.match(text(T.render(view([task({ id: 'turn-t3', kind: 'turn', title: '', withheld: true })]))), /Chat/);
-  assert.deepEqual(T.etaWords(t, NOW), { start: 'asked 12:30', end: '', late: false, ended: false });
+  assert.deepEqual(T.etaWords(t, NOW), { start: 'asked 12:30 PM', end: '', late: false, ended: false });
 });
 
 test('an unnamed agent (name null) draws as its display words', () => {
@@ -244,4 +244,97 @@ test('phone: a Tasks item in the menu Tools group, a screen with a back arrow, a
   assert.match(js, /TasksView\.open\(/);
   assert.match(js, /id="ss-tasks"/);
   assert.match(js, /TasksView\.close\(\)/);
+});
+
+// ── design fixes: one heading, the chat's own time form, "You asked", late first, whole-row tap targets, a panel beside the chat ──
+test('times use the chat\'s form: toLocaleTimeString with hour numeric and 2-digit minutes, in the page\'s locale', () => {
+  assert.match(read('lib/ui-tasks.js'), /toLocale(Time)?String\(\[\], \{[^}]*hour: 'numeric', minute: '2-digit'/);
+  assert.match(read('app.js'), /toLocaleTimeString\(\[\], \{ hour: 'numeric', minute: '2-digit' \}\)/, 'the chat uses this form');
+  assert.equal(T.fmtTime(at(13, 25), at(13, 30)), '1:25 PM');
+  assert.equal(T.fmtTime(at(0, 5), at(13, 30)), '12:05 AM');
+  assert.doesNotMatch(T.fmtTime(at(13, 25), at(13, 30)), /\u202f|\u00a0|:\d\d:\d\d/);
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(at(18, 5, 27)).getDay()];
+  assert.equal(T.fmtTime(at(18, 5, 27), at(13, 30)), day + ' 6:05 PM');
+  assert.equal(T.fmtTime(NaN, NOW), '');
+});
+
+test('"Updated", "asked", "done by about" and "Done" all read 12-hour', () => {
+  const v = { ok: true, now: at(13, 25), yours: [task({ askedAt: at(13, 15), eta: { at: at(16, 35), late: false } }), task({ id: 'ho-2', state: 'done', endedAt: at(13, 5) })], other: [] };
+  const t = text(T.render(v));
+  assert.match(t, /Updated 1:25 PM/);
+  assert.match(t, /asked 1:15 PM/);
+  assert.match(t, /done by about 4:35 PM/);
+  assert.match(t, /Done 1:05 PM/);
+});
+
+test('"You asked" when the asker is the viewer; the name otherwise', () => {
+  const t = task({ asker: { key: 'sam', name: 'Sam' } });
+  assert.match(text(T.render(view([t]), { viewerKey: 'sam' })), /You asked/);
+  assert.doesNotMatch(text(T.render(view([t]), { viewerKey: 'sam' })), /Sam asked/);
+  assert.match(text(T.render(view([t]), { viewerKey: 'pat' })), /Sam asked/);
+  assert.match(text(T.render(view([t]))), /Sam asked/);
+  const o = task({ asker: { key: 'owner', name: 'Owner' } });
+  assert.match(text(T.render(view([o]), { viewerKey: 'owner' })), /You asked/);
+  assert.doesNotMatch(text(T.render(view([task({ asker: { key: '', name: 'X' } })]), { viewerKey: '' })), /You asked/, 'no key never matches');
+});
+
+test('both pages tell the view who is signed in (desktop hubMe.user.id, phone hubMe, "owner" with no accounts)', () => {
+  assert.match(read('app.js'), /viewerKey/);
+  assert.match(read('app.js'), /hubMe\.user\.id/);
+  assert.match(read('mobile.js'), /viewerKey/);
+  assert.match(read('mobile.js'), /hubMe\.user/);
+  assert.match(read('mobile.js') + read('app.js'), /'owner'/);
+  const js = read('lib/ui-tasks.js');
+  assert.match(js, /viewerKey/);
+});
+
+test('rows running late come first in Your tasks, the rest keep the server order', () => {
+  const late = { at: at(12, 0), late: true };
+  const html = T.render(view([task({ id: 'a', title: 'Alpha' }), task({ id: 'b', title: 'Bravo', eta: late }), task({ id: 'c', title: 'Charlie' }), task({ id: 'd', title: 'Delta', eta: late })]));
+  const order = ['Bravo', 'Delta', 'Alpha', 'Charlie'].map((n) => html.indexOf('>' + n + '<'));
+  assert.ok(order.every((n) => n > 0), 'all rows drawn');
+  assert.deepEqual([...order].sort((x, y) => x - y), order, 'Bravo, Delta (late), then Alpha, Charlie');
+  const data = view([task({ id: 'a' }), task({ id: 'b', eta: late })]);
+  T.render(data);
+  assert.equal(data.yours[0].id, 'a', 'the data it was given is not reordered');
+});
+
+test('no second "Tasks" heading when the panel or screen already has a title bar', () => {
+  assert.doesNotMatch(T.render(view([task()]), { heading: false }), /tv-name/);
+  assert.match(T.render(view([task()]), { heading: false }), /Updated 12:41 PM/);
+  assert.match(T.render(view([task()]), { heading: false }), /data-tv-refresh/);
+  assert.match(T.render(null, { heading: false }), /Loading/);
+  assert.match(T.render(view([task()])), /tv-name/, 'a bare view still has its own heading');
+  assert.match(read('app.js'), /TasksView\.open\(box, \{[^}]*heading: false/);
+  assert.match(read('mobile.js'), /TasksView\.open\(\$\('tasks-body'\), \{[^}]*heading: false/);
+  assert.match(read('lib/ui-tasks.js'), /\.tv-head \{[^}]*flex-wrap: nowrap|\.tv-head \{[^}]*white-space: nowrap/, 'Updated and Refresh stay on one line');
+});
+
+test('the whole row header is one button (aria-expanded), and so is a nested child that has its own children', () => {
+  const kid = item({ id: 'j1', title: 'Outer job', children: [item({ id: 'w1', kind: 'worker', title: 'Inner helper' })] });
+  const h = T.render(view([task({ words: 'Hi', children: [kid] })]), { open: { 'ho-1': true, 'work:ho-1': true } });
+  const rowBtn = h.match(/<button[^>]*class="tv-btn tv-rowbtn"[^>]*>(.*?)<\/button>/s);
+  assert.ok(rowBtn, 'a row button');
+  assert.match(rowBtn[1], /Price check/, 'the title is inside the button');
+  assert.match(rowBtn[1], /asked 11:05 AM|Helper/, 'the times and lead are inside it too');
+  const childBtn = h.match(/<button[^>]*class="tv-btn tv-rowbtn tv-childbtn"[^>]*aria-expanded="(true|false)"[^>]*>(.*?)<\/button>/s);
+  assert.ok(childBtn, 'the nested child with children is a button');
+  assert.match(childBtn[2], /Outer job/);
+  assert.match(h, /Inner helper/);
+  const flat = T.render(view([task({ children: [item({ title: 'Leaf job' })], words: 'x' })]), { open: { 'ho-1': true, 'work:ho-1': true } });
+  assert.doesNotMatch(flat.match(/<li class="tv-child".*?<\/li>/s)[0], /<button/, 'a child with no children is not a button');
+});
+
+test('desktop: the Tasks panel sits beside the chat (class + width set on open, cleared on every close path)', () => {
+  const app = read('app.js');
+  const html = read('index.html');
+  const fn = app.slice(app.indexOf('let tasksDockWatch'), app.indexOf('async function openSchedulePanel'));
+  assert.match(fn, /classList\.add\('tasks-docked'\)/, 'the narrowing class goes on when the panel opens');
+  assert.match(fn, /--tasks-w/, 'the width variable follows the panel');
+  assert.match(fn, /__dialogClose = .*tasksUndock\(\)/, 'Close, Escape and the backdrop (dialogGuard) clear it');
+  assert.match(fn, /MutationObserver/, 'another docked panel replacing this one (gsModal removes it) clears it too');
+  assert.match(fn, /isConnected/);
+  assert.match(fn, /classList\.remove\('tasks-docked'\)/);
+  assert.match(html, /@media \(min-width: 900px\)[^{]*\{[^}]*html\.tasks-docked \.main \{[^}]*margin-right: var\(--tasks-w/s, 'only at 900 px and wider; below that it overlays');
+  assert.match(html, /tasks-dock \.gs-modal \{[^}]*width: min\(420px, 45vw\)/s);
 });

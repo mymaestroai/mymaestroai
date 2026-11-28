@@ -817,6 +817,10 @@
       cursor: pointer; user-select: none; width: fit-content;
     }
     #agents-working.on { display: inline-block; }
+    /* beside the chip, only while the chip shows: opens the Tasks panel (the chip itself still filters the list) */
+    #agents-tasks { display: none; margin: 4px 0 0 4px; padding: 2px 8px; min-height: 36px; box-sizing: border-box; border: 0; border-radius: var(--radius); font: inherit; font-size: 0.72rem; color: var(--text-dim); background: transparent; text-decoration: underline; cursor: pointer; vertical-align: top; }
+    #agents-working.on + #agents-tasks, #agents-working.bg-on + #agents-tasks { display: inline-block; }
+    #agents-tasks:hover { color: var(--text); }
     #agents-working.filtering { background: var(--warning); color: var(--on-light-text); }
     #spend-today {
       display: none; margin: 4px 0 0 4px; padding: 2px 8px; border-radius: var(--radius);
@@ -3105,6 +3109,11 @@
     }
     .gs-dock-grip:hover { background: var(--accent); opacity: 0.6; }
     @media (max-width: 768px) { .gs-overlay.gs-dock .gs-modal { width: 100vw; max-width: 100vw; } }
+    /* The Tasks panel (openTasksPanel in app.js) sits BESIDE the chat: ~420 px, never over 45% of the window; .main gives up that width
+       (the top bar, model picker and message box stay usable). Under 900 px there is no room: it overlays the chat as the other docked panels do. */
+    .gs-overlay.gs-dock.tasks-dock .gs-modal { width: min(420px, 45vw); max-width: 45vw; box-shadow: none; }
+    @media (max-width: 899px) { .gs-overlay.gs-dock.tasks-dock .gs-modal { width: min(420px, 100vw); max-width: 100vw; box-shadow: -12px 0 32px var(--shadow-color-pop); } }
+    @media (min-width: 900px) { html.tasks-docked .main { margin-right: var(--tasks-w, 420px); } }
     /* Files panel (docked, see openFilesPanel in app.js) */
     #files-panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
     #files-panel .files-root { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
@@ -3193,6 +3202,8 @@
     .handoff-cards .wo-ask button { font: inherit; font-size: 13px; line-height: 1.2; padding: 4px 12px; border-radius: 6px; background: transparent; cursor: pointer; }
     .handoff-cards .wo-ask .wo-keep { color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
     .handoff-cards .wo-ask .wo-stop-yes { color: var(--error); border: 1px solid var(--error); margin-left: 16px; }
+    .handoff-cards .wo-all { display: block; width: 100%; min-height: 36px; box-sizing: border-box; padding: 4px 12px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--accent); font: inherit; font-size: 13px; text-align: left; text-decoration: underline; cursor: pointer; }
+    .handoff-cards .wo-all:hover { color: var(--text); }
     .handoff-cards .wo-quiet { padding: 6px 10px; font-size: 13px; color: var(--text-dim); border: 1px dashed var(--border-strong, var(--border)); border-radius: 8px; box-sizing: border-box; }
     @media (max-width: 480px) {
       .handoff-cards .wo-row .wo-ask { grid-column: 1 / -1; }
@@ -3467,7 +3478,7 @@
     html.mm-simple #empty-state,
     html.mm-simple #hub-version,
     html.mm-simple .sidebar-header-text > :not(h1),
-    html.mm-simple #agents-working, html.mm-simple #spend-today, html.mm-simple #credit-meter, html.mm-simple #update-chip, html.mm-simple #plan-warn,
+    html.mm-simple #agents-working, html.mm-simple #agents-tasks, html.mm-simple #spend-today, html.mm-simple #credit-meter, html.mm-simple #update-chip, html.mm-simple #plan-warn,
     html.mm-simple .sidebar-collapse-btn, html.mm-simple .sidebar-resize-handle, html.mm-simple .sidebar-expand-btn,
     html.mm-simple .sidebar .tabs, html.mm-simple #guide-panel,
     html.mm-simple #owner-view, html.mm-simple #account-menu,
@@ -3778,6 +3789,8 @@
     html.mm-simple .main { position: relative; }
     html.mm-simple #simple-top-ctl { position: absolute; top: 8px; right: 16px; z-index: 30; display: flex; align-items: center; gap: 8px; }
     html.mm-simple .simple-theme-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 12px; border: 1px solid var(--sm-border); border-radius: 16px; background: var(--sm-raised); color: var(--sm-sec); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; white-space: nowrap; }
+    html.mm-simple .simple-tasks-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 12px; border: 1px solid var(--sm-border); border-radius: 18px; background: var(--sm-raised); color: var(--sm-sec); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; white-space: nowrap; }
+    html.mm-simple .simple-tasks-btn:hover { background: var(--sm-hover); color: var(--sm-text); }
     html.mm-simple .simple-theme-btn:hover { background: var(--sm-hover); color: var(--sm-text); }
     html.mm-simple .mode-toggle { border-color: var(--sm-border); background: var(--sm-raised); color: var(--sm-text); }
     html.mm-simple .mode-toggle:hover { background: var(--sm-hover); color: var(--sm-text); }
@@ -3805,7 +3818,7 @@
         <h1>🟦 My Maestro AI</h1>
         <button type="button" id="hub-version" class="hub-version" hidden onclick="openAboutDialog()"></button>
         <p>Multi-agent chat · Multi-provider LLM</p>
-        <span id="agents-working" onclick="toggleBusyFilter()" title="Click to show only the agents that are working"></span><span id="spend-today" onclick="openSettingsAt('st-spend-section')" title="Pay-per-use spend today (API keys and paid cloud voices); click for caps"></span><span id="credit-meter" onclick="openSettingsAt('st-spend-section')"></span><span id="update-chip" onclick="showUpdateCard()" title="An update is ready"></span><span id="plan-warn" onclick="openPlanSettings()"></span>
+        <span id="agents-working" onclick="toggleBusyFilter()" title="Click to show only the agents that are working"></span><button type="button" id="agents-tasks" aria-label="Open Tasks: what your agents are working on" onclick="openTasksPanel()">Tasks &rarr;</button><span id="spend-today" onclick="openSettingsAt('st-spend-section')" title="Pay-per-use spend today (API keys and paid cloud voices); click for caps"></span><span id="credit-meter" onclick="openSettingsAt('st-spend-section')"></span><span id="update-chip" onclick="showUpdateCard()" title="An update is ready"></span><span id="plan-warn" onclick="openPlanSettings()"></span>
       </div>
       <button class="sidebar-collapse-btn" onclick="collapseSidebar()" title="Collapse sidebar">◀</button>
     </div>

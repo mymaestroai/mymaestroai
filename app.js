@@ -410,6 +410,14 @@
           theme.type = 'button'; theme.className = 'simple-theme-btn';
           theme.addEventListener('click', () => { simpleThemeNext(); });
         }
+        let tasksBtn = ctl.querySelector('.simple-tasks-btn');
+        if (!tasksBtn) {
+          tasksBtn = document.createElement('button');
+          tasksBtn.type = 'button'; tasksBtn.className = 'simple-tasks-btn'; tasksBtn.textContent = 'Tasks';
+          tasksBtn.setAttribute('aria-label', 'Tasks');
+          tasksBtn.addEventListener('click', () => { openTasksPanel(); });   // the same side panel as the Tasks button
+          ctl.appendChild(tasksBtn);   // first in the bar: the theme button and the switch are appended after it
+        }
         simpleThemeBtnPaint(theme, me);
         if (theme.parentNode !== ctl) ctl.appendChild(theme);
         if (tog.parentNode !== ctl) ctl.appendChild(tog);
@@ -2696,13 +2704,42 @@
     }
     // The Tasks panel (lib/ui-tasks.js): what your Maestro is working on and for whom. Docked on the right like the scheduler;
     // Esc and Close come from dialogGuard, and the view stops its timers once its panel has left the page.
+    // The panel sits BESIDE the chat: while it is open <html> has the class tasks-docked and --tasks-w (the panel's own width), and index.html
+    // gives .main a right margin of that width (at 900 px and wider; below that the panel overlays the chat as before). The chat's top bar,
+    // model picker and message box stay in the narrower main area. Cleared on every way out: dialogGuard's __dialogClose (Close, Esc, backdrop)
+    // and, for another docked panel replacing this one (gsModal removes the old overlay without asking it), a MutationObserver on <body>.
+    let tasksDockWatch = null;
+    function tasksUndock() {
+      if (tasksDockWatch) { try { tasksDockWatch.mo.disconnect(); tasksDockWatch.ro && tasksDockWatch.ro.disconnect(); } catch { /* already gone */ } tasksDockWatch = null; }
+      document.documentElement.classList.remove('tasks-docked');
+      document.documentElement.style.removeProperty('--tasks-w');
+    }
+    function tasksDock(overlay) {
+      tasksUndock();
+      const panel = overlay.firstElementChild;
+      if (!panel) return;
+      overlay.classList.add('tasks-dock');
+      panel.style.removeProperty('--gs-dock-width');   // the Tasks panel starts at its own width, not the last docked panel's
+      const root = document.documentElement;
+      const size = () => root.style.setProperty('--tasks-w', Math.round(panel.getBoundingClientRect().width) + 'px');
+      root.classList.add('tasks-docked');
+      size();
+      const mo = new MutationObserver(() => { if (!overlay.isConnected) { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); } });
+      mo.observe(document.body, { childList: true });
+      const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : null;
+      if (ro) ro.observe(panel);
+      tasksDockWatch = { mo, ro };
+    }
     function openTasksPanel() {
       if (typeof TasksView === 'undefined') return;
       const overlay = gsModal('<div id="tasks-panel"></div>', { dock: true, title: 'Tasks' });
       const box = overlay.querySelector('#tasks-panel');
-      if (box) TasksView.open(box);
+      // the panel bar already says Tasks: the view leaves its own heading out; the signed-in person's id (or 'owner' with no accounts) makes their rows read "You asked"
+      const viewer = () => { const u = window.hubMe && window.hubMe.user; return u && u.id && String(u.id) !== 'legacy' ? String(u.id) : 'owner'; };
+      if (box) TasksView.open(box, { heading: false, viewerKey: viewer });
+      tasksDock(overlay);
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
-      overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } overlay.remove(); };
+      overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
     }
     async function openSchedulePanel(flash) {
       const dock = { dock: true, title: '📅 Task scheduler' };

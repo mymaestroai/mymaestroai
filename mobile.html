@@ -219,6 +219,9 @@
     #chip-row { display: flex; flex-wrap: wrap; align-items: flex-start; }
     #bg-chip { display: none; margin: 8px 14px 0; padding: 6px 12px; border: 0; border-radius: 16px; font: inherit; font-size: 13px; color: var(--blue); background: color-mix(in srgb, var(--blue) 14%, transparent); width: fit-content; max-width: calc(100% - 28px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #bg-chip.on { display: block; }
+    /* after the chips, only while one of them shows: opens the Tasks screen (the chips keep their own taps) */
+    #chip-tasks { display: none; margin: 8px 14px 0; padding: 0 12px; min-height: 44px; box-sizing: border-box; border: 0; border-radius: 16px; background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; text-decoration: underline; }
+    #working-chip.on ~ #chip-tasks, #bg-chip.on ~ #chip-tasks { display: block; }
     /* the ring: free with work in the background. Hollow, var(--bg-work-ring), 7px + 2px line = 11px, no fill, no pulse; busy and question win */
     .dot.bg-work:not(.busy):not(.question) { width: 7px; height: 7px; border: 2px solid var(--bg-work-ring); border-radius: 50%; background: transparent; animation: none; box-sizing: content-box; }
     .agent-bg-line { font-size: 11px; color: var(--bg-work-ring); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -1175,6 +1178,7 @@
   .handoff-cards .wo-ask button { min-height: 36px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer; background: transparent; }
   .handoff-cards .wo-ask .wo-keep { color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
   .handoff-cards .wo-ask .wo-stop-yes { color: var(--pill-failed); border: 1px solid var(--pill-failed); margin-left: 16px; }
+  .handoff-cards .wo-all { display: block; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 13px; text-align: left; text-decoration: underline; cursor: pointer; }
   .handoff-cards .wo-quiet { padding: 6px 10px; font-size: 13px; color: var(--text-dim); border: 1px dashed var(--border); border-radius: 10px; }
   .research-lines .research-line { cursor: default; white-space: normal; overflow-wrap: anywhere; overflow: visible; min-height: 0; }
   /* The notice for research an agent started on its own: a card with the words and two real buttons (Stop, Make it thorough) */
@@ -1409,7 +1413,7 @@ html.mm-simple [hidden] { display: none !important; }
 
 /* Hidden in Simple: the page's own bars and menus, tool rows, worker cards, reasoning panels, badges, chips */
 html.mm-simple .topbar, html.mm-simple #chat-meta, html.mm-simple #tabbar, html.mm-simple #tab-activity, html.mm-simple #menu,
-html.mm-simple .pacing-bar, html.mm-simple #working-chip, html.mm-simple #bg-chip, html.mm-simple #update-card, html.mm-simple #screen-activity,
+html.mm-simple .pacing-bar, html.mm-simple #working-chip, html.mm-simple #bg-chip, html.mm-simple #chip-tasks, html.mm-simple #update-card, html.mm-simple #screen-activity,
 html.mm-simple .tsn, html.mm-simple .feed, html.mm-simple .frow, html.mm-simple .rsn, html.mm-simple .rsn-sheet, html.mm-simple .tsn-sheet,
 html.mm-simple #chat-workers-btn, html.mm-simple .wk-chip, html.mm-simple #chat-model, html.mm-simple #chat-model-pick, html.mm-simple #chat-effort-wrap,
 html.mm-simple #chat-plan, html.mm-simple #chat-ctx, html.mm-simple #menu-credit, html.mm-simple #menu-version, html.mm-simple #agents-approvals,
@@ -1431,6 +1435,8 @@ html.mm-simple .st-avatar { flex: none; width: 44px; height: 44px; border-radius
 html.mm-simple .simple-theme-btn[hidden], .mode-toggle[hidden] { display: none !important; }
 html.mm-simple .simple-theme-btn { flex: none; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 22px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-dim); font-size: 14px; white-space: nowrap; }
 html.mm-simple .simple-theme-btn .stb-ic { font-size: 18px; line-height: 1; }
+html.mm-simple .simple-tasks-btn { flex: none; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border-radius: 22px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-dim); font: inherit; font-size: 14px; white-space: nowrap; }
+html.mm-simple .simple-tasks-btn .stk-ic { font-size: 18px; line-height: 1; }
 html.mm-simple .mode-toggle { font-size: 14px; color: var(--text-dim); }
 html.mm-simple #simple-top .st-mark { margin-inline-end: 2px; }
 /* A phone (under 700px): two rows, whatever the width. Row 1: brand mark, then Simple switch, theme button (icon and words), avatar. Row 2: the 'Talking to: icon name' pill, full width; the name truncates with an ellipsis and never disappears. No word is cut to a bare dot or icon on one screen only. */
@@ -1438,11 +1444,14 @@ html.mm-simple #simple-top .st-mark { margin-inline-end: 2px; }
   html.mm-simple #simple-top .st-mark { order: 1; margin-inline-end: auto; }
   html.mm-simple #simple-top .mode-toggle { order: 2; }
   html.mm-simple #simple-top .simple-theme-btn { order: 3; }
-  html.mm-simple #simple-top .st-avatar { order: 4; }
-  html.mm-simple #simple-top .st-pill { order: 5; flex: 1 1 100%; width: 100%; }
+  html.mm-simple #simple-top .simple-tasks-btn { order: 4; }
+  html.mm-simple #simple-top .st-avatar { order: 5; }
+  html.mm-simple #simple-top .st-pill { order: 6; flex: 1 1 100%; width: 100%; }
 }
 /* A very narrow phone (under 350px; measured: mark 34 + switch 89 + theme button 121 + avatar 44 + gaps and padding 42 = 330px): row 1 cannot hold the theme button's words, so the button is not in the bar; the same three choices stay in the settings sheet (Appearance). */
-@media (max-width: 349px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
+@media (max-width: 389px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
+/* The Tasks button joins row 1 (measured: mark 34 + switch 89 + theme button 121 + Tasks 44 + avatar 44 + 4 gaps 24 + padding 24 = 380px with the word cut to its icon; with the word about 416px). Under 390px the theme button is not in the bar, so Tasks keeps its word (34 + 89 + about 80 + 44 + 18 + 24 = 289px, room at 320px); from 390px to 439px both are in the bar and Tasks is icon-sized (its aria-label is always Tasks); from 440px both have their words. */
+@media (min-width: 390px) and (max-width: 439px) { html.mm-simple #simple-top .simple-tasks-btn .stk-lab { display: none; } }
 
 /* Agent list screen (only reached when there is no chat to open) */
 html.mm-simple #screen-agents .view-switch { display: none; }
@@ -1704,7 +1713,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div class="topbar" id="agents-head"><h1>My Maestro AI</h1><select id="owner-view" hidden aria-label="Whose agents to show"></select><a class="iconbtn" href="/?desktop=once" title="Full UI" style="text-decoration:none">&#x1F5A5;</a><button type="button" class="mode-toggle" role="switch" aria-checked="false" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button><button class="iconbtn" id="agents-refresh" aria-label="Reload" title="Reload">&#x21BB;</button><button class="iconbtn" id="agents-menu-btn" aria-label="Menu">&#x22EE;</button></div>
     <div id="update-card" hidden></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
-    <div id="chip-row"><button id="working-chip" title="Tap to show only the agents that are working"></button><button id="bg-chip" title="Tap to open the first of these agents with its background work"></button></div>
+    <div id="chip-row"><button id="working-chip" title="Tap to show only the agents that are working"></button><button id="bg-chip" title="Tap to open the first of these agents with its background work"></button><button type="button" id="chip-tasks" aria-label="Open Tasks: what your agents are working on">Tasks &rarr;</button></div>
     <div class="view-switch" role="tablist" aria-label="Agent list view"><button type="button" data-view="all" role="tab" aria-selected="true">All Agents</button><button type="button" data-view="teams" role="tab" aria-selected="false">Teams</button></div>
     <div class="scroll" id="agents-list"></div>
   </section>

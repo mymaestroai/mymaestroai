@@ -3486,7 +3486,7 @@ function show(name) {
   $('menu').classList.remove('open');
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
-  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true }); else TasksView.close(); }   // Tasks: live only while its screen shows
+  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true, heading: false, viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner') }); else TasksView.close(); }   // Tasks: live only while its screen shows
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
 }
@@ -16425,6 +16425,7 @@ function wire() {
   });
   $('push-banner-on').addEventListener('click', enablePush);
   $('push-banner-later').addEventListener('click', () => { saveJson(PUSH_PREF, 'later'); paintPush(); });
+  $('chip-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
   $('working-chip').addEventListener('click', () => { workingFilter = !workingFilter; renderAgents(); });
   $('confirm-no').addEventListener('click', () => $('confirm').close());
   $('confirm-yes').addEventListener('click', clearSession);
@@ -18710,6 +18711,7 @@ function simpleTopEnsure() {
     '<button type="button" id="simple-pill" class="st-pill" aria-haspopup="dialog"><span class="st-to">Talking to:</span><span class="st-pic"></span><span class="st-pname"></span><span class="st-chev" aria-hidden="true">⌄</span></button>' +
     '<button type="button" class="mode-toggle" role="switch" aria-checked="true" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button>' +
     '<button type="button" class="simple-theme-btn" hidden><span class="stb-ic" aria-hidden="true"></span><span class="stb-lab"></span></button>' +
+    '<button type="button" class="simple-tasks-btn" aria-label="Tasks"><span class="stk-ic" aria-hidden="true">\u2611</span><span class="stk-lab">Tasks</span></button>' +
     '<button type="button" id="simple-avatar" class="st-avatar" aria-label="Settings" aria-haspopup="dialog"></button>';
   document.body.insertBefore(top, document.body.firstChild);
   if (typeof forYouPaint === 'function') forYouPaint();   // Simple: the bar goes under this top bar
@@ -18720,6 +18722,7 @@ function simpleTopEnsure() {
     simpleAgentsOpen();
   });
   top.querySelector('.simple-theme-btn').addEventListener('click', simpleThemeTap);
+  top.querySelector('.simple-tasks-btn').addEventListener('click', () => navigate('tasks'));   // the Tasks screen, like the Settings row
   $('simple-avatar').addEventListener('click', simpleSettingsOpen);
   return top;
 }
