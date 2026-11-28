@@ -285,3 +285,13 @@ test('main view: another hub-started turn is still left out, and a held message 
   ];
   assert.deepStrictEqual(filterMainView(list), [false, true, false]);
 });
+
+test('main view: a memory tidying still running (no reply yet) stays hidden; the live banner covers it', () => {
+  const { filterMainView } = require('../lib/chat-history');
+  const list = [
+    { role: 'user', content: 'hello', ts: '2026-01-01T10:00:00Z' },
+    { role: 'user', content: '[Context compression, from the hub] write your notes', origin: { kind: 'task', from: 'hub', label: 'context compression' }, ts: '2026-01-01T10:01:00Z' },
+    { role: 'user', content: 'API-MSG', interjection: { id: 'ij-3', transport: 'after-compression' }, ts: '2026-01-01T10:01:05Z' },
+  ];
+  assert.deepStrictEqual(filterMainView(list), [true, false, true]);
+});
