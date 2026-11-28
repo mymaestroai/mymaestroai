@@ -206,7 +206,8 @@ test('review r1 (GPT-6): the early hold for a voice call in consultViaHub carrie
 });
 
 test('review r1 (GPT-6): a member\'s reply read at the start of any turn (not only the delivery turn) makes that turn a member\'s, before caps and tools are decided', () => {
-  assert.match(SDK, /let mailboxMember = false;[^\n]*\n  if \(!ephemeral && !consultation_depth && !tiger_team\) \{\n    const replies = consultQueue\.getConsultQueue\(\)\.takeMailbox\(agent\);\n    mailboxMember = replies\.some\(r => r && r\.member === true\);/);
+  // compress-queue: a compression turn takes nothing from the mailbox (the replies wait for the next real turn); every other turn as before
+  assert.match(SDK, /let mailboxMember = false;[^\n]*\n  if \(!ephemeral && !consultation_depth && !tiger_team\) \{\n    \/\/[^\n]*\n    const replies = ctx && ctx\.compactionTurn === true \? \[\] : consultQueue\.getConsultQueue\(\)\.takeMailbox\(agent\);\n    mailboxMember = replies\.some\(r => r && r\.member === true\);/);
   assert.match(SDK, /const memberOrigin = !!\(turnOrigin && turnOrigin\.member === true\) \|\| mailboxMember \|\| originFromMemberAgent\(/);
   const at = (t) => SDK.indexOf(t);
   assert.ok(at('mailboxMember = replies.some(') < at('const memberOrigin = '), 'the mailbox is read before the turn is classified');

@@ -52,7 +52,7 @@ function deskTurnStart(ev) {
     activeTurnStart() {}, openTurns: {}, busyRun: {}, chatViewIsHubOrigin: () => false, hubTurns: {}, setAgentLive() {}, hubOriginLabel: () => 'Another device',
     findSoloChat: () => chat, AGENTS: [], chats: { c1: chat }, foldSamePrompt: () => false, chatViewGet: () => 'all',
     localStorage: {}, foldAutoOn: () => false, autoKindOfOrigin: () => null,
-    appendMessage: (cid, role) => `m${++n}-${role}`, setMessageTime() {}, msgTimeLabel: () => 't', appendSystemNotice() {}, hubTurnTime: () => 't',
+    appendMessage: (cid, role) => `m${++n}-${role}`, setMessageTime() {}, msgTimeLabel: () => 't', appendSystemNotice() {}, hubTurnTime: () => 't', hubTurnNotice: () => 'n',
     hubTurnCards: {}, hubForOwnerPending: {}, busyCardKeepLast() {}, busyCardRefresh() {}, catchUpTurn() {}, setStatus() {}, markTabUnread() {},
     turnTrack: () => ({ items: new Map() }), turnActivityApply() {}, paintTurn() {},
     imageGalleryHtml: (urls, style) => `<gallery style="${style}">${urls.join(',')}</gallery>`,
@@ -491,7 +491,7 @@ test('phone: a send with nothing preparing does not wait (no await before the co
 });
 
 test('service worker: version bumped to v78', () => {
-  assert.match(SW, /const VERSION = 'hub-mobile-v129';/);
+  assert.match(SW, /const VERSION = 'hub-mobile-v130';/);
 });
 
 // ── round 3: a wait abandons only what it waited for; a voice send never takes the waiting message's pictures; the flag is set in the try ──

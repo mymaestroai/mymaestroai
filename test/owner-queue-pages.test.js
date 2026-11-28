@@ -725,7 +725,7 @@ test('phone: no Answer me now in the header next to #chat-busy (no room there) t
   assert.strictEqual(answers().length, 0, 'no waiting message: no button');
 });
 
-test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v129', () => {
+test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v130', () => {
   for (const src of [APP, MOBILE]) {
     assert.match(src, /Your message runs after \$\{n - 1\} other message\$\{n - 1 === 1 \? '' : 's'\}\./);
     assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\. Your message runs next\.`/);
@@ -741,7 +741,7 @@ test('both pages: the same words, the same storage key, and the service worker i
   }
   assert.match(APP, /qomOnConsult\(chat\.agent, chat\)\) return qomSendNew\(/);
   assert.match(MOBILE, /if \(!fallback && typeof qomOnConsult === 'function' && qomOnConsult\(agent\)\) \{ await qomSendNew\(agent\); return; \}\s*\n\s*if \(!fallback && \(isBusy\(agent\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v129';/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v130';/);
 });
 
 // ── person scope (both pages) ──
@@ -986,6 +986,7 @@ const BEHIND_CASES = [
   ['schedule', 'Waiting: Lead is running a scheduled task and has to finish that first. Your message is next.', false],
   ['research_report', 'Waiting: Lead is reading a research report and has to finish that first. Your message is next.', false],
   ['consult_reply', 'Waiting: Lead is reading replies from other agents and has to finish that first. Your message is next.', false],
+  ['compaction', 'Waiting: Lead is tidying its memory and has to finish that first. Your message is next.', false],
   ['build_team', 'Waiting: Lead is busy with something it was asked to do and has to finish that first. Your message is next.', false],
 ];
 
@@ -1032,6 +1033,31 @@ test('both pages: a queued event with pausable false draws the kind\'s words and
   cp.streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'consultation', from: 'helper', pausable: true }, position: 1, client_id: cp.calls.api[0].body.client_id });
   await tick();
   assert.strictEqual(btnsOf(cp.msgs).length, 1, 'phone: a consultation keeps Answer me now');
+});
+
+test('both pages: a message held behind the agent\'s memory tidying (kind compaction, not pausable) shows the plain words at position 1 and 2 and never Answer me now', async () => {
+  const dw = load(APP, ['qomBehindWords'], {}).api.qomBehindWords;
+  const pw = load(MOBILE, ['qomBehindWords'], {}).api.qomBehindWords;
+  for (const w of [dw, pw]) {
+    assert.strictEqual(w({ kind: 'compaction', from: null, position: 1, pausable: false }, 'Lead'), 'Waiting: Lead is tidying its memory and has to finish that first. Your message is next.');
+    assert.strictEqual(w({ kind: 'compaction', from: null, position: 2, pausable: false }, 'Lead'), 'Waiting: Lead is tidying its memory. 1 message is ahead of yours.');
+    assert.strictEqual(w({ kind: 'compaction', from: null, position: 3, pausable: false }, 'Lead'), 'Waiting: Lead is tidying its memory. 2 messages are ahead of yours.');
+  }
+  const d = desk({ status: { busy: true, hubTurn: { kind: 'compaction', from: null } }, chatOver: { status: 'thinking' } });
+  const p = phone({ live: { lead: { busy: true, hubTurn: { kind: 'compaction', from: null } } } });
+  for (const [page, sent, root, calls, streams] of [['desktop', () => d.api.sendSoloMessage('c1'), d.msgs, d.calls.fetch, d.streams], ['phone', () => p.api.sendMessage(), p.msgs, p.calls.api, p.streams]]) {
+    await sent(); await tick();
+    assert.strictEqual(calls[0].body.queue_behind_consult, true, `${page}: waits in the queue`);
+    const id = calls[0].body.client_id;
+    streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'compaction', from: null, label: null, pausable: false }, position: 1, client_id: id });
+    await tick();
+    assert.strictEqual(lineOf(root).textContent, 'Waiting: Lead is tidying its memory and has to finish that first. Your message is next.', `${page}: position 1`);
+    assert.strictEqual(btnsOf(root).length, 0, `${page}: no Answer me now`);
+    streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'compaction', from: null, pausable: false }, position: 2, client_id: id });
+    await tick();
+    assert.strictEqual(lineOf(root).textContent, 'Waiting: Lead is tidying its memory. 1 message is ahead of yours.', `${page}: position 2`);
+    assert.strictEqual(btnsOf(root).length, 0, `${page}: no Answer me now at position 2`);
+  }
 });
 
 for (const kind of ['hand_off_report', 'job_notice']) {
