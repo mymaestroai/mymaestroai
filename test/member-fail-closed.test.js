@@ -90,3 +90,29 @@ test('the default providers ask lib/auth whether the accounts are known (fail cl
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'tool-policy.js'), 'utf8');
   assert.match(src, /accountsKnown: \(\) => \{ try \{ return require\('\.\/auth'\)\.getAuth\(\)\.accountsKnown\(\) !== false; \} catch \{ return false; \} \}/);
 });
+
+test('review r1 (GPT-6): a file that parses but holds no list of accounts is not a reading: unknown, or the good copy kept', () => {
+  for (const body of ['{}', '[]', 'null', '{"version":1}', '{"users":"x"}']) {
+    const d = tmpDir();
+    fs.writeFileSync(path.join(d, 'users.json'), body);
+    assert.strictEqual(createAuth({ dataDir: d, log: quiet }).accountsKnown(), false, body);
+  }
+  const d = tmpDir();
+  const f = path.join(d, 'users.json');
+  fs.writeFileSync(f, JSON.stringify(GOOD));
+  const a = createAuth({ dataDir: d, log: quiet });
+  assert.ok(a.getUser('u-sam'));
+  fs.writeFileSync(f, '{}                                                        ');
+  assert.strictEqual(a.accountsKnown(), true, 'the good copy is kept');
+  assert.deepStrictEqual(a.getUser('u-sam').grants.policy.web, 'deny', 'and its refusals still apply');
+});
+
+test('review r1: accounts known but the agent\'s owner not in them = refused like unknown accounts; the lead unchanged', () => {
+  const opts = { ...memberOpts(true), ownerKnown: () => false };
+  const p = tp.policyFor(member, opts);
+  for (const k of ['web', 'read_outside', 'write_outside', 'send']) assert.strictEqual(p.rules[k], 'deny', k);
+  assert.strictEqual(p.source.web, 'owner-unknown');
+  assert.strictEqual(tp.policyFor(member, { ...memberOpts(true), ownerKnown: () => true }).rules.web, 'allow');
+  assert.strictEqual(tp.policyFor(member, { ...memberOpts(true), ownerKnown: () => { throw new Error('x'); } }).rules.web, 'deny');
+  assert.deepStrictEqual(tp.policyFor(lead, opts).rules, tp.policyFor(lead, memberOpts(true)).rules);
+});
