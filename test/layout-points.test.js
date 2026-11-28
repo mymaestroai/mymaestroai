@@ -58,7 +58,8 @@ function withPage(composerId, composerTop, opts, run) {
   global.getComputedStyle = () => ({ overflowY: 'auto' });
   const comp = { id: composerId, getBoundingClientRect: () => ({ top: composerTop, height: 60, bottom: composerTop + 60 }) };
   const props = {}; const rootClasses = new Set();
-  const list = { nodeType: 1, parentNode: null, scrollTop: 1400, scrollHeight: 2000, clientHeight: 600 };
+  const list = { nodeType: 1, parentNode: null, scrollTop: 1400, scrollHeight: 2000, clientHeight: 600, getBoundingClientRect: () => ({ width: 996, height: 600, right: 1280 }),
+    children: (opts.itemRights || []).map((r) => ({ getBoundingClientRect: () => ({ width: 640, height: 80, right: r }) })) };
   global.document = {
     getElementById: (id) => (id === composerId ? comp : null),
     querySelectorAll: (sel) => (sel === '.input-area' ? (composerId === 'composer' ? [] : [comp]) : /messages/.test(sel) ? [list] : []),
@@ -139,4 +140,14 @@ test('settings: a select row\'s column grows to the longest option but is capped
   assert.match(html, /@media \(max-width: 720px\) \{[\s\S]*?\.st-row\.st-xrow:has\(\.st-xr > select\) \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(html, /html\.mm-settings-only \.st-row\.st-xrow:has\(\.st-xr > select\) \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(html, /\.st-row\.st-xrow \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 340px;/, 'the fixed track for every other row is kept');
+});
+
+test('desktop Simple: the open card narrows to the room right of the chat column, never under 300 px or over 380', () => {
+  withPage('input-1', 700, { width: 1280, itemRights: [900, 924, 610] }, ({ card }) => {
+    assert.strictEqual(card.style.width, '328px', '1280 - 16 - 924 - 12: beside the widest item, not over it');
+  });
+  withPage('input-1', 700, { width: 1600, itemRights: [924] }, ({ card }) => { assert.strictEqual(card.style.width, '380px', 'never wider than usual'); });
+  withPage('input-1', 700, { width: 1280, itemRights: [1250] }, ({ card }) => { assert.strictEqual(card.style.width, '', 'too little room: the usual width (the end spacer applies)'); });
+  withPage('input-1', 700, { width: 1280, itemRights: [924], unfolded: false }, ({ card }) => { assert.ok(!card.classList.contains('tc-folded')); });
+  withPage('composer', 800, { width: 390, itemRights: [380] }, ({ card }) => { assert.ok(!card.style.width, 'the phone keeps its full-width card'); });
 });
