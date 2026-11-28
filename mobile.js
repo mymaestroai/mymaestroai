@@ -10788,6 +10788,12 @@ function qomEnqueue(w) {
   qomWait.set(w.client_id, w);
   qomKeep(w);
   qomPaint(w);
+  // The person just sent it: like any send, the chat goes to its bottom (forced: the scroll event of the send's own
+  // scroll can land after the bubble and this line were added and clear stick), now and once more on the next frame.
+  if (w.line) {
+    stick = true; scrollChat(true);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { stick = true; scrollChat(true); });
+  }
   qomRun(w);   // not awaited: the request stays open while the message waits (and then carries the turn)
 }
 // ── this page's side ──

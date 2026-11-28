@@ -1232,3 +1232,13 @@ test('phone: the chat area keeps a reader at the bottom when it gets shorter (Re
   assert.match(MOBILE, /if \(fresh && w\.line\) \{[^}]*scrollChat\(\);[^}]*requestAnimationFrame\(\(\) => scrollChat\(\)\)/);
   assert.match(MOBILE, /function scrollChat\(force\) \{\s*const s = \$\('chat-scroll'\);\s*if \(force \|\| stick\) s\.scrollTop = s\.scrollHeight;/);
 });
+
+test('phone: the person\'s own queued send forces the chat to its bottom once the waiting line is drawn (stick may have been cleared by the send\'s late scroll event)', async () => {
+  const p = phone();
+  const seen = [];
+  p.vctx.stick = false;   // the late scroll event of the send cleared it
+  p.vctx.scrollChat = (force) => { seen.push({ force: !!force, line: !!lineOf(p.msgs), stick: p.vctx.stick }); };
+  await p.api.sendMessage();
+  await tick();
+  assert.ok(seen.some(s => s.line && s.force && s.stick === true), 'a forced scrollChat(true) with stick set again, after the line: ' + JSON.stringify(seen));
+});
