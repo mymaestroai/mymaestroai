@@ -77,6 +77,7 @@ function desktop() {
   const base = {
     localStorage: store,
     chats, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, MODEL_WAIT_MS: 120000, MODEL_READBACK_MS: 15000, modelWaitCancels: {}, modelWaitSeq: 0,
+    voiceDraftGeneration: 0,   // the page's `var voiceDraftGeneration = 0` (bumped by voiceDraftForgetAll on sign-out)
     document: { getElementById: (id) => (id === 'input-c1' ? input : id === 'send-c1' ? btn : id === 'image-preview-c1' ? area : null), createElement: (tag) => fakeEl(tag, status) },
     hubToast: (t) => toasts.push(t), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
     chatFileStatus: (id, t) => status.push(t),
@@ -92,7 +93,7 @@ function desktop() {
     // The hub's state for the final read-back (waitForModelChange): what the stand-in applyModelChange saved into the chat.
     agentStateFromHub: async () => (chats.c1 ? { model: chats.c1.model, autoModel: !!chats.c1.autoModel } : null),
   };
-  const f = load(fnApp, [...QUEUE_APP, 'cancelModelWait', 'modelWaitLine', 'modelWaitCancelButton', 'voiceDraftKey', 'voiceWordsToBox', 'voiceWordsChatClosed', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage', 'renderImagePreviews'], base);
+  const f = load(fnApp, [...QUEUE_APP, 'cancelModelWait', 'modelWaitLine', 'modelWaitCancelButton', 'voiceDraftKey', 'voiceDraftForgetAll', 'voiceWordsToBox', 'voiceWordsChatClosed', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage', 'renderImagePreviews'], base);
   return { f, base, calls, status, bodies, input, btn, chats, gates, area, toasts, store, queue: (m) => f.queueModelChange('c1', m) };
 }
 // localStorage stand-in (a Map behind getItem / setItem / removeItem / key / length).
@@ -1458,6 +1459,28 @@ test('B1 desktop: signOut and signOutEverywhere remove every hub-unsent-voice ke
     assert.strictEqual(base.location.href, '/login');
   }
   assert.match(app, /if \(window\.hubNoAccounts !== true\) \{ try \{ voiceDraftForgetAll\(\); \} catch/, 'the signed-out page load forgets them next to qomForgetAll');
+});
+
+test('B1 desktop: signed out while a voice send waits for a switch: its words are neither kept nor sent (the wait ending closed or go)', async () => {
+  assert.match(app, /\n {4}var voiceDraftGeneration = 0;/, 'the page declares the generation the sandbox stands in for');
+  for (const end of ['closed', 'go']) {
+    const d = desktop();
+    d.base.window = signedIn('u1');
+    d.queue('lmstudio/local-x'); await tick();
+    const heard = voiceSend(d, 'secret spoken words'); await tick();
+    assert.deepStrictEqual(d.area.lines(), [NOTE_APP], `${end}: the send waits`);
+    d.f.voiceDraftForgetAll();   // sign-out (signOut / signOutEverywhere call it before leaving the page)
+    d.base.window = {};
+    if (end === 'closed') delete d.chats.c1;
+    await d.gates[0].release(true); await tick();
+    assert.strictEqual(heard(), 'signed out', `${end}: the caller hears it was not sent`);
+    assert.deepStrictEqual([...d.store.m.keys()].filter(k => k.startsWith('hub-unsent-voice')), [], `${end}: nothing kept under any hub-unsent-voice key`);
+    assert.ok(!d.calls.includes('POST /api/chat/stream'), `${end}: nothing posted`);
+    assert.deepStrictEqual(d.bodies, [], `${end}: no message body went`);
+    assert.strictEqual(d.input.value, 'hello there', `${end}: no words put in the box`);
+    assert.ok(!d.toasts.some(t => t.includes('secret spoken words')), `${end}: no notice shows the words`);
+    assert.ok(!d.status.some(t => String(t).includes('secret spoken words')), `${end}: no line shows the words`);
+  }
 });
 
 test('B2 phone: a read-back answering after the limit and after a newer refresh changes no agent record; the send is Not sent', async () => {

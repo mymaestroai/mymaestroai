@@ -14821,7 +14821,10 @@
       return account && agent ? 'hub-unsent-voice:v2:' + JSON.stringify([...account, String(agent)]) : null;
     }
     // Signed out: every kept spoken word on this browser goes (they belong to a person; none stay for the next one).
+    // Bumped by every purge (sign-out): a voice send that was waiting when the person signed out neither keeps nor sends its words.
+    var voiceDraftGeneration = 0;   // var: the signed-out purge near the top of the page may run before this line (no temporal dead zone)
     function voiceDraftForgetAll() {
+      voiceDraftGeneration++;   // first, before any await of the caller: a wait that ends after this point sees the change
       try {
         const keys = [];
         for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (typeof k === 'string' && k.startsWith('hub-unsent-voice:')) keys.push(k); }
@@ -15699,7 +15702,9 @@
       if (sendOpts && sendOpts.voice && !sendOpts.fallback && !sendOpts.qomTurn && !retryCount && modelChangePending(chat.agent)) {
         const snap = { text: input.value, images: [] };
         const voiceKey = voiceDraftKey(window.hubMe, chat.agent);   // who said the words, taken before any await (a closed chat keeps them for that person only)
+        const voiceGeneration = voiceDraftGeneration;
         const w = await waitForModelChange(chatId, { voice: true });
+        if (voiceGeneration !== voiceDraftGeneration) { notify(new Error('signed out')); return; }   // signed out meanwhile: the words are neither kept nor sent
         if (w !== 'go') {
           if (w !== 'closed') voiceWordsToBox(chatId, snap.text);
           else voiceWordsChatClosed(chat.agent, chat.display || capName(chat.agent), snap.text, voiceKey);   // the chat is gone: the words are kept for its agent and the person who said them, never dropped
