@@ -276,9 +276,12 @@ test('a typed non-answer, a Skip and an explicit No never start a run', async ()
   const T = load({ askAnswer: 'maybe later' });
   T.turn('sam-agent');
   assert.match(await T.call('sam-agent', { action: 'offer', question: 'Q?' }), /^The person answered "maybe later" instead of choosing\. Take that as their answer: act on it and do not offer research again for this question in this turn\.$/);
-  // a second offer in the same turn is refused with the same instruction, and no card is shown
-  assert.match(await T.call('sam-agent', { action: 'offer', question: 'Q2?' }), /^The person answered "maybe later" instead of choosing\./);
+  // a second offer of the same question in the same turn is refused with the same instruction, and no card is shown
+  assert.match(await T.call('sam-agent', { action: 'offer', question: ' q? ' }), /^The person answered "maybe later" instead of choosing\./);
   assert.equal(T.asked.length, 1);
+  // another question in the same turn asks as usual
+  await T.call('sam-agent', { action: 'offer', question: 'Q2?' });
+  assert.equal(T.asked.length, 2);
   assert.match(await T.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS }), /^Ask first/);
   const S = load({ askAnswer: 'SKIPPED' });
   S.turn('sam-agent');

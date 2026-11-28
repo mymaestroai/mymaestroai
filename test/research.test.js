@@ -272,7 +272,9 @@ test('offerText: every outcome', () => {
 
 test('decide: a typed clear yes runs at the recommended level (quick without one); thorough/quick words win', async () => {
   const d = (answer, extra = {}, store = fakeStore()) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store, personKey: 'u_sam', ...extra });
-  assert.deepEqual(await d('Yes please, use lower-cost workers'), { run: true, by: 'yes', level: 'quick', instructions: 'please, use lower-cost workers' });
+  assert.deepEqual(await d('Yes please, use lower-cost workers'), { run: true, by: 'yes', level: 'quick', instructions: 'use lower-cost workers' });
+  assert.deepEqual(await d('yes, go ahead, use lower-cost workers'), { run: true, by: 'yes', level: 'quick', instructions: 'use lower-cost workers' });
+  assert.deepEqual(await d('grant 24 hours, use lower-cost workers'), { run: true, by: 'yes', level: 'quick', instructions: '24 hours, use lower-cost workers' });
   assert.deepEqual(await d('go ahead', { recommend: 'thorough' }), { run: true, by: 'yes', level: 'thorough', instructions: '' });
   assert.deepEqual(await d('Sure!', { recommend: 'quick' }), { run: true, by: 'yes', level: 'quick', instructions: '' });
   assert.equal((await d('ok, thorough', { recommend: 'quick' })).level, 'thorough');
@@ -292,6 +294,8 @@ test('decide: a typed clear no (checked first) and ambiguous text', async () => 
   const d = (answer, extra = {}) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', ...extra });
   for (const t of ['no, don\'t', 'Nope', "Don't", 'do not', 'not now', 'never mind', 'skip it', 'Cancel', 'No thanks']) assert.deepEqual(await d(t), { run: false, by: 'no' }, t);
   for (const t of ['maybe', 'yesterday I asked', 'okayish', 'notes first', 'what does it cost?']) assert.equal((await d(t)).by, 'typed', t);
+  // hedged or mixed replies stay the person's own words (review r1): never a start, never a no
+  for (const t of ["OK, don't start yet", 'Go back to my original question', "Yes, quick only, don't do a thorough run", 'yes quick not thorough', 'yes, quick or thorough', 'no problem, go ahead', 'no worries, do it', 'no rush, quick is fine', 'go away', 'sure, but first tell me X', 'ok what would thorough cost?', 'yes if it is under a dollar', 'I grant you 24 hours, use lower-cost workers']) assert.equal((await d(t, { recommend: 'quick' })).by, 'typed', t);
 });
 
 // ── chooseHelperModel ──

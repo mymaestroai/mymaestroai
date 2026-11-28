@@ -642,3 +642,11 @@ test('panelModel: the next check names the day when it is not today', () => {
   assert.equal(text(now, now - 60000), 'check due now', 'before now');
   assert.equal(H.panelModel({ handOffs: [ho({})], nextCheck: { at: now - 1000 } }, { now, fmt: clock }).summary, 'Working on: 1 thing · check due now');
 });
+
+test('Stop asks first: a question never carries over to another agent\'s panel drawn in the same container (review r1)', () => {
+  const t = askBox();
+  find(t.rows()[1], 'wo-stop')[0].click();
+  assert.equal(find(t.box, 'wo-ask').length, 1);
+  H.renderPanel(t.box, FULL(), { now: NOW, fmt, storage: memStorage(), expanded: true, agent: 'lee', stopJob: () => {}, stopWorker: () => {}, setTimer: () => 0, clearTimer: () => {} });
+  assert.equal(find(t.box, 'wo-ask').length, 0, 'another agent: no question');
+});
