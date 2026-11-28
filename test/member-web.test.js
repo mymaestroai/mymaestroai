@@ -5,7 +5,11 @@
 // The web never includes this computer or the home network for a member's agent.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const P = require('../lib/tool-policy');
+const path = require('path');
+// a throwaway install: the settings these rules read come from its own data/, never this install's
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('member-web-');
+const P = require(path.join(ISO.lib, 'tool-policy'));
 
 const member = (over = {}) => ({ name: 'kidbot', owner: 'm1', ...over });
 const isMemberOwned = (a) => a.owner === 'm1';
@@ -195,6 +199,8 @@ test("wiring: a member's agent without the hub's hands fetches pages with the hu
   assert.ok(m, 'the member block is there');
   assert.match(m[1], /extraHands\.push\('WebFetch'\)/);
   assert.match(m[1], /disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), 'WebFetch'\]\)\]/);
+  // a boxed agent whose box is withheld has no client built-ins: it searches with the hub's WebSearch
+  assert.match(m[1], /if \(sandboxWithheld && !extraHands\.includes\('WebSearch'\)\) extraHands\.push\('WebSearch'\);/);
   assert.ok(src.indexOf("if (memberOwned && !scopedWorker && (!hubHands || sandboxWithheld))") < src.indexOf('withSearchBoth(queryOptions, extraHands.length > 0'), 'set before the hub tools are added');
   // review round 4: a worker without tools and a check agent keep exactly their tool scope
   assert.match(src, /const scopedWorker = !!\(twVirtual && \(twVirtual\.toolScope === 'none' \|\| twVirtual\.selfCheck === true\)\);/);
@@ -215,7 +221,7 @@ test('an approval of the main class alone never answers for a class the command 
 });
 
 test("the owner's 'every agent' private-address choice lets members reach home pages, never malformed URLs (review round 5)", () => {
-  const settings = require('../lib/settings');
+  const settings = require(path.join(ISO.lib, 'settings'));
   const real = settings.getSetting;
   settings.getSetting = (k, d) => (k === 'webFetch' ? { allowPrivate: 'all' } : real.call(settings, k, d));
   try {
