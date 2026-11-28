@@ -66,6 +66,7 @@
           try { if (typeof simpleTopSync === 'function') simpleTopSync(); } catch { /* the view switch is optional */ }
           try { if (window.HubLooks && window.hubMe) window.HubLooks.rememberDefault(window.hubMe.look, window.HubLooks.storageOf(window)); } catch { /* looks are optional: the page keeps the look it has */ }   // every load: no default clears the last person's
           try { themeNoticeShow(); } catch { /* the one-time line is optional */ }
+          try { paintTwoFactorReminder(); } catch { /* the reminder bar is optional */ }
           // Signed in: recorded-call pieces the hub never acknowledged (a closed tab, a reload, a dead network) are sent now, one at a time (lib/ui-voice-call.js).
           if (window.hubMe && window.hubMe.user) setTimeout(() => { try { voiceRecResendPending((u, i) => fetch(u, i), { userId: window.hubMe.user.id }); } catch { /* the call page's code is not up yet */ } }, 0);
         }
@@ -869,9 +870,91 @@
         box.innerHTML = `
           <div class="sec-title">Two-factor sign-in <span class="sec-badge">off</span></div>
           <div class="sec-hint">${me.isAdmin ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}</div>
-          <div class="sec-actions"><button class="sec-btn" onclick="beginTwoFactor()">Set up 2FA</button></div>
+          <div class="sec-actions"><button class="sec-btn" id="sec-2fa-setup" onclick="beginTwoFactor()">Set up 2FA</button></div>
           <div class="sec-msg" id="sec-2fa-msg"></div>`;
+        const tf = window.hubTwoFactor;
+        const actions = box.querySelector('.sec-actions');
+        if (tf && actions && twoFactorSkipOffered(me)) {   // an admin while two-factor is required: it is recommended, and skipping is a choice with a warning (lib/ui-twofactor.js, the same words on every screen)
+          const rec = document.createElement('span');
+          rec.className = 'sec-badge on tf-recommended';
+          rec.textContent = tf.TEXT.recommended;
+          const skip = document.createElement('button');
+          skip.type = 'button'; skip.className = 'sec-btn'; skip.id = 'sec-2fa-skip'; skip.textContent = tf.TEXT.skipForNow;
+          skip.addEventListener('click', () => twoFactorShowWarning());
+          actions.prepend(rec);
+          actions.appendChild(skip);
+        }
       }
+    }
+    // Which admins are offered the skip button: an admin without two-factor, while the hub requires it for admins.
+    function twoFactorSkipOffered(me) {
+      return !!(me && me.isAdmin && me.user && !me.user.totpEnabled && me.admin2faRequired !== false);
+    }
+    // The small bar shows only when the server says so (an admin without two-factor who has not pressed "Not now" in the last 30 days).
+    function twoFactorReminderShows(me) {
+      return !!(me && me.twoFactorReminder === true);
+    }
+    // The warning, inside the Security dialog where the two-factor box was. "Set it up" (and Escape) starts setup; the skip button asks the hub to make two-factor optional.
+    function twoFactorShowWarning() {
+      const box = document.getElementById('sec-2fa');
+      const tf = window.hubTwoFactor;
+      if (!box || !tf) return;
+      box.textContent = '';
+      const w = tf.buildWarning(document, { onSetup: () => beginTwoFactor(), onSkip: () => skipTwoFactor() });
+      box.appendChild(w);
+      const msg = document.createElement('div');
+      msg.className = 'sec-msg'; msg.id = 'sec-2fa-msg';
+      box.appendChild(msg);
+      try { w.focusFirst(); } catch { /* not focusable */ }
+    }
+    let twoFactorSkipBusy = false;
+    async function skipTwoFactor() {
+      if (twoFactorSkipBusy) return;
+      twoFactorSkipBusy = true;
+      try {
+        await authPost('/api/security/admin-2fa/skip', { confirm: true });
+      } catch (e) {
+        twoFactorSkipBusy = false;
+        const tf = window.hubTwoFactor;
+        secMsg('sec-2fa-msg', tf ? tf.TEXT.skipFailed : '');
+        return;
+      }
+      twoFactorSkipBusy = false;
+      try {
+        const r = await fetch('/api/me', { credentials: 'include' });
+        if (r.ok) window.hubMe = await r.json();
+        else if (window.hubMe) window.hubMe.admin2faRequired = false;
+      } catch (e) { if (window.hubMe) window.hubMe.admin2faRequired = false; }
+      if (window.hubMe) window.hubMe.twoFactorReminder = false;
+      renderUserChip();   // the lock and the account-menu note go: admin2faRequired is false now
+      paintTwoFactor();
+      paintTwoFactorReminder();
+    }
+    // The reminder bar (never blocking): in the banner stack, visible in Simple mode too (no rule of html.mm-simple names it).
+    function paintTwoFactorReminder() {
+      const old = document.getElementById('hub-2fa-reminder');
+      const tf = window.hubTwoFactor;
+      if (!tf || !twoFactorReminderShows(window.hubMe)) { if (old) { old.remove(); layoutBanners(); } return; }
+      if (old) return;
+      const bar = document.createElement('div');
+      bar.id = 'hub-2fa-reminder';
+      bar.setAttribute('role', 'status');
+      const text = document.createElement('span');
+      text.className = 'tf-remind-text'; text.textContent = tf.TEXT.remindText;
+      const setup = document.createElement('button');
+      setup.type = 'button'; setup.className = 'tf-remind-setup'; setup.textContent = tf.TEXT.remindSetUp;
+      const later = document.createElement('button');
+      later.type = 'button'; later.className = 'tf-remind-later'; later.textContent = tf.TEXT.remindLater;
+      later.setAttribute('aria-label', tf.TEXT.remindLaterLabel);
+      setup.addEventListener('click', () => { openSecurityDialog(); beginTwoFactor(); });
+      later.addEventListener('click', async () => {
+        try { await fetch('/api/security/2fa-reminder/dismiss', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch (e) { /* it comes back next load */ }
+        if (window.hubMe) window.hubMe.twoFactorReminder = false;
+        paintTwoFactorReminder();
+      });
+      bar.append(text, setup, later);
+      document.body.prepend(bar);
+      layoutBanners();
     }
     function secMsg(id, text, ok) {
       const el = document.getElementById(id);
@@ -903,6 +986,8 @@
       try {
         const d = await authPost('/api/auth/totp/confirm', { code });
         window.hubMe.user.totpEnabled = true;
+        window.hubMe.twoFactorReminder = false;
+        try { paintTwoFactorReminder(); } catch { /* the bar is optional */ }
         renderUserChip();
         const codes = d.recoveryCodes || [];
         const box = document.getElementById('sec-2fa');
@@ -4790,7 +4875,7 @@
     for (const ev of ['mm-look-change', 'mm-theme-change', 'mm-theme-resolved']) document.addEventListener(ev, () => { try { themeNoticeSync(); } catch { /* the one-time line is optional */ } });
     function layoutBanners() {
       let top = 0;
-      for (const id of ['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner']) {
+      for (const id of ['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner', 'hub-2fa-reminder']) {
         const n = document.getElementById(id);
         if (!n) continue;
         n.style.top = `${top}px`;

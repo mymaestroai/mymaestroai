@@ -16251,6 +16251,7 @@ async function loadMe() {
       try { if (window.HubLooks && hubMe) window.HubLooks.rememberDefault(hubMe.look, window.HubLooks.storageOf(window)); } catch { /* looks are optional: the page keeps the look it has */ }   // every load: no default clears the last person's
       { const ti = $('menu-tiger'); if (ti) ti.hidden = !(hubMe && hubMe.isAdmin === true); }
       try { if (typeof themeNoticeShow === 'function') themeNoticeShow(); } catch { /* the one-time line is optional */ }
+      try { paintTwoFactorReminder(); } catch { /* the reminder bar is optional */ }
       // (the Tiger Teams link above: admins only, the page and its API are admin-only; likewise the Subscriptions entry)
       { const su = $('menu-subs'); if (su) su.hidden = !(hubMe && hubMe.isAdmin === true); }
       if (isAdmin()) { teamsTabLoad(); teamSetupLoad(); }   // "Show the Teams tab", the Set up teams offer and the setups that can be undone (admins only)
@@ -17859,7 +17860,88 @@ function paintTwoFactor() {
       <div class="sec-actions"><button id="sec-2fa-begin" class="go">Set up 2FA</button></div>
       <div class="sec-msg" id="sec-2fa-msg"></div>`;
     $('sec-2fa-begin').addEventListener('click', beginTwoFactor);
+    const tf = window.hubTwoFactor;
+    const actions = box.querySelector('.sec-actions');
+    if (tf && actions && twoFactorSkipOffered(hubMe)) {   // an admin while two-factor is required: it is recommended, and skipping is a choice with a warning (lib/ui-twofactor.js, the same words on every screen)
+      const rec = document.createElement('span');
+      rec.className = 'sec-recommended';
+      rec.textContent = tf.TEXT.recommended;
+      const skip = document.createElement('button');
+      skip.type = 'button'; skip.id = 'sec-2fa-skip'; skip.textContent = tf.TEXT.skipForNow;
+      skip.addEventListener('click', twoFactorShowWarning);
+      actions.prepend(rec);
+      actions.appendChild(skip);
+    }
   }
+}
+
+// Which admins are offered the skip button: an admin without two-factor, while the hub requires it for admins.
+function twoFactorSkipOffered(me) {
+  return !!(me && me.isAdmin && me.user && !me.user.totpEnabled && me.admin2faRequired !== false);
+}
+// The small bar shows only when the server says so (an admin without two-factor who has not pressed "Not now" in the last 30 days).
+function twoFactorReminderShows(me) {
+  return !!(me && me.twoFactorReminder === true);
+}
+// The warning, inside the Security sheet where the two-factor box was. "Set it up" (and Escape) starts setup; the skip button asks the hub to make two-factor optional.
+function twoFactorShowWarning() {
+  const box = $('sec-2fa');
+  const tf = window.hubTwoFactor;
+  if (!box || !tf) return;
+  box.textContent = '';
+  const w = tf.buildWarning(document, { onSetup: () => beginTwoFactor(), onSkip: () => skipTwoFactor() });
+  box.appendChild(w);
+  const msg = document.createElement('div');
+  msg.className = 'sec-msg'; msg.id = 'sec-2fa-msg';
+  box.appendChild(msg);
+  try { w.focusFirst(); } catch { /* not focusable */ }
+}
+let twoFactorSkipBusy = false;
+async function skipTwoFactor() {
+  if (twoFactorSkipBusy) return;
+  twoFactorSkipBusy = true;
+  try {
+    await authPost('/api/security/admin-2fa/skip', { confirm: true });
+  } catch {
+    twoFactorSkipBusy = false;
+    const tf = window.hubTwoFactor;
+    secMsg('sec-2fa-msg', tf ? tf.TEXT.skipFailed : '');
+    return;
+  }
+  twoFactorSkipBusy = false;
+  if (hubMe) hubMe.admin2faRequired = false;   // in case the refresh below fails
+  await loadMe();
+  if (hubMe) hubMe.twoFactorReminder = false;
+  applyMultiUserNote();   // the account-menu note goes: admin2faRequired is false now
+  paintTwoFactor();
+  paintTwoFactorReminder();
+}
+// The reminder bar (never blocking), next to the review banner; Simple mode hides neither it nor its place.
+function paintTwoFactorReminder() {
+  const old = $('hub-2fa-reminder');
+  const tf = window.hubTwoFactor;
+  if (!tf || !twoFactorReminderShows(hubMe)) { if (old) old.remove(); return; }
+  if (old) return;
+  const bar = document.createElement('div');
+  bar.id = 'hub-2fa-reminder';
+  bar.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.className = 'tf-remind-text'; text.textContent = tf.TEXT.remindText;
+  const setup = document.createElement('button');
+  setup.type = 'button'; setup.className = 'tf-remind-setup'; setup.textContent = tf.TEXT.remindSetUp;
+  const later = document.createElement('button');
+  later.type = 'button'; later.className = 'tf-remind-later'; later.textContent = tf.TEXT.remindLater;
+  later.setAttribute('aria-label', tf.TEXT.remindLaterLabel);
+  setup.addEventListener('click', () => { openSecuritySheet(); beginTwoFactor(); });
+  later.addEventListener('click', async () => {
+    try { await api('/api/security/2fa-reminder/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch { /* it comes back next load */ }
+    if (hubMe) hubMe.twoFactorReminder = false;
+    paintTwoFactorReminder();
+  });
+  bar.append(text, setup, later);
+  const rb = $('review-banner');
+  if (rb && rb.parentNode) rb.parentNode.insertBefore(bar, rb.nextSibling);
+  else document.body.prepend(bar);
 }
 
 async function beginTwoFactor() {
@@ -17884,6 +17966,8 @@ async function confirmTwoFactor() {
   try {
     const d = await authPost('/api/auth/totp/confirm', { code });
     hubMe.user.totpEnabled = true;
+    hubMe.twoFactorReminder = false;
+    paintTwoFactorReminder();
     applyMultiUserNote();
     $('sec-2fa').innerHTML = `
       <div class="sec-title">Two-factor is on. Save your recovery codes</div>

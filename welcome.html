@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#090B0F">
 <title>Welcome — My Maestro AI</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-twofactor.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F; --bg-card: #14171F; --bg-input: #040507; --bg-soft: #1B1F29;
@@ -86,6 +87,11 @@
   .resume { font-size: 12px; color: var(--text-dim); margin: -6px 0 14px; line-height: 1.5; }
   .resume b { color: var(--text); font-weight: 600; }
   .skip { margin-top: 14px; text-align: center; }
+  .tf-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: middle; background: rgba(0,211,149,.12); border: 1px solid rgba(0,211,149,.35); color: var(--success); }
+  .tf-warning h2 { font-size: 21px; font-weight: 600; margin-bottom: 8px; color: var(--warning); }
+  .tf-warning p { font-size: 14px; line-height: 1.5; color: var(--text-dim); margin-bottom: 8px; }
+  .tf-warning-buttons { display: flex; flex-direction: column; gap: 4px; }
+  .tf-warning-buttons .secondary { width: 100%; margin-top: 8px; padding: 11px; }
   .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
   .choice { text-align: left; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-soft); color: var(--text); cursor: pointer; }
   .choice:hover { border-color: var(--accent); } .choice .t { display: block; font-weight: 600; font-size: 15px; } .choice .d { display: block; color: var(--text-dim); font-size: 13px; margin-top: 4px; }
@@ -173,7 +179,8 @@
 
   <!-- Step 1b: two-factor -->
   <section id="s-totp">
-    <h2>Protect it with two-factor</h2>
+    <h2>Protect it with two-factor<span class="tf-badge" id="tf-recommended"></span></h2>
+    <p class="sub" id="tf-offer"></p>
     <p class="sub">Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or similar), add an account, and scan this code. From now on, signing in also needs the six-digit code the app shows.</p>
     <div class="qr"><div class="box" id="qr"></div><div style="flex:1;min-width:200px"><div class="hint">Can't scan? Type this key into the app instead:</div><div class="secret" id="secret"></div></div></div>
     <form id="f-totp" autocomplete="off">
@@ -182,6 +189,13 @@
       <button class="primary" type="submit">Turn on two-factor</button>
     </form>
     <div class="msg" id="totp-msg"></div>
+    <p class="skip"><button class="link" type="button" id="totp-skip"></button></p>
+  </section>
+
+  <!-- Step 1b, skip: the warning -->
+  <section id="s-totp-skip">
+    <div id="totp-skip-slot"></div>
+    <div class="msg" id="totp-skip-msg"></div>
   </section>
 
   <!-- Step 1c: recovery codes -->
@@ -391,7 +405,7 @@
     if (!state.accounts) return show(state.codeOk ? 's-start' : 's-code', 0);
     if (!state.signedIn) { location.replace('/login?next=' + encodeURIComponent('/welcome')); return; }
     if (!state.isAdmin) return show('s-member', 0);
-    if (!state.totp) return startTotp();
+    if (!state.totp && state.admin2faRequired !== false) return startTotp();
     if (!state.hasProvider) return startAi();
     if (state.unfinished === false) return show('s-done', 0);
     return startMeet();
@@ -528,6 +542,26 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'my-maestro-ai-recovery-codes.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   });
   $('codes-ok').addEventListener('change', () => { $('codes-go').disabled = !$('codes-ok').checked; });
+  // Skip for now: the one shared warning (every word from hubTwoFactor.TEXT), then the same next step as after the recovery codes.
+  const TF = window.hubTwoFactor;
+  $('tf-recommended').textContent = TF.TEXT.recommended;
+  $('tf-offer').textContent = TF.TEXT.offer;
+  $('totp-skip').textContent = TF.TEXT.skipForNow;
+  function backToTotp() { show('s-totp', 1); }
+  async function skipTotp() {
+    clear('totp-skip-msg');
+    const res = await api('POST', '/api/security/admin-2fa/skip', { confirm: true });
+    if (res.status !== 200) return say('totp-skip-msg', TF.TEXT.skipFailed, 'warn');
+    const st = await api('GET', '/api/welcome/state'); state = st.body || state;
+    startAi();
+  }
+  $('totp-skip').addEventListener('click', () => {
+    clear('totp-skip-msg');
+    const box = TF.buildWarning(document, { onSetup: backToTotp, onSkip: skipTotp });
+    $('totp-skip-slot').replaceChildren(box);
+    show('s-totp-skip', 1);
+    box.focusFirst();
+  });
   $('codes-go').addEventListener('click', async () => {
     const res = await api('GET', '/api/welcome/state'); state = res.body || state;
     startAi();

@@ -1,0 +1,184 @@
+'use strict';
+// Admins may skip two-factor (lib/admin-2fa skip), the 30-day reminder (reminderDue, lib/auth setTwoFactorReminder), and source pins on the routes.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('admin-2fa-skip-iso-');
+const A = require(path.join(ISO.lib, 'auth'));
+const { createAdmin2fa, reminderDue } = require(path.join(ISO.lib, 'admin-2fa'));
+const { REMIND_DAYS } = require('../lib/ui-twofactor');
+const { resolveBindHost } = require('../lib/bind-host');
+
+const REAL = path.join(__dirname, '..');
+const server = fs.readFileSync(path.join(REAL, 'server.js'), 'utf8');
+const DAY = 86400000;
+
+function rig({ settings = {}, user = { id: 'u1', login: 'owner@example.com', name: 'Owner', role: 'admin' } } = {}) {
+  const calls = { writes: [], audits: [], notices: [], logs: [], logins: [] };
+  const auth = {
+    getUser: (id) => (user && id === user.id ? user : null),
+    login: (...a) => { calls.logins.push(a); return { ok: true }; },
+    audit: (...a) => calls.audits.push(a),
+  };
+  const a = createAdmin2fa({
+    getSetting: (k, d) => (k in settings ? settings[k] : d),
+    updateSettings: (p) => { calls.writes.push(p); Object.assign(settings, p); },
+    auth, notify: (p) => calls.notices.push(p), log: (m) => calls.logs.push(m),
+  });
+  return { a, calls, settings };
+}
+const skip = (r, extra = {}) => r.a.skip({ actorId: 'u1', isAdmin: true, ip: '10.0.0.1', ...extra });
+
+test('skip: an admin without two-factor makes it optional, audited once, no password asked', () => {
+  const r = rig();
+  assert.deepStrictEqual(skip(r), { status: 200, body: { ok: true, required: false, changed: true } });
+  assert.deepStrictEqual(r.calls.writes, [{ requireAdmin2fa: false }]);
+  assert.deepStrictEqual(r.calls.audits, [['u1', 'security.admin2fa', 'optional (skipped at sign-up)', '10.0.0.1']]);
+  assert.strictEqual(r.calls.notices.length, 1);
+  assert.match(r.calls.notices[0].title, /now optional/);
+  assert.match(r.calls.notices[0].body, /Owner skipped it/);
+  assert.match(r.calls.logs[0], /optional \(skipped by owner@example\.com\)/);
+  assert.deepStrictEqual(r.calls.logins, []);
+  assert.strictEqual(r.a.required(), false);
+});
+
+test('skip: a second skip changes nothing', () => {
+  const r = rig();
+  skip(r);
+  assert.deepStrictEqual(skip(r), { status: 200, body: { ok: true, required: false, changed: false } });
+  assert.strictEqual(r.calls.writes.length, 1);
+  assert.strictEqual(r.calls.audits.length, 1);
+  assert.strictEqual(r.calls.notices.length, 1);
+  const o = rig({ settings: { requireAdmin2fa: false } });
+  assert.strictEqual(skip(o).body.changed, false);
+  assert.deepStrictEqual([o.calls.writes, o.calls.audits], [[], []]);
+});
+
+test('skip: a member, a disabled admin, an unknown id and a non-admin caller are refused 403', () => {
+  const denied = { status: 403, body: { error: 'admin_only' } };
+  const cases = [
+    [rig({ user: { id: 'u1', login: 's', role: 'member' } }), {}],
+    [rig({ user: { id: 'u1', login: 's', role: 'admin', disabled: true } }), {}],
+    [rig(), { actorId: 'nobody' }],
+    [rig(), { isAdmin: false }],
+  ];
+  for (const [r, extra] of cases) {
+    assert.deepStrictEqual(skip(r, extra), denied);
+    assert.deepStrictEqual([r.calls.writes, r.calls.audits, r.calls.notices], [[], [], []]);
+  }
+});
+
+test('skip: an admin who already has two-factor gets 409 totp_on and nothing changes', () => {
+  const r = rig({ user: { id: 'u1', login: 'a', name: 'A', role: 'admin', totp: { enabled: true } } });
+  assert.deepStrictEqual(skip(r), { status: 409, body: { error: 'totp_on' } });
+  assert.deepStrictEqual([r.calls.writes, r.calls.audits], [[], []]);
+  assert.strictEqual(r.a.required(), true);
+});
+
+test('setRequired is unchanged: turning off still asks for the password', () => {
+  const r = rig();
+  r.a.setRequired({ actorId: 'u1', isAdmin: true, want: false, password: 'pw' });
+  assert.strictEqual(r.calls.logins.length, 1);
+  assert.deepStrictEqual(r.calls.audits.map(a => a[2]), ['optional']);
+});
+
+// ── the reminder decision ──
+test('reminderDue: only an admin without two-factor, and not within 30 days of "Not now"', () => {
+  assert.strictEqual(REMIND_DAYS, 30);
+  const now = Date.parse('2026-06-01T00:00:00Z');
+  const base = { isAdmin: true, totpEnabled: false, now };
+  assert.strictEqual(reminderDue({ ...base }), true);
+  assert.strictEqual(reminderDue({ ...base, remindedAt: now - DAY }), false);
+  assert.strictEqual(reminderDue({ ...base, remindedAt: now - 29 * DAY }), false);
+  assert.strictEqual(reminderDue({ ...base, remindedAt: now - 30 * DAY }), true);
+  assert.strictEqual(reminderDue({ ...base, remindedAt: now - 90 * DAY }), true);
+  assert.strictEqual(reminderDue({ ...base, isAdmin: false }), false);
+  assert.strictEqual(reminderDue({ ...base, totpEnabled: true }), false);
+  assert.strictEqual(reminderDue({ ...base, totpEnabled: true, remindedAt: now - 90 * DAY }), false);
+});
+
+test('auth.setTwoFactorReminder stores the time on the account and survives a reload', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-2fa-skip-'));
+  const mk = () => A.createAuth({ dataDir: dir, log: () => {} });
+  const auth = mk();
+  const u = auth.createUser({ login: 'boss@example.com', role: 'admin', password: 'correct horse battery staple' }).user;
+  assert.strictEqual(auth.getUser(u.id).twoFactorReminderAt, undefined);
+  assert.strictEqual(reminderDue({ isAdmin: true, totpEnabled: false, remindedAt: auth.getUser(u.id).twoFactorReminderAt }), true);
+  const t = Date.now();
+  assert.deepStrictEqual(auth.setTwoFactorReminder(u.id, t), { ok: true, at: t });
+  assert.strictEqual(mk().getUser(u.id).twoFactorReminderAt, t);
+  assert.strictEqual(reminderDue({ isAdmin: true, totpEnabled: false, remindedAt: t, now: t + DAY }), false);
+  assert.strictEqual(reminderDue({ isAdmin: true, totpEnabled: false, remindedAt: t, now: t + 30 * DAY }), true);
+  assert.strictEqual(auth.setTwoFactorReminder('nobody').ok, false);
+});
+
+// ── bind host ──
+test('bind-host: network exposure still needs an admin with two-factor, whatever requireAdmin2fa says', () => {
+  const env = { HUB_BIND_HOST: '0.0.0.0' };
+  const none = resolveBindHost(env, { hasUsers: () => true, hasSecuredAdmin: () => false });
+  assert.strictEqual(none.host, '127.0.0.1');
+  assert.strictEqual(none.exposed, false);
+  const ok = resolveBindHost(env, { hasUsers: () => true, hasSecuredAdmin: () => true });
+  assert.strictEqual(ok.exposed, true);
+  assert.ok(server.includes('hasSecuredAdmin: () => hubAuth.admins().some(u => u.totp && u.totp.enabled),'));
+});
+
+// ── source pins ──
+const between = (s, a, b) => { const i = s.indexOf(a); assert.ok(i >= 0, a); const j = s.indexOf(b, i + a.length); return s.slice(i, j < 0 ? undefined : j); };
+const GATE = ["req.hubIdentKind === 'user'", '!req.hubPendingTotp', '!req.hubToken', '!req.hubService', 'access.isAdmin(req.hubUser)', "error: 'admin_only'"];
+
+test('server: /api/security/admin-2fa/skip is gated like its neighbour, needs confirm: true, and calls admin2fa.skip', () => {
+  const route = between(server, "pathname === '/api/security/admin-2fa/skip' && req.method === 'POST'", "pathname === '/api/security/2fa-reminder/dismiss'");
+  const gate = route.indexOf('if (!(');
+  const confirm = route.indexOf("error: 'confirm_required'");
+  const call = route.indexOf('admin2fa.skip({ actorId: req.hubUser.id, isAdmin: true,');
+  assert.ok(gate >= 0 && confirm > gate && call > confirm);
+  for (const t of GATE) assert.ok(route.slice(gate, confirm).includes(t), t);
+  assert.ok(route.includes('b.confirm !== true'));
+  assert.ok(route.includes("jsonResponse(res, 400, { error: 'confirm_required' })"));
+});
+
+test('server: /api/security/2fa-reminder/dismiss is admin only and stores the time', () => {
+  const route = between(server, "pathname === '/api/security/2fa-reminder/dismiss' && req.method === 'POST'", "pathname === '/api/security/admin-2fa' && req.method === 'POST'");
+  const gate = route.indexOf('if (!(');
+  const save = route.indexOf('hubAuth.setTwoFactorReminder(req.hubUser.id, now)');
+  assert.ok(gate >= 0 && save > gate);
+  for (const t of GATE) assert.ok(route.slice(gate, save).includes(t), t);
+  assert.ok(route.includes("until: now + require('./lib/ui-twofactor').REMIND_DAYS * 86400000"));
+});
+
+test('server: /api/me sets twoFactorReminder for a signed-in admin session only; welcome state reports admin2faRequired', () => {
+  const me = between(server, "pathname === '/api/me' && req.method === 'GET'", "pathname === '/api/me/prefs'");
+  const i = me.indexOf('out.twoFactorReminder = true');
+  assert.ok(i > 0);
+  const before = me.slice(0, i);
+  for (const t of ["req.hubIdentKind === 'user'", '!req.hubPendingTotp', '!req.hubToken', '!req.hubService', 'isAdmin', 'reminderDue(', 'rec.twoFactorReminderAt', 'totpEnabled']) assert.ok(before.includes(t), t);
+  const ws = between(server, "pathname === '/api/welcome/state'", "pathname === '/api/welcome/finish'");
+  assert.ok(/out\.totp = [^\n]*\n\s*out\.admin2faRequired = admin2fa\.required\(\);/.test(ws));
+});
+
+test('server: totp/disable with requireAdmin2fa off still checks the password and the code', () => {
+  const route = between(server, "pathname === '/api/auth/totp/disable'", "pathname === '/api/auth/password'");
+  const login = route.indexOf('hubAuth.login(');
+  const check = route.indexOf('hubAuth.totpCheck(');
+  assert.ok(login > 0 && check > login);
+  assert.ok(route.includes('adminAccount && u.totp && u.totp.enabled'));
+  assert.ok(route.indexOf('hubAuth.totpDisable(') > check);
+});
+
+test('invite acceptance is unchanged: needsTotpEnrol stays admin and required', () => {
+  assert.ok(server.includes("needsTotpEnrol: r.user.role === 'admin' && admin2fa.required()"));
+});
+
+test('/ui-twofactor.js is served publicly (ALIASES + PUBLIC_EXACT)', () => {
+  const access = require('../lib/access');
+  const sf = fs.readFileSync(path.join(REAL, 'lib', 'static-files.js'), 'utf8');
+  assert.ok(sf.includes("['ui-twofactor.js', 'lib/ui-twofactor.js']"));
+  assert.ok(access.PUBLIC_EXACT.has('/ui-twofactor.js'));
+  // the two new routes are not public: they need a signed-in session
+  for (const p of ['/api/security/admin-2fa/skip', '/api/security/2fa-reminder/dismiss']) assert.ok(!access.PUBLIC_EXACT.has(p), p);
+});

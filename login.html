@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#090B0F">
 <title>My Maestro AI — Sign in</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-twofactor.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F;
@@ -67,6 +68,13 @@
   .forgot code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-word; }
   .foot { margin-top: 16px; font-size: 12px; color: var(--text-dim); text-align: center; }
   #loading { color: var(--text-dim); font-size: 13px; }
+  .tf-badge { display: inline-block; margin-bottom: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(0, 211, 149, .12); border: 1px solid rgba(0, 211, 149, .35); color: var(--success); }
+  .tf-skiprow { text-align: center; }
+  .tf-sr { position: absolute; left: -9999px; }
+  .tf-warning h2 { font-size: 19px; font-weight: 600; margin-bottom: 8px; color: var(--warning); }
+  .tf-warning p { font-size: 13px; line-height: 1.45; color: var(--text-dim); margin-bottom: 8px; }
+  .tf-warning-buttons { display: flex; flex-direction: column; gap: 4px; }
+  .tf-warning-buttons .secondary { width: 100%; margin-top: 8px; padding: 11px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -114,6 +122,23 @@
     <input type="password" id="invite-password2" autocomplete="new-password" data-eye minlength="12" required>
     <button class="primary" type="submit">Create my account</button>
     <div class="error" id="invite-error"></div>
+  </form>
+
+  <!-- (c2) Admin invitee: two-factor is recommended, skipping asks first -->
+  <form id="f-invite-2fa" autocomplete="off">
+    <h2 id="tf-heading">Protect your account with two-factor</h2>
+    <span class="tf-badge" id="tf-recommended"></span>
+    <div class="sub" id="tf-offer"></div>
+    <button class="primary" type="button" id="tf-setup"></button>
+    <p class="tf-skiprow"><button class="link" type="button" id="tf-skip"></button></p>
+    <div class="error" id="tf-error"></div>
+  </form>
+
+  <!-- (c3) The skip warning -->
+  <form id="f-invite-2fa-warn" autocomplete="off">
+    <h2 class="tf-sr" id="tf-warn-title"></h2>
+    <div id="tf-warn-slot"></div>
+    <div class="error" id="tf-warn-error"></div>
   </form>
 
   <!-- Dead invite link -->
@@ -238,9 +263,38 @@
     if (password !== again) { setError('invite-error', 'The two passwords do not match.'); $('invite-password2').focus(); return; }
     const res = await post('/api/auth/invite/accept', { token, password, name });
     if (res.status !== 200 || !res.body.ok) { setError('invite-error', errorText(res, 'Could not accept the invitation.')); return; }
-    // Admin invitees must enrol a second factor: the hub page opens its security dialog.
-    location.href = res.body.needsTotpEnrol ? '/?security=1' : destination();
+    // Admin invitees are offered a second factor (recommended); "Set it up" opens the hub's security dialog, skipping asks first.
+    if (res.body.needsTotpEnrol) { showTwoFactorOffer(); return; }
+    location.href = destination();
   });
+
+  // (c2) Two-factor offer for an admin invitee; every word comes from hubTwoFactor.TEXT.
+  const TF = window.hubTwoFactor;
+  function goSetUp() { location.href = '/?security=1'; }
+  function showTwoFactorOffer() {
+    $('tf-recommended').textContent = TF.TEXT.recommended;
+    $('tf-offer').textContent = TF.TEXT.offer;
+    $('tf-setup').textContent = TF.TEXT.setUp;
+    $('tf-skip').textContent = TF.TEXT.skipForNow;
+    show('f-invite-2fa');
+    $('tf-setup').focus();
+  }
+  $('tf-setup').addEventListener('click', goSetUp);
+  $('tf-skip').addEventListener('click', () => {
+    const slot = $('tf-warn-slot');
+    setError('tf-warn-error', '');
+    const box = TF.buildWarning(document, { onSetup: goSetUp, onSkip: skipTwoFactor });
+    slot.replaceChildren(box);
+    $('tf-warn-title').textContent = TF.TEXT.warnTitle;
+    show('f-invite-2fa-warn');
+    box.focusFirst();
+  });
+  async function skipTwoFactor() {
+    setError('tf-warn-error', '');
+    const res = await post('/api/security/admin-2fa/skip', { confirm: true });
+    if (res.status === 200) { location.href = destination(); return; }
+    setError('tf-warn-error', TF.TEXT.skipFailed, 'warn');
+  }
 
   async function loadInvite() {
     let r, data = {};

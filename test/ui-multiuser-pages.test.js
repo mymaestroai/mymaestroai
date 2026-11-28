@@ -29,7 +29,8 @@ test('login.html: needsTotp shows the code step, recovery codes widen the input,
   assert.ok(login.includes('id="totp-recovery"') && login.includes("inp.placeholder = 'ab12-cd34'"), 'recovery link widens the input');
   assert.ok(login.includes("params.get('next')"));
   assert.ok(!/Android\|iPhone/.test(login) && !login.includes("'/mobile' : '/'"), 'the destination does not test the user agent: the phone-layout script on "/" moves phones');
-  assert.ok(login.includes("needsTotpEnrol ? '/?security=1'"), 'admin invitees enrol a second factor');
+  assert.ok(login.includes('res.body.needsTotpEnrol) { showTwoFactorOffer(); return; }'), 'admin invitees are offered a second factor, not sent straight to it');
+  assert.ok(login.includes("location.href = '/?security=1'"), 'Set it up opens the security dialog');
   assert.ok(login.includes('at least 12 characters') && login.includes('minlength="12"'));
   assert.match(login, /btn\.disabled = true;[\s\S]*finally \{ btn\.disabled = false; \}/, 'submit disabled while a request is in flight');
   assert.ok(login.includes("if (res.body && res.body.error) return res.body.error;"), 'server error text shown as is');

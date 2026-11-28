@@ -181,7 +181,7 @@ test('pages: Appearance before Interface style on desktop and phone, notice plac
   assert.ok(a.indexOf('themeControl') > 0 && a.indexOf('themeControl') < a.indexOf("'Look of the interface for new members'"));
   assert.match(a, /host\.insertBefore\(ap\.el, picker\)/);
   // The theme line sits in the banner stack before the one review banner (P4-15: the phone-layout bar, the theme line, then the review banner).
-  assert.match(app, /\['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner'\]\) \{/);
+  assert.match(app, /\['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner', 'hub-2fa-reminder'\]\) \{/);
   assert.match(app, /try \{ themeNoticeShow\(\); \}/);
   const p = mob.slice(mob.indexOf('<div class="sec-section" id="prof-theme-sec" hidden>'));
   assert.ok(p.indexOf('prof-theme-sec') < p.indexOf('Look of the interface</div>'));
