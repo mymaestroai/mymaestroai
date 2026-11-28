@@ -3886,7 +3886,7 @@ function chatViewRunParts(run, timeFmt) {
   const r = run || {};
   const parts = (Array.isArray(r.kinds) ? r.kinds : []).filter((x) => x && x.n > 0).map((x) => {
     const w = CHAT_VIEW_RUN_WORDS[x.kind] || CHAT_VIEW_RUN_WORDS.other;
-    const who = w[2] && x.from ? ` from ${x.from}` : '';
+    const who = w[2] && x.from ? ` from ${typeof agentDisplayName === 'function' ? agentDisplayName(x.from) : typeof displayName === 'function' ? (displayName(x.from) || x.from) : x.from}` : '';   // the agent's name, never its id
     return `${x.n} ${x.n === 1 ? w[0] : w[1]}${who}`;
   });
   const total = Number(r.turns) || 0;
@@ -10517,6 +10517,7 @@ function setSendMode(own) {
   const input = $('msg-input');
   const hubBusy = !interject && !!current && typeof qomOnConsult === 'function' && qomOnConsult(current);   // busy with a turn the person did not type: a send waits its turn
   if (input) input.placeholder = interject ? 'Interject into the running turn…' : (hubBusy ? `${qomName(current)} is busy. Your message waits its turn.` : 'Message');
+  if (typeof fitEmptyBox === 'function') fitEmptyBox(input);
   if (typeof simpleSendLook === 'function') simpleSendLook(b, input, interject);   // Simple: the send arrow and a plain placeholder while it works
 }
 
@@ -10609,6 +10610,12 @@ function qomButton(w) {
   return btn;
 }
 // The waiting line under the person's message: its words (role=status) and the Answer me now button.
+// An empty message box takes the height of its placeholder at once, so a two-line note ("Lead is busy. Your message waits
+// its turn.") is never cut; a box with text keeps the page's own sizing.
+function fitEmptyBox(input) {
+  if (!input || input.value !== '') return;
+  try { input.value = input.placeholder || ''; input.style.height = 'auto'; const h = Math.min(input.scrollHeight, 140); input.value = ''; if (h > 0) input.style.height = `${h}px`; } catch { input.value = ''; }
+}
 function qomPaint(w) {
   const fresh = !w.line;
   if (!w.line) {
@@ -10873,6 +10880,7 @@ function qomSendNew(agent) {   // a fresh send from the composer: it takes the w
   if (!text && !images.length) return null;
   input.value = '';
   input.style.height = 'auto';
+  if (typeof fitEmptyBox === 'function') fitEmptyBox(input);
   saveDraft(agent, '');
   composerTypingPaint();
   pendingImages = [];
@@ -10949,6 +10957,7 @@ async function sendInterjection(agent) {
   if (!text && !images.length) return;
   input.value = '';
   input.style.height = 'auto';
+  if (typeof fitEmptyBox === 'function') fitEmptyBox(input);
   saveDraft(agent, '');
   composerTypingPaint();
   pendingImages = [];
