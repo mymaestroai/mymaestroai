@@ -655,8 +655,8 @@ test('R1.6 attaching a press button lets go of handles whose button is no longer
   assert.deepStrictEqual(p1.listeners.pointerdown, []);
 });
 
-test('the phone service worker is bumped for the new mobile.html and mobile.js (hub-mobile-v147)', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v147'/);
+test('the phone service worker is bumped for the new mobile.html and mobile.js (hub-mobile-v148)', () => {
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v148'/);
 });
 
 // ═══ review round 3 ═══
