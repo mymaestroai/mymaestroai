@@ -266,3 +266,51 @@ test('pdftotext gets more time for a larger byte limit: 30 s by default, at most
   await b.wf.fetchPage('https://example.com/doc.pdf', { maxBytes: 32 * 1024 * 1024 });
   assert.strictEqual(b.execCalls[0].opts.timeout, 120000);
 });
+
+// Redirects are followed by hand: every hop is checked before it is requested.
+const hop = (to, status = 302) => ({ status, body: '', headers: { location: to } });
+const ok = { body: '<html><body><p>landed</p></body></html>' };
+
+test('a public page redirecting to a private address is refused and the private URL is never requested', async () => {
+  for (const target of ['http://192.168.77.1/admin', 'http://169.254.169.254/latest/meta-data/', 'http://evil.example/x']) {
+    const { wf, calls } = rig({ pages: { 'https://example.com/go': hop(target), [target]: ok } });
+    await assert.rejects(wf.fetchPage('https://example.com/go'), /redirected to a refused address/);
+    assert.deepStrictEqual(calls.map(c => c.url), ['https://example.com/go']);
+    assert.strictEqual(calls[0].init.redirect, 'manual');
+  }
+});
+
+test('a redirect chain public -> public -> page works, and finalUrl is the last URL', async () => {
+  const { wf, calls } = rig({ pages: {
+    'https://example.com/a': hop('/b', 301),
+    'https://example.com/b': hop('https://docs.github.com/c', 303),
+    'https://docs.github.com/c': ok,
+  } });
+  const r = await wf.fetchPage('https://example.com/a');
+  assert.strictEqual(r.finalUrl, 'https://docs.github.com/c');
+  assert.match(r.markdown, /landed/);
+  assert.strictEqual(calls.length, 3);
+});
+
+test('a redirect to file:// or ftp:// is refused', async () => {
+  for (const target of ['file:///etc/passwd', 'ftp://example.com/x']) {
+    const { wf, calls } = rig({ pages: { 'https://example.com/go': hop(target) } });
+    await assert.rejects(wf.fetchPage('https://example.com/go'), /redirected to a refused address/);
+    assert.strictEqual(calls.length, 1);
+  }
+});
+
+test('more than 5 redirects are refused; exactly 5 work', async () => {
+  const chain = (n) => { const p = {}; for (let i = 0; i < n; i++) p[`https://example.com/r${i}`] = hop(`/r${i + 1}`); p[`https://example.com/r${n}`] = ok; return p; };
+  const a = rig({ pages: chain(6) });
+  await assert.rejects(a.wf.fetchPage('https://example.com/r0'), /too many redirects/);
+  const b = rig({ pages: chain(5) });
+  assert.match((await b.wf.fetchPage('https://example.com/r0')).markdown, /landed/);
+});
+
+test('with allowPrivate (the owner\'s all mode) a redirect to a private address is followed', async () => {
+  const { wf, calls } = rig({ pages: { 'https://example.com/go': hop('http://192.168.77.1/admin'), 'http://192.168.77.1/admin': ok } });
+  const r = await wf.fetchPage('https://example.com/go', { allowPrivate: true });
+  assert.strictEqual(r.finalUrl, 'http://192.168.77.1/admin');
+  assert.strictEqual(calls.length, 2);
+});
