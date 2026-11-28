@@ -3457,6 +3457,21 @@
     const ST_SUM_HOME = { status: { setup: 'review-checks', security: 'review-checks', health: 'review-checks', memory: 'upkeep', selfcheck: 'upkeep', updates: 'upkeep' }, security: 'safety', backups: 'upkeep', models: 'money', notify: 'you', agents: { sb: 'safety', appr: 'safety' }, tools: 'tools', money: 'money', voice: 'voice' };
     const stSumHome = (group, key) => { const h = ST_SUM_HOME[group]; return (h && typeof h === 'object' ? h[key] : h) || group; };
     const stSumParts = {};   // group -> { key: { text, crit } }: the one-line summary on each group's list row
+    // The order of the parts on a group's line: fixed per group, so the line reads the same on every screen whichever loader answers first.
+    // A key not listed goes after the listed ones, in the order it arrived.
+    const ST_SUM_ORDER = {
+      'review-checks': ['setup', 'security', 'health'],
+      upkeep: ['last', 'selfcheck', 'updates', 'memory'],   // 'last' is the backups part
+      safety: ['a2fa', 'a2fa-me', 'sb', 'appr'],   // the admin's own two-factor advice right after the rule
+      money: ['prov', 'or', 'plan', 'local', 'spend', 'caps', 'credit', 'month'],
+      you: ['q', 'push'],
+      tools: ['search', 'cx'],
+    };
+    const stSumOrdered = (group, parts) => {
+      const order = ST_SUM_ORDER[group] || [];
+      const rank = (k) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
+      return Object.keys(parts).map((k, n) => ({ k, n })).sort((a, b) => rank(a.k) - rank(b.k) || a.n - b.n).map(x => parts[x.k]);
+    };
     const stBoxWords = (v) => (v === 'container' ? 'in a box' : 'not in a box');
     const stSandboxText = (sbd) => { const m = stBoxWords(sbd.member || 'container'), a = stBoxWords(sbd.admin || 'off'); return m !== a ? `Members' agents ${m}, admins' agents ${a}` : m === 'in a box' ? 'Every agent in a box' : 'No agents in a box'; };
     const stQuestionsText = (qa) => qa === null ? 'Question reminders off' : `Questions: ${qa === 0 ? 'right away' : `after ${qa === undefined ? 3 : qa} min`}`;
@@ -3470,7 +3485,7 @@
       (stSumParts[group] ||= {})[key] = { text: text || '', crit: !!crit };
       const el = document.getElementById(`st-sum-${group}`);
       if (!el) return;
-      const shown = Object.values(stSumParts[group]).filter(p => p.text);
+      const shown = stSumOrdered(group, stSumParts[group]).filter(p => p.text);
       const allCrit = shown.length > 0 && shown.every(p => p.crit);
       // a part that is not a fault is never drawn red because another part of the same line is: only the red parts are marked
       if (!allCrit && shown.some(p => p.crit)) el.innerHTML = shown.map(p => (p.crit ? `<span class="st-sum-first">${esc(p.text)}</span>` : esc(p.text))).join(' · ');
@@ -3573,6 +3588,14 @@
         ? 'Admins who have two-factor can\'t remove it from their own account. An admin without it is asked to set it up.'
         : 'An admin may remove two-factor from their own account and then signs in with a password alone.';
     }
+    // The Settings list line for two-factor: the rule as it is now, and (as advice, not a fault) a second part when the
+    // signed-in admin has none. Both places that paint it call this, so the words are the same everywhere.
+    function stAdmin2faSummary(required) {
+      stSum('security', 'a2fa', required ? 'Two-factor required for admins' : 'Two-factor optional for admins');
+      const me = window.hubMe;
+      const none = !!(me && me.isAdmin && me.user && !me.user.totpEnabled);
+      stSum('security', 'a2fa-me', none ? "You haven't set up two-factor" : '', false);
+    }
     function stAdmin2faBusy(busy) {
       stA2faBusy = busy;
       for (const el of document.querySelectorAll('#st-a2fa-on, #st-a2fa-confirm button')) el.disabled = busy;
@@ -3593,7 +3616,7 @@
       const required = !(window.hubMe && window.hubMe.admin2faRequired === false);
       box.checked = required;
       document.getElementById('st-a2fa-text').textContent = stAdmin2faText(required);
-      stSum('security', 'a2fa', required ? 'Two-factor required for admins' : 'Two-factor optional for admins');
+      stAdmin2faSummary(required);
     }
     function stAdmin2faToggle(box) {
       if (stA2faBusy) { box.checked = !box.checked; return; }
@@ -3650,7 +3673,7 @@
       const required = !(window.hubMe && window.hubMe.admin2faRequired === false);
       const box = document.getElementById('st-a2fa-on'); if (box) box.checked = required;   // Settings may have closed meanwhile
       const txt = document.getElementById('st-a2fa-text'); if (txt) txt.textContent = stAdmin2faText(required);
-      stSum('security', 'a2fa', required ? 'Two-factor required for admins' : 'Two-factor optional for admins');
+      stAdmin2faSummary(required);
       const mine = window.hubMe && window.hubMe.user && window.hubMe.user.totpEnabled;
       stAdmin2faMsg(required ? '' : (mine ? 'Two-factor is now optional for admins. Your own two-factor stays on until you remove it in your account menu, Security.' : 'Two-factor is now optional for admins.'), true);
       renderUserChip();   // the account menu's two-factor reminder follows the switch
@@ -4238,7 +4261,7 @@
         const hlTick = (id, label) => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="checkbox" id="${id}"></div>`;
         html += `<div class="st-section" id="st-health-section"><h4>Health</h4>
         <div class="st-hint">Every night, and after a start, your Maestro looks at this computer: free disk space, memory, backups, databases, sign-ins and more. It tells you when something needs you.</div>
-        <div id="st-hl-list" class="st-hint" style="margin-left:0">Checking…</div>
+        <div id="st-hl-list" class="st-hint">Checking…</div>
         <div id="st-hl-msg" class="st-hint mh-msg" role="status" style="margin-left:0"></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" id="st-hl-run" onclick="loadHealth(true)">Check now</button><span id="st-hl-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         ${hlTick('st-hl-enabled', 'Run checks')}
@@ -4282,9 +4305,9 @@
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" id="st-sc-run" onclick="loadSelfCheck(true)">Run now</button><span id="st-sc-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         ${tick('st-sc-enabled', 'Run checks')}${tick('st-sc-after', 'After every start')}
         <div class="st-row"><label style="flex-basis:150px">Each night at</label><input type="time" id="st-sc-at"></div>
-        <div class="st-row sc-kinds"><label style="flex-basis:150px">Kinds of agent</label>${SC_CLASSES.map(k => `<label class="sc-kind"><input type="checkbox" id="st-sc-c-${k}"> ${esc(SC_CLASS_LABEL[k])}</label>`).join('')}</div>
+        <div class="st-row sc-kinds"><label style="flex-basis:150px">Kinds of agent</label><span class="sc-kind-list">${SC_CLASSES.map(k => `<label class="sc-kind"><input type="checkbox" id="st-sc-c-${k}"> ${esc(SC_CLASS_LABEL[k])}</label>`).join('')}</span></div>
         <div class="st-row"><label style="flex-basis:150px">Model</label><input type="text" id="st-sc-model" placeholder="auto" autocomplete="off" spellcheck="false"></div>
-        <div class="st-hint" style="margin-left:0">auto picks the cheapest Claude model.</div>
+        <div class="st-hint">auto picks the cheapest Claude model.</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="saveSelfCheckSettings()">Save</button><span id="st-sc-save-state" role="status" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
         setTimeout(() => { scSettings = null; loadSelfCheck(); }, 0);   // the form is new: fill it from the hub
@@ -4294,7 +4317,7 @@
         html += `<div class="st-section" id="st-components-section"><h4>Software your Maestro relies on</h4>
         <div class="st-hint" style="margin-left:0">Newer versions of the Claude and Codex apps can unlock newer models. Your Maestro looks now and then and shows here what is installed and what is out.</div>
         <div id="st-cw-list" class="st-hint" style="margin-left:0">Checking…</div>
-        <div id="st-cw-codex"></div>
+        <div id="st-cw-codex" hidden></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" id="st-cw-check" onclick="checkComponentsNow(this)">Check now</button><span id="st-cw-state" role="status" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
         setTimeout(loadComponents, 0);
@@ -4745,7 +4768,7 @@
       const onHost = (Array.isArray(AGENTS) ? AGENTS : []).filter(a => a && a.sandbox === 'off').map(a => a.name).sort();
       const hands = toolsDefault === 'hub' ? "your Maestro's own tools" : 'client tools (Claude/Codex agents)';
       const adminWord = (sbd && sbd.admin) === 'container' ? 'sandboxed' : 'on the host';
-      const memberWord = (sbd && sbd.member) === 'off' ? 'on the host' : 'sandboxed';
+      const memberWord = stBoxWords((sbd && sbd.member) || 'container') === 'in a box' ? 'sandboxed' : 'on the host';   // the same reading as the summary line: only "container" is a box
       return `On the host (no sandbox): ${onHost.length ? onHost.join(', ') : 'none set explicitly'}. New and unspecified agents: ${adminWord}, ${hands}; member-owned: ${memberWord}.`;
     }
     async function loadSandboxStatus() {
@@ -5485,6 +5508,8 @@
       const codex = items.find((it) => it && it.id === 'codex');
       const cur = (data.setting && data.setting.codex) || 'auto';
       // With Codex updates Off the watch leaves Codex out of the list: the select stays, so they can be switched on again.
+      // An empty box is hidden: the ⓘ help is anchored on it too, and next to nothing it would hang alone under this section's list.
+      codexBox.hidden = !codex && cur !== 'off';
       if (!codex && cur !== 'off') { codexBox.innerHTML = ''; return; }
       const opt = (v, t) => `<option value="${v}"${cur === v ? ' selected' : ''}>${t}</option>`;
       codexBox.innerHTML = `<div class="st-row"><label style="flex-basis:150px">Codex updates</label><select id="st-cw-codex-sel" onchange="saveCodexUpdates(this.value)">${opt('auto', 'Automatic')}${opt('notify', 'Tell me')}${opt('off', 'Off')}</select></div>`

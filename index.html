@@ -1057,6 +1057,8 @@
     /* the kinds are plain labels, not the row's right-aligned 100 px label; on a phone a row wraps and its field shrinks */
     .sc-kinds .sc-kind { flex: 0 0 auto; text-align: left; color: var(--text); white-space: nowrap; }
     #st-selfcheck-section .st-row { flex-wrap: wrap; }
+    /* the kinds sit in one box beside the label, so a kind that wraps lines up under the first one, not under the label */
+    .sc-kinds .sc-kind-list { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; }
     #st-selfcheck-section .st-row input[type="text"] { flex: 1 1 160px; min-width: 0; max-width: 100%; }
     #st-selfcheck-section .st-row input[type="time"] { min-width: 0; max-width: 100%; }
     .wm-row { display: grid; grid-template-columns: 16px minmax(0,1fr) auto auto auto; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; border-bottom: 1px solid var(--separator-tint); font-size: 0.85rem; }
@@ -2947,7 +2949,12 @@
     .bk-modal .bk-p { font-size: 0.84rem; color: var(--text-secondary); margin: 0 0 10px; line-height: 1.45; }
     .bk-modal .bk-label { display: block; font-size: 0.75rem; color: var(--text-dim); margin: 12px 0 4px; }
     .bk-modal input[type="password"], .bk-modal input[data-eye], .bk-modal input[type="text"], .bk-modal input[type="time"], .bk-modal input[type="number"] { width: 100%; box-sizing: border-box; padding: 8px 10px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.86rem; }
-    .bk-modal input[type="time"], .bk-modal input[type="number"] { width: 140px; color-scheme: dark; }
+    .bk-modal input[type="time"], .bk-modal input[type="number"] { width: 140px; }
+    /* The time and number boxes follow the page like the Settings ones: dark when the page is dark, light in the light looks. */
+    html:not(.mm-simple.mm-light):not([data-look="broadsheet"]):not([data-look="quiet"]) .bk-modal input[type="time"], html[data-look="quiet"].mm-dark .bk-modal input[type="time"],
+    html:not(.mm-simple.mm-light):not([data-look="broadsheet"]):not([data-look="quiet"]) .bk-modal input[type="number"], html[data-look="quiet"].mm-dark .bk-modal input[type="number"] { color-scheme: dark; }
+    html.mm-simple.mm-light .bk-modal input[type="time"], html[data-look="broadsheet"] .bk-modal input[type="time"], html[data-look="quiet"]:not(.mm-dark) .bk-modal input[type="time"],
+    html.mm-simple.mm-light .bk-modal input[type="number"], html[data-look="broadsheet"] .bk-modal input[type="number"], html[data-look="quiet"]:not(.mm-dark) .bk-modal input[type="number"] { color-scheme: light; }
     .bk-modal input[type="number"] + .bk-p, .bk-modal input[type="time"] + .bk-p { margin-top: 12px; }
     .bk-modal .bk-two { display: flex; gap: 8px; }
     .bk-modal .bk-two > input:last-child { flex: 0 0 130px; }

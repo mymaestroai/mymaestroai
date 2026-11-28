@@ -87,7 +87,7 @@ test('Expert values has no visible duplicate heading but its words stay reachabl
 function sumRun(calls) {
   const parts = {};
   const el = { textContent: '', innerHTML: '', crit: false, classList: { toggle(c, on) { if (c === 'st-sum-crit') el.crit = !!on; } } };
-  const code = `const stSumParts = parts; const stSumHome = (g) => g;\n${fnSrc('stSum')}\nreturn stSum;`;
+  const code = `const stSumParts = parts; const stSumHome = (g) => g; const stSumOrdered = (g, p) => Object.values(p);\n${fnSrc('stSum')}\nreturn stSum;`;
   const stSum = new Function('parts', 'document', 'esc', code)(parts, { getElementById: () => el }, esc);
   for (const c of calls) stSum(...c);
   return el;
