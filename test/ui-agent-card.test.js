@@ -754,7 +754,7 @@ test('sample row: compaction mode saves PATCH {compaction} (not the admin-only P
   assert.strictEqual(patch.url, '/api/agents/harbor');
   assert.deepStrictEqual(patch.body, { compaction: { mode: 'assisted' } });
   assert.ok(!t.calls.some((c) => c.method === 'PUT'));
-  assert.match(all(t.card.el(), '.ac-sec-sum')[2].textContent, /compression assisted/);
+  assert.match(all(t.card.el(), '.ac-sec-sum')[2].textContent, /memory tidying assisted/);   // tidy-names: was "compression assisted"
 });
 
 test('a member may save the sample "both"-free rows only where the record allows it: compaction mode is an admin record, so it is read-only for a member', async () => {
@@ -796,7 +796,7 @@ test('the card CSS uses only variables the pages define and no colour literal; t
     assert.match(h, /\.ac-shield \{ margin-left: 6px; color: var\(--accent\); \}/);
     assert.ok(!/orange/i.test(rules.join('\n')));
   }
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v130'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v131'/);
 });
 
 test('the script has no invisible characters, sets text with textContent only and names no real person', () => {

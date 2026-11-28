@@ -12482,7 +12482,7 @@
           case 'job_report': return o.jobName ? `Reading a job report: ${o.jobName}` : 'Reading a job report';
           case 'consult_reply': return 'Reading consultation replies';
           case 'alert': return 'Handling a monitor alert';
-          case 'task': return o.label === 'context compression' ? 'Resuming after compression' : `Working on a Maestro task${o.label ? ': ' + o.label : ''}`;
+          case 'task': return o.label === 'context compression' ? 'Tidying its memory' : `Working on a Maestro task${o.label ? ': ' + o.label : ''}`;
           default: return 'Working on a Maestro task';
         }
       }
@@ -12757,7 +12757,7 @@
         else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
         else if (o.kind === 'job_notice') label = `Job ${{ cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[o.jobStatus] || 'finished'}${from ? ': ' + from : ''}`;
         else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
-        else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Maestro task${o.label ? ': ' + o.label : ''}`;
+        else if (o.kind === 'task') label = o.label === 'context compression' ? 'Tidying its memory' : `Maestro task${o.label ? ': ' + o.label : ''}`;
         else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
         // on screen a hand-off reads "task" (the owner's wording); the hub's own label starts "Hand-off from X: " or "Hand-off done: "
         else if (o.kind === 'hand_off') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : `Task from ${from || 'another agent'}`;
@@ -12795,7 +12795,7 @@
         const name = jm ? jm[1] : null;
         return { kind: 'notice', from: name, label: `${finished ? 'Job finished' : 'Job ended'}${name ? ': ' + name : ''}` };
       }
-      if (text.startsWith('[Resumed after compression, from the hub]')) return { kind: 'notice', from: null, label: 'Resumed after compression' };
+      if (text.startsWith('[Resumed after compression, from the hub]')) return { kind: 'notice', from: null, label: 'Back after tidying its memory' };
       if (text.startsWith('[Delivery turn started by the hub')) return { kind: 'notice', from: null, label: 'Consultation replies delivered' };
       m = /^\[Queued consultation reply from agent "([^"\n]*)"/.exec(text);
       if (m) return { kind: 'notice', from: m[1], label: 'Consultation replies delivered' };
@@ -13022,7 +13022,7 @@
         case 'job_notice': return `your job ${jobWord}${origin.jobName ? `: ${origin.jobName}` : ''}`;
         case 'job_report': return `job report from ${origin.from ? nm(origin.from) : 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
         case 'schedule': return origin.by ? `scheduled task set by ${origin.by === '@owner' ? 'you' : origin.by}${origin.from ? `: ${origin.from}` : ''}` : `scheduled task${origin.from ? `: ${origin.from}` : ''}`;
-        case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${nm(origin.from)}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
+        case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${nm(origin.from)}` : origin.label ? (origin.label === 'context compression' ? 'Tidying its memory' : `your Maestro: ${origin.label}`) : 'turn from your Maestro';
         case 'alert': return `alert from ${origin.from ? nm(origin.from) : 'a monitor'}`;
         case 'consult_reply': return 'queued consultation reply delivered';
         case 'hand_off': return `task from ${origin.from ? nm(origin.from) : 'another agent'}`;
@@ -13585,7 +13585,7 @@
     // GET /api/agents/<name>/compaction once when a chat opens and after each turn_end for that
     // agent; a small line under the toolbar when the context is half full or more. The hub's
     // compaction_start / compaction_end events become system notices in the agent's open chat.
-    const COMPACTION_MODE_LABEL = { off: 'off', dry: 'dry run', on: 'on', assisted: 'assisted' };
+    const COMPACTION_MODE_LABEL = { off: 'off', dry: 'notes only', on: 'on', assisted: 'assisted' };
     function compactionModeLabel(mode) { return COMPACTION_MODE_LABEL[mode] || String(mode || 'off'); }
     async function compactionRefresh(chatId) {
       const chat = chats[chatId];
@@ -13606,8 +13606,8 @@
       if (!d || (!pct && !tokens)) { el.style.display = 'none'; el.textContent = ''; return; }
       const at = Math.round((Number(d.at) || 0.75) * 100);
       const size = tokens && Number(d.limit) ? ` · ${ctxTokens(tokens)} of ${ctxTokens(Number(d.limit))} tokens` : '';
-      const mode = !d.mode ? '' : d.mode === 'off' ? ' · compression: off' : ` · compression: ${compactionModeLabel(d.mode)} at ${at}%`;
-      el.textContent = `context ${pct}%${size}${mode}${d.running ? ' · writing the brief…' : ''}`;
+      const mode = !d.mode ? '' : d.mode === 'off' ? ' · memory tidying: off' : ` · memory tidying: ${compactionModeLabel(d.mode)} at ${at}%`;
+      el.textContent = `context ${pct}%${size}${mode}${d.running ? ' · tidying its memory…' : ''}`;
       el.classList.toggle('hot', !!d.mode && d.mode !== 'off' && pct >= at);
       el.style.display = '';
     }
@@ -13616,7 +13616,8 @@
       const chat = findSoloChat(ev.agent);
       if (!chat) return;
       const who = chat.display || capName(ev.agent);
-      chat.compactionNotice = appendSystemNotice(chat.id, `⚙ ${who} is writing its working brief (${compactionModeLabel(ev.mode)})…`, 'working');
+      chat.compactionNotice = appendSystemNotice(chat.id, `⚙ ${who} is tidying its memory${ev.mode === 'dry' ? ' (notes only)' : ''}…`, 'working');
+      if (chat.compactionNotice) chat.compactionNotice.dataset.compaction = 'run';   // marks the start banner so the end can find it again
       if (chat.compaction) { chat.compaction.running = true; renderCompactionLine(chat.id, chat.compaction); }
     }
     // compaction_progress { agent, part, parts } (assisted mode): the same notice line is updated in place.
@@ -13626,15 +13627,26 @@
       const who = chat.display || capName(ev.agent);
       const text = `⚙ ${who} is extracting slice ${ev.part} of ${ev.parts}…`;
       if (chat.compactionNotice && chat.compactionNotice.isConnected) chat.compactionNotice.textContent = text;
-      else chat.compactionNotice = appendSystemNotice(chat.id, text, 'working');
+      else { chat.compactionNotice = appendSystemNotice(chat.id, text, 'working'); if (chat.compactionNotice) chat.compactionNotice.dataset.compaction = 'run'; }
+    }
+    // The end of a run takes the place of its start banner: the banner the page still holds is rewritten in place, and any other
+    // start banner left in the chat (one the page lost track of, e.g. after a redraw) is removed, so "tidying…" never stays next to "✓ Memory tidied".
+    function settleCompactionNotice(chat, text, variant) {
+      const box = document.getElementById(`messages-${chat.id}`);
+      const mine = chat.compactionNotice && chat.compactionNotice.isConnected ? chat.compactionNotice : null;
+      if (box) for (const el of Array.from(box.querySelectorAll('[data-compaction="run"]'))) if (el !== mine) el.remove();
+      chat.compactionNotice = null;
+      if (!mine) { appendSystemNotice(chat.id, text, variant); return; }
+      mine.textContent = text;
+      mine.className = `system-notice notice-${variant}`;
+      delete mine.dataset.compaction;
     }
     function onCompactionEnd(ev) {
       const chat = findSoloChat(ev.agent);
       if (!chat) return;
-      chat.compactionNotice = null;
-      if (ev.busy) appendSystemNotice(chat.id, `⏸ compression postponed: ${ev.error || 'the agent stayed busy'}`, 'working');   // not a failure: it runs again after a later turn
-      else if (ev.ok === false || ev.error) appendSystemNotice(chat.id, `⚠ compression failed: ${ev.error || 'unknown error'}`, 'failed');
-      else appendSystemNotice(chat.id, ev.reset ? '✓ brief written, fresh session started' : '✓ brief written', 'complete');
+      if (ev.busy) settleCompactionNotice(chat, `⏸ memory tidying postponed: ${ev.error || 'the agent stayed busy'}`, 'working');   // not a failure: it runs again after a later turn
+      else if (ev.ok === false || ev.error) settleCompactionNotice(chat, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`, 'failed');
+      else settleCompactionNotice(chat, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied', 'complete');
       compactionRefresh(chat.id);
     }
 
@@ -13949,7 +13961,7 @@
 
           <span class="agent-name"><span class="agent-name-text">${hubEsc(chat.display || capName(chat.agent))}</span> <select class="model-pick" id="model-pick-${chatId}" data-tip="Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn." title="${chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."}" aria-label="Model" onfocus="fillModelPick('${chatId}')" onmousedown="return modelPickDown(event, '${chatId}')" onchange="changeChatModel('${chatId}', this.value)"><option value="${chat.autoModel ? AUTO_PICK : esc(chat.model || '')}" selected>${chat.autoModel ? 'Auto' : esc(billingDisplay(chat.model, true))}</option></select> ${effortPickHtml(chat, chatId)}<button type="button" class="plan-badge" id="plan-badge-${chatId}" hidden></button></span>${cyberHeaderTag(chat.model)}
         </div>
-        <div class="compaction-line" id="compaction-line-${chatId}" style="display:none" title="Context compression: the agent writes its own working brief (see the agent's settings page)"></div>
+        <div class="compaction-line" id="compaction-line-${chatId}" style="display:none" title="Memory tidying: the agent writes its notes and starts fresh (see the agent's settings page)"></div>
         <div class="messages" id="messages-${chatId}"></div>
         <div class="team-offer-slot" id="team-offer-slot-${chatId}" hidden></div>
         <div class="handoff-cards" id="handoff-cards-${chatId}" hidden></div>

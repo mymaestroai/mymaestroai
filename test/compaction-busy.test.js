@@ -53,7 +53,7 @@ test('busy at the threshold (fails on the old code): the run waits for the turn 
   assert.deepStrictEqual(h.busyAtReset, [false], 'never reset while another turn runs');
   assert.strictEqual(ends(h.events)[0].ok, true);
   assert.ok(h.events.some((e) => e.type === 'compaction_waiting'));
-  assert.ok(!h.logs.some((l) => /didn't write its brief/.test(l)));
+  assert.ok(!h.logs.some((l) => /didn't write its notes/.test(l)));
 });
 
 test('a 409 from the hub (another turn slipped in) is asked again after waiting; the agent is never blamed', async () => {
@@ -67,7 +67,7 @@ test('the ceiling: an agent busy for the whole wait gives a "postponed" run in p
   const h = make({ busy: () => true });
   const r = await h.c.run('maestro', 'threshold');
   assert.deepStrictEqual([r.ok, r.reset, r.busy], [false, false, true]);
-  assert.match(r.error, /^the compression turn could not start: the agent stayed busy with other turns for 20 minutes; it will try again after a later turn$/);
+  assert.match(r.error, /^memory tidying could not start: the agent stayed busy with other turns for 20 minutes; it will try again after a later turn$/);
   assert.strictEqual(h.posts.length, 0, 'the agent was never asked');
   assert.strictEqual(h.resets.length, 0);
   const end = ends(h.events)[0];
@@ -94,11 +94,12 @@ test('after a postponed run the next turn end runs it again at once (no one-hour
   assert.ok(r2 && r2.ok && r2.reset, JSON.stringify(r2));
 });
 
+// tidy-names: the failure texts a person reads say "memory tidying" and "notes" (were "the compression turn" / "its brief"); the rules are unchanged.
 test('a real "asked and did not write" is still reported as before, and it starts the one-hour gap', async () => {
   const h = make({ noWrite: true });
   const r = await h.c.run('beacon', 'threshold');
   assert.strictEqual(r.ok, false); assert.ok(!r.busy);
-  assert.match(r.error, /the agent didn't write its brief during the compression turn/);
+  assert.match(r.error, /the agent didn't write its notes while tidying its memory/);
   assert.strictEqual(h.posts.length, 1);
   assert.strictEqual(h.c.get('beacon').lastRunAt, h.now());
   assert.strictEqual(h.c.noteUsage('beacon', 900, 1000, 's1'), null, 'within the hour: no new run');
@@ -179,7 +180,7 @@ test('review r1: the resume turn is skipped when another turn already runs (it o
 test('review r1: the refusal cap says how many refusals, not "20 minutes"', async () => {
   const h = make({ script: () => busyErr() });
   const r = await h.c.run('worker', 'threshold');
-  assert.match(r.error, /^the compression turn could not start: the hub refused it 6 times \(the agent is busy \(HTTP 409: /);
+  assert.match(r.error, /^memory tidying could not start: the hub refused it 6 times \(the agent is busy \(HTTP 409: /);
   assert.doesNotMatch(r.error, /20 minutes/);
 });
 
@@ -205,7 +206,7 @@ test('review r2: an agent-requested run postponed because another turn overtook 
   const r2 = await h.c.run('maestro', 'agent');
   assert.strictEqual(h.resets.length, 0, 'never reset on the overtaken brief');
   assert.strictEqual(r2.ok, false);
-  assert.match(r2.error, /the agent didn't write its brief during the compression turn/);
+  assert.match(r2.error, /the agent didn't write its notes while tidying its memory/);
 });
 
 test('review r3: after an overtaken run, a brief the intervening turn wrote (newer, but before the retry) is not accepted on the agent request\'s retry', async () => {
@@ -220,7 +221,7 @@ test('review r3: after an overtaken run, a brief the intervening turn wrote (new
   h.tick(35_000);                        // that turn ends; the retry writes nothing
   const r2 = await h.c.run('maestro', 'agent');
   assert.strictEqual(h.resets.length, 0, 'B was not written during the retry: no reset');
-  assert.match(String(r2.error), /didn't write its brief/);
+  assert.match(String(r2.error), /didn't write its notes/);
 });
 
 test('review r4: after an overtaken run, a brief written just before the retry (inside the old 5 s tolerance) or while the retry waited is not accepted', async () => {
@@ -234,7 +235,7 @@ test('review r4: after an overtaken run, a brief written just before the retry (
     else { h.tick(40_000); h.setBrief(h.now() + 1_000); }   // the retry starts while the other turn still runs; the brief is rewritten during that wait
     const r2 = await h.c.run('anvil', 'threshold');
     assert.strictEqual(h.resets.length, 0, when);
-    assert.match(String(r2.error), /didn't write its brief/, when);
+    assert.match(String(r2.error), /didn't write its notes/, when);
   }
 });
 
@@ -275,7 +276,7 @@ test('a refusal that is not busy (503 hub halted) is reported as a turn that cou
   const h = make({ script: () => Object.assign(new Error('the hub refused the turn (HTTP 503: hub halted)'), { status: 503 }) });
   const r = await h.c.run('anvil', 'threshold');
   assert.strictEqual(r.ok, false); assert.ok(!r.busy);
-  assert.match(r.error, /^the compression turn could not start: the hub refused the turn \(HTTP 503: hub halted\)$/);
+  assert.match(r.error, /^memory tidying could not start: the hub refused the turn \(HTTP 503: hub halted\)$/);
 });
 
 // ── lib/sdk-chat postHubTurn, its own source run against a real local server ──
@@ -305,7 +306,8 @@ test('postHubTurn (fails on the old code): 2xx resolves the reply; 409 rejects b
 
 test('the pages show a postponed run as postponed, not failed; the health check does not count it as a failure', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8'), mob = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
-  for (const src of [app, mob]) assert.match(src, /if \(ev\.busy\) [\s\S]{0,40}compression postponed: \$\{ev\.error/);
+  // tidy-names: the pages say "memory tidying postponed" (was "compression postponed") and settle the start banner in place
+  for (const src of [app, mob]) assert.match(src, /if \(ev\.busy\) [\s\S]{0,80}memory tidying postponed: \$\{ev\.error/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'memory-health.js'), 'utf8'), /!lastRun\.ok && !lastRun\.busy/);
   assert.ok(BUSY_RETRIES >= 1 && BUSY_WAIT_MS >= 60_000);
 });

@@ -101,24 +101,25 @@ test('context: for information (where its recent turns ended); amber only when t
     modes: { dry: 'dry', off: 'off', on: 'on', climbing: 'dry', nomode: new Error('agents file unreadable') }, history: { broken: new Error('state file unreadable') } });
   assert.strictEqual(item(await mh.checkAgent({ name: 'few' }), 'context'), undefined, 'three readings needed');
   assert.deepStrictEqual(item(await mh.checkAgent({ name: 'long' }), 'context'), { key: 'context', status: 'green', title: 'Context', detail: 'Its last 4 turns ended between 20% and 88% of its 200K-token window.',
-    actions: [{ id: 'compress-earlier', label: 'Compress earlier (at 60% instead of 75%)' }] }, 'turns that reach 80% with compression on: compressing earlier is offered, not urged');
+    // tidy-names: the words a person reads say "memory tidying" / "Tidy memory earlier" / "notes only" (were "compression" / "Compress earlier" / "a dry run"); ids are unchanged
+    actions: [{ id: 'compress-earlier', label: 'Tidy memory earlier (at 60% instead of 75%)' }] }, 'turns that reach 80% with memory tidying on: tidying earlier is offered, not urged');
   assert.strictEqual(item(await mh.checkAgent({ name: 'climbing' }), 'context').status, 'green', 'a long session that climbs is not a finding');
   const dry = item(await mh.checkAgent({ name: 'dry' }), 'context');
-  assert.deepStrictEqual([dry.status, dry.title, dry.detail], ['amber', 'Context nearly full', 'Its last turn ended at 93% of its 200K-token window, and compression is only a dry run for it.']);
-  assert.match(item(await mh.checkAgent({ name: 'off' }), 'context').detail, /ended at 95% .* compression is off for it\.$/);
-  assert.strictEqual(item(await mh.checkAgent({ name: 'on' }), 'context').status, 'green', 'with compression on, a full window is what compression is for');
+  assert.deepStrictEqual([dry.status, dry.title, dry.detail], ['amber', 'Context nearly full', 'Its last turn ended at 93% of its 200K-token window, and memory tidying is notes only for it.']);
+  assert.match(item(await mh.checkAgent({ name: 'off' }), 'context').detail, /ended at 95% .* memory tidying is off for it\.$/);
+  assert.strictEqual(item(await mh.checkAgent({ name: 'on' }), 'context').status, 'green', 'with memory tidying on, a full window is what tidying is for');
   const broken = await mh.checkAgent({ name: 'broken' });
   assert.deepStrictEqual([broken.status, item(broken, 'context').title], ['amber', 'Couldn\'t check its context readings']);
   assert.strictEqual(item(await mh.checkAgent({ name: 'switched' }), 'context').detail, 'Its last 3 turns ended between 20% and 90% of the window each turn had (the latest was 1M tokens).', 'a model switch: no window is named for turns it was not');
   const nomode = await mh.checkAgent({ name: 'nomode' });
-  assert.deepStrictEqual(nomode.items.filter(i => i.key === 'context').map(i => [i.status, i.title]), [['amber', 'Couldn\'t check its compression setting'], ['green', 'Context']], 'a failed lookup is said, never read as "on"');
+  assert.deepStrictEqual(nomode.items.filter(i => i.key === 'context').map(i => [i.status, i.title]), [['amber', 'Couldn\'t check its memory tidying setting'], ['green', 'Context']], 'a failed lookup is said, never read as "on"');
 });
 
 test('compression: amber when the last run within a week failed; otherwise how often it ran', async () => {
   const run = (daysAgo, ok, error) => ({ at: new Date(NOW - daysAgo * DAY).toISOString(), ok, mode: 'on', reason: 'threshold', reset: ok, ...(error ? { error } : {}) });
   const { mh } = make({ runs: { failed: [run(3, true), run(1, false, 'brief not written; session kept')], old: [run(20, true), run(9, false, 'x')], ok: [run(10, true), run(2, true), run(1, true)] } });
   const failed = item(await mh.checkAgent({ name: 'failed' }), 'compression');
-  assert.deepStrictEqual([failed.status, failed.title], ['amber', 'The last compression failed']);
+  assert.deepStrictEqual([failed.status, failed.title], ['amber', 'The last memory tidying failed']);
   assert.match(failed.detail, /: brief not written; session kept\.$/);
   assert.strictEqual(item(await mh.checkAgent({ name: 'old' }), 'compression').status, 'green', 'a failure more than a week ago is history');
   assert.match(item(await mh.checkAgent({ name: 'ok' }), 'compression').detail, /^2 runs in the last 7 days; last /);
@@ -287,11 +288,11 @@ test('actions: each is checked against what it applies to now, and the deletes n
   assert.deepStrictEqual(await mh.act({ action: 'condense', agent: 'quiet' }), { ok: false, error: 'Quiet has no Records to condense.' });
   assert.deepStrictEqual(await mh.act({ action: 'condense', agent: 'nobody' }), { ok: false, error: 'There is no agent by that name.' });
   const on = await mh.act({ action: 'compression-on', agent: 'watchman' });
-  assert.deepStrictEqual([on.ok, on.message, world.saved[0], !!on.result], [true, 'Compression is on for Watchman: it compresses when its context reaches 90% of its window.', { name: 'watchman', mode: 'on' }, true], 'only the mode: the threshold keeps following its own setting or the hub default');
-  assert.deepStrictEqual(await mh.act({ action: 'compression-on', agent: 'watchman' }), { ok: false, error: 'Compression is already on for Watchman.' });
+  assert.deepStrictEqual([on.ok, on.message, world.saved[0], !!on.result], [true, 'Memory tidying is on for Watchman: it tidies its memory when its context reaches 90% of its window.', { name: 'watchman', mode: 'on' }, true], 'only the mode: the threshold keeps following its own setting or the hub default');
+  assert.deepStrictEqual(await mh.act({ action: 'compression-on', agent: 'watchman' }), { ok: false, error: 'Memory tidying is already on for Watchman.' });
   const earlier = await mh.act({ action: 'compress-earlier', agent: 'watchman' });
   assert.deepStrictEqual([earlier.ok, world.saved[1]], [true, { name: 'watchman', at: 0.6 }], 'only the threshold');
-  assert.deepStrictEqual(await mh.act({ action: 'compress-earlier', agent: 'watchman' }), { ok: false, error: 'Watchman already compresses at 60%.' });
+  assert.deepStrictEqual(await mh.act({ action: 'compress-earlier', agent: 'watchman' }), { ok: false, error: 'Watchman already tidies its memory at 60%.' });
   const tidy = await mh.act({ action: 'tidy-index', agent: 'watchman' });
   assert.deepStrictEqual([tidy.ok, tidy.message, world.tidies, world.firsts], [true, 'Tidied Watchman\'s search index (3 steps).', 3, [true, false, false]], 'SQLite\'s rule: a negative page count on the first step only');
   assert.deepStrictEqual(await mh.act({ action: 'tidy-index', agent: 'quiet' }), { ok: false, error: 'Quiet has no archive yet.' });
