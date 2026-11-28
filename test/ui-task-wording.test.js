@@ -72,8 +72,8 @@ test('the pages carry the new wording and show the status word through chatViewA
     const src = read(f);
     assert.ok(!src.includes('return `hand-off from ${'), `${f}: origin label`);
     assert.ok(!src.includes('return `hand-off finished: ${'), `${f}: origin label`);
-    assert.ok(src.includes("case 'hand_off': return `task from ${origin.from || 'another agent'}`;"), f);
-    assert.ok(src.includes("case 'hand_off_report': return `task finished: ${origin.from || 'another agent'}`;"), f);
+    assert.ok(src.includes("case 'hand_off': return `task from ${origin.from ? nm(origin.from) : 'another agent'}`;"), f);
+    assert.ok(src.includes("case 'hand_off_report': return `task finished: ${origin.from ? nm(origin.from) : 'another agent'}`;"), f);
   }
   const app = read('app.js'), mob = read('mobile.js');
   assert.ok(app.includes("turnStatusText(ra) || chatViewActivityWord(live?.activity) || 'still working'"), 'desktop reattach line');

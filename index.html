@@ -3256,6 +3256,7 @@
     .handoff-cards .wo-row .ho-status, .handoff-cards .wo-row .wo-stop { grid-area: btn; align-self: center; font: inherit; font-size: 13px; line-height: 1.2; padding: 4px 12px; border-radius: 6px; background: transparent; cursor: pointer; text-decoration: none; }
     .handoff-cards .wo-row .ho-status { color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
     .handoff-cards .wo-row .wo-stop { color: var(--error); border: 1px solid var(--error); }
+    .handoff-cards .wo-row .ho-status, .handoff-cards .wo-row .wo-stop, .handoff-cards .wo-ask button { min-height: 36px; box-sizing: border-box; }   /* desktop: every row button at least 36 px tall */
     .handoff-cards .wo-row .ho-status:hover, .handoff-cards .wo-row .wo-stop:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
     /* "Stop <title>?": the row's own buttons give way to a question; Keep running first, Stop further along (never under the first Stop). */
     .handoff-cards .wo-row .wo-ask { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }

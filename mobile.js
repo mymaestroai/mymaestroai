@@ -1098,17 +1098,20 @@ function formatContent(content) {
 }
 
 function originLabel(origin) {
+  // an agent's display name when the page knows the agent, else the id as it came
+  const nm = (id) => { try { if (typeof displayName === 'function') return displayName(id) || id; } catch (e) { /* the id */ } return id; };
+  const jobWord = { cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[origin && origin.jobStatus] || 'finished';
   switch (origin?.kind) {
     case 'user': return origin.label || 'replying to you';
-    case 'consultation': return `consulted by ${origin.from || 'another agent'}`;
-    case 'job_notice': return `your job finished${origin.jobName ? `: ${origin.jobName}` : ''}`;
-    case 'job_report': return `job report from ${origin.from || 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
+    case 'consultation': return `consulted by ${origin.from ? nm(origin.from) : 'another agent'}`;
+    case 'job_notice': return `your job ${jobWord}${origin.jobName ? `: ${origin.jobName}` : ''}`;
+    case 'job_report': return `job report from ${origin.from ? nm(origin.from) : 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
     case 'schedule': return origin.by ? `scheduled task set by ${origin.by === '@owner' ? 'you' : origin.by}${origin.from ? `: ${origin.from}` : ''}` : `scheduled task${origin.from ? `: ${origin.from}` : ''}`;
-    case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${origin.from}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
-    case 'alert': return `alert from ${origin.from || 'a monitor'}`;
+    case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${nm(origin.from)}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
+    case 'alert': return `alert from ${origin.from ? nm(origin.from) : 'a monitor'}`;
     case 'consult_reply': return 'queued consultation reply delivered';
-    case 'hand_off': return `task from ${origin.from || 'another agent'}`;
-    case 'hand_off_report': return `task finished: ${origin.from || 'another agent'}`;
+    case 'hand_off': return `task from ${origin.from ? nm(origin.from) : 'another agent'}`;
+    case 'hand_off_report': return `task finished: ${origin.from ? nm(origin.from) : 'another agent'}`;
     case 'comms': return 'message from a messaging channel';
     case 'research_report': return 'research finished';
     default: return 'turn from your Maestro';
@@ -3435,7 +3438,8 @@ function renderAgents() {
 }
 
 function updateDots() {
-  const total = Object.values(unread).reduce((s, n) => s + n, 0);
+  const seen = screen === 'chat' && current && (typeof document === 'undefined' || document.visibilityState === 'visible') ? current : null;   // the open chat on a visible page counts nothing
+  const total = Object.entries(unread).reduce((s, [k, n]) => s + (k === seen ? 0 : n), 0);
   const c = $('chat-unread');
   c.textContent = total > 99 ? '99+' : String(total);
   c.classList.toggle('on', total > 0);
@@ -3983,7 +3987,7 @@ function autoInfoOf(entry) {
     let label;
     if (kind === 'consultation') label = `Consultation from ${from || 'another agent'}`;
     else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
-    else if (o.kind === 'job_notice') label = `Job finished${from ? ': ' + from : ''}`;
+    else if (o.kind === 'job_notice') label = `Job ${{ cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[o.jobStatus] || 'finished'}${from ? ': ' + from : ''}`;
     else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
     else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Maestro task${o.label ? ': ' + o.label : ''}`;
     else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
@@ -11025,6 +11029,12 @@ function stopTurn(agent) {
 }
 
 function markUnread(agent) {
+  // A message for the agent whose chat is open, on a visible page, is on screen already: never unread.
+  if (screen === 'chat' && current === agent && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+    if (unread[agent]) { delete unread[agent]; saveJson('hub-mobile-unread', unread); }
+    updateDots();
+    return;
+  }
   unread[agent] = (unread[agent] || 0) + 1;
   saveJson('hub-mobile-unread', unread);
   updateDots();
@@ -18848,6 +18858,7 @@ if (typeof document.addEventListener === 'function') document.addEventListener('
 // Hand-off cards above the message box (lib/ui-hand-off-card.js): follow the open chat; none while another screen is shown.
 if (window.HandOffCard) HandOffCard.track({ getAgent: () => (screen === 'chat' ? current : null), getContainer: () => $('handoff-cards'), renderMarkdown: (t) => formatContent(t),
   isAdmin: () => isAdmin(),
+  nameOf: (id) => (agentByName(id) && agentByName(id).display) || '',   // "Handed to <display name>"; the module capitalises an unknown id
   stopJob: (id) => handOffStopJob(id),
   stopWorker: (id, agent) => handOffStopWorker(id, agent) });
 

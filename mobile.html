@@ -176,8 +176,8 @@
     .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(13px); }
     #agents-head.has-mode-toggle { gap: 4px; }
     #agents-head.has-mode-toggle h1 { flex-shrink: 1; min-width: 60px; }
-    #chat-head.has-mode-toggle { gap: 4px; }
-    #chat-head.has-mode-toggle .iconbtn { min-width: 38px; }
+    #chat-head.has-mode-toggle { gap: 2px; }
+    #chat-head.has-mode-toggle .iconbtn { min-width: 36px; }
     .iconbtn.spinning { animation: fspin 0.9s linear infinite; opacity: 0.7; pointer-events: none; }
     .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }   /* vertical only: wide content scrolls inside its message */
 
@@ -405,7 +405,15 @@
     #chat-effort-pick { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; border: 0; background: transparent; color: inherit; cursor: pointer; }
     #chat-effort-pick:disabled { cursor: default; }
     #chat-model-pick { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; border: 0; background: transparent; color: inherit; cursor: pointer; }
-    #chat-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.2; }
+    #chat-title { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.2; }
+    /* the name block takes the free room first; every header button keeps its size (390 px, busy: a 10-character name shows whole) */
+    #chat-head > .iconbtn, #chat-head > .mode-toggle, #chat-head > .agent-icon { flex: none; }
+    #chat-head { gap: 2px; padding: 4px 4px 4px 6px; }
+    #chat-head > .mode-toggle { gap: 3px; padding: 0 2px; font-size: 11px; }
+    #chat-head > .mode-toggle .mt-track { width: 26px; }
+    #chat-head > .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(9px); }
+    #chat-head #chat-name { font-size: 15px; }
+    #chat-head > .iconbtn { min-width: 36px; padding-left: 4px; padding-right: 4px; }
     #chat-title b { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #messages { padding: 10px 10px 6px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
     .msg { position: relative; min-width: 0; max-width: 92%; padding: 9px 30px 9px 12px; border-radius: 14px; line-height: 1.45; word-wrap: break-word; overflow-wrap: anywhere; }
@@ -920,7 +928,7 @@
   .iconbtn.stop-remote { color: var(--iconbtn-stop-remote-text); font-size: 0.8rem; width: auto; padding: 0 10px; border: 1px solid var(--iconbtn-stop-remote-border); border-radius: 8px; }
   /* Narrow phones: the square alone (red outline, aria-label), so the line under the agent's name keeps room to say
      what the agent is doing. */
-  @media (max-width: 430px) { #chat-stop-btn .stop-label { display: none; } #chat-head .iconbtn.stop-remote { min-width: 40px; padding: 0 8px; } }
+  @media (max-width: 430px) { #chat-stop-btn .stop-label { display: none; } #chat-head .iconbtn.stop-remote { min-width: 36px; padding: 0 4px; } }
   /* "Notify me when done": a bell in the chat header beside Stop while a reply runs, gone when it is done; filled once tapped. */
   #chat-head .notify-chip { flex: none; touch-action: none; font-size: 18px; border: 1px solid var(--accent); color: var(--accent); background: var(--accent-tint-10); cursor: pointer; white-space: nowrap; }
   #chat-head .notify-chip.on { background: var(--accent); color: var(--on-accent); }

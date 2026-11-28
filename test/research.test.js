@@ -314,6 +314,23 @@ test('typed answers: a negation or hedge anywhere approves nothing (review r5)',
   for (const t of ['Yes, go ahead, use lower-cost workers', 'I grant you 24 hours, use lower-cost workers', 'granted for 24 hours']) assert.equal((await d(t)).mayStart, true, t);
 });
 
+test('typed answers: a comma-less grant approves exactly like the same words with commas', async () => {
+  const d = (answer) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', recommend: 'thorough' });
+  const approve = ['yes go ahead use lower-cost workers', 'I grant you 24 hours use lower-cost workers', 'go ahead keep it cheap thanks', 'yes go ahead use lower cost workers for 24 hours', 'sure go ahead spend up to $5 please', 'yes for 24 hours use lower-cost workers', 'approved thanks use cheaper models'];
+  for (const t of approve) {
+    const r = await d(t);
+    assert.equal(r.by, 'typed', t);
+    assert.equal(r.mayStart, true, t);
+  }
+  assert.equal((await d('yes, go ahead, use lower-cost workers')).mayStart, true);
+  const refuse = ['yes but not now use lower-cost workers', 'yes go ahead if it is cheap', 'do not go ahead use lower-cost workers', 'yes maybe use lower-cost workers', 'yes go ahead and email my boss', 'yes go ahead use lower-cost workers?', 'yes go ahead use lower-cost workers 好', 'go ahead use lower-cost workers but not today', 'use lower-cost workers go ahead', 'yes go ahead use lower-cost workers email my boss', 'yes go ahead without use lower-cost workers', 'yes use lower-cost workers go ahead'];
+  for (const t of refuse) {
+    const r = await d(t);
+    assert.equal(r.by, 'typed', t);
+    assert.equal(r.mayStart, false, t);
+  }
+});
+
 test('decide: a typed clear no (checked first) and ambiguous text', async () => {
   const d = (answer, extra = {}) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', ...extra });
   for (const t of ['Nope', 'not now', 'never mind', 'Cancel', 'No thanks', 'no, thank you', 'no, not this time']) assert.deepEqual(await d(t), { run: false, by: 'no' }, t);

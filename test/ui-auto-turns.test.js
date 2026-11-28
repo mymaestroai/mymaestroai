@@ -40,6 +40,10 @@ test('origin labels', () => {
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'schedule' } })).label, 'Scheduled task');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1' } })).label, 'Job finished: suite 1');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice' } })).label, 'Job finished');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'cancelled' } })).label, 'Job stopped: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'failed' } })).label, 'Job failed: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'timed_out' } })).label, 'Job timed out: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'lost' } })).label, 'Job was lost: suite 1');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report', jobName: 'nightly' } })).label, 'Job report: nightly');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report' } })).label, 'Job report');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'context compression' } })).label, 'Resumed after compression');

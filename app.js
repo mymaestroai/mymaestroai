@@ -1661,6 +1661,7 @@
     }
     // Hand-off cards above the message box (lib/ui-hand-off-card.js): follows the open one-agent chat.
     if (window.HandOffCard && globalThis.mmSettingsOnly !== true) HandOffCard.track({ getAgent: filesActiveAgent, getContainer: () => document.getElementById('handoff-cards-' + window.__activeChatId), renderMarkdown: (t) => window.formatContentForSheets(t),
+      nameOf: (id) => (typeof agentDisplayName === 'function' ? agentDisplayName(id) : ''),   // "Handed to <display name>", never the id
       isAdmin: () => isHubAdmin(),   // the page's own rule (an install with no accounts is its admin's)
       stopJob: (id) => workingOnPost('/api/jobs/cancel', { id }, window.__activeChatId),   // the chat id is read at the click
       stopWorker: (id, agent) => workingOnPost('/api/cancel-worker', { worker_id: id, agent }, window.__activeChatId) });
@@ -12635,7 +12636,7 @@
         let label;
         if (kind === 'consultation') label = `Consultation from ${from || 'another agent'}`;
         else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
-        else if (o.kind === 'job_notice') label = `Job finished${from ? ': ' + from : ''}`;
+        else if (o.kind === 'job_notice') label = `Job ${{ cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[o.jobStatus] || 'finished'}${from ? ': ' + from : ''}`;
         else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
         else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Maestro task${o.label ? ': ' + o.label : ''}`;
         else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
@@ -12894,17 +12895,20 @@
     const HUB_AUTO_OPEN = new Set(['job_notice', 'job_report', 'schedule']);
 
     function hubOriginLabel(origin) {
+      // an agent's display name when the page knows the agent, else the id as it came
+      const nm = (id) => { try { const a = typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS.find((x) => x && x.name === id) : null; if (a && a.display) return a.display; } catch (e) { /* the id */ } return id; };
+      const jobWord = { cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[origin && origin.jobStatus] || 'finished';
       switch (origin?.kind) {
         case 'user': return origin.label || 'replying to you';
-        case 'consultation': return `consulted by ${origin.from || 'another agent'}`;
-        case 'job_notice': return `your job finished${origin.jobName ? `: ${origin.jobName}` : ''}`;
-        case 'job_report': return `job report from ${origin.from || 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
+        case 'consultation': return `consulted by ${origin.from ? nm(origin.from) : 'another agent'}`;
+        case 'job_notice': return `your job ${jobWord}${origin.jobName ? `: ${origin.jobName}` : ''}`;
+        case 'job_report': return `job report from ${origin.from ? nm(origin.from) : 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
         case 'schedule': return origin.by ? `scheduled task set by ${origin.by === '@owner' ? 'you' : origin.by}${origin.from ? `: ${origin.from}` : ''}` : `scheduled task${origin.from ? `: ${origin.from}` : ''}`;
-        case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${origin.from}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
-        case 'alert': return `alert from ${origin.from || 'a monitor'}`;
+        case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${nm(origin.from)}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
+        case 'alert': return `alert from ${origin.from ? nm(origin.from) : 'a monitor'}`;
         case 'consult_reply': return 'queued consultation reply delivered';
-        case 'hand_off': return `task from ${origin.from || 'another agent'}`;
-        case 'hand_off_report': return `task finished: ${origin.from || 'another agent'}`;
+        case 'hand_off': return `task from ${origin.from ? nm(origin.from) : 'another agent'}`;
+        case 'hand_off_report': return `task finished: ${origin.from ? nm(origin.from) : 'another agent'}`;
         case 'comms': return 'message from a messaging channel';
         case 'research_report': return 'research finished';
         default: return 'turn from your Maestro';
