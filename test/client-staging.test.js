@@ -225,6 +225,9 @@ function watch(dir, over = {}) {
     ...NO_REAL_DATA,
     runNpm: fakeNpm(over.calls || []),
     installCodex: async () => ({ ok: true }),
+    // never the real updater or recovery: with the real home they reinstalled the live Codex (every ChatGPT agent read "not installed")
+    updateCodex: async () => ({ ok: true, from: '0.1.0', to: '1.3.0', rolledBack: false, error: null }),
+    recoverCodex: async () => ({ recovered: false, error: null }),
     setTimer: () => null,
     log: (m) => logs.push(m),
     ...over.deps,
