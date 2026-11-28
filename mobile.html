@@ -1119,6 +1119,12 @@
   .handoff-cards .wo-row .ho-status, .handoff-cards .wo-row .wo-stop { grid-column: 2; grid-row: 2 / span 2; align-self: center; min-height: 32px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer; background: transparent; }
   .handoff-cards .wo-row .ho-status { color: var(--text); border: 1px solid var(--border-strong, var(--border)); text-decoration: none; }
   .handoff-cards .wo-row .wo-stop { color: var(--pill-failed); border: 1px solid var(--pill-failed); }
+  /* "Stop <title>?": the row's own buttons give way to a question; Keep running first, Stop further along (never under the first Stop). */
+  .handoff-cards .wo-row .wo-ask { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+  .handoff-cards .wo-ask-q { flex: 1 1 100%; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .handoff-cards .wo-ask button { min-height: 36px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer; background: transparent; }
+  .handoff-cards .wo-ask .wo-keep { color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
+  .handoff-cards .wo-ask .wo-stop-yes { color: var(--pill-failed); border: 1px solid var(--pill-failed); margin-left: 16px; }
   .handoff-cards .wo-quiet { padding: 6px 10px; font-size: 13px; color: var(--text-dim); border: 1px dashed var(--border); border-radius: 10px; }
   .research-lines .research-line { cursor: default; white-space: normal; overflow-wrap: anywhere; overflow: visible; min-height: 0; }
   /* The notice for research an agent started on its own: a card with the words and two real buttons (Stop, Make it thorough) */

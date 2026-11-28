@@ -3242,8 +3242,15 @@
     .handoff-cards .wo-row .ho-status { color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
     .handoff-cards .wo-row .wo-stop { color: var(--danger, var(--accent)); border: 1px solid var(--danger, var(--accent)); }
     .handoff-cards .wo-row .ho-status:hover, .handoff-cards .wo-row .wo-stop:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+    /* "Stop <title>?": the row's own buttons give way to a question; Keep running first, Stop further along (never under the first Stop). */
+    .handoff-cards .wo-row .wo-ask { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+    .handoff-cards .wo-ask-q { flex: 1 1 100%; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .handoff-cards .wo-ask button { font: inherit; font-size: 13px; line-height: 1.2; padding: 4px 12px; border-radius: 6px; background: transparent; cursor: pointer; }
+    .handoff-cards .wo-ask .wo-keep { color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
+    .handoff-cards .wo-ask .wo-stop-yes { color: var(--error); border: 1px solid var(--error); margin-left: 16px; }
     .handoff-cards .wo-quiet { padding: 6px 10px; font-size: 13px; color: var(--text-dim); border: 1px dashed var(--border-strong, var(--border)); border-radius: 8px; box-sizing: border-box; }
     @media (max-width: 480px) {
+      .handoff-cards .wo-row .wo-ask { grid-column: 1 / -1; }
       .handoff-cards .wo-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "kind btn" "title title" "sub sub"; }
     }
     /* The ring: free, with work in the background. Hollow, blue, 11 px outside (7 + 2 + 2), still. Only on a dot that is not replying, asking or thinking. */

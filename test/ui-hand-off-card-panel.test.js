@@ -75,15 +75,16 @@ test('panelModel: the next check shows after the count, in the given format', ()
   assert.match(H.panelModel({ handOffs: [ho({})], nextCheck: { at: NOW + HOUR } }, { now: NOW }).summary, /^Working on: 1 thing · next check \d{1,2}:\d{2}/);   // the browser's own format
 });
 
-test('panelModel: the hand-off sub reads state, the quoted status line, and when it changed', () => {
+test('panelModel: the hand-off sub reads state and when it changed; the target\'s status text is never quoted', () => {
   const sub = (o) => H.panelModel({ handOffs: [ho(o)] }, { now: NOW, fmt }).rows[0].sub;
-  assert.equal(sub({ statusLine: 'Reading the third report' }), 'Running · "Reading the third report" · changed 12 min ago');
-  assert.equal(sub({ statusLine: null }), 'Running · changed 12 min ago', 'no quote part without a status line');
+  assert.equal(sub({ statusLine: 'Reading the third report' }), 'Running · changed 12 min ago');
+  assert.ok(!sub({ statusLine: 'Reading the third report' }).includes('Reading'), 'no status text in the sub line');
+  assert.equal(sub({ statusLine: null }), 'Running · changed 12 min ago');
   assert.equal(sub({ statusLine: '   ' }), 'Running · changed 12 min ago');
   assert.equal(sub({ changedAt: iso(20 * 1000) }), 'Running · changed just now');
   assert.equal(sub({ changedAt: iso(3 * HOUR) }), 'Running · changed 3 h ago');
   assert.equal(sub({ changedAt: undefined }), 'Running');
-  assert.equal(sub({ state: 'waiting', next: { kind: 'task', at: NOW + 30 * MIN }, statusLine: 'Next: check mail' }), 'Waiting for its next step (12:30) · "Next: check mail" · changed 12 min ago');
+  assert.equal(sub({ state: 'waiting', next: { kind: 'task', at: NOW + 30 * MIN }, statusLine: 'Next: check mail' }), 'Waiting for its next step (12:30) · changed 12 min ago');
 });
 
 test('panelModel: the quiet line shows for 10 minutes after the last item, then hidden; hidden when never had', () => {
@@ -172,7 +173,7 @@ test('renderPanel: collapsed header with the ring, the summary and the chevron; 
   const rows = find(box, 'wo-row');
   assert.equal(rows.length, 3);
   assert.equal(textOf(find(rows[0], 'wo-kind')[0]), 'Handed to scout');
-  assert.equal(textOf(find(rows[0], 'wo-sub')[0]), 'Running · "<img src=x onerror=1>" · changed 12 min ago');
+  assert.equal(textOf(find(rows[0], 'wo-sub')[0]), 'Running · changed 12 min ago');
   assert.equal(textOf(find(rows[1], 'wo-title')[0]), 'Nightly sync');
   assert.equal(textOf(find(rows[2], 'wo-sub')[0]), 'Research · Draft · since 11:30');
   const tags = new Set(); (function walk(n) { if (n.tag) tags.add(n.tag); (n.children || []).forEach(walk); })(box);
@@ -206,12 +207,147 @@ test('renderPanel: Stop on a job calls stopJob(id); Stop on helpers calls stopWo
     now: NOW, fmt, storage: memStorage(), expanded: true, agent: 'sam', onStopped: () => { stopped++; },
     stopJob: async (id) => { calls.push(['job', id]); }, stopWorker: async (id, agent) => { calls.push(['worker', id, agent]); },
   });
-  const rows = find(box, 'wo-row');
+  let rows = find(box, 'wo-row');
   find(rows[1], 'wo-stop')[0].click();
+  find(rows[1], 'wo-stop-yes')[0].click();   // the first press only asks; Stop in the question confirms
+  rows = find(box, 'wo-row');
   find(rows[2], 'wo-stop')[0].click();
+  find(rows[2], 'wo-stop-yes')[0].click();
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   assert.deepEqual(calls, [['job', 'j1'], ['worker', 'w1', 'sam'], ['worker', 'w2', 'sam']]);
   assert.equal(stopped, 2);
+});
+
+// ── Stop asks first; the list is drawn above the header ──
+const askBox = (extra) => {
+  const doc = fakeDoc(); const box = doc.createElement('div');
+  const calls = []; const timers = [];
+  const opts = { now: NOW, fmt, storage: memStorage(), expanded: true, agent: 'sam',
+    setTimer: (fn, ms2) => { timers.push({ fn, ms: ms2, live: true }); return timers.length - 1; }, clearTimer: (h) => { if (timers[h]) timers[h].live = false; },
+    stopJob: async (id) => { calls.push(['job', id]); }, stopWorker: async (id, a) => { calls.push(['worker', id, a]); }, ...extra };
+  H.renderPanel(box, FULL(), opts);
+  return { box, calls, timers, rows: () => find(box, 'wo-row') };
+};
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); };
+
+test('Stop asks first: the first press stops nothing and shows "Stop <title>?" with Stop and Keep running', async () => {
+  const t = askBox();
+  find(t.rows()[1], 'wo-stop')[0].click();
+  await settle();
+  assert.deepEqual(t.calls, [], 'nothing stopped by the first press');
+  const row = t.rows()[1];
+  assert.equal(find(row, 'wo-stop').length, 0, 'the first Stop is replaced');
+  assert.equal(textOf(find(row, 'wo-ask-q')[0]), 'Stop Nightly sync?');
+  assert.equal(textOf(find(row, 'wo-keep')[0]), 'Keep running');
+  assert.equal(textOf(find(row, 'wo-stop-yes')[0]), 'Stop');
+  // helpers ask about "Helpers"
+  find(t.rows()[2], 'wo-stop')[0].click();
+  assert.equal(textOf(find(t.rows()[2], 'wo-ask-q')[0]), 'Stop Helpers?');
+  assert.deepEqual(t.calls, []);
+});
+
+test('Stop asks first: Stop in the question stops (job and helpers) and the guard still applies', async () => {
+  const t = askBox();
+  find(t.rows()[1], 'wo-stop')[0].click();
+  find(t.rows()[1], 'wo-stop-yes')[0].click();
+  await settle();
+  assert.deepEqual(t.calls, [['job', 'j1']]);
+  find(t.rows()[2], 'wo-stop')[0].click();
+  find(t.rows()[2], 'wo-stop-yes')[0].click();
+  await settle();
+  assert.deepEqual(t.calls, [['job', 'j1'], ['worker', 'w1', 'sam'], ['worker', 'w2', 'sam']]);
+  let live = 'sam';
+  const g = askBox({ liveAgent: () => live });
+  find(g.rows()[1], 'wo-stop')[0].click();
+  live = 'other';
+  find(g.rows()[1], 'wo-stop-yes')[0].click();
+  await settle();
+  assert.deepEqual(g.calls, [], 'the confirm Stop does nothing when the agent is no longer current');
+});
+
+test('Stop asks first: Keep running puts the row back as it was; nothing was stopped', async () => {
+  const t = askBox();
+  find(t.rows()[1], 'wo-stop')[0].click();
+  find(t.rows()[1], 'wo-keep')[0].click();
+  await settle();
+  const row = t.rows()[1];
+  assert.equal(find(row, 'wo-ask').length, 0);
+  assert.equal(find(row, 'wo-stop').length, 1);
+  assert.equal(textOf(find(row, 'wo-stop')[0]), 'Stop');
+  assert.equal(textOf(find(row, 'wo-sub')[0]), 'Running since 11:00');
+  assert.deepEqual(t.calls, []);
+  assert.ok(!t.timers.some((x) => x.live), 'the 10 second timer is cleared');
+});
+
+test('Stop asks first: only one row asks at a time', () => {
+  const t = askBox();
+  find(t.rows()[1], 'wo-stop')[0].click();
+  find(t.rows()[2], 'wo-stop')[0].click();
+  assert.equal(find(t.box, 'wo-ask').length, 1, 'one question');
+  assert.equal(find(t.rows()[1], 'wo-ask').length, 0, 'the first row is back');
+  assert.equal(find(t.rows()[1], 'wo-stop').length, 1);
+  assert.equal(find(t.rows()[2], 'wo-ask').length, 1);
+});
+
+test('Stop asks first: 10 seconds without an answer puts the row back; a redraw keeps the question on the same row for the rest of its time, and drops it when the row is gone', () => {
+  const t = askBox();
+  find(t.rows()[1], 'wo-stop')[0].click();
+  const timer = t.timers.filter((x) => x.live && x.ms === 10000);
+  assert.equal(timer.length, 1, 'a 10 second timer');
+  timer[0].fn();
+  assert.equal(find(t.box, 'wo-ask').length, 0);
+  assert.equal(find(t.rows()[1], 'wo-stop').length, 1);
+  // a redraw of the panel (the same container) while asking
+  const t2 = askBox();
+  find(t2.rows()[1], 'wo-stop')[0].click();
+  const set2 = [];
+  H.renderPanel(t2.box, FULL(), { now: NOW, fmt, storage: memStorage(), expanded: true, agent: 'sam', stopJob: () => {}, stopWorker: () => {}, setTimer: (fn, ms) => { set2.push(ms); return 0; }, clearTimer: () => {} });
+  assert.equal(find(t2.box, 'wo-ask').length, 1, 'a redraw (poll, age timer) keeps the question open');
+  assert.equal(find(t2.box, 'wo-stop').length, 1, 'only the other row shows its Stop');
+  assert.ok(set2.some((ms) => ms > 0 && ms <= 10000), 'for the rest of its 10 seconds, not a fresh 10');
+  // the row is gone in the next answer (the job ended): the question goes with it
+  const empty = { handOffs: [], jobs: [], workers: [] };
+  H.renderPanel(t2.box, empty, { now: NOW, fmt, storage: memStorage(), expanded: true, agent: 'sam', stopJob: () => {}, stopWorker: () => {}, setTimer: () => 0, clearTimer: () => {} });
+  assert.equal(find(t2.box, 'wo-ask').length, 0, 'no question without its row');
+});
+
+test('Stop asks first: the confirm Stop sits after Keep running, never where the first Stop was', () => {
+  const t = askBox();
+  const row0 = t.rows()[1];
+  const firstAt = row0.children.indexOf(find(row0, 'wo-stop')[0]);
+  find(row0, 'wo-stop')[0].click();
+  const row = t.rows()[1];
+  const keepAt = row.children.indexOf(find(row, 'wo-ask')[0]);   // the question group takes the first Stop's place in the row
+  assert.equal(keepAt, firstAt, 'the question group sits where the first Stop was');
+  const ask = find(row, 'wo-ask')[0];
+  const names = ask.children.map((c) => c.className);
+  assert.deepEqual(names, ['wo-ask-q', 'wo-keep', 'wo-stop-yes'], 'Keep running first, Stop further along');
+  assert.notEqual(names.indexOf('wo-stop-yes'), names.indexOf('wo-keep'));
+  assert.ok(names.indexOf('wo-keep') < names.indexOf('wo-stop-yes'));
+  assert.equal(find(row, 'wo-stop').length, 0, 'no button of the first Stop kind is left to double click');
+});
+
+test('layout: the list is drawn above the header (list first in DOM and Tab order); the header does not move when it opens', () => {
+  for (const expanded of [false, true]) {
+    const doc = fakeDoc(); const box = doc.createElement('div');
+    H.renderPanel(box, FULL(), { now: NOW, fmt, storage: memStorage(), expanded });
+    const names = box.children.map((c) => c.className.split(' ')[0]);
+    assert.deepEqual(names, ['ho-list', 'ho-strip'], 'list, then header last next to the message box');
+  }
+  const doc = fakeDoc(); const box = doc.createElement('div');
+  H.renderPanel(box, FULL(), { now: NOW, fmt, storage: memStorage() });
+  find(box, 'ho-strip')[0].click();
+  assert.equal(box.children[box.children.length - 1].className.split(' ')[0], 'ho-strip', 'still last after opening');
+  assert.equal(find(box, 'ho-strip')[0].attrs['aria-expanded'], 'true');
+  // both pages: the container grows upward from the message box and nothing reverses or reorders the panel in CSS
+  const fs = require('node:fs'), path = require('node:path');
+  for (const f of ['index.html', 'mobile.html']) {
+    const css = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const rule = css.match(/\.handoff-cards \.ho-list \{[^}]*\}/);
+    assert.ok(rule, f + ': .ho-list rule');
+    assert.ok(!/order\s*:|reverse/.test(rule[0]), f + ': the list is not reordered by CSS; DOM order is the visual order');
+    assert.ok(/\.wo-ask-q/.test(css) && /\.wo-keep/.test(css) && /\.wo-stop-yes/.test(css), f + ': the question has its styles');
+  }
 });
 
 test('renderPanel: quiet is one muted line without a button; hidden empties and hides', () => {
@@ -356,6 +492,7 @@ test('r2 a Stop on a row whose agent is no longer current calls neither stopJob 
   const rows = find(box, 'wo-row');
   find(rows[1], 'wo-stop')[0].click();
   find(rows[2], 'wo-stop')[0].click();
+  for (const r of [rows[1], rows[2]]) { const y = find(r, 'wo-stop-yes')[0]; if (y) y.click(); }
   for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
   assert.deepEqual(calls, []);
 });

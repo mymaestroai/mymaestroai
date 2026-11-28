@@ -275,7 +275,10 @@ test('wait 0: no card at all, the quick run at once', async () => {
 test('a typed non-answer, a Skip and an explicit No never start a run', async () => {
   const T = load({ askAnswer: 'maybe later' });
   T.turn('sam-agent');
-  assert.match(await T.call('sam-agent', { action: 'offer', question: 'Q?' }), /^The person typed "maybe later" instead of choosing\. That is not a yes/);
+  assert.match(await T.call('sam-agent', { action: 'offer', question: 'Q?' }), /^The person answered "maybe later" instead of choosing\. Take that as their answer: act on it and do not offer research again for this question in this turn\.$/);
+  // a second offer in the same turn is refused with the same instruction, and no card is shown
+  assert.match(await T.call('sam-agent', { action: 'offer', question: 'Q2?' }), /^The person answered "maybe later" instead of choosing\./);
+  assert.equal(T.asked.length, 1);
   assert.match(await T.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS }), /^Ask first/);
   const S = load({ askAnswer: 'SKIPPED' });
   S.turn('sam-agent');
@@ -287,6 +290,25 @@ test('a typed non-answer, a Skip and an explicit No never start a run', async ()
   assert.match(await N.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS }), /^Ask first/);
   assert.equal(T.started.length + S.started.length + N.started.length, 0);
   assert.equal(N.ctx.capsToday().today.install, 0);
+});
+
+test('a typed yes with instructions: runs at the recommended level, the instructions reach the offer text and the start, nothing stored', async () => {
+  const L = load({ askAnswer: 'Yes, for 24 hours, use lower-cost workers' });
+  L.turn('sam-agent');
+  const text = await L.call('sam-agent', { action: 'offer', question: 'Q?', recommend: 'thorough' });
+  assert.match(text, /thorough deep research run/);
+  assert.match(text, /The person also said: "for 24 hours, use lower-cost workers"\. Follow it when you plan and run the research\./);
+  assert.match(await L.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS }), /^Started/);
+  assert.equal(L.started[0].level, 'thorough');
+  assert.equal(L.started[0].startedBy, 'person');
+  assert.equal(L.started[0].instructions, 'for 24 hours, use lower-cost workers');
+  assert.equal(L.prefs.choiceOf('u_sam'), 'ask', 'a typed yes is never stored as always');
+  // a plain yes carries no instructions
+  const P = load({ askAnswer: 'Yes' });
+  P.turn('sam-agent');
+  await P.call('sam-agent', { action: 'offer', question: 'Q?' });
+  await P.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS });
+  assert.equal(P.started[0].instructions, '');
 });
 
 test('Yes (quick, thorough or always): a run the person approved is not counted and is startedBy person', async () => {
