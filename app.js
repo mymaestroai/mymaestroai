@@ -14985,6 +14985,7 @@
       else if (kind === 'hand_off') what = `is working on a task from ${from}`;
       else if (kind === 'job_notice' || kind === 'job_report') what = "is reading a background job's result";
       else if (kind === 'schedule') what = 'is running a scheduled task';
+      else if (kind === 'compaction') what = 'is tidying its memory';
       else if (kind === 'research_report') what = 'is reading a research report';
       else if (kind === 'consult_reply') what = 'is reading replies from other agents';
       else what = 'is busy with something it was asked to do';

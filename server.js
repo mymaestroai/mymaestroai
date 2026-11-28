@@ -4379,6 +4379,8 @@ server.listen(PORT, HOST, () => {
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
   // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
   try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
+  // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.
+  try { require('./lib/sdk-chat').resumeHeldInterjections(); } catch (e) { console.error('[compaction] could not resume held messages:', e.message); }
   // Deep research (lib/research): a run the restart cut short is reported to its agent.
   try { require('./lib/sdk-chat').startResearch(); } catch (e) { console.error('[research] could not start:', e.message); }
   // Behaviour changes waiting for the owner: the lead is asked to review them (one task, never twice for an entry), and the weekly
