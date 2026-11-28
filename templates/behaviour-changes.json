@@ -132,6 +132,17 @@
       "check": "Which agents here run long tasks or scheduled work that would use research, what a quick run costs on their models (plan allowance or pay-per-use), whether the daily limits of 3 per agent and 10 for the install suit this install, and whether two minutes is a fair wait before a question starts a run by itself.",
       "on": "Agents may start quick research for their own work within the daily limits, and an unanswered question starts a quick run after the wait.",
       "off": "Agents cannot start research for their own work; an unanswered question gets a normal answer with a one-line offer at the end, as before."
+    },
+    {
+      "id": "lead-follow-through",
+      "leadMay": true,
+      "title": "Your lead follows through on its own",
+      "changes": "Your lead tells you the moment each piece of work is done, in a message you see (with a phone notice when you asked to be told), and never holds a report for a time it chose itself; a time you set is kept exactly. When an agent finishes, the lead starts the next waiting task at once, from a follow-up list your Maestro keeps for it: when one of its hand-offs ends and the list has items, your Maestro gives the lead a turn to hand out the next one (once per finished hand-off, a few times a day at most). A bug you report goes to a free builder in the same reply. Before the lead changes an agent's permissions or role, it tests what the change will do and tells you.",
+      "benefits": "Finished work reaches you straight away, and work does not sit waiting while agents are free.",
+      "costs": "About 220 words more in the lead's instructions. A short turn of the lead's model each time a hand-off ends while its follow-up list has items, up to the daily cap (5 by default). Reports you asked for arrive with a phone notice.",
+      "check": "Whether finished work here has waited before you heard about it, whether free agents have sat idle while work waited, and how many notices the owner wants.",
+      "on": "You hear about finished work the moment it is done, and free agents get the next waiting task at once. Your lead keeps a follow-up list, your Maestro reminds it when an agent becomes free, and reports you asked for open in your chat with a phone notice.",
+      "off": "Your lead reports and follows up when it decides to, as before; no follow-up list and no reminders."
     }
   ]
 }

@@ -275,8 +275,8 @@ describe('run_job: tool surface and prompt', () => {
     const calls = [];
     const z = { string: () => ({ describe(d) { calls.push(['string', d]); return this; }, optional() { calls.push(['opt']); return this; } }), number: () => ({ describe(d) { calls.push(['number', d]); return this; }, optional() { calls.push(['opt']); return this; } }) };
     const shape = zodShape(TOOL_SPECS[0], z);
-    assert.deepEqual(Object.keys(shape), ['name', 'command', 'cwd', 'report_to', 'timeout_minutes']);
-    assert.equal(calls.filter(c => c[0] === 'opt').length, 3);
+    assert.deepEqual(Object.keys(shape), ['name', 'command', 'cwd', 'report_to', 'timeout_minutes', 'report_to_owner']);
+    assert.equal(calls.filter(c => c[0] === 'opt').length, 4);
   });
 
   it('runTool returns JSON on success and a plain error line on failure', async () => {

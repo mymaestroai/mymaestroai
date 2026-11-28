@@ -56,11 +56,11 @@ test('suggestions: one per topic, a no is remembered, nothing without a yes; bui
 test('both are manifest entries (thirteen in all) and the prompt builders add the text only while they are on', () => {
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8'));
   const ids = m.changes.map((c) => c.id);
-  assert.deepStrictEqual(ids, ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'parallel-work', 'own-code-guidance', 'deep-research', 'research-own-work']);   // research for an agent's own work (lib/research, research-own-work) joined after deep-research   // deep-research (lib/research) joined the ten   // ten entries now (code protection, lib/code-protect);   // hand-offs (lib/hand-offs): the rule to hand long work to a build partner
+  assert.deepStrictEqual(ids, ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'parallel-work', 'own-code-guidance', 'deep-research', 'research-own-work', 'lead-follow-through']);   // the lead's follow-through rules (lead-follow-through) joined last (thirteen)   // research for an agent's own work (lib/research, research-own-work) joined after deep-research   // deep-research (lib/research) joined the ten   // ten entries now (code protection, lib/code-protect);   // hand-offs (lib/hand-offs): the rule to hand long work to a build partner
   for (const c of m.changes) for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(typeof c[k] === 'string' && c[k].length > 5, `${c.id}.${k}`);
   const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
   assert.strictEqual((sdk.match(/\(await askLeadTextFor\(agentName\)\) \+ \(await workPracticesTextFor\(agentName\)\)/g) || []).length, 3, 'gateway, SDK and Codex');
-  assert.match(sdk, /const checkIns = bc\.isOn\('work-check-ins'\), suggestions = bc\.isOn\('work-suggestions'\), handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);\n\s+if \(!checkIns && !suggestions && !handOffs && !ownCode && !parallel\) return '';/);
+  assert.match(sdk, /const checkIns = bc\.isOn\('work-check-ins'\), suggestions = bc\.isOn\('work-suggestions'\), handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);\n\s+const followThrough = bc\.isOn\('lead-follow-through'\);\n\s+if \(!checkIns && !suggestions && !handOffs && !ownCode && !parallel && !followThrough\) return '';/);
   assert.match(sdk, /async function workPracticesTextFor\(agentName\) \{[\s\S]*?if \(temporalWorkers\.isVirtual\(agentName\)\) return '';/);
 });
 
@@ -107,7 +107,7 @@ test('parallel-work: sdk-chat reads the flag on its own (not tied to hand-off tu
   assert.match(sdk, /parallel = bc\.isOn\('parallel-work'\);/);
   assert.doesNotMatch(sdk, /parallel = bc\.isOn\('parallel-work'\) &&/);
   assert.doesNotMatch(sdk, /parallel = [^;\n]*handOffOfTurn/);
-  assert.match(sdk, /textFor\(\{ agent: rec, [^}]*\bparallel, kept \}\)/);
+  assert.match(sdk, /textFor\(\{ agent: rec, [^}]*\bparallel, kept(, followThrough)? \}\)/);
 });
 
 test('parallel-work: content kept on its own service never points at another company\'s model', () => {
@@ -123,7 +123,44 @@ test('parallel-work: content kept on its own service never points at another com
   assert.doesNotMatch(open, /Your work stays on your own service/);
   const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(sdk, /const kept = parallel && researchKeptOnBox\(rec\);/);
-  assert.match(sdk, /partner, ownCode, parallel, kept \}\)/);
+  assert.match(sdk, /partner, ownCode, parallel, kept, followThrough \}\)/);
+});
+
+test('lead-follow-through: FOLLOW_THROUGH only for the lead, only when on', () => {
+  const lead = wp.textFor({ agent: primary, isLead: true, followThrough: true });
+  assert.strictEqual(lead, wp.FOLLOW_THROUGH);
+  assert.ok(lead.startsWith('\n\n## FOLLOWING THROUGH\n'));
+  assert.strictEqual(wp.textFor({ agent: primary, isLead: true, followThrough: false }), '');
+  assert.strictEqual(wp.textFor({ agent: primary, followThrough: true }), '', 'another primary agent');
+  assert.strictEqual(wp.textFor({ agent: primary, member: true, leadName: 'maestro', followThrough: true }), '');
+  for (const category of ['specialist', 'worker', undefined]) assert.strictEqual(wp.textFor({ agent: { category }, isLead: true, followThrough: true }), '', 'non-primary');
+  assert.strictEqual(wp.textFor({ agent: null, isLead: true, followThrough: true }), '');
+});
+
+test('lead-follow-through: the section comes after parallel work and before own code', () => {
+  const t = wp.textFor({ agent: primary, isLead: true, checkIns: true, suggestions: true, handOffs: true, parallel: true, followThrough: true, ownCode: true });
+  const a = t.indexOf('## COMPLEX WORK: SPLIT IT'), b = t.indexOf('## FOLLOWING THROUGH'), c = t.indexOf("## YOUR MAESTRO'S OWN CODE");
+  assert.ok(a >= 0 && b > a && c > b, [a, b, c].join(','));
+});
+
+test('lead-follow-through: the text names the tools and rules and no model', () => {
+  const t = wp.FOLLOW_THROUGH;
+  for (const s of ['for_owner', 'requested: true', 'report_to_owner', 'followups', 'hand_off', 'kept exactly', 'Never note it for later']) assert.ok(t.includes(s), s);
+  assert.doesNotMatch(t, /claude|sonnet|opus|haiku|gpt|gemini|fable/i);
+});
+
+test('lead-follow-through: the word count, the manifest entry and the settings record match', () => {
+  const n = wp.FOLLOW_THROUGH.split(/\s+/).filter(Boolean).length;
+  assert.strictEqual(Math.round(n / 10) * 10, 220, `measured ${n}`);
+  const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8')).changes.find((c) => c.id === 'lead-follow-through');
+  assert.strictEqual(m.leadMay, true);
+  assert.match(m.costs, /^About 220 words more in the lead's instructions\./);
+  const r = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records.find((x) => x.id === 'OPT-1097');
+  assert.strictEqual(r.storedAs, 'behaviour:lead-follow-through');
+  assert.match(r.risk, /about 220 more words/);
+  assert.deepStrictEqual(r.labels, [m.title]);
+  const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
+  assert.doesNotMatch(sdk, /followThrough = [^;\n]*handOffOfTurn/, 'not dropped in a hand-off turn');
 });
 
 test('parallel-work: the word counts in the manifest and the settings record match the text', () => {

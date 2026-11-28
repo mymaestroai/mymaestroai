@@ -13211,6 +13211,37 @@
       "facts": "default 10, 0 = off, 0..240 lib/long-waits.js:35-47; saved server.js:3114; read at each wait lib/long-waits.js:37, sdk-chat.js:421 (no restart); 'two waits in a week' from audit help text, not traced."
     },
     {
+      "id": "OPT-1098",
+      "kind": "setting",
+      "name": "Follow-up reminders a day",
+      "labels": [
+        "Follow-up reminders a day"
+      ],
+      "what": "Sets how many times a day your Maestro reminds your lead of its follow-up list after one of its hand-offs ends. Each reminder is one short turn in which the lead hands out the next waiting task.",
+      "when": "Raise it if the lead has a long list and agents sit idle. Lower it to keep the lead's chat quieter. Enter 0 to turn the reminders off.",
+      "risk": "None. Each reminder uses one short turn of your lead's model. It only applies while Your lead follows through on its own is on.",
+      "def": "Default: 5 a day. 0 turns the reminders off.",
+      "restart": false,
+      "danger": "everyday",
+      "who": "admin",
+      "lead": "apply",
+      "words": [
+        "follow up",
+        "follow-up list",
+        "reminder",
+        "reminders",
+        "lead",
+        "hand-off",
+        "daily",
+        "a day"
+      ],
+      "scope": "install",
+      "home": "Settings > Agents and teams > More",
+      "storedAs": "settings.followUpDailyCap",
+      "anchors": [],
+      "facts": "Setting followUpDailyCap, default 5, integer 0..50, 0 = no reminders: lib/followups.js dailyCap/cleanDailyCap; cleaned on save lib/settings-apply.js (next to handOffWaitMinutes); read at each reminder lib/sdk-chat.js followUpNudge (no restart). No settings-page input yet (the lead changes it through the settings tool), so no anchor."
+    },
+    {
       "id": "OPT-0422",
       "kind": "setting",
       "name": "Offer a build partner",
@@ -32226,6 +32257,37 @@
       "storedAs": "behaviour:parallel-work",
       "anchors": [],
       "facts": "Behaviour change id parallel-work templates/behaviour-changes.json (after hand-off-guidance); on a new install it starts on, on an install with agents it starts pending lib/behaviour-changes.js:3, 101-114; read per turn lib/sdk-chat.js workPracticesTextFor, text lib/work-practices.js parallelText (primary agents; the lead also may create another lead). Costs text from the manifest (about 220 words, 260 for the lead); content kept on its own service (sdk-chat researchKeptOnBox) gets the own-model line. No restart."
+    },
+    {
+      "id": "OPT-1097",
+      "kind": "setting",
+      "name": "Lead follows through",
+      "labels": [
+        "Your lead follows through on its own"
+      ],
+      "what": "Your lead reports finished work at once, starts the next waiting task when an agent becomes free, and keeps a follow-up list your Maestro reminds it of.",
+      "when": "Turn it on if finished work has waited before you heard about it, or free agents sat idle.",
+      "risk": "A short lead turn each time a hand-off ends while its list has items (5 a day by default), and about 220 more words in the lead's instructions.",
+      "def": "Default: on for a new Maestro; off and waiting for your decision on one that already has agents. We recommend turning it on.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "follow up",
+        "follow-up list",
+        "report",
+        "finished work",
+        "idle",
+        "next task",
+        "notice",
+        "lead"
+      ],
+      "scope": "install",
+      "home": "Settings > For your review while undecided (then Settings > Agents and teams > More)",
+      "storedAs": "behaviour:lead-follow-through",
+      "anchors": [],
+      "facts": "Behaviour change id lead-follow-through templates/behaviour-changes.json (after research-own-work); on a new install it starts on, on an install with agents it starts pending lib/behaviour-changes.js:3, 101-114; read per turn lib/sdk-chat.js workPracticesTextFor, text lib/work-practices.js FOLLOW_THROUGH (the lead only, after the parallel-work section, not dropped in a hand-off turn). Costs text from the manifest (about 220 words in the lead's instructions). No restart."
     },
     {
       "id": "OPT-1085",
