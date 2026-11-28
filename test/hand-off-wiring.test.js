@@ -184,7 +184,7 @@ test('labels: the target\'s chat shows "Task from <caller>"; the caller\'s shows
   for (const page of ['app.js', 'mobile.js']) {
     const src = read(page);
     assert.match(src, /else if \(o\.kind === 'hand_off'\) label = o\.label \? o\.label\.replace\(\/\^Hand-off\\b\/, 'Task'\) : `Task from \$\{from \|\| 'another agent'\}`;/, page);
-    assert.match(src, /case 'hand_off': return `task from \$\{origin\.from \|\| 'another agent'\}`;/, page);   // on screen a hand-off reads "task" (owner, 11-20)
+    assert.match(src, /case 'hand_off': return `task from \$\{origin\.from \? nm\(origin\.from\) : 'another agent'\}`;/, page);   // on screen a hand-off reads "task" (owner, 11-20)
   }
 });
 
@@ -194,7 +194,7 @@ test('review r1: the runner checks identities, access and earlier deliveries; a 
   assert.match(factory, /stampOf: \(name\) => require\('\.\/agents'\)\.agentIdentity\(name\),/);
   assert.match(factory, /mayTarget: \(caller, target\) => consultAllowed\(caller, target\),/);
   assert.match(factory, /alreadyDelivered: \(caller, id\) => \{\n\s+for \(const l of tailLines\(path\.join\(CONV_DIR, `\$\{caller\}\.jsonl`\), 400\)\) \{\n\s+try \{ const e = JSON\.parse\(l\.text\); if \(e && e\.origin && e\.origin\.handOffReport === id\) return true; \} catch \{\}/);
-  assert.match(SDK, /for \(const k of \['kind', 'from', 'by', 'label', 'for', 'jobName', 'taskId', 'handOff', 'handOffReport'\]\)/, 'the conversation log keeps the ids (and, since Build Team, the main agent a build_team turn is for)');
+  assert.match(SDK, /for \(const k of \['kind', 'from', 'by', 'label', 'for', 'jobName', 'jobStatus', 'taskId', 'handOff', 'handOffReport'\]\)/, 'the conversation log keeps the ids (and how a job ended; and, since Build Team, the main agent a build_team turn is for)');
   assert.match(SDK, /if \(handOffOfTurn\(coordinatorName\)\) return resolve\(HAND_OFF_NO_QUEUE\(agentName, 'busy'\)\);/);
   assert.match(SDK, /if \(handOffOfTurn\(coordinatorName\)\) return HAND_OFF_NO_QUEUE\(agentName, 'on a voice call'\);/);
   assert.match(SDK, /handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);/);

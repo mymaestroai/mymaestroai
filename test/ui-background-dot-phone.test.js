@@ -177,7 +177,7 @@ test('the Simple agent model counts the hidden agents\' background work, not tha
 });
 
 test('track gets isAdmin, stopJob and stopWorker; stopJob posts /api/jobs/cancel and stopWorker /api/cancel-worker', async () => {
-  assert.match(js, /HandOffCard\.track\(\{[^}]*isAdmin: \(\) => isAdmin\(\),\s*stopJob: \(id\) => handOffStopJob\(id\),\s*stopWorker: \(id, agent\) => handOffStopWorker\(id, agent\)/);
+  assert.match(js, /HandOffCard\.track\(\{[^}]*isAdmin: \(\) => isAdmin\(\),\s*nameOf: [^\n]*\n\s*stopJob: \(id\) => handOffStopJob\(id\),\s*stopWorker: \(id, agent\) => handOffStopWorker\(id, agent\)/);
   const ctx = setup();
   load(ctx, 'handOffStopJob', 'handOffStopWorker');
   await vm.runInContext("handOffStopJob('ab12cd34')", ctx);

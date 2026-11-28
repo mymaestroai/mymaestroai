@@ -188,8 +188,12 @@ test('CSS: the switch has an accent track when on, grey when off, a sliding knob
   assert.match(html, /--toggle-on-bg:\s*#8b6fd6;/);
   assert.match(html, /\.mode-toggle \.mt-track \{[^}]*background: var\(--border-strong\)/);
   assert.match(html, /\.mode-toggle\[aria-checked="true"\] \.mt-knob \{ transform: translateX/);
+  // the phone header's compact switch: a 26px track holds the 13px knob (2px inset each side), so the knob slides 9px and stays inside
+  assert.match(html, /#chat-head > \.mode-toggle \.mt-track \{ width: 26px; \}/);
+  assert.match(html, /#chat-head > \.mode-toggle\[aria-checked="true"\] \.mt-knob \{ transform: translateX\(9px\); \}/);
+  assert.match(html, /#chat-head > \.mode-toggle \{ gap: 3px; padding: 0 2px; font-size: 11px; \}/);
   assert.match(html, /\.mode-toggle\[hidden\] \{ display: none !important; \}/);
-  assert.match(html, /#chat-head\.has-mode-toggle \.iconbtn \{ min-width: 38px; \}/);
+  assert.match(html, /#chat-head\.has-mode-toggle \.iconbtn \{ min-width: 36px; \}/);   // the header buttons give a little room to the switch
 });
 
 test('no emoji variation selectors in the new lines', () => {
