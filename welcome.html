@@ -558,6 +558,8 @@
     const res = await api('GET', '/api/welcome/state' + (setupCode ? `?token=${encodeURIComponent(setupCode)}` : ''));
     if (res.status !== 200) { $('loading').textContent = errText(res, 'Could not reach My Maestro AI. Reload this page.'); return; }
     state = res.body;
+    // the accounts file can't be read: no setup form and no setup code, only the reason (the hub refuses a first account then)
+    if (state.accountsUnreadable) { $('loading').textContent = state.detail || "Your Maestro can't read its accounts file. Restore it from a backup, then reload."; return; }
     // The setup code is always needed: the installer and the kiosk open the link with it in, so normally the code screen is never seen.
     if (!state.accounts) return state.codeOk ? show('s-account', 1) : show('s-code', 0);
     if (!state.signedIn) { location.replace('/login?next=' + encodeURIComponent('/welcome')); return; }

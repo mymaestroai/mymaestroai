@@ -27,7 +27,8 @@ test('server: setup and the restore routes always need the setup code; state no 
   assert.match(src, /const sentToken = String\(req\.headers\['x-setup-token'\] \|\| ''\);\s*\n\s*if \(!welcome\.checkSetupToken\(sentToken\)\) return jsonResponse\(res, 403, \{ error: 'setup_code' \}\)/);
   assert.match(src, /out\.firstRunTwoFactor = require\('\.\/lib\/welcome'\)\.firstRunTwoFactor\(hubSettings\.getSetting\('firstRunTwoFactor', 'ask'\)\)/);
   // setup only runs while no account exists
-  assert.match(src, /if \(hubAuth\.hasUsers\(\)\) return jsonResponse\(res, 403, \{ error: 'setup already done' \}\);\s*\n\s*const b = await authJson\(\)/);
+  // (accounts-setup-guard: the "accounts file can't be read" refusal comes right after, before the body is read)
+  assert.match(src, /if \(hubAuth\.hasUsers\(\)\) return jsonResponse\(res, 403, \{ error: 'setup already done' \}\);\s*\n\s*if \(await accountsUnestablished\(\)\) return jsonResponse\(res, 409[^\n]*\n\s*const b = await authJson\(\)/);
 });
 
 test('admin two-factor rule never blocks the first-run flow: required() is read only by invite accept, totp disable and the state', () => {
