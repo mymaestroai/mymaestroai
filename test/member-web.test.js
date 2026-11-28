@@ -254,9 +254,11 @@ test("member-web-2 wiring: the client's WebSearch is kept for a boxed member's a
   // decided before the hub's tools are built
   assert.ok(src.indexOf('const clientSearch = ') < src.indexOf('queryOptions.mcpServers.hub = buildHandsMcpServer('));
   // refused (or unknown) web: no client search
-  const fn = src.match(/function memberWebRefused\(agentName\) \{[\s\S]*?\n\}/);
-  assert.ok(fn, 'memberWebRefused is there');
+  // (tw-web-tidy: the decision moved into memberWebRefusedIn, which also judges a temporary worker by its parent; behaviour in test/member-web-tw.test.js)
+  const fn = src.match(/function memberWebRefusedIn\(agentName, all[^\n]*\{[\s\S]*?\n\}/);
+  assert.ok(fn, 'memberWebRefusedIn is there');
   assert.match(fn[0], /return !\(p && p\.rules && \(p\.rules\.web === 'allow' \|\| p\.rules\.web === 'ask'\)\);/);
   assert.match(fn[0], /\} catch \{ return true; \}/);
-  assert.match(fn[0], /if \(!rec\) return true;/);
+  assert.match(fn[0], /if \(!parent\) return true;/);
+  assert.match(src, /function memberWebRefused\(agentName\) \{\n  try \{\n    return memberWebRefusedIn\([\s\S]*?\n  \} catch \{ return true; \}\n\}/);
 });

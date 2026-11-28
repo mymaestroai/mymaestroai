@@ -271,8 +271,9 @@ test('phone: a live hub-started turn makes a line at the end of the chat and a s
 test('phone: renderHistory draws a run in its place and Load earlier takes a summary-only page as loaded', async () => {
   const rh = cutMob('function renderHistory()', 'function foldAutoOn()');
   const box = new El('div'); const drawn = [];
-  const run = (history, fold) => new Function('chatEl', 'chatNext', 'chatHistory', 'msgTimeLines', 'foldAutoOn', 'autoGroupHistory', 'renderEntry', 'renderAutoCard', 'renderAutoStack', 'addNote', 'simpleEmptyPaint', 'paintBusyCard', 'loadEarlier', 'lastHistoryCard',
-    `${rh}; renderHistory();`)(() => box, null, history, T.msgTimeLines, () => fold, A.autoGroupHistory, (m) => drawn.push(m.role), () => {}, () => {}, () => {}, undefined, () => {}, () => {}, null);
+  const run = (history, fold) => new Function('chatEl', 'chatNext', 'chatHistory', 'msgTimeLines', 'foldAutoOn', 'autoGroupHistory', 'autoTidyRun', 'renderEntry', 'renderAutoCard', 'renderAutoStack', 'addNote', 'simpleEmptyPaint', 'paintBusyCard', 'loadEarlier', 'lastHistoryCard',
+    // tidy-followups: the folding-off loop asks autoTidyRun, so it is a parameter now
+    `${rh}; renderHistory();`)(() => box, null, history, T.msgTimeLines, () => fold, A.autoGroupHistory, A.autoTidyRun, (m) => drawn.push(m.role), () => {}, () => {}, () => {}, undefined, () => {}, () => {}, null);
   run([RUN, { ts: '2026-11-24T09:00:00.000Z', role: 'user', content: 'hi' }], true);
   assert.deepStrictEqual(drawn, ['hidden_run', 'user'], 'in its place, in the fold loop');
   drawn.length = 0; run([RUN, { ts: '2026-11-24T09:00:00.000Z', role: 'user', content: 'hi' }], false);
@@ -297,7 +298,7 @@ test('phone: simple mode draws the same words in its own muted style (CSS), and 
   const html = fs.readFileSync(path.join(__dirname, '..', 'mobile.html'), 'utf8');
   assert.match(html, /html\.mm-simple \.run-line \{[^}]*font-size: 12\.5px/);
   assert.ok(!/html\.mm-simple[^{]*\.run-(line|wrap|body)[^{]*\{[^}]*display: none/.test(html), 'not hidden in Simple');
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v132';/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v134';/);
 });
 
 // ── review r1 ──

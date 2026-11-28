@@ -61,6 +61,7 @@ function makeStream() {
 }
 const memStorage = (init) => { const m = new Map(Object.entries(init || {})); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, m }; };
 const NAMES = { lead: 'Lead', helper: 'Helper' };
+// tidy-followups: the phone loads below also add 'qomLiftEl', 'qomLiftWaiting' (qomStarted places a waiting message when its turn starts; phone only)
 const QOM_SHARED = ['qomKey', 'qomUser', 'qomAll', 'qomForgetAll', 'qomStored', 'qomSave', 'qomKeep', 'qomForget', 'qomNewId', 'qomHidden', 'qomBehindWords', 'qomHubTurn', 'chatViewIsHubOrigin', 'qomWords', 'qomLineText', 'qomWaiting', 'qomButton', 'qomPaint', 'qomTakeover', 'qomScan', 'qomEnd', 'qomEvent', 'qomStarted', 'qomRun', 'qomResendAll', 'qomEnqueue', 'qomName', 'qomPost', 'qomStream', 'qomReady', 'qomRestore', 'qomReread', 'qomBegin', 'qomOnConsult', 'qomSendNew', 'qomQueueMessage', 'qomDecorate', 'qomPaintBusy', 'qomRetryLater', 'qomForeign', 'qomDrop'];
 
 // ── desktop ──
@@ -451,7 +452,7 @@ function phone({ live = { lead: { busy: true, consultedBy: 'helper' } }, stored 
     sendMessage: async (f) => { calls.begun.push(f); },
     plusSheetShow() {}, toast() {},
   };
-  const { api, ctx: vctx } = load(MOBILE, [...QOM_SHARED, 'qomBusyBtn', 'isBusy', 'ownTurnFor', 'currentTurnOrigin', 'sendMessage'], ctx);
+  const { api, ctx: vctx } = load(MOBILE, [...QOM_SHARED, 'qomLiftEl', 'qomLiftWaiting', 'qomBusyBtn', 'isBusy', 'ownTurnFor', 'currentTurnOrigin', 'sendMessage'], ctx);
   vctx.sendMessage = ctx.sendMessage;   // (api.sendMessage is the page's own; the one qomBegin calls is the recording stub)
   return { api, vctx, doc, msgs, input, calls, streams, answers, busy, head, ctx };
 }
@@ -624,7 +625,7 @@ function phoneFull(opts = {}) {
     applySnapshot(map) { for (const [n, v] of Object.entries(map)) c.live[n] = { ...v }; },
     ...(opts.ctx || {}),
   });
-  const { api, ctx: vctx } = load(MOBILE, [...QOM_SHARED, 'qomBusyBtn', 'isBusy', 'ownTurnFor', 'currentTurnOrigin', 'qomStatusConsult', 'qomRefusedOnConsult', 'qomChatOpened', 'sendInterjection', 'sendMessage'], c);
+  const { api, ctx: vctx } = load(MOBILE, [...QOM_SHARED, 'qomLiftEl', 'qomLiftWaiting', 'qomBusyBtn', 'isBusy', 'ownTurnFor', 'currentTurnOrigin', 'qomStatusConsult', 'qomRefusedOnConsult', 'qomChatOpened', 'sendInterjection', 'sendMessage'], c);
   vctx.sendMessage = c.sendMessage;
   Object.assign(p, { api, vctx, bubbles });
   return p;
@@ -725,7 +726,7 @@ test('phone: no Answer me now in the header next to #chat-busy (no room there) t
   assert.strictEqual(answers().length, 0, 'no waiting message: no button');
 });
 
-test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v132', () => {
+test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v134', () => {
   for (const src of [APP, MOBILE]) {
     assert.match(src, /Your message runs after \$\{n - 1\} other message\$\{n - 1 === 1 \? '' : 's'\}\./);
     assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\. Your message runs next\.`/);
@@ -741,7 +742,7 @@ test('both pages: the same words, the same storage key, and the service worker i
   }
   assert.match(APP, /qomOnConsult\(chat\.agent, chat\)\) return qomSendNew\(/);
   assert.match(MOBILE, /if \(!fallback && typeof qomOnConsult === 'function' && qomOnConsult\(agent\)\) \{ await qomSendNew\(agent\); return; \}\s*\n\s*if \(!fallback && \(isBusy\(agent\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v132';/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v134';/);
 });
 
 // ── person scope (both pages) ──
@@ -1155,7 +1156,7 @@ test('composer: on a hub turn the placeholder is "<Agent> is busy. Your message 
   const ph = phone({ live: { lead: { busy: true } }, origin: { origin: { kind: 'job_notice' } } });
   const b = new El('button'); b.id = 'send-btn'; ph.doc.root.appendChild(b);
   Object.assign(ph.ctx, { isBusy: undefined });
-  const mk = (o) => { const q = phone(o); const sb = q.doc.getElementById('send-btn'); const l = load(MOBILE, [...QOM_SHARED, 'isBusy', 'ownTurnFor', 'currentTurnOrigin', 'setSendMode'], q.ctx); return { q, sb, set: l.api.setSendMode }; };
+  const mk = (o) => { const q = phone(o); const sb = q.doc.getElementById('send-btn'); const l = load(MOBILE, [...QOM_SHARED, 'qomLiftEl', 'qomLiftWaiting', 'isBusy', 'ownTurnFor', 'currentTurnOrigin', 'setSendMode'], q.ctx); return { q, sb, set: l.api.setSendMode }; };
   const hub = mk({ live: { lead: { busy: true } }, origin: { origin: { kind: 'job_notice' } } });
   hub.set(false);
   assert.strictEqual(hub.q.doc.getElementById('msg-input').placeholder, 'Lead is busy. Your message waits its turn.');

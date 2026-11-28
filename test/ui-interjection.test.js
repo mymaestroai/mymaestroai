@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { interjectionView } = require('../lib/ui-interjection');
+const { interjectionView, interjectionHeld } = require('../lib/ui-interjection');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const BEGIN = '// ── interjection helpers (begin) ──';
@@ -50,7 +50,8 @@ test('interjectionView: the words after the [LABEL]: prefix; an emergency one is
 test('desktop history draws an interjection as the person\'s bubble with the live send\'s marker (emergency marked), not the raw prefix', () => {
   const app = read('app.js');
   assert.ok(app.includes("const ijView = interjectionView(msg);"), 'the history renderer asks the helper');
-  assert.ok(app.includes('appendMessage(chatId, msg.role, ijView ? interjectionBubbleText(ijView) : msg.content, into)'), 'and draws the bubble from it');
+  // tidy-followups: a held outside message (transport 'after-compression') is a plain user bubble (heldView.text); every other interjection keeps the marker
+  assert.ok(app.includes('appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? interjectionBubbleText(ijView) : msg.content, into)'), 'and draws the bubble from it');
   const { interjectionBubbleText } = load(app, ['interjectionBubbleText']);
   assert.strictEqual(interjectionBubbleText({ text: 'hurry', emergency: false }), '⚡ [Interjection] hurry', 'the same marker sendInterjection shows');
   assert.ok(app.includes('appendMessageWithImages(chatId, \'user\', `⚡ [Interjection] ${content}`.trim(), imagesToSend)'), 'the live send still uses that marker (and draws its pictures)');
@@ -62,12 +63,13 @@ test('phone history draws an interjection as the person\'s bubble followed by th
   const entry = fnSource(mob, 'renderEntry');
   assert.ok(entry.includes('const ij = interjectionView(m);'));
   assert.ok(entry.includes('setBubbleTime(addUserBubble(ij ? ij.text : m.content, savedImageUrls(m.images)), time);'), 'the words only, no prefix (and the saved pictures)');
-  assert.ok(entry.includes("addNote(ij.emergency ? '🚨 emergency interjection' : '⤵ interjection').classList.add('interject')"), 'the note style of the live send');
+  // tidy-followups: a held outside message (transport 'after-compression') gets the small operator label instead of the interjection note
+  assert.ok(entry.includes("if (ij && !held) addNote(ij.emergency ? '🚨 emergency interjection' : '⤵ interjection').classList.add('interject')"), 'the note style of the live send');
   assert.ok(mob.includes("const noteEl = addNote('⤵ delivering mid-turn…');") && mob.includes("noteEl.classList.add('interject');"), 'the live send\'s note is the same style');
   // run it: the bubble text and the note
   const added = [];
   const api = load(mob, ['savedImageUrls', 'renderEntry'], {
-    interjectionView, originLabel: () => '', timeLabel: () => '', setBubbleTime: () => {},
+    interjectionView, interjectionHeld, heldInterjectionNote: () => '', heldDrawn: new Set(), originLabel: () => '', timeLabel: () => '', setBubbleTime: () => {},
     addNote: (t) => { const n = { text: t, classList: { add: (c) => { n.cls = c; } } }; added.push(n); return n; },
     addUserBubble: (t) => { added.push({ bubble: t }); return {}; },
     addAssistantBubble: () => ({ el: {} }), paintSaved: () => {}, reasoningSet: () => {}, current: 'x',

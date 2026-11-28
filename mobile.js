@@ -3997,6 +3997,10 @@ function autoQuoted(s) {
   const m = /"([^"\n]*)"/.exec(s || '');
   return m ? m[1] : null;
 }
+// The hub's memory-tidying prompt ("[Context compression, from the hub] …", and the assisted mode's "[Context compression, part 2 of 3, from the hub]" / "…, final step, …").
+function autoIsTidyText(text) {
+  return /^\[Context compression(?:, [^\]\n]*)?, from the \w+\]/.test(typeof text === 'string' ? text.trimStart() : '');
+}
 function autoInfoOf(entry) {
   if (!entry || entry.role !== 'user' || entry.ask === true || entry.interjection) return null;
   const o = entry.origin;
@@ -4005,11 +4009,13 @@ function autoInfoOf(entry) {
     if (!kind) return null;
     const from = o.from || o.jobName || null;
     let label;
+    // a saved archive row keeps only the origin's kind ('task'), so the prompt's own words say it is a memory tidying too
+    const tidy = o.kind === 'task' && (o.label === 'context compression' || autoIsTidyText(entry.content));
     if (kind === 'consultation') label = `Consultation from ${from || 'another agent'}`;
     else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
     else if (o.kind === 'job_notice') label = `Job ${{ cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[o.jobStatus] || 'finished'}${from ? ': ' + from : ''}`;
     else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
-    else if (o.kind === 'task') label = o.label === 'context compression' ? 'Tidying its memory' : `Maestro task${o.label ? ': ' + o.label : ''}`;
+    else if (o.kind === 'task') label = tidy ? 'Tidying its memory' : `Maestro task${o.label ? ': ' + o.label : ''}`;
     else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
     // on screen a hand-off reads "task" (the owner's wording); the hub's own label starts "Hand-off from X: " or "Hand-off done: "
     else if (o.kind === 'hand_off') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : `Task from ${from || 'another agent'}`;
@@ -4030,7 +4036,7 @@ function autoInfoOf(entry) {
       }
       return { kind, from, label, noFrom: true, note };
     }
-    return { kind, from, label };
+    return { kind, from, label, ...(tidy ? { tidy: true } : {}) };
   }
   const text = typeof entry.content === 'string' ? entry.content.trimStart() : '';
   let m = /^\[Consultation from agent "([^"\n]*)"/.exec(text);
@@ -4047,6 +4053,7 @@ function autoInfoOf(entry) {
     const name = jm ? jm[1] : null;
     return { kind: 'notice', from: name, label: `${finished ? 'Job finished' : 'Job ended'}${name ? ': ' + name : ''}` };
   }
+  if (autoIsTidyText(text)) return { kind: 'notice', from: null, label: 'Tidying its memory', tidy: true };
   if (text.startsWith('[Resumed after compression, from the hub]')) return { kind: 'notice', from: null, label: 'Back after tidying its memory' };
   if (text.startsWith('[Delivery turn started by the hub')) return { kind: 'notice', from: null, label: 'Consultation replies delivered' };
   m = /^\[Queued consultation reply from agent "([^"\n]*)"/.exec(text);
@@ -4104,6 +4111,32 @@ function autoCardLine(history, indexes, kindsInfoLabel) {
   }
   return kindsInfoLabel || '';
 }
+// A finished memory tidying in history: the hub's prompt and the agent's reply (assisted mode: its several prompts and replies) are
+// ONE quiet line, "✓ Memory tidied" ("…, fresh session started" when the resume prompt follows), as the live banner reads at its end.
+// null while the run is still going (no reply yet, or a reply in progress): the live banner covers that.
+// → { indexes, held (indexes of held outside messages saved inside the run), end (the index after the run), reset, text }
+function autoTidyRun(history, i) {
+  const n = Array.isArray(history) ? history.length : 0;
+  const first = history && history[i];
+  const fi = first ? autoInfoOf(first) : null;
+  if (!fi || fi.tidy !== true) return null;
+  const indexes = [i], held = [];
+  let j = i + 1, replied = false, running = false;
+  for (; j < n; j++) {
+    const x = history[j];
+    if (!x) break;
+    if (x.inProgress) { running = true; continue; }
+    // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
+    if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
+    if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
+    if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoInfoOf(x); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
+    break;
+  }
+  if (running || !replied) return null;
+  const next = history[j];
+  const reset = !!next && next.role === 'user' && typeof next.content === 'string' && next.content.trimStart().startsWith('[Resumed after compression, from the hub]');
+  return { indexes, held, end: j, reset, text: reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied' };
+}
 function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {}) {
   const items = [];
   const n = Array.isArray(history) ? history.length : 0;
@@ -4113,6 +4146,10 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {})
     if (!e || e.inProgress) { i++; continue; }
     const info = autoInfoOf(e);
     if (!info) { items.push({ type: 'entry', index: i }); i++; continue; }
+    if (info.tidy === true) {
+      const t = autoTidyRun(history, i);
+      if (t) { items.push({ type: 'tidy', indexes: t.indexes, text: t.text, reset: t.reset, ts: e.ts }); for (const h of t.held) items.push({ type: 'entry', index: h }); i = t.end; continue; }
+    }
     let last = info, lastWork = autoWorkOf(e), firstTs = e.ts, hasAsst = false;
     const indexes = [i];
     let j = i + 1;
@@ -8388,9 +8425,11 @@ function renderEntry(m, time = '') {
     if (typeof simpleHubEntry === 'function' && simpleHubEntry(m, time)) return;   // Simple: a hub-started prompt is a muted line (or hidden)
     if (m.origin?.kind) addNote(`⚡ ${originLabel(m.origin)} — ${timeLabel(m.ts)}`);
     const ij = interjectionView(m);   // an interjection: the person's words, then the note the live send shows
+    const held = interjectionHeld(m);   // an outside message held while the agent tidied its memory: a plain user message under a small label, no "⤵ interjection"
+    if (held) { addNote(heldInterjectionNote(held, m.ts)); if (m.interjection.id) heldDrawn.add(`${current}|${m.interjection.id}`); }
     setBubbleTime(addUserBubble(ij ? ij.text : m.content, savedImageUrls(m.images)), time);   // the pictures the line was sent with come back as bubble images
-    if (ij) addNote(ij.emergency ? '🚨 emergency interjection' : '⤵ interjection').classList.add('interject');
-    if (ij && typeof simpleOn === 'function' && simpleOn()) { const ijNote = bubbleHost().lastElementChild; if (ijNote && ijNote.classList.contains('interject')) ijNote.classList.add('simple-auto-hide'); }   // Simple: a saved interjection is an ordinary user bubble, no note
+    if (ij && !held) addNote(ij.emergency ? '🚨 emergency interjection' : '⤵ interjection').classList.add('interject');
+    if (ij && !held && typeof simpleOn === 'function' && simpleOn()) { const ijNote = bubbleHost().lastElementChild; if (ijNote && ijNote.classList.contains('interject')) ijNote.classList.add('simple-auto-hide'); }   // Simple: a saved interjection is an ordinary user bubble, no note
   } else if (m.role === 'assistant') {
     const saved = Array.isArray(m.activity) && m.activity.length;
     const b = addAssistantBubble(saved ? undefined : m.content);
@@ -8520,10 +8559,15 @@ function renderHistory() {
     for (const it of autoGroupHistory(chatHistory, start)) {
       if (it.type === 'entry') renderEntry(chatHistory[it.index], times[it.index]);
       else if (it.type === 'card') renderAutoCard(it, times);
+      else if (it.type === 'tidy') addNote(it.text);   // a finished memory tidying: one quiet line, as the live note ends as
       else if (it.type === 'stack') renderAutoStack(it, times);
     }
   } else {
-    for (let i = start; i < chatHistory.length; i++) renderEntry(chatHistory[i], times[i]);
+    for (let i = start; i < chatHistory.length; i++) {
+      const tidy = autoTidyRun(chatHistory, i);   // a finished memory tidying is one quiet line here too (Simple draws this way), not its prompt and reply
+      if (tidy) { addNote(tidy.text); for (const h of tidy.held) renderEntry(chatHistory[h], times[h]); i = tidy.end - 1; continue; }
+      renderEntry(chatHistory[i], times[i]);
+    }
   }
   if (!chatHistory.length && chatNext == null) addNote('No messages yet');
   if (typeof simpleEmptyPaint === 'function') simpleEmptyPaint(!chatHistory.length && chatNext == null);   // Simple: greeting and starter buttons
@@ -8685,9 +8729,17 @@ function renderRunLine(run, host = bubbleHost()) {
     const list = (st.entries || []).filter(e => e && !e.inProgress);
     const times = msgTimeLines(list);
     withRenderTarget(body, () => {
-      if (typeof simpleOn === 'function' && simpleOn()) { list.forEach((e, i) => renderEntry(e, times[i])); return; }
+      if (typeof simpleOn === 'function' && simpleOn()) {
+        for (let i = 0; i < list.length; i++) {
+          const tidy = autoTidyRun(list, i);
+          if (tidy) { addNote(tidy.text); for (const h of tidy.held) renderEntry(list[h], times[h]); i = tidy.end - 1; continue; }
+          renderEntry(list[i], times[i]);
+        }
+        return;
+      }
       for (const it of autoGroupHistory(list, 0)) {
         if (it.type === 'entry') renderEntry(list[it.index], times[it.index]);
+        else if (it.type === 'tidy') addNote(it.text);
         else if (it.type === 'card') renderAutoCard(it, times, body, list, runTime);
         else for (const c of it.cards) renderAutoCard(c, times, body, list, runTime);   // each turn its own card, never a stack
       }
@@ -10735,6 +10787,12 @@ function qomHandingOff(agent) {
   for (const r of qomReleased.values()) if (r.agent === agent && !r.done && Date.now() - r.ts < 30000) return true;
   return false;
 }
+// Order with two devices: a message of this phone's waits at the bottom of the chat, so it is lifted below whatever is drawn
+// meanwhile (the other device's message and its answer when that turn starts, and its own place again when its own turn starts).
+function qomLiftEl(el) { if (el && el.parentNode) el.parentNode.appendChild(el); }
+function qomLiftWaiting(agent) {
+  for (const w of qomWaiting(agent)) { qomLiftEl(w.userEl); qomLiftEl(w.line); }
+}
 function qomKey() { return 'mmQueuedOwnerMessages'; }
 // Who is signed in: the account id, '' when the hub has no accounts, null while the page does not know yet (nothing is restored or sent then).
 function qomUser() {
@@ -10912,6 +10970,7 @@ function qomEvent(w, ev) {
 function qomStarted(w, reader, rest) {
   qomReleased.set(w.client_id, { agent: w.agent, ts: Date.now() });   // claimed while qomBegin hands the turn to the page's stream
   qomEnd(w, true);
+  qomLiftEl(w.userEl);   // its turn begins now: the message is placed after what was drawn while it waited (the other device's message and answer)
   const bytes = new TextEncoder().encode(rest);
   let first = bytes.length > 0;
   const response = { ok: true, status: 200, body: { getReader: () => ({
@@ -14104,6 +14163,14 @@ function interjectionView(entry) {
   const emergency = entry.interjection.priority === 'emergency' || (!!m && /^EMERGENCY/i.test(m[1]));
   return { text: m ? m[2] : entry.content, emergency };
 }
+// A held message: an outside (API / mail-watcher) interjection that arrived while the agent was tidying its memory and went in with its next
+// turn (its saved mark says transport 'after-compression'). The pages draw it as a plain user message under a small label, never the bracketed
+// "[Interjection]" text. null for any other entry.
+function interjectionHeld(entry) {
+  const v = interjectionView(entry);
+  if (!v || entry.interjection.transport !== 'after-compression') return null;
+  return { text: v.text, emergency: v.emergency, label: v.emergency ? 'sent from outside this chat (emergency)' : 'sent from outside this chat' };
+}
 // ── interjection helpers (end) ──
 
 async function reattachCheck(ra) {
@@ -15517,9 +15584,38 @@ function chatOpenFor(agent) {
 const COMPACTION_MODE_LABEL = { off: 'off', dry: 'notes only', on: 'on', assisted: 'assisted' };
 function compactionModeLabel(mode) { return COMPACTION_MODE_LABEL[mode] || String(mode || 'off'); }
 let compactionNote = null;   // the notice line of the compression in progress, updated in place
+const heldDrawn = new Set();   // "<agent>|<interjection id>" of the held outside messages already drawn (from history or live)
+const compactionStartedAt = new Map();   // agent -> when this page saw its tidying start
+// The small label above an outside (API / mail-watcher) message held while the agent tidied its memory: "⚡ sent from outside this chat — Sat, Nov 28, 1:12 PM".
+function heldInterjectionNote(view, ts) {
+  const t = timeLabel(ts);
+  return `⚡ ${view && view.label ? view.label : 'sent from outside this chat'}${t ? ` — ${t}` : ''}`;
+}
+// Held messages have no event of their own: the hub saved each in the history when it arrived. When the tidying ends the page reads the
+// newest history and draws the ones it has not drawn yet (a plain user message under the small label, as a reload shows it).
+async function compactionDrawHeld(agent) {
+  let list;
+  try {
+    const r = await api(`/api/history/${encodeURIComponent(agent)}?view=all&limit=30`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return;
+    list = (await r.json()).history || [];
+  } catch { return; }
+  const since = compactionStartedAt.get(agent) || Date.now() - 30 * 60 * 1000;
+  for (const m of list) {
+    const held = interjectionHeld(m);
+    const key = held && m.interjection.id ? `${agent}|${m.interjection.id}` : '';
+    if (!key || !(Date.parse(m.ts) >= since - 2000) || heldDrawn.has(key)) continue;
+    if (!chatOpenFor(agent)) return;
+    heldDrawn.add(key);
+    addNote(heldInterjectionNote(held, m.ts));
+    setBubbleTime(addUserBubble(held.text, savedImageUrls(m.images)), msgTimeLabel(Date.parse(m.ts) || Date.now()));
+  }
+  scrollChat();
+}
 function onCompactionStart(ev) {
   if (!ev || !chatOpenFor(ev.agent)) return;
-  compactionNote = addNote(`⚙ ${displayName(ev.agent)} is tidying its memory${ev.mode === 'dry' ? ' (notes only)' : ''}…`);
+  compactionStartedAt.set(ev.agent, Date.now());
+  compactionNote = addNote(`⚙ ${displayName(ev.agent)} is tidying its memory…`);
   compactionNote.dataset.agent = ev.agent;
   compactionNote.dataset.compaction = 'run';   // marks the start banner so the end can find it again
   scrollChat();
@@ -15547,6 +15643,7 @@ function onCompactionEnd(ev) {
   if (ev.busy) settleCompactionNote(ev.agent, `⏸ memory tidying postponed: ${ev.error || 'the agent stayed busy'}`);   // not a failure: it runs again after a later turn
   else if (ev.ok === false || ev.error) settleCompactionNote(ev.agent, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`);
   else settleCompactionNote(ev.agent, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied');
+  if (!ev.busy && ev.ok !== false && !ev.error) compactionDrawHeld(ev.agent);
   scrollChat();
 }
 async function compressNow() {
@@ -15734,7 +15831,8 @@ function onTurnStart(ev) {
     for (let i = chatHistory.length - 1; i >= 0; i--) if (!chatHistory[i].inProgress) { last = chatHistory[i]; break; }
     const dup = typeof ev.message === 'string' && !!last && last.role === 'user' && samePrompt(last.content, ev.message);
     // A turn the hub started by itself draws straight into a closed card (tap it to watch the turn live).
-    const info = foldAutoOn() && autoKindOfOrigin(ev.origin) ? autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' }) : null;
+    const tidyOrigin = !!ev.origin && ev.origin.kind === 'task' && ev.origin.label === 'context compression';   // a memory tidying: always a (hidden) card, whatever the fold setting
+    const info = (foldAutoOn() || tidyOrigin) && autoKindOfOrigin(ev.origin) ? autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' }) : null;
     let card = null;
     let retired = false;   // a re-attach of this turn gave way to the card
     if (info) {
@@ -15766,6 +15864,7 @@ function onTurnStart(ev) {
     };
     const lastBefore = chatEl().lastElementChild;
     const b = card ? withRenderTarget(card.body, paint) : paint();
+    if (!card && typeof qomLiftWaiting === 'function') qomLiftWaiting(ev.agent);   // this phone's waiting messages stay below the other device's message and its answer
     // Main view: a hub-started turn is followed as ever but not shown (until its reply is marked for the owner).
     let hiddenEls = null;
     let hiddenFromMain = false;
@@ -15780,6 +15879,8 @@ function onTurnStart(ev) {
         }
       }
     }
+    // A memory tidying reads as its note, then "✓ Memory tidied" (as after a reload): its prompt and reply stay out of sight.
+    if (info && info.tidy === true && card) card.wrap.classList.add('chat-view-hidden');
     if (hiddenFromMain && !dup) runLive(ev);   // the quiet line at the end of the chat counts the turn
     // Build Team and Set up teams are the person's own: the reply leaves the card at once, as if marked for the owner.
     if (card && ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team')) forOwnerPending[ev.turnId] = { reason: '', at: Date.now() };
@@ -19075,7 +19176,7 @@ if (typeof addNote === 'function') {
   const noteWas = addNote;
   addNote = function (text) {
     const d = noteWas.apply(this, arguments);
-    if (simpleOn() && typeof text === 'string' && text.startsWith('\u26A1 ') && !text.startsWith('\u26A1 sent from another device')) d.classList.add('simple-auto-hide');
+    if (simpleOn() && typeof text === 'string' && text.startsWith('\u26A1 ') && !text.startsWith('\u26A1 sent from another device') && !text.startsWith('⚡ sent from outside this chat')) d.classList.add('simple-auto-hide');
     return d;
   };
 }

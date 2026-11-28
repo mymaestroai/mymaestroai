@@ -49,7 +49,8 @@ test('desktop: compaction_start / compaction_end on the hub EventSource become s
   assert.ok(app.includes("source.addEventListener('compaction_start', e => { const ev = parse(e); if (ev) onCompactionStart(ev); });"), 'compaction_start');
   assert.ok(app.includes("source.addEventListener('compaction_end', e => { const ev = parse(e); if (ev) onCompactionEnd(ev); });"), 'compaction_end');
   // tidy-names: "tidying its memory" start, "✓ Memory tidied" end (was "writing its working brief" / "✓ brief written"); the end replaces the start banner (settleCompactionNotice)
-  assert.ok(app.includes("appendSystemNotice(chat.id, `⚙ ${who} is tidying its memory${ev.mode === 'dry' ? ' (notes only)' : ''}…`, 'working');"), 'start notice');
+  // tidy-followups: the start banner is the same for every mode (no "(notes only)" suffix); the mode words stay in the agent card / Settings
+  assert.ok(app.includes("appendSystemNotice(chat.id, `⚙ ${who} is tidying its memory…`, 'working');"), 'start notice');
   assert.ok(app.includes("else settleCompactionNotice(chat, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied', 'complete');"), 'end notice, with reset');
   assert.ok(app.includes("settleCompactionNotice(chat, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`, 'failed');"), 'failure notice');
   assert.match(app, /function onCompactionStart\(ev\) \{\s*\n\s*const chat = findSoloChat\(ev\.agent\);/, 'routed to that agent\'s open chat');
@@ -67,7 +68,8 @@ test('mobile: the same notices in the open chat, and a chat-only Compress now me
   assert.ok(mjs.includes("on('compaction_start', onCompactionStart);") && mjs.includes("on('compaction_end', onCompactionEnd);"), 'the two events');
   assert.ok(mjs.includes('if (!ev || !chatOpenFor(ev.agent)) return;'), 'only the open chat');
   // tidy-names: same wording as the desktop; the end note replaces the start note (settleCompactionNote)
-  assert.ok(mjs.includes("addNote(`⚙ ${displayName(ev.agent)} is tidying its memory${ev.mode === 'dry' ? ' (notes only)' : ''}…`);"), 'start note');
+  // tidy-followups: the start banner is the same for every mode (no "(notes only)" suffix)
+  assert.ok(mjs.includes("addNote(`⚙ ${displayName(ev.agent)} is tidying its memory…`);"), 'start note');
   assert.ok(mjs.includes("else settleCompactionNote(ev.agent, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied');"), 'end note');
   assert.ok(mjs.includes("settleCompactionNote(ev.agent, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`);"), 'failure note');
   assert.ok(mjs.includes("on('compaction_progress', onCompactionProgress);"), 'compaction_progress');
@@ -122,10 +124,12 @@ for (const [page, make] of [['desktop', desktopPage], ['phone', phonePage]]) {
     assert.deepStrictEqual(p.host.texts(), ['✓ Memory tidied'], 'only the end banner is left');
     assert.ok(!p.host.texts().some((t) => /tidying its memory…/.test(t)));
   });
-  test(`${page}: a notes-only run says so, and its end replaces it too; a reset run says the session started fresh`, () => {
+  test(`${page}: a notes-only run reads like every other run (no "(notes only)"), and its end replaces it too; a reset run says the session started fresh`, () => {
     const p = make();
     p.onCompactionStart({ agent: 'harbor', mode: 'dry' });
-    assert.match(p.host.texts()[0], /is tidying its memory \(notes only\)…$/);
+    // tidy-followups: the banner no longer carries the mode
+    assert.match(p.host.texts()[0], /is tidying its memory…$/);
+    assert.ok(!/notes only/.test(p.host.texts()[0]));
     p.onCompactionEnd({ agent: 'harbor', ok: true, reset: false });
     assert.deepStrictEqual(p.host.texts(), ['✓ Memory tidied']);
     p.onCompactionStart({ agent: 'harbor', mode: 'on' });
@@ -167,5 +171,5 @@ test('the labels people read for the memory-tidying turn: busy line, turn card, 
 });
 
 test('service worker cache bumped to v18', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v132';"));
+  assert.ok(sw.includes("const VERSION = 'hub-mobile-v134';"));
 });
