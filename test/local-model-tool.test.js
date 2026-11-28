@@ -130,7 +130,9 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   rediscovered = 0;
   const t = turn();
   const r = await run({ action: 'add', id: 'tm1', model: { name: 'Tiny one', engine: 'command', cmd: CMD, ctx: 8192, ttl: 900, extraArgs: '--flash', env: ['FOO=1', 'BAR=two'], aliases: ['tiny'] } }, { t });
-  assert.match(r.out, /^Local model tm1 added\. Agents can use it as local\/tm1\. Undo is in the chat for 24 hours\.$/, r.out);
+  // env lines: the journal keeps their names only (restorable: false), so the reply promises no Undo
+  assert.equal(r.out, `Local model tm1 added. Agents can use it as local/tm1. ${lmTool.NO_UNDO}`);
+  assert.doesNotMatch(r.out, /Undo is in the chat/);
   assert.equal(r.cards.length, 1);
   const c = r.cards[0];
   assert.deepEqual(c.options, ['Confirm', 'Cancel']);
@@ -139,12 +141,11 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   assert.equal(c.change.before, 'not there');
   assert.match(c.change.after, /^command /);
   assert.equal(c.change.meaning, 'Adds a local model agents can use as local/tm1. The command runs on this computer when a request needs the model.');
-  assert.deepEqual(c.change.details.map((d) => d.label), ['Id', 'Engine', 'Context', 'Command', 'Extra arguments', 'Environment', 'Unloads after', 'Enabled']);
+  assert.deepEqual(c.change.details.map((d) => d.label), ['Id', 'Engine', 'Context', 'Command', 'Extra arguments', 'Environment', 'When idle / enabled']);
   assert.equal(label(c, 'Command'), CMD, 'the FULL command');
   assert.match(label(c, 'Id'), /^tm1 \(Tiny one\); also answers to tiny$/);
   assert.equal(label(c, 'Environment'), 'FOO=1\nBAR=two');
-  assert.equal(label(c, 'Unloads after'), '900 s idle');
-  assert.equal(label(c, 'Enabled'), 'yes');
+  assert.equal(label(c, 'When idle / enabled'), 'unloads after 900 s idle; enabled');
   assert.equal(label(c, 'Context'), '8192 tokens');
   // written
   const rec = lm.models.get('tm1');
@@ -157,6 +158,7 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   assert.equal(e.who.kind, 'lead'); assert.equal(e.who.agent, 'maestro'); assert.equal(e.who.user, String(admin.id));
   assert.equal(e.before, undefined);
   assert.equal(e.after.id, 'tm1'); assert.equal(e.after.cmd, CMD);
+  assert.equal(e.restorable, false, 'env lines: not restorable');
   assert.deepEqual(r.emitted, [e.id], 'settings_changed carries the entry');
   assert.equal(rediscovered, 1, 'the model list is refreshed');
   assert.equal(t.tainted, false, 'the tool did not taint the turn');
@@ -171,7 +173,7 @@ test('add with a model file (llama.cpp): the card shows the model file and the p
     const out = await tool.run({ action: 'add', id: 'gg1', model: { engine: 'llama.cpp', path: GGUF } }, { agentName: 'maestro', turn: turn(), stillOffered: () => true, emit: () => {}, ask: async (a) => { cards.push(a); return 'Confirm'; } });
     assert.match(out, /^Local model gg1 added\./, out);
     assert.equal(label(cards[0], 'Model file'), GGUF);
-    assert.equal(label(cards[0], 'Unloads after'), 'the proxy default');
+    assert.equal(label(cards[0], 'When idle / enabled'), 'unloads after the proxy default; enabled');
     assert.match(label(cards[0], 'Engine'), /^llama\.cpp, 99 layers on the GPU$/);
     await new Promise((r) => setImmediate(r));
     assert.ok(ran >= 1, 'runDiscovery ran');
@@ -206,7 +208,8 @@ test('edit merges the given fields into the entry; enable/disable flip it; remov
   assert.match(e.out, /^Local model ed1 changed\./, e.out);
   assert.match(e.cards[0].change.before, /context 4096 tokens/);
   assert.match(e.cards[0].change.after, /context 16384 tokens/);
-  assert.equal(label(e.cards[0], 'Unloads after'), 'never (stays loaded)');
+  assert.equal(label(e.cards[0], 'When idle / enabled'), 'unloads after never (stays loaded); enabled');
+  assert.equal(label(e.cards[0], 'Notes'), 'keep', 'the notes are a row');
   const rec = lm.models.get('ed1');
   assert.equal(rec.ctx, 16384); assert.equal(rec.ttl, 0); assert.equal(rec.cmd, CMD); assert.equal(rec.notes, 'keep'); assert.equal(rec.name, 'Edit me');
   assert.equal(entryOf('ed1').before.ctx, 4096);
@@ -307,15 +310,16 @@ test('after Confirm the offer and the person are checked again: a turn no longer
   assert.equal(lm.models.get('late1'), null);
 });
 
-test('list needs no card and shows id, name, engine, ctx, ttl, enabled and the path or command', async () => {
+test('list needs no card and shows metadata only: id, name, engine, ctx, ttl, enabled and the program\'s or file\'s base name', async () => {
   const t = turn();
   const r = await run({ action: 'list' }, { t });
   assert.equal(r.cards.length, 0);
   const j = JSON.parse(r.out);
   const tm1 = j.models.find((m) => m.id === 'tm1');
-  assert.deepEqual(tm1, { id: 'tm1', name: 'Tiny one', engine: 'command', ctx: 8192, ttl: 900, enabled: true, cmd: CMD });
+  assert.deepEqual(tm1, { id: 'tm1', name: 'Tiny one', engine: 'command', ctx: 8192, ttl: 900, enabled: true, program: path.basename(EXE) });
   const gg1 = j.models.find((m) => m.id === 'gg1');
-  assert.equal(gg1.path, GGUF); assert.equal(gg1.ttl, null);
+  assert.equal(gg1.file, path.basename(GGUF)); assert.equal(gg1.ttl, null); assert.equal(gg1.path, undefined);
+  assert.ok(!r.out.includes(CMD) && !r.out.includes(GGUF), 'no command, no full path');
   assert.equal(t.tainted, false);
 });
 
@@ -365,4 +369,66 @@ test('an entry whose command (or other row) is longer than the card shows is ref
   assert.match(r.out, /longer than 2000 characters/);
   assert.equal(lm.models.get('too-long'), null);
   assert.equal(lmEntries(), before);
+});
+
+test('an entry without environment lines or a credential is restorable: the reply promises the Undo', async () => {
+  const r = await run({ action: 'add', id: 'undo1', model: { engine: 'command', cmd: CMD } });
+  assert.equal(r.out, 'Local model undo1 added. Agents can use it as local/undo1. Undo is in the chat for 24 hours.');
+  assert.equal(entryOf('undo1').restorable, true);
+  // a credential in the command: scrubbed in the journal, not restorable, no Undo promised
+  const s = await run({ action: 'add', id: 'undo2', model: { engine: 'command', cmd: `${CMD} --api-key abc123` } });
+  assert.match(s.out, /cannot be undone from the chat/);
+  assert.equal(entryOf('undo2').restorable, false);
+});
+
+test('list, refusals and declines never return a command, an argument or an environment value to the agent', async () => {
+  const secretCmd = `${EXE} --serve --port \${PORT} --api-key SECRETVALUE`;
+  lm.models.upsert({ id: 'sec1', engine: 'command', cmd: secretCmd, env: ['TOKEN=SECRETVALUE2'], extraArgs: '--x SECRETVALUE', ctx: 4096 });
+  const texts = [];
+  texts.push((await run({ action: 'list' })).out);
+  const j = JSON.parse(texts[0]).models.find((m) => m.id === 'sec1');
+  assert.deepEqual(Object.keys(j).sort(), ['ctx', 'enabled', 'engine', 'id', 'name', 'program', 'ttl']);
+  assert.equal(j.program, path.basename(EXE));
+  const dec = await run({ action: 'disable', id: 'sec1' }, { answer: 'Cancel' });
+  assert.ok(dec.cards[0].change.details.some((d) => d.value.includes('SECRETVALUE')), 'the person\'s card has the full command');
+  texts.push(dec.out);
+  assert.equal(dec.out, 'Not changed: the person did not confirm. The local model sec1 is still command engine, context 4096 tokens, enabled.');
+  // changed while the card was open: the second card's question, and the answer to the agent
+  let first = true;
+  const race = await run({ action: 'edit', id: 'sec1', model: { ctx: 8192 } }, {
+    answer: () => { if (first) { first = false; lm.models.upsert({ ...lm.models.get('sec1'), ttl: 5 }); return 'Confirm'; } return 'Cancel'; },
+  });
+  assert.equal(race.cards.length, 2);
+  texts.push(race.out, race.cards[1].question);
+  texts.push((await run({ action: 'add', id: 'sec1', model: { engine: 'command', cmd: secretCmd } })).out);
+  texts.push((await run({ action: 'edit', id: 'sec1', model: { ctx: 4096, ttl: 5 } })).out);
+  for (const t of texts) { assert.ok(!t.includes('SECRETVALUE'), t); assert.ok(!t.includes('SECRETVALUE2'), t); assert.ok(!t.includes(EXE), t); }
+  lm.models.remove('sec1');
+});
+
+test('the card shows every change: notes are a row; an edit whose change no row shows is refused; remove and the before entry are checked for the card\'s limits', async () => {
+  await run({ action: 'add', id: 'nt1', model: { engine: 'command', cmd: CMD, notes: 'old note' } });
+  const e = await run({ action: 'edit', id: 'nt1', model: { notes: 'new note' } });
+  assert.match(e.out, /^Local model nt1 changed\./, e.out);
+  assert.equal(label(e.cards[0], 'Notes'), 'new note');
+  assert.ok(e.cards[0].change.details.length <= 10);
+  // ngl is not shown for a command engine: the edit is refused before any card
+  const ngl = await run({ action: 'edit', id: 'nt1', model: { ngl: 10 } });
+  assert.equal(ngl.cards.length, 0);
+  assert.match(ngl.out, /^Not changed: the confirm card would not show the change to ngl/);
+  assert.equal(lm.models.get('nt1').ngl, 99);
+  // the largest entry fits in 10 rows
+  const full = { id: 'f', name: 'F', engine: 'llama.cpp', path: GGUF, mmproj: GGUF, draft: GGUF, draftArgs: '-x', ctx: 1, ngl: 1, maxOutput: 1, ttl: 1, aliases: ['g'], extraArgs: '-y', cmd: '', env: ['A=1'], notes: 'n', enabled: true };
+  assert.equal(lmTool.detailsOf(full).length, 10);
+  assert.equal(lmTool.cardProblem(full), null);
+  // an entry stored with a row over 2000 characters (from the page): remove, disable and edit are refused before any card
+  const longCmd = `${EXE} --serve --port \${PORT} ${'--flag value '.repeat(200)}`;
+  lm.models.upsert({ id: 'big1', engine: 'command', cmd: longCmd });
+  for (const [action, model] of [['remove'], ['disable'], ['edit', { ctx: 5 }]]) {
+    const r = await run({ action, id: 'big1', model });
+    assert.equal(r.cards.length, 0, action);
+    assert.match(r.out, /longer than 2000 characters/, action);
+  }
+  assert.ok(lm.models.get('big1'));
+  lm.models.remove('big1');
 });

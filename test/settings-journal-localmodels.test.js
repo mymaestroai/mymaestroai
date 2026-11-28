@@ -117,6 +117,23 @@ test('env lines: only the names are journaled, the values are nowhere in the jou
   assert.equal(ok.restorable, true);
 });
 
+test('a quoted multi-word credential: the whole field is left out of the journal (no word of it in the file), and the entry cannot be restored', () => {
+  const e = change('tiny-quoted', model('tiny-quoted', {
+    cmd: "srv --port ${PORT} --api-key 'QUOTEDWORDONE QUOTEDWORDTWO' --ctx 4",
+    extraArgs: '--password "PWALPHA PWBETA PWGAMMA"',
+    notes: 'plain note',
+  }));
+  assert.equal(e.restorable, false);
+  assert.equal(e.after.cmd, '(left out: it held a credential)');
+  assert.equal(e.after.extraArgs, '(left out: it held a credential)');
+  assert.equal(e.after.notes, 'plain note', 'a field without a credential is kept');
+  const text = fs.readFileSync(JOURNAL_FILE, 'utf8');
+  for (const w of ['QUOTEDWORDONE', 'QUOTEDWORDTWO', 'PWALPHA', 'PWBETA', 'PWGAMMA']) assert.ok(!text.includes(w), `${w} is not in the journal file`);
+  const r = journal.restoreFor(e.id, ADMIN);
+  assert.equal(r.ok, false);
+  assert.ok(lm.models.get('tiny-quoted'), 'nothing changed');
+});
+
 test('members never restore a local model; an admin needs their own browser session; needsOwnSession is true', () => {
   const e = change('tiny-who', model('tiny-who'));
   assert.equal(journal.needsOwnSession('localmodels', e.key, null), true);

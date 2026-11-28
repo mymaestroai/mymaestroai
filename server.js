@@ -1077,6 +1077,13 @@ async function handleHttpRequest(req, res) {
           const ctx = { agents: await getAgents(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) };
           turn = access.redactTurnForViewer(turn, (n) => access.canAccessAgent(who, n, ctx));
         }
+        // A question made for one person (a hub-built card with forUser, as local_model's): only that person's page gets it, admins
+        // included, by the rule the event stream uses for onlyPerson (lib/push personKeyMatches; an API token or a session still owing
+        // its code is nobody's account).
+        {
+          const viewer = (req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken) || req.hubIdentKind === 'legacy' ? req.hubUser : null;
+          turn = access.questionForPerson(turn, (key) => require('./lib/push').personKeyMatches(key, viewer, !hubAuth.hasUsers()));
+        }
         return jsonResponse(res, 200, { ok: true, agent: agentName, active: !!(turn && turn.active), turn });
       }
     }
