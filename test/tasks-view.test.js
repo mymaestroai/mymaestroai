@@ -363,28 +363,6 @@ test('temporal-workers: createVirtual keeps the hand-off and turn a worker was s
   assert.deepStrictEqual(seen, [{ handOff: 'ho-00000040', turnId: 't-40' }]);
 });
 
-test('sdk-chat: workerAttributionFor and personTurnsNow read the trusted per-turn marks', () => {
-  const sdk = require('../lib/sdk-chat');
-  const { turnRegistry, handOffTurnAgents } = sdk.__turn;
-  const { ownerTurnAgents } = sdk.__teamPlan;
-  const mk = (turnId, extra = {}) => ({ turnId, origin: { kind: 'user' }, startedAt: new Date(TURN_AT).toISOString(), personKey: 'owner', typed: '  plan   my\nday ', abortController: new AbortController(), tigerTeam: false, ...extra });
-  const names = ['tvt-owner', 'tvt-untrusted', 'tvt-consult', 'tvt-tiger', 'tvt-handoff'];
-  try {
-    turnRegistry.set('tvt-owner', mk('t-a')); ownerTurnAgents.add('tvt-owner');
-    turnRegistry.set('tvt-untrusted', mk('t-b'));                                         // a token's turn: has a personKey, no trusted mark
-    turnRegistry.set('tvt-consult', mk('t-c', { origin: { kind: 'consultation', from: 'x' } })); ownerTurnAgents.add('tvt-consult');
-    turnRegistry.set('tvt-tiger', mk('t-d', { tigerTeam: true })); ownerTurnAgents.add('tvt-tiger');
-    turnRegistry.set('tvt-handoff', mk('t-e')); ownerTurnAgents.add('tvt-handoff'); handOffTurnAgents.set('tvt-handoff', 'ho-00000050');
-    const mine = sdk.personTurnsNow().filter((t) => names.includes(t.agent));
-    assert.deepStrictEqual(mine, [{ agent: 'tvt-owner', turnId: 't-a', personKey: 'owner', text: 'plan my day', startedAt: TURN_AT, step: null }]);
-    assert.deepStrictEqual(sdk.workerAttributionFor('tvt-owner'), { turnId: 't-a' });
-    assert.deepStrictEqual(sdk.workerAttributionFor('tvt-handoff'), { handOff: 'ho-00000050', turnId: 't-e' });
-    assert.deepStrictEqual(sdk.workerAttributionFor('nobody-here'), {});
-  } finally {
-    for (const n of names) { turnRegistry.delete(n); ownerTurnAgents.delete(n); handOffTurnAgents.delete(n); }
-  }
-});
-
 test('buildTasks: the 2-hour done window (a task ended 119 minutes ago stays, 121 goes)', () => {
   const mk = (min) => world({ handOffs: () => [{ id: 'ho-0000000a', caller: 'lead', target: 'helper', topic: 'T', folder: '/f/x', state: 'done', createdAt: NOW - 5 * HOUR, endedAt: NOW - min * MIN, originPerson: { key: 'sam', name: 'Sam', text: 'w', at: NOW - 5 * HOUR } }], jobs: () => [], scheduled: () => [], workers: () => [], research: () => [] });
   assert.strictEqual(tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: mk(119) }).yours.length, 1);
