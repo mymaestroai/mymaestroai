@@ -23,9 +23,9 @@ test('Welcome: setup code, account, two-factor with recovery codes, one AI, then
 
 test('Welcome text is never built from markup: replies and errors go in as text', () => {
   const assigns = welcome.match(/innerHTML\s*=[^;]*;/g) || [];
-  const allowed = [/^innerHTML = '<span class="spin"><\/span>';$/, /^innerHTML = window\.qrcode\.svg\(res\.body\.uri, \{ size: 168, margin: 2, dark: '#000', light: '#fff' \}\);$/];
+  const allowed = [/^innerHTML = '<span class="spin"><\/span>';$/, /^innerHTML = window\.qrcode\.svg\(res\.body\.uri, \{ size: 168, margin: 2, dark: '#000', light: '#fff' \}\);$/, /^innerHTML = window\.qrcode\.svg\(link, \{ size: 160, margin: 2, dark: '#000', light: '#fff' \}\);$/];
   for (const a of assigns) assert.ok(allowed.some(re => re.test(a)), `only the spinner and the QR drawing use innerHTML: ${a}`);
-  assert.strictEqual(assigns.length, 2);
+  assert.strictEqual(assigns.length, 3, 'the spinner, the two-factor QR, the sign-in link QR');
   assert.match(welcome, /box\.append\(who, document\.createTextNode\(text\.trim\(\)\)\)/);
 });
 
@@ -71,7 +71,7 @@ test('Welcome: a ChatGPT subscription is a first-class choice, with one command,
   assert.match(welcome, /api\('POST', '\/api\/welcome\/chatgpt-check', \{\}\)/);
   assert.match(welcome, /chatgptOk = true; say\('chatgpt-msg', [^;]*\); aiReady\(offerModels\('chatgpt', 'ChatGPT \(subscription\)', res\.body\.models, res\.body\.suggested\)\)/, 'the Meet step offers its models, the suggested one first');
   assert.match(welcome, /\} else if \(p\.chatgpt\) \{\s*\n\s*\$\('o-chatgpt'\)\.classList\.add\('open'\);\s*\n\s*chatgptCheck\(/, 'Codex already here: the card opens and checks; Claude Code keeps priority');
-  assert.match(welcome, /cardOpen\('o-claude'\) \? claudeCheck : cardOpen\('o-chatgpt'\) \? chatgptCheck : null/, 'coming back from the sign-in checks by itself, on either card');
+  assert.match(welcome, /cardOpen\('o-claude'\) && \$\('c-flow'\)\.hidden \? claudeCheck : cardOpen\('o-chatgpt'\) && \$\('g-flow'\)\.hidden \? chatgptCheck : null/, 'coming back from the sign-in checks by itself, on either card');
   const access = require('../lib/access');
   for (const [p, m] of [['/api/welcome/chatgpt-check', 'POST'], ['/api/welcome/chatgpt-status', 'GET']]) assert.strictEqual(access.classifyRoute(p, m).kind, 'admin', p);
 });

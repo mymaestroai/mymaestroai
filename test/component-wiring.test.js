@@ -25,7 +25,11 @@ test('sdk-chat exports codexInUse: running names, workers by their own model, tr
 
 test('server.js: one watch with the hub deps, started after listen next to the update check', () => {
   assert.match(server, /function componentWatch\(\) \{/);
-  assert.match(server, /createComponentWatch\(\{\s*codexInUse: \(\) => require\('\.\/lib\/sdk-chat'\)\.codexInUse\(\),\s*claudeOffered: \(\) => require\('\.\/lib\/claude-offered'\)\.claudeOffered\(\{ root: __dirname, updateStatus:/);
+  // the hub deps (more were added with the automatic Claude client apply: account check, port, research, jobs, restart), in one call
+  const made = server.slice(server.indexOf('createComponentWatch({'), server.indexOf('return _componentWatch;'));
+  assert.match(made, /^createComponentWatch\(\{\s*codexInUse: \(\) => require\('\.\/lib\/sdk-chat'\)\.codexInUse\(\),/);
+  assert.match(made, /claudeOffered: \(\) => require\('\.\/lib\/claude-offered'\)\.claudeOffered\(\{ root: __dirname, updateStatus:/);
+  for (const dep of ['hasUsers: () => hubAuth.hasUsers()', 'researchBusy: () =>', 'restartBlocked: () =>', 'requestRestart: (o) =>']) assert.ok(made.includes(dep), dep);
   const upd = server.indexOf("require('./lib/update-check').getUpdateCheck().start()");
   const cw = server.indexOf('componentWatch().start()');
   assert.ok(upd > 0 && cw > upd, 'started right after the update check');

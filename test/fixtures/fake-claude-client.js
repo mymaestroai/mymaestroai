@@ -43,6 +43,28 @@ function writeDummy(dir) {
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 
+// Local sign-in: an http server on 127.0.0.1 (any port); the opener gets an authorize address whose redirect_uri is that server's
+// /callback; a request to /callback finishes the sign-in. FAKE_CLAUDE_WAIT_MS (default 20000) without one -> exit 1.
+function listenAndOpen(dir) {
+  const http = require('http');
+  const server = http.createServer((req, res) => {
+    if (!String(req.url).startsWith('/callback')) { res.statusCode = 404; res.end(); return; }
+    res.end('ok');
+    writeDummy(dir);
+    process.stdout.write('\nLogin successful\n');
+    setTimeout(() => process.exit(0), 20);
+  });
+  server.listen(0, '127.0.0.1', () => {
+    const port = server.address().port;
+    const redirect = encodeURIComponent(`http://127.0.0.1:${port}/callback`);
+    const url = `https://claude.ai/oauth/authorize?client_id=standin&redirect_uri=${redirect}&state=standin`;
+    const opener = process.env.BROWSER || 'xdg-open';
+    try { require('child_process').execFile(opener, [url], () => {}); } catch { /* no opener */ }
+  });
+  const wait = Number(process.env.FAKE_CLAUDE_WAIT_MS);
+  setTimeout(() => process.exit(1), Number.isFinite(wait) && wait >= 0 ? wait : 20000).unref();
+}
+
 function main() {
   const dir = fixtureDir(process.env.CLAUDE_CONFIG_DIR);
   const creds = path.join(dir, '.credentials.json');
@@ -65,6 +87,9 @@ function main() {
       process.stdout.write("If the browser didn't open, visit:\n");
       process.stdout.write('https://claude.example/oauth/authorize?code=true&state=standin\n');
       process.stdout.write('Paste code here if prompted > ');
+      // Like the real client: when a browser opener is named ($BROWSER, else xdg-open from PATH) it also listens on a local
+      // address and finishes by itself once that address is requested. FAKE_CLAUDE_MODE=nocapture: it never calls the opener.
+      if (process.env.BROWSER && mode !== 'nocapture') listenAndOpen(dir);
       let buf = '';
       process.stdin.setEncoding('utf8');
       process.stdin.on('data', (d) => {

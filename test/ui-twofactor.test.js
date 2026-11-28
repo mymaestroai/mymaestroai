@@ -65,12 +65,12 @@ for (const [name, page] of [['welcome.html', welcome], ['login.html', login]]) {
 }
 
 test('welcome.html: reload only enrols while two-factor is required; skip continues like the recovery codes', () => {
-  assert.match(welcome, /if \(!state\.totp && state\.admin2faRequired !== false\) return startTotp\(\);/);
+  assert.match(welcome, /if \(!state\.totp && state\.admin2faRequired !== false && state\.firstRunTwoFactor !== 'later'\) return startTotp\(\);/);
   assert.match(welcome, /id="s-totp-skip"/);
   assert.match(welcome, /onSetup: backToTotp, onSkip: skipTotp \}/);
   assert.match(welcome, /box\.focusFirst\(\)/);
   assert.match(welcome, /if \(outcome\.kind !== 'ok'\) return say\('totp-skip-msg', TF\.TEXT\.skipFailed, 'warn'\);/);
-  assert.equal((welcome.match(/innerHTML\s*=/g) || []).length, 2, 'innerHTML stays at the spinner and the QR');
+  assert.equal((welcome.match(/innerHTML\s*=/g) || []).length, 3, 'innerHTML stays at the spinner and the two QR drawings');
 });
 
 test('login.html: an admin invitee is offered two-factor; skip goes on to the destination', () => {

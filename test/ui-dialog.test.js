@@ -540,10 +540,10 @@ test('review 2: the pages\' own reloads (hub restarted, new version) wait while 
   const app = read('app.js'), m = read('mobile.js');
   // each loop waits while busy, and checks once more just before reloading (an edit may start in those 800 ms)
   const busyGo = /\{ if \(busy\(\)\) \{ setTimeout\(go, 2000\); return; \}(?: toast\('Updating to the new version…'\);)? setTimeout\(\(\) => \{ if \(busy\(\)\) go\(\); else location\.reload\(\); \}, 800\); \}/g;
-  assert.match(app, /const busy = \(\) => Object\.values\(chats\)\.some\(c => c && c\.controller\) \|\| dialogGuard\.hasChanges\(\);/, 'desktop: hub restarted');
+  assert.match(app, /const busy = \(\) => Object\.values\(chats\)\.some\(c => c && c\.controller\) \|\| dialogGuard\.hasChanges\(\) \|\| hubDraftExists\(\);/, 'desktop: hub restarted');
   assert.strictEqual((app.match(busyGo) || []).length, 1);
-  assert.match(m, /const busy = \(\) => streams\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\);/, 'phone: hub restarted');
-  assert.match(m, /const busy = \(\) => streams\.size \|\| reattaches\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\);/, 'phone: new version');
+  assert.match(m, /const busy = \(\) => streams\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\) \|\| hubDraftExists\(\);/, 'phone: hub restarted');
+  assert.match(m, /const busy = \(\) => streams\.size \|\| reattaches\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\) \|\| hubDraftExists\(\);/, 'phone: new version');
   assert.strictEqual((m.match(busyGo) || []).length, 2);
 });
 

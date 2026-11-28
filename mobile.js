@@ -15215,6 +15215,49 @@ async function clearSession() {
 
 // ── Hub events (/api/events) and Activity ───────────────────────────────────
 
+// ── The update bar: the hub updates a client by itself ("hub_update" on the event stream) ──
+// One slim line at the top, the same words on every page. After "restarting" it stays until the server answers again
+// with a NEW boot id (GET /api/health); then it goes and the existing reconnect (the hello event) carries on.
+const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.' };
+let hubUpdateBarEl = null, hubUpdatePoll = null;
+function hubUpdateShow(text) {
+  if (!hubUpdateBarEl) {
+    hubUpdateBarEl = document.createElement('div');
+    hubUpdateBarEl.id = 'hub-update-bar';
+    hubUpdateBarEl.setAttribute('role', 'status');
+    hubUpdateBarEl.setAttribute('aria-live', 'polite');
+    document.body.prepend(hubUpdateBarEl);
+  }
+  hubUpdateBarEl.textContent = text;
+}
+function hubUpdateHide() {
+  if (hubUpdatePoll) { clearInterval(hubUpdatePoll); hubUpdatePoll = null; }
+  if (hubUpdateBarEl) { hubUpdateBarEl.remove(); hubUpdateBarEl = null; }
+}
+function hubUpdateWaitForBoot() {
+  if (hubUpdatePoll) return;
+  let before = window.__hubBoot || null, sawDown = false;
+  const startedAt = Date.now();
+  if (!before) fetch('/api/health', { credentials: 'include', cache: 'no-store' }).then(r => r.json()).then(h => { if (!before && !sawDown && h && h.bootId) before = h.bootId; }).catch(() => {});
+  hubUpdatePoll = setInterval(async () => {
+    if (Date.now() - startedAt > 180000) { hubUpdateHide(); return; }   // it never came back: the existing reconnect takes over
+    try {
+      const r = await fetch('/api/health', { credentials: 'include', cache: 'no-store' });
+      if (!r.ok) { sawDown = true; return; }
+      const h = await r.json();
+      if (before ? (h.bootId && h.bootId !== before) : (sawDown && h.bootId)) hubUpdateHide();   // a new process answers; the old one answering is not a restart
+    } catch { sawDown = true; }
+  }, 3000);
+}
+function hubUpdateOnEvent(ev) {
+  if (!ev) return;
+  if (ev.phase === 'updating') hubUpdateShow(ev.what === 'codex' ? HUB_UPDATE_WORDS.codex : HUB_UPDATE_WORDS.claude);
+  else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
+  else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
+}
+// A draft in the message box: the page is not reloaded under it (however long it has been there).
+function hubDraftExists() { const i = document.getElementById('msg-input'); return !!i && !!String(i.value || '').trim(); }
+
 let esLastEventAt = 0;   // when the last event of any kind (the hub's 15 s ping included) arrived
 let esLastSeq = 0;       // sequence of the last ring event seen: a deliberate reconnect asks for ?since= it, so nothing is lost
 function connectEvents() {
@@ -15234,13 +15277,14 @@ function connectEvents() {
         window.__hubReloading = true;
         toast('Your Maestro restarted. Reloading to the new version…');
         const since = Date.now();
-        const busy = () => streams.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges();
+        const busy = () => streams.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists();
         const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };   // checked again just before
         go();
       }
     }
   });
   on('ping', () => {});
+  on('hub_update', hubUpdateOnEvent);
   on('status_snapshot', (ev) => { applySnapshot(ev.agents); if (ev.pacing) applyPacing(ev.pacing.paced); if (ev.approvals) applyApprovals(ev.approvals); });
   on('approval_request', (ev) => onApprovalEvent({ ...ev, type: 'approval_request' }));
   on('approval_resolved', (ev) => onApprovalEvent({ ...ev, type: 'approval_resolved' }));
@@ -18383,7 +18427,7 @@ async function init() {
       if (reloading || !navigator.serviceWorker.controller) return;
       reloading = true;
       const since = Date.now();
-      const busy = () => streams.size || reattaches.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges();
+      const busy = () => streams.size || reattaches.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists();
       const go = () => { if (busy()) { setTimeout(go, 2000); return; } toast('Updating to the new version…'); setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };   // checked again just before
       go();
     });

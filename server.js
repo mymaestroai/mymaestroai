@@ -20,6 +20,10 @@ let restoredAtBoot = { state: 'none' };
 try { restoredAtBoot = require('./lib/backup/apply').applyAtBoot({ root: __dirname, log: (m) => console.log(m) }); }
 catch (e) { console.error(`[restore] the restore could not be finished or rolled back, so My Maestro AI stops here to keep your data safe: ${e.message}`); process.exit(1); }
 
+// A newer Claude client staged while nobody was working (lib/client-staging, lib/component-watch) goes in now, before
+// anything loads the SDK. Never blocks a start: a failed move puts the old client back.
+try { require('./lib/client-staging').applyStaged({ installDir: __dirname }); } catch { /* never blocks a start */ }
+
 // The hub is the one process that may run the real Claude client, its installer and its supervised worker (lib/claude-signin-guard).
 require('./lib/claude-signin-guard').allowRealEffects();
 
@@ -214,6 +218,21 @@ function componentWatch() {
   if (!_componentWatch) {
     _componentWatch = require('./lib/component-watch').createComponentWatch({
       codexInUse: () => require('./lib/sdk-chat').codexInUse(),
+      hasUsers: () => hubAuth.hasUsers(),   // no account yet: the first component check is 60 s after the start
+      port: PORT,
+      // A deep research run under way (running or delivering) for any agent; an error counts as busy.
+      researchBusy: () => { const sc = require('./lib/sdk-chat'); return require('./lib/agents').getAgentsSync().some((a) => a && sc.researchStatusFor(a.name).length > 0); },
+      // Jobs that would stop with a restart: not quiet (the Restart button asks the person; by itself nothing is stopped).
+      restartBlocked: () => !!require('./lib/jobs').restartGate(getJobRunner(), {}),
+      // The Restart button's way: jobs refused until this process exits, answers flushed, then the one restart request.
+      requestRestart: (o) => {
+        const attempt = require('crypto').randomUUID();
+        getJobRunner().refuseNewJobs(attempt);
+        try { flushActiveResponses(); } catch (e) { console.error('[Server] Flush error before restart:', e.message); }
+        const r = require('./lib/restart').requestRestart({ projectDir: __dirname, port: PORT, reason: (o && o.reason) || 'Claude client update', by: 'component-watch' });
+        if (r && r.error) getJobRunner().allowNewJobs(attempt);
+        return r;
+      },
       claudeOffered: () => require('./lib/claude-offered').claudeOffered({ root: __dirname, updateStatus: () => require('./lib/update-check').getUpdateCheck().status(null) }),
     });
   }
@@ -670,6 +689,8 @@ async function handleHttpRequest(req, res) {
       const admin = access.isAdmin(req.hubUser) && !req.hubPendingTotp;
       const out = { ok: true, product: welcome.PRODUCT, accounts, signedIn: !!req.hubUser && !req.hubPendingTotp, isAdmin: admin };
       if (!accounts) out.codeOk = welcome.checkSetupToken(q.get('token'));
+      // 'ask' (default) keeps two-factor in first run; 'later' goes from the account straight to connecting an AI (the reminder bar offers it afterwards). Nothing server-side blocks the owner for lack of two-factor during first run.
+      out.firstRunTwoFactor = require('./lib/welcome').firstRunTwoFactor(hubSettings.getSetting('firstRunTwoFactor', 'ask'));
       if (admin) {
         const u = hubAuth.getUser(req.hubUser.id);
         out.totp = !!(u && u.totp && u.totp.enabled);
@@ -2425,6 +2446,30 @@ async function handleHttpRequest(req, res) {
       if (res.destroyed) return;
       if (r) return jsonResponse(res, r.status, r.body);
     }
+    // ── ChatGPT sign-in (lib/codex-signin-routes): the same shape as the Claude block above. GET tells only an admin's own
+    // browser session anything; start and cancel refuse everything else. The device sign-in finishes by itself (nothing is pasted back). ──
+    if (pathname === '/api/codex-signin' || pathname.startsWith('/api/codex-signin/')) {
+      const r = await require('./lib/codex-signin-routes').handle({
+        method: req.method, pathname, req,
+        isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+        readBody, signIn: () => require('./lib/codex-signin').getSignIn(),
+        signedIn: async () => {
+          const ci = require('./lib/codex-cli');
+          const env = ci.withNode(process.env);
+          const bin = ci.resolveBinary(env);
+          if (!bin) return false;
+          const s = await ci.loginStatus({ bin, env });
+          return !!(s && s.loggedIn && s.mode === 'chatgpt');
+        },
+        // after a sign-in, the hub's own health view catches up now
+        onDone: () => {
+          const sh = require('./lib/system-health/wire').getSystemHealth();
+          if (!sh.isRunning() && sh.settings().enabled) Promise.resolve().then(() => sh.run({ trigger: 'manual' })).catch(() => {});
+        },
+      });
+      if (res.destroyed) return;
+      if (r) return jsonResponse(res, r.status, r.body);
+    }
     // ── Health check (lib/system-health): admin-only (the route class above, checked again in the handler). GET the last
     // result, POST /run checks now in the background, PUT /settings saves the systemHealth settings. ──
     if (pathname === '/api/system-health' || pathname.startsWith('/api/system-health/')) {
@@ -3427,8 +3472,9 @@ async function handleHttpRequest(req, res) {
     if (pathname.startsWith('/api/welcome/restore/') && req.method === 'POST') {
       const welcome = require('./lib/welcome').createWelcome({ dataDir: path.join(__dirname, 'data') });
       if (hubAuth.hasUsers()) return jsonResponse(res, 403, { error: 'This My Maestro is already set up. Restore from Settings → Backups instead.' });
-      // the setup code comes in a header and is checked before any body is read
-      if (!welcome.checkSetupToken(String(req.headers['x-setup-token'] || ''))) return jsonResponse(res, 403, { error: 'setup_code' });
+      // the setup code comes in a header and is checked before any body is read, on every step
+      const sentToken = String(req.headers['x-setup-token'] || '');
+      if (!welcome.checkSetupToken(sentToken)) return jsonResponse(res, 403, { error: 'setup_code' });
       const svc = backupService();
       try {
         if (pathname === '/api/welcome/restore/upload') {

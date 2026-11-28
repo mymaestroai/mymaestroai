@@ -1,0 +1,317 @@
+'use strict';
+// welcome.html step 2: "Sign in with Claude" / "Sign in with ChatGPT" are one button each; the terminal steps live only in a
+// collapsed "Do it by hand instead" fallback. Reads the page source: nothing is run, no program is started.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+
+const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8');
+const aiSection = page.slice(page.indexOf('<section id="s-ai">'), page.indexOf('<section id="s-meet"') > 0 ? page.indexOf('<section id="s-meet"') : undefined);
+const script = page.slice(page.indexOf('<script>\n(() => {'));
+
+test('the terminal commands live only inside the collapsed fallback of each card', () => {
+  const outside = aiSection.replace(/<details class="so-hand">[\s\S]*?<\/details>/g, '');
+  assert.ok(!/curl|mymaestro connect|install\.sh|new<\/b> terminal/.test(outside), 'no command outside the details');
+  const hands = aiSection.match(/<details class="so-hand"><summary>For experts: use a terminal<\/summary>[\s\S]*?<\/details>/g) || [];
+  assert.strictEqual(hands.length, 2, 'one per card');
+  assert.ok(hands[0].includes('curl -fsSL https://claude.ai/install.sh | bash') && hands[0].includes('id="claude-check"'));
+  assert.ok(hands[1].includes('mymaestro connect chatgpt') && hands[1].includes('id="chatgpt-check"'));
+  assert.ok(!/<details[^>]*\sopen/.test(aiSection), 'collapsed by default');
+});
+
+test('the two buttons, and the old "takes over this page" hint is gone', () => {
+  assert.match(aiSection, /<button class="primary so-start" id="c-start" type="button">Sign in with Claude<\/button>/);
+  assert.match(aiSection, /<button class="primary so-start" id="g-start" type="button">Sign in with ChatGPT<\/button>/);
+  assert.ok(!page.includes('take over this page'));
+  assert.ok(!/\bhub\b/i.test(aiSection.replace(/<[^>]+>/g, ' ')), 'plain words: your Maestro, never hub');
+});
+
+test('the routes the buttons use', () => {
+  for (const r of ["base: '/api/claude-signin'", "base: '/api/codex-signin'", "o.base + '/start'", "o.base + '/cancel'", "o.base + '/code'"]) assert.ok(script.includes(r), r);
+  assert.ok(script.includes("api('GET', o.base)"), 'polling');
+  assert.ok(/setTimeout\([\s\S]{0,300}\}, 1500\)/.test(script), 'every 1.5 s');
+  assert.ok(script.includes('{ code, id: attemptId }'), 'the code goes with the attempt id');
+  assert.ok(script.includes('check: () => claudeCheck()') && script.includes('check: () => chatgptCheck()'), 'done calls the existing checks');
+});
+
+test('the Claude code field is cleared right after it is read, before the request, and never kept', () => {
+  assert.match(script, /const code = field\.value\.trim\(\); field\.value = '';\s*\n\s*if \(!code \|\| !attemptId\) return;\s*\n\s*const res = await api\('POST', o\.base \+ '\/code'/);
+  assert.ok(!/localStorage|sessionStorage/.test(script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'))), 'nothing stored');
+});
+
+test('the other-device link and QR sit only inside the collapsed "didn\'t work" details; the QR uses the page\'s loader', () => {
+  for (const [p, name] of [['c', 'Claude'], ['g', 'ChatGPT']]) {
+    const m = aiSection.match(new RegExp(`<details class="so-other" id="${p}-other" hidden><summary>The sign-in window didn't work, or you're on another computer\\?</summary>[\\s\\S]*?</details>`));
+    assert.ok(m, 'collapsed details for ' + p);
+    assert.ok(!/\sopen[\s>]/.test(m[0].split('>')[0]), 'collapsed');
+    assert.ok(m[0].includes(`<a class="so-link" id="${p}-link" target="_blank" rel="noopener">Open ${name}'s sign-in</a>`));
+    assert.ok(m[0].includes(`id="${p}-qr"`) && m[0].includes('Or scan this with your phone'));
+    assert.ok(!aiSection.replace(m[0], '').includes(`id="${p}-qr"`), 'the QR is nowhere else');
+    assert.ok(m[0].indexOf(`id="${p}-usecode"`) > 0 && m[0].indexOf(`id="${p}-usecode"`) < m[0].indexOf(`id="${p}-qr"`), 'the QR comes after the code steps');
+  }
+  assert.ok(script.includes('await loadQr();') && script.includes("window.qrcode.svg(link, { size: 160"), 'the existing qrcode loader, 160 px');
+  assert.ok(page.includes("s.src = '/vendor/qrcode.min.js'"));
+  assert.ok(script.includes("el('otherrow').hidden = !(a.state === 'link' && link && a.finishesByItself !== true);"), 'the link and QR only for an attempt another device can finish');
+});
+
+test('Use a code instead: the details is there in every mode while an attempt runs or after it fails, and restarts with { useCode: true }', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  for (const [p, label] of [['c', 'Claude'], ['g', 'ChatGPT']]) {
+    assert.ok(aiSection.includes(`<button class="secondary" id="${p}-usecode" type="button">Use a code instead</button>`), label);
+  }
+  // visible whatever the mode: not tied to the attempt's link or finishesByItself
+  assert.ok(block.includes("el('other').hidden = false;"), 'shown while an attempt runs');
+  assert.ok(/el\('other'\)\.hidden = false;\s*\/\/ after a failure/.test(block), 'and after it fails');
+  assert.ok(block.includes("el('other').hidden = true; el('otherrow').hidden = true; el('cancel').hidden = true; flowText('');"), 'gone once done');
+  // the restart: cancel the running attempt first, then start with useCode: true; the paste / device-code steps are the existing ones
+  const start = block.slice(block.indexOf('async function start(forceCode)'));
+  assert.ok(start.indexOf("o.base + '/cancel', { id: oldId }") > 0 && start.indexOf("o.base + '/cancel'") < start.indexOf("o.base + '/start'"), 'cancel first');
+  assert.ok(start.includes("useCode ? { useCode: true } : {}"), 'the body');
+  assert.ok(block.includes("el('usecode').addEventListener('click', () => start(true));"));
+  assert.ok(!/useCode:\s*false/.test(block), 'the page never asks for the other way round');
+  assert.ok(/el\('retry'\)\.addEventListener\('click', start\)/.test(block) && block.includes("api('POST', o.base + '/start', useCode"), 'a plain start sends {}');
+});
+
+test('hub_update before an account exists: a network error or a 503 restarting:true on a setup call starts the boot-id wait', () => {
+  assert.ok(script.includes('const RESTART_URLS = /^\\/api\\/(welcome|claude-signin|codex-signin)(\\/|\\?|$)/;'));
+  assert.ok(script.includes("if (RESTART_URLS.test(url)) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(true); }"), 'network error');
+  assert.ok(script.includes("if (r.status === 503 && j && j.restarting === true) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }"), '503 restarting');
+  assert.ok(script.includes("restarting: 'Restarting… this takes a few seconds.'"));
+  assert.ok(script.includes("fetch('/api/health'") && script.includes('h.bootId !== before'), 'waits for a new boot id');
+  // the answer still reaches the caller, with its words
+  assert.ok(/return \{ status: r\.status, body: j \};/.test(script));
+});
+
+test('a 503 restarting answer keeps what the person typed: the pasted code goes back, other forms never clear on failure', () => {
+  assert.ok(script.includes("if (res.status === 503 && res.body.restarting === true) field.value = code;"));
+  assert.ok(/say\(o\.msg, res\.body\.error \|\| res\.body\.words/.test(script), 'its error text is shown');
+  assert.ok(script.includes("say('account-msg', errText(res, 'Could not create the account.'))"), 'errText reads body.error');
+  // the API-key box is only emptied after success
+  assert.ok(/if \(res\.body && res\.body\.ok\) \{ \$\('k-key'\)\.value = '';/.test(script));
+});
+
+test('the words of each step: numbered, one action per line', () => {
+  // Three lines, each an action or what happens next; the kiosk's way back is part of the last line (shown only in the kiosk).
+  const last = 'The window closes by itself and this page carries on.<span class="so-kiosk" hidden> If it does not, press Back to My Maestro.</span>';
+  const claudeSteps = ['In the window that opens, sign in with your Claude account (the one with your Pro or Max plan).', 'Press the orange "Authorize" button.', last];
+  const chatgptSteps = ['In the window that opens, sign in with your ChatGPT account (the one with your paid plan).', 'Press the button that allows access.', last];
+  const list = (id) => (aiSection.match(new RegExp(`<ol class="so-steps" id="${id}">([\\s\\S]*?)</ol>`)) || [])[1] || '';
+  for (const [id, steps] of [['c-steps', claudeSteps], ['g-steps', chatgptSteps]]) {
+    const items = (list(id).match(/<li>[\s\S]*?<\/li>/g) || []).map((s) => s.replace(/<\/?li>/g, ''));
+    assert.deepStrictEqual(items, steps, id);
+  }
+  // the manual (paste) steps
+  const claudeBox = aiSection.slice(aiSection.indexOf('id="c-linkbox"'), aiSection.indexOf('id="c-other"'));
+  for (const s of ['In the sign-in window, press the Copy button next to the code.', 'Come back to this page.', 'Press and hold in the box below (or click it) and choose Paste.', 'Press the blue Finish button.']) assert.ok(claudeBox.includes('<li>' + s + '</li>'), s);
+  const chatgptBox = aiSection.slice(aiSection.indexOf('id="g-linkbox"'), aiSection.indexOf('id="g-other"'));
+  for (const s of ['Press Copy.', 'In the sign-in window, click in the code box and paste.', 'Press Continue.']) assert.ok(chatgptBox.includes('<li>' + s + '</li>'), s);
+  assert.ok(/id="g-usercode"/.test(chatgptBox) && /<button class="primary" id="g-copy"/.test(chatgptBox), 'the device code and a blue Copy button');
+  for (const s of ['Try again', 'Cancel', 'Open the sign-in window']) assert.ok(aiSection.includes(s), s);
+  for (const s of ['Getting Claude ready…', 'Checking that Claude answers…', 'Getting ChatGPT ready…', 'Checking that ChatGPT answers…']) assert.ok(script.includes(s), s);
+  // while the window finishes by itself the page says it is waiting
+  assert.ok(script.includes("flowText(manual ? '' : 'Waiting for you to finish signing in…')"));
+  // the short lead-in, hidden once the flow runs; the card's message sits above the flow (the reason before Try again)
+  assert.strictEqual((aiSection.match(/<p class="hint so-lead"[^>]*>Press the button and sign in\. That is all\.<\/p>/g) || []).length, 2);
+  assert.ok(page.includes('.body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }'));
+  assert.ok(aiSection.includes('id="c-start" type="button">Sign in with Claude</button>\n          <div class="msg" id="claude-msg"></div>\n          <div class="so-flow" id="c-flow" hidden>'));
+  assert.ok(aiSection.includes('id="g-start" type="button">Sign in with ChatGPT</button>\n          <div class="msg" id="chatgpt-msg"></div>\n          <div class="so-flow" id="g-flow" hidden>'));
+  assert.ok(!/Nothing to type in a terminal/.test(aiSection));
+});
+
+test('the automatic check on arrival is quiet when nothing is signed in yet: no red box before the person did anything', () => {
+  assert.ok(script.includes("claudeCheck('Claude Code is on this computer: checking that it is signed in…', true);"));
+  assert.ok(script.includes("chatgptCheck('Codex is on this computer: checking that it is signed in…', true);"));
+  assert.ok(script.includes("else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('claude-msg');"));
+  assert.ok(script.includes("else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('chatgpt-msg');"));
+  assert.ok(script.includes("$('claude-check').addEventListener('click', () => claudeCheck());"), 'the Check button is never quiet');
+});
+
+test('the second window opens inside the click handler, before any await', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  assert.ok(block.includes("window.open('', 'mm-signin', 'popup,width=560,height=760')"));
+  const start = block.slice(block.indexOf('async function start(forceCode)'));
+  assert.ok(start.indexOf('openWin()') > 0 && start.indexOf('openWin()') < start.indexOf('await '), 'openWin() before the first await in start()');
+  assert.ok(start.indexOf('openWin()') < start.indexOf('clear(o.msg)'), 'the very first thing');
+  assert.ok(block.includes("el('start').addEventListener('click', start);") && block.includes("el('retry').addEventListener('click', start);"), 'start is the click handler itself');
+  assert.ok(block.includes('Opening \' + o.name'), 'a short plain page while it waits');
+});
+
+test('the window location is set only to https or localhost links, and the window is closed on done/failed/cancelled', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  const sets = block.match(/\bwin\.location\.href\s*=\s*[^;]*/g) || [];
+  assert.deepStrictEqual(sets, ['win.location.href = link']);
+  assert.ok(/function sendWin\(link\) \{\s*if \(!winOpen\(\) \|\| !safeLink\(link\)/.test(block), 'guarded by safeLink');
+  assert.ok(block.includes('/^https:\\/\\//i.test(l)') && block.includes('/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?(\\/|$)/i.test(l)'), 'https, or http on localhost / 127.0.0.1 only');
+  assert.ok(!block.includes('a.link') || block.includes('const link = safeLink(a.link)'), 'the attempt link always passes safeLink');
+  assert.match(block, /state === 'done'\) \{\s*gen\+\+; clearTimeout\(polling\); closeWin\(\);[\s\S]*?o\.check\(\);/);
+  assert.match(block, /state === 'failed' \|\| a\.state === 'cancelled'\) \{\s*gen\+\+; clearTimeout\(polling\); closeWin\(\);/);
+  assert.ok(/function closeWin\(\) \{ try \{ if \(win && !win\.closed\) win\.close\(\); \}/.test(block), 'close in a try');
+  assert.ok(/function reset\(\) \{ gen\+\+; clearTimeout\(polling\); closeWin\(\);/.test(block), 'a reset (cancel, start error) closes it too');
+});
+
+test('a blocked pop-up: one big button opens the window from that press', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  for (const p of ['c', 'g']) assert.ok(aiSection.includes(`<button class="primary so-big" id="${p}-open" type="button">Open the sign-in window</button>`), p);
+  assert.ok(block.includes("if (!w) { win = null; winLink = null; return false; }"), 'window.open returning null is handled');
+  assert.ok(block.includes("el('blocked').hidden = opened;"), 'shown right after the press when blocked');
+  assert.ok(block.includes("el('blocked').hidden = !waiting || winOpen();"), 'also shown when the window is gone');
+  assert.ok(block.includes("el('open').addEventListener('click', openFromButton);"));
+  assert.ok(/function openFromButton\(\) \{\s*if \(!openWin\(\)\)/.test(block), 'the button opens it from its own press');
+});
+
+test('the paste field and its steps appear only for a manual attempt (finishesByItself !== true)', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  assert.ok(block.includes("const manual = a.state === 'link' && !!link && a.finishesByItself !== true;"));
+  assert.ok(block.includes("el('linkbox').hidden = !manual;") && block.includes("el('steps').hidden = !waiting || manual;"));
+  // the paste field lives only in the manual box
+  assert.strictEqual((aiSection.match(/id="c-code"/g) || []).length, 1);
+  assert.ok(claudeBoxOf().includes('id="c-code"') && claudeBoxOf().includes('id="c-finish"'));
+  function claudeBoxOf() { return aiSection.slice(aiSection.indexOf('id="c-linkbox"'), aiSection.indexOf('id="c-other"')); }
+  assert.ok(!/id="c-code"/.test(aiSection.slice(aiSection.indexOf('id="c-steps"'), aiSection.indexOf('id="c-linkbox"'))), 'not in the automatic steps');
+});
+
+test('every server string goes in with textContent (no innerHTML from the attempt, only the QR svg of our own library)', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  const inner = block.match(/innerHTML[^\n]*/g) || [];
+  assert.strictEqual(inner.length, 1);
+  assert.ok(inner[0].includes('window.qrcode.svg('));
+  assert.ok(block.includes("/^https:\\/\\//i.test(l)"), 'only an https (or localhost) link is ever set as href');
+  assert.ok(block.includes("el('usercode').textContent"));
+});
+
+test('phone width: full-width link button and a 160 px QR under 600 px', () => {
+  assert.match(page, /@media \(max-width: 600px\) \{ \.so-link \{ display: block; text-align: center; width: 100%; \}/);
+  assert.ok(page.includes('.so-qr .box svg { width: 160px; height: 160px; }'));
+});
+
+test('the came-back re-check still works, and waits while the card\'s own sign-in runs', () => {
+  assert.ok(page.includes("cardOpen('o-claude') && $('c-flow').hidden ? claudeCheck : cardOpen('o-chatgpt') && $('g-flow').hidden ? chatgptCheck : null"));
+  assert.ok(page.includes("$('claude-check').addEventListener('click', () => claudeCheck());"));
+});
+
+// ── First run, part 2 (page): at the machine, one account screen, two-factor later, kiosk, links ──
+test('the setup code is required again: no localSetup branch, the code screen shows when the link has no token', () => {
+  assert.ok(!page.includes('localSetup'), 'no localSetup anywhere on the page');
+  assert.ok(script.includes("if (!state.accounts) return state.codeOk ? show('s-account', 1) : show('s-code', 0);"));
+  assert.ok(script.includes("show('s-account', 1); }"), 'a right code also goes to the account form');
+});
+
+test('no "Start fresh or restore" screen: the account form shows first, restore is a small link under it', () => {
+  assert.ok(!page.includes('id="s-start"') && !page.includes("'s-start'") && !page.includes('id="start-new"'));
+  const account = page.slice(page.indexOf('<section id="s-account">'), page.indexOf('<section id="s-totp">'));
+  assert.match(account, /<a href="#" class="link" id="start-restore">Restore from a backup instead<\/a>/);
+  assert.ok(account.indexOf('id="f-account"') < account.indexOf('id="start-restore"'), 'under the form');
+  assert.ok(script.includes("$('start-restore').addEventListener('click', (e) => { e.preventDefault(); show('s-restore', 0); });"), 'opens the restore screen as before');
+  assert.ok(script.includes("$('r-back').addEventListener('click', () => show('s-account', 1));"));
+  assert.ok(page.includes('id="s-restore"') && page.includes('/api/welcome/restore/prepare') && page.includes('/api/welcome/restore/confirm'), 'the restore code path stays');
+});
+
+test("firstRunTwoFactor 'later': account goes straight to s-ai, skipping s-totp and s-recovery; otherwise today's flow", () => {
+  const submit = script.slice(script.indexOf("$('f-account').addEventListener"), script.indexOf('// ── Step 1b: two-factor'));
+  assert.match(submit, /state\.firstRunTwoFactor === 'later'[\s\S]{0,200}return startAi\(\);[\s\S]*startTotp\(\);/);
+  assert.ok(script.includes("state.admin2faRequired !== false && state.firstRunTwoFactor !== 'later') return startTotp();"), 'a reload does not send it back to two-factor');
+});
+
+test('Meet Maestro is one screen: the team offer is ticked by default, Start creates it unless it was skipped', () => {
+  const meet = page.slice(page.indexOf('<section id="s-meet">'), page.indexOf('<section id="s-done">'));
+  assert.ok(meet.includes('id="team-create" checked') && meet.includes('id="team-skip"') && meet.includes('id="hello"'));
+  assert.ok(script.includes("if (!$('team-create').checked) {") && script.includes('return createTeamNow();'));
+  assert.ok(script.includes('try { await setUpTeam(); }'), 'Start runs the team step');
+});
+
+test("kiosk: ?kiosk=1 (remembered as 'mm-kiosk') uses the same window flow, no QR-first layout, with the way back", () => {
+  assert.ok(script.includes("params.get('kiosk') === '1'") && script.includes("localStorage.setItem('mm-kiosk', '1')") && script.includes("localStorage.getItem('mm-kiosk') === '1'"));
+  assert.ok(!script.includes('Finish on your phone') && !script.includes("'Open here: '") && !script.includes('row.insertBefore(qr, main)'), 'the QR-first layout is gone');
+  assert.ok(script.includes("document.querySelectorAll('.so-kiosk').forEach((el) => { el.hidden = false; });"), 'the way back in both cards');
+  assert.ok(script.includes("$('resume').textContent = 'If this page ever disappears, press Back to My Maestro.';"), 'no bookmark advice in the kiosk');
+  assert.strictEqual((aiSection.match(/<span class="so-kiosk" hidden> If it does not, press Back to My Maestro\.<\/span>/g) || []).length, 2);
+  // the QR is only ever inside the collapsed details, in the page markup for every mode
+  const rows = aiSection.match(/<details class="so-other"[^>]*>[\s\S]*?<\/details>/g) || [];
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual((aiSection.match(/class="so-qr"/g) || []).length, 2, 'one QR per card, both inside the details');
+});
+
+test('every link to another site opens in a new tab; no script sends this page to another site', () => {
+  for (const m of page.match(/<a\b[^>]*>/g) || []) {
+    const href = (m.match(/\shref="([^"]*)"/) || [])[1];
+    if (href && /^(https?:)?\/\//i.test(href)) assert.ok(/target="_blank"/.test(m) && /rel="noopener"/.test(m), 'external link needs target and rel: ' + m);
+  }
+  // links whose href a script sets carry target and rel in their markup
+  for (const id of ['c-link', 'g-link', 'k-where']) assert.match(page, new RegExp(`<a[^>]*id="${id}"[^>]*target="_blank" rel="noopener"|<a[^>]*target="_blank" rel="noopener"[^>]*id="${id}"`), id);
+  assert.ok(script.includes("a.target = '_blank'; a.rel = 'noopener'"), 'the Change link');
+  // navigation: every location.href=/assign/replace of THIS page goes to a path on this site; the one exception is the sign-in
+  // window (win.location.href = link, guarded by safeLink, tested above)
+  const navs = (script.match(/(?<!\bwin\.)\blocation\.(?:href\s*=|assign\(|replace\()\s*[^;\n]*/g) || []);
+  assert.ok(navs.length > 0);
+  for (const n of navs) assert.match(n, /^location\.(?:href\s*=|assign\(|replace\()\s*['"`]\//, 'on-site only: ' + n);
+  assert.strictEqual((script.match(/window\.open\(/g) || []).length, 1, 'one window.open: the sign-in window');
+  assert.ok(!/\bwindow\.location\b|top\.location/.test(script));
+  for (const m of page.match(/onclick="[^"]*"/g) || []) assert.ok(!/location\.href\s*=\s*['"]https?:/i.test(m), m);
+  assert.ok(!/\.href\s*=\s*['"`]https?:/.test(script), 'no hard-coded external href set by script');
+});
+
+test('the setup code never stays visible: read once from the link, kept in sessionStorage for this tab, removed from the address bar at once and dropped when the account exists', () => {
+  const fs = require('node:fs');
+  const page = fs.readFileSync(require('node:path').join(__dirname, '..', 'welcome.html'), 'utf8');
+  assert.match(page, /sessionStorage\.setItem\('mm-setup-code', setupCode\)/);
+  assert.match(page, /if \(params\.has\('token'\)\) \{ params\.delete\('token'\);[^\n]*history\.replaceState\(/);
+  assert.match(page, /sessionStorage\.removeItem\('mm-setup-code'\)/);
+  assert.doesNotMatch(page, /replaceState\([^)]*token=/, 'never written back into the address');
+});
+
+test("a fresh page: the Claude routes answer with the engine's 'idle' attempt, and the Sign in button still shows (resume draws running attempts only)", async () => {
+  const vm = require('vm');
+  const start = page.indexOf('  function oneButton(o) {');
+  const end = page.indexOf('return { resume };', start);
+  assert.ok(start > 0 && end > start, 'oneButton is in the page');
+  const src = page.slice(start, page.indexOf('\n  }', end) + 4);
+  const els = {};
+  const $ = (id) => (els[id] = els[id] || { id, hidden: false, disabled: false, open: false, textContent: '', dataset: {}, href: '', addEventListener() {} });
+  async function run(attempt) {
+    for (const k of Object.keys(els)) delete els[k];
+    $('c-start').hidden = false; $('c-flow').hidden = true;
+    const ctx = { $, window: {}, setTimeout: () => 0, clearTimeout: () => {}, clear() {}, say() {}, loadQr: async () => {},
+      api: async () => ({ status: 200, body: { canSignIn: true, signedIn: false, attempt } }) };
+    vm.createContext(ctx);
+    const ob = vm.runInContext(src + '\noneButton({ p: "c", name: "Claude", base: "/api/claude-signin", msg: "m", getting: "", checking: "", failed: "" })', ctx);
+    await ob.resume();
+    return { start: !$('c-start').hidden, flow: !$('c-flow').hidden };
+  }
+  for (const state of ['idle', 'done', 'failed', 'cancelled']) {
+    assert.deepStrictEqual(await run({ state, id: null }), { start: true, flow: false }, `attempt '${state}': the button shows`);
+  }
+  assert.deepStrictEqual(await run(null), { start: true, flow: false }, 'no attempt: the button shows');
+  for (const state of ['starting', 'checking']) {
+    assert.deepStrictEqual(await run({ state, id: 'a1' }), { start: false, flow: true }, `attempt '${state}': the running flow shows`);
+  }
+});
+
+test('no sign-in message sends the person to a terminal (no commands in the Claude or ChatGPT words)', () => {
+  const words = [require('../lib/claude-signin').WORDS, require('../lib/codex-signin').WORDS];
+  const all = [];
+  const walk = (v) => { if (typeof v === 'string') all.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+  words.forEach(walk);
+  assert.ok(all.length > 10, 'the words were read');
+  for (const t of all) assert.doesNotMatch(t, /mymaestro |curl |\| *bash|`|run:|terminal/i, t);
+});
+
+test("the checks' answers on this page never name a command: missing, signed out and API key point to the card's blue button", () => {
+  const vm = require('vm');
+  const pick = (name) => { const s = page.indexOf('  function ' + name + '('); return page.slice(s, page.indexOf('\n  }', s) + 4); };
+  const one = (name) => { const s = page.indexOf('  function ' + name + '('); return page.slice(s, page.indexOf('\n', s)); };
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(one('adviceText') + '\n' + pick('checkAdvice'), ctx);
+  const welcome = fs.readFileSync(path.join(__dirname, '..', 'lib', 'welcome.js'), 'utf8');
+  const errors = [...welcome.matchAll(/state: '([a-z-]+)', error: '((?:[^'\\]|\\.)*)'/g)].map(m => ({ state: m[1], error: m[2].replace(/\\'/g, "'") }));
+  assert.ok(errors.some(e => /mymaestro|command above/.test(e.error)), 'the shared answers do name commands (for the command line)');
+  for (const who of ['Claude', 'ChatGPT']) {
+    for (const body of errors) {
+      const t = ctx.checkAdvice({ body: { ok: false, ...body } }, who, who + ' did not answer.');
+      assert.doesNotMatch(t, /mymaestro|command above|terminal|\bRun:|curl /i, `${who} ${body.state}: ${t}`);
+    }
+    assert.match(ctx.checkAdvice({ body: { ok: false, state: 'missing', error: 'x' } }, who, ''), new RegExp('Press the blue Sign in with ' + who + ' button'));
+  }
+  assert.strictEqual(ctx.checkAdvice({ body: { ok: false, state: 'limit', error: 'Plan limit reached.' } }, 'Claude', ''), 'Plan limit reached.');
+});

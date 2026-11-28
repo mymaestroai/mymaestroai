@@ -189,6 +189,6 @@ test('the hint, connect chatgpt and the installer all go through one place and n
   const sh = read('install/install.sh');
   assert.match(sh, /\n  keep_codex \|\| die "Codex \(the ChatGPT client\) could not be moved[^\n]*\n  rm -rf "\$NODE_DIR\.new"/, 'Codex is moved before the old Node.js folder goes, and a failure stops the swap');
   assert.match(sh, /install_command\n  check_codex\n  start_hub/);
-  assert.match(sh, /codex-check --repair --quiet/);
+  assert.match(sh, /codex-check --repair --install-missing --quiet/);
   assert.doesNotMatch(sh, /\.codex\//, 'the installer never names a path inside ~/.codex');
 });
