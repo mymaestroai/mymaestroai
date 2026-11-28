@@ -10583,7 +10583,7 @@
     function holdModelChange(agent, target) {
       const q = modelChanges[agent] || (modelChanges[agent] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null, holds: new Set() });
       if (!q.holds) q.holds = new Set();
-      q.target = target; q.readBackFailed = false;   // a new change: an earlier failed read-back no longer counts
+      q.target = target; q.changes = (q.changes || 0) + 1;   // q.changes: a waiting send's final read-back sees a change started meanwhile
       q.targetAuto = expectAutoAfter(Object.values(chats).find(c => c && c.agent === agent), target);
       let done = null; const hold = new Promise(res => { done = res; });
       q.holds.add(hold);
@@ -10595,7 +10595,7 @@
       if (!chat || !choice) return Promise.resolve(false);
       const s = slot || reserveModelChange(chat.agent);
       if (s.stale()) return Promise.resolve(false);
-      s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice; s.q.readBackFailed = false;
+      s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice; s.q.changes = (s.q.changes || 0) + 1;
       s.q.targetAuto = expectAutoAfter(chat, choice);
       const run = s.q.chain.then(() => applyModelChange(chatId, chat, choice, opts, s.stale)).finally(() => { s.q.pending--; });
       s.q.chain = run.catch(() => {});
@@ -10616,8 +10616,8 @@
     // planAgentModel): it holds this page's sends for that agent from the moment it is chosen (holdModelChange). The release it returns
     // first reads the hub's state into the agent's chats, as applyModelChange's finally does, so a waiting send compares against what
     // the hub now has (a refused save: "Not sent"); idempotent, never rejects. opts.keepAuto: the save leaves Auto as it is.
-    // A read-back that fails (throws or reads nothing) marks the agent's queue (q.readBackFailed) before the release, so a waiting
-    // send does not go against a page state the hub never confirmed (waitForModelChange: "Not sent").
+    // A waiting send does not decide on this read-back: it reads the hub's state once more itself after everything has settled
+    // (waitForModelChange), so a read-back that fails or answers late cannot let it go.
     // syncChatsFromHub: true when the hub's state was read into the chats, false when it could not be read.
     async function syncChatsFromHub(agent) {
       try {
@@ -10631,8 +10631,7 @@
       const release = holdModelChange(agent, target);
       if (opts && opts.keepAuto) modelChanges[agent].targetAuto = null;
       let done = null;
-      const noted = (ok) => { modelChanges[agent].readBackFailed = !ok; release(); };   // a success clears an earlier failure
-      return () => done || (done = syncChatsFromHub(agent).then(ok => noted(ok === true), () => noted(false)));
+      return () => done || (done = syncChatsFromHub(agent).then(() => release(), () => release()));
     }
     window.hubHoldModelChange = (agent, target, opts) => holdModelSave(agent, target, opts);
     // One change, against the state the hub confirmed last. Auto (on or off) is an admin's choice: a member can switch an
@@ -10672,9 +10671,8 @@
         return true;
       } finally {
         // The hub's state, not what this page assumed. The agent_updated event follows later (or after the agent's turn).
-        let readBack = false;
-        try { const st = await agentStateFromHub(chat.agent); if (st) { chat.model = st.model; chat.autoModel = st.autoModel; if (!st.autoModel) chat.lastAutoModel = null; readBack = true; } } catch {}
-        if (!stale() && modelChanges[chat.agent]) modelChanges[chat.agent].readBackFailed = !readBack;   // a failed read-back: a waiting send does not go (waitForModelChange); a success clears an earlier failure
+        // (A waiting send reads the hub's state again itself once every change has settled: waitForModelChange.)
+        try { const st = await agentStateFromHub(chat.agent); if (st) { chat.model = st.model; chat.autoModel = st.autoModel; if (!st.autoModel) chat.lastAutoModel = null; } } catch {}
         if (!stale()) { paintAutoPick(chatId); refreshEffortPick(chat); }
       }
     }
@@ -14593,6 +14591,16 @@
       b.onclick = () => cancelModelWait(chatId);
       el.appendChild(b);
     }
+    // The hub's state for an agent, read into every chat of that agent (as syncChatsFromHub): { model, autoModel }, or null when it
+    // could not be read (throws or reads nothing). Never rejects.
+    async function readBackForSend(agent) {
+      try {
+        const st = await agentStateFromHub(agent);
+        if (!st) return null;
+        for (const c of Object.values(chats)) if (c && c.agent === agent) { c.model = st.model; c.autoModel = st.autoModel; if (!st.autoModel) c.lastAutoModel = null; }
+        return { model: st.model, autoModel: !!st.autoModel };
+      } catch (e) { return null; }
+    }
     async function waitForModelChange(chatId, opts = {}) {
       const chat = chats[chatId];
       if (!chat || !modelChangePending(chat.agent)) return 'go';
@@ -14605,7 +14613,7 @@
       const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
       const note = `Switching ${chat.display || chat.agent} to ${short}… your message goes as soon as the switch is saved.`;
       const cancels = modelWaitCancels[chatId] || (modelWaitCancels[chatId] = new Set());
-      let ended = null, timer = null, cancel = null;
+      let ended = null, timer = null, cancel = null, final = null;
       try {
         if (!voice) chat.sendWaiting = true;   // one waiting send per composer (sendSoloMessage / sendInterjection check this)
         chatFileStatus(chatId, note);
@@ -14618,6 +14626,17 @@
         });
         cancels.add(cancel);
         await Promise.race([modelChangeSettled(chat.agent), out]);
+        // One fresh read-back of the hub's state once everything has settled decides the send: an earlier change's read-back can
+        // answer after a later one failed, so the page's state alone may be stale. A change queued or held while it is out is
+        // waited for and read back again (still inside the Cancel / timeout race).
+        while (!ended && chats[chatId] === chat) {
+          const changes = (modelChanges[chat.agent] || {}).changes;
+          const st = await Promise.race([readBackForSend(chat.agent), out.then(() => null)]);
+          if (ended || chats[chatId] !== chat) break;
+          if (modelChangePending(chat.agent) || (modelChanges[chat.agent] || {}).changes !== changes) { await Promise.race([modelChangeSettled(chat.agent), out]); continue; }
+          final = st || 'failed';
+          break;
+        }
       } finally {
         clearTimeout(timer);
         cancels.delete(cancel);
@@ -14636,19 +14655,18 @@
           : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`, 'error');
         return ended;
       }
-      // Compared with the latest choice (q.target, read only now that this wait has waited) and the hub's state as
-      // applyModelChange's finally read it back (chat.model / chat.autoModel).
-      if ((modelChanges[chat.agent] || {}).readBackFailed) {   // the hub's state could not be read back after the change: not confirmed
+      // Compared with the latest choice (q.target, read only now that this wait has waited) and ONLY the final read-back's state.
+      if (!final || final === 'failed') {   // the hub's state could not be read back: not confirmed
         chatFileStatus(chatId, `Not sent: your Maestro couldn't confirm which model ${chat.display || chat.agent} is on now. Your message is still in the box; check the picker and send again.`, 'error');
         return 'unsaved';
       }
       const latest = (modelChanges[chat.agent] || {}).target;
       const wantAuto = (modelChanges[chat.agent] || {}).targetAuto;
-      const saved = latest === AUTO_PICK ? !!chat.autoModel : (chat.model === latest && (wantAuto == null || !!chat.autoModel === wantAuto));
+      const saved = latest === AUTO_PICK ? !!final.autoModel : (final.model === latest && (wantAuto == null || !!final.autoModel === wantAuto));
       if (saved || latest == null) return 'go';
-      const cur = String(chat.model || 'its current model').split('/').pop();
+      const cur = String(final.model || 'its current model').split('/').pop();
       const want = latest === AUTO_PICK ? 'Auto' : String(latest).split('/').pop();
-      chatFileStatus(chatId, chat.model === latest
+      chatFileStatus(chatId, final.model === latest
         ? `Not sent: Auto is still on for ${chat.display || chat.agent}; turning it off didn't go through. Send again to let Auto pick.`
         : `Not sent: ${chat.display || chat.agent} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`, 'error');
       return 'unsaved';

@@ -297,6 +297,89 @@ test('wiring: streamViaGateway puts the line for this call into a recovery call\
   assert.ok(src.includes("if (!maEphemeral && !recoveryCall) { try { require('./model-awareness').getModelAwareness().record(agentName, model)"), 'no record() for recovery calls');
 });
 
+test('replaceLine: a pictures-only request (the hub prefix as its own part, no <current_request): the line goes into that part', () => {
+  const { replaceLine } = L('model-awareness');
+  const oldL = `${FIRST}${OPUS}.${LAST}`;
+  const newL = `${FIRST}${SONNET}.${LAST}`;
+  const TIME = '<local_time zone="America/New_York">Saturday, November 28, 2026 at 4:53 PM EST</local_time>';
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  // the prefix part with an old line: replaced; the picture is the same object; the input is not changed
+  const withOld = [{ type: 'text', text: `${TIME}\n${oldL}\n<hub_context>\nctx\n</hub_context>` }, img];
+  const a = replaceLine(withOld, newL);
+  assert.ok(Array.isArray(a) && a.length === 2 && a !== withOld);
+  assert.strictEqual(a[0].text, `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>`);
+  assert.strictEqual(a[1], img, 'the picture part is kept as the same object');
+  assert.strictEqual(withOld[0].text, `${TIME}\n${oldL}\n<hub_context>\nctx\n</hub_context>`, 'the input is not changed');
+  // the prefix part without a line: inserted right after the time tag
+  const noLine = [{ type: 'text', text: `${TIME}\n<hub_context>\nctx\n</hub_context>` }, img];
+  const b = replaceLine(noLine, newL);
+  assert.strictEqual(b[0].text, `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>`);
+  assert.strictEqual(b[1], img);
+  const onlyTime = replaceLine([{ type: 'text', text: TIME }, img], newL);
+  assert.strictEqual(onlyTime[0].text, `${TIME}\n${newL}`);
+  // a picture first, then the prefix part (the first text part): still found
+  const c = replaceLine([img, { type: 'text', text: `${TIME}\n${oldL}` }], newL);
+  assert.strictEqual(c[0], img); assert.strictEqual(c[1].text, `${TIME}\n${newL}`);
+  // the real annotateForContext output for a pictures-only request
+  const { annotateForContext } = L('sdk-chat').__cache;
+  const ann = annotateForContext([{ role: 'user', content: [img] }], { hubContext: 'hits', now: NOW, timeZone: TZ, modelLine: oldL });
+  assert.ok(!JSON.stringify(ann[0].content).includes('<current_request'), 'no wrapper on a pictures-only request');
+  const re = replaceLine(ann[0].content, newL);
+  assert.ok(re[0].text.includes(newL) && !re[0].text.includes(oldL), re[0].text);
+  assert.strictEqual(re[1], ann[0].content[1]);
+  // not the hub's prefix: unchanged (same object)
+  const plain = [{ type: 'text', text: 'Your last generation was interrupted' }, img];
+  assert.strictEqual(replaceLine(plain, newL), plain);
+  const picOnly = [img];
+  assert.strictEqual(replaceLine(picOnly, newL), picOnly);
+  // strings without <current_request stay unchanged, even when they start with a prefix tag
+  assert.strictEqual(replaceLine(`${TIME}\n${oldL}`, newL), `${TIME}\n${oldL}`);
+});
+
+test('findCurrentRequest: a normal request, one followed by the continuation message, a pictures-only one', () => {
+  const { findCurrentRequest } = L('model-awareness');
+  assert.strictEqual(typeof findCurrentRequest, 'function');
+  const TIME = '<local_time zone="America/New_York">Sat</local_time>';
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const req = { role: 'user', content: `${TIME}\n<current_request sent="x">\nhi\n</current_request>` };
+  const hist = { role: 'user', content: '[Nov 27 10:00] earlier' };
+  const asst = { role: 'assistant', content: 'partial' };
+  const cont = { role: 'user', content: 'Your last generation was interrupted before any new tools executed.  Continue from the saved text.  Do not repeat completed tool operations.' };
+  assert.strictEqual(findCurrentRequest([hist, asst, req]), 2, 'a normal request');
+  assert.strictEqual(findCurrentRequest([hist, req, { role: 'assistant', content: '', tool_calls: [] }, { role: 'tool', content: 'r' }, asst, cont]), 1, 'the continuation message is skipped');
+  const partsReq = { role: 'user', content: [{ type: 'text', text: `${TIME}\n<current_request sent="x">\nsee\n</current_request>` }, img] };
+  assert.strictEqual(findCurrentRequest([hist, partsReq, asst, cont]), 1, 'a parts request');
+  const picReq = { role: 'user', content: [{ type: 'text', text: `${TIME}\n<runtime_model>m</runtime_model>` }, img] };
+  assert.strictEqual(findCurrentRequest([hist, asst, picReq]), 2, 'a pictures-only request');
+  assert.strictEqual(findCurrentRequest([hist, picReq, asst, cont]), 1, 'a pictures-only request before a continuation');
+  for (const open of ['<runtime_model>', '<hub_context>']) {
+    assert.strictEqual(findCurrentRequest([hist, { role: 'user', content: [{ type: 'text', text: `\n${open}x` }, img] }]), 1, `a prefix starting with ${open}`);
+  }
+  assert.strictEqual(findCurrentRequest([hist, { role: 'user', content: [img] }, cont]), -1, 'nothing the hub annotated');
+  assert.strictEqual(findCurrentRequest([{ role: 'assistant', content: req.content }]), -1, 'only user messages');
+  assert.strictEqual(findCurrentRequest(null), -1);
+});
+
+test('wiring: streamViaGateway finds the recovery call\'s current request with findCurrentRequest (a pictures-only one too)', () => {
+  const chat = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const src = fnSource(chat, 'streamViaGateway');
+  const guard = src.indexOf('if (recoveryCall && gwModelLine');
+  const find = src.indexOf("const ci = require('./model-awareness').findCurrentRequest(requestMessages);", guard);
+  assert.ok(guard > 0 && find > guard, 'the finder is used inside the recovery-call branch');
+  assert.ok(find < src.indexOf("require('./model-awareness').replaceLine(requestMessages[ci].content", find), 'its index feeds replaceLine');
+  assert.ok(!src.slice(guard, src.indexOf('if (recoveryCall?.partialText)')).includes("c.includes('<current_request')"), 'no wrapper-only search left');
+  // what the finder picks on a recovery call's saved messages for a pictures-only request, then replaceLine on it
+  const { findCurrentRequest, replaceLine } = L('model-awareness');
+  const { annotateForContext } = L('sdk-chat').__cache;
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const oldL = `${FIRST}${OPUS}.${LAST}`, newL = `${FIRST}${SONNET}.${LAST}`;
+  const saved = annotateForContext([{ role: 'user', content: 'earlier', ts: new Date(NOW - DAY).toISOString() }, { role: 'user', content: [img] }], { now: NOW, timeZone: TZ, modelLine: oldL });
+  saved.push({ role: 'assistant', content: 'partial' }, { role: 'user', content: 'Your last generation was interrupted before any new tools executed.' });
+  const ci = findCurrentRequest(saved);
+  assert.strictEqual(ci, 1);
+  assert.ok(replaceLine(saved[ci].content, newL)[0].text.includes(newL));
+});
+
 test('deleteAgent and renameAgent forget the entry (rename: the old name); a refused one leaves entries alone', async () => {
   const agents = L('agents');
   const ma = L('model-awareness').getModelAwareness();
