@@ -10571,10 +10571,18 @@
     }
     // A change being prepared from the moment it is chosen: q.target is the choice, and a send waits until the returned
     // release function is called (idempotent). The caller releases it in a finally that covers every way out.
+    // q.targetAuto: the Auto state the latest choice should leave (Auto picked: on; an admin picking a model: off, as
+    // applyModelChange does; a member: unchanged). A send compares it too, so a failed "turn Auto off" sends nothing.
+    function expectAutoAfter(rec, choice) {
+      if (choice === AUTO_PICK) return true;
+      const on = !!(rec && rec.autoModel);
+      return on && isHubAdmin() ? false : on;
+    }
     function holdModelChange(agent, target) {
       const q = modelChanges[agent] || (modelChanges[agent] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null, holds: new Set() });
       if (!q.holds) q.holds = new Set();
       q.target = target;
+      q.targetAuto = expectAutoAfter(Object.values(chats).find(c => c && c.agent === agent), target);
       let done = null; const hold = new Promise(res => { done = res; });
       q.holds.add(hold);
       let released = false;
@@ -10586,6 +10594,7 @@
       const s = slot || reserveModelChange(chat.agent);
       if (s.stale()) return Promise.resolve(false);
       s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice;
+      s.q.targetAuto = expectAutoAfter(chat, choice);
       const run = s.q.chain.then(() => applyModelChange(chatId, chat, choice, opts, s.stale)).finally(() => { s.q.pending--; });
       s.q.chain = run.catch(() => {});
       return run;
@@ -14569,11 +14578,14 @@
       // Compared with the latest choice (q.target, read only now that this wait has waited) and the hub's state as
       // applyModelChange's finally read it back (chat.model / chat.autoModel).
       const latest = (modelChanges[chat.agent] || {}).target;
-      const saved = latest === AUTO_PICK ? !!chat.autoModel : chat.model === latest;
+      const wantAuto = (modelChanges[chat.agent] || {}).targetAuto;
+      const saved = latest === AUTO_PICK ? !!chat.autoModel : (chat.model === latest && (wantAuto == null || !!chat.autoModel === wantAuto));
       if (saved || latest == null) return 'go';
       const cur = String(chat.model || 'its current model').split('/').pop();
       const want = latest === AUTO_PICK ? 'Auto' : String(latest).split('/').pop();
-      chatFileStatus(chatId, `Not sent: ${chat.display || chat.agent} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`, 'error');
+      chatFileStatus(chatId, chat.model === latest
+        ? `Not sent: Auto is still on for ${chat.display || chat.agent}; turning it off didn't go through. Send again to let Auto pick.`
+        : `Not sent: ${chat.display || chat.agent} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`, 'error');
       return 'unsaved';
     }
     

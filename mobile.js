@@ -1795,10 +1795,18 @@ function reserveModelChange(name) {
 }
 // A change being prepared from the moment it is chosen: q.target is the choice, and a send waits until the returned
 // release function is called (idempotent). The caller releases it in a finally that covers every way out.
+// q.targetAuto: the Auto state the latest choice should leave (Auto picked: on; an admin picking a model: off, as
+// applyModelChange does; a member: unchanged). A send compares it too, so a failed "turn Auto off" sends nothing.
+function expectAutoAfter(rec, choice) {
+  if (choice === AUTO_PICK) return true;
+  const on = !!(rec && rec.autoModel);
+  return on && isAdmin() ? false : on;
+}
 function holdModelChange(name, target) {
   const q = modelChanges[name] || (modelChanges[name] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null, holds: new Set() });
   if (!q.holds) q.holds = new Set();
   q.target = target;
+  q.targetAuto = expectAutoAfter(agentByName(name), target);
   let done = null; const hold = new Promise(res => { done = res; });
   q.holds.add(hold);
   let released = false;
@@ -1809,6 +1817,7 @@ function queueModelChange(name, choice, opts = {}, slot = null) {
   const s = slot || reserveModelChange(name);
   if (s.stale()) return Promise.resolve(false);
   s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice;
+  s.q.targetAuto = expectAutoAfter(agentByName(name), choice);
   const run = s.q.chain.then(() => applyModelChange(name, choice, opts, s.stale)).finally(() => { s.q.pending--; });
   s.q.chain = run.catch(() => {});
   return run;
@@ -10772,11 +10781,14 @@ async function waitForModelChange(agent) {
   // applyModelChange's finally reloaded from the hub (loadAgents: model, autoModel).
   const latest = (modelChanges[agent] || {}).target;
   const a = agentByName(agent);
-  const saved = !!a && (latest === AUTO_PICK ? !!a.autoModel : a.model === latest);
+  const wantAuto = (modelChanges[agent] || {}).targetAuto;
+  const saved = !!a && (latest === AUTO_PICK ? !!a.autoModel : (a.model === latest && (wantAuto == null || !!a.autoModel === wantAuto)));
   if (saved || latest == null) return 'go';
   const cur = shortModel(a && a.model) || 'its current model';
   const want = latest === AUTO_PICK ? 'Auto' : shortModel(latest);
-  toast(`Not sent: ${displayName(agent)} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`, 8000);
+  toast(a && a.model === latest
+    ? `Not sent: Auto is still on for ${displayName(agent)}; turning it off didn't go through. Send again to let Auto pick.`
+    : `Not sent: ${displayName(agent)} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`, 8000);
   return 'unsaved';
 }
 

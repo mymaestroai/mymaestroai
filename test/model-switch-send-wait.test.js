@@ -37,7 +37,7 @@ function gate() {
   return { p, release: async (v = true) => { release(v); await tick(); }, fail: async (e) => { fail(e || new Error('refused')); await tick(); } };
 }
 
-const QUEUE_APP = ['reserveModelChange', 'holdModelChange', 'queueModelChange', 'modelChangePending', 'modelChangeSettled'];
+const QUEUE_APP = ['expectAutoAfter', 'reserveModelChange', 'holdModelChange', 'queueModelChange', 'modelChangePending', 'modelChangeSettled'];
 const QUEUE_MOB = QUEUE_APP;
 
 // ── Desktop ──
@@ -252,13 +252,16 @@ test('phone: a change for another agent does not hold this agent\'s send', async
 
 // ── A refused or declined switch sends nothing (the pages' real applyModelChange), and the OpenRouter chooser's test window ──
 // The model POST and the model test wait on gates the test settles; the hub's state is what applyModelChange's finally reads back.
-function desktopReal() {
+function desktopReal({ admin = false, auto = false } = {}) {
   const d = desktop();
-  const hub = { model: 'claude-sdk/sonnet', autoModel: false };
-  const posts = [], tests = [];
+  const hub = { model: 'claude-sdk/sonnet', autoModel: auto };
+  d.chats.c1.autoModel = auto;
+  const posts = [], tests = [], autos = [];
   delete d.base.applyModelChange;
   Object.assign(d.base, {
-    isHubAdmin: () => false, agentStateFromHub: async () => ({ ...hub }), orPickView: null,
+    // setChatAuto: settled by the test (autos[i].release() / .fail()); a release turns Auto off on the hub only when hubFollows.
+    setChatAuto: async (chat, on) => { d.calls.push(`autoModel ${on}`); const g = gate(); autos.push(g); await g.p; if (autos.hubFollows) hub.autoModel = on; chat.autoModel = on; },
+    isHubAdmin: () => admin, agentStateFromHub: async () => ({ ...hub }), orPickView: null,
     testBeforeSwitch: () => { const g = gate(); tests.push(g); return g.p; },
     fetch: (url, o = {}) => {
       d.calls.push(`${o.method || 'GET'} ${url}`);
@@ -271,7 +274,7 @@ function desktopReal() {
   const getEl = d.base.document.getElementById;
   d.base.document = { getElementById: (id) => (id === 'or-pick-overlay' ? overlay : id === 'or-pick-msg' ? msg : getEl(id)), querySelectorAll: () => [] };
   d.f = load(fnApp, [...QUEUE_APP, 'applyModelChange', 'chooseOrModel', 'waitForModelChange', 'sendSoloMessage'], d.base);
-  return Object.assign(d, { hub, posts, tests, msg });
+  return Object.assign(d, { hub, posts, tests, autos, msg });
 }
 const NOT_SENT_APP = "Not sent: Alice is still on sonnet; the switch to local-x didn't go through. Send again to use sonnet.";
 
@@ -369,15 +372,18 @@ test('desktop: the OpenRouter chooser: a send during its test posts only after t
   assert.strictEqual(d.f.modelChangePending('alice'), false);
 });
 
-function phoneReal() {
+function phoneReal({ admin = false, auto = false } = {}) {
   const p = phone();
-  const hub = { model: 'claude-sdk/sonnet', autoModel: false };
-  const posts = [], tests = [];
+  const hub = { model: 'claude-sdk/sonnet', autoModel: auto };
+  p.base.agentByName('bob').autoModel = auto;
+  const posts = [], tests = [], autos = [];
   delete p.base.applyModelChange;
   const sheet = { dataset: { agent: 'bob' }, closed: 0, close() { sheet.closed++; } }, msg = { textContent: '' };
   const $ = p.base.$;
   Object.assign(p.base, {
-    isAdmin: () => false, orSheetView: null, _modelListCache: null,
+    // setAgentAuto: settled by the test (autos[i].release() / .fail()); a release turns Auto off on the hub only when hubFollows.
+    setAgentAuto: async (name, on) => { p.calls.push(`autoModel ${on}`); const g = gate(); autos.push(g); await g.p; if (autos.hubFollows) hub.autoModel = on; },
+    isAdmin: () => admin, orSheetView: null, _modelListCache: null,
     loadAgents: async () => { const a = p.base.agentByName('bob'); a.model = hub.model; a.autoModel = hub.autoModel; },
     testBeforeSwitch: () => { const g = gate(); tests.push(g); return g.p; },
     $: (id) => (id === 'or-sheet' ? sheet : id === 'ors-msg' ? msg : $(id)),
@@ -389,7 +395,7 @@ function phoneReal() {
     },
   });
   p.f = load(fnMob, [...QUEUE_MOB, 'shortModel', 'applyModelChange', 'onOrSheetClick', 'waitForModelChange', 'sendMessage'], p.base);
-  return Object.assign(p, { hub, posts, tests, msg, sheet, click: (id) => p.f.onOrSheetClick({ target: { closest: () => ({ dataset: { id }, disabled: false }) } }) });
+  return Object.assign(p, { hub, posts, tests, autos, msg, sheet, click: (id) => p.f.onOrSheetClick({ target: { closest: () => ({ dataset: { id }, disabled: false }) } }) });
 }
 const NOT_SENT_MOB = "Not sent: Bob is still on sonnet; the switch to local-x didn't go through. Send again to use sonnet.";
 
@@ -485,4 +491,92 @@ test('phone: the OpenRouter sheet: a send during its test posts only after the c
   await p.posts[0].release({ status: 200, body: { success: true } }); await choose; await tick();
   assert.deepStrictEqual(p.calls, ['POST /api/openrouter', 'POST /api/agents/bob/model', 'POST /api/chat/stream']);
   assert.strictEqual(p.f.modelChangePending('bob'), false);
+});
+
+// ── Auto: a send counts the change as saved only when the hub's Auto setting is what the choice should leave (q.targetAuto) ──
+// An admin picking the model the agent already has while Auto is on only turns Auto off; if that fails (the PATCH is refused,
+// or it answers but the hub still has Auto on), the message must not go: Auto would pick the model, not the person.
+const AUTO_ON_APP = "Not sent: Auto is still on for Alice; turning it off didn't go through. Send again to let Auto pick.";
+const AUTO_ON_MOB = "Not sent: Auto is still on for Bob; turning it off didn't go through. Send again to let Auto pick.";
+
+for (const how of ['refused', 'answered but the hub kept Auto on']) {
+  test(`desktop: admin picks the same model on an Auto agent, turning Auto off ${how}: the send posts nothing and says Auto is still on`, async () => {
+    const d = desktopReal({ admin: true, auto: true });
+    d.f.queueModelChange('c1', 'claude-sdk/sonnet'); await tick();
+    assert.strictEqual(d.f.modelChanges.alice.targetAuto, false, 'an admin picking a model means Auto off');
+    d.f.sendSoloMessage('c1'); await tick();
+    assert.deepStrictEqual(d.calls, ['autoModel false'], 'only Auto off runs (same model), the message waits');
+    if (how === 'refused') await d.autos[0].fail(new Error('forbidden')); else await d.autos[0].release();
+    await tick();
+    assert.strictEqual(d.hub.autoModel, true);
+    assert.deepStrictEqual(d.calls, ['autoModel false'], 'no /api/chat/stream');
+    assert.strictEqual(d.input.value, 'hello there', 'the composer is untouched');
+    assert.strictEqual(d.input.readOnly, false); assert.strictEqual(d.chats.c1.sendWaiting, false);
+    assert.strictEqual(d.status[d.status.length - 1], AUTO_ON_APP);
+  });
+
+  test(`phone: admin picks the same model on an Auto agent, turning Auto off ${how}: the send posts nothing and says Auto is still on`, async () => {
+    const p = phoneReal({ admin: true, auto: true });
+    p.f.queueModelChange('bob', 'claude-sdk/sonnet'); await tick();
+    assert.strictEqual(p.f.modelChanges.bob.targetAuto, false, 'an admin picking a model means Auto off');
+    p.f.sendMessage(); await tick();
+    assert.deepStrictEqual(p.calls, ['autoModel false'], 'only Auto off runs (same model), the message waits');
+    if (how === 'refused') await p.autos[0].fail(new Error('forbidden')); else await p.autos[0].release();
+    await tick();
+    assert.strictEqual(p.hub.autoModel, true);
+    assert.deepStrictEqual(p.calls, ['autoModel false'], 'no /api/chat/stream');
+    assert.strictEqual(p.input.value, 'hello there', 'the composer is untouched');
+    assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.base.sendWaiting, false);
+    assert.strictEqual(p.toasts[p.toasts.length - 1], AUTO_ON_MOB);
+  });
+}
+
+test('desktop: admin picks the same model on an Auto agent and Auto goes off: the send posts after the change', async () => {
+  const d = desktopReal({ admin: true, auto: true });
+  d.autos.hubFollows = true;
+  d.f.queueModelChange('c1', 'claude-sdk/sonnet'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  assert.deepStrictEqual(d.calls, ['autoModel false'], 'held');
+  await d.autos[0].release(); await tick();
+  assert.strictEqual(d.hub.autoModel, false);
+  assert.deepStrictEqual(d.calls, ['autoModel false', 'POST /api/chat/stream']);
+  assert.notStrictEqual(d.status[d.status.length - 1], AUTO_ON_APP);
+});
+
+test('phone: admin picks the same model on an Auto agent and Auto goes off: the send posts after the change', async () => {
+  const p = phoneReal({ admin: true, auto: true });
+  p.autos.hubFollows = true;
+  p.f.queueModelChange('bob', 'claude-sdk/sonnet'); await tick();
+  p.f.sendMessage(); await tick();
+  assert.deepStrictEqual(p.calls, ['autoModel false'], 'held');
+  await p.autos[0].release(); await tick();
+  assert.strictEqual(p.hub.autoModel, false);
+  assert.deepStrictEqual(p.calls, ['autoModel false', 'POST /api/chat/stream']);
+  assert.strictEqual(p.input.value, '', 'the composer was sent');
+});
+
+test('desktop: a member on an Auto agent saves another model (Auto stays on, as expected): the send goes', async () => {
+  const d = desktopReal({ admin: false, auto: true });
+  d.f.queueModelChange('c1', 'lmstudio/local-x'); await tick();
+  assert.strictEqual(d.f.modelChanges.alice.targetAuto, true, 'a member leaves Auto as it is');
+  await d.tests[0].release(true);
+  d.f.sendSoloMessage('c1'); await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'held');
+  d.hub.model = 'lmstudio/local-x';
+  await d.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.strictEqual(d.hub.autoModel, true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'no Auto-off call, the message goes');
+});
+
+test('phone: a member on an Auto agent saves another model (Auto stays on, as expected): the send goes', async () => {
+  const p = phoneReal({ admin: false, auto: true });
+  p.f.queueModelChange('bob', 'lmstudio/local-x'); await tick();
+  assert.strictEqual(p.f.modelChanges.bob.targetAuto, true, 'a member leaves Auto as it is');
+  await p.tests[0].release(true);
+  p.f.sendMessage(); await tick();
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'held');
+  p.hub.model = 'lmstudio/local-x';
+  await p.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.strictEqual(p.hub.autoModel, true);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model', 'POST /api/chat/stream'], 'no Auto-off call, the message goes');
 });
