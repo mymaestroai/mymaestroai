@@ -73,11 +73,29 @@ test('welcome.html: reload only enrols while two-factor is required; skip contin
 });
 
 test('login.html: an admin invitee is offered two-factor; skip goes on to the destination', () => {
-  assert.match(login, /if \(res\.body\.needsTotpEnrol\) \{ showTwoFactorOffer\(\); return; \}/);
+  assert.match(login, /if \(res\.body\.needsTotpEnrol \|\| res\.body\.offerTotpEnrol\) \{ tfAlreadyOptional = res\.body\.needsTotpEnrol !== true; showTwoFactorOffer\(\); return; \}/, 'every new admin without two-factor is offered it, also once it is optional');
+  assert.match(login, /buildWarning\(document, \{ onSetup: goSetUp, onSkip: skipTwoFactor, alreadyOptional: tfAlreadyOptional \}\)/);
+  assert.match(login, /if \(tfAlreadyOptional\) \{ location\.href = destination\(\); return; \}/, 'nothing to change when it is already optional');
   assert.ok(!login.includes("needsTotpEnrol ? '/?security=1'"));
   assert.match(login, /function goSetUp\(\) \{ location\.href = '\/\?security=1'; \}/);
   assert.match(login, /if \(res\.status === 200\) \{ location\.href = destination\(\); return; \}/);
   assert.match(login, /id="f-invite"/);
   assert.match(login, /box\.focusFirst\(\)/);
   assert.equal((login.match(/innerHTML\s*=/g) || []).length, 0);
+});
+
+test('buildWarning alreadyOptional leaves out only the line that skipping makes it optional', () => {
+  const box = tf.buildWarning(fakeDoc, { alreadyOptional: true });
+  const lines = box.all('p').map(p => p.textContent);
+  assert.equal(lines.length, 4);
+  assert.ok(!lines.some(l => /optional for every admin/.test(l)));
+  assert.deepEqual(lines, tf.TEXT.warnBody.filter((_, i) => i !== 2));
+  assert.deepEqual(tf.buildWarning(fakeDoc, {}).all('p').map(p => p.textContent), tf.TEXT.warnBody, 'the default keeps every line');
+});
+
+test('the Security box says "Required for admins." only while two-factor is required (desktop and phone)', () => {
+  const app = read('app.js'); const mobile = read('mobile.js');
+  assert.ok(app.includes("${me.isAdmin && me.admin2faRequired !== false ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}"));
+  assert.ok(mobile.includes("${hubMe.isAdmin && hubMe.admin2faRequired !== false ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}"));
+  assert.ok(!/\$\{(me|hubMe)\.isAdmin \? 'Required for admins\.'/.test(app + mobile));
 });

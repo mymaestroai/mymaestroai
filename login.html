@@ -70,7 +70,6 @@
   #loading { color: var(--text-dim); font-size: 13px; }
   .tf-badge { display: inline-block; margin-bottom: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(0, 211, 149, .12); border: 1px solid rgba(0, 211, 149, .35); color: var(--success); }
   .tf-skiprow { text-align: center; }
-  .tf-sr { position: absolute; left: -9999px; }
   .tf-warning h2 { font-size: 19px; font-weight: 600; margin-bottom: 8px; color: var(--warning); }
   .tf-warning p { font-size: 13px; line-height: 1.45; color: var(--text-dim); margin-bottom: 8px; }
   .tf-warning-buttons { display: flex; flex-direction: column; gap: 4px; }
@@ -136,7 +135,6 @@
 
   <!-- (c3) The skip warning -->
   <form id="f-invite-2fa-warn" autocomplete="off">
-    <h2 class="tf-sr" id="tf-warn-title"></h2>
     <div id="tf-warn-slot"></div>
     <div class="error" id="tf-warn-error"></div>
   </form>
@@ -264,9 +262,11 @@
     const res = await post('/api/auth/invite/accept', { token, password, name });
     if (res.status !== 200 || !res.body.ok) { setError('invite-error', errorText(res, 'Could not accept the invitation.')); return; }
     // Admin invitees are offered a second factor (recommended); "Set it up" opens the hub's security dialog, skipping asks first.
-    if (res.body.needsTotpEnrol) { showTwoFactorOffer(); return; }
+    // Every new admin without two-factor is offered it (offerTotpEnrol), also once it is optional for admins (needsTotpEnrol false).
+    if (res.body.needsTotpEnrol || res.body.offerTotpEnrol) { tfAlreadyOptional = res.body.needsTotpEnrol !== true; showTwoFactorOffer(); return; }
     location.href = destination();
   });
+  let tfAlreadyOptional = false;
 
   // (c2) Two-factor offer for an admin invitee; every word comes from hubTwoFactor.TEXT.
   const TF = window.hubTwoFactor;
@@ -283,14 +283,14 @@
   $('tf-skip').addEventListener('click', () => {
     const slot = $('tf-warn-slot');
     setError('tf-warn-error', '');
-    const box = TF.buildWarning(document, { onSetup: goSetUp, onSkip: skipTwoFactor });
+    const box = TF.buildWarning(document, { onSetup: goSetUp, onSkip: skipTwoFactor, alreadyOptional: tfAlreadyOptional });
     slot.replaceChildren(box);
-    $('tf-warn-title').textContent = TF.TEXT.warnTitle;
     show('f-invite-2fa-warn');
     box.focusFirst();
   });
   async function skipTwoFactor() {
     setError('tf-warn-error', '');
+    if (tfAlreadyOptional) { location.href = destination(); return; }   // nothing to change: two-factor is already optional
     const res = await post('/api/security/admin-2fa/skip', { confirm: true });
     if (res.status === 200) { location.href = destination(); return; }
     setError('tf-warn-error', TF.TEXT.skipFailed, 'warn');

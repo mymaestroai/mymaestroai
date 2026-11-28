@@ -170,8 +170,18 @@ test('server: totp/disable with requireAdmin2fa off still checks the password an
   assert.ok(route.indexOf('hubAuth.totpDisable(') > check);
 });
 
-test('invite acceptance is unchanged: needsTotpEnrol stays admin and required', () => {
-  assert.ok(server.includes("needsTotpEnrol: r.user.role === 'admin' && admin2fa.required()"));
+test('invite acceptance: needsTotpEnrol stays admin and required; offerTotpEnrol offers two-factor to every new admin without it', () => {
+  assert.ok(server.includes("needsTotpEnrol: r.user.role === 'admin' && admin2fa.required(), offerTotpEnrol: r.user.role === 'admin' && !(r.user.totp && r.user.totp.enabled)"));
+});
+
+test('skip and dismiss re-check that the sign-in still stands right before they change anything', () => {
+  const skipAt = server.indexOf("pathname === '/api/security/admin-2fa/skip'");
+  const skipRoute = server.slice(skipAt, server.indexOf("pathname === '/api/security/2fa-reminder/dismiss'"));
+  const valid = skipRoute.indexOf('if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403');
+  assert.ok(valid > skipRoute.indexOf('await authJson()') && valid < skipRoute.indexOf('admin2fa.skip('), 'after the body arrived, before the skip');
+  const dismissAt = server.indexOf("pathname === '/api/security/2fa-reminder/dismiss'");
+  const dismiss = server.slice(dismissAt, dismissAt + 1200);
+  assert.ok(dismiss.indexOf('hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)') > 0 && dismiss.indexOf('hubAuth.sessionStillValid(') < dismiss.indexOf('setTwoFactorReminder('));
 });
 
 test('/ui-twofactor.js is served publicly (ALIASES + PUBLIC_EXACT)', () => {

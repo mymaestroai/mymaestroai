@@ -17856,7 +17856,7 @@ function paintTwoFactor() {
   } else {
     box.innerHTML = `
       <div class="sec-title">Two-factor sign-in: off</div>
-      <div class="sec-hint">${hubMe.isAdmin ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}</div>
+      <div class="sec-hint">${hubMe.isAdmin && hubMe.admin2faRequired !== false ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}</div>
       <div class="sec-actions"><button id="sec-2fa-begin" class="go">Set up 2FA</button></div>
       <div class="sec-msg" id="sec-2fa-msg"></div>`;
     $('sec-2fa-begin').addEventListener('click', beginTwoFactor);

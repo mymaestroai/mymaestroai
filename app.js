@@ -869,7 +869,7 @@
       } else {
         box.innerHTML = `
           <div class="sec-title">Two-factor sign-in <span class="sec-badge">off</span></div>
-          <div class="sec-hint">${me.isAdmin ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}</div>
+          <div class="sec-hint">${me.isAdmin && me.admin2faRequired !== false ? 'Required for admins.' : 'Adds a 6-digit code from an authenticator app at sign-in.'}</div>
           <div class="sec-actions"><button class="sec-btn" id="sec-2fa-setup" onclick="beginTwoFactor()">Set up 2FA</button></div>
           <div class="sec-msg" id="sec-2fa-msg"></div>`;
         const tf = window.hubTwoFactor;

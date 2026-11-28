@@ -838,7 +838,8 @@ async function handleHttpRequest(req, res) {
       if (!r.ok) return jsonResponse(res, 400, r);
       if (r.user.role === 'member') require('./lib/teams').createDefaultAssistant(r.user).then(a => { if (!a || !a.ok) console.error('[users] default assistant not made:', a && a.error); }, e => console.error('[users] default assistant:', e.message));
       if (!finishSignIn(r.user, { totpOk: true })) return jsonResponse(res, 409, { ok: false, error: 'The account changed a moment ago; sign in again.' });
-      return jsonResponse(res, 200, { ok: true, user: hubAuth.publicUser(r.user), needsTotpEnrol: r.user.role === 'admin' && admin2fa.required() });
+      // needsTotpEnrol: an admin while two-factor is required. offerTotpEnrol: every new admin is offered two-factor (recommended), also once it is optional.
+      return jsonResponse(res, 200, { ok: true, user: hubAuth.publicUser(r.user), needsTotpEnrol: r.user.role === 'admin' && admin2fa.required(), offerTotpEnrol: r.user.role === 'admin' && !(r.user.totp && r.user.totp.enabled) });
     }
     // Self-service (any signed-in user)
     if (pathname === '/api/auth/totp/begin' && req.method === 'POST') {
@@ -3130,11 +3131,14 @@ async function handleHttpRequest(req, res) {
       if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
       if (b.confirm !== true) return jsonResponse(res, 400, { error: 'confirm_required' });
+      // the sign-in must still stand now (it could have been signed out or revoked while the body arrived)
+      if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'admin_only' });
       const r = admin2fa.skip({ actorId: req.hubUser.id, isAdmin: true, ip: req.socket && req.socket.remoteAddress });
       return jsonResponse(res, r.status, r.body);
     }
     if (pathname === '/api/security/2fa-reminder/dismiss' && req.method === 'POST') {
       if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
+      if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'admin_only' });
       const now = Date.now();
       const r = hubAuth.setTwoFactorReminder(req.hubUser.id, now);
       if (!r || !r.ok) return jsonResponse(res, 400, { error: (r && r.error) || 'Could not save that.' });
