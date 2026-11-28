@@ -386,7 +386,7 @@ test('the waiting variants show in the card and the pill colour', () => {
 test('CSS: both pages have .ho-strip (min-height 32px, nowrap), .ho-list, .ho-flash and the reduced-motion rule', () => {
   for (const f of ['index.html', 'mobile.html']) {
     const css = read(f);
-    const rule = (sel) => { const m = css.match(new RegExp('\\.handoff-cards ' + sel.replace(/\./g, '\\.') + ' \\{([^}]*)\\}')); assert.ok(m, f + ' has ' + sel); return m[1]; };
+    const rule = (sel) => { const m = css.match(new RegExp('(?:^|\\n)\\s*\\.handoff-cards ' + sel.replace(/\./g, '\\.') + ' \\{([^}]*)\\}')); assert.ok(m, f + ' has ' + sel); return m[1]; };
     const strip = rule('.ho-strip');
     assert.match(strip, /min-height: 32px/, f);
     assert.doesNotMatch(strip, /white-space: nowrap|overflow: hidden/, f);
