@@ -161,7 +161,7 @@ test('a pasted image with no words is a valid chat message (no HTTP 400)', () =>
   assert.ok(sdk.includes("'Type a message or attach an image'"));
 });
 
-test('phone: Update hub in the menu (admins only) asks the channel like the desktop dialog, posts it, then restarts', () => {
+test('phone: Update your Maestro in the menu (admins only) asks the channel like the desktop dialog, posts it, then restarts', () => {
   const html = read('mobile.html'), js = read('mobile.js');
   assert.ok(html.includes('<button id="menu-update">') && html.includes('<dialog id="update-sheet"></dialog>'));
   assert.ok(js.includes('async function openUpdateSheet()') && js.includes("$('menu-update').addEventListener('click', openUpdateSheet);"));

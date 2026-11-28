@@ -11,6 +11,7 @@
 // "edit the file") and a required one-line reason. The build also fails when a secret record (isSecretKey) is not lead screen and
 // dangerous, or a device record (localStorage) has lead apply or confirm. An unknown id or key fails. A key "+OPT-1082" ADDS a record the
 // audit does not have: it needs every field of a record (ADD_FIELDS) and a reason; a missing field or an id that already exists fails.
+// retire: true (with only a reason) takes a record out, for a setting the code no longer has; it fails while another record merges into it.
 // After the corrections: "Needs you" becomes "For your review" in every home, an alias takes the strictest who, danger and lead of
 // itself and its target, and the build fails on a selector used by two records on a surface, on an install-wide record that
 // members keep without being in MEMBER_INSTALL, and on danger/lead combinations the loader refuses.
@@ -37,7 +38,7 @@ const ID_RE = /(?<![\w-])id=(["'])([A-Za-z][\w:.-]*)\1/;
 const HOME_RENAMES = [[/Needs you/g, 'For your review']];
 const DANGER_RANK = { everyday: 0, care: 1, dangerous: 2 };
 const LEAD_RANK = { apply: 0, confirm: 1, screen: 2, none: 3 };
-const OVERRIDE_KEYS = ['who', 'danger', 'lead', 'leadAgentAccess', 'anchors', 'home', 'scope', 'applyOk', 'name', 'what', 'when', 'risk', 'def', 'facts', 'labels', 'storedAs', 'reason'];
+const OVERRIDE_KEYS = ['retire', 'who', 'danger', 'lead', 'leadAgentAccess', 'anchors', 'home', 'scope', 'applyOk', 'name', 'what', 'when', 'risk', 'def', 'facts', 'labels', 'storedAs', 'reason'];
 // corrected help text (a stale sentence), each a non-empty string; name: a record the audit merged into another option has only its key as a name
 const TEXT_KEYS = ['name', 'what', 'when', 'risk', 'def', 'facts'];
 // Every field a record added by an override must carry (facts and mergedInto are optional).
@@ -226,6 +227,14 @@ function applyOverrides(records, overrides, applyOk = new Set()) {
     for (const k of Object.keys(o)) if (!OVERRIDE_KEYS.includes(k)) throw new Error(`overrides: ${id} has an unknown key "${k}" (allowed: ${OVERRIDE_KEYS.join(', ')})`);
     if (typeof o.reason !== 'string' || !o.reason.trim() || /\n/.test(o.reason)) throw new Error(`overrides: ${id} needs a one-line reason`);
     if (Object.keys(o).length < 2) throw new Error(`overrides: ${id} changes nothing`);
+    // retire: true takes a record out (a setting removed from the code): only with its reason, and no record may still point at it
+    if (o.retire !== undefined) {
+      if (o.retire !== true || Object.keys(o).some((k) => k !== 'retire' && k !== 'reason')) throw new Error(`overrides: ${id} retire must be true and stand alone (with its reason)`);
+      const pointing = records.filter((x) => x !== r && x.mergedInto === id).map((x) => x.id);
+      if (pointing.length) throw new Error(`overrides: ${id} is retired but ${pointing.join(', ')} still merge into it`);
+      records.splice(records.indexOf(r), 1); byId.delete(id);
+      continue;
+    }
     if (o.who !== undefined) { if (!['admin', 'member', 'both'].includes(o.who)) throw new Error(`overrides: ${id} who ${JSON.stringify(o.who)}`); r.who = o.who; }
     if (o.danger !== undefined) { if (!(o.danger in DANGER_RANK)) throw new Error(`overrides: ${id} danger ${JSON.stringify(o.danger)}`); r.danger = o.danger; }
     if (o.lead !== undefined) { if (!(o.lead in LEAD_RANK)) throw new Error(`overrides: ${id} lead ${JSON.stringify(o.lead)}`); r.lead = o.lead; }
@@ -447,4 +456,4 @@ function main() {
 if (require.main === module) {
   try { main(); } catch (e) { console.error(`build-settings-records: ${e.message}`); process.exit(1); }
 }
-module.exports = { parseCsv, kindOf, anchorFor, build, MEMBER_INSTALL, APPLY_RISK_RE, SECRET_OK, SECRET_DANGER_OK, isSecretRecord, isDeviceRecord };
+module.exports = { parseCsv, kindOf, anchorFor, build, applyOverrides, MEMBER_INSTALL, APPLY_RISK_RE, SECRET_OK, SECRET_DANGER_OK, isSecretRecord, isDeviceRecord };

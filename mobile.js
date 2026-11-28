@@ -14833,7 +14833,7 @@ async function walletLockedNotice(box) {
 function confirmRestart() {
   $('menu').classList.remove('open');
   const busy = agents.map(a => a.name).filter(n => isBusy(n));
-  let text = 'Restart My Maestro AI? Saved chats, memory and notes are kept. The hub is unavailable for about 15 seconds.';
+  let text = 'Restart My Maestro AI? Saved chats, memory and notes are kept. Your Maestro is unavailable for about 15 seconds.';
   if (busy.length) text = `${busy.length} agent${busy.length > 1 ? 's are' : ' is'} still working (${busy.map(displayName).join(', ')}). Restarting now cuts ${busy.length > 1 ? 'those turns' : 'that turn'} short. ` + text;
   $('restart-text').textContent = text;
   $('restart-confirm').showModal();
@@ -14857,14 +14857,14 @@ async function restartHub() {
   }
   const t = $('toast');
   clearTimeout(toast.timer);
-  t.textContent = 'Restarting hub…';
+  t.textContent = 'Restarting your Maestro…';
   t.classList.add('on');
   const started = Date.now();
   const poll = async () => {
-    if (Date.now() - started > 120000) { toast('Hub did not come back; check the server'); return; }
+    if (Date.now() - started > 120000) { toast('Your Maestro did not come back; check the server'); return; }
     try {
       const r = await api('/api/health', { signal: AbortSignal.timeout(4000) });
-      if (r.ok) { t.textContent = 'Hub is back'; setTimeout(() => location.reload(), 600); return; }
+      if (r.ok) { t.textContent = 'Your Maestro is back'; setTimeout(() => location.reload(), 600); return; }
     } catch {}
     setTimeout(poll, 2000);
   };

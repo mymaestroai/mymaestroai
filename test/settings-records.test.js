@@ -408,3 +408,18 @@ test('secret records are screen and dangerous; device records are never apply or
   assert.equal(records.byId('OPT-0752').lead, 'screen');
   assert.equal(records.byId('OPT-0151').lead, 'screen');   // a member's own password: care, still screen
 });
+
+test('overrides retire: true takes a record out; refused with other keys or while another record merges into it; the shipped file keeps the hand edits through overrides', () => {
+  const rec = (id, extra = {}) => ({ id, kind: 'setting', name: id, labels: [], who: 'admin', danger: 'everyday', lead: 'confirm', anchors: [], ...extra });
+  const list = [rec('OPT-0001'), rec('OPT-0002'), rec('OPT-0003')];
+  gen.applyOverrides(list, { 'OPT-0002': { retire: true, reason: 'removed from the code' } });
+  assert.deepEqual(list.map((r) => r.id), ['OPT-0001', 'OPT-0003']);
+  assert.throws(() => gen.applyOverrides([rec('OPT-0001'), rec('OPT-0002')], { 'OPT-0002': { retire: true, name: 'x', reason: 'r' } }), /retire must be true and stand alone/);
+  assert.throws(() => gen.applyOverrides([rec('OPT-0001'), rec('OPT-0002')], { 'OPT-0002': { retire: 'yes', reason: 'r' } }), /retire must be true/);
+  assert.throws(() => gen.applyOverrides([rec('OPT-0001', { mergedInto: 'OPT-0002' }), rec('OPT-0002')], { 'OPT-0002': { retire: true, reason: 'r' } }), /still merge into it/);
+  // the shipped records: the retired switch is gone, the hand-added home-network record and the Local workers record are there
+  assert.equal(records.byId('OPT-0153'), null);
+  assert.ok(records.byId('OPT-1096') && records.byId('OPT-1096').leadAgentAccess === true);
+  const local = records.byId('OPT-1097');
+  assert.ok(local && local.storedAs === 'settings.workersAtOnce.local' && local.anchors.some((a) => a.selector === '[data-setting="OPT-1097"]'));
+});

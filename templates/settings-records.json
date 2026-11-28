@@ -1,5 +1,5 @@
 {
-  "version": "108cb3271e02104cc5d2cb585ca4e953a95860b9",
+  "version": "9d06639ce6fc010e4d4f50372c2739db6669379e",
   "records": [
     {
       "id": "OPT-0001",
@@ -1639,42 +1639,6 @@
       "storedAs": "agents[].sandbox",
       "anchors": [],
       "facts": "Values inherit / off / container lib/agents.js:270; defaults member container, admin off lib/sandbox.js:37, resolved lib/sandbox.js:79-90. Turning it off is on the dangerous list (audit). Box made on the agent's next turn, so no restart. Docker and image requirement from the audit help text; not re-checked here.",
-      "leadAgentAccess": true
-    },
-    {
-      "id": "OPT-1096",
-      "kind": "setting",
-      "name": "May connect to machines on the home network",
-      "labels": [
-        "May connect to machines on the home network",
-        "Home network"
-      ],
-      "what": "Lets this agent run commands that connect to other machines on your home network, such as ssh, scp, sftp and rsync to a robot, a computer or a device in your house. Only private addresses count: your home network, link-local addresses and your Tailscale network. Anything on the internet stays refused.",
-      "when": "Turn it on for an agent whose job is to work on another machine in your house, for example one that runs commands on a robot. Leave it off for every other agent.",
-      "risk": "The agent can reach other devices on your network and run commands on any of them it can sign in to. It does not change what the agent may read or write on this computer, and an agent in a box keeps the network its box has.",
-      "def": "Default: off. We recommend turning it on only for the agent that needs it.",
-      "restart": false,
-      "danger": "dangerous",
-      "who": "admin",
-      "lead": "confirm",
-      "words": [
-        "home network",
-        "local network",
-        "lan",
-        "ssh",
-        "scp",
-        "rsync",
-        "ssh to robot",
-        "robot",
-        "other machines",
-        "devices",
-        "connect"
-      ],
-      "scope": "per-agent",
-      "home": "Agent card > Access",
-      "storedAs": "agents[].localNetwork",
-      "anchors": [],
-      "facts": "Stored agents[].localNetwork (true or absent) lib/agents.js updateAgentField; read by lib/tool-policy.js policyFor (never for the member or wallet role); homeNetworkConnect lifts only the ssh/scp/sftp/rsync send patterns when every remote target is a home-network address (isHomeNetworkHost: private, link-local, loopback, 100.64/10, fc00::/7, fe80::/10, *.ts.net, .local or single-label names that resolve only to those). Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). No restart.",
       "leadAgentAccess": true
     },
     {
@@ -32399,6 +32363,78 @@
         }
       ],
       "facts": "settings.jobMemoryLimitGb read by lib/mem-limit.js limitBytes (auto 25% of RAM, 4-64 GB); MemoryMax + MemorySwapMax=0 on job scopes lib/jobs.js and on agents' command scopes lib/scope-wrap.js; best-effort watchdog without systemd lib/mem-watch.js (ps every 2 s, descendants + process group)."
+    },
+    {
+      "id": "OPT-1096",
+      "kind": "setting",
+      "name": "May connect to machines on the home network",
+      "labels": [
+        "May connect to machines on the home network",
+        "Home network"
+      ],
+      "what": "Lets this agent run commands that connect to other machines on your home network, such as ssh, scp, sftp and rsync to a robot, a computer or a device in your house. Only private addresses count: your home network, link-local addresses and your Tailscale network. Anything on the internet stays refused.",
+      "when": "Turn it on for an agent whose job is to work on another machine in your house, for example one that runs commands on a robot. Leave it off for every other agent.",
+      "risk": "The agent can reach other devices on your network and run commands on any of them it can sign in to. It does not change what the agent may read or write on this computer, and an agent in a box keeps the network its box has.",
+      "def": "Default: off. We recommend turning it on only for the agent that needs it.",
+      "restart": false,
+      "danger": "dangerous",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "home network",
+        "local network",
+        "lan",
+        "ssh",
+        "scp",
+        "rsync",
+        "ssh to robot",
+        "robot",
+        "other machines",
+        "devices",
+        "connect"
+      ],
+      "scope": "per-agent",
+      "home": "Agent card > Access",
+      "storedAs": "agents[].localNetwork",
+      "anchors": [],
+      "facts": "Stored agents[].localNetwork (true or absent) lib/agents.js updateAgentField; read by lib/tool-policy.js policyFor (never for the member or wallet role); homeNetworkConnect lifts only the ssh/scp/sftp/rsync send patterns when every remote target is a home-network address (isHomeNetworkHost: private, link-local, loopback, 100.64/10, fc00::/7, fe80::/10, *.ts.net, .local or single-label names that resolve only to those). Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). No restart.",
+      "leadAgentAccess": true
+    },
+    {
+      "id": "OPT-1097",
+      "kind": "setting",
+      "name": "Local models jobs at once",
+      "labels": [
+        "Local"
+      ],
+      "what": "Most jobs that may run at the same time on the AI models your Maestro runs on this computer through its own model server.",
+      "when": "Raise it only if your computer is strong enough to run more than one at a time. Lower it if answers slow down or the computer struggles.",
+      "risk": "Too many at once can slow or freeze your computer. There is no per-use charge.",
+      "def": "Default: 2. We recommend leaving it.",
+      "restart": false,
+      "danger": "everyday",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "parallel",
+        "at once",
+        "concurrency",
+        "local",
+        "local models",
+        "limit",
+        "simultaneous",
+        "computer"
+      ],
+      "scope": "install",
+      "home": "Settings > Agents and teams > More",
+      "storedAs": "settings.workersAtOnce.local",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "[data-setting=\"OPT-1097\"]"
+        }
+      ],
+      "facts": "No DEFAULT_CAPS entry for local, so DEFAULT_CAPS.default (2) applies lib/provider-pacing.js:19-21; 1..32 (resolveCaps); the provider of a local/... model is local (temporal-workers providerOf)."
     }
   ]
 }
