@@ -272,18 +272,18 @@ test('wait 0: no card at all, the quick run at once', async () => {
   assert.equal(O.asked.length, 0);
 });
 
-test('a typed answer approves only its question at quick level; a Skip and an explicit No never start a run', async () => {
+test('a typed answer that does not agree approves nothing; a Skip and an explicit No never start a run', async () => {
   const T = load({ askAnswer: 'maybe later' });
   T.turn('sam-agent');
-  const typedOf = (t) => `The person answered in their own words instead of choosing: "${t}". Read it as their answer. If it agrees to the research, call deep_research with action "start" (it is approved for this question in this turn, quick level) and follow their words as instructions. If it does not, do not start it and act on their words. Do not offer research again for this question in this turn.`;
+  const typedOf = (t) => `The person answered in their own words instead of choosing: ${JSON.stringify(t)}. Read it as their answer. Act on their words; no research run is approved for it. Do not offer research again for this question in this turn.`;
   assert.equal(await T.call('sam-agent', { action: 'offer', question: 'Q?' }), typedOf('maybe later'));
   // a second offer of the same question in the same turn returns the typed text again, and no card is shown
   assert.equal(await T.call('sam-agent', { action: 'offer', question: ' q? ' }), typedOf('maybe later'));
   assert.equal(T.asked.length, 1);
-  // the typed question may start at quick level (instructions = the typed text); another question was not approved
+  // "maybe later" does not agree: no start of that question, and none of another
   assert.match(await T.call('sam-agent', { action: 'start', question: 'Q3?', sub_questions: SUBS, level: 'quick' }), /^Ask first/);
-  assert.match(await T.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS, level: 'quick' }), /^Started/);
-  assert.equal(T.started.length, 1);
+  assert.match(await T.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS, level: 'quick' }), /^Ask first/);
+  assert.equal(T.started.length, 0);
   // another question in the same turn asks as usual
   await T.call('sam-agent', { action: 'offer', question: 'Q2?' });
   assert.equal(T.asked.length, 2);
@@ -295,24 +295,36 @@ test('a typed answer approves only its question at quick level; a Skip and an ex
   N.turn('sam-agent');
   assert.equal(await N.call('sam-agent', { action: 'offer', question: 'Q?' }), 'The person said no to deep research this time. Answer normally now.');
   assert.match(await N.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS }), /^Ask first/);
-  assert.equal(T.started.length, 1, 'only the typed question started');
+  assert.equal(T.started.length, 0, 'a typed answer that does not agree started nothing');
   assert.equal(S.started.length + N.started.length, 0);
   assert.equal(N.ctx.capsToday().today.install, 0);
 });
 
-test('a typed yes with instructions is a typed answer: quick level, the typed text reaches the offer text and the start, nothing stored', async () => {
+test('a typed yes with instructions is a typed answer: a quick start only, the typed text reaches the offer text and the start, nothing stored', async () => {
   const typed = 'Yes, for 24 hours, use lower-cost workers';
   const L = load({ askAnswer: typed });
   L.turn('sam-agent');
   const text = await L.call('sam-agent', { action: 'offer', question: 'Q?', recommend: 'thorough' });
   assert.match(text, new RegExp('^The person answered in their own words instead of choosing: "' + typed + '"\\.'));
-  assert.match(text, /quick level/);
+  assert.match(text, /a quick run of this question is approved in this turn/);
   assert.doesNotMatch(text, /thorough/);
+  assert.doesNotMatch(await L.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS, level: 'thorough' }), /^Started/, 'thorough is refused');
+  assert.equal(L.started.length, 0);
   assert.match(await L.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS, level: 'quick' }), /^Started/);
   assert.equal(L.started[0].level, 'quick');
   assert.equal(L.started[0].startedBy, 'person');
   assert.equal(L.started[0].instructions, typed);
   assert.equal(L.prefs.choiceOf('u_sam'), 'ask', 'a typed yes is never stored as always');
+  // the approval was used by the start: offering the same question again says no run is approved
+  assert.match(await L.call('sam-agent', { action: 'offer', question: 'Q?' }), /no research run is approved/);
+  // a question is not an agreement, at either level
+  for (const q of ['How much would a thorough run cost?', 'how much would a thorough run cost']) {
+    const C = load({ askAnswer: q });
+    C.turn('sam-agent');
+    assert.match(await C.call('sam-agent', { action: 'offer', question: 'Q?' }), /no research run is approved/);
+    for (const level of ['thorough', 'quick']) assert.doesNotMatch(await C.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS, level }), /^Started/, q + ' ' + level);
+    assert.equal(C.started.length, 0, q);
+  }
   // a plain yes carries no instructions
   const P = load({ askAnswer: 'Yes' });
   P.turn('sam-agent');

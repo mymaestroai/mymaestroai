@@ -195,7 +195,7 @@ test('the tool is on both tool lists, the guidance on every route, the person on
 });
 
 // ── review r1: approvals, the person of a typed turn, the card's answerer, the reminder on hub turns ──
-test('review r1: "No thanks" never approves a start; a typed answer approves only that question at quick level; a later offer ends an earlier yes; the question must match', async () => {
+test('review r1: "No thanks" never approves a start; a typed answer approves only a quick start of that question, and only when it agrees; a later offer ends an earlier yes; the question must match', async () => {
   const subs = ['a', 'b'];
   const T = load({ askAnswer: 'No thanks' });
   T.turn('sam-agent');
@@ -204,13 +204,29 @@ test('review r1: "No thanks" never approves a start; a typed answer approves onl
   const M = load({ askAnswer: 'maybe later' });
   M.turn('sam-agent');
   assert.match(await M.ctx.run('sam-agent', M.live, { action: 'offer', question: 'Q?' }), /^The person answered in their own words instead of choosing: "maybe later"/);
-  // a typed answer approves a start for that question, at quick level only
-  assert.doesNotMatch(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'thorough' }), /^Started/, 'thorough is refused');
+  // "maybe later" does not agree: no start of that question, at any level
+  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'offer', question: 'Q?' }), /no research run is approved/);
+  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'quick' }), /^Ask first/);
+  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'thorough' }), /^Ask first/);
   assert.equal(M.started.length, 0);
-  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Other question?', sub_questions: subs, level: 'quick' }), /^Ask first/, 'another question');
-  assert.match(await M.ctx.run('sam-agent', M.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'quick' }), /^Started/);
-  assert.equal(M.started.length, 1);
-  assert.equal(M.started[0].startedBy, 'person');
+  // a question is not an agreement: nothing starts at either level
+  for (const q of ['How much would a thorough run cost?', 'how much would a thorough run cost']) {
+    const C = load({ askAnswer: q });
+    C.turn('sam-agent');
+    await C.ctx.run('sam-agent', C.live, { action: 'offer', question: 'Q?' });
+    for (const level of ['thorough', 'quick']) assert.doesNotMatch(await C.ctx.run('sam-agent', C.live, { action: 'start', question: 'Q?', sub_questions: subs, level }), /^Started/, q + ' ' + level);
+    assert.equal(C.started.length, 0, q);
+  }
+  // an agreeing typed answer approves only that question, at quick level
+  const Y = load({ askAnswer: 'Yes, for 24 hours, use lower-cost workers' });
+  Y.turn('sam-agent');
+  assert.match(await Y.ctx.run('sam-agent', Y.live, { action: 'offer', question: 'Q?', recommend: 'thorough' }), /a quick run of this question is approved in this turn/);
+  assert.doesNotMatch(await Y.ctx.run('sam-agent', Y.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'thorough' }), /^Started/, 'thorough is refused');
+  assert.equal(Y.started.length, 0);
+  assert.match(await Y.ctx.run('sam-agent', Y.live, { action: 'start', question: 'Other question?', sub_questions: subs, level: 'quick' }), /^Ask first/, 'another question');
+  assert.match(await Y.ctx.run('sam-agent', Y.live, { action: 'start', question: 'Q?', sub_questions: subs, level: 'quick' }), /^Started/);
+  assert.equal(Y.started.length, 1);
+  assert.equal(Y.started[0].startedBy, 'person');
   // a yes, then a second offer answered No: the earlier yes no longer counts
   const L = load({ askAnswer: 'Yes' });
   L.turn('sam-agent');
