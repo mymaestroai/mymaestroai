@@ -62,7 +62,8 @@ test('phone history draws an interjection as the person\'s bubble followed by th
   const mob = read('mobile.js');
   const entry = fnSource(mob, 'renderEntry');
   assert.ok(entry.includes('const ij = interjectionView(m);'));
-  assert.ok(entry.includes('setBubbleTime(addUserBubble(ij ? ij.text : m.content, savedImageUrls(m.images)), time);'), 'the words only, no prefix (and the saved pictures)');
+  // tidy-followups-2: the bubble is kept in a variable so a held outside message can get the neutral 'msg-outside' class (same call, same words)
+  assert.ok(entry.includes('const bubble = addUserBubble(ij ? ij.text : m.content, savedImageUrls(m.images));') && entry.includes('setBubbleTime(bubble, time);'), 'the words only, no prefix (and the saved pictures)');
   // tidy-followups: a held outside message (transport 'after-compression') gets the small operator label instead of the interjection note
   assert.ok(entry.includes("if (ij && !held) addNote(ij.emergency ? '🚨 emergency interjection' : '⤵ interjection').classList.add('interject')"), 'the note style of the live send');
   assert.ok(mob.includes("const noteEl = addNote('⤵ delivering mid-turn…');") && mob.includes("noteEl.classList.add('interject');"), 'the live send\'s note is the same style');

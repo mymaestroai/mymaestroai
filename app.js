@@ -10943,6 +10943,7 @@
               if (msg.role === 'assistant' && Array.isArray(msg.activity) && msg.activity.length) paintSavedActivity(hid, msg);
               if (msg.role === 'assistant' && typeof msg.reasoning === 'string' && msg.reasoning) setReasoning(hid, msg.reasoning, { total: Number(msg.reasoningChars) });
               setMessageTime(document.getElementById(hid), times[i]);
+              if (heldView) document.getElementById(hid)?.classList.add('message-outside');   // an outside message is not drawn as the person's own
               if (msg.role === 'assistant' && msg.claudeSignin === true) {   // "Claude is signed out": the same notice as the live one; "Send my message again" only on the chat's newest reply
                 let again = null;
                 if (history.findLastIndex(m => m && m.role === 'assistant' && !m.ask && !m.inProgress) === i) {
@@ -13412,7 +13413,7 @@
       const chat = findSoloChat(ev.agent);
       if (!chat) return;
       const who = chat.display || capName(ev.agent);
-      chat.compactionStartedAt = Date.now();   // messages held from here on are drawn when the tidying ends (compactionDrawHeld)
+      chat.compactionServerStart = typeof ev.startedAt === 'string' ? Date.parse(ev.startedAt) : NaN;   // the hub's own clock at the start (older hubs send none): only compared with the hub's saved times
       chat.compactionNotice = appendSystemNotice(chat.id, `⚙ ${who} is tidying its memory…`, 'working');
       if (chat.compactionNotice) chat.compactionNotice.dataset.compaction = 'run';   // marks the start banner so the end can find it again
       if (chat.compaction) { chat.compaction.running = true; renderCompactionLine(chat.id, chat.compaction); }
@@ -13433,10 +13434,11 @@
       const mine = chat.compactionNotice && chat.compactionNotice.isConnected ? chat.compactionNotice : null;
       if (box) for (const el of Array.from(box.querySelectorAll('[data-compaction="run"]'))) if (el !== mine) el.remove();
       chat.compactionNotice = null;
-      if (!mine) { appendSystemNotice(chat.id, text, variant); return; }
+      if (!mine) { chat.compactionDone = appendSystemNotice(chat.id, text, variant) || null; return; }
       mine.textContent = text;
       mine.className = `system-notice notice-${variant}`;
       delete mine.dataset.compaction;
+      chat.compactionDone = mine;   // the settled line: a held outside message is drawn right after it (compactionDrawHeld)
     }
     function onCompactionEnd(ev) {
       const chat = findSoloChat(ev.agent);
@@ -13457,20 +13459,27 @@
         if (!r.ok) return;
         list = (await r.json()).history || [];
       } catch { return; }
-      const since = chat.compactionStartedAt || Date.now() - 30 * 60 * 1000;
+      // Which entries are new is decided by the held message's id (heldDrawn holds the ones the history drew already). The only time compared is
+      // the hub's saved time with the hub's own start time (compaction_start's startedAt), never this browser's clock.
+      const hubStart = chat.compactionServerStart;
+      let at = chat.compactionDone && chat.compactionDone.isConnected ? chat.compactionDone : null;   // "✓ Memory tidied": each held message goes after it, in arrival order
       for (const m of list) {
         const held = interjectionHeld(m);
         const id = held && m.interjection.id ? String(m.interjection.id) : '';
-        if (!id || !(Date.parse(m.ts) >= since - 2000)) continue;
+        if (!id || (Number.isFinite(hubStart) && Date.parse(m.ts) < hubStart - 2000)) continue;
         if (!chats[chat.id]) return;   // closed meanwhile
         const seen = chat.heldDrawn || (chat.heldDrawn = new Set());
         if (seen.has(id)) continue;
         seen.add(id);
-        appendSystemNotice(chat.id, heldInterjectionNotice(held, m.ts));
+        const note = appendSystemNotice(chat.id, heldInterjectionNotice(held, m.ts));
         chat.messages.push({ role: 'user', content: m.content });
         const hid = appendMessage(chat.id, 'user', held.text);
-        setMessageTime(document.getElementById(hid), msgTimeLabel(Date.parse(m.ts) || Date.now()));
+        const bubble = document.getElementById(hid);
+        setMessageTime(bubble, (Number.isFinite(Date.parse(m.ts)) ? msgTimeLabel(Date.parse(m.ts)) : ''));
+        if (bubble) bubble.classList.add('message-outside');   // an outside message is not drawn as the person's own
+        if (at) for (const el of [note, bubble]) if (el) { at.after(el); at = el; }   // the line is not in the chat (closed and reopened): the end of the chat, as before
       }
+      chat.compactionDone = null;
     }
 
     // ── The update bar: the hub updates a client by itself ("hub_update" on the event stream) ──
@@ -20537,7 +20546,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       for (let i = 0; i < history.length; i++) {
         const m = history[i] || {};
         const t = m.inProgress ? NaN : Date.parse(m.ts);   // the running turn's reply so far: not finished, no line
-        lines.push(Number.isFinite(t) ? msgTimeLabel(t, now, locale, zone) : '');
+        lines.push(Number.isFinite(t) ? msgTimeLabel(m.role === 'user' && Number.isFinite(Date.parse(m.sentAt)) ? Date.parse(m.sentAt) : t, now, locale, zone) : '');   // a message that waited its turn shows when it was sent
         if (m.role === 'user' && !m.ask && !m.interjection) { start = t; last = -1; continue; }   // the next turn
         if (m.role !== 'assistant' || m.ask || typeof m.content !== 'string') continue;
         if (last >= 0 && m.base > 0 && m.base === joined) {

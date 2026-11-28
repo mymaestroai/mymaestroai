@@ -1242,6 +1242,9 @@
       border-radius: 0;
       font-weight: 500;
     }
+    /* A held outside (API / mail-watcher) message: no blue bar, muted, not the person's own */
+    .message.user.message-outside { background: var(--bg-card); border-left: 3px solid var(--border); color: var(--text-dim); font-weight: 400; }
+    .message.user.message-outside::before { content: none; }
     .message.user::before {
       content: '▸ ';
       color: var(--accent);

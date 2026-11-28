@@ -122,10 +122,11 @@ test('1: desktop and phone pages carry the same helpers as the lib, and draw the
   assert.match(mob, /info && info\.tidy === true && card\) card\.wrap\.classList\.add\('chat-view-hidden'\)/);
 });
 
+// tidy-followups-2: the check needs a reply after the prompt ({ replied: true }); a lone prompt is hidden (see tidy-followups-2.test.js)
 test('1: Simple labels the tidying prompt "✓ Memory tidied" (every variant), and still hides the resume prompt', () => {
-  assert.deepStrictEqual(simple.autoNote(TIDY), { label: '✓ Memory tidied' });
-  assert.deepStrictEqual(simple.autoNote('[Context compression, part 1 of 3, from the hub] slice'), { label: '✓ Memory tidied' });
-  assert.deepStrictEqual(simple.autoNote('[Context compression, final step, from the hub] brief'), { label: '✓ Memory tidied' });
+  assert.deepStrictEqual(simple.autoNote(TIDY, { replied: true }), { label: '✓ Memory tidied' });
+  assert.deepStrictEqual(simple.autoNote('[Context compression, part 1 of 3, from the hub] slice', { replied: true }), { label: '✓ Memory tidied' });
+  assert.deepStrictEqual(simple.autoNote('[Context compression, final step, from the hub] brief', { replied: true }), { label: '✓ Memory tidied' });
   assert.deepStrictEqual(simple.autoNote(RESUME), { label: null, hide: true });
   assert.equal(simple.autoNote('compress my notes please'), null);
 });
@@ -241,7 +242,7 @@ test('5: the start banner reads "is tidying its memory…" for every mode (deskt
     }],
     ['phone', () => {
       const texts = [];
-      const { onCompactionStart } = load(mob, ['onCompactionStart'], { chatOpenFor: () => true, addNote: (t) => { texts.push(t); return { dataset: {} }; }, displayName: (n) => n, scrollChat() {}, compactionStartedAt: new Map() });
+      const { onCompactionStart } = load(mob, ['onCompactionStart'], { chatOpenFor: () => true, addNote: (t) => { texts.push(t); return { dataset: {} }; }, displayName: (n) => n, scrollChat() {}, compactionServerStart: new Map() });
       return { start: onCompactionStart, texts };
     }],
   ]) {

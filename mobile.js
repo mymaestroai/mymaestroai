@@ -7947,7 +7947,7 @@ function msgTimeLines(history, now = Date.now(), locale = [], zone = msgTimeZone
   for (let i = 0; i < history.length; i++) {
     const m = history[i] || {};
     const t = m.inProgress ? NaN : Date.parse(m.ts);   // the running turn's reply so far: not finished, no line
-    lines.push(Number.isFinite(t) ? msgTimeLabel(t, now, locale, zone) : '');
+    lines.push(Number.isFinite(t) ? msgTimeLabel(m.role === 'user' && Number.isFinite(Date.parse(m.sentAt)) ? Date.parse(m.sentAt) : t, now, locale, zone) : '');   // a message that waited its turn shows when it was sent
     if (m.role === 'user' && !m.ask && !m.interjection) { start = t; last = -1; continue; }   // the next turn
     if (m.role !== 'assistant' || m.ask || typeof m.content !== 'string') continue;
     if (last >= 0 && m.base > 0 && m.base === joined) {
@@ -8427,7 +8427,9 @@ function renderEntry(m, time = '') {
     const ij = interjectionView(m);   // an interjection: the person's words, then the note the live send shows
     const held = interjectionHeld(m);   // an outside message held while the agent tidied its memory: a plain user message under a small label, no "⤵ interjection"
     if (held) { addNote(heldInterjectionNote(held, m.ts)); if (m.interjection.id) heldDrawn.add(`${current}|${m.interjection.id}`); }
-    setBubbleTime(addUserBubble(ij ? ij.text : m.content, savedImageUrls(m.images)), time);   // the pictures the line was sent with come back as bubble images
+    const bubble = addUserBubble(ij ? ij.text : m.content, savedImageUrls(m.images));
+    if (held) bubble.classList.add('msg-outside');   // an outside message is not drawn as the person's own
+    setBubbleTime(bubble, time);   // the pictures the line was sent with come back as bubble images
     if (ij && !held) addNote(ij.emergency ? '🚨 emergency interjection' : '⤵ interjection').classList.add('interject');
     if (ij && !held && typeof simpleOn === 'function' && simpleOn()) { const ijNote = bubbleHost().lastElementChild; if (ijNote && ijNote.classList.contains('interject')) ijNote.classList.add('simple-auto-hide'); }   // Simple: a saved interjection is an ordinary user bubble, no note
   } else if (m.role === 'assistant') {
@@ -15629,7 +15631,8 @@ const COMPACTION_MODE_LABEL = { off: 'off', dry: 'notes only', on: 'on', assiste
 function compactionModeLabel(mode) { return COMPACTION_MODE_LABEL[mode] || String(mode || 'off'); }
 let compactionNote = null;   // the notice line of the compression in progress, updated in place
 const heldDrawn = new Set();   // "<agent>|<interjection id>" of the held outside messages already drawn (from history or live)
-const compactionStartedAt = new Map();   // agent -> when this page saw its tidying start
+const compactionServerStart = new Map();   // agent -> the hub's own clock at its tidying's start (compaction_start's startedAt), only compared with the hub's saved times
+const compactionDone = new Map();   // agent -> the settled "✓ Memory tidied" line: held outside messages are drawn right after it
 // The small label above an outside (API / mail-watcher) message held while the agent tidied its memory: "⚡ sent from outside this chat — Sat, Nov 28, 1:12 PM".
 function heldInterjectionNote(view, ts) {
   const t = timeLabel(ts);
@@ -15644,21 +15647,29 @@ async function compactionDrawHeld(agent) {
     if (!r.ok) return;
     list = (await r.json()).history || [];
   } catch { return; }
-  const since = compactionStartedAt.get(agent) || Date.now() - 30 * 60 * 1000;
+  // Which entries are new is decided by the held message's key (heldDrawn holds the ones the history drew already). The only time compared is
+  // the hub's saved time with the hub's own start time (compaction_start's startedAt), never this phone's clock.
+  const hubStart = compactionServerStart.get(agent);
+  const line = compactionDone.get(agent);
+  compactionDone.delete(agent);
+  let at = line && line.isConnected ? line : null;   // "✓ Memory tidied": each held message goes after it, in arrival order
   for (const m of list) {
     const held = interjectionHeld(m);
     const key = held && m.interjection.id ? `${agent}|${m.interjection.id}` : '';
-    if (!key || !(Date.parse(m.ts) >= since - 2000) || heldDrawn.has(key)) continue;
+    if (!key || (Number.isFinite(hubStart) && Date.parse(m.ts) < hubStart - 2000) || heldDrawn.has(key)) continue;
     if (!chatOpenFor(agent)) return;
     heldDrawn.add(key);
-    addNote(heldInterjectionNote(held, m.ts));
-    setBubbleTime(addUserBubble(held.text, savedImageUrls(m.images)), msgTimeLabel(Date.parse(m.ts) || Date.now()));
+    const note = addNote(heldInterjectionNote(held, m.ts));
+    const bubble = addUserBubble(held.text, savedImageUrls(m.images));
+    setBubbleTime(bubble, (Number.isFinite(Date.parse(m.ts)) ? msgTimeLabel(Date.parse(m.ts)) : ''));
+    bubble.classList.add('msg-outside');   // an outside message is not drawn as the person's own
+    if (at) for (const el of [note, bubble]) if (el) { at.after(el); at = el; }   // the line is not in the chat (closed and reopened): the end of the chat, as before
   }
   scrollChat();
 }
 function onCompactionStart(ev) {
   if (!ev || !chatOpenFor(ev.agent)) return;
-  compactionStartedAt.set(ev.agent, Date.now());
+  compactionServerStart.set(ev.agent, typeof ev.startedAt === 'string' ? Date.parse(ev.startedAt) : NaN);   // the hub's clock (older hubs send none)
   compactionNote = addNote(`⚙ ${displayName(ev.agent)} is tidying its memory…`);
   compactionNote.dataset.agent = ev.agent;
   compactionNote.dataset.compaction = 'run';   // marks the start banner so the end can find it again
@@ -15678,9 +15689,10 @@ function settleCompactionNote(agent, text) {
   const mine = compactionNote && compactionNote.isConnected && compactionNote.dataset.agent === agent ? compactionNote : null;
   for (const el of Array.from(bubbleHost().querySelectorAll('[data-compaction="run"]'))) if (el !== mine && el.dataset.agent === agent) el.remove();
   compactionNote = null;
-  if (!mine) { addNote(text); return; }
+  if (!mine) { compactionDone.set(agent, addNote(text)); return; }
   mine.textContent = text;
   delete mine.dataset.compaction;
+  compactionDone.set(agent, mine);   // the settled line: a held outside message is drawn right after it (compactionDrawHeld)
 }
 function onCompactionEnd(ev) {
   if (!ev || !chatOpenFor(ev.agent)) return;
