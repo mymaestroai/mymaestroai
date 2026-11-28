@@ -1783,9 +1783,11 @@ function paintPlan() {
 // shared by every chat: a change only repaints it while that agent's chat is still the one open.
 // A choice takes its place in the line when it is made (reserveModelChange), not when the sheet's model test and list
 // update have finished, so a later choice always wins.
-const modelChanges = {};   // agent -> { seq, chain }
+// q.pending counts the changes queued and not yet settled (success or failure) and q.target is the latest one queued: a send
+// made meanwhile waits for them (waitForModelChange), so it runs on the model the person just picked, not the old one.
+const modelChanges = {};   // agent -> { seq, chain, pending, target }
 function reserveModelChange(name) {
-  const q = modelChanges[name] || (modelChanges[name] = { seq: 0, chain: Promise.resolve() });
+  const q = modelChanges[name] || (modelChanges[name] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null });
   const seq = ++q.seq;
   return { q, stale: () => seq !== q.seq };
 }
@@ -1793,9 +1795,16 @@ function queueModelChange(name, choice, opts = {}, slot = null) {
   if (!name || !choice) return Promise.resolve(false);
   const s = slot || reserveModelChange(name);
   if (s.stale()) return Promise.resolve(false);
-  const run = s.q.chain.then(() => applyModelChange(name, choice, opts, s.stale));
+  s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice;
+  const run = s.q.chain.then(() => applyModelChange(name, choice, opts, s.stale)).finally(() => { s.q.pending--; });
   s.q.chain = run.catch(() => {});
   return run;
+}
+function modelChangePending(name) { const q = modelChanges[name]; return !!(q && q.pending > 0); }
+// Resolves once no change for the agent is queued or running (a change queued meanwhile is waited for too); never rejects.
+async function modelChangeSettled(name) {
+  const q = modelChanges[name];
+  while (q && q.pending > 0) { try { await q.chain; } catch { /* the chain never rejects */ } }
 }
 async function setAgentAuto(name, on) {   // the agent's Auto setting, as the agent settings page sets it (admins only)
   const r = await api(`/api/agents/${encodeURIComponent(name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoModel: on }) });
@@ -10705,6 +10714,36 @@ async function waitForPreparingImages() {
   if (!done) { toast('A picture took too long to prepare and was left out. Attach it again, or press Send to send without it.'); return false; }
   return true;
 }
+// A model change for this agent is still being tested or saved (the picker shows the new model already): the send waits until the
+// hub has it, so the message runs on that model. Same lock as the picture wait; a chat switch lets go at once (the caller sees draftGen).
+// After the wait the send goes on whatever model the hub now has (a refused or declined change leaves the old one).
+async function waitForModelChange(agent) {
+  if (!modelChangePending(agent)) return true;
+  const box = $('msg-input');
+  const btn = $('send-btn');
+  const boxWas = box ? box.readOnly : false;
+  const btnWas = btn ? btn.disabled : false;
+  const target = (modelChanges[agent] || {}).target;
+  const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
+  const note = `Switching ${displayName(agent)} to ${short}… your message goes as soon as the switch is saved.`;
+  let switched = false;
+  try {
+    sendWaiting = true;
+    toast(note, 120000);
+    if (box) box.readOnly = true;
+    if (btn) btn.disabled = true;
+    const away = new Promise(res => { releaseSendWait = () => { switched = true; res(); }; });
+    await Promise.race([modelChangeSettled(agent), away]);
+  } finally {
+    releaseSendWait = null;
+    sendWaiting = false;
+    if (box) box.readOnly = boxWas;
+    if (btn) btn.disabled = btnWas;
+    const t = $('toast');
+    if (t && t.textContent === note) { clearTimeout(toast.timer); t.classList.remove('on'); }   // a notice the change showed meanwhile stays
+  }
+  return !switched;   // false: the caller says "Not sent: you switched chats."
+}
 
 function addImageFile(file) {
   // A message is waiting for its pictures: a picture added now would go with it or with the next one depending on how fast it
@@ -13913,6 +13952,12 @@ async function sendMessage(fallback) {
   if (!fallback && imagesPreparing.size) {   // a picture attached a moment ago is part of this send
     const gen = draftGen;   // this send belongs to the draft it started in
     const ready = await waitForPreparingImages();
+    if (draftGen !== gen) { toast('Not sent: you switched chats.'); return; }   // checked first: a switch also ends the wait early
+    if (!ready) return;
+  }
+  if (!fallback && modelChangePending(agent)) {   // a model just picked for this agent is still being tested or saved: the message goes on it
+    const gen = draftGen;   // this send belongs to the draft it started in
+    const ready = await waitForModelChange(agent);
     if (draftGen !== gen) { toast('Not sent: you switched chats.'); return; }   // checked first: a switch also ends the wait early
     if (!ready) return;
   }

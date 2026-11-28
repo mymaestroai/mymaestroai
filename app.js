@@ -10559,9 +10559,11 @@
     // runs against the hub's actual state, so the agent always ends on the last thing chosen.
     // A choice takes its place in the line when it is made (reserveModelChange), not when its own preparation (the
     // OpenRouter window's model test and list update) has finished, so a later choice always wins.
-    const modelChanges = {};   // agent -> { seq, chain }
+    // q.pending counts the changes queued and not yet settled (success or failure) and q.target is the latest one queued: a send
+    // made meanwhile waits for them (waitForModelChange), so it runs on the model the person just picked, not the old one.
+    const modelChanges = {};   // agent -> { seq, chain, pending, target }
     function reserveModelChange(agent) {
-      const q = modelChanges[agent] || (modelChanges[agent] = { seq: 0, chain: Promise.resolve() });
+      const q = modelChanges[agent] || (modelChanges[agent] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null });
       const seq = ++q.seq;
       return { q, stale: () => seq !== q.seq };
     }
@@ -10570,9 +10572,16 @@
       if (!chat || !choice) return Promise.resolve(false);
       const s = slot || reserveModelChange(chat.agent);
       if (s.stale()) return Promise.resolve(false);
-      const run = s.q.chain.then(() => applyModelChange(chatId, chat, choice, opts, s.stale));
+      s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice;
+      const run = s.q.chain.then(() => applyModelChange(chatId, chat, choice, opts, s.stale)).finally(() => { s.q.pending--; });
       s.q.chain = run.catch(() => {});
       return run;
+    }
+    function modelChangePending(agent) { const q = modelChanges[agent]; return !!(q && q.pending > 0); }
+    // Resolves once no change for the agent is queued or running (a change queued meanwhile is waited for too); never rejects.
+    async function modelChangeSettled(agent) {
+      const q = modelChanges[agent];
+      while (q && q.pending > 0) { try { await q.chain; } catch (e) { /* the chain never rejects */ } }
     }
     // One change, against the state the hub confirmed last. Auto (on or off) is an admin's choice: a member can switch an
     // Auto agent's model to one they are allowed, and Auto stays on. Ends by reading the hub's state back, so a step that
@@ -14505,6 +14514,34 @@
       if (!done) { chatFileStatus(chatId, 'A picture took too long to prepare and was left out. Attach it again, or press Send to send without it.', 'error'); return false; }
       return true;
     }
+    // A model change for this chat's agent is still being tested or saved (the picker shows the new model already): the send waits
+    // until the hub has it, so the message runs on that model. Same lock as the picture wait. After the wait the send goes on
+    // whatever model the hub now has (a refused or declined change leaves the old one). Returns false when the chat was closed meanwhile.
+    async function waitForModelChange(chatId) {
+      const chat = chats[chatId];
+      if (!chat || !modelChangePending(chat.agent)) return true;
+      const box = document.getElementById(`input-${chatId}`);
+      const btn = document.getElementById(`send-${chatId}`);
+      const boxWas = box ? box.readOnly : false;
+      const btnWas = btn ? btn.disabled : false;
+      const target = (modelChanges[chat.agent] || {}).target;
+      const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
+      const note = `Switching ${chat.display || chat.agent} to ${short}… your message goes as soon as the switch is saved.`;
+      try {
+        chat.sendWaiting = true;   // one waiting send per composer (sendSoloMessage / sendInterjection check this)
+        chatFileStatus(chatId, note);
+        if (box) box.readOnly = true;
+        if (btn) btn.disabled = true;
+        await modelChangeSettled(chat.agent);
+      } finally {
+        chat.sendWaiting = false;
+        if (box) box.readOnly = boxWas;
+        if (btn) btn.disabled = btnWas;
+      }
+      const st = document.getElementById(`image-preview-${chatId}`)?.querySelector('.chat-file-status');
+      if (st && st.textContent === note) chatFileStatus(chatId, '');   // another notice shown meanwhile stays
+      return chats[chatId] === chat;
+    }
     
     function removeImageFromChat(chatId, index) {
       const chat = chats[chatId];
@@ -15343,6 +15380,7 @@
       const qomTurn = sendOpts && sendOpts.qomTurn ? sendOpts.qomTurn : null;   // a waiting message whose turn began: its request already runs, the message is already drawn
       if (!fallback && !retryCount && !isVoice && chat.sendWaiting) return;   // one waiting send per composer: a second send returns at once
       if (!fallback && !retryCount && !isVoice && chat.imagesPreparing && chat.imagesPreparing.size) { if (!(await waitForPreparingImages(chatId))) { notify(new Error('picture still being prepared')); return; } }   // a picture attached a moment ago is part of this send; on a timeout nothing is sent
+      if (!fallback && !retryCount && !isVoice && !qomTurn && modelChangePending(chat.agent)) { if (!(await waitForModelChange(chatId))) { notify(new Error('chat closed')); return; } }   // a model just picked for this agent is still being tested or saved: the message goes on it
       const content = fallback ? String(fallback.text || '').trim() : input.value.trim();
       const pendingImages = fallback ? [...(fallback.images || [])] : (chat.pendingImages || []);
 

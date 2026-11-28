@@ -23,7 +23,9 @@ function fnSource(src, name) {
 }
 const load = (src, names, ctx = {}) => {
   const c = vm.createContext({
-    btoa: (s) => Buffer.from(s, 'latin1').toString('base64'), TextEncoder, Promise, Set, Array, setTimeout, clearTimeout, ...ctx,
+    btoa: (s) => Buffer.from(s, 'latin1').toString('base64'), TextEncoder, Promise, Set, Array, setTimeout, clearTimeout,
+    modelChangePending: () => false,   // no model change waiting (the sends also wait for one: test/model-switch-send-wait.test.js)
+    ...ctx,
   });
   vm.runInContext(names.map(n => fnSource(src, n)).join('\n') + `\nthis.__fns = { ${names.join(', ')} };`, c);
   return { api: c.__fns, ctx: c };

@@ -20,7 +20,9 @@ function fnSource(src, name) {
   return src.slice(start, i + 1);
 }
 const load = (src, names, ctx) => {
-  const c = vm.createContext({ TextEncoder, TextDecoder, AbortController, Date, Math, JSON, Promise, Map, Set, Array, Number, String, ...ctx });
+  const c = vm.createContext({ TextEncoder, TextDecoder, AbortController, Date, Math, JSON, Promise, Map, Set, Array, Number, String,
+    modelChangePending: () => false,   // no model change waiting (the sends also wait for one: test/model-switch-send-wait.test.js)
+    ...ctx });
   vm.runInContext(names.map(n => fnSource(src, n)).join('\n') + `\nthis.__fns = { ${names.join(', ')} };`, c);
   return { api: c.__fns, ctx: c };
 };
