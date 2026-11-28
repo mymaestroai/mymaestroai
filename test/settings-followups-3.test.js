@@ -30,7 +30,9 @@ test('wrapped rows of the Kinds of agent checkboxes have a row gap', () => {
 });
 
 test('the two-factor reminder bar is hidden while Settings is open, and the class follows the dialog', () => {
-  assert.match(html, /html\.mm-settings-open #mm-2fa-reminder, html\.mm-settings-only #mm-2fa-reminder\s*\{\s*display:\s*none;?\s*\}/);
+  // hidden but keeping its box (layoutBanners still counts its height, so the page does not move); the phone frame drops it
+  assert.match(html, /html\.mm-settings-open #mm-2fa-reminder\s*\{\s*visibility:\s*hidden;\s*pointer-events:\s*none;?\s*\}/);
+  assert.match(html, /html\.mm-settings-only #mm-2fa-reminder\s*\{\s*display:\s*none;?\s*\}/);
   const from = app.indexOf('function syncSettingsOpen(');
   assert.ok(from > 0, 'syncSettingsOpen exists');
   const to = app.indexOf('\n    }\n', from) + 7;

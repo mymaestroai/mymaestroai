@@ -25457,6 +25457,17 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       ownerNotices = next; ownerNoticeSave(); ownerNoticePaint();
     }
     setTimeout(() => { try { ownerNoticeLoadAccount(); } catch { /* the page is not ready; the next event paints */ } }, 0);   // a reload: this account's stored notice comes back once /api/me is known
+    // Another tab of this browser changed this account's list (dismissed, opened a chat, a new entry): follow it. Only this
+    // account's key counts (ownerNoticeKeyNow; none until /api/me says who is signed in); key null is localStorage.clear().
+    // Read-only: it never writes back, so two tabs cannot echo each other.
+    function ownerNoticeOnStorage(ev) {
+      if (!ev || !ownerNoticeKeyNow) return;
+      if (ev.storageArea && ev.storageArea !== localStorage) return;
+      if (ev.key !== null && ev.key !== ownerNoticeKeyNow) return;
+      ownerNotices = ev.key === null ? [] : ownerNoticeParse(ev.newValue);
+      try { ownerNoticePaint(); } catch { /* the page is not ready; the next event paints */ }
+    }
+    window.addEventListener('storage', ownerNoticeOnStorage);
     // ── busy and hub workers helpers (begin) ──
     function busyIsWorker(name, entry) {
       return entry && typeof entry.worker === 'boolean' ? entry.worker : /^tw-/.test(name);
