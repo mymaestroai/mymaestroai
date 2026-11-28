@@ -3872,6 +3872,7 @@
           <button id="workers-btn" class="header-btn workers-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="workers-menu" title="Workers: what is working now, and the history of past workers" onclick="toggleWorkersMenu()"><span class="wb-dot" aria-hidden="true"></span><span class="wb-label"><span class="wb-noun">Workers</span><span class="wb-counts"></span></span> <span class="wb-caret" aria-hidden="true">▾</span></button>
           <div class="workers-menu" id="workers-menu" role="menu" hidden></div>
         </div>
+        <button id="tasks-btn" class="header-btn" title="Tasks: what your Maestro is working on, and for whom" onclick="openTasksPanel()">Tasks</button>
         <button id="files-btn" class="header-btn" title="Files: upload, download and browse the files your agents can read" onclick="openFilesPanel()">📁 Files</button>
         <button id="schedule-btn" class="header-btn" title="Task scheduler: scheduled tasks and background jobs for all agents" onclick="openSchedulePanel()">📅</button>
         <button id="settings-btn" class="header-btn" title="Settings" onclick="openSettings()">⚙️</button>
@@ -3914,6 +3915,7 @@
   <script src="/ui-file-card.js"></script>
   <script src="/ui-agent-dot.js"></script>
   <script src="/ui-hand-off-card.js"></script>
+  <script src="/ui-tasks.js"></script>
   <script src="/ui-claude-signin.js"></script>
   <script src="/ui-code-copy.js"></script>
   <script src="/ui-team-card.js"></script>

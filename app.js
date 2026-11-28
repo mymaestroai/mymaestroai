@@ -498,6 +498,7 @@
           '<div class="sm-h"><h2>Settings</h2><button type="button" class="sm-x" aria-label="Close">✕</button></div>' +
           (me.isAdmin === true ? '<h3 class="sm-gh" id="sm-g-review">For your review</h3>' +
             '<div class="sm-set sm-review"><span class="sm-lab" id="sm-review-line" role="status">Checking…</span><button type="button" class="sm-plain" data-act="review"><div><b>Review</b></div><span aria-hidden="true">›</span></button></div>' : '') +
+          '<div class="sm-set"><button type="button" class="sm-plain" data-act="tasks"><div><b>Tasks</b><span>What your Maestro is working on, and for whom</span></div><span aria-hidden="true">›</span></button></div>' +
           '<h3 class="sm-gh" id="sm-g-you">You and this device</h3>' +
           '<div class="sm-set"><span class="sm-lab">Light or dark</span><div class="sm-seg"><button type="button" data-theme="light">Light</button><button type="button" data-theme="dark">Dark</button><button type="button" data-theme="auto">Match device</button></div><div class="sm-follow" hidden></div></div>' +
           '<div class="sm-set"><span class="sm-lab">Look of the interface</span><div class="sm-style"></div></div>' +
@@ -555,7 +556,8 @@
         }
         const a = e.target.closest('[data-act]');
         if (!a) return;
-        if (a.dataset.act === 'review') { simpleCloseSettings(); openSettingsGroup('review'); }   // Settings at For your review
+        if (a.dataset.act === 'tasks') { simpleCloseSettings(); openTasksPanel(); }   // the same side panel as the Tasks button
+        else if (a.dataset.act === 'review') { simpleCloseSettings(); openSettingsGroup('review'); }   // Settings at For your review
         else if (a.dataset.act === 'money') { simpleCloseSettings(); openSettingsGroup('money'); }   // Settings at Models and money
         else if (a.dataset.act === 'settings') { simpleCloseSettings(); openSettings(); }   // the full Settings dialog, as in Advanced
         else if (a.dataset.act === 'voice') { simpleCloseSettings(); openVoiceSettings(); }   // Settings at the Voice group
@@ -2691,6 +2693,14 @@
           ${ranged ? `<p><small>Recent TASKS.md runs</small></p><table style="width:100%;border-collapse:collapse;font-size:13px">${th(['Fired', 'Agent', 'Task', 'Status'])}<tbody>${mdRuns}</tbody></table>` : ''}</div>`;
       if (!html && !show('jobs')) html = '<p class="sched-more">Every section is switched off: tick one above.</p>';
       return html;
+    }
+    // The Tasks panel (lib/ui-tasks.js): what your Maestro is working on and for whom. Docked on the right like the scheduler;
+    // Esc and Close come from dialogGuard, and the view stops its timers once its panel has left the page.
+    function openTasksPanel() {
+      if (typeof TasksView === 'undefined') return;
+      const overlay = gsModal('<div id="tasks-panel"></div>', { dock: true, title: 'Tasks' });
+      const box = overlay.querySelector('#tasks-panel');
+      if (box) TasksView.open(box);
     }
     async function openSchedulePanel(flash) {
       const dock = { dock: true, title: '📅 Task scheduler' };
@@ -13565,6 +13575,7 @@
       source.addEventListener('provider_ramp', e => { const ev = parse(e); if (ev) upsertPacing(ev, 'ramping'); });
       source.addEventListener('provider_recovered', e => { const ev = parse(e); if (ev && ev.provider) clearPacing(ev.provider); });
       source.addEventListener('background', e => { const ev = parse(e); if (ev) onHubBackground(ev); });
+      source.addEventListener('tasks_changed', e => { parse(e); if (typeof TasksView !== 'undefined') TasksView.onChanged(); });   // the Tasks panel looks again (about a second later)
       source.addEventListener('turn_start', e => { const ev = parse(e); if (ev) onHubTurnStart(ev).catch(err => console.error('[hub-events]', err)); });
       source.addEventListener('turn_delta', e => { const ev = parse(e); if (ev) onHubTurnDelta(ev); });
       source.addEventListener('turn_activity', e => { const ev = parse(e); if (ev) { try { if (ev.agent && chatViewStepsOn(agentSteps[ev.agent] ||= chatViewStepsNew(), ev.turnId, ev.item)) turnStepRepaint(ev.agent); } catch {} onHubTurnActivity(ev); if (ev.item && ev.item.kind === 'worker') scheduleWorkerStatusPoll(); } });

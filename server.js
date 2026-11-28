@@ -2823,6 +2823,20 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 200, { ok: true, handOffs });   // no folderLink: the Files panel has no link that opens a folder
     }
 
+    // Tasks view (lib/tasks-view): the hand-offs people asked for, with the work under each, and other running work. Any signed-in
+    // person (lib/access SESSION_EXACT); the handler filters: an admin sees every person's tasks with the asker, a member only their
+    // own and only agents they may see, names of jobs, workers and scheduled tasks withheld, never another person's words.
+    if (pathname === '/api/tasks' && req.method === 'GET') {
+      try {
+        const tvAgents = await getAgents();
+        const tvAdmin = !!req.hubService || access.isAdmin(req.hubUser);
+        const tvKey = hubAuth.hasUsers() ? (req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : '') : 'owner';
+        const tasksLib = require('./lib/tasks-view');
+        const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(req.hubUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+        return jsonResponse(res, 200, tasksLib.buildTasks({ viewer: { key: tvKey, isAdmin: tvAdmin }, deps }));
+      } catch (e) { return jsonResponse(res, 500, { error: 'could not list tasks' }); }
+    }
+
     // Background work of one agent (lib/background-work): hand-offs it gave, its jobs (named for admins only), its temporary
     // workers, and the next check. Access is the route's (lib/access AGENT_PATH): an admin any agent, a member their own or shared.
     {

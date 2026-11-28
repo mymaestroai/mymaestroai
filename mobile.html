@@ -157,6 +157,11 @@
       min-height: 52px; padding: 4px 8px 4px 12px;
       background: var(--bg-card); border-bottom: 1px solid var(--border); flex-shrink: 0;
     }
+    /* The Tasks screen's header (lib/ui-tasks.js): the topbar look, but not a .topbar, so Simple (which hides every .topbar) still shows its back arrow */
+    .tasks-bar { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 8px; flex: none; border-bottom: 1px solid var(--border); }
+    .tasks-bar h1 { font-family: var(--font-heading); font-size: 17px; font-weight: 600; flex: 1; min-width: 0; margin: 0; }
+    #tasks-body { padding: 8px 12px 24px; overflow-x: hidden; }
+    #tasks-body .tv-name { display: none; }   /* the bar above already says Tasks */
     .topbar h1 { font-family: var(--font-heading); font-size: 17px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* Agents list header: the product name keeps its width; the owner picker gives way first (narrow phones). */
     #agents-head h1 { flex: 0 0 auto; min-width: 0; }
@@ -1823,6 +1828,11 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     </div>
   </section>
 
+  <section id="screen-tasks" class="screen">
+    <div class="tasks-bar"><button class="iconbtn" id="tasks-back" aria-label="Back">&#x2190;</button><h1>Tasks</h1></div>
+    <div class="scroll" id="tasks-body"></div>
+  </section>
+
   <section id="screen-activity" class="screen">
     <div class="topbar"><h1>Activity</h1><button class="iconbtn" id="activity-refresh" aria-label="Refresh">&#x21BB;</button></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
@@ -1871,6 +1881,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div class="menu-group" data-group="tools" role="group" aria-labelledby="menu-gt-tools">
       <div class="menu-group-title" id="menu-gt-tools">Tools</div>
       <a id="menu-activity" href="#activity"><span>&#x26A1; Activity</span><span class="menu-count" id="act-unread"></span></a>
+      <button id="menu-tasks">&#x1F4CB; Tasks</button>
       <button id="menu-workers">&#x1F477; Worker history</button>
       <button id="menu-memory" hidden><span>&#x1F9E0; Memory</span><span class="menu-count" id="menu-memory-count"></span></button>
       <button id="menu-subs" hidden>&#x1F4CA; Subscriptions</button>
@@ -1931,6 +1942,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-file-card.js"></script>
   <script src="/ui-agent-dot.js"></script>
   <script src="/ui-hand-off-card.js"></script>
+  <script src="/ui-tasks.js"></script>
   <script src="/ui-claude-signin.js"></script>
   <script src="/ui-review.js"></script>
   <script src="/ui-code-copy.js"></script>

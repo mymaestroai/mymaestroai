@@ -36,10 +36,10 @@ const TUNING = ['prescan-toggle', 'lazy-tools-toggle', 'sdk-workers-select', 'te
 const MOVED_BUTTONS = ['wallet-btn', 'git-sync-btn', 'restart-hub-btn'];
 const LEFT_THE_MENU = ['comms-btn', 'notify-agent-item', 'advanced-toggle', 'more-advanced', 'more-badge'];
 
-test('header-controls holds only Workers, Files, Scheduler, Settings, Help and Reload (shown in the installed app only): no ⋯ button', () => {
+test('header-controls holds only Workers, Tasks, Files, Scheduler, Settings, Help and Reload (shown in the installed app only): no ⋯ button', () => {
   const header = divBlock(html, '<div class="header-controls">');
   const buttonIds = Array.from(header.matchAll(/<button[^>]*\bid="([^"]+)"/g)).map((m) => m[1]);
-  assert.deepStrictEqual(buttonIds, ['workers-btn', 'files-btn', 'schedule-btn', 'settings-btn', 'help-btn', 'reload-btn']);
+  assert.deepStrictEqual(buttonIds, ['workers-btn', 'tasks-btn', 'files-btn', 'schedule-btn', 'settings-btn', 'help-btn', 'reload-btn']);
   for (const id of [...TUNING, ...MOVED_BUTTONS, ...LEFT_THE_MENU, 'more-btn', 'more-menu', 'more-wrap']) {
     assert.ok(!ids(header).includes(id), `${id} is not in the header`);
   }
