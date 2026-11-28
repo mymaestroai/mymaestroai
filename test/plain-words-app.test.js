@@ -92,23 +92,26 @@ function mhHarness() {
   const document = { getElementById: (id) => id === 'st-mh-list' ? el : id === 'st-mh-state' ? state : null };
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const render = new Function('document', 'esc', 'mhClick', 'stSum', code)(document, esc, () => {}, () => {});
-  return { render, el };
+  return { render, el, state };
 }
 const agentOf = (agent, status) => ({ agent, display: agent, status, items: [{ status, title: 'Notes', detail: 'ok' }] });
 
 test('memory summary: every agent fine is ONE statement, the fold, and the per-agent list stays inside it', () => {
-  const { render, el } = mhHarness();
+  const { render, el, state } = mhHarness();
+  state.textContent = 'Checking every agent…';
   render({ epoch: 'e', gen: 1, checkedAt: Date.now(), counts: {}, agents: [agentOf('anna', 'green'), agentOf('ben', 'green'), agentOf('cy', 'green')] });
-  assert.match(el.innerHTML, /<details class="mh-fine"><summary>Every agent is fine \(3\)<\/summary>/);
+  assert.match(el.innerHTML, /<details class="mh-fine"><summary>Every agent is fine \(3\) · checked [^<]+<\/summary>/);
+  assert.strictEqual(state.textContent, '', 'nothing beside Check now repeats it (no "none need attention")');
   assert.ok(!el.innerHTML.includes('<div class="mh-item">Every agent is fine.</div>'), 'no separate sentence above the fold');
   assert.strictEqual((el.innerHTML.match(/Every agent is fine/g) || []).length, 1, 'the words appear once');
   for (const n of ['anna', 'ben', 'cy']) assert.ok(el.innerHTML.includes(`<b>${n}</b>`), `${n} is still reachable in the list`);
 });
 
 test('memory summary: with a flagged agent the fold counts the rest; with no agents the one sentence stays', () => {
-  const { render, el } = mhHarness();
+  const { render, el, state } = mhHarness();
   render({ epoch: 'e', gen: 1, checkedAt: Date.now(), counts: { red: 1 }, agents: [agentOf('anna', 'red'), agentOf('ben', 'green')] });
   assert.match(el.innerHTML, /<summary>1 agent fine<\/summary>/);
+  assert.match(state.textContent, /^1 needs attention; checked /, 'with a problem the count line stays');
   assert.ok(!el.innerHTML.includes('Every agent is fine'));
   render({ epoch: 'e', gen: 2, checkedAt: Date.now(), counts: {}, agents: [] });
   assert.ok(el.innerHTML.includes('<div class="mh-item">Every agent is fine.</div>') && !el.innerHTML.includes('<details'));

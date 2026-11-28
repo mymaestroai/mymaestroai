@@ -4878,13 +4878,16 @@
         ...(b.items || []).map(x => `<div class="mh-x">${esc(x.name || x.folder)}: ${esc(mhSize(x.bytes))}${x.partial ? ' (still being put away)' : ''}${del(x)}</div>`)] : [])
         .concat(ps.map(p => `<div class="mh-x">The combined archive kept after the split (${esc(p.file)}): ${esc(mhSize(p.bytes))}${del(p)}</div>`));
       // One statement: with every agent fine, the fold itself says so ("Every agent is fine (3)") and the separate sentence is dropped; the per-agent list stays one tap away.
-      const fineLabel = flagged.length ? `${fine.length} agent${fine.length === 1 ? '' : 's'} fine` : `Every agent is fine (${fine.length})`;
+      const c = d.counts || {};
+      const allFine = !flagged.length && !c.red && !c.amber && fine.length > 0;
+      const when = d.checkedAt ? new Date(d.checkedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      const fineLabel = flagged.length ? `${fine.length} agent${fine.length === 1 ? '' : 's'} fine` : `Every agent is fine (${fine.length})${when ? ` · checked ${when}` : ''}`;
       el.innerHTML = (flagged.length ? flagged.map(a => row(a, false)).join('') : (fine.length ? '' : '<div class="mh-item">Every agent is fine.</div>'))
         + (fine.length ? `<details class="mh-fine"><summary>${fineLabel}</summary>${fine.map(a => row(a, true)).join('')}</details>` : '')
         + (extras.length ? `<div class="mh-extras">${extras.join('')}</div>` : '');
       el.onclick = mhClick;
-      const c = d.counts || {};
-      mhStateText = `${c.red ? `${c.red} need${c.red === 1 ? 's' : ''} attention` : 'none need attention'}${c.amber ? `, ${c.amber} could use a look` : ''}; ${d.cached ? 'last checked' : 'checked'} ${new Date(d.checkedAt).toLocaleString()}.`;
+      // With every agent fine the fold says it once, with the time; the text beside Check now stays empty until a check runs.
+      mhStateText = allFine ? '' : `${c.red ? `${c.red} need${c.red === 1 ? 's' : ''} attention` : 'none need attention'}${c.amber ? `, ${c.amber} could use a look` : ''}; ${d.cached ? 'last checked' : 'checked'} ${new Date(d.checkedAt).toLocaleString()}.`;
       if (state) state.textContent = mhStateText;
       stSum('status', 'memory', c.red ? `Memory: ${c.red} need${c.red === 1 ? 's' : ''} attention` : c.amber ? `Memory: ${c.amber} to look at` : 'Memory: all fine', !!c.red);
     }
