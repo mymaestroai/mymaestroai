@@ -16110,7 +16110,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           const fixedBtn = (label) => ((questions[0].options || []).find(o => o && String(o.label) === label) || { label }).label;
           html = '<div class="question-modal question-fixed"><h3>Confirm a change</h3>'
             + `<p class="question-text">${esc(questions[0].question)}</p>`
-            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change).map(([k, v]) => (k ? `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
+            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
             + '<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">Cancel</button><button id="question-submit" type="button">Confirm</button></span></div></div>';
           overlay.innerHTML = html;
           overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));

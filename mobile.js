@@ -14454,10 +14454,11 @@ function showQuestion(data, onAnswered) {
     box.appendChild(t);
     const rows = document.createElement('dl');
     rows.className = 'qrows';
-    for (const [k, v] of FH.fixedRows(data.change)) {
+    for (const [k, v, kind] of FH.fixedRows(data.change)) {
       if (k) { const dt = document.createElement('dt'); dt.textContent = k; rows.appendChild(dt); }
       const dd = document.createElement('dd');
       if (!k) dd.className = 'qrow-note';
+      else if (kind === 'detail') dd.className = 'qrow-detail';   // a change's own detail (a model's command...): shown in full
       dd.textContent = v;
       rows.appendChild(dd);
     }

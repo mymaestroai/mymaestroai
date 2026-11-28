@@ -1,0 +1,368 @@
+'use strict';
+// The lead's local models tool (lib/local-model-tool, wired in lib/sdk-chat.js next to change_setting): offered exactly when change_setting
+// is; only an admin; list needs no card; add / edit / enable / disable / remove always ask on a fixed card that shows the whole entry
+// (the full command), validated before the card; after Confirm the registry, the llama-swap config and the settings journal (store
+// "localmodels", by the lead) are written; a change between the card and Confirm gives ONE new card; the tool never taints the turn.
+// Runs against a throwaway install copy (test/helpers/isolated-install.js).
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+
+const inst = makeIsolatedInstall('lmtool-', { copy: ['templates/settings-records.json'] });
+const L = (m) => require(path.join(inst.lib, m));
+const lmTool = L('local-model-tool');
+const settingsTool = L('settings-tool');
+const journal = L('settings-journal');
+const lm = L('local-models').getLocalModels();
+const discovery = L('model-discovery');
+const sdk = L('sdk-chat');
+const temporal = L('temporal-workers');
+const auth = L('auth').getAuth();
+const S = sdk.__settingsTool;
+const CONFIG = path.join(inst.data, 'local-models', 'config.yaml');
+const STATE = path.join(inst.data, 'local-models.json');
+
+const admin = auth.createUser({ login: 'owner@example.com', name: 'Owner', role: 'admin', password: 'owner-long-password-1' }).user;
+const sam = auth.createUser({ login: 'sam@example.com', name: 'Sam', role: 'member', password: 'sam-long-password-1' }).user;
+fs.writeFileSync(path.join(inst.data, 'agents.json'), JSON.stringify([
+  { name: 'maestro', model: 'openai/gpt-5.6', display: 'Maestro', category: 'primary', lead: true },
+  { name: 'harbor', model: 'openai/gpt-5.6', display: 'Harbor', category: 'specialist' },
+]));
+
+// a real executable (node itself) and a model file in the throwaway folder
+const EXE = process.execPath;
+const GGUF = path.join(inst.root, 'models', 'tiny.gguf');
+fs.mkdirSync(path.dirname(GGUF), { recursive: true });
+fs.writeFileSync(GGUF, 'GGUF');
+const CMD = `env CUDA_VISIBLE_DEVICES=0 ${EXE} --serve --port \${PORT} --ctx 8192`;
+
+let rediscovered = 0;
+let n = 0;
+function turn(over = {}) { return { turnId: `lm-t${++n}`, origin: { kind: 'user' }, personKey: admin.id, tainted: false, typed: '', voice: false, ...over }; }
+/** One local_model call; the fake card answers with `answer` (or a function of the card). Returns { out, cards, emitted }. */
+async function run(args, { t = turn(), answer = 'Confirm', stillOffered = () => true, deps = {} } = {}) {
+  const cards = [], emitted = [];
+  const tool = lmTool.createLocalModelTool({ rediscover: () => { rediscovered++; return Promise.resolve(); }, ...deps });
+  const ctx = {
+    agentName: 'maestro', turn: t, stillOffered, emit: (ids) => emitted.push(...ids),
+    ask: async (a) => { cards.push(a); return typeof answer === 'function' ? answer(a) : answer; },
+  };
+  const out = await tool.run(args, ctx);
+  return { out, cards, emitted, t };
+}
+const entryOf = (id) => journal.list({ limit: 500 }).find((e) => e.store === 'localmodels' && e.key === `localmodels.${id}`);
+const lmEntries = () => journal.list({ limit: 500 }).filter((e) => e.store === 'localmodels').length;
+const config = () => { try { return fs.readFileSync(CONFIG, 'utf8'); } catch { return ''; } };
+const label = (card, l) => (card.change.details.find((d) => d.label === l) || {}).value;
+
+// ── offered ─────────────────────────────────────────────────────────────────────────────────────────
+function fakeRes() {
+  const chunks = [];
+  return {
+    chunks, writableEnded: false, destroyed: false, on() {}, write(s) { chunks.push(String(s)); return true; },
+    events() { const out = []; for (const c of chunks) for (const line of c.split('\n')) if (line.startsWith('data: ')) { try { out.push(JSON.parse(line.slice(6))); } catch { /* not json */ } } return out; },
+  };
+}
+function startTurn(agent, over = {}) { const t = { ...turn(over), abortController: new AbortController() }; S.turnRegistry.set(agent, t); return t; }
+const fakeSdk = { tool: (name, description, shape, handler, extra) => ({ name, description, shape, handler, extra }), createSdkMcpServer: (o) => o };
+const gatewayNames = (agent = 'maestro', depth = 0) => sdk.__forOwner.getWorkspaceTools(agent, fakeRes(), depth, false, null).map((t) => t.name);
+const clientNames = async (agent = 'maestro', depth = 0) => (await S.buildHubMcpServer(agent, fakeRes(), fakeSdk, { consultationDepth: depth })).tools.map((t) => t.name);
+
+test('local_model is in the lead\'s tool list on both paths exactly when change_setting is', async () => {
+  startTurn('maestro');
+  assert.ok(gatewayNames().includes('local_model'), 'gateway path');
+  assert.ok(gatewayNames().includes('change_setting'));
+  assert.ok((await clientNames()).includes('local_model'), 'Claude client path');
+  for (const kind of ['schedule', 'consultation', 'hand_off', 'job_notice', 'task', 'alert', 'consult_reply']) {
+    startTurn('maestro', { origin: { kind } });
+    assert.ok(!gatewayNames().includes('local_model'), `${kind}: gateway`);
+    assert.ok(!(await clientNames()).includes('local_model'), `${kind}: client`);
+  }
+  startTurn('maestro', { personKey: null });
+  assert.ok(!gatewayNames().includes('local_model'), 'no person');
+  startTurn('harbor');
+  assert.ok(!gatewayNames('harbor').includes('local_model'), 'not the lead');
+  startTurn('maestro');
+  assert.ok(!gatewayNames('maestro', 1).includes('local_model'), 'depth 1 (consulted)');
+  const w = temporal.createVirtual({ parent: 'maestro', model: 'openai/gpt-5.6' });
+  try {
+    startTurn(w.id);
+    assert.ok(!gatewayNames(w.id).includes('local_model'), 'a temporary worker');
+    assert.ok(!(await clientNames(w.id)).includes('local_model'), 'a temporary worker, client');
+  } finally { temporal.releaseVirtual(w.id); }
+  // called after the turn changed: refused at call time, nothing written
+  startTurn('maestro');
+  const stale = sdk.__forOwner.getWorkspaceTools('maestro', fakeRes(), 0, false, null).find((t) => t.name === 'local_model');
+  startTurn('maestro', { origin: { kind: 'schedule' } });
+  const out = await stale.handler({ action: 'add', id: 'stale', model: { engine: 'command', cmd: CMD } });
+  assert.match(out, /only be changed in a turn/);
+  assert.equal(lm.models.get('stale'), null);
+});
+
+test('the tool does not taint the turn; the zod shape and JSON parameters list the six actions', () => {
+  const t = turn();
+  settingsTool.noteTool(t, 'local_model');
+  settingsTool.noteTool(t, 'mcp__agent-hub__local_model');
+  assert.equal(t.tainted, false);
+  assert.ok(settingsTool.UNTAINTED_TOOLS.has('local_model'));
+  assert.deepEqual(lmTool.PARAMETERS.properties.action.enum, ['list', 'add', 'edit', 'enable', 'disable', 'remove']);
+  const z = require(path.join(inst.inst, 'node_modules', 'zod'));
+  const shape = z.object(lmTool.zodShape(z));
+  assert.equal(shape.safeParse({ action: 'add', id: 'x', model: { engine: 'command', cmd: 'x', env: ['A=1'], ttl: null } }).success, true);
+  assert.equal(shape.safeParse({ action: 'nope' }).success, false);
+});
+
+test('a member, and a person whose account cannot be found, are refused with the Local models page; nothing is written and no card', async () => {
+  for (const personKey of [sam.id, 'no-such-user']) {
+    for (const args of [{ action: 'list' }, { action: 'add', id: 'mm', model: { engine: 'command', cmd: CMD } }]) {
+      const r = await run(args, { t: turn({ personKey }) });
+      assert.equal(r.cards.length, 0);
+      assert.match(r.out, /only an admin/);
+      assert.match(r.out, /\(\/local-models\)/);
+    }
+  }
+  assert.equal(lm.models.get('mm'), null);
+});
+
+test('add: a card with every detail row (the full command), then Confirm writes the registry, the llama-swap config and the journal', async () => {
+  rediscovered = 0;
+  const t = turn();
+  const r = await run({ action: 'add', id: 'tm1', model: { name: 'Tiny one', engine: 'command', cmd: CMD, ctx: 8192, ttl: 900, extraArgs: '--flash', env: ['FOO=1', 'BAR=two'], aliases: ['tiny'] } }, { t });
+  assert.match(r.out, /^Local model tm1 added\. Agents can use it as local\/tm1\. Undo is in the chat for 24 hours\.$/, r.out);
+  assert.equal(r.cards.length, 1);
+  const c = r.cards[0];
+  assert.deepEqual(c.options, ['Confirm', 'Cancel']);
+  assert.equal(c.fixed, true); assert.equal(c.allow_skip, false); assert.equal(c.adminOnly, true); assert.equal(c.forUser, String(admin.id));
+  assert.equal(c.change.name, 'Local model tm1');
+  assert.equal(c.change.before, 'not there');
+  assert.match(c.change.after, /^command /);
+  assert.equal(c.change.meaning, 'Adds a local model agents can use as local/tm1. The command runs on this computer when a request needs the model.');
+  assert.deepEqual(c.change.details.map((d) => d.label), ['Id', 'Engine', 'Context', 'Command', 'Extra arguments', 'Environment', 'Unloads after', 'Enabled']);
+  assert.equal(label(c, 'Command'), CMD, 'the FULL command');
+  assert.match(label(c, 'Id'), /^tm1 \(Tiny one\); also answers to tiny$/);
+  assert.equal(label(c, 'Environment'), 'FOO=1\nBAR=two');
+  assert.equal(label(c, 'Unloads after'), '900 s idle');
+  assert.equal(label(c, 'Enabled'), 'yes');
+  assert.equal(label(c, 'Context'), '8192 tokens');
+  // written
+  const rec = lm.models.get('tm1');
+  assert.equal(rec.cmd, CMD);
+  assert.equal(JSON.parse(fs.readFileSync(STATE, 'utf8')).models.find((m) => m.id === 'tm1').cmd, CMD);
+  assert.match(config(), /"tm1":/);
+  assert.ok(config().includes(JSON.stringify(CMD)), 'the command is in the llama-swap config');
+  const e = entryOf('tm1');
+  assert.ok(e, 'journal entry in store localmodels');
+  assert.equal(e.who.kind, 'lead'); assert.equal(e.who.agent, 'maestro'); assert.equal(e.who.user, String(admin.id));
+  assert.equal(e.before, undefined);
+  assert.equal(e.after.id, 'tm1'); assert.equal(e.after.cmd, CMD);
+  assert.deepEqual(r.emitted, [e.id], 'settings_changed carries the entry');
+  assert.equal(rediscovered, 1, 'the model list is refreshed');
+  assert.equal(t.tainted, false, 'the tool did not taint the turn');
+});
+
+test('add with a model file (llama.cpp): the card shows the model file and the proxy default; the default rediscovery runs through model-discovery', async () => {
+  let ran = 0;
+  discovery._setRunForTest(() => { ran++; return Promise.resolve({}); });
+  try {
+    const tool = lmTool.createLocalModelTool();   // the hub's own rediscover
+    const cards = [];
+    const out = await tool.run({ action: 'add', id: 'gg1', model: { engine: 'llama.cpp', path: GGUF } }, { agentName: 'maestro', turn: turn(), stillOffered: () => true, emit: () => {}, ask: async (a) => { cards.push(a); return 'Confirm'; } });
+    assert.match(out, /^Local model gg1 added\./, out);
+    assert.equal(label(cards[0], 'Model file'), GGUF);
+    assert.equal(label(cards[0], 'Unloads after'), 'the proxy default');
+    assert.match(label(cards[0], 'Engine'), /^llama\.cpp, 99 layers on the GPU$/);
+    await new Promise((r) => setImmediate(r));
+    assert.ok(ran >= 1, 'runDiscovery ran');
+  } finally { discovery._setRunForTest(null); }
+});
+
+test('Cancel or no answer changes nothing', async () => {
+  const before = lmEntries();
+  for (const answer of ['Cancel', 'NO_ANSWER', () => { throw new Error('gone'); }]) {
+    const r = await run({ action: 'add', id: 'cx1', model: { engine: 'command', cmd: CMD } }, { answer });
+    assert.equal(r.cards.length, 1);
+    assert.match(r.out, /^Not changed: the person did not confirm/);
+  }
+  assert.equal(lm.models.get('cx1'), null);
+  assert.ok(!config().includes('"cx1"'));
+  assert.equal(lmEntries(), before);
+});
+
+test('add of an existing id is refused (use edit); edit/enable/disable/remove of an unknown id are refused; no card', async () => {
+  await run({ action: 'add', id: 'ex1', model: { engine: 'command', cmd: CMD } });
+  const a = await run({ action: 'add', id: 'ex1', model: { engine: 'command', cmd: CMD } });
+  assert.equal(a.cards.length, 0); assert.match(a.out, /already exists\. Use edit/);
+  for (const action of ['edit', 'enable', 'disable', 'remove']) {
+    const r = await run({ action, id: 'nope1', model: { ctx: 1 } });
+    assert.equal(r.cards.length, 0, action); assert.match(r.out, /no local model with the id nope1/, action);
+  }
+});
+
+test('edit merges the given fields into the entry; enable/disable flip it; remove removes it; each journaled', async () => {
+  await run({ action: 'add', id: 'ed1', model: { name: 'Edit me', engine: 'command', cmd: CMD, ctx: 4096, notes: 'keep' } });
+  const e = await run({ action: 'edit', id: 'ed1', model: { ctx: 16384, ttl: 0 } });
+  assert.match(e.out, /^Local model ed1 changed\./, e.out);
+  assert.match(e.cards[0].change.before, /context 4096 tokens/);
+  assert.match(e.cards[0].change.after, /context 16384 tokens/);
+  assert.equal(label(e.cards[0], 'Unloads after'), 'never (stays loaded)');
+  const rec = lm.models.get('ed1');
+  assert.equal(rec.ctx, 16384); assert.equal(rec.ttl, 0); assert.equal(rec.cmd, CMD); assert.equal(rec.notes, 'keep'); assert.equal(rec.name, 'Edit me');
+  assert.equal(entryOf('ed1').before.ctx, 4096);
+  assert.equal(entryOf('ed1').after.ctx, 16384);
+  // nothing to change: no card
+  const same = await run({ action: 'edit', id: 'ed1', model: { ctx: 16384 } });
+  assert.equal(same.cards.length, 0); assert.match(same.out, /already like that/);
+  // the id cannot change through edit
+  const rid = await run({ action: 'edit', id: 'ed1', model: { id: 'other' } });
+  assert.equal(rid.cards.length, 0); assert.match(rid.out, /id cannot be changed/);
+  // disable / enable
+  const d = await run({ action: 'disable', id: 'ed1' });
+  assert.match(d.out, /^Local model ed1 disabled\./, d.out);
+  assert.equal(lm.models.get('ed1').enabled, false);
+  assert.ok(!config().includes('"ed1"'), 'a disabled model is not in the config');
+  assert.match(d.cards[0].change.meaning, /no longer use local\/ed1/);
+  assert.equal((await run({ action: 'disable', id: 'ed1' })).cards.length, 0, 'already disabled: no card');
+  const en = await run({ action: 'enable', id: 'ed1' });
+  assert.match(en.out, /^Local model ed1 enabled\./, en.out);
+  assert.equal(lm.models.get('ed1').enabled, true);
+  assert.match(config(), /"ed1":/);
+  // remove
+  const rm = await run({ action: 'remove', id: 'ed1' });
+  assert.match(rm.out, /^Local model ed1 removed\./, rm.out);
+  assert.equal(rm.cards[0].change.after, 'removed');
+  assert.equal(label(rm.cards[0], 'Command'), CMD, 'the card shows the entry that goes');
+  assert.equal(lm.models.get('ed1'), null);
+  assert.ok(!config().includes('"ed1"'));
+  const last = entryOf('ed1');
+  assert.equal(last.after, undefined); assert.equal(last.before.id, 'ed1');
+});
+
+test('bad entries are refused before any card: no ${PORT}, a relative or missing program, a missing or relative model file, control characters, a bad id, a used alias', async () => {
+  const cases = [
+    [{ engine: 'command', cmd: `${EXE} --serve` }, /\$\{PORT\}/],
+    [{ engine: 'command', cmd: 'llama-server --port ${PORT}' }, /must be an absolute path/],
+    [{ engine: 'command', cmd: 'env A=1 B=2 ./serve --port ${PORT}' }, /"\.\/serve" must be an absolute path/],
+    [{ engine: 'command', cmd: '/no/such/program --port ${PORT}' }, /not an executable file/],
+    [{ engine: 'command', cmd: `${GGUF} --port \${PORT}` }, /not an executable file/],
+    [{ engine: 'llama.cpp', path: '/no/such/model.gguf' }, /not a file on this computer/],
+    [{ engine: 'llama.cpp', path: 'models/x.gguf' }, /must be an absolute path/],
+    [{ engine: 'llama.cpp' }, /path: the model file/],
+    [{ engine: 'command', cmd: `${EXE} --port \${PORT}\nrm -rf /` }, /control character/],
+    [{ engine: 'command', cmd: CMD, env: ['A=1\u0007'] }, /control character/],
+    [{ engine: 'banana', cmd: CMD }, /engine: one of/],
+    [{ engine: 'command', cmd: CMD, aliases: ['tiny'] }, /already used by the local model tm1/],
+  ];
+  for (const [model, re] of cases) {
+    const r = await run({ action: 'add', id: 'bad1', model });
+    assert.equal(r.cards.length, 0, JSON.stringify(model));
+    assert.match(r.out, /^Not changed: /, r.out);
+    assert.match(r.out, re, r.out);
+  }
+  const badId = await run({ action: 'add', id: 'bad id!', model: { engine: 'command', cmd: CMD } });
+  assert.equal(badId.cards.length, 0); assert.match(badId.out, /id: letters/);
+  assert.equal(lm.models.get('bad1'), null);
+  // the program finder: env and NAME=value words are skipped, quotes are words
+  assert.equal(lmTool.programOf(`env A=1 "${EXE}" --port \${PORT}`), EXE);
+  assert.equal(lmTool.programOf('A=1 /bin/x y'), '/bin/x');
+  assert.equal(lmTool.programOf("'/opt/my server/run' x"), '/opt/my server/run');
+});
+
+test('the entry changed between the card and Confirm: ONE new card made from the entry now; changed again: nothing written', async () => {
+  await run({ action: 'add', id: 'race1', model: { engine: 'command', cmd: CMD, ctx: 1000 } });
+  let first = true;
+  const r = await run({ action: 'edit', id: 'race1', model: { ttl: 60 } }, {
+    answer: () => { if (first) { first = false; lm.models.upsert({ ...lm.models.get('race1'), ctx: 2000 }); } return 'Confirm'; },
+  });
+  assert.equal(r.cards.length, 2);
+  assert.match(r.cards[1].question, /changed while the card was open\. It is now: .*context 2000 tokens/);
+  assert.match(r.cards[1].change.after, /context 2000 tokens/, 'the new card keeps the other change');
+  assert.match(r.out, /^Local model race1 changed\./, r.out);
+  assert.equal(lm.models.get('race1').ctx, 2000); assert.equal(lm.models.get('race1').ttl, 60);
+  // changed on both cards
+  let k = 3000;
+  const r2 = await run({ action: 'edit', id: 'race1', model: { ttl: 61 } }, { answer: () => { lm.models.upsert({ ...lm.models.get('race1'), ctx: k++ }); return 'Confirm'; } });
+  assert.equal(r2.cards.length, 2);
+  assert.match(r2.out, /changed again while the card was open/);
+  assert.equal(lm.models.get('race1').ttl, 60);
+  // add, and the id appears meanwhile: refused after the card
+  const r3 = await run({ action: 'add', id: 'race2', model: { engine: 'command', cmd: CMD } }, { answer: () => { if (!lm.models.get('race2')) lm.models.upsert({ id: 'race2', engine: 'command', cmd: CMD, ctx: 5 }); return 'Confirm'; } });
+  assert.equal(r3.cards.length, 1);
+  assert.match(r3.out, /already exists/);
+  assert.equal(lm.models.get('race2').ctx, 5);
+});
+
+test('after Confirm the offer and the person are checked again: a turn no longer offered, or a person who lost admin, changes nothing', async () => {
+  let offered = true;
+  const a = await run({ action: 'add', id: 'late1', model: { engine: 'command', cmd: CMD } }, { stillOffered: () => offered, answer: () => { offered = false; return 'Confirm'; } });
+  assert.match(a.out, /only be changed in a turn/);
+  let isAdmin = true;
+  const b = await run({ action: 'add', id: 'late1', model: { engine: 'command', cmd: CMD } }, {
+    deps: { personOf: () => ({ id: String(admin.id), isAdmin }) },
+    answer: () => { isAdmin = false; return 'Confirm'; },
+  });
+  assert.equal(b.cards.length, 1);
+  assert.match(b.out, /only an admin/);
+  assert.equal(lm.models.get('late1'), null);
+});
+
+test('list needs no card and shows id, name, engine, ctx, ttl, enabled and the path or command', async () => {
+  const t = turn();
+  const r = await run({ action: 'list' }, { t });
+  assert.equal(r.cards.length, 0);
+  const j = JSON.parse(r.out);
+  const tm1 = j.models.find((m) => m.id === 'tm1');
+  assert.deepEqual(tm1, { id: 'tm1', name: 'Tiny one', engine: 'command', ctx: 8192, ttl: 900, enabled: true, cmd: CMD });
+  const gg1 = j.models.find((m) => m.id === 'gg1');
+  assert.equal(gg1.path, GGUF); assert.equal(gg1.ttl, null);
+  assert.equal(t.tainted, false);
+});
+
+test('a tainted turn and a voice turn get the same card (never at once, never refused for it)', async () => {
+  for (const over of [{ tainted: true }, { voice: true }, { typed: 'Add the local model tz1' }]) {
+    const r = await run({ action: 'add', id: 'tz1', model: { engine: 'command', cmd: CMD } }, { t: turn(over), answer: 'Cancel' });
+    assert.equal(r.cards.length, 1, JSON.stringify(over));
+    assert.doesNotMatch(JSON.stringify(r.cards[0]), /taint|outside text|pasted|untrusted/i);
+  }
+  assert.equal(lm.models.get('tz1'), null);
+});
+
+test('through sdk-chat: the card goes out on the chat stream with the details rows kept by cleanChange; Cancel writes nothing', async () => {
+  startTurn('maestro');
+  const res = fakeRes();
+  const p = S.runLocalModel('maestro', res, { action: 'add', id: 'sse1', model: { engine: 'command', cmd: CMD, env: ['X=1'] } }, 0, null);
+  const findDeep = (o, pred, d = 0) => { if (!o || typeof o !== 'object' || d > 6) return null; if (pred(o)) return o; for (const v of Object.values(o)) { const r = findDeep(v, pred, d + 1); if (r) return r; } return null; };
+  let card = null;
+  for (let i = 0; i < 500 && !card; i++) { card = res.events().map((e) => findDeep(e, (x) => x.type === 'ask_user_question')).find(Boolean); if (!card) await new Promise((r) => setTimeout(r, 10)); }
+  assert.ok(card, 'the card was sent');
+  const change = findDeep(res.events(), (x) => x && x.name === 'Local model sse1');
+  assert.ok(change && Array.isArray(change.details), 'details kept');
+  assert.equal(change.details.find((d) => d.label === 'Command').value, CMD);
+  sdk.handleAskResponse({ request_id: card.request_id, answers: { 0: 'Cancel' }, agent: 'maestro' }, { isAdmin: true, personKey: admin.id });
+  assert.match(await p, /^Not changed: the person did not confirm/);
+  assert.equal(lm.models.get('sse1'), null);
+});
+
+test('cleanChange keeps up to 10 string detail rows, cuts label to 40 and value to 2000, drops anything else; the old fields stay', () => {
+  const rows = [{ label: 'x'.repeat(50), value: 'y'.repeat(2500) }, { label: 'n', value: 5 }, null, 'row', { label: 'ok', value: 'fine', extra: 1 }];
+  for (let i = 0; i < 12; i++) rows.push({ label: `r${i}`, value: 'v' });
+  const c = S.cleanChange({ name: 'N', before: 'b', after: 'a', meaning: 'm', details: rows });
+  assert.equal(c.details.length, 10);
+  assert.equal(c.details[0].label.length, 40);
+  assert.equal(c.details[0].value.length, 2000);
+  assert.deepEqual(c.details[1], { label: 'ok', value: 'fine' });
+  assert.equal(c.name, 'N'); assert.equal(c.agent, null); assert.equal(c.restart, false);
+  assert.equal(S.cleanChange({ name: 'N', details: 'nope' }).details, undefined);
+  assert.equal(S.cleanChange({ name: 'N' }).details, undefined);
+});
+
+test('an entry whose command (or other row) is longer than the card shows is refused before any card', async () => {
+  const before = lmEntries();
+  const longCmd = `${EXE} --serve --port \${PORT} ${'--flag value '.repeat(200)}`;
+  const r = await run({ action: 'add', id: 'too-long', model: { engine: 'command', cmd: longCmd } });
+  assert.equal(r.cards.length, 0);
+  assert.match(r.out, /longer than 2000 characters/);
+  assert.equal(lm.models.get('too-long'), null);
+  assert.equal(lmEntries(), before);
+});

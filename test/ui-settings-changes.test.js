@@ -119,6 +119,53 @@ test('fixedRows: Setting, For, Now, After, What it means, and the restart line o
   assert.strictEqual(H.isFixedCard({ questions: [] }), false);
 });
 
+test('fixedRows: change.details become rows after the others, in full, escaped by both pages, line breaks kept, non-strings left out, at most 10', () => {
+  const long = '/opt/llama/bin/llama-server --host 127.0.0.1 --port ${PORT} -m /models/' + 'x'.repeat(300) + '.gguf';
+  const details = [
+    { label: 'Command', value: long },
+    { label: 'Environment', value: 'CUDA_VISIBLE_DEVICES\nHF_HOME' },
+    { label: 'Notes', value: '<script>alert(1)</script> & more' },
+    { label: 'Number', value: 42 }, { label: 7, value: 'x' }, null, 'text', { label: '   ', value: 'no label' },
+  ];
+  const rows = H.fixedRows({ name: 'Local model qwen', before: undefined, after: 'llama.cpp, default context, on', details });
+  assert.deepStrictEqual(rows.map((r) => r[0]), ['Setting', 'Now', 'After', 'Command', 'Environment', 'Notes']);
+  assert.deepStrictEqual(rows[3], ['Command', long, 'detail'], 'the whole command, not cut like Now/After');
+  assert.strictEqual(rows[4][1], 'CUDA_VISIBLE_DEVICES\nHF_HOME', 'line breaks kept');
+  assert.strictEqual(rows[1].length, 2, 'the usual rows have no kind');
+  const many = H.fixedRows({ name: 'x', details: Array.from({ length: 14 }, (_, i) => ({ label: 'L' + i, value: 'v' + i })) });
+  assert.strictEqual(many.filter((r) => r[2] === 'detail').length, 10);
+  assert.strictEqual(many[many.length - 1][0], 'L9');
+  const cut = H.fixedRows({ name: 'x', details: [{ label: 'y'.repeat(60), value: 'z'.repeat(2500) }] }).pop();
+  assert.strictEqual(cut[0].length, 40); assert.strictEqual(cut[1].length, 2000);
+  assert.strictEqual(H.fixedRows({ name: 'x', details: 'nope' }).length, 3);
+
+  // Desktop: the card's own row markup (app.js), run with the page's escaping.
+  const app = read('app.js');
+  const escSrc = app.match(/function escapeHtmlSafe\(s\) \{[\s\S]*?\n    \}/)[0];
+  const esc = new Function(escSrc + '; return escapeHtmlSafe;')();
+  const mapSrc = app.match(/fixedHelp\.fixedRows\(data\.change\)\.map\((\(\[k, v, kind\]\) => [^\n]*?)\)\.join\(''\)/)[1];
+  const html = H.fixedRows({ name: 'Local model qwen', details }).map(new Function('esc', 'return ' + mapSrc)(esc)).join('');
+  assert.ok(html.includes('<dt>Notes</dt><dd class="question-row-detail">&lt;script&gt;alert(1)&lt;/script&gt; &amp; more</dd>'), html);
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('<dd class="question-row-detail">CUDA_VISIBLE_DEVICES\nHF_HOME</dd>'));
+  assert.ok(html.includes('<dt>Setting</dt><dd>Local model qwen</dd>'), 'the usual rows keep their markup');
+
+  // Phone: the card's own loop (mobile.js) against the fake DOM: text, never markup.
+  const mob = read('mobile.js');
+  const loop = mob.match(/    for \(const \[k, v, kind\] of FH\.fixedRows\(data\.change\)\) \{[\s\S]*?\n    \}/)[0];
+  const doc = makeDoc();
+  const dl = doc.createElement('dl');
+  new Function('document', 'rows', 'FH', 'data', loop)(doc, dl, H, { change: { name: 'Local model qwen', details } });
+  const dds = dl.children.filter((c) => c.tagName === 'DD');
+  const notes = dds.find((d) => d.textContent.startsWith('<script>'));
+  assert.ok(notes && notes.className === 'qrow-detail' && notes.children.length === 0, 'shown as text');
+  assert.strictEqual(dds.filter((d) => d.className === 'qrow-detail').length, 3);
+
+  // CSS: the detail values wrap and keep their line breaks on both pages.
+  assert.match(read('index.html'), /\.question-fixed dd\.question-row-detail \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;[^}]*font-family: var\(--font-mono\)/);
+  assert.match(read('mobile.html'), /\.question-fixed \.qrows dd\.qrow-detail \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;[^}]*font-family: var\(--font-mono\)/);
+});
+
 test('desktop and phone: a fixed card has no text box and no "type an answer", only Confirm and Cancel, and carries fixed/change through every path', () => {
   const app = read('app.js');
   const a0 = app.indexOf('function showQuestionModal(');

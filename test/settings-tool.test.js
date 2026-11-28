@@ -603,8 +603,8 @@ test('R2-2: a get on a record with free text (OPT-0005) taints the turn; a later
   assert.equal(t2.tainted, true);
 });
 
-test('G2: only change_setting, ask_user and for_owner leave the turn untainted', () => {
-  assert.deepEqual([...tool.UNTAINTED_TOOLS].sort(), ['ask_user', 'change_setting', 'for_owner']);
+test('G2: only change_setting, local_model, ask_user and for_owner leave the turn untainted', () => {
+  assert.deepEqual([...tool.UNTAINTED_TOOLS].sort(), ['ask_user', 'change_setting', 'for_owner', 'local_model']);
   for (const t of ['job_status', 'read_memory', 'list_agents', 'list_scheduled_tasks', 'record_list']) assert.equal(tool.taintsTurn(t), true, t);
   const turn = startTurn('maestro');
   S.noteToolForSettings('maestro', 'mcp__agent-hub__job_status');
