@@ -208,7 +208,7 @@ test('a build_team origin is an owner turn only from the route\'s trusted admin 
   assert.equal(marks.at(-1), true);
   // server.js strips origin and owner_turn from anything but the hub's own service, and sets owner_turn itself
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  assert.match(server, /const HUB_ONLY_CHAT_FIELDS = \['image_files', 'consulted_by', 'origin', 'owner_turn'\]/);
+  assert.match(server, /const HUB_ONLY_CHAT_FIELDS = \['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn'\]/);
   assert.equal((server.match(/buildTeam: true/g) || []).length, 0, 'only lib/sdk-chat sets the trusted flag');
 });
 

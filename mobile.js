@@ -12680,6 +12680,9 @@ function voiceCallTurnEnd(ev) {
 }
 function voiceCallForOwner(ev) {   // for_owner { agent, reason, turnId, origin }: the agent marked a turn's reply for the owner
   const vc = voiceCall; if (!vc || !ev || ev.agent !== vc.agent || !ev.turnId || (ev.origin && ev.origin.kind === 'user')) return;
+  // A requested report (ev.onlyPerson) is for the one person who asked: no cue here for anyone else. This page's person is the account in /api/me, or 'owner' on an
+  // install without accounts; a page that does not know who it is counts as not the requester (the reply card is unchanged).
+  if (ev.onlyPerson) { const me = typeof hubMe !== 'undefined' ? hubMe : null; const who = me ? (me.accounts === false ? 'owner' : (me.user && me.user.id != null ? String(me.user.id) : null)) : null; if (who === null || who !== String(ev.onlyPerson)) return; }
   const at = vc.hubEnded.get(ev.turnId);
   if (at !== undefined) { vc.hubEnded.delete(ev.turnId); if (Date.now() - at <= VOICE_HUB_OWNER_LATE_MS) vc.call.onHubOwner(); }   // marked just after it ended
   else if (!vc.hubTurns.has(ev.turnId) && !isBusy(vc.agent) && !ownTurnFor(vc.agent)) vc.call.onHubOwner();   // a turn the call never saw, and the agent is idle: the cue now (the controller keeps its own 30 s gap)

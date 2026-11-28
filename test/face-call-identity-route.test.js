@@ -40,7 +40,8 @@ function build(route, { accounts = true } = {}) {
 const req = (user, body, extra = {}) => { if (user) liveSessions.set(`s-${user.id}`, user.id); return { method: 'POST', headers: {}, hubUser: user, hubIdentKind: user ? 'user' : null, hubSessionId: user ? `s-${user.id}` : null, body: JSON.stringify(body), ...extra }; };
 
 // the stream route also tells the handler whether the caller is a person (a browser session) or a program (owner queue)
-const withPerson = (label, ctx, person) => (label === '/api/chat/stream' ? { ...ctx, person } : ctx);
+// and both routes say whether it came from a browser (no API token, not the hub service): the accountless owner's own turn for report_to_owner
+const withPerson = (label, ctx, person) => (label === '/api/chat/stream' ? { ...ctx, person, browser: person } : { ...ctx, browser: person });
 for (const [label, route, url, ret] of [['/api/chat/stream', streamRoute, '/api/chat/stream', 'streamed'], ['/api/chat', chatRoute, '/api/chat', 'chatted']]) {
   describe(`POST ${label} identity`, () => {
     it('passes each signed-in account its own id, not a service caller, with accounts present', async () => {
@@ -142,7 +143,7 @@ describe('expect_user passes through the chat field filter', () => {
     assert.strictEqual(lists.length, 2);
     for (const l of lists) assert.ok(!/expect_user/.test(l), l);
     const strip = source.slice(source.indexOf('function stripHubOnlyChatFields'), source.indexOf('\n}\n', source.indexOf('function stripHubOnlyChatFields')) + 2);
-    const sandbox = { HUB_ONLY_CHAT_FIELDS: ['image_files', 'consulted_by', 'origin', 'owner_turn'], ADMIN_ONLY_CHAT_FIELDS: ['override', 'ephemeral', 'tiger_team', 'consultation_depth'], access: { isAdmin: () => false } };
+    const sandbox = { HUB_ONLY_CHAT_FIELDS: ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn'], ADMIN_ONLY_CHAT_FIELDS: ['override', 'ephemeral', 'tiger_team', 'consultation_depth'], access: { isAdmin: () => false } };
     vm.createContext(sandbox);
     vm.runInContext(strip + '\nthis.f = stripHubOnlyChatFields;', sandbox);
     const out = sandbox.f({ agent: 'a', message: 'm', expect_user: 'sam', owner_turn: true, override: true }, { hubService: false, hubUser: { id: 'u1', role: 'member' } });

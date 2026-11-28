@@ -13,7 +13,7 @@ const L = (p) => require(path.join(ISO.lib, p));
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const SDK = read('lib/sdk-chat.js');
-const tools = require('../lib/hand-off-tools');
+const tools = L('hand-off-tools');   // the throwaway install's copy: jsonSchema reads the behaviour-change state (a gated parameter), which must not be the real data/
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(50); } return false; }
 
@@ -79,7 +79,7 @@ test('the target\'s turns: consult depth (a consultation\'s tool exclusions) wit
   assert.match(factory, /holds: \(agent, r\) => voiceCall\.holds\(agent, \{ id: `hand_off:\$\{r\.id\}:\$\{r\.state\}`, kind: 'hand_off',/);
   // a continuation's wake-up (its schedule_task or job notice) is the hand-off's turn too
   assert.match(SDK, /const handOff = typeof meta\?\.handOff === 'string' && \/\^ho-\[0-9a-f\]\{8\}\$\/\.test\(meta\.handOff\) \? meta\.handOff : null;/);
-  assert.match(SDK, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink\)/);
+  assert.match(SDK, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, ownerReport \? \{ ownerReport \} : undefined\)/);
   assert.match(SDK, /if \(handOff && admitted\) handOffHook\('ended', handOff, chunks\.join\(''\), agentName\);/);
   assert.match(SDK, /admitted = true; if \(handOff\) handOffHook\('started', handOff, null, agentName\);/);
   // review r1: a continuation of a hand-off that is over, or not this agent's, is stopped

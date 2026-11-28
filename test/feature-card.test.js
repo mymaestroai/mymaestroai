@@ -251,7 +251,7 @@ test('sdk-chat wiring: the tool is also offered in the hub review turn only for 
   const body = sdk.match(/async function runBehaviourSwitch\([\s\S]*?\n\}/)[0];
   assert.match(body, /behaviourReviewTurn\(agentName, consultationDepth\)/);
   assert.match(body, /runTool\(behaviourSwitchLib\.getBehaviourSwitch\(\), args, agentName, confirm, stillAllowed, /);
-  assert.ok(read('server.js').includes("const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn']"), 'a browser can never send an origin');
+  assert.ok(read('server.js').includes("const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn']"), 'a browser can never send an origin');
 });
 
 // ── journal ──
@@ -616,4 +616,10 @@ test('manifest: research-own-work has the short title; every other field stays',
   assert.strictEqual(e.title, "Quick research for an agent's own work");
   assert.strictEqual(e.leadMay, false);
   assert.match(e.on, /^Agents may start quick research for their own work/);
+});
+test('manifest: lead-follow-through shows the first sentence of "on" and of "costs" on the card', () => {
+  const e = bc.manifest(path.join(REAL, 'templates', 'behaviour-changes.json')).find((x) => x.id === 'lead-follow-through');
+  assert.strictEqual(e.leadMay, true);
+  assert.strictEqual(card.firstSentence(e.on), 'You hear about finished work the moment it is done, and free agents get the next waiting task at once.');
+  assert.strictEqual(card.firstSentence(e.costs), "About 220 words more in the lead's instructions.");
 });

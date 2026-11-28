@@ -298,6 +298,7 @@ test('POST /api/settings: a mixed patch gives the saved result the old route gav
       researchReminderDays: '7', researchOfferWaitSeconds: ' 30 ',
       researchAgentCaps: { perAgent: '5' }, researchThorough: { maxSources: '12', pdf: true, engine: 'pipeline' },
       componentUpdates: { codex: 'weird' }, handOffWaitMinutes: '15.4', researchHelperSearch: 'both',
+      followUpDailyCap: '7.4',
       maxContextMessages: 45,
     };
     cleaned = apply.cleanSettingsPatch(patch, { ownSession: false });
@@ -314,6 +315,7 @@ test('POST /api/settings: a mixed patch gives the saved result the old route gav
     researchReminderDays: 7, researchOfferWaitSeconds: 30,
     researchAgentCaps: { install: 7, perAgent: 5 }, researchThorough: { maxSources: 12, pdf: true, engine: 'pipeline' },
     componentUpdates: { codex: 'auto' }, handOffWaitMinutes: 15, researchHelperSearch: 'both',
+    followUpDailyCap: 7,
     maxContextMessages: 45,
   };
   for (const [k, v] of Object.entries(expected)) assert.deepEqual(s[k], v, k);
@@ -474,4 +476,24 @@ test('R3-4: restoreSetting reads the value back: a cleaner that reshapes it is a
     assert.equal(rm.ok, true, JSON.stringify(rm));
     assert.equal(settings.getSetting('workersAtOnce').codex, undefined);
   } finally { if (had) require.cache[sdk] = had; else delete require.cache[sdk]; }
+});
+
+test('apply(): OPT-1098 follow-up reminders a day is settings.followUpDailyCap, cleaned to 0..50 (junk = the default 5), read by lib/followups', async () => {
+  const fu = L('followups');
+  const record = rec('OPT-1098');
+  assert.equal(record.storedAs, 'settings.followUpDailyCap');
+  assert.deepEqual(record.anchors, [], 'no settings-page input yet: the lead changes it through the settings tool');
+  const set = async (value) => apply.apply({ record, value, user: admin, isAdmin: true, ownSession: false, actor: { kind: 'lead', agent: 'maestro', user: admin.id, turn: 't9', why: 'asked to' }, auth });
+  assert.equal(fu.dailyCap((k, d) => d), 5, 'default');
+  const r = await set(3);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(onDisk().followUpDailyCap, 3);
+  assert.equal(fu.dailyCap(settings.getSetting), 3);
+  assert.equal((await set(0)).ok, true);
+  assert.equal(fu.dailyCap(settings.getSetting), 0, '0 = no reminders');
+  assert.equal(fu.cleanDailyCap(999), 50);
+  assert.equal(fu.cleanDailyCap(-4), 0);
+  assert.equal(fu.cleanDailyCap('junk'), 5);
+  assert.equal(fu.cleanDailyCap('7.4'), 7);
+  assert.equal(fu.cleanDailyCap(undefined), 5);
 });

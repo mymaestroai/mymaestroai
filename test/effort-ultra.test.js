@@ -167,7 +167,7 @@ test('review r1: Simple turns never run Ultra (both pages mark every Simple turn
 test('review r1: both chat routes pass the admin flag', () => {
   const server = read('server.js');
   assert.match(server, /return handleChatStream\(body, res, \{ [^}]*admin: access\.isAdmin\(req\.hubUser\)[^}]* \}\);/);
-  assert.match(server, /return handleChat\(body, res, \{ [^}]*admin: access\.isAdmin\(req\.hubUser\) \}\);/);
+  assert.match(server, /return handleChat\(body, res, \{ [^}]*admin: access\.isAdmin\(req\.hubUser\)[^}]* \}\);/);
 });
 
 test('review r1: only an error about Ultra or the effort level falls back (not usage limits or sandbox refusals)', () => {

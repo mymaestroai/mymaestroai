@@ -22419,6 +22419,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         case 'for_owner': {   // { agent, reason, turnId, origin }: the agent marked a turn's reply for the owner
           if (!ev.turnId || (ev.origin && ev.origin.kind === 'user')) return;
+          // A requested report (ev.onlyPerson) is for the one person who asked: no cue here for anyone else. This page's person is the account in /api/me
+          // (window.hubMe), or 'owner' on an install without accounts; a page that does not know who it is counts as not the requester (the reply card is unchanged).
+          if (ev.onlyPerson) { const me = window.hubMe; const who = me ? (me.accounts === false ? 'owner' : (me.user && me.user.id != null ? String(me.user.id) : null)) : (window.hubNoAccounts === true ? 'owner' : null); if (who === null || who !== String(ev.onlyPerson)) return; }
           const at = S.hubEnded.get(ev.turnId);
           if (at !== undefined) { S.hubEnded.delete(ev.turnId); if (Date.now() - at <= VOICE_HUB_OWNER_LATE_MS) call.onHubOwner(); }   // marked just after it ended
           else if (!S.hub.has(ev.turnId) && !voiceCallRunning(S.chatId, S.agent)) call.onHubOwner();   // a turn the call never saw, and the agent is idle: the cue now (the controller keeps its own 30 s gap)
