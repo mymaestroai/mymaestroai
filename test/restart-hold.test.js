@@ -1196,3 +1196,390 @@ test('(S6b) the whole-store retry reconciles, but listing the waiting messages f
     clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
   }
 });
+
+// ── S7: start-up repair of a store of the wrong shape (or not JSON); the retries are capped at 30 min and a day of failures shows in Health ──
+
+const ASIDE_DIR = path.dirname(PENDING);
+const asideFiles = (kind) => fs.readdirSync(ASIDE_DIR).filter(f => f.startsWith(`pending-interjections.json.${kind}-`)).sort();
+const S7_NOW = Date.UTC(2026, 10, 28, 22, 15, 0);   // 20261128T221500Z
+
+test('(S7a) at start-up a store of the wrong shape is kept aside (original bytes, 0600, never overwritten), the store is empty, one log line, and a send is held normally', async () => {
+  clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldReconcileRetriesNow().clear();
+  for (const f of [...asideFiles('wrong-shape'), ...asideFiles('unreadable')]) fs.rmSync(path.join(ASIDE_DIR, f), { force: true });
+  const lines = []; const origErr = console.error; const origLog = console.log;
+  const capture = (...a) => { lines.push(a.join(' ')); };
+  const stamp = '20261128T221500Z';
+  try {
+    let k = 0;
+    for (const raw of ['null', '[]', JSON.stringify({ agent: 'x' }), JSON.stringify({ __inflight__: [] })]) {
+      fs.rmSync(PENDING, { force: true });
+      fs.writeFileSync(PENDING, raw, { mode: 0o644 }); fs.chmodSync(PENDING, 0o644);
+      lines.length = 0;
+      console.error = capture; console.log = capture;
+      try { sdkChat.resumeHeldInterjections({ schedule: () => {}, now: () => S7_NOW }); } finally { console.error = origErr; console.log = origLog; }
+      const name = `pending-interjections.json.wrong-shape-${stamp}${k ? `-${k}` : ''}`;   // the same second again: a new name, never overwritten
+      const copy = path.join(ASIDE_DIR, name);
+      assert.ok(fs.existsSync(copy), `${raw}: kept as ${name} (${asideFiles('wrong-shape').join(', ')})`);
+      assert.strictEqual(fs.readFileSync(copy, 'utf8'), raw, `${raw}: the original bytes`);
+      assert.strictEqual(fs.statSync(copy).mode & 0o777, 0o600, `${raw}: mode 0600`);
+      assert.strictEqual(asideFiles('wrong-shape').length, k + 1, 'earlier copies are kept');
+      assert.ok(!fs.existsSync(PENDING) || JSON.stringify(JSON.parse(fs.readFileSync(PENDING, 'utf8'))) === '{}', `${raw}: the store is empty`);
+      assert.deepStrictEqual(sdkInterject.listHeld(undefined, { strict: true }), [], `${raw}: a strict read works again`);
+      const repairLines = lines.filter(l => /unexpected layout/.test(l));
+      assert.deepStrictEqual(repairLines, [`[interject] the saved held messages had an unexpected layout; kept a copy at ${copy} and started an empty list`], lines.join('\n'));
+      assert.strictEqual(Q.heldReconcileRetriesNow().size, 0, `${raw}: no retry needed`);
+      // a person's send afterwards is held normally (no 503), with no manual step
+      gate.close();
+      try {
+        const r = await post({ agent: B, message: `after repair ${k}`, client_id: `cid-s7a-${k}` }, { 'x-test-user': 'u1' });
+        assert.strictEqual(r.status, 202, `${raw}: ${r.text}`);
+        assert.strictEqual(r.json.held, true);
+        assert.deepStrictEqual(stash().map(i => i.message), [`after repair ${k}`]);
+      } finally { gate.open(); await tick(50); await idle(); }
+      k++;
+    }
+    // not JSON at start-up: the same, under .unreadable-
+    fs.rmSync(PENDING, { force: true }); fs.writeFileSync(PENDING, '{not json');
+    lines.length = 0; console.error = capture; console.log = capture;
+    try { sdkChat.resumeHeldInterjections({ schedule: () => {}, now: () => S7_NOW }); } finally { console.error = origErr; console.log = origLog; }
+    const un = path.join(ASIDE_DIR, `pending-interjections.json.unreadable-${stamp}`);
+    assert.strictEqual(fs.readFileSync(un, 'utf8'), '{not json');
+    assert.strictEqual(fs.statSync(un).mode & 0o777, 0o600);
+    assert.ok(!fs.existsSync(PENDING));
+    assert.strictEqual(lines.filter(l => /kept a copy at/.test(l)).length, 1, lines.join('\n'));
+    // a well-formed store is untouched
+    const good = JSON.stringify({ [B]: [{ message: 'kept', ts: 1, id: 'ij-s7-good', heldFor: 'restart', from: 'api' }] });
+    fs.writeFileSync(PENDING, good);
+    const before = [...asideFiles('wrong-shape'), ...asideFiles('unreadable')];
+    console.error = capture; console.log = capture;
+    try { sdkChat.resumeHeldInterjections({ schedule: () => {}, now: () => S7_NOW }); } finally { console.error = origErr; console.log = origLog; }
+    assert.strictEqual(fs.readFileSync(PENDING, 'utf8'), good, 'a well-formed store is untouched');
+    assert.deepStrictEqual([...asideFiles('wrong-shape'), ...asideFiles('unreadable')], before, 'nothing moved aside');
+    // admission never repairs: a wrong-shape store at send time still answers the retryable 503 and stays where it is
+    fs.writeFileSync(PENDING, 'null');
+    const t = await post({ agent: B, message: 'at admission', client_id: 'cid-s7a-adm' }, { 'x-test-kind': 'token' });
+    assert.strictEqual(t.status, 503);
+    assert.strictEqual(fs.readFileSync(PENDING, 'utf8'), 'null');
+  } finally {
+    console.error = origErr; console.log = origLog; gate.open(); clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldReconcileRetriesNow().clear();
+    for (const f of [...asideFiles('wrong-shape'), ...asideFiles('unreadable')]) fs.rmSync(path.join(ASIDE_DIR, f), { force: true });
+  }
+});
+
+const SINCE = path.join(ISO.data, 'held-reconcile-since.json');
+const readSince = () => { try { return JSON.parse(fs.readFileSync(SINCE, 'utf8')); } catch { return null; } };
+const ALL_KEY = '\u0000all';
+
+test('(S7b) retries back off 5 s, 10 s ... capped at 30 min; after a day of failures ONE Health item (warn, plain words); it goes when the retry succeeds', async () => {
+  clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  fs.rmSync(SINCE, { force: true });   // no first-failure history from earlier tests
+  const health = L('system-health');
+  const lim = Q.heldReconcileLimits();
+  assert.strictEqual(lim.maxMs, 30 * 60 * 1000);
+  assert.strictEqual(lim.firstMs, 5000);
+  const WORDS = {
+    title: 'Messages you sent during an update are still waiting',
+    detail: 'Your Maestro has not been able to send them for a day. Press Restart your Maestro. If they are still waiting after that, restart the computer.',
+  };
+  const orig = sdkInterject.restoreInflight;
+  const origErr = console.error; console.error = () => {};
+  const scheduled = [];
+  const schedule = (fn, ms) => { scheduled.push({ fn, ms }); return null; };
+  let clock = S7_NOW;
+  const now = () => clock;
+  const mine = () => health.listExternalProblems().filter(i => i.id === lim.healthId);
+  // a health instance as the pages read it (its own throwaway state file)
+  const sh = health.createSystemHealth({ stateFile: path.join(ISO.data, 's7-health.json'), settings: () => ({}) });
+  try {
+    let failing = true;
+    sdkInterject.restoreInflight = (...a) => { if (failing) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }); return orig(...a); };
+    fs.writeFileSync(PENDING, JSON.stringify({ __inflight__: { [B]: [earlierItem('ij-s7b', 's7b waiting')] } }));
+    T.setTestStreamer(savingStreamer);
+    const run = sdkChat.resumeHeldInterjections({ schedule, now });
+    const retries = () => scheduled.filter(s => s.fn !== run);
+    let elapsed = 0;
+    while (elapsed < lim.alertMs) {
+      assert.strictEqual(mine().length, 0, `no Health item before a day (${elapsed} ms)`);
+      const last = retries()[retries().length - 1];
+      clock += last.ms; elapsed += last.ms;
+      last.fn();
+    }
+    const delays = retries().map(s => s.ms);
+    assert.deepStrictEqual(delays.slice(0, 5), [5000, 10000, 20000, 40000, 80000], 'doubles from 5 s');
+    assert.ok(delays.every(ms => ms <= 30 * 60 * 1000), 'never more than 30 min');
+    assert.strictEqual(delays[delays.length - 1], 30 * 60 * 1000, 'kept at the 30 min cap');
+    assert.ok(Q.heldReconcileRetriesNow().size > 0, 'still retrying');
+    // a day of failures: exactly one item with the plain words
+    assert.strictEqual(mine().length, 1);
+    assert.strictEqual(mine()[0].level, 'warn');
+    assert.strictEqual(mine()[0].title, WORDS.title);
+    assert.strictEqual(mine()[0].detail, WORDS.detail);
+    let seen = sh.view().items.filter(i => i.id === lim.healthId);
+    assert.strictEqual(seen.length, 1, 'the Health view shows it');
+    assert.strictEqual(seen[0].title, WORDS.title);
+    assert.strictEqual(mine()[0].action, 'restart', 'the item carries the restart action');
+    assert.strictEqual(seen[0].action, 'restart', 'the Health view passes it to the pages');
+    // For your review turns it into the "Restart your Maestro" button (the page's restartHub, which asks to confirm)
+    const RV = L('ui-review.js');
+    const rvItem = RV.build({ health: { items: sh.view().items } }).problems.find(p => p.id === 'health:' + lim.healthId);
+    assert.ok(rvItem, 'listed under For your review');
+    assert.strictEqual(rvItem.title, WORDS.title);
+    assert.deepStrictEqual(rvItem.fix, { label: 'Restart your Maestro', kind: 'restart' });
+    assert.strictEqual(sh.briefItems().filter(i => i.id === lim.healthId).length, 1);
+    // still failing: still one item, still the cap
+    for (let i = 0; i < 3; i++) { const last = retries()[retries().length - 1]; clock += last.ms; last.fn(); }
+    assert.strictEqual(mine().length, 1, 'one item, not one per retry');
+    assert.ok(retries().slice(-3).every(s => s.ms === 30 * 60 * 1000));
+    // the retry succeeds: the item goes
+    failing = false;
+    const n = retries().length;
+    const last = retries()[n - 1]; clock += last.ms; last.fn();
+    assert.strictEqual(retries().length, n, 'no further retry after success');
+    assert.strictEqual(Q.heldReconcileRetriesNow().size, 0);
+    assert.strictEqual(mine().length, 0, 'the Health item is gone');
+    assert.strictEqual(sh.view().items.filter(i => i.id === lim.healthId).length, 0);
+    assert.strictEqual(fs.existsSync(SINCE), false, 'the first-failure file is gone with its last entry');
+    await until(() => starts.some(s2 => s2.message === RESTART_WORDS), 'delivery after the retry'); await idle(); await tick(50);
+    assert.strictEqual(deliveriesOf('s7b waiting'), 1, 'delivered once');
+  } finally {
+    sdkInterject.restoreInflight = orig; console.error = origErr; T.setTestStreamer(stdStreamer);
+    try { health.clearExternalProblem(lim.healthId); } catch {}
+    try { sh.stop(); } catch {}
+    clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  }
+});
+
+test('(S7c) a damaged store that could not be moved aside at start-up (EACCES) is moved aside by the next whole-store retry; a send is then held (202)', async () => {
+  clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  fs.rmSync(SINCE, { force: true });
+  for (const f of [...asideFiles('wrong-shape'), ...asideFiles('unreadable')]) fs.rmSync(path.join(ASIDE_DIR, f), { force: true });
+  const lines = []; const origErr = console.error; const origLog = console.log;
+  const origLink = fs.linkSync; const origRename = fs.renameSync;
+  let blocked = true;
+  const denied = (src) => blocked && path.resolve(String(src)) === path.resolve(PENDING);
+  const eacces = () => Object.assign(new Error('permission denied'), { code: 'EACCES' });
+  const scheduled = [];
+  const schedule = (fn, ms) => { scheduled.push({ fn, ms }); return null; };
+  try {
+    fs.rmSync(PENDING, { force: true }); fs.writeFileSync(PENDING, 'null');
+    fs.linkSync = (src, dest) => { if (denied(src)) throw eacces(); return origLink(src, dest); };
+    fs.renameSync = (src, dest) => { if (denied(src)) throw eacces(); return origRename(src, dest); };
+    console.error = (...a) => { lines.push(a.join(' ')); }; console.log = console.error;
+    const run = sdkChat.resumeHeldInterjections({ schedule, now: () => S7_NOW });
+    const retries = () => scheduled.filter(s => s.fn !== run);
+    assert.ok(lines.some(l => /could not be set aside \(EACCES\)/.test(l)), lines.join('\n'));
+    assert.strictEqual(fs.readFileSync(PENDING, 'utf8'), 'null', 'still in place: the move failed');
+    assert.deepStrictEqual(asideFiles('wrong-shape'), []);
+    assert.deepStrictEqual(retries().map(s => s.ms), [5000], 'a whole-store retry in 5 s');
+    assert.ok(Q.heldReconcileRetriesNow().has(ALL_KEY));
+    // still blocked: the send is refused with the retryable 503 (the store cannot be checked)
+    gate.close();
+    try {
+      const r = await post({ agent: B, message: 's7c before', client_id: 'cid-s7c-0' }, { 'x-test-user': 'u1' });
+      const err = sse(r).find(e => e.type === 'error');
+      assert.ok(err, r.text);
+      assert.strictEqual(err.status, 503); assert.strictEqual(err.retry, true); assert.strictEqual(err.error, HELD_CHECK_WORDS);
+      assert.strictEqual(fs.readFileSync(PENDING, 'utf8'), 'null', 'admission never repairs');
+    } finally { gate.open(); }
+    // the folder is writable again: the scheduled whole-store retry moves the store aside and goes through
+    blocked = false; lines.length = 0;
+    retries()[0].fn();
+    const copy = path.join(ASIDE_DIR, 'pending-interjections.json.wrong-shape-20261128T221500Z');
+    assert.deepStrictEqual(asideFiles('wrong-shape'), [path.basename(copy)]);
+    assert.strictEqual(fs.readFileSync(copy, 'utf8'), 'null', 'the original bytes');
+    assert.strictEqual(fs.statSync(copy).mode & 0o777, 0o600);
+    assert.ok(!fs.existsSync(PENDING), 'the store starts empty');
+    assert.deepStrictEqual(lines.filter(l => /unexpected layout/.test(l)), [`[interject] the saved held messages had an unexpected layout; kept a copy at ${copy} and started an empty list`], lines.join('\n'));
+    assert.strictEqual(retries().length, 1, 'no further retry');
+    assert.strictEqual(Q.heldReconcileRetriesNow().size, 0, 'retry state cleared');
+    assert.strictEqual(fs.existsSync(SINCE), false, 'no first-failure entry left');
+    console.error = origErr; console.log = origLog;
+    // a person's next send is held, not refused, with no restart
+    gate.close();
+    try {
+      const r = await post({ agent: B, message: 's7c after', client_id: 'cid-s7c-1' }, { 'x-test-user': 'u1' });
+      assert.strictEqual(r.status, 202, r.text);
+      assert.strictEqual(r.json.held, true);
+      assert.deepStrictEqual(stash().map(i => i.message), ['s7c after']);
+    } finally { gate.open(); await tick(50); await idle(); }
+  } finally {
+    fs.linkSync = origLink; fs.renameSync = origRename; console.error = origErr; console.log = origLog; gate.open();
+    clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+    fs.rmSync(SINCE, { force: true });
+    for (const f of [...asideFiles('wrong-shape'), ...asideFiles('unreadable')]) fs.rmSync(path.join(ASIDE_DIR, f), { force: true });
+  }
+});
+
+test('(S7d) the first failure is kept on disk: after a restart 23 h later, still failing, the Health item appears 24 h after the FIRST failure; success removes the entry and the item', async () => {
+  clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  const health = L('system-health');
+  const lim = Q.heldReconcileLimits();
+  const HOUR = 60 * 60 * 1000;
+  const orig = sdkInterject.restoreInflight;
+  const origErr = console.error; console.error = () => {};
+  const scheduled = []; const runs = new Set();
+  const schedule = (fn, ms) => { scheduled.push({ fn, ms }); return null; };
+  const retries = () => scheduled.filter(s => !runs.has(s.fn));
+  let clock = S7_NOW;
+  const now = () => clock;
+  const mine = () => health.listExternalProblems().filter(i => i.id === lim.healthId);
+  const tmpDir = fs.mkdtempSync(path.join(ISO.data, 's7d-'));
+  try {
+    let failing = true;
+    sdkInterject.restoreInflight = (...a) => { if (failing) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }); return orig(...a); };
+    // an unreadable since-file is no history (never throws): the first failure is now
+    fs.writeFileSync(SINCE, '{not json');
+    fs.writeFileSync(PENDING, JSON.stringify({ __inflight__: { [B]: [earlierItem('ij-s7d', 's7d waiting')] } }));
+    T.setTestStreamer(savingStreamer);
+    runs.add(sdkChat.resumeHeldInterjections({ schedule, now }));
+    assert.deepStrictEqual(readSince(), { [ALL_KEY]: S7_NOW }, 'the first failure is saved');
+    assert.strictEqual(fs.statSync(SINCE).mode & 0o777, 0o600);
+    assert.deepStrictEqual(fs.readdirSync(ISO.data).filter(f => f.startsWith('held-reconcile-since.json.tmp')), [], 'no temp file left');
+    // a few failing retries in the first process
+    for (let i = 0; i < 3; i++) { const last = retries()[retries().length - 1]; clock += last.ms; last.fn(); }
+    assert.deepStrictEqual(readSince(), { [ALL_KEY]: S7_NOW }, 'retries keep the first failure');
+    // restart 23 h after the first failure (a new process: no in-memory retry state), still failing
+    Q.heldReconcileRetriesNow().clear();
+    clock = S7_NOW + 23 * HOUR;
+    const restartAt = clock;
+    runs.add(sdkChat.resumeHeldInterjections({ schedule, now }));
+    assert.strictEqual(Q.heldReconcileRetriesNow().get(ALL_KEY).since, S7_NOW, 'the first failure survives the restart');
+    assert.deepStrictEqual(readSince(), { [ALL_KEY]: S7_NOW });
+    assert.strictEqual(mine().length, 0, 'no item at 23 h');
+    while (clock - S7_NOW < lim.alertMs) {
+      assert.strictEqual(mine().length, 0, `no item before a day since the first failure (${clock - S7_NOW} ms)`);
+      const last = retries()[retries().length - 1]; clock += last.ms; last.fn();
+    }
+    assert.strictEqual(mine().length, 1, 'raised a day after the FIRST failure');
+    assert.ok(clock - restartAt < 2 * HOUR, `raised about 1 h after the restart, not 24 h (${(clock - restartAt) / HOUR} h)`);
+    // success: the entry, the file and the item go
+    failing = false;
+    const n = retries().length;
+    const last = retries()[n - 1]; clock += last.ms; last.fn();
+    assert.strictEqual(retries().length, n, 'no further retry after success');
+    assert.strictEqual(Q.heldReconcileRetriesNow().size, 0);
+    assert.strictEqual(mine().length, 0, 'the Health item is gone');
+    assert.strictEqual(fs.existsSync(SINCE), false, 'the since-file is removed when empty');
+    await until(() => starts.some(s2 => s2.message === RESTART_WORDS), 'delivery after the retry'); await idle(); await tick(50);
+    assert.strictEqual(deliveriesOf('s7d waiting'), 1, 'delivered once');
+    // an injected pendingFile keeps its since-file in its own folder
+    failing = true; Q.heldReconcileRetriesNow().clear();
+    const otherPending = path.join(tmpDir, 'pending-interjections.json');
+    sdkChat.resumeHeldInterjections({ schedule: () => null, now, pendingFile: otherPending });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(tmpDir, 'held-reconcile-since.json'), 'utf8')), { [ALL_KEY]: clock });
+    assert.strictEqual(fs.existsSync(SINCE), false, 'the default since-file is untouched');
+    failing = false;
+    sdkChat.resumeHeldInterjections({ schedule: () => null, now, pendingFile: otherPending });
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, 'held-reconcile-since.json')), false, 'a start-up that goes through removes the entry');
+  } finally {
+    sdkInterject.restoreInflight = orig; console.error = origErr; T.setTestStreamer(stdStreamer);
+    try { health.clearExternalProblem(lim.healthId); } catch {}
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    fs.rmSync(SINCE, { force: true });
+    clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  }
+});
+
+test('(S7e) a since-file save that fails once (disk full) is written by the next scheduled pass; a restart keeps the original first failure', async () => {
+  clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  fs.rmSync(SINCE, { force: true });
+  const orig = sdkInterject.restoreInflight;
+  const origRename = fs.renameSync;
+  const lines = []; const origErr = console.error; console.error = (...a) => { lines.push(a.join(' ')); };
+  const scheduled = []; const runs = new Set();
+  const schedule = (fn, ms) => { scheduled.push({ fn, ms }); return null; };
+  const retries = () => scheduled.filter(s => !runs.has(s.fn));
+  let clock = S7_NOW;
+  const now = () => clock;
+  let failSave = 1;
+  try {
+    sdkInterject.restoreInflight = () => { throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }); };
+    // only the since-file's rename fails, once
+    fs.renameSync = (src, dest) => {
+      if (failSave > 0 && path.resolve(String(dest)) === path.resolve(SINCE)) { failSave--; throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }); }
+      return origRename(src, dest);
+    };
+    fs.writeFileSync(PENDING, JSON.stringify({ __inflight__: { [B]: [earlierItem('ij-s7e', 's7e waiting')] } }));
+    runs.add(sdkChat.resumeHeldInterjections({ schedule, now }));
+    assert.strictEqual(failSave, 0, 'the save was tried');
+    assert.ok(lines.some(l => /could not save when held-message checks first failed: ENOSPC/.test(l)), lines.join('\n'));
+    assert.strictEqual(fs.existsSync(SINCE), false, 'the save failed: no file yet');
+    assert.deepStrictEqual(fs.readdirSync(ISO.data).filter(f => f.startsWith('held-reconcile-since.json.tmp')), [], 'no temp file left');
+    assert.strictEqual(Q.heldReconcileRetriesNow().get(ALL_KEY).since, S7_NOW);
+    // the next scheduled pass (still failing) writes the file with the original first failure
+    const last = retries()[retries().length - 1]; clock += last.ms; last.fn();
+    assert.deepStrictEqual(readSince(), { [ALL_KEY]: S7_NOW }, 'written by the next pass');
+    // a restart 5 h later, still failing: the first failure is the original one
+    Q.heldReconcileRetriesNow().clear();
+    clock = S7_NOW + 5 * 60 * 60 * 1000;
+    runs.add(sdkChat.resumeHeldInterjections({ schedule, now }));
+    assert.strictEqual(Q.heldReconcileRetriesNow().get(ALL_KEY).since, S7_NOW, 'the original first failure survives the restart');
+    assert.deepStrictEqual(readSince(), { [ALL_KEY]: S7_NOW });
+  } finally {
+    sdkInterject.restoreInflight = orig; fs.renameSync = origRename; console.error = origErr;
+    fs.rmSync(SINCE, { force: true });
+    clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  }
+});
+
+test('(S7f) a saved per-agent first failure whose log became readable while stopped is removed by the start-up whole-store pass; a failing whole-store pass keeps it', async () => {
+  clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  try { fs.rmSync(CONV(B), { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(RECEIPTS, { force: true }); } catch {}
+  const health = L('system-health');
+  const lim = Q.heldReconcileLimits();
+  const DAY = 24 * 60 * 60 * 1000;
+  const OLD = S7_NOW - 3 * DAY;
+  const orig = sdkInterject.restoreInflight;
+  const origErr = console.error; console.error = () => {};
+  const scheduled = []; const runs = new Set();
+  const schedule = (fn, ms) => { scheduled.push({ fn, ms }); return null; };
+  const retries = () => scheduled.filter(s => !runs.has(s.fn));
+  let clock = S7_NOW;
+  const now = () => clock;
+  const mine = () => health.listExternalProblems().filter(i => i.id === lim.healthId);
+  const proofLog = (id) => { try { fs.rmSync(CONV(B), { recursive: true, force: true }); } catch {} fs.writeFileSync(CONV(B), JSON.stringify({ ts: new Date().toISOString(), role: 'assistant', content: 'r', deliveredHeldIds: [id] }) + '\n'); };
+  try {
+    // the previous process saved B's first failure 3 days ago; B's log became readable while the hub was stopped
+    fs.writeFileSync(SINCE, JSON.stringify({ [B]: OLD }));
+    fs.writeFileSync(PENDING, JSON.stringify({ __inflight__: { [B]: [earlierItem('ij-s7f-1', 's7f one')] } }));
+    proofLog('ij-s7f-1');
+    runs.add(sdkChat.resumeHeldInterjections({ schedule, now }));
+    assert.strictEqual(inflight().length, 0, 'B reconciled');
+    assert.strictEqual(readSince(), null, 'B\'s saved first failure is gone (the file with it)');
+    assert.ok(!Q.heldReconcileRetriesNow().has(B));
+    assert.strictEqual(retries().length, 0, 'nothing to retry');
+    // days later B's log fails again: a NEW first failure, no instant Health item
+    clock = S7_NOW + 2 * DAY;
+    fs.rmSync(CONV(B), { force: true }); fs.mkdirSync(CONV(B), { recursive: true });   // EISDIR
+    fs.writeFileSync(PENDING, JSON.stringify({ __inflight__: { [B]: [earlierItem('ij-s7f-2', 's7f two')] } }));
+    runs.add(sdkChat.resumeHeldInterjections({ schedule, now }));
+    assert.strictEqual(Q.heldReconcileRetriesNow().get(B).since, clock, 'a new first failure');
+    assert.deepStrictEqual(readSince(), { [B]: clock });
+    assert.strictEqual(mine().length, 0, 'no Health item at once');
+
+    // a failing whole-store pass keeps the saved per-agent key
+    Q.heldReconcileRetriesNow().clear(); scheduled.length = 0;
+    fs.writeFileSync(SINCE, JSON.stringify({ [B]: OLD }));
+    proofLog('ij-s7f-2');
+    let failing = true;
+    sdkInterject.restoreInflight = (...a) => { if (failing) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }); return orig(...a); };
+    runs.add(sdkChat.resumeHeldInterjections({ schedule, now }));
+    assert.deepStrictEqual(readSince(), { [B]: OLD, [ALL_KEY]: clock }, 'B kept; the whole-store failure added');
+    assert.deepStrictEqual(retries().map(s => s.ms), [5000]);
+    // a per-agent retry of B from this process (in memory) goes too when the whole-store retry goes through
+    Q.heldReconcileRetriesNow().set(B, { n: 1, timer: null, since: OLD });
+    failing = false;
+    clock += 5000; retries()[0].fn();
+    assert.strictEqual(inflight().length, 0, 'B reconciled by the whole-store retry');
+    assert.strictEqual(readSince(), null, 'both keys gone');
+    assert.strictEqual(Q.heldReconcileRetriesNow().size, 0, 'in-memory retries cleared');
+    assert.strictEqual(mine().length, 0);
+  } finally {
+    sdkInterject.restoreInflight = orig; console.error = origErr;
+    try { health.clearExternalProblem(lim.healthId); } catch {}
+    fs.rmSync(SINCE, { force: true });
+    try { fs.rmSync(CONV(B), { recursive: true, force: true }); } catch {} try { fs.rmSync(RECEIPTS, { force: true }); } catch {}
+    clearStash(); starts.length = 0; T.resetOwnerStarted(); Q.heldPutBacksNow().clear(); Q.heldReconcileRetriesNow().clear();
+  }
+});

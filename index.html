@@ -470,8 +470,14 @@
     .teams-setup-btn:disabled { opacity: 0.6; cursor: default; }
     .teams-setup-line { margin: 8px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.7rem; color: var(--text-dim); }
     .teams-setup-undo, .team-undo-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
-    .team-offer-slot { padding: 8px 12px 0; }
+    .team-offer-slot { padding: 8px 12px 0; flex-shrink: 0; overflow-y: auto; }   /* teamOfferSlotFit (app.js) sets its max-height from the room above the box; a taller card scrolls inside */
     .team-offer-slot .question-modal { max-width: none; width: auto; max-height: none; padding: 16px; margin-bottom: 8px; }
+    /* Too little room for the whole card (a short window): teamOfferSlotFit folds it to one line, the phone's words; a press opens it in full */
+    .team-offer-fold { display: none; }
+    .team-offer-slot.team-offer-folded .team-offer-card { display: none; }
+    .team-offer-slot.team-offer-folded .team-offer-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; margin: 0 0 8px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); color: var(--text); font: inherit; font-size: 0.85rem; line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; cursor: pointer; }
+    .team-offer-fold b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .team-offer-more { flex: none; color: var(--accent); text-decoration: underline; }
     /* The Undo line: one text line above the "Working on" cards (same row flow, own row), ellipsis when narrow; the list opens below it */
     .team-undo-line { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 0 4px; font-size: 0.8rem; line-height: 1.4; color: var(--text-dim); white-space: nowrap; }
     .team-undo-line[data-team-undo-toggle] { cursor: pointer; }

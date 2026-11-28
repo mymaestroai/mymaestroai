@@ -3924,6 +3924,7 @@
         bar.setAttribute('role', 'status');
         bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9995;background:var(--banner-critical-bg);color:var(--on-color-text);padding:6px 14px;font-weight:700;box-sizing:border-box';
         bar.addEventListener('click', (e) => {
+          if (e.target && e.target.closest && e.target.closest('[data-rv="restart"]')) { restartHub(); return; }   // a restart fix in the banner
           const t = e.target && e.target.closest ? e.target.closest('[data-rv="open-fix"]') : null;
           if (!t) return;
           if (e.preventDefault) e.preventDefault();
@@ -3983,6 +3984,7 @@
         else if (t.dataset.rv === 'decide') reviewDecide(t.dataset.id, t.dataset.decision, t);
         else if (t.dataset.rv === 'snooze') reviewSnooze(t.dataset.id);
         else if (t.dataset.rv === 'fold') { reviewFoldOpen = !reviewFoldOpen; reviewPaintGroup(); }
+        else if (t.dataset.rv === 'restart') restartHub();
       });
       reviewFoldOpen = false;
       body.insertBefore(top, body.firstChild);
@@ -4000,6 +4002,7 @@
       const f = p.fix;
       if (!f) return '';
       if (f.kind === 'claude-signin') return `<span class="rv-signin" data-pid="${esc(p.id)}"></span>`;
+      if (f.kind === 'restart') return ` <button type="button" class="st-test-btn" data-rv="restart">${esc(f.label)}</button>`;   // restartHub: Settings' restart, it asks first
       const a = { label: f.label, href: f.href, api: f.api, method: f.method };
       return p.id.startsWith('sec:') ? securityActionHtml(a) : readinessActionHtml(a);
     }
@@ -10023,7 +10026,9 @@
     function teamSetupOfferHtml() {
       const lead = hubEsc(teamSetupLeadDisplay());
       const btn = (choice, label) => `<button type="button" class="question-option" data-team-offer="${choice}"><strong>${label}</strong></button>`;
-      return `<div class="question-modal team-offer-card" role="group" aria-label="${lead} has a suggestion"><h3>${lead} has a suggestion</h3>`
+      // The folded line (shown instead of the card by teamOfferSlotFit when the whole card does not fit above the box; the phone's tight-mode words)
+      return `<button type="button" class="team-offer-fold" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button>`
+        + `<div class="question-modal team-offer-card" role="group" aria-label="${lead} has a suggestion"><h3>${lead} has a suggestion</h3>`
         + `<div class="question-header">Teams</div>`
         + `<p class="question-text">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</p>`
         + `<div class="question-options">${btn('show', 'Show me the proposal')}${btn('not_now', 'Not now')}${btn('never', "Don't ask again")}</div></div>`;
@@ -10075,9 +10080,85 @@
         html += teamSetupUndoHtml();
       }
       if (slot.dataset.shown === html) return;   // unchanged: no flicker, no lost focus
+      if (!html.includes('data-team-offer-expand')) delete slot.dataset.offerOpen;   // the card went: a later card starts folded-or-full by the room again
       slot.dataset.shown = html;
       slot.innerHTML = html;
       slot.hidden = !html;
+      if (typeof teamOfferSlotFit === 'function') { teamOfferSlotWatch(slot, chat.id); teamOfferSlotFit(chat.id); }   // the card fits above the message box (scrolls inside when taller)
+    }
+    // The room for the offer / Undo slot above the message box. The slot sits in the chat column's flow between the messages and the box, so a card
+    // taller than the room left (a short window) pushed the box out of the column, which clips it. Its cap is the room between the top of the messages
+    // and the parts below the slot (their real height: a multi-line box, the Working on lines), inside the visual viewport, less a strip of chat that
+    // stays in view; a taller card scrolls inside the slot, so every button can be reached. Same teamOfferSlotCap as mobile.js.
+    // g: { viewTop, viewH } the visual viewport (offsetTop, height; viewH 0 = unknown), top = the chat area's top, bottom = the composer's
+    // bottom, restH = the composer's height below the slot (all in client pixels). Returns the slot's max-height in px.
+    function teamOfferSlotCap(g) {
+      const MIN_CHAT = 96, MIN_CAP = 64;   // a strip of chat stays in view; the slot always shows at least one button
+      const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+      const viewTop = Math.max(0, n(g && g.viewTop)), viewH = Math.max(0, n(g && g.viewH));
+      const bottom = viewH > 0 ? Math.min(n(g && g.bottom), viewTop + viewH) : n(g && g.bottom);
+      const top = Math.max(n(g && g.top), viewTop);
+      return Math.max(MIN_CAP, Math.floor(bottom - Math.max(0, n(g && g.restH)) - top - MIN_CHAT));
+    }
+    function teamOfferSlotFit(chatId) {
+      const slot = document.getElementById(`team-offer-slot-${chatId}`);
+      if (!slot || !slot.style) return;
+      const fold = (on) => { if (slot.classList) slot.classList.toggle('team-offer-folded', !!on); };
+      if (slot.hidden) { slot.style.maxHeight = ''; fold(false); return; }
+      const box = slot.parentElement, msgs = document.getElementById(`messages-${chatId}`);
+      if (!box || !msgs) return;
+      const br = box.getBoundingClientRect(), sr = slot.getBoundingClientRect();
+      if (!br || !br.height) return;   // the chat is not showing: measured again when it does (the observer below)
+      let below = sr.bottom;   // the parts under the slot, also any the slot already pushed out of the column
+      for (let el = slot.nextElementSibling; el; el = el.nextElementSibling) { if (!el.hidden && el.offsetHeight > 0) below = Math.max(below, el.getBoundingClientRect().bottom); }
+      const vv = window.visualViewport, zoomed = !!(vv && vv.scale && vv.scale >= 1.01);
+      const g = { viewTop: vv && !zoomed ? vv.offsetTop : 0, viewH: vv && !zoomed ? vv.height : (window.innerHeight || 0), top: msgs.getBoundingClientRect().top, bottom: br.bottom, restH: below - sr.bottom };
+      let cap = teamOfferSlotCap(g);
+      // The suggestion card: when its whole height does not fit the room, it shows as ONE line ("<Lead> has a suggestion · Tap to open", as the
+      // phone does with the keyboard up). A press opens it (dataset.offerOpen): it then takes the room it needs, the strip of chat included (the
+      // messages scroll in what is left), still above the box; it stays open until the card goes. Not pressed: folded exactly while it does not fit.
+      const card = slot.querySelector ? slot.querySelector('.team-offer-card') : null;
+      if (!card) fold(false);
+      else if (slot.dataset && slot.dataset.offerOpen === '1') {
+        fold(false);
+        cap = teamOfferSlotCap({ ...g, top: g.top - 96 });   // the chat strip (MIN_CHAT in teamOfferSlotCap) goes to the card the person opened
+      } else {
+        fold(false);   // measured unfolded in the same frame (no paint between): scrollHeight is the whole card, whatever the cap
+        fold(slot.scrollHeight > cap);
+      }
+      const px = `${cap}px`;
+      if (slot.style.maxHeight !== px) slot.style.maxHeight = px;
+      // Measured, not assumed: the chat above may keep room it will not give up (its padding, a card inside it). When the parts under the
+      // slot still end below the visible area, the cap gives that excess back, so the message box and Send always stay in the window.
+      const viewBottom = g.viewH > 0 ? g.viewTop + g.viewH : 0;
+      if (viewBottom > 0 && slot.getBoundingClientRect) {
+        let under = slot.getBoundingClientRect().bottom;
+        for (let el = slot.nextElementSibling; el; el = el.nextElementSibling) { if (!el.hidden && el.offsetHeight > 0) under = Math.max(under, el.getBoundingClientRect().bottom); }
+        const excess = Math.ceil(under - viewBottom);
+        if (excess > 0 && cap > 64) {
+          const px2 = `${Math.max(64, cap - excess)}px`;
+          if (slot.style.maxHeight !== px2) slot.style.maxHeight = px2;
+        }
+      }
+    }
+    // A press on the folded line: the card opens in full and stays open (teamOfferSlotFit); the first answer gets the focus.
+    function teamOfferOpen(btn) {
+      const slot = btn && btn.closest ? btn.closest('.team-offer-slot') : null;
+      if (!slot || !slot.id) return;
+      slot.dataset.offerOpen = '1';
+      teamOfferSlotFit(slot.id.slice('team-offer-slot-'.length));
+      const first = slot.querySelector('[data-team-offer]');
+      if (first && first.focus) { try { first.focus({ preventScroll: true }); } catch { /* old browser */ } }
+      slot.scrollTop = 0;
+    }
+    // One ResizeObserver per slot: the chat column (window and visual viewport resizes) and every part of it except the slot and the messages (whose
+    // size follows the slot's): the box growing with a multi-line message, the Working on lines, the header wrapping.
+    function teamOfferSlotWatch(slot, chatId) {
+      if (!slot || slot._fitWatch || typeof ResizeObserver !== 'function' || !slot.parentElement) return;
+      const ro = new ResizeObserver(() => teamOfferSlotFit(chatId));
+      slot._fitWatch = ro;
+      ro.observe(slot.parentElement);
+      for (const el of Array.from(slot.parentElement.children)) if (el !== slot && !el.classList.contains('messages')) ro.observe(el);
     }
     async function teamSetupAnswer(choice) {
       try {
@@ -10156,6 +10237,8 @@
     document.addEventListener('click', (e) => {
       const t = e.target && e.target.closest ? e.target : null;
       if (!t) return;
+      const unfold = t.closest('[data-team-offer-expand]');
+      if (unfold) { e.preventDefault(); teamOfferOpen(unfold); return; }
       const ans = t.closest('[data-team-offer]');
       if (ans) { e.preventDefault(); teamSetupAnswer(ans.dataset.teamOffer); return; }
       if (t.closest('[data-team-undo-dismiss]')) { e.preventDefault(); teamSetupDismiss(); return; }
@@ -12645,6 +12728,10 @@
         else if (o.kind === 'hand_off_report') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : 'Task finished';
         else if (o.kind === 'alert') label = 'Monitor alert';
         else if (o.kind === 'research_report') label = 'Research finished';
+        // Build Team, Set up teams and Optimize team (the person pressed it): the turn's own label ("Building a team for Atlas"); an archive row keeps only the kind
+        else if (o.kind === 'build_team') label = typeof o.label === 'string' && o.label ? o.label : 'Building a team';
+        else if (o.kind === 'team_setup') label = typeof o.label === 'string' && o.label ? o.label : 'Setting up teams';
+        else if (o.kind === 'optimize_team') label = typeof o.label === 'string' && o.label ? o.label : 'Reviewing a team';
         else label = 'Maestro turn';
         // A research turn says what it is once: the row reads "Research finished" (or failed / stopped / made thorough), the time, then the question in
         // quotes (never the label again), and no "from …" line follows the reply. Both come from the turn's own message, never from the origin.

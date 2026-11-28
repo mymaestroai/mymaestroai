@@ -3222,6 +3222,7 @@ function teamSetupSlotPaint() {
   slot.dataset.shown = html;
   slot.innerHTML = html;
   slot.hidden = !html;
+  if (typeof teamOfferSlotFit === 'function') teamOfferSlotFit();   // the card fits above the message box (scrolls inside when taller)
 }
 function teamSetupPaint() {
   teamSetupSlotPaint();
@@ -3330,6 +3331,15 @@ async function teamSetupUndo(which) {
 function teamSetupWire() {
   const slot = $('team-offer-slot');
   if (!slot) return;
+  // The folded line acts on the press: a plain click moved the focus off the message box first, the page re-laid out and the line slid
+  // out from under the finger before the click fired (the card stayed folded). pointerdown preventDefault keeps the box focused (the
+  // keyboard stays up) and nothing moves before the click; the card then opens inside the room above the box.
+  const keepFocus = (e) => {
+    const t = e.target && e.target.closest ? e.target : null;
+    if (t && t.closest('[data-team-offer-expand]')) e.preventDefault();
+  };
+  slot.addEventListener('pointerdown', keepFocus);
+  slot.addEventListener('mousedown', keepFocus);   // browsers that move the focus on mousedown even when pointerdown was cancelled
   slot.addEventListener('click', (e) => {
     const t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
@@ -4091,6 +4101,10 @@ function autoInfoOf(entry) {
     else if (o.kind === 'hand_off_report') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : 'Task finished';
     else if (o.kind === 'alert') label = 'Monitor alert';
     else if (o.kind === 'research_report') label = 'Research finished';
+    // Build Team, Set up teams and Optimize team (the person pressed it): the turn's own label ("Building a team for Atlas"); an archive row keeps only the kind
+    else if (o.kind === 'build_team') label = typeof o.label === 'string' && o.label ? o.label : 'Building a team';
+    else if (o.kind === 'team_setup') label = typeof o.label === 'string' && o.label ? o.label : 'Setting up teams';
+    else if (o.kind === 'optimize_team') label = typeof o.label === 'string' && o.label ? o.label : 'Reviewing a team';
     else label = 'Maestro turn';
     // A research turn says what it is once: the row reads "Research finished" (or failed / stopped / made thorough), the time, then the question in
     // quotes (never the label again), and no "from …" line follows the reply. Both come from the turn's own message, never from the origin.
@@ -14086,6 +14100,7 @@ function composerTightPaint() {
   c.classList.toggle('composer-tight', tight);
   teamSetupTight(tight);
   if (i && i.value !== undefined && typeof composerInputFit === 'function') composerInputFit(i);
+  if (typeof teamOfferSlotFit === 'function') teamOfferSlotFit();   // the visible height or the box changed: the offer slot's room too
 }
 // body.kbd-up = the ON-SCREEN keyboard is really up: the box has focus AND the visible height is keyboard-sized (120 px or more) shorter than the page was when the box was not focused.
 // Focus alone is not enough: a hardware / Bluetooth keyboard focuses the box with no soft keyboard, and the home-indicator inset must stay then (Simple's padding rule keys on this class).
@@ -14108,6 +14123,36 @@ function composerInputFit(input) {
   const cap = Math.max(44, Math.min(140, Math.floor((h || 9999) * 0.4)));
   input.style.height = 'auto';
   input.style.height = `${Math.min(input.scrollHeight, cap)}px`;
+}
+// The room for the offer / Undo slot above the message box (2026-11-28: "Maestro has a suggestion" showed one button and a half, the rest
+// cut off at the box by the slot's fixed quarter-height cap). The slot sits in the flow right above the rest of the composer, so its bottom
+// is always the box row's top; its cap is the room between the top of the chat (under the header, or the top of the visual viewport) and the
+// rest of the composer (its real height: a multi-line box, the Working on lines, previews), inside the visual viewport (the on-screen
+// keyboard), less a strip of chat that stays in view. A card taller than that scrolls inside the slot, so every button can be reached.
+// g: { viewTop, viewH } the visual viewport (offsetTop, height; viewH 0 = unknown), top = the chat area's top, bottom = the composer's
+// bottom, restH = the composer's height below the slot (all in client pixels). Returns the slot's max-height in px. Same code in app.js.
+function teamOfferSlotCap(g) {
+  const MIN_CHAT = 96, MIN_CAP = 64;   // a strip of chat stays in view; the slot always shows at least one button
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const viewTop = Math.max(0, n(g && g.viewTop)), viewH = Math.max(0, n(g && g.viewH));
+  const bottom = viewH > 0 ? Math.min(n(g && g.bottom), viewTop + viewH) : n(g && g.bottom);
+  const top = Math.max(n(g && g.top), viewTop);
+  return Math.max(MIN_CAP, Math.floor(bottom - Math.max(0, n(g && g.restH)) - top - MIN_CHAT));
+}
+// Sets #team-offer-slot's max-height from the real geometry (the CSS quarter-height cap is only the fallback before this runs). Called when the slot
+// is painted, from composerTightPaint (focus, blur, window and visualViewport resize), on visualViewport scroll, on input (the box grows) and by a
+// ResizeObserver on the composer's other parts and the chat header. A pinch-zoomed page measures against the layout viewport.
+function teamOfferSlotFit() {
+  const slot = $('team-offer-slot'), comp = $('composer');
+  if (!slot || !slot.style) return;
+  if (slot.hidden || !comp) { slot.style.maxHeight = ''; return; }
+  const cr = comp.getBoundingClientRect(), sr = slot.getBoundingClientRect();
+  if (!cr || !cr.height) return;   // the chat screen is not showing: measured again when it does
+  const vv = window.visualViewport, zoomed = !!(vv && vv.scale && vv.scale >= 1.01);
+  const sc = $('chat-scroll'), top = sc ? sc.getBoundingClientRect().top : 0;
+  const cap = teamOfferSlotCap({ viewTop: vv && !zoomed ? vv.offsetTop : 0, viewH: vv && !zoomed ? vv.height : (window.innerHeight || 0), top, bottom: cr.bottom, restH: cr.bottom - sr.bottom });
+  const px = `${cap}px`;
+  if (slot.style.maxHeight !== px) slot.style.maxHeight = px;
 }
 function composerPaintAll() { composerTypingPaint(); callPanelCompactPaint(); }
 
@@ -16808,6 +16853,16 @@ function wire() {
   input.addEventListener('blur', () => { composerTightPaint(); setTimeout(composerTightPaint, 300); });
   if (vvPaint) vvPaint.addEventListener('resize', composerTightPaint);
   window.addEventListener('resize', composerTightPaint);
+  // The offer slot's room: the box growing (this listener runs after the one above that sizes the box), the visual viewport moving (iOS scrolls it
+  // with the keyboard up), and any other part of the composer or the chat header changing size. The slot itself is not observed (its cap is the output).
+  input.addEventListener('input', teamOfferSlotFit);
+  if (vvPaint) vvPaint.addEventListener('scroll', teamOfferSlotFit);
+  if (typeof ResizeObserver === 'function') {
+    const fitRO = new ResizeObserver(() => teamOfferSlotFit());
+    const compEl = $('composer');
+    for (const el of compEl ? Array.from(compEl.children) : []) if (el.id !== 'team-offer-slot') fitRO.observe(el);
+    for (const id of ['chat-head', 'chat-meta']) { const el = $(id); if (el) fitRO.observe(el); }
+  }
   composerTightPaint();
   // Chrome's spell-check menu (a tap on an underlined word, Backspace with the menu open) hides the soft keyboard
   // while the box keeps focus, and Android only reopens it on a new focus. So a keyboard that goes away right after
@@ -16966,10 +17021,13 @@ function reviewPaintBanner(r) {
   }
   const f = b.fix;
   bar.innerHTML = `<span class="rvb-text">${esc(b.title)}${b.more > 0 ? ` (and ${b.more} more to fix)` : ''}.</span> <a href="#" class="rvb-open">Open For your review</a>`
-    + (f && f.href ? ` <a href="${esc(f.href)}" class="rvb-fix">${esc(f.label)}</a>` : f && f.api ? ` <button type="button" class="rvb-fix" data-api="${esc(f.api)}" data-method="${esc(f.method || 'POST')}">${esc(f.label)}</button>` : f && f.kind === 'claude-signin' ? ' <span class="rvb-signin"></span>' : '');
+    + (f && f.href ? ` <a href="${esc(f.href)}" class="rvb-fix">${esc(f.label)}</a>` : f && f.api ? ` <button type="button" class="rvb-fix" data-api="${esc(f.api)}" data-method="${esc(f.method || 'POST')}">${esc(f.label)}</button>` : f && f.kind === 'claude-signin' ? ' <span class="rvb-signin"></span>' : f && f.kind === 'restart' ? ' <button type="button" class="rvb-fix rvb-restart">Restart your Maestro</button>' : '');
   const open = bar.querySelector('.rvb-open');
   if (open) open.addEventListener('click', (e) => { if (e.preventDefault) e.preventDefault(); settingsSheetOpen('', 'review'); });
-  const act = bar.querySelector('button.rvb-fix');
+  // the restart fix (a Health item that says "Press Restart your Maestro"): the same confirm as the menu's Restart
+  const rs = bar.querySelector('button.rvb-restart');
+  if (rs) rs.addEventListener('click', () => confirmRestart());
+  const act = bar.querySelector('button.rvb-fix:not(.rvb-restart)');
   if (act) act.addEventListener('click', async () => {
     act.disabled = true;
     try { const res = await api(act.dataset.api, { method: act.dataset.method || 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); act.textContent = res && res.ok ? 'Done' : 'Failed'; } catch { act.textContent = 'Failed'; }

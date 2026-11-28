@@ -1062,3 +1062,21 @@ test('scheduler options: label and slotField (health / checkAt) fire at checkAt 
   assert.deepStrictEqual(lines, ['[health] nightly run failed: boom']);
   sched.stop();
 });
+
+test('setExternalProblem: an item can carry the "restart" action (a Restart your Maestro button); any other action is dropped; the view and the checklist pass it on', () => {
+  const { setExternalProblem, clearExternalProblem, listExternalProblems } = require('../lib/system-health');
+  const h = make();
+  try {
+    assert.ok(setExternalProblem('health-x-restart', { level: 'warn', title: 'T', detail: 'D.', action: 'restart' }));
+    assert.ok(setExternalProblem('health-x-other', { level: 'warn', title: 'T2', action: 'format-disk' }));
+    const ext = listExternalProblems();
+    assert.strictEqual(ext.find(i => i.id === 'health-x-restart').action, 'restart');
+    assert.ok(!('action' in ext.find(i => i.id === 'health-x-other')), 'not a known action: none');
+    const v = h.sh.view();
+    assert.strictEqual(item(v, 'health-x-restart').action, 'restart');
+    assert.ok(!('action' in item(v, 'health-x-other')));
+    assert.strictEqual(h.sh.readinessItems().find(i => i.id === 'health-x-restart').action, 'restart');
+  } finally {
+    clearExternalProblem('health-x-restart'); clearExternalProblem('health-x-other');
+  }
+});
