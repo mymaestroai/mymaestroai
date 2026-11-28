@@ -9768,6 +9768,17 @@ function forYouLoadAccount() {
   for (const e of early) list = ownerNoticeAdd(list, e, 20);
   forYouSet(list);
 }
+// Another tab of this browser changed this account's list (dismissed, opened a chat, a new entry): follow it. Only this
+// account's key counts (forYouKeyNow; none until /api/me says who is signed in); key null is localStorage.clear().
+// Read-only: it never writes back (not forYouSet), so two tabs cannot echo each other.
+function forYouOnStorage(ev) {
+  if (!ev || !forYouKeyNow) return;
+  if (ev.storageArea && ev.storageArea !== localStorage) return;
+  if (ev.key !== null && ev.key !== forYouKeyNow) return;
+  forYouItems = ev.key === null ? [] : ownerNoticeParse(ev.newValue);
+  try { forYouPaint(); } catch { /* the page is not ready; the next event paints */ }
+}
+window.addEventListener('storage', forYouOnStorage);
 function forYouGet() { return forYouItems; }
 function forYouSet(list) {
   forYouItems = list;

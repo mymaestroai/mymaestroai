@@ -688,7 +688,8 @@
     .security-modal .tf-warning-buttons button.primary { border-color: var(--accent); }
     /* The two-factor reminder bar (app.js paintTwoFactorReminder): in the fixed banner stack, never blocking, shown in Simple mode too */
     #mm-2fa-reminder { position: fixed; top: 0; left: 0; right: 0; z-index: 9993; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 14px; background: var(--notice-bar-bg); color: var(--notice-bar-text); border-bottom: 1px solid var(--notice-bar-border); font-size: 0.8rem; }
-    html.mm-settings-open #mm-2fa-reminder, html.mm-settings-only #mm-2fa-reminder { display: none; }   /* Settings shows the same fact; layoutBanners drops the hidden bar from the stack */
+    html.mm-settings-open #mm-2fa-reminder { visibility: hidden; pointer-events: none; }   /* Settings shows the same fact; the bar keeps its box so layoutBanners still counts it and the page does not move */
+    html.mm-settings-only #mm-2fa-reminder { display: none; }   /* the phone settings frame is a page of its own: no space to keep */
     #mm-2fa-reminder .tf-remind-text { flex: 1 1 260px; }
     #mm-2fa-reminder button { padding: 4px 12px; border-radius: 5px; border: 1px solid var(--notice-bar-border); background: transparent; color: var(--notice-bar-text); cursor: pointer; font-size: 0.78rem; }
     #mm-2fa-reminder .tf-remind-setup { background: var(--accent); border-color: var(--accent); color: var(--on-color-text); font-weight: 600; }
@@ -2401,6 +2402,7 @@
     .st-xrow .st-xl > .st-hint { margin: 2px 0 0 0; }
     .st-xrow .st-xr { display: flex; flex-wrap: wrap; align-items: center; justify-self: start; gap: 8px; min-width: 0; max-width: 100%; }
     .st-xrow > .st-p5c-saving-hint { grid-column: 1 / -1; }
+    .st-xrow .st-xr select { max-width: 100%; min-width: 0; }   /* a long option name shrinks the box inside its column instead of running past the pane's edge */
     @media (max-width: 720px) {
       .st-row.st-xrow { grid-template-columns: minmax(0, 1fr); }
       .st-xrow .st-xr { max-width: 340px; }
@@ -3042,6 +3044,7 @@
     @media (min-width: 721px) {
       html:not(.mm-settings-only) .st-modal:has(.st-panes) .st-row:not(.cx-form .st-row) > label:not(:has(input)):not([style*="flex-basis:auto"]):not([style*="flex:"]) { flex: 0 0 200px !important; min-width: 0; overflow-wrap: break-word; }
       html:not(.mm-settings-only) .st-modal:has(.st-panes) .st-section > .st-hint, html:not(.mm-settings-only) .st-modal:has(.st-panes) .st-moved > .st-hint { margin-left: 208px; }
+      html:not(.mm-settings-only) .st-modal:has(.st-panes) .bk-body > .st-hint { margin-left: 230px; }   /* the backup password hint starts where the fields start (200px label, its help button and the gaps) */
       .st-modal:has(.st-panes) .st-row > .st-info { align-self: center; margin-left: 0; }
       .st-modal:has(.st-panes) .st-row > label + .st-info { margin-left: -4px; }
       .st-modal:has(.st-panes) .st-section > .st-info { margin: 0 0 0 6px; }
