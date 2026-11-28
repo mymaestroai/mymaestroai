@@ -356,7 +356,7 @@ test('SDK options: the turn calls the builder with the worker, the hands mode an
   const sdk = read('lib/sdk-chat.js');
   assert.match(sdk, /const extraHands = searchBothApplies\(twVirtual, \{ hubHands, sandboxWithheld \}\) \? \[\.\.\.SEARCH_BOTH_TOOLS\] : \[\];/);
   assert.match(sdk, /withSearchBoth\(queryOptions, extraHands\.length > 0,\n\s+\(\) => buildHandsMcpServer\(sdk, hands\.tools, \{ only: extraHands, signal: abortController\.signal, readOnlyHelper \}\), extraHands\);/);
-  assert.match(sdk, /queryOptions\.mcpServers\.hub = buildHandsMcpServer\(sdk, hands\.tools, \{ blocked: blockedTools, signal: abortController\.signal, readOnlyHelper \}\);/);
+  assert.match(sdk, /queryOptions\.mcpServers\.hub = buildHandsMcpServer\(sdk, hands\.tools, { blocked: clientSearch \? \[\.\.\.blockedTools, 'WebSearch'\] : blockedTools, signal: abortController\.signal, readOnlyHelper \}\);/);   // member-web-2: a boxed member's agent keeps the client's WebSearch, so the hub's is left out
 });
 
 test('Codex turn: a marked worker gets the hub\'s WebSearch and WebFetch through the bridge (only those), nothing else changes', () => {
