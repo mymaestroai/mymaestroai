@@ -2396,7 +2396,7 @@
        sentence with "Default: ..." at its end in the same dim paragraph (.st-xl); the box or switch with its unit and Use default on the right (.st-xr).
        At 720 px and under (and in the phone frame) the right part drops under the left one, up to the box's own widest size. */
     /* .st-row.st-xrow, not .st-xrow: the general .st-row { display: flex } further down has the same weight and would win (the grid never applied before). */
-    .st-row.st-xrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); column-gap: 16px; row-gap: 4px; align-items: start; }   /* the right column is a fixed track: every row's box starts at the same x */
+    .st-row.st-xrow { display: grid; grid-template-columns: minmax(0, 1fr) 340px; column-gap: 16px; row-gap: 4px; align-items: start; }   /* the right column is a fixed track: every row's box starts at the same x */
     .st-xrow .st-xl { min-width: 0; }
     .st-xrow .st-xl > label { display: inline-block; flex: none; max-width: calc(100% - 30px); text-align: left; vertical-align: middle; }
     .st-xrow .st-xl > .st-hint { margin: 2px 0 0 0; }

@@ -59,7 +59,7 @@ test('two-factor bar keeps its space while Settings is open (hidden, not removed
 test('the long-chat select shrinks inside its column', () => {
   assert.match(html, /\.st-xrow \.st-xr select\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0/);
   assert.match(html, /\.st-xrow \.st-xr\s*\{[^}]*min-width:\s*0/);
-  assert.match(html, /grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, 340px\)/);
+  assert.match(html, /grid-template-columns: minmax\(0, 1fr\) 340px;/);   // the right track stays fixed; the select shrinks inside it
 });
 
 test('the backup password hint starts where the fields start', () => {
