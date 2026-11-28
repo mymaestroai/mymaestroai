@@ -845,7 +845,7 @@ test('Remove this agent: alone at the very bottom, after the footer line, for ad
   assert.strictEqual(all(t.card.el(), '.ac-bottom').length, 1);
   assert.strictEqual(body.children[body.children.length - 2].textContent, C.TEXT.footer, 'after "You can also ask Maestro"');
   all(last, 'button')[0].click(); await flush();
-  assert.deepStrictEqual(t.confirms, ["Delete Harbor? Its files, chats and memory are kept with the hub's deleted agents, and its name is free again."]);
+  assert.deepStrictEqual(t.confirms, ["Delete Harbor? Its files, chats and memory are kept with your Maestro's deleted agents, and its name is free again."]);
   assert.ok(t.confirms[0].startsWith('Delete Harbor? '), 'the question names the agent');
   assert.deepStrictEqual(writes(t).map((c) => [c.method, c.url]), [['DELETE', '/api/agents/harbor']]);
   assert.strictEqual(t.card.isOpen(), false);

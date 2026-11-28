@@ -1048,8 +1048,8 @@ test('R4-3: a PATCH that timed out whose recovery read also times out says the c
   await wait(200);
   assert.strictEqual(t.card.state().saving.size, 0, 'unlocked');
   const text = all(rowOf(t.card.el(), 'OPT-0005'), '.ac-err')[0].textContent;
-  assert.strictEqual(text, 'The change could not be confirmed; reopen the card to see what the hub has.');
-  assert.ok(!/shows what the hub has now/.test(text));
+  assert.strictEqual(text, 'The change could not be confirmed; reopen the card to see what your Maestro has.');
+  assert.ok(!/shows what your Maestro has now/.test(text));
 });
 
 test('R5-1: a save that timed out whose recovery read gets a 503 (the cached roster is used) does not say the row shows what the hub has', async () => {
@@ -1062,8 +1062,8 @@ test('R5-1: a save that timed out whose recovery read gets a 503 (the cached ros
   await wait(200);
   assert.strictEqual(t.card.state().saving.size, 0, 'unlocked');
   const text = all(rowOf(t.card.el(), 'OPT-0005'), '.ac-err')[0].textContent;
-  assert.strictEqual(text, 'The change could not be confirmed; reopen the card to see what the hub has.');
-  assert.ok(!/shows what the hub has now/.test(text));
+  assert.strictEqual(text, 'The change could not be confirmed; reopen the card to see what your Maestro has.');
+  assert.ok(!/shows what your Maestro has now/.test(text));
 });
 
 test('R5-1: a recovery read that a newer refresh superseded does not claim the shown value is current', async () => {
@@ -1079,7 +1079,7 @@ test('R5-1: a recovery read that a newer refresh superseded does not claim the s
   await flush();
   release(); await wait(60);
   const text = all(rowOf(t.card.el(), 'OPT-0005'), '.ac-err')[0].textContent;
-  assert.strictEqual(text, 'The change could not be confirmed; reopen the card to see what the hub has.');
+  assert.strictEqual(text, 'The change could not be confirmed; reopen the card to see what your Maestro has.');
 });
 
 test('R3-5: a superseded open() resolves "superseded", a denial false; app.js and mobile.js do nothing on it', async () => {

@@ -1,5 +1,5 @@
 {
-  "version": "24d3e0cbab4f142a0ada48062c2e9aef3db08e53",
+  "version": "dbcd6e6c426b646f50135d6f2139ba11ec32c722",
   "records": [
     {
       "id": "OPT-0001",
@@ -3065,7 +3065,7 @@
       "kind": "door",
       "name": "Tidy up what agents have learned (Dream)",
       "labels": [
-        "💤 Dream (consolidate learnings)"
+        "Dream: tidy what agents learned"
       ],
       "what": "",
       "when": "",
@@ -3086,7 +3086,7 @@
       "kind": "door",
       "name": "Update Maestro",
       "labels": [
-        "⬇ Update from GitHub"
+        "Check for an update"
       ],
       "what": "",
       "when": "",
@@ -24610,9 +24610,9 @@
     {
       "id": "OPT-0799",
       "kind": "action",
-      "name": "💤 Dream (consolidate learnings)",
+      "name": "Dream: tidy what agents learned",
       "labels": [
-        "💤 Dream (consolidate learnings)"
+        "Dream: tidy what agents learned"
       ],
       "what": "",
       "when": "",
