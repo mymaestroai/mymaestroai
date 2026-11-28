@@ -114,7 +114,7 @@ test('phone: the bar sits by #review-banner, set up opens the sheet, the deep li
 });
 
 test('Simple mode does not hide the reminder bar on either page', () => {
-  const rules = (html) => html.split('\n').filter((l) => /html\.mm-simple/.test(l) && /display:\s*none/.test(l)).join('\n');
+  const rules = (html) => html.split('\n').filter((l) => /html\.mm-simple/.test(l) && /display:\s*none|visibility:\s*hidden/.test(l)).join('\n');
   for (const [name, html] of [['index.html', index], ['mobile.html', mobileHtml]]) {
     const hide = rules(html);
     assert.ok(!hide.includes('mm-2fa-reminder'), `${name}: no Simple rule hides it`);
@@ -126,15 +126,16 @@ test('Simple mode does not hide the reminder bar on either page', () => {
   assert.ok(!/system-notice|auto-notice|className = '[^']*notice/.test(bar));
   // the only rules that may hide it are scoped to an open Settings (html.mm-settings-open) or the phone settings frame
   // (html.mm-settings-only), where Settings already says the same thing; never Simple mode
-  const hides = (index + mobileHtml).match(/[^{}]*#mm-2fa-reminder[^{]*\{[^}]*display:\s*none[^}]*\}/g) || [];
+  const hides = (index + mobileHtml).replace(/\/\*[\s\S]*?\*\//g, '').match(/[^{}]*#mm-2fa-reminder[^{]*\{[^}]*(?:display:\s*none|visibility:\s*hidden)[^}]*\}/g) || [];
+  assert.ok(hides.some((r) => /visibility:\s*hidden/.test(r)), 'Settings steps the bar aside with visibility:hidden');
   for (const rule of hides) {
     const selectors = rule.slice(0, rule.indexOf('{')).split(',').map(x => x.trim()).filter(Boolean);
     assert.ok(selectors.every(x => /^html\.mm-settings-(open|only) #mm-2fa-reminder$/.test(x)), `only a Settings-scoped rule hides the bar: ${rule.trim()}`);
   }
 });
 
-test('sw.js is bumped to hub-mobile-v131', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v131';/);
+test('sw.js is bumped to hub-mobile-v132', () => {
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v132';/);
 });
 
 test('app.js and mobile.js decide the skip with hubTwoFactor.skipOutcome, ask for the password and send it when given', () => {

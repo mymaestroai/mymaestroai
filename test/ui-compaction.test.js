@@ -167,5 +167,5 @@ test('the labels people read for the memory-tidying turn: busy line, turn card, 
 });
 
 test('service worker cache bumped to v18', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v131';"));
+  assert.ok(sw.includes("const VERSION = 'hub-mobile-v132';"));
 });
