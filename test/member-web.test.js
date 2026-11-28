@@ -129,10 +129,11 @@ test('a download into a write is judged by both rules, the strictest wins', () =
   assert.strictEqual(d3.decision, 'deny');
   assert.strictEqual(d3.cls, 'write_outside');
   assert.strictEqual(d3.webAlso, 'example.com');
-  // web asks, write_outside allowed: asks, under the write class's approval key
+  // web asks, write_outside allowed: asks, under its own approval key (review round 4: an approval of the write alone
+  // must not answer for the download)
   const d4 = withProviders({ memberDefaults: () => ({ web: 'ask' }), ownerGrants: () => ({ policy: { write_outside: 'allow' } }) }, () => bash(member(), 'curl https://example.com/x > /opt/dl/out'));
   assert.strictEqual(d4.decision, 'ask');
-  assert.strictEqual(d4.allowKey, 'kidbot|write_outside');
+  assert.strictEqual(d4.allowKey, JSON.stringify(['kidbot|write_outside', ['web'], 'example.com']));
 });
 
 test('only an exact local name or private address is local: lookalike names are web', () => {
@@ -190,9 +191,25 @@ test('a grant for one class never opens another the command also needs (review r
 
 test("wiring: a member's agent without the hub's hands fetches pages with the hub's WebFetch, not the client's own (review round 3)", () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  const m = src.match(/if \(memberOwned && \(!hubHands \|\| sandboxWithheld\)\) \{([\s\S]{0,400}?)\n    \}/);
+  const m = src.match(/if \(memberOwned && !scopedWorker && \(!hubHands \|\| sandboxWithheld\)\) \{([\s\S]{0,400}?)\n    \}/);
   assert.ok(m, 'the member block is there');
   assert.match(m[1], /extraHands\.push\('WebFetch'\)/);
   assert.match(m[1], /disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), 'WebFetch'\]\)\]/);
-  assert.ok(src.indexOf("if (memberOwned && (!hubHands || sandboxWithheld))") < src.indexOf('withSearchBoth(queryOptions, extraHands.length > 0'), 'set before the hub tools are added');
+  assert.ok(src.indexOf("if (memberOwned && !scopedWorker && (!hubHands || sandboxWithheld))") < src.indexOf('withSearchBoth(queryOptions, extraHands.length > 0'), 'set before the hub tools are added');
+  // review round 4: a worker without tools and a check agent keep exactly their tool scope
+  assert.match(src, /const scopedWorker = !!\(twVirtual && \(twVirtual\.toolScope === 'none' \|\| twVirtual\.selfCheck === true\)\);/);
+});
+
+test('an approval of the main class alone never answers for a class the command also needs (review round 4)', () => {
+  withProviders({ memberDefaults: () => ({}), ownerGrants: () => ({ policy: { send: 'ask', read_outside: 'ask' } }) }, () => {
+    const agent = member();
+    const plain = P.decide({ agent, tool: 'Bash', input: { command: 'curl -d @/tmp/kid-home/notes.txt https://example.com/form' }, isMemberOwned, cwd: '/tmp' });
+    assert.strictEqual(plain.decision, 'ask');
+    const allowances = new Set([plain.allowKey]);   // the person approved that send for a while
+    const again = P.decide({ agent, tool: 'Bash', input: { command: 'curl -d @/tmp/kid-home/notes.txt https://example.com/form' }, isMemberOwned, cwd: '/tmp', allowances });
+    assert.strictEqual(again.decision, 'allow', 'the same kind of call is covered by its own approval');
+    const outside = P.decide({ agent, tool: 'Bash', input: { command: 'curl -d @/etc/hostname https://example.com/form' }, isMemberOwned, cwd: '/tmp', allowances });
+    assert.strictEqual(outside.decision, 'ask', 'a send that also reads outside the folders needs its own approval');
+    assert.notStrictEqual(outside.allowKey, plain.allowKey);
+  });
 });
