@@ -657,7 +657,8 @@ test('styles: the list stops growing and scrolls inside (it grows up from a head
   const phone = fs.readFileSync(require('path').join(__dirname, '..', 'mobile.html'), 'utf8');
   assert.match(desk, /\.handoff-cards \.ho-list \{[^}]*max-height: min\(45vh, 360px\); overflow-y: auto;/);
   assert.match(phone, /\.handoff-cards \.ho-list \{[^}]*max-height: 40dvh; min-height: min\(96px, 30dvh\); overflow-y: auto;/);
-  assert.match(phone, /\.handoff-cards:has\(\.ho-list:not\(\[hidden\]\)\) \{ flex-shrink: 0; \}/);
+  assert.match(phone, /#composer\.composer-tight \.handoff-cards:has\(\.ho-strip\) \{ max-height: none; overflow: visible; \}/);
+  assert.match(phone, /#composer\.composer-tight \.handoff-cards \.ho-list \{ max-height: max\(96px, calc\(var\(--vvh, 100dvh\) \* 0\.2\)\); \}/);
   assert.match(desk, /\.handoff-cards \.wo-row \.wo-stop \{ color: var\(--error\); border: 1px solid var\(--error\); \}/);
   assert.match(desk, /\.wo-stop-yes \{ color: var\(--error\)/);
 });

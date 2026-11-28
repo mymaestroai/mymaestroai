@@ -286,6 +286,9 @@
     .team-offer-more { flex: none; color: var(--accent-hover); text-decoration: underline; }
     /* Tight (the box has focus or the visible height is short): the "Working on" bar may not push the box */
     #composer.composer-tight .handoff-cards { max-height: calc(var(--vvh, 100dvh) * 0.2); overflow-y: auto; }
+    /* the Working on panel: its header always shows; only its list is capped (at least one whole row) and scrolls inside */
+    #composer.composer-tight .handoff-cards:has(.ho-strip) { max-height: none; overflow: visible; }
+    #composer.composer-tight .handoff-cards .ho-list { max-height: max(96px, calc(var(--vvh, 100dvh) * 0.2)); }
     .team-offer-slot .question { margin-bottom: 8px; }
     /* The Undo line: one text line above the "Working on" cards (own row in the same flow), ellipsis when narrow; the list opens below it */
     .team-undo-line { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; font-size: 13px; line-height: 1.4; color: var(--text-dim); white-space: nowrap; }
@@ -1105,8 +1108,7 @@
   .handoff-cards .ho-next { white-space: nowrap; overflow-wrap: normal; }
   .handoff-cards .ho-chev { flex: none; width: 7px; height: 7px; border-right: 2px solid var(--text-dim); border-bottom: 2px solid var(--text-dim); transform: rotate(45deg); margin-top: -3px; transition: transform .15s; }
   .handoff-cards .ho-strip[aria-expanded="true"] .ho-chev { transform: rotate(-135deg); margin-top: 3px; }
-  .handoff-cards .ho-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; max-height: 40dvh; min-height: min(96px, 30dvh); overflow-y: auto; overscroll-behavior: contain; }
-  .handoff-cards:has(.ho-list:not([hidden])) { flex-shrink: 0; }   /* an open list keeps at least one whole row; the chat above gives way, not the list */   /* grows up from a header that stays put: it stops growing and scrolls inside, keyboard open too */
+  .handoff-cards .ho-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; max-height: 40dvh; min-height: min(96px, 30dvh); overflow-y: auto; overscroll-behavior: contain; }   /* grows up from a header that stays put: it stops growing and scrolls inside, keyboard open too */
   .handoff-cards .ho-list[hidden] { display: none; }
   .handoff-cards .ho-list .ho-card:not(.ho-ended) { padding: 6px 10px; }
   .handoff-cards .ho-strip.ho-flash { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--bg-input)); }
