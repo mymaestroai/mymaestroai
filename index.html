@@ -2339,7 +2339,7 @@
     .st-xrow .st-xl > .st-hint { margin: 2px 0 0 0; }
     .st-xrow .st-xr { display: flex; flex-wrap: wrap; align-items: center; justify-self: start; gap: 8px; min-width: 0; max-width: 100%; }
     .st-xrow > .st-p5c-saving-hint { grid-column: 1 / -1; }
-    .st-row.st-xrow:has(.st-xr > select) { grid-template-columns: minmax(0, 1fr) minmax(340px, max-content); }   /* a select row whose longest option is wider than 340px (Long-chat default: "Notes only (writes the brief, resets nothing)") lets its column grow so no option is cut */
+    .st-row.st-xrow:has(.st-xr > select) { grid-template-columns: minmax(0, 1fr) minmax(340px, max-content); }   /* a select row whose longest option is wider than 340px (a long option name) lets its column grow so no option is cut */
     .st-xrow .st-xr select { max-width: 100%; min-width: 0; }   /* a long option name shrinks the box inside its column instead of running past the pane's edge */
     @media (max-width: 720px) {
       .st-row.st-xrow { grid-template-columns: minmax(0, 1fr); }

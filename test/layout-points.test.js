@@ -30,11 +30,12 @@ test('phone: #for-you lies over the chat only (fy-over), and stays in the flow o
 
 test('phone: forYouPlace sets fy-over only on the chat screen or in Simple', () => {
   const src = mobileJs.match(/function forYouPlace\(bar\) \{[\s\S]*?\n\}\n/)[0];
-  const run = (simple, screen) => {
+  const run = (simple, screen, opts = {}) => {
     const cls = new Set(); const style = { top: '', maxHeight: '' };
     const bar = { classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) }, style, parentNode: null, remove() {} };
     const at = { parentNode: {}, nextElementSibling: bar, after() {}, closest: (sel) => (sel === '#screen-chat' && screen === 'chat' ? {} : null), getBoundingClientRect: () => ({ bottom: 96.4 }) };
-    const document = { getElementById: (id) => (id === 'simple-top' && simple ? at : null), querySelector: () => (simple ? null : at) };
+    const scroll = { getBoundingClientRect: () => ({ top: 141.6, height: 500 }) };
+    const document = { getElementById: (id) => (id === 'simple-top' && simple ? at : id === 'chat-scroll' && opts.scroll ? scroll : null), querySelector: () => (simple ? null : at) };
     const simpleOn = () => simple;
     new Function('document', 'simpleOn', src + '\nforYouPlace(arguments[2]);')(document, simpleOn, bar);
     return { over: cls.has('fy-over'), top: style.top, maxHeight: style.maxHeight };
@@ -43,6 +44,8 @@ test('phone: forYouPlace sets fy-over only on the chat screen or in Simple', () 
   assert.deepStrictEqual(run(false, 'agents'), { over: false, top: '', maxHeight: '' });
   assert.deepStrictEqual(run(false, 'activity'), { over: false, top: '', maxHeight: '' });
   assert.deepStrictEqual(run(true, 'none'), { over: true, top: '96px', maxHeight: 'calc(var(--vvh, 100dvh) - 168px)' });
+  // the chat's scroll area starts below the model row: the notice starts there, never on the model picker
+  assert.deepStrictEqual(run(false, 'chat', { scroll: true }), { over: true, top: '142px', maxHeight: 'calc(var(--vvh, 100dvh) - 214px)' });
 });
 
 test('phone: forYouPlace measures the header bottom so the notice never covers the back arrow and the name', () => {
@@ -150,4 +153,17 @@ test('desktop Simple: the open card narrows to the room right of the chat column
   withPage('input-1', 700, { width: 1280, itemRights: [1250] }, ({ card }) => { assert.strictEqual(card.style.width, '', 'too little room: the usual width (the end spacer applies)'); });
   withPage('input-1', 700, { width: 1280, itemRights: [924], unfolded: false }, ({ card }) => { assert.ok(!card.classList.contains('tc-folded')); });
   withPage('composer', 800, { width: 390, itemRights: [380] }, ({ card }) => { assert.ok(!card.style.width, 'the phone keeps its full-width card'); });
+});
+
+test('phone: the folded line keeps a spacer of its own height at the end of the chat (the last lines scroll clear of it)', () => {
+  withPage('composer', 440, { width: 390, cardHeight: 46 }, ({ card, props }) => {
+    assert.ok(card.classList.contains('tc-folded'));
+    assert.strictEqual(props['--tc-pad'], '46px');
+  });
+});
+
+test('the long-chat choice reads Notes only (the help line explains it), so it fits on the phone', () => {
+  const g = read('lib/ui-settings-groups.js');
+  assert.match(g, /\['dry', 'Notes only'\]/);
+  assert.ok(!/Notes only \(writes the brief/.test(g));
 });

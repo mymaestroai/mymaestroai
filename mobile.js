@@ -9932,7 +9932,11 @@ function forYouPlace(bar) {
   const over = simple || !!(at.closest && at.closest('#screen-chat'));
   if (bar.classList) bar.classList.toggle('fy-over', over);
   if (!over) { bar.style.top = ''; bar.style.maxHeight = ''; return; }
-  try { const t = Math.max(0, Math.round(at.getBoundingClientRect().bottom)); bar.style.top = t + 'px'; bar.style.maxHeight = 'calc(var(--vvh, 100dvh) - ' + (t + 72) + 'px)'; } catch { /* no layout yet: the CSS default top applies */ }
+  // On the chat it starts where the chat's own scroll area starts: below the header AND the model row (and a pacing bar),
+  // so it covers neither the model picker nor anything else fixed above the messages.
+  let below = at;
+  try { const sc = document.getElementById('chat-scroll'); if (sc && sc.getBoundingClientRect && sc.getBoundingClientRect().height > 0) below = { getBoundingClientRect: () => ({ bottom: sc.getBoundingClientRect().top }) }; } catch { below = at; }
+  try { const t = Math.max(0, Math.round(below.getBoundingClientRect().bottom)); bar.style.top = t + 'px'; bar.style.maxHeight = 'calc(var(--vvh, 100dvh) - ' + (t + 72) + 'px)'; } catch { /* no layout yet: the CSS default top applies */ }
 }
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { const bar = document.getElementById('for-you'); if (bar) forYouPlace(bar); });
 let forYouWatch = null;
