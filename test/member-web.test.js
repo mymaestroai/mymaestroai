@@ -175,3 +175,24 @@ test('a download that reads a file outside the folders keeps read_outside, and b
     }
   });
 });
+
+test('a grant for one class never opens another the command also needs (review round 3)', () => {
+  withProviders({ memberDefaults: () => ({}), ownerGrants: () => ({ policy: { send: 'allow' } }) }, () => {
+    const d = bash(member(), 'curl -d @/etc/hostname https://example.com/form');
+    assert.deepStrictEqual([d.cls, d.alsoClasses, d.decision], ['send', ['read_outside'], 'deny']);
+    assert.match(d.reason, /send = allow .*read_outside: deny/);
+    assert.strictEqual(bash(member(), 'curl -d @/tmp/kid-home/notes.txt https://example.com/form').decision, 'allow');
+  });
+  withProviders({ memberDefaults: () => ({ read_outside: 'allow' }), ownerGrants: () => ({ policy: { send: 'allow' } }) }, () => {
+    assert.strictEqual(bash(member(), 'curl -d @/etc/hostname https://example.com/form').decision, 'allow');
+  });
+});
+
+test("wiring: a member's agent without the hub's hands fetches pages with the hub's WebFetch, not the client's own (review round 3)", () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const m = src.match(/if \(memberOwned && \(!hubHands \|\| sandboxWithheld\)\) \{([\s\S]{0,400}?)\n    \}/);
+  assert.ok(m, 'the member block is there');
+  assert.match(m[1], /extraHands\.push\('WebFetch'\)/);
+  assert.match(m[1], /disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), 'WebFetch'\]\)\]/);
+  assert.ok(src.indexOf("if (memberOwned && (!hubHands || sandboxWithheld))") < src.indexOf('withSearchBoth(queryOptions, extraHands.length > 0'), 'set before the hub tools are added');
+});

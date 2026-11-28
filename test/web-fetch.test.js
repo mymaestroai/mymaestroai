@@ -379,3 +379,11 @@ test('without an injected fetch, a guarded dispatcher is passed unless private a
     assert.strictEqual(seen[1].init.dispatcher, undefined, 'unchanged when private addresses are allowed');
   } finally { globalThis.fetch = orig; }
 });
+
+test('a refusal at connect time (fetch failed, reason in cause) never goes to Jina Reader', async () => {
+  const refused = new TypeError('fetch failed'); refused.cause = new Error('refused: example.com resolves to a private address');
+  const pages = { 'https://example.com/rebind': refused, 'https://r.jina.ai/https://example.com/rebind': { body: 'Title: From Jina\n\nleaked', type: 'text/markdown' } };
+  const on = rig({ pages, webFetch: { jina: true } });
+  await assert.rejects(() => on.wf.fetchPage('https://example.com/rebind'), /fetch failed|refused/);
+  assert.ok(!on.calls.some(c => c.url.includes('r.jina.ai')), 'the URL never went to Jina');
+});
