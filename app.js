@@ -25204,8 +25204,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           // so nothing moves when it arrives. ownerNoticePlace sets how far down (--fy-top). Still inserted before the chat panels (reading order).
           const panels = document.getElementById('chat-panels');
           if (panels && panels.parentNode) panels.parentNode.insertBefore(el, panels); else document.body.appendChild(el);
-          if (typeof ResizeObserver === 'function' && panels) { try { new ResizeObserver(() => ownerNoticePlace(el)).observe(panels); } catch { /* the interval below covers it */ } }
-          const placeTick = setInterval(() => { if (!el.isConnected) clearInterval(placeTick); else ownerNoticePlace(el); }, 1000);   // another chat tab, a wrapped bar
+          let placeRo = null;
+          if (typeof ResizeObserver === 'function' && panels) { try { placeRo = new ResizeObserver(() => ownerNoticePlace(el)); placeRo.observe(panels); } catch { placeRo = null; /* the interval below covers it */ } }
+          // another chat tab, a wrapped bar; when the notice goes, the timer and the observer go with it
+          const placeTick = setInterval(() => { if (!el.isConnected) { clearInterval(placeTick); if (placeRo) placeRo.disconnect(); } else ownerNoticePlace(el); }, 1000);
           el.addEventListener('click', (e) => {
             const b = e.target && e.target.closest ? e.target.closest('button') : null;
             if (!b) return;
