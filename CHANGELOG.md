@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Members' limits hold even when the accounts file can't be read.** If your Maestro can't read its list of people (the file is damaged, missing or being written), members' agents now lose web access, reading and writing outside their folders, and sending until it can be read again, instead of losing their limits. Your Maestro keeps working, and one line in its log says why.
 - **Dreaming is gone.** It ran only from a button, and newer features (memory tidying, Records, recall) do its job.
 - **Tiger Team is no longer offered.** Its menu entries, page and agent tool are gone; past runs stay where they are.
 - **One name for memory tidying.** When an agent writes its notes and starts fresh, every screen now calls it "Tidying its memory", on the computer and the phone, and the "tidying" banner is replaced by "✓ Memory tidied" when it is done instead of staying in the chat. After a reload the chat shows the same single line. A message that arrived from outside while the agent tidied (from a mail watcher, say) appears as soon as the tidying ends, and messages you sent from two devices meanwhile keep their order on the phone. "Sent from another device" is now a quiet grey note.
