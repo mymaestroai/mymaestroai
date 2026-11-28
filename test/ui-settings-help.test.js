@@ -696,8 +696,8 @@ test('the ⓘ is at least 32x32 on the phone page and in the phone frame', () =>
   assert.match(idx, /html\.mm-settings-only \.st-info \{[^}]*width: 32px; height: 32px;/);
 });
 
-test('the phone service worker is bumped for the new mobile.html and mobile.js (hub-mobile-v143)', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v143'/);
+test('the phone service worker is bumped for the new mobile.html and mobile.js (hub-mobile-v144)', () => {
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v144'/);
 });
 
 // ---- review round 1 fixes (spec U) -------------------------------------------------------------------------------------
