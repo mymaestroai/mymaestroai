@@ -1079,10 +1079,11 @@ async function handleHttpRequest(req, res) {
         }
         // A question made for one person (a hub-built card with forUser, as local_model's): only that person's page gets it, admins
         // included, by the rule the event stream uses for onlyPerson (lib/push personKeyMatches; an API token or a session still owing
-        // its code is nobody's account).
+        // its code is nobody's account). lib/push requestIsPerson refuses a token, the hub's service and a session owing its code before
+        // any key is matched: on a hub without accounts a missing viewer would otherwise count as the owner.
         {
-          const viewer = (req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken) || req.hubIdentKind === 'legacy' ? req.hubUser : null;
-          turn = access.questionForPerson(turn, (key) => require('./lib/push').personKeyMatches(key, viewer, !hubAuth.hasUsers()));
+          const ident = { kind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, service: req.hubService };
+          turn = access.questionForPerson(turn, (key) => require('./lib/push').requestIsPerson(key, ident, !hubAuth.hasUsers()));
         }
         return jsonResponse(res, 200, { ok: true, agent: agentName, active: !!(turn && turn.active), turn });
       }
@@ -2809,7 +2810,8 @@ async function handleHttpRequest(req, res) {
         return jsonResponse(res, 403, { error: 'forbidden_origin' });
       }
       res.removeHeader('Access-Control-Allow-Origin');
-      if (req.hubService) return require('./lib/hub-events').events.subscribe(req, res);
+      // The hub's own stream gets everything but an event made for one person (onlyPerson): the service is never that person.
+      if (req.hubService) return require('./lib/hub-events').events.subscribe(req, res, null, { personEvents: false });
       const allAgents = await getAgents();
       const isAdmin = access.isAdmin(req.hubUser);
       const visible = (name) => isAdmin || access.canAccessAgent(req.hubUser, name, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) });
@@ -2822,9 +2824,10 @@ async function handleHttpRequest(req, res) {
       // and then the person key must match. Any error is no. The legacy password identity has no revocation (its credentials are
       // checked per request, and an open stream makes none), and a hub without accounts has no session: those keep the connect-time rule.
       const streamSessionId = req.hubIdentKind === 'user' ? req.hubSessionId : null;
+      const streamIdent = { kind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, service: req.hubService };
       const personAtDelivery = (key, ev) => {
         try {
-          if (req.hubIdentKind !== 'user') return require('./lib/push').personKeyMatches(key, streamUser, !hubAuth.hasUsers());
+          if (req.hubIdentKind !== 'user') return require('./lib/push').requestIsPerson(key, streamIdent, !hubAuth.hasUsers());   // a token (or anything but a session or the legacy sign-in) is nobody
           if (!streamUser || !streamSessionId || !hubAuth.sessionStillValid(streamSessionId, streamUser.id)) return false;
           const current = hubAuth.getUser(streamUser.id);
           if (!current || current.disabled) return false;

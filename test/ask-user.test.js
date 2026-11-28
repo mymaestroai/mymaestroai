@@ -383,5 +383,5 @@ test('the turn route serves a remembered question only through access.questionFo
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const route = src.slice(src.indexOf("pathname.match(/^\\/api\\/agents\\/([^/]+)\\/turn$/)"));
   const body = route.slice(0, route.indexOf('return jsonResponse(res, 200, { ok: true, agent: agentName, active'));
-  assert.match(body, /turn = access\.questionForPerson\(turn, \(key\) => require\('\.\/lib\/push'\)\.personKeyMatches\(key, viewer, !hubAuth\.hasUsers\(\)\)\);/);
+  assert.match(body, /turn = access\.questionForPerson\(turn, \(key\) => require\('\.\/lib\/push'\)\.requestIsPerson\(key, ident, !hubAuth\.hasUsers\(\)\)\);/);
 });

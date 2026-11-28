@@ -141,7 +141,8 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   assert.equal(c.change.before, 'not there');
   assert.match(c.change.after, /^command /);
   assert.equal(c.change.meaning, 'Adds a local model agents can use as local/tm1. The command runs on this computer when a request needs the model.');
-  assert.deepEqual(c.change.details.map((d) => d.label), ['Id', 'Engine', 'Context', 'Command', 'Extra arguments', 'Environment', 'When idle / enabled']);
+  // extraArgs: a command engine runs its cmd as written (lib/local-models cmdFor), so the extra arguments are not stored and have no row
+  assert.deepEqual(c.change.details.map((d) => d.label), ['Id', 'Engine', 'Context', 'Command', 'Environment', 'When idle / enabled']);
   assert.equal(label(c, 'Command'), CMD, 'the FULL command');
   assert.match(label(c, 'Id'), /^tm1 \(Tiny one\); also answers to tiny$/);
   assert.equal(label(c, 'Environment'), 'FOO=1\nBAR=two');
@@ -150,6 +151,7 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   // written
   const rec = lm.models.get('tm1');
   assert.equal(rec.cmd, CMD);
+  assert.equal(rec.extraArgs, '', 'unused by a command engine: not stored');
   assert.equal(JSON.parse(fs.readFileSync(STATE, 'utf8')).models.find((m) => m.id === 'tm1').cmd, CMD);
   assert.match(config(), /"tm1":/);
   assert.ok(config().includes(JSON.stringify(CMD)), 'the command is in the llama-swap config');
@@ -431,4 +433,42 @@ test('the card shows every change: notes are a row; an edit whose change no row 
   }
   assert.ok(lm.models.get('big1'));
   lm.models.remove('big1');
+});
+
+test('add: fields the engine does not use are not stored (the stored record is what the card shows); a non-default field no row shows is refused on add too', async () => {
+  // llama.cpp with a model file AND a cmd: the card shows the file; the cmd is not stored (dropped, not refused)
+  const a = await run({ action: 'add', id: 'strip-ll', model: { engine: 'llama.cpp', path: GGUF, cmd: `${EXE} --hidden HIDDENCMDTEXT --port \${PORT}` } });
+  assert.match(a.out, /^Local model strip-ll added\./, a.out);
+  assert.ok(!JSON.stringify(a.cards[0]).includes('HIDDENCMDTEXT'), 'the card never showed it');
+  const ll = lm.models.get('strip-ll');
+  assert.equal(ll.cmd, '', 'no cmd stored');
+  assert.equal(ll.path, GGUF);
+  assert.ok(!fs.readFileSync(STATE, 'utf8').includes('HIDDENCMDTEXT'), 'nowhere in local-models.json');
+  assert.ok(!JSON.stringify(entryOf('strip-ll')).includes('HIDDENCMDTEXT'), 'nor in the journal');
+  // draftArgs without a draft is not used by llama.cpp either
+  const da = await run({ action: 'add', id: 'strip-da', model: { engine: 'llama.cpp', path: GGUF, draftArgs: '--draft-only DRAFTONLYTEXT' } });
+  assert.match(da.out, /added/, da.out);
+  assert.equal(lm.models.get('strip-da').draftArgs, '');
+  // ninfer with a cmd and a projector: neither stored; its extra arguments are kept (cmdFor uses them)
+  const ninferFile = path.join(inst.root, 'models', 'tiny.ninfer');
+  fs.writeFileSync(ninferFile, 'NINFER');
+  const ni = await run({ action: 'add', id: 'strip-ni', model: { engine: 'ninfer', path: ninferFile, cmd: `${EXE} --port \${PORT}`, mmproj: GGUF, ngl: 5, extraArgs: '--threads 4' } });
+  assert.match(ni.out, /added/, ni.out);
+  const nr = lm.models.get('strip-ni');
+  assert.equal(nr.cmd, ''); assert.equal(nr.mmproj, ''); assert.equal(nr.ngl, 99); assert.equal(nr.extraArgs, '--threads 4');
+  assert.equal(label(ni.cards[0], 'Extra arguments'), '--threads 4');
+  // a command entry with a stray model path (and projector, draft, GPU layers, extra arguments): only the command is stored
+  const c = await run({ action: 'add', id: 'strip-cmd', model: { engine: 'command', cmd: CMD, path: '/models/STRAYPATH.gguf', mmproj: GGUF, draft: GGUF, draftArgs: '-x', ngl: 7, extraArgs: '--stray STRAYARG', ctx: 4096, notes: 'kept note' } });
+  assert.match(c.out, /^Local model strip-cmd added\./, c.out);
+  const cr = lm.models.get('strip-cmd');
+  assert.equal(cr.path, '', 'no path stored');
+  assert.equal(cr.mmproj, ''); assert.equal(cr.draft, ''); assert.equal(cr.draftArgs, ''); assert.equal(cr.ngl, 99); assert.equal(cr.extraArgs, '');
+  assert.equal(cr.cmd, CMD); assert.equal(cr.ctx, 4096); assert.equal(cr.notes, 'kept note');
+  assert.ok(!fs.readFileSync(STATE, 'utf8').includes('STRAYPATH') && !fs.readFileSync(STATE, 'utf8').includes('STRAYARG'));
+  assert.ok(!JSON.stringify(c.cards[0]).includes('STRAYPATH'));
+  // every stored field of an added record is on the card: no field away from its default without a row
+  for (const id of ['strip-ll', 'strip-da', 'strip-ni', 'strip-cmd']) assert.deepEqual(lmTool.unseenOnAdd(lm.models.get(id)), [], id);
+  // the safety net itself (add): a field away from its default that no row shows is named
+  assert.deepEqual(lmTool.unseenOnAdd({ id: 'x', name: 'x', engine: 'command', cmd: CMD, path: '/p', mmproj: '', draft: '', draftArgs: '', ctx: 0, ngl: 3, maxOutput: 0, ttl: null, aliases: [], extraArgs: '', env: [], enabled: true, notes: '' }), ['path', 'ngl']);
+  assert.deepEqual(lmTool.onlyUsedFields({ engine: 'llama.cpp', path: '/p', cmd: 'c', draft: '/d', draftArgs: '-y' }), { engine: 'llama.cpp', path: '/p', cmd: '', draft: '/d', draftArgs: '-y' }, 'draftArgs with a draft is used');
 });

@@ -67,7 +67,7 @@ test('replay: ?since= and Last-Event-ID follow the same rule', () => {
   }
 });
 
-test('the hub service subscriber (no opts) keeps the field, live and replayed', () => {
+test('a hub-internal subscriber (no opts) keeps the field, live and replayed; the service stream (personEvents: false) gets no person event at all', () => {
   const hub = createHubEvents();
   const svc = fakeClient(); hub.subscribe(svc.req, svc.res);
   hub.publish('for_owner', REQ);
@@ -77,6 +77,14 @@ test('the hub service subscriber (no opts) keeps the field, live and replayed', 
   const r2 = fakeClient({ 'last-event-id': '1' }); hub.subscribe(r2.req, r2.res);   // the hub itself, replayed
   assert.equal(forOwner(r2.out).length, 1);
   assert.equal(forOwner(r2.out)[0].onlyPerson, 'u-1');
+  // the service stream (server.js /api/events with the service header): no onlyPerson event, live or replayed; everything else as before
+  const s1 = fakeClient(); hub.subscribe(s1.req, s1.res, null, { personEvents: false });
+  hub.publish('for_owner', { ...REQ, turnId: 't3', reason: 'SVCSECRET' });
+  hub.publish('for_owner', { agent: 'zz', reason: 'plain', turnId: 't4', origin: { kind: 'user' } });
+  assert.deepEqual(forOwner(s1.out).map(f => f.turnId), ['t4']);
+  assert.ok(!s1.out.some(s => typeof s === 'string' && (s.includes('SVCSECRET') || s.includes('onlyPerson'))));
+  const s2 = fakeClient({ 'last-event-id': '1' }); hub.subscribe(s2.req, s2.res, null, { personEvents: false });
+  assert.deepEqual(forOwner(s2.out).map(f => f.turnId), ['t4'], 'replay: same rule');
 });
 
 test('onPublish listeners (push) still see onlyPerson, and the ring entry keeps it', () => {
@@ -199,9 +207,96 @@ test('source pins: /api/events passes isPerson from personKeyMatches; push uses 
   assert.match(pd, /personKeyMatches\(key, current, !hubAuth\.hasUsers\(\)\)/);
   assert.match(pd, /catch \{ return false; \}/, 'any error is no');
   assert.match(route, /const streamUser = .*!req\.hubPendingTotp.*!req\.hubToken/);
-  assert.match(route, /if \(req\.hubService\) return require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res\);/, 'the service branch is unchanged');
+  assert.match(route, /if \(req\.hubService\) return require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res, null, \{ personEvents: false \}\);/, 'the service stream gets no person event');
+  assert.match(pd, /if \(req\.hubIdentKind !== 'user'\) return require\('\.\/lib\/push'\)\.requestIsPerson\(key, streamIdent, !hubAuth\.hasUsers\(\)\);/, 'a token or the legacy sign-in: requestIsPerson, never personKeyMatches on a null user');
+  assert.match(route, /const streamIdent = \{ kind: req\.hubIdentKind, user: req\.hubUser, pendingTotp: req\.hubPendingTotp, token: req\.hubToken, service: req\.hubService \};/);
   const push = fs.readFileSync(path.join(ROOT, 'lib/push.js'), 'utf8');
   assert.match(push, /const isThem = \(sub\) => !only \|\| personKeyMatches\(only, sub\.user, noAccounts\(\)\);/);
   const events = fs.readFileSync(path.join(ROOT, 'lib/hub-events.js'), 'utf8');
   assert.doesNotMatch(events, /delete ev\.onlyPerson/, 'the shared event is never stripped in place');
+});
+
+// Review r2: on a hub WITHOUT accounts, personKeyMatches('owner', null, true) is true, and a status token's viewer was null, so the
+// token got the owner's card (turn route) and its events (stream). requestIsPerson refuses a token, the service and a session owing
+// its code before matching. Identities come from the real lib/auth identify, as server.js sets them on the request.
+const { requestIsPerson } = require('../lib/push');
+function authFor() {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'only-person-auth-'));
+  const A = require('../lib/auth');
+  return A.createAuth({ dataDir: dir, log: () => {} });
+}
+// what server.js puts on the request (req.hubIdentKind, hubUser, hubPendingTotp, hubToken, hubService)
+function identOf(ident) {
+  return { kind: ident ? ident.kind : null, user: ident && (ident.kind === 'user' || ident.kind === 'legacy') ? ident.user : null,
+    pendingTotp: !!(ident && ident.kind === 'user' && ident.pendingTotp), token: ident && ident.kind === 'token' ? ident.token : null, service: !!(ident && ident.kind === 'service') };
+}
+const LEGACY = { kind: 'legacy', user: { id: 'legacy', login: 'legacy', name: 'Legacy', role: 'admin' } };
+
+test('accountless install: the owner\'s own sign-in gets the card (turn route) and the event (stream); a status token scoped to the lead does not', () => {
+  const auth = authFor();
+  assert.equal(auth.hasUsers(), false);
+  const tok = auth.createToken({ name: 'monitor', scopes: 'status', agents: 'zz' });
+  const tokenIdent = auth.identify({ headers: { authorization: `Bearer ${tok.token}` }, socket: { remoteAddress: '127.0.0.1' } });
+  assert.equal(tokenIdent.kind, 'token');
+  const svcIdent = auth.identify({ headers: { [auth.SERVICE_HEADER]: auth.SERVICE_TOKEN }, socket: { remoteAddress: '127.0.0.1' } });
+  assert.equal(svcIdent.kind, 'service');
+  const noAccounts = !auth.hasUsers();
+  // the bug: the old route mapped the token to viewer null, which personKeyMatches takes for the owner
+  assert.equal(personKeyMatches('owner', null, noAccounts), true, '(why the gate is needed)');
+  assert.equal(requestIsPerson('owner', identOf(LEGACY), noAccounts), true, 'the owner\'s sign-in is the owner');
+  assert.equal(requestIsPerson('owner', identOf(tokenIdent), noAccounts), false, 'a token is nobody');
+  assert.equal(requestIsPerson('owner', identOf(svcIdent), noAccounts), false, 'the service is nobody');
+  assert.equal(requestIsPerson('owner', identOf(null), noAccounts), false, 'no identity is nobody');
+  assert.equal(requestIsPerson('owner', identOf({ kind: 'bad-token', reason: 'x' }), noAccounts), false);
+  assert.equal(requestIsPerson('owner', { kind: 'token', user: null, token: null }, noAccounts), false, 'kind alone is enough');
+
+  // turn route: access.questionForPerson with the route's check
+  const access = require('../lib/access');
+  const turn = { active: true, question: { request_id: 'q1', question: 'Add it?', forUser: 'owner', change: { details: [{ label: 'Command', value: 'OWNERSECRET' }] } } };
+  const serve = (ident) => access.questionForPerson(turn, (key) => requestIsPerson(key, identOf(ident), noAccounts));
+  assert.equal(serve(LEGACY).question.request_id, 'q1', 'the owner gets the card');
+  assert.equal(serve(tokenIdent).question, null, 'the token gets no card');
+  assert.ok(!JSON.stringify(serve(tokenIdent)).includes('OWNERSECRET'));
+
+  // stream: the route's personAtDelivery for a non-session identity, live and replayed
+  const hub = createHubEvents();
+  const page = (ident, url = '/api/events') => { const c = fakeClient({}, url); hub.subscribe(c.req, c.res, { isAdmin: true, filter: () => true, visibleAgent: () => true, isPerson: (key) => requestIsPerson(key, identOf(ident), noAccounts) }); return c; };
+  hub.publish('turn_start', { agent: 'zz' });   // seq 1, so a replay ?since=1 covers the card
+  const owner = page(LEGACY), token = page(tokenIdent);
+  hub.publish('for_owner', { ...REQ, onlyPerson: 'owner', reason: 'OWNERSECRET' });
+  assert.equal(forOwner(owner.out).length, 1, 'the owner\'s page gets it');
+  assert.equal(forOwner(token.out).length, 0, 'the token stream does not');
+  assert.ok(!token.out.some(s => typeof s === 'string' && s.includes('OWNERSECRET')));
+  const owner2 = page(LEGACY, '/api/events?since=1'), token2 = page(tokenIdent, '/api/events?since=1');
+  assert.equal(forOwner(owner2.out).length, 1, 'replayed to the owner');
+  assert.equal(forOwner(token2.out).length, 0, 'not replayed to the token');
+});
+
+test('with accounts: the person yes, another admin no, a token no, a session owing its code no, the legacy identity no', () => {
+  const me = { kind: 'user', user: { id: 'u-1', role: 'admin' } };
+  const other = { kind: 'user', user: { id: 'u-2', role: 'admin' } };
+  const pending = { kind: 'user', user: { id: 'u-1', role: 'admin' }, pendingTotp: true };
+  const tokenIdent = { kind: 'token', token: { id: 't1', scopes: ['status'], agents: ['zz'] }, user: { id: 'token:t1', role: 'token' } };
+  assert.equal(requestIsPerson('u-1', identOf(me), false), true);
+  assert.equal(requestIsPerson('u-1', identOf(other), false), false);
+  assert.equal(requestIsPerson('u-1', identOf(pending), false), false);
+  assert.equal(requestIsPerson('u-1', identOf(tokenIdent), false), false);
+  assert.equal(requestIsPerson('token:t1', { kind: 'token', user: { id: 'token:t1' }, token: { id: 't1' } }, false), false, 'a token never matches even a key that looks like it');
+  assert.equal(requestIsPerson('owner', identOf(LEGACY), false), false, 'no owner key once accounts exist');
+  assert.equal(requestIsPerson('owner', identOf(null), false), false);
+  const access = require('../lib/access');
+  const turn = { active: true, question: { request_id: 'q2', forUser: 'u-1' } };
+  const serve = (ident) => access.questionForPerson(turn, (key) => requestIsPerson(key, identOf(ident), false)).question;
+  assert.equal(serve(me).request_id, 'q2');
+  assert.equal(serve(other), null); assert.equal(serve(tokenIdent), null); assert.equal(serve(pending), null);
+});
+
+test('source pin: the turn route matches the remembered card through requestIsPerson with the request\'s whole identity', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const route = src.slice(src.indexOf("pathname.match(/^\\/api\\/agents\\/([^/]+)\\/turn$/)"));
+  const body = route.slice(0, route.indexOf('return jsonResponse(res, 200, { ok: true, agent: agentName, active'));
+  assert.match(body, /const ident = \{ kind: req\.hubIdentKind, user: req\.hubUser, pendingTotp: req\.hubPendingTotp, token: req\.hubToken, service: req\.hubService \};/);
+  assert.match(body, /turn = access\.questionForPerson\(turn, \(key\) => require\('\.\/lib\/push'\)\.requestIsPerson\(key, ident, !hubAuth\.hasUsers\(\)\)\);/);
+  assert.doesNotMatch(body, /\.personKeyMatches\(/);
 });

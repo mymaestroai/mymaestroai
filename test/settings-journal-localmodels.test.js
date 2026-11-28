@@ -134,6 +134,31 @@ test('a quoted multi-word credential: the whole field is left out of the journal
   assert.ok(lm.models.get('tiny-quoted'), 'nothing changed');
 });
 
+test('a URL with an embedded username:password (or a credential query parameter) in cmd, extraArgs, draftArgs or notes: the field is left out whole, neither part is in the journal file, the entry cannot be restored', () => {
+  const e = change('tiny-urlcred', model('tiny-urlcred', {
+    cmd: 'srv --port ${PORT} --model-url https://URLUSERONE:URLPASSONE@models.example/model.gguf',
+    extraArgs: '--mmproj-url https://URLUSERTWO:URLPASSTWO@models.example/mm.gguf',
+    notes: 'from https://URLUSERTHREE:URLPASSTHREE@host.example/x and https://host.example/y?access_token=URLQUERYSECRET',
+  }));
+  assert.equal(e.restorable, false);
+  assert.equal(e.after.cmd, '(left out: it held a credential)');
+  assert.equal(e.after.extraArgs, '(left out: it held a credential)');
+  assert.equal(e.after.notes, '(left out: it held a credential)');
+  const text = fs.readFileSync(JOURNAL_FILE, 'utf8');
+  for (const w of ['URLUSERONE', 'URLPASSONE', 'URLUSERTWO', 'URLPASSTWO', 'URLUSERTHREE', 'URLPASSTHREE', 'URLQUERYSECRET']) assert.ok(!text.includes(w), `${w} is not in the journal file`);
+  assert.equal(journal.restoreFor(e.id, ADMIN).ok, false);
+  // draftArgs too (a llama.cpp entry)
+  const d = change('tiny-urlcred-draft', { id: 'tiny-urlcred-draft', engine: 'llama.cpp', path: '/models/a.gguf', draft: '/models/d.gguf', draftArgs: '--x https://DRAFTUSER:DRAFTPASS@h.example/d' });
+  assert.equal(d.restorable, false);
+  assert.equal(d.after.draftArgs, '(left out: it held a credential)');
+  const text2 = fs.readFileSync(JOURNAL_FILE, 'utf8');
+  assert.ok(!text2.includes('DRAFTUSER') && !text2.includes('DRAFTPASS'));
+  // a plain URL with no credential is kept as it is, and the entry stays restorable
+  const p = change('tiny-url-plain', model('tiny-url-plain', { notes: 'from https://models.example/model.gguf?revision=main' }));
+  assert.equal(p.restorable, true);
+  assert.equal(p.after.notes, 'from https://models.example/model.gguf?revision=main');
+});
+
 test('members never restore a local model; an admin needs their own browser session; needsOwnSession is true', () => {
   const e = change('tiny-who', model('tiny-who'));
   assert.equal(journal.needsOwnSession('localmodels', e.key, null), true);
