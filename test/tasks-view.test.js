@@ -489,3 +489,16 @@ test('notifier: publishes only when the picture changed, at most once a second, 
   assert.strictEqual(out.length, 2);
   assert.deepStrictEqual(Object.keys(out[1].data), ['reason']);
 });
+
+test('buildTasks (member): a hand-off made in their running turn still shows under it after access to its agent is withdrawn (no agent name, no step, no work)', () => {
+  const deps = turnWorld({ isAdmin: false, canAccessAgent: (n) => n !== 'helper' && n !== 'vault' });
+  const r = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps });
+  const t = find(r.yours, 'turn-t-1');
+  const ho = find(t.children, 'ho-00000021');
+  assert.ok(ho, 'the hand-off is listed under the turn');
+  assert.strictEqual(ho.title, 'From the turn');
+  assert.deepStrictEqual(ho.agent, { name: null, display: 'Another agent' });
+  assert.strictEqual(ho.step, undefined);
+  assert.deepStrictEqual(ho.children, []);
+  assert.ok(!/"helper"|"Helper"/.test(JSON.stringify(r)), 'the unseen agent is never named');
+});
