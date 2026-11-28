@@ -281,11 +281,11 @@ test('offerText: every outcome', () => {
 test('decide: a bare typed yes runs at the named or recommended level (quick without one); anything longer is typed', async () => {
   const d = (answer, extra = {}, store = fakeStore()) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store, personKey: 'u_sam', ...extra });
   for (const t of ['Yes please, use lower-cost workers', 'yes, go ahead, use lower-cost workers', 'grant 24 hours, use lower-cost workers', 'Yes, for 24 hours, use lower-cost workers']) assert.deepEqual(await d(t), { run: false, by: 'typed', text: t, mayStart: true }, t);
-  assert.deepEqual(await d('yes, thorough sources only please'), { run: false, by: 'typed', text: 'yes, thorough sources only please', mayStart: true });
-  assert.deepEqual(await d('yes, less thorough please'), { run: false, by: 'typed', text: 'yes, less thorough please', mayStart: true });
+  assert.deepEqual(await d('yes, thorough sources only please'), { run: false, by: 'typed', text: 'yes, thorough sources only please', mayStart: false });
+  assert.deepEqual(await d('yes, less thorough please'), { run: false, by: 'typed', text: 'yes, less thorough please', mayStart: false });
   assert.deepEqual(await d('sure, thorough please'), { run: true, by: 'yes', level: 'thorough', instructions: '' });
   assert.deepEqual(await d('ok, go ahead please'), { run: true, by: 'yes', level: 'quick', instructions: '' });
-  assert.deepEqual(await d('Yes, focus on prices from 2025', { recommend: 'thorough' }), { run: false, by: 'typed', text: 'Yes, focus on prices from 2025', mayStart: true });
+  assert.deepEqual(await d('Yes, focus on prices from 2025', { recommend: 'thorough' }), { run: false, by: 'typed', text: 'Yes, focus on prices from 2025', mayStart: false });
   assert.deepEqual(await d('go ahead', { recommend: 'thorough' }), { run: true, by: 'yes', level: 'thorough', instructions: '' });
   assert.deepEqual(await d('Sure!', { recommend: 'quick' }), { run: true, by: 'yes', level: 'quick', instructions: '' });
   assert.equal((await d('ok, thorough', { recommend: 'quick' })).level, 'thorough');
@@ -306,7 +306,7 @@ test('decide: a bare typed yes runs at the named or recommended level (quick wit
 
 test('typed answers: a negation or hedge anywhere approves nothing (review r5)', async () => {
   const d = (answer) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', recommend: 'thorough' });
-  for (const t of ['Please do not run it', 'please do not run it.', 'sure, but not now', "ok, I'll do it myself", 'ok, forget the research', 'yes later', 'go ahead without the research', 'ok, rather not']) {
+  for (const t of ['I decline to approve this research.', 'ok, use your existing knowledge only', 'ok, focus on what you already know', 'yes, forget it', 'Please do not run it', 'please do not run it.', 'sure, but not now', "ok, I'll do it myself", 'ok, forget the research', 'yes later', 'go ahead without the research', 'ok, rather not']) {
     const r = await d(t);
     assert.equal(r.by, 'typed', t);
     assert.equal(r.mayStart, false, t);
