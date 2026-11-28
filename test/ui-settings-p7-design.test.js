@@ -201,3 +201,12 @@ test('Notice-long-waits checkbox: the box and its words on one line, its ⓘ aft
   assert.ok(m, 'the label wraps the box and the words (no span: the help script puts the ⓘ after the label, at the right edge of the row)');
   assert.ok(/flex-basis:auto/.test(m[1]), 'the label is as wide as its words (not the 100 px label column), so the ⓘ follows on the same line');
 });
+
+test('spend caps with no Save of their own: a refreshed untouched box moves the guard baseline, and the footer Save also asks capChanged (review r1)', () => {
+  const cl = app.slice(app.indexOf('function capLoaded('), app.indexOf('function capChanged('));
+  assert.match(cl, /if \(inp\.dataset\.edited !== '1'\) \{\s*inp\.value = text;\s*try \{ dialogGuard\.markLoaded\(\[inp\]\); \}/, 'the server value replaces an untouched box and becomes its baseline');
+  assert.match(app, /\{ label: 'Spend caps', fields: [^\n]*changed: \(\) => typeof capChanged === 'function' && \['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'\]\.some\(\(id\) => capChanged\(document\.getElementById\(id\)\)\)/);
+  assert.match(app, /if \(\(entry\.changed && entry\.changed\(\)\) \|\| dialogGuard\.changed\(entry\.fields\(\)\)\) sections\.push\(entry\);/);
+  // the old wording pointed at a menu item that no longer exists
+  assert.ok(!require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'security-check.js'), 'utf8').includes('Restart hub'));
+});

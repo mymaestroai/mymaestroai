@@ -7646,7 +7646,10 @@
       if (!inp.dataset.editWired) { inp.dataset.editWired = '1'; inp.addEventListener('input', () => { inp.dataset.inputs = String((Number(inp.dataset.inputs) || 0) + 1); const value = inp.value.trim().replace(/^\$/, ''); if (value === inp.dataset.loaded) delete inp.dataset.edited; else inp.dataset.edited = '1'; }); }
       inp.dataset.loaded = text; inp.disabled = false;
       // Not edited by the person: the server's value shows, focused or not. Edited: their value stays, only the baseline moves.
-      if (inp.dataset.edited !== '1') inp.value = text;
+      if (inp.dataset.edited !== '1') {
+        inp.value = text;
+        try { dialogGuard.markLoaded([inp]); } catch { /* no guard on this page */ }   // the guard's baseline follows the server's value, so a box typed back to an older value still counts as changed
+      }
     }
     // The value to send for a cap box: only one the person edited and that differs from what the server held.
     function capChanged(inp) { return !!inp && inp.dataset.edited === '1' && inp.dataset.loaded !== undefined && !inp.disabled && inp.value.trim().replace(/^\$/, '') !== inp.dataset.loaded; }
@@ -7820,7 +7823,8 @@
       { label: 'Sandbox defaults', fields: () => ['st-sb-member', 'st-sb-admin', 'st-tools-default'].map(id => document.getElementById(id)), save: (o) => saveSandboxDefaults(o) },
       { label: 'Command lockbox default', fields: () => [document.getElementById('st-lb-default')], save: (o) => saveLockboxDefault(o) },
       { label: 'Plan usage warning', fields: () => [document.getElementById('st-plan-warn')], save: (o) => savePlanWarn(o) },
-      { label: 'Spend caps', fields: () => ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].map(id => document.getElementById(id)), save: (o) => saveSpendCaps(o) },
+      // changed: a cap the person edited counts even when the guard's baseline missed a refresh (the caps have no Save of their own any more)
+      { label: 'Spend caps', fields: () => ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].map(id => document.getElementById(id)), changed: () => typeof capChanged === 'function' && ['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].some((id) => capChanged(document.getElementById(id))), save: (o) => saveSpendCaps(o) },
       { label: 'API credit', fields: () => ['st-credit-provider', 'st-credit-amount', 'st-credit-day'].map(id => document.getElementById(id)), save: (o) => saveCredit(o) },
       { label: 'System health', fields: () => hlFieldEls(), save: (o) => saveHealthSettings(o) },
       { label: 'Self-check', fields: () => scFieldEls(), save: (o) => saveSelfCheckSettings(o) },
@@ -7850,7 +7854,7 @@
       // (the dialog takes no typing meanwhile) and marks exactly those saved (its own savePoint).
       const sections = [];
       for (const entry of ST_SECTION_SAVES) {
-        try { if (dialogGuard.changed(entry.fields())) sections.push(entry); }
+        try { if ((entry.changed && entry.changed()) || dialogGuard.changed(entry.fields())) sections.push(entry); }
         catch (e) { failures.push(`${entry.label}: ${e && e.message ? e.message : e}`); }
       }
       const patch = { providers: {} };
