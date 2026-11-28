@@ -45,3 +45,15 @@ test('the Welcome page shows the reason and no setup form', () => {
   assert.ok(i > 0 && i < page.indexOf("if (!state.accounts) return show(state.codeOk ? 's-start' : 's-code', 0);"));
   assert.match(page.slice(i, i + 300), /\$\('loading'\)\.textContent = state\.detail/);
 });
+
+test('the old password login stays the owner\'s way back in: kept, one log line per spell, and the checklist item says so', async () => {
+  assert.match(src, /if \(ident && ident\.kind === 'legacy'\) noteLegacyWhileUnreadable\(\);/);
+  const fn = block('function noteLegacyWhileUnreadable()', 500);
+  assert.match(fn, /if \(!why\) \{ legacyWhileUnreadableLogged = false; return; \}/);
+  assert.match(fn, /because the accounts file can't be read/);
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const ISO = makeIsolatedInstall('accounts-setup-guard-iso-');
+  const { createReadiness } = require(path.join(ISO.lib, 'readiness'));
+  const withLegacy = await createReadiness({ accountsProblem: () => 'unreadable', legacyAuth: () => true, agents: async () => [] }).check();
+  assert.match(withLegacy.items.find((i) => i.id === 'accounts-file').fix, /still sign in with the user name and password set in \.env/);
+});

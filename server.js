@@ -138,6 +138,16 @@ async function accountsUnestablished() {
   return false;
 }
 const ACCOUNTS_UNREADABLE_DETAIL = "Your Maestro can't read its accounts file, so no new account can be made here. Restore data/users.json from a backup, or fix its owner and permissions, then reload.";
+// The old password login (HUB_AUTH_USERNAME/PASSWORD in .env) works whenever there are no accounts, so it is also the owner's way
+// back in while the accounts file can't be read. It is kept; one log line per spell says it is being used for that reason.
+let legacyWhileUnreadableLogged = false;
+function noteLegacyWhileUnreadable() {
+  let why = null; try { why = hubAuth.accountsProblem(); } catch { why = 'unreadable'; }
+  if (!why) { legacyWhileUnreadableLogged = false; return; }
+  if (legacyWhileUnreadableLogged) return;
+  legacyWhileUnreadableLogged = true;
+  console.log("[auth] Signed in with the password from .env (HUB_AUTH_USERNAME) because the accounts file can't be read.");
+}
 const admin2fa = require('./lib/admin-2fa').createAdmin2fa({   // "Require two-factor sign-in for admins" (lib/admin-2fa)
   getSetting: hubSettings.getSetting, updateSettings: hubSettings.updateSettings, auth: hubAuth,
   notify: (p) => require('./lib/push').getPush().notify(p, { adminsOnly: true, kind: 'security' }), log: (m) => console.log(m),   // a security notice (the person's Security and access setting)
@@ -546,6 +556,7 @@ async function handleHttpRequest(req, res) {
   // session (any user), agent-scoped (the user must be allowed that agent) or admin.
   const route = access.classifyRoute(pathname, req.method);
   const ident = hubAuth.identify(req, { legacyCheck: (r) => !!AUTH_USERNAME && !hubAuth.hasUsers() && checkAuth(r) });
+  if (ident && ident.kind === 'legacy') noteLegacyWhileUnreadable();   // the owner's own way back in while the accounts file can't be read: kept, and said
   req.hubService = !!(ident && ident.kind === 'service');
   req.hubToken = ident && ident.kind === 'token' ? ident.token : null;   // a program's API token (lib/auth tokens, lib/access tokenAllows)
   req.hubUser = ident && (ident.kind === 'user' || ident.kind === 'legacy') ? ident.user : null;
