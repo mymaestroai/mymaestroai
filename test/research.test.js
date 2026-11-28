@@ -2329,7 +2329,7 @@ test('typed answers: politeness alone never approves, and a grouped amount decid
   }
   for (const t of ['yes please use lower-cost workers', 'yes, please, use lower-cost workers']) assert.equal((await d(t)).mayStart, true, t);
   assert.equal((await d('go ahead please')).mayStart, (await d('go ahead, please')).mayStart, 'go ahead please vs go ahead, please');
-  for (const [a, b] of [['yes go ahead spend up to $1000', 'yes, go ahead, spend up to $1,000'], ['go ahead spend up to $25000 thanks', 'go ahead, spend up to $25,000, thanks']]) {
+  for (const [a, b] of [['yes go ahead spend up to $1000', 'yes, go ahead, spend up to $1,000'], ['go ahead spend up to $25000 thanks', 'go ahead, spend up to $25,000, thanks'], ['yes go ahead budget 1000 dollars', 'yes, go ahead, budget 1,000 dollars'], ['yes go ahead spend up to 25000 dollars', 'yes, go ahead, spend up to 25,000 dollars'], ['yes go ahead spend up to $1000.50', 'yes, go ahead, spend up to $1,000.50']]) {
     assert.equal((await d(a)).mayStart, (await d(b)).mayStart, a + ' vs ' + b);
   }
 });
