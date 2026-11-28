@@ -131,7 +131,9 @@ test('spend caps: saving shows the dim "Saved" note and hides it again; a failur
 test('credit row: "Renews on day" is a real label like "Month starts on day", on its own row with the box and Save after it', () => {
   const sec = sectionSrc('st-spend-section');
   assert.ok(!/renews on day/.test(sec), 'no lower-case span');
-  assert.match(sec, /<div class="st-row">\s*<label style="flex-basis:150px" for="st-credit-day">Renews on day<\/label>\s*<input type="text" id="st-credit-day"[^>]*>\s*<button class="st-test-btn" id="st-credit-save" onclick="saveCredit\(\)">Save<\/button>\s*<\/div>/);
+  assert.match(sec, /<div class="st-row">\s*<label style="flex-basis:150px" for="st-credit-day">Renews on day<\/label>\s*<input type="text" id="st-credit-day"[^>]*>\s*<span id="st-credit-saved" style="display:none;[^"]*">Saved<\/span>/);
+  assert.ok(!/st-credit-save"/.test(app), 'the credit has no Save button of its own: the bottom Save saves it (Easel)');
+  assert.match(app, /\{ label: 'API credit', fields: /, 'the bottom Save list still holds the credit');
   assert.match(sec, /id="st-credit-provider"[\s\S]*id="st-credit-amount"[^>]*>\s*<\/div>/, 'the amount row ends after the amount box');
   assert.match(app, /document\.getElementById\('st-credit-day'\)\?\.value/, 'saveCredit still reads the day box');
 });
@@ -209,4 +211,13 @@ test('spend caps with no Save of their own: a refreshed untouched box moves the 
   assert.match(app, /if \(\(entry\.changed && entry\.changed\(\)\) \|\| dialogGuard\.changed\(entry\.fields\(\)\)\) sections\.push\(entry\);/);
   // the old wording pointed at a menu item that no longer exists
   assert.ok(!require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'security-check.js'), 'utf8').includes('Restart hub'));
+});
+
+test('Update and Restart say what happens, in a help line under each (actions get no info button)', () => {
+  const sec = sectionSrc('st-maestro-section');
+  assert.match(sec, /id="git-sync-btn"[^\n]*<\/div>\s*<div class="st-hint" id="st-update-hint">Shows whether a newer version is ready and what changed; it asks before it updates and restarts your Maestro\.<\/div>/);
+  assert.match(sec, /id="restart-hub-btn"[^\n]*<\/div>\s*<div class="st-hint" id="st-restart-hint">Your Maestro is away for about 15 seconds\. Saved chats, memory and notes are kept; a reply being written at that moment stops\.<\/div>/);
+  const sc = app.slice(app.indexOf('async function saveCredit('), app.indexOf('async function paintSpendSettings('));
+  assert.ok(!/btn/.test(sc), 'saveCredit no longer drives a button');
+  assert.match(sc, /savedNote\.style\.display = ''/);
 });

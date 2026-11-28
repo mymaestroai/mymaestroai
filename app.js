@@ -4218,7 +4218,9 @@
         <div class="st-row"><label style="flex-basis:150px">About</label><button type="button" class="st-test-btn" id="about-btn" title="Version, channel, commit and update status of your Maestro" onclick="openAboutDialog()">About My Maestro AI</button></div>
         <div class="st-row"><label style="flex-basis:150px">Dream</label><button type="button" class="st-test-btn" id="dream-btn" title="Agent Dreaming: agents consolidate what they learned into long-term memory" onclick="startDream()">Dream (consolidate learnings)</button></div>
         <div class="st-row"><label style="flex-basis:150px">Update</label><button type="button" class="st-test-btn" id="git-sync-btn" title="Update from GitHub" onclick="openGitSync()">Update from GitHub</button></div>
+        <div class="st-hint" id="st-update-hint">Shows whether a newer version is ready and what changed; it asks before it updates and restarts your Maestro.</div>
         <div class="st-row"><label style="flex-basis:150px">Restart</label><button type="button" class="st-test-btn" id="restart-hub-btn" title="Restart My Maestro AI" onclick="restartHub()">Restart your Maestro</button></div>
+        <div class="st-hint" id="st-restart-hint">Your Maestro is away for about 15 seconds. Saved chats, memory and notes are kept; a reply being written at that moment stops.</div>
       </div>`;
       // Updates (lib/update-check): the daily look at GitHub behind the "Update available" card.
       html += `<div class="st-section" id="st-updates-section"><h4>Updates</h4>
@@ -4600,7 +4602,7 @@
         <div class="st-row">
           <label style="flex-basis:150px" for="st-credit-day">Renews on day</label>
           <input type="text" id="st-credit-day" placeholder="1" inputmode="numeric" class="st-narrow" style="max-width:52px">
-          <button class="st-test-btn" id="st-credit-save" onclick="saveCredit()">Save</button>
+          <span id="st-credit-saved" style="display:none;font-size:0.78rem;color:var(--text-dim)">Saved</span>   <!-- the Save at the bottom of Settings saves the credit, like the caps -->
         </div>
         <div class="st-row">
           <label style="flex-basis:150px"></label>
@@ -7574,13 +7576,13 @@
     }
     async function saveCredit(opts = {}) {
       let result = true;
-      const btn = document.getElementById('st-credit-save');
+      const savedNote = document.getElementById('st-credit-saved');   // the bottom Save saves the credit; a dim "Saved" shows after it
       const body = {
         provider: document.getElementById('st-credit-provider')?.value,
         monthlyUsd: (document.getElementById('st-credit-amount')?.value || '').trim(),
         resetDay: (document.getElementById('st-credit-day')?.value || '').trim(),
       };
-      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      if (savedNote) savedNote.style.display = 'none';
       try {
         const r = await stSaveFetch('/api/ledger/credits', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
@@ -7588,13 +7590,11 @@
         if (spendToday) spendToday.credits = d.credits || [];
         paintCreditMeter(); paintSpendSettings(false); fillCreditInputs();
         dialogGuard.markLoaded(['st-credit-provider', 'st-credit-amount', 'st-credit-day'].map(id => document.getElementById(id)));   // refilled from the hub's answer
-        if (btn) { btn.className = 'st-test-btn ok'; btn.textContent = 'Saved'; }
+        if (savedNote) { savedNote.style.display = ''; setTimeout(() => { savedNote.style.display = 'none'; }, 3000); }
       } catch (e) {
-        if (btn) { btn.className = 'st-test-btn fail'; btn.textContent = 'Failed'; }
         result = e.message;
         if (!opts.quiet) alert(`Could not save the credit: ${e.message}`);
       }
-      if (btn) { btn.disabled = false; setTimeout(() => { btn.className = 'st-test-btn'; btn.textContent = 'Save'; }, 3000); }
       return result;
     }
     async function paintSpendSettings(fetchFirst = true) {

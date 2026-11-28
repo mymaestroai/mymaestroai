@@ -83,7 +83,7 @@ test('desktop: a credit chip beside today\'s spend (amber at 75%, rose at 90%), 
   assert.match(app, /el\.classList\.toggle\('warn', pct >= 0\.75 && pct < 0\.9\)/);
   assert.match(app, /paintSpendToday\(\);\n\s+paintCreditMeter\(\);/, 'repainted with every ledger refresh');
   assert.match(app, /id="st-credit-provider" onchange="fillCreditInputs\(\)"/);
-  assert.match(app, /onclick="saveCredit\(\)"/);
+  assert.match(app, /\{ label: 'API credit', fields: [^\n]*save: \(o\) => saveCredit\(o\) \}/);   // saved by the Save at the bottom of Settings (no button of its own since the settings follow-ups)
   assert.match(app, /stSaveFetch\('\/api\/ledger\/credits', \{ method: 'POST'/);
   assert.match(app, /'credit-meter', 'spend-today', 'plan-warn'/, 'members never see it');
 });
