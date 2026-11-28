@@ -23,7 +23,7 @@ test('phone: #for-you lies over the chat only (fy-over), and stays in the flow o
   const z = Number((rule.match(/z-index: (\d+)/) || [])[1]);
   assert.ok(z > 0 && z < 20, 'under the menu (20) and the sheets');
   assert.match(rule, /top: calc\(var\(--sat\) \+ 52px\)/, 'a default top: just under the usual header');
-  assert.match(rule, /max-height: calc\(var\(--vvh, 100dvh\) - var\(--fy-top, 52px\) - 72px\)/, 'never reaches the message box, keyboard up or down');
+  assert.match(rule, /max-height: calc\(var\(--vvh, 100dvh\) - 124px\)/, 'never reaches the message box, keyboard up or down');
   assert.match(rule, /padding: 0 calc\(12px \+ var\(--sar, 0px\)\) 0 calc\(12px \+ var\(--sal, 0px\)\)/, 'clear of a landscape notch');
   assert.match(mobileHtml, /@media \(min-width: 700px\) \{[\s\S]*?html\.mm-simple #for-you\.fy-over \{ left: calc\(260px \+ var\(--sal, 0px\)\); \}/, 'beside the Simple sidebar');
 });
@@ -31,18 +31,18 @@ test('phone: #for-you lies over the chat only (fy-over), and stays in the flow o
 test('phone: forYouPlace sets fy-over only on the chat screen or in Simple', () => {
   const src = mobileJs.match(/function forYouPlace\(bar\) \{[\s\S]*?\n\}\n/)[0];
   const run = (simple, screen) => {
-    const cls = new Set(); const style = { top: '', props: {}, setProperty(k, v) { this.props[k] = v; }, removeProperty(k) { delete this.props[k]; } };
+    const cls = new Set(); const style = { top: '', maxHeight: '' };
     const bar = { classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) }, style, parentNode: null, remove() {} };
     const at = { parentNode: {}, nextElementSibling: bar, after() {}, closest: (sel) => (sel === '#screen-chat' && screen === 'chat' ? {} : null), getBoundingClientRect: () => ({ bottom: 96.4 }) };
     const document = { getElementById: (id) => (id === 'simple-top' && simple ? at : null), querySelector: () => (simple ? null : at) };
     const simpleOn = () => simple;
     new Function('document', 'simpleOn', src + '\nforYouPlace(arguments[2]);')(document, simpleOn, bar);
-    return { over: cls.has('fy-over'), top: style.top, fyTop: style.props['--fy-top'] };
+    return { over: cls.has('fy-over'), top: style.top, maxHeight: style.maxHeight };
   };
-  assert.deepStrictEqual(run(false, 'chat'), { over: true, top: '96px', fyTop: '96px' });
-  assert.deepStrictEqual(run(false, 'agents'), { over: false, top: '', fyTop: undefined });
-  assert.deepStrictEqual(run(false, 'activity'), { over: false, top: '', fyTop: undefined });
-  assert.deepStrictEqual(run(true, 'none'), { over: true, top: '96px', fyTop: '96px' });
+  assert.deepStrictEqual(run(false, 'chat'), { over: true, top: '96px', maxHeight: 'calc(var(--vvh, 100dvh) - 168px)' });
+  assert.deepStrictEqual(run(false, 'agents'), { over: false, top: '', maxHeight: '' });
+  assert.deepStrictEqual(run(false, 'activity'), { over: false, top: '', maxHeight: '' });
+  assert.deepStrictEqual(run(true, 'none'), { over: true, top: '96px', maxHeight: 'calc(var(--vvh, 100dvh) - 168px)' });
 });
 
 test('phone: forYouPlace measures the header bottom so the notice never covers the back arrow and the name', () => {

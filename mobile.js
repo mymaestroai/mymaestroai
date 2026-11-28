@@ -9931,8 +9931,8 @@ function forYouPlace(bar) {
   // chips, the update card), so there the bar stays in the flow above them.
   const over = simple || !!(at.closest && at.closest('#screen-chat'));
   if (bar.classList) bar.classList.toggle('fy-over', over);
-  if (!over) { bar.style.top = ''; if (bar.style.removeProperty) bar.style.removeProperty('--fy-top'); return; }
-  try { const t = Math.max(0, Math.round(at.getBoundingClientRect().bottom)); bar.style.top = t + 'px'; if (bar.style.setProperty) bar.style.setProperty('--fy-top', t + 'px'); } catch { /* no layout yet: the CSS default top applies */ }
+  if (!over) { bar.style.top = ''; bar.style.maxHeight = ''; return; }
+  try { const t = Math.max(0, Math.round(at.getBoundingClientRect().bottom)); bar.style.top = t + 'px'; bar.style.maxHeight = 'calc(var(--vvh, 100dvh) - ' + (t + 72) + 'px)'; } catch { /* no layout yet: the CSS default top applies */ }
 }
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { const bar = document.getElementById('for-you'); if (bar) forYouPlace(bar); });
 let forYouWatch = null;
