@@ -5,8 +5,10 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createAuth } = require('../lib/auth');
-const tp = require('../lib/tool-policy');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('member-fail-closed-iso-');   // the policy module reads settings: never the real tree's data/
+const { createAuth } = require(path.join(ISO.lib, 'auth'));
+const tp = require(path.join(ISO.lib, 'tool-policy'));
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'member-fail-closed-'));
 const GOOD = { version: 1, users: [
