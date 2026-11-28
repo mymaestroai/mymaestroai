@@ -254,9 +254,9 @@ for (const [name, label] of Object.entries(pageFns)) {
     assert.strictEqual(label({ kind: 'schedule', from: 'Nightly' }), 'scheduled task: Nightly', 'old origin without by');
     assert.strictEqual(label({ kind: 'schedule' }), 'scheduled task');
     assert.strictEqual(label({ kind: 'task', from: 'member-bot', label: 'queued task', taskId: '4' }), 'queued task from member-bot');
-    assert.strictEqual(label({ kind: 'task', from: 'hub', label: 'condense memory' }), 'hub: condense memory');
-    assert.strictEqual(label({ kind: 'task', label: 'condense memory' }), 'hub: condense memory');
-    assert.strictEqual(label({ kind: 'task', from: 'hub' }), 'hub turn');
+    assert.strictEqual(label({ kind: 'task', from: 'hub', label: 'condense memory' }), 'your Maestro: condense memory');
+    assert.strictEqual(label({ kind: 'task', label: 'condense memory' }), 'your Maestro: condense memory');
+    assert.strictEqual(label({ kind: 'task', from: 'hub' }), 'turn from your Maestro');
     assert.strictEqual(label({ kind: 'alert', from: 'disk monitor' }), 'alert from disk monitor');
     assert.strictEqual(label({ kind: 'alert' }), 'alert from a monitor');
     assert.strictEqual(label({ kind: 'job_notice', jobName: 'backup' }), 'your job finished: backup');
@@ -265,7 +265,7 @@ for (const [name, label] of Object.entries(pageFns)) {
     assert.strictEqual(label({ kind: 'consultation', from: 'peer-a' }), 'consulted by peer-a');
     assert.strictEqual(label({ kind: 'comms' }), 'message from a messaging channel');
     assert.strictEqual(label({ kind: 'user' }), 'replying to you');
-    assert.strictEqual(label(null), 'hub turn');
+    assert.strictEqual(label(null), 'turn from your Maestro');
   });
 }
 

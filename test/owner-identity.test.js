@@ -141,7 +141,7 @@ test('wiring: the hub gives the scheduler the agents\' names (start-up note only
   assert.match(sdk, /agentNamesSync: \(\) => require\('\.\/agents'\)\.getAgentsSync\(\)\.map\(a => a && a\.name\)\.filter\(Boolean\),/);
   assert.doesNotMatch(read('lib/scheduled-tasks.js'), /_migrateOwner|archivedNamesSync/, 'nothing is inferred');
   const app = read('app.js');
-  assert.match(app, /t\.createdBy === '@owner' \? 'you' : t\.createdBy === '@hub' \? 'the hub' : t\.unconfirmedOwner \? '"owner" \(not confirmed as you\)' : t\.createdBy/);
+  assert.match(app, /t\.createdBy === '@owner' \? 'you' : t\.createdBy === '@hub' \? 'your Maestro' : t\.unconfirmedOwner \? '"owner" \(not confirmed as you\)' : t\.createdBy/);
   assert.match(app, /\$\{t\.unconfirmedOwner \? `<br>\$\{btn\('adopt', t\.id, 'Mine'\)\}` : ''\}/);
   assert.match(app, /if \(action === 'adopt' && !confirm\('Is this task yours\?/);
   assert.match(read('server.js'), /getScheduledTasks\(\)\.action\(body\.id, scheduledTasksLib\.OWNER, String\(body\.action \|\| ''\)\)/, 'the panel acts as the owner');

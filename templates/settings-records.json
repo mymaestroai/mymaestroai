@@ -1,5 +1,5 @@
 {
-  "version": "7dc0c58f6d40c27539000788a62290fd99193ca4",
+  "version": "503ecf556ef3eacfbe3a4d857c88867d742282dd",
   "records": [
     {
       "id": "OPT-0001",
@@ -362,7 +362,7 @@
       "kind": "setting",
       "name": "May change Maestro's data or other agents",
       "labels": [
-        "admin (Action class: Change hub data / another agent)"
+        "admin (Action class: Change your Maestro's data / another agent)"
       ],
       "what": "Decides what happens when this agent wants to change your Maestro's own data, settings or other agents: allow, ask you first, or refuse.",
       "when": "Leave it as it is for nearly every agent. Only a trusted helper that manages your Maestro should be allowed.",
@@ -1651,7 +1651,7 @@
       "what": "Limits what this agent's commands may touch on your computer. It can be off, only report what it would block, or block.",
       "when": "Use \"only report\" first to learn what an agent does. Switch to \"block\" for agents you want tightly held.",
       "risk": "\"Block\" can stop a command that was safe, so the agent may fail at a job. Turning it off removes the protection.",
-      "def": "Default: follow the hub default, which is off. We recommend \"only report\" first, then \"block\".",
+      "def": "Default: follow your Maestro's default, which is off. We recommend \"only report\" first, then \"block\".",
       "restart": false,
       "danger": "dangerous",
       "who": "admin",
@@ -1817,7 +1817,7 @@
       "labels": [
         "Team guidance"
       ],
-      "what": "Adds the hub's advice on handing out jobs, matching models to jobs and getting second opinions to this agent's instructions, or leaves it out.",
+      "what": "Adds your Maestro's advice on handing out jobs, matching models to jobs and getting second opinions to this agent's instructions, or leaves it out.",
       "when": "Turn it on for an agent that hands work to others. Turn it off for an agent that works alone and should stay brief.",
       "risk": "The advice makes the agent's instructions longer each turn, and agents that follow it may start more helper runs, which can cost plan use or money.",
       "def": "Default: follows the team-wide setting. We recommend leaving it that way.",
@@ -1973,9 +1973,9 @@
         "Tools"
       ],
       "what": "Chooses whether a Claude Code or Codex agent works with Maestro's own file and command tools or with its own built-in ones. Agents on other models always use Maestro's.",
-      "when": "Leave it on the hub default unless you have a reason. Maestro's tools run every action through its safety checks.",
+      "when": "Leave it on your Maestro's default unless you have a reason. Maestro's tools run every action through its safety checks.",
       "risk": "Switching to the agent's own tools can bypass some of Maestro's safety checks and protections on files and commands.",
-      "def": "Default: follow the hub-wide choice, which is the agent's own tools unless the owner set Maestro's tools. We recommend Maestro's tools for agents you do not fully trust.",
+      "def": "Default: follow the choice for your whole Maestro, which is the agent's own tools unless the owner set Maestro's tools. We recommend Maestro's tools for agents you do not fully trust.",
       "restart": false,
       "danger": "care",
       "who": "admin",
@@ -2495,10 +2495,10 @@
       "labels": [
         "recordsMaxBytes"
       ],
-      "what": "Sets the biggest total size of Records this one agent loads each turn. If empty, it uses the hub-wide limit.",
+      "what": "Sets the biggest total size of Records this one agent loads each turn. If empty, it uses the limit for your whole Maestro.",
       "when": "Raise it for an agent with a lot of reference material. Lower it for a light agent to save cost.",
       "risk": "A bigger limit means more text sent on every turn, which uses more plan or money. Records that do not fit are not loaded.",
-      "def": "Default: not set, so the hub-wide limit applies. We recommend leaving it.",
+      "def": "Default: not set, so the limit for your whole Maestro applies. We recommend leaving it.",
       "restart": false,
       "danger": "care",
       "who": "admin",
@@ -3065,7 +3065,7 @@
       "kind": "door",
       "name": "Tidy up what agents have learned (Dream)",
       "labels": [
-        "💤 Dream (consolidate learnings)"
+        "Dream: tidy what agents learned"
       ],
       "what": "",
       "when": "",
@@ -3086,7 +3086,7 @@
       "kind": "door",
       "name": "Update Maestro",
       "labels": [
-        "⬇ Update from GitHub"
+        "Check for an update"
       ],
       "what": "",
       "when": "",
@@ -3143,7 +3143,7 @@
       "kind": "door",
       "name": "Restart Maestro",
       "labels": [
-        "🔄 Restart hub"
+        "🔄 Restart your Maestro"
       ],
       "what": "",
       "when": "",
@@ -3164,7 +3164,7 @@
       "kind": "door",
       "name": "No sign-in yet: create the owner account",
       "labels": [
-        "This hub has no login yet… Create the admin account"
+        "Your Maestro has no login yet… Create the admin account"
       ],
       "what": "",
       "when": "",
@@ -3307,7 +3307,7 @@
       "kind": "setting",
       "name": "Agents stopped: Resume",
       "labels": [
-        "Hub halted: all agents stopped … Resume"
+        "Your Maestro is halted: all agents stopped … Resume"
       ],
       "what": "A red bar across the top that says all agents are stopped and nothing new will start. The Resume button, shown to owners only, lets agents run again.",
       "when": "Press Resume when you are ready for agents to work again. If you did not stop them, check why before resuming.",
@@ -3333,7 +3333,7 @@
       "anchors": [
         {
           "surface": "desktop",
-          "label": "Hub halted: all agents stopped … Resume"
+          "label": "Your Maestro is halted: all agents stopped … Resume"
         }
       ],
       "facts": "app.js:11100-11112 (banner, Resume hidden for non-admins; text shows the reason); the Halt button's own confirm says every running turn and job stops and nothing new starts until Resume app.js:11114-11115; whether the stop survives a restart is not confirmed."
@@ -4852,9 +4852,9 @@
     {
       "id": "OPT-0167",
       "kind": "setting",
-      "name": "↻ (Re-sync with the hub)",
+      "name": "↻ (Re-sync with your Maestro)",
       "labels": [
-        "↻ (Re-sync with the hub)"
+        "↻ (Re-sync with your Maestro)"
       ],
       "what": "",
       "when": "",
@@ -4871,7 +4871,7 @@
       "anchors": [
         {
           "surface": "desktop",
-          "label": "(Re-sync with the hub)"
+          "label": "(Re-sync with your Maestro)"
         }
       ],
       "mergedInto": "OPT-0094"
@@ -5361,7 +5361,7 @@
       "labels": [
         "Status line (dot + \"Idle / Processing... / Paused / Error / <what the agent is doing · time · detail>\")"
       ],
-      "what": "Shows what the agent is doing now: Idle, Working, Paused or Error. During a task the hub started, it shows what the task is, how long it has run and the latest step.",
+      "what": "Shows what the agent is doing now: Idle, Working, Paused or Error. During a task your Maestro started, it shows what the task is, how long it has run and the latest step.",
       "when": "If it says Error or stays busy for too long, press Stop, then try again.",
       "risk": "None. It only shows status.",
       "def": "Not a setting.",
@@ -5469,7 +5469,7 @@
       "labels": [
         "\"⏳ <what> · 0:42 · detail\" busy card (last line of chat)"
       ],
-      "what": "A line at the bottom of the chat that shows what the agent is working on, how long it has run and the latest step. It appears for work the hub started, not for your own messages.",
+      "what": "A line at the bottom of the chat that shows what the agent is working on, how long it has run and the latest step. It appears for work your Maestro started, not for your own messages.",
       "when": "If it stays for a long time, press Stop on the agent.",
       "risk": "None. It only shows progress.",
       "def": "Not a setting.",
@@ -7239,9 +7239,9 @@
       "kind": "setting",
       "name": "Device voice as backup",
       "labels": [
-        "Fallback: Use this device's own offline voice when the hub voice is unavailable",
-        "Fallback (Use this device's own offline voice when the hub voice is unavailable)",
-        "Use this device's own offline voice when the hub voice is unavailable"
+        "Fallback: Use this device's own offline voice when your Maestro's voice is unavailable",
+        "Fallback (Use this device's own offline voice when your Maestro's voice is unavailable)",
+        "Use this device's own offline voice when your Maestro's voice is unavailable"
       ],
       "what": "If your Maestro's voice cannot be reached, this device speaks with its own built-in voice instead.",
       "when": "Turn it off if you would rather hear nothing than a different-sounding voice.",
@@ -13469,9 +13469,9 @@
       "kind": "setting",
       "name": "Lockbox for all agents (default)",
       "labels": [
-        "Hub default"
+        "Maestro default"
       ],
-      "what": "Sets the command lockbox for every agent that follows the hub default: off, only report what it would block, or block.",
+      "what": "Sets the command lockbox for every agent that follows your Maestro's default: off, only report what it would block, or block.",
       "when": "Choose \"only report\" first to see what your agents do. Move to \"block\" when you are ready to hold them tightly.",
       "risk": "\"Block\" can stop commands that were safe, so agents may fail at jobs. Turning it off removes the protection.",
       "def": "Default: off. We recommend \"only report\" first, then \"block\".",
@@ -13896,7 +13896,7 @@
       "kind": "setting",
       "name": "Always ask for: Maestro data and keys",
       "labels": [
-        "Always ask for: hub data and credentials"
+        "Always ask for: your Maestro's data and credentials"
       ],
       "what": "Shows a card whenever an agent wants to change your Maestro's own data, settings or keys, even when \"Ask me before risky actions\" is off.",
       "when": "Tick it if you want to approve each change to Maestro's own data.",
@@ -13922,7 +13922,7 @@
       "anchors": [
         {
           "surface": "desktop",
-          "label": "Always ask for: hub data and credentials"
+          "label": "Always ask for: your Maestro's data and credentials"
         }
       ],
       "facts": "settings.approvalClasses contains 'admin' lib/policy-gate.js:181; default deny for workers, ask for heads and lead lib/tool-policy.js:54-64. No restart."
@@ -14004,7 +14004,7 @@
       "kind": "setting",
       "name": "Fold automatic messages into cards",
       "labels": [
-        "Fold consultations, scheduled tasks and hub notices into cards",
+        "Fold consultations, scheduled tasks and notices from your Maestro into cards",
         "⇅ Fold automatic turns: On/Off"
       ],
       "what": "Shows messages that Maestro starts on its own (consultations between agents, scheduled tasks and notices) as small closed cards you can open, instead of full messages in the chat.",
@@ -18226,7 +18226,7 @@
       "labels": [
         "This computer's name on your private network"
       ],
-      "what": "The name your private network (Tailscale) gives the computer your Maestro runs on, like hub.example.ts.net. The computers you add connect to this name.",
+      "what": "The name your private network (Tailscale) gives the computer your Maestro runs on, like maestro.example.ts.net. The computers you add connect to this name.",
       "when": "Leave it as it is. Change it only if it was filled in wrongly or the name of this computer changed.",
       "risk": "A wrong name means the computers you add cannot find your Maestro, and new install links will not work.",
       "def": "Default: empty, then filled in for you during setup. We recommend leaving it as filled in.",
@@ -18613,7 +18613,7 @@
         "Desktop address"
       ],
       "what": "The web address used for the Open desktop link. Leave it empty to use the address this page was opened on.",
-      "when": "Set it only if the Open desktop link does not work from the address you use. It must be an https address with no path, like https://hub.example.ts.net. Only the owner can change this.",
+      "when": "Set it only if the Open desktop link does not work from the address you use. It must be an https address with no path, like https://maestro.example.ts.net. Only the owner can change this.",
       "risk": "A wrong address makes the Open desktop link fail.",
       "def": "Default: empty. We recommend leaving it empty.",
       "restart": false,
@@ -20530,9 +20530,9 @@
     {
       "id": "OPT-0653",
       "kind": "action",
-      "name": "Refresh hub model list",
+      "name": "Refresh model list",
       "labels": [
-        "Refresh hub model list"
+        "Refresh model list"
       ],
       "what": "",
       "when": "",
@@ -24610,9 +24610,9 @@
     {
       "id": "OPT-0799",
       "kind": "action",
-      "name": "💤 Dream (consolidate learnings)",
+      "name": "Dream: tidy what agents learned",
       "labels": [
-        "💤 Dream (consolidate learnings)"
+        "Dream: tidy what agents learned"
       ],
       "what": "",
       "when": "",
@@ -25710,9 +25710,9 @@
     {
       "id": "OPT-0852",
       "kind": "door",
-      "name": "⬇ Update hub  (note)",
+      "name": "⬇ Update your Maestro (note)",
       "labels": [
-        "⬇ Update hub  (note)"
+        "⬇ Update your Maestro (note)"
       ],
       "what": "",
       "when": "",
@@ -25737,9 +25737,9 @@
     {
       "id": "OPT-0853",
       "kind": "door",
-      "name": "↻ Restart hub",
+      "name": "↻ Restart your Maestro",
       "labels": [
-        "↻ Restart hub"
+        "↻ Restart your Maestro"
       ],
       "what": "",
       "when": "",
@@ -26726,9 +26726,9 @@
     {
       "id": "OPT-0890",
       "kind": "indicator",
-      "name": "Busy card (agent working on a hub-started turn)",
+      "name": "Busy card (agent working on a turn your Maestro started)",
       "labels": [
-        "Busy card (agent working on a hub-started turn)"
+        "Busy card (agent working on a turn your Maestro started)"
       ],
       "what": "",
       "when": "",
@@ -27756,7 +27756,7 @@
       "labels": [
         "confirmTools"
       ],
-      "what": "A hub-wide switch meant to make every agent ask you before it uses a tool. Today the settings page has no control for it.",
+      "what": "A switch for your whole Maestro meant to make every agent ask you before it uses a tool. Today the settings page has no control for it.",
       "when": "Leave it alone. To make an agent ask before it acts, use that agent's tool permissions instead.",
       "risk": "If it is on, agents may stop and wait for your answer, so jobs can stall. How much it still does is not confirmed.",
       "def": "Default: off. We recommend leaving it off and using each agent's tool permissions.",

@@ -43,11 +43,11 @@ test('origin labels', () => {
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report', jobName: 'nightly' } })).label, 'Job report: nightly');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report' } })).label, 'Job report');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'context compression' } })).label, 'Resumed after compression');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'cleanup' } })).label, 'Hub task: cleanup');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task' } })).label, 'Hub task');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'cleanup' } })).label, 'Maestro task: cleanup');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task' } })).label, 'Maestro task');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'consult_reply' } })).label, 'Consultation replies delivered');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'alert' } })).label, 'Monitor alert');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'mystery' } })).label, 'Hub turn');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'mystery' } })).label, 'Maestro turn');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'mystery' } })).kind, 'notice');
 });
 

@@ -160,7 +160,7 @@ test('setting: key hub-fold-auto, default on, Chat section in Settings', () => {
   const sec = block(app, 'id="st-chat-section"', 'id="st-emergency-section"');
   assert.match(sec, /<h4>Chat<\/h4>/);
   assert.match(sec, /type="checkbox"/);
-  assert.match(sec, /Fold consultations, scheduled tasks and hub notices into cards/);
+  assert.match(sec, /Fold consultations, scheduled tasks and notices from your Maestro into cards/);
   assert.match(sec, /This browser only\. Turn it off to show every automatic turn in full\./);
 });
 

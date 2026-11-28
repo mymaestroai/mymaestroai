@@ -194,7 +194,7 @@ test('page: a hub with no login at all (no /api/me answer) still gets the banner
   d.st.me = undefined; d.st.noAccounts = true;
   await d.api.reviewRefresh();
   const bar = d.doc.getElementById('hub-review-banner');
-  assert.match(bar.innerHTML, /This hub has no login yet\.<\/span>/);
+  assert.match(bar.innerHTML, /Your Maestro has no login yet\.<\/span>/);
   assert.match(bar.innerHTML, /<ready-fix>Create the admin account href=\/welcome<\/ready-fix>/);
   const s = desktop();
   s.st.me = undefined;

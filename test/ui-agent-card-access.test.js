@@ -487,7 +487,7 @@ test('lockbox: the line under the select for each mode, the lead, and the covera
   const leadWatch = setup({ state: { agents: (() => { const a = agentsFix(); a[1].lead = true; a[1].lockbox = 'watch'; return a; })() } });
   assert.ok(!(await openAt(leadWatch, 'OPT-0054')).textContent.includes('The lead needs sudo'));
   assert.ok((await lineFor(withMode('enforce', { coverage: 'container' }))).includes('This agent\'s commands already run in its own container.'));
-  assert.ok((await lineFor(withMode('enforce', { coverage: 'codex-client' }))).includes('This agent uses Codex\'s own tools, which the lockbox can\'t box; switch it to the hub\'s hands.'));
+  assert.ok((await lineFor(withMode('enforce', { coverage: 'codex-client' }))).includes('This agent uses Codex\'s own tools, which the lockbox can\'t box; switch it to Maestro\'s tools.'));
   assert.ok((await lineFor(withMode('enforce', { coverage: 'unavailable', host: { ok: false, reason: 'Landlock not available' } }))).includes('Not available on this computer: Landlock not available.'));
 });
 

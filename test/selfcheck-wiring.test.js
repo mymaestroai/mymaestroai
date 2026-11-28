@@ -294,7 +294,7 @@ test('the resolver never reaches lead lists, members or the hub brief: a check a
 
 // ── 6. Reserved names ─────────────────────────────────────────────────────────
 test('names: create, rename and clone refuse the selfcheck- prefix', async () => {
-  const msg = /Names starting with selfcheck- are kept for the hub's own checks\./;
+  const msg = /Names starting with selfcheck- are kept for your Maestro's own checks\./;
   for (const n of ['selfcheck-x', 'selfcheck-lead', 'SelfCheck-Y']) {
     const c = await agentsLib.createAgent(n, 'claude-sonnet-4-6', 'p', [], 'specialist');
     assert.strictEqual(c.success, false); assert.match(c.error, msg, `create ${n}`);

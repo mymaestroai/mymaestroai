@@ -65,7 +65,7 @@ test('Settings page: the sandbox box states who runs on the host and what the de
   assert.match(app, /function sandboxNowText\(sbd, toolsDefault\)/);
   assert.match(app, /filter\(a => a && a\.sandbox === 'off'\)\.map\(a => a\.name\)/);
   assert.match(app, /On the host \(no sandbox\): \$\{/);
-  assert.match(app, /const hands = toolsDefault === 'hub' \? 'hub hands' : 'client tools \(Claude\/Codex agents\)';/);
+  assert.match(app, /const hands = toolsDefault === 'hub' \? "your Maestro's own tools" : 'client tools \(Claude\/Codex agents\)';/);
   assert.match(app, /const adminWord = \(sbd && sbd\.admin\) === 'container' \? 'sandboxed' : 'on the host';/);
   assert.match(app, /<span id="st-sb-now"[^>]*>\$\{hubEsc\(sandboxNowText\(sbd, data && data\.toolsDefault\)\)\}<\/span>/);
   // The existing controls are untouched.

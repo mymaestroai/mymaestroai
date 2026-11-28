@@ -49,11 +49,11 @@ test('chat view: hub origins and the busy card text', () => {
   assert.strictEqual(V.chatViewBusyText({ kind: 'job_notice', jobName: 'suite' }), 'Reading a job result: suite');
   assert.strictEqual(V.chatViewBusyText({ kind: 'job_report' }), 'Reading a job report');
   assert.strictEqual(V.chatViewBusyText({ kind: 'consult_reply' }), 'Reading consultation replies');
-  assert.strictEqual(V.chatViewBusyText({ kind: 'mystery' }), 'Working on a hub task');
+  assert.strictEqual(V.chatViewBusyText({ kind: 'mystery' }), 'Working on a Maestro task');
   assert.strictEqual(V.chatViewBusyText(null, 'consulted by anvil'), 'Answering a consultation from Anvil');
   assert.strictEqual(V.chatViewBusyText(null, 'scheduled task: owl run'), 'Working on a scheduled task: owl run');
   assert.strictEqual(V.chatViewBusyText(null, 'job finished'), 'Reading a job result');
-  assert.strictEqual(V.chatViewBusyText(null, ''), 'Working on a hub task');
+  assert.strictEqual(V.chatViewBusyText(null, ''), 'Working on a Maestro task');
 });
 
 test('chat view: elapsed time and merging an older page', () => {

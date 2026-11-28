@@ -104,7 +104,7 @@ test('plain words for the two new failures', () => {
   assert.strictEqual(think.kind, 'thinking_budget');
   assert.match(think.what, /claude-fable-5-1 used its whole output allowance before writing a reply/);
   assert.match(think.fix, /lower its effort/);
-  const stall = errorHelp.explain(new Error('No data from anthropic for 120 s, not even a keep-alive, so the hub closed the connection.'), { model: 'anthropic/claude-fable-5-1' });
+  const stall = errorHelp.explain(new Error('No data from anthropic for 120 s, not even a keep-alive, so your Maestro closed the connection.'), { model: 'anthropic/claude-fable-5-1' });
   assert.strictEqual(stall.kind, 'stalled');
   assert.match(stall.what, /Anthropic sent nothing at all for 120 seconds/);
   const over = errorHelp.explain(Object.assign(new Error('Provider 529: {"error":{"type":"overloaded_error","message":"Overloaded","provider":"anthropic"}}'), { status: 529 }), { model: 'anthropic/claude-fable-5-1' });

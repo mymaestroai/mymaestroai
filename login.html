@@ -120,7 +120,7 @@
   <form id="f-invite-bad">
     <h2>Invitation not available</h2>
     <div class="error on" id="invite-bad-error"></div>
-    <div class="foot">Ask the hub administrator for a new invitation link.</div>
+    <div class="foot">Ask the administrator of your Maestro for a new invitation link.</div>
     <button class="link" type="button" onclick="location.href = '/login'">Go to sign in</button>
   </form>
   <div class="foot"><a href="/help#trouble" style="color:var(--accent);text-decoration:none">Trouble signing in? Help</a></div>
@@ -167,7 +167,7 @@
     try {
       r = await fetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     } catch (e) {
-      return { status: 0, body: { error: 'Could not reach the hub. Check your connection and try again.' } };
+      return { status: 0, body: { error: 'Could not reach your Maestro. Check your connection and try again.' } };
     }
     let data = {};
     try { data = await r.json(); } catch { data = {}; }
@@ -245,7 +245,7 @@
   async function loadInvite() {
     let r, data = {};
     try { r = await fetch(`/api/auth/invite?token=${encodeURIComponent(token)}`, { credentials: 'include' }); }
-    catch { show('f-invite-bad'); $('invite-bad-error').textContent = 'Could not reach the hub. Check your connection and reload.'; return; }
+    catch { show('f-invite-bad'); $('invite-bad-error').textContent = 'Could not reach your Maestro. Check your connection and reload.'; return; }
     try { data = await r.json(); } catch { data = {}; }
     if (!r.ok || !data.ok || !data.invite) { show('f-invite-bad'); $('invite-bad-error').textContent = data.error || 'This invite link is invalid or has expired'; return; }
     const inv = data.invite;
@@ -260,7 +260,7 @@
     if (location.pathname === '/invite') { show('f-invite-bad'); $('invite-bad-error').textContent = 'This invite link is missing its token. Open the full link you were sent.'; return; }
     let status = null;
     try { const r = await fetch('/api/auth/status', { credentials: 'include' }); if (r.ok) status = await r.json(); } catch {}
-    if (!status) { show('f-login'); setError('login-error', 'Could not reach the hub. Check your connection and reload.'); return; }
+    if (!status) { show('f-login'); setError('login-error', 'Could not reach your Maestro. Check your connection and reload.'); return; }
     if (status.setupNeeded) { location.replace('/welcome' + location.search); return; }   // first account: the Welcome page
     if (status.signedIn && status.pendingTotp) return show('f-totp');
     if (status.signedIn) { location.replace(destination()); return; }

@@ -64,9 +64,9 @@
     <div class="row" style="margin-top:12px">
       <button id="btn-start" class="primary">Start</button><button id="btn-stop">Stop</button><button id="btn-restart">Restart</button><button id="btn-apply">Apply config</button><button id="btn-unload-all">Unload all</button>
       <span class="spacer"></span>
-      <button id="btn-install-swap">Install llama-swap</button><button id="btn-build-llama">Build llama.cpp</button><button id="btn-discover">Refresh hub model list</button>
+      <button id="btn-install-swap">Install llama-swap</button><button id="btn-build-llama">Build llama.cpp</button><button id="btn-discover">Refresh model list</button>
     </div>
-    <div class="hint">Start and Stop act on the proxy only; models load on first request. Apply config rewrites the proxy's config file after edits (the proxy watches it; a port change needs Restart). Build llama.cpp compiles llama-server for this machine in the background (5 to 15 minutes; CUDA when present, Homebrew on a Mac). Refresh hub model list makes new <span class="mono">local/…</span> ids appear in every model picker.</div>
+    <div class="hint">Start and Stop act on the proxy only; models load on first request. Apply config rewrites the proxy's config file after edits (the proxy watches it; a port change needs Restart). Build llama.cpp compiles llama-server for this machine in the background (5 to 15 minutes; CUDA when present, Homebrew on a Mac). Refresh model list makes new <span class="mono">local/…</span> ids appear in every model picker.</div>
     <div id="engine-msg" class="msg"></div>
   </section>
 
@@ -108,7 +108,7 @@
   <section id="settings">
     <h2>Settings</h2>
     <div class="grid2">
-      <label>Local models</label><label><input type="checkbox" id="s-enabled"> enabled (the hub lists local/… models and watches the proxy)</label>
+      <label>Local models</label><label><input type="checkbox" id="s-enabled"> enabled (your Maestro lists local/… models and watches the proxy)</label>
       <label>Proxy port</label><input type="number" id="s-port" min="1024" max="65535">
       <label>First engine port</label><input type="number" id="s-startPort" min="1024" max="65535">
       <label>Idle unload, global (seconds)</label><input type="number" id="s-globalTTL" min="0">
@@ -137,7 +137,7 @@
   async function api(url, opts = {}) {
     const init = { credentials: 'include', ...opts };
     if (opts.body !== undefined && typeof opts.body !== 'string') { init.body = JSON.stringify(opts.body); init.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }; }
-    let r; try { r = await fetch(url, init); } catch { throw new Error('Could not reach the hub.'); }
+    let r; try { r = await fetch(url, init); } catch { throw new Error('Could not reach your Maestro.'); }
     if (r.status === 401) { location.href = `/login?next=${encodeURIComponent(location.pathname)}`; throw new Error('Signed out'); }
     if (r.status === 403) throw new Error('This page needs an admin account.');
     let data = {}; try { data = await r.json(); } catch {}
@@ -190,7 +190,7 @@
   $('btn-unload-all').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/unload', { method: 'POST', body: {} }), 'Unloaded.'));
   $('btn-install-swap').addEventListener('click', (e) => { if (!confirm('Download the pinned llama-swap release from GitHub (about 25 MB, checksum verified)?')) return; act(e.target, 'engine-msg', () => api('/api/local-models/install/llama-swap', { method: 'POST' }), (r) => `Installed llama-swap v${r.version}.`); });
   $('btn-build-llama').addEventListener('click', (e) => { if (!confirm('Build llama.cpp from source in the background (git, cmake, compiler; 5 to 15 minutes)? On a Mac this runs brew install llama.cpp.')) return; act(e.target, 'engine-msg', () => api('/api/local-models/install/llama-cpp', { method: 'POST' }), (r) => `Build started as job ${r.jobId}; watch the jobs panel or come back in ten minutes and press Refresh.`); });
-  $('btn-discover').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/discover', { method: 'POST' }), (r) => `Hub model list refreshed: ${plural(r.count, 'local model', 'local models')} listed.`));
+  $('btn-discover').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/discover', { method: 'POST' }), (r) => `Model list refreshed: ${plural(r.count, 'local model', 'local models')} listed.`));
   $('btn-logs').addEventListener('click', loadLogs);
 
   // model rows

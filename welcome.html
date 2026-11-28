@@ -98,13 +98,13 @@
 <div class="card">
   <div class="brand"><div class="logo">🧠</div><h1>My Maestro AI</h1></div>
   <div class="steps" id="steps" hidden><span data-s="1">1 · Your account</span><span data-s="2">2 · Your AI</span><span data-s="3">3 · Meet Maestro</span></div>
-  <p class="resume" id="resume" hidden>Bookmark this page. If it gets closed or replaced, open <b class="origin">this hub's address</b> again, or the <b>My Maestro AI</b> shortcut on your Desktop: setup continues where you left off.</p>
+  <p class="resume" id="resume" hidden>Bookmark this page. If it gets closed or replaced, open <b class="origin">your Maestro's address</b> again, or the <b>My Maestro AI</b> shortcut on your Desktop: setup continues where you left off.</p>
   <div id="loading" class="sub"><span class="spin"></span>Loading…</div>
 
   <!-- No setup code -->
   <section id="s-code">
     <h2>Welcome</h2>
-    <p class="sub">To keep anyone else on this computer from claiming your hub, the first account needs the setup link the installer printed. If you closed that window, open a terminal on the computer running My Maestro AI and type:</p>
+    <p class="sub">To keep anyone else on this computer from claiming your Maestro, the first account needs the setup link the installer printed. If you closed that window, open a terminal on the computer running My Maestro AI and type:</p>
     <div class="cmd"><code>mymaestro setup-link</code><button class="secondary" data-copy="mymaestro setup-link">Copy</button></div>
     <label for="code-in">Or paste the setup code here</label>
     <input type="text" id="code-in" autocomplete="off" spellcheck="false">
@@ -208,7 +208,7 @@
             <li>Open a <b>new</b> terminal window, type <code>claude</code> and press Enter. Choose your Claude account, sign in in the browser, then type <code>/exit</code>.</li>
             <li>Press Check. My Maestro AI asks Claude a one-word question to confirm it works.</li>
           </ol>
-          <p class="hint" style="margin:0 0 10px">Claude's sign-in opens in your browser and may take over this page. That's fine: once Claude says you're signed in, press <b>Back</b> or open <b class="origin">this hub's address</b> again. This page continues at this step and checks Claude by itself.</p>
+          <p class="hint" style="margin:0 0 10px">Claude's sign-in opens in your browser and may take over this page. That's fine: once Claude says you're signed in, press <b>Back</b> or open <b class="origin">your Maestro's address</b> again. This page continues at this step and checks Claude by itself.</p>
           <button class="secondary" id="claude-check">Check</button>
           <div class="msg" id="claude-msg"></div>
         </div>
@@ -239,7 +239,7 @@
         </div>
       </div>
       <div class="option" id="o-local">
-        <button class="head" type="button"><span><span class="t">A model on this computer</span><span class="d">LM Studio, Ollama or the hub's own local models. Free and private.</span></span></button>
+        <button class="head" type="button"><span><span class="t">A model on this computer</span><span class="d">LM Studio, Ollama or your Maestro's own local models. Free and private.</span></span></button>
         <div class="body">
           <p class="hint" style="margin-bottom:8px">Start LM Studio or Ollama with a model loaded, then look for it.</p>
           <button class="secondary" id="local-find">Look for local models</button>
@@ -298,7 +298,7 @@
   <!-- Signed in, but not an administrator -->
   <section id="s-member">
     <h2>Almost there</h2>
-    <p class="sub">Setup is done by the administrator of this hub. You can go straight to your agents.</p>
+    <p class="sub">Setup is done by the administrator of your Maestro. You can go straight to your agents.</p>
     <button class="primary" onclick="location.href='/'">Open My Maestro AI</button>
   </section>
 

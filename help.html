@@ -78,7 +78,7 @@
   <ul>
     <li><b>Reminders and repeating tasks</b>: ask any agent, for example "Every Monday at 9am, summarise my week". See and manage them under 📅 at the top right.</li>
     <li><b>Files</b>: 📁 Files at the top right uploads, downloads and browses the files your agents can read.</li>
-    <li><b>Updates</b>: ⋯ at the top right → Update from GitHub. It installs and restarts by itself; open pages reload on their own.</li>
+    <li><b>Updates</b>: ⋯ at the top right → Check for an update. It installs and restarts by itself; open pages reload on their own.</li>
   </ul>
 
   <h2 id="family">Family members</h2>
@@ -89,15 +89,15 @@
   <ol>
     <li><b>On this computer</b>, install Tailscale and sign in. Mac: "Tailscale" from the Mac App Store. Linux: <code>curl -fsSL https://tailscale.com/install.sh | sh</code> then <code>sudo tailscale up</code>.</li>
     <li><b>On your phone</b>, install the Tailscale app and sign in with the same account.</li>
-    <li><b>Publish the hub to your devices</b>: in a terminal, in the My Maestro AI folder, run <code>bash scripts/tailscale-setup.sh</code>. It prints an https address and restarts the hub by itself. (On Linux it may first ask you to run <code>sudo tailscale set --operator=$USER</code> once.)</li>
+    <li><b>Publish your Maestro to your devices</b>: in a terminal, in the My Maestro AI folder, run <code>bash scripts/tailscale-setup.sh</code>. It prints an https address and restarts your Maestro by itself. (On Linux it may first ask you to run <code>sudo tailscale set --operator=$USER</code> once.)</li>
     <li><b>On your phone</b>, open that https address, sign in, then add it to your home screen: iPhone, Share → Add to Home Screen; Android, menu → Install app.</li>
     <li>In the phone app's menu, turn on <b>notifications</b> and send a test notification.</li>
   </ol>
   <p>A phone (in its browser or as an app on the home screen) opens the phone layout by itself; tablets keep the full site. "Use the full site" in the phone layout's ⋮ menu keeps the computer layout on that phone (the same as opening <code>/?desktop=1</code> once); <code>/?desktop=0</code> undoes it, and so does "Open the phone layout" on the bar at the top of the computer layout.</p>
 
   <h2 id="security">Security</h2>
-  <p>Ask <b>Maestro</b>: <i>"Check this computer's security."</i> It reviews the hub and the computer it runs on: network services other devices can reach, missing updates, known vulnerabilities, and settings such as password logins. Then it explains each finding and how to fix it. It only looks: nothing changes unless you say yes to that change, and it never asks for your password.</p>
-  <p>The banner at the top of the app shows the hub's own security check: red for a critical problem, dark yellow for warnings you can hide until they change. In a terminal, <code>mymaestro doctor</code> runs the same check.</p>
+  <p>Ask <b>Maestro</b>: <i>"Check this computer's security."</i> It reviews your Maestro and the computer it runs on: network services other devices can reach, missing updates, known vulnerabilities, and settings such as password logins. Then it explains each finding and how to fix it. It only looks: nothing changes unless you say yes to that change, and it never asks for your password.</p>
+  <p>The banner at the top of the app shows your Maestro's own security check: red for a critical problem, dark yellow for warnings you can hide until they change. In a terminal, <code>mymaestro doctor</code> runs the same check.</p>
 
   <h2 id="trouble">When something's wrong</h2>
   <div class="tip warn"><b>A Claude agent says "not signed in", "authentication" or "expired".</b> The Claude sign-in on this computer is missing or has run out. Open a terminal, type <code>claude</code> and press Enter, sign in, then type <code>/exit</code>. Send your message again. No restart is needed. (<code>mymaestro doctor</code> tests the sign-in.)</div>
@@ -107,14 +107,14 @@
     <tr><td><b>"Usage limit reached"</b></td><td>Your plan's limit is used up until it resets. Meanwhile switch the agent's model at the top of its chat.</td></tr>
     <tr><td><b>An API key is refused</b></td><td>Settings → LLM Providers: paste a fresh key from the provider's website.</td></tr>
     <tr><td><b>A local model doesn't answer</b></td><td>Start LM Studio or Ollama with the model loaded, or open Local models in your account menu.</td></tr>
-    <tr><td><b>The page won't load at all</b></td><td>The hub is stopped. In a terminal: <code>mymaestro status</code>, then <code>mymaestro restart</code>. If it still won't start, <code>mymaestro logs</code> shows why.</td></tr>
+    <tr><td><b>The page won't load at all</b></td><td>Your Maestro is stopped. In a terminal: <code>mymaestro status</code>, then <code>mymaestro restart</code>. If it still won't start, <code>mymaestro logs</code> shows why.</td></tr>
     <tr><td><b>Lost the phone with your two-factor app</b></td><td>Sign in with one of your recovery codes. Or, on this computer: <code>mymaestro reset-2fa you@example.com</code>, then set two-factor up again under Security.</td></tr>
     <tr><td><b>Lost the first-time setup link</b></td><td><code>mymaestro setup-link</code> shows it again (it works until the first account exists).</td></tr>
   </table>
   <p class="dim">If <code>mymaestro</code> is "not found", open a new terminal window, or use the full path: <code>~/.local/bin/mymaestro</code>.</p>
 
   <h2 id="terminal">Terminal commands</h2>
-  <p>Open a terminal on the computer running My Maestro AI. These work even when the hub is stopped.</p>
+  <p>Open a terminal on the computer running My Maestro AI. These work even when your Maestro is stopped.</p>
   <pre>mymaestro status        is it running? address, version, setup link
 mymaestro restart       restart it (also: start, stop)
 mymaestro logs -f       watch what it's doing

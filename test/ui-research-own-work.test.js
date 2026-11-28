@@ -516,7 +516,7 @@ test('E5: a research report turn is labelled "Research finished" on both pages (
     const u = (origin) => ({ role: 'user', content: 'x', origin });
     assert.equal(ctx.info(u({ kind: 'research_report', from: 'hub' })).label, 'Research finished', name);
     assert.equal(ctx.info(u({ kind: 'research_report', from: 'hub' })).kind, 'notice', name);
-    assert.equal(ctx.info(u({ kind: 'mystery' })).label, 'Hub turn', name);
+    assert.equal(ctx.info(u({ kind: 'mystery' })).label, 'Maestro turn', name);
     assert.equal(ctx.info(u({ kind: 'alert' })).label, 'Monitor alert', name);
   }
   // the "from …" line under the reply and the ⚡ line use the same label

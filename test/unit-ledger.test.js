@@ -121,7 +121,7 @@ test('overCap: caps off never caps; per-agent first, then hub; limits are inclus
   assert.strictEqual(l.overCap('small').capped, false);
   assert.strictEqual(l.overCap('never-seen').agentSpend, 0);
   c = { hubDailyUsd: 4 };
-  assert.strictEqual(l.overCap('small').reason, 'the hub is over its daily pay-per-use cap ($4.00 of $4)');
+  assert.strictEqual(l.overCap('small').reason, 'your Maestro is over its daily pay-per-use cap ($4.00 of $4)');
   assert.strictEqual(l.overCap('never-seen').capped, true, 'hub cap applies to agents with no spend');
   c = { perAgentDailyUsd: 3, hubDailyUsd: 4 };
   assert.match(l.overCap('big').reason, /^big is over/, 'agent reason wins when both apply');

@@ -49,7 +49,7 @@ test('both UIs answer through POST /api/approvals/<id> with allow / deny and off
 test('cards read in plain words with a readable detail block and a countdown', () => {
   for (const src of [app, mobile]) {
     assert.ok(src.includes("send: 'send off this machine'") && src.includes("write_outside: 'write outside its folders'"));
-    assert.ok(src.includes("admin: 'change hub data / another agent'") && src.includes("money: 'move money'"));
+    assert.ok(src.includes(`admin: "change your Maestro's data / another agent"`) && src.includes("money: 'move money'"));
     assert.ok(src.includes('wants to ${'), 'agent display name + what it wants');
     assert.ok(src.includes("command: 'Command'") && src.includes("to: 'To'") && src.includes("path: 'Path'"), 'detail keys become labels');
     assert.ok(src.includes('function approvalCountdown(expiresAt)'));
@@ -74,7 +74,7 @@ test('mobile: one bottom sheet for every screen, badge on the Agents tab, servic
   assert.match(mobile, /ap\.classList\.toggle\('on', approvals\.size > 0\)/);
   assert.ok(mobile.includes('sheet.show()'), 'non-modal: the rest of the app stays usable');
   assert.ok(mobile.includes("api('/api/approvals'"), 'pending list fetched on poll / foreground');
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v117'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v120'/);
 });
 
 // removed (P4-2): 'agent settings: tool policy section reads /api/policy/<agent> and PATCHes policy' pinned the old page's source; the card's Access rows

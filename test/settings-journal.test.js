@@ -206,7 +206,7 @@ test('an outside edit is journaled as outside on the next get(), and several edi
   settings.get();
   const outside = journal.list({ limit: 50 }).filter((e) => e.who.kind === 'outside').reverse();
   assert.ok(outside.length >= 3);
-  assert.ok(outside.every((e) => e.why === 'file changed outside the hub'));
+  assert.ok(outside.every((e) => e.why === 'file changed outside your Maestro'));
   const key = byKey(outside, 'providers.openai.apiKey');
   assert.equal(key.after, 'replaced'); assert.equal(key.restorable, false);
   assert.equal(byKey(outside, 'maxContextMessages').after, 50);

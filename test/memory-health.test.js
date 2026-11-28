@@ -312,7 +312,7 @@ test('condense: nothing is asked when the hub refuses the turn or the copy of th
   world.refuse = Object.assign(new Error('Agent is busy; use interject or wait for the current turn.'), { status: 409 });
   assert.deepStrictEqual(await mh.act({ action: 'condense', agent: 'doc' }), { ok: false, error: 'Doc started working on something else just now. Try again when it\'s done.' });
   world.refuse = Object.assign(new Error('hub halted'), { status: 503 });
-  assert.deepStrictEqual(await mh.act({ action: 'condense', agent: 'doc' }), { ok: false, error: 'The hub didn\'t start Doc\'s turn: hub halted.' });
+  assert.deepStrictEqual(await mh.act({ action: 'condense', agent: 'doc' }), { ok: false, error: 'Your Maestro didn\'t start Doc\'s turn: hub halted.' });
   assert.deepStrictEqual([world.snaps.length, world.discarded, world.pruned], [2, ['.records-before-condense-20261105T120000Z.json', '.records-before-condense-20261105T120000Z.json'], undefined], 'each refused press removes the copy it made, and prunes nothing');
   world.refuse = null;
   world.snapFail = new Error('facts.md can\'t be read');

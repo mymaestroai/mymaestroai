@@ -111,7 +111,7 @@ test('a change of the variables is audited and told the same way, names only', a
 });
 
 test('going back to the hub default is worded as the hub default', () => {
-  assert.strictEqual(ls.describeAgentChange('sam', 'enforce', 'inherit', 'owner'), 'Command lockbox for sam: enforce -> hub default (by owner)');
+  assert.strictEqual(ls.describeAgentChange('sam', 'enforce', 'inherit', 'owner'), 'Command lockbox for sam: enforce -> your Maestro\'s default (by owner)');
 });
 
 test('a notifier that throws or rejects never fails the save', async () => {
@@ -150,8 +150,8 @@ test('lockboxDefault: only a signed-in admin browser session (403 for a member, 
 
 test('lockboxDefault: a patch without it passes untouched; a change yields the plain-words line, no change yields none', () => {
   assert.deepStrictEqual(ls.checkDefaultPatch({ other: 1 }, sess(member), () => undefined), { ok: true, change: null });
-  assert.strictEqual(ls.checkDefaultPatch({ lockboxDefault: 'enforce' }, sess(admin), () => undefined).change, 'Command lockbox hub default: off -> enforce (by owner)');
-  assert.strictEqual(ls.checkDefaultPatch({ lockboxDefault: 'watch' }, sess(admin), (k) => (k === 'lockboxDefault' ? 'enforce' : undefined)).change, 'Command lockbox hub default: enforce -> watch (by owner)');
+  assert.strictEqual(ls.checkDefaultPatch({ lockboxDefault: 'enforce' }, sess(admin), () => undefined).change, 'Command lockbox default for your Maestro: off -> enforce (by owner)');
+  assert.strictEqual(ls.checkDefaultPatch({ lockboxDefault: 'watch' }, sess(admin), (k) => (k === 'lockboxDefault' ? 'enforce' : undefined)).change, 'Command lockbox default for your Maestro: enforce -> watch (by owner)');
   assert.strictEqual(ls.checkDefaultPatch({ lockboxDefault: 'watch' }, sess(admin), () => 'watch').change, null);
 });
 
@@ -275,7 +275,7 @@ test('the limit is capped at 500 when it reaches the reader', async () => {
 test('settings page: the section, the select, the one line, the host state and the save', () => {
   const app = read('app.js');
   assert.match(app, /id="st-lb-section"><h4>Command lockbox<\/h4>/);
-  assert.match(app, /Applies to every agent set to Hub default\. Off runs commands as they do today\./);
+  assert.match(app, /Applies to every agent set to Maestro default\. Off runs commands as they do today\./);
   assert.match(app, /selSb\('st-lb-default', \[\['off', 'Off'\], \['watch', 'Watch'\], \['enforce', 'Enforce'\]\], lbd\)/);
   assert.match(app, /body: JSON\.stringify\(\{ lockboxDefault: sel\.value \}\)/);
   assert.match(app, /Available: Landlock ABI \$\{/);

@@ -19,7 +19,7 @@ test('no login at all is a Fix now item (id accounts) in the one banner, read af
   assert.doesNotMatch(app, /paintNoAccountsNotice|hub-no-accounts-notice/);
   const review = require('../lib/ui-review.js');
   const r = review.build({ accounts: { none: true } });
-  assert.deepStrictEqual(r.fix.map((p) => [p.id, p.title, p.fix.label, p.fix.href]), [['accounts', 'This hub has no login yet', 'Create the admin account', '/welcome']]);
+  assert.deepStrictEqual(r.fix.map((p) => [p.id, p.title, p.fix.label, p.fix.href]), [['accounts', 'Your Maestro has no login yet', 'Create the admin account', '/welcome']]);
   const at = app.indexOf('async function reviewRefresh()');
   const body = app.slice(at, at + 900);
   assert.match(body, /if \(RV && \(\(!me && window\.hubNoAccounts === true\) \|\| \(me && me\.accounts === false && !me\.user\)\)\)/);   // no session and no accounts, or accounts:false with no user: the banner still says so

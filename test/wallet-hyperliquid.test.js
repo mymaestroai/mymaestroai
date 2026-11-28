@@ -163,7 +163,7 @@ describe('hyperliquid service: gate and owner controls', () => {
     const ext = privateKeyToAccount(generatePrivateKey()).address;
     await assert.rejects(r.hl.approveExternalAgent({ agentAddress: '0x123', agentName: 'x' }), /40-hex/);
     await assert.rejects(r.hl.approveExternalAgent({ agentAddress: ext, agentName: '' }), /agentName/);
-    await assert.rejects(r.hl.approveExternalAgent({ agentAddress: ext, agentName: 'agenthub-testnet' }), /hub's own agent name/);
+    await assert.rejects(r.hl.approveExternalAgent({ agentAddress: ext, agentName: 'agenthub-testnet' }), /Maestro's own agent name/);
     await assert.rejects(r.hl.approveExternalAgent({ agentAddress: r.addr('hl-agent-testnet'), agentName: 'dup' }), /already approved/);
     await assert.rejects(r.hl.approveExternalAgent({ agentAddress: r.addr('bot'), agentName: 'self' }), /cannot be its own agent/);
     assert.strictEqual(r.state.posted.length, 0, 'nothing posted for refused input');

@@ -74,7 +74,7 @@ test('every passphrase input is type=password, read once and cleared, never echo
 
 test('the form: id read-only when editing, kind toggles mcp vs skill rows, agents checkbox list, tool class override', () => {
   assert.match(app, /id="st-cx-f-id" value="\$\{hubEsc\(c\.id \|\| ''\)\}"[^>]*\$\{editing \? 'readonly' : ''\}/);
-  assert.match(app, /<option value="mcp"|\[\['mcp', 'mcp: a stdio MCP server the hub starts'\], \['skill', 'skill: a built-in skill'\]\]/);
+  assert.match(app, /<option value="mcp"|\[\['mcp', 'mcp: a stdio MCP server your Maestro starts'\], \['skill', 'skill: a built-in skill'\]\]/);
   assert.match(app, /mcp\.style\.display = kind === 'mcp' \? '' : 'none'/);
   assert.match(app, /skill\.style\.display = kind === 'skill' \? '' : 'none'/);
   assert.ok(!app.includes('id="st-cx-f-all"') && !/> all agents</.test(app), 'no "all agents" option');

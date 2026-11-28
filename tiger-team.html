@@ -1866,7 +1866,7 @@
     // A member whose tool needs the owner's OK emits approval_request (and approval_resolved when it is answered, by
     // anyone, or times out). The card is drawn in the member's card (newest first) with Allow / Deny and a countdown.
     // POST /api/approvals/<id> { decision: 'allow' | 'deny' }; a 404 means someone else (or the timeout) answered first.
-    const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: 'change hub data / another agent', destroy: 'destructive action', money: 'move money' };
+    const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: 'change your Maestro’s data / another agent', destroy: 'destructive action', money: 'move money' };
     const approvalCards = new Map();       // id -> { data, card, settled } for every card on the page (settled = buttons gone)
     const resolvedApprovals = new Set();   // ids already decided: a replay must not offer buttons for them
     let approvalTimer = null;

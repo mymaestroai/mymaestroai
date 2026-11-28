@@ -335,7 +335,7 @@ test('POST /api/settings: the refusals keep their status and words', () => {
     const thorough = apply.cleanSettingsPatch({ researchThorough: { maxSources: 99 } }, { ownSession: true });
     assert.equal(thorough.errors[0], 'researchThorough.maxSources must be a whole number from 1 to 40');
     const chg = apply.cleanSettingsPatch({ lockboxDefault: 'watch' }, { ownSession: true, who: 'Owner', getSetting: () => 'off' });
-    assert.equal(chg.lockboxChange, 'Command lockbox hub default: off -> watch (by Owner)');
+    assert.equal(chg.lockboxChange, 'Command lockbox default for your Maestro: off -> watch (by Owner)');
     assert.equal(apply.cleanSettingsPatch(null, {}).patch, null, 'a non-object patch passes through, as it did');
   } finally { console.warn = warn; }
   const src = fs.readFileSync(path.join(REAL, 'server.js'), 'utf8');

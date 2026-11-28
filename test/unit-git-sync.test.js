@@ -440,8 +440,8 @@ test('a failed or incomplete install stops the update before anything moves: cod
   let r = await withNpm(npmVars(s, 'fail'), () => s.sync.runUpdate());
   assert.strictEqual(r.success, false);
   assert.strictEqual(r.rolledBack, false, 'nothing had moved, so nothing to put back');
-  assert.match(r.error, /^Update stopped before changing anything: the updated packages could not be installed \(E404: 404 Not Found - GET https:\/\/registry\.example\.invalid\/nope\)\. The hub stays on /);
-  assert.match(r.error, new RegExp(`The hub stays on ${before.slice(0, 7)}, with its packages as they were`));
+  assert.match(r.error, /^Update stopped before changing anything: the updated packages could not be installed \(E404: 404 Not Found - GET https:\/\/registry\.example\.invalid\/nope\)\. Your Maestro stays on /);
+  assert.match(r.error, new RegExp(`Your Maestro stays on ${before.slice(0, 7)}, with its packages as they were`));
   assert.strictEqual(g(s.work, 'rev-parse', 'HEAD'), before, 'the code is back where it was');
   assert.ok(!fs.existsSync(path.join(s.work, 'package.json')));
   assert.strictEqual(fs.readFileSync(path.join(s.work, 'node_modules', '.marker'), 'utf8'), 'old', 'the working packages are untouched');

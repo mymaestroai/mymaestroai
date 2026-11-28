@@ -79,11 +79,11 @@ test('identify: valid token, unknown / one-char-off / foreign bearer, loopback-o
   clock.t = T0 + 61000; auth.identify(bearer(token));
   assert.strictEqual(auth.getToken(record.id).lastUsed, new Date(T0 + 61000).toISOString());
   assert.deepStrictEqual(auth.identify(bearer('hub_000000000000_nope')), { kind: 'bad-token', reason: 'unknown token' });
-  assert.deepStrictEqual(auth.identify(bearer('sk-other-vendor')), { kind: 'bad-token', reason: 'not a hub token' });
+  assert.deepStrictEqual(auth.identify(bearer('sk-other-vendor')), { kind: 'bad-token', reason: 'not a Maestro token' });
   assert.strictEqual(auth.identify(bearer(token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a'))).kind, 'bad-token', 'one character off');
-  assert.strictEqual(auth.identify(bearer(token, {}, '10.0.0.5')).reason, 'this token works from the hub machine only');
-  assert.strictEqual(auth.identify(bearer(token, { 'x-forwarded-for': '100.64.0.2' })).reason, 'this token works from the hub machine only', 'through a proxy: refused');
-  assert.strictEqual(auth.identify(bearer(token, { 'tailscale-user-login': 'x@example.com' })).reason, 'this token works from the hub machine only', 'through Tailscale Serve: refused');
+  assert.strictEqual(auth.identify(bearer(token, {}, '10.0.0.5')).reason, 'this token works from the computer your Maestro runs on only');
+  assert.strictEqual(auth.identify(bearer(token, { 'x-forwarded-for': '100.64.0.2' })).reason, 'this token works from the computer your Maestro runs on only', 'through a proxy: refused');
+  assert.strictEqual(auth.identify(bearer(token, { 'tailscale-user-login': 'x@example.com' })).reason, 'this token works from the computer your Maestro runs on only', 'through Tailscale Serve: refused');
   assert.strictEqual(auth.identify(bearer(token, {}, '::ffff:127.0.0.1')).kind, 'token', 'ipv4-mapped loopback');
   // a bad bearer never falls through to a session cookie; a good one wins over the cookie
   const u = auth.getUser(auth.createUser({ login: 's@x.com', password: PW, role: 'admin' }).user.id);

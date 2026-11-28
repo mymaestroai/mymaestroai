@@ -191,9 +191,9 @@ function versionDetailsText(v, u, ua) {
     `My Maestro AI ${v.version || 'unknown'}`,
     `Channel: ${channel}`,
     `Commit: ${v.commit || 'unknown'}${v.commitDate ? ` (${v.commitDate})` : ''}`,
-    `Hub started: ${when(v.startedAt)}`,
+    `Maestro started: ${when(v.startedAt)}`,
     `Node.js: ${v.node || 'unknown'}`,
-    `Restart pending: ${v.restartPending == null ? 'unknown' : v.restartPending ? 'yes (code on disk is newer than the running hub)' : 'no'}`,
+    `Restart pending: ${v.restartPending == null ? 'unknown' : v.restartPending ? 'yes (code on disk is newer than the running Maestro)' : 'no'}`,
   ];
   const up = updateStatusText(u);
   if (up) lines.push(`Update: ${up}`);
@@ -1104,14 +1104,14 @@ function originLabel(origin) {
     case 'job_notice': return `your job finished${origin.jobName ? `: ${origin.jobName}` : ''}`;
     case 'job_report': return `job report from ${origin.from || 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
     case 'schedule': return origin.by ? `scheduled task set by ${origin.by === '@owner' ? 'you' : origin.by}${origin.from ? `: ${origin.from}` : ''}` : `scheduled task${origin.from ? `: ${origin.from}` : ''}`;
-    case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${origin.from}` : origin.label ? `hub: ${origin.label}` : 'hub turn';
+    case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${origin.from}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
     case 'alert': return `alert from ${origin.from || 'a monitor'}`;
     case 'consult_reply': return 'queued consultation reply delivered';
     case 'hand_off': return `task from ${origin.from || 'another agent'}`;
     case 'hand_off_report': return `task finished: ${origin.from || 'another agent'}`;
     case 'comms': return 'message from a messaging channel';
     case 'research_report': return 'research finished';
-    default: return 'hub turn';
+    default: return 'turn from your Maestro';
   }
 }
 
@@ -1886,7 +1886,7 @@ function orWarnings(m, { privacy, ids, health } = {}) {
   if (free && privacy) out.push({ level: 'block', text: `⛔ Blocked by your privacy setting${paid ? `; paid version: ${paid}` : ''}` });
   else if (free) out.push({ level: 'warn', text: 'Free version: may train on your prompts; low rate limits' });
   if (!m.tools) out.push({ level: 'warn', text: "⚠ Can't use tools" });
-  if (m.context && m.context < 32000) out.push({ level: 'warn', text: `⚠ Small context window (${Math.round(m.context / 1000)}K): the hub's instructions alone take about 18K tokens` });
+  if (m.context && m.context < 32000) out.push({ level: 'warn', text: `⚠ Small context window (${Math.round(m.context / 1000)}K): your Maestro's instructions alone take about 18K tokens` });
   const h = health && health[`openrouter/${m.id}`];
   if (h && (h.state === 'fail' || h.state === 'warn') && h.short) out.push({ level: 'warn', text: `⚠ Last check here: ${h.short}` });
   else if (h && h.okAt) out.push({ level: 'ok', text: '✓ Works here' });
@@ -2251,7 +2251,7 @@ async function toggleNotifyDone(withLink = false) {
   try {
     r = await api(`/api/agents/${encodeURIComponent(agent)}/notify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
     d = await r.json().catch(() => ({}));
-  } catch { toast('Could not reach the hub'); return; }
+  } catch { toast('Could not reach your Maestro'); return; }
   if (r.status === 409) { notifyArmed[agent] = null; paintNotifyBtn(); toast(`${displayName(agent)} is not working on a reply right now`); return; }
   if (!r.ok) { toast(d.detail || d.error || 'Could not change the notification'); return; }
   notifyArmed[agent] = d.on ? d.turnId : null;
@@ -2283,11 +2283,11 @@ const NOTIFY_KINDS = [
   { kind: 'questions', label: 'Questions', hint: 'When an agent needs your answer or approval' },
   { kind: 'requested', label: 'Requests you made', hint: 'Things you asked an agent to tell you about, and replies you asked to hear about' },
   { kind: 'other', label: 'Everything else', hint: 'Reports and other notices' },
-  { kind: 'security', label: 'Security and access', hint: 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub, health problems (a full disk)' },
+  { kind: 'security', label: 'Security and access', hint: 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro, health problems (a full disk)' },
 ];
 // The kinds an agent can have its own setting for (security is a default only).
 const NOTIFY_AGENT_KINDS = NOTIFY_KINDS.filter(k => k.kind !== 'security');
-const NOTIFY_SECURITY_WARNING = "You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub or health problems such as a full disk.";
+const NOTIFY_SECURITY_WARNING = "You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro or health problems such as a full disk.";
 function notifyModeLabel(mode) {
   if (mode === 'off') return 'Off';
   if (mode === 'away') return "Only when I'm away";
@@ -2338,7 +2338,7 @@ async function saveNotifyPrefsNow(body) {
   try {
     r = await api('/api/notify/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     d = await r.json().catch(() => ({}));
-  } catch { toast('Could not reach the hub'); return false; }
+  } catch { toast('Could not reach your Maestro'); return false; }
   if (!r.ok) { toast(d.error || d.detail || 'Could not save the notification setting'); return false; }
   if (d.prefs) adoptNotifyPrefs(d.prefs);
   paintNotifyBtn();
@@ -2706,7 +2706,7 @@ function confirmPacingReset() {
   pacingTarget = all ? null : entries[0].provider;
   const detail = entries.map(e => pacingLine(e).replace(/^⚠ /, '')).join('\n');
   const slowed = entries.filter(e => e.mode !== 'ramping');
-  const why = slowed.length ? ` The hub slowed ${all ? 'them' : 'it'} down after ${slowed.length === 1 ? `a ${pacingReason(slowed[0].reason)}` : 'failures'}; going early may hit it again.` : '';
+  const why = slowed.length ? ` Your Maestro slowed ${all ? 'them' : 'it'} down after ${slowed.length === 1 ? `a ${pacingReason(slowed[0].reason)}` : 'failures'}; going early may hit it again.` : '';
   $('pacing-text').textContent = `${detail}\n\nResume full parallel for ${all ? 'all of them' : pacingName(pacingTarget)} now?${why}`;
   $('pacing-yes').textContent = all ? 'Resume all' : 'Resume';
   $('pacing-confirm').showModal();
@@ -3710,8 +3710,8 @@ function chatViewBusyText(origin, activity, nameOf) {
       case 'job_report': return o.jobName ? `Reading a job report: ${o.jobName}` : 'Reading a job report';
       case 'consult_reply': return 'Reading consultation replies';
       case 'alert': return 'Handling a monitor alert';
-      case 'task': return o.label === 'context compression' ? 'Resuming after compression' : `Working on a hub task${o.label ? ': ' + o.label : ''}`;
-      default: return 'Working on a hub task';
+      case 'task': return o.label === 'context compression' ? 'Resuming after compression' : `Working on a Maestro task${o.label ? ': ' + o.label : ''}`;
+      default: return 'Working on a Maestro task';
     }
   }
   const a = typeof activity === 'string' ? activity.trim() : '';
@@ -3728,7 +3728,7 @@ function chatViewBusyText(origin, activity, nameOf) {
   if (m) return m[1] ? `Working on a task from ${who(m[1])}` : 'Working on a task';
   if (/^replying to you$/i.test(a)) return 'Replying to your message';
   if (/^alert$/i.test(a)) return 'Handling a monitor alert';
-  return 'Working on a hub task';
+  return 'Working on a Maestro task';
 }
 // The status feed's short word for what an agent does, as the pages show it: the hub's hand-off words read "task".
 function chatViewActivityWord(activity) {
@@ -3985,14 +3985,14 @@ function autoInfoOf(entry) {
     else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
     else if (o.kind === 'job_notice') label = `Job finished${from ? ': ' + from : ''}`;
     else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
-    else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Hub task${o.label ? ': ' + o.label : ''}`;
+    else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Maestro task${o.label ? ': ' + o.label : ''}`;
     else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
     // on screen a hand-off reads "task" (the owner's wording); the hub's own label starts "Hand-off from X: " or "Hand-off done: "
     else if (o.kind === 'hand_off') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : `Task from ${from || 'another agent'}`;
     else if (o.kind === 'hand_off_report') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : 'Task finished';
     else if (o.kind === 'alert') label = 'Monitor alert';
     else if (o.kind === 'research_report') label = 'Research finished';
-    else label = 'Hub turn';
+    else label = 'Maestro turn';
     // A research turn says what it is once: the row reads "Research finished" (or failed / stopped / made thorough), the time, then the question in
     // quotes (never the label again), and no "from …" line follows the reply. Both come from the turn's own message, never from the origin.
     if (o.kind === 'research_report') {
@@ -10009,14 +10009,14 @@ async function handOffStopJob(id) {
     const res = await api('/api/jobs/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
     const r = await res.json().catch(() => null);
     if (!res.ok || (r && r.ok === false)) toast((r && (r.error || r.message)) || 'Could not stop that job');
-  } catch { toast('Could not reach the hub'); }
+  } catch { toast('Could not reach your Maestro'); }
 }
 async function handOffStopWorker(id, agent) {
   try {
     const res = await api('/api/cancel-worker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ worker_id: id, agent: agent || undefined }) });
     const r = await res.json().catch(() => null);
     if (!r || !r.success) toast((r && (r.error || r.message)) || 'Could not stop that worker');
-  } catch { toast('Could not reach the hub'); }
+  } catch { toast('Could not reach your Maestro'); }
 }
 async function wkStop(e) {
   try {
@@ -10027,7 +10027,7 @@ async function wkStop(e) {
       if (res.status === 404 && r && /not running/i.test(String(r.error || ''))) wkInferEnd(e, 0, 'gone');
       else toast((r && (r.error || r.message)) || 'Could not stop that worker');
     }
-  } catch { toast('Could not reach the hub'); }
+  } catch { toast('Could not reach your Maestro'); }
 }
 
 // One worker full screen, live: how it is doing, its tool calls, its words so far.
@@ -10665,14 +10665,14 @@ function qomEvent(w, ev) {
     default:
       if (ev.retry === true) {   // the hub could not take the message just now (it did not run): it stays waiting and goes again, the reason on its line meanwhile
         w.pausing = false; w.running = false;
-        w.error = String(ev.error || 'The hub could not record this message. Trying again.');
+        w.error = String(ev.error || 'Your Maestro could not record this message. Trying again.');
         qomPaint(w);
         qomRetryLater(w);
         return true;
       }
       w.ended = true; w.refused = true; w.pausing = false;
       qomForget(w.client_id, w.user); qomWait.delete(w.client_id);
-      w.error = `Not sent: ${ev.error || 'the hub refused the message.'}`;
+      w.error = `Not sent: ${ev.error || 'your Maestro refused the message.'}`;
       qomPaint(w);
       return true;
   }
@@ -11563,7 +11563,7 @@ async function voiceSpeak(markdown, agent, el) {
   }
   if (rest.length && my === voicePlay.token) {
     if (fallback && await voiceDeviceSpeak(rest, my, agent)) { /* spoken by the phone */ }
-    else if (my === voicePlay.token && !voicePlay.told) toast(voiceOn() ? 'The hub voice did not answer' : 'Voice is off on the hub (an admin turns it on in Settings on the computer)', 4000);
+    else if (my === voicePlay.token && !voicePlay.told) toast(voiceOn() ? 'The voice from your Maestro did not answer' : 'Voice is off on your Maestro (an admin turns it on in Settings on the computer)', 4000);
   }
   if (my === voicePlay.token) voiceStopPlayback();
 }
@@ -12581,7 +12581,7 @@ function voiceCallStart() {
   if (typeof plusSheetShow === 'function') plusSheetShow(false);
   const agent = current;
   if (!agent) { toast('Pick an agent first'); return; }
-  if (!voiceOn()) { toast('Voice is not ready on the hub yet'); return; }
+  if (!voiceOn()) { toast('Voice is not ready on your Maestro yet'); return; }
   if (voiceRec.state === 'recording' || voiceRec.state === 'starting') voiceMicCancel();   // dictation stops first
   if (voiceTest.handle) voiceTestStop();
   voiceRoomStop();
@@ -13170,7 +13170,7 @@ function voiceSheet() {
     '<label class="vs-check"><input type="checkbox" class="vs-read"> <span>Read replies aloud</span></label>' +
     '<p class="vs-hint">After a message you dictated with the mic, the reply is read when it ends. The speaker on a reply reads it any time.</p>' +
     '<label class="vs-check"><input type="checkbox" class="vs-activity"> <span>Say what the agent is doing</span></label>' +
-    '<label class="vs-check"><input type="checkbox" class="vs-fallback"> <span>Use this device&#39;s own offline voice when the hub voice is unavailable</span></label>' +
+    '<label class="vs-check"><input type="checkbox" class="vs-fallback"> <span>Use this device&#39;s own offline voice when your Maestro&#39;s voice is unavailable</span></label>' +
     '<button type="button" class="vs-btn vs-sample">Play sample</button></div>';
   const close = () => { voiceTestStop(); voiceStopPlayback(); voiceRoomStop(); voiceSheetPollStop(); sh.classList.remove('open'); dialogGuard.closed(sh); };
   sh.querySelector('.vs-enable-btn').addEventListener('click', voiceSheetEnable);
@@ -13883,9 +13883,9 @@ async function reattachCheck(ra) {
       if (ui < 0 && ra.text) {
         const input = $('msg-input');
         if (input && !input.value && current === ra.agent) { input.value = ra.text; composerTypingPaint(); }
-        finishReattach(ra, '⚠ The hub has no record of this message, so it is back in the input box. If you are not sure it was lost, reload the chat before sending it again.', false);
+        finishReattach(ra, '⚠ Your Maestro has no record of this message, so it is back in the input box. If you are not sure it was lost, reload the chat before sending it again.', false);
       } else {
-        finishReattach(ra, `${ra.partial ? ra.partial + '\n\n' : ''}⚠ ${displayName(ra.agent)} stopped without a reply (the hub may have restarted).`, false);
+        finishReattach(ra, `${ra.partial ? ra.partial + '\n\n' : ''}⚠ ${displayName(ra.agent)} stopped without a reply (your Maestro may have restarted).`, false);
       }
       return;
     }
@@ -13895,7 +13895,7 @@ async function reattachCheck(ra) {
     }
     paintReattach(ra, reattachLine(ra));
   } catch {
-    if (reattaches.get(ra.agent) === ra) paintReattach(ra, `⟳ Hub unreachable; will retry when the connection is back…`);
+    if (reattaches.get(ra.agent) === ra) paintReattach(ra, `⟳ Your Maestro is unreachable; will retry when the connection is back…`);
   } finally {
     ra.checking = false;
   }
@@ -14202,7 +14202,7 @@ function showQuestion(data, onAnswered) {
       const wrap = document.createElement('label');
       wrap.className = 'qmodel';
       const cap = document.createElement('span');
-      cap.textContent = 'Or pick any model this hub can use';
+      cap.textContent = 'Or pick any model your Maestro can use';
       const sel = document.createElement('select');
       sel.appendChild(new Option('Choose a model…', ''));
       const og = new Map();
@@ -14281,7 +14281,7 @@ function showQuestion(data, onAnswered) {
 const approvals = new Map();   // id -> card data, in arrival order
 let approvalsTimer = null;
 let approvalsHidden = false;
-const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: 'change hub data / another agent', destroy: 'destructive action', money: 'move money' };
+const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: "change your Maestro's data / another agent", destroy: 'destructive action', money: 'move money' };
 const APPROVAL_DETAIL_LABELS = { command: 'Command', path: 'Path', paths: 'Paths', to: 'To', channel: 'Channel', text: 'Text', reason: 'Why flagged', tool: 'Tool', input: 'Arguments', name: 'Name', model: 'Model', module: 'Module' };
 
 function approvalWants(ev) {
@@ -14443,7 +14443,7 @@ async function openUpdateSheet() {
   const asideOnly = s.upToDate || (!s.canPutAside && !!s.rewritten && lc.length > 0);
   const canAside = s.canPutAside || asideOnly && lc.length > 0;
   const asideLabel = asideOnly ? 'Put my changes aside' : 'Put my changes aside and update';
-  d.innerHTML = `<h3>Update hub</h3><p>Branch <b>${esc(s.branch)}</b>${s.upToDate ? ' — up to date on this channel' : ''}</p><div>${radios}</div>${blockers}${force}${incoming}<div class="btns"><button id="upd-close">Cancel</button>${canAside ? `<button id="upd-force">${asideLabel}</button>` : ''}<button id="upd-go" class="go accent" ${s.canUpdate ? '' : 'disabled'}${lc.length ? ' hidden' : ''}>${stayLabel}</button></div>`;
+  d.innerHTML = `<h3>Update your Maestro</h3><p>Branch <b>${esc(s.branch)}</b>${s.upToDate ? ' — up to date on this channel' : ''}</p><div>${radios}</div>${blockers}${force}${incoming}<div class="btns"><button id="upd-close">Cancel</button>${canAside ? `<button id="upd-force">${asideLabel}</button>` : ''}<button id="upd-go" class="go accent" ${s.canUpdate ? '' : 'disabled'}${lc.length ? ' hidden' : ''}>${stayLabel}</button></div>`;
   // Putting the changes aside, then updating (the chosen channel, or only putting aside when already up to date).
   if (canAside) $('upd-force').addEventListener('click', () => { if (confirm(`Put these ${lc.length} change${lc.length === 1 ? '' : 's'} aside? Your Maestro won't put them back; you can find them with git stash list.`)) runUpdateFromPhone(asideOnly ? null : chosen(), true, asideOnly); });
   const go = $('upd-go');
@@ -14499,8 +14499,8 @@ function ucBody(s) {
   const notes = (s.titles || []).map(t => `<li>${esc(t)}</li>`).join('') + (s.more ? `<li class="uc-more">and ${s.more} more</li>` : '');
   const have = s.latestVersion && s.latestVersion !== s.currentVersion && s.currentVersion ? `You have ${esc(s.currentVersion)}.` : `You're on ${esc(s.channel || s.branch || 'this channel')}.`;
   const warn = s.blocked
-    ? `<p class="uc-warn">This hub has ${s.ahead ? `${s.ahead} commit${s.ahead === 1 ? '' : 's'} of its own that GitHub doesn't have` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} committed`}, so it can't update by itself. Open Details to choose.</p>`
-    : busy.length ? `<p class="uc-warn">${busy.length === 1 ? `${esc(displayName(busy[0]))} is` : `${busy.length} agents are`} working. Updating restarts the hub and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short.</p>` : '';
+    ? `<p class="uc-warn">Your Maestro has ${s.ahead ? `${s.ahead} commit${s.ahead === 1 ? '' : 's'} of its own that GitHub doesn't have` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} committed`}, so it can't update by itself. Open Details to choose.</p>`
+    : busy.length ? `<p class="uc-warn">${busy.length === 1 ? `${esc(displayName(busy[0]))} is` : `${busy.length} agents are`} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short.</p>` : '';
   return `<div class="uc-head">⬇️ ${esc(s.headline || 'An update is ready')}</div><div class="uc-sub">${have}${s.security ? ' <b class="uc-sec">Includes a security fix.</b>' : ''}</div>${notes ? `<ul class="uc-notes">${notes}</ul>` : ''}${warn}`;
 }
 function paintUpdateCard() {
@@ -14541,10 +14541,10 @@ async function updateLater(shown) {
 function updateNowFromPhone() {
   // Who is working now, not when the card was drawn: the restart cuts their replies short.
   const busy = agents.map(a => a.name).filter(n => isBusy(n));
-  if (busy.length && !confirm(`${busy.map(displayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts the hub and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`)) return;
+  if (busy.length && !confirm(`${busy.map(displayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`)) return;
   const d = $('update-sheet');
   d.dataset.uc = '';
-  d.innerHTML = '<h3>Updating…</h3><p>Getting the new version ready. The hub restarts when it is done.</p><div class="btns"><button id="upd-go" class="go accent" disabled>Updating…</button></div>';
+  d.innerHTML = '<h3>Updating…</h3><p>Getting the new version ready. Your Maestro restarts when it is done.</p><div class="btns"><button id="upd-go" class="go accent" disabled>Updating…</button></div>';
   if (!d.open) d.showModal();
   runUpdateFromPhone(null);
 }
@@ -14564,7 +14564,7 @@ async function paintVersionLabel() {
   const el = $('menu-version'), l = versionLabel(hubVersion);
   if (!el) return hubVersion;
   el.className = l ? `menu-version ${l.kind}` : 'menu-version';
-  el.innerHTML = l ? `${esc(l.text)}${hubVersion.restartPending ? ' <span class="hv-dot" title="Restart pending: code on disk is newer than the running hub"></span>' : ''}` : '';
+  el.innerHTML = l ? `${esc(l.text)}${hubVersion.restartPending ? ' <span class="hv-dot" title="Restart pending: code on disk is newer than the running Maestro"></span>' : ''}` : '';
   return hubVersion;
 }
 async function openAboutSheet() {
@@ -14576,7 +14576,7 @@ async function openAboutSheet() {
   if (!d.open) d.showModal();
   const [v, u] = await Promise.all([paintVersionLabel(), isAdmin() ? refreshUpdateCheck() : Promise.resolve(null)]);
   if (!d.open || d._opening !== opening) return;
-  if (!v) { d.innerHTML = '<h3>About My Maestro AI</h3><p>Could not read the version from the hub.</p><div class="btns"><button data-ab="close">Close</button></div>'; return; }
+  if (!v) { d.innerHTML = '<h3>About My Maestro AI</h3><p>Could not read the version from your Maestro.</p><div class="btns"><button data-ab="close">Close</button></div>'; return; }
   const l = versionLabel(v) || { kind: 'other' };
   const started = v.startedAt ? new Date(v.startedAt) : null;
   const up = updateStatusText(u);
@@ -14586,7 +14586,7 @@ async function openAboutSheet() {
     ${row('Branch', esc(v.branch || '—'))}
     ${row('Commit', `<code>${esc(v.commit || '—')}</code>${v.commitDate ? ` · ${esc(v.commitDate)}` : ''}`)}
     ${row('Started', started && !isNaN(started) ? esc(started.toLocaleString()) : '—')}
-    ${v.restartPending ? row('Restart', '<span class="about-warn"><span class="hv-dot"></span> pending: code on disk is newer than the running hub</span>') : ''}
+    ${v.restartPending ? row('Restart', '<span class="about-warn"><span class="hv-dot"></span> pending: code on disk is newer than the running Maestro</span>') : ''}
     ${row('Node.js', esc(v.node || '—'))}
     ${up ? row('Updates', esc(up)) : ''}
   </dl><div class="btns">${u && u.available ? '<button data-ab="update">Update…</button>' : ''}<button data-ab="copy">Copy details</button><button class="go accent" data-ab="close">Close</button></div>`;
@@ -14711,7 +14711,7 @@ function walletPaint() {
   const s = walletStatus, ks = s && s.keystore;
   const msg = walletMsg ? `<div class="sec-msg wl-msg${walletMsg.ok ? ' ok' : ''}" role="status">${esc(walletMsg.text)}</div>` : '';
   if (!ks) { body.innerHTML = `<p class="wl-status">Loading…</p>${msg}`; return; }
-  if (!ks.exists) { body.innerHTML = `<p class="wl-status">No wallet is set up on this hub.</p>${msg}`; return; }
+  if (!ks.exists) { body.innerHTML = `<p class="wl-status">No wallet is set up on your Maestro.</p>${msg}`; return; }
   const n = Array.isArray(s.wallets) ? s.wallets.length : 0;
   const pkOk = pkUsable(), pkList = Array.isArray(ks.passkeys) ? ks.passkeys : [];
   const pkHere = pkOk.ok && pkList.some(p => p.rpId === location.hostname);
@@ -14793,8 +14793,8 @@ async function walletAct(action, id) {
   try {
     let done;
     if (action === 'pkremove') { await walletApi('passkey/remove', { id }, run.ctrl.signal); done = 'Removed.'; }
-    else if (action === 'pkunlock') { await pkUnlock((p, b) => walletApi(p, b, run.ctrl.signal), run.ctrl.signal); done = 'Unlocked until the hub restarts.'; }
-    else if (action === 'unlock') { await walletApi('unlock', { passphrase }, run.ctrl.signal); done = 'Unlocked until the hub restarts.'; }
+    else if (action === 'pkunlock') { await pkUnlock((p, b) => walletApi(p, b, run.ctrl.signal), run.ctrl.signal); done = 'Unlocked until your Maestro restarts.'; }
+    else if (action === 'unlock') { await walletApi('unlock', { passphrase }, run.ctrl.signal); done = 'Unlocked until your Maestro restarts.'; }
     else {
       name = (val('wl-pk-label') || '').trim() || pkDeviceLabel();
       const confirmStep = () => new Promise((resolve, reject) => {
@@ -14906,7 +14906,7 @@ function connectEvents() {
       if (!window.__hubBoot) window.__hubBoot = ev.boot;
       else if (ev.boot !== window.__hubBoot && !window.__hubReloading) {
         window.__hubReloading = true;
-        toast('The hub restarted. Reloading to the new version…');
+        toast('Your Maestro restarted. Reloading to the new version…');
         const since = Date.now();
         const busy = () => streams.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges();
         const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };   // checked again just before
@@ -15034,7 +15034,7 @@ function resyncClick() {
   resyncAt = 0;
   resync(true);
   const busy = current && (streams.has(current) || reattaches.has(current) || isBusy(current));
-  toast(busy ? `Re-synced with the hub, following ${displayName(current)}'s turn` : 'Re-synced with the hub');
+  toast(busy ? `Re-synced with your Maestro, following ${displayName(current)}'s turn` : 'Re-synced with your Maestro');
 }
 
 // Deep research progress line (the hub's research_progress event, GET /api/research/status): one text line per active run
@@ -15151,7 +15151,7 @@ async function researchNoticeAct(run, agent, what, btns) {
   } catch (e) {
     live().busy = false;
     btns.forEach(b => { b.disabled = false; });
-    researchToast((e && e.message) || 'Could not reach the hub');
+    researchToast((e && e.message) || 'Could not reach your Maestro');
     researchLinePaint();
   }
 }
@@ -15701,7 +15701,7 @@ function plain(s) {
 function renderActivity() {
   const list = $('activity-list');
   let html = '<div class="section-h">Recent</div>';
-  if (!activity.length) html += '<div class="empty">Nothing yet. Turns the hub starts on its own (consultations, jobs, scheduled tasks) show up here.</div>';
+  if (!activity.length) html += '<div class="empty">Nothing yet. Turns your Maestro starts on its own (consultations, jobs, scheduled tasks) show up here.</div>';
   for (const a of activity) {
     html += `<button class="act-row" data-agent="${esc(a.agent)}"><div class="act-top"><b>${esc(displayName(a.agent))}</b><span>${esc(timeLabel(a.ts))}</span></div>` +
       `<div class="act-origin">${esc(originLabel(a.origin))}</div>` +
@@ -15796,7 +15796,7 @@ async function testPush() {
     const r = await api('/api/push/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const d = r.ok ? await r.json() : {};
     if (!r.ok) { toast(`Test failed (HTTP ${r.status})`); return; }
-    if (!d.sent && !d.failed) { toast('The hub has no phone registered. Turn notifications off and on again.'); return; }
+    if (!d.sent && !d.failed) { toast('Your Maestro has no phone registered. Turn notifications off and on again.'); return; }
     toast(`Test sent to ${d.sent} device${d.sent === 1 ? '' : 's'}${d.failed ? `, ${d.failed} failed` : ''}. A banner should pop up within seconds, even with the app open. If it does not, check the phone's notification settings for this app.`);
   } catch (e) { toast(`Test failed: ${e.message}`); }
 }
@@ -15809,9 +15809,9 @@ async function enablePush() {
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') { toast('Notifications are blocked for this site'); await paintPush(); return; }
     const kr = await api('/api/push/vapid-public-key');
-    if (!kr.ok) { toast(kr.status === 404 ? 'This hub does not support push yet' : `Could not get push key (HTTP ${kr.status})`); return; }
+    if (!kr.ok) { toast(kr.status === 404 ? 'Your Maestro does not support push yet' : `Could not get push key (HTTP ${kr.status})`); return; }
     const { key } = await kr.json();
-    if (!key) { toast('Push is not configured on the hub'); return; }
+    if (!key) { toast('Push is not configured on your Maestro'); return; }
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(key) });
@@ -15861,7 +15861,7 @@ async function paintPush() {
   if (item) {
     item.textContent = {
       on: '🔔 Notifications: on (tap to turn off)',
-      lost: '🔕 Notifications: the hub lost this phone (tap to turn off, then on)',
+      lost: '🔕 Notifications: your Maestro lost this phone (tap to turn off, then on)',
       off: '🔕 Notifications: off (tap to turn on)',
       denied: '🔕 Notifications blocked in browser settings',
       install: '🔔 Notifications: install to home screen first',
@@ -16976,7 +16976,7 @@ function filesUrl(route, params, agent = filesState.agent) {
 }
 async function filesApi(url, opts = {}) {
   let r;
-  try { r = await api(url, opts); } catch { throw new Error('Could not reach the hub'); }
+  try { r = await api(url, opts); } catch { throw new Error('Could not reach your Maestro'); }
   let data = {};
   try { data = await r.json(); } catch {}
   if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
@@ -17007,7 +17007,7 @@ function uploadFileToHub(file, dir, overwrite, agent = filesState.agent) {
     xhr.open('POST', filesUrl('/upload', { path: dir, name: file.name, overwrite: overwrite ? '1' : '' }, agent));
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.onerror = () => reject(new Error('Upload failed: could not reach the hub'));
+    xhr.onerror = () => reject(new Error('Upload failed: could not reach your Maestro'));
     xhr.onload = () => {
       let data = {};
       try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
@@ -17051,7 +17051,7 @@ async function uploadFileForChat(file) {
 // (up to 100 MiB; its size is shown as "about N" because the zip is compressed): the phone never navigates to the zip URL.
 const DL_MAX_BYTES = 100 * 1024 * 1024;
 const DL_TIMEOUT_MS = 120000;
-const DL_TOO_BIG = 'This file is larger than 100 MB. Open the hub on a computer to download it.';
+const DL_TOO_BIG = 'This file is larger than 100 MB. Open your Maestro on a computer to download it.';
 const DL_ZIP_TOO_BIG = 'This folder is larger than 100 MB. Download it as a zip on a computer.';
 const DL_FAILED = "The download didn't finish. Try again.";
 // The File's type without MIME parameters ("text/plain; charset=utf-8" -> "text/plain"): iOS canShare refuses a type with parameters.
@@ -17357,7 +17357,7 @@ function shareLinkWhen(t) {
 async function shareLinksJson(url, body) {
   let r;
   try { r = await fetch(url, body === undefined ? { credentials: 'include' } : { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
-  catch { throw new Error('Could not reach the hub.'); }
+  catch { throw new Error('Could not reach your Maestro.'); }
   let d = {}; try { d = await r.json(); } catch { /* no body */ }
   if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
   return d;
@@ -17539,7 +17539,7 @@ function recallKindLabel(kind, tool) {
 function recallSnippetHtml(snippet) { return esc(snippet || '').replace(/\[([^\[\]\n]+)\]/g, '<mark>$1</mark>'); }
 function recallMsg(text, kind) { const el = $('rc-msg'); if (el) { el.textContent = text || ''; el.className = 'rc-msg' + (kind ? ' ' + kind : ''); } }
 async function recallApi(path) {
-  let r; try { r = await api(path); } catch { throw new Error('Could not reach the hub.'); }
+  let r; try { r = await api(path); } catch { throw new Error('Could not reach your Maestro.'); }
   let data = {}; try { data = await r.json(); } catch { /* no body */ }
   if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
   return data;

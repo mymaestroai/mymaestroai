@@ -154,9 +154,9 @@ test('createFaceDownload: every request has a 15 s deadline that becomes a retry
   d.start(); await tick();
   await clk.advance(14999); assert.strictEqual(seen.length, 0, 'still waiting');
   await clk.advance(1);
-  assert.deepStrictEqual([seen.length, seen[0].state, seen[0].error], [1, 'failed', 'The hub did not answer; try again.']);
+  assert.deepStrictEqual([seen.length, seen[0].state, seen[0].error], [1, 'failed', 'Your Maestro did not answer; try again.']);
   if (signals[0]) assert.strictEqual(signals[0].aborted, true, 'the request was aborted');
-  assert.strictEqual(CD.downloadText(seen[0], 'Owl'), 'Could not download the owl: The hub did not answer; try again.');
+  assert.strictEqual(CD.downloadText(seen[0], 'Owl'), 'Could not download the owl: Your Maestro did not answer; try again.');
   // a poll that hangs too
   const hub = fakeHub({ script: [dl('downloading', 4, 40)] }); const seen2 = [];
   let hangNext = false;
@@ -351,5 +351,5 @@ test('phone voice sheet: the same, and the call screen gets it through createCal
 // removed (P4-2): 'agent settings: the default call display lists downloadable characters with their size and saves pack:<id>' ran the old page's callDisplayOptions;
 // the card's Call display row lists the installed and downloadable characters ('Owl · downloads 4 MB') and saves PATCH {callDisplay} - test/ui-agent-card-basics.test.js.
 test('the phone service worker cache is bumped for the new mobile.js', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v117'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v120'/);
 });

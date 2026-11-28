@@ -35,7 +35,7 @@ test('the status feed words (the hub\'s and the pages\' own) read as tasks', () 
   // other words keep their meaning
   assert.strictEqual(V.chatViewBusyText(null, 'scheduled task: Nightly'), 'Working on a scheduled task: Nightly');
   assert.strictEqual(V.chatViewBusyText(null, 'consulted by peer-a', nameOf), 'Answering a consultation from Peer A');
-  assert.strictEqual(V.chatViewBusyText(null, 'working'), 'Working on a hub task');
+  assert.strictEqual(V.chatViewBusyText(null, 'working'), 'Working on a Maestro task');
 });
 
 test('chatViewActivityWord: the short word shown for a hand-off is "task" / "task finished"; others pass through', () => {

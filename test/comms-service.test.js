@@ -383,7 +383,7 @@ test('send to a non-owner recipient adds an AI-disclosure prefix', async (t) => 
   await svc.setToken(FAKE_TOKEN);
   await svc.patchConfig({ enabled: true });
   await svc.send({ channel: 'telegram', to: 'guest', text: 'hello', agent: 'maestro' });
-  assert.strictEqual(calls.sendMessage.at(-1).text, 'maestro (AI agent, on behalf of the Hub owner): hello');
+  assert.strictEqual(calls.sendMessage.at(-1).text, 'maestro (AI agent, on behalf of the Maestro owner): hello');
 });
 
 test('testSend routes through _send tagged as agent "owner-ui"', async (t) => {

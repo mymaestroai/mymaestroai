@@ -86,7 +86,7 @@ test('wiring: member edits limited, grants sanitised and audited, consult widene
   const users = read('users.html');
   assert.match(users, /data-act="grants"/);
   assert.match(users, /body: \{ grants: \{ policy, consult \} \}/);
-  assert.match(users, /Everyone with the <b>admin<\/b> role manages this hub with you/);
+  assert.match(users, /Everyone with the <b>admin<\/b> role manages your Maestro with you/);
   const app = read('app.js');
   assert.match(app, /<div class="st-section" id="st-mp-section"><h4>Member agents: permissions<\/h4>/);
   assert.match(app, /body: JSON\.stringify\(\{ memberPolicy \}\)/);

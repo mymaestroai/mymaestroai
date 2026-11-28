@@ -90,7 +90,7 @@ test('caps: hub cap counts pay-per-use only; the reason says so', () => {
   l.record({ agent: 'scout', model: 'openai/gpt-5', costUsd: 6 });
   o = l.overCap('maestro');
   assert.strictEqual(o.capped, true);
-  assert.match(o.reason, /^the hub is over its daily pay-per-use cap \(\$7\.24 of \$5\)$/);
+  assert.match(o.reason, /^your Maestro is over its daily pay-per-use cap \(\$7\.24 of \$5\)$/);
 });
 
 test('caps: per-agent cap counts that agent\'s pay-per-use only', () => {

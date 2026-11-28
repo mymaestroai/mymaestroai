@@ -1588,7 +1588,7 @@
             say(text);
           }
           return data;
-        }).catch(() => { say("Couldn't stop it: the hub did not answer"); return null; });
+        }).catch(() => { say("Couldn't stop it: your Maestro did not answer"); return null; });
     }
     function filesOwnerParam() {
       const me = window.hubMe;
@@ -1604,7 +1604,7 @@
     async function filesApi(url, opts = {}) {
       const init = { credentials: 'include', ...opts };
       if (opts.json !== undefined) { init.method = init.method || 'POST'; init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(opts.json); }
-      let r; try { r = await fetch(url, init); } catch (e) { throw new Error('Could not reach the hub.'); }
+      let r; try { r = await fetch(url, init); } catch (e) { throw new Error('Could not reach your Maestro.'); }
       let data = {}; try { data = await r.json(); } catch (e) { /* no body */ }
       if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
       return data;
@@ -1875,7 +1875,7 @@
     async function shareLinksJson(url, body) {
       let r;
       try { r = await fetch(url, body === undefined ? { credentials: 'include' } : { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
-      catch { throw new Error('Could not reach the hub.'); }
+      catch { throw new Error('Could not reach your Maestro.'); }
       let d = {}; try { d = await r.json(); } catch { /* no body */ }
       if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
       return d;
@@ -2049,7 +2049,7 @@
         xhr.withCredentials = true;
         xhr.setRequestHeader('Content-Type', 'application/octet-stream');
         if (onProgress) xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) onProgress(ev.loaded / ev.total); };
-        xhr.onerror = () => reject(new Error('Upload failed: could not reach the hub.'));
+        xhr.onerror = () => reject(new Error('Upload failed: could not reach your Maestro.'));
         xhr.onload = () => {
           let data = {}; try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* not JSON */ }
           if (xhr.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return reject(new Error('Signed out')); }
@@ -2459,7 +2459,7 @@
         } catch (e) { logBox = `<p>${esc(e.message)}</p>`; jobsPanelLog = null; }
       }
       return `<div class="gs-box"><h4>Background jobs <small>(run_job)</small></h4>
-        <p><small>Commands agents run with <code>run_job</code>. They survive the agent's turn${data.mode === 'systemd' ? ' and restarts of your Maestro' : ', but a running job stops if your Maestro restarts'}; when one ends the hub wakes its owner with the result, and if the owner ran it for another agent, forwards the owner's report to that agent. Launcher: ${esc(data.mode)}.</small></p>
+        <p><small>Commands agents run with <code>run_job</code>. They survive the agent's turn${data.mode === 'systemd' ? ' and restarts of your Maestro' : ', but a running job stops if your Maestro restarts'}; when one ends your Maestro wakes its owner with the result, and if the owner ran it for another agent, forwards the owner's report to that agent. Launcher: ${esc(data.mode)}.</small></p>
         <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left">Job</th><th style="text-align:left">Owner → master</th><th style="text-align:left">Status</th><th style="text-align:left">Started</th><th></th></tr></thead><tbody>${rows}</tbody></table>${schedHiddenNote(data.jobs, shown)}${logBox}</div>`;
     }
     async function refreshJobsSection() {
@@ -2569,7 +2569,7 @@
       const btn = (a, id, label) => `<button class="gs-btn secondary" onclick="schedAct('${a}', '${esc(id)}')">${label}</button>`;
       const rows = tasks.length ? tasks.map(t => `<tr style="border-top:1px solid var(--border)">
           <td><b>${esc(t.label)}</b><br><code style="font-size:11px">${esc(t.id)}</code></td>
-          <td>${esc(t.agent)}<br><small>by ${esc(t.createdBy === '@owner' ? 'you' : t.createdBy === '@hub' ? 'the hub' : t.unconfirmedOwner ? '"owner" (not confirmed as you)' : t.createdBy)}</small>${t.unconfirmedOwner ? `<br>${btn('adopt', t.id, 'Mine')}` : ''}</td>
+          <td>${esc(t.agent)}<br><small>by ${esc(t.createdBy === '@owner' ? 'you' : t.createdBy === '@hub' ? 'your Maestro' : t.unconfirmedOwner ? '"owner" (not confirmed as you)' : t.createdBy)}</small>${t.unconfirmedOwner ? `<br>${btn('adopt', t.id, 'Mine')}` : ''}</td>
           <td><small>${esc(t.schedule)}</small>${t.nextRunLocal ? `<br><small>next: <b>${esc(t.nextRunLocal)}</b></small>` : ''}</td>
           <td>${pill(t.status, t.queued ? ' · due now' : '')}${t.lastRun ? `<br><small title="${esc(t.lastRun.replyPreview || t.lastRun.note || '')}">last: ${esc(when(t.lastRun.firedAt || t.lastRun.dueAt))} ${esc(t.lastRun.status)}${t.lastRun.late ? ' (late)' : ''}</small>` : ''}</td>
           <td style="white-space:nowrap">
@@ -2611,7 +2611,7 @@
       gsModal(`<div id="sched-panel">${flash ? `<div class="gs-box" style="border-color:var(--accent)">${esc(flash)}</div>` : ''}
         <div id="sched-bar" class="sched-bar">${schedBarHtml(!!edit)}</div>
         <div class="gs-box" id="sched-form"${edit ? '' : ' hidden'}><h4>${edit ? `Edit ${esc(edit.id)}` : 'New task'}</h4>
-          <p><small>When it comes due, the hub wakes the agent in a new turn with the prompt (marked as a scheduled task, not as you typing) and the reply lands in its chat. Times are ${esc(data.tz)} unless you say otherwise.
+          <p><small>When it comes due, your Maestro wakes the agent in a new turn with the prompt (marked as a scheduled task, not as you typing) and the reply lands in its chat. Times are ${esc(data.tz)} unless you say otherwise.
             One-off: <code>in 2 hours</code>, <code>tomorrow at 9am</code>, <code>2026-10-01 14:00 ET</code>. Recurring: <code>every day at 8:15 PM ET</code>, <code>weekdays at 9am</code>, <code>every monday at 10am</code>, <code>every 4 hours</code>, or cron. Limits: ${data.limits.perAgent} live tasks per agent, at most every ${data.limits.minIntervalMinutes} min.</small></p>
           <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;font-size:13px">
             <label>Agent</label><select id="sched-agent">${opts}</select>
@@ -2700,7 +2700,7 @@
           <div class="gs-actions"><button class="gs-btn secondary" onclick="openWalletPanel()">Hide</button></div></div>` : '';
       const lastBk = s.keystore.lastBackup;
       const recoveryBox = `<div class="gs-box"><h4>Recovery</h4>
-        <div class="gs-sub" style="margin-bottom:6px">The encrypted keystore file is copied to <code>${esc(s.keystore.backupDir || '')}</code> after every change${lastBk ? ` (last: ${esc(lastBk.file.split('/').pop())}, ${lastBk.count} copies)` : ' (no copies yet)'}. A copy is useless without the passphrase, so keep copies anywhere. Without the hub: <code>node scripts/wallet-recover.js &lt;file&gt;</code> prints the keys.</div>
+        <div class="gs-sub" style="margin-bottom:6px">The encrypted keystore file is copied to <code>${esc(s.keystore.backupDir || '')}</code> after every change${lastBk ? ` (last: ${esc(lastBk.file.split('/').pop())}, ${lastBk.count} copies)` : ' (no copies yet)'}. A copy is useless without the passphrase, so keep copies anywhere. Without your Maestro: <code>node scripts/wallet-recover.js &lt;file&gt;</code> prints the keys.</div>
         <div class="gs-sub" style="margin-bottom:4px">"Reveal key" on a wallet needs the passphrase here every time, is audited, and is never available to agents.</div>
         <input id="w-reveal-pass" type="password" data-eye autocomplete="new-password" placeholder="Keystore passphrase (for Reveal key)" style="${field}">
         <div class="gs-actions"><button class="gs-btn secondary" onclick="walletAct('backup')">Back up now</button></div></div>`;
@@ -2709,7 +2709,7 @@
       const pkOk = pkUsable(), pkList = s.keystore.passkeys || [];
       const pkHere = pkOk.ok && pkList.some(p => p.rpId === location.hostname);
       const unlockBox = s.keystore.unlocked ? '' : `<div class="gs-box" style="border-color:var(--accent)"><h4>Unlock the keystore</h4>
-        <div class="gs-sub" style="margin-bottom:4px">Locked since the hub last started. ${pkHere ? 'Use this device, or type' : 'Type'} the keystore passphrase here (this box, not the Executor or Hyperliquid ones) and press Enter or Unlock.</div>
+        <div class="gs-sub" style="margin-bottom:4px">Locked since your Maestro last started. ${pkHere ? 'Use this device, or type' : 'Type'} the keystore passphrase here (this box, not the Executor or Hyperliquid ones) and press Enter or Unlock.</div>
         ${pkHere ? `<div class="gs-actions" style="margin:6px 0"><button class="gs-btn" id="pk-unlock-btn" onclick="walletAct('pkunlock')">Unlock with Face ID / fingerprint</button></div>` : ''}
         <input id="w-pass" type="password" data-eye autocomplete="new-password" placeholder="Keystore passphrase" style="${field}" onkeydown="if(event.key==='Enter'){event.preventDefault();walletAct('unlock')}">
         <div class="gs-actions"><button class="gs-btn" onclick="walletAct('unlock')">Unlock</button></div></div>`;
@@ -2767,7 +2767,7 @@
           <div class="gs-sub">perps <input id="h-perps" value="${esc(h.perps.join(','))}" size="14"> · spot <input id="h-spot" value="${esc(h.spot.join(','))}" size="8"> · HLP vault <input id="h-hlp" value="${esc(h.hlpVault || '')}" size="24" readonly title="Pinned in code; shown for reference"></div>
           <div class="gs-sub">deposited today $${(h.depositedToday || 0).toFixed(2)} · withdrawn today $${(h.withdrawnToday || 0).toFixed(2)}</div>${recent}
           <div class="gs-sub" style="margin-top:6px"><strong>Agents the exchange lists on this account:</strong> ${Array.isArray(h.externalAgents) ? (h.externalAgents.length ? h.externalAgents.map(a => `<code>${esc(String(a.address))}</code> ${esc(String(a.name || '(unnamed)'))}`).join(' · ') : 'none') : '(not readable right now)'}</div>
-          <div class="gs-sub" style="margin-top:4px">Authorize an <em>external</em> agent wallet (a bot's own key, kept outside the keystore). It can trade this account but cannot withdraw or transfer funds out. Signed by the main wallet's key; the hub's own agent is not touched.<br>
+          <div class="gs-sub" style="margin-top:4px">Authorize an <em>external</em> agent wallet (a bot's own key, kept outside the keystore). It can trade this account but cannot withdraw or transfer funds out. Signed by the main wallet's key; your Maestro's own agent is not touched.<br>
             address <input id="h-ext-addr" size="44" placeholder="0x…" autocomplete="off"> name <input id="h-ext-name" size="14" placeholder="e.g. trader-own" autocomplete="off"></div>
           <input id="h-pass" type="password" data-eye autocomplete="off" placeholder="Keystore passphrase (to save or set up the agent key from here; never stored)" style="${field}">
           <div class="gs-actions"><button class="gs-btn secondary" onclick="walletAct('hagent')">Set up Hyperliquid agent key</button><button class="gs-btn secondary" onclick="walletAct('hextagent')">Authorize external agent</button><button class="gs-btn" onclick="walletAct('hsave')">Save Hyperliquid settings</button></div></div>`;
@@ -2864,8 +2864,8 @@
       try {
         let done;
         if (action === 'pkremove') { await walletApi('passkey/remove', { id }, run.ctrl.signal); done = 'Removed.'; }
-        else if (action === 'pkunlock') { await pkUnlock((p, b) => walletApi(p, b, run.ctrl.signal), run.ctrl.signal); done = 'Unlocked until the hub restarts.'; }
-        else if (action === 'unlock') { await walletApi('unlock', { passphrase }, run.ctrl.signal); done = 'Unlocked until the hub restarts.'; }
+        else if (action === 'pkunlock') { await pkUnlock((p, b) => walletApi(p, b, run.ctrl.signal), run.ctrl.signal); done = 'Unlocked until your Maestro restarts.'; }
+        else if (action === 'unlock') { await walletApi('unlock', { passphrase }, run.ctrl.signal); done = 'Unlocked until your Maestro restarts.'; }
         else {
           const labelEl = document.getElementById('pk-label');
           name = ((labelEl && labelEl.value) || '').trim() || pkDeviceLabel();
@@ -2984,7 +2984,7 @@
     }
 
     async function openGitSync() {
-      gsModal(`<h3>⬇️ Update from GitHub</h3>
+      gsModal(`<h3>⬇\uFE0F Check for an update</h3>
         <p class="gs-sub">Checking for updates…</p>`);
 
       let s;
@@ -2992,14 +2992,14 @@
         const r = await fetch('/api/git-sync/status', { credentials: 'include' });
         s = await r.json();
       } catch (e) {
-        gsModal(`<h3>⬇️ Update from GitHub</h3>
+        gsModal(`<h3>⬇\uFE0F Check for an update</h3>
           <div class="gs-blocker">Could not reach the server: ${esc(e.message)}</div>
           <div class="gs-actions">${gsClose}</div>`);
         return;
       }
 
       if (!s.ok) {
-        gsModal(`<h3>⬇️ Update from GitHub</h3>
+        gsModal(`<h3>⬇\uFE0F Check for an update</h3>
           <div class="gs-blocker">${esc(s.error)}</div>
           <div class="gs-actions">${gsClose}</div>`);
         return;
@@ -3016,7 +3016,7 @@
         return `<label class="gs-sub" style="display:block;margin:4px 0;cursor:pointer"><input type="radio" data-no-dirty name="gs-channel" value="${esc(c.id)}" ${c.current ? 'checked' : ''} ${c.available ? '' : 'disabled'} onchange="gsChannelChanged()"> <strong>${esc(c.label)}</strong> (${esc(c.branch)})${c.current ? ' — current' : ''}: ${esc(c.blurb)}; ${esc(note)}</label>`;
       }).join('')}</div>` : '';
 
-      let html = `<h3>⬇️ Update from GitHub</h3>
+      let html = `<h3>⬇\uFE0F Check for an update</h3>
         <p class="gs-sub">Branch <strong>${esc(s.branch)}</strong>${s.upToDate ? '' : ` — ${s.behind} new commit${s.behind === 1 ? '' : 's'} available`}</p>${channelHtml}`;
       if (s.upToDate) html += `<div class="gs-ok">✓ Already up to date on this channel</div>`;
 
@@ -3128,38 +3128,38 @@
             : { method: 'POST', credentials: 'include' });
         r = await resp.json();
       } catch (e) {
-        gsModal(`<h3>⬇️ Update from GitHub</h3>
+        gsModal(`<h3>⬇\uFE0F Check for an update</h3>
           <div class="gs-blocker">Update failed: ${esc(e.message)}</div>
           <div class="gs-actions">${gsClose}</div>`);
         return;
       }
 
       if (!r.success) {
-        gsModal(`<h3>⬇️ Update from GitHub</h3>
+        gsModal(`<h3>⬇\uFE0F Check for an update</h3>
           <div class="gs-blocker">${esc(r.error)}</div>
           <div class="gs-actions">${gsClose}</div>`);
         return;
       }
 
       if (asideOnly) {   // no update, so no restart
-        gsModal(`<h3>⬇ Update from GitHub</h3>
+        gsModal(`<h3>⬇ Check for an update</h3>
           <div class="gs-ok">✓ ${r.steps && r.steps.length ? 'Changes put aside' : 'Nothing to put aside'}</div>
           <div class="gs-box">${(r.steps || []).map(st => `<div class="gs-commit">• ${esc(st)}</div>`).join('')}</div>
           <div class="gs-actions">${gsClose}</div>`);
         return;
       }
-      gsModal(`<h3>⬇️ Update from GitHub</h3>
+      gsModal(`<h3>⬇\uFE0F Check for an update</h3>
         <div class="gs-ok">✓ Updated to ${esc(r.head)}</div>
         <div class="gs-box"><h4>Steps</h4>${
           r.steps.map(s => `<div class="gs-commit">• ${esc(s)}</div>`).join('')
         }</div>
-        <p class="gs-sub">Restarting the hub…</p>`);
+        <p class="gs-sub">Restarting your Maestro…</p>`);
 
       // Reuse the restart button's flush + poll path.
       const rbtn = document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep: a closed dialog has none
       try {
         const pr = await postRestart();
-        if (pr.cancelled || !pr.r.ok) { gsModal(`<h3>⬇ Update from GitHub</h3><div class="gs-ok">✓ Updated to ${esc(r.head)}</div><p class="gs-sub">Not restarted yet. Restart it from Settings, under Upkeep, to finish.</p>`); return; }
+        if (pr.cancelled || !pr.r.ok) { gsModal(`<h3>⬇ Check for an update</h3><div class="gs-ok">✓ Updated to ${esc(r.head)}</div><p class="gs-sub">Not restarted yet. Restart it from Settings, under Upkeep, to finish.</p>`); return; }
       } catch (e) { /* expected — server dies */ }
       setTimeout(() => pollForRestart(rbtn), 8000);
     }
@@ -3890,7 +3890,7 @@
         reviewPaintGroup();
         reviewRefresh().catch(() => {});   // the count follows
       } catch (e) {
-        say(`Not saved: ${e && e.message ? e.message : 'could not reach the hub'}.`);
+        say(`Not saved: ${e && e.message ? e.message : 'could not reach your Maestro'}.`);
         for (const b of row ? row.querySelectorAll('button') : []) b.disabled = false;
       }
     }
@@ -4092,7 +4092,7 @@
           <div id="st-nb-agent-box" class="st-nb-box" data-no-dirty></div>
         </div>
         <div class="st-section" id="st-chat-section"><h4>Chat</h4>
-          <div class="st-row"><label style="flex-basis:auto"><input type="checkbox" id="st-fold-auto" ${foldAutoOn() ? 'checked' : ''} onchange="saveFoldAuto(this.checked)"> Fold consultations, scheduled tasks and hub notices into cards</label></div>
+          <div class="st-row"><label style="flex-basis:auto"><input type="checkbox" id="st-fold-auto" ${foldAutoOn() ? 'checked' : ''} onchange="saveFoldAuto(this.checked)"> Fold consultations, scheduled tasks and notices from your Maestro into cards</label></div>
           <div class="st-hint">This browser only. Turn it off to show every automatic turn in full.</div>
           <div class="st-row"><label style="flex-basis:auto"><input type="checkbox" id="st-active-top" ${activeTopOn() ? 'checked' : ''} onchange="saveActiveTop(this.checked)"> Show busy agents at the top</label></div>
           <div class="st-hint">This browser only. Agents that are working right now also appear in an Active section at the top of the list; off shows the list exactly as before.</div>
@@ -4135,7 +4135,7 @@
       setTimeout(() => lookSectionPaint(data), 0);
       // Setup checklist (lib/readiness): what this machine is missing and what to do about it, in its own words.
       html += `<div class="st-section" id="st-ready-section"><h4>Setup checklist</h4>
-        <div class="st-hint">The hub checks its own machine: accounts and two-factor, a way to run models, Docker and the sandbox image for member agents, PDF and web reading, how it is restarted. Each line says what is missing and the exact step to fix it on this computer.</div>
+        <div class="st-hint">Your Maestro checks its own machine: accounts and two-factor, a way to run models, Docker and the sandbox image for member agents, PDF and web reading, how it is restarted. Each line says what is missing and the exact step to fix it on this computer.</div>
         <div id="st-ready-list" class="st-hint" style="margin-left:0">Checking…</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="loadReadiness()">Check again</button><span id="st-ready-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
@@ -4157,7 +4157,7 @@
       }
       // Security check (lib/security-check): the hub reviews its own security configuration, nightly and on demand.
       html += `<div class="st-section" id="st-sec-section"><h4>Security check</h4>
-        <div class="st-hint">The hub reviews how it is set up: accounts and two-factor, how it can be reached, secrets and file permissions, agent policies and sandboxes, tokens and root, this machine's open doors. It runs every night and on demand. The same check runs from a terminal with no hub and no agent: <code>node scripts/security-check.js</code>.</div>
+        <div class="st-hint">Your Maestro reviews how it is set up: accounts and two-factor, how it can be reached, secrets and file permissions, agent policies and sandboxes, tokens and root, this machine's open doors. It runs every night and on demand. The same check runs from a terminal without your Maestro running and with no agent: <code>node scripts/security-check.js</code>.</div>
         <div id="st-sec-list" class="st-hint" style="margin-left:0">Checking…</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="loadSecurityCheck(true)">Run now</button><span id="st-sec-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
@@ -4216,8 +4216,8 @@
       html += `<div class="st-section" id="st-maestro-section"><h4>This Maestro</h4>
         <div class="st-hint">Things you do to your Maestro itself, right now.</div>
         <div class="st-row"><label style="flex-basis:150px">About</label><button type="button" class="st-test-btn" id="about-btn" title="Version, channel, commit and update status of your Maestro" onclick="openAboutDialog()">About My Maestro AI</button></div>
-        <div class="st-row"><label style="flex-basis:150px">Dream</label><button type="button" class="st-test-btn" id="dream-btn" title="Agent Dreaming: agents consolidate what they learned into long-term memory" onclick="startDream()">Dream (consolidate learnings)</button></div>
-        <div class="st-row"><label style="flex-basis:150px">Update</label><button type="button" class="st-test-btn" id="git-sync-btn" title="Update from GitHub" onclick="openGitSync()">Update from GitHub</button></div>
+        <div class="st-row"><label style="flex-basis:150px">Dream</label><button type="button" class="st-test-btn" id="dream-btn" title="Agents sort what they learned into their long-term memory" onclick="startDream()">Dream: tidy what agents learned</button></div>
+        <div class="st-row"><label style="flex-basis:150px">Update</label><button type="button" class="st-test-btn" id="git-sync-btn" title="Check for an update" onclick="openGitSync()">Check for an update</button></div>
         <div class="st-hint" id="st-update-hint">Shows whether a newer version is ready and what changed; it asks before it updates and restarts your Maestro.</div>
         <div class="st-row"><label style="flex-basis:150px">Restart</label><button type="button" class="st-test-btn" id="restart-hub-btn" title="Restart My Maestro AI" onclick="restartHub()">Restart your Maestro</button></div>
         <div class="st-hint" id="st-restart-hint">Your Maestro is away for about 15 seconds. Saved chats, memory and notes are kept; a reply being written at that moment stops.</div>
@@ -4394,7 +4394,7 @@
 
       html += `<div class="st-section" id="st-chat-section"><h4>Chat</h4>
         <div class="st-row">
-          <label style="flex-basis:auto"><input type="checkbox" id="st-fold-auto" ${foldAutoOn() ? 'checked' : ''} onchange="saveFoldAuto(this.checked)"> Fold consultations, scheduled tasks and hub notices into cards</label>
+          <label style="flex-basis:auto"><input type="checkbox" id="st-fold-auto" ${foldAutoOn() ? 'checked' : ''} onchange="saveFoldAuto(this.checked)"> Fold consultations, scheduled tasks and notices from your Maestro into cards</label>
         </div>
         <div class="st-hint">This browser only. Turn it off to show every automatic turn in full.</div>
         <div class="st-row">
@@ -4442,11 +4442,11 @@
           <label class="toggle-switch"><input type="checkbox" id="st-approvals" ${data.approvalsEnabled === true ? 'checked' : ''} onchange="saveApprovalsToggle(this.checked)"><span class="toggle-slider"></span></label>
           <span id="st-approvals-state" style="font-size:0.8rem;color:var(--text-dim)">${data.approvalsEnabled === true ? 'On: your agents pause on a card for sending, destructive and admin actions.' : 'Off: your agents just run. Members\' agents stay sandboxed either way.'}</span>
         </div>
-        <div class="st-hint" style="margin-left:158px">Off by default. Turning it on shows a card (desktop, phone, push) when one of your agents is about to send something off the machine, delete, or touch hub data; it waits up to ${esc(String(data.approvalTimeoutMinutes || 60))} minutes for your answer.</div>
+        <div class="st-hint" style="margin-left:158px">Off by default. Turning it on shows a card (desktop, phone, push) when one of your agents is about to send something off the machine, delete, or touch your Maestro's data; it waits up to ${esc(String(data.approvalTimeoutMinutes || 60))} minutes for your answer.</div>
         <div class="st-row" style="margin-top:8px">
           <label style="flex-basis:150px">Always ask for</label>
           <span id="st-approval-classes" style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.85rem">
-            ${[['sudo', 'root commands (sudo)'], ['money', 'wallet and exchange'], ['destroy', 'destructive actions'], ['admin', 'hub data and credentials'], ['send', 'sending off the machine']].map(([c, l]) => `<label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" value="${c}" ${(Array.isArray(data.approvalClasses) && data.approvalClasses.includes(c)) ? 'checked' : ''} onchange="saveApprovalClasses()"> ${l}</label>`).join('')}
+            ${[['sudo', 'root commands (sudo)'], ['money', 'wallet and exchange'], ['destroy', 'destructive actions'], ['admin', "your Maestro's data and credentials"], ['send', 'sending off the machine']].map(([c, l]) => `<label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" value="${c}" ${(Array.isArray(data.approvalClasses) && data.approvalClasses.includes(c)) ? 'checked' : ''} onchange="saveApprovalClasses()"> ${l}</label>`).join('')}
           </span>
         </div>
         <div class="st-hint" style="margin-left:158px">These kinds get a card even while the switch above is off. Root commands are the lead agent's alone (every other agent is refused); a card here means you confirm each one, and "approve for 1 hour" on the card lets a working session continue without asking again. Every root command is written to data/root-commands.jsonl either way.</div>
@@ -4468,7 +4468,7 @@
       setTimeout(loadSubsBox, 0);
       // Claude plan (lib/plan-usage): the subscription's usage windows, warning levels, and every Claude agent's model.
       html += `<div class="st-section" id="st-plan-section"><h4>Claude plan</h4>
-        <div class="st-hint">The hub reads your Claude subscription's usage every 10 minutes. When a weekly allowance passes a warning level you get a notice in the sidebar, a toast, a push to your phone and one line in each affected agent's next reply; then you choose each agent's model, here or in its chat header.</div>
+        <div class="st-hint">Your Maestro reads your Claude subscription's usage every 10 minutes. When a weekly allowance passes a warning level you get a notice in the sidebar, a toast, a push to your phone and one line in each affected agent's next reply; then you choose each agent's model, here or in its chat header.</div>
         <div id="st-plan-usage" class="st-hint" style="margin-left:0">Loading…</div>
         <div class="st-row"><label style="flex-basis:150px">Warn me at</label><input type="text" id="st-plan-warn" placeholder="75, 90" style="width:110px;padding:4px"> <span style="font-size:0.85rem;color:var(--text-dim)">% of a weekly allowance</span> <button class="st-test-btn" onclick="savePlanWarn()" style="margin-left:8px">Save</button><span id="st-plan-warn-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div class="st-row"><label style="flex-basis:150px">Switch by itself</label><label class="toggle-switch"><input type="checkbox" id="st-plan-auto" onchange="savePlanAuto(this.checked)"><span class="toggle-slider"></span></label><span id="st-plan-auto-state" style="font-size:0.8rem;color:var(--text-dim)"></span></div>
@@ -4501,7 +4501,7 @@
         const mp = (data && data.memberPolicy) || {};
         const mpSel = (k) => `<select id="st-mp-${k}" style="padding:4px">${[['', 'deny (built-in)'], ['ask', 'ask (approval card)'], ['allow', 'allow'], ['deny', 'deny']].map(([v, l]) => `<option value="${v}" ${(mp[k] || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         html += `<div class="st-section" id="st-mp-section"><h4>Member agents: permissions</h4>
-        <div class="st-hint">What every agent owned by a member may do beyond its own folders, unless that member's grant (Users page → Agent permissions) or the agent's own settings say otherwise. Changing the hub, destructive actions and money are never allowed for member agents. <b>ask</b> puts an approval card on an admin's screen.</div>
+        <div class="st-hint">What every agent owned by a member may do beyond its own folders, unless that member's grant (Users page → Agent permissions) or the agent's own settings say otherwise. Changing your Maestro, destructive actions and money are never allowed for member agents. <b>ask</b> puts an approval card on an admin's screen.</div>
         <div class="st-row"><label style="flex-basis:150px">Web search and fetch</label>${mpSel('web')}</div>
         <div class="st-row"><label style="flex-basis:150px">Read outside its folders</label>${mpSel('read_outside')}</div>
         <div class="st-row"><label style="flex-basis:150px">Write outside its folders</label>${mpSel('write_outside')}</div>
@@ -4512,10 +4512,10 @@
         ${stDoorHtml('users', 'Users and invitations', "Accounts, invitations, what each person's agents may do, API tokens.", "location.href='/users'")}
       </div>`;
         html += `<div class="st-section" id="st-sb-section"><h4>Agent sandboxes</h4>
-        <div class="st-hint">A sandboxed agent's shell and file tools run in a container of its own that holds only its folders: no hub data, no keys, no other agents. Hub tools (memory, Records, consultations, the policy gate) stay outside. Each agent can be set on its settings page; the defaults below say what "hub default" means. Needs Docker and the sandbox image. Without them, a sandboxed agent gets no shell instead of running on the host.</div>
+        <div class="st-hint">A sandboxed agent's shell and file tools run in a container of its own that holds only its folders: none of your Maestro's data, no keys, no other agents. Your Maestro's tools (memory, Records, consultations, the policy gate) stay outside. Each agent can be set on its settings page; the defaults below say what "Maestro default" means. Needs Docker and the sandbox image. Without them, a sandboxed agent gets no shell instead of running on the host.</div>
         <div class="st-row"><label style="flex-basis:150px">Member-owned agents</label>${selSb('st-sb-member', [['container', 'container (recommended)'], ['off', 'off']], sbd.member || 'container')}</div>
         <div class="st-row"><label style="flex-basis:150px">Admin-side agents</label>${selSb('st-sb-admin', [['off', 'off (opt in per agent)'], ['container', 'container']], sbd.admin || 'off')}</div>
-        <div class="st-row"><label style="flex-basis:150px">Tools, Claude/Codex agents</label>${selSb('st-tools-default', [['client', 'client tools (its own built-ins)'], ['hub', 'hub tools (same hands as every other agent)']], (data && data.toolsDefault) === 'hub' ? 'hub' : 'client')} <span class="st-hint" style="margin:0 0 0 8px">default for agents set to "hub default" on their settings page; gateway and local models always use hub tools</span></div>
+        <div class="st-row"><label style="flex-basis:150px">Tools, Claude/Codex agents</label>${selSb('st-tools-default', [['client', 'client tools (its own built-ins)'], ['hub', "your Maestro's tools (same hands as every other agent)"]], (data && data.toolsDefault) === 'hub' ? 'hub' : 'client')} <span class="st-hint" style="margin:0 0 0 8px">default for agents set to "Maestro default" on their settings page; gateway and local models always use your Maestro's tools</span></div>
         <div class="st-row"><label style="flex-basis:150px">Right now</label><span id="st-sb-now" style="flex:1;font-size:0.78rem;color:var(--text-dim)">${hubEsc(sandboxNowText(sbd, data && data.toolsDefault))}</span></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="saveSandboxDefaults()">Save sandbox defaults</button><button class="st-test-btn" onclick="buildSandboxImage()">Build / rebuild the image</button><span id="st-sb-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div id="st-sb-status" class="st-hint" style="margin-left:158px"></div>
@@ -4523,8 +4523,8 @@
         setTimeout(loadSandboxStatus, 0);
         const lbd = ['off', 'watch', 'enforce'].includes(data && data.lockboxDefault) ? data.lockboxDefault : 'off';
         html += `<div class="st-section" id="st-lb-section"><h4>Command lockbox</h4>
-        <div class="st-hint">Applies to every agent set to Hub default. Off runs commands as they do today. Watch lists what the lockbox would have blocked; Enforce blocks it. Each agent can be set on its own settings page.</div>
-        <div class="st-row" style="flex-wrap:wrap;row-gap:6px"><label style="flex-basis:150px">Hub default</label>${selSb('st-lb-default', [['off', 'Off'], ['watch', 'Watch'], ['enforce', 'Enforce']], lbd)}<button class="st-test-btn" onclick="saveLockboxDefault()" style="margin-left:8px">Save</button><span id="st-lb-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
+        <div class="st-hint">Applies to every agent set to Maestro default. Off runs commands as they do today. Watch lists what the lockbox would have blocked; Enforce blocks it. Each agent can be set on its own settings page.</div>
+        <div class="st-row" style="flex-wrap:wrap;row-gap:6px"><label style="flex-basis:150px">Maestro default</label>${selSb('st-lb-default', [['off', 'Off'], ['watch', 'Watch'], ['enforce', 'Enforce']], lbd)}<button class="st-test-btn" onclick="saveLockboxDefault()" style="margin-left:8px">Save</button><span id="st-lb-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div class="st-row"><label style="flex-basis:150px">This computer</label><span id="st-lb-host" style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:0.78rem;color:var(--text-dim)">Checking…</span></div>
       </div>`;
         setTimeout(loadLockboxHost, 0);
@@ -4536,7 +4536,7 @@
         const selWs = (id, opts, cur) => `<select id="${id}" style="padding:4px;min-width:0;max-width:100%">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         const keyRow = (id, label, note) => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="password" id="st-ws-key-${id}" placeholder="${keys[id] ? esc(keys[id]) : 'Not set'}" style="width:260px" autocomplete="off"> <span class="st-hint" style="margin:0 0 0 8px">${note}</span></div>`;
         html += `<div class="st-section" id="st-ws-section"><h4>Web search and fetch</h4>
-        <div class="st-hint">Every agent on every model uses the same WebSearch and WebFetch tools; the hub does the work. Search walks the backends below in order and returns the first that answers: paid or keyed ones when you add a key, a self-hosted SearXNG the hub can run for you, and DuckDuckGo as the free floor. An agent may name a backend (for instance perplexity) when it wants that one. Fetch returns pages as markdown with links kept, reads PDFs, renders JavaScript-only pages in a browser when the plain fetch is empty, and refuses private and local addresses unless allowed below.</div>
+        <div class="st-hint">Every agent on every model uses the same WebSearch and WebFetch tools; your Maestro does the work. Search walks the backends below in order and returns the first that answers: paid or keyed ones when you add a key, a self-hosted SearXNG your Maestro can run for you, and DuckDuckGo as the free floor. An agent may name a backend (for instance perplexity) when it wants that one. Fetch returns pages as markdown with links kept, reads PDFs, renders JavaScript-only pages in a browser when the plain fetch is empty, and refuses private and local addresses unless allowed below.</div>
         <div class="st-row"><label style="flex-basis:150px">In use</label><span id="st-ws-inuse" style="flex:1">Checking…</span></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="testWebSearch()">Test web search</button></div>
         <div id="st-ws-test" class="st-hint" style="margin-left:158px;overflow-wrap:anywhere"></div>
@@ -4558,7 +4558,7 @@
         setTimeout(loadWebSearchStatus, 0);
       }
       html += `<div class="st-section" id="st-cx-section"><h4>Custom connectors (advanced)</h4>
-        <div class="st-hint" style="margin-left:0">Outside services plugged in as data: a patient portal, any MCP server the hub starts, or one of the built-in skills wrapped as a connector. Each connector is open to the lead agents always and to the other agents you name. A connector can always be on, or locked behind its own passphrase, or behind its group's passphrase (one unlock opens every connector in the group, say all of "medical"). Unlocks expire after an idle timeout (hub setting connectorsUnlockMinutes, default 240 minutes) and on restart. Sensitive connectors need the owner's policy nod for reads.</div>
+        <div class="st-hint" style="margin-left:0">Outside services plugged in as data: a patient portal, any MCP server your Maestro starts, or one of the built-in skills wrapped as a connector. Each connector is open to the lead agents always and to the other agents you name. A connector can always be on, or locked behind its own passphrase, or behind its group's passphrase (one unlock opens every connector in the group, say all of "medical"). Unlocks expire after an idle timeout (the setting connectorsUnlockMinutes, default 240 minutes) and on restart. Sensitive connectors need the owner's policy nod for reads.</div>
         <div id="st-cx-status" style="font-size:0.78rem;color:var(--text-dim);min-height:1.1em;margin-bottom:6px"></div>
         <div id="st-cx-groups"></div>
         <div id="st-cx-list"></div>
@@ -4595,7 +4595,7 @@
           <div id="st-month-spend" style="flex:1;font-size:0.8rem;color:var(--text-dim)"></div>
         </div>
         <div class="st-row">
-          <label style="flex-basis:150px" title="A monthly API credit, for example the one that comes with a Claude Max plan. The header then shows this period's spend through the hub against it.">Monthly API credit ($)</label>
+          <label style="flex-basis:150px" title="A monthly API credit, for example the one that comes with a Claude Max plan. The header then shows this period's spend through your Maestro against it.">Monthly API credit ($)</label>
           <select id="st-credit-provider" onchange="fillCreditInputs()" style="max-width:120px">${CREDIT_PROVIDERS.map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select>
           <input type="text" id="st-credit-amount" placeholder="none" inputmode="decimal" style="max-width:80px">
         </div>
@@ -4649,7 +4649,7 @@
     // defaults mean in words for agents left on "hub default".
     function sandboxNowText(sbd, toolsDefault) {
       const onHost = (Array.isArray(AGENTS) ? AGENTS : []).filter(a => a && a.sandbox === 'off').map(a => a.name).sort();
-      const hands = toolsDefault === 'hub' ? 'hub hands' : 'client tools (Claude/Codex agents)';
+      const hands = toolsDefault === 'hub' ? "your Maestro's own tools" : 'client tools (Claude/Codex agents)';
       const adminWord = (sbd && sbd.admin) === 'container' ? 'sandboxed' : 'on the host';
       const memberWord = (sbd && sbd.member) === 'off' ? 'on the host' : 'sandboxed';
       return `On the host (no sandbox): ${onHost.length ? onHost.join(', ') : 'none set explicitly'}. New and unspecified agents: ${adminWord}, ${hands}; member-owned: ${memberWord}.`;
@@ -4681,7 +4681,7 @@
         const r = await stSaveFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ lockboxDefault: sel.value }) });
         if (!r.ok) { let m = `HTTP ${r.status}`; try { const j = await r.json(); if (j && j.error) m = j.error; } catch {} throw new Error(m); }
         saved();
-        if (state) state.textContent = 'Saved. Applies to agents set to "Hub default" from their next command.';
+        if (state) state.textContent = 'Saved. Applies to agents set to "Maestro default" from their next command.';
         return true;
       } catch (e) { if (state) state.textContent = 'Could not save: ' + e.message; return e.message; }
     }
@@ -4704,7 +4704,7 @@
         const r = await stSaveFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ sandboxDefaults: { member: document.getElementById('st-sb-member').value, admin: document.getElementById('st-sb-admin').value }, toolsDefault: (document.getElementById('st-tools-default') || {}).value === 'hub' ? 'hub' : 'client' }) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         saved();
-        if (state) state.textContent = 'Saved. Applies to agents set to "hub default" from their next turn.';
+        if (state) state.textContent = 'Saved. Applies to agents set to "Maestro default" from their next turn.';
         stSum('agents', 'sb', stSandboxText({ member: document.getElementById('st-sb-member').value, admin: document.getElementById('st-sb-admin').value }));
         return true;
       } catch (e) { if (state) state.textContent = 'Could not save: ' + e.message; return e.message; }
@@ -4877,12 +4877,17 @@
       const extras = (b.count ? [`<div>Deleted agents' folders: ${b.count}, ${b.complete === false ? 'at least ' : ''}${esc(mhSize(b.bytes))}, kept until an admin deletes them.</div>`,
         ...(b.items || []).map(x => `<div class="mh-x">${esc(x.name || x.folder)}: ${esc(mhSize(x.bytes))}${x.partial ? ' (still being put away)' : ''}${del(x)}</div>`)] : [])
         .concat(ps.map(p => `<div class="mh-x">The combined archive kept after the split (${esc(p.file)}): ${esc(mhSize(p.bytes))}${del(p)}</div>`));
-      el.innerHTML = (flagged.length ? flagged.map(a => row(a, false)).join('') : '<div class="mh-item">Every agent is fine.</div>')
-        + (fine.length ? `<details class="mh-fine"><summary>${fine.length} agent${fine.length === 1 ? '' : 's'} fine</summary>${fine.map(a => row(a, true)).join('')}</details>` : '')
+      // One statement: with every agent fine, the fold itself says so ("Every agent is fine (3)") and the separate sentence is dropped; the per-agent list stays one tap away.
+      const c = d.counts || {};
+      const allFine = !flagged.length && !c.red && !c.amber && fine.length > 0;
+      const when = d.checkedAt ? new Date(d.checkedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      const fineLabel = flagged.length ? `${fine.length} agent${fine.length === 1 ? '' : 's'} fine` : `Every agent is fine (${fine.length})${when ? ` · checked ${when}` : ''}`;
+      el.innerHTML = (flagged.length ? flagged.map(a => row(a, false)).join('') : (fine.length ? '' : '<div class="mh-item">Every agent is fine.</div>'))
+        + (fine.length ? `<details class="mh-fine"><summary>${fineLabel}</summary>${fine.map(a => row(a, true)).join('')}</details>` : '')
         + (extras.length ? `<div class="mh-extras">${extras.join('')}</div>` : '');
       el.onclick = mhClick;
-      const c = d.counts || {};
-      mhStateText = `${c.red ? `${c.red} need${c.red === 1 ? 's' : ''} attention` : 'none need attention'}${c.amber ? `, ${c.amber} could use a look` : ''}; ${d.cached ? 'last checked' : 'checked'} ${new Date(d.checkedAt).toLocaleString()}.`;
+      // With every agent fine the fold says it once, with the time; the text beside Check now stays empty until a check runs.
+      mhStateText = allFine ? '' : `${c.red ? `${c.red} need${c.red === 1 ? 's' : ''} attention` : 'none need attention'}${c.amber ? `, ${c.amber} could use a look` : ''}; ${d.cached ? 'last checked' : 'checked'} ${new Date(d.checkedAt).toLocaleString()}.`;
       if (state) state.textContent = mhStateText;
       stSum('status', 'memory', c.red ? `Memory: ${c.red} need${c.red === 1 ? 's' : ''} attention` : c.amber ? `Memory: ${c.amber} to look at` : 'Memory: all fine', !!c.red);
     }
@@ -5293,8 +5298,8 @@
       const notes = (s.titles || []).map(t => `<li>${esc(t)}</li>`).join('') + (s.more ? `<li class="uc-more">and ${s.more} more</li>` : '');
       const have = s.latestVersion && s.latestVersion !== s.currentVersion && s.currentVersion ? `You have ${esc(s.currentVersion)}.` : `You're on ${esc(s.channel || s.branch || 'this channel')}.`;
       const warn = s.blocked
-        ? `<div class="uc-warn">This hub has ${s.ahead ? `${s.ahead} commit${s.ahead === 1 ? '' : 's'} of its own that GitHub doesn't have` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} committed`}, so it can't update by itself. Open Details to choose what to do.</div>`
-        : busy.length ? `<div class="uc-warn">${busy.length === 1 ? `${esc(agentDisplayName(busy[0]))} is` : `${busy.length} agents are`} working. Updating restarts the hub and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short.</div>` : '';
+        ? `<div class="uc-warn">Your Maestro has ${s.ahead ? `${s.ahead} commit${s.ahead === 1 ? '' : 's'} of its own that GitHub doesn't have` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} committed`}, so it can't update by itself. Open Details to choose what to do.</div>`
+        : busy.length ? `<div class="uc-warn">${busy.length === 1 ? `${esc(agentDisplayName(busy[0]))} is` : `${busy.length} agents are`} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short.</div>` : '';
       card.innerHTML = `<div class="uc-head">⬇️ ${esc(s.headline || 'An update is ready')}</div>
         <div class="uc-sub">${have}${s.security ? ' <span class="uc-sec">Includes a security fix.</span>' : ''} <a href="#" class="uc-details" id="uc-settings" onclick="openSettingsAt('st-updates-section'); return false">Update settings</a></div>
         ${notes ? `<div class="uc-label">What's new</div><ul class="uc-notes">${notes}</ul>` : ''}${warn}
@@ -5313,7 +5318,7 @@
       const now = document.getElementById('uc-now'), later = document.getElementById('uc-later'), msg = document.getElementById('uc-msg');
       // Who is working now, not when the card was drawn: the restart cuts their replies short.
       const busy = busyAgentNames();
-      if (busy.length && !confirm(`${busy.map(agentDisplayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts the hub and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`)) return;
+      if (busy.length && !confirm(`${busy.map(agentDisplayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`)) return;
       if (now) { now.disabled = true; now.textContent = 'Updating…'; }
       if (later) later.disabled = true;
       let r;
@@ -5326,7 +5331,7 @@
         if (later) later.disabled = false;
         return;
       }
-      if (msg) msg.innerHTML = `<div class="uc-ok">✓ Updated. Restarting the hub…</div>`;
+      if (msg) msg.innerHTML = `<div class="uc-ok">✓ Updated. Restarting your Maestro…</div>`;
       // The Update dialog's own restart: flush the active replies, restart, wait for the new boot.
       const rbtn = document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep: a closed dialog has none
       let refused = null;
@@ -5889,7 +5894,7 @@
         <div class="cx-form-title">${editing ? `Edit connector ${hubEsc(f.id)}` : 'New connector'}</div>
         <div class="st-row">${L('Id')}<input type="text" id="st-cx-f-id" value="${hubEsc(c.id || '')}" placeholder="mychart" style="max-width:200px" ${editing ? 'readonly' : ''}></div>
         <div class="st-row">${L('Label')}<input type="text" id="st-cx-f-label" value="${hubEsc(c.label || '')}" placeholder="MyChart (patient portal)"></div>
-        <div class="st-row">${L('Kind')}${sel('st-cx-f-kind', [['mcp', 'mcp: a stdio MCP server the hub starts'], ['skill', 'skill: a built-in skill']], c.kind === 'skill' ? 'skill' : 'mcp', 'onchange="cxFormKindChange()"')}</div>
+        <div class="st-row">${L('Kind')}${sel('st-cx-f-kind', [['mcp', 'mcp: a stdio MCP server your Maestro starts'], ['skill', 'skill: a built-in skill']], c.kind === 'skill' ? 'skill' : 'mcp', 'onchange="cxFormKindChange()"')}</div>
         <div id="st-cx-f-mcp">
           <div class="st-row">${L('Command')}<input type="text" id="st-cx-f-command" value="${hubEsc(c.command || '')}" placeholder="npx"></div>
           <div class="st-row">${L('Args')}<input type="text" id="st-cx-f-args" value="${hubEsc(argsText)}" placeholder="-y @some/mcp-server --flag"></div>
@@ -5907,7 +5912,7 @@
           <div class="st-row">${L('Repeat')}<input type="password" data-eye id="st-cx-f-newpass2" autocomplete="new-password" style="max-width:220px"></div>
         </div>
         <div class="st-row">${L('Sensitive')}<label style="flex:0 0 auto;text-align:left"><input type="checkbox" id="st-cx-f-sensitive" ${c.sensitive ? 'checked' : ''}> reads need the owner's policy nod</label></div>
-        <div class="st-row">${L('Data folder')}<input type="text" id="st-cx-f-dataHome" value="${hubEsc(c.dataHome || '')}" placeholder="(hub default)"></div>
+        <div class="st-row">${L('Data folder')}<input type="text" id="st-cx-f-dataHome" value="${hubEsc(c.dataHome || '')}" placeholder="(Maestro default)"></div>
         <div class="st-row">${L('Notes')}<textarea id="st-cx-f-notes" rows="2" style="flex:1;padding:6px 10px;font-size:0.8rem;background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text)">${hubEsc(c.notes || '')}</textarea></div>
         <div class="st-row" style="align-items:flex-start">${L('Secrets')}<div style="flex:1" id="st-cx-f-secrets">
           ${secretNames.length ? secretNames.map(n => `<label class="cx-secret"><code>${hubEsc(n)}</code> <span class="cx-sub">(set)</span> <input type="checkbox" data-cx-secret-remove="${hubEsc(n)}"> remove</label>`).join('') : '<div class="cx-sub">none saved</div>'}
@@ -6309,9 +6314,9 @@
         </div>
         <div class="st-row">
           <label for="st-rt-search">Research helpers search with</label>
-          <select id="st-rt-search" data-saved="${both ? 'both' : 'default'}" onchange="saveResearchSetting('researchHelperSearch', this)"><option value="default"${both ? '' : ' selected'}>their usual search</option><option value="both"${both ? ' selected' : ''}>their usual search and the hub's search (test)</option></select>
+          <select id="st-rt-search" data-saved="${both ? 'both' : 'default'}" onchange="saveResearchSetting('researchHelperSearch', this)"><option value="default"${both ? '' : ' selected'}>their usual search</option><option value="both"${both ? ' selected' : ''}>their usual search and your Maestro's search (test)</option></select>
         </div>
-        <div class="st-hint">A test: helpers and readers get the hub's own web search as well as the one they have. Leave it on the usual search unless you are comparing results.</div>
+        <div class="st-hint">A test: helpers and readers get your Maestro's own web search as well as the one they have. Leave it on the usual search unless you are comparing results.</div>
       </div>`;
     }
     // Research an agent needs for its own work (admin): how long a research question waits for an answer, and how many runs agents may start
@@ -6539,11 +6544,11 @@
       ['questions', 'Questions', 'When an agent needs your answer or approval'],
       ['requested', 'Requests you made', 'Things you asked an agent to tell you about, and replies you asked to hear about'],
       ['other', 'Everything else', 'Reports and other notices'],
-      ['security', 'Security and access', 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub, health problems (a full disk)'],
+      ['security', 'Security and access', 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro, health problems (a full disk)'],
     ];
     const NOTIFY_AGENT_KINDS = NOTIFY_KINDS.filter(k => k[0] !== 'security');   // the kinds an agent can have its own setting for
     function notifySecurityWarning(mode) {
-      return mode === 'off' ? `<div class="st-hint notify-security-warning" role="note">You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub or health problems such as a full disk.</div>` : '';
+      return mode === 'off' ? `<div class="st-hint notify-security-warning" role="note">You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro or health problems such as a full disk.</div>` : '';
     }
     function notifyModeLabel(mode) { return mode === 'off' ? 'Off' : mode === 'away' ? "Only when I'm away" : 'On'; }
     function notifyEffective(prefs, agent, kind) {
@@ -7441,7 +7446,7 @@
         const pct = Math.round(Number(w.utilization) || 0);
         const color = w.extraUsage ? 'var(--status-warn)' : w.rejected || pct >= 100 ? 'var(--status-hot)' : (w.weekly && pct >= last) ? 'var(--status-high)' : (w.weekly && pct >= first) ? 'var(--status-warn)' : 'var(--status-info)';
         return `<div style="display:flex;align-items:center;gap:10px;margin:3px 0"><span style="flex-basis:150px;flex-shrink:0">${esc(w.label)}</span><span style="width:140px;height:6px;background:var(--border);border-radius:3px;overflow:hidden;flex-shrink:0"><span style="display:block;height:100%;width:${Math.min(pct, 100)}%;background:${color}"></span></span><b style="color:${color};min-width:44px">${esc(planPctText(w))}</b><span style="color:var(--text-dim)">${w.rejected ? 'refused until ' : 'resets '}${esc(planWhen(w.resetsAt))}</span></div>`;
-      }).join('') : (d.error ? `No reading yet: ${esc(String(d.error).slice(25, 200))}` : 'No reading yet (the first one comes a few seconds after the hub starts).');
+      }).join('') : (d.error ? `No reading yet: ${esc(String(d.error).slice(25, 200))}` : 'No reading yet (the first one comes a few seconds after your Maestro starts).');
       if (extraRow) usageEl.innerHTML += `<div class="st-hint" style="margin-left:0">${esc(`The weekly plan is used up until ${planWhen(extraRow.resetsAt)}; extra usage is paying for Claude replies until then.`)}</div>`;
       if (d.overage && d.overage.status === 'allowed_warning') usageEl.innerHTML += `<div class="st-hint" style="margin-left:0">${esc(`Extra usage is close to its monthly limit${d.overage.resetsAt ? ` (resets ${new Date(d.overage.resetsAt).toLocaleDateString([], { month: 'short', day: 'numeric' })})` : ''}. Raise it at claude.ai → Settings → Usage; when it is reached, every Claude agent stops.`)}</div>`;
       const warnIn = document.getElementById('st-plan-warn');
@@ -7565,7 +7570,7 @@
       el.textContent = `${list.length > 1 ? `${creditLabel(top.provider)} ` : ''}credit ${usd(top.spent)} of ${cap(top.monthlyUsd)}`;
       el.classList.toggle('hot', pct >= 0.9);
       el.classList.toggle('warn', pct >= 0.75 && pct < 0.9);
-      el.title = `${list.map(creditLine).join('\n')}\nSpend through this hub, as its ledger books it. The provider's billing page has the exact figure. Click to change.`;
+      el.title = `${list.map(creditLine).join('\n')}\nSpend through your Maestro, as its ledger books it. The provider's billing page has the exact figure. Click to change.`;
     }
     function fillCreditInputs() {
       const p = document.getElementById('st-credit-provider')?.value;
@@ -7582,7 +7587,7 @@
         monthlyUsd: (document.getElementById('st-credit-amount')?.value || '').trim(),
         resetDay: (document.getElementById('st-credit-day')?.value || '').trim(),
       };
-      if (savedNote) savedNote.style.display = 'none';
+      if (savedNote) { clearTimeout(savedNote.hideTimer); savedNote.style.display = 'none'; }
       try {
         const r = await stSaveFetch('/api/ledger/credits', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
@@ -7590,7 +7595,7 @@
         if (spendToday) spendToday.credits = d.credits || [];
         paintCreditMeter(); paintSpendSettings(false); fillCreditInputs();
         dialogGuard.markLoaded(['st-credit-provider', 'st-credit-amount', 'st-credit-day'].map(id => document.getElementById(id)));   // refilled from the hub's answer
-        if (savedNote) { savedNote.style.display = ''; setTimeout(() => { savedNote.style.display = 'none'; }, 3000); }
+        if (savedNote) { savedNote.style.display = ''; clearTimeout(savedNote.hideTimer); savedNote.hideTimer = setTimeout(() => { savedNote.style.display = 'none'; }, 3000); }
       } catch (e) {
         result = e.message;
         if (!opts.quiet) alert(`Could not save the credit: ${e.message}`);
@@ -7602,7 +7607,7 @@
       if (!box) return;
       if (fetchFirst || !spendToday) await refreshSpendToday();
       const t = spendToday;
-      if (!t) { box.textContent = 'No ledger on this hub.'; stSum('money', 'spend', 'no spend ledger'); return; }
+      if (!t) { box.textContent = 'No ledger on your Maestro.'; stSum('money', 'spend', 'no spend ledger'); return; }
       // An older hub (no paidTurns: its total still counts plan use) gets no figure, but the caps and credits below are
       // still filled in, so saving one cap never blanks the other.
       const legacy = typeof t.paidTurns !== 'number';
@@ -7669,6 +7674,7 @@
       line.style.color = m.over ? 'var(--error)' : '';
       stSum('money', 'month', m.cap ? `monthly cap ${usd(m.cap)}: ${usd(m.total)} spent (${m.pct}%)` : 'no monthly cap', !!m.over);
     }
+    // The dim "Saved" notes keep one hide timer each (on the note itself: savedNote.hideTimer): a second save within 3 s clears the old timer first, so the note stays the full 3 s.
     async function saveSpendCaps(opts = {}) {
       let result = true;
       const saved = dialogGuard.savePoint(['st-cap-agent', 'st-cap-hub', 'st-cap-month', 'st-cap-month-day'].map(id => document.getElementById(id)));
@@ -7684,7 +7690,8 @@
         if (!opts.quiet) alert(m);
         return m;
       }
-      if (savedNote) savedNote.style.display = 'none';
+      if (!Object.keys(send).length) return result;   // nothing changed: no request, and nothing is shown
+      if (savedNote) { clearTimeout(savedNote.hideTimer); savedNote.style.display = 'none'; }
       try {
         // Only the boxes in this POST are tracked; a counter that only the person's own input events move tells a typed change from a background repaint.
         const capSnapshot = [['perAgentDailyUsd', 'st-cap-agent'], ['hubDailyUsd', 'st-cap-hub'], ['monthlyUsd', 'st-cap-month'], ['monthlyResetDay', 'st-cap-month-day']]
@@ -7717,7 +7724,7 @@
           if ('monthlyResetDay' in send) capLoaded(document.getElementById('st-cap-month-day'), d.monthly.resetDay && d.monthly.resetDay !== 1 ? String(d.monthly.resetDay) : '');
           await refreshSpendToday();
         }
-        if (savedNote) { savedNote.style.display = ''; setTimeout(() => { savedNote.style.display = 'none'; }, 3000); }
+        if (savedNote) { savedNote.style.display = ''; clearTimeout(savedNote.hideTimer); savedNote.hideTimer = setTimeout(() => { savedNote.style.display = 'none'; }, 3000); }
         if (!opts.quiet) {
           document.getElementById('st-saved')?.classList.add('show');
           setTimeout(() => document.getElementById('st-saved')?.classList.remove('show'), 2000);
@@ -7774,9 +7781,9 @@
           const perm = await Notification.requestPermission();
           if (perm !== 'granted') throw new Error('permission not granted');
           const kr = await fetch('/api/push/vapid-public-key', { credentials: 'include' });
-          if (!kr.ok) throw new Error(kr.status === 404 ? 'this hub does not support push yet' : `HTTP ${kr.status}`);
+          if (!kr.ok) throw new Error(kr.status === 404 ? 'your Maestro does not support push yet' : `HTTP ${kr.status}`);
           const { key } = await kr.json();
-          if (!key) throw new Error('push is not configured on the hub');
+          if (!key) throw new Error('push is not configured on your Maestro');
           const pad = '='.repeat((4 - key.length % 4) % 4);
           const raw = atob((key + pad).replace(/-/g, '+').replace(/_/g, '/'));
           const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
@@ -8275,7 +8282,7 @@
     // page shows outstanding cards. Cards stack top-right, newest first, and never block the page:
     // the agent's turn keeps streaming underneath while the owner decides. Answers go to
     // POST /api/approvals/<id>; a 404 means someone else (or the timeout) answered first.
-    const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: 'change hub data / another agent', destroy: 'destructive action', money: 'move money' };
+    const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: "change your Maestro's data / another agent", destroy: 'destructive action', money: 'move money' };
     const APPROVAL_DETAIL_LABELS = { command: 'Command', path: 'Path', paths: 'Paths', to: 'To', channel: 'Channel', text: 'Text', reason: 'Why flagged', tool: 'Tool', input: 'Arguments', name: 'Name', model: 'Model', module: 'Module' };
     const approvals = new Map();   // id -> { data, card }
     let approvalsTimer = null;
@@ -10284,7 +10291,7 @@
       } catch (e) {
         live().busy = false;
         btns.forEach(b => { b.disabled = false; });
-        researchToast((e && e.message) || 'Could not reach the hub');
+        researchToast((e && e.message) || 'Could not reach your Maestro');
         researchLinePaint();
       }
     }
@@ -10524,7 +10531,7 @@
         // "Subscription (Claude sign-in) / claude-fable-5-1". The route is in the text, not in a grey group label.
         // Auto is an admin's choice; a member sees it only as the current entry of an agent an admin set to Auto.
         let html = isHubAdmin() || chat.autoModel ? `<optgroup label="Auto"><option value="${AUTO_PICK}">${esc(autoPickLabel(chat))}</option></optgroup>` : '';
-        if (cur && !chat.autoModel && !models.includes(cur)) html += `<option value="${esc(cur)}" selected>${esc(billingDisplay(cur, true))} (current; not in the hub's list)</option>`;
+        if (cur && !chat.autoModel && !models.includes(cur)) html += `<option value="${esc(cur)}" selected>${esc(billingDisplay(cur, true))} (current; not in your Maestro's list)</option>`;
         // The OpenRouter group ends with a search over OpenRouter's whole catalogue (the picker lists only the ticked models).
         for (const [label, rows] of groupModels(models)) {
           html += `<optgroup label="${esc(label)}">` + rows.map(m => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(((billing[m] && billing[m].short) || billingDisplay(m, true)) + healthNote(health && health[m]))}</option>`).join('')
@@ -10673,7 +10680,7 @@
       if (free && privacy) out.push({ level: 'block', text: `⛔ Blocked by your privacy setting${paid ? `; paid version: ${paid}` : ''}` });
       else if (free) out.push({ level: 'warn', text: 'Free version: may train on your prompts; low rate limits' });
       if (!m.tools) out.push({ level: 'warn', text: "⚠ Can't use tools" });
-      if (m.context && m.context < 32000) out.push({ level: 'warn', text: `⚠ Small context window (${Math.round(m.context / 1000)}K): the hub's instructions alone take about 18K tokens` });
+      if (m.context && m.context < 32000) out.push({ level: 'warn', text: `⚠ Small context window (${Math.round(m.context / 1000)}K): your Maestro's instructions alone take about 18K tokens` });
       const h = health && health[`openrouter/${m.id}`];
       if (h && (h.state === 'fail' || h.state === 'warn') && h.short) out.push({ level: 'warn', text: `⚠ Last check here: ${h.short}` });
       else if (h && h.okAt) out.push({ level: 'ok', text: '✓ Works here' });
@@ -11804,7 +11811,7 @@
         bar.querySelector('#hub-halt-resume').onclick = resumeHub;
         if (!isHubAdmin()) bar.querySelector('#hub-halt-resume').style.display = 'none';
       }
-      bar.querySelector('#hub-halt-text').textContent = '⛔ Hub halted: all agents stopped, nothing new will start' + (reason ? ` (${reason})` : '');
+      bar.querySelector('#hub-halt-text').textContent = '⛔ Your Maestro is halted: all agents stopped, nothing new will start' + (reason ? ` (${reason})` : '');
     }
     async function haltHub() {
       // Jobs an admin marked Keep running are not stopped: the dialog says which (same words as the lead's card).
@@ -12263,8 +12270,8 @@
           case 'job_report': return o.jobName ? `Reading a job report: ${o.jobName}` : 'Reading a job report';
           case 'consult_reply': return 'Reading consultation replies';
           case 'alert': return 'Handling a monitor alert';
-          case 'task': return o.label === 'context compression' ? 'Resuming after compression' : `Working on a hub task${o.label ? ': ' + o.label : ''}`;
-          default: return 'Working on a hub task';
+          case 'task': return o.label === 'context compression' ? 'Resuming after compression' : `Working on a Maestro task${o.label ? ': ' + o.label : ''}`;
+          default: return 'Working on a Maestro task';
         }
       }
       const a = typeof activity === 'string' ? activity.trim() : '';
@@ -12281,7 +12288,7 @@
       if (m) return m[1] ? `Working on a task from ${who(m[1])}` : 'Working on a task';
       if (/^replying to you$/i.test(a)) return 'Replying to your message';
       if (/^alert$/i.test(a)) return 'Handling a monitor alert';
-      return 'Working on a hub task';
+      return 'Working on a Maestro task';
     }
     // The status feed's short word for what an agent does, as the pages show it: the hub's hand-off words read "task".
     function chatViewActivityWord(activity) {
@@ -12538,14 +12545,14 @@
         else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
         else if (o.kind === 'job_notice') label = `Job finished${from ? ': ' + from : ''}`;
         else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
-        else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Hub task${o.label ? ': ' + o.label : ''}`;
+        else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Maestro task${o.label ? ': ' + o.label : ''}`;
         else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
         // on screen a hand-off reads "task" (the owner's wording); the hub's own label starts "Hand-off from X: " or "Hand-off done: "
         else if (o.kind === 'hand_off') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : `Task from ${from || 'another agent'}`;
         else if (o.kind === 'hand_off_report') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : 'Task finished';
         else if (o.kind === 'alert') label = 'Monitor alert';
         else if (o.kind === 'research_report') label = 'Research finished';
-        else label = 'Hub turn';
+        else label = 'Maestro turn';
         // A research turn says what it is once: the row reads "Research finished" (or failed / stopped / made thorough), the time, then the question in
         // quotes (never the label again), and no "from …" line follows the reply. Both come from the turn's own message, never from the origin.
         if (o.kind === 'research_report') {
@@ -12801,21 +12808,21 @@
         case 'job_notice': return `your job finished${origin.jobName ? `: ${origin.jobName}` : ''}`;
         case 'job_report': return `job report from ${origin.from || 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
         case 'schedule': return origin.by ? `scheduled task set by ${origin.by === '@owner' ? 'you' : origin.by}${origin.from ? `: ${origin.from}` : ''}` : `scheduled task${origin.from ? `: ${origin.from}` : ''}`;
-        case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${origin.from}` : origin.label ? `hub: ${origin.label}` : 'hub turn';
+        case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${origin.from}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
         case 'alert': return `alert from ${origin.from || 'a monitor'}`;
         case 'consult_reply': return 'queued consultation reply delivered';
         case 'hand_off': return `task from ${origin.from || 'another agent'}`;
         case 'hand_off_report': return `task finished: ${origin.from || 'another agent'}`;
         case 'comms': return 'message from a messaging channel';
         case 'research_report': return 'research finished';
-        default: return 'hub turn';
+        default: return 'turn from your Maestro';
       }
     }
 
     function hubTurnTime(ts) {
       const d = ts ? new Date(ts) : new Date();
-      if (isNaN(d)) return 'the hub woke this agent';
-      return `the hub woke this agent ${d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+      if (isNaN(d)) return 'your Maestro woke this agent';
+      return `your Maestro woke this agent ${d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
     }
 
     function markTabUnread(chatId) {
@@ -13342,7 +13349,7 @@
         if (t.card && t.card.hiddenMsgs) { rm.hidden = true; t.card.hiddenMsgs.push(rm); }
         chat.messages.push(rm);
       }
-      setStatus(t.chatId, ev.ok ? 'idle' : 'error', ev.ok ? null : 'Hub turn failed');
+      setStatus(t.chatId, ev.ok ? 'idle' : 'error', ev.ok ? null : 'Maestro turn failed');
       autoScroll(document.getElementById(`messages-${t.chatId}`));
       // Hub turns, job reports included, never take the screen: the tab is marked unread instead.
       markTabUnread(t.chatId);
@@ -13426,7 +13433,7 @@
           if (!window.__hubBoot) window.__hubBoot = ev.boot;
           else if (ev.boot !== window.__hubBoot && !window.__hubReloading) {
             window.__hubReloading = true;
-            hubToast('The hub restarted. Reloading this page to the new version…');
+            hubToast('Your Maestro restarted. Reloading this page to the new version…');
             const busy = () => Object.values(chats).some(c => c && c.controller) || dialogGuard.hasChanges();
             const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };   // checked again just before
             go();
@@ -13564,7 +13571,7 @@
       resync(true);
       const chat = activeChat ? chats[activeChat] : null;
       const busy = chat && chat.agent && !chat.isGroup && !chat.isWorker && (chat.reattach || chat.controller || chat.status === 'thinking' || agentStatus[chat.agent]?.busy);
-      hubToast(busy ? `Re-synced with the hub, following ${chat.display || chat.agent}'s turn` : 'Re-synced with the hub');
+      hubToast(busy ? `Re-synced with your Maestro, following ${chat.display || chat.agent}'s turn` : 'Re-synced with your Maestro');
     }
 
     function hubToast(text, ms = 3000, onTap = null) {
@@ -13703,13 +13710,13 @@
           <div class="thinking-content" id="thinking-content-${chatId}"></div>
         </div>
         <div class="chat-actions">
-          <button onclick="resyncClick()" class="resync-btn" id="resync-btn-${chatId}" title="Re-sync with the hub" aria-label="Re-sync with the hub">↻</button>
+          <button onclick="resyncClick()" class="resync-btn" id="resync-btn-${chatId}" title="Re-sync with your Maestro" aria-label="Re-sync with your Maestro">↻</button>
           <button type="button" class="notify-bell-btn" id="notify-bell-${chatId}" data-agent="${esc(chat.agent)}" onclick="notifyBellToggle('${chatId}')" aria-label="Notifications for this agent" title="Notifications for this agent" aria-haspopup="dialog" aria-expanded="false">${notifyBellIcon(notifyPrefsCache, chat.agent)}</button>
           <button onclick="newSession('${chatId}')" title="Clear agent memory and start fresh">🔄 New Session</button>
           <button onclick="clearChat('${chatId}')">🗑️ Clear</button>
           <button onclick="saveChat('${chatId}')">💾 Save chat</button>
           <button onclick="openRecallPanel('${chatId}')" id="recall-btn-${chatId}" title="Search this agent's whole history">🔎 Search this chat</button>
-          <button onclick="soloViewToggle()" id="view-btn-${chatId}" class="chat-view-btn" aria-pressed="false" title="Show the turns the hub started (consultations, scheduled tasks, job notices)">Show agent work</button>
+          <button onclick="soloViewToggle()" id="view-btn-${chatId}" class="chat-view-btn" aria-pressed="false" title="Show the turns your Maestro started (consultations, scheduled tasks, job notices)">Show agent work</button>
           <button onclick="pauseRequest('${chatId}')" id="pause-${chatId}" style="display:none;" title="Pause to provide input, then continue">⏸️ Pause</button>
           <button onclick="cancelRequest('${chatId}')" id="cancel-${chatId}" style="display:none;">⏹️ Cancel</button>
 
@@ -13778,7 +13785,7 @@
           <div class="thinking-content" id="thinking-content-${chatId}"></div>
         </div>
         <div class="chat-actions">
-          <button onclick="resyncClick()" class="resync-btn" id="resync-btn-${chatId}" title="Re-sync with the hub" aria-label="Re-sync with the hub">↻</button>
+          <button onclick="resyncClick()" class="resync-btn" id="resync-btn-${chatId}" title="Re-sync with your Maestro" aria-label="Re-sync with your Maestro">↻</button>
           <button onclick="clearChat('${chatId}')">🗑️ Clear</button>
           <button onclick="saveChat('${chatId}')">💾 Save chat</button>
           <button onclick="cancelGroupRequest('${chatId}')" id="cancel-${chatId}" style="display:none;">⏹️ Stop</button>
@@ -13995,7 +14002,7 @@
       try {
         r = await fetch(`/api/agents/${encodeURIComponent(agent)}/notify`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
         d = await r.json().catch(() => ({}));
-      } catch { hubToast('Could not reach the hub.'); return; }
+      } catch { hubToast('Could not reach your Maestro.'); return; }
       if (r.status === 409) { notifyArmed[agent] = null; showNotifyBtn(chatId, false); hubToast(`${who} is not working on a reply right now.`); return; }
       if (!r.ok) { hubToast(d.detail || d.error || 'Could not change the notification.'); return; }
       notifyArmed[agent] = d.on ? d.turnId : null;
@@ -14671,14 +14678,14 @@
             // The hub never got the message: hand it back, never resend on our own.
             const input = document.getElementById(`input-${chatId}`);
             if (input && !input.value) input.value = ra.content;
-            finishReattach(chatId, withNotice(ra.partial, `⚠ The hub has no record of this message, so it is back in the input box. If you are not sure it was lost, reload the chat before sending it again.`), false);
+            finishReattach(chatId, withNotice(ra.partial, `⚠ Your Maestro has no record of this message, so it is back in the input box. If you are not sure it was lost, reload the chat before sending it again.`), false);
           } else {
-            finishReattach(chatId, withNotice(ra.partial, `⚠ ${chat.display || chat.agent} stopped without a reply (the hub may have restarted).`), false);
+            finishReattach(chatId, withNotice(ra.partial, `⚠ ${chat.display || chat.agent} stopped without a reply (your Maestro may have restarted).`), false);
           }
           return;
         }
         if (stillBusy === null && waited > REATTACH_GIVE_UP_MS) {
-          finishReattach(chatId, withNotice(ra.partial, `⚠ No reply arrived in 30 minutes and this hub cannot say whether ${chat.agent} is still working. Check the history or resend.`), false);
+          finishReattach(chatId, withNotice(ra.partial, `⚠ No reply arrived in 30 minutes and your Maestro cannot say whether ${chat.agent} is still working. Check the history or resend.`), false);
           return;
         }
         paintReattach(chatId, stillBusy === false
@@ -14846,14 +14853,14 @@
         default:
           if (ev.retry === true) {   // the hub could not take the message just now (it did not run): it stays waiting and goes again, the reason on its line meanwhile
             w.pausing = false; w.running = false;
-            w.error = String(ev.error || 'The hub could not record this message. Trying again.');
+            w.error = String(ev.error || 'Your Maestro could not record this message. Trying again.');
             qomPaint(w);
             qomRetryLater(w);
             return true;
           }
           w.ended = true; w.refused = true; w.pausing = false;
           qomForget(w.client_id, w.user); qomWait.delete(w.client_id);
-          w.error = `Not sent: ${ev.error || 'the hub refused the message.'}`;
+          w.error = `Not sent: ${ev.error || 'your Maestro refused the message.'}`;
           qomPaint(w);
           return true;
       }
@@ -15918,7 +15925,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           }
           html += '</div>';
           // ask_user with choose_model: every model the hub can use, as a drop-down (filled below, as text, not markup).
-          if (Array.isArray(q.models) && q.models.length) html += `<label class="question-model-pick" data-qi="${i}"><span>Or pick any model this hub can use</span></label>`;
+          if (Array.isArray(q.models) && q.models.length) html += `<label class="question-model-pick" data-qi="${i}"><span>Or pick any model your Maestro can use</span></label>`;
         }
 
         if (!textOnly && !checklist) html += '<div class="question-divider">or type a custom answer</div>';
@@ -21080,7 +21087,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       h += row('Car or Bluetooth check', `<button class="st-test-btn" id="st-voice-car" type="button" onclick="voiceCarCheckRun()">Car or Bluetooth check</button> <span id="st-voice-car-out" class="st-hint" style="margin:0 0 0 8px" aria-live="polite">Plays three short sounds and listens for the echo. It sets the echo guard.</span>`);
       h += row('Sound route', voiceRouteBlockHtml());
       h += row('Replies', `<label style="${CHK}"><input type="checkbox" id="st-voice-readaloud" ${p.readAloud ? 'checked' : ''} onchange="voiceSettingsSavePrefs()"> Read replies aloud</label>`);
-      h += row('Fallback', `<label style="${CHK}"><input type="checkbox" id="st-voice-fallback" ${p.deviceVoiceFallback ? 'checked' : ''} onchange="voiceSettingsSavePrefs()"> Use this device's own offline voice when the hub voice is unavailable</label><span id="st-voice-prefs-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span>`);
+      h += row('Fallback', `<label style="${CHK}"><input type="checkbox" id="st-voice-fallback" ${p.deviceVoiceFallback ? 'checked' : ''} onchange="voiceSettingsSavePrefs()"> Use this device's own offline voice when your Maestro's voice is unavailable</label><span id="st-voice-prefs-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span>`);
       if (typeof stDoorHtml === 'function') h += stDoorHtml('recordings', 'Recordings', 'Calls you took part in, saved as audio, to play or download.', "location.href='/recordings'", { hidden: !recordingsDoorShown() });   // the guard: this block also runs on its own in tests
       return h + `</div>`;
     }
@@ -25923,9 +25930,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         `My Maestro AI ${v.version || 'unknown'}`,
         `Channel: ${channel}`,
         `Commit: ${v.commit || 'unknown'}${v.commitDate ? ` (${v.commitDate})` : ''}`,
-        `Hub started: ${when(v.startedAt)}`,
+        `Maestro started: ${when(v.startedAt)}`,
         `Node.js: ${v.node || 'unknown'}`,
-        `Restart pending: ${v.restartPending == null ? 'unknown' : v.restartPending ? 'yes (code on disk is newer than the running hub)' : 'no'}`,
+        `Restart pending: ${v.restartPending == null ? 'unknown' : v.restartPending ? 'yes (code on disk is newer than the running Maestro)' : 'no'}`,
       ];
       const up = updateStatusText(u);
       if (up) lines.push(`Update: ${up}`);
@@ -26930,9 +26937,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (!el) return v;
       if (!l) { el.hidden = true; return v; }
       el.className = `hub-version ${l.kind}`;
-      el.innerHTML = `<span class="hv-text">${escapeHtml(l.text)}</span>${v.restartPending ? '<span class="hv-dot" title="Restart pending: code on disk is newer than the running hub"></span>' : ''}`;
-      el.title = v.restartPending ? 'Restart pending: code on disk is newer than the running hub. Click for details.' : `${l.title}. Click for details.`;
-      el.setAttribute('aria-label', `${l.text}${v.restartPending ? ', restart pending' : ''}: about this hub`);
+      el.innerHTML = `<span class="hv-text">${escapeHtml(l.text)}</span>${v.restartPending ? '<span class="hv-dot" title="Restart pending: code on disk is newer than the running Maestro"></span>' : ''}`;
+      el.title = v.restartPending ? 'Restart pending: code on disk is newer than the running Maestro. Click for details.' : `${l.title}. Click for details.`;
+      el.setAttribute('aria-label', `${l.text}${v.restartPending ? ', restart pending' : ''}: about your Maestro`);
       el.hidden = false;
       return v;
     }
@@ -26967,7 +26974,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const [v, u] = await Promise.all([paintVersionLabel(), aboutUpdateStatus()]);
       if (!overlay.isConnected) return;   // closed, or opened again, meanwhile
       const body = overlay.querySelector('#about-body');
-      if (!v) { body.textContent = 'Could not read the version from the hub.'; return; }
+      if (!v) { body.textContent = 'Could not read the version from your Maestro.'; return; }
       const l = versionLabel(v) || { kind: 'other' };
       const started = v.startedAt ? new Date(v.startedAt) : null;
       const row = (k, val) => `<div class="about-k">${k}</div><div class="about-v">${val}</div>`;
@@ -26979,8 +26986,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         ${row('Version', `${escapeHtml(v.version || 'unknown')} <span class="hub-version ${l.kind} about-chip">${escapeHtml(v.channel || v.branch || 'no branch')}</span>`)}
         ${row('Branch', escapeHtml(v.branch || '—'))}
         ${row('Commit', `<code>${escapeHtml(v.commit || '—')}</code>${v.commitDate ? ` · ${escapeHtml(v.commitDate)}` : ''}`)}
-        ${row('Hub started', started && !isNaN(started) ? escapeHtml(started.toLocaleString()) : '—')}
-        ${v.restartPending ? row('Restart', '<span class="about-warn"><span class="hv-dot"></span>Restart pending: code on disk is newer than the running hub</span>') : ''}
+        ${row('Maestro started', started && !isNaN(started) ? escapeHtml(started.toLocaleString()) : '—')}
+        ${v.restartPending ? row('Restart', '<span class="about-warn"><span class="hv-dot"></span>Restart pending: code on disk is newer than the running Maestro</span>') : ''}
         ${row('Node.js', escapeHtml(v.node || '—'))}
         ${up ? row('Updates', `${escapeHtml(up)}${upBtn ? ` ${upBtn}` : ''}`) : ''}
       </div>`;
