@@ -173,6 +173,7 @@ function gracefulShutdown(signal, code = 0) {
   try { require('./lib/connectors').getConnectors().shutdown(); } catch {}
   try { stopTaskQueue(); } catch {}
   try { getCompaction().flush(); } catch {}   // context readings waiting to be written (lib/memory-health reads them)
+  try { require('./lib/sdk-chat').flushFollowUps(); } catch {}   // a given follow-up reminder whose save failed is written before the exit
   process.exit(code);
 }
 
@@ -2722,7 +2723,26 @@ async function handleHttpRequest(req, res) {
       const allAgents = await getAgents();
       const isAdmin = access.isAdmin(req.hubUser);
       const visible = (name) => isAdmin || access.canAccessAgent(req.hubUser, name, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) });
-      return require('./lib/hub-events').events.subscribe(req, res, { isAdmin, visibleAgent: visible, redact: isAdmin ? null : (ev) => access.redactTeamTurn(ev), statusView: (m) => isAdmin ? m : access.statusForViewer(req.hubUser, m, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }), filter: (ev) => ev.type === 'background' ? require('./lib/background-work').backgroundEventVisible(req.hubUser, ev, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n), access }) : visible(ev.agent), eventFilter: (ev) => require('./lib/sdk-chat').researchEventVisible(ev, req.hubUser, isAdmin) });
+      // isPerson: an event that names one person (onlyPerson) goes only to that person's pages, by the rule push uses for devices. A session
+      // still owing its TOTP code, and an API token, are nobody's account: they match no account key (only 'owner' on a hub without accounts).
+      const streamUser = (req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken) || req.hubIdentKind === 'legacy' ? req.hubUser : null;
+      // Decided again for every person-scoped event, at delivery and on replay, never from what was true at connect: the sign-in must
+      // still stand (hubAuth.sessionStillValid: not signed out, revoked, expired, account gone or disabled), the account is read now
+      // (an admin demoted since is checked as a member), a member must still be allowed the event's agent in the roster as it is now,
+      // and then the person key must match. Any error is no. The legacy password identity has no revocation (its credentials are
+      // checked per request, and an open stream makes none), and a hub without accounts has no session: those keep the connect-time rule.
+      const streamSessionId = req.hubIdentKind === 'user' ? req.hubSessionId : null;
+      const personAtDelivery = (key, ev) => {
+        try {
+          if (req.hubIdentKind !== 'user') return require('./lib/push').personKeyMatches(key, streamUser, !hubAuth.hasUsers());
+          if (!streamUser || !streamSessionId || !hubAuth.sessionStillValid(streamSessionId, streamUser.id)) return false;
+          const current = hubAuth.getUser(streamUser.id);
+          if (!current || current.disabled) return false;
+          if (!access.isAdmin(current) && !(ev && ev.agent && access.canAccessAgent(current, ev.agent, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }))) return false;
+          return require('./lib/push').personKeyMatches(key, current, !hubAuth.hasUsers());
+        } catch { return false; }
+      };
+      return require('./lib/hub-events').events.subscribe(req, res, { isAdmin, isPerson: personAtDelivery, visibleAgent: visible, redact: isAdmin ? null : (ev) => access.redactTeamTurn(ev), statusView: (m) => isAdmin ? m : access.statusForViewer(req.hubUser, m, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }), filter: (ev) => ev.type === 'background' ? require('./lib/background-work').backgroundEventVisible(req.hubUser, ev, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n), access }) : visible(ev.agent), eventFilter: (ev) => require('./lib/sdk-chat').researchEventVisible(ev, req.hubUser, isAdmin) });
     }
 
     // ── Worker Routes ───────────────────────────────────────────────
@@ -4332,6 +4352,8 @@ server.listen(PORT, HOST, () => {
   catch (e) { console.error('[sched-tasks] failed to start:', e.message); }
   // Hand-offs (lib/hand-offs): a hand-off whose turn died with the restart is reported to its caller as interrupted.
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
+  // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
+  try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
   // Deep research (lib/research): a run the restart cut short is reported to its agent.
   try { require('./lib/sdk-chat').startResearch(); } catch (e) { console.error('[research] could not start:', e.message); }
   // Behaviour changes waiting for the owner: the lead is asked to review them (one task, never twice for an entry), and the weekly

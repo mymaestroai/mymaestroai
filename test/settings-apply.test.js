@@ -482,7 +482,7 @@ test('apply(): OPT-1098 follow-up reminders a day is settings.followUpDailyCap, 
   const fu = L('followups');
   const record = rec('OPT-1098');
   assert.equal(record.storedAs, 'settings.followUpDailyCap');
-  assert.deepEqual(record.anchors, [], 'no settings-page input yet: the lead changes it through the settings tool');
+  assert.deepEqual(record.anchors, [{ surface: 'desktop', selector: '#st-p5c-followUpDailyCap' }], 'the settings row (Agents and teams > More); the lead can also change it through the settings tool');
   const set = async (value) => apply.apply({ record, value, user: admin, isAdmin: true, ownSession: false, actor: { kind: 'lead', agent: 'maestro', user: admin.id, turn: 't9', why: 'asked to' }, auth });
   assert.equal(fu.dailyCap((k, d) => d), 5, 'default');
   const r = await set(3);

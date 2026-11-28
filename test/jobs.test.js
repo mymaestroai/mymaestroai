@@ -334,7 +334,7 @@ describe('run_job: hub wiring', () => {
     assert.match(src, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, ownerReport \? \{ ownerReport \} : undefined\)/);
     assert.match(src, /notify: wakeAgent,\s*isAgentActive,/);
     // hand-offs: the reply callback goes through wakeAgent's once-only guard (test/hand-off-wiring.test.js runs it)
-    assert.match(src, /reply\(chunks\.join\(''\), admitted\)/, 'the woken agent\'s reply is captured for the hand-back');
+    assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk\)/, 'the woken agent\'s reply is captured for the hand-back');
     assert.match(src, /consulted_by: coordinatorName \|\| undefined/, 'consultations carry the master');
     assert.equal((src.match(/consultedBy: consulted_by \|\| null/g) || []).length, 3, 'threaded to all three stream paths (gateway, Claude SDK, Codex CLI)');
     // member origin (test/member-origin.test.js): what a member's turn starts carries member

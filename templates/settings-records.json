@@ -32397,8 +32397,13 @@
       "scope": "install",
       "home": "Settings > Agents and teams > More",
       "storedAs": "settings.followUpDailyCap",
-      "anchors": [],
-      "facts": "Setting followUpDailyCap, default 5, integer 0..50, 0 = no reminders: lib/followups.js dailyCap/cleanDailyCap; cleaned on save lib/settings-apply.js (next to handOffWaitMinutes); read at each reminder lib/sdk-chat.js followUpNudge (no restart). No settings-page input yet (the lead changes it through the settings tool), so no anchor."
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-followUpDailyCap"
+        }
+      ],
+      "facts": "Setting followUpDailyCap, default 5, integer 0..50, 0 = no reminders: lib/followups.js dailyCap/cleanDailyCap; cleaned on save lib/settings-apply.js (next to handOffWaitMinutes); read at each reminder lib/sdk-chat.js followUpNudge (no restart). Settings row: lib/ui-settings-groups.js P5C, id st-p5c-followUpDailyCap (Agents and teams > More, Lead follow-through); the phone and Simple open the same settings page."
     },
     {
       "id": "OPT-1099",
