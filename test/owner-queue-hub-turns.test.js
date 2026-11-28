@@ -24,6 +24,7 @@ let server, sdkChat, T;
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 const until = async (fn, what, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await tick(10); } assert.fail(`timed out: ${what}`); };
 
+const acct = new Map();
 const gates = new Map();
 const starts = [];
 function gate(message) { let open; const p = new Promise(r => { open = r; }); const g = { open, p, opened: false }; gates.set(message, g); const o = g.open; g.open = () => { g.opened = true; o(); }; return g; }
@@ -49,6 +50,11 @@ async function boot() {
       const service = !!req.headers[hubAuth.SERVICE_HEADER];
       const token = !!req.headers['x-test-token'];
       const ctx = { service, person: !token && !service, userId: req.headers['x-test-user'] || null, admin: req.headers['x-test-admin'] === '1' };
+      if (req.headers['x-test-recheck'] === '1') {   // a session that is checked again: acct maps userId -> { access, admin } and can change while the message waits
+        const uid = ctx.userId;
+        ctx.recheck = () => !!(acct.get(uid) && acct.get(uid).access);
+        ctx.refresh = () => { const a = acct.get(uid); return a && a.access ? { userId: uid, admin: !!a.admin } : null; };
+      }
       await sdkChat.handleChatStream(body, res, ctx);
       if (!res.writableEnded) res.end();
     });
@@ -273,4 +279,64 @@ test('(r1-4) a member\'s interjection refusal into a team turn says task; an adm
   assert.deepStrictEqual(m.queued()[0].behind, { kind: 'task', from: null, label: null, pausable: false });
   mark(false);
   g.open(); await until(() => m.ended, 'ended'); await idle(B);
+});
+
+// ── review r2: each update to a waiting person is for the person as they are now ──
+const REC = (id, admin) => ({ 'x-test-user': id, ...(admin ? { 'x-test-admin': '1' } : {}), 'x-test-recheck': '1' });
+
+test('(r2-1) /api/chat/interject hands the asker (userId, admin) to handleInterjection, and a member\'s refusal during a team turn says task while an admin\'s says the real kind', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const at = src.indexOf("pathname === '/api/chat/interject'");
+  assert.ok(at > 0, 'route exists');
+  const route = src.slice(at, at + 1500);
+  assert.match(route, /handleInterjection\(body,\s*\{[^}]*userId:\s*\(req\.hubUser && req\.hubUser\.id\) \|\| null/);
+  assert.match(route, /handleInterjection\(body,\s*\{[^}]*admin:\s*access\.isAdmin\(req\.hubUser\)/);
+  const g = gate('team-r2a'); starts.length = 0;
+  sdkChat.startHubTurn(B, 'team-r2a', { origin: { kind: 'team_setup', for: MINE } }).catch(() => {});
+  await running('team_setup');
+  mark(true);
+  assert.strictEqual(sdkChat.handleInterjection({ agent: B, message: 'hi' }, { person: true, userId: 'u1', admin: false, service: false, accounts: true }).kind, 'task');
+  assert.strictEqual(sdkChat.handleInterjection({ agent: B, message: 'hi' }, { person: true, userId: 'u9', admin: true, service: false, accounts: true }).kind, 'team_setup');
+  mark(false);
+  g.open(); await idle(B);
+});
+
+test('(r2-2) an admin who becomes a member while waiting gets the next update redacted (team kind reads task, no from/label)', async () => {
+  const g = gate('team-r2b'); starts.length = 0;
+  acct.set('u9', { access: true, admin: true });
+  sdkChat.startHubTurn(B, 'team-r2b', { origin: { kind: 'build_team', for: MINE, from: THEIRS, label: 'secret topic' } }).catch(() => {});
+  await running('build_team');
+  const w = person(B, 'msg-r2b', { client_id: 'r2b' }, REC('u9', true));
+  await until(() => w.queued().length >= 1, 'first queued event');
+  assert.strictEqual(w.queued()[0].behind.kind, 'build_team', 'as an admin it sees the real kind');
+  acct.set('u9', { access: true, admin: false });   // demoted while waiting
+  const n = w.queued().length;
+  const other = person(B, 'msg-r2b-other', { client_id: 'r2b2' }, MEMBER);   // a second person joins: everybody is told again
+  await until(() => w.queued().length > n, 'update after the demotion');
+  const last = w.queued()[w.queued().length - 1];
+  assert.deepStrictEqual(last.behind, { kind: 'task', from: null, label: null, pausable: false });
+  assert.strictEqual(last.position, 1);
+  g.open(); await until(() => w.ended && other.ended, 'both ended'); await idle(B);
+});
+
+test('(r2-3) a waiter whose access is gone gets the 403 error, leaves the queue and gets nothing of the turn after', async () => {
+  const g = gate('team-r2c'); starts.length = 0;
+  acct.set('u1', { access: true, admin: false });
+  sdkChat.startHubTurn(B, 'team-r2c', { origin: { kind: 'job_notice', from: MINE } }).catch(() => {});
+  await running('job_notice');
+  const w = person(B, 'msg-r2c', { client_id: 'r2c' }, REC('u1', false));
+  await until(() => w.queued().length >= 1, 'first queued event');
+  assert.strictEqual(sdkChat.ownerWaitersFor(B), 1);
+  acct.set('u1', { access: false, admin: false });   // access removed while waiting
+  const other = person(B, 'msg-r2c-other', { client_id: 'r2c2' }, ADMIN);   // forces an announcement
+  await until(() => w.ended, 'the removed waiter\'s response ended');
+  const errs = w.events.filter(e => e.type === 'error');
+  assert.deepStrictEqual(errs, [{ type: 'error', error: 'You no longer have access to this agent.', status: 403 }]);
+  assert.strictEqual(w.events[w.events.length - 1].type, 'error', 'the error is the last thing it got');
+  await until(() => other.queued().length >= 1, 'the other waiter queued');
+  assert.strictEqual(sdkChat.ownerWaitersFor(B), 1, 'only the other person still waits');
+  const count = w.events.length;
+  g.open(); await until(() => other.ended, 'other ended'); await idle(B);
+  assert.strictEqual(w.events.length, count, 'nothing more was sent to the removed waiter');
+  assert.ok(!startedMessages().includes('msg-r2c'), 'its message never ran');
 });
