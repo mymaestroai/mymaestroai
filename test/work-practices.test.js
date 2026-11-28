@@ -60,7 +60,7 @@ test('both are manifest entries (thirteen in all) and the prompt builders add th
   for (const c of m.changes) for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(typeof c[k] === 'string' && c[k].length > 5, `${c.id}.${k}`);
   const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
   assert.strictEqual((sdk.match(/\(await askLeadTextFor\(agentName\)\) \+ \(await workPracticesTextFor\(agentName\)\)/g) || []).length, 3, 'gateway, SDK and Codex');
-  assert.match(sdk, /const checkIns = bc\.isOn\('work-check-ins'\), suggestions = bc\.isOn\('work-suggestions'\), handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);\n\s+const followThrough = bc\.isOn\('lead-follow-through'\);\n\s+if \(!checkIns && !suggestions && !handOffs && !ownCode && !parallel && !followThrough\) return '';/);
+  assert.match(sdk, /const checkIns = bc\.isOn\('work-check-ins'\), suggestions = bc\.isOn\('work-suggestions'\), handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);\n\s+const followThrough = bc\.isOn\('lead-follow-through'\) && !handOffOfTurn\(agentName\);\n\s+if \(!checkIns && !suggestions && !handOffs && !ownCode && !parallel && !followThrough\) return '';/);
   assert.match(sdk, /async function workPracticesTextFor\(agentName\) \{[\s\S]*?if \(temporalWorkers\.isVirtual\(agentName\)\) return '';/);
 });
 
@@ -160,7 +160,7 @@ test('lead-follow-through: the word count, the manifest entry and the settings r
   assert.match(r.risk, /about 220 more words/);
   assert.deepStrictEqual(r.labels, [m.title]);
   const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
-  assert.doesNotMatch(sdk, /followThrough = [^;\n]*handOffOfTurn/, 'not dropped in a hand-off turn');
+  assert.match(sdk, /const followThrough = bc\.isOn\('lead-follow-through'\) && !handOffOfTurn\(agentName\);/, 'not given in a hand-off turn (the lead\'s report turn is not one)');
 });
 
 test('parallel-work: the word counts in the manifest and the settings record match the text', () => {

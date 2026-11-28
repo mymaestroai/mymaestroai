@@ -275,8 +275,10 @@ describe('run_job: tool surface and prompt', () => {
     const calls = [];
     const z = { string: () => ({ describe(d) { calls.push(['string', d]); return this; }, optional() { calls.push(['opt']); return this; } }), number: () => ({ describe(d) { calls.push(['number', d]); return this; }, optional() { calls.push(['opt']); return this; } }) };
     const shape = zodShape(TOOL_SPECS[0], z);
-    assert.deepEqual(Object.keys(shape), ['name', 'command', 'cwd', 'report_to', 'timeout_minutes', 'report_to_owner']);
-    assert.equal(calls.filter(c => c[0] === 'opt').length, 4);
+    // report_to_owner is advertised only while lead-follow-through is on (the test run has it off); test/followups.test.js covers it on
+    assert.deepEqual(Object.keys(shape), ['name', 'command', 'cwd', 'report_to', 'timeout_minutes']);
+    assert.equal(calls.filter(c => c[0] === 'opt').length, 3);
+    assert.equal(rj.properties.report_to_owner, undefined);
   });
 
   it('runTool returns JSON on success and a plain error line on failure', async () => {
@@ -325,10 +327,10 @@ describe('run_job: hub wiring', () => {
   });
   it('the wake-up is a real saved turn for the notified agent, and the runner starts with the server', () => {
     // hand-offs: a wake-up that is part of a hand-off runs at consult depth (test/hand-off-wiring.test.js)
-    assert.match(src, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink\)/);
+    assert.match(src, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, ownerReport \? \{ ownerReport \} : undefined\)/);
     assert.match(src, /notify: wakeAgent,\s*isAgentActive,/);
     // hand-offs: the reply callback goes through wakeAgent's once-only guard (test/hand-off-wiring.test.js runs it)
-    assert.match(src, /reply\(chunks\.join\(''\)\)/, 'the woken agent\'s reply is captured for the hand-back');
+    assert.match(src, /reply\(chunks\.join\(''\), admitted\)/, 'the woken agent\'s reply is captured for the hand-back');
     assert.match(src, /consulted_by: coordinatorName \|\| undefined/, 'consultations carry the master');
     assert.equal((src.match(/consultedBy: consulted_by \|\| null/g) || []).length, 3, 'threaded to all three stream paths (gateway, Claude SDK, Codex CLI)');
     // member origin (test/member-origin.test.js): what a member's turn starts carries member

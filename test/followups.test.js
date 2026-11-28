@@ -405,9 +405,27 @@ test('report_to_owner at call time: a turn the owner typed and a member\'s own t
   // no accounts on this install: the person is 'owner'
   r = await inTurn('zz_lead', { owner_turn: true }, { accounts: false, admin: true, person: true }, ask('zz_lead'));
   assert.deepEqual(r, { ok: true, personKey: 'owner' });
-  // a member typing to their own agent
-  r = await inTurn('zz_studio', {}, { userId: 'u-member', admin: false, accounts: true, person: true }, ask('zz_studio'));
+  // a member typing to their own agent (server.js sets member_turn from a signed-in member's browser session)
+  r = await inTurn('zz_studio', { member_turn: true }, { userId: 'u-member', admin: false, accounts: true, person: true }, ask('zz_studio'));
   assert.deepEqual(r, { ok: true, personKey: 'u-member' });
+  // a person key alone is not proof: an API token's turn has a user id and no owner_turn / member_turn
+  r = await inTurn('zz_studio', {}, { userId: 'u-member', admin: false, accounts: true }, ask('zz_studio'));
+  assert.equal(r.ok, false, 'a member token: no member_turn');
+  r = await inTurn('zz_lead', {}, { userId: 'u-admin', admin: true, accounts: true }, ask('zz_lead'));
+  assert.equal(r.ok, false, 'an admin token: owner_turn false');
+  r = await inTurn('zz_lead', { owner_turn: false }, { userId: 'u-admin', admin: true, accounts: true, person: true }, ask('zz_lead'));
+  assert.equal(r.ok, false);
+  // member_turn from the hub service identity, a comms bridge (origin kind comms), an admin account or no accounts is not honoured
+  r = await inTurn('zz_studio', { member_turn: true }, { userId: 'u-member', service: true, accounts: true }, ask('zz_studio'));
+  assert.equal(r.ok, false, 'the hub service identity');
+  r = await inTurn('zz_studio', { member_turn: true, origin: { kind: 'comms', from: 'telegram' } }, { userId: 'u-member', accounts: true }, ask('zz_studio'));
+  assert.equal(r.ok, false, 'a comms bridge');
+  r = await inTurn('zz_studio', { member_turn: true }, { userId: 'u-member', accounts: false }, ask('zz_studio'));
+  assert.equal(r.ok, false, 'no accounts: only owner_turn counts');
+  r = await inTurn('zz_studio', { member_turn: true }, { userId: 'u-admin', admin: true, accounts: true }, ask('zz_studio'));
+  assert.equal(r.ok, false, 'an admin is the owner_turn case, not a member');
+  // the signal ends with the turn
+  assert.equal(X.ownerReportFor('zz_studio', 0).ok, false);
   // not typed by a person
   const refused = async (body, ctx, agent = 'zz_lead') => { const x = await inTurn(agent, body, ctx, ask(agent)); assert.equal(x.ok, false, JSON.stringify(body)); assert.match(x.why, /^Not a turn the person typed$/); };
   await refused({ origin: { kind: 'schedule', by: 'hub', taskId: 't1' } });
@@ -457,8 +475,8 @@ test('a report the person asked for: origin.forOwner is "requested", the turn is
   const rec = recordForOwnerEvents();
   const seen = await wake('zz_lead', { kind: 'hand_off_report', from: 'zz_worker', handOffReport: 'ho-00001111', label: 'Hand-off finished: Quarterly report', reportToOwner: true, ownerPersonKey: 'u-admin' });
   rec.stop();
-  assert.equal(seen.origin.forOwner, 'requested');
-  assert.equal(seen.origin.forOwnerWhy, 'Task finished: Quarterly report');
+  assert.equal('forOwner' in seen.origin, false, 'the decision is private to the process: nothing in the origin');
+  assert.equal('forOwnerWhy' in seen.origin, false);
   assert.equal(seen.origin.kind, 'hand_off_report');
   assert.ok(seen.mark, 'forOwnerMarks has the turn');
   assert.equal(seen.mark.turnId, seen.turnId);
@@ -466,6 +484,7 @@ test('a report the person asked for: origin.forOwner is "requested", the turn is
   const ev = rec.events.find((e) => e.turnId === seen.turnId);
   assert.ok(ev, 'the for_owner hub event was published');
   assert.equal(ev.requested, true);
+  assert.equal(ev.onlyPerson, 'u-admin', 'the notice is for the person who asked');
   assert.equal(ev.agent, 'zz_lead');
   assert.equal(ev.reason, 'Task finished: Quarterly report');
   assert.equal(ev.asks, undefined);
@@ -513,14 +532,15 @@ test('a job notice the person asked for is marked the same way: "Job finished: <
   const rec = recordForOwnerEvents();
   const seen = await wake('zz_lead', { kind: 'job_notice', jobId: 'j-1', jobName: 'nightly build', reportToOwner: true, ownerPersonKey: 'u-admin' }, '[Job finished] Job "nightly build"');
   rec.stop();
-  assert.equal(seen.origin.forOwner, 'requested');
-  assert.equal(seen.origin.forOwnerWhy, 'Job finished: nightly build');
+  assert.equal('forOwner' in seen.origin, false);
   assert.equal(seen.mark.turnId, seen.turnId);
+  assert.equal(seen.mark.reason, 'Job finished: nightly build');
   const ev = rec.events.find((e) => e.turnId === seen.turnId);
-  assert.ok(ev && ev.requested === true && ev.reason === 'Job finished: nightly build');
+  assert.ok(ev && ev.requested === true && ev.reason === 'Job finished: nightly build' && ev.onlyPerson === 'u-admin');
   // the job report to a master agent is marked too (that turn carries the result to the person)
   const rep = await wake('zz_lead', { kind: 'job_report', jobId: 'j-1', jobName: 'nightly build', from: 'zz_worker', reportToOwner: true }, '[Job report]');
-  assert.equal(rep.origin.forOwnerWhy, 'Job finished: nightly build');
+  assert.equal(rep.mark.reason, 'Job finished: nightly build');
+  assert.equal(rep.mark.turnId, rep.turnId);
 });
 
 test('off, or no flag: no forOwner on the origin and no mark (exactly today\'s behaviour)', async () => {
@@ -540,14 +560,40 @@ test('off, or no flag: no forOwner on the origin and no mark (exactly today\'s b
   assert.ok(!seen.mark || seen.mark.turnId !== seen.turnId, 'no mark for this turn');
   assert.equal(rec.events.filter((e) => e.turnId === seen.turnId).length, 0);
   flag = true;
-  // an origin.forOwner a request body carries is dropped before it gets anywhere (origin is a hub-only field)
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8'), /const HUB_ONLY_CHAT_FIELDS = \[[^\]]*'origin'/);
+  // an origin.forOwner a request body carries is dropped before it gets anywhere (origin is a hub-only field; the hub service
+  // identity keeps its origin, so server.js removes the two fields from it)
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(server, /const HUB_ONLY_CHAT_FIELDS = \[[^\]]*'origin'/);
+  assert.match(server, /delete body\.origin\.forOwner; delete body\.origin\.forOwnerWhy;[^\n]*\n\s+if \(!body \|\| typeof body !== 'object' \|\| req\.hubService\) return body;/);
+});
+
+test('no notice from a request body: a chat request whose origin carries forOwner "requested" (as the hub service identity would send it) is NOT marked', async () => {
+  flag = true;
+  const rec = recordForOwnerEvents();
+  let seen = null;
+  setTestStreamer(async ({ agent: a, res }) => {
+    res.writeHead(200, {});
+    const t = turnRegistry.get(a);
+    seen = { turnId: t && t.turnId, origin: t && t.origin, mark: forOwnerMarks.get(a) || null };
+    res.write('data: [DONE]\n\n'); res.end();
+  });
+  const sink = { writableEnded: false, destroyed: false, writeHead() {}, write() {}, end() { this.writableEnded = true; }, on() {}, once() {}, setHeader() {}, flushHeaders() {} };
+  try {
+    await sdkChat.handleChatStream({ agent: 'zz_lead', message: 'go', origin: { kind: 'task', from: 'hub', forOwner: 'requested', forOwnerWhy: 'Forged notice' } }, sink, { service: true, userId: null, accounts: true });
+  } finally { setTestStreamer(null); rec.stop(); }
+  assert.ok(seen, 'the turn ran');
+  assert.equal('forOwner' in seen.origin, false, 'dropped from the origin at the top of handleChatStream');
+  assert.equal('forOwnerWhy' in seen.origin, false);
+  assert.ok(!seen.mark || seen.mark.turnId !== seen.turnId, 'not marked');
+  assert.equal(rec.events.filter((e) => e.turnId === seen.turnId).length, 0, 'no for_owner event');
+  // and a ctx the HTTP routes build never holds ownerReport: server.js does not mention it
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8'), /ownerReport/);
 });
 
 test('the report of a hand-off is wired in getHandOffRunner: the flag goes through deliver, onEnded is passed, the reply callback runs the reminder', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   const factory = src.slice(src.indexOf('function getHandOffRunner() {'), src.indexOf("voiceCall.registerProducer('hand_off'"));
-  assert.match(factory, /\.\.\.\(meta\.reportToOwner === true \? \{ reportToOwner: true \} : \{\}\)/);
+  assert.match(factory, /\.\.\.\(meta\.reportToOwner === true \? \{ reportToOwner: true, ownerPersonKey: meta\.ownerPersonKey \|\| null \} : \{\}\)/);
   assert.match(factory, /onEnded: \(r\) => \{ if \(r && r\.state === 'cancelled'\) followUpNudge\(r\); \}/);
 });
 
@@ -815,4 +861,128 @@ test('the follow-up list and its hand-off hook leave a hub with the change off e
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /function followUpsOffered\(agentName, depth = 0\) \{\n  try \{\n    if \(depth !== 0\) return false;\n    if \(!require\('\.\/behaviour-changes'\)\.isOn\('lead-follow-through'\)\) return false;/);
   assert.match(src, /if \(meta && require\('\.\/behaviour-changes'\)\.isOn\('lead-follow-through'\)\) \{/);
+});
+
+// ── review r1 fixes ────────────────────────────────────────────────────────────────────────────────
+
+test('the requested push goes only to the person who asked (onlyPerson), among the devices that already pass; without it, as before', async () => {
+  const mk = () => {
+    const sent = [];
+    const { createPush } = L('push');
+    const push = createPush({
+      dir: tmpDir(), now: () => 1_000_000, log: () => {},
+      ownerOf: () => null, displayName: (a) => a,
+      webpush: { generateVAPIDKeys: () => ({ publicKey: 'PUBKEY', privateKey: 'PRIVKEY' }) },
+      sender: async (sub, body) => { sent.push({ endpoint: sub.endpoint, ...JSON.parse(body) }); },
+    });
+    push.subscribe({ endpoint: 'https://push.example.test/send/a', keys: { p256dh: 'BPkeyA', auth: 'authA' } }, null, { id: 'u_admin', role: 'admin' });
+    push.subscribe({ endpoint: 'https://push.example.test/send/b', keys: { p256dh: 'BPkeyB', auth: 'authB' } }, null, { id: 'u_admin2', role: 'admin' });
+    return { push, sent };
+  };
+  const ev = (over) => ({ type: 'for_owner', agent: 'zz_lead', reason: 'Task finished: X', turnId: 't-' + Math.random(), requested: true, ...over });
+  let r = mk();
+  r.push.onEvent(ev({ onlyPerson: 'u_admin2' })); await flush();
+  assert.deepEqual(r.sent.map((s) => s.endpoint), ['https://push.example.test/send/b'], 'only the requester\'s device');
+  r = mk();
+  r.push.onEvent(ev({})); await flush();
+  assert.equal(r.sent.length, 2, 'no onlyPerson: both followers, as today');
+  r = mk();
+  r.push.onEvent(ev({ onlyPerson: 'u_nobody' })); await flush();
+  assert.equal(r.sent.length, 0, 'a person with no device gets nothing, and nobody else does');
+  // onlyPerson is read for the requested kind only: an ordinary for_owner mark keeps going to every follower
+  r = mk();
+  r.push.onEvent(ev({ requested: undefined, onlyPerson: 'u_admin2' })); await flush();
+  assert.equal(r.sent.length, 2);
+  // the mark itself: the event carries onlyPerson only for a requested mark with a person, and a model's tool arguments cannot set it
+  const { handleForOwner } = sdkChat.__forOwner;
+  const events = recordForOwnerEvents();
+  setTestStreamer(async ({ agent: a, res }) => {
+    res.writeHead(200, {});
+    handleForOwner(a, { reason: 'r', requested: true, onlyPerson: 'u_evil' }, null, true);
+    res.write('data: [DONE]\n\n'); res.end();
+  });
+  await X.wakeAgent('zz_lead', 'x', null, { kind: 'job_notice', jobId: 'j-9', jobName: 'n' });
+  await flush(); setTestStreamer(null); events.stop();
+  assert.equal(events.events.length, 1);
+  assert.equal('onlyPerson' in events.events[0], false, 'not from the arguments of a tool call');
+});
+
+test('report_to_owner is advertised only while lead-follow-through is on: hand_off and run_job, gateway schema and zod shape', () => {
+  const zod = () => { const mkT = () => ({ describe() { return this; }, optional() { return this; } }); return { string: mkT, number: mkT }; };
+  const hs = handOffTools.TOOL_SPECS.find((t) => t.name === 'hand_off');
+  const js = jobsLib.TOOL_SPECS.find((t) => t.name === 'run_job');
+  const real = bc.isOn;
+  try {
+    bc.isOn = (id) => (id === 'lead-follow-through' ? false : real(id));
+    for (const [lib, spec] of [[handOffTools, hs], [jobsLib, js]]) {
+      assert.equal('report_to_owner' in lib.jsonSchema(spec).properties, false, `${spec.name}: gateway schema, off`);
+      assert.equal('report_to_owner' in lib.zodShape(spec, zod()), false, `${spec.name}: zod shape, off`);
+      assert.ok(!lib.jsonSchema(spec).required.includes('report_to_owner'));
+    }
+    assert.deepEqual(Object.keys(handOffTools.jsonSchema(hs).properties), ['agent', 'topic', 'brief']);
+    bc.isOn = (id) => (id === 'lead-follow-through' ? true : real(id));
+    for (const [lib, spec] of [[handOffTools, hs], [jobsLib, js]]) {
+      const p = lib.jsonSchema(spec).properties.report_to_owner;
+      assert.ok(p && /hear when it is done/.test(p.description), `${spec.name}: gateway schema, on`);
+      assert.ok('report_to_owner' in lib.zodShape(spec, zod()), `${spec.name}: zod shape, on`);
+      assert.ok(!lib.jsonSchema(spec).required.includes('report_to_owner'));
+    }
+  } finally { bc.isOn = real; }
+  // the handler's own refusal stays while off
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'hand-off-tools.js'), 'utf8'), /honour = !!\(owner && owner\.ok === true\)/);
+});
+
+test('FOLLOWING THROUGH is not given in a turn working on a hand-off for another agent; the lead\'s report turn still gets it', async () => {
+  flag = true;
+  const text = async (agent, body, ctx) => inTurn(agent, body, ctx, () => X.workPracticesTextFor(agent));
+  assert.match(await text('zz_lead', {}, { userId: 'u-admin', admin: true, accounts: true, person: true }), /FOLLOWING THROUGH/);
+  assert.match(await text('zz_lead', { origin: { kind: 'hand_off_report', from: 'zz_worker', handOffReport: 'ho-0000abcd' } }), /FOLLOWING THROUGH/, 'the report turn is not a hand-off turn');
+  // a turn of a hand-off (handOffTurnAgents is set where the turn is admitted, from the hub-only origin.handOff)
+  X.handOffTurnAgents.set('zz_lead', 'ho-0000abcd');
+  try { assert.doesNotMatch(await X.workPracticesTextFor('zz_lead'), /FOLLOWING THROUGH/); } finally { X.handOffTurnAgents.delete('zz_lead'); }
+  assert.match(await X.workPracticesTextFor('zz_lead'), /FOLLOWING THROUGH/);
+});
+
+test('the reminder runs only after a report turn that ended normally: an errored or refused report turn starts none', async () => {
+  flag = true;
+  const rig = reminderRig();
+  const turns = [];
+  const mkRecord = (id) => runner.items.set(id, { id, caller: rig.lead, target: 'zz_worker', topic: 'T ' + id, state: 'done', turns: 1, notes: [], report: { kind: 'finished', state: 'delivering' } });
+  // an error inside the turn: wakeAgent's reply callback gets ''
+  mkRecord('ho-0000fa11');
+  setTestStreamer(async ({ agent, message }) => { turns.push({ agent, message }); throw new Error('provider down'); });
+  try { await X.wakeAgent(rig.lead, '[Hand-off finished] "T"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: 'ho-0000fa11' }); } catch {}
+  await flush(); await flush();
+  assert.equal(turns.length, 1, 'the report turn only: no reminder after an errored turn');
+  // a refusal of the turn (not admitted)
+  mkRecord('ho-0000fa12');
+  setTestStreamer(async ({ agent, res, message }) => { turns.push({ agent, message }); res.writeHead(503, {}); res.end(); });
+  try { await X.wakeAgent(rig.lead, '[Hand-off finished] "T2"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: 'ho-0000fa12' }); } catch {}
+  await flush(); await flush();
+  assert.equal(turns.length, 2, 'no reminder after a refused turn');
+  // the same record, a normal turn: the reminder comes (nothing was marked nudged by the failed ones)
+  mkRecord('ho-0000fa13');
+  setTestStreamer(async ({ agent, res, message }) => { turns.push({ agent, message }); res.writeHead(200, {}); res.write('data: [DONE]\n\n'); res.end(); });
+  await X.wakeAgent(rig.lead, '[Hand-off finished] "T3"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: 'ho-0000fa13' });
+  await flush(); await flush();
+  assert.equal(turns.length, 4, 'a normal report turn: its reminder follows');
+  assert.match(turns[3].message, /^\[Follow-up list: started by the hub/);
+  setTestStreamer(null);
+});
+
+test('jobs.setOwnerReport is registered at module level, so getJobRunner keeps its original first lines', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const i = src.indexOf('function getJobRunner() {');
+  assert.match(src.slice(i, i + 200), /voiceCall,/);
+  assert.doesNotMatch(src.slice(i, i + 400), /setOwnerReport/);
+  assert.match(src, /\njobs\.setOwnerReport\(\(agent\) => ownerReportFor\(agent, 0\)\);\n/);
+});
+
+test('server.js marks a member\'s own typed message (member_turn) on both chat routes with the owner_turn conditions, and the waiting-message release recomputes it', () => {
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const cond = "req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService";
+  assert.equal(server.split(`body.member_turn = ${cond} && !!req.hubUser && !access.isAdmin(req.hubUser);`).length - 1, 2);
+  // (not in HUB_ONLY_CHAT_FIELDS: every route assigns it from the session, so a body's own value never survives)
+  assert.match(server, /const memberTurnNow = \(\) => \{ const u = freshUser\(\); return sessionIsUser && !!u && !u\.disabled && !access\.isAdmin\(u\); \};/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8'), /body = \{ \.\.\.w\.body, owner_turn: ot, member_turn: mt \};/);
 });

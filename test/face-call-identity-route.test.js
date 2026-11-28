@@ -142,7 +142,7 @@ describe('expect_user passes through the chat field filter', () => {
     assert.strictEqual(lists.length, 2);
     for (const l of lists) assert.ok(!/expect_user/.test(l), l);
     const strip = source.slice(source.indexOf('function stripHubOnlyChatFields'), source.indexOf('\n}\n', source.indexOf('function stripHubOnlyChatFields')) + 2);
-    const sandbox = { HUB_ONLY_CHAT_FIELDS: ['image_files', 'consulted_by', 'origin', 'owner_turn'], ADMIN_ONLY_CHAT_FIELDS: ['override', 'ephemeral', 'tiger_team', 'consultation_depth'], access: { isAdmin: () => false } };
+    const sandbox = { HUB_ONLY_CHAT_FIELDS: ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn'], ADMIN_ONLY_CHAT_FIELDS: ['override', 'ephemeral', 'tiger_team', 'consultation_depth'], access: { isAdmin: () => false } };
     vm.createContext(sandbox);
     vm.runInContext(strip + '\nthis.f = stripHubOnlyChatFields;', sandbox);
     const out = sandbox.f({ agent: 'a', message: 'm', expect_user: 'sam', owner_turn: true, override: true }, { hubService: false, hubUser: { id: 'u1', role: 'member' } });

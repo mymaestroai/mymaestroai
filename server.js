@@ -326,9 +326,10 @@ let serverReady = false;
 // Chat body fields the hub sets for its own loopback turns (consults, workers, bridges). A browser or a token may not
 // set them: image_files reads any image on the host, consulted_by/origin forge provenance, override skips the kill
 // switch, ephemeral hides a turn from the transcript (review F08/F35).
-const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn'];
+const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn'];   // member_turn: lead-follow-through, set from the session only
 const ADMIN_ONLY_CHAT_FIELDS = ['override', 'ephemeral', 'tiger_team', 'consultation_depth'];
 function stripHubOnlyChatFields(body, req) {
+  if (body && typeof body === 'object' && body.origin && typeof body.origin === 'object') { delete body.origin.forOwner; delete body.origin.forOwnerWhy; }   // lead-follow-through: never from a request, the hub service included
   if (!body || typeof body !== 'object' || req.hubService) return body;
   for (const k of HUB_ONLY_CHAT_FIELDS) delete body[k];
   if (!access.isAdmin(req.hubUser)) for (const k of ADMIN_ONLY_CHAT_FIELDS) delete body[k];
@@ -1873,6 +1874,8 @@ async function handleHttpRequest(req, res) {
       const body = stripHubOnlyChatFields(JSON.parse(await readBody(req)), req);
       // The owner's own message (same test as /api/chat below): lets connector_access be offered in this turn.
       if (body && typeof body === 'object') body.owner_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser);
+      // A member's own typed message (lead-follow-through: report_to_owner): the same test with a member in place of the admin.
+      if (body && typeof body === 'object') body.member_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && !!req.hubUser && !access.isAdmin(req.hubUser);
       // Identity comes only from the authenticated session (req.hubUser), never from the body.
       // A waiting message (queue_behind_consult) checks access again when it is released (lib/sdk-chat pumpOwnerWaiters): the person's
       // account must still exist, not be disabled, and still may use this agent (the same test as the AGENT_BODY rule above).
@@ -1891,9 +1894,10 @@ async function handleHttpRequest(req, res) {
         return !!agentName && access.canAccessAgent(u, agentName, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) });
       };
       const ownerTurnNow = () => { const u = freshUser(); return sessionIsUser && !!u && !u.disabled && access.isAdmin(u); };
+      const memberTurnNow = () => { const u = freshUser(); return sessionIsUser && !!u && !u.disabled && !access.isAdmin(u); };
       // At release the whole context is rebuilt from the account as it is then (an admin demoted meanwhile runs as a member).
       const refresh = () => (askedUserId ? { userId: askedUserId, accounts: hubAuth.hasUsers(), admin: access.isAdmin(freshUser()) } : {});
-      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, recheck, ownerTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
+      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
     }
 
     // Owner takeover: the person's message is waiting behind another agent's consultation of this agent; pause that consultation now.
@@ -1907,6 +1911,8 @@ async function handleHttpRequest(req, res) {
       const body = stripHubOnlyChatFields(JSON.parse(await readBody(req)), req);
       // The owner's own message: a signed-in admin's browser session (never an API token, the hub itself or legacy credentials).
       if (body && typeof body === 'object') body.owner_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser);
+      // A member's own typed message (lead-follow-through: report_to_owner): the same test with a member in place of the admin.
+      if (body && typeof body === 'object') body.member_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && !!req.hubUser && !access.isAdmin(req.hubUser);
       // Same trusted identity as the stream route (never from the body), so the voice call match works here too.
       return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser) });
     }
