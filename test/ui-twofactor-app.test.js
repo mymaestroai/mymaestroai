@@ -124,11 +124,17 @@ test('Simple mode does not hide the reminder bar on either page', () => {
   // it is not a class Simple hides
   const bar = fnSource(app, 'paintTwoFactorReminder') + fnSource(mobile, 'paintTwoFactorReminder');
   assert.ok(!/system-notice|auto-notice|className = '[^']*notice/.test(bar));
-  assert.ok(!/#mm-2fa-reminder[^{]*\{[^}]*display:\s*none/.test(index + mobileHtml));
+  // the only rules that may hide it are scoped to an open Settings (html.mm-settings-open) or the phone settings frame
+  // (html.mm-settings-only), where Settings already says the same thing; never Simple mode
+  const hides = (index + mobileHtml).match(/[^{}]*#mm-2fa-reminder[^{]*\{[^}]*display:\s*none[^}]*\}/g) || [];
+  for (const rule of hides) {
+    const selectors = rule.slice(0, rule.indexOf('{')).split(',').map(x => x.trim()).filter(Boolean);
+    assert.ok(selectors.every(x => /^html\.mm-settings-(open|only) #mm-2fa-reminder$/.test(x)), `only a Settings-scoped rule hides the bar: ${rule.trim()}`);
+  }
 });
 
-test('sw.js is bumped to hub-mobile-v128', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v128';/);
+test('sw.js is bumped to hub-mobile-v129', () => {
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v129';/);
 });
 
 test('app.js and mobile.js decide the skip with hubTwoFactor.skipOutcome, ask for the password and send it when given', () => {
