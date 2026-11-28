@@ -140,6 +140,28 @@ test('a member with a redactor: the frame is the redacted one, without onlyPerso
   assert.ok(forOwner(rr.out).length >= 1 && forOwner(rr.out).every(x => x.reason === 'REDACTED' && !('onlyPerson' in x)));
 });
 
+test('isPerson gets the event; a session revoked after connect gets nothing live and nothing on replay', () => {
+  const hub = createHubEvents();
+  const seen = [];
+  let stands = true;
+  const mine = fakeClient();
+  hub.subscribe(mine.req, mine.res, { isAdmin: false, filter: () => true, visibleAgent: () => true, isPerson: (k, ev) => { seen.push([k, ev && ev.agent, ev && ev.turnId]); return stands && k === 'u-1'; } });
+  hub.publish('for_owner', REQ);
+  assert.deepEqual(seen[0], ['u-1', 'zz', 't1'], 'the key and the event');
+  assert.equal(forOwner(mine.out).length, 1);
+  stands = false;   // signed out / revoked / disabled / access removed after connect
+  hub.publish('for_owner', { ...REQ, turnId: 't2' });
+  assert.equal(forOwner(mine.out).length, 1, 'nothing more live');
+  assert.equal(hub.clientCount(), 1, 'the connection itself stays (only the person-scoped notice is withheld)');
+  const again = fakeClient({}, '/api/events?since=0');
+  hub.subscribe(again.req, again.res, { isAdmin: false, filter: () => true, visibleAgent: () => true, isPerson: () => stands });
+  assert.equal(forOwner(again.out).length, 0, 'replay: same decision');
+  // a one-argument isPerson keeps working
+  const one = fakeClient(); hub.subscribe(one.req, one.res, { isAdmin: false, filter: () => true, isPerson: (k) => k === 'u-1' });
+  hub.publish('for_owner', { ...REQ, turnId: 't3' });
+  assert.equal(forOwner(one.out).length, 1);
+});
+
 test('personKeyMatches: one rule for pages and push', () => {
   // no accounts: owner is the one person: no user, or the legacy password identity
   assert.equal(personKeyMatches('owner', null, true), true);
@@ -167,7 +189,15 @@ test('source pins: /api/events passes isPerson from personKeyMatches; push uses 
   const i = server.indexOf("pathname === '/api/events' && req.method === 'GET'");
   assert.ok(i > 0);
   const route = server.slice(i, i + 4000);
-  assert.match(route, /isPerson: \(key\) => require\('\.\/lib\/push'\)\.personKeyMatches\(key, streamUser, !hubAuth\.hasUsers\(\)\)/);
+  assert.match(route, /isPerson: personAtDelivery,/);
+  const pd = route.slice(route.indexOf('const personAtDelivery'), route.indexOf('return require(\'./lib/hub-events\').events.subscribe(req, res, {'));
+  assert.match(pd, /\(key, ev\) =>/, 'the event is passed in');
+  assert.match(pd, /hubAuth\.sessionStillValid\(streamSessionId, streamUser\.id\)/, 'the sign-in is re-resolved at delivery');
+  assert.match(pd, /hubAuth\.getUser\(streamUser\.id\)/, 'the account is read now');
+  assert.match(pd, /current\.disabled/);
+  assert.match(pd, /access\.canAccessAgent\(current, ev\.agent, \{ agents: require\('\.\/lib\/agents'\)\.getAgentsSync\(\)/, 'the roster as it is now');
+  assert.match(pd, /personKeyMatches\(key, current, !hubAuth\.hasUsers\(\)\)/);
+  assert.match(pd, /catch \{ return false; \}/, 'any error is no');
   assert.match(route, /const streamUser = .*!req\.hubPendingTotp.*!req\.hubToken/);
   assert.match(route, /if \(req\.hubService\) return require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res\);/, 'the service branch is unchanged');
   const push = fs.readFileSync(path.join(ROOT, 'lib/push.js'), 'utf8');

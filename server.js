@@ -2725,7 +2725,23 @@ async function handleHttpRequest(req, res) {
       // isPerson: an event that names one person (onlyPerson) goes only to that person's pages, by the rule push uses for devices. A session
       // still owing its TOTP code, and an API token, are nobody's account: they match no account key (only 'owner' on a hub without accounts).
       const streamUser = (req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken) || req.hubIdentKind === 'legacy' ? req.hubUser : null;
-      return require('./lib/hub-events').events.subscribe(req, res, { isAdmin, isPerson: (key) => require('./lib/push').personKeyMatches(key, streamUser, !hubAuth.hasUsers()), visibleAgent: visible, redact: isAdmin ? null : (ev) => access.redactTeamTurn(ev), statusView: (m) => isAdmin ? m : access.statusForViewer(req.hubUser, m, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }), filter: (ev) => ev.type === 'background' ? require('./lib/background-work').backgroundEventVisible(req.hubUser, ev, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n), access }) : visible(ev.agent), eventFilter: (ev) => require('./lib/sdk-chat').researchEventVisible(ev, req.hubUser, isAdmin) });
+      // Decided again for every person-scoped event, at delivery and on replay, never from what was true at connect: the sign-in must
+      // still stand (hubAuth.sessionStillValid: not signed out, revoked, expired, account gone or disabled), the account is read now
+      // (an admin demoted since is checked as a member), a member must still be allowed the event's agent in the roster as it is now,
+      // and then the person key must match. Any error is no. The legacy password identity has no revocation (its credentials are
+      // checked per request, and an open stream makes none), and a hub without accounts has no session: those keep the connect-time rule.
+      const streamSessionId = req.hubIdentKind === 'user' ? req.hubSessionId : null;
+      const personAtDelivery = (key, ev) => {
+        try {
+          if (req.hubIdentKind !== 'user') return require('./lib/push').personKeyMatches(key, streamUser, !hubAuth.hasUsers());
+          if (!streamUser || !streamSessionId || !hubAuth.sessionStillValid(streamSessionId, streamUser.id)) return false;
+          const current = hubAuth.getUser(streamUser.id);
+          if (!current || current.disabled) return false;
+          if (!access.isAdmin(current) && !(ev && ev.agent && access.canAccessAgent(current, ev.agent, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }))) return false;
+          return require('./lib/push').personKeyMatches(key, current, !hubAuth.hasUsers());
+        } catch { return false; }
+      };
+      return require('./lib/hub-events').events.subscribe(req, res, { isAdmin, isPerson: personAtDelivery, visibleAgent: visible, redact: isAdmin ? null : (ev) => access.redactTeamTurn(ev), statusView: (m) => isAdmin ? m : access.statusForViewer(req.hubUser, m, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }), filter: (ev) => ev.type === 'background' ? require('./lib/background-work').backgroundEventVisible(req.hubUser, ev, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n), access }) : visible(ev.agent), eventFilter: (ev) => require('./lib/sdk-chat').researchEventVisible(ev, req.hubUser, isAdmin) });
     }
 
     // ── Worker Routes ───────────────────────────────────────────────
