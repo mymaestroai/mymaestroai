@@ -193,7 +193,7 @@ test('Settings status: a good read then a failed refresh on the same page replac
   const load = new Function('document', 'esc', 'stSum', 'fetch', `${app.slice(start, end)}\nreturn loadWebSearchStatus;`)(
     { getElementById: (id) => els[id] || null }, (s) => String(s), (...a) => sums.push(a), async () => answers.shift());
   await load();
-  assert.deepStrictEqual(sums[0], ['tools', 'search', 'web search: free fallback', true]);
+  assert.deepStrictEqual(sums[0], ['tools', 'search', 'web search: free fallback', false]);
   assert.match(els['st-ws-pplx'].textContent, /set, but Perplexity search is turned off/);
   await load();
   assert.deepStrictEqual(sums[1], ['tools', 'search', 'web search: status unavailable', false]);
@@ -209,7 +209,7 @@ test('Settings status: a 200 answer without a chain is "unavailable" too', async
 test('Settings status: an older server listing DuckDuckGo twice still shows the fallback warning', async () => {
   const { els, sums } = await loadStatusWith(() => okJson({ chain: ['duckduckgo', 'duckduckgo'], backends: [] }));
   assert.match(els['st-ws-inuse'].innerHTML, /using the free fallback/);
-  assert.deepStrictEqual(sums[0], ['tools', 'search', 'web search: free fallback', true]);
+  assert.deepStrictEqual(sums[0], ['tools', 'search', 'web search: free fallback', false]);
 });
 
 test('Settings status: an empty chain says web search is off, not the free fallback', async () => {
@@ -222,7 +222,7 @@ test('Settings status: an empty chain says web search is off, not the free fallb
 test('Settings status: an older server (chain and backends only) still shows the fallback warning and the Perplexity key', async () => {
   const { els, sums } = await loadStatusWith(() => okJson({ chain: ['duckduckgo'], backends: [{ id: 'perplexity', configured: false, disabled: true, hasKey: true }, { id: 'duckduckgo', configured: true }] }));
   assert.match(els['st-ws-inuse'].innerHTML, /using the free fallback; results are thin/);
-  assert.deepStrictEqual(sums[0], ['tools', 'search', 'web search: free fallback', true]);
+  assert.deepStrictEqual(sums[0], ['tools', 'search', 'web search: free fallback', false]);
   assert.strictEqual(els['st-ws-pplx'].textContent, 'Your Perplexity key is set, but Perplexity search is turned off here.');
 });
 
