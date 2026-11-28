@@ -2701,6 +2701,8 @@
       const overlay = gsModal('<div id="tasks-panel"></div>', { dock: true, title: 'Tasks' });
       const box = overlay.querySelector('#tasks-panel');
       if (box) TasksView.open(box);
+      // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
+      overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } overlay.remove(); };
     }
     async function openSchedulePanel(flash) {
       const dock = { dock: true, title: '📅 Task scheduler' };

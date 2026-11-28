@@ -137,6 +137,68 @@ test('on-screen words never say hub', () => {
   assert.doesNotMatch(T.render(null, { error: true }), /\bhub\b/i);
 });
 
+test('a chat (kind turn) row reads like a task: title, "Lead · Answering you", only the asked time on the right', () => {
+  const t = task({ id: 'turn-t1', kind: 'turn', title: 'Plan my trip', words: 'Plan my trip to Rome', askedAt: at(12, 30) });
+  const h = T.render(view([t]));
+  const s = text(h);
+  assert.match(s, /Plan my trip/);
+  assert.match(s, /Helper · Answering you/);
+  assert.match(s, /asked 12:30/);
+  assert.doesNotMatch(s, /no estimate yet|done by about|running late/);
+  assert.doesNotMatch(h, /tv-end/);
+  assert.match(text(T.render(view([task({ id: 'turn-t2', kind: 'turn', title: '', step: 'Reading the news' })]))), /Helper · Reading the news/);
+  assert.match(text(T.render(view([task({ id: 'turn-t3', kind: 'turn', title: '', withheld: true })]))), /Chat/);
+  assert.deepEqual(T.etaWords(t, NOW), { start: 'asked 12:30', end: '', late: false, ended: false });
+});
+
+test('an unnamed agent (name null) draws as its display words', () => {
+  const h = T.render(view([task({ agent: { name: null, display: 'Another agent' } })]));
+  assert.match(text(h), /Another agent · Working/);
+});
+
+test('open() starts from an empty list, the panel\'s close path closes the view, and polling waits while the page is hidden', () => {
+  const calls = [];
+  const listeners = {};
+  const box = { isConnected: true, classList: { add() {} }, addEventListener() {}, removeEventListener() {}, contains: () => false, parentElement: null, innerHTML: '' };
+  global.document = { hidden: false, getElementById: () => ({}), head: { appendChild() {} }, createElement: () => ({}), documentElement: {}, activeElement: null,
+    addEventListener: (n, f) => { listeners[n] = f; }, removeEventListener: (n, f) => { if (listeners[n] === f) delete listeners[n]; } };
+  global.fetch = async () => { calls.push('fetch'); return { ok: true, json: async () => ({ ok: true, now: NOW, yours: [task({ title: 'Previous person list' })], other: [] }) }; };
+  const timers = [];
+  const realSet = global.setInterval, realClear = global.clearInterval, realTo = global.setTimeout;
+  global.setInterval = (fn) => { timers.push(fn); return timers.length; }; global.clearInterval = () => {};
+  global.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  return (async () => {
+    try {
+      T.open(box);
+      await new Promise((r) => realTo(r, 5));
+      assert.equal(calls.length, 1);
+      assert.match(box.innerHTML, /Previous person list/);
+      T.close();
+      assert.equal(listeners.visibilitychange, undefined, 'close removes the visibility listener');
+      T.open(box);   // a new person: nothing from before while it loads
+      assert.equal(T._state.data, null);
+      assert.doesNotMatch(box.innerHTML, /Previous person list/);
+      await new Promise((r) => realTo(r, 5));
+      const before = calls.length;
+      global.document.hidden = true;
+      const poll = timers.find((f) => typeof f === 'function' && String(f).includes('hidden()'));
+      poll();
+      T.onChanged(); timers[timers.length - 1]();
+      assert.equal(calls.length, before, 'no fetch while hidden');
+      global.document.hidden = false;
+      listeners.visibilitychange();
+      await new Promise((r) => realTo(r, 5));
+      assert.equal(calls.length, before + 1, 'one refresh when it shows again');
+      T.close();
+      assert.equal(T._state.box, null);
+    } finally { global.setInterval = realSet; global.clearInterval = realClear; global.setTimeout = realTo; delete global.document; delete global.fetch; T.close(); }
+  })();
+});
+
+test('desktop: the Tasks panel closes the view through dialogGuard\'s hook', () => {
+  assert.match(read('app.js'), /overlay\.__dialogClose = \(\) => \{ try \{ TasksView\.close\(\);/);
+});
+
 test('the module has no DOM access at load and exposes open/close/refresh/load', () => {
   for (const k of ['render', 'load', 'open', 'close', 'refresh', 'onChanged']) assert.equal(typeof T[k], 'function');
   assert.match(read('lib/ui-tasks.js'), /30000/);
