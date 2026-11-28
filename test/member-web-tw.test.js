@@ -7,6 +7,11 @@ const assert = require('node:assert');
 const path = require('path');
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
 const ISO = makeIsolatedInstall('member-web-tw-iso-');   // loading lib/sdk-chat creates data folders: never in the real tree
+// the member 'sam' must be in a readable accounts file: an unknown owner, or unreadable accounts, are refused (member-fail-closed)
+require('fs').writeFileSync(path.join(ISO.data, 'users.json'), JSON.stringify({ version: 1, invites: [], users: [
+  { id: 'owner', login: 'owner@example.com', name: 'Owner', role: 'admin' },
+  { id: 'sam', login: 'sam@example.com', name: 'Sam', role: 'member' },
+] }));
 const { memberWebRefusedIn } = require(path.join(ISO.lib, 'sdk-chat'));
 
 const isMemberOwned = (a) => !!(a && a.owner === 'sam');
