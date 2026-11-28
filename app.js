@@ -14759,9 +14759,9 @@
       const kind = String(b.kind || 'consultation');
       const from = b.from || 'another agent';
       const pausable = typeof b.pausable === 'boolean' ? b.pausable : kind === 'consultation';
-      const end = pausable ? '' : " It can't be paused, so it finishes first.";
+      const first = pausable ? '' : ' and has to finish that first';
       const n = Math.floor(Number(b.position)) || 1;
-      if (n >= 2) return `Your message runs after ${n - 1} other message${n - 1 === 1 ? '' : 's'}.${end}`;
+      if (n >= 2) return `Your message runs after ${n - 1} other message${n - 1 === 1 ? '' : 's'}.`;
       let what;
       if (kind === 'consultation') what = `is answering ${from}`;
       else if (kind === 'hand_off_report') what = `is reading a task report from ${from}`;
@@ -14771,7 +14771,7 @@
       else if (kind === 'research_report') what = 'is reading a research report';
       else if (kind === 'consult_reply') what = 'is reading replies from other agents';
       else what = 'is busy with something it was asked to do';
-      return `Waiting: ${agentName} ${what}. Your message runs next.${end}`;
+      return pausable ? `Waiting: ${agentName} ${what}. Your message runs next.` : `Waiting: ${agentName} ${what}${first}. Your message is next.`;
     }
     function qomWords(behind, from, position) { return qomBehindWords({ kind: 'consultation', from, position }, behind); }
     function qomLineText(w) {

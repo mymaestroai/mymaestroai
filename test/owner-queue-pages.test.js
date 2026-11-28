@@ -728,7 +728,8 @@ test('phone: no Answer me now in the header next to #chat-busy (no room there) t
 test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v121', () => {
   for (const src of [APP, MOBILE]) {
     assert.match(src, /Your message runs after \$\{n - 1\} other message\$\{n - 1 === 1 \? '' : 's'\}\./);
-    assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\. Your message runs next\.\$\{end\}/);
+    assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\. Your message runs next\.`/);
+    assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\$\{first\}\. Your message is next\.`/);
     assert.match(src, /is answering \$\{from\}/);
     assert.match(src, /Pausing \$\{w\.fromName\}'s request…/);
     assert.match(src, /Could not pause: \$\{ev\.error/);
@@ -978,14 +979,14 @@ test('both pages: a handed-over turn is read even when its waiting entry has no 
 // ── every turn the person did not type (hand_off_report, job_notice, ...) waits like a consultation ──
 const BEHIND_CASES = [
   ['consultation', 'Waiting: Lead is answering Helper. Your message runs next.', true],
-  ['hand_off_report', 'Waiting: Lead is reading a task report from Helper. Your message runs next. It can\'t be paused, so it finishes first.', false],
-  ['hand_off', 'Waiting: Lead is working on a task from Helper. Your message runs next. It can\'t be paused, so it finishes first.', false],
-  ['job_notice', 'Waiting: Lead is reading a background job\'s result. Your message runs next. It can\'t be paused, so it finishes first.', false],
-  ['job_report', 'Waiting: Lead is reading a background job\'s result. Your message runs next. It can\'t be paused, so it finishes first.', false],
-  ['schedule', 'Waiting: Lead is running a scheduled task. Your message runs next. It can\'t be paused, so it finishes first.', false],
-  ['research_report', 'Waiting: Lead is reading a research report. Your message runs next. It can\'t be paused, so it finishes first.', false],
-  ['consult_reply', 'Waiting: Lead is reading replies from other agents. Your message runs next. It can\'t be paused, so it finishes first.', false],
-  ['build_team', 'Waiting: Lead is busy with something it was asked to do. Your message runs next. It can\'t be paused, so it finishes first.', false],
+  ['hand_off_report', 'Waiting: Lead is reading a task report from Helper and has to finish that first. Your message is next.', false],
+  ['hand_off', 'Waiting: Lead is working on a task from Helper and has to finish that first. Your message is next.', false],
+  ['job_notice', 'Waiting: Lead is reading a background job\'s result and has to finish that first. Your message is next.', false],
+  ['job_report', 'Waiting: Lead is reading a background job\'s result and has to finish that first. Your message is next.', false],
+  ['schedule', 'Waiting: Lead is running a scheduled task and has to finish that first. Your message is next.', false],
+  ['research_report', 'Waiting: Lead is reading a research report and has to finish that first. Your message is next.', false],
+  ['consult_reply', 'Waiting: Lead is reading replies from other agents and has to finish that first. Your message is next.', false],
+  ['build_team', 'Waiting: Lead is busy with something it was asked to do and has to finish that first. Your message is next.', false],
 ];
 
 test('both pages: qomBehindWords gives each kind\'s exact words, identical on the desktop and the phone; position 2 keeps its ending; only a consultation is pausable', () => {
@@ -999,7 +1000,7 @@ test('both pages: qomBehindWords gives each kind\'s exact words, identical on th
   }
   for (const w of [dw, pw]) {
     assert.strictEqual(w({ kind: 'consultation', from: 'Helper', position: 3, pausable: true }, 'Lead'), 'Your message runs after 2 other messages.');
-    assert.strictEqual(w({ kind: 'hand_off_report', from: 'Helper', position: 2, pausable: false }, 'Lead'), 'Your message runs after 1 other message. It can\'t be paused, so it finishes first.');
+    assert.strictEqual(w({ kind: 'hand_off_report', from: 'Helper', position: 2, pausable: false }, 'Lead'), 'Your message runs after 1 other message.');
   }
 });
 
@@ -1010,15 +1011,15 @@ test('both pages: a queued event with pausable false draws the kind\'s words and
   for (const [page, run, sent, root, calls, streams] of [['desktop', d, () => d.api.sendSoloMessage('c1'), d.msgs, d.calls.fetch, d.streams], ['phone', p, () => p.api.sendMessage(), p.msgs, p.calls.api, p.streams]]) {
     await sent(); await tick();
     const id = calls[0].body.client_id;
-    assert.match(lineOf(root).textContent, /^Waiting: Lead is reading a task report from Helper\. Your message runs next\. It can't be paused, so it finishes first\.$/, `${page}: the words at once`);
+    assert.match(lineOf(root).textContent, /^Waiting: Lead is reading a task report from Helper and has to finish that first\. Your message is next\.$/, `${page}: the words at once`);
     assert.strictEqual(btnsOf(root).length, 0, `${page}: no button at once`);
     streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'hand_off_report', from: 'helper', label: null, pausable: false }, position: 1, client_id: id });
     await tick();
     assert.strictEqual(btnsOf(root).length, 0, `${page}: no button after the queued event`);
-    assert.match(lineOf(root).textContent, /It can't be paused, so it finishes first\.$/);
+    assert.match(lineOf(root).textContent, / and has to finish that first\. Your message is next\.$/);
     streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'hand_off_report', from: 'helper', pausable: false }, position: 2, client_id: id });
     await tick();
-    assert.strictEqual(lineOf(root).textContent, 'Your message runs after 1 other message. It can\'t be paused, so it finishes first.');
+    assert.strictEqual(lineOf(root).textContent, 'Your message runs after 1 other message.');
   }
   // a consultation: the button
   const c = desk();
@@ -1085,7 +1086,7 @@ test('both pages: the hub refuses an interjection with hubTurn: true (kind job_n
   assert.strictEqual(stream.body.queue_behind_consult, true);
   assert.strictEqual(stream.body.message, 'Please check the plan');
   assert.strictEqual(d.msgs.all(e => /^msg /.test(e.className)).length, 1, 'drawn once');
-  assert.match(lineOf(d.msgs).textContent, /^Waiting: Lead is reading a background job's result\. Your message runs next\. It can't be paused/);
+  assert.match(lineOf(d.msgs).textContent, /^Waiting: Lead is reading a background job's result and has to finish that first\. Your message is next\./);
   assert.strictEqual(btnsOf(d.msgs).length, 0);
   const p = phoneFull({ live: { lead: { busy: true } } });
   p.answers['/api/chat/interject'] = async () => ({ ok: true, status: 200, json: async () => ({ success: false, hubTurn: true, kind: 'job_notice', error: 'busy' }) });
@@ -1096,7 +1097,7 @@ test('both pages: the hub refuses an interjection with hubTurn: true (kind job_n
   assert.strictEqual(ps.body.queue_behind_consult, true);
   assert.strictEqual(p.msgs.all(e => e.className === 'note').length, 0, 'the note is gone');
   assert.strictEqual(p.bubbles().length, 1);
-  assert.match(lineOf(p.msgs).textContent, /^Waiting: Lead is reading a background job's result\. Your message runs next\. It can't be paused/);
+  assert.match(lineOf(p.msgs).textContent, /^Waiting: Lead is reading a background job's result and has to finish that first\. Your message is next\./);
   assert.strictEqual(btnsOf(p.msgs).length, 0);
 });
 
@@ -1109,7 +1110,7 @@ test('desktop: a 409 busy whose fresh status says hubTurn (hand_off) is queued, 
   assert.ok(!d.calls.fetch.some(f => /interject/.test(f.url)));
   const queued = d.calls.fetch.filter(f => f.url === '/api/chat/stream' && f.body && f.body.queue_behind_consult === true);
   assert.strictEqual(queued.length, 1);
-  assert.match(lineOf(d.msgs).textContent, /^Waiting: Lead is working on a task from Helper\./);
+  assert.match(lineOf(d.msgs).textContent, /^Waiting: Lead is working on a task from Helper and has to finish that first\. Your message is next\./);
 });
 
 test('composer: on a hub turn the placeholder is "<Agent> is busy. Your message waits its turn." (desktop and phone); a person-typed turn keeps Interject and its words', () => {
@@ -1214,4 +1215,14 @@ test('desktop: a fallback send the hub refuses as busy again -> restored only in
     assert.strictEqual(d.input.value, expectText);
     assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,OLD', 'data:image/png;base64,NEW']);
   }
+});
+
+test('phone: a new waiting line scrolls the chat (scrollChat, which keeps a reader who scrolled up in place), so the busy line below it is not pushed out of view', async () => {
+  const p = phone();
+  const seen = [];
+  p.vctx.scrollChat = (force) => { seen.push({ force: !!force, line: !!lineOf(p.msgs) }); };
+  await p.api.sendMessage();
+  await tick();
+  assert.ok(lineOf(p.msgs), 'the waiting line is drawn');
+  assert.ok(seen.some(s => s.line && !s.force), 'scrollChat() runs, unforced, once the line is in the chat: ' + JSON.stringify(seen));
 });
