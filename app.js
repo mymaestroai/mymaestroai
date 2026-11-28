@@ -15037,6 +15037,9 @@
       const o = run && run.origin && typeof run.origin === 'object' ? run.origin : null;
       if (o && o.kind) return chatViewIsHubOrigin(o) ? { kind: String(o.kind), from: o.from || '' } : null;
       if (st.hubTurn && st.hubTurn.kind) return { kind: String(st.hubTurn.kind), from: st.hubTurn.from || '' };
+      if (st.settingUpTeams === true) return { kind: 'team_setup', from: '' };   // the trusted team-work status fields (an admin's view only)
+      if (typeof st.buildingTeamFor === 'string' && st.buildingTeamFor) return { kind: 'build_team', from: '' };
+      if (typeof st.reviewingTeamFor === 'string' && st.reviewingTeamFor) return { kind: 'optimize_team', from: '' };
       if (st.consultedBy) return { kind: 'consultation', from: st.consultedBy };
       return null;
     }
@@ -15126,17 +15129,22 @@
       const chat = chats[chatId];
       const input = document.getElementById(`input-${chatId}`);
       const isVoice = !!(sendOpts && sendOpts.voice);   // a voice send never waits: the box is read at once (the caller puts the draft back right after)
-      if (!isVoice && chat.sendWaiting) return;   // one waiting send per composer
-      if (!isVoice && chat.imagesPreparing && chat.imagesPreparing.size) { if (!(await waitForPreparingImages(chatId))) return; }   // (a no-op when sendSoloMessage already waited)
-      const content = input.value.trim();
+      // sendOpts.payload { text, images }: a message already taken out of the composer (a refused send); it goes with its own words and
+      // pictures and the composer (what is typed or attached now) is neither read nor emptied.
+      const payload = sendOpts && sendOpts.payload ? sendOpts.payload : null;
+      if (!isVoice && !payload && chat.sendWaiting) return;   // one waiting send per composer
+      if (!isVoice && !payload && chat.imagesPreparing && chat.imagesPreparing.size) { if (!(await waitForPreparingImages(chatId))) return; }   // (a no-op when sendSoloMessage already waited)
+      const content = payload ? String(payload.text || '').trim() : input.value.trim();
       // A voice interjection while a typed message waits for its pictures takes only the spoken words; the pictures stay with that message.
-      const textOnly = isVoice && !!chat.sendWaiting;
-      const imagesToSend = textOnly ? [] : [...(chat.pendingImages || [])];   // the pictures waiting in the input go with the interjection
+      const textOnly = !payload && isVoice && !!chat.sendWaiting;
+      const imagesToSend = payload ? [...(payload.images || [])] : textOnly ? [] : [...(chat.pendingImages || [])];   // the pictures waiting in the input go with the interjection
       if (!content && imagesToSend.length === 0) return;
 
-      input.value = '';
-      input.style.height = 'auto';
-      if (!textOnly) clearPendingImages(chatId);
+      if (!payload) {
+        input.value = '';
+        input.style.height = 'auto';
+        if (!textOnly) clearPendingImages(chatId);
+      }
 
       // Show the interjection in the chat as a user message with a distinct style (with its pictures)
       const ijBubbleId = appendMessageWithImages(chatId, 'user', `⚡ [Interjection] ${content}`.trim(), imagesToSend);
@@ -15330,18 +15338,16 @@
           if (!chat.bounced409) {
             chat.bounced409 = true;
             setAgentLive(chat.agent, { busy: true });
-            input.value = content;
-            chat.pendingImages = imagesToSend;
-            renderImagePreviews(chatId);
             notify(null);   // delivered into the running turn instead
-            return sendInterjection(chatId);
+            return sendInterjection(chatId, { payload: { text: content, images: [...imagesToSend] } });   // its own words and pictures: the composer (what was typed since) is not touched
           }
           notify(Object.assign(new Error('busy'), { refused: true }));   // the hub answered: it did not take the message
           chat.bounced409 = false;
-          if (!input.value) input.value = content;
-          chat.pendingImages = fallback ? [...imagesToSend, ...(chat.pendingImages || [])] : imagesToSend;   // a fallback send: in front of what was attached since
+          const restored = !input.value;   // only into an empty composer: what was typed since stays as it is
+          if (restored) input.value = content;
+          chat.pendingImages = [...imagesToSend, ...(chat.pendingImages || [])];   // in front of what was attached since (never replacing it)
           renderImagePreviews(chatId);
-          appendSystemNotice(chatId, `⛔ ${chat.display || chat.agent} is busy; it will finish first. Your message was not sent — it is back in the input box.`, 'warning');
+          appendSystemNotice(chatId, restored ? `⛔ ${chat.display || chat.agent} is busy; it will finish first. Your message was not sent — it is back in the input box.` : `⛔ ${chat.display || chat.agent} is busy; it will finish first. Your message was not sent: ${content}`, 'warning');
           return;
         }
         chat.bounced409 = false;

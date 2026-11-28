@@ -10839,6 +10839,9 @@ function qomHubTurn(agent) {
   const o = t && t.origin && typeof t.origin === 'object' ? t.origin : null;
   if (o && o.kind) return chatViewIsHubOrigin(o) ? { kind: String(o.kind), from: o.from || '' } : null;
   if (s.hubTurn && s.hubTurn.kind) return { kind: String(s.hubTurn.kind), from: s.hubTurn.from || '' };
+  if (s.settingUpTeams === true) return { kind: 'team_setup', from: '' };   // the trusted team-work status fields (an admin's view only)
+  if (typeof s.buildingTeamFor === 'string' && s.buildingTeamFor) return { kind: 'build_team', from: '' };
+  if (typeof s.reviewingTeamFor === 'string' && s.reviewingTeamFor) return { kind: 'optimize_team', from: '' };
   if (s.consultedBy) return { kind: 'consultation', from: s.consultedBy };
   return null;
 }

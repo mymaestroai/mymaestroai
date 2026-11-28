@@ -15,7 +15,9 @@ const ISO = makeIsolatedInstall('owner-queue-hub-');
 const B = 'zz_oh_target';
 const A = 'zz_oh_helper';   // the other agent named in origins (not in the agents list)
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify([
-  { name: B, model: 'claude-sdk/default', display: 'Target', category: 'primary' },
+  { name: B, model: 'claude-sdk/default', display: 'Target', category: 'primary', sharedWith: ['u1'] },
+  { name: 'zz_oh_mine', model: 'claude-sdk/default', display: 'Mine', category: 'primary', owner: 'u1' },
+  { name: 'zz_oh_theirs', model: 'claude-sdk/default', display: 'Theirs', category: 'primary', owner: 'u2' },
 ]));
 
 let server, sdkChat, T;
@@ -46,7 +48,7 @@ async function boot() {
       const body = JSON.parse(raw || '{}');
       const service = !!req.headers[hubAuth.SERVICE_HEADER];
       const token = !!req.headers['x-test-token'];
-      const ctx = { service, person: !token && !service, userId: null, admin: false };
+      const ctx = { service, person: !token && !service, userId: req.headers['x-test-user'] || null, admin: req.headers['x-test-admin'] === '1' };
       await sdkChat.handleChatStream(body, res, ctx);
       if (!res.writableEnded) res.end();
     });
@@ -55,10 +57,10 @@ async function boot() {
 }
 after(() => { try { T.setTestStreamer(null); } catch {} try { server.close(); server.closeAllConnections && server.closeAllConnections(); } catch {} });
 
-function client(body) {
+function client(body, headers = {}) {
   const c = { events: [], status: null, ended: false };
   const data = JSON.stringify(body);
-  c.req = http.request({ hostname: '127.0.0.1', port: Number(process.env.PORT), path: '/api/chat/stream', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, (res) => {
+  c.req = http.request({ hostname: '127.0.0.1', port: Number(process.env.PORT), path: '/api/chat/stream', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data), ...headers } }, (res) => {
     c.status = res.statusCode;
     res.on('data', (chunk) => { for (const line of chunk.toString().split('\n')) if (line.startsWith('data: ')) { try { c.events.push(JSON.parse(line.slice(6))); } catch { /* [DONE] */ } } });
     res.on('end', () => { c.ended = true; });
@@ -69,7 +71,7 @@ function client(body) {
   c.queued = () => c.events.filter(e => e.type === 'queued');
   return c;
 }
-const person = (agent, message, extra = {}) => client({ agent, message, queue_behind_consult: true, ...extra });
+const person = (agent, message, extra = {}, headers = {}) => client({ agent, message, queue_behind_consult: true, ...extra }, headers);
 const startedMessages = () => starts.map(s => s.message);
 const idle = async (agent) => { await until(() => !sdkChat.isAgentActive(agent), `${agent} idle`); };
 const mark = (on) => { if (on) T.activeResponses.set(B, { fullResponse: '', startTs: Date.now(), lastSavedLength: 0, ephemeral: true }); else T.activeResponses.delete(B); };
@@ -203,4 +205,72 @@ test('(7) the status carries hubTurn {kind, from} during a hub turn (consultedBy
   assert.deepStrictEqual(sdkChat.statusExtras(B, { turn: { origin: { kind: 'consultation', from: A } } }), { consultedBy: A });
   assert.deepStrictEqual(sdkChat.statusExtras(B, { turn: { origin: { kind: 'user' } } }), {});
   g.open(); await idle(B);
+});
+
+// ── review r1: the hub-turn metadata follows the same privacy rules as consultedBy and the team turns ──
+const MEMBER = { 'x-test-user': 'u1' };
+const ADMIN = { 'x-test-user': 'u9', 'x-test-admin': '1' };
+const MINE = 'zz_oh_mine', THEIRS = 'zz_oh_theirs';
+const queuedBehind = async (headers, cid) => {
+  const c = person(B, 'msg-' + cid, { client_id: cid }, headers);
+  await until(() => c.queued().length >= 1, 'queued event');
+  return c;
+};
+const viewer = (user, statuses) => {
+  const access = require(path.join(ISO.lib, 'access'));
+  return access.statusForViewer(user, statuses, { agents: require(path.join(ISO.lib, 'agents')).getAgentsSync() });
+};
+
+test('(r1-1) a member\'s queued behind: from only for an agent they may use, no label; an admin sees everything', async () => {
+  const g = gate('report-r1a'); starts.length = 0;
+  sdkChat.startHubTurn(B, 'report-r1a', { origin: { kind: 'job_notice', from: THEIRS, label: 'other person job' } }).catch(() => {});
+  await running('job_notice');
+  const m = await queuedBehind(MEMBER, 'm1');
+  assert.deepStrictEqual(m.queued()[0].behind, { kind: 'job_notice', from: null, label: null, pausable: false });
+  const a = await queuedBehind(ADMIN, 'a1');
+  assert.deepStrictEqual(a.queued()[0].behind, { kind: 'job_notice', from: THEIRS, label: 'other person job', pausable: false });
+  g.open(); await until(() => m.ended && a.ended, 'both ended'); await idle(B);
+});
+
+test('(r1-2) a member keeps from for an agent they may use', async () => {
+  const g = gate('report-r1b'); starts.length = 0;
+  sdkChat.wakeAgent(B, 'report-r1b', null, { kind: 'hand_off_report', from: MINE, label: 'topic words' }).catch(() => {});
+  await running('hand_off_report');
+  const m = await queuedBehind(MEMBER, 'm2');
+  assert.deepStrictEqual(m.queued()[0].behind, { kind: 'hand_off_report', from: MINE, label: null, pausable: false });
+  g.open(); await until(() => m.ended, 'ended'); await idle(B);
+});
+
+test('(r1-3) a member\'s refusal of an interjection and status carry the redacted values; an admin\'s the full ones; team kinds read as task', async () => {
+  const g = gate('report-r1c'); starts.length = 0;
+  sdkChat.wakeAgent(B, 'report-r1c', null, { kind: 'hand_off_report', from: THEIRS }).catch(() => {});
+  await running('hand_off_report');
+  mark(true);
+  const refused = sdkChat.handleInterjection({ agent: B, message: 'hi' }, { person: true, userId: 'u1', admin: false });
+  assert.deepStrictEqual([refused.hubTurn, refused.kind], [true, 'hand_off_report']);
+  const statuses = sdkChat.getAgentStatuses();
+  assert.deepStrictEqual(statuses[B].hubTurn, { kind: 'hand_off_report', from: THEIRS });
+  assert.deepStrictEqual(viewer({ id: 'u1', role: 'member' }, statuses)[B].hubTurn, { kind: 'hand_off_report', from: null }, 'a member: the other person\'s agent is hidden');
+  assert.deepStrictEqual(viewer({ id: 'u9', role: 'admin' }, statuses)[B].hubTurn, { kind: 'hand_off_report', from: THEIRS });
+  mark(false);
+  g.open(); await idle(B);
+  // team kinds, on every shape
+  const access = require(path.join(ISO.lib, 'access'));
+  for (const k of ['build_team', 'team_setup', 'optimize_team']) {
+    assert.deepStrictEqual(access.redactCaller({ busy: true, hubTurn: { kind: k, from: MINE } }, () => true).hubTurn, { kind: 'task', from: null }, k);
+  }
+  assert.deepStrictEqual(access.redactCaller({ busy: true, hubTurn: { kind: 'job_notice', from: MINE } }, () => true).hubTurn, { kind: 'job_notice', from: MINE });
+});
+
+test('(r1-4) a member\'s interjection refusal into a team turn says task; an admin\'s says the real kind', async () => {
+  const g = gate('team-r1d'); starts.length = 0;
+  sdkChat.startHubTurn(B, 'team-r1d', { origin: { kind: 'build_team', for: MINE } }).catch(() => {});
+  await running('build_team');
+  mark(true);
+  assert.strictEqual(sdkChat.handleInterjection({ agent: B, message: 'hi' }, { person: true, userId: 'u1', admin: false }).kind, 'task');
+  assert.strictEqual(sdkChat.handleInterjection({ agent: B, message: 'hi' }, { person: true, userId: 'u9', admin: true }).kind, 'build_team');
+  const m = await queuedBehind(MEMBER, 'm4');
+  assert.deepStrictEqual(m.queued()[0].behind, { kind: 'task', from: null, label: null, pausable: false });
+  mark(false);
+  g.open(); await until(() => m.ended, 'ended'); await idle(B);
 });

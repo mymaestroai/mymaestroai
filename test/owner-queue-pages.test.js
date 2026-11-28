@@ -1141,3 +1141,77 @@ test('composer: on a hub turn the placeholder is "<Agent> is busy. Your message 
   own.set(true);
   assert.strictEqual(own.q.doc.getElementById('msg-input').placeholder, 'Interject into the running turn…');
 });
+
+// ── review r1: team status fields and the 409 fallback never overwrite the composer ──
+const lookup = (d, agents) => {   // a pending /api/agents/status; resolves with `agents` when released
+  let release = null;
+  d.answers['/api/agents/status'] = () => new Promise((res) => { release = () => res({ ok: true, json: async () => ({ agents }) }); });
+  return { go: () => release(), ready: () => !!release };
+};
+for (const [field, value, kind] of [['settingUpTeams', true, 'team_setup'], ['buildingTeamFor', 'helper', 'build_team'], ['reviewingTeamFor', 'helper', 'optimize_team']]) {
+  test(`desktop: a 409 whose status only has ${field} (no origin, no hubTurn) queues the message as a hub turn (${kind}, not pausable); the composer is untouched`, async () => {
+    const d = desk({ status: { busy: false }, more: full() });
+    d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+    const l = lookup(d, { lead: { busy: true, [field]: value } });
+    const sending = d.api.sendSoloMessage('c1');
+    await tick(12);
+    assert.ok(l.ready(), 'the status lookup is pending');
+    d.input.value = 'typed since'; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+    l.go(); await sending; await tick(12);
+    assert.ok(!d.calls.fetch.some(f => /interject/.test(f.url)), 'no interjection');
+    const queued = d.calls.fetch.filter(f => f.url === '/api/chat/stream' && f.body && f.body.queue_behind_consult === true);
+    assert.strictEqual(queued.length, 1);
+    assert.strictEqual(queued[0].body.message, 'Please check the plan');
+    assert.strictEqual(d.input.value, 'typed since');
+    assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,NEW']);
+    assert.strictEqual(linesOf(d.msgs).length, 1, 'with its waiting line');
+    assert.strictEqual(btnsOf(d.msgs).length, 0, 'not pausable: no Answer me now');
+  });
+  test(`phone: qomHubTurn reads ${field} as ${kind}`, () => {
+    const p = phone({ live: { lead: { busy: true, [field]: value } } });
+    assert.strictEqual(p.api.qomHubTurn('lead').kind, kind);
+  });
+}
+
+test('desktop: a 409 with no hub turn in the status -> the ORIGINAL message is interjected with its own pictures, and a draft typed during the lookup is kept intact', async () => {
+  const d = desk({ status: { busy: false }, chatOver: { pendingImages: ['data:image/png;base64,ORIG'] }, more: full() });
+  d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+  d.answers['/api/chat/interject'] = async () => ({ json: async () => ({ success: true }) });
+  const l = lookup(d, { lead: { busy: true } });
+  const sending = d.api.sendSoloMessage('c1');
+  await tick(12);
+  assert.ok(l.ready());
+  d.input.value = 'draft typed during lookup'; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+  l.go(); await sending; await tick(12);
+  const ij = d.calls.fetch.filter(f => /interject/.test(f.url));
+  assert.strictEqual(ij.length, 1);
+  assert.strictEqual(ij[0].body.message, 'Please check the plan');
+  assert.deepStrictEqual(ij[0].body.images, ['data:image/png;base64,ORIG']);
+  assert.strictEqual(d.input.value, 'draft typed during lookup');
+  assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,NEW']);
+});
+
+test('desktop: a 409, no hub turn, and the interjection fails -> the pictures come back in front of the new ones and the draft stays intact', async () => {
+  const d = desk({ status: { busy: false }, chatOver: { pendingImages: ['data:image/png;base64,ORIG'] }, more: full() });
+  d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+  d.answers['/api/chat/interject'] = async () => ({ json: async () => ({ success: false, error: 'nope' }) });
+  const l = lookup(d, { lead: { busy: true } });
+  const sending = d.api.sendSoloMessage('c1');
+  await tick(12);
+  d.input.value = 'draft typed during lookup'; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+  l.go(); await sending; await tick(12);
+  assert.strictEqual(d.input.value, 'draft typed during lookup');
+  assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,ORIG', 'data:image/png;base64,NEW']);
+});
+
+test('desktop: a fallback send the hub refuses as busy again -> restored only into an empty composer; a draft stays, pictures are added in front, never replaced', async () => {
+  for (const [typed, expectText] of [['', 'old words'], ['a draft', 'a draft']]) {
+    const d = desk({ status: { busy: false }, more: full() });
+    d.input.value = typed; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+    d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+    await d.api.sendSoloMessage('c1', 0, { fallback: { text: 'old words', images: ['data:image/png;base64,OLD'] } });
+    await tick(12);
+    assert.strictEqual(d.input.value, expectText);
+    assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,OLD', 'data:image/png;base64,NEW']);
+  }
+});
