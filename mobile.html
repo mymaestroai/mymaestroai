@@ -444,6 +444,10 @@
     .msg.assistant > .msg-time { left: 4px; }
     .msg.user { align-self: flex-end; background: var(--accent); color: var(--msg-user-text); border-bottom-right-radius: 4px; white-space: pre-wrap; }
     .msg.assistant { align-self: flex-start; background: var(--bg-card); border: 1px solid var(--border); border-bottom-left-radius: 4px; max-width: 100%; }
+    /* A held outside (API / mail-watcher) message: on the agent's side in muted grey, not the person's own coloured bubble */
+    .msg.user.msg-outside { align-self: flex-start; background: var(--bg-card); color: var(--text-dim); border: 1px solid var(--border); border-radius: 18px 18px 18px 4px; }
+    .msg.user.msg-outside > .msg-time { right: auto; left: 4px; }
+    html.mm-simple .msg.user.msg-outside { align-self: flex-start; background: var(--bg-card); color: var(--text-dim); border-radius: 22px 22px 22px 6px; }
     .msg.assistant pre { background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin: 6px 0; overflow-x: auto; font-size: 13px; }
     .msg.assistant code { font-family: var(--font-mono); font-size: 13px; background: var(--bg-input); padding: 1px 4px; border-radius: 3px; }
     .msg.assistant pre code { background: none; padding: 0; }
