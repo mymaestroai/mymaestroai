@@ -63,17 +63,17 @@ test('the long-chat select shrinks inside its column', () => {
 });
 
 test('the backup password hint starts where the fields start', () => {
-  assert.match(html, /html:not\(\.mm-settings-only\) \.st-modal:has\(\.st-panes\) \.bk-body > \.st-hint\s*\{\s*margin-left:\s*208px/);
+  assert.match(html, /html:not\(\.mm-settings-only\) \.st-modal:has\(\.st-panes\) \.bk-body > \.st-hint\s*\{\s*margin-left:\s*230px/);
 });
 
 // A stub page: composers with rectangles, the card's style, window sizes. placeTeamCard reads the globals.
 function withPage(composers, run) {
   const saved = { document: global.document, window: global.window };
-  const rect = (top, height) => ({ getBoundingClientRect: () => ({ top, height }) });
+  const rect = (top, height) => ({ getBoundingClientRect: () => ({ top, height, bottom: top + height }) });
   const els = composers.map(([id, top, height]) => Object.assign(rect(top, height), { id }));
   global.document = {
     getElementById: (id) => els.find((e) => e.id === id) || null,
-    querySelectorAll: (sel) => (sel === '.input-area' ? els.filter((e) => e.id !== 'composer') : []),
+    querySelectorAll: (sel) => (sel === '.input-area' ? els.filter((e) => e.id !== 'composer' && e.id !== 'chat-head') : []),
     documentElement: { style: { getPropertyValue: () => '' } },
   };
   global.window = { innerHeight: 900, visualViewport: null };
@@ -98,4 +98,12 @@ test('placement: the card is placed again while open (a screen change or a growi
   const watch = cardSrc.slice(cardSrc.indexOf('function watchPlace'), cardSrc.indexOf('function close'));
   assert.match(watch, /const tick = setInterval\(on, \d+\)/);
   assert.match(watch, /clearInterval\(tick\)/);
+});
+
+test('placement: on the phone the card stays below the chat header (back and the agent name stay visible)', () => {
+  withPage([['chat-head', 0, 60], ['composer', 800, 60]], (card) => {
+    // top edge = innerHeight - bottom - maxHeight; it must not reach above the header's bottom
+    const top = 900 - parseFloat(card.style.bottom) - parseFloat(card.style.maxHeight);
+    assert.ok(top >= 60, 'card top ' + top);
+  });
 });
