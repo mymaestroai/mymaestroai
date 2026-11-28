@@ -174,10 +174,10 @@ test('wiring: UI subscribes, opens one window per agent, and lands hub turns in 
   const app = read('app.js');
   assert.match(app, /new EventSource\('\/api\/events'/);
   assert.match(app, /startHubEventMonitor\(\);/);
-  assert.match(app, /if \(existing\) \{ if \(!background\) switchToChat\(existing\.id\); return existing\.id; \}/);
+  assert.match(app, /if \(existing\) \{ switchToChat\(existing\.id\); return existing\.id; \}/);
   assert.match(app, /chats\[chatId\]\.historyLoaded = soloHistoryLoad\(chatId\)/);
-  assert.match(app, /HUB_AUTO_OPEN = new Set\(\['job_notice', 'job_report', 'schedule'\]\)/);
-  assert.match(app, /startSoloChat\(ev\.agent, [^)]*\{ background: true \}\)/, 'a job or scheduled turn opens its window in the background');
+  assert.doesNotMatch(app, /HUB_AUTO_OPEN/, 'a hub-started turn never opens a tab');
+  assert.doesNotMatch(app, /startSoloChat\(ev\.agent, [^)]*\{ background: true \}\)/, 'no background open of a window from a turn start');
   assert.doesNotMatch(app, /kind === 'job_report'\) switchToChat/, 'a job report no longer takes the screen');
   assert.match(app, /classList\.remove\('unread'\)/);
   assert.match(read('index.html'), /\.chat-tab\.unread \.name::after/);

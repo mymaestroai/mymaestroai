@@ -2893,6 +2893,23 @@ function teamsSecHeadHtml(s) {
   if (workingFilter) return `<div class="group-title tm-sec-h"><span>${esc(title)}</span></div>`;   // the filter shows everything: nothing to fold
   return `<button type="button" class="group-title tm-sec-h" data-fold="${teamsSecKey(s.key)}" data-tm-sec="${s.key}" aria-expanded="${open}"><span>${esc(title)}</span><span aria-hidden="true">${open ? '&#x25BE;' : '&#x25B8;'}</span></button>`;
 }
+// The one-line "⚡ Working: Birch, Hazel, Maestro +2" at the top of the Teams view (nothing at all when nobody is busy).
+// line = activeLine(...); expanded: every name shows and the button reads "less". Names are escaped.
+let teamsWorkExpanded = false;   // kept while the page is open, not stored
+function teamsWorkingLineHtml(line, expanded) {
+  if (!line || !line.count) return '';
+  const rest = line.rest || [];
+  const names = (expanded ? line.shown.concat(rest) : line.shown)
+    .map((x) => `<button type="button" class="tm-working-name" data-working-agent="${esc(x.name)}">${esc(x.label)}</button>`).join(', ');
+  const more = !rest.length ? ''
+    : expanded ? ' <button type="button" class="tm-working-more" data-working-more aria-label="Show fewer">less</button>'
+    : ` <button type="button" class="tm-working-more" data-working-more aria-label="Show ${rest.length} more working agents">+${rest.length}</button>`;
+  return `<div class="tm-working${expanded && rest.length ? ' open' : ''}" data-working-line><span class="tm-working-lead">⚡ Working:</span> ${names}${more}</div>`;
+}
+function teamsWorkingNow() {
+  const label = (n) => { const a = agents.find((x) => x.name === n); return (a && a.display) || n; };
+  return teamsWorkingLineHtml(activeLine(activeBusyNow(), label, 3), teamsWorkExpanded);
+}
 function teamsListHtml() {
   const t = window.hubTeams.tree(agents, live);
   const keep = (n) => workingFilter ? teamsPrune(n) : n;
@@ -2909,6 +2926,8 @@ function teamsListHtml() {
     for (const n of s.rows) html += teamsRows(n, teamsOpenOf, teamsFoldedOf).map((r) => teamsRowHtml(r, s.key)).join('');
   }
   if (!workingFilter) html += teamSetupLineHtml();   // admins, when setups are recorded: "Team setup: N teams recorded <date> · Undo"
+  // No Working line here: the phone's working chip above the switch already names who is working (Easel). Simple hides
+  // that chip, so Simple's Teams list carries the line instead (simpleTeamsFill).
   return html || '<div class="empty">No agent is working right now.</div>';
 }
 
@@ -3468,6 +3487,7 @@ function show(name) {
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
   updateDots();
+  if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
 }
 
 function hashFor(name, agent) {
@@ -8797,6 +8817,7 @@ async function openChat(name) {
   current = name; if (typeof voiceHintSync === 'function') voiceHintSync();   // a chat switch takes the hint down
   try { if (window.HandOffCard && typeof HandOffCard.follow === 'function') HandOffCard.follow(); } catch { /* the timer tick follows */ }   // the "Working on" panel follows the chat at once
   teamSetupSlotPaint();   // the lead's chat: the Set up teams offer, the Undo for a team just set up
+  if (typeof forYouClear === 'function') forYouClear(name);   // opening this chat (any way) answers its "for you" entries
   try { window.FeatureCard && FeatureCard.chatShown(name, $('messages'), { redraw: true }); } catch { /* cosmetic */ }   // the lead's chat: the new-features card at the end of the list
   localStorage.setItem('hub-mobile-last', name);
   voiceStatusRefresh();   // the mic button shows only while the hub voice is on and ready
@@ -9638,6 +9659,15 @@ function activeMembersChanged(a, b) {
 function activeTitle(state) {
   return `Active ${((state && state.rows) || []).length}`;
 }
+function activeLine(busy, labelOf, max) {
+  const n = Number.isFinite(max) && max > 0 ? Math.floor(max) : 3;
+  const items = Object.keys(busy || {}).map((name) => {
+    const l = typeof labelOf === 'function' ? labelOf(name) : '';
+    return { name, label: String(l == null || l === '' ? name : l) };
+  });
+  items.sort((a, b) => a.label.localeCompare(b.label) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { count: items.length, shown: items.slice(0, n), rest: items.slice(n) };
+}
 function activeTurnStart(open, agent, turnId) {
   if (!open || !agent) return false;
   const ids = open[agent] || (open[agent] = []);
@@ -9654,6 +9684,158 @@ function activeTurnEnd(open, agent, turnId) {
   return ids.length > 0;
 }
 // ── active agents helpers (end) ──
+// ── owner notices helpers (begin) ──
+function ownerNoticeClean(item) {
+  if (!item || typeof item.agent !== 'string' || !item.agent) return null;
+  const kind = item.kind === 'question' ? 'question' : 'reply';
+  const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : item.agent;
+  const at = Number.isFinite(item.at) ? item.at : Date.now();
+  return { agent: item.agent, label, kind, turnId: typeof item.turnId === 'string' ? item.turnId : '', at };
+}
+function ownerNoticeAdd(list, item, max) {
+  const it = ownerNoticeClean(item);
+  const cur = Array.isArray(list) ? list.slice() : [];
+  if (!it) return cur;
+  // A reply: one per agent (the newest). A question: one per question (its request id), so answering one never clears another.
+  const same = (x) => x && x.agent === it.agent && x.kind === it.kind && (it.kind === 'reply' || x.turnId === it.turnId);
+  const i = cur.findIndex(same);
+  if (i >= 0) cur[i] = it; else cur.push(it);
+  const n = Number.isFinite(max) && max > 0 ? Math.floor(max) : 20;
+  return cur.length > n ? cur.slice(cur.length - n) : cur;
+}
+function ownerNoticeClear(list, agent, kind) {
+  return (Array.isArray(list) ? list : []).filter((x) => x && !(x.agent === agent && (!kind || x.kind === kind)));
+}
+function ownerNoticeClearTurn(list, turnId) {
+  return (Array.isArray(list) ? list : []).filter((x) => x && !(turnId && x.turnId === turnId));
+}
+function ownerNoticeText(list) {
+  const l = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!l.length) return { text: '', single: null };
+  if (l.length === 1) {
+    const e = l[0];
+    return { text: e.kind === 'question' ? `${e.label} needs your answer` : `${e.label} has a reply for you`, single: e };
+  }
+  const q = l.filter((x) => x.kind === 'question').length;
+  if (!q) return { text: `${l.length} replies for you`, single: null };
+  if (q === l.length) return { text: `${q} questions need your answer`, single: null };
+  return { text: `${l.length} for you (${q} need${q === 1 ? 's' : ''} your answer)`, single: null };
+}
+function ownerNoticeKey(me) {
+  if (!me || typeof me !== 'object') return '';
+  const id = me.user && me.user.id != null ? String(me.user.id).trim() : '';
+  if (id) return 'hub-for-you:' + id;
+  return me.accounts === false ? 'hub-for-you:no-accounts' : '';
+}
+function ownerNoticeParse(json) {
+  let v;
+  try { v = JSON.parse(json); } catch { return []; }
+  if (!Array.isArray(v)) return [];
+  let out = [];
+  for (const x of v) out = ownerNoticeAdd(out, x);
+  return out;
+}
+// ── owner notices helpers (end) ──
+// The "for you" bar (under the header, every screen, Simple too): what is waiting for the person, until they dismiss it.
+// forYouBarHtml(list, open) is the pure part (escaped): one entry "Hazel has a reply for you · Open · ✕"; several "3 replies for you · ✕"
+// and, when open, a list with one line and one Open each (newest last).
+function forYouBarHtml(list, open) {
+  const t = ownerNoticeText(list);
+  if (!t.text) return '';
+  const x = '<button type="button" class="fy-x" data-fy-x aria-label="Dismiss">✕</button>';
+  if (t.single) {
+    const e = t.single;
+    return `<span class="fy-text">${esc(t.text)}</span><button type="button" class="fy-open" data-fy-open="${esc(e.agent)}" aria-label="${esc(`Open ${e.label}'s chat`)}">Open</button>${x}`;
+  }
+  const rows = open ? `<ul class="fy-list">${list.map((e) => `<li><span class="fy-line">${esc(ownerNoticeText([e]).text)}</span><button type="button" class="fy-open" data-fy-open="${esc(e.agent)}" aria-label="${esc(`Open ${e.label}'s chat`)}">Open</button></li>`).join('')}</ul>` : '';
+  return `<div class="fy-row"><button type="button" class="fy-text fy-toggle" data-fy-toggle aria-expanded="${open ? 'true' : 'false'}" aria-label="${esc(t.text + (open ? ', hide the list' : ', show the list'))}">${esc(t.text)}</button>${x}</div>${rows}`;
+}
+// The entries (newest last), stored per account (ownerNoticeKey: 'hub-for-you:<account id>'). Nothing is read or written
+// until /api/me says who is signed in, so one person's notices never show to another on a shared phone; the old
+// browser-wide key is removed.
+let forYouItems = [];
+let forYouKeyNow = '';
+let forYouListOpen = false;
+function forYouLoadAccount() {
+  try { localStorage.removeItem('hub-for-you'); } catch { /* storage off */ }
+  const key = ownerNoticeKey(hubMe);   // the account's id, or the one owner of an install without accounts
+  if (key === forYouKeyNow) return;
+  let stored = [];
+  try { stored = key ? ownerNoticeParse(localStorage.getItem(key)) : []; } catch { stored = []; }
+  const early = forYouKeyNow ? [] : forYouItems;   // entries that came before the account was known are this account's
+  forYouKeyNow = key;
+  let list = stored;
+  for (const e of early) list = ownerNoticeAdd(list, e, 20);
+  forYouSet(list);
+}
+function forYouGet() { return forYouItems; }
+function forYouSet(list) {
+  forYouItems = list;
+  if (forYouKeyNow) { try { localStorage.setItem(forYouKeyNow, JSON.stringify(list)); } catch { /* the list still shows */ } }
+  forYouPaint();
+}
+// A question answered or withdrawn: only that question's entry goes (by its request id); without an id, the agent's questions.
+function forYouQuestionDone(agent, requestId) {
+  const id = requestId == null ? '' : String(requestId);
+  const cur = forYouGet();
+  const next = id ? ownerNoticeClearTurn(cur, id) : ownerNoticeClear(cur, agent, 'question');
+  if (next.length !== cur.length) forYouSet(next);
+}
+function forYouAdd(item) { forYouSet(ownerNoticeAdd(forYouGet(), item, 20)); }
+function forYouClear(agent, kind) {
+  const cur = forYouGet();
+  const next = ownerNoticeClear(cur, agent, kind);
+  if (next.length !== cur.length) forYouSet(next);
+}
+// Teams rows (normal and Simple lists) of agents with an entry get a small dot (class has-for-you); never the All agents list.
+function forYouRowsMark(root) {
+  if (!root || !root.querySelectorAll) return;
+  const names = new Set(forYouGet().map((e) => e.agent));
+  const teams = typeof teamsView === 'function' && teamsView() === 'teams';
+  root.querySelectorAll('.agent-row[data-agent], .sa-row[data-agent]').forEach((r) => r.classList.toggle('has-for-you', teams && names.has(r.dataset.agent)));
+}
+function forYouPlace(bar) {
+  const simple = typeof simpleOn === 'function' && simpleOn();
+  const top = simple ? document.getElementById('simple-top') : document.querySelector('.screen.active > .topbar');
+  const at = top && top.parentNode ? top : null;
+  if (!at) { if (bar.parentNode) bar.remove(); return; }
+  if (at.nextElementSibling !== bar) at.after(bar);
+}
+let forYouWatch = null;
+function forYouPaint() {
+  const list = forYouGet();
+  // The All/Teams list redraws itself (renderAgents rewrites its children): the dot follows each redraw.
+  const al = document.getElementById('agents-list');
+  if (!forYouWatch && al && typeof MutationObserver === 'function') { forYouWatch = new MutationObserver(() => forYouRowsMark(al)); forYouWatch.observe(al, { childList: true }); }
+  let bar = document.getElementById('for-you');
+  if (!list.length) { if (bar) bar.remove(); forYouListOpen = false; }
+  else {
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'for-you'; bar.setAttribute('role', 'status'); bar.setAttribute('aria-live', 'polite');
+      bar.addEventListener('click', (e) => {
+        const t = e.target && e.target.closest ? e.target : null;
+        const op = t && t.closest('[data-fy-open]');
+        if (op) { const name = op.dataset.fyOpen; forYouClear(name); navigate('chat', name); return; }
+        if (t && t.closest('[data-fy-x]')) { forYouListOpen = false; forYouSet([]); return; }
+        if (t && t.closest('[data-fy-toggle]')) { forYouListOpen = !forYouListOpen; forYouPaint(); }
+      });
+    }
+    if (list.length < 2) forYouListOpen = false;
+    const html = forYouBarHtml(list, forYouListOpen);
+    if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
+    forYouPlace(bar);
+  }
+  ['agents-list', 'simple-agents-sheet', 'simple-side'].forEach((id) => forYouRowsMark(document.getElementById(id)));
+}
+function forYouOnForOwner(ev) {
+  if (!ev || !ev.agent || !agentByName(ev.agent) || chatOpenFor(ev.agent)) return;   // its chat is on screen: the reply shows there
+  forYouAdd({ agent: ev.agent, label: displayName(ev.agent), kind: 'reply', turnId: typeof ev.turnId === 'string' ? ev.turnId : '', at: Date.now() });
+}
+function forYouOnAsk(ev) {
+  if (!ev || !ev.agent || !agentByName(ev.agent)) return;   // as on the computer: the entry stays until the question is answered or withdrawn (ask_user_done)
+  forYouAdd({ agent: ev.agent, label: displayName(ev.agent), kind: 'question', turnId: typeof ev.request_id === 'string' ? ev.request_id : '', at: Date.now() });
+}
 // ── busy and hub workers helpers (begin) ──
 function busyIsWorker(name, entry) {
   return entry && typeof entry.worker === 'boolean' ? entry.worker : /^tw-/.test(name);
@@ -14994,6 +15176,7 @@ function connectEvents() {
   on('turn_worker_delta', onTurnWorkerDelta);
   on('turn_end', onTurnEnd);
   on('for_owner', onForOwner);
+  on('for_owner', forYouOnForOwner);   // a notice, never a navigation
   on('turn_notify', onTurnNotify);
   on('research_progress', researchLineApply);
   on('settings_changed', () => { changeStripLoad(); reviewRefresh().catch(() => {}); });   // the lead changed a setting: the strip in its chat follows
@@ -15012,6 +15195,8 @@ function connectEvents() {
   });
   on('ask_user_done', (ev) => { if (!ev) return; pendingQuestionsByAgent.delete(ev.agent); if (ev.request_id) closeQuestion(ev.request_id, ev.result, ev.waitedSeconds, ev.stopped); });
   on('ask_user_done', (ev) => { setLive(ev.agent, { pendingQuestion: false }); paintStatus(); });
+  on('ask_user', forYouOnAsk);
+  on('ask_user_done', (ev) => { if (ev && ev.agent) forYouQuestionDone(ev.agent, ev.request_id); });   // only that question's entry goes
   // A Do it on a set-up card wrote reporting lines: the lead's chat shows "Undo this team" at once; the lists follow.
   on('team_setup_recorded', (ev) => { if (!ev) return; if (ev.id) teamSetupRecent.add(String(ev.id)); loadAgents(); teamSetupLoadSoon(); });
   // The hands-free call listens to the same stream (each handler ignores everything unless a call is up for that agent).
@@ -15974,6 +16159,10 @@ function wire() {
   $('agents-list').addEventListener('click', (e) => {
     if (e.target.closest('[data-team-setup]')) { if (!e.target.closest('[data-team-setup]').disabled) teamSetupStart(); return; }   // empty state: Set up teams
     if (e.target.closest('[data-team-undo]')) { teamSetupUndo({ all: true }); return; }   // bottom line: Undo
+    const wm = e.target.closest('[data-working-more]');   // the Teams "⚡ Working" line: +N / less
+    if (wm) { teamsWorkExpanded = !teamsWorkExpanded; renderAgents(); return; }
+    const wa = e.target.closest('[data-working-agent]');   // a name opens that agent's chat, like its row
+    if (wa) { navigate('chat', wa.dataset.workingAgent); return; }
     const bt = e.target.closest('[data-build-team]');
     if (bt) { buildTeamActivate(bt); return; }   // before the row: a Build button never opens the chat itself
     const f = e.target.closest('[data-fold]');   // the size pill and the section headers
@@ -16279,6 +16468,7 @@ async function loadMe() {
       typeof menuGroupsSync === 'function' && menuGroupsSync();
       // Signed in: recorded-call pieces the hub never acknowledged (a closed app, a reload, a dead network) are sent now, one at a time (lib/ui-voice-call.js).
       if (hubMe && hubMe.user) setTimeout(() => { try { voiceRecResendPending((u, i) => fetch(u, { credentials: 'include', ...i }), { userId: hubMe.user.id }); } catch { /* the call code is not up yet */ } }, 0);
+      try { if (typeof forYouLoadAccount === 'function') forYouLoadAccount(); } catch { /* the "for you" notice: this account's list only */ }
     }
   } catch {}
   return hubMe;
@@ -18336,6 +18526,7 @@ function simpleTopEnsure() {
     '<button type="button" class="simple-theme-btn" hidden><span class="stb-ic" aria-hidden="true"></span><span class="stb-lab"></span></button>' +
     '<button type="button" id="simple-avatar" class="st-avatar" aria-label="Settings" aria-haspopup="dialog"></button>';
   document.body.insertBefore(top, document.body.firstChild);
+  if (typeof forYouPaint === 'function') forYouPaint();   // Simple: the bar goes under this top bar
   // Pressing the agent's name opens that agent's card (Basics and Memory only in Simple, P3-10); the rest of the pill still opens the list.
   $('simple-pill').addEventListener('click', (e) => {
     const onName = e && e.target && e.target.closest ? e.target.closest('.st-pname') : null;
@@ -18494,8 +18685,35 @@ function simpleSwitch(list) {
   list.appendChild(sw);
   teamsPaintSwitch();
 }
+// The Teams "⚡ Working" line as an element of Simple's list (null when nobody is busy). A tap on a name opens that chat (the open sheet closes first, like a row's onPick); +N / less repaints the lists.
+function simpleWorkingEl() {
+  const wl = teamsWorkingNow();
+  if (!wl) return null;
+  const w = document.createElement('div'); w.innerHTML = wl;
+  const el = w.firstChild;
+  el.addEventListener('click', (e) => {
+    const more = e.target && e.target.closest ? e.target.closest('[data-working-more]') : null;
+    if (more) { teamsWorkExpanded = !teamsWorkExpanded; simpleAgentListsRepaint(); return; }
+    const who = e.target && e.target.closest ? e.target.closest('[data-working-agent]') : null;
+    if (!who) return;
+    const name = who.dataset.workingAgent;
+    const d = document.getElementById('simple-agents-sheet'); if (d && d.open) d.close();
+    if (name !== current || screen !== 'chat') navigate('chat', name);
+  });
+  return el;
+}
+// A status change: keep the line current in place (the rest of the list is not rebuilt).
+function simpleWorkingPaint(box) {
+  const old = box.querySelector('.tm-working'), sw = box.querySelector('.sa-switch');
+  const next = simpleWorkingEl();
+  if (!next) { if (old) old.remove(); return; }
+  if (old) { if (old.outerHTML !== next.outerHTML) old.replaceWith(next); return; }
+  if (sw && sw.parentNode) sw.parentNode.insertBefore(next, sw.nextSibling);
+}
 function simpleTeamsFill(list, opts) {
   const m = simpleTeamsModel();
+  const wl = simpleWorkingEl();   // the "⚡ Working: ..." line, first in the list (nothing when nobody is busy)
+  if (wl) list.appendChild(wl);
   for (const s of m.secs) {
     const h = document.createElement('button'); h.type = 'button'; h.className = 'sa-sec-h'; h.dataset.sec = s.key; h.setAttribute('aria-expanded', String(s.open));
     h.innerHTML = '<span class="sa-sec-t"></span><span class="sa-sec-g" aria-hidden="true"></span>';
@@ -18506,6 +18724,7 @@ function simpleTeamsFill(list, opts) {
     list.appendChild(h);
     if (s.open) for (const r of s.rows) list.appendChild(simpleAgentRow(r.a, { ...opts, tm: r.tm, depth: r.tm.level, rank: r.tm.rank, build: r.build }));
   }
+  if (typeof forYouRowsMark === 'function') forYouRowsMark(list);
 }
 function simpleAgentListFill(list, opts) {
   list.textContent = '';
@@ -18557,6 +18776,7 @@ function simpleAgentsOpen() {
 function simpleDotsIn(box) {
   box.querySelectorAll('.sa-row[data-agent]').forEach((b) => simpleDotPaint(b.querySelector('.sa-dot'), b.dataset.agent));
   if (window.hubTeams && teamsView() === 'teams') {   // the status lines and the busy words follow the live status, rows stay
+    simpleWorkingPaint(box);
     box.querySelectorAll('.sa-row[data-tm-rank]').forEach((b) => simpleTmPaint(b, simpleTmLine(b.dataset.agent, b.dataset.tmRank, b.dataset.tmBuild === '1')));
   }
   const mb = box.querySelector('.sa-more .sa-dot');

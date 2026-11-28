@@ -63,6 +63,7 @@
           window.hubMe = await r.json();
           try { if (window.hubSimple) { window.hubSimple.apply(window.hubMe); simpleBoot(); } } catch { /* Simple mode is optional: the page runs as before without it */ }
           try { qsForgetRecents(qsRecentStore().key); } catch { /* ⌘K recents: only this person's list stays on this device */ }
+          try { if (typeof ownerNoticeLoadAccount === 'function') ownerNoticeLoadAccount(); } catch { /* the "for you" notice: this account's list only */ }
           try { if (typeof simpleTopSync === 'function') simpleTopSync(); } catch { /* the view switch is optional */ }
           try { if (window.HubLooks && window.hubMe) window.HubLooks.rememberDefault(window.hubMe.look, window.HubLooks.storageOf(window)); } catch { /* looks are optional: the page keeps the look it has */ }   // every load: no default clears the last person's
           try { themeNoticeShow(); } catch { /* the one-time line is optional */ }
@@ -9931,6 +9932,9 @@
       }
       if (t.closest('[data-team-setup]')) { e.stopPropagation(); teamSetupStart(); return; }   // empty state: Set up teams
       if (t.closest('[data-team-undo]')) { e.stopPropagation(); teamSetupUndo({ all: true }); return; }   // bottom line: Undo
+      if (t.closest('[data-working-more]')) { e.stopPropagation(); teamsWorkingExpanded = !teamsWorkingExpanded; renderTeams(); return; }   // "+N" / "less" on the Working line
+      const working = t.closest('[data-working-agent]');
+      if (working) { e.stopPropagation(); teamsWorkingOpen(working.dataset.workingAgent); return; }
       const row = t.closest('.teams-row');
       if (row) startSoloChat(row.dataset.agent, row.dataset.model);
     }
@@ -9998,12 +10002,90 @@
       if (n.helpers > 0) h += `<div class="teams-helpers" style="--d:${n.depth + 1}">⚡ ${n.helpers} helper${n.helpers === 1 ? '' : 's'} under ${hubEsc(n.agent.display || capName(n.agent.name))}</div>`;
       return h;
     }
+    // The Working line at the very top of the Teams view (also Simple): "⚡ Working: Birch, Hazel, Maestro +2". Pure: line = activeLine(...), expanded = the +N / less choice.
+    // Nobody busy gives '' (no empty element). Each name is a button (data-working-agent); "+N" shows all names, "less" folds back.
+    let teamsWorkingExpanded = false;   // kept while the page is open, never stored
+    function teamsWorkingLineHtml(line, expanded) {
+      if (!line || !line.count || !Array.isArray(line.shown) || !line.shown.length) return '';
+      const rest = Array.isArray(line.rest) ? line.rest : [];
+      const names = expanded ? line.shown.concat(rest) : line.shown;
+      const btn = (it) => `<button type="button" class="teams-working-name" data-working-agent="${hubEsc(it.name)}">${hubEsc(it.label)}</button>`;
+      let more = '';
+      if (rest.length > 0) {
+        more = expanded
+          ? ' <button type="button" class="teams-working-more" data-working-more aria-expanded="true" aria-label="Show fewer">less</button>'
+          : ` <button type="button" class="teams-working-more" data-working-more aria-expanded="false" aria-label="Show ${rest.length} more working agents">+${rest.length}</button>`;
+      }
+      return `<div class="teams-working${expanded && rest.length > 0 ? ' is-expanded' : ''}"><span class="teams-working-lead">⚡ Working:</span> ${names.map(btn).join(', ')}${more}</div>`;
+    }
+    function teamsWorkingHtml() {
+      try {
+        if (typeof activeBusyFrom !== 'function' || typeof activeLine !== 'function' || typeof localBusy === 'undefined') return '';
+        const seen = AGENTS.map(a => a.name);
+        const shown = {}; for (const a of AGENTS) shown[a.name] = a.display || capName(a.name);   // the same words as the Teams rows
+        const line = activeLine(activeBusyFrom(agentStatus, localBusy, seen), (nm) => shown[nm] || nm, 3);
+        return teamsWorkingLineHtml(line, teamsWorkingExpanded);
+      } catch { return ''; }
+    }
+    // A name on the Working line: open that agent's chat as its Teams row does, then show its row in the tree (unfold what hides it, scroll, flash 1.6 s).
+    let teamsFlash = null;   // { name, until }: the row to flash again if a repaint replaces it
+    function teamsPathTo(nodes, name, path) {
+      for (const n of nodes || []) {
+        if (n.agent.name === name) return path.concat(n);
+        const hit = teamsPathTo(n.children, name, path.concat(n));
+        if (hit) return hit;
+      }
+      return null;
+    }
+    function teamsUnfoldFor(name) {
+      if (typeof hubTeams === 'undefined' || !hubTeams || typeof AGENTS === 'undefined') return;
+      const t = hubTeams.tree(AGENTS, agentStatus);
+      for (const s of hubTeams.sections(t, (nm) => agentWorksAlone(nm))) {
+        const path = teamsPathTo(s.rows, name, []);
+        if (!path) continue;
+        const o = teamsOpenGet();
+        if (s.key === 'other') { if (o['@other'] !== true) teamsOpenToggle('@other'); }
+        else if (teamsSecFolded(s.key)) teamsOpenToggle('@sec:' + s.key);
+        const top = path[0];
+        if (path.length > 1 && s.key === 'teams' && teamsOpenGet()[top.agent.name] !== true) teamsOpenToggle(top.agent.name);
+        for (const n of path.slice(0, -1)) {   // a leader's workers hide while its pill is folded
+          if (n.depth === 1 && n.children.length > 0 && teamsOpenGet()['@fold:' + n.agent.name] === true) teamsOpenToggle('@fold:' + n.agent.name);
+        }
+        return;
+      }
+    }
+    function teamsRowOf(name) {
+      const box = document.getElementById('teams-list');
+      return box ? Array.from(box.querySelectorAll('.teams-row')).find(el => el.dataset.agent === name) || null : null;
+    }
+    function teamsFlashRow(row) {
+      if (!row) return;
+      row.classList.add('teams-row-flash');
+      const name = row.dataset.agent;
+      setTimeout(() => {
+        try { const r = teamsRowOf(name); if (r) r.classList.remove('teams-row-flash'); row.classList.remove('teams-row-flash'); } catch { /* gone */ }
+        if (teamsFlash && teamsFlash.name === name) teamsFlash = null;
+      }, 1600);
+    }
+    function teamsWorkingOpen(name) {
+      const a = (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS : []).find(x => x.name === name);
+      startSoloChat(name, (a && a.model) || '');
+      try {
+        if (!teamsRowOf(name)) teamsUnfoldFor(name);
+        renderTeams();
+        const row = teamsRowOf(name);
+        if (!row) return;
+        if (row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+        teamsFlash = { name, until: Date.now() + 1600 };
+        teamsFlashRow(row);
+      } catch { /* the chat is open; the highlight is cosmetic */ }
+    }
     function renderTeams() {
       const box = document.getElementById('teams-list');
       if (!box || typeof AGENTS === 'undefined' || !Array.isArray(AGENTS) || !window.hubTeams) return;
       const t = hubTeams.tree(AGENTS, agentStatus);
       const open = teamsOpenGet();
-      let h = '';
+      let h = typeof teamsWorkingHtml === 'function' ? teamsWorkingHtml() : '';
       if (!t.anyTeam) {
         // Admins: the lead can propose teams from how the agents already work together (Set up teams); members keep the old text.
         const settingUp = teamSetupBusy();
@@ -10044,6 +10126,7 @@
           }
         } catch { keep = null; }
         teamsLastHtml = h; box.innerHTML = h;
+        if (typeof teamsFlash !== 'undefined' && teamsFlash && Date.now() < teamsFlash.until) { const fr = teamsRowOf(teamsFlash.name); if (fr) fr.classList.add('teams-row-flash'); }   // a repaint inside the 1.6 s keeps the highlight
         if (keep) {
           try {
             const again = Array.from(box.querySelectorAll(keep.sel === 'fold' ? '[data-fold]' : '.teams-row')).find(el => (keep.sel === 'fold' ? el.dataset.fold : el.dataset.agent) === keep.key);
@@ -10051,6 +10134,7 @@
           } catch { /* cosmetic */ }
         }
       }
+      try { ownerNoticeMarkRows(); } catch { /* cosmetic: the dot on rows whose agent has something for you */ }
     }
     let teamsLastHtml = null;
 
@@ -10935,12 +11019,11 @@
       } catch (e) { if (sel) sel.value = before; alert(`Could not change the effort: ${e.message}`); }
     }
 
-    // background: open the window as an unread tab without taking the screen (hub-started turns).
-    function startSoloChat(agentName, model, { background = false } = {}) {
-      if (!background) closeSidebarOnMobile();
-      // One window per agent: a second open just brings the existing one forward (or leaves it, in the background).
+    function startSoloChat(agentName, model) {
+      closeSidebarOnMobile();
+      // One window per agent: a second open just brings the existing one forward.
       const existing = findSoloChat(agentName);
-      if (existing) { if (!background) switchToChat(existing.id); return existing.id; }
+      if (existing) { switchToChat(existing.id); return existing.id; }
       const chatId = `chat-${++chatCounter}`;
       
       // Find agent to get SOUL data
@@ -10963,10 +11046,8 @@
       };
       renderSoloChatTab(chatId);
       renderSoloChatPanel(chatId);
-      if (!background) {
-        switchToChat(chatId);
-        document.getElementById('empty-state').style.display = 'none';
-      } else markTabUnread(chatId);
+      switchToChat(chatId);
+      document.getElementById('empty-state').style.display = 'none';
       compactionRefresh(chatId);   // context % and compression mode under the toolbar (cheap GET)
       paintPlanBadges();           // plan usage next to the model (Claude subscription agents)
       soloViewPaint();             // the "Agent work" toggle shows the device's choice
@@ -12250,6 +12331,9 @@
       const list = document.getElementById('agent-list');
       if (!el) return;
       const split = busySplit(agentStatus, [...localBusy.keys()]);
+      // Only agents this person sees count (the hub's hidden self-check agents and others' agents do not), so the count
+      // agrees with the Teams view's Working line and the busy rows.
+      if (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) && AGENTS.length) { const seen = new Set(AGENTS.map(a => a.name)); split.agents = split.agents.filter(n => seen.has(n)); }
       if (split.agents.length === 0) busyFilterOn = false;
       const any = split.agents.length > 0 || split.workers.length > 0;
       el.classList.toggle('on', any);
@@ -12892,7 +12976,6 @@
     const hubTurns = {};   // turnId -> { chatId, msgId }
     const hubTurnCards = {};   // turnId -> { chatId, msgId, wrap, label, setLine }: live cards, kept so a later for_owner can open the reply
     const hubForOwnerPending = {};   // turnId -> { reason, at }: a for_owner that came before its live card existed
-    const HUB_AUTO_OPEN = new Set(['job_notice', 'job_report', 'schedule']);
 
     function hubOriginLabel(origin) {
       // an agent's display name when the page knows the agent, else the id as it came
@@ -12940,13 +13023,7 @@
         if (!chat || chat.controller || chat.reattach || chat.status === 'thinking') return;
         if (typeof qomOwnsTurn === 'function' && qomOwnsTurn(ev.agent, ev.origin)) return;   // one of this page's waiting messages: its own stream draws it
       }
-      if (!chat) {
-        if (!HUB_AUTO_OPEN.has(ev.origin?.kind)) return;   // plain consultations only show in an already open window
-        const agentData = AGENTS.find(a => a.name === ev.agent);
-        const chatId = startSoloChat(ev.agent, agentData?.model || 'claude-sdk/default', { background: true });
-        chat = chats[chatId];
-      }
-      if (!chat) return;
+      if (!chat) return;   // a hub-started turn never opens a tab: only an already open window follows it
       try { await chat.historyLoaded; } catch {}
       if (!chats[chat.id]) return;   // closed meanwhile
       // chat.messages never holds an inProgress entry (the history loader skips those), so its last entry is a saved one.
@@ -13393,6 +13470,13 @@
     }
     function onHubForOwner(ev) {
       if (!ev || !ev.turnId) return;
+      // Nothing opens a chat by itself: an agent marked this reply for the owner, so a small notice tells the person
+      // (Open · ✕) unless that agent's chat is open and on screen (the reply shows there).
+      if (ev.agent) {
+        const a = (Array.isArray(AGENTS) ? AGENTS : []).find(x => x.name === ev.agent);
+        const open = findSoloChat(ev.agent);
+        if (a && (!open || open.id !== activeChat)) ownerNoticeAddFor(a.name, 'reply', ev.turnId);
+      }
       const card = hubTurnCards[ev.turnId];
       if (card) { hubMoveReplyOut(card); return; }
       if (hubTurns[ev.turnId]) return;   // followed without a card (folding off): nothing to move
@@ -13565,6 +13649,7 @@
       source.addEventListener('ask_user', e => {
         const ev = parse(e); if (!ev) return;
         setAgentLive(ev.agent, { busy: true, pendingQuestion: true });
+        try { if (ev.agent) ownerNoticeAddFor(ev.agent, 'question', ev.request_id ? String(ev.request_id) : ''); } catch { /* the notice is cosmetic */ }   // the person is told until they answer or dismiss
         // The question itself, for a page whose chat stream is not attached (dedup by request id inside).
         if (ev.request_id && Array.isArray(ev.questions)) {
           const chat = findSoloChat(ev.agent);
@@ -13581,6 +13666,7 @@
       });
       source.addEventListener('ask_user_done', e => { const ev = parse(e); if (ev && ev.request_id) closeQuestion(ev.request_id, ev); });
       source.addEventListener('ask_user_done', e => { const ev = parse(e); if (ev) setAgentLive(ev.agent, { pendingQuestion: false }); });
+      source.addEventListener('ask_user_done', e => { const ev = parse(e); if (ev && ev.agent) { try { ownerNoticeQuestionDone(ev.agent, ev.request_id); } catch { /* cosmetic */ } } });   // answered or withdrawn: that question's entry goes (another question from the agent stays)
       // A hands-free call (voice phase 2) follows the events of its agent: replies, tool activity, questions, held items.
       for (const t of ['turn_start', 'turn_delta', 'turn_activity', 'turn_end', 'for_owner', 'ask_user', 'ask_user_done', 'voice_held', 'voice_held_done', 'voice_call']) {
         source.addEventListener(t, e => { const ev = parse(e); if (ev) voiceCallHubEvent(t, ev); });
@@ -13954,6 +14040,7 @@
       window.__activeChatId = chatId;
       try { if (window.HandOffCard && typeof HandOffCard.follow === 'function') HandOffCard.follow(); } catch { /* the panel follows at once; a failure leaves the timer tick */ }
       if (document.getElementById('files-panel')) filesRefresh(); // the Files panel follows the active chat's agent
+      if (opened && !opened.isGroup && !opened.isWorker && !opened.isHistory && opened.agent) { try { ownerNoticeClearFor(opened.agent); } catch { /* the notice is cosmetic */ } }   // opening that agent's chat any way clears its "for you" entries
       if (opened && !opened.isGroup && !opened.isWorker && !opened.isHistory && opened.agent) qsNoteOpened(opened.agent);   // the quick switcher's recents (⌘K)
       if (opened && !opened.isGroup && !opened.isWorker && opened.agent) { researchLinePaint(); researchLineLoad(opened.agent); }   // the deep research progress line
       if (opened && !opened.isGroup && !opened.isWorker && opened.agent) changeStripRefresh();   // what the lead changed in the last 24 h (the lead's chat only)
@@ -25138,6 +25225,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function activeTitle(state) {
       return `Active ${((state && state.rows) || []).length}`;
     }
+    function activeLine(busy, labelOf, max) {
+      const n = Number.isFinite(max) && max > 0 ? Math.floor(max) : 3;
+      const items = Object.keys(busy || {}).map((name) => {
+        const l = typeof labelOf === 'function' ? labelOf(name) : '';
+        return { name, label: String(l == null || l === '' ? name : l) };
+      });
+      items.sort((a, b) => a.label.localeCompare(b.label) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return { count: items.length, shown: items.slice(0, n), rest: items.slice(n) };
+    }
     function activeTurnStart(open, agent, turnId) {
       if (!open || !agent) return false;
       const ids = open[agent] || (open[agent] = []);
@@ -25154,6 +25250,153 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       return ids.length > 0;
     }
     // ── active agents helpers (end) ──
+    // ── owner notices helpers (begin) ──
+    function ownerNoticeClean(item) {
+      if (!item || typeof item.agent !== 'string' || !item.agent) return null;
+      const kind = item.kind === 'question' ? 'question' : 'reply';
+      const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : item.agent;
+      const at = Number.isFinite(item.at) ? item.at : Date.now();
+      return { agent: item.agent, label, kind, turnId: typeof item.turnId === 'string' ? item.turnId : '', at };
+    }
+    function ownerNoticeAdd(list, item, max) {
+      const it = ownerNoticeClean(item);
+      const cur = Array.isArray(list) ? list.slice() : [];
+      if (!it) return cur;
+      // A reply: one per agent (the newest). A question: one per question (its request id), so answering one never clears another.
+      const same = (x) => x && x.agent === it.agent && x.kind === it.kind && (it.kind === 'reply' || x.turnId === it.turnId);
+      const i = cur.findIndex(same);
+      if (i >= 0) cur[i] = it; else cur.push(it);
+      const n = Number.isFinite(max) && max > 0 ? Math.floor(max) : 20;
+      return cur.length > n ? cur.slice(cur.length - n) : cur;
+    }
+    function ownerNoticeClear(list, agent, kind) {
+      return (Array.isArray(list) ? list : []).filter((x) => x && !(x.agent === agent && (!kind || x.kind === kind)));
+    }
+    function ownerNoticeClearTurn(list, turnId) {
+      return (Array.isArray(list) ? list : []).filter((x) => x && !(turnId && x.turnId === turnId));
+    }
+    function ownerNoticeText(list) {
+      const l = Array.isArray(list) ? list.filter(Boolean) : [];
+      if (!l.length) return { text: '', single: null };
+      if (l.length === 1) {
+        const e = l[0];
+        return { text: e.kind === 'question' ? `${e.label} needs your answer` : `${e.label} has a reply for you`, single: e };
+      }
+      const q = l.filter((x) => x.kind === 'question').length;
+      if (!q) return { text: `${l.length} replies for you`, single: null };
+      if (q === l.length) return { text: `${q} questions need your answer`, single: null };
+      return { text: `${l.length} for you (${q} need${q === 1 ? 's' : ''} your answer)`, single: null };
+    }
+    function ownerNoticeKey(me) {
+      if (!me || typeof me !== 'object') return '';
+      const id = me.user && me.user.id != null ? String(me.user.id).trim() : '';
+      if (id) return 'hub-for-you:' + id;
+      return me.accounts === false ? 'hub-for-you:no-accounts' : '';
+    }
+    function ownerNoticeParse(json) {
+      let v;
+      try { v = JSON.parse(json); } catch { return []; }
+      if (!Array.isArray(v)) return [];
+      let out = [];
+      for (const x of v) out = ownerNoticeAdd(out, x);
+      return out;
+    }
+    // ── owner notices helpers (end) ──
+    // The "for you" notice (desktop): state, the pure html helper, painting. Nothing here opens a chat by itself.
+    let ownerNotices = [];
+    let ownerNoticeListOpen = false;
+    // Stored per account (ownerNoticeKey): nothing is read or written until /api/me says who is signed in, so one person's
+    // notices never show to another on a shared browser. The old browser-wide key is removed.
+    let ownerNoticeKeyNow = '';
+    function ownerNoticeStoreKey() { return ownerNoticeKey(window.hubMe); }   // the account's id, or the one owner of an install without accounts
+    function ownerNoticeLoadAccount() {
+      try { localStorage.removeItem('hub-for-you'); } catch { /* storage off */ }
+      const key = ownerNoticeStoreKey();
+      if (key === ownerNoticeKeyNow) return;
+      let stored = [];
+      try { stored = key ? ownerNoticeParse(localStorage.getItem(key)) : []; } catch { stored = []; }
+      // Entries that came in before the account was known belong to this account (the event stream is this account's).
+      const early = ownerNoticeKeyNow ? [] : ownerNotices;
+      ownerNoticeKeyNow = key;
+      ownerNotices = stored;
+      for (const e of early) ownerNotices = ownerNoticeAdd(ownerNotices, e);
+      ownerNoticeSave();
+      try { ownerNoticePaint(); } catch { /* the page is not ready; the next event paints */ }
+    }
+    function ownerNoticeSave() { const key = ownerNoticeKeyNow; if (!key) return; try { localStorage.setItem(key, JSON.stringify(ownerNotices)); } catch { /* storage full or off */ } }
+    // The notice's inner html for a list (pure; every word escaped). open: the short list is showing (several entries).
+    function ownerNoticeHtml(list, open) {
+      const t = ownerNoticeText(list);
+      if (!t.text) return '';
+      const esc1 = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      let h;
+      if (t.single) {
+        h = `<span class="fy-text">${esc1(t.text)}</span><button type="button" class="fy-open" data-fy-open="${esc1(t.single.agent)}" aria-label="Open ${esc1(t.single.label)}'s chat">Open</button>`;
+      } else {
+        h = `<button type="button" class="fy-text fy-toggle" data-fy-toggle="1" aria-expanded="${open ? 'true' : 'false'}">${esc1(t.text)}</button>`;
+      }
+      h += '<button type="button" class="fy-x" data-fy-dismiss="1" aria-label="Dismiss" title="Dismiss">✕</button>';
+      if (!t.single && open) {
+        h += '<ul class="fy-list">' + list.map((e) => `<li><span class="fy-line">${esc1(ownerNoticeText([e]).text)}</span><button type="button" class="fy-open" data-fy-open="${esc1(e.agent)}" aria-label="Open ${esc1(e.label)}'s chat">Open</button></li>`).join('') + '</ul>';
+      }
+      return h;
+    }
+    function ownerNoticePaint() {
+      const list = ownerNotices;
+      let el = document.getElementById('for-you');
+      if (!list.length) { if (el) el.remove(); }
+      else {
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'for-you'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+          // In the page flow under the header (the tab strip stays clear), right above the chat panels, aligned to the right.
+          const panels = document.getElementById('chat-panels');
+          if (panels && panels.parentNode) panels.parentNode.insertBefore(el, panels); else document.body.appendChild(el);
+          el.addEventListener('click', (e) => {
+            const b = e.target && e.target.closest ? e.target.closest('button') : null;
+            if (!b) return;
+            if (b.dataset.fyOpen) ownerNoticeOpen(b.dataset.fyOpen);
+            else if (b.dataset.fyToggle) { ownerNoticeListOpen = !ownerNoticeListOpen; ownerNoticePaint(); }
+            else if (b.dataset.fyDismiss) { ownerNotices = []; ownerNoticeListOpen = false; ownerNoticeSave(); ownerNoticePaint(); }
+          });
+        }
+        if (list.length < 2) ownerNoticeListOpen = false;
+        const html = ownerNoticeHtml(list, ownerNoticeListOpen);
+        if (el.__fyHtml !== html) { el.__fyHtml = html; el.innerHTML = html; }
+      }
+      ownerNoticeMarkRows();
+    }
+    // Teams rows (never the All agents list) get a small dot while their agent has an entry.
+    function ownerNoticeMarkRows() {
+      try {
+        const names = new Set(ownerNotices.map((x) => x.agent));
+        document.querySelectorAll('#teams-list .teams-row[data-agent]').forEach((r) => r.classList.toggle('has-for-you', names.has(r.dataset.agent)));
+      } catch { /* cosmetic */ }
+    }
+    // Open: the same call as clicking the agent; switchToChat then clears that agent's entries.
+    function ownerNoticeOpen(agent) {
+      const a = (Array.isArray(AGENTS) ? AGENTS : []).find((x) => x.name === agent);
+      ownerNotices = ownerNoticeClear(ownerNotices, agent); ownerNoticeSave(); ownerNoticePaint();
+      if (a) startSoloChat(a.name, a.model || 'claude-sdk/default');
+    }
+    function ownerNoticeAddFor(agent, kind, turnId) {
+      const a = (Array.isArray(AGENTS) ? AGENTS : []).find((x) => x.name === agent);
+      ownerNotices = ownerNoticeAdd(ownerNotices, { agent, label: (a && a.display) || capName(agent), kind, turnId: turnId || '', at: Date.now() });
+      ownerNoticeSave(); ownerNoticePaint();
+    }
+    function ownerNoticeClearFor(agent, kind) {
+      const next = ownerNoticeClear(ownerNotices, agent, kind);
+      if (next.length === ownerNotices.length) return;
+      ownerNotices = next; ownerNoticeSave(); ownerNoticePaint();
+    }
+    // A question answered or withdrawn: only that question's entry goes (by its request id); without an id, the agent's questions.
+    function ownerNoticeQuestionDone(agent, requestId) {
+      const id = requestId == null ? '' : String(requestId);
+      const next = id ? ownerNoticeClearTurn(ownerNotices, id) : ownerNoticeClear(ownerNotices, agent, 'question');
+      if (next.length === ownerNotices.length) return;
+      ownerNotices = next; ownerNoticeSave(); ownerNoticePaint();
+    }
+    setTimeout(() => { try { ownerNoticeLoadAccount(); } catch { /* the page is not ready; the next event paints */ } }, 0);   // a reload: this account's stored notice comes back once /api/me is known
     // ── busy and hub workers helpers (begin) ──
     function busyIsWorker(name, entry) {
       return entry && typeof entry.worker === 'boolean' ? entry.worker : /^tw-/.test(name);

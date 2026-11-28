@@ -43,6 +43,8 @@ function env(over) {
     isBusy: (n) => !!(e.live[n] && e.live[n].busy), busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m,
     activeJobTitle: () => '', activeJobLead: () => '', activeJobTail: () => '', workingFilter: false,
     screen: 'agents', document: { querySelectorAll: () => [] },
+    // the Teams "⚡ Working" line: nobody working unless a test says so
+    activeBusyNow: () => ({}), activeLine: (busy, labelOf, max) => require('../lib/ui-active-agents.js').activeLine(busy, labelOf, max),
     // the row's background-work ring (lib/ui-agent-dot.js, the "Working on" change): nobody here has background work
     AgentDot: require('../lib/ui-agent-dot.js'), bgStateOf: () => 'free', bgCountOf: () => 0, renderBgChip: () => {},
     loadJson: (k, d) => { try { const v = JSON.parse(store[k]); return v ?? d; } catch { return d; } },
@@ -178,7 +180,7 @@ function simpleRun(view, busy, open, alone, extra) {
   e.simpleAgentSheetModel = () => ({ primary: [], groups: [], hasMore: false, open: false });
   Object.assign(e, extra || {});
   const names2 = Object.keys(e);
-  const src = TEAMS() + ['simpleTmLine', 'simpleTmPaint', 'simpleTeamsModel', 'buildingTeam', 'buildTeamBtnHtml', 'buildTeamActivate', 'simpleSwitch', 'simpleTeamsFill', 'simpleFoldFocus', 'simpleAgentRow', 'simpleAgentListFill'].map(fnSource).join('\n');
+  const src = TEAMS() + ['simpleTmLine', 'simpleTmPaint', 'simpleTeamsModel', 'buildingTeam', 'buildTeamBtnHtml', 'buildTeamActivate', 'simpleSwitch', 'simpleWorkingEl', 'simpleTeamsFill', 'simpleFoldFocus', 'simpleAgentRow', 'simpleAgentListFill'].map(fnSource).join('\n');
   const fill = new Function(...names2, src + '\nreturn { simpleAgentListFill, simpleTeamsModel };')(...names2.map((n) => e[n]));
   const box = mk('div');
   fill.simpleAgentListFill(box, { blurb: true });
