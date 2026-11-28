@@ -1,0 +1,582 @@
+'use strict';
+// A message sent while a model change for that agent is still being tested or saved waits for the change, so it runs on the
+// model just picked and not on the old one (desktop app.js and phone mobile.js). The model-change queue counts its pending
+// changes (modelChangePending / modelChangeSettled); sendSoloMessage (desktop) and sendMessage (phone) wait on them.
+// The tests run the pages' real functions in a scope of stand-ins; a name the scope does not have is a no-op.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+const mob = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
+// A function's source: desktop functions are indented four spaces, the phone's are top level ('' when the page has none).
+// A one-line function (`function f(x) { ... }` on its line) is taken as that line.
+const fnIn = (src, pad) => (name) => {
+  const one = src.match(new RegExp(`\\n${pad}(?:async )?function ${name}\\([^)\\n]*\\) \\{[^\\n]*\\}\\n`));
+  if (one) return one[0];
+  return (src.match(new RegExp(`\\n${pad}(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n${pad}\\}\\n`)) || [''])[0];
+};
+const fnApp = fnIn(app, '    ');
+const fnMob = fnIn(mob, '');
+const tick = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
+
+// Runs the named functions inside `with (scope)`: the scope's own names are used, any other name a page function reads is a no-op.
+function load(fn, names, base) {
+  const scope = new Proxy(base, {
+    has: (t, k) => typeof k === 'string' && (k in t || !(k in globalThis)),
+    get: (t, k) => (k in t ? t[k] : (typeof k === 'string' ? () => undefined : undefined)),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const code = "const modelChanges = {}; const AUTO_PICK = '__auto__';\n" + names.map(fn).join('\n');
+  return new Function('scope', 'with (scope) { ' + code + '\nreturn { ' + names.join(', ') + ', modelChanges }; }')(scope);
+}
+// A model change the test settles: applyModelChange POSTs the model and waits until released (ok) or failed (rejects).
+function gate() {
+  let release, fail;
+  const p = new Promise((res, rej) => { release = res; fail = rej; });
+  return { p, release: async (v = true) => { release(v); await tick(); }, fail: async (e) => { fail(e || new Error('refused')); await tick(); } };
+}
+
+const QUEUE_APP = ['expectAutoAfter', 'reserveModelChange', 'holdModelChange', 'queueModelChange', 'modelChangePending', 'modelChangeSettled'];
+const QUEUE_MOB = QUEUE_APP;
+
+// ── Desktop ──
+function desktop() {
+  const calls = [], status = [];
+  const input = { value: 'hello there', style: {}, placeholder: '', readOnly: false };
+  const btn = { disabled: false };
+  const chats = { c1: { id: 'c1', agent: 'alice', display: 'Alice', status: 'idle', messages: [], pendingImages: [], model: 'claude-sdk/sonnet' } };
+  const gates = [];
+  const base = {
+    chats, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0,
+    document: { getElementById: (id) => (id === 'input-c1' ? input : id === 'send-c1' ? btn
+      : id === 'image-preview-c1' ? { querySelector: () => (status.length && status[status.length - 1] ? { textContent: status[status.length - 1] } : null) } : null) },
+    chatFileStatus: (id, t) => status.push(t),
+    // Stand-in for applyModelChange: a release(true) is a saved change (its finally reads the new model back into the chat).
+    applyModelChange: async (chatId, chat, choice) => {
+      await base.fetch(`/api/agents/${chat.agent}/model`, { method: 'POST', body: JSON.stringify({ model: choice }) });
+      const g = gate(); gates.push(g);
+      const ok = await g.p; if (ok) chat.model = choice; return ok;
+    },
+    fetch: (url, o = {}) => { calls.push(`${o.method || 'GET'} ${url}`); return url === '/api/chat/stream' ? new Promise(() => {}) : Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) }); },
+    setStatus: (id, s) => { chats[id].status = s; }, sendInterjection: async () => { calls.push('interjection'); },
+    zoneHeader: () => ({}), appendMessageWithImages() {}, elapsedLabel: () => '',
+  };
+  const f = load(fnApp, [...QUEUE_APP, 'waitForModelChange', 'sendSoloMessage'], base);
+  return { f, base, calls, status, input, btn, chats, gates, queue: (m) => f.queueModelChange('c1', m) };
+}
+
+test('desktop: the pending count goes up while a change runs and back to 0 when it succeeds or fails', async () => {
+  const d = desktop();
+  assert.strictEqual(d.f.modelChangePending('alice'), false, 'nothing queued');
+  const p1 = d.queue('lmstudio/local-x'); const p2 = d.queue('claude-sdk/b');
+  assert.strictEqual(d.f.modelChangePending('alice'), true);
+  assert.strictEqual(d.f.modelChanges.alice.pending, 2);
+  await tick();
+  await d.gates[0].release(true);
+  assert.strictEqual(await p1, true);
+  assert.strictEqual(d.f.modelChanges.alice.pending, 1, 'one settled');
+  await d.gates[1].fail(new Error('refused'));
+  await assert.rejects(p2, /refused/);
+  assert.strictEqual(d.f.modelChanges.alice.pending, 0, 'a failure counts down too');
+  assert.strictEqual(d.f.modelChangePending('alice'), false);
+});
+
+test('desktop: modelChangeSettled resolves only after a slow change ends (and a change queued meanwhile), never rejects', async () => {
+  const d = desktop();
+  let settled = false;
+  d.queue('lmstudio/local-x');
+  const w = d.f.modelChangeSettled('alice').then(() => { settled = true; });
+  await tick();
+  d.queue('ollama/y');   // a second choice while the first is still running
+  await tick(); assert.strictEqual(settled, false);
+  await d.gates[0].fail(new Error('engine did not load'));
+  assert.strictEqual(settled, false, 'the second change still runs');
+  await d.gates[1].release(true);
+  await w; assert.strictEqual(settled, true);
+  await d.f.modelChangeSettled('nobody');   // no queue at all: resolves at once
+});
+
+test('desktop: a send during a pending change waits and posts only after the model POST has been saved', async () => {
+  const d = desktop();
+  d.queue('lmstudio/local-x'); await tick();
+  const send = d.f.sendSoloMessage('c1');
+  await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing sent yet');
+  assert.strictEqual(d.input.readOnly, true, 'the composer is locked while waiting');
+  assert.strictEqual(d.btn.disabled, true);
+  assert.strictEqual(d.chats.c1.sendWaiting, true);
+  assert.match(d.status[0], /^Switching Alice to local-x… your message goes as soon as the switch is saved\.$/);
+  await d.f.sendSoloMessage('c1');   // a second press while one waits returns at once
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'the message goes after the save');
+  assert.strictEqual(d.input.readOnly, false); assert.strictEqual(d.btn.disabled, false);
+  assert.strictEqual(d.chats.c1.sendWaiting, false);
+  assert.strictEqual(d.status[d.status.length - 1], '', 'the switching line is cleared');
+  void send;
+});
+
+test('desktop: a refused change sends nothing; the composer stays and a second send goes on the model the hub kept', async () => {
+  const d = desktop();
+  d.queue('lmstudio/local-x'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  await d.gates[0].fail(new Error('refused'));
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing went to the old model');
+  assert.strictEqual(d.input.value, 'hello there');
+  assert.strictEqual(d.status[d.status.length - 1], "Not sent: Alice is still on sonnet; the switch to local-x didn't go through. Send again to use sonnet.");
+  d.f.sendSoloMessage('c1'); await tick(3);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream']);
+});
+
+test('desktop: the chat closed during the wait sends nothing', async () => {
+  const d = desktop();
+  d.queue('lmstudio/local-x'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  delete d.chats.c1;
+  await d.gates[0].release(true);   // (not awaiting the send itself: on a page without the wait it never ends, the stream is held open)
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model']);
+});
+
+test('desktop: no pending change, no wait: the message is posted at once', async () => {
+  const d = desktop();
+  d.f.sendSoloMessage('c1'); await tick(3);
+  assert.deepStrictEqual(d.calls, ['POST /api/chat/stream']);
+  assert.deepStrictEqual(d.status, []);
+});
+
+test('desktop: a voice send never waits for a model change (it reads the box at once)', async () => {
+  const d = desktop();
+  d.queue('lmstudio/local-x'); await tick();
+  d.f.sendSoloMessage('c1', 0, { voice: true }); await tick(3);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream']);
+});
+
+// ── Phone ──
+function phone() {
+  const calls = [], toasts = [];
+  const input = { value: 'hello there', style: {}, readOnly: false };
+  const btn = { disabled: false };
+  const toastEl = { textContent: '', on: false, classList: { add() { toastEl.on = true; }, remove() { toastEl.on = false; } } };
+  const gates = [];
+  const els = { 'msg-input': input, 'send-btn': btn, toast: toastEl };
+  const base = {
+    current: 'bob', $: (id) => els[id] || null, draftGen: 0, sendWaiting: false, releaseSendWait: null, imagesPreparing: new Set(),
+    toast: (t) => { toasts.push(t); toastEl.textContent = t; toastEl.on = true; },
+    plusSheetShow() {}, displayName: (n) => (n === 'bob' ? 'Bob' : n), isBusy: () => false, ownTurnFor: () => false,
+    streams: new Map(), reattaches: new Map(), live: {}, pendingImages: [],
+    agents: [{ name: 'bob', display: 'Bob', model: 'claude-sdk/sonnet', autoModel: false }, { name: 'carol', model: 'claude-sdk/sonnet' }],
+    agentByName: (n) => base.agents.find(a => a.name === n),
+    // Stand-in for applyModelChange: a release(true) is a saved change (its finally reloads the agents from the hub).
+    applyModelChange: async (name, choice) => {
+      await base.api(`/api/agents/${name}/model`, { method: 'POST', body: JSON.stringify({ model: choice }) });
+      const g = gate(); gates.push(g);
+      const ok = await g.p; if (ok) base.agentByName(name).model = choice; return ok;
+    },
+    api: (url, o = {}) => { calls.push(`${o.method || 'GET'} ${url}`); return url === '/api/chat/stream' ? new Promise(() => {}) : Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) }); },
+    zoneHeader: () => ({}), voiceTakeDictated: () => false, newFeed: () => ({}), bubbleLive: () => false, readStream: async () => {},
+    addUserBubble: () => ({ remove() {} }), addAssistantBubble: () => ({ el: { remove() {}, classList: { add() {} } }, body: {} }),
+    voiceCall: null, stick: false, tzSentAt: 0, voiceAutoReadGen: 0,
+  };
+  const f = load(fnMob, [...QUEUE_MOB, 'shortModel', 'waitForModelChange', 'sendMessage'], base);
+  return { f, base, calls, toasts, toastEl, input, btn, gates, queue: (m) => f.queueModelChange('bob', m) };
+}
+
+test('phone: the pending count goes up while a change runs and back to 0 when it succeeds or fails', async () => {
+  const p = phone();
+  assert.strictEqual(p.f.modelChangePending('bob'), false);
+  const a = p.queue('lmstudio/local-x'); const b = p.queue('claude-sdk/b');
+  assert.strictEqual(p.f.modelChanges.bob.pending, 2);
+  await tick();
+  await p.gates[0].fail(new Error('refused'));
+  await assert.rejects(a, /refused/);
+  assert.strictEqual(p.f.modelChanges.bob.pending, 1, 'a failure counts down');
+  await p.gates[1].release(false);
+  assert.strictEqual(await b, false);
+  assert.strictEqual(p.f.modelChanges.bob.pending, 0);
+  assert.strictEqual(p.f.modelChangePending('bob'), false);
+});
+
+test('phone: modelChangeSettled resolves only after a slow change ends, never rejects', async () => {
+  const p = phone();
+  let settled = false;
+  p.queue('lmstudio/local-x');
+  const w = p.f.modelChangeSettled('bob').then(() => { settled = true; });
+  await tick(); assert.strictEqual(settled, false);
+  await p.gates[0].fail(new Error('engine did not load'));
+  await w; assert.strictEqual(settled, true);
+});
+
+test('phone: a send during a pending change waits, shows the switching note, and posts only after the model POST', async () => {
+  const p = phone();
+  p.queue('lmstudio/local-x'); await tick();
+  p.f.sendMessage(); await tick();
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing sent yet');
+  assert.strictEqual(p.toasts[0], 'Switching Bob to local-x… your message goes as soon as the switch is saved.');
+  assert.strictEqual(p.input.readOnly, true); assert.strictEqual(p.btn.disabled, true);
+  assert.strictEqual(p.base.sendWaiting, true);
+  await p.f.sendMessage();   // a second press while one waits returns at once
+  await p.gates[0].release(true);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model', 'POST /api/chat/stream']);
+  assert.strictEqual(p.input.value, '', 'the composer was read after the wait');
+  assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.btn.disabled, false);
+  assert.strictEqual(p.base.sendWaiting, false);
+  assert.strictEqual(p.toastEl.on, false, 'the switching note is taken down');
+});
+
+test('phone: a chat switch during the wait sends nothing ("Not sent: you switched chats.")', async () => {
+  const p = phone();
+  p.queue('lmstudio/local-x'); await tick();
+  const send = p.f.sendMessage(); await tick();
+  p.base.draftGen++; p.base.releaseSendWait();   // what openChat does
+  await send;
+  assert.strictEqual(p.toasts[p.toasts.length - 1], 'Not sent: you switched chats.');
+  assert.strictEqual(p.base.sendWaiting, false);
+  await p.gates[0].release(true);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'the message never went');
+  assert.strictEqual(p.input.value, 'hello there', 'the words stay in the box');
+});
+
+test('phone: no pending change, no wait: the message is posted at once', async () => {
+  const p = phone();
+  p.f.sendMessage(); await tick(3);
+  assert.deepStrictEqual(p.calls, ['POST /api/chat/stream']);
+  assert.deepStrictEqual(p.toasts, []);
+});
+
+test('phone: a change for another agent does not hold this agent\'s send', async () => {
+  const p = phone();
+  p.f.queueModelChange('carol', 'lmstudio/local-x'); await tick();
+  p.f.sendMessage(); await tick(3);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/carol/model', 'POST /api/chat/stream']);
+});
+
+// ── A refused or declined switch sends nothing (the pages' real applyModelChange), and the OpenRouter chooser's test window ──
+// The model POST and the model test wait on gates the test settles; the hub's state is what applyModelChange's finally reads back.
+function desktopReal({ admin = false, auto = false } = {}) {
+  const d = desktop();
+  const hub = { model: 'claude-sdk/sonnet', autoModel: auto };
+  d.chats.c1.autoModel = auto;
+  const posts = [], tests = [], autos = [];
+  delete d.base.applyModelChange;
+  Object.assign(d.base, {
+    // setChatAuto: settled by the test (autos[i].release() / .fail()); a release turns Auto off on the hub only when hubFollows.
+    setChatAuto: async (chat, on) => { d.calls.push(`autoModel ${on}`); const g = gate(); autos.push(g); await g.p; if (autos.hubFollows) hub.autoModel = on; chat.autoModel = on; },
+    isHubAdmin: () => admin, agentStateFromHub: async () => ({ ...hub }), orPickView: null,
+    testBeforeSwitch: () => { const g = gate(); tests.push(g); return g.p; },
+    fetch: (url, o = {}) => {
+      d.calls.push(`${o.method || 'GET'} ${url}`);
+      if (url === '/api/chat/stream') return new Promise(() => {});
+      if (/\/model$/.test(url)) { const g = gate(); posts.push(g); return g.p.then(r => ({ ok: r.status < 400, status: r.status, json: async () => r.body })); }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) });
+    },
+  });
+  const overlay = { dataset: { chat: 'c1' } }, msg = { textContent: '' };
+  const getEl = d.base.document.getElementById;
+  d.base.document = { getElementById: (id) => (id === 'or-pick-overlay' ? overlay : id === 'or-pick-msg' ? msg : getEl(id)), querySelectorAll: () => [] };
+  d.f = load(fnApp, [...QUEUE_APP, 'applyModelChange', 'chooseOrModel', 'waitForModelChange', 'sendSoloMessage'], d.base);
+  return Object.assign(d, { hub, posts, tests, autos, msg });
+}
+const NOT_SENT_APP = "Not sent: Alice is still on sonnet; the switch to local-x didn't go through. Send again to use sonnet.";
+
+for (const [what, answer] of [['400', { status: 400, body: { error: 'not allowed' } }], ['success:false', { status: 200, body: { success: false, error: 'no' } }]]) {
+  test(`desktop: a model POST answering ${what}: the send made during it posts nothing, keeps the composer, says so; the next send goes`, async () => {
+    const d = desktopReal();
+    d.f.queueModelChange('c1', 'lmstudio/local-x'); await tick();
+    await d.tests[0].release(true);   // the model test passes, the POST is out
+    d.f.sendSoloMessage('c1'); await tick();
+    assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'held');
+    await d.posts[0].release(answer); await tick();
+    assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing went to the old model');
+    assert.strictEqual(d.input.value, 'hello there', 'the composer is untouched');
+    assert.strictEqual(d.input.readOnly, false); assert.strictEqual(d.chats.c1.sendWaiting, false);
+    assert.strictEqual(d.status[d.status.length - 1], NOT_SENT_APP);
+    d.f.sendSoloMessage('c1'); await tick(3);
+    assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'a send with no change pending goes');
+  });
+}
+
+test('desktop: a declined model test: the send made during it posts nothing and says so; the next send goes', async () => {
+  const d = desktopReal();
+  d.f.queueModelChange('c1', 'lmstudio/local-x'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  await d.tests[0].release(false); await tick();
+  assert.deepStrictEqual(d.calls, [], 'no model POST, no message');
+  assert.strictEqual(d.input.value, 'hello there');
+  assert.strictEqual(d.status[d.status.length - 1], NOT_SENT_APP);
+  d.f.sendSoloMessage('c1'); await tick(3);
+  assert.deepStrictEqual(d.calls, ['POST /api/chat/stream']);
+});
+
+test('desktop: a saved change (real applyModelChange) lets the waiting message go', async () => {
+  const d = desktopReal();
+  d.f.queueModelChange('c1', 'lmstudio/local-x'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  await d.tests[0].release(true);
+  d.hub.model = 'lmstudio/local-x';
+  await d.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream']);
+});
+
+test('desktop: holdModelChange holds a send until the change it prepares is saved; release is idempotent', async () => {
+  const d = desktop();
+  const release = d.f.holdModelChange('alice', 'lmstudio/local-x');
+  assert.strictEqual(d.f.modelChangePending('alice'), true, 'a hold counts as pending');
+  assert.strictEqual(d.f.modelChanges.alice.pending, 0);
+  d.f.sendSoloMessage('c1'); await tick();
+  assert.deepStrictEqual(d.calls, [], 'held during the preparation');
+  assert.match(d.status[0], /^Switching Alice to local-x…/);
+  d.queue('lmstudio/local-x');   // queued before the release: no gap
+  release(); release(); await tick();
+  assert.strictEqual(d.f.modelChanges.alice.holds.size, 0);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'still waits for the save');
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream']);
+});
+
+test('desktop: two holds: releasing one twice leaves the other counted; a hold for another agent does not hold this send', async () => {
+  const d = desktop();
+  const r1 = d.f.holdModelChange('alice', 'a/x'); const r2 = d.f.holdModelChange('alice', 'a/y');
+  r1(); r1();
+  assert.strictEqual(d.f.modelChangePending('alice'), true);
+  r2();
+  assert.strictEqual(d.f.modelChangePending('alice'), false);
+  d.f.holdModelChange('carol', 'lmstudio/local-x');
+  d.f.sendSoloMessage('c1'); await tick(3);
+  assert.deepStrictEqual(d.calls, ['POST /api/chat/stream']);
+});
+
+test('desktop: the OpenRouter chooser holds a send during its model test; a failed test releases it and the send says "Not sent"', async () => {
+  const d = desktopReal();
+  const btn = { disabled: false };
+  const choose = d.f.chooseOrModel('x/model-y', btn); await tick();
+  assert.strictEqual(d.f.modelChangePending('alice'), true, 'held from the choice');
+  d.f.sendSoloMessage('c1'); await tick();
+  assert.deepStrictEqual(d.calls, [], 'the send waits for the test');
+  await d.tests[0].release(false); await choose; await tick();
+  assert.strictEqual(d.msg.textContent, 'Not switched: Alice stays on sonnet.');
+  assert.strictEqual(d.f.modelChangePending('alice'), false, 'released');
+  assert.deepStrictEqual(d.calls, [], 'nothing sent');
+  assert.strictEqual(d.status[d.status.length - 1], "Not sent: Alice is still on sonnet; the switch to model-y didn't go through. Send again to use sonnet.");
+  assert.strictEqual(d.input.value, 'hello there');
+});
+
+test('desktop: the OpenRouter chooser: a send during its test posts only after the change is saved', async () => {
+  const d = desktopReal();
+  const choose = d.f.chooseOrModel('x/model-y', { disabled: false }); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  await d.tests[0].release(true); await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/openrouter', 'POST /api/agents/alice/model'], 'list update and model POST, no message yet');
+  d.hub.model = 'openrouter/x/model-y';
+  await d.posts[0].release({ status: 200, body: { success: true } }); await choose; await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/openrouter', 'POST /api/agents/alice/model', 'POST /api/chat/stream']);
+  assert.strictEqual(d.f.modelChangePending('alice'), false);
+});
+
+function phoneReal({ admin = false, auto = false } = {}) {
+  const p = phone();
+  const hub = { model: 'claude-sdk/sonnet', autoModel: auto };
+  p.base.agentByName('bob').autoModel = auto;
+  const posts = [], tests = [], autos = [];
+  delete p.base.applyModelChange;
+  const sheet = { dataset: { agent: 'bob' }, closed: 0, close() { sheet.closed++; } }, msg = { textContent: '' };
+  const $ = p.base.$;
+  Object.assign(p.base, {
+    // setAgentAuto: settled by the test (autos[i].release() / .fail()); a release turns Auto off on the hub only when hubFollows.
+    setAgentAuto: async (name, on) => { p.calls.push(`autoModel ${on}`); const g = gate(); autos.push(g); await g.p; if (autos.hubFollows) hub.autoModel = on; },
+    isAdmin: () => admin, orSheetView: null, _modelListCache: null,
+    loadAgents: async () => { const a = p.base.agentByName('bob'); a.model = hub.model; a.autoModel = hub.autoModel; },
+    testBeforeSwitch: () => { const g = gate(); tests.push(g); return g.p; },
+    $: (id) => (id === 'or-sheet' ? sheet : id === 'ors-msg' ? msg : $(id)),
+    api: (url, o = {}) => {
+      p.calls.push(`${o.method || 'GET'} ${url}`);
+      if (url === '/api/chat/stream') return new Promise(() => {});
+      if (/\/model$/.test(url)) { const g = gate(); posts.push(g); return g.p.then(r => ({ ok: r.status < 400, status: r.status, json: async () => r.body })); }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) });
+    },
+  });
+  p.f = load(fnMob, [...QUEUE_MOB, 'shortModel', 'applyModelChange', 'onOrSheetClick', 'waitForModelChange', 'sendMessage'], p.base);
+  return Object.assign(p, { hub, posts, tests, autos, msg, sheet, click: (id) => p.f.onOrSheetClick({ target: { closest: () => ({ dataset: { id }, disabled: false }) } }) });
+}
+const NOT_SENT_MOB = "Not sent: Bob is still on sonnet; the switch to local-x didn't go through. Send again to use sonnet.";
+
+for (const [what, answer] of [['400', { status: 400, body: { error: 'not allowed' } }], ['success:false', { status: 200, body: { success: false, error: 'no' } }]]) {
+  test(`phone: a model POST answering ${what}: the send made during it posts nothing, keeps the composer, says so; the next send goes`, async () => {
+    const p = phoneReal();
+    p.f.queueModelChange('bob', 'lmstudio/local-x'); await tick();
+    await p.tests[0].release(true);
+    p.f.sendMessage(); await tick();
+    assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'held');
+    await p.posts[0].release(answer); await tick();
+    assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing went to the old model');
+    assert.strictEqual(p.input.value, 'hello there', 'the composer is untouched');
+    assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.base.sendWaiting, false);
+    assert.strictEqual(p.toasts[p.toasts.length - 1], NOT_SENT_MOB);
+    p.f.sendMessage(); await tick(3);
+    assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model', 'POST /api/chat/stream'], 'a send with no change pending goes');
+  });
+}
+
+test('phone: a declined model test: the send made during it posts nothing and says so; the next send goes', async () => {
+  const p = phoneReal();
+  p.f.queueModelChange('bob', 'lmstudio/local-x'); await tick();
+  p.f.sendMessage(); await tick();
+  await p.tests[0].release(false); await tick();
+  assert.deepStrictEqual(p.calls, []);
+  assert.strictEqual(p.input.value, 'hello there');
+  assert.strictEqual(p.toasts[p.toasts.length - 1], NOT_SENT_MOB);
+  p.f.sendMessage(); await tick(3);
+  assert.deepStrictEqual(p.calls, ['POST /api/chat/stream']);
+});
+
+test('phone: a refused change (stand-in) sends nothing; a second send goes', async () => {
+  const p = phone();
+  p.queue('lmstudio/local-x'); await tick();
+  p.f.sendMessage(); await tick();
+  await p.gates[0].fail(new Error('refused'));
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model']);
+  assert.strictEqual(p.input.value, 'hello there');
+  assert.strictEqual(p.toasts[p.toasts.length - 1], NOT_SENT_MOB);
+  p.f.sendMessage(); await tick(3);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model', 'POST /api/chat/stream']);
+});
+
+test('phone: holdModelChange holds a send until the change it prepares is saved; release is idempotent', async () => {
+  const p = phone();
+  const release = p.f.holdModelChange('bob', 'lmstudio/local-x');
+  assert.strictEqual(p.f.modelChangePending('bob'), true);
+  p.f.sendMessage(); await tick();
+  assert.deepStrictEqual(p.calls, []);
+  assert.strictEqual(p.toasts[0], 'Switching Bob to local-x… your message goes as soon as the switch is saved.');
+  p.queue('lmstudio/local-x');
+  release(); release(); await tick();
+  assert.strictEqual(p.f.modelChanges.bob.holds.size, 0);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model']);
+  await p.gates[0].release(true);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model', 'POST /api/chat/stream']);
+});
+
+test('phone: two holds: releasing one twice leaves the other counted; a hold for another agent does not hold this send', async () => {
+  const p = phone();
+  const r1 = p.f.holdModelChange('bob', 'a/x'); const r2 = p.f.holdModelChange('bob', 'a/y');
+  r1(); r1();
+  assert.strictEqual(p.f.modelChangePending('bob'), true);
+  r2();
+  assert.strictEqual(p.f.modelChangePending('bob'), false);
+  p.f.holdModelChange('carol', 'lmstudio/local-x');
+  p.f.sendMessage(); await tick(3);
+  assert.deepStrictEqual(p.calls, ['POST /api/chat/stream']);
+});
+
+test('phone: the OpenRouter sheet holds a send during its model test; a failed test releases it and the send says "Not sent"', async () => {
+  const p = phoneReal();
+  const choose = p.click('x/model-y'); await tick();
+  assert.strictEqual(p.f.modelChangePending('bob'), true, 'held from the tap');
+  p.f.sendMessage(); await tick();
+  assert.deepStrictEqual(p.calls, []);
+  await p.tests[0].release(false); await choose; await tick();
+  assert.strictEqual(p.msg.textContent, 'Not switched: Bob stays on sonnet.');
+  assert.strictEqual(p.f.modelChangePending('bob'), false, 'released');
+  assert.deepStrictEqual(p.calls, []);
+  assert.strictEqual(p.toasts[p.toasts.length - 1], "Not sent: Bob is still on sonnet; the switch to model-y didn't go through. Send again to use sonnet.");
+  assert.strictEqual(p.input.value, 'hello there');
+});
+
+test('phone: the OpenRouter sheet: a send during its test posts only after the change is saved', async () => {
+  const p = phoneReal();
+  const choose = p.click('x/model-y'); await tick();
+  p.f.sendMessage(); await tick();
+  await p.tests[0].release(true); await tick();
+  assert.deepStrictEqual(p.calls, ['POST /api/openrouter', 'POST /api/agents/bob/model']);
+  p.hub.model = 'openrouter/x/model-y';
+  await p.posts[0].release({ status: 200, body: { success: true } }); await choose; await tick();
+  assert.deepStrictEqual(p.calls, ['POST /api/openrouter', 'POST /api/agents/bob/model', 'POST /api/chat/stream']);
+  assert.strictEqual(p.f.modelChangePending('bob'), false);
+});
+
+// ── Auto: a send counts the change as saved only when the hub's Auto setting is what the choice should leave (q.targetAuto) ──
+// An admin picking the model the agent already has while Auto is on only turns Auto off; if that fails (the PATCH is refused,
+// or it answers but the hub still has Auto on), the message must not go: Auto would pick the model, not the person.
+const AUTO_ON_APP = "Not sent: Auto is still on for Alice; turning it off didn't go through. Send again to let Auto pick.";
+const AUTO_ON_MOB = "Not sent: Auto is still on for Bob; turning it off didn't go through. Send again to let Auto pick.";
+
+for (const how of ['refused', 'answered but the hub kept Auto on']) {
+  test(`desktop: admin picks the same model on an Auto agent, turning Auto off ${how}: the send posts nothing and says Auto is still on`, async () => {
+    const d = desktopReal({ admin: true, auto: true });
+    d.f.queueModelChange('c1', 'claude-sdk/sonnet'); await tick();
+    assert.strictEqual(d.f.modelChanges.alice.targetAuto, false, 'an admin picking a model means Auto off');
+    d.f.sendSoloMessage('c1'); await tick();
+    assert.deepStrictEqual(d.calls, ['autoModel false'], 'only Auto off runs (same model), the message waits');
+    if (how === 'refused') await d.autos[0].fail(new Error('forbidden')); else await d.autos[0].release();
+    await tick();
+    assert.strictEqual(d.hub.autoModel, true);
+    assert.deepStrictEqual(d.calls, ['autoModel false'], 'no /api/chat/stream');
+    assert.strictEqual(d.input.value, 'hello there', 'the composer is untouched');
+    assert.strictEqual(d.input.readOnly, false); assert.strictEqual(d.chats.c1.sendWaiting, false);
+    assert.strictEqual(d.status[d.status.length - 1], AUTO_ON_APP);
+  });
+
+  test(`phone: admin picks the same model on an Auto agent, turning Auto off ${how}: the send posts nothing and says Auto is still on`, async () => {
+    const p = phoneReal({ admin: true, auto: true });
+    p.f.queueModelChange('bob', 'claude-sdk/sonnet'); await tick();
+    assert.strictEqual(p.f.modelChanges.bob.targetAuto, false, 'an admin picking a model means Auto off');
+    p.f.sendMessage(); await tick();
+    assert.deepStrictEqual(p.calls, ['autoModel false'], 'only Auto off runs (same model), the message waits');
+    if (how === 'refused') await p.autos[0].fail(new Error('forbidden')); else await p.autos[0].release();
+    await tick();
+    assert.strictEqual(p.hub.autoModel, true);
+    assert.deepStrictEqual(p.calls, ['autoModel false'], 'no /api/chat/stream');
+    assert.strictEqual(p.input.value, 'hello there', 'the composer is untouched');
+    assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.base.sendWaiting, false);
+    assert.strictEqual(p.toasts[p.toasts.length - 1], AUTO_ON_MOB);
+  });
+}
+
+test('desktop: admin picks the same model on an Auto agent and Auto goes off: the send posts after the change', async () => {
+  const d = desktopReal({ admin: true, auto: true });
+  d.autos.hubFollows = true;
+  d.f.queueModelChange('c1', 'claude-sdk/sonnet'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  assert.deepStrictEqual(d.calls, ['autoModel false'], 'held');
+  await d.autos[0].release(); await tick();
+  assert.strictEqual(d.hub.autoModel, false);
+  assert.deepStrictEqual(d.calls, ['autoModel false', 'POST /api/chat/stream']);
+  assert.notStrictEqual(d.status[d.status.length - 1], AUTO_ON_APP);
+});
+
+test('phone: admin picks the same model on an Auto agent and Auto goes off: the send posts after the change', async () => {
+  const p = phoneReal({ admin: true, auto: true });
+  p.autos.hubFollows = true;
+  p.f.queueModelChange('bob', 'claude-sdk/sonnet'); await tick();
+  p.f.sendMessage(); await tick();
+  assert.deepStrictEqual(p.calls, ['autoModel false'], 'held');
+  await p.autos[0].release(); await tick();
+  assert.strictEqual(p.hub.autoModel, false);
+  assert.deepStrictEqual(p.calls, ['autoModel false', 'POST /api/chat/stream']);
+  assert.strictEqual(p.input.value, '', 'the composer was sent');
+});
+
+test('desktop: a member on an Auto agent saves another model (Auto stays on, as expected): the send goes', async () => {
+  const d = desktopReal({ admin: false, auto: true });
+  d.f.queueModelChange('c1', 'lmstudio/local-x'); await tick();
+  assert.strictEqual(d.f.modelChanges.alice.targetAuto, true, 'a member leaves Auto as it is');
+  await d.tests[0].release(true);
+  d.f.sendSoloMessage('c1'); await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'held');
+  d.hub.model = 'lmstudio/local-x';
+  await d.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.strictEqual(d.hub.autoModel, true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'no Auto-off call, the message goes');
+});
+
+test('phone: a member on an Auto agent saves another model (Auto stays on, as expected): the send goes', async () => {
+  const p = phoneReal({ admin: false, auto: true });
+  p.f.queueModelChange('bob', 'lmstudio/local-x'); await tick();
+  assert.strictEqual(p.f.modelChanges.bob.targetAuto, true, 'a member leaves Auto as it is');
+  await p.tests[0].release(true);
+  p.f.sendMessage(); await tick();
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'held');
+  p.hub.model = 'lmstudio/local-x';
+  await p.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.strictEqual(p.hub.autoModel, true);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model', 'POST /api/chat/stream'], 'no Auto-off call, the message goes');
+});

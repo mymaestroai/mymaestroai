@@ -20,7 +20,9 @@ function fnSource(src, name) {
   return src.slice(start, i + 1);
 }
 const load = (src, names, ctx) => {
-  const c = vm.createContext({ TextEncoder, TextDecoder, AbortController, Date, Math, JSON, Promise, Map, Set, Array, Number, String, ...ctx });
+  const c = vm.createContext({ TextEncoder, TextDecoder, AbortController, Date, Math, JSON, Promise, Map, Set, Array, Number, String,
+    modelChangePending: () => false,   // no model change waiting (the sends also wait for one: test/model-switch-send-wait.test.js)
+    ...ctx });
   vm.runInContext(names.map(n => fnSource(src, n)).join('\n') + `\nthis.__fns = { ${names.join(', ')} };`, c);
   return { api: c.__fns, ctx: c };
 };
@@ -726,7 +728,7 @@ test('phone: no Answer me now in the header next to #chat-busy (no room there) t
   assert.strictEqual(answers().length, 0, 'no waiting message: no button');
 });
 
-test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v143', () => {
+test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v144', () => {
   for (const src of [APP, MOBILE]) {
     assert.match(src, /Your message runs after \$\{n - 1\} other message\$\{n - 1 === 1 \? '' : 's'\}\./);
     assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\. Your message runs next\.`/);
@@ -742,7 +744,7 @@ test('both pages: the same words, the same storage key, and the service worker i
   }
   assert.match(APP, /qomOnConsult\(chat\.agent, chat\)\) return qomSendNew\(/);
   assert.match(MOBILE, /if \(!fallback && typeof qomOnConsult === 'function' && qomOnConsult\(agent\)\) \{ await qomSendNew\(agent\); return; \}\s*\n\s*if \(!fallback && \(isBusy\(agent\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v143';/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v144';/);
 });
 
 // ── person scope (both pages) ──

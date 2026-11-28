@@ -60,6 +60,8 @@ function desktop(hub, { admin = true, chat: c = {} } = {}) {
   const ctx = {
     chats: { c1: chat }, fetch: hub.fetch, testBeforeSwitch: hub.test, isHubAdmin: () => admin,
     alert: (t) => alerts.push(t), hubToast: (t) => toasts.push(t), billingDisplay: (m) => m, refreshEffortPick: () => {}, openOrPicker: () => {},
+    holdModelChange: () => () => {},   // the OpenRouter window's send hold (test/model-switch-send-wait.test.js covers it)
+    expectAutoAfter: () => null,   // the Auto state a send waits for (test/model-switch-send-wait.test.js covers it)
     document: { getElementById: (id) => (id === 'model-pick-c1' ? sel : null) },
   };
   vm.runInNewContext(`const AUTO_PICK='__auto__'; const AUTO_TIP='Auto tip'; const OR_MORE='__or_more__'; const modelChanges = {};\n`
@@ -224,6 +226,8 @@ function phone(hub, { admin = true } = {}) {
     agents: [], current: 'compass', api: hub.fetch, testBeforeSwitch: hub.test, isAdmin: () => admin, toast: (t) => toasts.push(t),
     $: (id) => els[id], mpLabel: (m) => m, paintChatStatus: () => {}, fillEffortPick: () => {}, fillModelPick: () => {}, openOrSheet: () => {},
     modelChanged: (a, n, m) => toasts.push(`now ${m}`), orSheetView: { view: { chosen: ['x'] } }, _modelListCache: null,
+    holdModelChange: () => () => {},   // the OpenRouter sheet's send hold (test/model-switch-send-wait.test.js covers it)
+    expectAutoAfter: () => null,   // the Auto state a send waits for (test/model-switch-send-wait.test.js covers it)
   };
   ctx.loadAgents = async () => { ctx.agents = [{ name: 'compass', display: 'Compass', ...hub.state }]; };
   vm.runInNewContext(`const AUTO_PICK='__auto__'; const OR_MORE='__or_more__';\nfunction agentByName(n) { return agents.find(a => a.name === n); }\n`

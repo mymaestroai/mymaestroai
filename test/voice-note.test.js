@@ -49,8 +49,10 @@ test('gateway: the note is appended to the system prompt only for a voice turn t
 
 test('Claude client: the note goes in the per-turn prefix (a resumed session keeps its old system prompt), not in the appended system prompt', () => {
   const at = lineOf('contextPrefix = `${timeZoneLib.localTimeTag(timeZoneLib.zoneForAgent(agentName))}\\n`;');
-  const after = src.slice(at, at + 700).split('\n');
-  assert.ok(after[1].includes('if (voiceNoteFor(options, ephemeral)) contextPrefix += `${voiceNoteFor(options, ephemeral)}\\n`;'), after[1]);
+  // the runtime_model line (lib/model-awareness) sits between the local time and the note: the note follows within a few lines
+  const after = src.slice(at, at + 1600).split('\n');
+  const noteAt = after.findIndex(l => l.includes('if (voiceNoteFor(options, ephemeral)) contextPrefix += `${voiceNoteFor(options, ephemeral)}\\n`;'));
+  assert.ok(noteAt >= 1 && noteAt <= 8, after.slice(1, 9).join('\n'));
   const sysAt = lineOf('append: agentContext + workerPolicyText + jobsPolicyText + visualsText + handsNote');
   assert.ok(!src.slice(sysAt, sysAt + 400).includes('VOICE_NOTE'));
 });
