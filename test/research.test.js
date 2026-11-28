@@ -304,6 +304,16 @@ test('decide: a bare typed yes runs at the named or recommended level (quick wit
   assert.equal(store.calls.length, 0);
 });
 
+test('typed answers: a negation or hedge anywhere approves nothing (review r5)', async () => {
+  const d = (answer) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', recommend: 'thorough' });
+  for (const t of ['Please do not run it', 'please do not run it.', 'sure, but not now', "ok, I'll do it myself", 'ok, forget the research', 'yes later', 'go ahead without the research', 'ok, rather not']) {
+    const r = await d(t);
+    assert.equal(r.by, 'typed', t);
+    assert.equal(r.mayStart, false, t);
+  }
+  for (const t of ['Yes, go ahead, use lower-cost workers', 'I grant you 24 hours, use lower-cost workers', 'granted for 24 hours']) assert.equal((await d(t)).mayStart, true, t);
+});
+
 test('decide: a typed clear no (checked first) and ambiguous text', async () => {
   const d = (answer, extra = {}) => research.decide({ choice: 'ask', canAsk: true, ask: askOf(answer), store: fakeStore(), personKey: 'u_sam', ...extra });
   for (const t of ['Nope', 'not now', 'never mind', 'Cancel', 'No thanks', 'no, thank you', 'no, not this time']) assert.deepEqual(await d(t), { run: false, by: 'no' }, t);
