@@ -36,9 +36,15 @@ const A = {
   boxed: 'zz_mw2_boxed_member', boxedDeny: 'zz_mw2_boxed_member_deny', withheld: 'zz_mw2_withheld_member',
   lead: 'zz_mw2_lead', unboxed: 'zz_mw2_unboxed_member',
 };
-const MEMBER = 'zz_mw2_member_id';   // not an admin: no users file lists it as one (the auth store is the isolated install's own)
+const MEMBER = 'zz_mw2_member_id';   // not an admin: the users file below lists it as a member (the auth store is the isolated install's own)
 const base = (name, extra = {}) => ({ name, displayName: name, model: 'claude-sdk/claude-sonnet-5-5', ...extra });
 fs.mkdirSync(path.join(ISO.data, 'conversations'), { recursive: true });
+// member-fail-closed: with no readable users.json a member's agent is refused the web, so the isolated install gets an accounts file
+// that lists the member (no grants: the role defaults apply) and one admin.
+fs.writeFileSync(path.join(ISO.data, 'users.json'), JSON.stringify({ version: 1, invites: [], users: [
+  { id: 'zz_mw2_admin_id', login: 'owner@example.com', name: 'Owner', role: 'admin' },
+  { id: MEMBER, login: 'sam@example.com', name: 'Sam', role: 'member' },
+] }));
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify([
   base(A.boxed, { owner: MEMBER, sandbox: 'container' }),
   base(A.boxedDeny, { owner: MEMBER, sandbox: 'container', policy: { overrides: { web: 'deny' } } }),
