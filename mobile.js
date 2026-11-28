@@ -1186,13 +1186,18 @@ async function testBeforeSwitch(model) {
   toast(`Testing ${name} before switching…`, 90000);
   let r = null;
   const post = () => api('/api/models/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+  // One attempt: the request AND its body read (a cut-off can come after the headers). A bad answer is an Error, not retried.
+  const readTest = async () => {
+    const resp = await post();
+    let body;
+    try { body = await resp.json(); } catch (e) { if (e && e.name === 'TypeError') throw e; body = null; }
+    if (!resp.ok || !body) throw new Error((body && body.error) || `HTTP ${resp.status}`);
+    return body;
+  };
   try {
-    let resp;
     // A request the browser cut off (a TypeError: "NetworkError…", "Failed to fetch") is asked once more: the hub
     // joins the test still running or answers the one it just finished. An abort the page made itself is not.
-    try { resp = await post(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; resp = await post(); }
-    r = await resp.json().catch(() => null);
-    if (!resp.ok || !r) throw new Error((r && r.error) || `HTTP ${resp.status}`);
+    try { r = await readTest(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; r = await readTest(); }
   } catch (e) { $('toast').classList.remove('on'); return confirm(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`); }
   _modelListCache = null;   // the picker picks up the new mark (or its absence) when it refills
   const passed = r.ok !== undefined ? r.ok : r.success;   // r.success: the answer of a hub not yet restarted

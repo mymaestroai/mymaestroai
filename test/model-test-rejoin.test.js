@@ -85,6 +85,30 @@ test('a failing test clears the running entry: the next call starts a new test',
   assert.strictEqual(gw2.calls.length, 1); gw2.calls[0].resolve({ chunks: toolChunks }); await p2;
 });
 
+test('a normal call during a forced retest joins the retest, not the older stored pass', async () => {
+  const h = createModelHealth({ file: tmpFile(), now }); const gw = heldGateway();
+  const first = h.test(M, { gateway: gw, errorHelp });
+  await tick();
+  gw.calls[0].resolve({ chunks: toolChunks });
+  assert.strictEqual((await first).ok, true);
+  const kept = await h.test(M, { gateway: gw, errorHelp });
+  assert.strictEqual(kept.cached, true, 'the pass is kept');
+  assert.strictEqual(gw.calls.length, 1);
+  // A forced retest starts and is still running.
+  const retest = h.test(M, { gateway: gw, errorHelp, force: true });
+  await tick();
+  assert.strictEqual(gw.calls.length, 2, 'the retest made a request');
+  // A normal call meanwhile joins it: the same promise, not the stored pass.
+  const normal = h.test(M, { gateway: gw, errorHelp });
+  assert.strictEqual(normal, retest, 'the normal call returns the running retest');
+  gw.calls[1].reject(new Error('now refused'));
+  const r = await normal;
+  assert.strictEqual(r.ok, false, "the retest's failure, not the old pass");
+  assert.notStrictEqual(r.cached, true);
+  assert.strictEqual(r, await retest);
+  assert.strictEqual(gw.calls.length, 2, 'no third request');
+});
+
 // The pages' testBeforeSwitch, run with stand-ins for the browser.
 function extract(src, name) {
   const at = src.indexOf(`function ${name}(`);
@@ -143,5 +167,22 @@ for (const [label, page] of [['desktop', desktop], ['phone', phone]]) {
     assert.strictEqual(await env.fn(M), false);
     assert.strictEqual(env.posts.length, 1);
     assert.strictEqual(env.confirms.length, 1);
+  });
+  test(`${label}: headers arrive but the body read is cut off -> asked once more, and its answer is used`, async () => {
+    const cutBody = { ok: true, status: 200, json: async () => { throw netErr(); } };
+    const env = page([cutBody, okResp()]);
+    assert.strictEqual(await env.fn(M), true);
+    assert.deepStrictEqual(env.confirms, [], 'no "Couldn\'t test" question');
+    assert.deepStrictEqual(env.posts.map(p => `${p.method} ${p.url}`), ['POST /api/models/test', 'POST /api/models/test'], 'exactly two POSTs');
+    assert.strictEqual(env.hidden, 0);
+    assert.match(env.toasts[env.toasts.length - 1], /✓ slow-model works here \(55\.0 s\)/);
+  });
+  test(`${label}: a body that is not JSON (SyntaxError) is not asked again`, async () => {
+    const badJson = { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token < in JSON at position 0'); } };
+    const env = page([badJson, okResp()]);
+    assert.strictEqual(await env.fn(M), false);
+    assert.strictEqual(env.posts.length, 1, 'one POST');
+    assert.strictEqual(env.confirms.length, 1, 'the question is shown');
+    assert.match(env.confirms[0], /^Couldn't test slow-model: HTTP 200\n\nSwitch anyway\?$/);
   });
 }

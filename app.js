@@ -10703,13 +10703,18 @@
       hubToast(`Testing ${name} before switching…`, 90000);
       let r = null;
       const post = () => fetch('/api/models/test', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+      // One attempt: the request AND its body read (a cut-off can come after the headers). A bad answer is an Error, not retried.
+      const readTest = async () => {
+        const resp = await post();
+        let body;
+        try { body = await resp.json(); } catch (e) { if (e && e.name === 'TypeError') throw e; body = null; }
+        if (!resp.ok || !body) throw new Error((body && body.error) || `HTTP ${resp.status}`);
+        return body;
+      };
       try {
-        let resp;
         // A request the browser cut off (a TypeError: "NetworkError…", "Failed to fetch") is asked once more: the hub
         // joins the test still running or answers the one it just finished. An abort the page made itself is not.
-        try { resp = await post(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; resp = await post(); }
-        r = await resp.json().catch(() => null);
-        if (!resp.ok || !r) throw new Error((r && r.error) || `HTTP ${resp.status}`);
+        try { r = await readTest(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; r = await readTest(); }
       } catch (e) { hideHubToast(); return confirm(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`); }
       __modelListCache = null;   // the pickers pick up the new mark (or its absence) when they next open
       document.querySelectorAll('select.model-pick[data-filled]').forEach(s => { delete s.dataset.filled; });
