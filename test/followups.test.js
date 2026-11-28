@@ -907,6 +907,105 @@ test('the requested push goes only to the person who asked (onlyPerson), among t
   assert.equal('onlyPerson' in events.events[0], false, 'not from the arguments of a tool call');
 });
 
+// ── review r2 fixes ────────────────────────────────────────────────────────────────────────────────
+
+test('an install without accounts: the owner\'s own browser turn counts for report_to_owner; a token or service turn does not; with accounts on the path never applies', async () => {
+  flag = true;
+  const ask = (agent) => () => X.ownerReportFor(agent, 0);
+  // accounts off, a browser (route sets browser: no token, not the service), nothing else on the turn
+  let r = await inTurn('zz_lead', {}, { accounts: false, browser: true }, ask('zz_lead'));
+  assert.deepEqual(r, { ok: true, personKey: 'owner' }, 'accountless browser turn honoured');
+  // and for a stream route context (person and browser both set)
+  r = await inTurn('zz_studio', {}, { accounts: false, browser: true, person: true }, ask('zz_studio'));
+  assert.deepEqual(r, { ok: true, personKey: 'owner' });
+  // the signal ends with the turn
+  assert.equal(X.ownerReportFor('zz_lead', 0).ok, false);
+  // a token turn (the route sets no browser) and the hub service turn
+  r = await inTurn('zz_lead', {}, { accounts: false }, ask('zz_lead'));
+  assert.equal(r.ok, false, 'an API token turn');
+  r = await inTurn('zz_lead', {}, { accounts: false, browser: false }, ask('zz_lead'));
+  assert.equal(r.ok, false, 'browser false');
+  r = await inTurn('zz_lead', {}, { accounts: false, browser: true, service: true }, ask('zz_lead'));
+  assert.equal(r.ok, false, 'the hub service');
+  // a body cannot make it: no member_turn / owner_turn / browser flag from the body counts
+  r = await inTurn('zz_lead', { browser: true, member_turn: true }, { accounts: false }, ask('zz_lead'));
+  assert.equal(r.ok, false, 'not from the request body');
+  // accounts on (or unknown): this path never applies, however the turn arrived
+  r = await inTurn('zz_lead', {}, { accounts: true, browser: true }, ask('zz_lead'));
+  assert.equal(r.ok, false, 'accounts on');
+  r = await inTurn('zz_lead', {}, { browser: true }, ask('zz_lead'));
+  assert.equal(r.ok, false, 'accounts not stated');
+  // origin kinds, consultation, ephemeral, Tiger Team, depth
+  const refused = async (body) => { const x = await inTurn('zz_lead', body, { accounts: false, browser: true }, ask('zz_lead')); assert.equal(x.ok, false, JSON.stringify(body)); };
+  await refused({ origin: { kind: 'schedule', by: 'hub', taskId: 't1' } });
+  await refused({ origin: { kind: 'task', from: 'hub', label: 'Follow-up list' } });
+  await refused({ consulted_by: 'zz_studio', consultation_depth: 1 });
+  await refused({ consultation_depth: 1 });
+  await refused({ tiger_team: true });
+  await refused({ ephemeral: true });
+  r = await inTurn('zz_lead', {}, { accounts: false, browser: true }, () => X.ownerReportFor('zz_lead', 1));
+  assert.equal(r.ok, false, 'depth > 0');
+  // a hand-off turn
+  X.handOffTurnAgents.set('zz_lead', 'ho-0000abcd');
+  try { r = await inTurn('zz_lead', {}, { accounts: false, browser: true }, ask('zz_lead')); } finally { X.handOffTurnAgents.delete('zz_lead'); }
+  assert.equal(r.ok, false, 'a hand-off turn');
+  // the server routes pass browser from the session only
+  const srv = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.equal((srv.match(/browser: !req\.hubToken && !req\.hubService/g) || []).length, 2, 'both chat routes');
+});
+
+test('a member who shares a household agent gets the requested push on their own device; another member, an admin and a disabled member do not', async () => {
+  const people = {
+    u_member: { id: 'u_member', role: 'member' },
+    u_other: { id: 'u_other', role: 'member' },
+    u_admin: { id: 'u_admin', role: 'admin' },
+    u_off: { id: 'u_off', role: 'member', disabled: true },
+  };
+  const access = L('access');
+  const agents = [{ name: 'zz_house', sharedWith: ['u_member', 'u_off'] }];   // a household agent: no owner, shared with two members
+  const canAccess = (id, agent) => { const u = people[id]; return !!u && !u.disabled && access.canAccessAgent(u, agent, { agents }); };
+  const mk = () => {
+    const sent = [];
+    const { createPush } = L('push');
+    const push = createPush({
+      dir: tmpDir(), now: () => 1_000_000, log: () => {}, ownerOf: () => null, displayName: (a) => a, canAccess,
+      webpush: { generateVAPIDKeys: () => ({ publicKey: 'PUBKEY', privateKey: 'PRIVKEY' }) },
+      sender: async (sub, body) => { sent.push({ endpoint: sub.endpoint, ...JSON.parse(body) }); },
+    });
+    for (const [k, u] of Object.entries(people)) push.subscribe({ endpoint: `https://push.example.test/send/${k}`, keys: { p256dh: 'BPkey' + k, auth: 'auth' + k } }, null, { id: u.id, role: u.role });
+    return { push, sent };
+  };
+  const ev = (over) => ({ type: 'for_owner', agent: 'zz_house', reason: 'Task finished: X', turnId: 't-' + Math.random(), requested: true, ...over });
+  let r = mk();
+  r.push.onEvent(ev({ onlyPerson: 'u_member' })); await flush();
+  assert.deepEqual(r.sent.map((s) => s.endpoint), ['https://push.example.test/send/u_member'], 'the member who asked, on their own device only (not another member, not the admin)');
+  r = mk();
+  r.push.onEvent(ev({ onlyPerson: 'u_other' })); await flush();
+  assert.equal(r.sent.length, 0, 'a member who may not use the agent gets nothing');
+  r = mk();
+  r.push.onEvent(ev({ onlyPerson: 'u_off' })); await flush();
+  assert.equal(r.sent.length, 0, 'a disabled member gets nothing');
+  r = mk();
+  r.push.onEvent(ev({ onlyPerson: 'u_gone' })); await flush();
+  assert.equal(r.sent.length, 0, 'a deleted account gets nothing');
+  // without onlyPerson: exactly as today (deviceSees: the household agent goes to the admin's device only)
+  r = mk();
+  r.push.onEvent(ev({})); await flush();
+  assert.deepEqual(r.sent.map((s) => s.endpoint), ['https://push.example.test/send/u_admin']);
+  // an ordinary for_owner mark (not requested) is untouched by onlyPerson and canAccess
+  r = mk();
+  r.push.onEvent(ev({ requested: undefined, onlyPerson: 'u_member' })); await flush();
+  assert.deepEqual(r.sent.map((s) => s.endpoint), ['https://push.example.test/send/u_admin']);
+  // a canAccess that throws refuses; with none given, deviceSees decides (the member's device is not an admin's)
+  const { createPush } = L('push');
+  const sent = [];
+  const mk2 = (extra) => { const p = createPush({ dir: tmpDir(), now: () => 1_000_000, log: () => {}, ownerOf: () => null, displayName: (a) => a, ...extra, webpush: { generateVAPIDKeys: () => ({ publicKey: 'P', privateKey: 'K' }) }, sender: async (s) => { sent.push(s.endpoint); } }); p.subscribe({ endpoint: 'https://push.example.test/send/m', keys: { p256dh: 'BPm', auth: 'am' } }, null, { id: 'u_member', role: 'member' }); return p; };
+  mk2({ canAccess: () => { throw new Error('x'); } }).onEvent(ev({ onlyPerson: 'u_member' })); await flush();
+  assert.equal(sent.length, 0, 'a failing test refuses');
+  mk2({}).onEvent(ev({ onlyPerson: 'u_member' })); await flush();
+  assert.equal(sent.length, 0, 'no canAccess given: deviceSees\'s own rule (a household agent is not a member\'s device)');
+});
+
 test('report_to_owner is advertised only while lead-follow-through is on: hand_off and run_job, gateway schema and zod shape', () => {
   const zod = () => { const mkT = () => ({ describe() { return this; }, optional() { return this; } }); return { string: mkT, number: mkT }; };
   const hs = handOffTools.TOOL_SPECS.find((t) => t.name === 'hand_off');

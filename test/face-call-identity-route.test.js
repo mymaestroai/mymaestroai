@@ -40,7 +40,8 @@ function build(route, { accounts = true } = {}) {
 const req = (user, body, extra = {}) => { if (user) liveSessions.set(`s-${user.id}`, user.id); return { method: 'POST', headers: {}, hubUser: user, hubIdentKind: user ? 'user' : null, hubSessionId: user ? `s-${user.id}` : null, body: JSON.stringify(body), ...extra }; };
 
 // the stream route also tells the handler whether the caller is a person (a browser session) or a program (owner queue)
-const withPerson = (label, ctx, person) => (label === '/api/chat/stream' ? { ...ctx, person } : ctx);
+// and both routes say whether it came from a browser (no API token, not the hub service): the accountless owner's own turn for report_to_owner
+const withPerson = (label, ctx, person) => (label === '/api/chat/stream' ? { ...ctx, person, browser: person } : { ...ctx, browser: person });
 for (const [label, route, url, ret] of [['/api/chat/stream', streamRoute, '/api/chat/stream', 'streamed'], ['/api/chat', chatRoute, '/api/chat', 'chatted']]) {
   describe(`POST ${label} identity`, () => {
     it('passes each signed-in account its own id, not a service caller, with accounts present', async () => {

@@ -116,7 +116,7 @@ test('server: 2026-10-16 review fixes are wired (static allow-list, hub-only bod
   assert.ok(server.includes("require('./lib/static-files').resolve(pathname)"));
   assert.ok(!server.includes("const safePath = path.normalize(pathname)"), 'the old normalize-and-join fallback is gone');
   assert.strictEqual((server.match(/stripHubOnlyChatFields\(JSON\.parse\(await readBody\(req\)\), req\)/g) || []).length, 2, 'both chat routes strip hub-only fields');
-  assert.ok(server.includes("const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn'];"));
+  assert.ok(server.includes("const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn'];"));   // member_turn (lead-follow-through) is set from the session only
   // Starter team part 6: the memberModels rule moved into lib/member-models (shared with a member's spawn_workers).
   assert.ok(server.includes("const mm = require('./lib/member-models');") && server.includes('if (!mm.memberMayUse(body.model))'));
   assert.ok(server.includes("!(access.isAdmin(req.hubUser) && !req.hubPendingTotp)"));

@@ -1897,7 +1897,7 @@ async function handleHttpRequest(req, res) {
       const memberTurnNow = () => { const u = freshUser(); return sessionIsUser && !!u && !u.disabled && !access.isAdmin(u); };
       // At release the whole context is rebuilt from the account as it is then (an admin demoted meanwhile runs as a member).
       const refresh = () => (askedUserId ? { userId: askedUserId, accounts: hubAuth.hasUsers(), admin: access.isAdmin(freshUser()) } : {});
-      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
+      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, browser: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
     }
 
     // Owner takeover: the person's message is waiting behind another agent's consultation of this agent; pause that consultation now.
@@ -1914,7 +1914,7 @@ async function handleHttpRequest(req, res) {
       // A member's own typed message (lead-follow-through: report_to_owner): the same test with a member in place of the admin.
       if (body && typeof body === 'object') body.member_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && !!req.hubUser && !access.isAdmin(req.hubUser);
       // Same trusted identity as the stream route (never from the body), so the voice call match works here too.
-      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser) });
+      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), browser: !req.hubToken && !req.hubService });   // browser: no API token, not the hub service (an install without accounts: the owner's own turn, report_to_owner only)
     }
 
     // Stop button: a browser disconnect no longer ends a turn, so stopping is explicit.
