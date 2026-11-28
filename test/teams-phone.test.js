@@ -267,8 +267,8 @@ test('buildTeamStart: POST the route, 202 opens the lead chat, an error shows th
 
 test('applySnapshot keeps buildingTeamFor in live entries, setLive clears it when idle, the list click starts a build', () => {
   // changed (Set up teams): the same key list also carries offerPending and settingUpTeams
-  assert.match(slice('function applySnapshot(', 'let wkGoneState'), /'consultedBy', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]/);
-  assert.match(slice('function setLive(', 'function paintStatus'), /next\.consultedBy = null; next\.buildingTeamFor = null; next\.reviewingTeamFor = null;/);
+  assert.match(slice('function applySnapshot(', 'let wkGoneState'), /'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]/);
+  assert.match(slice('function setLive(', 'function paintStatus'), /next\.consultedBy = null; next\.hubTurn = null; next\.buildingTeamFor = null; next\.reviewingTeamFor = null;/);
   assert.match(js, /const bt = e\.target\.closest\('\[data-build-team\]'\);\n\s+if \(bt\) \{ buildTeamActivate\(bt\); return; \}/);
   assert.match(js, /function buildTeamActivate\(bt\) \{ if \(!bt\.disabled && bt\.getAttribute\('aria-disabled'\) !== 'true'\) buildTeamStart\(bt\.dataset\.buildTeam\); \}/);
 });

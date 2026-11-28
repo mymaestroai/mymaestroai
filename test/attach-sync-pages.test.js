@@ -268,12 +268,16 @@ test('desktop addImageToChat: a canvas that throws in toDataURL gives the error 
 });
 
 test('desktop: sendSoloMessage and sendInterjection wait before they read the pictures', () => {
-  for (const [name, reads] of [['sendSoloMessage', 'const pendingImages = fallback'], ['sendInterjection', 'const imagesToSend = textOnly']]) {
+  for (const [name, reads] of [['sendSoloMessage', 'const pendingImages = fallback'], ['sendInterjection', 'const imagesToSend = payload']]) {
     const body = fnSource(APP, name);
     const w = body.indexOf('await waitForPreparingImages(chatId)');
     assert.ok(w > 0, `${name} waits`);
     assert.ok(w < body.indexOf(reads), `${name} waits before reading the pictures`);
   }
+  // A composer interjection waits for imagesPreparing; only a payload send (a refused send, with its own pictures) skips the wait.
+  const inter = fnSource(APP, 'sendInterjection');
+  assert.match(inter, /if \(!isVoice && !payload && chat\.imagesPreparing && chat\.imagesPreparing\.size\) \{ if \(!\(await waitForPreparingImages\(chatId\)\)\) return; \}/);
+  assert.match(inter, /const imagesToSend = payload \? \[\.\.\.\(payload\.images \|\| \[\]\)\] : textOnly \? \[\] : \[\.\.\.\(chat\.pendingImages \|\| \[\]\)\];/);
 });
 
 // ── phone ───────────────────────────────────────────────────────────────────────────────────────────────────

@@ -683,9 +683,9 @@ test('buildTeamStart: 202 opens the lead\'s chat with its model; an error alerts
 // removed (P4-2): 'the shared menu: right-click path opens it, Escape closes it, ...' pinned the ⋯ menu; its Settings item is now Enter on the row's name (tested above), Build team / Optimize team are card rows (ui-agent-card-basics tests).
 test('app.js wiring: status copy points carry buildingTeamFor, Simple and CSS pins', () => {
   // changed (Set up teams): the same key list also carries offerPending and settingUpTeams
-  assert.match(app, /for \(const k of \['worker', 'parent', 'label', 'model', 'consultedBy', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]\)/, 'applyStatusSnapshot copies it');
+  assert.match(app, /for \(const k of \['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]\)/, 'applyStatusSnapshot copies it');
   assert.match(app, /pendingQuestion: a\.pendingQuestion, buildingTeamFor: a\.buildingTeamFor \|\| null/, 'loadAgents copies it');
-  assert.match(app, /next\.consultedBy = null; next\.buildingTeamFor = null; next\.reviewingTeamFor = null;/, 'idle clears it');
+  assert.match(app, /next\.consultedBy = null; next\.hubTurn = null; next\.buildingTeamFor = null; next\.reviewingTeamFor = null;/, 'idle clears it');
   assert.match(html, /\.agent-btn \.name-text \{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; \}/, 'long names truncate (160px and 240px sidebars)');
   assert.match(html, /html\.mm-simple \.agent-build-line, html\.mm-simple \.build-team-btn \{ display: none !important; \}/);
   assert.doesNotMatch(html, /\.gear-btn/, 'the hover gear CSS is gone');
