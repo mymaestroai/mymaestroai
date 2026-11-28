@@ -130,7 +130,8 @@ test('safety: no brief written during the run -> the session is NOT reset, the e
     const { c, posts, resets } = make({ agents: { a: { name: 'a', compaction: { mode: 'on', at: 0.5 } } } });
     const r = await c.noteUsage('a', 900, 1000, 's1');
     assert.deepStrictEqual([r.ok, r.reset], [false, false]);
-    assert.match(r.error, /didn't write its brief during the compression turn.*session was kept.*next threshold or when the agent asks/);
+    // tidy-names: the failure text a person reads says "notes" and "tidying its memory" (was "its brief" / "the compression turn")
+    assert.match(r.error, /didn't write its notes while tidying its memory.*session was kept.*next threshold or when the agent asks/);
     assert.deepStrictEqual(resets, []);
     assert.strictEqual(posts.length, 1, 'compression turn ran, no resume turn');
     assert.strictEqual(c.get('a').lastOk, false);
@@ -230,7 +231,7 @@ function makeBrief({ mode = 'on', bytes = 900 } = {}) {
     duringPost: (fn) => { onPost = fn; } };
 }
 const SEC = 1000;
-const FAIL = /didn't write its brief during the compression turn.*the session was kept/;
+const FAIL = /didn't write its notes while tidying its memory.*the session was kept/;   // tidy-names: was "its brief during the compression turn"
 
 test('brief written during the run -> reset (agent, threshold and owner runs alike)', async () => {
   for (const reason of ['agent', 'threshold', 'owner']) {
@@ -366,7 +367,7 @@ test('too-small and missing briefs are refused even when the request is fresh', 
   h.clearBrief();
   h.sess(); h.c.request('a', 'agent');
   const r2 = await h.c.run('a', 'agent');
-  assert.deepStrictEqual([r2.reset, /no brief found/.test(r2.error)], [false, true]);
+  assert.deepStrictEqual([r2.reset, /no notes found/.test(r2.error)], [false, true]);
   h.setBrief(h.now() - 5 * SEC, { bytes: MIN_BRIEF_BYTES });
   h.sess(); h.c.request('a', 'agent');
   assert.strictEqual((await h.c.run('a', 'agent')).reset, true, 'exactly the minimum is enough');

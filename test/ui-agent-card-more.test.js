@@ -238,21 +238,21 @@ test('Memory: the shortest-background switch saves {minimalContext}; Compress no
   await flush();
   assert.deepStrictEqual(t.patches().map((c) => c.body), [{ minimalContext: true }]);
   const row = await openAt(t, 'OPT-0833');
-  assert.match(row.textContent, /Compress now/);
-  all(row, 'button').find((b) => /Compress now/.test(b.textContent)).click();
+  assert.match(row.textContent, /Tidy memory now/);
+  all(row, 'button').find((b) => /Tidy memory now/.test(b.textContent)).click();
   await flush();
   const runs = t.calls.filter((c) => c.url === '/api/agents/harbor/compaction/run');
   assert.deepStrictEqual(runs.map((c) => c.method), ['POST']);
   const t2 = setup({ state: { runStatus: 409 } });
   const row2 = await openAt(t2, 'OPT-0833');
-  all(row2, 'button').find((b) => /Compress now/.test(b.textContent)).click();
+  all(row2, 'button').find((b) => /Tidy memory now/.test(b.textContent)).click();
   await flush();
-  assert.match(rowOf(t2.card.el(), 'OPT-0833').textContent, /It is already being compressed\./);
+  assert.match(rowOf(t2.card.el(), 'OPT-0833').textContent, /It is already tidying its memory\./);
   const t3 = setup({ state: { compaction: { pct: 80, tokens: 1, limit: 2, running: true } } });
   const row3 = await openAt(t3, 'OPT-0833');
-  assert.match(row3.textContent, /Compressing…/);
-  assert.match(row3.textContent, /Compression running… the agent is writing its working brief\./);
-  assert.ok(all(row3, 'button').find((b) => /Compressing/.test(b.textContent)).getAttribute('disabled') !== null, 'the button is off while it runs');
+  assert.match(row3.textContent, /Tidying its memory…/);
+  assert.match(row3.textContent, /Tidying its memory… the agent is writing its notes\./);
+  assert.ok(all(row3, 'button').find((b) => /Tidying its memory/.test(b.textContent)).getAttribute('disabled') !== null, 'the button is off while it runs');
 });
 
 // ---- Memory: the compression row keeps itself up to date (5 s), only while the card is open and the row is showing ----------
@@ -266,7 +266,7 @@ function clock() {
   };
 }
 const compCalls = (t) => t.calls.filter((c) => c.url === '/api/agents/harbor/compaction' && c.method === 'GET').length;
-const pressCompress = async (t) => { all(rowOf(t.card.el(), 'OPT-0833'), 'button').find((b) => /Compress now/.test(b.textContent)).click(); await flush(); };
+const pressCompress = async (t) => { all(rowOf(t.card.el(), 'OPT-0833'), 'button').find((b) => /Tidy memory now/.test(b.textContent)).click(); await flush(); };
 
 test('Memory: the local-model hint shows under "When the conversation gets long" only for a local model', async () => {
   const t = setup({ state: { compaction: { pct: 10, tokens: 1, limit: 2, local: true } } });
@@ -283,7 +283,8 @@ test('Memory: Compress now asks the old question for the mode, then every 5 s re
   await openAt(t, 'OPT-0833');
   assert.strictEqual(clk.live().length, 0, 'nothing runs, nothing is read again');
   await pressCompress(t);
-  assert.match(t.confirms[0], /^Compress now\?\n\nharbor will write its working brief \(working-brief\.md\), then its session is reset and seeded from Records, recent turns and recall\.\n\nThis takes a turn of the agent \(it can run for minutes\)\.$/);
+  // tidy-names: the card says "Tidy memory now", "notes", "tidying its memory" and "notes only" (were "Compress now", "working brief", "compression" and "dry run"); setting ids, routes and the working-brief.md file name are unchanged
+  assert.match(t.confirms[0], /^Tidy memory now\?\n\nharbor will write its notes \(working-brief\.md\), then start fresh from its Records, recent turns and recall\.\n\nThis takes a turn of the agent \(it can run for minutes\)\.$/);
   assert.deepStrictEqual(t.calls.filter((c) => c.url.endsWith('/compaction/run')).map((c) => c.method), ['POST']);
   assert.match(rowOf(t.card.el(), 'OPT-0833').textContent, /Started \(on\)… this card checks every 5 s\./);
   assert.strictEqual(clk.live().length, 1, 'one re-read is waiting');
@@ -291,18 +292,18 @@ test('Memory: Compress now asks the old question for the mode, then every 5 s re
   const before = compCalls(t);
   await clk.tick();
   assert.strictEqual(compCalls(t), before + 1, 'one more read');
-  assert.match(rowOf(t.card.el(), 'OPT-0833').textContent, /Compression running… the agent is writing its working brief\./);
+  assert.match(rowOf(t.card.el(), 'OPT-0833').textContent, /Tidying its memory… the agent is writing its notes\./);
   assert.strictEqual(clk.live().length, 1, 'still going: the next read is queued');
   t.state.compaction = { ...t.state.compaction, running: false, requested: false, lastOk: true, lastReset: true, lastRunAt: Date.now() };
   await clk.tick();
   const done = rowOf(t.card.el(), 'OPT-0833').textContent;
-  assert.match(done, /✅ Done: brief written, fresh session started/);
-  assert.match(done, /Done, read the brief/);
+  assert.match(done, /✅ Done: memory tidied, fresh session started/);
+  assert.match(done, /Done, read its notes/);
   assert.strictEqual(clk.live().length, 0, 'finished: the reads stop');
 });
 
 test('Memory: a failed compression says why; a postponed one says so and stops reading', async () => {
-  for (const [state, want] of [[{ lastOk: false, lastError: 'the model refused', lastRunAt: Date.now() + 1000 }, /❌ Compression failed: the model refused/], [{ lastBusy: true, lastError: 'the agent stayed busy', runs: [{ at: new Date(Date.now() + 1000).toISOString() }] }, /⏸ Postponed: the agent stayed busy/]]) {
+  for (const [state, want] of [[{ lastOk: false, lastError: 'the model refused', lastRunAt: Date.now() + 1000 }, /❌ Memory tidying failed: the model refused/], [{ lastBusy: true, lastError: 'the agent stayed busy', runs: [{ at: new Date(Date.now() + 1000).toISOString() }] }, /⏸ Postponed: the agent stayed busy/]]) {
     const clk = clock();
     const t = setup({ setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout });
     await openAt(t, 'OPT-0833');
@@ -310,7 +311,7 @@ test('Memory: a failed compression says why; a postponed one says so and stops r
     t.state.compaction = { ...t.state.compaction, running: false, requested: false, ...state };
     await clk.tick();
     assert.match(rowOf(t.card.el(), 'OPT-0833').textContent, want);
-    assert.ok(!/Done, read the brief/.test(rowOf(t.card.el(), 'OPT-0833').textContent), 'no brief to read');
+    assert.ok(!/Done, read its notes/.test(rowOf(t.card.el(), 'OPT-0833').textContent), 'no brief to read');
     assert.strictEqual(clk.live().length, 0);
   }
 });
@@ -371,13 +372,13 @@ test('Memory r2: a failed progress check stands over a kept "running"; the row r
   await clk.tick();
   const shown = () => rowOf(t.card.el(), 'OPT-0833').textContent;
   assert.match(shown(), /Could not check the progress\./);
-  assert.ok(!/Compression running/.test(shown()), 'the error is not covered by "running"');
+  assert.ok(!/Tidying its memory… the agent/.test(shown()), 'the error is not covered by "running"');
   assert.strictEqual(clk.live().length, 0, 'no timer');
   // redraw the row from the kept running:true answer
   const head = () => all(t.card.el(), '.ac-sec-head').find((h) => h.parentNode.getAttribute('data-sec') === 'memory');
   head().click(); await flush(); head().click(); await flush();
   assert.match(shown(), /Could not check the progress\./);
-  assert.ok(!/Compression running/.test(shown()));
+  assert.ok(!/Tidying its memory… the agent/.test(shown()));
   assert.strictEqual(clk.live().length, 0, 'a redraw starts no new poll');
   // pressing again clears it
   t.state.compaction = { ...t.state.compaction, running: false };
@@ -437,15 +438,15 @@ test('Memory: the 5-second reads stop when the card closes, and when its row is 
   assert.strictEqual(clk2.live().length, 0, 'no reads are left once the row has been off screen for a round');
 });
 
-test('Memory: "Done, read the brief" chooses working-brief.md in the records picker and opens the editor on it', async () => {
+test('Memory: "Done, read its notes" chooses working-brief.md in the records picker and opens the editor on it', async () => {
   const clk = clock();
   const t = setup({ setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout, state: { recordTexts: { 'working-brief.md': 'The brief text' }, records: { records: [{ name: 'BRIEF.md', bytes: 10 }, { name: 'working-brief.md', bytes: 14 }], maxBytes: 65536 } } });
   await openAt(t, 'OPT-0833');
   await pressCompress(t);
   t.state.compaction = { ...t.state.compaction, running: false, requested: false, lastOk: true, lastReset: false, lastRunAt: Date.now() + 1000 };
   await clk.tick();
-  assert.match(rowOf(t.card.el(), 'OPT-0833').textContent, /✅ Done, read the brief/);
-  all(rowOf(t.card.el(), 'OPT-0833'), 'button').find((b) => b.textContent === 'Done, read the brief').click();
+  assert.match(rowOf(t.card.el(), 'OPT-0833').textContent, /✅ Done, read its notes/);
+  all(rowOf(t.card.el(), 'OPT-0833'), 'button').find((b) => b.textContent === 'Done, read its notes').click();
   await flush();
   const ed = rowOf(t.card.el(), 'OPT-0021');
   assert.ok(ed, 'the records row is on screen');
@@ -457,7 +458,7 @@ test('Memory: "Done, read the brief" chooses working-brief.md in the records pic
   await pressCompress(t2);
   t2.state.compaction = { ...t2.state.compaction, running: false, requested: false, lastOk: true, lastRunAt: Date.now() + 1000 };
   await clk.tick();
-  all(rowOf(t2.card.el(), 'OPT-0833'), 'button').find((b) => b.textContent === 'Done, read the brief').click();
+  all(rowOf(t2.card.el(), 'OPT-0833'), 'button').find((b) => b.textContent === 'Done, read its notes').click();
   await flush();
   assert.match(rowOf(t2.card.el(), 'OPT-0833').textContent, /❌ No record working-brief\.md yet\./);
 });
@@ -764,7 +765,7 @@ test('the section summaries follow the mockup', async () => {
   await t.card.open('harbor');
   await flush();
   const s = sums(t.card.el());
-  assert.strictEqual(s.memory, 'Records · compression on · recall on');
+  assert.strictEqual(s.memory, 'Records · memory tidying on · recall on');
   assert.strictEqual(s.access, '3 tools');
   assert.strictEqual(s.schedule, '2 scheduled · 0 running');
   const t2 = setup({ state: { agents: agentsFix().map((a) => (a.name === 'harbor' ? { ...a, minimalContext: true, noTools: true, lockbox: 'enforce', sandbox: 'inherit', policy: undefined, compaction: undefined } : a)) } });

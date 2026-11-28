@@ -1107,7 +1107,7 @@ function originLabel(origin) {
     case 'job_notice': return `your job ${jobWord}${origin.jobName ? `: ${origin.jobName}` : ''}`;
     case 'job_report': return `job report from ${origin.from ? nm(origin.from) : 'a worker'}${origin.jobName ? ` (${origin.jobName})` : ''}`;
     case 'schedule': return origin.by ? `scheduled task set by ${origin.by === '@owner' ? 'you' : origin.by}${origin.from ? `: ${origin.from}` : ''}` : `scheduled task${origin.from ? `: ${origin.from}` : ''}`;
-    case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${nm(origin.from)}` : origin.label ? `your Maestro: ${origin.label}` : 'turn from your Maestro';
+    case 'task': return origin.from && origin.from !== 'hub' ? `queued task from ${nm(origin.from)}` : origin.label ? (origin.label === 'context compression' ? 'Tidying its memory' : `your Maestro: ${origin.label}`) : 'turn from your Maestro';
     case 'alert': return `alert from ${origin.from ? nm(origin.from) : 'a monitor'}`;
     case 'consult_reply': return 'queued consultation reply delivered';
     case 'hand_off': return `task from ${origin.from ? nm(origin.from) : 'another agent'}`;
@@ -1315,7 +1315,7 @@ function paintCtx() {
   if (!d || (!pct && !Number(d.tokens))) { el.hidden = true; el.textContent = ''; return; }
   const at = Math.round((Number(d.at) || 0.75) * 100);
   el.textContent = `${pct}% context`;
-  el.title = `${Number(d.tokens || 0).toLocaleString()} of ${Number(d.limit || 0).toLocaleString()} tokens${d.mode ? ` · compression: ${d.mode === 'off' ? 'off' : `${compactionModeLabel(d.mode)} at ${at}%`}` : ''}`;
+  el.title = `${Number(d.tokens || 0).toLocaleString()} of ${Number(d.limit || 0).toLocaleString()} tokens${d.mode ? ` · memory tidying: ${d.mode === 'off' ? 'off' : `${compactionModeLabel(d.mode)} at ${at}%`}` : ''}`;
   el.classList.toggle('hot', !!d.mode && d.mode !== 'off' && pct >= at);
   el.hidden = false;
 }
@@ -3734,7 +3734,7 @@ function chatViewBusyText(origin, activity, nameOf) {
       case 'job_report': return o.jobName ? `Reading a job report: ${o.jobName}` : 'Reading a job report';
       case 'consult_reply': return 'Reading consultation replies';
       case 'alert': return 'Handling a monitor alert';
-      case 'task': return o.label === 'context compression' ? 'Resuming after compression' : `Working on a Maestro task${o.label ? ': ' + o.label : ''}`;
+      case 'task': return o.label === 'context compression' ? 'Tidying its memory' : `Working on a Maestro task${o.label ? ': ' + o.label : ''}`;
       default: return 'Working on a Maestro task';
     }
   }
@@ -4009,7 +4009,7 @@ function autoInfoOf(entry) {
     else if (kind === 'schedule') label = `Scheduled task${o.from ? ': ' + o.from : ''}`;
     else if (o.kind === 'job_notice') label = `Job ${{ cancelled: 'stopped', failed: 'failed', timed_out: 'timed out', lost: 'was lost' }[o.jobStatus] || 'finished'}${from ? ': ' + from : ''}`;
     else if (o.kind === 'job_report') label = `Job report${o.jobName ? ': ' + o.jobName : ''}`;
-    else if (o.kind === 'task') label = o.label === 'context compression' ? 'Resumed after compression' : `Maestro task${o.label ? ': ' + o.label : ''}`;
+    else if (o.kind === 'task') label = o.label === 'context compression' ? 'Tidying its memory' : `Maestro task${o.label ? ': ' + o.label : ''}`;
     else if (o.kind === 'consult_reply') label = 'Consultation replies delivered';
     // on screen a hand-off reads "task" (the owner's wording); the hub's own label starts "Hand-off from X: " or "Hand-off done: "
     else if (o.kind === 'hand_off') label = o.label ? o.label.replace(/^Hand-off\b/, 'Task') : `Task from ${from || 'another agent'}`;
@@ -4047,7 +4047,7 @@ function autoInfoOf(entry) {
     const name = jm ? jm[1] : null;
     return { kind: 'notice', from: name, label: `${finished ? 'Job finished' : 'Job ended'}${name ? ': ' + name : ''}` };
   }
-  if (text.startsWith('[Resumed after compression, from the hub]')) return { kind: 'notice', from: null, label: 'Resumed after compression' };
+  if (text.startsWith('[Resumed after compression, from the hub]')) return { kind: 'notice', from: null, label: 'Back after tidying its memory' };
   if (text.startsWith('[Delivery turn started by the hub')) return { kind: 'notice', from: null, label: 'Consultation replies delivered' };
   m = /^\[Queued consultation reply from agent "([^"\n]*)"/.exec(text);
   if (m) return { kind: 'notice', from: m[1], label: 'Consultation replies delivered' };
@@ -15503,13 +15503,14 @@ function chatOpenFor(agent) {
 // The hub's compaction_start / compaction_end events become notes in the open chat; the ⋮ menu's
 // "Compress now" asks, then POSTs /api/agents/<name>/compaction/run (the turn itself streams in
 // like any hub-started turn).
-const COMPACTION_MODE_LABEL = { off: 'off', dry: 'dry run', on: 'on', assisted: 'assisted' };
+const COMPACTION_MODE_LABEL = { off: 'off', dry: 'notes only', on: 'on', assisted: 'assisted' };
 function compactionModeLabel(mode) { return COMPACTION_MODE_LABEL[mode] || String(mode || 'off'); }
 let compactionNote = null;   // the notice line of the compression in progress, updated in place
 function onCompactionStart(ev) {
   if (!ev || !chatOpenFor(ev.agent)) return;
-  compactionNote = addNote(`⚙ ${displayName(ev.agent)} is writing its working brief (${compactionModeLabel(ev.mode)})…`);
+  compactionNote = addNote(`⚙ ${displayName(ev.agent)} is tidying its memory${ev.mode === 'dry' ? ' (notes only)' : ''}…`);
   compactionNote.dataset.agent = ev.agent;
+  compactionNote.dataset.compaction = 'run';   // marks the start banner so the end can find it again
   scrollChat();
 }
 // compaction_progress { agent, part, parts } (assisted mode)
@@ -15517,15 +15518,24 @@ function onCompactionProgress(ev) {
   if (!ev || !chatOpenFor(ev.agent)) return;
   const text = `⚙ ${displayName(ev.agent)} is extracting slice ${ev.part} of ${ev.parts}…`;
   if (compactionNote && compactionNote.isConnected && compactionNote.dataset.agent === ev.agent) compactionNote.textContent = text;
-  else { compactionNote = addNote(text); compactionNote.dataset.agent = ev.agent; }
+  else { compactionNote = addNote(text); compactionNote.dataset.agent = ev.agent; compactionNote.dataset.compaction = 'run'; }
   scrollChat();
+}
+// The end of a run takes the place of its start banner: the note the page still holds is rewritten in place, and any other
+// start banner left in the chat (one the page lost track of, e.g. after a redraw) is removed.
+function settleCompactionNote(agent, text) {
+  const mine = compactionNote && compactionNote.isConnected && compactionNote.dataset.agent === agent ? compactionNote : null;
+  for (const el of Array.from(bubbleHost().querySelectorAll('[data-compaction="run"]'))) if (el !== mine && el.dataset.agent === agent) el.remove();
+  compactionNote = null;
+  if (!mine) { addNote(text); return; }
+  mine.textContent = text;
+  delete mine.dataset.compaction;
 }
 function onCompactionEnd(ev) {
   if (!ev || !chatOpenFor(ev.agent)) return;
-  compactionNote = null;
-  if (ev.busy) addNote(`⏸ compression postponed: ${ev.error || 'the agent stayed busy'}`);   // not a failure: it runs again after a later turn
-  else if (ev.ok === false || ev.error) addNote(`⚠ compression failed: ${ev.error || 'unknown error'}`);
-  else addNote(ev.reset ? '✓ brief written, fresh session started' : '✓ brief written');
+  if (ev.busy) settleCompactionNote(ev.agent, `⏸ memory tidying postponed: ${ev.error || 'the agent stayed busy'}`);   // not a failure: it runs again after a later turn
+  else if (ev.ok === false || ev.error) settleCompactionNote(ev.agent, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`);
+  else settleCompactionNote(ev.agent, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied');
   scrollChat();
 }
 async function compressNow() {
@@ -15539,17 +15549,17 @@ async function compressNow() {
     if (d && d.ok) mode = d.mode || 'off';
   } catch {}
   const what = mode === 'on'
-    ? `${displayName(agent)} writes its working brief, then its session is reset and seeded from Records, recent turns and recall.`
+    ? `${displayName(agent)} writes its notes, then starts fresh from its Records, recent turns and recall.`
     : mode === 'dry'
-      ? `${displayName(agent)} writes its working brief; the session goes on unchanged (dry run).`
-      : `Compression is off for ${displayName(agent)}: this runs a dry run, the brief only.`;
-  if (!confirm(`Compress now?\n\n${what}\n\nThis takes a turn of the agent (it can run for minutes).`)) return;
+      ? `${displayName(agent)} writes its notes; the session goes on unchanged (notes only).`
+      : `Memory tidying is off for ${displayName(agent)}: this writes the notes only, and the session goes on unchanged.`;
+  if (!confirm(`Tidy memory now?\n\n${what}\n\nThis takes a turn of the agent (it can run for minutes).`)) return;
   let r, d = {};
   try { r = await api(`/api/agents/${encodeURIComponent(agent)}/compaction/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
   catch (e) { toast(`Could not start: ${e.message}`); return; }
   try { d = await r.json(); } catch {}
   if (!r.ok || !d || d.ok === false) { toast(`Could not start: ${(d && d.error) || `HTTP ${r.status}`}`); return; }
-  toast(`Compression started (${compactionModeLabel(d.mode || mode)})`);
+  toast(`Memory tidying started (${compactionModeLabel(d.mode || mode)})`);
 }
 
 // ── Main view / agent work view ─────────────────────────────────────────────────────────────

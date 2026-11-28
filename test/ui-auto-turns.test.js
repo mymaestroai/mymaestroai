@@ -46,7 +46,8 @@ test('origin labels', () => {
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'lost' } })).label, 'Job was lost: suite 1');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report', jobName: 'nightly' } })).label, 'Job report: nightly');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report' } })).label, 'Job report');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'context compression' } })).label, 'Resumed after compression');
+  // tidy-names: the memory-tidying turn itself is "Tidying its memory" (was "Resumed after compression"); the resume turn below is "Back after tidying its memory"
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'context compression' } })).label, 'Tidying its memory');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'cleanup' } })).label, 'Maestro task: cleanup');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'task' } })).label, 'Maestro task');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'consult_reply' } })).label, 'Consultation replies delivered');
@@ -75,7 +76,7 @@ test('content prefixes without origin', () => {
   assert.equal(autoInfoOf(u('[Job ended] Job "suite 2" (id cd34) stopped')).label, 'Job ended: suite 2');
   assert.equal(autoInfoOf(u('[Job finished] done')).label, 'Job finished');
   const res = autoInfoOf(u('[Resumed after compression, from the hub] Your previous session ...'));
-  assert.deepEqual(res, { kind: 'notice', from: null, label: 'Resumed after compression' });
+  assert.deepEqual(res, { kind: 'notice', from: null, label: 'Back after tidying its memory' });   // tidy-names: was 'Resumed after compression'
   assert.equal(autoInfoOf(u('[Delivery turn started by the hub: replies ...]')).label, 'Consultation replies delivered');
   const q = autoInfoOf(u('[Queued consultation reply from agent "helper" (ok)]: result'));
   assert.deepEqual(q, { kind: 'notice', from: 'helper', label: 'Consultation replies delivered' });
