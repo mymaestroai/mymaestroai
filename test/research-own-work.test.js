@@ -273,10 +273,10 @@ test('wait 0: no card at all, the quick run at once', async () => {
 });
 
 test('review r6: a typed refusal that uses approval words approves nothing: a quick start of that question starts no run', async () => {
-  for (const said of ['I decline to approve this research.', 'Please do not run it']) {
+  for (const said of ['I decline to approve this research.', 'Please do not run it', 'OK\uFF0C\u4E0D\u8981\u5F00\u59CB']) {
     const R = load({ askAnswer: said });
     R.turn('sam-agent');
-    assert.match(await R.call('sam-agent', { action: 'offer', question: 'Q?' }), /no research run is approved for it/, said);
+    assert.match(await R.call('sam-agent', { action: 'offer', question: 'Q?', recommend: 'thorough' }), /no research run is approved for it/, said);
     assert.match(await R.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS, level: 'quick' }), /^Ask first/, said);
     assert.equal(R.started.length, 0, said);
   }
