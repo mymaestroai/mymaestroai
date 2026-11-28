@@ -79,6 +79,7 @@
           // ask the public auth status; hubMe stays undefined so the rest of the page behaves as before.
           try { const a = await (await fetch('/api/auth/status', { credentials: 'include' })).json(); window.hubNoAccounts = a && a.setupNeeded === true && !a.signedIn; } catch {}
           if (window.hubNoAccounts !== true) { try { qomForgetAll(); } catch { /* blocked storage */ } }   // signed out: waiting messages belong to a person, none stay for the next one
+          if (window.hubNoAccounts !== true) { try { voiceDraftForgetAll(); } catch { /* blocked storage */ } }   // so do kept spoken words
         }
       } catch (e) { /* offline: behave as before */ }
       try { activeJobsSync(); } catch { /* the Active state is declared further down; its own first sync covers an early call */ }
@@ -742,6 +743,7 @@
       try { if (window.HubLooks) window.HubLooks.forgetTheme(window.HubLooks.storageOf(window)); } catch { /* blocked storage */ }
       try { if (window.HubLooks) window.HubLooks.forgetBanner(window.HubLooks.storageOf(window)); } catch { /* blocked storage */ }
       try { qomForgetAll(); } catch { /* blocked storage */ }
+      try { voiceDraftForgetAll(); } catch { /* blocked storage */ }   // kept spoken words leave with the person
       try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }); } catch (e) { /* go to login anyway */ }
       location.href = '/login';
     }
@@ -1081,6 +1083,7 @@
     }
     async function signOutEverywhere() {
       if (!confirm('Sign out on every device, including this browser?')) return;
+      try { voiceDraftForgetAll(); } catch { /* blocked storage */ }   // kept spoken words leave with the person
       try { await authPost('/api/auth/sessions/revoke'); } catch (e) { /* session may already be gone */ }
       location.href = '/login';
     }
@@ -14806,30 +14809,55 @@
       try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch { /* the box is filled all the same */ }
     }
     // A voice send whose chat was closed while it waited for a model switch ('closed'): its words are never dropped. closeChat keeps
-    // no draft, so the words are kept for that agent in localStorage ('hub-unsent-voice:<agent>', added after any words already kept
-    // there, never cut) and go back into the box when a chat for that agent opens again (voiceWordsRestore). No localStorage (or it
-    // throws): the notice shows the words whole.
-    function voiceWordsChatClosed(agent, name, text) {
+    // no draft, so the words are kept for that agent and the signed-in person in localStorage (voiceDraftKey, added after any words
+    // already kept there, never cut) and go back into the box when that person opens a chat for that agent again (voiceWordsRestore).
+    // No localStorage (or it throws), or no known person: the notice shows the words whole. The person changed while the send waited:
+    // the words are kept for the person who said them (the key taken when they were spoken) and the notice shows none of them.
+    // The key of the words a person spoke to an agent: the account id (or the one owner of a hub with no accounts), null while the page
+    // does not know who is signed in (nothing is kept or restored then). Keys without 'v2:' (per agent only) are never read.
+    function voiceDraftKey(me, agent) {
+      const id = me && me.user && me.user.id != null ? String(me.user.id).trim() : '';
+      const account = id ? ['user', id] : (window.hubNoAccounts === true || (me && me.accounts === false)) ? ['no-accounts'] : null;
+      return account && agent ? 'hub-unsent-voice:v2:' + JSON.stringify([...account, String(agent)]) : null;
+    }
+    // Signed out: every kept spoken word on this browser goes (they belong to a person; none stay for the next one).
+    function voiceDraftForgetAll() {
+      try {
+        const keys = [];
+        for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (typeof k === 'string' && k.startsWith('hub-unsent-voice:')) keys.push(k); }
+        for (const k of keys) localStorage.removeItem(k);
+      } catch { /* blocked storage */ }
+    }
+    function voiceWordsChatClosed(agent, name, text, key) {
       const words = String(text || '').trim();
       if (!words) return;
+      const now = voiceDraftKey(window.hubMe, agent);
+      if (key === undefined) key = now;
+      const changed = !!key && key !== now;   // another person (or nobody known) is signed in now: no words on this screen
+      if (!key) { hubToast(`Your spoken words were not sent: ${name}'s chat closed before they were sent. What you said: ${words}`, 12000); return; }
       try {
-        const key = 'hub-unsent-voice:' + agent;
         const prev = String(localStorage.getItem(key) || '').trim();
         localStorage.setItem(key, prev ? prev + ' ' + words : words);
       } catch {
-        hubToast(`Your spoken words were not sent: ${name}'s chat closed before they were sent. What you said: ${words}`, 12000);
+        hubToast(changed ? 'Your spoken words were not sent and could not be kept.'
+          : `Your spoken words were not sent: ${name}'s chat closed before they were sent. What you said: ${words}`, 12000);
         return;
       }
-      hubToast(`Your spoken words were kept: they go back into ${name}'s message box when you open that chat again.`, 12000);
+      hubToast(changed ? 'Your spoken words were kept for the person who said them.'
+        : `Your spoken words were kept: they go back into ${name}'s message box when you open that chat again.`, 12000);
     }
-    // A chat for an agent opened (or created): spoken words kept by voiceWordsChatClosed go into its box after any text, then the key goes.
+    // A chat for an agent opened (or created): spoken words the signed-in person left with voiceWordsChatClosed go into its box after any
+    // text, then the key goes. While a typed send of that chat waits (sendWaiting) the words stay kept for the next open.
     function voiceWordsRestore(chatId) {
       const chat = chats[chatId];
       if (!chat || chat.isGroup || chat.isWorker || chat.isHistory || !chat.agent) return;
       if (!document.getElementById(`input-${chatId}`)) return;
+      try { localStorage.removeItem('hub-unsent-voice:' + chat.agent); } catch { /* blocked storage */ }   // an old per-agent key (no person): never restored
+      if (chat.sendWaiting) return;
+      const key = voiceDraftKey(window.hubMe, chat.agent);
+      if (!key) return;
       let words = '';
       try {
-        const key = 'hub-unsent-voice:' + chat.agent;
         words = String(localStorage.getItem(key) || '').trim();
         if (!words) return;
         localStorage.removeItem(key);
@@ -14851,7 +14879,8 @@
       const container = document.getElementById(`image-preview-${chatId}`);
       if (!container || !chat.pendingImages) return;
       // The model-wait lines (modelWaitLine) live in this area too: the same elements go back after the redraw, so each keeps its Cancel.
-      const waits = typeof container.querySelectorAll === 'function' ? [...container.querySelectorAll('.chat-file-status[data-wait-id]')] : [];
+      // Only the lines of waits still running come back: a finished wait's result line (data-wait-done) goes with the redraw.
+      const waits = typeof container.querySelectorAll === 'function' ? [...container.querySelectorAll('.chat-file-status[data-wait-id]:not([data-wait-done])')] : [];
       
       container.innerHTML = chat.pendingImages.length === 0 ? '' : chat.pendingImages.map((img, i) => `
         <div class="image-preview">
@@ -15669,10 +15698,11 @@
       // out): the words go into the box.
       if (sendOpts && sendOpts.voice && !sendOpts.fallback && !sendOpts.qomTurn && !retryCount && modelChangePending(chat.agent)) {
         const snap = { text: input.value, images: [] };
+        const voiceKey = voiceDraftKey(window.hubMe, chat.agent);   // who said the words, taken before any await (a closed chat keeps them for that person only)
         const w = await waitForModelChange(chatId, { voice: true });
         if (w !== 'go') {
           if (w !== 'closed') voiceWordsToBox(chatId, snap.text);
-          else voiceWordsChatClosed(chat.agent, chat.display || capName(chat.agent), snap.text);   // the chat is gone: the words are kept for its agent, never dropped
+          else voiceWordsChatClosed(chat.agent, chat.display || capName(chat.agent), snap.text, voiceKey);   // the chat is gone: the words are kept for its agent and the person who said them, never dropped
           notify(new Error(w === 'closed' ? 'chat closed' : 'model not switched'));
           return;
         }
@@ -15691,6 +15721,11 @@
       if (!fallback && !retryCount && !isVoice && !qomTurn && modelChangePending(chat.agent)) { const w = await waitForModelChange(chatId); if (w !== 'go') { notify(new Error(w === 'closed' ? 'chat closed' : 'model not switched')); return; } }   // a model just picked for this agent is still being tested or saved: the message goes on it; a refused or declined switch sends nothing (the composer stays)
       const content = fallback ? String(fallback.text || '').trim() : input.value.trim();
       const pendingImages = fallback ? [...(fallback.images || [])] : (chat.pendingImages || []);
+      // The send goes through (no wait, or its wait said 'go'): result lines of earlier waits ("Not sent ...") go; a running wait keeps its line.
+      if (!retryCount && (content || pendingImages.length > 0)) {
+        const area = document.getElementById(`image-preview-${chatId}`);
+        if (area && typeof area.querySelectorAll === 'function') for (const old of [...area.querySelectorAll('.chat-file-status[data-wait-done]')]) old.remove();
+      }
 
       // Route to interjection whenever the agent is working: a turn this tab started, or one the hub
       // reports busy (started from the phone, a schedule, a consult or another tab). Before this the

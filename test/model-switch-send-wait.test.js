@@ -56,7 +56,8 @@ function fakeEl(tag, status) {
 function previewArea() {
   const area = { kids: [] };
   area.querySelector = (sel) => { const m = /data-wait-id="([^"]+)"/.exec(sel); return m ? area.kids.find(k => k.attrs['data-wait-id'] === m[1]) || null : null; };
-  area.querySelectorAll = (sel) => (/data-wait-done/.test(sel) ? area.kids.filter(k => k.attrs['data-wait-done'])
+  area.querySelectorAll = (sel) => (/:not\(\[data-wait-done\]\)/.test(sel) ? area.kids.filter(k => k.attrs['data-wait-id'] && !k.attrs['data-wait-done'])
+    : /data-wait-done/.test(sel) ? area.kids.filter(k => k.attrs['data-wait-done'])
     : /data-wait-id/.test(sel) ? area.kids.filter(k => k.attrs['data-wait-id']) : []);
   // As in a page: setting innerHTML takes every element out of the area (renderImagePreviews redraws the pictures this way).
   Object.defineProperty(area, 'innerHTML', { get: () => area.html || '', set: (h) => { for (const k of area.kids) k.parent = null; area.kids = []; area.html = String(h); } });
@@ -91,14 +92,18 @@ function desktop() {
     // The hub's state for the final read-back (waitForModelChange): what the stand-in applyModelChange saved into the chat.
     agentStateFromHub: async () => (chats.c1 ? { model: chats.c1.model, autoModel: !!chats.c1.autoModel } : null),
   };
-  const f = load(fnApp, [...QUEUE_APP, 'cancelModelWait', 'modelWaitLine', 'modelWaitCancelButton', 'voiceWordsToBox', 'voiceWordsChatClosed', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage', 'renderImagePreviews'], base);
+  const f = load(fnApp, [...QUEUE_APP, 'cancelModelWait', 'modelWaitLine', 'modelWaitCancelButton', 'voiceDraftKey', 'voiceWordsToBox', 'voiceWordsChatClosed', 'readBackForSend', 'waitForModelChange', 'sendSoloMessage', 'renderImagePreviews'], base);
   return { f, base, calls, status, bodies, input, btn, chats, gates, area, toasts, store, queue: (m) => f.queueModelChange('c1', m) };
 }
-// localStorage stand-in (a Map behind getItem / setItem / removeItem).
+// localStorage stand-in (a Map behind getItem / setItem / removeItem / key / length).
 function memStore(init = {}) {
   const m = new Map(Object.entries(init));
-  return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } };
+  return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); },
+    key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } };
 }
+// The key of an account's kept spoken words for an agent (as app.js voiceDraftKey builds it).
+const voiceKey = (userId, agent) => 'hub-unsent-voice:v2:' + JSON.stringify(['user', String(userId), agent]);
+const signedIn = (id) => ({ hubMe: { user: { id } } });
 
 test('desktop: the pending count goes up while a change runs and back to 0 when it succeeds or fails', async () => {
   const d = desktop();
@@ -226,6 +231,11 @@ test('desktop: a send queued behind a consultation waits for a pending change be
 });
 
 // ── Phone ──
+// readBackForSend's own GET of the agent list (GET /api/agents, with or without ?owner=), answered from base.hubList().
+const isAgentListGet = (url, o = {}) => (o.method || 'GET') === 'GET' && /^\/api\/agents(\?|$)/.test(String(url));
+const hubRead = (base) => Promise.resolve().then(() => base.hubList()).then(list => (list === false
+  ? { ok: false, status: 500, json: async () => ({ error: 'no' }) }
+  : { ok: true, status: 200, json: async () => ({ agents: list.map(a => ({ ...a })) }) }));
 function phone() {
   const calls = [], toasts = [];
   const input = { value: 'hello there', style: {}, readOnly: false };
@@ -258,7 +268,10 @@ function phone() {
       const g = gate(); gates.push(g);
       const ok = await g.p; if (ok) base.agentByName(name).model = choice; return ok;
     },
-    api: (url, o = {}) => { calls.push(`${o.method || 'GET'} ${url}`); return url === '/api/chat/stream' ? new Promise(() => {}) : Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) }); },
+    api: (url, o = {}) => { if (isAgentListGet(url, o)) return hubRead(base); calls.push(`${o.method || 'GET'} ${url}`); return url === '/api/chat/stream' ? new Promise(() => {}) : Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) }); },
+    // The hub's agent list for the send's final read-back (readBackForSend's GET /api/agents, not logged in calls): a list, false (not
+    // ok), a throw, or a promise of one of those. By default the page's own records, copied.
+    hubList: () => base.agents.map(a => ({ ...a })),
     zoneHeader: () => ({}), voiceTakeDictated: () => false, newFeed: () => ({}), bubbleLive: () => false, readStream: async () => {},
     addUserBubble: () => ({ remove() {} }), addAssistantBubble: () => ({ el: { remove() {}, classList: { add() {} } }, body: {} }),
     voiceCall: null, stick: false, tzSentAt: 0, voiceAutoReadGen: 0,
@@ -474,9 +487,11 @@ function phoneReal({ admin = false, auto = false } = {}) {
     setAgentAuto: async (name, on) => { p.calls.push(`autoModel ${on}`); const g = gate(); autos.push(g); await g.p; if (autos.hubFollows) hub.autoModel = on; },
     isAdmin: () => admin, orSheetView: null, _modelListCache: null,
     loadAgents: async () => { const a = p.base.agentByName('bob'); a.model = hub.model; a.autoModel = hub.autoModel; },
+    hubList: () => [{ name: 'bob', model: hub.model, autoModel: hub.autoModel }],
     testBeforeSwitch: () => { const g = gate(); tests.push(g); return g.p; },
     $: (id) => (id === 'or-sheet' ? sheet : id === 'ors-msg' ? msg : $(id)),
     api: (url, o = {}) => {
+      if (isAgentListGet(url, o)) return hubRead(p.base);
       p.calls.push(`${o.method || 'GET'} ${url}`);
       if (url === '/api/chat/stream') return new Promise(() => {});
       if (/\/model$/.test(url)) { const g = gate(); posts.push(g); return g.p.then(r => ({ ok: r.status < 400, status: r.status, json: async () => r.body })); }
@@ -842,6 +857,7 @@ test('phone: the agent card Model row holds a send until its POST answers; a ref
     const p = phone();
     const hub = { model: 'claude-sdk/sonnet', autoModel: false };
     p.base.loadAgents = async () => { const a = p.base.agentByName('bob'); a.model = hub.model; a.autoModel = hub.autoModel; };
+    p.base.hubList = () => [{ name: 'bob', model: hub.model, autoModel: hub.autoModel }];
     p.base.isAdmin = () => true;
     p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitBar', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
     globalThis.window = { hubHoldModelChange: (a, tg, o) => p.f.holdModelSave(a, tg, o) };
@@ -884,6 +900,7 @@ for (const how of ['throws', 'reads nothing']) {
     const hub = { model: 'claude-sdk/sonnet', autoModel: false };
     p.base.agentByName('bob').model = 'lmstudio/local-x';   // stale page state
     p.base.loadAgents = how === 'throws' ? async () => { throw new Error('offline'); } : async () => false;
+    p.base.hubList = how === 'throws' ? async () => { throw new Error('offline'); } : async () => false;
     p.base.isAdmin = () => true;
     p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitBar', 'readBackForSend', 'waitForModelChange', 'sendMessage'], p.base);
     globalThis.window = { hubHoldModelChange: (a, tg, o) => p.f.holdModelSave(a, tg, o) };
@@ -957,6 +974,7 @@ test('phone: applyModelChange whose read-back in its finally fails: the waiting 
   await p.tests[0].release(true);
   p.f.sendMessage(); await tick();
   p.base.loadAgents = async () => { throw new Error('offline'); };
+  p.base.hubList = async () => { throw new Error('offline'); };
   await p.posts[0].release({ status: 200, body: { success: true } }); await tick();
   assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing sent');
   assert.strictEqual(p.input.value, 'hello there', 'the composer is kept');
@@ -1084,11 +1102,13 @@ test('desktop: Cancel while the final read-back is out ends the wait; its answer
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing sent');
 });
 
-// Phone: the reload (loadAgents) the test answers sets the agent record, as the real one replaces the list.
+// Phone: reads the test answers, in the order they go out. A reload (loadAgents, as a save's own read-back does) sets the agent record,
+// as the real one replaces the list; the send's final read-back (readBackForSend's GET, base.hubList) only reads.
 function phoneHeldReads(p) {
   const reads = [];
-  p.base.loadAgents = () => { let res; const pr = new Promise(r => { res = r; }); reads.push({ answer: async (v) => { res(v); await tick(); } });
-    return pr.then(v => { if (v instanceof Error) throw v; if (v === false) return false; const a = p.base.agentByName('bob'); a.model = v.model; a.autoModel = v.autoModel; return true; }); };
+  const held = () => { let res; const pr = new Promise(r => { res = r; }); reads.push({ answer: async (v) => { res(v); await tick(); } }); return pr; };
+  p.base.loadAgents = () => held().then(v => { if (v instanceof Error) throw v; if (v === false) return false; const a = p.base.agentByName('bob'); a.model = v.model; a.autoModel = v.autoModel; return true; });
+  p.base.hubList = () => held().then(v => { if (v instanceof Error) throw v; if (v === false) return false; return [{ name: 'bob', ...v }]; });
   return reads;
 }
 
@@ -1118,7 +1138,7 @@ test('phone: the final reload failing: Not sent (could not confirm)', async () =
     const p = phone();
     p.queue('lmstudio/local-x'); await tick();
     const send = p.f.sendMessage(); await tick();
-    p.base.loadAgents = how === 'throws' ? async () => { throw new Error('offline'); } : how === 'returns false' ? async () => false : async () => { p.base.agents = []; return true; };
+    p.base.hubList = how === 'throws' ? async () => { throw new Error('offline'); } : how === 'returns false' ? async () => false : async () => [];
     await p.gates[0].release(true); await send;
     assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], `nothing sent (${how})`);
     assert.strictEqual(p.toasts[p.toasts.length - 1], UNCONFIRMED_MOB);
@@ -1146,7 +1166,7 @@ test('phone: a change queued during the final reload is waited for and reloaded 
 
 test('phone: the normal path sends exactly once after one final reload', async () => {
   const p = phone();
-  let reads = 0; p.base.loadAgents = async () => { reads++; return true; };
+  let reads = 0; p.base.hubList = async () => { reads++; return p.base.agents.map(a => ({ ...a })); };
   p.queue('lmstudio/local-x'); await tick();
   p.f.sendMessage(); await tick();
   await p.gates[0].release(true);
@@ -1211,7 +1231,7 @@ test('desktop: a wait ending (its time limit) leaves the other wait\'s line and 
   await d.gates[0].release(true);
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'the typed message goes after the save');
   assert.strictEqual(d.bodies[0].message, 'typed words spoken words');
-  assert.deepStrictEqual(d.area.lines(), [TIMEOUT_LINE], 'the typed wait\'s line went; the voice wait\'s result line stays');
+  assert.deepStrictEqual(d.area.lines(), [], 'the typed wait\'s line went; the voice wait\'s result line went with the send that went through');
 });
 
 test('phone: another toast during the wait does not take the way to cancel away (the waiting bar keeps its Cancel)', async () => {
@@ -1233,7 +1253,8 @@ test('phone: another toast during the wait does not take the way to cancel away 
 const KEPT_TOAST = "Your spoken words were kept: they go back into Alice's message box when you open that chat again.";
 test('desktop: voice words of a chat closed during the wait are kept for its agent in localStorage (added after earlier ones, never cut)', async () => {
   const d = desktop();
-  d.store.setItem('hub-unsent-voice:alice', 'earlier words');
+  d.base.window = signedIn('u1');
+  d.store.setItem(voiceKey('u1', 'alice'), 'earlier words');
   const long = 'x'.repeat(150) + ' ' + 'y'.repeat(149);   // 300 characters
   d.queue('lmstudio/local-x'); await tick();
   const heard = voiceSend(d, long); await tick();
@@ -1242,13 +1263,14 @@ test('desktop: voice words of a chat closed during the wait are kept for its age
   assert.strictEqual(heard(), 'chat closed');
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
   assert.strictEqual(long.length, 300);
-  assert.strictEqual(d.store.getItem('hub-unsent-voice:alice'), 'earlier words ' + long, 'appended with a space, the 300 characters whole');
+  assert.strictEqual(d.store.getItem(voiceKey('u1', 'alice')), 'earlier words ' + long, 'appended with a space, the 300 characters whole');
   assert.deepStrictEqual(d.toasts, [KEPT_TOAST]);
   assert.deepStrictEqual(d.area.lines(), [], 'its waiting line went');
 });
 
 test('desktop: no usable localStorage: the notice shows the closed chat\'s spoken words whole (no 200-character cut)', async () => {
   const d = desktop();
+  d.base.window = signedIn('u1');
   d.base.localStorage = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }, removeItem() {} };
   const long = 'z'.repeat(300);
   d.queue('lmstudio/local-x'); await tick();
@@ -1259,8 +1281,9 @@ test('desktop: no usable localStorage: the notice shows the closed chat\'s spoke
 });
 
 // startSoloChat (with the real switchToChat) for an agent whose closed chat kept spoken words.
-function reopenDesktop(kept, boxText = '') {
-  const store = memStore(kept === undefined ? {} : { 'hub-unsent-voice:alice': kept });
+// kept: the words kept for account u1 (the one signed in unless opts.me says another; opts.me null: nobody known).
+function reopenDesktop(kept, boxText = '', opts = {}) {
+  const store = opts.store || memStore(kept === undefined ? {} : { [voiceKey('u1', 'alice')]: kept });
   const input = { value: boxText, events: [], dispatchEvent(e) { input.events.push(e.type); }, focus() {} };
   const status = [], chats = {};
   const base = {
@@ -1268,8 +1291,9 @@ function reopenDesktop(kept, boxText = '') {
     document: { getElementById: (id) => (id === 'input-chat-1' ? input : id === 'empty-state' ? { style: {} } : null), querySelectorAll: () => [] },
     chatFileStatus: (id, t) => status.push(`${id}: ${t}`), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
     soloHistoryLoad: async () => {},
+    window: 'me' in opts ? (opts.me == null ? {} : signedIn(opts.me)) : signedIn('u1'),
   };
-  const f = load(fnApp, ['voiceWordsToBox', 'voiceWordsRestore', 'switchToChat', 'startSoloChat'], base);
+  const f = load(fnApp, ['voiceDraftKey', 'voiceWordsToBox', 'voiceWordsRestore', 'switchToChat', 'startSoloChat'], base);
   return { f, base, store, input, status, chats };
 }
 
@@ -1279,7 +1303,7 @@ test('desktop: opening that agent\'s chat again puts the kept spoken words into 
   assert.strictEqual(id, 'chat-1');
   assert.strictEqual(r.input.value, 'earlier words ' + 'w'.repeat(300), 'the words are in the box, whole');
   assert.deepStrictEqual(r.input.events, ['input'], 'an input event went');
-  assert.strictEqual(r.store.getItem('hub-unsent-voice:alice'), null, 'the key is gone');
+  assert.strictEqual(r.store.getItem(voiceKey('u1', 'alice')), null, 'the key is gone');
   assert.deepStrictEqual(r.status, ['chat-1: Your spoken words from before were put back in the box.']);
   r.f.switchToChat('chat-1');
   assert.strictEqual(r.input.value, 'earlier words ' + 'w'.repeat(300), 'a second open adds nothing');
@@ -1289,7 +1313,7 @@ test('desktop: the kept spoken words go after text already in the box (a space b
   const r = reopenDesktop('spoken words', 'typed');
   r.f.startSoloChat('alice', 'claude-sdk/sonnet');
   assert.strictEqual(r.input.value, 'typed spoken words');
-  assert.strictEqual(r.store.getItem('hub-unsent-voice:alice'), null);
+  assert.strictEqual(r.store.getItem(voiceKey('u1', 'alice')), null);
   const r2 = reopenDesktop(undefined, 'typed');
   r2.f.startSoloChat('alice', 'claude-sdk/sonnet');
   assert.strictEqual(r2.input.value, 'typed');
@@ -1340,7 +1364,7 @@ test('phone: a final reload with no answer within MODEL_READBACK_MS: Not sent (c
   p.base.MODEL_READBACK_MS = 30; p.base.MODEL_WAIT_MS = 2000;
   p.queue('lmstudio/local-x'); await tick();
   const send = p.f.sendMessage(); await tick();
-  p.base.loadAgents = () => new Promise(() => {});   // the hub never answers
+  p.base.hubList = () => new Promise(() => {});   // the hub never answers
   await p.gates[0].release(true);
   await sleep(80); await tick();
   assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing posted');
@@ -1349,4 +1373,137 @@ test('phone: a final reload with no answer within MODEL_READBACK_MS: Not sent (c
   assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.base.sendWaiting, false);
   assert.strictEqual(p.bar(), null);
   await send;
+});
+
+// ── R1: kept spoken words belong to the signed-in person (B1), the phone's read-back has no side effects (B2), finished result lines
+// never outlive a later send (B3) ──
+// A voice send of `words` whose chat closes while its switch waits; between (optional) runs while the send waits.
+async function closedVoice(d, words, between) {
+  d.queue('lmstudio/local-x'); await tick();
+  const heard = voiceSend(d, words); await tick();
+  if (between) between();
+  delete d.chats.c1;
+  await d.gates[0].release(true);
+  return heard();
+}
+
+test('B1 desktop: kept words go under the account + agent key; another account opening that agent gets nothing; the same account gets them back', async () => {
+  const d = desktop();
+  d.base.window = signedIn('u1');
+  assert.strictEqual(await closedVoice(d, 'my private words'), 'chat closed');
+  assert.deepStrictEqual([...d.store.m.entries()], [[voiceKey('u1', 'alice'), 'my private words']], 'stored under u1 + alice only (no per-agent key)');
+  assert.deepStrictEqual(d.toasts, [KEPT_TOAST]);
+  const other = reopenDesktop(undefined, '', { store: d.store, me: 'u2' });
+  other.f.startSoloChat('alice', 'claude-sdk/sonnet');
+  assert.strictEqual(other.input.value, '', 'another account gets nothing');
+  assert.deepStrictEqual(other.status, []);
+  assert.strictEqual(d.store.getItem(voiceKey('u1', 'alice')), 'my private words', 'still kept for u1');
+  const same = reopenDesktop(undefined, '', { store: d.store });
+  same.f.startSoloChat('alice', 'claude-sdk/sonnet');
+  assert.strictEqual(same.input.value, 'my private words', 'the same account gets them back');
+  assert.strictEqual(d.store.getItem(voiceKey('u1', 'alice')), null, 'then the key goes');
+});
+
+test('B1 desktop: nobody known to be signed in: nothing is stored and the notice shows the words whole', async () => {
+  const d = desktop();
+  d.base.window = {};
+  await closedVoice(d, 'unkept words');
+  assert.strictEqual(d.store.m.size, 0, 'nothing stored');
+  assert.deepStrictEqual(d.toasts, ["Your spoken words were not sent: Alice's chat closed before they were sent. What you said: unkept words"]);
+});
+
+test('B1 desktop: the account changed while the send waited: stored under the account that spoke, and the notice shows no words', async () => {
+  const d = desktop();
+  d.base.window = signedIn('u1');
+  await closedVoice(d, 'words of u1', () => { d.base.window = signedIn('u2'); });
+  assert.strictEqual(d.store.getItem(voiceKey('u1', 'alice')), 'words of u1', 'kept for the person who said them');
+  assert.strictEqual(d.store.getItem(voiceKey('u2', 'alice')), null, 'nothing for the person signed in now');
+  assert.deepStrictEqual(d.toasts, ['Your spoken words were kept for the person who said them.']);
+  assert.ok(!d.toasts.some(t => t.includes('words of u1')), 'no words on screen');
+});
+
+test('B1 desktop: an old per-agent key (no account) is never restored and is removed when found', () => {
+  const store = memStore({ 'hub-unsent-voice:alice': 'someone else\'s words' });
+  const r = reopenDesktop(undefined, '', { store });
+  r.f.startSoloChat('alice', 'claude-sdk/sonnet');
+  assert.strictEqual(r.input.value, '', 'not restored');
+  assert.deepStrictEqual(r.status, []);
+  assert.strictEqual(store.getItem('hub-unsent-voice:alice'), null, 'removed');
+});
+
+test('B1 desktop: restore is skipped while that chat has a typed send waiting (the words stay kept)', () => {
+  const store = memStore({ [voiceKey('u1', 'alice')]: 'kept words' });
+  const input = { value: 'typed', dispatchEvent() {} };
+  const chats = { c1: { id: 'c1', agent: 'alice', sendWaiting: true } };
+  const status = [];
+  const base = { localStorage: store, chats, window: signedIn('u1'), chatFileStatus: (id, t) => status.push(t),
+    document: { getElementById: (id) => (id === 'input-c1' ? input : null) } };
+  const f = load(fnApp, ['voiceDraftKey', 'voiceWordsToBox', 'voiceWordsRestore'], base);
+  f.voiceWordsRestore('c1');
+  assert.strictEqual(input.value, 'typed', 'the box is untouched while the send waits');
+  assert.strictEqual(store.getItem(voiceKey('u1', 'alice')), 'kept words', 'the words stay kept');
+  chats.c1.sendWaiting = false;
+  f.voiceWordsRestore('c1');
+  assert.strictEqual(input.value, 'typed kept words', 'restored once nothing waits');
+  assert.strictEqual(store.getItem(voiceKey('u1', 'alice')), null);
+});
+
+test('B1 desktop: signOut and signOutEverywhere remove every hub-unsent-voice key (and the signed-out page load does too)', async () => {
+  for (const fn of ['signOut', 'signOutEverywhere']) {
+    const store = memStore({ [voiceKey('u1', 'alice')]: 'a', [voiceKey('u2', 'bob')]: 'b', 'hub-unsent-voice:alice': 'legacy', 'other-key': 'stays' });
+    const base = { localStorage: store, location: { href: '' }, fetch: async () => ({ ok: true }), confirm: () => true, authPost: async () => ({}) };
+    const f = load(fnApp, ['voiceDraftForgetAll', 'signOut', 'signOutEverywhere'], base);
+    await f[fn]();
+    assert.deepStrictEqual([...store.m.keys()], ['other-key'], `${fn}: every kept spoken word is gone, nothing else`);
+    assert.strictEqual(base.location.href, '/login');
+  }
+  assert.match(app, /if \(window\.hubNoAccounts !== true\) \{ try \{ voiceDraftForgetAll\(\); \} catch/, 'the signed-out page load forgets them next to qomForgetAll');
+});
+
+test('B2 phone: a read-back answering after the limit and after a newer refresh changes no agent record; the send is Not sent', async () => {
+  const p = phone();
+  p.base.MODEL_READBACK_MS = 30; p.base.MODEL_WAIT_MS = 2000;
+  let answer;
+  const late = new Promise(r => { answer = r; });
+  // The hub's list answers late; a loadAgents (as the page's own reload) would write that late list into the shared agents.
+  p.base.hubList = () => late;
+  p.base.loadAgents = () => late.then(list => { p.base.agents = list; return true; });
+  p.queue('lmstudio/local-x'); await tick();
+  const send = p.f.sendMessage(); await tick();
+  await p.gates[0].release(true);
+  await sleep(80); await tick();
+  assert.strictEqual(p.toasts[p.toasts.length - 1], UNCONFIRMED_MOB, 'Not sent: no answer within the limit');
+  await send;
+  p.base.agents = [{ name: 'bob', display: 'Bob', model: 'claude-sdk/opus', autoModel: false }];   // a newer refresh of the page's list
+  answer([{ name: 'bob', model: 'lmstudio/local-x', autoModel: false }]); await tick();
+  assert.strictEqual(p.base.agentByName('bob').model, 'claude-sdk/opus', 'the late read-back wrote nothing into the shared list');
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing posted');
+});
+
+test('B3 desktop: a "Not sent" result line goes with renderImagePreviews; a running wait keeps its line and Cancel', async () => {
+  const d = desktop();
+  d.input.value = 'typed words';
+  d.queue('lmstudio/local-x'); await tick();
+  voiceSend(d, 'spoken words'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  d.area.cancelOf(0).onclick(); await tick();   // the voice wait ends: its line becomes "Not sent ..."
+  assert.deepStrictEqual(d.area.lines(), [CANCEL_APP, NOTE_APP]);
+  const running = d.area.kids[1], cancel = d.area.cancelOf(1);
+  d.f.renderImagePreviews('c1');
+  assert.deepStrictEqual(d.area.lines(), [NOTE_APP], 'the result line went; the running wait\'s line stayed');
+  assert.strictEqual(d.area.kids[0], running); assert.strictEqual(d.area.cancelOf(0), cancel, 'with its Cancel');
+  cancel.onclick(); await tick();
+  assert.strictEqual(d.chats.c1.sendWaiting, false, 'that Cancel still works');
+});
+
+test('B3 desktop: a "Not sent" result line goes when a later send goes through', async () => {
+  const d = desktop();
+  d.queue('lmstudio/local-x'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  d.area.cancelOf(0).onclick(); await tick();
+  assert.deepStrictEqual(d.area.lines(), [CANCEL_APP]);
+  await d.gates[0].release(true);   // the switch saved later: nothing pending now
+  d.f.sendSoloMessage('c1'); await tick(3);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'the later send went');
+  assert.deepStrictEqual(d.area.lines(), [], 'the earlier result line is gone');
 });

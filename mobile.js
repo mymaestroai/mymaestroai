@@ -10821,18 +10821,23 @@ function modelWaitBar(text) {
   b.onclick = () => cancelModelWait();
   bar.appendChild(words); bar.appendChild(b);
 }
-// The hub's state for an agent (loadAgents, then the agent's record): { model, autoModel }, or null when the list could not be read
-// (throws, loadAgents returns false, or no answer within MODEL_READBACK_MS) or the agent is not in it. A copy, so a later reload does
-// not change it. Never rejects.
+// The hub's state for an agent, read only for the send's decision: { model, autoModel } from a fresh GET of the agent list (the same
+// list loadAgents reads), or null when it could not be read (throws, not ok, no answer within MODEL_READBACK_MS) or the agent is not
+// in it. No side effects: the page's agent list (agents) is never written from this read, so a late answer changes nothing. Never rejects.
 async function readBackForSend(agent) {
   let timer = null;
-  try {
-    const late = new Promise(res => { timer = setTimeout(() => res('late'), MODEL_READBACK_MS); });
-    if (timer && typeof timer.unref === 'function') timer.unref();   // (Node only, the tests: a pending limit does not hold the process)
-    const ok = await Promise.race([loadAgents(), late]);
-    if (ok === false || ok === 'late') return null;
-    const a = agentByName(agent);
+  const read = async () => {
+    const r = await api('/api/agents' + (hubMe && hubMe.isAdmin ? `?owner=${encodeURIComponent(ownerView())}` : ''));
+    if (!r || !r.ok) return null;
+    const body = await r.json();
+    const list = body && Array.isArray(body.agents) ? body.agents : [];
+    const a = list.find(x => x && x.name === agent);
     return a ? { model: a.model, autoModel: !!a.autoModel } : null;
+  };
+  try {
+    const late = new Promise(res => { timer = setTimeout(() => res(null), MODEL_READBACK_MS); });
+    if (timer && typeof timer.unref === 'function') timer.unref();   // (Node only, the tests: a pending limit does not hold the process)
+    return await Promise.race([read().catch(() => null), late]);
   } catch { return null; } finally { clearTimeout(timer); }
 }
 async function waitForModelChange(agent) {
