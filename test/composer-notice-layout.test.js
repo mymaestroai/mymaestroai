@@ -129,7 +129,7 @@ test('fold: the one line reads "Set up your team · Tap to open", is a full-widt
     assert.ok(fold, 'a fold row exists');
     assert.strictEqual(fold.tag, 'button');
     assert.strictEqual(fold.type, 'button');
-    assert.strictEqual(fold.text, 'Set up your team · Tap to open');
+    assert.strictEqual(fold.text, 'Set up your team Tap to open');   // no dot between the title and the link (composer-followups)
     assert.ok(fold.find((n) => /tc-fold-more/.test(n.className)).length === 1, 'Tap to open is styled as a link');
     assert.ok(/min-height: 44px/.test(fs.readFileSync(path.join(root, 'lib', 'ui-team-card.js'), 'utf8').match(/#team-card \.tc-fold \{[^}]*\}/)[0]));
     assert.strictEqual(TC.state.unfolded, false);

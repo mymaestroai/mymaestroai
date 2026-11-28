@@ -298,7 +298,7 @@ test('Run now in the security box reloads the review list, count and banner; the
   fn(page({ 'hub-review-banner': review }, 41))();
   assert.strictEqual(pushed['--banner-h'], '34px', 'the real bar: the stand-in no longer counts');
   const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
-  for (const rule of [/padding-top: var\(--banner-h, 0px\)/, /\.sidebar-toggle \{\s*\n\s*display: none; position: fixed; top: calc\(10px \+ var\(--banner-h, 0px\)\)/, /position: fixed; left: -340px; top: var\(--banner-h, 0px\)/, /height: calc\(100dvh - var\(--banner-h, 0px\)\)/]) assert.match(html, rule);
+  for (const rule of [/padding-top: var\(--banner-h, 0px\)/, /\.sidebar-toggle \{\s*\n\s*display: none; position: fixed; top: calc\(10px \+ var\(--banner-h, 0px\)\)/, /position: fixed; left: -340px; top: var\(--banner-h, 0px\)/, /\.main \{ width: 100%; min-width: 0; min-height: 0; \}/]) assert.match(html, rule);   // the body's padding-top holds the notices; .main fills it (no second height that subtracts them again: composer-followups)
 });
 
 // `sudo -n -l` as macOS and Linux print it. Only a passwordless rule that runs as root (ALL, root, #0) is a way to root.

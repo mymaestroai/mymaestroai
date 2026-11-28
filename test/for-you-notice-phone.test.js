@@ -42,12 +42,15 @@ test('the bar says "Hazel has a reply for you · Open · ✕" for one entry', ()
   assert.match(c.forYouBarHtml([e('birch', 'Birch', 'question')], false), /Birch needs your answer/);
 });
 
-test('the bar says "3 replies for you · ✕" for three, and opens a list with one Open each', () => {
+test('the bar says "3 replies for you · Open · ✕" for three, and opens a list with one Open each', () => {
   const c = load();
   const l = [e('hazel', 'Hazel', 'reply'), e('birch', 'Birch', 'reply'), e('cedar', 'Cedar', 'reply')];
   const closed = c.forYouBarHtml(l, false);
   assert.match(closed, /3 replies for you/);
-  assert.ok(!/fy-open/.test(closed), 'no Open until the list is opened');
+  assert.ok(!/data-fy-open/.test(closed), 'no per-entry Open until the list is opened');
+  assert.match(closed, /<button[^>]*fy-toggle[^>]*>3 replies for you <span class="fy-open">Open<\/span><\/button>/, 'the toggle shows the same Open class as the one-entry form');
+  assert.match(closed, /aria-label="3 replies for you, show the list"/);
+  assert.match(c.forYouBarHtml([e('hazel', 'Hazel', 'reply')], false), /<button[^>]*class="fy-open"[^>]*>Open<\/button>/);
   assert.match(closed, /aria-expanded="false"/);
   const open = c.forYouBarHtml(l, true);
   assert.strictEqual((open.match(/data-fy-open=/g) || []).length, 3);
@@ -103,9 +106,9 @@ test('the bar is a status element under the header on every screen; Teams rows g
   assert.match(fn('simpleTeamsFill'), /forYouRowsMark\(list\)/);
 });
 
-test('CSS: the bar, 32 px tap targets, the dot on Teams rows', () => {
+test('CSS: the bar, 44 px tap targets, the dot on Teams rows', () => {
   assert.match(html, /#for-you \{/);
-  assert.match(html, /#for-you button \{[^}]*min-height: 32px/);
+  assert.match(html, /#for-you button \{[^}]*min-height: 44px/);
   assert.match(html, /\.agent-row\.has-for-you \.agent-name::after/);
   assert.match(html, /\.sa-row\.has-for-you/);
   assert.match(html, /#for-you button:focus-visible/);

@@ -1205,7 +1205,7 @@ test('the voice-call for_owner cue is only for the person who asked (onlyPerson)
     assert.equal(cue(g, pages.unknown, { onlyPerson: 'u_a' }), undefined, `${name}: an unknown person is not the requester`);
     assert.equal(cue(g, pages.unknown, {}), 'cue', `${name}: unknown person, no onlyPerson: cue as before`);
   }
-  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v140';/);
+  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v141';/);
 });
 
 // ── the reminder survives a restart: the pending list ────────────────────────────────────────────────

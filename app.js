@@ -25184,7 +25184,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (t.single) {
         h = `<span class="fy-text">${esc1(t.text)}</span><button type="button" class="fy-open" data-fy-open="${esc1(t.single.agent)}" aria-label="Open ${esc1(t.single.label)}'s chat">Open</button>`;
       } else {
-        h = `<button type="button" class="fy-text fy-toggle" data-fy-toggle="1" aria-expanded="${open ? 'true' : 'false'}">${esc1(t.text)}</button>`;
+        h = `<button type="button" class="fy-text fy-toggle" data-fy-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${esc1(t.text + (open ? ', hide the list' : ', show the list'))}">${esc1(t.text)} <span class="fy-open">Open</span></button>`;
       }
       h += '<button type="button" class="fy-x" data-fy-dismiss="1" aria-label="Dismiss" title="Dismiss">✕</button>';
       if (!t.single && open) {
@@ -25200,9 +25200,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (!el) {
           el = document.createElement('div');
           el.id = 'for-you'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
-          // In the page flow under the header (the tab strip stays clear), right above the chat panels, aligned to the right.
+          // Overlaid (CSS: position absolute inside .main, top right) under the header and the chat's own bars: it takes no room in the flow,
+          // so nothing moves when it arrives. ownerNoticePlace sets how far down (--fy-top). Still inserted before the chat panels (reading order).
           const panels = document.getElementById('chat-panels');
           if (panels && panels.parentNode) panels.parentNode.insertBefore(el, panels); else document.body.appendChild(el);
+          let placeRo = null;
+          if (typeof ResizeObserver === 'function' && panels) { try { placeRo = new ResizeObserver(() => ownerNoticePlace(el)); placeRo.observe(panels); } catch { placeRo = null; /* the interval below covers it */ } }
+          // another chat tab, a wrapped bar; when the notice goes, the timer and the observer go with it
+          const placeTick = setInterval(() => { if (!el.isConnected) { clearInterval(placeTick); if (placeRo) placeRo.disconnect(); } else ownerNoticePlace(el); }, 1000);
           el.addEventListener('click', (e) => {
             const b = e.target && e.target.closest ? e.target.closest('button') : null;
             if (!b) return;
@@ -25214,8 +25219,20 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (list.length < 2) ownerNoticeListOpen = false;
         const html = ownerNoticeHtml(list, ownerNoticeListOpen);
         if (el.__fyHtml !== html) { el.__fyHtml = html; el.innerHTML = html; }
+        ownerNoticePlace(el);
       }
       ownerNoticeMarkRows();
+    }
+    // How far down the overlaid notice sits: just under the open chat's own bars (status line, buttons: chat-actions), or under the header
+    // when no chat is open, so it never covers the header's controls or the chat's buttons. Reads rectangles only; sets one style.
+    function ownerNoticePlace(el) {
+      try {
+        const main = el && el.parentNode; if (!main || !main.getBoundingClientRect) return;
+        const bar = document.querySelector('#chat-panels .chat-container.active .chat-actions') || main.querySelector('.main-header');
+        const mr = main.getBoundingClientRect(), br = bar && bar.getBoundingClientRect();
+        if (!br || !(br.height > 0)) return;
+        el.style.top = Math.max(0, Math.round(br.bottom - mr.top) + 6) + 'px';
+      } catch { /* cosmetic: it keeps its CSS place */ }
     }
     // Teams rows (never the All agents list) get a small dot while their agent has an entry.
     function ownerNoticeMarkRows() {
