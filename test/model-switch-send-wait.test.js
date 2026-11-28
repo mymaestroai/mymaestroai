@@ -814,3 +814,136 @@ test('phone: the agent card Model row holds a send until its POST answers; a ref
     else { await send; assert.deepStrictEqual(p.calls, []); assert.strictEqual(p.toasts[p.toasts.length - 1], NOT_SENT_MOB); assert.strictEqual(p.input.value, 'hello there'); }
   }
 });
+
+// ── A failed read-back after a change (the hub's state could not be read) must not let a waiting send go: the page's own state may be stale ──
+const UNCONFIRMED_APP = "Not sent: your Maestro couldn't confirm which model Alice is on now. Your message is still in the box; check the picker and send again.";
+const UNCONFIRMED_MOB = "Not sent: your Maestro couldn't confirm which model Bob is on now. Your message is still in the box; check the picker and send again.";
+
+for (const how of ['throws', 'reads nothing']) {
+  test(`desktop: an agent card save whose read-back ${how}: the waiting send posts nothing, keeps the composer, says so; a later send goes`, async (t) => {
+    t.after(noWindow);
+    const d = desktopCard();
+    d.chats.c1.model = 'lmstudio/local-x';   // the page already shows the new model (stale: the hub refuses it)
+    d.base.agentStateFromHub = how === 'throws' ? async () => { throw new Error('offline'); } : async () => null;
+    const save = B.ROWS['OPT-0047'].save({ name: 'alice', model: 'claude-sdk/sonnet' }, 'lmstudio/local-x', d.ctx); await tick();
+    d.f.sendSoloMessage('c1'); await tick();
+    assert.deepStrictEqual(d.calls, [], 'held');
+    await d.posts[0].release(false); await save; await tick();
+    assert.deepStrictEqual(d.calls, [], 'nothing sent against a state the hub never confirmed');
+    assert.strictEqual(d.input.value, 'hello there', 'the composer is kept');
+    assert.strictEqual(d.input.readOnly, false); assert.strictEqual(d.chats.c1.sendWaiting, false);
+    assert.strictEqual(d.status[d.status.length - 1], UNCONFIRMED_APP);
+    assert.strictEqual(d.f.modelChangePending('alice'), false, 'released');
+    d.f.sendSoloMessage('c1'); await tick(3);
+    assert.deepStrictEqual(d.calls, ['POST /api/chat/stream'], 'a later send with nothing pending goes');
+  });
+
+  test(`phone: an agent card save whose read-back ${how}: the waiting send posts nothing, keeps the composer, says so; a later send goes`, async (t) => {
+    t.after(noWindow);
+    const p = phone();
+    const hub = { model: 'claude-sdk/sonnet', autoModel: false };
+    p.base.agentByName('bob').model = 'lmstudio/local-x';   // stale page state
+    p.base.loadAgents = how === 'throws' ? async () => { throw new Error('offline'); } : async () => false;
+    p.base.isAdmin = () => true;
+    p.f = load(fnMob, [...QUEUE_MOB, 'holdModelSave', 'shortModel', 'cancelModelWait', 'modelWaitCancelMark', 'waitForModelChange', 'sendMessage'], p.base);
+    globalThis.window = { hubHoldModelChange: (a, tg, o) => p.f.holdModelSave(a, tg, o) };
+    const c = cardCtx('bob', hub);
+    const save = B.ROWS['OPT-0047'].save({ name: 'bob', model: 'claude-sdk/sonnet' }, 'lmstudio/local-x', c.ctx); await tick();
+    const send = p.f.sendMessage(); await tick();
+    assert.deepStrictEqual(p.calls, [], 'held');
+    await c.posts[0].release(false); await save; await send; await tick();
+    assert.deepStrictEqual(p.calls, [], 'nothing sent');
+    assert.strictEqual(p.input.value, 'hello there', 'the composer is kept');
+    assert.strictEqual(p.base.sendWaiting, false);
+    assert.strictEqual(p.toasts[p.toasts.length - 1], UNCONFIRMED_MOB);
+    p.f.sendMessage(); await tick(3);
+    assert.deepStrictEqual(p.calls, ['POST /api/chat/stream'], 'a later send with nothing pending goes');
+  });
+}
+
+test('desktop: the Settings plan box save whose read-back fails: the waiting send posts nothing and says so', async (t) => {
+  t.after(noWindow);
+  const d = desktopCard();
+  d.chats.c1.model = 'lmstudio/local-x';
+  d.base.agentStateFromHub = async () => { throw new Error('offline'); };
+  Object.assign(d.base, { AGENTS: [], hubToast() {}, agentDisplayName: () => 'Alice', loadPlanBox() {}, alert() {}, setTimeout: () => 0 });
+  const posts = []; const fetch0 = d.base.fetch;
+  d.base.fetch = (url, o = {}) => {
+    if (/\/model$/.test(url)) { d.calls.push(`POST ${url}`); const g = gate(); posts.push(g); return g.p.then(v => ({ ok: v, status: v ? 200 : 400, json: async () => (v ? { success: true } : { error: 'no' }) })); }
+    return fetch0(url, o);
+  };
+  const plan = d.f.planAgentModel({ dataset: { agent: 'alice', model: 'claude-sdk/sonnet' }, value: 'lmstudio/local-x' }); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  await posts[0].release(false); await plan; await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing sent');
+  assert.strictEqual(d.input.value, 'hello there');
+  assert.strictEqual(d.status[d.status.length - 1], UNCONFIRMED_APP);
+});
+
+test('desktop: applyModelChange whose read-back in its finally fails: the waiting send posts nothing and says so; a later send goes', async () => {
+  const d = desktopReal();
+  d.f.queueModelChange('c1', 'lmstudio/local-x'); await tick();
+  await d.tests[0].release(true);
+  d.f.sendSoloMessage('c1'); await tick();
+  d.base.agentStateFromHub = async () => { throw new Error('offline'); };
+  await d.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing sent: the hub\'s state was never read back');
+  assert.strictEqual(d.input.value, 'hello there', 'the composer is kept');
+  assert.strictEqual(d.input.readOnly, false); assert.strictEqual(d.chats.c1.sendWaiting, false);
+  assert.strictEqual(d.status[d.status.length - 1], UNCONFIRMED_APP);
+  d.f.sendSoloMessage('c1'); await tick(3);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'a later send with nothing pending goes');
+});
+
+test('desktop: a failed read-back is cleared by the next change whose read-back succeeds', async () => {
+  const d = desktopReal();
+  d.base.agentStateFromHub = async () => null;
+  d.f.queueModelChange('c1', 'lmstudio/local-x'); await tick();
+  await d.tests[0].release(true);
+  await d.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.strictEqual(d.f.modelChanges.alice.readBackFailed, true);
+  const hub = { model: 'lmstudio/local-y', autoModel: false };
+  d.base.agentStateFromHub = async () => ({ ...hub });
+  d.f.queueModelChange('c1', 'lmstudio/local-y'); await tick();
+  assert.strictEqual(d.f.modelChanges.alice.readBackFailed, false, 'a new change clears it');
+  await d.tests[1].release(true);
+  d.f.sendSoloMessage('c1'); await tick();
+  await d.posts[1].release({ status: 200, body: { success: true } }); await tick();
+  assert.strictEqual(d.f.modelChanges.alice.readBackFailed, false);
+  assert.deepStrictEqual(d.calls.slice(-1), ['POST /api/chat/stream'], 'the message goes');
+});
+
+test('phone: applyModelChange whose read-back in its finally fails: the waiting send posts nothing and says so; a later send goes', async () => {
+  const p = phoneReal();
+  p.f.queueModelChange('bob', 'lmstudio/local-x'); await tick();
+  await p.tests[0].release(true);
+  p.f.sendMessage(); await tick();
+  p.base.loadAgents = async () => { throw new Error('offline'); };
+  await p.posts[0].release({ status: 200, body: { success: true } }); await tick();
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model'], 'nothing sent');
+  assert.strictEqual(p.input.value, 'hello there', 'the composer is kept');
+  assert.strictEqual(p.input.readOnly, false); assert.strictEqual(p.base.sendWaiting, false);
+  assert.strictEqual(p.toasts[p.toasts.length - 1], UNCONFIRMED_MOB);
+  p.f.sendMessage(); await tick(3);
+  assert.deepStrictEqual(p.calls, ['POST /api/agents/bob/model', 'POST /api/chat/stream'], 'a later send with nothing pending goes');
+});
+
+test('phone: loadAgents returns false when the list cannot be read, true when it can', () => {
+  const src = fnMob('loadAgents');
+  assert.ok(src, 'loadAgents found');
+  assert.match(src, /catch \(e\) \{[\s\S]*?return false;[\s\S]*?\}\n  renderAgents\(\);\n  return true;\n\}/);
+});
+
+// ── A voice send waiting for a switch takes only its words: the composer's pictures stay there ──
+test('desktop: a voice send waiting for a switch posts no picture; the picture stays in the composer', async () => {
+  const d = desktop();
+  const pic = { name: 'p.png', data: 'data:image/png;base64,xx' };
+  d.chats.c1.pendingImages = [pic];
+  d.queue('lmstudio/local-x'); await tick();
+  voiceSend(d, 'spoken words'); await tick();
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream']);
+  assert.strictEqual(d.bodies[0].message, 'spoken words');
+  assert.deepStrictEqual(d.bodies[0].images, [], 'only the words went');
+  assert.deepStrictEqual(d.chats.c1.pendingImages, [pic], 'the picture is still in the composer');
+});

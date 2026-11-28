@@ -10583,7 +10583,7 @@
     function holdModelChange(agent, target) {
       const q = modelChanges[agent] || (modelChanges[agent] = { seq: 0, chain: Promise.resolve(), pending: 0, target: null, holds: new Set() });
       if (!q.holds) q.holds = new Set();
-      q.target = target;
+      q.target = target; q.readBackFailed = false;   // a new change: an earlier failed read-back no longer counts
       q.targetAuto = expectAutoAfter(Object.values(chats).find(c => c && c.agent === agent), target);
       let done = null; const hold = new Promise(res => { done = res; });
       q.holds.add(hold);
@@ -10595,7 +10595,7 @@
       if (!chat || !choice) return Promise.resolve(false);
       const s = slot || reserveModelChange(chat.agent);
       if (s.stale()) return Promise.resolve(false);
-      s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice;
+      s.q.pending = (s.q.pending || 0) + 1; s.q.target = choice; s.q.readBackFailed = false;
       s.q.targetAuto = expectAutoAfter(chat, choice);
       const run = s.q.chain.then(() => applyModelChange(chatId, chat, choice, opts, s.stale)).finally(() => { s.q.pending--; });
       s.q.chain = run.catch(() => {});
@@ -10616,17 +10616,23 @@
     // planAgentModel): it holds this page's sends for that agent from the moment it is chosen (holdModelChange). The release it returns
     // first reads the hub's state into the agent's chats, as applyModelChange's finally does, so a waiting send compares against what
     // the hub now has (a refused save: "Not sent"); idempotent, never rejects. opts.keepAuto: the save leaves Auto as it is.
+    // A read-back that fails (throws or reads nothing) marks the agent's queue (q.readBackFailed) before the release, so a waiting
+    // send does not go against a page state the hub never confirmed (waitForModelChange: "Not sent").
+    // syncChatsFromHub: true when the hub's state was read into the chats, false when it could not be read.
     async function syncChatsFromHub(agent) {
       try {
         const st = await agentStateFromHub(agent);
-        if (st) for (const c of Object.values(chats)) if (c && c.agent === agent) { c.model = st.model; c.autoModel = st.autoModel; if (!st.autoModel) c.lastAutoModel = null; }
-      } catch (e) { /* the next agent_updated repaints */ }
+        if (!st) return false;
+        for (const c of Object.values(chats)) if (c && c.agent === agent) { c.model = st.model; c.autoModel = st.autoModel; if (!st.autoModel) c.lastAutoModel = null; }
+        return true;
+      } catch (e) { return false; /* the next agent_updated repaints */ }
     }
     function holdModelSave(agent, target, opts) {
       const release = holdModelChange(agent, target);
       if (opts && opts.keepAuto) modelChanges[agent].targetAuto = null;
       let done = null;
-      return () => done || (done = syncChatsFromHub(agent).then(release, release));
+      const noted = (ok) => { modelChanges[agent].readBackFailed = !ok; release(); };   // a success clears an earlier failure
+      return () => done || (done = syncChatsFromHub(agent).then(ok => noted(ok === true), () => noted(false)));
     }
     window.hubHoldModelChange = (agent, target, opts) => holdModelSave(agent, target, opts);
     // One change, against the state the hub confirmed last. Auto (on or off) is an admin's choice: a member can switch an
@@ -10666,7 +10672,9 @@
         return true;
       } finally {
         // The hub's state, not what this page assumed. The agent_updated event follows later (or after the agent's turn).
-        try { const st = await agentStateFromHub(chat.agent); if (st) { chat.model = st.model; chat.autoModel = st.autoModel; if (!st.autoModel) chat.lastAutoModel = null; } } catch {}
+        let readBack = false;
+        try { const st = await agentStateFromHub(chat.agent); if (st) { chat.model = st.model; chat.autoModel = st.autoModel; if (!st.autoModel) chat.lastAutoModel = null; readBack = true; } } catch {}
+        if (!stale() && modelChanges[chat.agent]) modelChanges[chat.agent].readBackFailed = !readBack;   // a failed read-back: a waiting send does not go (waitForModelChange); a success clears an earlier failure
         if (!stale()) { paintAutoPick(chatId); refreshEffortPick(chat); }
       }
     }
@@ -14630,6 +14638,10 @@
       }
       // Compared with the latest choice (q.target, read only now that this wait has waited) and the hub's state as
       // applyModelChange's finally read it back (chat.model / chat.autoModel).
+      if ((modelChanges[chat.agent] || {}).readBackFailed) {   // the hub's state could not be read back after the change: not confirmed
+        chatFileStatus(chatId, `Not sent: your Maestro couldn't confirm which model ${chat.display || chat.agent} is on now. Your message is still in the box; check the picker and send again.`, 'error');
+        return 'unsaved';
+      }
       const latest = (modelChanges[chat.agent] || {}).target;
       const wantAuto = (modelChanges[chat.agent] || {}).targetAuto;
       const saved = latest === AUTO_PICK ? !!chat.autoModel : (chat.model === latest && (wantAuto == null || !!chat.autoModel === wantAuto));
@@ -15479,20 +15491,17 @@
       let notified = false;
       const notify = (err) => { if (notified || !sendOpts || !sendOpts.onSendResult) return; notified = true; try { sendOpts.onSendResult(err); } catch { /* the caller's problem */ } };
       const input = document.getElementById(`input-${chatId}`);
-      // A voice send while a model change for this agent is pending: its words (and the composer's pictures, unless a typed message
-      // waits for them) are taken now, before any await, as always; then it waits like a typed send and goes as that snapshot
-      // (fallback + payload: the composer is not read again). Not sent (refused, cancelled, timed out): the words go into the box.
+      // A voice send while a model change for this agent is pending: only its words are taken now, before any await (no pictures:
+      // every picture in the composer stays there untouched, as with a voice send while a typed message waits); then it waits like a
+      // typed send and goes as that snapshot (fallback + payload: the composer is not read again). Not sent (refused, cancelled, timed
+      // out): the words go into the box.
       if (sendOpts && sendOpts.voice && !sendOpts.fallback && !sendOpts.qomTurn && !retryCount && modelChangePending(chat.agent)) {
-        const snap = { text: input.value, images: chat.sendWaiting ? [] : [...(chat.pendingImages || [])] };
+        const snap = { text: input.value, images: [] };
         const w = await waitForModelChange(chatId, { voice: true });
         if (w !== 'go') {
           if (w !== 'closed') voiceWordsToBox(chatId, snap.text);
           notify(new Error(w === 'closed' ? 'chat closed' : 'model not switched'));
           return;
-        }
-        if (snap.images.length && chat.pendingImages) {   // the pictures it took leave the composer now (those still there)
-          const rest = chat.pendingImages.filter(i => !snap.images.includes(i));
-          if (rest.length !== chat.pendingImages.length) { chat.pendingImages = rest; renderImagePreviews(chatId); }
         }
         sendOpts = { ...sendOpts, fallback: snap, payload: snap };
       }

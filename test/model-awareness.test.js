@@ -234,15 +234,55 @@ test('replaceLine: string, parts array, no line, only the first match; the input
   assert.strictEqual(out[0].text, s.replace(oldL, newL));
   assert.strictEqual(out[1], img);
   assert.strictEqual(parts[0].text, s, 'the input parts are not changed');
-  // no line: unchanged
+  // no <current_request: unchanged (not the hub's current request)
   assert.strictEqual(replaceLine('plain', newL), 'plain');
   const noLine = [{ type: 'text', text: 'plain' }];
-  assert.deepStrictEqual(replaceLine(noLine, newL), noLine);
-  // only the first match
-  const two = `${oldL}\nquoted: ${oldL}`;
-  assert.strictEqual(replaceLine(two, newL), `${newL}\nquoted: ${oldL}`);
+  assert.strictEqual(replaceLine(noLine, newL), noLine);
+  assert.strictEqual(replaceLine(oldL, newL), oldL);
+  // only the first match, and only in the prefix
+  const two = `${oldL}\n${oldL}\n<current_request>\nhi\n</current_request>`;
+  assert.strictEqual(replaceLine(two, newL), `${newL}\n${oldL}\n<current_request>\nhi\n</current_request>`);
   // $ patterns in the new line are taken literally
-  assert.strictEqual(replaceLine(oldL, '<runtime_model>$& $1</runtime_model>'), '<runtime_model>$& $1</runtime_model>');
+  assert.strictEqual(replaceLine(`${oldL}\n<current_request>\nhi`, '<runtime_model>$& $1</runtime_model>'), '<runtime_model>$& $1</runtime_model>\n<current_request>\nhi');
+});
+
+test('replaceLine: the line goes only into the hub\'s prefix (before <current_request), inserted when the request has none', () => {
+  const { replaceLine } = L('model-awareness');
+  const oldL = `${FIRST}${OPUS}.${LAST}`;
+  const newL = `${FIRST}${SONNET}.${LAST}`;
+  const TIME = '<local_time zone="America/New_York">Saturday, November 28, 2026 at 4:53 PM EST</local_time>';
+  const REQ = '<current_request sent="Nov 28 2026 16:53 EST" zone="America/New_York">\nhello\n</current_request>';
+  // (a) the time tag and an old line: the line replaced
+  const a = `${TIME}\n${oldL}\n<hub_context>\nctx\n</hub_context>\n${REQ}`;
+  assert.strictEqual(replaceLine(a, newL), `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>\n${REQ}`);
+  // (b) saved before the line existed: the time tag, no line: inserted right after the time tag's line
+  const b = `${TIME}\n<hub_context>\nctx\n</hub_context>\n${REQ}`;
+  assert.strictEqual(replaceLine(b, newL), `${TIME}\n${newL}\n<hub_context>\nctx\n</hub_context>\n${REQ}`);
+  // (c) no time tag, no line: inserted at the very start
+  assert.strictEqual(replaceLine(REQ, newL), `${newL}\n${REQ}`);
+  // (d) the person quoted a <runtime_model> line in their message and the hub's prefix has none: the quote stays as written,
+  // the new line goes into the prefix
+  const quoted = '<runtime_model>x</runtime_model>';
+  const d = `${TIME}\n<current_request sent="Nov 28 2026 16:53 EST">\nwhat does ${quoted} mean?\n</current_request>`;
+  const dOut = replaceLine(d, newL);
+  assert.strictEqual(dOut, `${TIME}\n${newL}\n<current_request sent="Nov 28 2026 16:53 EST">\nwhat does ${quoted} mean?\n</current_request>`);
+  assert.ok(dOut.includes(`what does ${quoted} mean?`), 'the quoted text is unchanged');
+  // the same in a parts array (the prefix in the text part with <current_request)
+  const dParts = [{ type: 'text', text: d }];
+  assert.strictEqual(replaceLine(dParts, newL)[0].text, dOut);
+  assert.strictEqual(dParts[0].text, d, 'the input is not changed');
+  // (e) a parts array whose prefix is its own text part, ahead of the part with <current_request>: only that part changes
+  const img = { type: 'image_url', image_url: { url: 'data:x' } };
+  const reqPart = { type: 'text', text: `<current_request sent="x">\nsee ${quoted}\n</current_request>` };
+  const e = [{ type: 'text', text: TIME }, img, reqPart];
+  const eOut = replaceLine(e, newL);
+  assert.ok(Array.isArray(eOut) && eOut.length === 3 && eOut !== e);
+  assert.strictEqual(eOut[0].text, `${TIME}\n${newL}`);
+  assert.strictEqual(eOut[1], img);
+  assert.strictEqual(eOut[2], reqPart, 'the request part is untouched');
+  assert.strictEqual(e[0].text, TIME, 'the input is not changed');
+  const eOld = [{ type: 'text', text: `${TIME}\n${oldL}` }, reqPart];
+  assert.strictEqual(replaceLine(eOld, newL)[0].text, `${TIME}\n${newL}`);
 });
 
 test('wiring: streamViaGateway puts the line for this call into a recovery call\'s current message with replaceLine', () => {
