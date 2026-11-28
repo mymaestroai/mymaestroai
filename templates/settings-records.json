@@ -13569,10 +13569,10 @@
       "labels": [
         "Web search and fetch"
       ],
-      "what": "Sets the family default for whether members' agents may search and read the web: refused, ask you first, or allowed. An owner can still change one member or one agent.",
-      "when": "Allow it if members need their agents to look things up. Use ask if you want to see each one first.",
-      "risk": "Allowing it lets members' agents fetch pages from the internet. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
-      "def": "Default: refused. We recommend leaving it refused unless members need the web.",
+      "what": "Sets whether members' agents may search the web and read web pages: allowed, ask you first, or refused. It is allowed unless you change it. You can still change it for one member (People, Agent permissions) or for one agent (its Access settings).",
+      "when": "Leave it allowed so members' agents can look things up. Choose refused to keep members' agents off the internet, or ask to see each search first.",
+      "risk": "Members' agents can fetch pages from the internet. They still cannot read files on this computer outside their own folders, and they cannot reach addresses on your home network. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
+      "def": "Default: allowed. To turn it off, choose refused here; that keeps the choice even after updates.",
       "restart": false,
       "danger": "care",
       "who": "admin",
@@ -13596,7 +13596,7 @@
           "selector": "#st-mp-web"
         }
       ],
-      "facts": "settings.memberPolicy.web; member role default deny lib/tool-policy.js:54-64; layers hub default, per member grant, per agent override lib/tool-policy.js:100-106; grantable classes web, read_outside, write_outside, send only lib/tool-policy.js:108-109, saved through sanitizeGrants server.js:3030. Ask without cards = allow lib/policy-gate.js:188-192. Audit lists 'deny' twice among choices; code values allow/ask/deny. No restart."
+      "facts": "settings.memberPolicy.web; member role default allow for web (deny for read_outside, write_outside, send) lib/tool-policy.js:98; layers hub default, per member grant, per agent override lib/tool-policy.js:100-106; grantable classes web, read_outside, write_outside, send only lib/tool-policy.js:108-109, saved through sanitizeGrants server.js:3030. Ask without cards = allow lib/policy-gate.js:188-192. Audit lists 'deny' twice among choices; code values allow/ask/deny. No restart."
     },
     {
       "id": "OPT-0435",
@@ -19502,9 +19502,9 @@
         "Web search and fetch"
       ],
       "what": "Decides whether this member's agents may search the web and fetch pages: allow without asking, ask an admin first, never, or follow the Maestro-wide rule.",
-      "when": "Set it to allow for a trusted member, or deny to keep their agents off the internet.",
+      "when": "Leave it on the Maestro-wide rule (allowed unless you changed it). Set deny to keep this member's agents off the internet.",
       "risk": "Allow lets their agents use the web freely. Ask only shows an approval card if approval cards are turned on; otherwise it is allowed quietly.",
-      "def": "Default: follow the Maestro-wide rule. We recommend leaving it unless this person needs more or less.",
+      "def": "Default: follow the Maestro-wide rule, which allows the web unless you changed it.",
       "restart": false,
       "danger": "dangerous",
       "who": "admin",

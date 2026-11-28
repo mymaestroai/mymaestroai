@@ -12,10 +12,11 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const member = (over = {}) => ({ name: 'kidbot', owner: 'm1', ...over });
 const isMemberOwned = (a) => a.owner === 'm1';
 
-test('a member agent with no grants: everything decided is denied', () => {
+test('a member agent with no grants: the web is allowed (the owner asked for it, 2026-11-28), everything else decided is denied', () => {
   const pol = P.policyFor(member(), { isMemberOwned, memberDefaults: () => ({}), ownerGrants: () => ({}) });
   assert.strictEqual(pol.role, 'member');
-  for (const k of ['web', 'read_outside', 'write_outside', 'send', 'admin', 'destroy', 'money']) assert.strictEqual(pol.rules[k], 'deny', k);
+  assert.strictEqual(pol.rules.web, 'allow');
+  for (const k of ['read_outside', 'write_outside', 'send', 'admin', 'destroy', 'money']) assert.strictEqual(pol.rules[k], 'deny', k);
 });
 
 test('three layers, each overriding the one before, with the source of every rule', () => {
@@ -37,8 +38,9 @@ test('hub change, destruction and money are never grantable to member agents, at
     ownerGrants: () => ({ policy: { money: 'allow', admin: 'ask' } }),
   });
   for (const k of ['admin', 'destroy', 'money']) assert.strictEqual(pol.rules[k], 'deny', k);
-  const bad = P.policyFor(member(), { isMemberOwned, memberDefaults: () => ({ web: 'sure' }), ownerGrants: () => ({}) });
-  assert.strictEqual(bad.rules.web, 'deny', 'invalid decisions are ignored');
+  const bad = P.policyFor(member(), { isMemberOwned, memberDefaults: () => ({ send: 'sure', web: 'sure' }), ownerGrants: () => ({}) });
+  assert.strictEqual(bad.rules.send, 'deny', 'invalid decisions are ignored');
+  assert.strictEqual(bad.rules.web, 'allow', 'invalid decisions are ignored: the role default stays');
 });
 
 test('admin-side agents ignore member defaults and keep their own overrides', () => {
@@ -48,15 +50,15 @@ test('admin-side agents ignore member defaults and keep their own overrides', ()
   assert.deepStrictEqual([pol.rules.send, pol.source.send], ['ask', 'agent']);
 });
 
-test('decide() applies a member grant: web allowed, then denied again when the grant goes', () => {
-  const providers = { memberDefaults: () => ({}), ownerGrants: () => ({ policy: { web: 'allow' } }) };
+test('decide() applies a member grant: web refused for one member, allowed again when the refusal goes', () => {
+  const providers = { memberDefaults: () => ({}), ownerGrants: () => ({ policy: { web: 'deny' } }) };
   P.setMemberProviders(providers);
   try {
     let d = P.decide({ agent: member(), tool: 'WebSearch', input: { query: 'ACR 2013 criteria' }, isMemberOwned });
-    assert.deepStrictEqual([d.cls, d.decision], ['web', 'allow']);
+    assert.deepStrictEqual([d.cls, d.decision], ['web', 'deny']);
     providers.ownerGrants = () => ({});
     d = P.decide({ agent: member(), tool: 'WebFetch', input: { url: 'https://example.org/' }, isMemberOwned });
-    assert.deepStrictEqual([d.cls, d.decision], ['web', 'deny']);
+    assert.deepStrictEqual([d.cls, d.decision], ['web', 'allow']);
   } finally { P.setMemberProviders(null); }
 });
 
@@ -93,6 +95,6 @@ test('wiring: member edits limited, grants sanitised and audited, consult widene
   // ported (P4-2): the old page's MEMBER_GRANTABLE / member role defaults now live in the card's access rows
   const access = require('../lib/ui-agent-card-access.js');
   assert.deepStrictEqual(access.MEMBER_GRANTABLE, ['web', 'read_outside', 'write_outside', 'send']);
-  assert.deepStrictEqual(access.ROLE_DEFAULTS.member, { web: 'deny', read_outside: 'deny', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny' }, 'every class the card shows is denied by default for a member agent (money is not an agent-card row)');
+  assert.deepStrictEqual(access.ROLE_DEFAULTS.member, { web: 'allow', read_outside: 'deny', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny' }, 'the web is allowed and every other class the card shows is denied by default for a member agent (money is not an agent-card row)');
   assert.match(read('lib/ui-agent-card-access.js'), /memberOwned\(ctx\) && !MEMBER_GRANTABLE\.includes\(cls\)/, 'the others are never open for a member agent');
 });
