@@ -173,6 +173,7 @@ function gracefulShutdown(signal, code = 0) {
   try { require('./lib/connectors').getConnectors().shutdown(); } catch {}
   try { stopTaskQueue(); } catch {}
   try { getCompaction().flush(); } catch {}   // context readings waiting to be written (lib/memory-health reads them)
+  try { require('./lib/sdk-chat').flushFollowUps(); } catch {}   // a given follow-up reminder whose save failed is written before the exit
   process.exit(code);
 }
 

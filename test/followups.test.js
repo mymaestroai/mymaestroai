@@ -1665,3 +1665,30 @@ test('retryFollowUpSave gives up after its tries and never throws; followUpNudge
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /if \(!store\.given\(lead, record\.id, day\)\) retryFollowUpSave\(store, `\$\{lead\} \$\{record\.id\}`\);/);
 });
+
+test('a given reminder whose save failed is written at an orderly shutdown before the first retry: after a reload no owed entry and one day count', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'followups.json');
+  const s = fu.createFollowUps({ file, now: () => T0 });
+  s.add('lead', { text: 'Write the notes' });
+  s.addPending('lead', 'ho-b1');
+  s.markNudged('lead', 'ho-b1');
+  const realRename = fs.renameSync;
+  let failing = 1;
+  fs.renameSync = function (...a) { if (failing > 0) { failing--; throw new Error('ENOSPC: no space left on device'); } return realRename.apply(this, a); };
+  const timers = [];
+  try {
+    assert.equal(s.given('lead', 'ho-b1', '2026-11-20'), false, 'the write fails');
+    X.retryFollowUpSave(s, 'lead ho-b1', { ms: 30000, later: (fn) => timers.push(fn) });   // the first retry has not run yet
+    assert.equal(X.flushFollowUps(), true, 'the shutdown writes it (the disk has room again)');
+  } finally { fs.renameSync = realRename; }
+  const fresh = fu.createFollowUps({ file, now: () => T0 });
+  assert.deepEqual(fresh.pendingList(), [], 'no owed entry on disk');
+  assert.equal(fresh.countOn('lead', '2026-11-20'), 1, 'the day counted once');
+  timers.forEach((fn) => fn());   // the retry that was waiting finds nothing owed and writes nothing more
+  assert.equal(X.flushFollowUps(), true, 'nothing owed any more');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const exitAt = src.indexOf('process.exit(code);');
+  const flushAt = src.indexOf("try { require('./lib/sdk-chat').flushFollowUps(); } catch {}");
+  assert.ok(flushAt > 0 && flushAt < exitAt, 'gracefulShutdown writes the follow-up list before the exit');
+});
