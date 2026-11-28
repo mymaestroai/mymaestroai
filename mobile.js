@@ -1185,8 +1185,12 @@ async function testBeforeSwitch(model) {
   const name = String(model).split('/').pop();
   toast(`Testing ${name} before switching…`, 90000);
   let r = null;
+  const post = () => api('/api/models/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
   try {
-    const resp = await api('/api/models/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+    let resp;
+    // A request the browser cut off (a TypeError: "NetworkError…", "Failed to fetch") is asked once more: the hub
+    // joins the test still running or answers the one it just finished. An abort the page made itself is not.
+    try { resp = await post(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; resp = await post(); }
     r = await resp.json().catch(() => null);
     if (!resp.ok || !r) throw new Error((r && r.error) || `HTTP ${resp.status}`);
   } catch (e) { $('toast').classList.remove('on'); return confirm(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`); }
