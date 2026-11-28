@@ -243,7 +243,7 @@ test('the eight old banners are gone from the pages; the phone-layout and theme 
   assert.doesNotMatch(mob, /paintHealthNotice|healthNoticeItems|\$\('health-notice'\)/);
   assert.doesNotMatch(mhtml, /id="health-notice"|#health-notice/);
   assert.match(mhtml, /<div id="review-banner" role="status" hidden><\/div>/);
-  assert.match(app, /for \(const id of \['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner'\]\)/, 'the stack: phone-layout notice, theme notice, the one review banner');
+  assert.match(app, /for \(const id of \['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner', 'mm-2fa-reminder'\]\)/, 'the stack: phone-layout notice, theme notice, the one review banner');
   assert.match(app, /hub-halt-banner/, 'the halt banner is kept');
   assert.match(app, /hub-update-card/, 'the update card is kept');
   assert.match(app, /bar\.id = 'hub-phone-layout-notice'/);

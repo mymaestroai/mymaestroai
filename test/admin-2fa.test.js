@@ -89,7 +89,9 @@ test('turning on needs no password, and is audited as required', () => {
   const r = rig({ settings: { requireAdmin2fa: false } });
   assert.deepStrictEqual(r.a.setRequired({ actorId: 'u1', isAdmin: true, want: true, ip: '10.0.0.1' }), { ok: true, required: true, changed: true });
   assert.deepStrictEqual(r.calls.logins, []);
-  assert.deepStrictEqual(r.calls.writes, [{ requireAdmin2fa: true }]);
+  assert.strictEqual(r.calls.writes.length, 1);
+  assert.strictEqual(r.calls.writes[0].requireAdmin2fa, true);
+  assert.ok(Number.isFinite(r.calls.writes[0].requireAdmin2faSince), 'when it was turned back on, in the same write (accounts made before it need the password to skip)');
   assert.deepStrictEqual(r.calls.audits, [['u1', 'security.admin2fa', 'required', '10.0.0.1']]);
   assert.match(r.calls.notices[0].title, /required for admins again/);
 });

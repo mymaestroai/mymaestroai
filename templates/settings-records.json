@@ -9167,7 +9167,7 @@
       "labels": [
         "Require two-factor sign-in for admins"
       ],
-      "what": "Decides whether every owner (administrator) must sign in with a second code. When it is on, no owner can remove two-factor from their own account. Members choose for themselves.",
+      "what": "Decides whether every owner (administrator) must sign in with a second code. When it is on, no owner can remove two-factor from their own account. An owner without two-factor who chooses Skip anyway when asked to set it up turns it off. Members choose for themselves.",
       "when": "Keep it on. Turn it off only if an owner truly cannot use an authenticator app.",
       "risk": "Turning it off lets an owner sign in with a password alone, which is easier to break into. Opening Maestro to your network still needs an owner with two-factor.",
       "def": "Default: on. We recommend leaving it on.",
@@ -9194,7 +9194,7 @@
           "selector": "#st-a2fa-on"
         }
       ],
-      "facts": "settings.requireAdmin2fa; on unless the stored value is exactly false lib/admin-2fa.js:11. Turning it off needs the owner's password and a current code lib/admin-2fa.js:27-34. The general settings route refuses to change it lib/../server.js:3022. Network opening still needs an admin with two-factor lib/admin-2fa.js:6. No restart."
+      "facts": "settings.requireAdmin2fa; on unless the stored value is exactly false lib/admin-2fa.js:11. Turning it off needs the owner's password and a current code lib/admin-2fa.js:27-34. The general settings route refuses to change it lib/../server.js:3022. Network opening still needs an admin with two-factor lib/admin-2fa.js:6. An admin without two-factor turns it off with Skip anyway (POST /api/security/admin-2fa/skip, lib/admin-2fa.js skip; no password or code, audited). No restart."
     },
     {
       "id": "OPT-0300",

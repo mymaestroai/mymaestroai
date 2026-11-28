@@ -99,7 +99,7 @@ test('mobile.js has the same rules', () => {
   assert.match(dis, /authPost\('\/api\/auth\/totp\/disable', body\)/);
   assert.match(dis, /await loadMe\(\)/);
   assert.equal(mobile.split('totpEnabled && hubMe.admin2faRequired !== false)').length - 1, 2, 'both menu-note spots');
-  assert.doesNotMatch(mobile, /admin-2fa/, 'the phone has no Settings toggle');
+  assert.doesNotMatch(mobile, /admin-2fa'/, 'the phone has no Settings toggle (only the skip, /admin-2fa/skip)');
 });
 
 test('Users page disables the own-row Reset 2FA', () => {

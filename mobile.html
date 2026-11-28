@@ -317,6 +317,18 @@
     /* Provider pacing: slim amber bar under the header of every screen (tap to resume full parallel) */
     #review-banner { flex-shrink: 0; box-sizing: border-box; width: 100%; padding: 6px 12px; background: var(--health-notice-bg); color: var(--on-health-notice); font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
     #review-banner[hidden] { display: none; }
+    /* The two-factor reminder bar (mobile.js paintTwoFactorReminder): next to the review banner, never blocking, shown in Simple mode too */
+    #mm-2fa-reminder { flex-shrink: 0; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 6px 8px; padding: 6px 12px; background: var(--bg-card); color: var(--text); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.35; }
+    #mm-2fa-reminder .tf-remind-text { grid-column: 1 / -1; overflow-wrap: anywhere; }
+    #mm-2fa-reminder button { min-height: 36px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+    #mm-2fa-reminder .tf-remind-setup { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+    #security-sheet .tf-password { margin: 8px 0; }
+    #security-sheet .tf-password label { display: block; margin: 8px 0 4px; font-size: 14px; color: var(--text-dim); }
+    #security-sheet .tf-password input { display: block; width: 100%; box-sizing: border-box; min-height: 44px; padding: 8px 10px; font-size: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); color: var(--text); }
+    #security-sheet .tf-warning h2 { margin: 0 0 6px; font-size: 16px; }
+    #security-sheet .tf-warning p { margin: 0 0 6px; font-size: 14px; }
+    #security-sheet .tf-warning-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+    #security-sheet .sec-recommended { margin-right: auto; align-self: center; font-size: 12px; color: var(--success); }
     html.mm-rvb-cached #review-banner[hidden] { display: block; visibility: hidden; min-height: var(--mm-rvb-h); }   /* its place, empty, from the first paint (lib/ui-looks.js) */
     @keyframes mm-rvb-enter { from { transform: translateY(-100%); } to { transform: none; } }
     #review-banner.mm-rvb-enter { animation: mm-rvb-enter .22s ease-out; }
@@ -1894,6 +1906,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-team-card.js"></script>
   <script src="/ui-feature-card.js"></script>
   <script src="/ui-simple.js"></script>
+  <script src="/ui-twofactor.js"></script>
   <script src="/ui-settings-help.js"></script>
   <script src="/ui-agent-card.js"></script>
   <script src="/ui-agent-card-basics.js"></script>

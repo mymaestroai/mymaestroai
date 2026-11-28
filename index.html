@@ -667,6 +667,19 @@
     .security-modal .sec-msg { min-height: 1em; font-size: 0.75rem; }
     .security-modal .sec-badge { margin-left: 6px; padding: 1px 6px; border-radius: 8px; font-size: 0.65rem; background: var(--bg-input); color: var(--text-dim); }
     .security-modal .sec-badge.on { background: var(--security-modal-sec-badge-on-bg); color: var(--ok-text); }
+    .security-modal .tf-warning h2 { margin: 0 0 6px; font-size: 0.95rem; color: var(--text); }
+    .security-modal .tf-warning p { margin: 0 0 6px; font-size: 0.8rem; color: var(--text); }
+    .security-modal .tf-password { margin: 8px 0; }
+    .security-modal .tf-password label { display: block; margin: 8px 0 4px; font-size: 0.8rem; color: var(--text-dim); }
+    .security-modal .tf-password input { display: block; width: 100%; box-sizing: border-box; padding: 6px 8px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: 5px; font-size: 0.85rem; }
+    .security-modal .tf-warning-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+    .security-modal .tf-warning-buttons button { padding: 6px 14px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: 5px; cursor: pointer; font-size: 0.8rem; }
+    .security-modal .tf-warning-buttons button.primary { border-color: var(--accent); }
+    /* The two-factor reminder bar (app.js paintTwoFactorReminder): in the fixed banner stack, never blocking, shown in Simple mode too */
+    #mm-2fa-reminder { position: fixed; top: 0; left: 0; right: 0; z-index: 9993; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 14px; background: var(--notice-bar-bg); color: var(--notice-bar-text); border-bottom: 1px solid var(--notice-bar-border); font-size: 0.8rem; }
+    #mm-2fa-reminder .tf-remind-text { flex: 1 1 260px; }
+    #mm-2fa-reminder button { padding: 4px 12px; border-radius: 5px; border: 1px solid var(--notice-bar-border); background: transparent; color: var(--notice-bar-text); cursor: pointer; font-size: 0.78rem; }
+    #mm-2fa-reminder .tf-remind-setup { background: var(--accent); border-color: var(--accent); color: var(--on-color-text); font-weight: 600; }
     .security-modal .sec-qr { align-self: center; background: var(--on-color-text); padding: 4px; border-radius: 6px; line-height: 0; }
     .security-modal .sec-secret { word-break: break-all; padding: 6px 8px; background: var(--bg-input); border-radius: 5px; font-size: 0.78rem; user-select: all; }
     .security-modal .sec-codes { margin: 0; padding: 8px 10px; background: var(--bg-input); border-radius: 5px; font-size: 0.85rem; columns: 2; user-select: all; }
@@ -4086,6 +4099,7 @@
   <script src="/ui-team-card.js"></script>
   <script src="/ui-feature-card.js"></script>
   <script src="/ui-simple.js"></script>
+  <script src="/ui-twofactor.js"></script>
   <script src="/ui-settings-help.js"></script>
   <script src="/ui-settings-groups.js"></script>
   <script src="/ui-review.js"></script>

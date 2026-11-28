@@ -667,6 +667,7 @@ async function handleHttpRequest(req, res) {
       if (admin) {
         const u = hubAuth.getUser(req.hubUser.id);
         out.totp = !!(u && u.totp && u.totp.enabled);
+        out.admin2faRequired = admin2fa.required();
         out.providers = welcome.providerSummary();
         out.hasProvider = welcome.hasProvider();
         out.unfinished = welcome.unfinished();
@@ -837,7 +838,8 @@ async function handleHttpRequest(req, res) {
       if (!r.ok) return jsonResponse(res, 400, r);
       if (r.user.role === 'member') require('./lib/teams').createDefaultAssistant(r.user).then(a => { if (!a || !a.ok) console.error('[users] default assistant not made:', a && a.error); }, e => console.error('[users] default assistant:', e.message));
       if (!finishSignIn(r.user, { totpOk: true })) return jsonResponse(res, 409, { ok: false, error: 'The account changed a moment ago; sign in again.' });
-      return jsonResponse(res, 200, { ok: true, user: hubAuth.publicUser(r.user), needsTotpEnrol: r.user.role === 'admin' && admin2fa.required() });
+      // needsTotpEnrol: an admin while two-factor is required. offerTotpEnrol: every new admin is offered two-factor (recommended), also once it is optional.
+      return jsonResponse(res, 200, { ok: true, user: hubAuth.publicUser(r.user), needsTotpEnrol: r.user.role === 'admin' && admin2fa.required(), offerTotpEnrol: r.user.role === 'admin' && !(r.user.totp && r.user.totp.enabled) });
     }
     // Self-service (any signed-in user)
     if (pathname === '/api/auth/totp/begin' && req.method === 'POST') {
@@ -882,6 +884,11 @@ async function handleHttpRequest(req, res) {
       // accounts: false = no admin account exists yet (an updated older install): no login, multi-user features off.
       const out = { user: u, isAdmin, accounts: hubAuth.hasUsers() };
       if (req.hubUser) out.admin2faRequired = admin2fa.required();
+      // The "set up two-factor" reminder: an admin's own browser session, no two-factor on the account, not dismissed within 30 days.
+      if (req.hubUser && req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && isAdmin) {
+        const rec = hubAuth.getUser(req.hubUser.id);
+        if (rec && require('./lib/admin-2fa').reminderDue({ isAdmin: rec.role === 'admin', totpEnabled: !!(rec.totp && rec.totp.enabled), remindedAt: rec.twoFactorReminderAt })) out.twoFactorReminder = true;
+      }
       out.isOwner = !!(req.hubUser && !req.hubService && !req.hubPendingTotp && hubAuth.isOwner(req.hubUser));
       if (isAdmin) { const oe = access.ownerEntries(await getAgents(), hubAuth.listUsers()); out.owners = oe.owners; out.infraCount = oe.infraCount; }
       out.timeZone = u ? require('./lib/timezone').zoneForUser(u.id) : require('./lib/timezone').hubZone();   // what this person's agents use
@@ -3119,6 +3126,24 @@ async function handleHttpRequest(req, res) {
       }
     }
 
+    // An admin skips two-factor at sign-up (no password or code: they have none), or says "Not now" to the reminder. Same gate as below.
+    if (pathname === '/api/security/admin-2fa/skip' && req.method === 'POST') {
+      if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
+      const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
+      if (b.confirm !== true) return jsonResponse(res, 400, { error: 'confirm_required' });
+      // the sign-in must still stand now (it could have been signed out or revoked while the body arrived)
+      if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'admin_only' });
+      const r = admin2fa.skip({ actorId: req.hubUser.id, isAdmin: true, ip: req.socket && req.socket.remoteAddress, password: typeof b.password === 'string' ? b.password : undefined });
+      return jsonResponse(res, r.status, r.body);
+    }
+    if (pathname === '/api/security/2fa-reminder/dismiss' && req.method === 'POST') {
+      if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
+      if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'admin_only' });
+      const now = Date.now();
+      const r = hubAuth.setTwoFactorReminder(req.hubUser.id, now);
+      if (!r || !r.ok) return jsonResponse(res, 400, { error: (r && r.error) || 'Could not save that.' });
+      return jsonResponse(res, 200, { ok: true, until: now + require('./lib/ui-twofactor').REMIND_DAYS * 86400000 });
+    }
     // "Require two-factor sign-in for admins": a signed-in admin's own browser session only (no token, no service, no half-signed-in session).
     if (pathname === '/api/security/admin-2fa' && req.method === 'POST') {
       if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
