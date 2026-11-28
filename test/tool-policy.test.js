@@ -206,7 +206,8 @@ test('decide: always-allowed classes, role rules, wallet firewall, allowances, c
   assert.strictEqual(d(memberAgent, 'Read', { file_path: path.join(tp.HUB_HOME, 'medical/patients/pat.md') }, asMember).decision, 'deny', 'the admin\'s patient files');
   assert.strictEqual(d(memberAgent, 'Bash', { command: 'cat ' + path.join(tp.HUB_HOME, 'medical/patients/pat.md') }, asMember).decision, 'deny');
   assert.strictEqual(d(memberAgent, 'Bash', { command: 'cat ' + path.join(HUB, '.env') }, asMember).decision, 'deny');
-  assert.strictEqual(d(memberAgent, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'deny', 'web is a grant, off by default');
+  assert.strictEqual(d(memberAgent, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'allow', 'web is on by default for members since 2026-11-28');
+  assert.strictEqual(d({ ...memberAgent, policy: { overrides: { web: 'deny' } } }, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'deny', 'an owner can still refuse it');
   assert.strictEqual(d(memberAgent, 'slack__slack_list_channels', {}, asMember).decision, 'deny');
   assert.strictEqual(d(memberAgent, 'consult_agent', { agent: 'sam_labs', prompt: 'x' }, asMember).decision, 'allow');
   assert.strictEqual(d(memberAgent, 'read_shared_memory', {}, asMember).decision, 'allow', 'their own pool');
