@@ -1185,10 +1185,19 @@ async function testBeforeSwitch(model) {
   const name = String(model).split('/').pop();
   toast(`Testing ${name} before switching…`, 90000);
   let r = null;
+  const post = () => api('/api/models/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+  // One attempt: the request AND its body read (a cut-off can come after the headers). A bad answer is an Error, not retried.
+  const readTest = async () => {
+    const resp = await post();
+    let body;
+    try { body = await resp.json(); } catch (e) { if (e && e.name === 'TypeError') throw e; body = null; }
+    if (!resp.ok || !body) throw new Error((body && body.error) || `HTTP ${resp.status}`);
+    return body;
+  };
   try {
-    const resp = await api('/api/models/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
-    r = await resp.json().catch(() => null);
-    if (!resp.ok || !r) throw new Error((r && r.error) || `HTTP ${resp.status}`);
+    // A request the browser cut off (a TypeError: "NetworkError…", "Failed to fetch") is asked once more: the hub
+    // joins the test still running or answers the one it just finished. An abort the page made itself is not.
+    try { r = await readTest(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; r = await readTest(); }
   } catch (e) { $('toast').classList.remove('on'); return confirm(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`); }
   _modelListCache = null;   // the picker picks up the new mark (or its absence) when it refills
   const passed = r.ok !== undefined ? r.ok : r.success;   // r.success: the answer of a hub not yet restarted
@@ -10792,27 +10801,53 @@ async function waitForPreparingImages() {
 // Returns 'go' (no change pending, or the latest choice is now saved), 'away' (the person switched chats: the caller says so) or
 // 'unsaved': the latest choice was refused or declined, so the hub still has the old model. Then nothing is sent, the composer
 // (text and pictures, not read yet) stays as it is and a toast says so; a send after that, with no change pending, goes on the old model.
-// A way out of a switch that hangs: the switching toast carries a Cancel (tapping the toast cancels: cancelModelWait), and after
+// A way out of a switch that hangs: the waiting state has its own bar above the composer (modelWaitBar: the switching words and a
+// Cancel button, cancelModelWait), not the shared #toast, so another toast shown meanwhile never takes the way to cancel away; after
 // MODEL_WAIT_MS the wait ends by itself. Either way nothing is sent and the composer stays ('cancelled' / 'timeout'); the switch goes on.
 const MODEL_WAIT_MS = 120000;
+const MODEL_READBACK_MS = 15000;   // the final reload's time limit: no answer by then = not confirmed ("Not sent")
 let cancelModelWaitNow = null;   // the waiting send's cancel (one waiting send per composer)
 function cancelModelWait() { if (cancelModelWaitNow) cancelModelWaitNow(); }
-function modelWaitCancelMark() {   // a visible "Cancel" at the end of the toast (the whole toast is the tap target)
-  const t = $('toast');
-  if (!t || typeof t.appendChild !== 'function' || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
-  const b = document.createElement('span');
-  b.className = 'toast-cancel'; b.textContent = 'Cancel';
-  b.style.cssText = 'display:inline-block;margin-left:10px;padding:2px 10px;border:1px solid currentColor;border-radius:6px;font-weight:600';
-  t.appendChild(b);
+// The waiting bar (#model-wait-bar, first in #composer): text shows it with a Cancel button, '' removes it. Look variables only.
+function modelWaitBar(text) {
+  const c = $('composer');
+  let bar = $('model-wait-bar');
+  if (!text) { if (bar) bar.remove(); return; }
+  if (!c || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'model-wait-bar';
+    bar.setAttribute('role', 'status');
+    bar.style.cssText = 'display:flex;align-items:center;gap:8px;margin:0 0 6px;padding:6px 10px;font-size:13px;line-height:1.35;color:var(--text);background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius)';
+    c.insertBefore(bar, c.firstChild || null);
+  }
+  bar.textContent = '';
+  const words = document.createElement('span');
+  words.className = 'model-wait-text'; words.style.cssText = 'flex:1;min-width:0'; words.textContent = text;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'model-wait-cancel'; b.textContent = 'Cancel';
+  b.style.cssText = 'flex:none;padding:4px 12px;font:inherit;font-weight:600;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;cursor:pointer';
+  b.onclick = () => cancelModelWait();
+  bar.appendChild(words); bar.appendChild(b);
 }
-// The hub's state for an agent (loadAgents, then the agent's record): { model, autoModel }, or null when the list could not be read
-// (throws, loadAgents returns false) or the agent is not in it. A copy, so a later reload does not change it. Never rejects.
+// The hub's state for an agent, read only for the send's decision: { model, autoModel } from a fresh GET of the agent list (the same
+// list loadAgents reads), or null when it could not be read (throws, not ok, no answer within MODEL_READBACK_MS) or the agent is not
+// in it. No side effects: the page's agent list (agents) is never written from this read, so a late answer changes nothing. Never rejects.
 async function readBackForSend(agent) {
-  try {
-    if ((await loadAgents()) === false) return null;
-    const a = agentByName(agent);
+  let timer = null;
+  const read = async () => {
+    const r = await api('/api/agents' + (hubMe && hubMe.isAdmin ? `?owner=${encodeURIComponent(ownerView())}` : ''));
+    if (!r || !r.ok) return null;
+    const body = await r.json();
+    const list = body && Array.isArray(body.agents) ? body.agents : [];
+    const a = list.find(x => x && x.name === agent);
     return a ? { model: a.model, autoModel: !!a.autoModel } : null;
-  } catch { return null; }
+  };
+  try {
+    const late = new Promise(res => { timer = setTimeout(() => res(null), MODEL_READBACK_MS); });
+    if (timer && typeof timer.unref === 'function') timer.unref();   // (Node only, the tests: a pending limit does not hold the process)
+    return await Promise.race([read().catch(() => null), late]);
+  } catch { return null; } finally { clearTimeout(timer); }
 }
 async function waitForModelChange(agent) {
   if (!modelChangePending(agent)) return 'go';
@@ -10826,8 +10861,7 @@ async function waitForModelChange(agent) {
   let switched = false, ended = null, timer = null, final = null;
   try {
     sendWaiting = true;
-    toast(note, MODEL_WAIT_MS + 5000, () => cancelModelWait());
-    modelWaitCancelMark();
+    modelWaitBar(note);
     if (box) box.readOnly = true;
     if (btn) btn.disabled = true;
     const away = new Promise(res => { releaseSendWait = () => { switched = true; res(); }; });
@@ -10854,8 +10888,7 @@ async function waitForModelChange(agent) {
     sendWaiting = false;
     if (box) box.readOnly = boxWas;
     if (btn) btn.disabled = btnWas;
-    const t = $('toast');
-    if (t && String(t.textContent || '').startsWith(note)) { clearTimeout(toast.timer); t.classList.remove('on'); t.onclick = null; t.style && (t.style.cursor = ''); }   // a notice the change showed meanwhile stays
+    modelWaitBar('');   // the waiting bar goes; a toast shown meanwhile stays
   }
   if (switched) return 'away';   // the caller says "Not sent: you switched chats."
   if (ended) {
