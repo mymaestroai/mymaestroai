@@ -527,6 +527,29 @@ test('a report the person asked for: origin.forOwner is "requested", the turn is
   assert.equal(sent[0].tag, 'requested-zz_lead');
 });
 
+test('an install without accounts: a legacy-password device follows the settings stored under "*" (off = no notice, on = delivered)', async () => {
+  const { createPush } = L('push');
+  const { createNotifyPrefs } = L('notify-prefs');
+  const run = async (mode) => {
+    const dir = tmpDir();
+    const prefs = createNotifyPrefs({ file: path.join(dir, 'prefs.json') });
+    prefs.setDefault('*', { requested: mode });   // where the settings route keeps an accountless person's choices
+    const sent = [];
+    const push = createPush({
+      dir: path.join(dir, 'push'), now: () => 1_000_000, log: () => {}, prefs, hasAccounts: () => false,
+      ownerOf: () => null, displayName: (a) => a, questionDelayMs: () => 0,
+      webpush: { generateVAPIDKeys: () => ({ publicKey: 'PUBKEY', privateKey: 'PRIVKEY' }) },
+      sender: async (sub, body) => { sent.push(JSON.parse(body)); },
+    });
+    push.subscribe({ endpoint: 'https://push.example.test/send/legacy', keys: { p256dh: 'BPkeyL', auth: 'authL' } }, null, { id: 'legacy', role: 'admin' });
+    push.onEvent({ type: 'for_owner', agent: 'zz_lead', turnId: `t-${mode}`, requested: true, reason: 'Something you asked for', onlyPerson: 'owner' });
+    await flush();
+    return sent;
+  };
+  assert.equal((await run('off')).length, 0, 'requested notifications off under "*": nothing delivered');
+  assert.equal((await run('on')).length, 1, 'on under "*": delivered');
+});
+
 test('a job notice the person asked for is marked the same way: "Job finished: <name>"', async () => {
   flag = true;
   const rec = recordForOwnerEvents();

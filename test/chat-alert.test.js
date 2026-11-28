@@ -392,7 +392,7 @@ describe('alert identity: no trusted person, never a personal live call', () => 
     assert.strictEqual(r.status, 200);
     assert.strictEqual(r.body.path, 'turn');
     assert.strictEqual(seen.length, 1, 'the real wakeAgent reached handleChatStream once');
-    assert.strictEqual(seen[0].argc, 2, 'wakeAgent passes (body, sink) only');
+    assert.ok(seen[0].argc <= 3, 'wakeAgent passes (body, sink) and at most a third, undefined, slot (the owner-report context, absent for an alert)');
     assert.strictEqual(seen[0].ctx, undefined, 'no trusted context');
     const b = seen[0].body;
     assert.strictEqual(b.agent, 'trader');

@@ -6,7 +6,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { JobRunner, policyText, TOOL_SPECS, jsonSchema, zodShape, runTool, tailFile, MAX_RUNNING_PER_OWNER } = require('../lib/jobs');
+const { JobRunner, policyText, TOOL_SPECS, runTool, tailFile, MAX_RUNNING_PER_OWNER } = require('../lib/jobs');
+// jsonSchema / zodShape read the behaviour-change state (a gated parameter): from a throwaway install's copy, never the real data/
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('jobs-iso-');
+const { jsonSchema, zodShape } = require(path.join(ISO.lib, 'jobs'));
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 8000, step = 50) { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(step); } return false; }

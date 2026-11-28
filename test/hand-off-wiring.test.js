@@ -13,7 +13,7 @@ const L = (p) => require(path.join(ISO.lib, p));
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const SDK = read('lib/sdk-chat.js');
-const tools = require('../lib/hand-off-tools');
+const tools = L('hand-off-tools');   // the throwaway install's copy: jsonSchema reads the behaviour-change state (a gated parameter), which must not be the real data/
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(50); } return false; }
 
