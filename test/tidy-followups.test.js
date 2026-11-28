@@ -171,9 +171,9 @@ test('2: the placement runs when the other device\'s turn is drawn and when this
 test('3: a held message is a plain user message under a small label, never "[Interjection]"', () => {
   const held = u('[OPERATOR INTERJECTION]: API-MSG-2 from a mail watcher', { interjection: { id: 'ij-1', transport: 'after-compression' } });
   const v = interjectionHeld(held);
-  assert.deepStrictEqual({ ...v }, { text: 'API-MSG-2 from a mail watcher', emergency: false, label: 'operator message' });
+  assert.deepStrictEqual({ ...v }, { text: 'API-MSG-2 from a mail watcher', emergency: false, label: 'sent from outside this chat' });
   assert.ok(!/\[Interjection\]/.test(v.text) && !/\[Interjection\]/.test(v.label));
-  assert.equal(interjectionHeld(u('[EMERGENCY INTERJECTION]: stop', { interjection: { id: 'x', transport: 'after-compression', priority: 'emergency' } })).label, 'operator message (emergency)');
+  assert.equal(interjectionHeld(u('[EMERGENCY INTERJECTION]: stop', { interjection: { id: 'x', transport: 'after-compression', priority: 'emergency' } })).label, 'sent from outside this chat (emergency)');
   // an interjection the person types into a running turn keeps its marker (its history line has another transport)
   assert.equal(interjectionHeld(u('[OPERATOR INTERJECTION]: hurry', { interjection: { id: 'y', transport: 'sdk' } })), null);
   assert.equal(interjectionHeld(u('plain')), null);
@@ -194,12 +194,12 @@ test('3: desktop history draws it without the marker; the live draw at the end o
   assert.match(fnSource(mob, 'renderEntry'), /if \(ij && !held\) addNote\(/, 'no "⤵ interjection" note for a held message');
 });
 
-test('3: the desktop label function says "operator message" with the time, and the page shows it as a grey note', () => {
+test('3: the desktop label function says "sent from outside this chat" with the time, and the page shows it as a grey note', () => {
   const { heldInterjectionNotice } = load(app, ['heldInterjectionNotice']);
-  const text = heldInterjectionNotice({ label: 'operator message' }, '2026-11-28T18:12:00Z');
-  assert.match(text, /^⚡ operator message — /);
+  const text = heldInterjectionNotice({ label: 'sent from outside this chat' }, '2026-11-28T18:12:00Z');
+  assert.match(text, /^⚡ sent from outside this chat — /);
   assert.ok(!/Interjection/.test(text));
-  assert.match(app, /\/\^⚡ \(sent from another device\|operator message\)\/\.test\(text\)\) variant = 'note'/);
+  assert.match(app, /\/\^⚡ \(sent from another device\|sent from outside this chat\)\/\.test\(text\)\) variant = 'note'/);
 });
 
 // ── 4. "sent from another device" is grey ─────────────────────────────────────────────────────────

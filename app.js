@@ -13108,10 +13108,10 @@
     }
 
     // The small label above an outside (API / mail-watcher) message that was held while the agent tidied its memory and went in with its next
-    // turn: "⚡ operator message — Sat, Nov 28, 1:12 PM". A quiet grey note, like "sent from another device".
+    // turn: "⚡ sent from outside this chat — Sat, Nov 28, 1:12 PM". A quiet grey note, like "sent from another device".
     function heldInterjectionNotice(view, ts) {
       const d = ts ? new Date(ts) : new Date();
-      return `⚡ ${view && view.label ? view.label : 'operator message'}${isNaN(d) ? '' : ` — ${d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}`;
+      return `⚡ ${view && view.label ? view.label : 'sent from outside this chat'}${isNaN(d) ? '' : ` — ${d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}`;
     }
 
     function hubTurnTime(ts) {
@@ -14959,7 +14959,7 @@
     function interjectionHeld(entry) {
       const v = interjectionView(entry);
       if (!v || entry.interjection.transport !== 'after-compression') return null;
-      return { text: v.text, emergency: v.emergency, label: v.emergency ? 'operator message (emergency)' : 'operator message' };
+      return { text: v.text, emergency: v.emergency, label: v.emergency ? 'sent from outside this chat (emergency)' : 'sent from outside this chat' };
     }
     // ── interjection helpers (end) ──
     // A saved picture file as the page loads it: /api/image/<base64(path)> (serveImage allows data/uploads).
@@ -23454,7 +23454,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (!container) return;
       const div = document.createElement('div');
       // "sent from another device" (hubTurnNotice) is a quiet grey note, not an amber bar
-      if (!variant && typeof text === 'string' && /^⚡ (sent from another device|operator message)/.test(text)) variant = 'note';   // (and the small label of a held outside message)
+      if (!variant && typeof text === 'string' && /^⚡ (sent from another device|sent from outside this chat)/.test(text)) variant = 'note';   // (and the small label of a held outside message)
       div.className = 'system-notice' + (variant ? ` notice-${variant}` : '');
       // Tiger team notices use simple HTML formatting (escape first, then apply bold/br)
       if (variant === 'tiger-team') {

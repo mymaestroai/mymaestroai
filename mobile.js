@@ -14169,7 +14169,7 @@ function interjectionView(entry) {
 function interjectionHeld(entry) {
   const v = interjectionView(entry);
   if (!v || entry.interjection.transport !== 'after-compression') return null;
-  return { text: v.text, emergency: v.emergency, label: v.emergency ? 'operator message (emergency)' : 'operator message' };
+  return { text: v.text, emergency: v.emergency, label: v.emergency ? 'sent from outside this chat (emergency)' : 'sent from outside this chat' };
 }
 // ── interjection helpers (end) ──
 
@@ -15586,10 +15586,10 @@ function compactionModeLabel(mode) { return COMPACTION_MODE_LABEL[mode] || Strin
 let compactionNote = null;   // the notice line of the compression in progress, updated in place
 const heldDrawn = new Set();   // "<agent>|<interjection id>" of the held outside messages already drawn (from history or live)
 const compactionStartedAt = new Map();   // agent -> when this page saw its tidying start
-// The small label above an outside (API / mail-watcher) message held while the agent tidied its memory: "⚡ operator message — Sat, Nov 28, 1:12 PM".
+// The small label above an outside (API / mail-watcher) message held while the agent tidied its memory: "⚡ sent from outside this chat — Sat, Nov 28, 1:12 PM".
 function heldInterjectionNote(view, ts) {
   const t = timeLabel(ts);
-  return `⚡ ${view && view.label ? view.label : 'operator message'}${t ? ` — ${t}` : ''}`;
+  return `⚡ ${view && view.label ? view.label : 'sent from outside this chat'}${t ? ` — ${t}` : ''}`;
 }
 // Held messages have no event of their own: the hub saved each in the history when it arrived. When the tidying ends the page reads the
 // newest history and draws the ones it has not drawn yet (a plain user message under the small label, as a reload shows it).
@@ -19176,7 +19176,7 @@ if (typeof addNote === 'function') {
   const noteWas = addNote;
   addNote = function (text) {
     const d = noteWas.apply(this, arguments);
-    if (simpleOn() && typeof text === 'string' && text.startsWith('\u26A1 ') && !text.startsWith('\u26A1 sent from another device') && !text.startsWith('⚡ operator message')) d.classList.add('simple-auto-hide');
+    if (simpleOn() && typeof text === 'string' && text.startsWith('\u26A1 ') && !text.startsWith('\u26A1 sent from another device') && !text.startsWith('⚡ sent from outside this chat')) d.classList.add('simple-auto-hide');
     return d;
   };
 }
