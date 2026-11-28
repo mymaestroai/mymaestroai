@@ -17924,12 +17924,12 @@ async function skipTwoFactor(password) {
 }
 // The reminder bar (never blocking), next to the review banner; Simple mode hides neither it nor its place.
 function paintTwoFactorReminder() {
-  const old = $('hub-2fa-reminder');
+  const old = $('mm-2fa-reminder');
   const tf = window.hubTwoFactor;
   if (!tf || !twoFactorReminderShows(hubMe)) { if (old) old.remove(); return; }
   if (old) return;
   const bar = document.createElement('div');
-  bar.id = 'hub-2fa-reminder';
+  bar.id = 'mm-2fa-reminder';
   bar.setAttribute('role', 'status');
   const text = document.createElement('span');
   text.className = 'tf-remind-text'; text.textContent = tf.TEXT.remindText;

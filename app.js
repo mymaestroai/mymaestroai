@@ -938,12 +938,12 @@
     }
     // The reminder bar (never blocking): in the banner stack, visible in Simple mode too (no rule of html.mm-simple names it).
     function paintTwoFactorReminder() {
-      const old = document.getElementById('hub-2fa-reminder');
+      const old = document.getElementById('mm-2fa-reminder');
       const tf = window.hubTwoFactor;
       if (!tf || !twoFactorReminderShows(window.hubMe)) { if (old) { old.remove(); layoutBanners(); } return; }
       if (old) return;
       const bar = document.createElement('div');
-      bar.id = 'hub-2fa-reminder';
+      bar.id = 'mm-2fa-reminder';
       bar.setAttribute('role', 'status');
       const text = document.createElement('span');
       text.className = 'tf-remind-text'; text.textContent = tf.TEXT.remindText;
@@ -4881,7 +4881,7 @@
     for (const ev of ['mm-look-change', 'mm-theme-change', 'mm-theme-resolved']) document.addEventListener(ev, () => { try { themeNoticeSync(); } catch { /* the one-time line is optional */ } });
     function layoutBanners() {
       let top = 0;
-      for (const id of ['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner', 'hub-2fa-reminder']) {
+      for (const id of ['hub-phone-layout-notice', 'hub-theme-notice', 'hub-review-banner', 'mm-2fa-reminder']) {
         const n = document.getElementById(id);
         if (!n) continue;
         n.style.top = `${top}px`;

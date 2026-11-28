@@ -90,14 +90,14 @@ test('the reminder is built with textContent, never innerHTML', () => {
     const f = fnSource(src, 'paintTwoFactorReminder');
     assert.ok(!f.includes('innerHTML'), name);
     assert.ok(f.includes('textContent = tf.TEXT.remindText'), name);
-    assert.ok(f.includes("'hub-2fa-reminder'"), name);
+    assert.ok(f.includes("'mm-2fa-reminder'"), name);
   }
   assert.ok(!fnSource(app, 'twoFactorShowWarning').includes('innerHTML'));
   assert.ok(!fnSource(mobile, 'twoFactorShowWarning').includes('innerHTML'));
 });
 
 test('desktop: the bar is in the banner stack, set up opens the dialog and starts setup', () => {
-  assert.match(fnSource(app, 'layoutBanners'), /'hub-2fa-reminder'/);
+  assert.match(fnSource(app, 'layoutBanners'), /'mm-2fa-reminder'/);
   assert.match(fnSource(app, 'paintTwoFactorReminder'), /openSecurityDialog\(\); beginTwoFactor\(\)/);
   assert.match(fnSource(app, 'loadMe'), /paintTwoFactorReminder\(\)/);
   assert.match(fnSource(app, 'skipTwoFactor'), /renderUserChip\(\)/);   // the account-menu note and lock follow admin2faRequired
@@ -117,14 +117,14 @@ test('Simple mode does not hide the reminder bar on either page', () => {
   const rules = (html) => html.split('\n').filter((l) => /html\.mm-simple/.test(l) && /display:\s*none/.test(l)).join('\n');
   for (const [name, html] of [['index.html', index], ['mobile.html', mobileHtml]]) {
     const hide = rules(html);
-    assert.ok(!hide.includes('hub-2fa-reminder'), `${name}: no Simple rule hides it`);
+    assert.ok(!hide.includes('mm-2fa-reminder'), `${name}: no Simple rule hides it`);
     assert.ok(!hide.includes('tf-remind'), `${name}`);
-    assert.ok(html.includes('#hub-2fa-reminder'), `${name}: it has its own style`);
+    assert.ok(html.includes('#mm-2fa-reminder'), `${name}: it has its own style`);
   }
   // it is not a class Simple hides
   const bar = fnSource(app, 'paintTwoFactorReminder') + fnSource(mobile, 'paintTwoFactorReminder');
   assert.ok(!/system-notice|auto-notice|className = '[^']*notice/.test(bar));
-  assert.ok(!/#hub-2fa-reminder[^{]*\{[^}]*display:\s*none/.test(index + mobileHtml));
+  assert.ok(!/#mm-2fa-reminder[^{]*\{[^}]*display:\s*none/.test(index + mobileHtml));
 });
 
 test('sw.js is bumped to hub-mobile-v125', () => {
@@ -146,8 +146,8 @@ test('desktop and phone style the password field; the phone input is 16px so iOS
 });
 
 test('mobile.html: the reminder bar is one short line with both buttons on one row beneath it', () => {
-  const bar = mobileHtml.match(/#hub-2fa-reminder \{[^}]*\}/)[0];
+  const bar = mobileHtml.match(/#mm-2fa-reminder \{[^}]*\}/)[0];
   assert.match(bar, /display: grid/);
   assert.match(bar, /grid-template-columns: 1fr 1fr/);
-  assert.match(mobileHtml, /#hub-2fa-reminder \.tf-remind-text \{[^}]*grid-column: 1 \/ -1/);
+  assert.match(mobileHtml, /#mm-2fa-reminder \.tf-remind-text \{[^}]*grid-column: 1 \/ -1/);
 });
