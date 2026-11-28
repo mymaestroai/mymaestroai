@@ -82,3 +82,12 @@ test('a component watch without updateCodex, installCodex or recoverCodex never 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a home reached through a link is still the real home', () => {
+  const dir = tmp();
+  const link = path.join(dir, 'home-link');
+  try {
+    fs.symlinkSync(realHome(), link);
+    assert.strictEqual(update.realHomeRefused({ HOME: link }), true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
