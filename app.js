@@ -3593,7 +3593,7 @@
     function stAdmin2faSummary(required) {
       stSum('security', 'a2fa', required ? 'Two-factor required for admins' : 'Two-factor optional for admins');
       const me = window.hubMe;
-      const none = !!(me && me.isAdmin && me.user && !me.user.totpEnabled);
+      const none = !!(me && me.isAdmin && me.user && me.user.totpEnabled === false);   // only an account that can set it up (a Basic-auth admin has no totpEnabled)
       stSum('security', 'a2fa-me', none ? "You haven't set up two-factor" : '', false);
     }
     function stAdmin2faBusy(busy) {

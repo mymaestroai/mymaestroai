@@ -47,6 +47,8 @@ const CASES = [
   { name: 'required, admin has none', required: true, totp: false, text: "Two-factor required for admins · You haven't set up two-factor" },
   { name: 'optional, admin has two-factor', required: false, totp: true, text: 'Two-factor optional for admins' },
   { name: 'optional, admin has none', required: false, totp: false, text: "Two-factor optional for admins · You haven't set up two-factor" },
+  // a legacy Basic-auth admin: /api/me carries no totpEnabled (no account to set it up on), so no advice (review r1)
+  { name: 'required, Basic-auth admin (no totpEnabled)', required: true, totp: undefined, text: 'Two-factor required for admins' },
 ];
 
 for (const c of CASES) {
