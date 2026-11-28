@@ -127,6 +127,17 @@ function isSetupNeeded() {
 const hubSettings = require('./lib/settings');
 require('./lib/mem-limit').setSettingsReader(hubSettings.getSetting);   // the memory limit (jobs, agents' commands) reads its setting through this; without it the limit is automatic
 const hubAuth = require('./lib/auth').startAuthOrExit();   // accounts, sessions, TOTP, invites (lib/auth); an unreadable .env prints one line and exits
+// First-account setup (and the Welcome-page restore) is only for a hub that truly has no accounts. While the accounts file can't be
+// read, or is missing while agents still have owners, no setup code is made and no first admin can be created: otherwise anyone
+// with a fresh code could take over a hub whose accounts file broke (member-fail-closed).
+async function accountsUnestablished() {
+  let why = null;
+  try { why = hubAuth.accountsProblem(); } catch { return true; }
+  if (why === 'unreadable') return true;
+  if (why === 'missing') { try { return (await getAgents()).some((a) => a && a.owner); } catch { return true; } }
+  return false;
+}
+const ACCOUNTS_UNREADABLE_DETAIL = "Your Maestro can't read its accounts file, so no new account can be made here. Restore data/users.json from a backup, or fix its owner and permissions, then reload.";
 const admin2fa = require('./lib/admin-2fa').createAdmin2fa({   // "Require two-factor sign-in for admins" (lib/admin-2fa)
   getSetting: hubSettings.getSetting, updateSettings: hubSettings.updateSettings, auth: hubAuth,
   notify: (p) => require('./lib/push').getPush().notify(p, { adminsOnly: true, kind: 'security' }), log: (m) => console.log(m),   // a security notice (the person's Security and access setting)
@@ -669,6 +680,7 @@ async function handleHttpRequest(req, res) {
       // the installer printed (data/setup-token; `mymaestro setup-link` shows it again), so no other program on this
       // machine can claim the hub before its owner does.
       if (hubAuth.hasUsers()) return jsonResponse(res, 403, { error: 'setup already done' });
+      if (await accountsUnestablished()) return jsonResponse(res, 409, { error: 'accounts_unreadable', detail: ACCOUNTS_UNREADABLE_DETAIL });
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
       const welcome = require('./lib/welcome').getWelcome();
       if (!welcome.checkSetupToken(b.setupToken)) return jsonResponse(res, 403, { error: 'setup_code', detail: 'Open the setup link the installer printed, or run "mymaestro setup-link" on this computer to see it again.' });
@@ -688,7 +700,9 @@ async function handleHttpRequest(req, res) {
       const accounts = hubAuth.hasUsers();
       const admin = access.isAdmin(req.hubUser) && !req.hubPendingTotp;
       const out = { ok: true, product: welcome.PRODUCT, accounts, signedIn: !!req.hubUser && !req.hubPendingTotp, isAdmin: admin };
-      if (!accounts) out.codeOk = welcome.checkSetupToken(q.get('token'));
+      const unestablished = !accounts && await accountsUnestablished();   // a broken accounts file: no setup form, a plain reason instead
+      if (unestablished) { out.accountsUnreadable = true; out.codeOk = false; out.detail = ACCOUNTS_UNREADABLE_DETAIL; }
+      else if (!accounts) out.codeOk = welcome.checkSetupToken(q.get('token'));
       // 'ask' (default) keeps two-factor in first run; 'later' goes from the account straight to connecting an AI (the reminder bar offers it afterwards). Nothing server-side blocks the owner for lack of two-factor during first run.
       out.firstRunTwoFactor = require('./lib/welcome').firstRunTwoFactor(hubSettings.getSetting('firstRunTwoFactor', 'ask'));
       if (admin) {
@@ -3486,6 +3500,7 @@ async function handleHttpRequest(req, res) {
     if (pathname.startsWith('/api/welcome/restore/') && req.method === 'POST') {
       const welcome = require('./lib/welcome').createWelcome({ dataDir: path.join(__dirname, 'data') });
       if (hubAuth.hasUsers()) return jsonResponse(res, 403, { error: 'This My Maestro is already set up. Restore from Settings → Backups instead.' });
+      if (await accountsUnestablished()) return jsonResponse(res, 409, { error: 'accounts_unreadable', detail: ACCOUNTS_UNREADABLE_DETAIL });
       // the setup code comes in a header and is checked before any body is read, on every step
       const sentToken = String(req.headers['x-setup-token'] || '');
       if (!welcome.checkSetupToken(sentToken)) return jsonResponse(res, 403, { error: 'setup_code' });
@@ -4356,12 +4371,13 @@ server.listen(PORT, HOST, () => {
 
   // First run: no account yet. The Welcome page needs the one-time setup code (lib/welcome), which the installer
   // also prints; `mymaestro setup-link` shows the link again. The log file is readable by this user only.
-  if (!hubAuth.hasUsers()) {
+  if (!hubAuth.hasUsers()) accountsUnestablished().then((blocked) => {
+    if (blocked) { console.log(`  The accounts file can't be read: no first-time setup is offered. ${ACCOUNTS_UNREADABLE_DETAIL}\n`); return; }
     try {
       const code = require('./lib/welcome').getWelcome().ensureSetupToken();
       console.log(`  First-time setup: http://localhost:${PORT}/welcome?token=${code}\n`);
     } catch (e) { console.warn(`[welcome] could not create the setup code: ${e.message}`); }
-  }
+  }).catch(() => {});
 
   // Local models: bring the proxy up when it is switched on (it runs detached, so it may already be up from before).
   try { const lm = localModels(); if (lm.state().enabled) lm.start().then(r => { if (!r.ok) console.warn('[local-models] proxy did not come up; see data/local-models/llama-swap.log'); }).catch(e => console.warn(`[local-models] ${e.message}`)); } catch (e) { console.warn(`[local-models] ${e.message}`); }
