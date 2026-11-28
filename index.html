@@ -2339,7 +2339,7 @@
     .st-xrow .st-xl > .st-hint { margin: 2px 0 0 0; }
     .st-xrow .st-xr { display: flex; flex-wrap: wrap; align-items: center; justify-self: start; gap: 8px; min-width: 0; max-width: 100%; }
     .st-xrow > .st-p5c-saving-hint { grid-column: 1 / -1; }
-    .st-row.st-xrow:has(.st-xr > select) { grid-template-columns: minmax(0, 1fr) minmax(340px, min(max-content, 62%)); }   /* a select row whose longest option is wider than 340px (Long-chat default: "Notes only (writes the brief, resets nothing)") lets its column grow so no option is cut */
+    .st-row.st-xrow:has(.st-xr > select) { grid-template-columns: minmax(0, 1fr) minmax(340px, max-content); }   /* a select row whose longest option is wider than 340px (Long-chat default: "Notes only (writes the brief, resets nothing)") lets its column grow so no option is cut */
     .st-xrow .st-xr select { max-width: 100%; min-width: 0; }   /* a long option name shrinks the box inside its column instead of running past the pane's edge */
     @media (max-width: 720px) {
       .st-row.st-xrow { grid-template-columns: minmax(0, 1fr); }
@@ -2633,7 +2633,7 @@
     .ac-note .ac-link { color: var(--accent); }
     .ac-err { color: var(--error); font-size: 0.8rem; margin-top: 4px; }
     .ac-ctl { flex: none; max-width: 55%; }
-    .ac-ctl:has(> .ac-select) { max-width: 100%; min-width: min(max-content, 100%); }   /* a select is never narrower than its longest option ("Same as all agents", "Notes only"): the label is not cut; the row's text gives way first */
+    .ac-ctl:has(> .ac-select) { max-width: 100%; width: max-content; }   /* a select is never narrower than its longest option ("Same as all agents", "Notes only"): the label is not cut; the row's text gives way first */
     .ac-row:has(> .ac-ctl > .ac-select) > :first-child { min-width: 0; }
     .ac-select, .ac-input { max-width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; }
     .ac-select:disabled, .ac-input:disabled, .ac-action:disabled, .ac-reset:disabled, .ac-seg-b:disabled { opacity: 0.55; cursor: default; }

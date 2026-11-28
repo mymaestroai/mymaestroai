@@ -14,14 +14,35 @@ const mobileJs = read('mobile.js');
 const TC = require(path.join(root, 'lib', 'ui-team-card.js'));
 
 // ── 1. the phone notice is an overlay ──
-test('phone: #for-you is fixed over the page, under the header, under modals, and takes no room in the flow', () => {
-  const rule = mobileHtml.match(/#for-you \{[^}]*\}/)[0];
+test('phone: #for-you lies over the chat only (fy-over), and stays in the flow on the list screens', () => {
+  const base = mobileHtml.match(/    #for-you \{[^}]*\}/)[0];
+  assert.match(base, /flex: none/, 'in the flow by default (the list screens keep their fixed controls uncovered)');
+  assert.ok(!/position: fixed/.test(base));
+  const rule = mobileHtml.match(/#for-you\.fy-over \{[^}]*\}/)[0];
   assert.match(rule, /position: fixed/);
-  assert.ok(!/flex: none/.test(rule), 'not a flow item any more');
   const z = Number((rule.match(/z-index: (\d+)/) || [])[1]);
-  assert.ok(z > 0 && z < 20, 'above the messages, under the menu (20), sheets and the settings sheet');
+  assert.ok(z > 0 && z < 20, 'under the menu (20) and the sheets');
   assert.match(rule, /top: calc\(var\(--sat\) \+ 52px\)/, 'a default top: just under the usual header');
-  assert.match(rule, /left: 0; right: 0/);
+  assert.match(rule, /max-height: calc\(var\(--vvh, 100dvh\) - var\(--fy-top, 52px\) - 72px\)/, 'never reaches the message box, keyboard up or down');
+  assert.match(rule, /padding: 0 calc\(12px \+ var\(--sar, 0px\)\) 0 calc\(12px \+ var\(--sal, 0px\)\)/, 'clear of a landscape notch');
+  assert.match(mobileHtml, /@media \(min-width: 700px\) \{[\s\S]*?html\.mm-simple #for-you\.fy-over \{ left: calc\(260px \+ var\(--sal, 0px\)\); \}/, 'beside the Simple sidebar');
+});
+
+test('phone: forYouPlace sets fy-over only on the chat screen or in Simple', () => {
+  const src = mobileJs.match(/function forYouPlace\(bar\) \{[\s\S]*?\n\}\n/)[0];
+  const run = (simple, screen) => {
+    const cls = new Set(); const style = { top: '', props: {}, setProperty(k, v) { this.props[k] = v; }, removeProperty(k) { delete this.props[k]; } };
+    const bar = { classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) }, style, parentNode: null, remove() {} };
+    const at = { parentNode: {}, nextElementSibling: bar, after() {}, closest: (sel) => (sel === '#screen-chat' && screen === 'chat' ? {} : null), getBoundingClientRect: () => ({ bottom: 96.4 }) };
+    const document = { getElementById: (id) => (id === 'simple-top' && simple ? at : null), querySelector: () => (simple ? null : at) };
+    const simpleOn = () => simple;
+    new Function('document', 'simpleOn', src + '\nforYouPlace(arguments[2]);')(document, simpleOn, bar);
+    return { over: cls.has('fy-over'), top: style.top, fyTop: style.props['--fy-top'] };
+  };
+  assert.deepStrictEqual(run(false, 'chat'), { over: true, top: '96px', fyTop: '96px' });
+  assert.deepStrictEqual(run(false, 'agents'), { over: false, top: '', fyTop: undefined });
+  assert.deepStrictEqual(run(false, 'activity'), { over: false, top: '', fyTop: undefined });
+  assert.deepStrictEqual(run(true, 'none'), { over: true, top: '96px', fyTop: '96px' });
 });
 
 test('phone: forYouPlace measures the header bottom so the notice never covers the back arrow and the name', () => {
@@ -107,13 +128,14 @@ test('the card CSS holds the spacer rule for both pages\' message lists', () => 
 
 // ── 4. the Long-chat selects show their longest option ──
 test('agent card: a select control is at least as wide as its longest option (no ellipsis)', () => {
-  assert.match(html, /\.ac-ctl:has\(> \.ac-select\) \{[^}]*max-width: 100%;[^}]*min-width: min\(max-content, 100%\)/);
+  assert.match(html, /\.ac-ctl:has\(> \.ac-select\) \{[^}]*max-width: 100%;[^}]*width: max-content;/);
+  assert.ok(!/min\(max-content/.test(html), 'no max-content inside min(): invalid CSS, the browser would drop the rule')
   assert.ok(!/\.ac-select[^{]*\{[^}]*text-overflow: ellipsis/.test(html));
   assert.match(mobileHtml, /\.ac-select, \.ac-input \{ width: 100%;/, 'the phone select already spans its row');
 });
 
 test('settings: a select row\'s column grows to the longest option but is capped, and is one column on a narrow window', () => {
-  assert.match(html, /\.st-row\.st-xrow:has\(\.st-xr > select\) \{ grid-template-columns: minmax\(0, 1fr\) minmax\(340px, min\(max-content, 62%\)\); \}/);
+  assert.match(html, /\.st-row\.st-xrow:has\(\.st-xr > select\) \{ grid-template-columns: minmax\(0, 1fr\) minmax\(340px, max-content\); \}/);
   assert.match(html, /@media \(max-width: 720px\) \{[\s\S]*?\.st-row\.st-xrow:has\(\.st-xr > select\) \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(html, /html\.mm-settings-only \.st-row\.st-xrow:has\(\.st-xr > select\) \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(html, /\.st-row\.st-xrow \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 340px;/, 'the fixed track for every other row is kept');

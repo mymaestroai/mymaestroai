@@ -9927,7 +9927,12 @@ function forYouPlace(bar) {
   if (at.nextElementSibling !== bar) at.after(bar);
   // An overlay (position: fixed, see #for-you in mobile.html): it lies over the top of the page just under the header and takes no room,
   // so nothing below it moves when it comes or goes. Its top is the header's bottom edge, measured here and again on a resize.
-  try { const b = at.getBoundingClientRect(); bar.style.top = Math.max(0, Math.round(b.bottom)) + 'px'; } catch { /* no layout yet: the CSS default top applies */ }
+  // Only over the chat (Simple's page under its header is the chat): the list screens have fixed controls under the header (All/Teams,
+  // chips, the update card), so there the bar stays in the flow above them.
+  const over = simple || !!(at.closest && at.closest('#screen-chat'));
+  if (bar.classList) bar.classList.toggle('fy-over', over);
+  if (!over) { bar.style.top = ''; if (bar.style.removeProperty) bar.style.removeProperty('--fy-top'); return; }
+  try { const t = Math.max(0, Math.round(at.getBoundingClientRect().bottom)); bar.style.top = t + 'px'; if (bar.style.setProperty) bar.style.setProperty('--fy-top', t + 'px'); } catch { /* no layout yet: the CSS default top applies */ }
 }
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { const bar = document.getElementById('for-you'); if (bar) forYouPlace(bar); });
 let forYouWatch = null;
