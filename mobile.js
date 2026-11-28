@@ -15609,7 +15609,6 @@ async function compactionDrawHeld(agent) {
     heldDrawn.add(key);
     addNote(heldInterjectionNote(held, m.ts));
     setBubbleTime(addUserBubble(held.text, savedImageUrls(m.images)), msgTimeLabel(Date.parse(m.ts) || Date.now()));
-    chatHistory.push({ role: 'user', content: m.content, ts: m.ts, interjection: m.interjection });
   }
   scrollChat();
 }

@@ -260,3 +260,28 @@ test('5: the start banner reads "is tidying its memory…" for every mode (deskt
     assert.ok(!/tidying its memory\$\{[^}]*notes only/.test(read(f)), `${f}: no banner builds a notes-only suffix`);
   }
 });
+
+// Main view on reload (lib/chat-history filterMainView): a held outside message saved inside the tidy turn does not end it, and the
+// tidy turn is kept, so the page can draw the prompt and its reply as one "✓ Memory tidied" line (not a lone "Brief written." bubble).
+test('main view keeps a tidy turn whole, with a held outside message inside it', () => {
+  const { filterMainView } = require('../lib/chat-history');
+  const list = [
+    { role: 'user', content: 'hello', ts: '2026-01-01T10:00:00Z' },
+    { role: 'assistant', content: 'hi', ts: '2026-01-01T10:00:01Z' },
+    { role: 'user', content: '[Context compression, from the hub] write your notes', origin: { kind: 'task', from: 'hub', label: 'context compression' }, ts: '2026-01-01T10:01:00Z' },
+    { role: 'user', content: 'API-MSG from a watcher', interjection: { id: 'ij-1', transport: 'after-compression' }, ts: '2026-01-01T10:01:05Z' },
+    { role: 'assistant', content: 'Brief written.', ts: '2026-01-01T10:01:30Z' },
+    { role: 'user', content: 'next question', ts: '2026-01-01T10:02:00Z' },
+  ];
+  assert.deepStrictEqual(filterMainView(list), [true, true, true, true, true, true]);
+});
+
+test('main view: another hub-started turn is still left out, and a held message still shows', () => {
+  const { filterMainView } = require('../lib/chat-history');
+  const list = [
+    { role: 'user', content: '[Scheduled task from helper] check the news', origin: { kind: 'schedule', from: 'helper' }, ts: '2026-01-01T10:00:00Z' },
+    { role: 'user', content: 'API-MSG', interjection: { id: 'ij-2', transport: 'after-compression' }, ts: '2026-01-01T10:00:05Z' },
+    { role: 'assistant', content: 'done', ts: '2026-01-01T10:00:30Z' },
+  ];
+  assert.deepStrictEqual(filterMainView(list), [false, true, false]);
+});

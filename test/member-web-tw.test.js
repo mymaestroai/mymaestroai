@@ -4,7 +4,10 @@
 // parent is unchanged, and an unknown parent is refused (fail closed).
 const test = require('node:test');
 const assert = require('node:assert');
-const { memberWebRefusedIn } = require('../lib/sdk-chat');
+const path = require('path');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('member-web-tw-iso-');   // loading lib/sdk-chat creates data folders: never in the real tree
+const { memberWebRefusedIn } = require(path.join(ISO.lib, 'sdk-chat'));
 
 const isMemberOwned = (a) => !!(a && a.owner === 'sam');
 const virtuals = {
