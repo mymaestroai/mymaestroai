@@ -13571,7 +13571,7 @@
       ],
       "what": "Sets whether members' agents may search the web and read web pages: allowed, ask you first, or refused. It is allowed unless you change it. You can still change it for one member (People, Agent permissions) or for one agent (its Access settings).",
       "when": "Leave it allowed so members' agents can look things up. Choose refused to keep members' agents off the internet, or ask to see each search first.",
-      "risk": "Members' agents can fetch pages from the internet. They still cannot read files on this computer outside their own folders, and they cannot reach addresses on your home network. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
+      "risk": "Members' agents can fetch pages from the internet. They still cannot read files on this computer outside their own folders, and they cannot reach pages on your home network unless you set \"Allow private addresses\" to every agent. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
       "def": "Default: allowed. To turn it off, choose refused here; that keeps the choice even after updates.",
       "restart": false,
       "danger": "care",

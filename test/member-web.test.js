@@ -213,3 +213,16 @@ test('an approval of the main class alone never answers for a class the command 
     assert.notStrictEqual(outside.allowKey, plain.allowKey);
   });
 });
+
+test("the owner's 'every agent' private-address choice lets members reach home pages, never malformed URLs (review round 5)", () => {
+  const settings = require('../lib/settings');
+  const real = settings.getSetting;
+  settings.getSetting = (k, d) => (k === 'webFetch' ? { allowPrivate: 'all' } : real.call(settings, k, d));
+  try {
+    withProviders(NOT_SET, () => {
+      assert.strictEqual(decide(member(), 'WebFetch', { url: 'http://192.168.77.1/' }).decision, 'allow');
+      for (const url of ['not a url', '127.0.0.1:8790/api', 'file:///etc/passwd']) assert.strictEqual(decide(member(), 'WebFetch', { url }).decision, 'deny', url);
+    });
+  } finally { settings.getSetting = real; }
+  withProviders(NOT_SET, () => assert.strictEqual(decide(member(), 'WebFetch', { url: 'http://192.168.77.1/' }).decision, 'deny', 'without that choice it stays refused'));
+});
