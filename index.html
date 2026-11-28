@@ -2339,12 +2339,16 @@
     .st-xrow .st-xl > .st-hint { margin: 2px 0 0 0; }
     .st-xrow .st-xr { display: flex; flex-wrap: wrap; align-items: center; justify-self: start; gap: 8px; min-width: 0; max-width: 100%; }
     .st-xrow > .st-p5c-saving-hint { grid-column: 1 / -1; }
+    .st-row.st-xrow:has(.st-xr > select) { grid-template-columns: minmax(0, 1fr) minmax(340px, min(max-content, 62%)); }   /* a select row whose longest option is wider than 340px (Long-chat default: "Notes only (writes the brief, resets nothing)") lets its column grow so no option is cut */
     .st-xrow .st-xr select { max-width: 100%; min-width: 0; }   /* a long option name shrinks the box inside its column instead of running past the pane's edge */
     @media (max-width: 720px) {
       .st-row.st-xrow { grid-template-columns: minmax(0, 1fr); }
       .st-xrow .st-xr { max-width: 340px; }
+      .st-row.st-xrow:has(.st-xr > select) { grid-template-columns: minmax(0, 1fr); }
+      .st-xrow .st-xr:has(> select) { max-width: 100%; }
     }
     html.mm-settings-only .st-row.st-xrow { grid-template-columns: minmax(0, 1fr); }
+    html.mm-settings-only .st-row.st-xrow:has(.st-xr > select) { grid-template-columns: minmax(0, 1fr); }
     html.mm-settings-only .st-xrow .st-xr { max-width: 340px; }
     /* Hidden from the eye, still read by a screen reader and by Settings search: the heading of Expert values, which the More toggle above it already names. */
     .st-vh, .st-section > h4.st-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -2629,6 +2633,8 @@
     .ac-note .ac-link { color: var(--accent); }
     .ac-err { color: var(--error); font-size: 0.8rem; margin-top: 4px; }
     .ac-ctl { flex: none; max-width: 55%; }
+    .ac-ctl:has(> .ac-select) { max-width: 100%; min-width: min(max-content, 100%); }   /* a select is never narrower than its longest option ("Same as all agents", "Notes only"): the label is not cut; the row's text gives way first */
+    .ac-row:has(> .ac-ctl > .ac-select) > :first-child { min-width: 0; }
     .ac-select, .ac-input { max-width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; }
     .ac-select:disabled, .ac-input:disabled, .ac-action:disabled, .ac-reset:disabled, .ac-seg-b:disabled { opacity: 0.55; cursor: default; }
     .ac-value { color: var(--text-dim); }

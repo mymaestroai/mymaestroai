@@ -9925,7 +9925,11 @@ function forYouPlace(bar) {
   const at = top && top.parentNode ? top : null;
   if (!at) { if (bar.parentNode) bar.remove(); return; }
   if (at.nextElementSibling !== bar) at.after(bar);
+  // An overlay (position: fixed, see #for-you in mobile.html): it lies over the top of the page just under the header and takes no room,
+  // so nothing below it moves when it comes or goes. Its top is the header's bottom edge, measured here and again on a resize.
+  try { const b = at.getBoundingClientRect(); bar.style.top = Math.max(0, Math.round(b.bottom)) + 'px'; } catch { /* no layout yet: the CSS default top applies */ }
 }
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { const bar = document.getElementById('for-you'); if (bar) forYouPlace(bar); });
 let forYouWatch = null;
 function forYouPaint() {
   const list = forYouGet();

@@ -239,7 +239,7 @@
     @supports (height: 100dvh) { html { --vvh: 100dvh; } }   /* JS sets --vvh inline; without dvh the fallback is vh, never an invalid height */
     .sa-row { --d: 0; }   /* Simple's rows read their depth from --d (set per row inline) */
     /* The "for you" bar (under the header, every screen, Simple too) and the dot on a Teams row whose agent has something for the person. */
-    #for-you { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; background: var(--bg-card); border-bottom: 1px solid var(--border); color: var(--text); font-size: 14px; line-height: 20px; }   /* same look as the desktop pill: no underline, a pointer; 44px tap area here (36px there) */
+    #for-you { position: fixed; top: calc(var(--sat) + 52px); left: 0; right: 0; z-index: 15; box-sizing: border-box; box-shadow: 0 2px 8px var(--shadow-color); max-height: calc(100vh - 120px); overflow-y: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; background: var(--bg-card); border-bottom: 1px solid var(--border); color: var(--text); font-size: 14px; line-height: 20px; }   /* same look as the desktop pill: no underline, a pointer; 44px tap area here (36px there) */
     #for-you .fy-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
     #for-you .fy-row { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; min-width: 0; }
     #for-you button { min-height: 44px; min-width: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-dim); font: inherit; cursor: pointer; }
