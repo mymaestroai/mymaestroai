@@ -383,3 +383,11 @@ test('Claude check: an abort signal stops the query; the answer is cancelled and
   assert.strictEqual(disc3, 0);
   assert.strictEqual(w3.progress().claudeOkAt, undefined);
 });
+
+test('the account step names no phone step: one plain sign-in sentence (the same page on the computer, the phone and the kiosk)', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8');
+  const m = /<section id="s-account">([\s\S]*?)<form id="f-account"/.exec(page);
+  assert.ok(m, 'the account step and its form are on the page');
+  assert.match(m[1], /<p class="sub">You will be the administrator\. You sign in to My Maestro AI with your email address and this password\.<\/p>/);
+  assert.doesNotMatch(m[1], /phone/i);
+});

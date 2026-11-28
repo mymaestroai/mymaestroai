@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **First-run account step without a phone step.** The account form on the first-run page now says only how you sign in ("You sign in to My Maestro AI with your email address and this password."), no longer "from this computer or, later, from your phone", so nobody setting up thinks a phone is needed.
 - **Messages sent during an update are kept.** When your Maestro restarts to update its Claude program, a message you send in those few seconds is no longer refused: it is kept and delivered once your Maestro is back, on the computer and the phone.
 - **Claude program updates are safer.** A newer Claude program now brings everything it needs with it, and your Maestro checks that it really starts before keeping it; if it doesn't, the previous one stays.
 - **Clearer words when a sign-in can't start.** The first-run page says "ChatGPT" instead of "Codex", and when Claude or ChatGPT isn't working on the computer it says so, and signing in again fixes it. On the phone the update line no longer covers the red notice at the top.
