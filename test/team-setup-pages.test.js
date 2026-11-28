@@ -223,7 +223,7 @@ test('the hub event team_setup_recorded is wired (remembers the id, reloads the 
   assert.match(app, /<div class="team-offer-slot" id="team-offer-slot-\$\{chatId\}" hidden><\/div>\n\s*<div class="handoff-cards" id="handoff-cards-\$\{chatId\}" hidden><\/div>/, 'the slot sits above the hand-off cards, the pinned pair intact');
   assert.match(app, /soloViewPaint\(\);[^\n]*\n\s*try \{ teamSetupChatPaint\(chats\[chatId\]\); \}/, 'after the pinned compactionRefresh / paintPlanBadges lines');
   assert.match(app, /teamSetupLoad\(\);   \/\/ admins: the one-time offer/);
-  assert.match(app, /const HUB_AUTO_OPEN = new Set\(\['job_notice', 'job_report', 'schedule'\]\);/, 'a set-up turn is the owner\'s, never auto-opened');
+  assert.doesNotMatch(app, /HUB_AUTO_OPEN/, 'a set-up turn (any hub-started turn) never opens a tab');
 });
 
 // "Show the Teams tab"
