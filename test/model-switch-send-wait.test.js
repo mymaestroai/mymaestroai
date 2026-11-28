@@ -1276,6 +1276,34 @@ test('desktop: a voice wait cancelled while a typed wait is on, then the chat cl
   assert.strictEqual(d.toasts[d.toasts.length - 1], KEPT_TOAST);
 });
 
+test('desktop: a voice wait cancelled while a typed wait is on, and the words\' time limit runs out while the typed send still waits: kept for the account, never put in the box', async (t) => {
+  const d = desktop();
+  t.after(() => { const c = d.area.cancelOf(1); if (c && d.chats.c1 && d.chats.c1.sendWaiting) c.onclick(); });   // a failed assert leaves no 120 s timer running
+  d.base.window = signedIn('u1');
+  d.input.value = 'typed words';
+  d.queue('lmstudio/local-x'); await tick();
+  const heard = voiceSend(d, 'spoken words'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();   // the typed wait's own limit (120 s) is set now
+  // The words' limit is Date.now() + MODEL_WAIT_MS + 30 s, taken when the voice wait ends: -30 s makes it already past.
+  d.base.MODEL_WAIT_MS = -30000;
+  d.area.cancelOf(0).onclick(); await tick();
+  d.base.MODEL_WAIT_MS = 120000;
+  assert.strictEqual(heard(), 'model not switched', 'the voice send ended');
+  assert.strictEqual(d.chats.c1.sendWaiting, true, 'the typed send still waits');
+  await sleep(260); await tick();   // the first 200 ms check: the typed send still waits and the limit has run out
+  assert.strictEqual(d.chats.c1.sendWaiting, true, 'the typed send still waited when the limit ran out');
+  assert.strictEqual(d.input.value, 'typed words', 'the spoken words were not put in the box the typed send reads');
+  assert.strictEqual(d.store.getItem(voiceKey('u1', 'alice')), 'spoken words', 'kept under the account key');
+  assert.strictEqual(d.toasts[d.toasts.length - 1], KEPT_TOAST);
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'the typed message goes after the save');
+  assert.strictEqual(d.bodies.length, 1);
+  assert.strictEqual(d.bodies[0].message, 'typed words', 'the typed message does not contain the spoken words');
+  await sleep(260); await tick();
+  assert.ok(!String(d.input.value).includes('spoken words'), 'the spoken words never go into the box later either');
+  assert.strictEqual(d.store.getItem(voiceKey('u1', 'alice')), 'spoken words', 'still kept, once');
+});
+
 test('phone: another toast during the wait does not take the way to cancel away (the waiting bar keeps its Cancel)', async () => {
   const p = phone();
   p.queue('lmstudio/local-x'); await tick();

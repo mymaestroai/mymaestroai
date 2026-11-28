@@ -14818,13 +14818,20 @@
         const until = Date.now() + MODEL_WAIT_MS + 30000;
         const gen = voiceDraftGeneration;   // signed out meanwhile: the words are neither kept nor put in the box
         const closed = () => { if (gen === voiceDraftGeneration && keep && keep.agent) voiceWordsChatClosed(keep.agent, keep.name || keep.agent, words, keep.key); };
+        // Out of time while a typed send still waits: the words are kept for the person (closed()), never put in a box that send reads.
         const poll = () => {
+          if (gen !== voiceDraftGeneration) return;
           if (chats[chatId] !== chat0) { closed(); return; }
-          if (chat0.sendWaiting && Date.now() < until) { setTimeout(poll, 200); return; }
+          if (chat0.sendWaiting) {
+            if (Date.now() >= until) { closed(); return; }
+            setTimeout(poll, 200);
+            return;
+          }
           setTimeout(() => {   // one more tick: the typed send has read and emptied the box
+            if (gen !== voiceDraftGeneration) return;
             if (chats[chatId] !== chat0) { closed(); return; }
-            if (chat0.sendWaiting && Date.now() < until) { setTimeout(poll, 200); return; }   // another typed wait began meanwhile
-            if (gen === voiceDraftGeneration) put();
+            if (chat0.sendWaiting) { poll(); return; }   // another typed wait began meanwhile
+            put();
           }, 0);
         };
         setTimeout(poll, 200);
