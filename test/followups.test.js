@@ -1165,7 +1165,8 @@ test('an install without accounts: a requested push for onlyPerson owner reaches
 test('the singleton push is wired with the live hasUsers() for the accountless owner test', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'push.js'), 'utf8');
   assert.match(src, /hasAccounts: \(\) => \{ try \{ return require\('\.\/auth'\)\.getAuth\(\)\.hasUsers\(\); \} catch \{ return true; \} \},/);
-  assert.match(src, /if \(only === 'owner'\) return noAccounts\(\) && \(!sub\.user \|\| String\(sub\.user\.id\) === 'legacy'\);/);
+  assert.match(src, /if \(only === 'owner'\) return !!noAccountsNow && \(!user \|\| String\(user\.id\) === 'legacy'\);/);
+  assert.match(src, /const isThem = \(sub\) => !only \|\| personKeyMatches\(only, sub\.user, noAccounts\(\)\);/);
   assert.match(src, /if \(String\(personId\) === 'owner' && !noAccounts\(\)\) return false;/);
 });
 
@@ -1202,4 +1203,279 @@ test('the voice-call for_owner cue is only for the person who asked (onlyPerson)
     assert.equal(cue(g, pages.unknown, {}), 'cue', `${name}: unknown person, no onlyPerson: cue as before`);
   }
   assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v117';/);
+});
+
+// ── the reminder survives a restart: the pending list ────────────────────────────────────────────────
+
+test('pending store: round-trips through save and a fresh load; deduped; newest 50; skips a nudged hand-off; removePending saves only when it removed something', () => {
+  const { s, file, clock } = store();
+  assert.deepEqual(s.pendingList(), []);
+  assert.equal(s.addPending('lead', 'ho-00000001'), true);
+  assert.equal(s.addPending('lead', 'ho-00000001'), true, 'deduped, still ok');
+  clock.t += 5;
+  s.addPending('lead', 'ho-00000002');
+  assert.deepEqual(s.pendingList(), [{ lead: 'lead', handOffId: 'ho-00000001', at: T0 }, { lead: 'lead', handOffId: 'ho-00000002', at: T0 + 5 }]);
+  assert.deepEqual(onDisk(file).pending, s.pendingList());
+  const fresh = fu.createFollowUps({ file, now: () => T0 });
+  assert.deepEqual(fresh.pendingList(), s.pendingList(), 'a fresh load reads it back');
+  // a copy: changing it changes nothing
+  fresh.pendingList()[0].lead = 'x';
+  assert.equal(fresh.pendingList()[0].lead, 'lead');
+  // a nudged hand-off is not added
+  s.markNudged('lead', 'ho-00000003');
+  assert.equal(s.addPending('lead', 'ho-00000003'), false);
+  assert.equal(s.pendingList().length, 2);
+  // remove: saves only when something went
+  const mtime = () => fs.statSync(file).mtimeMs;
+  fs.utimesSync(file, new Date(1000), new Date(1000));
+  assert.equal(s.removePending('lead', 'ho-00000099'), false);
+  assert.equal(mtime(), 1000, 'nothing removed, nothing written');
+  assert.equal(s.removePending('lead', 'ho-00000001'), true);
+  assert.deepEqual(onDisk(file).pending.map((p) => p.handOffId), ['ho-00000002']);
+  // the cap: the newest 50
+  for (let i = 0; i < 60; i++) s.addPending('lead', `ho-${String(100 + i).padStart(8, '0')}`);
+  const list = s.pendingList();
+  assert.equal(list.length, 50);
+  assert.equal(list.at(-1).handOffId, 'ho-00000159');
+  assert.equal(list[0].handOffId, 'ho-00000110');
+  assert.equal(onDisk(file).pending.length, 50);
+});
+
+test('pending store: a malformed or missing pending loads as [] with no loadError; bad entries are dropped', () => {
+  const { file } = store();
+  const write = (o) => fs.writeFileSync(file, JSON.stringify(o));
+  write({ version: 1, lists: {} });
+  let s = fu.createFollowUps({ file, now: () => T0 });
+  assert.deepEqual(s.pendingList(), []);
+  assert.equal(s.loadError, null);
+  for (const bad of ['nope', 7, { a: 1 }, null]) {
+    write({ version: 1, lists: {}, pending: bad });
+    s = fu.createFollowUps({ file, now: () => T0 });
+    assert.deepEqual(s.pendingList(), []);
+    assert.equal(s.loadError, null);
+  }
+  write({ version: 1, lists: {}, pending: [
+    { lead: 'a', handOffId: 'ho-00000001', at: 5 }, { lead: 'a', handOffId: 'ho-00000001', at: 6 }, null, 'x', { lead: 'a', handOffId: 'ho-00000002' },
+    { lead: '', handOffId: 'ho-00000003', at: 5 }, { lead: 'a', handOffId: 4, at: 5 }, { lead: 'b', handOffId: 'ho-00000004', at: 'later' }, { lead: 'b', handOffId: 'ho-00000005', at: 9 },
+  ] });
+  s = fu.createFollowUps({ file, now: () => T0 });
+  assert.equal(s.loadError, null);
+  assert.deepEqual(s.pendingList(), [{ lead: 'a', handOffId: 'ho-00000001', at: 5 }, { lead: 'b', handOffId: 'ho-00000005', at: 9 }]);
+  // saving an old file (no pending) keeps working and writes the field
+  write({ version: 1, lists: { a: { items: [], nudged: [], days: {} } } });
+  s = fu.createFollowUps({ file, now: () => T0 });
+  s.addPending('a', 'ho-00000007');
+  assert.equal(onDisk(file).pending.length, 1);
+  assert.ok(onDisk(file).lists.a);
+});
+
+// ── the reminder survives a restart: the wiring in sdk-chat ──────────────────────────────────────────
+let hoSeq = 0x90000000;
+function reportRig(opts) {
+  const rig = reminderRig(opts);
+  const mkHo = (extra = {}, reportState = 'delivered') => {
+    const id = `ho-${(hoSeq++).toString(16)}`;
+    runner.items.set(id, { id, caller: rig.lead, target: 'zz_worker', topic: 'Docs', state: 'done', turns: 1, notes: [], report: { kind: 'finished', state: reportState }, ...extra });
+    return id;
+  };
+  const pend = () => rig.st.pendingList().filter((p) => p.lead === rig.lead);
+  return { ...rig, mkHo, pend };
+}
+const restart = () => X.followUpStore()._reload();
+const immediate = (waits = []) => (fn, ms) => { waits.push(ms); setTimeout(fn, 0); };
+
+test('restart: an admitted report turn leaves a pending entry (with the list empty too); a normal end fires the reminder and clears it', async () => {
+  const rig = reportRig({ items: [] });
+  const id = rig.mkHo();
+  let done;
+  const turns = [];
+  setTestStreamer(async ({ agent, res, message }) => {
+    turns.push({ agent, message });
+    res.writeHead(200, {});
+    if (/^\[Hand-off finished\]/.test(message)) await new Promise((r) => { done = r; });
+    res.write('data: [DONE]\n\n'); res.end();
+  });
+  await X.wakeAgent(rig.lead, '[Hand-off finished] "Docs"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: id });
+  await flush();
+  assert.deepEqual(rig.pend().map((p) => p.handOffId), [id], 'owed while the report turn runs, though the list was empty then');
+  assert.ok(Math.abs(rig.pend()[0].at - Date.now()) < 60000);
+  rig.st.add(rig.lead, { text: 'Added during the report turn' });
+  done(); await flush(); await flush();
+  assert.equal(turns.length, 2, 'the reminder came');
+  assert.deepEqual(rig.pend(), [], 'cleared');
+  assert.equal(rig.st.wasNudged(rig.lead, id), true);
+  setTestStreamer(null);
+});
+
+test('restart: an errored or refused report turn clears the entry and starts no reminder; a refused wake never adds one', async () => {
+  const rig = reportRig();
+  // the turn is admitted, then the stream fails
+  const id = rig.mkHo();
+  let fail;
+  const turns = [];
+  setTestStreamer(async ({ agent, res, message }) => {
+    turns.push({ agent, message });
+    res.writeHead(200, {});
+    await new Promise((r) => { fail = r; });
+    throw new Error('boom');
+  });
+  const oldErr = console.error; console.error = () => {};
+  try {
+    await X.wakeAgent(rig.lead, '[Hand-off finished] "Docs"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: id });
+    await flush();
+    assert.equal(rig.pend().length, 1);
+    fail(); await flush(); await flush();
+  } finally { console.error = oldErr; }
+  assert.equal(turns.length, 1, 'no reminder');
+  assert.deepEqual(rig.pend(), []);
+  assert.equal(rig.st.wasNudged(rig.lead, id), false);
+  // refused (busy): the wake rejects, no entry
+  const id2 = rig.mkHo();
+  setTestStreamer(async ({ agent, res, message }) => { turns.push({ agent, message }); res.writeHead(409, {}); res.end(JSON.stringify({ error: 'busy' })); });
+  await assert.rejects(X.wakeAgent(rig.lead, '[Hand-off finished] "Docs"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: id2 }));
+  await flush();
+  assert.deepEqual(rig.pend(), []);
+  setTestStreamer(null);
+});
+
+test('restart: with the change off, or for a caller that is not a lead, a report turn adds no entry', async () => {
+  const rig = reportRig();
+  setTestStreamer(async ({ res }) => { res.writeHead(200, {}); res.write('data: [DONE]\n\n'); res.end(); });
+  flag = false;
+  await X.wakeAgent(rig.lead, '[Hand-off finished] "A"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: rig.mkHo() });
+  flag = true;
+  await X.wakeAgent('zz_studio', '[Hand-off finished] "B"', null, { kind: 'hand_off_report', from: 'zz_worker', handOffReport: rig.mkHo({ caller: 'zz_studio' }) });
+  await flush();
+  assert.deepEqual(rig.st.pendingList().filter((p) => p.lead === rig.lead || p.lead === 'zz_studio'), []);
+  setTestStreamer(null);
+});
+
+test('restart: an entry left by a cut-off turn fires exactly one reminder after a restart, is cleared, the day counted; a second pass fires nothing', async () => {
+  const rig = reportRig();
+  const id = rig.mkHo();
+  rig.st.addPending(rig.lead, id);
+  restart();   // the hub came back: the store is read from the file again
+  const st = X.followUpStore();
+  assert.equal(st.pendingList().filter((p) => p.lead === rig.lead).length, 1, 'survived the reload');
+  const before = st.countOn(rig.lead, today(rig.lead));
+  const waits = [];
+  const lines = []; console.log = (...a) => { lines.push(a.join(' ')); };
+  try {
+    await X.resumeFollowUpNudges({ schedule: immediate(waits) }); await flush();
+  } finally { console.log = origLog; }
+  assert.deepEqual(waits, [15000], 'one pass after the default delay');
+  assert.equal(rig.ev.turns.length, 1);
+  assert.equal(rig.ev.turns[0].agent, rig.lead);
+  assert.match(rig.ev.turns[0].message, /^\[Follow-up list: started by the hub/);
+  assert.deepEqual(rig.pend(), []);
+  assert.equal(st.wasNudged(rig.lead, id), true);
+  assert.equal(st.countOn(rig.lead, today(rig.lead)), before + 1);
+  assert.ok(lines.some((l) => /^\[follow-ups\] .*resuming the reminder for/.test(l)));
+  await X.resumeFollowUpNudges({ schedule: immediate() }); await flush();
+  assert.equal(rig.ev.turns.length, 1, 'a second pass fires nothing');
+  setTestStreamer(null);
+});
+
+
+test('restart: an entry for an already-nudged hand-off (crash between markNudged and removePending) is cleared with no turn', async () => {
+  const rig = reportRig();
+  const id = rig.mkHo();
+  rig.st.addPending(rig.lead, id); rig.st.markNudged(rig.lead, id);
+  await X.resumeFollowUpNudges({ schedule: immediate() }); await flush();
+  assert.equal(rig.ev.turns.length, 0);
+  assert.deepEqual(rig.pend(), []);
+  setTestStreamer(null);
+});
+
+test('restart: an entry older than maxAgeMs, or of a hand-off that no longer exists, is cleared with no turn', async () => {
+  const rig = reportRig();
+  const old = rig.mkHo(); const missing = 'ho-90ffffff';
+  rig.st.addPending(rig.lead, old); rig.st.addPending(rig.lead, missing);
+  await new Promise((r) => setTimeout(r, 25));
+  await X.resumeFollowUpNudges({ schedule: immediate(), maxAgeMs: 10 }); await flush();
+  assert.equal(rig.ev.turns.length, 0);
+  assert.deepEqual(rig.pend(), []);
+  // fresh enough, but missing
+  rig.st.addPending(rig.lead, missing);
+  await X.resumeFollowUpNudges({ schedule: immediate() }); await flush();
+  assert.equal(rig.ev.turns.length, 0);
+  assert.deepEqual(rig.pend(), []);
+  assert.equal(rig.st.wasNudged(rig.lead, missing), false);
+  setTestStreamer(null);
+});
+
+test('restart: an undelivered report keeps its entry (the re-delivered report turn will remind), and so does the change being off', async () => {
+  const rig = reportRig();
+  const pending = rig.mkHo({}, 'pending'); const delivering = rig.mkHo({}, 'delivering'); const ok = rig.mkHo();
+  for (const id of [pending, delivering, ok]) rig.st.addPending(rig.lead, id);
+  flag = false;
+  await X.resumeFollowUpNudges({ schedule: immediate() }); await flush();
+  flag = true;
+  assert.equal(rig.ev.turns.length, 0, 'off: no turn');
+  assert.equal(rig.pend().length, 3, 'off: nothing touched');
+  await X.resumeFollowUpNudges({ schedule: immediate() }); await flush();
+  assert.equal(rig.ev.turns.length, 1, 'only the delivered one fires');
+  assert.deepEqual(rig.pend().map((p) => p.handOffId), [pending, delivering], 'the undelivered ones stay');
+  setTestStreamer(null);
+});
+
+test('restart: when the daily cap is reached the entry is cleared with no turn', async () => {
+  const rig = reportRig({ cap: 2 });
+  const day = today(rig.lead);
+  while (rig.st.countOn(rig.lead, day) < 2) rig.st.countDay(rig.lead, day);
+  const id = rig.mkHo(); rig.st.addPending(rig.lead, id);
+  await X.resumeFollowUpNudges({ schedule: immediate() }); await flush();
+  assert.equal(rig.ev.turns.length, 0);
+  assert.deepEqual(rig.pend(), []);
+  assert.equal(rig.st.countOn(rig.lead, day), 2, 'not counted');
+  setTestStreamer(null);
+});
+
+test('restart: a busy lead is retried after retryMs and fires once it is idle; busy on every try, the entry is dropped after `tries`', async () => {
+  let rig = reportRig();
+  let release; const hold = new Promise((r) => { release = r; });
+  rig.ev.hold = hold;
+  await X.startHubTurn(rig.lead, 'working', { origin: { kind: 'task', from: 'hub' } }); await flush();
+  assert.equal(rig.ev.turns.length, 1);
+  const id = rig.mkHo(); rig.st.addPending(rig.lead, id);
+  const waits = [];
+  await X.resumeFollowUpNudges({ delayMs: 7, retryMs: 11, schedule: (fn, ms) => { waits.push(ms); if (waits.length === 3) { rig.ev.hold = null; release(); } setTimeout(fn, waits.length === 3 ? 40 : 0); } });
+  await flush();
+  assert.deepEqual(waits, [7, 11, 11], 'the pass, then two retries (still busy the first time, idle the second)');
+  assert.equal(rig.ev.turns.length, 2, 'the held turn and the reminder');
+  assert.match(rig.ev.turns[1].message, /^\[Follow-up list: started by the hub/);
+  assert.deepEqual(rig.pend(), []);
+  assert.equal(rig.st.wasNudged(rig.lead, id), true);
+  // busy every time
+  rig = reportRig();
+  let release2; rig.ev.hold = new Promise((r) => { release2 = r; });
+  await X.startHubTurn(rig.lead, 'working', { origin: { kind: 'task', from: 'hub' } }); await flush();
+  const id2 = rig.mkHo(); rig.st.addPending(rig.lead, id2);
+  const waits2 = [];
+  const lines = []; console.log = (...a) => { lines.push(a.join(' ')); };
+  try { await X.resumeFollowUpNudges({ tries: 3, retryMs: 5, schedule: immediate(waits2) }); } finally { console.log = origLog; }
+  assert.deepEqual(waits2, [15000, 5, 5], 'three tries: two waits between them');
+  assert.deepEqual(rig.pend(), [], 'dropped');
+  assert.equal(rig.st.wasNudged(rig.lead, id2), false, 'never reminded');
+  assert.equal(rig.ev.turns.length, 1);
+  assert.ok(lines.some((l) => /^\[follow-ups\] .*dropped the pending reminder for .*stayed busy/.test(l)));
+  release2(); await flush();
+  setTestStreamer(null);
+});
+
+test('restart: the wiring pins: the report turn adds the entry at admission and a failed one removes it; followUpNudge clears it in a finally; resume is exported', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  assert.match(src, /admitted = true; if \(handOff\) handOffHook\('started', handOff, null, agentName\); if \(reportRec\) \{ try \{ if \(followUpsOffered\(reportRec\.caller, 0\)\) followUpStore\(\)\.addPending\(reportRec\.caller, reportRec\.id\);/);
+  assert.match(src, /onReply = \(text, ok\) => \{\n\s+if \(ok === true\) followUpNudge\(rec\);\n\s+else \{ try \{ followUpStore\(\)\.removePending\(rec\.caller, rec\.id\);/);
+  assert.match(src, /await followUpNudgeBody\(record\);\n  \} finally \{[\s\S]*?try \{ if \(record && record\.id && record\.caller\) followUpStore\(\)\.removePending\(record\.caller, record\.id\);/);
+  assert.equal(typeof sdkChat.resumeFollowUpNudges, 'function');
+  assert.equal(X.resumeFollowUpNudges, sdkChat.resumeFollowUpNudges);
+});
+
+test('start-up resumes owed reminders right after the hand-off runner starts (server.js), and never stops the start-up', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const runner = src.indexOf("try { require('./lib/sdk-chat').getHandOffRunner().start(); }");
+  const resume = src.indexOf("try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }");
+  assert.ok(runner > 0, 'the hand-off runner start');
+  assert.ok(resume > runner, 'the reminders resume after the runner has re-read its hand-offs');
 });

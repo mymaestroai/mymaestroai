@@ -11,7 +11,7 @@ const records = (() => { const j = JSON.parse(read('templates/settings-records.j
 const row = (opt) => G.p5cByOpt(opt);
 
 const WANT = ['OPT-0439', 'OPT-0509', 'OPT-0930', 'OPT-0931', 'OPT-0933', 'OPT-0934', 'OPT-0935', 'OPT-0936', 'OPT-0937', 'OPT-0938', 'OPT-0943', 'OPT-0945', 'OPT-0946',
-  'OPT-0948', 'OPT-0949', 'OPT-0950', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0955', 'OPT-0956', 'OPT-0957', 'OPT-0958', 'OPT-0959', 'OPT-0960', 'OPT-0961', 'OPT-0962', 'OPT-0963'];
+  'OPT-0948', 'OPT-0949', 'OPT-0950', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0955', 'OPT-0956', 'OPT-0957', 'OPT-0958', 'OPT-0959', 'OPT-0960', 'OPT-0961', 'OPT-0962', 'OPT-0963', 'OPT-1098'];
 
 test('every row has a record: same name, same stored key, a unique element id', () => {
   assert.deepStrictEqual(G.P5C.map((r) => r.opt).sort(), WANT.slice().sort(), 'the rows of the spec (OPT-0932 local address is ignored by the hub; OPT-1095 and the env rows are A2b)');
@@ -35,6 +35,8 @@ test('where each row lives: the group the spec names, the rest in Upkeep > More 
   assert.strictEqual(home('OPT-0949'), 'upkeep'); assert.strictEqual(home('OPT-0950'), 'upkeep');
   assert.strictEqual(home('OPT-0958'), 'safety+more'); assert.strictEqual(home('OPT-0959'), 'safety+more');
   assert.strictEqual(home('OPT-0961'), 'tools+more'); assert.strictEqual(home('OPT-0962'), 'tools+more');
+  // the lead's follow-up reminders sit with the lead and its workers (the record's home: Agents and teams > More)
+  assert.strictEqual(home('OPT-1098'), 'agents+more');
   // the approval wait and the box sizes sit with the boxes and approvals in People and safety (their records' home)
   for (const o of ['OPT-0439', 'OPT-0955', 'OPT-0956', 'OPT-0957']) assert.strictEqual(home(o), 'safety+more', o);
   for (const o of ['OPT-0509', 'OPT-0930', 'OPT-0943', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0960', 'OPT-0963']) assert.strictEqual(home(o), 'expert', o);
@@ -46,7 +48,7 @@ test('where each row lives: the group the spec names, the rest in Upkeep > More 
 test('a bad value is refused with the row name, the default (empty) is accepted, a good value is kept', () => {
   const bad = {
     'OPT-0439': '0', 'OPT-0509': '-1', 'OPT-0943': '1.5', 'OPT-0951': 'many', 'OPT-0952': '5000', 'OPT-0953': '70000', 'OPT-0954': '1', 'OPT-0955': 'lots',
-    'OPT-0956': '0', 'OPT-0957': '0', 'OPT-0945': '101', 'OPT-0950': '1',
+    'OPT-0956': '0', 'OPT-0957': '0', 'OPT-0945': '101', 'OPT-0950': '1', 'OPT-1098': '51',
     'OPT-0931': 'not an address', 'OPT-0933': 'ftp://example.com', 'OPT-0938': 'https://sam:pw@example.com/v1',
     'OPT-0948': 'huge', 'OPT-0949': 'sometimes', 'OPT-0961': 'bing', 'OPT-0958': 'a b', 'OPT-0959': 'not a list',
     'OPT-0946': { fable: 'gpt-4' }, 'OPT-0962': { google: { fast: 'bad name!' } }, 'OPT-0963': { enabled: true, ttl: '2h' },
