@@ -1105,7 +1105,8 @@
   .handoff-cards .ho-next { white-space: nowrap; overflow-wrap: normal; }
   .handoff-cards .ho-chev { flex: none; width: 7px; height: 7px; border-right: 2px solid var(--text-dim); border-bottom: 2px solid var(--text-dim); transform: rotate(45deg); margin-top: -3px; transition: transform .15s; }
   .handoff-cards .ho-strip[aria-expanded="true"] .ho-chev { transform: rotate(-135deg); margin-top: 3px; }
-  .handoff-cards .ho-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; }   /* grows up from a header that stays put: it stops growing and scrolls inside, keyboard open too */
+  .handoff-cards .ho-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; max-height: 40dvh; min-height: min(96px, 30dvh); overflow-y: auto; overscroll-behavior: contain; }
+  .handoff-cards:has(.ho-list:not([hidden])) { flex-shrink: 0; }   /* an open list keeps at least one whole row; the chat above gives way, not the list */   /* grows up from a header that stays put: it stops growing and scrolls inside, keyboard open too */
   .handoff-cards .ho-list[hidden] { display: none; }
   .handoff-cards .ho-list .ho-card:not(.ho-ended) { padding: 6px 10px; }
   .handoff-cards .ho-strip.ho-flash { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--bg-input)); }
