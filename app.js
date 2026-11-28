@@ -8,6 +8,7 @@
     // The password-check endpoints answer 401 for a wrong password, so they keep their own error handling.
     (function installSessionGuard() {
       const nativeFetch = window.fetch.bind(window);
+      window.hubPlainFetch = nativeFetch;   // the restart's kept messages (hubSendKept): a 401 there keeps the message and must not leave the page
       const keepsOwn401 = (p) => p === '/api/auth/totp/disable' || p === '/api/auth/password' || p === '/api/auth/login' || p.startsWith('/api/wallet/');   // wallet owner checks answer 401 for a wrong keystore passphrase
       let redirecting = false;
       window.fetch = async function (input, init) {
@@ -13625,30 +13626,119 @@
       if (hubUpdatePoll) { clearInterval(hubUpdatePoll); hubUpdatePoll = null; }
       if (hubUpdateHideTimer) { clearTimeout(hubUpdateHideTimer); hubUpdateHideTimer = null; }
       if (hubUpdateBarEl) { hubUpdateBarEl.remove(); hubUpdateBarEl = null; }
+      hubRestarting = false;
     }
+    // ── A message sent while the restart is decided ──
+    // The hub answers 202 { held: true } itself (shown as sent, with a notice). A send that fails at network level (or 502/503/504) while the
+    // bar shows the restarting state is kept here, in memory only (never across a reload), and goes again with the SAME client_id when
+    // the page sees the new boot id: its own small sender (hubSendKept), one at a time and in order per agent, by the agent it was
+    // written to (a chat closed meanwhile still sends). It leaves the list only when the hub acknowledged it (202 held, or on the
+    // stream: already_sent, replaced, or the turn's first data, qomScan's "started") or refused it for good (signed in as someone else,
+    // a 403 or another 4xx); a lost connection, a 5xx, a 429, a busy 409, a stream that ends before one of those (only 'queued', or
+    // nothing) and a 401 (the sign-in ran out: one notice, the person may sign in again in another tab) try again after 2 s, 4 s,
+    // 8 s ... (at most 30 s). While anything is kept, hubDraftExists() holds the automatic reload.
+    const HUB_HELD_WORDS = 'Your Maestro is restarting for an update. Your message will be sent as soon as it is back.';
+    const HUB_KEPT_FOREIGN_WORDS = 'This message was not sent: a different account is signed in now.';
+    const HUB_KEPT_SIGNIN_WORDS = 'Your Maestro is back, but you need to sign in again to send your message.';
+    let hubRestarting = false;   // the bar shows the restarting state
+    const hubKept = [];          // { chatId, agent, message, images, userEl, ts, client_id, user }
+    const hubKeptSending = new Set();   // agents whose kept messages are going out now
+    function hubKeepSend(item) { item.user = qomUser(); hubKept.push(item); }   // who wrote it, captured now (expect_user): never whoever is signed in at resend time
+    function hubResendKept() { for (const k of hubKept.slice()) hubKeptPump(k.agent); }
+    function hubKeptWait(ms) { return new Promise(r => setTimeout(r, ms)); }
+    async function hubKeptPump(agent) {
+      if (hubKeptSending.has(agent)) return;   // that agent's messages are already going out, in order
+      hubKeptSending.add(agent);
+      try {
+        for (;;) {
+          const k = hubKept.find(x => x.agent === agent);
+          if (!k) return;
+          const out = await hubSendKept(k);
+          if (out.result === 'retry') {
+            if (out.words && !k.said) { k.said = true; hubKeptNotice(k, out.words); }   // (the sign-in notice: once per message)
+            k.fails = (k.fails || 0) + 1; await hubKeptWait(Math.min(30000, 2000 * 2 ** (k.fails - 1))); continue;
+          }
+          const i = hubKept.indexOf(k);
+          if (i >= 0) hubKept.splice(i, 1);   // acknowledged (or refused for good): only now does it leave the list
+          if (out.result === 'dropped') { hubKeptNotice(k, out.words); continue; }
+          hubKeptShown(k);
+          if (out.rest) await out.rest;   // its turn runs on this request: the next one of this agent goes after it
+        }
+      } finally { hubKeptSending.delete(agent); }
+    }
+    // One kept message to the hub: { result: 'acked' | 'dropped' | 'retry', words?, rest? } (rest: the turn's stream, read to its end).
+    async function hubSendKept(k) {
+      const fetch = window.hubPlainFetch || globalThis.fetch;   // not the session guard's: a 401 keeps the message here, the page stays
+      let resp;
+      try {
+        resp = await fetch('/api/chat/stream', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', ...zoneHeader() },
+          body: JSON.stringify({ agent: k.agent, message: k.message, images: k.images || [], client_id: k.client_id, ...(k.user !== null && k.user !== undefined ? { expect_user: String(k.user) } : {}), queue_behind_consult: true }),
+        });
+      } catch (e) { return { result: 'retry' }; }   // no answer: the hub is not back yet
+      return hubKeptAnswer(resp);
+    }
+    async function hubKeptAnswer(resp) {
+      const foreign = (t) => /signed in as someone else/i.test(String(t || ''));
+      const signIn = { result: 'retry', words: HUB_KEPT_SIGNIN_WORDS };   // 401: the sign-in ran out; kept (the person may sign in again in another tab)
+      if (resp.status === 202) { try { await resp.json(); } catch (e) { /* held all the same */ } return { result: 'acked' }; }
+      if (resp.status === 401) return signIn;
+      if (resp.status === 409) { let j = null; try { j = await resp.json(); } catch (e) { /* busy */ } return j && foreign(j.error) ? { result: 'dropped', words: HUB_KEPT_FOREIGN_WORDS } : { result: 'retry' }; }
+      if (resp.status >= 500 || resp.status === 429) return { result: 'retry' };   // not back yet, or too many at once
+      if (!resp.ok) { let j = null; try { j = await resp.json(); } catch (e) { /* no words */ } return { result: 'dropped', words: `This message was not sent: ${(j && j.error) || `HTTP ${resp.status}`}` }; }
+      if (!resp.body || typeof resp.body.getReader !== 'function') return { result: 'retry' };   // nothing says it was taken: the same client_id again (already_sent if it was)
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      const stop = () => { try { reader.cancel(); } catch (e) { /* gone */ } };
+      let buf = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (!done) buf += dec.decode(value, { stream: true });
+          const scan = qomScan(done ? `${buf}${dec.decode()}\n` : buf);   // at the end: a last line without its newline counts too
+          buf = scan.rest;
+          for (const ev of scan.events) {
+            if (ev.type === 'already_sent' || ev.type === 'replaced') { stop(); return { result: 'acked' }; }
+            if (ev.type !== 'error') continue;   // queued (waits behind a consultation; the request stays open), takeover_failed: not taken yet
+            if (foreign(ev.error)) { stop(); return { result: 'dropped', words: HUB_KEPT_FOREIGN_WORDS }; }
+            const st = Number(ev.status);
+            if (st === 401) { stop(); return signIn; }
+            if (st >= 400 && st < 500 && st !== 409 && st !== 429 && !ev.retry) { stop(); return { result: 'dropped', words: `This message was not sent: ${ev.error || `HTTP ${st}`}` }; }
+            stop(); return { result: 'retry' };
+          }
+          if (scan.started) return { result: 'acked', rest: done ? Promise.resolve() : (async () => { try { for (;;) { if ((await reader.read()).done) return; } } catch (e) { /* the turn goes on at the hub */ } })() };   // the turn's first data: it began; read (and drop) the rest, the chat shows it the usual way
+          if (done) return { result: 'retry' };   // the stream ended before any of those (only 'queued', or nothing): not acknowledged, the same client_id goes again
+        }
+      } catch (e) { return { result: 'retry' }; }   // lost before the turn began: the same client_id goes again (already_sent if it had run)
+    }
+    function hubKeptChat(k) { const chat = findSoloChat(k.agent); return chat && document.getElementById(`messages-${chat.id}`) ? chat : null; }
+    function hubKeptNotice(k, words) { try { const chat = hubKeptChat(k); if (chat) appendSystemNotice(chat.id, words, 'warning'); else hubToast(words); } catch (e) { /* nothing to show it in */ } }
+    function hubKeptShown(k) { try { if (hubKeptChat(k)) reattachIfIdle(k.agent, new Date(k.ts).toISOString()); } catch (e) { /* the reply shows the usual way */ } }   // on screen: follow the running turn
     function hubUpdateWaitForBoot() {
       if (hubUpdatePoll) return;
       let before = window.__hubBoot || null, sawDown = false;
       const startedAt = Date.now();
       if (!before) fetch('/api/health', { credentials: 'include', cache: 'no-store' }).then(r => r.json()).then(h => { if (!before && !sawDown && h && h.bootId) before = h.bootId; }).catch(() => {});
       hubUpdatePoll = setInterval(async () => {
-        if (Date.now() - startedAt > 180000) { hubUpdateHide(); return; }   // it never came back: the existing reconnect and the Restart button's messages take over
+        if (Date.now() - startedAt > 180000) { hubUpdateHide(); hubResendKept(); return; }   // it never came back: the existing reconnect and the Restart button's messages take over (kept messages try again; a failure retries on its own)
         try {
           const r = await fetch('/api/health', { credentials: 'include', cache: 'no-store' });
           if (!r.ok) { sawDown = true; return; }
           const h = await r.json();
-          if (before ? (h.bootId && h.bootId !== before) : (sawDown && h.bootId)) hubUpdateHide();   // a new process answers; the old one answering is not a restart
+          if (before ? (h.bootId && h.bootId !== before) : (sawDown && h.bootId)) { hubUpdateHide(); hubResendKept(); }   // a new process answers; the old one answering is not a restart
         } catch { sawDown = true; }
       }, 3000);
     }
     function hubUpdateOnEvent(ev) {
       if (!ev) return;
       if (ev.phase === 'updating') { hubUpdateShow(ev.what === 'codex' ? HUB_UPDATE_WORDS.codex : HUB_UPDATE_WORDS.claude); }
-      else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
+      else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
       else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
     }
     // A draft in any message box: the page is not reloaded under it.
-    function hubDraftExists() { return Array.from(document.querySelectorAll('textarea[id^="input-"]')).some(t => String(t.value || '').trim()); }
+    function hubDraftExists() { return hubKept.length > 0 || Array.from(document.querySelectorAll('textarea[id^="input-"]')).some(t => String(t.value || '').trim()); }   // (a kept message counts too: a reload would lose it)
 
     let hubEventSource = null;
     let hubLastEventAt = 0;          // when the last event of any kind (the hub's 15 s ping included) arrived
@@ -14100,11 +14190,14 @@
       if (!chat || chat.isGroup) return;
       if (!confirm(`Start a new session for ${chat.agent}? This clears the agent's conversation history.`)) return;
       // Clear server-side session mapping
+      let refused = null;   // the hub said no (a reply is still being recorded): nothing is cleared here either
       try {
-        await fetch(`/api/session/${encodeURIComponent(chat.agent)}`, { method: 'DELETE', credentials: 'include' });
+        const r = await fetch(`/api/session/${encodeURIComponent(chat.agent)}`, { method: 'DELETE', credentials: 'include' });
+        if (r && r.status === 409) { let j = null; try { j = await r.json(); } catch { /* the words below */ } refused = (j && typeof j.error === 'string' && j.error) || 'New Session did not go through. Try again in a few seconds.'; }
       } catch (e) {
         console.log('Failed to clear session:', e.message);
       }
+      if (refused) { appendSystemNotice(chatId, refused, 'warning'); return; }
       // Reset local state
       chat.sessionId = null;
       chat.resumed = false;
@@ -15613,6 +15706,22 @@
       chat.lastMsgId = msgId;
       try { window.FeatureCard && FeatureCard.messageArrived(document.getElementById(`messages-${chatId}`), { own: true }); } catch { /* cosmetic */ }   // a live send: the person's message and the reply bubble just landed
       const sentAt = Date.now();   // after a lost connection, only history the hub saved since then can be this message
+      const sendClientId = qomNewId();   // this send's id: a send kept for the restart goes again with the same one
+      let fetchAnswered = false;
+      // While the bar shows the restarting state, a send that did not get an answer is kept (in memory) and goes again after the restart.
+      const holdForRestart = () => {
+        dropLiveReply(msgId);
+        document.getElementById(msgId)?.remove();
+        stopToolTracker(chatId);
+        hubKeepSend({ chatId, agent: chat.agent, message: content, images: [...imagesToSend], userEl: userMsgEl, ts: Date.now(), client_id: sendClientId });
+        appendSystemNotice(chatId, HUB_HELD_WORDS);
+        setStatus(chatId, 'idle');
+        setAgentStatus(chat.agent, '');
+        delete chat.lastMsgId;
+        chat.controller = null;
+        notify(null);
+      };
+      const canHold = () => hubRestarting && !qomTurn && !voiceSend;   // (a call never resends)
 
       try {
         // Send only the raw user message — server manages conversation history
@@ -15624,12 +15733,14 @@
           body: JSON.stringify({
             ...(typeof simpleOn === 'function' && simpleOn() ? simpleEffortBody(window.hubSimple, chat.agent, effortSupported(chatModelOf(chat)) && !chat.autoModel) : {}),   // Simple: this chat's reasoning level
             agent: chat.agent,
+            client_id: sendClientId,
             message: content,
             images: imagesToSend,
             ...(voiceSend ? { voice: true } : {}),
             ...(voiceSend && typeof voiceFacePackBody === 'function' ? voiceFacePackBody() : {})   // only while a character with reactions is on screen
           })
         });
+        fetchAnswered = true;
 
         if (response.status === 409) {
           // Agent busy: nothing was sent. Deliver the text into the running turn instead of bouncing it
@@ -15674,6 +15785,23 @@
           if (response.status < 500) voiceLinkAlive(owner);
           chat.onStreamData = () => voiceLinkAlive(owner);
         } else chat.onStreamData = null;
+        if (response.status === 202 && !qomTurn) {
+          // The hub is restarting for an update and holds the message itself (delivered after the restart): it stays shown as sent, no error,
+          // nothing back in the box, and no stream to read.
+          let held = null;
+          try { held = await response.json(); } catch { /* the words below */ }
+          dropLiveReply(msgId);
+          document.getElementById(msgId)?.remove();
+          stopToolTracker(chatId);
+          appendSystemNotice(chatId, (held && typeof held.words === 'string' && held.words) || HUB_HELD_WORDS);
+          setStatus(chatId, 'idle');
+          setAgentStatus(chat.agent, '');
+          delete chat.lastMsgId;
+          chat.controller = null;
+          notify(null);
+          return;
+        }
+        if (!response.ok && [502, 503, 504].includes(response.status) && canHold()) { holdForRestart(); return; }
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);   // not the hub's busy refusal (409, handled above): a proxy's 502/503/504 or a restarting hub may still have taken the message, so delivery is uncertain and a call never resends it
         }
@@ -15728,6 +15856,9 @@
             setStatus(chatId, 'idle');
           }
           delete chat.lastMsgId;
+        } else if (!fetchAnswered && canHold()) {
+          holdForRestart();   // the request itself failed while the hub restarts: kept, sent again after the restart
+          return;
         } else {
           const existing = partialReplyText(msgId);   // the reply's own text, never the panels' (reasoning, tools)
           dropLiveReply(msgId);

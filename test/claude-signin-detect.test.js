@@ -152,6 +152,7 @@ function sdkRun({ messages, throwMessage }) {
     sendSSE: (res, ev) => { events.push(ev); return true; },
     sendSSEDone() {}, sendSSEHeartbeat() {}, safeEnd(res) { res.writableEnded = true; },
     appendConversationLog: (agent, role, text, overwrite, meta) => { logs.push({ agent, role, text, meta }); return true; },
+    withDeliveredHeld: (meta) => meta,   // no held items carried in these turns: the save metadata passes through unchanged
     writeAutoMemory: async () => {}, autoDistill: async () => {},
     guardedSave: (a, fn) => { try { fn(); } catch {} },
     setInterval: () => 1, clearInterval() {}, setTimeout: (cb) => { try { cb(); } catch {} return 1; }, clearTimeout() {},
@@ -179,6 +180,7 @@ function sdkRun({ messages, throwMessage }) {
     drainInterjections: () => [], interjectionQueues: new Map(),
     getAgentSessionId: () => null, setAgentSessionId() {},
     sdkInterject: { ...L('sdk-interject'), takeUndelivered: () => [], stashUndelivered() {} },
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // no carried items: nothing to settle
     contextWindow: L('context-window'),
     compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },
     handsForTurn: async () => ({ mode: 'client', withheld: false, agent: null }),

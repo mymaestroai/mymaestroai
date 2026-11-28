@@ -129,7 +129,7 @@ test('CSS: the bar is at the top, uses the theme variables, in every page', () =
   for (const f of ['index.html', 'mobile.html', 'welcome.html']) {
     const m = read(f).match(/#hub-update-bar \{([^}]*)\}/);
     assert.ok(m, `${f} has the bar's CSS`);
-    assert.match(m[1], /position: fixed; top: (0|var\(--sat\)|env\(safe-area-inset-top)/);
+    assert.match(m[1], /position: fixed; top: (0|var\(--sat\)|var\(--banner-h, 0px\)|env\(safe-area-inset-top)/);   // (index.html: under the fixed notice stack; mobile.html: var(--sat), moved under the review banner by hubUpdatePlace)
     assert.match(m[1], /background: var\(--bg-card\)/);
     assert.match(m[1], /color: var\(--text\)/);
     assert.doesNotMatch(m[1], /bottom:/, 'never near the message box');

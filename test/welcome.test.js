@@ -90,7 +90,7 @@ test('the Claude check reads the client\'s own answer: signed out, limit, missin
   const w = createWelcome({ dataDir: tmp(), env: {}, settings: fakeSettings(), claudeAuth: noClaude });
   assert.strictEqual(w.classifyClaude('Invalid API key · Please run /login').state, 'signed-out');
   assert.strictEqual(w.classifyClaude('Claude AI usage limit reached|1760000000').state, 'limit');
-  assert.strictEqual(w.classifyClaude('spawn claude ENOENT').state, 'missing');
+  assert.strictEqual(w.classifyClaude('spawn claude ENOENT').state, 'broken', 'found on this computer but could not start: broken (it was missing before)');
   assert.strictEqual(w.classifyClaude('getaddrinfo ENOTFOUND api.anthropic.com').state, 'network');
   let seen = null;
   const sdkOk = { loadSdk: async () => ({ query: ({ options }) => { seen = options; return (async function* () { yield { type: 'result', is_error: false, result: 'OK' }; })(); } }), cliOptions: () => ({}) };
@@ -255,13 +255,13 @@ test('ChatGPT check: each way it can fail says what to do, and none counts as co
     [{ loginStatus: async () => ({ installed: false, loggedIn: false }) }, 'missing', /not on this computer/],
     [{ loginStatus: async () => ({ installed: true, loggedIn: false, detail: 'Not logged in' }) }, 'signed-out', /not signed in/],
     [{ loginStatus: async () => ({ installed: true, loggedIn: true, mode: 'apikey', detail: 'Logged in using an API key' }) }, 'api-key', /API key, not your ChatGPT/],
-    [{ discoverModels: async () => [] }, 'no-models', /lists no models/],
+    [{ discoverModels: async () => [] }, 'no-models', /ChatGPT is signed in but isn't ready yet/],
     [{ askOneWord: async () => ({ ok: false, timedOut: true, error: 'timed out' }) }, 'timeout', /too long/],
     [{ askOneWord: async () => ({ ok: false, error: 'You have hit your usage limit' }) }, 'limit', /usage limit is reached/],
     [{ askOneWord: async () => ({ ok: false, error: '401 Unauthorized: refresh token expired' }) }, 'signed-out', /stopped working/],
     [{ askOneWord: async () => ({ ok: false, error: 'stream disconnected before completion' }) }, 'network', /internet connection/],
     [{ askOneWord: async () => ({ ok: false, error: 'something odd' }) }, 'error', /answered with an error/],
-    [{ discoverModels: async () => { throw new Error('spawn codex ENOENT'); } }, 'missing', /could not start/],
+    [{ discoverModels: async () => { throw new Error('spawn codex ENOENT'); } }, 'broken', /ChatGPT isn't working on this computer yet\. Press the blue Sign in with ChatGPT button to fix it\./],
   ];
   for (const [over, state, says] of cases) {
     const { w, s } = chatgptWelcome(fakeCodex(over));

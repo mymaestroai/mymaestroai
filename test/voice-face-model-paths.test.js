@@ -247,6 +247,7 @@ function gatewayRun({ calls, options, abortAfterFirstCall, model, extra }) {
     accumulateToolCallDelta: L('tool-call-deltas').accumulateToolCallDelta,
     activityMeta: (agent, text, extra) => extra, history: [], interjectionQueues: new Map(), drainInterjections: () => [],
     sdkInterject: { takeUndelivered: () => [], formatCarried: () => '', carriedImages: () => [], stashUndelivered() {} },   // no carried interjections in this sandbox
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // ...so nothing to settle
     MAX_TOOL_TURNS: 12, MAX_TRUNCATION_RESUMES: 3, MAX_LENGTH_CONTINUATIONS: 3, REASON_FLUSH_MS: 250,
     pendingToolConfirms: new Map(), isStoppedResult: () => false, raceStop: (p) => p,
     chatCompletionStream: async (messages, opts) => {
@@ -570,6 +571,7 @@ function sdkRun({ messages, options, throwAfter, abortAt }) {
     drainInterjections: () => [], interjectionQueues: new Map(),
     getAgentSessionId: () => null, setAgentSessionId() {},
     sdkInterject: { ...L('sdk-interject'), takeUndelivered: () => [], stashUndelivered() {} },   // the stash lives on disk: faked
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // no carried items: nothing to settle
     contextWindow: L('context-window'),
     compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },
     handsForTurn: async () => ({ mode: 'client', withheld: false, agent: null }),
@@ -779,6 +781,7 @@ function codexRun({ transport, items, options, throwAfter, abortAt, status, laun
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '', localTimeTag: () => '[time]' },
     handsForTurn: async () => ({ mode: 'client', withheld: false, agent: null }),
     sdkInterject: { ...L('sdk-interject'), takeUndelivered: () => [], stashUndelivered() {}, formatCarried: () => '' },
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // no carried items: nothing to settle
     drainInterjections: () => [], requeueInterjections() {}, ownerOfAgent: async () => null, adminIdSet: () => new Set(),
     providerPacing: L('provider-pacing'), errorHelp: L('error-help'),
     reasoningForSave: () => undefined, showReasoning: () => false, sendReasoning() {},
