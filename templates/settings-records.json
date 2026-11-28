@@ -1,5 +1,5 @@
 {
-  "version": "503ecf556ef3eacfbe3a4d857c88867d742282dd",
+  "version": "d1bac60f80731f5f65001b8da6c56b52ca3fe94f",
   "records": [
     {
       "id": "OPT-0001",
@@ -14107,9 +14107,9 @@
     {
       "id": "OPT-0450",
       "kind": "setting",
-      "name": "Pre-scan",
+      "name": "Quick first look",
       "labels": [
-        "🔬 Pre-scan"
+        "🔬 Quick first look"
       ],
       "what": "Before each message, a quick extra step picks only the tools the agent needs for it. This can make answers cheaper and more focused.",
       "when": "Try it if you have many tools connected and agents seem to pick the wrong ones.",
@@ -14145,7 +14145,7 @@
       "kind": "setting",
       "name": "Load tools on demand",
       "labels": [
-        "⚡ Lazy Tools"
+        "⚡ Load tools on demand"
       ],
       "what": "Sends only the basic tools with each message and loads others when the agent asks for them. This keeps each message smaller.",
       "when": "Leave it on to save plan or money. Turn it off if an agent often fails to find a tool it needs.",
@@ -14181,7 +14181,7 @@
       "kind": "setting",
       "name": "Claude's built-in helpers",
       "labels": [
-        "SDK workers"
+        "Claude's built-in helpers"
       ],
       "what": "Chooses how agents hand work to helpers. Fallback uses your own agents first and Claude's built-in helpers only if needed. Allow lets both compete. Off removes the built-in helpers.",
       "when": "Leave Fallback so work goes to agents you can see and manage. Use Off if you never want built-in helpers.",
@@ -14245,7 +14245,7 @@
       "kind": "setting",
       "name": "Shorter answers",
       "labels": [
-        "🦴 Terse"
+        "🦴 Shorter answers"
       ],
       "what": "Makes every agent answer in as few words as possible, with no filler or pleasantries. It applies to the whole Maestro.",
       "when": "Turn it on if you only want the facts. Turn it off for fuller, friendlier answers.",

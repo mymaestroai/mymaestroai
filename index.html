@@ -1027,7 +1027,7 @@
     .sc-chip { font-size: 0.75rem; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); white-space: nowrap; }
     .sc-ok { color: var(--status-ok); border-color: var(--status-ok); } .sc-bad { color: var(--status-hot); border-color: var(--status-hot); } .sc-idle { color: var(--text-dim); }
     .sc-note, .sc-fail, .sc-h { margin: 2px 0 0 4px; overflow-wrap: anywhere; } .sc-fail { color: var(--status-hot); }
-    .sc-last { color: var(--text); margin-bottom: 4px; overflow-wrap: anywhere; }
+    .sc-last { color: var(--text); margin-bottom: 4px; overflow-wrap: anywhere; } .sc-last.sc-none { color: var(--text-dim); }
     .sc-hist { margin-top: 6px; } .sc-hist > summary { cursor: pointer; color: var(--text-dim); }
     .sc-kinds { flex-wrap: wrap; } .sc-kind { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
     /* the kinds are plain labels, not the row's right-aligned 100 px label; on a phone a row wraps and its field shrinks */
@@ -4063,16 +4063,16 @@
   <!-- Tuning controls (Settings → Agents → Tuning): app.js wires them at load and stTuningMount moves this block into the
        Settings dialog each time it opens; each control saves at once (data-no-dirty: never an unsaved change). -->
   <div id="st-tuning-body" data-no-dirty hidden>
-    <div class="st-row"><label for="prescan-toggle" id="prescan-label">🔬 Pre-scan</label><input type="checkbox" id="prescan-toggle"></div>
-    <div class="st-hint">Classify each prompt first and send only the relevant tools (adds about half a second).</div>
-    <div class="st-row"><label for="lazy-tools-toggle" id="lazy-tools-label">⚡ Lazy Tools</label><input type="checkbox" id="lazy-tools-toggle" checked></div>
-    <div class="st-hint">Send only core tools at first; the model loads more on demand. Much smaller context.</div>
-    <div class="st-row"><label for="sdk-workers-select">&#x1F9D1;&#x200D;&#x1F91D;&#x200D;&#x1F9D1; SDK workers</label><select id="sdk-workers-select"><option value="fallback">Fallback</option><option value="allow">Allow</option><option value="off">Off</option></select></div>
-    <div class="st-hint">How agents delegate. Fallback: your Maestro's agents first, SDK sub-workers only if needed. Off: no SDK sub-workers.</div>
+    <div class="st-row"><label for="prescan-toggle" id="prescan-label">🔬 Quick first look</label><input type="checkbox" id="prescan-toggle"></div>
+    <div class="st-hint">Looks at each message first and gives the agent only the tools it needs for it (adds about half a second).</div>
+    <div class="st-row"><label for="lazy-tools-toggle" id="lazy-tools-label">⚡ Load tools on demand</label><input type="checkbox" id="lazy-tools-toggle" checked></div>
+    <div class="st-hint">Agents start with a few core tools and load more when they need them, so each message is much smaller.</div>
+    <div class="st-row"><label for="sdk-workers-select">&#x1F9D1;&#x200D;&#x1F91D;&#x200D;&#x1F9D1; Claude's built-in helpers</label><select id="sdk-workers-select"><option value="fallback">Fallback</option><option value="allow">Allow</option><option value="off">Off</option></select></div>
+    <div class="st-hint">How Claude agents hand work to helpers. Fallback: your Maestro's agents first, Claude's built-in helpers only when those can't do the job. Allow: either, freely. Off: never Claude's built-in helpers.</div>
     <div class="st-row"><label for="team-guidance-select">Team guidance</label><select id="team-guidance-select"><option value="full">Full</option><option value="light">Light</option><option value="off">Off</option></select></div>
     <div class="st-hint">How agents are told to run a team: delegate, match models to jobs, get second opinions. Light is for small local models; Off removes it. An agent's own setting can still switch it off.</div>
-    <div class="st-row"><label for="caveman-toggle" id="caveman-label">🦴 Terse</label><input type="checkbox" id="caveman-toggle"></div>
-    <div class="st-hint">Ultra-short replies: minimum words, no filler or pleasantries.</div>
+    <div class="st-row"><label for="caveman-toggle" id="caveman-label">🦴 Shorter answers</label><input type="checkbox" id="caveman-toggle"></div>
+    <div class="st-hint">Agents answer in as few words as possible, with no filler or pleasantries.</div>
   </div>
   <script src="/ui-voice-thinking.js"></script>
   <script src="/ui-voice-orb.js"></script>

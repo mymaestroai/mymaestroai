@@ -100,9 +100,9 @@ test('one failure shows "<action words> <folder words>: <reason> (since <time>)"
   t.S.scRender(v);
   const h = t.els['st-sc-list'].innerHTML;
   const since = new Date('2026-11-16T08:45:00.000Z').toLocaleString();
-  assert.ok(h.includes(`write files outside the install folder: allowed by your Maestro's rules but refused by the Claude client (since ${since})`), h);
+  assert.ok(h.includes(`write files elsewhere on this computer: allowed by your Maestro's rules but refused by the Claude client (since ${since})`), h);
   assert.ok(h.includes('keep call recordings private: the safety rules let it read call recordings'), 'the refuse check has no folder words');
-  assert.ok(!h.includes('read files in the install folder'), 'a passing action is not listed');
+  assert.ok(!h.includes("read files in your Maestro's own folder"), 'a passing action is not listed');
   assert.match(h, />problem</);
   assert.match(h, /\(run by hand\)/);
   assert.deepStrictEqual(t.sums.at(-1), { g: 'status', k: 'selfcheck', text: 'Self-check: problem found', crit: true });

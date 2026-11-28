@@ -30,7 +30,7 @@ const ROWS = [
   ['lib/records.js', ['the hub can\\\'t open', "the hub can't follow", "the hub won\\'t follow"], ['your Maestro can\\\'t open', "your Maestro can't follow", "your Maestro won\\'t follow"]],
   ['lib/files.js', ['Hub share (your files)'], ['Maestro share (your files)']],
   ['lib/lockbox/settings.js', ["'hub default'", 'Command lockbox hub default'], ['Command lockbox default for your Maestro']],
-  ['lib/settings-tool.js', ["'the hub default'", "follow the hub's command lockbox default"], ["your Maestro's default", "follow your Maestro's command lockbox default"]],
+  ['lib/settings-tool.js', ["'the hub default'", "follow the hub's command lockbox default"], ["the default for all agents, now ", "follow the command lockbox default for all agents, now "]],
   ['lib/ledger.js', ['`the hub is over its daily'], ['`your Maestro is over its daily']],
   ['lib/billing.js', ["'hub proxy'"], ["'Maestro proxy'"]],
   ['lib/welcome.js', ["Local models (the hub\\'s own proxy)"], ["Local models (your Maestro\\'s own proxy)"]],

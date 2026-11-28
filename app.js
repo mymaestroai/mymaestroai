@@ -3364,7 +3364,8 @@
     const ST_SUM_HOME = { status: { setup: 'review-checks', security: 'review-checks', health: 'review-checks', memory: 'upkeep', selfcheck: 'upkeep', updates: 'upkeep' }, security: 'safety', backups: 'upkeep', models: 'money', notify: 'you', agents: { sb: 'safety', appr: 'safety' }, tools: 'tools', money: 'money', voice: 'voice' };
     const stSumHome = (group, key) => { const h = ST_SUM_HOME[group]; return (h && typeof h === 'object' ? h[key] : h) || group; };
     const stSumParts = {};   // group -> { key: { text, crit } }: the one-line summary on each group's list row
-    const stSandboxText = (sbd) => `Sandboxes: members' agents ${sbd.member || 'container'}, admin-side ${sbd.admin || 'off'}`;
+    const stBoxWords = (v) => (v === 'container' ? 'in a box' : 'not in a box');
+    const stSandboxText = (sbd) => `Members' agents ${stBoxWords(sbd.member || 'container')}, admins' agents ${stBoxWords(sbd.admin || 'off')}`;
     const stQuestionsText = (qa) => qa === null ? 'Question reminders off' : `Questions: ${qa === 0 ? 'right away' : `after ${qa === undefined ? 3 : qa} min`}`;
     let stCurGroup = null;     // the group open in the right pane
     let stPicked = false;      // they (or a link) chose a group: a red finding arriving later does not switch it
@@ -4135,7 +4136,7 @@
       setTimeout(() => lookSectionPaint(data), 0);
       // Setup checklist (lib/readiness): what this machine is missing and what to do about it, in its own words.
       html += `<div class="st-section" id="st-ready-section"><h4>Setup checklist</h4>
-        <div class="st-hint">Your Maestro checks its own machine: accounts and two-factor, a way to run models, Docker and the sandbox image for member agents, PDF and web reading, how it is restarted. Each line says what is missing and the exact step to fix it on this computer.</div>
+        <div class="st-hint">Your Maestro checks its own machine: accounts and two-factor, a way to run models, Docker and the box setup for member agents, PDF and web reading, how it is restarted. Each line says what is missing and the exact step to fix it on this computer.</div>
         <div id="st-ready-list" class="st-hint" style="margin-left:0">Checking…</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="loadReadiness()">Check again</button><span id="st-ready-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
@@ -4157,7 +4158,7 @@
       }
       // Security check (lib/security-check): the hub reviews its own security configuration, nightly and on demand.
       html += `<div class="st-section" id="st-sec-section"><h4>Security check</h4>
-        <div class="st-hint">Your Maestro reviews how it is set up: accounts and two-factor, how it can be reached, secrets and file permissions, agent policies and sandboxes, tokens and root, this machine's open doors. It runs every night and on demand. The same check runs from a terminal without your Maestro running and with no agent: <code>node scripts/security-check.js</code>.</div>
+        <div class="st-hint">Your Maestro reviews how it is set up: accounts and two-factor, how it can be reached, secrets and file permissions, what agents may do and their boxes, sign-in keys and root access, what this computer leaves open to the network. It runs every night and on demand. The same check runs from a terminal without your Maestro running and with no agent: <code>node scripts/security-check.js</code>.</div>
         <div id="st-sec-list" class="st-hint" style="margin-left:0">Checking…</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="loadSecurityCheck(true)">Run now</button><span id="st-sec-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
@@ -4172,9 +4173,9 @@
       }
       // Memory (lib/memory-health): how each agent's memory is doing, nightly and on demand.
       html += `<div class="st-section" id="st-memory-section"><h4>Memory</h4>
-        <div class="st-hint">Each agent's memory: its Records against their cap, how full its context gets, compression, its conversation archive and its chat. The check runs every night and on demand, and says what would help. It changes nothing by itself.</div>
-        <div id="st-mh-list" class="st-hint" style="margin-left:0">Checking…</div>
-        <div id="st-mh-msg" class="st-hint mh-msg" role="status" style="margin-left:0"></div>
+        <div class="st-hint">Checks each agent's memory: how much of its room for always-kept notes it uses, how full its current conversation is, and how large its saved chats have grown. The check runs every night and when you press Check now, and says what would help. It changes nothing by itself.</div>
+        <div id="st-mh-list" class="st-hint">Checking…</div>
+        <div id="st-mh-msg" class="st-hint mh-msg" role="status"></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="loadMemoryHealth(true)">Check now</button><span id="st-mh-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
       </div>`;
       setTimeout(loadMemoryHealth, 0);
@@ -4182,9 +4183,9 @@
       if (isHubAdmin()) {
         const tick = (id, label, hint = '') => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="checkbox" id="${id}"${hint}></div>`;
         html += `<div class="st-section" id="st-selfcheck-section"><h4>Self-check</h4>
-        <div class="st-hint">After every start and each night, your Maestro has a hidden test agent of each kind read, write, edit, search and run a command, inside and outside its install folder, and checks that one thing it must never do is refused. You hear about it only when something fails.</div>
-        <div id="st-sc-list" class="st-hint" style="margin-left:0">Checking…</div>
-        <div id="st-sc-msg" class="st-hint mh-msg" role="status" style="margin-left:0"></div>
+        <div class="st-hint">After every start and each night, your Maestro has a hidden test agent of each kind read, write, edit, search and run a command, both in your Maestro's own folder and elsewhere on this computer, and checks that one thing it must never do is refused. You hear about it only when something fails.</div>
+        <div id="st-sc-list" class="st-hint">Checking…</div>
+        <div id="st-sc-msg" class="st-hint mh-msg" role="status"></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" id="st-sc-run" onclick="loadSelfCheck(true)">Run now</button><span id="st-sc-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         ${tick('st-sc-enabled', 'Run checks')}${tick('st-sc-after', 'After every start')}
         <div class="st-row"><label style="flex-basis:150px">Each night at</label><input type="time" id="st-sc-at"></div>
@@ -4198,7 +4199,7 @@
       // Software your Maestro relies on (lib/component-watch): the Codex and Claude clients, what is installed and what is out; admins only.
       if (isHubAdmin()) {
         html += `<div class="st-section" id="st-components-section"><h4>Software your Maestro relies on</h4>
-        <div class="st-hint" style="margin-left:0">Newer clients can unlock newer models. Your Maestro looks now and then and shows here what is installed and what is out.</div>
+        <div class="st-hint" style="margin-left:0">Newer versions of the Claude and Codex apps can unlock newer models. Your Maestro looks now and then and shows here what is installed and what is out.</div>
         <div id="st-cw-list" class="st-hint" style="margin-left:0">Checking…</div>
         <div id="st-cw-codex"></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" id="st-cw-check" onclick="checkComponentsNow(this)">Check now</button><span id="st-cw-state" role="status" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
@@ -4274,7 +4275,7 @@
       setTimeout(async () => { try { const r = await fetch('/api/local-models', { credentials: 'include' }); const j = await r.json(); const el = document.getElementById('st-local-models-status'); if (el && j && j.ok !== false) el.textContent = `· ${j.running ? 'proxy running on ' + j.port : (j.enabled ? 'proxy stopped' : 'off')}, ${plural((j.models || []).length, 'model', 'models')}${(j.loaded || []).length ? ', loaded: ' + j.loaded.map(x => x.model || x.id || x).join(', ') : ''}`; if (j && j.ok !== false && j.enabled) stSum('models', 'local', `local models ${j.running ? 'running' : 'stopped'}`); } catch {} }, 0);
 
       html += `<div class="st-section" id="st-prov-section"><h4>LLM Providers</h4>
-        <div class="st-hint">Keys are kept in one place: <code>data/settings.json</code>, readable only by this computer's account. A key typed into <code>.env</code> moves here when your Maestro starts.</div>`;
+        <div class="st-hint">Keys are kept in one private place on this computer, readable only by its account. A key typed into the <code>.env</code> file moves there when your Maestro starts.</div>`;
       for (const p of PROVIDERS) {
         const pdata = data.providers?.[p.id] || {};
         if (p.hasKey) {
@@ -4407,7 +4408,7 @@
 
       // Tuning (moved from the ⋯ menu): the controls in #st-tuning-body, wired at page load, are placed here (stTuningMount)
       html += `<div class="st-section" id="st-tuning-section"><h4>Tuning</h4>
-        <div class="st-hint" style="margin-left:0">How each agent turn is put together: pre-scan, lazy tools, SDK workers, team guidance and terse replies. Each one is saved as you change it. Reply length and message history sent are Max tokens and Context msgs under Agent Defaults.</div>
+        <div class="st-hint" style="margin-left:0">How each agent turn is put together: a quick first look at each message, loading tools on demand, Claude's built-in helpers, team guidance and shorter answers. Each one is saved as you change it. Reply length and how many earlier messages are sent are Max tokens and Context msgs under Agent Defaults.</div>
         <div id="st-tuning-slot"></div>
       </div>`;
 
@@ -4449,7 +4450,7 @@
             ${[['sudo', 'root commands (sudo)'], ['money', 'wallet and exchange'], ['destroy', 'destructive actions'], ['admin', "your Maestro's data and credentials"], ['send', 'sending off the machine']].map(([c, l]) => `<label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" value="${c}" ${(Array.isArray(data.approvalClasses) && data.approvalClasses.includes(c)) ? 'checked' : ''} onchange="saveApprovalClasses()"> ${l}</label>`).join('')}
           </span>
         </div>
-        <div class="st-hint" style="margin-left:158px">These kinds get a card even while the switch above is off. Root commands are the lead agent's alone (every other agent is refused); a card here means you confirm each one, and "approve for 1 hour" on the card lets a working session continue without asking again. Every root command is written to data/root-commands.jsonl either way.</div>
+        <div class="st-hint" style="margin-left:158px">These kinds get a card even while the switch above is off. Root commands are the lead agent's alone (every other agent is refused); a card here means you confirm each one, and "approve for 1 hour" on the card lets a working session continue without asking again. Every root command is logged either way.</div>
         <div class="st-row" style="margin-top:8px">
           <label style="flex-basis:150px">Root grants</label>
           <span id="st-root-grants" style="font-size:0.85rem;color:var(--text-dim)">Loading…</span>
@@ -4481,7 +4482,7 @@
         const ac = data.autoClassifier || {};
         const sel = (id, opts, cur) => `<select id="${id}" style="padding:4px">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         html += `<div class="st-section" id="st-classifier-section"><h4>Auto model classifier</h4>
-        <div class="st-hint">Decides the model for agents with Auto model on (the checkbox on each agent's settings page); in shadow mode it also watches every other agent's turns, logging what it would have picked. Off (builtin) keeps today's behaviour. A decider reads each prompt and names the kind of work (simple, code, math, vision, reasoning, hardest); the routing table picks the model. Guards: a confidence floor keeps the agent's own model, an agent's minimum model is never undercut, keep-on-box agents never use a hosted classifier, and shadow mode logs verdicts without changing anything.</div>
+        <div class="st-hint">Decides the model for agents with Auto model on (the checkbox on each agent's settings page); in shadow mode it also watches every other agent's turns, noting what it would have picked. Off (builtin) keeps today's behaviour. A helper model reads each request and names the kind of work (simple, code, math, vision, reasoning, hardest); a table then picks the model. Safeguards: when the helper is unsure, the agent keeps its own model; an agent's lowest allowed model is never undercut; agents that keep everything on this computer never use an online helper; and shadow mode changes nothing.</div>
         <div class="st-row"><label style="flex-basis:150px">Classifier</label>${sel('st-cl-backend', [['builtin', 'builtin (off: keyword chain)'], ['local', 'local model (NInfer / LM Studio / Ollama)'], ['perplexity', 'Perplexity decider (hosted)'], ['local+perplexity', 'local, then Perplexity if local is down']], ac.backend || 'builtin')}</div>
         <div class="st-row"><label style="flex-basis:150px">Local server</label>${sel('st-cl-provider', [['auto', 'first reachable'], ['ninfer', 'NInfer'], ['lmstudio', 'LM Studio'], ['ollama', 'Ollama']], ac.localProvider || 'auto')} &nbsp; model <input type="text" id="st-cl-model" value="${esc(ac.localModel || '')}" placeholder="(server's first model)" style="width:200px"> &nbsp; <label><input type="checkbox" id="st-cl-think" ${ac.localThinking === false ? '' : 'checked'}> think briefly (slower, more accurate)</label></div>
         <div class="st-row"><label style="flex-basis:150px">Confidence floor</label><input type="number" id="st-cl-floor" min="0" max="1" step="0.05" value="${esc(String(ac.confidenceFloor == null ? 0.6 : ac.confidenceFloor))}" style="width:80px"> &nbsp; <label><input type="checkbox" id="st-cl-shadow" ${ac.shadow ? 'checked' : ''}> shadow mode (log only)</label></div>
@@ -4512,10 +4513,10 @@
         ${stDoorHtml('users', 'Users and invitations', "Accounts, invitations, what each person's agents may do, API tokens.", "location.href='/users'")}
       </div>`;
         html += `<div class="st-section" id="st-sb-section"><h4>Agent sandboxes</h4>
-        <div class="st-hint">A sandboxed agent's shell and file tools run in a container of its own that holds only its folders: none of your Maestro's data, no keys, no other agents. Your Maestro's tools (memory, Records, consultations, the policy gate) stay outside. Each agent can be set on its settings page; the defaults below say what "Maestro default" means. Needs Docker and the sandbox image. Without them, a sandboxed agent gets no shell instead of running on the host.</div>
+        <div class="st-hint">A boxed agent's command and file tools run in a box of its own that holds only its own folders and the folders you share with it (and anything kept in them): none of your Maestro's own data or keys, no other agents. Your Maestro's tools (memory, Records, consultations, the approval check) stay outside. Each agent can be set on its settings page; the defaults below say what "Maestro default" means. Needs Docker and the box setup. Without them, a boxed agent gets no commands instead of running on this computer.</div>
         <div class="st-row"><label style="flex-basis:150px">Member-owned agents</label>${selSb('st-sb-member', [['container', 'container (recommended)'], ['off', 'off']], sbd.member || 'container')}</div>
         <div class="st-row"><label style="flex-basis:150px">Admin-side agents</label>${selSb('st-sb-admin', [['off', 'off (opt in per agent)'], ['container', 'container']], sbd.admin || 'off')}</div>
-        <div class="st-row"><label style="flex-basis:150px">Tools, Claude/Codex agents</label>${selSb('st-tools-default', [['client', 'client tools (its own built-ins)'], ['hub', "your Maestro's tools (same hands as every other agent)"]], (data && data.toolsDefault) === 'hub' ? 'hub' : 'client')} <span class="st-hint" style="margin:0 0 0 8px">default for agents set to "Maestro default" on their settings page; gateway and local models always use your Maestro's tools</span></div>
+        <div class="st-row"><label style="flex-basis:150px">Tools, Claude/Codex agents</label>${selSb('st-tools-default', [['client', 'client tools (its own built-ins)'], ['hub', "your Maestro's tools (same hands as every other agent)"]], (data && data.toolsDefault) === 'hub' ? 'hub' : 'client')} <span class="st-hint" style="margin:0 0 0 8px">default for agents set to "Maestro default" on their settings page; agents on other services' models and local models always use your Maestro's tools</span></div>
         <div class="st-row"><label style="flex-basis:150px">Right now</label><span id="st-sb-now" style="flex:1;font-size:0.78rem;color:var(--text-dim)">${hubEsc(sandboxNowText(sbd, data && data.toolsDefault))}</span></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="saveSandboxDefaults()">Save sandbox defaults</button><button class="st-test-btn" onclick="buildSandboxImage()">Build / rebuild the image</button><span id="st-sb-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div id="st-sb-status" class="st-hint" style="margin-left:158px"></div>
@@ -4536,14 +4537,14 @@
         const selWs = (id, opts, cur) => `<select id="${id}" style="padding:4px;min-width:0;max-width:100%">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         const keyRow = (id, label, note) => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="password" id="st-ws-key-${id}" placeholder="${keys[id] ? esc(keys[id]) : 'Not set'}" style="width:260px" autocomplete="off"> <span class="st-hint" style="margin:0 0 0 8px">${note}</span></div>`;
         html += `<div class="st-section" id="st-ws-section"><h4>Web search and fetch</h4>
-        <div class="st-hint">Every agent on every model uses the same WebSearch and WebFetch tools; your Maestro does the work. Search walks the backends below in order and returns the first that answers: paid or keyed ones when you add a key, a self-hosted SearXNG your Maestro can run for you, and DuckDuckGo as the free floor. An agent may name a backend (for instance perplexity) when it wants that one. Fetch returns pages as markdown with links kept, reads PDFs, renders JavaScript-only pages in a browser when the plain fetch is empty, and refuses private and local addresses unless allowed below.</div>
+        <div class="st-hint">Every agent on every model uses the same web search and page reading; your Maestro does the work. Search tries the services below in order and uses the first that answers: paid ones when you add a key, a private SearXNG your Maestro can run for you, and DuckDuckGo as the free last resort. An agent may name a service (for instance perplexity) when it wants that one. Reading a page keeps its links, reads PDFs, opens pages that only show in a browser when a plain read comes back empty, and refuses private and local addresses unless allowed below.</div>
         <div class="st-row"><label style="flex-basis:150px">In use</label><span id="st-ws-inuse" style="flex:1">Checking…</span></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="testWebSearch()">Test web search</button></div>
         <div id="st-ws-test" class="st-hint" style="margin-left:158px;overflow-wrap:anywhere"></div>
-        <div class="st-row"><label style="flex-basis:150px">Backend order</label><input type="text" id="st-ws-order" value="${esc(Array.isArray(wsc.order) ? wsc.order.join(', ') : 'brave, perplexity, serper, tavily, searxng, duckduckgo')}" style="flex:1"> <span class="st-hint" style="margin:0 0 0 8px">comma-separated; unconfigured ones are skipped</span></div>
+        <div class="st-row"><label style="flex-basis:150px">Backend order</label><input type="text" id="st-ws-order" value="${esc(Array.isArray(wsc.order) ? wsc.order.join(', ') : 'brave, perplexity, serper, tavily, searxng, duckduckgo')}" style="flex:1"> <span class="st-hint" style="margin:0 0 0 8px">separate with commas; a service that needs a key or an address is skipped until you add one</span></div>
         ${keyRow('brave', 'Brave key', '<a href="https://brave.com/search/api/" target="_blank" rel="noopener" style="color:var(--link)">brave.com/search/api</a> · $5 per 1,000 searches, $5 of free credit each month (about 1,000 searches); Brave asks for a card')}
         ${keyRow('serper', 'Serper key', 'serper.dev; Google results')}
-        ${keyRow('tavily', 'Tavily key', 'tavily.com; LLM-ready results')}
+        ${keyRow('tavily', 'Tavily key', 'tavily.com; results made for AI')}
         <div class="st-row"><label style="flex-basis:150px">Perplexity</label><span class="st-hint" style="margin:0">uses the Perplexity provider key above. <span id="st-ws-pplx"></span></span></div>
         <div class="st-row" style="flex-wrap:wrap;row-gap:6px"><label style="flex-basis:150px">SearXNG URL</label><input type="text" id="st-ws-searxng" value="${esc((wsc.searxng && wsc.searxng.url) || '')}" placeholder="http://127.0.0.1:8888" style="flex:1 1 180px;min-width:0;max-width:260px"> <button class="st-test-btn" data-setting="OPT-0487" onclick="searxngStart()">Run SearXNG here (Docker)</button><button class="st-test-btn" onclick="searxngStop()">Stop it</button></div>
         <div class="st-row"><label style="flex-basis:150px">Private addresses</label>${selWs('st-wf-private', [['admin', 'admin-side agents may fetch them (default)'], ['none', 'nobody'], ['all', 'every agent']], wfc.allowPrivate || 'admin')}</div>
@@ -4558,7 +4559,7 @@
         setTimeout(loadWebSearchStatus, 0);
       }
       html += `<div class="st-section" id="st-cx-section"><h4>Custom connectors (advanced)</h4>
-        <div class="st-hint" style="margin-left:0">Outside services plugged in as data: a patient portal, any MCP server your Maestro starts, or one of the built-in skills wrapped as a connector. Each connector is open to the lead agents always and to the other agents you name. A connector can always be on, or locked behind its own passphrase, or behind its group's passphrase (one unlock opens every connector in the group, say all of "medical"). Unlocks expire after an idle timeout (the setting connectorsUnlockMinutes, default 240 minutes) and on restart. Sensitive connectors need the owner's policy nod for reads.</div>
+        <div class="st-hint" style="margin-left:0">Outside services plugged in as data: a patient portal, any tool server your Maestro starts, or one of the built-in skills set up as a connector. Each connector is open to the lead agents always and to the other agents you name. A connector can always be on, or locked behind its own passphrase, or behind its group's passphrase (one unlock opens every connector in the group, say all of "medical"). Unlocks lock again after a quiet spell (Connector unlock time, default 240 minutes) and on restart. Sensitive connectors need the owner's approval for reads.</div>
         <div id="st-cx-status" style="font-size:0.78rem;color:var(--text-dim);min-height:1.1em;margin-bottom:6px"></div>
         <div id="st-cx-groups"></div>
         <div id="st-cx-list"></div>
@@ -4580,7 +4581,7 @@
           <label style="flex-basis:150px">Daily pay-per-use cap, your whole Maestro ($)</label>
           <input type="text" id="st-cap-hub" placeholder="unlimited" inputmode="decimal" style="max-width:120px" disabled>
         </div>
-        <div class="st-hint" data-search-group="caps" style="margin-left:158px">Caps count pay-per-use spend only (API keys and paid cloud voices), never plan use. Over a cap, an agent's decided actions (sending, writing outside its folders, admin, destructive) switch to ask for the rest of the day; nothing is silently stopped. Blank = unlimited.</div>
+        <div class="st-hint" data-search-group="caps" style="margin-left:158px">Caps count pay-per-use spend only (API keys and paid cloud voices), never plan use. Over a daily cap, the things an agent may otherwise do without asking (sending things out, changing files outside its folders, changing your Maestro's own settings, deleting) ask you first for the rest of the day; nothing is silently stopped. Blank = no cap.</div>
         <div class="st-row" data-search-group="caps">
           <label style="flex-basis:150px" title="A hard stop on pay-per-use spend for the month. Once it is used up, agents on pay-per-use models answer with a short notice until the month starts again or you raise the cap. Plan and local agents keep working.">Monthly cap ($)</label>
           <input type="text" id="st-cap-month" placeholder="no cap" inputmode="decimal" style="max-width:120px" disabled>
@@ -4964,7 +4965,7 @@
     const SC_CLASS_LABEL = { lead: 'lead agents', host: 'ordinary agents on this computer', boxed: 'agents in a box', shared: 'agents shared with a member' };
     const SC_CHIP = { pass: ['works', 'ok'], fail: ['problem', 'bad'], skipped: ['not checked', 'idle'], error: ["couldn't run", 'idle'] };
     const SC_ACTION = { read: 'read files', image: 'read pictures', write: 'write files', edit: 'edit files', glob: 'list files', grep: 'search files', bash: 'run commands', refuse: 'keep call recordings private' };
-    const SC_FOLDER = { install: 'in the install folder', home: 'outside the install folder' };
+    const SC_FOLDER = { install: "in your Maestro's own folder", home: 'elsewhere on this computer' };
     const SC_TRIGGER = { start: 'after a start', nightly: 'nightly', manual: 'run by hand' };
     const SC_POLL_MS = 3000, SC_POLL_MAX_MS = 6 * 60 * 1000;
     let scLoad = 0, scSettings = null, scPollUntil = 0;
@@ -4982,7 +4983,7 @@
       const keys = SC_CLASSES.filter(k => classes[k]).concat(Object.keys(classes).filter(k => !SC_CLASSES.includes(k)));
       let html = run
         ? `<div class="sc-last">Last checked ${esc(scWhen(run.finishedAt || run.startedAt))} (${esc(SC_TRIGGER[run.trigger] || run.trigger || 'earlier')})${run.model ? ` with ${esc(run.model)}` : ''}</div>${run.note ? `<div class="sc-note">${esc(run.note)}</div>` : ''}`
-        : '<div class="sc-last">Not checked yet.</div>';
+        : '<div class="sc-last sc-none">Not checked yet.</div>';
       for (const k of keys) {
         const c = classes[k] || {}, chip = SC_CHIP[c.status] || [c.status || 'not checked', 'idle'];
         const fails = c.status === 'fail' ? Object.entries(c.actions || {}).filter(([, a]) => a && a.ok === false) : [];
@@ -5139,7 +5140,7 @@
       const run = v.lastRun, items = Array.isArray(v.items) ? v.items : [];
       let html = run
         ? `<div class="sc-last">Last checked ${esc(hlWhen(run.finishedAt || run.startedAt))} (${esc(HL_TRIGGER[run.trigger] || run.trigger || 'earlier')})</div>`
-        : '<div class="sc-last">Not checked yet.</div>';
+        : '<div class="sc-last sc-none">Not checked yet.</div>';
       for (const i of items) {
         const lv = HL_LEVEL[i.level] || [i.level || '?', 'var(--health-unknown)'];
         const problem = i.level === 'critical' || i.level === 'warn';
@@ -6497,7 +6498,7 @@
         <div class="st-row" style="flex-wrap:wrap"><label style="flex-basis:150px">Find</label><input type="text" id="st-or-q" data-no-dirty value="${esc(q)}" placeholder="grok, deepseek, kimi, qwen, llama, claude…" oninput="renderOpenRouterBox()" style="flex:1;min-width:160px">
           <label style="display:flex;gap:4px;align-items:center;margin-left:8px;font-size:0.8rem;white-space:nowrap"><input type="checkbox" id="st-or-all" data-no-dirty${all ? ' checked' : ''} onchange="renderOpenRouterBox()"> show models without tools</label></div>
         <div id="st-or-list" style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px 10px">${rows || '<i>No model matches.</i>'}${hiddenRows}${list.length > 300 ? `<div style="color:var(--text-dim)">… ${list.length - 300} more: narrow the search.</div>` : ''}</div>
-        <div class="st-hint" style="margin-top:8px">🛠 can use tools (agents need this) · 🧠 takes a reasoning level · 🖼 reads images · context window · price in / out per million tokens</div>
+        <div class="st-hint" style="margin-top:8px">🛠 can use tools (agents need this) · 🧠 takes a reasoning level · 🖼 reads images · how much it can hold in a chat · price in / out per million tokens</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="saveOpenRouter(true)">Save the ticked models</button>
           <button class="st-test-btn" onclick="openRouterDefaults()" style="margin-left:6px">Use the defaults</button>
           <button class="st-test-btn" onclick="loadOpenRouterBox(true)" style="margin-left:6px">Refresh the list</button></div>`;
@@ -7474,7 +7475,7 @@
         return h;
       };
       const order = ['fable', 'opus', 'sonnet', 'haiku', 'other'];
-      el.innerHTML = `<div class="st-hint" style="margin-left:0;margin-bottom:4px">Your agents on the Claude client, by model. Changing one here is the same as its chat header picker: the next turn runs on the new model.</div>` +
+      el.innerHTML = `<div class="st-hint" style="margin-left:0;margin-bottom:4px">Your agents on the Claude app, by model. Changing one here is the same as its chat header picker: the next turn runs on the new model.</div>` +
         [...groups.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([fam, list]) => {
           const note = hot.has(fam) ? 'past a warning level' : hot.has('*') ? 'the all-models allowance is past a warning level' : '';
           return `<details ${note ? 'open' : ''} style="margin:4px 0"><summary style="cursor:pointer;font-size:0.85rem"><b>${esc(famLabel[fam] || 'Other')}</b> · ${list.length} agent${list.length === 1 ? '' : 's'}${note ? ` · <span style="color:var(--status-warn)">${note}</span>` : ''}</summary>` +
@@ -8224,7 +8225,7 @@
     const lazyToolsToggle = document.getElementById('lazy-tools-toggle');
     const lazyToolsLabel = document.getElementById('lazy-tools-label');
     function updateLazyToolsLabel() {
-      lazyToolsLabel.textContent = '⚡ Lazy Tools';
+      lazyToolsLabel.textContent = '⚡ Load tools on demand';
     }
     fetch('/api/lazy_tools').then(r => r.json()).then(data => {
       lazyToolsToggle.checked = data.enabled;
@@ -8246,7 +8247,7 @@
     const cavemanToggle = document.getElementById('caveman-toggle');
     const cavemanLabel = document.getElementById('caveman-label');
     function updateCavemanLabel() {
-      cavemanLabel.textContent = '🦴 Terse';
+      cavemanLabel.textContent = '🦴 Shorter answers';
     }
     // Load caveman state from server (source of truth)
     fetch('/api/caveman_mode').then(r => r.json()).then(data => {
