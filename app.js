@@ -14800,13 +14800,37 @@
     }
     // A voice send that did not go (its model switch failed, was cancelled or timed out): the spoken words go into the message box after
     // whatever is typed there (a space between), so they are not lost.
-    function voiceWordsToBox(chatId, text) {
-      const input = document.getElementById(`input-${chatId}`);
+    // A typed send of that chat waiting at the same time (sendWaiting) reads the box only when its own wait ends: the words wait (checked
+    // every 200 ms, at most MODEL_WAIT_MS + 30 s) until that send has ended and one more tick has passed (it has read and emptied the
+    // box), so they never go inside the typed message. The chat closed meanwhile: the words are kept as voiceWordsChatClosed does,
+    // with keep { agent, name, key } (key: the voice send's voiceDraftKey, taken when the words were spoken).
+    function voiceWordsToBox(chatId, text, keep) {
       const words = String(text || '').trim();
-      if (!input || !words) return;
-      const prev = String(input.value || '').replace(/\s+$/, '');
-      input.value = prev ? prev + ' ' + words : words;
-      try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch { /* the box is filled all the same */ }
+      const put = () => {
+        const input = document.getElementById(`input-${chatId}`);
+        if (!input || !words) return;
+        const prev = String(input.value || '').replace(/\s+$/, '');
+        input.value = prev ? prev + ' ' + words : words;
+        try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch { /* the box is filled all the same */ }
+      };
+      const chat0 = chats[chatId];
+      if (words && chat0 && chat0.sendWaiting) {
+        const until = Date.now() + MODEL_WAIT_MS + 30000;
+        const gen = voiceDraftGeneration;   // signed out meanwhile: the words are neither kept nor put in the box
+        const closed = () => { if (gen === voiceDraftGeneration && keep && keep.agent) voiceWordsChatClosed(keep.agent, keep.name || keep.agent, words, keep.key); };
+        const poll = () => {
+          if (chats[chatId] !== chat0) { closed(); return; }
+          if (chat0.sendWaiting && Date.now() < until) { setTimeout(poll, 200); return; }
+          setTimeout(() => {   // one more tick: the typed send has read and emptied the box
+            if (chats[chatId] !== chat0) { closed(); return; }
+            if (chat0.sendWaiting && Date.now() < until) { setTimeout(poll, 200); return; }   // another typed wait began meanwhile
+            if (gen === voiceDraftGeneration) put();
+          }, 0);
+        };
+        setTimeout(poll, 200);
+        return;
+      }
+      put();
     }
     // A voice send whose chat was closed while it waited for a model switch ('closed'): its words are never dropped. closeChat keeps
     // no draft, so the words are kept for that agent and the signed-in person in localStorage (voiceDraftKey, added after any words
@@ -15706,7 +15730,7 @@
         const w = await waitForModelChange(chatId, { voice: true });
         if (voiceGeneration !== voiceDraftGeneration) { notify(new Error('signed out')); return; }   // signed out meanwhile: the words are neither kept nor sent
         if (w !== 'go') {
-          if (w !== 'closed') voiceWordsToBox(chatId, snap.text);
+          if (w !== 'closed') voiceWordsToBox(chatId, snap.text, { agent: chat.agent, name: chat.display || capName(chat.agent), key: voiceKey });   // a typed send waiting here reads the box first (the words wait for it)
           else voiceWordsChatClosed(chat.agent, chat.display || capName(chat.agent), snap.text, voiceKey);   // the chat is gone: the words are kept for its agent and the person who said them, never dropped
           notify(new Error(w === 'closed' ? 'chat closed' : 'model not switched'));
           return;

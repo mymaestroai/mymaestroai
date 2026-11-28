@@ -1211,6 +1211,7 @@ test('desktop: a voice wait and a typed wait each have their own line and Cancel
   assert.strictEqual(d.input.readOnly, false);
   assert.deepStrictEqual(d.area.lines(), [CANCEL_APP, CANCEL_APP]);
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
+  await sleep(260); await tick();   // the spoken words waited for the typed send to end (checked every 200 ms)
   assert.strictEqual(d.input.value, 'typed words spoken words', 'the spoken words went into the box after the typed ones');
   await d.gates[0].release(true);
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'the save finishing later sends nothing');
@@ -1231,8 +1232,48 @@ test('desktop: a wait ending (its time limit) leaves the other wait\'s line and 
   assert.strictEqual(d.chats.c1.sendWaiting, true);
   await d.gates[0].release(true);
   assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream'], 'the typed message goes after the save');
-  assert.strictEqual(d.bodies[0].message, 'typed words spoken words');
+  assert.strictEqual(d.bodies[0].message, 'typed words', 'the typed message goes without the spoken words');
   assert.deepStrictEqual(d.area.lines(), [], 'the typed wait\'s line went; the voice wait\'s result line went with the send that went through');
+  await sleep(260); await tick();
+  assert.strictEqual(d.input.value, 'spoken words', 'the spoken words are in the box after the typed message went');
+});
+
+test('desktop: a voice wait cancelled while a typed wait is on: the typed message goes without the spoken words, which go in the box afterwards', async () => {
+  const d = desktop();
+  d.input.value = 'typed words';
+  d.queue('lmstudio/local-x'); await tick();
+  const heard = voiceSend(d, 'spoken words'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  d.area.cancelOf(0).onclick(); await tick();
+  assert.strictEqual(heard(), 'model not switched', 'the voice send ended');
+  assert.strictEqual(d.input.value, 'typed words', 'the box is not touched while the typed send waits');
+  await sleep(250); await tick();
+  assert.strictEqual(d.input.value, 'typed words', 'still untouched (the typed send still waits)');
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model', 'POST /api/chat/stream']);
+  assert.strictEqual(d.bodies.length, 1);
+  assert.strictEqual(d.bodies[0].message, 'typed words', 'no spoken words in the typed message');
+  await sleep(260); await tick();
+  assert.strictEqual(d.input.value, 'spoken words', 'the spoken words are in the box afterwards');
+});
+
+test('desktop: a voice wait cancelled while a typed wait is on, then the chat closed: the spoken words are kept for the account', async () => {
+  const d = desktop();
+  d.base.window = signedIn('u1');
+  d.input.value = 'typed words';
+  d.queue('lmstudio/local-x'); await tick();
+  const heard = voiceSend(d, 'spoken words'); await tick();
+  d.f.sendSoloMessage('c1'); await tick();
+  d.area.cancelOf(0).onclick(); await tick();
+  assert.strictEqual(heard(), 'model not switched');
+  assert.strictEqual(d.input.value, 'typed words', 'the box is not touched while the typed send waits');
+  delete d.chats.c1;
+  await d.gates[0].release(true);
+  assert.deepStrictEqual(d.calls, ['POST /api/agents/alice/model'], 'nothing posted');
+  await sleep(260); await tick();
+  assert.strictEqual(d.store.getItem(voiceKey('u1', 'alice')), 'spoken words', 'kept under the account key');
+  assert.strictEqual(d.input.value, 'typed words', 'not put in the closed chat\'s box');
+  assert.strictEqual(d.toasts[d.toasts.length - 1], KEPT_TOAST);
 });
 
 test('phone: another toast during the wait does not take the way to cancel away (the waiting bar keeps its Cancel)', async () => {
