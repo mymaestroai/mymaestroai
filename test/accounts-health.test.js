@@ -51,3 +51,13 @@ test('the hub wires readiness to auth.accountsProblem (unknown on any error)', (
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'readiness.js'), 'utf8');
   assert.match(src, /accountsProblem: \(\) => \{ try \{ return auth\.accountsProblem\(\); \} catch \{ return 'unreadable'; \} \}/);
 });
+
+test('review r1: an unreadable accounts file shows only its own item, not "No admin account yet" or a two-factor summary', async () => {
+  const { createReadiness } = require(path.join(ISO.lib, 'readiness'));
+  const res = await createReadiness({ accountsProblem: () => 'unreadable', hasUsers: () => false, agents: async () => plain }).check();
+  const ids = (res.items || []).map((i) => i.id);
+  assert.ok(ids.includes('accounts-file'));
+  assert.ok(!ids.includes('accounts'), 'no "No admin account yet" pointing to /welcome');
+  const missing = await createReadiness({ accountsProblem: () => 'missing', hasUsers: () => false, agents: async () => plain }).check();
+  assert.ok(missing.items.some((i) => i.id === 'accounts' && i.title === 'No admin account yet'), 'a fresh install still gets it');
+});
