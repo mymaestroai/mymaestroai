@@ -357,7 +357,7 @@ test('phone: an answer POSTs the choice and the card goes; an answer elsewhere c
 });
 test('phone: the lead row gets the existing question marker while offerPending (admins only); the status keys ride the snapshot', () => {
   assert.match(mjs, /const question = !done && !!\(s && \(s\.pendingQuestion \|\| \(s\.offerPending && isAdmin\(\)\)\)\);/);
-  assert.match(mjs, /'consultedBy', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]\) \{/);
+  assert.match(mjs, /'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]\) \{/);
   assert.match(mjs, /next\.buildingTeamFor = null; next\.reviewingTeamFor = null; next\.settingUpTeams = null; \}/);
   assert.match(mjs, /ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team'\) \{/, 'a set-up turn stays in the main view');
 });

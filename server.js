@@ -1937,7 +1937,7 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/chat/interject' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       if (req.hubToken) require('./lib/sdk-chat').__settingsTool.noteTokenInterjection(body && body.agent);   // a program's token is text from outside: the running turn can no longer change settings at once
-      const result = handleInterjection(body, { person: !req.hubToken && !req.hubService });
+      const result = handleInterjection(body, { person: !req.hubToken && !req.hubService, userId: (req.hubUser && req.hubUser.id) || null, admin: access.isAdmin(req.hubUser), service: !!req.hubService, accounts: hubAuth.hasUsers() });   // who is asking: a member's refusal is redacted like the rest
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 

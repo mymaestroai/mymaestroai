@@ -268,12 +268,16 @@ test('desktop addImageToChat: a canvas that throws in toDataURL gives the error 
 });
 
 test('desktop: sendSoloMessage and sendInterjection wait before they read the pictures', () => {
-  for (const [name, reads] of [['sendSoloMessage', 'const pendingImages = fallback'], ['sendInterjection', 'const imagesToSend = textOnly']]) {
+  for (const [name, reads] of [['sendSoloMessage', 'const pendingImages = fallback'], ['sendInterjection', 'const imagesToSend = payload']]) {
     const body = fnSource(APP, name);
     const w = body.indexOf('await waitForPreparingImages(chatId)');
     assert.ok(w > 0, `${name} waits`);
     assert.ok(w < body.indexOf(reads), `${name} waits before reading the pictures`);
   }
+  // A composer interjection waits for imagesPreparing; only a payload send (a refused send, with its own pictures) skips the wait.
+  const inter = fnSource(APP, 'sendInterjection');
+  assert.match(inter, /if \(!isVoice && !payload && chat\.imagesPreparing && chat\.imagesPreparing\.size\) \{ if \(!\(await waitForPreparingImages\(chatId\)\)\) return; \}/);
+  assert.match(inter, /const imagesToSend = payload \? \[\.\.\.\(payload\.images \|\| \[\]\)\] : textOnly \? \[\] : \[\.\.\.\(chat\.pendingImages \|\| \[\]\)\];/);
 });
 
 // ── phone ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -487,7 +491,7 @@ test('phone: a send with nothing preparing does not wait (no await before the co
 });
 
 test('service worker: version bumped to v78', () => {
-  assert.match(SW, /const VERSION = 'hub-mobile-v121';/);
+  assert.match(SW, /const VERSION = 'hub-mobile-v122';/);
 });
 
 // ── round 3: a wait abandons only what it waited for; a voice send never takes the waiting message's pictures; the flag is set in the try ──

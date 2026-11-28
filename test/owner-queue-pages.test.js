@@ -61,7 +61,7 @@ function makeStream() {
 }
 const memStorage = (init) => { const m = new Map(Object.entries(init || {})); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, m }; };
 const NAMES = { lead: 'Lead', helper: 'Helper' };
-const QOM_SHARED = ['qomKey', 'qomUser', 'qomAll', 'qomForgetAll', 'qomStored', 'qomSave', 'qomKeep', 'qomForget', 'qomNewId', 'qomHidden', 'qomWords', 'qomLineText', 'qomWaiting', 'qomButton', 'qomPaint', 'qomTakeover', 'qomScan', 'qomEnd', 'qomEvent', 'qomStarted', 'qomRun', 'qomResendAll', 'qomEnqueue', 'qomName', 'qomPost', 'qomStream', 'qomReady', 'qomRestore', 'qomReread', 'qomBegin', 'qomOnConsult', 'qomSendNew', 'qomQueueMessage', 'qomDecorate', 'qomPaintBusy', 'qomRetryLater', 'qomForeign', 'qomDrop'];
+const QOM_SHARED = ['qomKey', 'qomUser', 'qomAll', 'qomForgetAll', 'qomStored', 'qomSave', 'qomKeep', 'qomForget', 'qomNewId', 'qomHidden', 'qomBehindWords', 'qomHubTurn', 'chatViewIsHubOrigin', 'qomWords', 'qomLineText', 'qomWaiting', 'qomButton', 'qomPaint', 'qomTakeover', 'qomScan', 'qomEnd', 'qomEvent', 'qomStarted', 'qomRun', 'qomResendAll', 'qomEnqueue', 'qomName', 'qomPost', 'qomStream', 'qomReady', 'qomRestore', 'qomReread', 'qomBegin', 'qomOnConsult', 'qomSendNew', 'qomQueueMessage', 'qomDecorate', 'qomPaintBusy', 'qomRetryLater', 'qomForeign', 'qomDrop'];
 
 // ── desktop ──
 function desk({ status = { busy: true, consultedBy: 'helper' }, chatOver = {}, stored = {}, hidden = false, me = { user: { id: 'sam' } }, more = {} } = {}) {
@@ -352,7 +352,9 @@ test('desktop: qomOnConsult is true while the chat shows a hub-started turn (sta
   d.ctx.agentStatus.lead = { busy: true }; d.vctx.busyRun.lead = { origin: { kind: 'consultation', from: 'helper' } };
   assert.strictEqual(d.api.qomOnConsult('lead', d.chat), true, 'the running turn\'s origin says consultation');
   d.vctx.busyRun.lead = { origin: { kind: 'schedule' } };
-  assert.strictEqual(d.api.qomOnConsult('lead', d.chat), false, 'a scheduled task is not a consultation');
+  assert.strictEqual(d.api.qomOnConsult('lead', d.chat), true, 'a scheduled task is a turn the person did not type');
+  d.vctx.busyRun.lead = { origin: { kind: 'user' } };
+  assert.strictEqual(d.api.qomOnConsult('lead', d.chat), false, 'a turn the person typed is not');
 });
 
 test('desktop: a send in a chat whose status is "thinking" (a consultation shown in it) waits as a queued request, not an interjection', async () => {
@@ -723,10 +725,12 @@ test('phone: no Answer me now in the header next to #chat-busy (no room there) t
   assert.strictEqual(answers().length, 0, 'no waiting message: no button');
 });
 
-test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v121', () => {
+test('both pages: the same words, the same storage key, and the service worker is hub-mobile-v122', () => {
   for (const src of [APP, MOBILE]) {
     assert.match(src, /Your message runs after \$\{n - 1\} other message\$\{n - 1 === 1 \? '' : 's'\}\./);
-    assert.match(src, /Waiting: \$\{behind\} is answering \$\{from\}\. Your message runs next\./);
+    assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\. Your message runs next\.`/);
+    assert.match(src, /Waiting: \$\{agentName\} \$\{what\}\$\{first\}\. Your message is next\.`/);
+    assert.match(src, /is answering \$\{from\}/);
     assert.match(src, /Pausing \$\{w\.fromName\}'s request…/);
     assert.match(src, /Could not pause: \$\{ev\.error/);
     assert.match(src, /'mmQueuedOwnerMessages'/);
@@ -737,7 +741,7 @@ test('both pages: the same words, the same storage key, and the service worker i
   }
   assert.match(APP, /qomOnConsult\(chat\.agent, chat\)\) return qomSendNew\(/);
   assert.match(MOBILE, /if \(!fallback && typeof qomOnConsult === 'function' && qomOnConsult\(agent\)\) \{ await qomSendNew\(agent\); return; \}\s*\n\s*if \(!fallback && \(isBusy\(agent\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v121';/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v122';/);
 });
 
 // ── person scope (both pages) ──
@@ -970,4 +974,276 @@ test('wiring: the desktop turn_start mirror, the phone turn_start and the phone 
 test('both pages: a handed-over turn is read even when its waiting entry has no text and no pictures (a caption-less photo restored in another tab)', () => {
   assert.match(fnSource(MOBILE, 'sendMessage'), /if \(!text && !images\.length && !\(fallback && fallback\.response\)\) \{ notify\(new Error\('nothing to send'\)\); return; \}/);
   assert.match(fnSource(APP, 'sendSoloMessage'), /if \(!content && pendingImages\.length === 0 && !qomTurn\) return;/);
+});
+
+// ── every turn the person did not type (hand_off_report, job_notice, ...) waits like a consultation ──
+const BEHIND_CASES = [
+  ['consultation', 'Waiting: Lead is answering Helper. Your message runs next.', true],
+  ['hand_off_report', 'Waiting: Lead is reading a task report from Helper and has to finish that first. Your message is next.', false],
+  ['hand_off', 'Waiting: Lead is working on a task from Helper and has to finish that first. Your message is next.', false],
+  ['job_notice', 'Waiting: Lead is reading a background job\'s result and has to finish that first. Your message is next.', false],
+  ['job_report', 'Waiting: Lead is reading a background job\'s result and has to finish that first. Your message is next.', false],
+  ['schedule', 'Waiting: Lead is running a scheduled task and has to finish that first. Your message is next.', false],
+  ['research_report', 'Waiting: Lead is reading a research report and has to finish that first. Your message is next.', false],
+  ['consult_reply', 'Waiting: Lead is reading replies from other agents and has to finish that first. Your message is next.', false],
+  ['build_team', 'Waiting: Lead is busy with something it was asked to do and has to finish that first. Your message is next.', false],
+];
+
+test('both pages: qomBehindWords gives each kind\'s exact words, identical on the desktop and the phone; position 2 keeps its ending; only a consultation is pausable', () => {
+  const dw = load(APP, ['qomBehindWords'], {}).api.qomBehindWords;
+  const pw = load(MOBILE, ['qomBehindWords'], {}).api.qomBehindWords;
+  for (const [kind, words, pausable] of BEHIND_CASES) {
+    for (const w of [dw, pw]) {
+      assert.strictEqual(w({ kind, from: 'Helper', pausable }, 'Lead'), words, kind);
+      assert.strictEqual(w({ kind, from: 'Helper' }, 'Lead'), words, `${kind}: pausable follows the kind when the hub does not say`);
+    }
+  }
+  for (const w of [dw, pw]) {
+    assert.strictEqual(w({ kind: 'consultation', from: 'Helper', position: 3, pausable: true }, 'Lead'), 'Your message runs after 2 other messages.');
+    assert.strictEqual(w({ kind: 'hand_off_report', from: 'Helper', position: 2, pausable: false }, 'Lead'), 'Your message runs after 1 other message.');
+  }
+});
+
+test('both pages: a queued event with pausable false draws the kind\'s words and no Answer me now; pausable true keeps the button', async () => {
+  const d = desk({ status: { busy: true }, chatOver: { status: 'thinking' } });
+  d.vctx.busyRun.lead = { origin: { kind: 'hand_off_report', from: 'helper' } };
+  const p = phone({ live: { lead: { busy: true } }, origin: { origin: { kind: 'hand_off_report', from: 'helper' } } });
+  for (const [page, run, sent, root, calls, streams] of [['desktop', d, () => d.api.sendSoloMessage('c1'), d.msgs, d.calls.fetch, d.streams], ['phone', p, () => p.api.sendMessage(), p.msgs, p.calls.api, p.streams]]) {
+    await sent(); await tick();
+    const id = calls[0].body.client_id;
+    assert.match(lineOf(root).textContent, /^Waiting: Lead is reading a task report from Helper and has to finish that first\. Your message is next\.$/, `${page}: the words at once`);
+    assert.strictEqual(btnsOf(root).length, 0, `${page}: no button at once`);
+    streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'hand_off_report', from: 'helper', label: null, pausable: false }, position: 1, client_id: id });
+    await tick();
+    assert.strictEqual(btnsOf(root).length, 0, `${page}: no button after the queued event`);
+    assert.match(lineOf(root).textContent, / and has to finish that first\. Your message is next\.$/);
+    streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'hand_off_report', from: 'helper', pausable: false }, position: 2, client_id: id });
+    await tick();
+    assert.strictEqual(lineOf(root).textContent, 'Your message runs after 1 other message.');
+  }
+  // a consultation: the button
+  const c = desk();
+  await c.api.sendSoloMessage('c1'); await tick();
+  c.streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'consultation', from: 'helper', pausable: true }, position: 1, client_id: c.calls.fetch[0].body.client_id });
+  await tick();
+  assert.strictEqual(btnsOf(c.msgs).length, 1, 'desktop: a consultation keeps Answer me now');
+  const cp = phone();
+  await cp.api.sendMessage(); await tick();
+  cp.streams[0].ev({ type: 'queued', agent: 'lead', behind: { kind: 'consultation', from: 'helper', pausable: true }, position: 1, client_id: cp.calls.api[0].body.client_id });
+  await tick();
+  assert.strictEqual(btnsOf(cp.msgs).length, 1, 'phone: a consultation keeps Answer me now');
+});
+
+for (const kind of ['hand_off_report', 'job_notice']) {
+  test(`both pages: a send while the agent runs a ${kind} turn goes to the queue (queue_behind_consult), never /api/chat/interject`, async () => {
+    const d = desk({ status: { busy: true } });
+    d.vctx.busyRun.lead = { origin: { kind, from: 'helper' } };
+    await d.api.sendSoloMessage('c1'); await tick();
+    assert.strictEqual(d.calls.inter.length, 0, 'desktop: no interjection');
+    assert.ok(!d.calls.fetch.some(f => /interject/.test(f.url)));
+    assert.strictEqual(d.calls.fetch[0].url, '/api/chat/stream');
+    assert.strictEqual(d.calls.fetch[0].body.queue_behind_consult, true);
+    assert.strictEqual(linesOf(d.msgs).length, 1);
+    const st = desk({ status: { busy: true, hubTurn: { kind, from: 'helper' } } });   // only the status says so
+    await st.api.sendSoloMessage('c1'); await tick();
+    assert.strictEqual(st.calls.fetch[0].body.queue_behind_consult, true, 'desktop: status.hubTurn counts');
+    const p = phone({ live: { lead: { busy: true } }, origin: { origin: { kind, from: 'helper' } } });
+    await p.api.sendMessage(); await tick();
+    assert.strictEqual(p.calls.inter.length, 0, 'phone: no interjection');
+    assert.strictEqual(p.calls.api[0].url, '/api/chat/stream');
+    assert.strictEqual(p.calls.api[0].body.queue_behind_consult, true);
+    assert.strictEqual(linesOf(p.msgs).length, 1);
+    const ps = phone({ live: { lead: { busy: true, hubTurn: { kind, from: 'helper' } } } });
+    await ps.api.sendMessage(); await tick();
+    assert.strictEqual(ps.calls.api[0].body.queue_behind_consult, true, 'phone: status.hubTurn counts');
+  });
+}
+
+test('both pages: a send while the running turn is one the person typed (user, comms, no origin) still interjects', async () => {
+  for (const origin of [{ kind: 'user' }, { kind: 'comms' }]) {
+    const d = desk({ status: { busy: true, consultedBy: null } });
+    d.vctx.busyRun.lead = { origin };
+    await d.api.sendSoloMessage('c1'); await tick();
+    assert.deepStrictEqual(d.calls.inter, ['c1'], `desktop ${origin.kind}`);
+    assert.strictEqual(d.calls.fetch.length, 0);
+    const p = phone({ live: { lead: { busy: true } }, origin: { origin } });
+    await p.api.sendMessage(); await tick();
+    assert.deepStrictEqual(p.calls.inter, ['lead'], `phone ${origin.kind}`);
+    assert.strictEqual(p.calls.api.length, 0);
+  }
+  const own = phone({ own: true, live: { lead: { busy: true } }, origin: { origin: { kind: 'hand_off_report', from: 'helper' } } });
+  await own.api.sendMessage();
+  assert.deepStrictEqual(own.calls.inter, ['lead'], 'the phone\'s own streaming turn is never a hub turn');
+});
+
+test('both pages: the hub refuses an interjection with hubTurn: true (kind job_notice) -> the bubble goes and the message waits in the queue with that kind\'s words', async () => {
+  const d = desk({ status: { busy: true }, more: full() });
+  d.answers['/api/chat/interject'] = async () => ({ ok: true, status: 200, json: async () => ({ success: false, hubTurn: true, kind: 'job_notice', error: 'busy' }) });
+  await d.api.sendSoloMessage('c1');
+  await tick(12);
+  const stream = d.calls.fetch.find(f => f.url === '/api/chat/stream');
+  assert.ok(stream, 'desktop: sent as a queued request');
+  assert.strictEqual(stream.body.queue_behind_consult, true);
+  assert.strictEqual(stream.body.message, 'Please check the plan');
+  assert.strictEqual(d.msgs.all(e => /^msg /.test(e.className)).length, 1, 'drawn once');
+  assert.match(lineOf(d.msgs).textContent, /^Waiting: Lead is reading a background job's result and has to finish that first\. Your message is next\./);
+  assert.strictEqual(btnsOf(d.msgs).length, 0);
+  const p = phoneFull({ live: { lead: { busy: true } } });
+  p.answers['/api/chat/interject'] = async () => ({ ok: true, status: 200, json: async () => ({ success: false, hubTurn: true, kind: 'job_notice', error: 'busy' }) });
+  await p.api.sendInterjection('lead');
+  await tick(12);
+  const ps = p.calls.api.find(c => c.url === '/api/chat/stream');
+  assert.ok(ps, 'phone: sent as a queued request');
+  assert.strictEqual(ps.body.queue_behind_consult, true);
+  assert.strictEqual(p.msgs.all(e => e.className === 'note').length, 0, 'the note is gone');
+  assert.strictEqual(p.bubbles().length, 1);
+  assert.match(lineOf(p.msgs).textContent, /^Waiting: Lead is reading a background job's result and has to finish that first\. Your message is next\./);
+  assert.strictEqual(btnsOf(p.msgs).length, 0);
+});
+
+test('desktop: a 409 busy whose fresh status says hubTurn (hand_off) is queued, not interjected', async () => {
+  const d = desk({ status: { busy: false }, more: full() });
+  d.answers['/api/chat/stream'] = async () => { d.answers['/api/chat/stream'] = null; return { ok: false, status: 409, statusText: 'Conflict' }; };   // refused once; the queued request is then held open
+  d.answers['/api/agents/status'] = async () => ({ ok: true, json: async () => ({ agents: { lead: { busy: true, hubTurn: { kind: 'hand_off', from: 'helper' } } } }) });
+  await d.api.sendSoloMessage('c1');
+  await tick(12);
+  assert.ok(!d.calls.fetch.some(f => /interject/.test(f.url)));
+  const queued = d.calls.fetch.filter(f => f.url === '/api/chat/stream' && f.body && f.body.queue_behind_consult === true);
+  assert.strictEqual(queued.length, 1);
+  assert.match(lineOf(d.msgs).textContent, /^Waiting: Lead is working on a task from Helper and has to finish that first\. Your message is next\./);
+});
+
+test('composer: on a hub turn the placeholder is "<Agent> is busy. Your message waits its turn." (desktop and phone); a person-typed turn keeps Interject and its words', () => {
+  const p = desk({ status: { busy: true, hubTurn: { kind: 'hand_off_report', from: 'helper' } }, chatOver: { status: 'thinking' }, more: { names: ['qomComposerLook'] } });
+  const send = new El('button'); send.id = 'send-c1'; send.textContent = '⚡ Interject'; p.doc.root.appendChild(send);
+  const input = p.doc.getElementById('input-c1');
+  p.api.qomComposerLook(p.chat);
+  assert.strictEqual(send.textContent, 'Send');
+  assert.strictEqual(input.placeholder, 'Lead is busy. Your message waits its turn.');
+  p.ctx.agentStatus.lead = { busy: true };
+  p.vctx.busyRun.lead = { origin: { kind: 'user' } };
+  p.api.qomComposerLook(p.chat);
+  assert.strictEqual(send.textContent, '⚡ Interject');
+  assert.strictEqual(input.placeholder, 'Type to interject new info into the running agent...');
+  // the phone
+  const ph = phone({ live: { lead: { busy: true } }, origin: { origin: { kind: 'job_notice' } } });
+  const b = new El('button'); b.id = 'send-btn'; ph.doc.root.appendChild(b);
+  Object.assign(ph.ctx, { isBusy: undefined });
+  const mk = (o) => { const q = phone(o); const sb = q.doc.getElementById('send-btn'); const l = load(MOBILE, [...QOM_SHARED, 'isBusy', 'ownTurnFor', 'currentTurnOrigin', 'setSendMode'], q.ctx); return { q, sb, set: l.api.setSendMode }; };
+  const hub = mk({ live: { lead: { busy: true } }, origin: { origin: { kind: 'job_notice' } } });
+  hub.set(false);
+  assert.strictEqual(hub.q.doc.getElementById('msg-input').placeholder, 'Lead is busy. Your message waits its turn.');
+  assert.strictEqual(hub.sb.attrs['aria-label'], 'Send');
+  const typed = mk({ live: { lead: { busy: true } }, origin: { origin: { kind: 'user' } } });
+  typed.set(false);
+  assert.strictEqual(typed.q.doc.getElementById('msg-input').placeholder, 'Interject into the running turn…');
+  assert.strictEqual(typed.sb.attrs['aria-label'], 'Interject');
+  const own = mk({ own: true, live: { lead: { busy: true } }, origin: { origin: { kind: 'job_notice' } } });
+  own.set(true);
+  assert.strictEqual(own.q.doc.getElementById('msg-input').placeholder, 'Interject into the running turn…');
+});
+
+// ── review r1: team status fields and the 409 fallback never overwrite the composer ──
+const lookup = (d, agents) => {   // a pending /api/agents/status; resolves with `agents` when released
+  let release = null;
+  d.answers['/api/agents/status'] = () => new Promise((res) => { release = () => res({ ok: true, json: async () => ({ agents }) }); });
+  return { go: () => release(), ready: () => !!release };
+};
+for (const [field, value, kind] of [['settingUpTeams', true, 'team_setup'], ['buildingTeamFor', 'helper', 'build_team'], ['reviewingTeamFor', 'helper', 'optimize_team']]) {
+  test(`desktop: a 409 whose status only has ${field} (no origin, no hubTurn) queues the message as a hub turn (${kind}, not pausable); the composer is untouched`, async () => {
+    const d = desk({ status: { busy: false }, more: full() });
+    d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+    const l = lookup(d, { lead: { busy: true, [field]: value } });
+    const sending = d.api.sendSoloMessage('c1');
+    await tick(12);
+    assert.ok(l.ready(), 'the status lookup is pending');
+    d.input.value = 'typed since'; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+    l.go(); await sending; await tick(12);
+    assert.ok(!d.calls.fetch.some(f => /interject/.test(f.url)), 'no interjection');
+    const queued = d.calls.fetch.filter(f => f.url === '/api/chat/stream' && f.body && f.body.queue_behind_consult === true);
+    assert.strictEqual(queued.length, 1);
+    assert.strictEqual(queued[0].body.message, 'Please check the plan');
+    assert.strictEqual(d.input.value, 'typed since');
+    assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,NEW']);
+    assert.strictEqual(linesOf(d.msgs).length, 1, 'with its waiting line');
+    assert.strictEqual(btnsOf(d.msgs).length, 0, 'not pausable: no Answer me now');
+  });
+  test(`phone: qomHubTurn reads ${field} as ${kind}`, () => {
+    const p = phone({ live: { lead: { busy: true, [field]: value } } });
+    assert.strictEqual(p.api.qomHubTurn('lead').kind, kind);
+  });
+}
+
+test('desktop: a 409 with no hub turn in the status -> the ORIGINAL message is interjected with its own pictures, and a draft typed during the lookup is kept intact', async () => {
+  const d = desk({ status: { busy: false }, chatOver: { pendingImages: ['data:image/png;base64,ORIG'] }, more: full() });
+  d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+  d.answers['/api/chat/interject'] = async () => ({ json: async () => ({ success: true }) });
+  const l = lookup(d, { lead: { busy: true } });
+  const sending = d.api.sendSoloMessage('c1');
+  await tick(12);
+  assert.ok(l.ready());
+  d.input.value = 'draft typed during lookup'; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+  l.go(); await sending; await tick(12);
+  const ij = d.calls.fetch.filter(f => /interject/.test(f.url));
+  assert.strictEqual(ij.length, 1);
+  assert.strictEqual(ij[0].body.message, 'Please check the plan');
+  assert.deepStrictEqual(ij[0].body.images, ['data:image/png;base64,ORIG']);
+  assert.strictEqual(d.input.value, 'draft typed during lookup');
+  assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,NEW']);
+});
+
+test('desktop: a 409, no hub turn, and the interjection fails -> the pictures come back in front of the new ones and the draft stays intact', async () => {
+  const d = desk({ status: { busy: false }, chatOver: { pendingImages: ['data:image/png;base64,ORIG'] }, more: full() });
+  d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+  d.answers['/api/chat/interject'] = async () => ({ json: async () => ({ success: false, error: 'nope' }) });
+  const l = lookup(d, { lead: { busy: true } });
+  const sending = d.api.sendSoloMessage('c1');
+  await tick(12);
+  d.input.value = 'draft typed during lookup'; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+  l.go(); await sending; await tick(12);
+  assert.strictEqual(d.input.value, 'draft typed during lookup');
+  assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,ORIG', 'data:image/png;base64,NEW']);
+});
+
+test('desktop: a fallback send the hub refuses as busy again -> restored only into an empty composer; a draft stays, pictures are added in front, never replaced', async () => {
+  for (const [typed, expectText] of [['', 'old words'], ['a draft', 'a draft']]) {
+    const d = desk({ status: { busy: false }, more: full() });
+    d.input.value = typed; d.chat.pendingImages = ['data:image/png;base64,NEW'];
+    d.answers['/api/chat/stream'] = async () => ({ ok: false, status: 409, statusText: 'Conflict' });
+    await d.api.sendSoloMessage('c1', 0, { fallback: { text: 'old words', images: ['data:image/png;base64,OLD'] } });
+    await tick(12);
+    assert.strictEqual(d.input.value, expectText);
+    assert.deepStrictEqual([...d.chat.pendingImages], ['data:image/png;base64,OLD', 'data:image/png;base64,NEW']);
+  }
+});
+
+test('phone: a new waiting line scrolls the chat (scrollChat, which keeps a reader who scrolled up in place), so the busy line below it is not pushed out of view', async () => {
+  const p = phone();
+  const seen = [];
+  p.vctx.scrollChat = (force) => { seen.push({ force: !!force, line: !!lineOf(p.msgs) }); };
+  await p.api.sendMessage();
+  await tick();
+  assert.ok(lineOf(p.msgs), 'the waiting line is drawn');
+  assert.ok(seen.some(s => s.line && !s.force), 'scrollChat() runs, unforced, once the line is in the chat: ' + JSON.stringify(seen));
+});
+
+test('phone: the chat area keeps a reader at the bottom when it gets shorter (ResizeObserver -> scrollChat, which checks stick), and a new waiting line scrolls again on the next frame', () => {
+  assert.match(MOBILE, /new ResizeObserver\(\(\) => scrollChat\(\)\)\.observe\(\$\('chat-scroll'\)\)/);
+  assert.match(MOBILE, /if \(fresh && w\.line\) \{[^}]*scrollChat\(\);[^}]*requestAnimationFrame\(\(\) => scrollChat\(\)\)/);
+  assert.match(MOBILE, /function scrollChat\(force\) \{\s*const s = \$\('chat-scroll'\);\s*if \(force \|\| stick\) s\.scrollTop = s\.scrollHeight;/);
+});
+
+test('phone: the person\'s own queued send forces the chat to its bottom once the waiting line is drawn (stick may have been cleared by the send\'s late scroll event)', async () => {
+  const p = phone();
+  const seen = [];
+  p.vctx.stick = false;   // the late scroll event of the send cleared it
+  p.vctx.scrollChat = (force) => { seen.push({ force: !!force, line: !!lineOf(p.msgs), stick: p.vctx.stick }); };
+  await p.api.sendMessage();
+  await tick();
+  assert.ok(seen.some(s => s.line && s.force && s.stick === true), 'a forced scrollChat(true) with stick set again, after the line: ' + JSON.stringify(seen));
+});
+
+test('phone: scroll anchoring is off while the chat is stuck to its bottom (the browser would pull it 18 px up when content changes) and back on for a reader who scrolled up', () => {
+  assert.match(MOBILE, /stick = s\.scrollHeight - s\.scrollTop - s\.clientHeight < 80;\s*s\.style\.overflowAnchor = stick \? 'none' : '';/);
+  assert.match(MOBILE, /\$\('chat-scroll'\)\.style\.overflowAnchor = 'none';/);
 });

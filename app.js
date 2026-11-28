@@ -11635,7 +11635,7 @@
       if (!name) return;
       const cur = agentStatus[name] || { busy: false, busySince: null, activity: null, pendingQuestion: false };
       const next = { ...cur, ...patch };
-      if (!next.busy) { next.busySince = null; next.activity = null; next.pendingQuestion = false; next.consultedBy = null; next.buildingTeamFor = null; next.reviewingTeamFor = null; next.settingUpTeams = false; }   // offerPending is not a turn: it stays while the lead is idle
+      if (!next.busy) { next.busySince = null; next.activity = null; next.pendingQuestion = false; next.consultedBy = null; next.hubTurn = null; next.buildingTeamFor = null; next.reviewingTeamFor = null; next.settingUpTeams = false; }   // offerPending is not a turn: it stays while the lead is idle
       else if (!next.busySince) next.busySince = cur.busySince || new Date().toISOString();
       agentStatus[name] = next;
       if ((cur.reviewingTeamFor || null) !== (next.reviewingTeamFor || null) && typeof teamsRepaintSoon === 'function') teamsRepaintSoon();   // the menu's "Reviewing…" is read when it opens; rows repaint
@@ -11666,7 +11666,7 @@
     // is the whole truth: a key it lacks is cleared (an agent no longer consulted loses its consultedBy).
     function statusPatchOf(s, keepMissing) {
       const patch = { busy: !!s.busy, busySince: s.busySince || null, activity: s.activity || null, pendingQuestion: !!s.pendingQuestion };
-      for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams']) if (k in s) patch[k] = s[k]; else if (!keepMissing) patch[k] = null;
+      for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams']) if (k in s) patch[k] = s[k]; else if (!keepMissing) patch[k] = null;
       if ('background' in s) patch.background = Math.max(0, Math.floor(Number(s.background)) || 0); else if (!keepMissing) patch.background = 0;   // work in the background; the full feed sends it only when above 0
       return patch;
     }
@@ -14753,15 +14753,31 @@
     function qomForgetAll() { try { localStorage.removeItem(qomKey()); } catch (e) { /* blocked storage */ } }
     function qomNewId() { return `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`; }
     function qomHidden() { return typeof document !== 'undefined' && !!document.hidden; }
-    function qomWords(behind, from, position) {
-      const n = Math.floor(Number(position)) || 1;
+    // The words under a waiting message. behind = { kind, from (a name to show), position, pausable }. Identical on the phone.
+    function qomBehindWords(behind, agentName) {
+      const b = behind || {};
+      const kind = String(b.kind || 'consultation');
+      const from = b.from || 'another agent';
+      const pausable = typeof b.pausable === 'boolean' ? b.pausable : kind === 'consultation';
+      const first = pausable ? '' : ' and has to finish that first';
+      const n = Math.floor(Number(b.position)) || 1;
       if (n >= 2) return `Your message runs after ${n - 1} other message${n - 1 === 1 ? '' : 's'}.`;
-      return `Waiting: ${behind} is answering ${from}. Your message runs next.`;
+      let what;
+      if (kind === 'consultation') what = `is answering ${from}`;
+      else if (kind === 'hand_off_report') what = `is reading a task report from ${from}`;
+      else if (kind === 'hand_off') what = `is working on a task from ${from}`;
+      else if (kind === 'job_notice' || kind === 'job_report') what = "is reading a background job's result";
+      else if (kind === 'schedule') what = 'is running a scheduled task';
+      else if (kind === 'research_report') what = 'is reading a research report';
+      else if (kind === 'consult_reply') what = 'is reading replies from other agents';
+      else what = 'is busy with something it was asked to do';
+      return pausable ? `Waiting: ${agentName} ${what}. Your message runs next.` : `Waiting: ${agentName} ${what}${first}. Your message is next.`;
     }
+    function qomWords(behind, from, position) { return qomBehindWords({ kind: 'consultation', from, position }, behind); }
     function qomLineText(w) {
       if (w.error) return w.error;
       if (w.pausing) return `Pausing ${w.fromName}'s request…`;
-      return qomWords(w.behindName, w.fromName, w.position);
+      return qomBehindWords({ kind: w.kind, from: w.fromName, position: w.position, pausable: w.pausable }, w.behindName);
     }
     // This agent's waiting messages, oldest first (the first one is what the busy line's button acts on).
     function qomWaiting(agent) {
@@ -14793,7 +14809,7 @@
       }
       w.text.textContent = qomLineText(w);
       // Once pressed (pausing) the button is gone, not just disabled; it returns if the pause fails (pausing false again).
-      if (w.refused || w.pausing) { if (w.btn) { w.btn.remove(); w.btn = null; } }
+      if (w.refused || w.pausing || w.pausable === false) { if (w.btn) { w.btn.remove(); w.btn = null; } }   // a turn that cannot be paused has no button
       else if (!w.btn) { w.btn = qomButton(w); w.line.appendChild(w.btn); }
       qomPaintBusy(w.agent);
     }
@@ -14840,6 +14856,8 @@
         case 'queued':
           w.position = Math.max(1, Math.floor(Number(ev.position)) || 1);
           if (ev.behind && ev.behind.from) w.fromName = qomName(ev.behind.from);
+          if (ev.behind && ev.behind.kind) w.kind = String(ev.behind.kind);
+          if (ev.behind && typeof ev.behind.pausable === 'boolean') w.pausable = ev.behind.pausable;
           if (ev.agent) w.behindName = qomName(ev.agent);
           w.fails = 0; w.error = '';
           qomPaint(w);
@@ -14985,7 +15003,7 @@
       appendMessageWithImages(chat.id, 'user', e.message, []);
       const userEl = document.getElementById(`messages-${chat.id}`).lastElementChild || null;
       setMessageTime(userEl, msgTimeLabel(e.ts));
-      return { chatId: chat.id, agent: e.agent, message: e.message, images: [], userEl, ts: e.ts, client_id: e.client_id, user: String(e.user || ''), position: 1, runId: 0, drawn: true, behindName: qomName(e.agent), fromName: qomName((agentStatus[e.agent] || {}).consultedBy) || 'another agent' };
+      return { chatId: chat.id, agent: e.agent, message: e.message, images: [], userEl, ts: e.ts, client_id: e.client_id, user: String(e.user || ''), position: 1, runId: 0, drawn: true, behindName: qomName(e.agent), fromName: qomName((qomHubTurn(e.agent) || {}).from || (agentStatus[e.agent] || {}).consultedBy) || 'another agent', kind: (qomHubTurn(e.agent) || {}).kind || 'consultation', pausable: ((qomHubTurn(e.agent) || {}).kind || 'consultation') === 'consultation' };
     }
     // The message already ran (the hub said already_sent): the reply is in the history, not on this page yet.
     function qomReread(w) {
@@ -15010,17 +15028,29 @@
         if (handed && r) r.done = Date.now(); else qomReleased.delete(w.client_id);
       }
     }
-    // The agent is busy answering a consultation (not a turn of the person's own)
+    // The turn the agent runs that the person did not type: { kind, from } or null. The running turn's origin first, then the
+    // status's hubTurn, then consultedBy. A turn the person typed (user, comms, no origin) is null.
+    function qomHubTurn(agent) {
+      const st = agentStatus[agent];
+      if (!st || !st.busy) return null;
+      const run = busyRun[agent];
+      const o = run && run.origin && typeof run.origin === 'object' ? run.origin : null;
+      if (o && o.kind) return chatViewIsHubOrigin(o) ? { kind: String(o.kind), from: o.from || '' } : null;
+      if (st.hubTurn && st.hubTurn.kind) return { kind: String(st.hubTurn.kind), from: st.hubTurn.from || '' };
+      if (st.settingUpTeams === true) return { kind: 'team_setup', from: '' };   // the trusted team-work status fields (an admin's view only)
+      if (typeof st.buildingTeamFor === 'string' && st.buildingTeamFor) return { kind: 'build_team', from: '' };
+      if (typeof st.reviewingTeamFor === 'string' && st.reviewingTeamFor) return { kind: 'optimize_team', from: '' };
+      if (st.consultedBy) return { kind: 'consultation', from: st.consultedBy };
+      return null;
+    }
+    // The agent is busy with a turn the person did not type (a consultation, a task report, a job notice, ...)
     function qomOnConsult(agent, chat) {
       // Only this page's own running send (its stream, or a re-attach to the person's own turn) rules it out. chat.status 'thinking'
-      // is also set while a hub-started turn (a consultation) is shown in the chat, so it must not block.
+      // is also set while a hub-started turn is shown in the chat, so it must not block.
       if (!chat || chat.controller || chat.reattach) return false;
-      const st = agentStatus[agent];
-      if (!st || !st.busy) return false;
-      const run = busyRun[agent];
-      return !!st.consultedBy || !!(run && run.origin && run.origin.kind === 'consultation');
+      return !!qomHubTurn(agent);
     }
-    // The composer of a busy chat: while the agent answers a consultation a send waits (it is not an interjection), so the
+    // The composer of a busy chat: while the agent runs a turn the person did not type a send waits (it is not an interjection), so the
     // button reads Send and the placeholder says when it runs; during the person's own turn it is Interject as before.
     function qomComposerLook(chat) {
       if (!chat || chat.status !== 'thinking') return;
@@ -15028,8 +15058,11 @@
       const input = document.getElementById(`input-${chat.id}`);
       if (qomOnConsult(chat.agent, chat)) {
         const st = agentStatus[chat.agent] || {};
+        const ht = qomHubTurn(chat.agent);
         if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = 'Send'; sendBtn.style.background = ''; sendBtn.style.color = ''; }
-        if (input) input.placeholder = `${qomName(chat.agent)} is answering ${st.consultedBy ? qomName(st.consultedBy) : 'another agent'}. Your message waits its turn.`;
+        if (input) input.placeholder = ht && ht.kind !== 'consultation'
+          ? `${qomName(chat.agent)} is busy. Your message waits its turn.`
+          : `${qomName(chat.agent)} is answering ${st.consultedBy ? qomName(st.consultedBy) : (ht && ht.from ? qomName(ht.from) : 'another agent')}. Your message waits its turn.`;
         return;
       }
       if (sendBtn) { sendBtn.textContent = '⚡ Interject'; sendBtn.style.background = 'var(--warning)'; sendBtn.style.color = 'var(--on-light-text)'; }
@@ -15038,7 +15071,7 @@
     }
     // The hub refused a send as busy: is the agent answering a consultation? The status the page has, else a fresh one.
     async function qomStatusConsult(chat) {
-      const ok = () => { const st = agentStatus[chat.agent]; const run = busyRun[chat.agent]; return !!(st && st.busy && (st.consultedBy || (run && run.origin && run.origin.kind === 'consultation'))); };
+      const ok = () => !!qomHubTurn(chat.agent);
       if (ok()) return true;
       try {
         const r = await fetch('/api/agents/status', { credentials: 'include', signal: AbortSignal.timeout(5000) });
@@ -15067,9 +15100,10 @@
         setMessageTime(userEl, msgTimeLabel(ts));
       }
       const st = agentStatus[chat.agent] || {};
-      const run = busyRun[chat.agent];
-      const from = st.consultedBy || (run && run.origin && run.origin.from) || '';
-      return qomEnqueue({ chatId, agent: chat.agent, message: content, images: [...images], userEl, ts, client_id: qomNewId(), behindName: qomName(chat.agent), fromName: from ? qomName(from) : 'another agent' });
+      const ht = qomHubTurn(chat.agent);
+      const kind = ht ? ht.kind : String((opts && opts.kind) || 'consultation');   // a late re-route may find the status gone: the refusal's kind, else the consultation's words
+      const from = (ht && ht.from) || st.consultedBy || '';
+      return qomEnqueue({ chatId, agent: chat.agent, message: content, images: [...images], userEl, ts, client_id: qomNewId(), behindName: qomName(chat.agent), fromName: from ? qomName(from) : 'another agent', kind, pausable: kind === 'consultation' });
     }
     // Answer me now lives only on the waiting line under the message: the header offers none (it only clears an old one).
     function qomHeaderBtn(chat) {
@@ -15095,17 +15129,22 @@
       const chat = chats[chatId];
       const input = document.getElementById(`input-${chatId}`);
       const isVoice = !!(sendOpts && sendOpts.voice);   // a voice send never waits: the box is read at once (the caller puts the draft back right after)
-      if (!isVoice && chat.sendWaiting) return;   // one waiting send per composer
-      if (!isVoice && chat.imagesPreparing && chat.imagesPreparing.size) { if (!(await waitForPreparingImages(chatId))) return; }   // (a no-op when sendSoloMessage already waited)
-      const content = input.value.trim();
+      // sendOpts.payload { text, images }: a message already taken out of the composer (a refused send); it goes with its own words and
+      // pictures and the composer (what is typed or attached now) is neither read nor emptied.
+      const payload = sendOpts && sendOpts.payload ? sendOpts.payload : null;
+      if (!isVoice && !payload && chat.sendWaiting) return;   // one waiting send per composer
+      if (!isVoice && !payload && chat.imagesPreparing && chat.imagesPreparing.size) { if (!(await waitForPreparingImages(chatId))) return; }   // (a no-op when sendSoloMessage already waited)
+      const content = payload ? String(payload.text || '').trim() : input.value.trim();
       // A voice interjection while a typed message waits for its pictures takes only the spoken words; the pictures stay with that message.
-      const textOnly = isVoice && !!chat.sendWaiting;
-      const imagesToSend = textOnly ? [] : [...(chat.pendingImages || [])];   // the pictures waiting in the input go with the interjection
+      const textOnly = !payload && isVoice && !!chat.sendWaiting;
+      const imagesToSend = payload ? [...(payload.images || [])] : textOnly ? [] : [...(chat.pendingImages || [])];   // the pictures waiting in the input go with the interjection
       if (!content && imagesToSend.length === 0) return;
 
-      input.value = '';
-      input.style.height = 'auto';
-      if (!textOnly) clearPendingImages(chatId);
+      if (!payload) {
+        input.value = '';
+        input.style.height = 'auto';
+        if (!textOnly) clearPendingImages(chatId);
+      }
 
       // Show the interjection in the chat as a user message with a distinct style (with its pictures)
       const ijBubbleId = appendMessageWithImages(chatId, 'user', `⚡ [Interjection] ${content}`.trim(), imagesToSend);
@@ -15129,12 +15168,12 @@
           body: JSON.stringify({ agent: chat.agent, message: content, ...(imagesToSend.length ? { images: imagesToSend } : {}) })
         });
         const result = await resp.json();
-        if (result.consultation === true && !isVoice) {
-          // The hub refuses an interjection into a consultation (the status came late): the interjection bubble and notice go,
-          // and the same words and pictures wait as the person's own message instead (drawn once, by qomSendNew).
+        if ((result.consultation === true || result.hubTurn === true) && !isVoice) {
+          // The hub refuses an interjection into a consultation or another turn the person did not type (the status came late): the
+          // interjection bubble and notice go, and the same words and pictures wait as the person's own message instead (drawn once).
           const ijEl = document.getElementById(ijBubbleId); if (ijEl) ijEl.remove();
           if (noticeEl) noticeEl.remove();
-          return qomQueueMessage(chatId, content, [...imagesToSend]);   // the composer stays as the person left it
+          return qomQueueMessage(chatId, content, [...imagesToSend], { kind: result.consultation === true ? 'consultation' : result.kind });   // the composer stays as the person left it
         }
         if (result.success) {
           if (noticeEl) noticeEl.textContent = '⚡ Interjection delivered into the running turn';
@@ -15299,18 +15338,16 @@
           if (!chat.bounced409) {
             chat.bounced409 = true;
             setAgentLive(chat.agent, { busy: true });
-            input.value = content;
-            chat.pendingImages = imagesToSend;
-            renderImagePreviews(chatId);
             notify(null);   // delivered into the running turn instead
-            return sendInterjection(chatId);
+            return sendInterjection(chatId, { payload: { text: content, images: [...imagesToSend] } });   // its own words and pictures: the composer (what was typed since) is not touched
           }
           notify(Object.assign(new Error('busy'), { refused: true }));   // the hub answered: it did not take the message
           chat.bounced409 = false;
-          if (!input.value) input.value = content;
-          chat.pendingImages = fallback ? [...imagesToSend, ...(chat.pendingImages || [])] : imagesToSend;   // a fallback send: in front of what was attached since
+          const restored = !input.value;   // only into an empty composer: what was typed since stays as it is
+          if (restored) input.value = content;
+          chat.pendingImages = [...imagesToSend, ...(chat.pendingImages || [])];   // in front of what was attached since (never replacing it)
           renderImagePreviews(chatId);
-          appendSystemNotice(chatId, `⛔ ${chat.display || chat.agent} is busy; it will finish first. Your message was not sent — it is back in the input box.`, 'warning');
+          appendSystemNotice(chatId, restored ? `⛔ ${chat.display || chat.agent} is busy; it will finish first. Your message was not sent — it is back in the input box.` : `⛔ ${chat.display || chat.agent} is busy; it will finish first. Your message was not sent: ${content}`, 'warning');
           return;
         }
         chat.bounced409 = false;

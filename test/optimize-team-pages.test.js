@@ -96,7 +96,7 @@ test('optimizeTeamStart: POST the route; 202 opens the reviewer\'s chat; an erro
 });
 
 test('app.js wiring: the status key, idle clear, the turn start and the main-view exemption, the functions the card row calls', () => {
-  assert.match(app, /'consultedBy', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]\) if \(k in s\)/);
+  assert.match(app, /'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]\) if \(k in s\)/);
   assert.match(app, /buildingTeamFor: a\.buildingTeamFor \|\| null, reviewingTeamFor: a\.reviewingTeamFor \|\| null/);
   assert.match(app, /next\.buildingTeamFor = null; next\.reviewingTeamFor = null;/);
   assert.match(app, /ev\.origin\.kind === 'optimize_team' && ev\.origin\.for\) \? \{ reviewingTeamFor: ev\.reviewingTeamFor \|\| ev\.origin\.for \}/);
@@ -114,7 +114,7 @@ test('phone wiring: no Agent settings / Build team / Optimize team in the ⋮ me
   assert.doesNotMatch(mob, /menuTeamSync|optimizeEstimateLoad|optimizeSubText|optimizeHasTeam/);
   assert.match(mob, /'\/api\/agents\/' \+ encodeURIComponent\(name\) \+ '\/optimize-team', \{ method: 'POST'/);
   assert.match(mob, /navigate\('chat', d\.reviewer \|\| name\)/);
-  assert.match(mob, /'consultedBy', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]/);
+  assert.match(mob, /'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]/);
   assert.match(mob, /next\.buildingTeamFor = null; next\.reviewingTeamFor = null;/);
   assert.match(mob, /ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team'\) \{/);
 });

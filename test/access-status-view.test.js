@@ -247,3 +247,14 @@ test("a member's status entry never says a team is being built or reviewed, nor 
   assert.equal(out.activity, 'working');
   assert.equal(access.redactCaller({ activity: 'reviewing a team' }, () => true).activity, 'working');
 });
+
+test('redactCaller: hubTurn is redacted like consultedBy (team kinds read as task, from only when allowed, no label)', () => {
+  const X = require('../lib/access');
+  assert.deepStrictEqual(X.redactCaller({ busy: true, hubTurn: { kind: 'job_notice', from: 'agent-x' } }, () => false).hubTurn, { kind: 'job_notice', from: null });
+  assert.deepStrictEqual(X.redactCaller({ busy: true, hubTurn: { kind: 'job_notice', from: 'agent-x' } }, (n) => n === 'agent-x').hubTurn, { kind: 'job_notice', from: 'agent-x' });
+  for (const k of ['build_team', 'team_setup', 'optimize_team']) assert.deepStrictEqual(X.redactCaller({ busy: true, hubTurn: { kind: k, from: 'agent-x' } }, () => true).hubTurn, { kind: 'task', from: null });
+  assert.deepStrictEqual(X.redactHubTurn({ kind: 'hand_off_report', from: 'agent-x', label: 'topic', pausable: false }, () => true), { kind: 'hand_off_report', from: 'agent-x', label: null, pausable: false });
+  const e = { busy: true, hubTurn: { kind: 'job_notice', from: 'agent-x' } };
+  X.redactCaller(e, () => false);
+  assert.deepStrictEqual(e.hubTurn, { kind: 'job_notice', from: 'agent-x' }, 'the input is not changed');
+});

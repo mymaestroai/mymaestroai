@@ -112,7 +112,7 @@ test('(a) a person message waits behind a consultation: queued event at once, ru
   const c = person(B, 'owner-a', { client_id: 'ca' });
   await until(() => c.queued().length >= 1, 'queued event');
   assert.strictEqual(c.status, 200);
-  assert.deepStrictEqual(c.queued()[0], { type: 'queued', agent: B, behind: { kind: 'consultation', from: A }, position: 1, client_id: 'ca' });
+  assert.deepStrictEqual(c.queued()[0], { type: 'queued', agent: B, behind: { kind: 'consultation', from: A, label: null, pausable: true }, position: 1, client_id: 'ca' });
   assert.strictEqual(sdkChat.ownerWaitersFor(B), 1);
   await tick(150);
   assert.ok(!startedMessages().includes('owner-a'), 'not started while the consultation runs');
