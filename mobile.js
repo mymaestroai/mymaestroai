@@ -9932,6 +9932,7 @@ function forYouPlace(bar) {
   const over = simple || !!(at.closest && at.closest('#screen-chat'));
   if (bar.classList) bar.classList.toggle('fy-over', over);
   if (!over) { bar.style.top = ''; bar.style.maxHeight = ''; return; }
+  if (typeof forYouWatchSizes === 'function') forYouWatchSizes();
   // On the chat it starts where the chat's own scroll area starts: below the header AND the model row (and a pacing bar),
   // so it covers neither the model picker nor anything else fixed above the messages.
   let below = at;
@@ -9939,6 +9940,17 @@ function forYouPlace(bar) {
   try { const t = Math.max(0, Math.round(below.getBoundingClientRect().bottom)); bar.style.top = t + 'px'; bar.style.maxHeight = 'calc(var(--vvh, 100dvh) - ' + (t + 72) + 'px)'; } catch { /* no layout yet: the CSS default top applies */ }
 }
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { const bar = document.getElementById('for-you'); if (bar) forYouPlace(bar); });
+// The header, the model row and the chat's scroll area change height without a window resize too (the model row appears or
+// wraps, a banner comes or goes): the overlay follows them. One observer for the page's life; elements are re-watched as they appear.
+let forYouSizeWatch = null;
+function forYouWatchSizes() {
+  if (typeof ResizeObserver !== 'function' || typeof document === 'undefined') return;
+  if (!forYouSizeWatch) forYouSizeWatch = { seen: new Set(), ro: new ResizeObserver(() => { const bar = document.getElementById('for-you'); if (bar && bar.classList && bar.classList.contains('fy-over')) forYouPlace(bar); }) };
+  for (const id of ['chat-head', 'chat-meta', 'simple-top', 'chat-scroll']) {
+    const el = document.getElementById(id);
+    if (el && !forYouSizeWatch.seen.has(el)) { forYouSizeWatch.seen.add(el); try { forYouSizeWatch.ro.observe(el); } catch { /* not observable */ } }
+  }
+}
 let forYouWatch = null;
 function forYouPaint() {
   const list = forYouGet();

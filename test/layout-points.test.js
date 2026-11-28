@@ -58,7 +58,7 @@ test('phone: forYouPlace measures the header bottom so the notice never covers t
 // ── 2 and 3. the team card ──
 function withPage(composerId, composerTop, opts, run) {
   const saved = { document: global.document, window: global.window, gcs: global.getComputedStyle };
-  global.getComputedStyle = () => ({ overflowY: 'auto' });
+  global.getComputedStyle = () => ({ overflowY: 'auto', rowGap: opts.rowGap || '0px' });
   const comp = { id: composerId, getBoundingClientRect: () => ({ top: composerTop, height: 60, bottom: composerTop + 60 }) };
   const props = {}; const rootClasses = new Set();
   const list = { nodeType: 1, parentNode: null, scrollTop: 1400, scrollHeight: 2000, clientHeight: 600, getBoundingClientRect: () => ({ width: 996, height: 600, right: 1280 }),
@@ -166,4 +166,40 @@ test('the long-chat choice reads Notes only (the help line explains it), so it f
   const g = read('lib/ui-settings-groups.js');
   assert.match(g, /\['dry', 'Notes only'\]/);
   assert.ok(!/Notes only \(writes the brief/.test(g));
+});
+
+test('the end spacer takes off the message list\'s own gap (the folded phone line in Simple, the open card)', () => {
+  withPage('composer', 440, { width: 390, cardHeight: 46, rowGap: '28px' }, ({ card, props }) => {
+    assert.ok(card.classList.contains('tc-folded'));
+    assert.strictEqual(props['--tc-pad'], '18px', '46 - the 28 px Simple gap');
+  });
+  withPage('input-1', 700, { width: 1280, cardHeight: 340, rowGap: '8px' }, ({ props }) => {
+    assert.strictEqual(props['--tc-pad'], '344px', '340 + 12 - 8');
+  });
+});
+
+test('phone: the notice follows the header, the model row and the chat area when they change size without a window resize', () => {
+  const place = mobileJs.match(/function forYouPlace\(bar\) \{[\s\S]*?\n\}\n/)[0];
+  const watch = mobileJs.match(/function forYouWatchSizes\(\) \{[\s\S]*?\n\}\n/)[0];
+  let scrollTop = 141.6;
+  const els = {
+    'chat-head': { id: 'chat-head' }, 'chat-meta': { id: 'chat-meta' },
+    'chat-scroll': { id: 'chat-scroll', getBoundingClientRect: () => ({ top: scrollTop, height: 500 }) },
+  };
+  const cls = new Set();
+  const bar = { classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), contains: (c) => cls.has(c) }, style: { top: '', maxHeight: '' }, parentNode: null, remove() {} };
+  const at = { parentNode: {}, nextElementSibling: bar, after() {}, closest: (sel) => (sel === '#screen-chat' ? {} : null), getBoundingClientRect: () => ({ bottom: 52 }) };
+  els['for-you'] = bar;
+  const document = { getElementById: (id) => els[id] || null, querySelector: () => at };
+  const observed = []; let fire = null;
+  class ResizeObserver { constructor(cb) { fire = cb; } observe(el) { observed.push(el.id); } }
+  const run = new Function('document', 'simpleOn', 'ResizeObserver', 'let forYouSizeWatch = null;\n' + watch + place + '\nreturn forYouPlace;')(document, () => false, ResizeObserver);
+  run(bar);
+  assert.strictEqual(bar.style.top, '142px');
+  assert.deepStrictEqual(observed.sort(), ['chat-head', 'chat-meta', 'chat-scroll']);
+  run(bar);
+  assert.strictEqual(observed.length, 3, 'each element is watched once');
+  scrollTop = 170.2;   // the model row wrapped onto two lines: the chat area starts lower
+  fire([]);
+  assert.strictEqual(bar.style.top, '170px', 'the observer placed the notice again');
 });
