@@ -2385,6 +2385,10 @@
     .st-row input[type="number"] { padding: 6px 10px; font-size: 0.8rem; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-family: var(--font-mono-ui); }
     /* The up/down buttons of a number box follow the field: dark when the page is dark, left alone in the light look (html.mm-simple.mm-light: light styling is Simple-only; and the two light styles that set color-scheme: light themselves). */
     html:not(.mm-simple.mm-light):not([data-look="broadsheet"]):not([data-look="quiet"]) .st-row input[type="number"], html[data-look="quiet"].mm-dark .st-row input[type="number"] { color-scheme: dark; }
+    /* A time box in Settings ("Each night at") is a field like the number boxes, not the browser's white one; its clock icon and picker follow the page: dark, or light in the light look. */
+    .st-row input[type="time"] { padding: 6px 10px; font-size: 0.8rem; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-family: var(--font-mono-ui); }
+    html:not(.mm-simple.mm-light):not([data-look="broadsheet"]):not([data-look="quiet"]) .st-row input[type="time"], html[data-look="quiet"].mm-dark .st-row input[type="time"] { color-scheme: dark; }
+    html.mm-simple.mm-light .st-row input[type="time"], html[data-look="broadsheet"] .st-row input[type="time"], html[data-look="quiet"]:not(.mm-dark) .st-row input[type="time"] { color-scheme: light; }
     /* A select in a Settings row is a dark field too (it was the browser's pale one). */
     .st-row select { padding: 6px 6px; font-size: 0.8rem; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-family: var(--font-mono-ui); }
     /* A very narrow box (the day boxes) keeps room for 4 digits: the box is 52px wide, so its side padding is 4px (with 10px it showed 2). */

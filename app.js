@@ -3457,7 +3457,7 @@
     const stSumHome = (group, key) => { const h = ST_SUM_HOME[group]; return (h && typeof h === 'object' ? h[key] : h) || group; };
     const stSumParts = {};   // group -> { key: { text, crit } }: the one-line summary on each group's list row
     const stBoxWords = (v) => (v === 'container' ? 'in a box' : 'not in a box');
-    const stSandboxText = (sbd) => `Members' agents ${stBoxWords(sbd.member || 'container')}, admins' agents ${stBoxWords(sbd.admin || 'off')}`;
+    const stSandboxText = (sbd) => { const m = stBoxWords(sbd.member || 'container'), a = stBoxWords(sbd.admin || 'off'); return m !== a ? `Members' agents ${m}, admins' agents ${a}` : m === 'in a box' ? 'Every agent in a box' : 'No agents in a box'; };
     const stQuestionsText = (qa) => qa === null ? 'Question reminders off' : `Questions: ${qa === 0 ? 'right away' : `after ${qa === undefined ? 3 : qa} min`}`;
     let stCurGroup = null;     // the group open in the right pane
     let stPicked = false;      // they (or a link) chose a group: a red finding arriving later does not switch it
@@ -4275,7 +4275,7 @@
       if (isHubAdmin()) {
         const tick = (id, label, hint = '') => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="checkbox" id="${id}"${hint}></div>`;
         html += `<div class="st-section" id="st-selfcheck-section"><h4>Self-check</h4>
-        <div class="st-hint">After every start and each night, your Maestro has a hidden test agent of each kind read, write, edit, search and run a command, both in your Maestro's own folder and elsewhere on this computer, and checks that one thing it must never do is refused. You hear about it only when something fails.</div>
+        <div class="st-hint">After every start and each night, your Maestro has a hidden test agent of each kind read, write, edit, search and run a command, both in your Maestro's own folder and elsewhere on this computer. It also checks that one thing it must never do is refused. You hear about it only when something fails.</div>
         <div id="st-sc-list" class="st-hint">Checking…</div>
         <div id="st-sc-msg" class="st-hint mh-msg" role="status"></div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" id="st-sc-run" onclick="loadSelfCheck(true)">Run now</button><span id="st-sc-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
@@ -5588,7 +5588,7 @@
         const pKey = s.perplexityKey != null ? !!s.perplexityKey : !!pb.hasKey;
         const pOn = s.perplexityOn != null ? !!s.perplexityOn : c.includes('perplexity');
         const chain = c.join(' → ') || 'none';
-        stSum('tools', 'search', isOff ? 'web search: off' : thin ? 'web search: free fallback' : `web search: ${firstLabel}`, isOff || thin);
+        stSum('tools', 'search', isOff ? 'web search: off' : thin ? 'web search: free fallback' : `web search: ${firstLabel}`, isOff);
         if (inuse) {
           inuse.innerHTML = isOff
             ? '<span style="color:var(--warning)">Web search is off: no search service is available, so agents get no results. Add a search key below, or ask your lead agent to switch DuckDuckGo back on.</span>'

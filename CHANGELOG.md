@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Settings reads more easily.** The Self-check explanation is split into shorter sentences; the box summary says "Every agent in a box" or "No agents in a box" when members and admins match; "web search: free fallback" is no longer drawn in red, since it is advice rather than a fault; and the "Each night at" time boxes follow the dark or light page instead of showing white.
 - **A stopped job says it was stopped.** When you stop a background job, its line in the chat now reads "your job stopped" instead of "finished"; a job that failed, timed out or was lost says so too. Lines about other agents show their names as you know them ("consulted by Asker", "task from Helper"), never a lower-case id.
 - **Tidier "Working on" panel and phone header.** The panel shows "Handed to" with the agent's name and "updated 3 min ago"; its buttons on a computer are easier to hit; and with the phone keyboard up, Stop's question scrolls into view. On the phone, a short agent name stays whole in the header while the agent works, and the Chat tab no longer shows an unread count for the chat you are looking at.
 - **Typed research answers without commas.** "Yes go ahead use lower-cost workers" now starts a quick research run just as "Yes, go ahead, use lower-cost workers" does. A reply that is only polite words ("please, thanks") no longer starts one.
