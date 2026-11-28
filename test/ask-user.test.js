@@ -319,3 +319,69 @@ test('ask_user_done: a stopped turn says stopped and no waitedSeconds; an admin-
     assert.notStrictEqual(access.redactTeamTurn(seen[0]), null, 'an ordinary completion still reaches members');
   } finally { off(); }
 });
+
+test('a card made for one person (forUser): the hub event and its replay reach only that person\'s pages, admins included; the remembered question likewise; a card without forUser is unchanged', async () => {
+  const bus = L('hub-events').events;
+  const access = L('access');
+  const fakeClient = (headers = {}, url = '/api/events') => {
+    const out = []; const handlers = {};
+    const res = { writableLength: 0, writeHead() {}, write(s) { out.push(s); return true; }, on(ev, fn) { handlers[ev] = fn; }, destroy() { handlers.close?.(); } };
+    return { req: { headers, url }, res, out, close: () => handlers.close?.() };
+  };
+  const frames = (out) => out.filter(s => typeof s === 'string' && s.startsWith('id: ')).map(s => JSON.parse(s.split('\ndata: ')[1]));
+  const adminPage = (me, headers, url) => { const c = fakeClient(headers, url); bus.subscribe(c.req, c.res, { isAdmin: true, isPerson: (k) => k === me, filter: () => true, visibleAgent: () => true }); return c; };
+  const asks = (c, id) => frames(c.out).filter(f => f.request_id === id && f.type === 'ask_user');
+  const dones = (c, id) => frames(c.out).filter(f => f.request_id === id && f.type === 'ask_user_done');
+  const SECRET = '/opt/srv --api-key FORUSERSECRET';
+  const first = adminPage('u-first'), second = adminPage('u-second');
+  try {
+    const startSeq = bus.recent().reduce((m, e) => Math.max(m, e.seq), 0);
+    const res = fakeRes();
+    const p = runAskUser(AGENT, res, { question: 'Add it?', options: ['Confirm', 'Cancel'], allow_skip: false, fixed: true, adminOnly: true, forUser: 'u-first',
+      change: { name: 'Local model x', before: 'not there', after: 'command', meaning: 'm', details: [{ label: 'Command', value: SECRET }] } });
+    await tick();
+    const id = questionEvents(res)[0].request_id;
+    // live
+    assert.equal(asks(first, id).length, 1, 'the person it was made for gets it');
+    assert.equal('onlyPerson' in asks(first, id)[0], false);
+    assert.equal(asks(second, id).length, 0, 'another admin does not');
+    assert.ok(!second.out.some(s => typeof s === 'string' && s.includes('FORUSERSECRET')), 'nothing of the card reaches the other admin');
+    // replay (a page reconnecting with ?since=)
+    const firstAgain = adminPage('u-first', {}, `/api/events?since=${startSeq}`), secondAgain = adminPage('u-second', {}, `/api/events?since=${startSeq}`);
+    assert.equal(asks(firstAgain, id).length, 1, 'replayed to the person');
+    assert.equal(asks(secondAgain, id).length, 0, 'not replayed to another admin');
+    // the remembered question (GET /api/agents/:name/turn serves it through access.questionForPerson)
+    const q = bus.questionFor(AGENT);
+    assert.equal(q.forUser, 'u-first');
+    const turn = { active: true, question: q };
+    assert.equal(access.questionForPerson(turn, (k) => k === 'u-second').question, null, 'another admin gets no question');
+    const mine = access.questionForPerson(turn, (k) => k === 'u-first').question;
+    assert.equal(mine.request_id, id); assert.equal('forUser' in mine, false);
+    assert.equal(access.questionForPerson(turn, undefined).question, null, 'no person check: no question');
+    assert.equal(access.questionForPerson(turn, () => { throw new Error('x'); }).question, null);
+    sdkChat.handleAskResponse({ request_id: id, answers: { 0: 'Cancel' } }, { isAdmin: true, personKey: 'u-first' });
+    assert.equal(await p, 'Cancel');
+    assert.equal(dones(first, id).length, 1); assert.equal(dones(second, id).length, 0);
+    for (const c of [firstAgain, secondAgain]) c.close();
+
+    // without forUser: both admins get it, and the remembered question is served as before
+    const res2 = fakeRes();
+    const p2 = runAskUser(AGENT, res2, { question: 'Plain admin card?', options: ['A'], adminOnly: true });
+    await tick();
+    const id2 = questionEvents(res2)[0].request_id;
+    assert.equal(asks(first, id2).length, 1); assert.equal(asks(second, id2).length, 1);
+    const q2 = bus.questionFor(AGENT);
+    assert.equal('forUser' in q2, false);
+    const t2 = { active: true, question: q2 };
+    assert.equal(access.questionForPerson(t2, () => false), t2, 'unchanged');
+    sdkChat.handleAskResponse({ request_id: id2, answers: { 0: 'A' } }, { isAdmin: true });
+    assert.equal(await p2, 'A');
+  } finally { first.close(); second.close(); }
+});
+
+test('the turn route serves a remembered question only through access.questionForPerson', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const route = src.slice(src.indexOf("pathname.match(/^\\/api\\/agents\\/([^/]+)\\/turn$/)"));
+  const body = route.slice(0, route.indexOf('return jsonResponse(res, 200, { ok: true, agent: agentName, active'));
+  assert.match(body, /turn = access\.questionForPerson\(turn, \(key\) => require\('\.\/lib\/push'\)\.requestIsPerson\(key, ident, !hubAuth\.hasUsers\(\)\)\);/);
+});

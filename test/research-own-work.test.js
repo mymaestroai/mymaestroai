@@ -1274,7 +1274,8 @@ test('T1: server.js passes researchEventVisible as the /api/events eventFilter f
   assert.ok(m, 'the people subscribe call');
   // changed (review r9): every event goes through it, so research report turns are checked too; it passes other events at once
   assert.match(m[0], /eventFilter: \(ev\) => require\('\.\/lib\/sdk-chat'\)\.researchEventVisible\(ev, req\.hubUser, isAdmin\)/);
-  assert.match(SERVER, /if \(req\.hubService\) return require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res\);/);
+  // the hub service keeps its own stream with no filter (review r2 of local_model: but no event made for one person)
+  assert.match(SERVER, /if \(req\.hubService\) return require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res, null, \{ personEvents: false \}\);/);
 });
 
 // T2: a run is saved before anything happens

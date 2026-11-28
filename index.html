@@ -2582,6 +2582,8 @@
     .question-fixed dt { color: var(--text-dim); font-size: 0.85rem; }
     .question-fixed dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
     .question-fixed dd.question-row-note { grid-column: 1 / -1; color: var(--text-dim); font-size: 0.85rem; }
+    /* A change's own details (a local model's command, model file, arguments): in full, line breaks kept, long words wrapped */
+    .question-fixed dd.question-row-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 0.82rem; }
     #question-cancel { padding: 9px 18px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-weight: 500; cursor: pointer; }
     #question-cancel:hover { border-color: var(--text-dim); background: var(--bg-input); }
     /* The strip in the lead's chat: what the lead changed in the last 24 h, each with Undo */

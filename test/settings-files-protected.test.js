@@ -349,6 +349,56 @@ test('scheduled-tasks.json is not covered by this rule', () => {
   assert.strictEqual(tp.touchesSettingsFile({ tool: 'Write', input: { file_path: path.join(INST, 'workspaces', 'x', 'settings.json') } }), null, 'a file of that name elsewhere is not data/');
 });
 
+test('the local models folder (data/local-models/: the config.yaml the proxy runs, bin/, llama.cpp/) is protected whole, with the local_model text', () => {
+  const LMD = path.join(DATA, 'local-models');
+  const CFG = path.join(LMD, 'config.yaml');
+  const refusedLm = (d, label, file = 'local-models/config.yaml') => {
+    assert.strictEqual(d.decision, 'deny', label);
+    assert.strictEqual(d.cls, 'settings_file', label);
+    const text = tp.denialText(d);
+    assert.ok(text.startsWith(`[DENIED BY POLICY] Agents do not edit My Maestro's settings files directly (${file})`), `${label}: ${text}`);
+    assert.match(text, /use the local_model tool: it shows the owner a card/, label);
+    assert.match(text, /Do not work around it\.$/, label);
+  };
+  // the agent's roots include the folder (and its parent): still refused, whatever the overrides say
+  const granted = { policy: { roots: [LMD, DATA], overrides: { admin: 'allow', write_outside: 'allow', destroy: 'allow' } } };
+  for (const [label, agent, extra] of ROLES) {
+    const a = { ...agent, ...granted };
+    for (const tool of ['Write', 'Edit', 'MultiEdit', 'mcp__hub__Write', 'mcp__hub__Edit']) refusedLm(dec(a, tool, { file_path: CFG, content: 'x' }, extra), `${label}: ${tool}`);
+    refusedLm(dec(a, 'Write', { file_path: path.join(LMD, 'bin', 'llama-swap'), content: 'x' }, extra), `${label}: bin`, 'local-models/bin/llama-swap');
+    refusedLm(dec(a, 'Write', { file_path: path.join(LMD, 'llama.cpp', 'build', 'bin', 'llama-server'), content: 'x' }, extra), `${label}: llama.cpp`, 'local-models/llama.cpp/build/bin/llama-server');
+    const cmds = [
+      [`echo x > ${CFG}`],
+      [`echo x >> ${CFG}`],
+      [`sed -i s/a/b/ ${CFG}`],
+      [`cp /tmp/x ${CFG}`],
+      [`mv /tmp/x ${CFG}`],
+      [`mv ${CFG} /tmp/gone`],
+      [`rm ${CFG}`],
+      [`rm -rf ${LMD}`, 'local-models/'],
+      [`mv ${LMD} /tmp/gone`, 'local-models/'],
+      [`echo x | tee ${CFG}`],
+      [`cd ${DATA} && echo x > local-models/config.yaml`],
+      [`cd ${LMD} && echo x > config.yaml`],
+      [`cp /tmp/x ${LMD}/bin/llama-swap`, 'local-models/bin/llama-swap'],
+    ];
+    for (const [command, file] of cmds) {
+      refusedLm(dec(a, 'Bash', { command }, extra), `${label}: Bash ${command}`, file);
+      refusedLm(dec(a, 'run_job', { name: 'j', command }, extra), `${label}: run_job ${command}`, file);
+    }
+  }
+  // a cd that cannot be followed: a relative data/local-models/ operand is refused
+  refusedLm(dec(lead, 'Bash', { command: 'cd ~/hub && echo x > data/local-models/config.yaml' }), 'blind cd');
+  // reading it is not refused by this rule (as reading local-models.json is not)
+  for (const f of [CFG, path.join(DATA, 'local-models.json')]) {
+    assert.notStrictEqual(dec(lead, 'Read', { file_path: f }).cls, 'settings_file', f);
+    assert.notStrictEqual(dec(lead, 'Bash', { command: `cat ${f}` }).cls, 'settings_file', f);
+  }
+  // a sibling folder whose name only starts the same is not covered; local-models.json keeps its own refusal
+  assert.strictEqual(tp.touchesSettingsFile({ tool: 'Write', input: { file_path: path.join(DATA, 'local-models-old', 'x') } }), null);
+  assert.strictEqual(tp.touchesSettingsFile({ tool: 'Write', input: { file_path: path.join(DATA, 'local-models.json') } }), 'local-models.json');
+});
+
 test('the gate refuses it with the log line, with the policy switched off and approvals on', async () => {
   const lines = [];
   for (const enabled of [true, false]) {

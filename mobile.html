@@ -745,6 +745,8 @@
     .question-fixed .qrows dt { color: var(--text-dim); }
     .question-fixed .qrows dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
     .question-fixed .qrows dd.qrow-note { grid-column: 1 / -1; color: var(--text-dim); font-size: 13px; }
+    /* A change's own details (a local model's command, model file, arguments): in full, line breaks kept, long words wrapped */
+    .question-fixed .qrows dd.qrow-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; }
     .question .qcancel { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); }
     /* The strip above the lead's composer: what it changed in the last 24 h, each with Undo; the × dismisses */
     .change-strip { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 6px 44px 6px 12px; font-size: 13px; color: var(--text-dim); }

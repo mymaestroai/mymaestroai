@@ -167,7 +167,8 @@ test('wiring: chat handler taps hub-initiated turns and every hub caller tags it
   assert.match(sched, /origin: \{ kind: 'schedule', from: taskId, by: 'TASKS\.md' \}/);   // names who started it (R6)
   const server = read('server.js');
   assert.match(server, /pathname === '\/api\/events' && req\.method === 'GET'/);
-  assert.match(server, /require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res\)/);
+  // the hub's own (service) stream: everything but events made for one person (onlyPerson)
+  assert.match(server, /require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res, null, \{ personEvents: false \}\)/);
 });
 
 test('wiring: UI subscribes, opens one window per agent, and lands hub turns in it', () => {
