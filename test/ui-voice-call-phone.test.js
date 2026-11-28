@@ -236,7 +236,7 @@ test('voiceCallStart does nothing without an agent or while voice is not ready',
   const toasts = [];
   const mk = (current, on) => new Function('voiceCall', 'current', 'toast', 'voiceOn', src + '\nreturn voiceCallStart;')(null, current, (t) => toasts.push(t), () => on);
   mk(null, true)(); mk('bob', false)();
-  assert.deepStrictEqual(toasts, ['Pick an agent first', 'Voice is not ready on the hub yet']);
+  assert.deepStrictEqual(toasts, ['Pick an agent first', 'Voice is not ready on your Maestro yet']);
 });
 
 test('hang-up: the controller hangs up, the page lets go at once, the wake lock is released; teardown is idempotent', () => {

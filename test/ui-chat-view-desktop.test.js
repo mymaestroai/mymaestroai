@@ -326,7 +326,7 @@ test('the Agent work toggle stores the view, repaints the button (aria-pressed) 
 
 test('toolbar markup and CSS: the button sits next to Recall; archived entries are marked; styles exist', () => {
   const tb = src.slice(src.indexOf('id="recall-btn-${chatId}"'));
-  assert.match(tb.slice(0, 700), /id="view-btn-\$\{chatId\}"[^>]*aria-pressed="false"[^>]*title="Show the turns the hub started \(consultations, scheduled tasks, job notices\)">Show agent work<\/button>/);
+  assert.match(tb.slice(0, 700), /id="view-btn-\$\{chatId\}"[^>]*aria-pressed="false"[^>]*title="Show the turns your Maestro started \(consultations, scheduled tasks, job notices\)">Show agent work<\/button>/);
   assert.match(src, /soloViewPaint\(\);\s*\/\/ the "Agent work" toggle/);
   assert.match(src, /\$\{times\[i\]\} · from the archive/);
   assert.match(src, /classList\.add\('msg-archived'\)/);

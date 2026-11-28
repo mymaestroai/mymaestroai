@@ -259,7 +259,7 @@ test('r2 desktop wiring: the panel follows the chat switch at once, and Stop rep
   assert.match(src, /window\.__activeChatId = chatId;\s*\n\s*try \{ if \(window\.HandOffCard && typeof HandOffCard\.follow === 'function'\) HandOffCard\.follow\(\)/);
   assert.match(src, /stopJob: \(id\) => workingOnPost\('\/api\/jobs\/cancel', \{ id \}, window\.__activeChatId\)/);
   assert.match(src, /function workingOnPost\(url, body, chatId = window\.__activeChatId\)/);
-  assert.match(src, /Couldn't stop it: the hub did not answer/);
+  assert.match(src, /Couldn't stop it: your Maestro did not answer/);
 });
 
 test('r2 desktop: a rejected fetch shows the message in the chat captured at the click, not the one active when it fails', async () => {
@@ -276,5 +276,5 @@ test('r2 desktop: a rejected fetch shows the message in the chat captured at the
   win.__activeChatId = 'chat-2';   // the person moved on before the failure
   rejectFetch(new Error('offline'));
   await p;
-  assert.deepStrictEqual(shown, [['chat-1', "Couldn't stop it: the hub did not answer", 'error']]);
+  assert.deepStrictEqual(shown, [['chat-1', "Couldn't stop it: your Maestro did not answer", 'error']]);
 });

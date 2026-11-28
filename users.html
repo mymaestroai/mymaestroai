@@ -102,14 +102,14 @@
 </head>
 <body>
 <div class="top">
-  <a href="/" id="back">← Back to hub</a>
+  <a href="/" id="back">← Back to your Maestro</a>
   <h1>Users</h1>
   <span class="me" id="me"></span>
 </div>
 <main>
   <section id="users-section">
     <h2>Users <span class="spacer"></span><button id="users-refresh">Refresh</button></h2>
-    <div class="hint">Everyone with the <b>admin</b> role manages this hub with you: settings, users, every agent, approvals. Add as many admins as you like (invite or Edit → admin); the hub never lets the last admin be demoted, disabled or deleted. Each admin needs two-factor. Every change is in the audit log below.</div>
+    <div class="hint">Everyone with the <b>admin</b> role manages your Maestro with you: settings, users, every agent, approvals. Add as many admins as you like (invite or Edit → admin); your Maestro never lets the last admin be demoted, disabled or deleted. Each admin needs two-factor. Every change is in the audit log below.</div>
     <table>
       <thead><tr>
         <th>Name</th><th>Login</th><th>Role</th><th>2FA</th><th>Status</th><th class="opt">Last login</th><th>Agents</th><th class="opt">Shared</th><th>Actions</th>
@@ -170,12 +170,12 @@
       <input type="password" id="create-password" data-eye placeholder="password (12+ characters)" autocomplete="new-password" required>
       <button class="primary" type="submit">Create user</button>
     </form>
-    <div class="hint">For accounts you set up in person. Tell them the password out of band; they can change it from the hub's security dialog.</div>
+    <div class="hint">For accounts you set up in person. Tell them the password out of band; they can change it from your Maestro's security dialog.</div>
     <div id="create-msg" class="msg"></div>
   </section>
 
   <section id="tokens-section">
-    <h2>API tokens for scripts <span class="dim" style="text-transform:none;letter-spacing:0;">programs that call the hub without a person signed in</span><span class="spacer"></span><button id="tokens-refresh">Refresh</button></h2>
+    <h2>API tokens for scripts <span class="dim" style="text-transform:none;letter-spacing:0;">programs that call your Maestro without a person signed in</span><span class="spacer"></span><button id="tokens-refresh">Refresh</button></h2>
     <table>
       <thead><tr><th>Name</th><th>Scopes</th><th>Agents</th><th class="opt">Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
       <tbody id="token-rows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
@@ -255,7 +255,7 @@
     if (opts.body !== undefined && typeof opts.body !== 'string') { init.body = JSON.stringify(opts.body); init.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }; }
     let r;
     try { r = await fetch(url, init); }
-    catch (e) { throw new Error('Could not reach the hub. Check your connection and try again.'); }
+    catch (e) { throw new Error('Could not reach your Maestro. Check your connection and try again.'); }
     if (r.status === 401) { location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`; throw new Error('Signed out'); }
     if (r.status === 403) throw new Error('This page needs an admin account.');
     let data = {};
@@ -343,9 +343,9 @@
       // (agent settings page). Changing the hub, destroying things and moving money are never grantable.
       const g = u.grants || {}; const pol = g.policy || {};
       const CLASSES = [['web', 'Web search and fetch'], ['read_outside', 'Read files outside their own folders'], ['write_outside', 'Write outside their own folders'], ['send', 'Send anything off this machine (email, messages, uploads)']];
-      const sel = (k) => `<select data-grant="${k}"><option value="">hub default</option>${['allow', 'ask', 'deny'].map(v => `<option value="${v}"${pol[k] === v ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
+      const sel = (k) => `<select data-grant="${k}"><option value="">default for your Maestro</option>${['allow', 'ask', 'deny'].map(v => `<option value="${v}"${pol[k] === v ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
       const p = openPanel(`<div class="row"><b>Agent permissions for ${esc(u.name)}</b></div>
-        <div class="hint">Applies to every agent ${esc(u.name)} owns, on top of the hub default (Settings → Member agents). <b>ask</b> puts an approval card on an admin's screen. Changing the hub, destructive actions and money are never allowed for member agents.</div>
+        <div class="hint">Applies to every agent ${esc(u.name)} owns, on top of your Maestro's default (Settings → Member agents). <b>ask</b> puts an approval card on an admin's screen. Changing your Maestro, destructive actions and money are never allowed for member agents.</div>
         ${CLASSES.map(([k, l]) => `<div class="row"><span style="flex:0 0 330px">${l}</span>${sel(k)}</div>`).join('')}
         <div class="row"><span style="flex:0 0 330px">May also consult (agent names, comma-separated)</span><input type="text" id="p-consult" value="${esc((g.consult || []).join(', '))}" placeholder="e.g. maestro" style="flex:1"></div>
         <div class="hint">Their agents can always consult each other. Names here are outside agents they may consult as well, for example maestro to ask for a new specialist.</div>
@@ -577,7 +577,7 @@
     catch (e) { setMsg('token-msg', e.message, 'error'); return; }
     if (data.scopes && !Object.keys(tokenScopes).length) { tokenScopes = data.scopes; renderScopeBoxes(); }
     const rows = (data.tokens || []).filter(t => !t.revokedAt);
-    if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">No tokens. A bot, dashboard or other program needs one to call the hub.</td></tr>'; return; }
+    if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">No tokens. A bot, dashboard or other program needs one to call your Maestro.</td></tr>'; return; }
     tb.innerHTML = rows.map(t => `<tr data-id="${esc(t.id)}">
       <td><b>${esc(t.name)}</b><div class="mono dim">${esc(t.id)}${t.loopbackOnly ? ' · this machine only' : ' · any host'}</div></td>
       <td class="mono">${esc((t.scopes || []).join(', '))}</td><td class="mono">${t.agents ? esc(t.agents.join(', ')) : '—'}</td>

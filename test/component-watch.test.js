@@ -200,7 +200,7 @@ test('llama-swap and llama.cpp items only when installed', async () => {
   assert.equal(s.behind, true);
   assert.equal(s.how, 'My Maestro pins llama-swap v123 (checked by its sha256) and moves to newer releases in its own updates.');
   const l = byId(i1, 'llama.cpp');
-  assert.equal(l.name, "llama.cpp (the hub's build)");
+  assert.equal(l.name, "llama.cpp (your Maestro's build)");
   assert.equal(l.latest, 'b6200');
   assert.equal(l.behind, true);
   assert.match(l.how, /^Rebuild data\/local-models\/llama\.cpp/);

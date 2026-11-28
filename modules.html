@@ -140,7 +140,7 @@
   <a href="/users">Users</a>
 </div>
 <main>
-  <p class="intro">Connect outside services such as Google Drive and Oura, with a guided setup. Each connector keeps its keys encrypted in this hub. The lead agent can always use every connector; other agents only when you tick them. Money connectors can only go to wallet agents, and the hub enforces their limits on every call.</p>
+  <p class="intro">Connect outside services such as Google Drive and Oura, with a guided setup. Each connector keeps its keys encrypted in your Maestro. The lead agent can always use every connector; other agents only when you tick them. Money connectors can only go to wallet agents, and your Maestro enforces their limits on every call.</p>
   <div id="list"></div>
   <section class="panel" id="panel"></section>
 </main>
@@ -215,7 +215,7 @@ async function loadList() {
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
       ${catalogLine(m.catalog)}
       ${checkLine(m.lastCheck)}
-    </div>`).join('')}</div>`).join('') || '<p class="dim">No data connectors are installed in this hub.</p>';
+    </div>`).join('')}</div>`).join('') || '<p class="dim">No data connectors are installed in your Maestro.</p>';
 }
 
 async function openModule(id, stepId) {
@@ -388,7 +388,7 @@ async function deskOpen(btn) {
   await busy(btn, async () => {
     try {
       const r = await api('POST', '/api/remote-desktop/open', { nodeid });
-      if (typeof r.url !== 'string' || !r.url) throw new Error('The hub did not give a desktop address.');
+      if (typeof r.url !== 'string' || !r.url) throw new Error('Your Maestro did not give a desktop address.');
       location.assign(r.url);
     } catch (e) { setMsg('err', e.message); loadDesktopBox(); }
   });
@@ -669,7 +669,7 @@ function stepHtml(s) {
     inner = `<p class="dim">${m.installed ? 'Installed.' : 'Not installed yet.'}</p><div class="actions"><button class="primary" id="btn-go" onclick="doStep('${esc(s.id)}', {}, this)">${m.installed ? 'Check the install' : 'Install'}</button></div>`;
   } else if (s.type === 'secrets') {
     const secrets = (m.manifest.secrets || []).filter(x => (s.fields || []).includes(x.name));
-    inner = (s.keyFile ? `<div class="field"><span class="lbl">${esc(s.keyFile.label || 'Key file')}</span><input type="file" id="keyfile" accept=".json,application/json"><span class="help">Read in your browser and sent once to this hub; it is not stored as a file.</span></div><p class="dim" style="margin:6px 0">or enter the values:</p>` : '') +
+    inner = (s.keyFile ? `<div class="field"><span class="lbl">${esc(s.keyFile.label || 'Key file')}</span><input type="file" id="keyfile" accept=".json,application/json"><span class="help">Read in your browser and sent once to your Maestro; it is not stored as a file.</span></div><p class="dim" style="margin:6px 0">or enter the values:</p>` : '') +
       secrets.map(x => `<div class="field"><span class="lbl">${esc(x.label)} ${m.secretsSet.includes(x.name) ? '<span class="saved">✓ saved</span>' : ''}</span>${x.multiline ? `<textarea class="secret" id="sec-${esc(x.name)}" autocomplete="off" spellcheck="false" placeholder="${m.secretsSet.includes(x.name) ? 'saved; paste to replace' : ''}"></textarea>` : `<input type="password" id="sec-${esc(x.name)}" autocomplete="off" placeholder="${m.secretsSet.includes(x.name) ? 'saved; type to replace' : ''}">`}${x.help ? `<span class="help">${esc(x.help)}</span>` : ''}</div>`).join('') +
       `<div class="actions"><button class="primary" onclick="saveSecrets('${esc(s.id)}', this)">Save</button></div>`;
   } else if (s.type === 'check') {
@@ -687,7 +687,7 @@ function stepHtml(s) {
       const label = `<label class="agent-row ${c.eligible ? '' : 'no'}"><input type="checkbox" class="grant" value="${esc(c.name)}" ${c.eligible ? '' : 'disabled'} ${ticked ? 'checked' : ''}> ${esc(c.display)} <span class="dim mono">${esc(c.name)}</span> ${c.why ? `<span class="dim">: ${esc(c.why)}</span>` : ''}</label>`;
       return lv ? permRow(m, label, c.name, !(c.eligible && ticked)) : label;
     }).join('') : '<p class="dim">No agents.</p>') +
-      (m.risk === 'money' && !m.candidates.some(c => c.eligible) ? '<div class="msg warn show">No agent is a wallet agent yet. The hub owner adds one by name to "walletAgents" in data/settings.json (deliberately not a button).</div>' : '') +
+      (m.risk === 'money' && !m.candidates.some(c => c.eligible) ? '<div class="msg warn show">No agent is a wallet agent yet. The owner of your Maestro adds one by name to "walletAgents" in data/settings.json (deliberately not a button).</div>' : '') +
       (m.notify ? `<div class="agent-row"><label for="notice-agent">Send its notices to:</label> <select id="notice-agent">${noticeOptions(m, m.agents, m.noticeAgent)}</select></div>` : '') +
       (lv ? '<div id="perm-warning"></div>' : '') +
       `<div class="actions"><button class="primary" onclick="saveGrant('${esc(s.id)}', this)">Save</button></div>`;
@@ -1069,7 +1069,7 @@ async function showAudit(btn) {
   });
 }
 async function removeModule(btn) {
-  if (!confirm(`Remove ${current.name}? Its key is deleted from this hub and no agent can use it. The activity log is kept.`)) return;
+  if (!confirm(`Remove ${current.name}? Its key is deleted from your Maestro and no agent can use it. The activity log is kept.`)) return;
   await busy(btn, async () => { try { await api('DELETE', `/api/modules/${current.id}`); closePanel(); loadList(); } catch (e) { setMsg('err', e.message); } });
 }
 

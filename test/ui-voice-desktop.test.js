@@ -50,7 +50,7 @@ test('settings: Voices section in the tools group, admin controls and per-device
   assert.match(b, /start a hands-free call/);
   assert.match(b, /id="st-voice-mic" value=/);
   assert.match(b, /Read replies aloud/);
-  assert.match(b, /Use this device's own offline voice when the hub voice is unavailable/);
+  assert.match(b, /Use this device's own offline voice when your Maestro's voice is unavailable/);
   assert.match(b, /voiceSavePrefs\(localStorage, prefs\)/);
   assert.match(b, /dialogGuard\.savePoint\(/);
   // the default voice and the play sample are admin only
@@ -422,7 +422,7 @@ test('Voices settings: both checkboxes sit in the value column (text may wrap th
     assert.doesNotMatch(h, new RegExp(`white-space:nowrap[^"]*"><input type="checkbox" id="${id}"`), id);
   }
   assert.match(h, /<label style="flex:0 0 auto;[^"]*white-space:nowrap"><input type="checkbox" id="st-voice-enabled"/);
-  assert.match(h, /Use this device's own offline voice when the hub voice is unavailable/);
+  assert.match(h, /Use this device's own offline voice when your Maestro's voice is unavailable/);
 });
 
 test('mic icon is an inline SVG, not the U+1F399 emoji; Dictate label; recording is the red .rec state', () => {

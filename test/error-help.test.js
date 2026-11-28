@@ -24,7 +24,7 @@ test('the reported error: a free OpenRouter model refused by the privacy setting
   const x = help.explain(E(REPORTED), { model: 'openrouter/nvidia/nemotron-3.5-super-vl:free' });
   assert.strictEqual(x.kind, 'privacy');
   assert.strictEqual(x.title, "Nemotron 3.5 Super VL (free) couldn't reply.");
-  assert.match(x.what, /free version only runs on servers that may train on your prompts, and the hub's privacy setting blocks those/);
+  assert.match(x.what, /free version only runs on servers that may train on your prompts, and your Maestro's privacy setting blocks those/);
   assert.match(x.fix, /Switch to the paid version, `nvidia\/nemotron-3\.5-super-vl`, in the model picker \(🔎 More OpenRouter models…\); it costs \$0\.10 \/ \$0\.40 per million tokens\./);
   assert.match(x.fix, /Turning privacy off in Settings → OpenRouter would also work, but the free server could then train on what this agent sends\./);
   assert.strictEqual(x.detail, 'OpenRouter 404: No endpoints found matching your data policy (Free model training). Configure: https://openrouter.ai/settings/privacy');
@@ -101,7 +101,7 @@ test('connection problems: a local server that is not running, the internet, a b
   assert.strictEqual(ollama.fix, 'Start Ollama, then send again.');
   const net = help.explain(E('fetch failed', { cause: E('getaddrinfo ENOTFOUND openrouter.ai', { code: 'ENOTFOUND' }) }), { model: 'openrouter/x-ai/grok-4.7' });
   assert.strictEqual(net.kind, 'network');
-  assert.strictEqual(net.what, "The hub couldn't reach OpenRouter.");
+  assert.strictEqual(net.what, "Your Maestro couldn't reach OpenRouter.");
   assert.match(net.fix, /Anything already written above is kept\./);
   const busy = help.explain(E('Provider 529: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', { status: 529 }), { model: 'anthropic/claude-opus-5-5' });
   assert.strictEqual(busy.kind, 'overloaded');

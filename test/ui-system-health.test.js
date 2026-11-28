@@ -257,8 +257,8 @@ test('the phone has one notice at the top of the agent list (#review-banner, red
 
 // ── the security kind's hint ──
 test('the security notice kind names health problems, with the same words on both pages', () => {
-  const HINT = 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub, health problems (a full disk)';
-  const WARN = "You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub or health problems such as a full disk.";
+  const HINT = 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro, health problems (a full disk)';
+  const WARN = "You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro or health problems such as a full disk.";
   assert.ok(app.includes(`'${HINT}'`), 'desktop hint');
   assert.ok(mobile.includes(`hint: '${HINT}'`), 'phone hint');
   assert.ok(app.includes(`>${WARN}</div>`), 'desktop warning');

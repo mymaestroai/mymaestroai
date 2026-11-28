@@ -53,7 +53,7 @@ test('users.html: lists users and invites, runs every per-user action and shows 
   assert.ok(users.includes('id="audit-refresh"') && users.includes('.slice(0, 200)'), 'last 200 newest first with a Refresh button');
   assert.ok(users.includes('id="invite-link"') && users.includes('id="invite-copy"') && users.includes('navigator.clipboard.writeText'), 'invite link + Copy');
   assert.ok(users.includes('become infrastructure agents'), 'delete explains what happens to their agents');
-  assert.ok(users.includes('← Back to hub'));
+  assert.ok(users.includes('← Back to your Maestro'));
   assert.ok(!users.includes('alert('), 'errors are shown inline');
   assert.ok(users.includes("location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`"), '401 goes to login');
   assert.match(users, /await loadUsers\(\);\s*loadAudit\(\);/, 'table reloads after every action');

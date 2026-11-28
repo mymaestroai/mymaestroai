@@ -104,7 +104,7 @@ const GOLDEN = [
  [
   "approval_request member agent",
   [
-   "sam|Coach wants to change hub data|high"
+   "sam|Coach wants to change your Maestro's data|high"
   ]
  ],
  [

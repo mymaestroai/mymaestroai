@@ -113,7 +113,7 @@ test('createTeamForUser: validation before any write', async () => {
   assert.match((await T.createTeamForUser({ user: ann, template: 'dental', fsImpl })).error, /^unknown template \(medical, legal\)$/);
   const list = readAgents().filter(a => a.name !== 'labs');
   real.writeFileSync(path.join(DATA, 'agents.json'), JSON.stringify(list));
-  assert.match((await T.createTeamForUser({ user: ann, template: 'Medical', fsImpl })).error, /template agents missing on this hub: labs/);
+  assert.match((await T.createTeamForUser({ user: ann, template: 'Medical', fsImpl })).error, /template agents missing on your Maestro: labs/);
   assert.ok(!real.existsSync(path.join(WS, 'annlee_gp')) && !real.existsSync(USERS), 'nothing created');
 });
 

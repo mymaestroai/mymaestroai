@@ -93,7 +93,7 @@ test('Voice menu item and sheet: dialogGuard, level slider, meter, test toggle, 
   assert.match(html, /<button id="menu-voice">/);
   assert.match(js, /\$\('menu-voice'\)\?\.addEventListener\('click', openVoiceSheet\)/);
   const sheet = js.slice(js.indexOf('function voiceSheet()'), js.indexOf('function openVoiceSheet'));
-  for (const s of ['class="vs-level"', 'min="0" max="100"', 'vs-meter', 'Test mic', 'Read replies aloud', 'Use this device&#39;s own offline voice when the hub voice is unavailable', 'Play sample', 'rsn-sheet voice-sheet']) assert.ok(sheet.includes(s), s);
+  for (const s of ['class="vs-level"', 'min="0" max="100"', 'vs-meter', 'Test mic', 'Read replies aloud', 'Use this device&#39;s own offline voice when your Maestro&#39;s voice is unavailable', 'Play sample', 'rsn-sheet voice-sheet']) assert.ok(sheet.includes(s), s);
   assert.match(sheet, /voicePrefsSave\(\{ micLevel: Number\(level\.value\) \}\)/);
   assert.match(sheet, /voicePrefsSave\(\{ readAloud: /);
   assert.match(sheet, /voicePrefsSave\(\{ deviceVoiceFallback: /);
@@ -265,5 +265,5 @@ test('no U+FE0F in the voice code or markup', () => {
 });
 
 test('service worker cache is v65', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v117'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v120'/);
 });

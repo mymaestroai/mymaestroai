@@ -125,7 +125,7 @@ test('spend caps: no button of their own; the dialog footer Save is the one save
 test('spend caps: saving shows the dim "Saved" note and hides it again; a failure shows none', () => {
   const f = fnSrc('saveSpendCaps', 'async ');
   assert.match(f, /const savedNote = document\.getElementById\('st-caps-saved'\)/);
-  assert.match(f, /savedNote\.style\.display = ''; setTimeout\(\(\) => \{ savedNote\.style\.display = 'none'; \}, 3000\)/);
+  assert.match(f, /savedNote\.style\.display = ''; clearTimeout\(savedNote\.hideTimer\); savedNote\.hideTimer = setTimeout\(\(\) => \{ savedNote\.style\.display = 'none'; \}, 3000\)/);
   assert.ok(!/\bbtn\b/.test(f), 'no button left to disable or relabel');
 });
 test('credit row: "Renews on day" is a real label like "Month starts on day", on its own row with the box and Save after it', () => {

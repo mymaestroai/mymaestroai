@@ -151,7 +151,7 @@ test('Settings page: the block shows the saved values, the defaults when nothing
   assert.match(d, /id="st-rt-minutes"[^>]*value="60"/);
   assert.match(d, /id="st-rt-pdf" checked/);
   assert.match(d, /<option value="own" selected>the agent's own model<\/option><option value="helper">the fast helper model/);
-  assert.match(d, /<option value="default" selected>their usual search<\/option><option value="both">their usual search and the hub's search \(test\)/);
+  assert.match(d, /<option value="default" selected>their usual search<\/option><option value="both">their usual search and your Maestro's search \(test\)/);
   assert.match(d, /Needs Chrome or Chromium on this computer; without one the document is Markdown and HTML\./);
   for (const t of ['Sources read in full', 'Readers at once', 'Review rounds', 'Time limit, minutes', 'Make a PDF', 'Readers use', 'Research helpers search with']) assert.ok(d.includes(t), t);
   const s = ctx.block({ researchThorough: { maxSources: 30, readersAtOnce: 8, reviewRounds: 0, timeLimitMinutes: 120, pdf: false, readerModel: 'helper' }, researchHelperSearch: 'both' });

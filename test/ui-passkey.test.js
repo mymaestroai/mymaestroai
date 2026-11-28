@@ -289,7 +289,7 @@ test('the desktop Wallet panel: unlock button, passkey box, deep link', () => {
   assert.ok(act.includes(REMOVE_CONFIRM_JS), 'the new remove confirm');
   assert.match(act, /walletPkList\.find\(p => p\.id === id\)/, 'the label is looked up by id');
   assert.match(act, /await walletApi\('passkey\/remove', \{ id \}, run\.ctrl\.signal\); done = 'Removed\.'/);
-  assert.match(act, /await pkUnlock\(\(p, b\) => walletApi\(p, b, run\.ctrl\.signal\), run\.ctrl\.signal\); done = 'Unlocked until the hub restarts\.'/);
+  assert.match(act, /await pkUnlock\(\(p, b\) => walletApi\(p, b, run\.ctrl\.signal\), run\.ctrl\.signal\); done = 'Unlocked until your Maestro restarts\.'/);
   assert.match(act, /await pkAdd\(\(p, b\) => walletApi\(p, b, run\.ctrl\.signal\), \{ passphrase, label: name \}, confirmStep, run\.ctrl\.signal\);/);
   assert.match(act, /await walletApi\('unlock', \{ passphrase \}, run\.ctrl\.signal\)/, 'the passphrase unlock is a run too');
   assert.match(act, /const run = pkRunStart\(/);
@@ -333,7 +333,7 @@ test('the phone Wallet sheet: admin-only menu item, passkey buttons, deep link',
   assert.match(block(mob, 'function walletClose(', 'function walletSheet('), /dialogGuard\.closed\(sh\)/);
   // the content: status, unlock, passkeys, notice; labels and addresses escaped
   const paint = block(mob, 'function walletPaint(', 'function walletSetBusy(');
-  assert.match(paint, /No wallet is set up on this hub\./);
+  assert.match(paint, /No wallet is set up on your Maestro\./);
   assert.match(paint, /const pkHere = pkOk\.ok && pkList\.some\(p => p\.rpId === location\.hostname\);/);
   assert.ok(paint.indexOf('Unlock with Face ID / fingerprint') > 0 && paint.indexOf('Unlock with Face ID / fingerprint') < paint.indexOf('id="wl-pass"'), 'passkey button above the passphrase field');
   assert.match(paint, /id="wl-pass" type="password" autocomplete="off"/);
@@ -555,7 +555,7 @@ test('phone walletAct: start an add, reach the confirm, close: busy is off at on
   assert.deepStrictEqual(env.apiCalls.map(c => c[0]), ['unlock']);
   assert.ok(page.state().gen > first, 'starting a run bumps the generation');
   second.resolve({}); await unlockRun; await addRun;
-  assert.deepStrictEqual(env.loads, [{ text: 'Unlocked until the hub restarts.', ok: true }]);
+  assert.deepStrictEqual(env.loads, [{ text: 'Unlocked until your Maestro restarts.', ok: true }]);
   assert.deepStrictEqual(env.msgs, [], 'the cancelled add said nothing');
   assert.strictEqual(env.busy, false);
 });

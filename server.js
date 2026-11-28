@@ -469,7 +469,7 @@ async function handleHttpRequest(req, res) {
   // Tailnet identity gate (HUB_TAILNET_USERS): only listed Tailscale logins may use the hub via Serve.
   if (!isTailnetUserAllowed(req, PORT)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
-    res.end('Forbidden: this Tailscale user is not allowed on this hub.');
+    res.end('Forbidden: this Tailscale user is not allowed on your Maestro.');
     return;
   }
   // Baseline headers on every response (review F33): no MIME sniffing, no referrer leakage, framing only by the hub's

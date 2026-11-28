@@ -796,7 +796,7 @@ test('the card CSS uses only variables the pages define and no colour literal; t
     assert.match(h, /\.ac-shield \{ margin-left: 6px; color: var\(--accent\); \}/);
     assert.ok(!/orange/i.test(rules.join('\n')));
   }
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v117'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v120'/);
 });
 
 test('the script has no invisible characters, sets text with textContent only and names no real person', () => {
@@ -1306,4 +1306,19 @@ test('the More line says "More voice options:" when every row it names is a voic
   assert.strictEqual(C.moreLine(voice.concat([v('OPT-0028', 'Call timing for this agent')])), 'More voice options: Listens with, Cloud voice, ElevenLabs voice ID, Backup voice on this computer and more');
   assert.strictEqual(C.moreLine([voice[0], v('OPT-0066', 'Longest reply')]), 'More: Listens with, Longest reply');
   assert.strictEqual(C.moreLine([v('OPT-0066', 'Longest reply'), voice[0]]), 'More: Longest reply, Listens with');
+});
+
+test('plain words item 5: in Access, the home-network row sits where "Keep this agent in a box" is, not at the end (order by meaning)', () => {
+  const C = require('../lib/ui-agent-card.js');
+  const recs = require('../templates/settings-records.json').records;
+  const access = C.SECTIONS.find((s) => s.key === 'access');
+  // with no first rows the box row is under More too: the home-network row comes right after it
+  const ids = C.splitSection(recs, access, {}).more.map((r) => r.id);
+  assert.strictEqual(ids[ids.indexOf('OPT-0053') + 1], 'OPT-1096');
+  // with the box row shown first, the home-network row comes where the box row would be: before the rows after it in the section
+  const more = C.splitSection(recs, access, { access: ['OPT-0064', 'OPT-0017', 'OPT-0053', 'OPT-0054'] }).more.map((r) => r.id);
+  assert.ok(more.indexOf('OPT-1096') >= 0 && more.indexOf('OPT-1096') < more.indexOf('OPT-0055'), more.join(' '));
+  // a section without the row it belongs with keeps the records' order
+  const fake = [{ id: 'OPT-1096', home: 'Agent card > Access' }, { id: 'OPT-0055', home: 'Agent card > Access' }];
+  assert.deepStrictEqual(C.splitSection(fake, access, {}).more.map((r) => r.id), ['OPT-1096', 'OPT-0055']);
 });

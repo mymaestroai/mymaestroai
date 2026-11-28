@@ -264,7 +264,7 @@ test('desktop: /api/me says accounts:false with no user -> the banner with the W
   await d.api.reviewRefresh();
   const bar = d.doc.getElementById('hub-review-banner');
   assert.ok(bar, 'banner shown');
-  assert.match(bar.innerHTML, /This hub has no login yet\.<\/span>/);
+  assert.match(bar.innerHTML, /Your Maestro has no login yet\.<\/span>/);
   assert.match(bar.innerHTML, /<ready-fix>Create the admin account href=\/welcome<\/ready-fix>/);
   assert.deepStrictEqual(d.api.last.problems.map((p) => p.id), ['accounts'], 'only the no-login item');
   assert.match(d.doc.getElementById('settings-btn').attrs['aria-label'], /1 thing to fix/);
@@ -275,7 +275,7 @@ test('phone: hubMe accounts:false with no user -> the banner with the Welcome li
   await p.api.reviewRefresh();
   const bar = p.doc.getElementById('review-banner');
   assert.strictEqual(bar.hidden, false);
-  assert.match(bar.innerHTML, /This hub has no login yet\./);
+  assert.match(bar.innerHTML, /Your Maestro has no login yet\./);
   assert.match(bar.innerHTML, /<a href="\/welcome" class="rvb-fix">Create the admin account<\/a>/);
   assert.deepStrictEqual(p.api.last.problems.map((x) => x.id), ['accounts']);
   const none = phone({ isAdmin: false, user: { id: 'u2' } });

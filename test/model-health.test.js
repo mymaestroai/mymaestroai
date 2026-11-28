@@ -155,7 +155,7 @@ for (const [label, f] of pages) {
     assert.deepStrictEqual(w({ id: 'nvidia/nemotron-3.5-super-vl:free', tools: true, context: 1000000 }), ['block: ⛔ Blocked by your privacy setting; paid version: nvidia/nemotron-3.5-super-vl']);
     assert.deepStrictEqual(w({ id: 'acme/solo:free', tools: true, context: 64000 }), ['block: ⛔ Blocked by your privacy setting']);
     assert.deepStrictEqual(w({ id: 'acme/solo:free', tools: true, context: 64000 }, false), ['warn: Free version: may train on your prompts; low rate limits']);
-    assert.deepStrictEqual(w({ id: 'gryphe/mythomax', tools: false, context: 4096 }), ["warn: ⚠ Can't use tools", "warn: ⚠ Small context window (4K): the hub's instructions alone take about 18K tokens"]);
+    assert.deepStrictEqual(w({ id: 'gryphe/mythomax', tools: false, context: 4096 }), ["warn: ⚠ Can't use tools", "warn: ⚠ Small context window (4K): your Maestro's instructions alone take about 18K tokens"]);
     assert.deepStrictEqual(w({ id: 'x-ai/grok-4.7', tools: true, context: 500000 }), ['warn: ⚠ Last check here: out of credit']);
     assert.deepStrictEqual(w({ id: 'deepseek/deepseek-v4.1-flash', tools: true, context: 1000000 }), ['ok: ✓ Works here']);
     assert.deepStrictEqual(w({ id: 'new/model', tools: true, context: 200000 }), []);
