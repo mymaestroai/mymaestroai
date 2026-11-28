@@ -1221,9 +1221,9 @@
         "Mode"
       ],
       "what": "When a chat fills the agent's memory, the agent writes a short brief of what matters. Depending on the choice, your Maestro then starts fresh with that brief. Nothing is deleted; the full chat is kept.",
-      "when": "Use Practice run to read the briefs first, then switch to On once you trust them. Small models on this computer do better with Assisted, where the agent works through the chat in small pieces.",
+      "when": "Use Notes only to read the briefs first, then switch to On once you trust them. Small models on this computer do better with Assisted, where the agent works through the chat in small pieces.",
       "risk": "It uses one extra turn each time, which costs a little plan or money. Off means a very long chat may eventually fail or get cut by the provider.",
-      "def": "Default: practice run (the brief is written, nothing is reset); agents on this computer's own models default to Assisted. We recommend On once you trust the briefs.",
+      "def": "Default: notes only (the brief is written, nothing is reset); agents on this computer's own models default to Assisted. We recommend On once you trust the briefs.",
       "restart": false,
       "danger": "care",
       "who": "both",
@@ -28363,10 +28363,10 @@
       "labels": [
         "compactionMode"
       ],
-      "what": "Sets what happens, for agents with no choice of their own, when a chat fills the agent's memory: do nothing (off), write a brief but not reset (practice run), write a brief and start fresh (on), or the same with extra steps for small models (assisted).",
+      "what": "Sets what happens, for agents with no choice of their own, when a chat fills the agent's memory: do nothing (off), write a brief but not reset (notes only), write a brief and start fresh (on), or the same with extra steps for small models (assisted).",
       "when": "Choose on once you trust the briefs the agents write. Choose off if you never want a chat reset.",
       "risk": "Each run costs one extra turn, a little plan or money. Nothing is deleted; the full chat is kept.",
-      "def": "Default: practice run (the agent writes the brief but nothing is reset). Local models default to the assisted choice. We recommend on once you trust the briefs.",
+      "def": "Default: notes only (the agent writes the brief but nothing is reset). Local models default to the assisted choice. We recommend on once you trust the briefs.",
       "restart": false,
       "danger": "care",
       "who": "admin",
