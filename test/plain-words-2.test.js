@@ -24,6 +24,13 @@ test('the jargon Easel named is gone from what a person reads in Settings', () =
   assert.ok(!app.includes("'⚡ Lazy Tools'") && !app.includes("'🦴 Terse'"), 'the page does not paint the old labels back');
 });
 
+test('review r1: the rewritten hints stay true (search services without a key, keys in shared folders, daily caps)', () => {
+  assert.ok(app.includes('a service that needs a key or an address is skipped until you add one'), 'DuckDuckGo needs no key and is never skipped');
+  assert.ok(!app.includes('services without a key are skipped'));
+  assert.ok(app.includes('the folders you share with it (and anything kept in them): none of your Maestro\'s own data or keys'), 'a key kept in a shared folder is visible in the box');
+  assert.ok(app.includes('Over a daily cap, the things an agent may otherwise do without asking'), 'the monthly cap refuses instead; this sentence is about the daily caps');
+});
+
 test('the boxes summary says who is in a box in words', () => {
   const src = /const stBoxWords = [^\n]*\n\s*const stSandboxText = [^\n]*/.exec(app);
   assert.ok(src, 'stBoxWords and stSandboxText are next to each other');
