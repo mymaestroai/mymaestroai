@@ -2492,7 +2492,7 @@ async function handleHttpRequest(req, res) {
         let nm; try { nm = decodeURIComponent(mh[1]); } catch { nm = mh[1]; }
         const a = (await getAgents()).find(x => x.name === nm);
         if (!a) return jsonResponse(res, 404, { error: 'unknown agent' });
-        const r = await sb.moveHomeNow(a, { busy: () => temporalWorkersLib.listVirtual().some(v => v && v.parent === a.name) });
+        const r = await sb.moveHomeNow(a, { busy: () => temporalWorkersLib.listVirtual({ includeModuleTurns: true }).some(v => v && v.parent === a.name) });   // a module turn running for the agent also waits for its home to stay put
         return jsonResponse(res, r.ok ? 200 : 409, r);
       }
       const m = pathname.match(/^\/api\/sandbox\/agents\/([^/]+)\/(reset|stop)$/);
