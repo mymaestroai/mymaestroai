@@ -233,3 +233,29 @@ test('every new word is in the WORDS table; no variation selector', () => {
   assert.doesNotMatch(body, /'Stop it'|'Keep going'|'Stopping…'|Finished work, reports/, 'the words are not repeated outside the table');
   assert.ok(!SRC.includes(String.fromCharCode(0xfe0f)));
 });
+
+test('Stop it gives up after 30 s: a fetch that never answers ends the busy state and shows the failed words', async () => {
+  assert.match(SRC, /AbortController/);
+  const p = proj({ id: 's9', title: 'Build it', stop: stopCan });
+  const box = { isConnected: true, classList: { add() {} }, handlers: {}, addEventListener(k, f) { this.handlers[k] = f; }, removeEventListener() {}, contains: () => true, parentElement: null, innerHTML: '', firstChild: null, scrollTop: 0 };
+  global.document = { hidden: false, getElementById: () => ({}), head: { appendChild() {} }, createElement: () => ({}), documentElement: {}, activeElement: null, addEventListener() {}, removeEventListener() {} };
+  global.fetch = (url) => (url === '/api/tasks/stop' ? new Promise(() => {}) : Promise.resolve({ ok: true, json: async () => view([p]) }));
+  const realSet = global.setInterval, realTimeout = global.setTimeout;
+  global.setInterval = () => 1;
+  let stopTimer = null;
+  global.setTimeout = (f, ms, ...a) => { if (ms === 30000) { stopTimer = f; return 99; } return realTimeout(f, ms, ...a); };
+  const press = (attr, id) => box.handlers.click({ target: { closest: () => ({ hasAttribute: (k) => k === attr, getAttribute: (k) => (k === attr ? id : null) }) } });
+  const tick = () => new Promise((r) => realTimeout(r, 5));
+  try {
+    T.open(box, {});
+    await tick();
+    T._state.open['s9'] = true; T._state.html = ''; T._state.box.innerHTML = '';
+    press('data-tv-stop', 's9'); press('data-tv-stop-go', 's9');
+    assert.match(box.innerHTML, /Stopping…/);
+    assert.equal(typeof stopTimer, 'function', 'a 30 s timer was set');
+    stopTimer();
+    await tick(); await tick();
+    assert.doesNotMatch(box.innerHTML, /Stopping…/);
+    assert.ok(box.innerHTML.includes(T.WORDS.stop.failed), 'the failed words show');
+  } finally { T.close(); global.setInterval = realSet; global.setTimeout = realTimeout; delete global.document; delete global.fetch; }
+});

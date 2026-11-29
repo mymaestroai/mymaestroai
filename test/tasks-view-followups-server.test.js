@@ -248,3 +248,72 @@ test('briefSentence: skips From Maestro / From agent / From <Name>, lines, paths
   assert.equal(brief('Revert to 9fceb02d7a1 please.\nCheck the colours.'), 'Check the colours.');
   assert.equal(brief('From Maestro: only this.'), null);
 });
+
+// ---- review r1: a member's stop is decided from ALL of the project's open work ---------------------------------------------------
+const noHelper = (n) => n !== 'helper' && n !== 'hiddenbot';
+
+test('stop (member): a hand-off whose target the member lost access to is not stoppable, and stopProject cancels nothing (409)', () => {
+  const s = stubs();
+  const d = member({ canAccessAgent: noHelper, projects: () => [proj(PJ)], handOffs: () => [ho('ho-00000001', { project: PJ, originPerson: OP('sam', 'Sam') })], ...s.over });
+  const p = P(build(SAM, d), PJ);
+  assert.equal(p.stop.can, false);
+  assert.equal(p.stop.why, 'Some of the work in it can’t be stopped from here.');
+  assert.ok(p.work.every((w) => w.stoppable === false));
+  const out = tv.stopProject({ viewer: SAM, deps: d, id: PJ });
+  assert.equal(out.status, 409);
+  assert.equal(s.calls.length, 0);
+});
+
+test('stop (member): a visible job plus hidden open work on an agent they cannot access: can false, 409, nothing stopped, no hidden name in the answer', () => {
+  const s = stubs();
+  const d = member({
+    canAccessAgent: noHelper,
+    projects: () => [proj(PJ)],
+    jobs: () => [jb('j1', { project: PJ, owner: 'lead' })],
+    workers: () => [{ id: 'w-hid', parent: 'hiddenbot', label: 'Secret hiddenbot call', createdAt: NOW - MIN, project: PJ }],
+    ...s.over,
+  });
+  const ans = build(SAM, d);
+  const p = P(ans, PJ);
+  assert.equal(p.stop.can, false);
+  assert.equal(p.stop.why, 'Some of the work in it can’t be stopped from here.');
+  assert.doesNotMatch(JSON.stringify(ans), /hiddenbot|Secret|w-hid/);
+  assert.ok(p.work.every((w) => w.stoppable !== true));
+  const out = tv.stopProject({ viewer: SAM, deps: d, id: PJ });
+  assert.equal(out.status, 409);
+  assert.doesNotMatch(JSON.stringify(out), /hiddenbot|Secret/);
+  assert.equal(s.calls.length, 0, 'stopJob is not called');
+  // the same project for an admin: refused with the helper sentence
+  const a = P(build(OTHER_ADMIN, deps({ projects: () => [proj(PJ)], jobs: () => [jb('j1', { project: PJ, owner: 'lead' })], workers: () => [{ id: 'w-hid', parent: 'hiddenbot', label: 'x', createdAt: NOW - MIN, project: PJ }] })), PJ);
+  assert.equal(a.stop.can, false);
+  assert.match(a.stop.why, /helper/i);
+});
+
+test('stop (member): own project with every piece accessible and stoppable: can true and every piece is cancelled', () => {
+  const s = stubs();
+  const d = member({ canAccessAgent: noHelper, projects: () => [proj(PJ)], ...s.over,
+    handOffs: () => [ho('ho-00000001', { project: PJ, target: 'lead2', originPerson: OP('sam', 'Sam') })],
+    jobs: () => [jb('j1', { project: PJ, owner: 'lead' })],
+    research: () => [{ id: 'dr-00000001', agent: 'lead', question: 'what fits', state: 'running', startedAt: NOW - 20 * MIN, project: PJ }],
+    scheduled: () => [{ id: 's1', agent: 'lead', label: 'check', status: 'active', nextRunAt: NOW + HOUR, project: PJ }] });
+  const p = P(build(SAM, d), PJ);
+  assert.equal(p.stop.can, true);
+  assert.equal(p.stop.n, 4);
+  assert.ok(p.work.every((w) => w.stoppable === true));
+  const out = tv.stopProject({ viewer: SAM, deps: d, id: PJ });
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.stopped.map((x) => x.kind).sort(), ['hand_off', 'job', 'research', 'scheduled']);
+});
+
+test('stop route source: the POST re-checks the session and the account after the body is read, before stopProject', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const i = src.indexOf("pathname === '/api/tasks/stop'");
+  const seg = src.slice(i, src.indexOf('stopProject(', i) + 20);
+  const rb = seg.indexOf('await readBody(req)');
+  const sv = seg.indexOf('sessionStillValid(');
+  const gu = seg.indexOf('getUser(');
+  assert.ok(rb > 0 && sv > rb && gu > rb, 'after readBody');
+  assert.ok(seg.indexOf('fresh.disabled') > rb);
+  assert.match(seg, /isAdmin\(tvUser\)/);
+  assert.doesNotMatch(seg.slice(rb), /isAdmin\(req\.hubUser\)|isOwner\(req\.hubUser\)/);
+});

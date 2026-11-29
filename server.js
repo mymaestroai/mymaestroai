@@ -2917,14 +2917,26 @@ async function handleHttpRequest(req, res) {
       if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
       let body = {};
       try { body = JSON.parse(await readBody(req) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
-      const tvAdmin = !!req.hubService || access.isAdmin(req.hubUser);
-      if (!tvAdmin && !req.hubUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+      let tvAgents;
+      try { tvAgents = await getAgents(); } catch { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
+      // The body and the agent list were awaited (nothing is awaited after this): the sign-in and the account are read again now (as stillAdmin does), so a session signed out or
+      // revoked, or an account demoted or disabled meanwhile, stops nothing. The account is read fresh, never req.hubUser.
+      let tvUser = req.hubUser;
+      if (req.hubUser && !req.hubService && hubAuth.hasUsers()) {
+        let fresh = null;
+        try {
+          if (req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) fresh = hubAuth.getUser(req.hubUser.id);
+        } catch { fresh = null; }
+        if (!fresh || fresh.disabled) return jsonResponse(res, 403, { error: 'Sign in first.' });
+        tvUser = fresh;
+      }
+      const tvAdmin = !!req.hubService || access.isAdmin(tvUser);
+      if (!tvAdmin && !tvUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
       try {
-        const tvAgents = await getAgents();
-        const tvKey = hubAuth.hasUsers() ? (req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : '') : 'owner';
-        const tvOwner = !!req.hubUser && !req.hubService && hubAuth.isOwner(req.hubUser);
+        const tvKey = hubAuth.hasUsers() ? (tvUser && tvUser.id != null ? String(tvUser.id) : '') : 'owner';
+        const tvOwner = !!tvUser && !req.hubService && hubAuth.isOwner(tvUser);
         const tasksLib = require('./lib/tasks-view');
-        const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(req.hubUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+        const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(tvUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
         const out = tasksLib.stopProject({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps, id: typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '' });
         if (out.status === 200) tasksLib.poke('stop');
         return jsonResponse(res, out.status, out.body);
