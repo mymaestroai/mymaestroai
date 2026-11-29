@@ -2901,7 +2901,8 @@ async function handleHttpRequest(req, res) {
         const tvKey = hubAuth.hasUsers() ? (req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : '') : 'owner';
         const tasksLib = require('./lib/tasks-view');
         const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(req.hubUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
-        return jsonResponse(res, 200, tasksLib.buildTasks({ viewer: { key: tvKey, isAdmin: tvAdmin }, deps }));
+        // version 3 (projects; contract-v3.md): the work grouped into the projects people asked for, plus housekeeping (admins only)
+        return jsonResponse(res, 200, tasksLib.buildProjects({ viewer: { key: tvKey, isAdmin: tvAdmin }, deps }));
       } catch (e) { return jsonResponse(res, 500, { error: 'could not list tasks' }); }
     }
 

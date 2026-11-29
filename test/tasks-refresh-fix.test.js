@@ -50,12 +50,14 @@ test('member: a hand-off with no person never shows its topic', () => {
   assert.ok(!t || t.mine === false, 'never their task');
 });
 
-test('page: a task nobody asked for is drawn under Working now, and its details say who started it', () => {
-  const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: deps([ho('ho-a', { topic: 'Follow-up' })]) });
-  const h = T.render(r, { open: { 'ho-a': true } });
+test('page: a working project is drawn under Working now, and its details say who is on it', () => {
+  // v3 (projects): the page draws { projects } (lib/tasks-view.js buildProjects); a v2 buildTasks answer has no projects to draw
+  const p = { id: 'pj-a', title: 'Follow-up', lead: { name: 'lead', display: 'Lead', icon: null }, state: 'working', line: { label: 'Now:', text: 'Working on it' },
+    lineAt: NOW - MIN, startedAt: NOW - 30 * MIN, who: ['Lead', 'Helper'], work: [] };
+  const h = T.render({ ok: true, v: 3, now: NOW, projects: [p], housekeeping: [] }, { open: { 'pj-a': true } });
   assert.match(h, /Working now/);
   assert.match(h, /Follow-up/);
-  assert.match(h, /started by Maestro/i);
+  assert.match(h, /Lead \(lead\), Helper/);
 });
 
 test('page: Refresh shows "Refreshing…" while it fetches and "Updated just now" after; a failure says so', () => {

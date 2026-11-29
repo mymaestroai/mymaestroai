@@ -1,9 +1,8 @@
 'use strict';
-// The Tasks view (lib/ui-tasks.js): the header, times, escaping, the browser part, and where each page offers it.
-// Rewritten for the v2 response ({ v: 2, now, dayStart, rows, comingUp }, Tasks view 2). The v1 tests that pinned "Your tasks" /
-// "Other work (n)", "Lead · step", "done by about", "running late", "no estimate yet", "Work behind it: 2 jobs, 1 helper" and
-// late-first in Your tasks are gone: Easel's note retires those words and that grouping. The grouping, the row and its words are
-// tested in test/ui-tasks-v2.test.js.
+// The Tasks view (lib/ui-tasks.js): the header, times, the browser part, and where each page offers it.
+// The rows, sections and words of the v3 view (projects) are tested in test/ui-tasks-projects.test.js. The v2 row tests that were here
+// (a working row's line, ended rows, who asked on line 4, the opened row, the empty sentences, escaping, the phone sizes) are replaced
+// there: v3 draws projects, not single pieces of work.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,83 +13,30 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const at = (h, m, day = 28) => new Date(2026, 10, day, h, m).getTime();   // local time, so the test holds in any zone
 const NOW = at(12, 41);
 
-const task = (o = {}) => ({
-  id: 'ho-1', kind: 'hand_off', title: 'Price check', words: null, asker: null, agent: { name: 'helper', display: 'Helper', icon: null },
-  state: 'working', mine: true, source: 'You asked', askedAt: at(11, 5), startedAt: at(11, 6), endedAt: null, eta: null,
-  statusLine: null, statusFrom: null, statusAt: null, links: { status: false, report: false }, helping: 0, children: [], ...o,
-});
-const view = (rows, comingUp = []) => ({ ok: true, v: 2, now: NOW, dayStart: at(0, 0), rows, comingUp });
+const project = (o = {}) => ({ id: 'pj-1', title: 'Price check', what: null, lead: { name: 'helper', display: 'Helper', icon: null }, helping: 0, state: 'working',
+  line: { label: 'Now:', text: 'Reading the price lists' }, lineAt: NOW - 60000, eta: null, waitingSince: null, startedAt: at(11, 6), endedAt: null,
+  person: null, who: ['Helper'], link: null, work: [], ...o });
+const view = (projects) => ({ ok: true, v: 3, now: NOW, dayStart: at(0, 0), projects, housekeeping: [] });
 const text = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&quot;|&#39;/g, "'").replace(/\s+/g, ' ');
 
 test('header: Tasks, the summary line, then the Updated time and a Refresh button with its own name', () => {
-  const h = T.render(view([task()]));
+  const h = T.render(view([project()]));
   assert.match(h, /<h2 class="tv-name">Tasks<\/h2>/);
   assert.match(h, /aria-label="Refresh"/);
   assert.match(text(h), /Updated 12:41 PM/);
   assert.ok(h.indexOf('tv-sum') < h.indexOf('tv-updated') && h.indexOf('tv-updated') < h.indexOf('data-tv-refresh'), 'summary, Updated, Refresh');
 });
 
-test('a working row: agent, chip, title, its own latest line, and "updated … · expected about …"', () => {
-  // was: "Helper · Reading the price lists" and "done by about 2:30 PM" (v1)
-  const h = T.render(view([task({ statusLine: 'Reading the price lists', statusAt: NOW - 3 * 60000, eta: { at: at(14, 30), late: false } })]));
-  const t = text(h);
-  assert.match(t, /Helper ⏳ Working/);
-  assert.match(t, /Price check Reading the price lists updated 3 min ago · expected about 2:30 PM/);
-});
-
-test('ended rows: finished, failed, stopped with their time (was "Done 12:10 PM" and friends in v1)', () => {
-  const open = { open: { 'sec:today': true } };
-  assert.match(text(T.render(view([task({ state: 'done', endedAt: at(12, 10) })]), open)), /finished 12:10 PM/);
-  assert.match(text(T.render(view([task({ state: 'failed', endedAt: at(12, 10) })]), open)), /failed 12:10 PM/);
-  assert.match(text(T.render(view([task({ state: 'stopped', endedAt: at(12, 10) })]), open)), /stopped 12:10 PM/);
-});
-
-test('times on another day carry the date ("Nov 27, 6:05 PM"; v1 said "Fri 6:05 PM")', () => {
+test('times on another day carry the date ("Nov 27, 6:05 PM")', () => {
   assert.equal(T.fmtTime(at(18, 5, 27), NOW), 'Nov 27, 6:05 PM');
   assert.equal(T.fmtTime(at(9, 3), NOW), '9:03 AM');
-  assert.match(text(T.render(view([task({ state: 'queued', askedAt: at(18, 5, 27) })]))), /asked Nov 27, 6:05 PM/);
 });
 
-test('an admin\'s row says who asked on line 4 ("Sam asked"); the viewer\'s own says nothing there', () => {
-  assert.match(text(T.render(view([task({ source: 'Sam asked', mine: true })]))), /Sam asked/);
-  assert.doesNotMatch(text(T.render(view([task()]))), /You asked/, '"You asked" only shows in the opened row');
-  assert.match(text(T.render(view([task({ words: 'Please compare the prices' })]), { open: { 'ho-1': true } })), /You asked Helper at 11:05 AM/);
-});
-
-test('a row opens (aria-expanded, closed by default) to the asker\'s own words in quotation marks', () => {
-  const h = T.render(view([task({ words: 'Please compare the prices' })]));
-  assert.match(h, /<button type="button" class="tv-btn tv-exp" data-tv="ho-1" aria-expanded="false"/);
-  assert.doesNotMatch(h, /tv-body|Please compare the prices/);
-  const opened = T.render(view([task({ words: 'Please compare the prices' })]), { open: { 'ho-1': true } });
-  assert.match(opened, /data-tv="ho-1" aria-expanded="true"/);
-  assert.match(opened, /<q class="tv-words">Please compare the prices<\/q>/);
-  assert.match(T.CSS, /quotes: "\\201C" "\\201D"/, 'the q draws curly quotation marks');
-});
-
-test('empty: two plain sentences; loading and error have their own words', () => {
-  assert.match(text(T.render(view([]))), /Nothing is being worked on right now\. Ask an agent for something and it shows up here\./);
+test('loading and error have their own words', () => {
   assert.match(text(T.render(null)), /Loading/);
   assert.match(text(T.render(null, { error: true })), /Could not load the tasks/);
-  assert.match(text(T.render(view([task()]), { error: true })), /Could not refresh\. Showing the last list\./);
-});
-
-test('titles, words, questions and names are escaped', () => {
-  const h = T.render(view([task({ title: '<script>alert(1)</script>', words: '<img src=x onerror=1>', agent: { name: 'x"y', display: '<i>x</i>', icon: '<b>' } }),
-    task({ id: '<id>', state: 'waiting_you', question: '<u>q</u>', answerTarget: { agent: '"><x', requestId: '<r>' } })]), { open: { 'ho-1': true } });
-  assert.doesNotMatch(h, /<script>|<img|<i>x|<u>q|"><x|<b>|<id>|<r>/);
-  assert.match(h, /&lt;script&gt;/);
-});
-
-test('on-screen words never say hub', () => {
-  const h = T.render(view([task({ words: 'a', children: [task({ id: 'c1', kind: 'job' })] })]), { open: { 'ho-1': true } });
-  assert.doesNotMatch(text(h), /\bhub\b/i);
+  assert.match(text(T.render(view([project()]), { error: true })), /Could not refresh\. Showing the last list\./);
   assert.doesNotMatch(T.render(null, { error: true }), /\bhub\b/i);
-});
-
-test('an unnamed agent (name null) draws as its display words, with no chat action', () => {
-  const h = T.render(view([task({ state: 'failed', endedAt: at(12, 0), agent: { name: null, display: 'Another agent' } })]));
-  assert.match(text(h), /Another agent/);
-  assert.doesNotMatch(h, /data-tv-chat/);
 });
 
 test('open() starts from an empty list, the panel\'s close path closes the view, and polling waits while the page is hidden', () => {
@@ -99,7 +45,7 @@ test('open() starts from an empty list, the panel\'s close path closes the view,
   const box = { isConnected: true, classList: { add() {} }, addEventListener() {}, removeEventListener() {}, contains: () => false, parentElement: null, innerHTML: '' };
   global.document = { hidden: false, getElementById: () => ({}), head: { appendChild() {} }, createElement: () => ({}), documentElement: {}, activeElement: null,
     addEventListener: (n, f) => { listeners[n] = f; }, removeEventListener: (n, f) => { if (listeners[n] === f) delete listeners[n]; } };
-  global.fetch = async () => { calls.push('fetch'); return { ok: true, json: async () => view([task({ title: 'Previous person list' })]) }; };
+  global.fetch = async () => { calls.push('fetch'); return { ok: true, json: async () => view([project({ title: 'Previous person list' })]) }; };
   const timers = [];
   const realSet = global.setInterval, realClear = global.clearInterval, realTo = global.setTimeout;
   global.setInterval = (fn) => { timers.push(fn); return timers.length; }; global.clearInterval = () => {};
@@ -132,7 +78,7 @@ test('open() starts from an empty list, the panel\'s close path closes the view,
   })();
 });
 
-test('"Answer →" and "Open chat" call the page\'s openChat with the agent and the request', () => {
+test('a chat link calls the page\'s openChat with the agent and the request; both pages pass openChat', () => {
   const box = { isConnected: true, classList: { add() {} }, handlers: {}, addEventListener(n, f) { this.handlers[n] = f; }, removeEventListener() {}, contains: () => true, parentElement: null, innerHTML: '' };
   global.document = { hidden: false, getElementById: () => ({}), head: { appendChild() {} }, createElement: () => ({}), documentElement: {}, addEventListener() {}, removeEventListener() {} };
   global.fetch = async () => ({ ok: false });
@@ -140,9 +86,9 @@ test('"Answer →" and "Open chat" call the page\'s openChat with the agent and 
   const opened = [];
   try {
     T.open(box, { openChat: (a, r) => opened.push([a, r]) });
-    const btn = { attrs: { 'data-tv-chat': 'ledger', 'data-tv-req': 'q-7' }, hasAttribute(k) { return k in this.attrs; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } };
+    const btn = { attrs: { 'data-tv-chat': 'lead', 'data-tv-req': 'q-7' }, hasAttribute(k) { return k in this.attrs; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } };
     box.handlers.click({ target: { closest: () => btn } });
-    assert.deepEqual(opened, [['ledger', 'q-7']]);
+    assert.deepEqual(opened, [['lead', 'q-7']]);
   } finally { T.close(); global.setInterval = realSet; delete global.document; delete global.fetch; }
   assert.match(read('app.js'), /TasksView\.open\(box, \{[^}]*openChat[^}]*openSchedule: \(\) => openSchedulePanel\(\)/);
   assert.match(read('app.js'), /const openChat = \(name\) => \{ const a = AGENTS\.find\(\(x\) => x\.name === name\); if \(a\) startSoloChat\(name/);
@@ -219,11 +165,11 @@ test('both pages tell the view who is signed in (desktop hubMe.user.id, phone hu
 });
 
 test('no second "Tasks" heading when the panel or screen already has a title bar', () => {
-  assert.doesNotMatch(T.render(view([task()]), { heading: false }), /tv-name/);
-  assert.match(T.render(view([task()]), { heading: false }), /Updated 12:41 PM/);
-  assert.match(T.render(view([task()]), { heading: false }), /data-tv-refresh/);
+  assert.doesNotMatch(T.render(view([project()]), { heading: false }), /tv-name/);
+  assert.match(T.render(view([project()]), { heading: false }), /Updated 12:41 PM/);
+  assert.match(T.render(view([project()]), { heading: false }), /data-tv-refresh/);
   assert.match(T.render(null, { heading: false }), /Loading/);
-  assert.match(T.render(view([task()])), /tv-name/, 'a bare view still has its own heading');
+  assert.match(T.render(view([project()])), /tv-name/, 'a bare view still has its own heading');
   assert.match(read('app.js'), /TasksView\.open\(box, \{[^}]*heading: false/);
   assert.match(read('mobile.js'), /TasksView\.open\(\$\('tasks-body'\), \{[^}]*heading: false/);
   assert.match(read('lib/ui-tasks.js'), /\.tv-head \{[^}]*flex-wrap: nowrap/, 'Updated and Refresh stay on one line');
@@ -257,9 +203,7 @@ test('docked Tasks panel: the header controls wrap and the chat tabs shrink, onl
   assert.match(m[1], /\.active-chats \{ min-width: 0; \}/);
 });
 
-test('phone sizes: bigger type and 44 px targets under .tv-phone (the note\'s 15 / 12.5 / 16 / 14 / 13 px)', () => {
-  assert.match(T.CSS, /\.tv\.tv-phone \{ --tv-name: 15px; --tv-chip: 12.5px; --tv-title: 16px; --tv-line: 14px; --tv-meta: 13px; --tv-px: 14px; --tv-py: 12px;/);
-  assert.match(T.CSS, /--tv-name: 13\.5px; --tv-chip: 11\.5px; --tv-title: 14\.5px; --tv-line: 13px; --tv-meta: 12px; --tv-px: 12px; --tv-py: 10px;/, 'desktop sizes');
+test('phone targets: 44 px under .tv-phone, a 40 px section header', () => {
   assert.match(T.CSS, /\.tv-phone \.tv-jump, \.tv-phone \.tv-refresh, \.tv-phone \.tv-more, \.tv-phone \.tv-link, \.tv-phone \.tv-sechead \{ min-height: 44px; \}/);
   assert.match(T.CSS, /\.tv-sechead \{[^}]*min-height: 40px/, 'a 40 px header, the whole header the press target');
 });

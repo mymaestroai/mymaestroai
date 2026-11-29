@@ -143,6 +143,17 @@
       "check": "Whether finished work here has waited before you heard about it, whether free agents have sat idle while work waited, and how many notices the owner wants.",
       "on": "You hear about finished work the moment it is done, and free agents get the next waiting task at once. Your lead keeps a follow-up list, your Maestro reminds it when an agent becomes free, and reports you asked for open in your chat with a phone notice.",
       "off": "Your lead reports and follows up when it decides to, as before; no follow-up list and no reminders."
+    },
+    {
+      "id": "project-titles",
+      "leadMay": true,
+      "title": "Your lead names its projects in plain words",
+      "changes": "Your lead gives each piece of work a one-sentence summary, and a title when it starts something you asked for. When it needs your decision it marks the project as waiting for you, and when it delivers it records the result, so the Tasks view reads in your words.",
+      "benefits": "The Tasks view says plainly what each project is, what waits for you and what came of it.",
+      "costs": "About 90 words more in the lead's instructions, and a few short tool calls per project.",
+      "check": "Whether people here use the Tasks view, and whether its titles are clear without the lead's words.",
+      "on": "Your lead names its projects and marks what waits for you and what it delivered.",
+      "off": "The Tasks view still groups work into projects, titled from the agents' own topics."
     }
   ]
 }
