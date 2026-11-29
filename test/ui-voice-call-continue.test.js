@@ -830,7 +830,7 @@ test('thinking sound pulse(event): a suspended or closed context claims nothing:
     assert.strictEqual(ev.at, 5020);
     assert.strictEqual(ctx.nodes.length, 0, 'nothing scheduled, no master made');
     assert.strictEqual(s.playing, false, 'not claimed');
-    assert.strictEqual(resumed, state === 'suspended' ? 1 : 0);
+    assert.strictEqual(resumed, state === 'closed' ? 0 : 1, 'suspended and iOS interrupted are resumed; closed is not');
     ctx.state = 'running';   // resumed: the next cluster plays
     assert.strictEqual(s.pulse(ev), ev); assert.strictEqual(oscStarts(ctx).length, ev.pops.length); assert.ok(Math.abs(ev.at - 5220) < 1e-6);
   }
