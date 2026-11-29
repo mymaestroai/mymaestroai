@@ -126,7 +126,7 @@ test('watchdog: the position stuck for 2000 ms while not paused -> false; onPlay
 });
 
 // Changed with review r1: no fixed end deadline (duration + 2 s cut long pieces whose duration was underestimated); only no progress fails.
-test('watchdog: a piece that keeps advancing 10 s past its duration is not cut; one that stops advancing for 2000 ms (paused or not) fails; a normal end -> true', async () => {
+test('watchdog: a piece that keeps advancing 10 s past its duration is not cut; stalled 2000 ms it fails, paused by the system 8000 ms; ended without the event -> true; a normal end -> true', async () => {
   const e = playEnv();
   const s = settledState(e.voicePlayBlob({ size: 3 }, 1, {}));
   await flush(); const a = e.voicePlay.audio; a.duration = 1;
@@ -134,10 +134,24 @@ test('watchdog: a piece that keeps advancing 10 s past its duration is not cut; 
   Object.defineProperty(a, 'currentTime', { get: () => frozen !== null ? frozen : (e.ck.now - t0) / 1000, configurable: true });   // keeps moving, past the duration
   a.onplaying();
   await e.ck.advance(11000); assert.strictEqual(s.done, false, 'still advancing: not cut');
-  frozen = a.currentTime; a.paused = true;   // stops advancing (and says paused: still a failure)
+  frozen = a.currentTime;   // stops advancing while still playing: a stall
   await e.ck.advance(1900); assert.strictEqual(s.done, false);
   await e.ck.advance(400); assert.strictEqual(s.done, true); assert.strictEqual(s.value, false);
   assert.strictEqual(e.ck.timers.size, 0);
+  // paused by the system (a call alert, Siri): 8 s before the line is given up
+  const pz = playEnv();
+  const ps = settledState(pz.voicePlayBlob({ size: 3 }, 1, {}));
+  await flush(); const c = pz.voicePlay.audio; c.duration = 5;
+  c.onplaying(); await pz.ck.advance(250); c.currentTime = 0.4; await pz.ck.advance(250);
+  c.paused = true;
+  await pz.ck.advance(7000); assert.strictEqual(ps.done, false, 'paused 7 s: still waiting');
+  await pz.ck.advance(1500); assert.strictEqual(ps.done, true); assert.strictEqual(ps.value, false);
+  // reached its end but 'ended' never fired: the piece is over (true), nothing left running
+  const en = playEnv();
+  const es = settledState(en.voicePlayBlob({ size: 3 }, 1, {}));
+  await flush(); const d2 = en.voicePlay.audio; d2.duration = 1;
+  d2.onplaying(); await en.ck.advance(250); d2.currentTime = 1; d2.ended = true;
+  await en.ck.advance(250); assert.strictEqual(es.done, true); assert.strictEqual(es.value, true); assert.strictEqual(en.ck.timers.size, 0);
   const n = playEnv();
   const q = n.voicePlayBlob({ size: 3 }, 1, {}); await flush(); const b = n.voicePlay.audio; b.duration = 1;
   b.onplaying(); await n.ck.advance(250); b.currentTime = 0.5; await n.ck.advance(250); b.currentTime = 1; b.ended = true; b.onended();

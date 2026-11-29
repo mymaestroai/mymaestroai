@@ -159,8 +159,8 @@ test('echo guard with speakConfirms: a line enters the echo texts only once it i
   assert.deepStrictEqual(g.spoken, [REPLY, REPLY]);
 });
 
-test('an empty transcript (\'\') for a piece begun over the reply that cut it reads the reply on; begun in quiet it does not', async () => {
-  const h = await replyPlaying();
+test('an empty transcript (\'\') for a piece begun over the reply that cut it reads the reply on (where echo is plausible); begun in quiet it does not', async () => {
+  const h = await replyPlaying({ echoGuard: true });
   h.vadHandlers.onSpeechStart();
   h.vadHandlers.onSpeechEnd({ text: '' });   // the server strips '(buzzing)' to ''
   await tick();
@@ -175,6 +175,30 @@ test('an empty transcript (\'\') for a piece begun over the reply that cut it re
   await tick();
   assert.deepStrictEqual(q.spoken, [REPLY], 'in quiet: nothing read again');
   assert.deepStrictEqual(q.toasts, ['I didn\'t catch that.']);
+  // no echo guard (a desktop with echo cancellation): an empty 'stop' keeps the reply cut
+  const g = await replyPlaying();
+  g.vadHandlers.onSpeechStart();
+  g.vadHandlers.onSpeechEnd({ text: '' });
+  await tick();
+  assert.deepStrictEqual(g.spoken, [REPLY], 'not read on');
+});
+
+test('echo: a cut-short last word needs 3 letters and at most one more; never "card" for "cash"', () => {
+  assert.strictEqual(C.voiceEchoMatch('use the card', 'You can use the cash instead.'), false);
+  assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', 'Got it, thanks for the correction, I will fix it now.'), true);
+  assert.strictEqual(C.voiceEchoMatch('thanks for the co', 'Got it, thanks for the correction.'), false);
+});
+
+test('an empty transcript for a piece that cut the first line while its audio was still on its way reads it on (echo guard on)', async () => {
+  const h = await started({ echoGuard: true, speakConfirms: true });
+  h.vadHandlers.onSpeechStart(); h.vadHandlers.onSpeechEnd({ text: 'hello there' }); await tick();
+  h.call.onReplyText(REPLY + ' ', false);
+  await tick();
+  assert.deepStrictEqual(h.spoken, [REPLY]);   // speak started, onPlaying not yet
+  h.vadHandlers.onSpeechStart();
+  h.vadHandlers.onSpeechEnd({ text: '' });
+  await tick();
+  assert.deepStrictEqual(h.spoken, [REPLY, REPLY], 'the cut first line is read on');
 });
 
 test('a tag-only transcript heard over the reply counts as no words: not sent, the cut reply is read on', async () => {
