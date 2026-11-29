@@ -74,13 +74,16 @@ test('Use a code instead: the details is there in every mode while an attempt ru
 });
 
 test('hub_update before an account exists: a network error or a 503 restarting:true on a setup call starts the boot-id wait', () => {
-  assert.ok(script.includes('const RESTART_URLS = /^\\/api\\/(welcome|claude-signin|codex-signin)(\\/|\\?|$)/;'));
-  assert.ok(script.includes("if (RESTART_URLS.test(url)) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(true); }"), 'network error');
-  assert.ok(script.includes("if (r.status === 503 && j && j.restarting === true) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }"), '503 restarting');
+  // changed on purpose (restart pick-up): a network error or a 503 restarting on ANY setup call shows the bar and the call is sent again
+  // by the shared retry (lib/ui-restart-wait.js) until My Maestro answers; the boot-id wait remains for the hub_update event
+  // changed on purpose (restart pick-up review): a one-time call (account, two-factor code) is not re-sent after a network error, and a GET reads its JSON inside the retry
+  assert.ok(script.includes("try { r = await retryFetchHub(url, init, { noResend: url === '/api/chat' || !!once, parseJson: method === 'GET' }); }"), 'network error and 503 restarting: waited out and sent again');
+  assert.ok(script.includes("return RW.retryFetch(url, init, { noResend: !!o.noResend, parseJson: !!o.parseJson, onAway: awayPaint, onBack: awayBack });"));
+  assert.ok(script.includes("hubUpdateShow(HUB_UPDATE_WORDS.restarting);\n    const l = $('loading');"), 'the bar says Restarting while away');
   assert.ok(script.includes("restarting: 'Restarting… this takes a few seconds.'"));
   assert.ok(script.includes("fetch('/api/health'") && script.includes('h.bootId !== before'), 'waits for a new boot id');
   // the answer still reaches the caller, with its words
-  assert.ok(/return \{ status: r\.status, body: j \};/.test(script));
+  assert.ok(/return \{ status: r\.status, body: j, resent: r\.hubResent === true \};/.test(script));   // resent: only for the "already done after a re-send" check (test/welcome-resend.test.js)
 });
 
 test('a 503 restarting answer keeps what the person typed: the pasted code goes back, other forms never clear on failure', () => {

@@ -9,7 +9,7 @@
     (function installSessionGuard() {
       const nativeFetch = window.fetch.bind(window);
       window.hubPlainFetch = nativeFetch;   // the restart's kept messages (hubSendKept): a 401 there keeps the message and must not leave the page
-      const keepsOwn401 = (p) => p === '/api/auth/totp/disable' || p === '/api/auth/password' || p === '/api/auth/login' || p.startsWith('/api/wallet/');   // wallet owner checks answer 401 for a wrong keystore passphrase
+      const keepsOwn401 = (p) => p === '/api/auth/totp/disable' || p === '/api/auth/totp/recovery-codes' || p === '/api/auth/password' || p === '/api/auth/login' || p.startsWith('/api/wallet/');   // wallet owner checks answer 401 for a wrong keystore passphrase
       let redirecting = false;
       window.fetch = async function (input, init) {
         const res = await nativeFetch(input, init);
@@ -974,6 +974,10 @@
           <input type="password" data-eye id="sec-2fa-password" placeholder="Password (to turn it off)" autocomplete="current-password">
           ${adminFree ? '<input type="text" id="sec-2fa-disable-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456 or a recovery code">' : ''}
           <div class="sec-actions"><button class="sec-btn danger" onclick="disableTwoFactor()">${adminFree ? 'Remove two-factor' : 'Disable 2FA'}</button></div>`}
+          <div class="sec-hint">Lost your recovery codes? Make new ones: enter your password and a code from your app. The old codes stop working.</div>
+          <input type="password" data-eye id="sec-2fa-nc-password" placeholder="Password" autocomplete="current-password">
+          <input type="text" id="sec-2fa-nc-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+          <div class="sec-actions"><button class="sec-btn" id="sec-2fa-newcodes" onclick="makeNewRecoveryCodes()">Make new recovery codes</button></div>
           <div class="sec-msg" id="sec-2fa-msg"></div>`;
       } else {
         box.innerHTML = `
@@ -1104,9 +1108,12 @@
         window.hubMe.twoFactorReminder = false;
         try { paintTwoFactorReminder(); } catch { /* the bar is optional */ }
         renderUserChip();
-        const codes = d.recoveryCodes || [];
-        const box = document.getElementById('sec-2fa');
-        box.innerHTML = `
+        paintRecoveryCodes(d.recoveryCodes || []);
+      } catch (e) { secMsg('sec-2fa-msg', e.message); }
+    }
+    function paintRecoveryCodes(codes) {
+      const box = document.getElementById('sec-2fa');
+      box.innerHTML = `
           <div class="sec-title">Two-factor is on. Save your recovery codes</div>
           <div class="sec-hint">Each code works once if you lose your phone. They are shown only now.</div>
           <pre class="sec-codes" id="sec-recovery">${hubEsc(codes.join('\n'))}</pre>
@@ -1114,7 +1121,22 @@
             <button class="sec-btn" onclick="copyRecoveryCodes(this)">Copy</button>
             <button class="sec-btn" onclick="paintTwoFactor()">Done</button>
           </div>`;
+    }
+    let secNewCodesBusy = false;   // one request at a time
+    async function makeNewRecoveryCodes() {
+      if (secNewCodesBusy) return;
+      const pwEl = document.getElementById('sec-2fa-nc-password');
+      const codeEl = document.getElementById('sec-2fa-nc-code');
+      const password = pwEl.value;
+      const code = (codeEl.value || '').trim();
+      if (!password || !code) return secMsg('sec-2fa-msg', 'Enter your password and a code from your app.');
+      pwEl.value = ''; codeEl.value = '';   // the password goes in this one request and stays nowhere else
+      secNewCodesBusy = true;
+      try {
+        const d = await authPost('/api/auth/totp/recovery-codes', { password, code });
+        paintRecoveryCodes(d.recoveryCodes || []);
       } catch (e) { secMsg('sec-2fa-msg', e.message); }
+      finally { secNewCodesBusy = false; }
     }
     function copyRecoveryCodes(btn) {
       const text = document.getElementById('sec-recovery')?.textContent || '';
@@ -9159,6 +9181,7 @@
     document.addEventListener('DOMContentLoaded', async () => {
       if (SETTINGS_ONLY) { settingsOnlyStart(); return; }   // the Settings dialog alone: no chats, streams or timers
       paintInstalledApp();
+      hubAwayWatch(true);   // loaded while My Maestro restarts: "Restarting…", then the page loads again by itself
       for (const q of ['(display-mode: standalone)', '(display-mode: minimal-ui)', '(display-mode: window-controls-overlay)']) {
         try { if (typeof window.matchMedia === 'function') window.matchMedia(q).addEventListener('change', paintInstalledApp); } catch { /* an old browser: painted once */ }
       }
@@ -14279,6 +14302,24 @@
       else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
       else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
     }
+    // The page loaded (or its event stream broke) while My Maestro is away: the same bar says "Restarting… this takes a few seconds."
+    // and GET /api/health is asked again (1 s, 2 s, 4 s ... at most 10 s apart, no limit) until it answers (lib/ui-restart-wait.js).
+    // reloadWhenBack: the page's first loads may have failed, so it loads again by itself (no manual reload).
+    // changed on purpose (restart pick-up review): only the page-start check (reloadWhenBack) that FOUND My Maestro away reloads; a later stream break never does
+    // (a healthy, fully loaded page keeps its unsaved Settings edits and its running turn; the hello/boot-id reload handles a real restart). Same busy test as that reload.
+    let hubAwayWatcher = null;
+    function hubAwayBusy() { return Object.values(chats).some(c => c && c.controller) || dialogGuard.hasChanges() || hubDraftExists(); }
+    function hubAwayWatch(reloadWhenBack) {
+      const RW = window.HubRestartWait;
+      if (!RW) return;
+      if (!hubAwayWatcher) hubAwayWatcher = RW.awayWatcher({ show: hubUpdateShow, hide: () => { hubUpdateHide(); hubResendKept(); } });
+      hubAwayWatcher.check().then((wasAway) => {
+        if (!wasAway || !reloadWhenBack) return;
+        // the page loaded while away: it loads again by itself once back, but never while a reply streams, a dialog holds changes or a draft exists
+        const go = () => { if (window.__hubReloading) return; if (hubAwayBusy()) { setTimeout(go, 2000); return; } window.__hubReloading = true; location.reload(); };
+        go();
+      }, () => {});
+    }
     // A draft in any message box: the page is not reloaded under it.
     function hubDraftExists() { return hubKept.length > 0 || Array.from(document.querySelectorAll('textarea[id^="input-"]')).some(t => String(t.value || '').trim()); }   // (a kept message counts too: a reload would lose it)
 
@@ -14391,6 +14432,7 @@
       // (Re)connected: what happened to followed turns meanwhile comes from the hub's turn view.
       source.onopen = () => { hubLastEventAt = Date.now(); reattachCheckAll(); catchUpAll(); };
       source.onerror = () => {
+        hubAwayWatch(false);   // the stream broke: if My Maestro is away the bar says so and waits for it (the hello event then reloads on a new boot id)
         // EventSource reconnects on its own (Last-Event-ID replays what was missed) unless it is
         // CLOSED for good, e.g. after an auth or 5xx answer; then start over in a few seconds.
         if (source.readyState === EventSource.CLOSED && hubEventSource === source) setTimeout(() => { if (hubEventSource === source) startHubEventMonitor(); }, 3000);

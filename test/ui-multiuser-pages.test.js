@@ -12,12 +12,13 @@ const login = read('login.html');
 const users = read('users.html');
 
 test('login.html: sign-in, two-factor, first-admin setup and invite acceptance all talk to /api/auth', () => {
-  assert.ok(login.includes("fetch('/api/auth/status'"), 'reads the auth status to pick the mode');
-  assert.ok(login.includes("post('/api/auth/login', { login, password })"));
-  assert.ok(login.includes("post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked })"), 'code step sends trust');
+  assert.ok(login.includes("hubFetch('/api/auth/status'"), 'reads the auth status to pick the mode');   // changed on purpose (restart pick-up): through the retry while My Maestro is away
+  // changed on purpose (restart pick-up review): the one-time calls (sign-in, code, invite) pass true = never sent again after a network error
+  assert.ok(login.includes("post('/api/auth/login', { login, password }, true)"));
+  assert.ok(login.includes("post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked }, true)"), 'code step sends trust');
   assert.ok(!login.includes("/api/auth/setup"), 'the first account is created on the Welcome page, with the setup code');
   assert.ok(login.includes("if (status.setupNeeded) { location.replace('/welcome' + location.search); return; }"), 'a fresh hub sends sign-in to the Welcome page');
-  assert.ok(login.includes("post('/api/auth/invite/accept', { token, password, name })"));
+  assert.ok(login.includes("post('/api/auth/invite/accept', { token, password, name }, true)"));
   assert.ok(login.includes('/api/auth/invite?token='), 'invite details come from the token');
   assert.ok(login.includes("credentials: 'include'"), 'cookies carry the session');
   for (const id of ['f-login', 'f-totp', 'f-invite', 'f-invite-bad']) assert.ok(login.includes(`id="${id}"`), `form ${id}`);

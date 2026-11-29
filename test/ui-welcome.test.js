@@ -12,9 +12,10 @@ const app = read('app.js');
 
 test('Welcome: setup code, account, two-factor with recovery codes, one AI, then Maestro', () => {
   for (const id of ['s-code', 's-account', 's-totp', 's-recovery', 's-ai', 's-meet', 's-done', 's-member']) assert.ok(welcome.includes(`id="${id}"`), id);
-  assert.match(welcome, /api\('POST', '\/api\/auth\/setup', \{ name, login, password, setupToken: setupCode \}\)/);
+  // changed on purpose (restart pick-up review): the account and the two-factor confirm are one-time calls (never re-sent after a network error)
+  assert.match(welcome, /api\('POST', '\/api\/auth\/setup', \{ name, login, password, setupToken: setupCode \}, true\)/);
   assert.match(welcome, /api\('POST', '\/api\/auth\/totp\/begin', \{\}\)/);
-  assert.match(welcome, /api\('POST', '\/api\/auth\/totp\/confirm', \{ code: \$\('t-code'\)\.value\.trim\(\) \}\)/);
+  assert.match(welcome, /api\('POST', '\/api\/auth\/totp\/confirm', \{ code: \$\('t-code'\)\.value\.trim\(\) \}, true\)/);
   assert.match(welcome, /\$\('codes-go'\)\.disabled = !\$\('codes-ok'\)\.checked/, 'continue only after "I saved these codes"');
   assert.match(welcome, /minlength="12"/, 'matches the account password rule');
   for (const r of ["'/api/welcome/claude-check'", "'/api/welcome/api-key'", "'/api/welcome/local'"]) assert.ok(welcome.includes(r), r);

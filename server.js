@@ -887,7 +887,7 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/auth/invite' && req.method === 'GET') {
       const token = new URL(req.url, 'http://x').searchParams.get('token') || '';
       const inv = hubAuth.getInvite(token);
-      return inv ? jsonResponse(res, 200, { ok: true, invite: inv }) : jsonResponse(res, 404, { ok: false, error: 'This invite link is invalid or has expired' });
+      return inv ? jsonResponse(res, 200, { ok: true, invite: inv }) : jsonResponse(res, 404, { ok: false, used: hubAuth.inviteUsedUp(token), error: 'This invite link is invalid or has expired' });   // used: no record is left (accepting removes it); an expired invite is not "used"
     }
     if (pathname === '/api/auth/invite/accept' && req.method === 'POST') {
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
@@ -908,6 +908,23 @@ async function handleHttpRequest(req, res) {
       const r = hubAuth.totpConfirm(req.hubUser.id, b.code);
       if (r.ok) { const cookies = hubAuth.parseCookies(req); const sess = hubAuth.getSession(cookies[hubAuth.SESSION_COOKIE]); if (sess) hubAuth.markTotpOk(sess.id); }
       return jsonResponse(res, r.ok ? 200 : 400, r);
+    }
+    // New recovery codes while two-factor stays on: the password AND a current authenticator code (a recovery code is not accepted), the same lock as disable.
+    if (pathname === '/api/auth/totp/recovery-codes' && req.method === 'POST') {
+      const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
+      // the browser session is checked again after the body arrived: a session signed out or revoked meanwhile changes nothing
+      if (req.hubIdentKind !== 'user' || !req.hubUser || req.hubPendingTotp || req.hubToken || req.hubService
+        || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'Sign in again.' });
+      const u = hubAuth.getUser(req.hubUser.id);
+      if (!u) return jsonResponse(res, 401, { error: 'password check failed' });
+      if (!u.totp || !u.totp.enabled) return jsonResponse(res, 409, { error: 'Two-factor is not on for this account.' });
+      if (!hubAuth.login(u.login, b.password).ok) return jsonResponse(res, 401, { error: 'password check failed' });
+      const code = String(b.code || '').replace(/\s+/g, '');
+      if (/^[0-9a-fA-F]{4}-[0-9a-fA-F]{4}$/.test(code)) return jsonResponse(res, 403, { error: 'Enter a code from your authenticator app, not a recovery code.' });
+      const t = hubAuth.totpCheck(u.id, code);
+      if (!t || !t.ok) return jsonResponse(res, (t && t.locked) ? 429 : 403, { error: (t && t.locked) ? t.error : 'That two-factor code is not right.' });
+      const r = hubAuth.totpNewRecoveryCodes(u.id);
+      return jsonResponse(res, r.ok ? 200 : 409, r);
     }
     if (pathname === '/api/auth/totp/disable' && req.method === 'POST') {
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
