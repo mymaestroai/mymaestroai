@@ -623,3 +623,22 @@ test('the tiger-team consultation line is by: "program" (source) and hidden in S
   // the wallet executor's note is a program's line too
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'wallet', 'executor.js'), 'utf8'), /appendConversationLog\(a, 'user', text, false, \{ by: 'program' \}\)/);
 });
+
+test('filterMainView: an origin-less by:"program" line no hub prefix matches is a hub turn in Simple; Advanced, unmarked and person lines unchanged', () => {
+  const rep = (s) => ({ ts: at(s), role: 'assistant', content: 'Done.' });
+  const line = (text, extra = {}) => ({ ts: at(0), role: 'user', content: text, ...extra });
+  const wallet = '[EXECUTOR wallet — automated, not the owner] Payment sent';
+  for (const text of ['Summarize the overnight batch', wallet]) {
+    assert.deepStrictEqual(filterMainView([line(text, { by: 'program' }), rep(1)], { simple: true }), [false, false], text);
+    // Advanced: the text-prefix fallback only, so these plain words stay shown
+    assert.deepStrictEqual(filterMainView([line(text, { by: 'program' }), rep(1)], { simple: false }), [true, true], text);
+    assert.deepStrictEqual(filterMainView([line(text), rep(1)], { simple: true }), [true, true], 'unmarked legacy line');
+    assert.deepStrictEqual(filterMainView([line(text, { by: 'person' }), rep(1)], { simple: true }), [true, true], 'person line');
+  }
+  // a reply for the owner keeps the turn shown
+  assert.deepStrictEqual(filterMainView([line('Summarize', { by: 'program' }), { ...rep(1), for_owner: true }], { simple: true }), [true, true]);
+  // a later person's line ends the hidden turn
+  assert.deepStrictEqual(filterMainView([line('Summarize', { by: 'program' }), rep(1), { ...line('thanks', { by: 'person' }), ts: at(2) }, rep(3)], { simple: true }), [false, false, true, true]);
+  // the hub's source: a tiger-team line is never by:'person'
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8'), /const personLine = !\(origin && typeof origin === 'object' && origin\.kind\) && !consulted_by && !tiger_team && /);
+});

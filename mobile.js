@@ -4456,10 +4456,13 @@ function autoFirstLine(text, max = 140) {
 }
 // In Simple mode (opts.simple, passed by the page) an entry with no origin.kind and no `by` (a line saved before the hub marked a person's
 // typed lines) is never a hub turn, whatever its first words; a tiger-team line (tiger_team === true) is never ambiguous. Advanced keeps
-// the text-prefix fallback of autoInfoOf.
+// the text-prefix fallback of autoInfoOf. A line the hub or a program wrote (by: 'program') with no origin and words no hub prefix
+// matches is still a hub turn in Simple (a generic notice), never the person's.
 function autoPageInfoOf(entry, { simple = false } = {}) {
   if (simple && entry && entry.role === 'user' && !(entry.origin && entry.origin.kind) && entry.by == null && entry.tiger_team !== true && !entry.interjection) return null;
-  return autoInfoOf(entry);
+  const info = autoInfoOf(entry);
+  if (!info && simple && entry && entry.role === 'user' && entry.by === 'program' && !(entry.origin && entry.origin.kind) && !entry.interjection && entry.ask !== true) return { kind: 'notice', from: null, label: 'Message from a program' };
+  return info;
 }
 function autoCardKind(kind) {
   return kind === 'consultation' ? 'consult' : kind === 'schedule' ? 'schedule' : 'notice';

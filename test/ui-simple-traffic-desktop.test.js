@@ -637,3 +637,22 @@ test('desktop: the main-view history fetch passes simple=1 in Simple and not in 
   // every other history URL the page builds for a list read is the all view or the whole log, never the main view
   for (const m of app.matchAll(/\/api\/history\/\$\{encodeURIComponent\([^)]*\)\}[^`]*/g)) assert.ok(!/view=main/.test(m[0]), m[0]);
 });
+
+test('desktop: in Simple an origin-less by:"program" line no hub prefix matches is a hub turn (autoGroupHistory, autoTidyRun); Advanced unchanged', () => {
+  const on = { v: true };
+  const box = autoBlockBox(on);
+  const reply = { ts: 't2', role: 'assistant', content: 'Done.' };
+  for (const text of ['Summarize the overnight batch', '[EXECUTOR wallet — automated, not the owner] Payment sent']) {
+    const prog = { ts: 't1', role: 'user', content: text, by: 'program' };
+    const S = { simple: true }, N = { simple: false };
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(box.autoPageInfoOf(prog, S))), { kind: 'notice', from: null, label: 'Message from a program' });
+    assert.strictEqual(box.autoPageInfoOf(prog, N), null);
+    assert.ok(!types(box.autoGroupHistory([prog, reply], 0, S)).every(t => t === 'entry'), 'simple: a card or stack');
+    assert.deepStrictEqual(types(box.autoGroupHistory([prog, reply], 0, N)), ['entry', 'entry']);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(A.autoPageInfoOf(prog, S))), { kind: 'notice', from: null, label: 'Message from a program' });
+    assert.strictEqual(A.autoPageInfoOf(prog, N), null);
+    // a person's line, an unmarked line and an interjection stay the person's
+    for (const e of [{ ...prog, by: 'person' }, { ts: 't1', role: 'user', content: text }, { ...prog, interjection: { id: 'x' } }]) assert.strictEqual(box.autoPageInfoOf(e, S), null);
+  }
+  assert.strictEqual(box.autoTidyRun([{ ts: 't1', role: 'user', content: 'Summarize', by: 'program' }, reply], 0, { simple: true }), null);
+});
