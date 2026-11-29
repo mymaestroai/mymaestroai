@@ -12016,6 +12016,7 @@
       let words;
       if (question) words = 'Waiting for your answer';
       else if (!run && localBusy.has(name)) words = 'Replying to your message';
+      else if (run && run.prog) words = chatViewBusyText(null, null, agentDisplayName);   // a folded program turn: plain words, not "Replying to your message"
       else words = chatViewBusyText(run ? run.origin : null, st.activity, agentDisplayName);
       const waiting = question ? '' : chatViewWaiting(name, agentStatus, Date.now(), agentDisplayName);
       const detail = question ? '' : (waiting || chatViewStep(chatViewStepsNewest(agentSteps[name])));
@@ -12028,7 +12029,7 @@
       let run = busyRun[chat.agent];
       const stNow = agentStatus[chat.agent];
       if (run && !(stNow && stNow.busy)) { delete busyRun[chat.agent]; run = null; }   // a turn_end was missed: the card must not stay
-      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.origin, null, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: run.since }; }
+      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.prog ? null : run.origin, null, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: run.since }; }
       const st = agentStatus[chat.agent];   // the page opened mid-turn: the status feed's words
       if (!st || !st.busy || st.pendingQuestion || localBusy.has(chat.agent)) return null;
       if (st.activity === 'replying to you') return null;
@@ -12056,7 +12057,7 @@
           if (Array.isArray(t.activity) && chatViewStepsSnapshot(agentSteps[agent] ||= chatViewStepsNew(), t.turnId, t.activity)) turnStepRepaint(agent);
           if (!t.origin || typeof t.origin !== 'object' || busyRun[agent]) return;
           busyRun[agent] = { turnId: t.turnId, origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin)) };   // a turn answering the person's held messages counts as theirs
-          if (t.origin.kind === 'user' && t.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin))) busyRun[agent].own = false;   // Simple: a program's origin-less turn is folded like a hub turn (the busy card, no live bubble)
+          if (t.origin.kind === 'user' && t.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin))) { busyRun[agent].own = false; busyRun[agent].prog = true; }   // Simple: a program's origin-less turn is folded like a hub turn (the busy card, no live bubble)
           const solo = findSoloChat(agent);
           if (solo) busyCardRefresh(solo);
         } catch { /* the status words still show */ } finally { busyOriginFlight.delete(agent); }
@@ -13624,6 +13625,7 @@
     const hubTurns = {};   // turnId -> { chatId, msgId }
     const hubTurnCards = {};   // turnId -> { chatId, msgId, wrap, label, setLine }: live cards, kept so a later for_owner can open the reply
     const hubForOwnerPending = {};   // turnId -> { reason, at }: a for_owner that came before its live card existed
+    const hubOwnerMarked = new Set();   // turn ids the agent marked for the owner (for_owner), kept until the turn ends: a later catch-up never folds that turn again
 
     function hubOriginLabel(origin) {
       // an agent's display name when the page knows the agent, else the id as it came
@@ -13676,12 +13678,12 @@
 
     async function onHubTurnStart(ev) {
       if (ev && ev.agent) activeTurnStart(openTurns, ev.agent, ev.turnId);
-      if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !chatViewIsHubOrigin(ev.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin)) };   // a turn answering the person's held messages counts as theirs
       // Simple: a turn a program's token (or the hub's service) sent with no origin is announced as origin 'user' but carries the hub's by: 'program'
       // (turn_start, the turn view). It is folded like a hub turn (no prompt bubble, its reply hidden until marked for the owner), as a reload
       // shows it; a by: 'person' turn from another device keeps its bubble. Not the restart delivery (answersPerson).
       const progTurn = !!ev.origin && ev.origin.kind === 'user' && ev.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin));
-      if (progTurn && ev.agent && busyRun[ev.agent]) busyRun[ev.agent].own = false;   // the busy card, not a live bubble, as for a hub turn
+      // own: the person's own reply (no busy card, streams live); a turn answering the person's held messages counts as theirs; a program turn (prog) is not, the busy card shows it in plain words
+      if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !progTurn && (!chatViewIsHubOrigin(ev.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin))), ...(progTurn ? { prog: true } : {}) };
       if (ev.turnId && hubTurns[ev.turnId]) return;   // replayed after a reconnect (?since=): the turn is already followed
       setAgentLive(ev.agent, { busy: true, busySince: ev.startedAt || null, activity: ev.activity || hubOriginLabel(ev.origin),
         ...(ev.buildingTeamFor || (ev.origin && ev.origin.kind === 'build_team' && ev.origin.for) ? { buildingTeamFor: ev.buildingTeamFor || ev.origin.for } : {}),
@@ -14053,7 +14055,12 @@
         if (!ra.since && turn.startedAt) ra.since = turn.startedAt;
         // Simple: a program's origin-less turn (the turn view's by: 'program') is folded like a hub turn: the waiting reply stays out of
         // sight (a for_owner brings it back); the finished exchange is read back from history.
-        if (!ra.content && !ra.progHidden && turn.origin && turn.origin.kind === 'user' && turn.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(turn.origin)) && !hubForOwnerPending[turn.turnId]) { ra.progHidden = true; document.getElementById(ra.msgId)?.classList.add('chat-view-hidden'); }
+        // A turn marked for the owner (the snapshot's forOwner, or this page's own mark kept from the for_owner event) is never folded, and one folded before the mark came is shown.
+        if (!ra.content && turn.origin && turn.origin.kind === 'user' && turn.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(turn.origin))) {
+          const marked = !!turn.forOwner || hubOwnerMarked.has(turn.turnId) || !!hubForOwnerPending[turn.turnId];
+          if (marked && ra.progHidden) { ra.progHidden = false; document.getElementById(ra.msgId)?.classList.remove('chat-view-hidden'); }
+          else if (!ra.progHidden && !marked) { ra.progHidden = true; document.getElementById(ra.msgId)?.classList.add('chat-view-hidden'); }
+        }
         t = turnTrack(ra);
       } else if (entry) {
         if (entry[0] !== turn.turnId) return;
@@ -14164,6 +14171,8 @@
     }
     function onHubForOwner(ev) {
       if (!ev || !ev.turnId) return;
+      hubOwnerMarked.add(ev.turnId);
+      if (hubOwnerMarked.size > 50) hubOwnerMarked.delete(hubOwnerMarked.values().next().value);
       // Nothing opens a chat by itself: an agent marked this reply for the owner, so a small notice tells the person
       // (Open · ✕) unless that agent's chat is open and on screen (the reply shows there).
       if (ev.agent) {
@@ -14184,6 +14193,7 @@
 
     function onHubTurnEnd(ev) {
       const endedRun = busyRun[ev.agent];
+      if (ev.turnId) hubOwnerMarked.delete(ev.turnId);
       if (!activeTurnEnd(openTurns, ev.agent, ev.turnId)) setAgentLive(ev.agent, { busy: false });
       if (ev.agent && notifyArmed[ev.agent]) { notifyArmed[ev.agent] = null; paintNotifyBtns(ev.agent); }
       { const c = findSoloChat(ev.agent); if (c) { c.inProgress = null; setTimeout(() => compactionRefresh(c.id), 3500); } }   // context % moved (the hub records it 2.5 s after the turn)

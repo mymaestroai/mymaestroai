@@ -125,20 +125,21 @@ test('phone: noteTurnOrigin keeps prog for a program turn; onTurnEnd treats it a
 });
 
 // ── phone: catchUpReattach / onForOwner (reconnect, wake, opened mid-turn) ──
-function phoneReattach({ simple = true, turn, forOwnerPending = {} }) {
+function phoneReattach({ simple = true, turn, forOwnerPending = {}, ownerMarked = new Set() }) {
   const src = cutFrom(mobile, 'async function catchUpReattach(ra) {', '// Live status line under a re-attached bubble');
   const drawn = [], calls = [];
   const bubbleEl = mkEl();
   bubbleEl.before = () => {};
   const ra = { agent: 'forge', text: '', msgShown: false, bubble: { el: bubbleEl } };
   const reattaches = new Map([['forge', ra]]);
+  const cur = { turn };   // the snapshot the next catch-up fetches (a test may change it between runs)
   const f = new Function('reattaches', 'fetchTurn', 'turnMatches', 'applyTurnNotify', 'bubbleLive', 'chatHistory', 'addNote', 'addUserBubble', 'savedImageUrls', 'setBubbleTime', 'msgTimeLabel', 'timeLabel', 'originLabel',
-    'applyTurnFeed', 'reasoningSet', 'applyTurnProgress', 'chatOpenFor', 'showQuestion', 'pendingQuestionsByAgent', 'finishReattach', 'paintReattach', 'reattachLine', 'simpleOn', 'viewNow', 'chatViewAnswersPerson', 'simpleAutoProvenance', 'forOwnerPending',
+    'applyTurnFeed', 'reasoningSet', 'applyTurnProgress', 'chatOpenFor', 'showQuestion', 'pendingQuestionsByAgent', 'finishReattach', 'paintReattach', 'reattachLine', 'simpleOn', 'viewNow', 'chatViewAnswersPerson', 'simpleAutoProvenance', 'forOwnerPending', 'ownerMarked',
     `${src}; return catchUpReattach;`)(
-    reattaches, async () => ({ turn }), () => true, () => {}, () => true, [], (t) => { drawn.push(['note', t]); return { t }; }, (t, i, auto) => { drawn.push(['user', t, auto]); return { t }; }, () => [], () => {}, () => 't', () => 't', () => 'Task',
+    reattaches, async () => ({ turn: cur.turn }), () => true, () => {}, () => true, [], (t) => { drawn.push(['note', t]); return { t }; }, (t, i, auto) => { drawn.push(['user', t, auto]); return { t }; }, () => [], () => {}, () => 't', () => 't', () => 'Task',
     () => calls.push('feed'), () => {}, () => calls.push('progress'), () => false, () => {}, new Map(), (r, text) => calls.push(['finish', text]), () => calls.push('paint'), () => 'line', () => simple, () => 'main', V.chatViewAnswersPerson,
-    (o) => V.chatViewIsHubOrigin(o), forOwnerPending);
-  return { run: () => f(ra), drawn, calls, ra, bubbleEl, reattaches };
+    (o) => V.chatViewIsHubOrigin(o), forOwnerPending, ownerMarked);
+  return { run: () => f(ra), drawn, calls, ra, bubbleEl, reattaches, cur, ownerMarked };
 }
 const SNAP = { turnId: 'P1', startedAt: '2026-11-29T12:00:00Z', origin: { kind: 'user' }, message: 'Summarize today\'s sales' };
 
@@ -156,7 +157,7 @@ test('phone catchUpReattach: Simple folds a program turn (by: program): no note,
   assert.deepStrictEqual(e.calls.at(-1), ['finish', 'Sales are up']);
   // onForOwner: the mark brings the re-attached bubble back
   const fo = cutFrom(mobile, 'function onForOwner(ev) {', 'function onTurnEnd(ev) {');
-  const g = new Function('hubTurns', 'moveReplyOut', 'reattaches', 'forOwnerPending', `${fo}; return onForOwner;`)({}, () => {}, h.reattaches, {});
+  const g = new Function('hubTurns', 'moveReplyOut', 'reattaches', 'forOwnerPending', 'ownerMarked', `${fo}; return onForOwner;`)({}, () => {}, h.reattaches, {}, h.ownerMarked);
   h.ra.turnId = 'P1';
   g({ turnId: 'P1', agent: 'forge' });
   assert.strictEqual(h.bubbleEl.classList.contains('chat-view-hidden'), false);
@@ -178,6 +179,60 @@ test('phone catchUpReattach: a by: person turn from another device, Advanced, a 
   const marked = phoneReattach({ turn: { ...SNAP, by: 'program' }, forOwnerPending: { P1: { reason: '', at: 1 } } });
   await marked.run();
   assert.strictEqual(marked.bubbleEl.classList.contains('chat-view-hidden'), false, 'for_owner first: shown');
+});
+
+test('phone: catch-up -> for_owner -> catch-up -> first answer text: the reply stays visible (the owner mark outlives the first catch-up); the snapshot\'s forOwner alone also keeps it shown', async () => {
+  const h = phoneReattach({ turn: { ...SNAP, by: 'program' } });
+  await h.run();
+  assert.strictEqual(h.bubbleEl.classList.contains('chat-view-hidden'), true, 'folded at the first catch-up');
+  const fo = cutFrom(mobile, 'function onForOwner(ev) {', 'function onTurnEnd(ev) {');
+  const g = new Function('hubTurns', 'moveReplyOut', 'reattaches', 'forOwnerPending', 'ownerMarked', `${fo}; return onForOwner;`)({}, () => {}, h.reattaches, {}, h.ownerMarked);
+  g({ turnId: 'P1', agent: 'forge' });
+  assert.strictEqual(h.bubbleEl.classList.contains('chat-view-hidden'), false, 'for_owner shows it');
+  await h.run();   // a re-attach / reconnect before any answer text: the snapshot here has no mark (an older hub)
+  assert.strictEqual(h.bubbleEl.classList.contains('chat-view-hidden'), false, 'not folded again');
+  assert.strictEqual(h.ra.progHidden, false);
+  h.cur.turn = { ...SNAP, by: 'program', text: 'First words of the answer' };
+  await h.run();
+  assert.strictEqual(h.bubbleEl.classList.contains('chat-view-hidden'), false, 'still visible with the first answer text');
+  assert.deepStrictEqual(h.drawn, [], 'the program prompt stays folded: no note, no prompt bubble');
+  // the turn ends: the page's mark goes (onTurnEnd) and a later turn with the same id would not inherit it
+  assert.match(cutFrom(mobile, 'function onTurnEnd(ev) {', 'function plain(s) {'), /if \(ev\.turnId\) ownerMarked\.delete\(ev\.turnId\);/);
+  // the hub's snapshot carries the mark (turnFor forOwner): a page that never saw the event (reloaded) shows the reply too, and one folded before shows it
+  const s = phoneReattach({ turn: { ...SNAP, by: 'program', forOwner: true } });
+  await s.run();
+  assert.strictEqual(s.bubbleEl.classList.contains('chat-view-hidden'), false);
+  assert.deepStrictEqual(s.drawn, []);
+  const late = phoneReattach({ turn: { ...SNAP, by: 'program' } });
+  await late.run();
+  assert.strictEqual(late.bubbleEl.classList.contains('chat-view-hidden'), true);
+  late.cur.turn = { ...SNAP, by: 'program', forOwner: true };
+  await late.run();
+  assert.strictEqual(late.bubbleEl.classList.contains('chat-view-hidden'), false, 'folded, then the snapshot says marked: shown');
+});
+
+// ── phone: the busy card of a folded program turn ──
+function phoneBusy({ simple = true, noted, busy = true }) {
+  const src = cutFrom(mobile, 'function busyCardInfo(agent) {', '// A hub-started turn kept out of sight');
+  const turnSrc = cutFrom(mobile, 'const turnOrigins = {};', '// What the busy card says for this agent');
+  const full = new Function('chatViewIsHubOrigin', 'chatViewAnswersPerson', 'viewNow', 'ownTurnFor', 'live', 'openTurns', 'chatViewBusyText', 'displayName', 'simpleOn',
+    `${turnSrc}; ${src}; return { noteTurnOrigin, busyCardInfo };`)(V.chatViewIsHubOrigin, V.chatViewAnswersPerson, () => 'main', () => false, { forge: { busy, activity: 'replying to you', busySince: '2026-11-29T12:00:00Z' } }, {}, V.chatViewBusyText, (n) => n, () => simple);
+  full.noteTurnOrigin('forge', 'P1', noted.origin || { kind: 'user' }, '2026-11-29T12:00:00Z', noted.by);
+  return full;
+}
+
+test('phone busyCardInfo: Simple draws the busy card for a folded program turn, in plain words ("Working on a Maestro task", not "Replying to your message")', () => {
+  const p = phoneBusy({ noted: { by: 'program' } }).busyCardInfo('forge');
+  assert.ok(p, 'a card');
+  assert.strictEqual(p.text, 'Working on a Maestro task');
+  assert.ok(!/Replying to your message/.test(p.text));
+  // the person's own typed turn, another device (by: person), a missing by: no card, as before
+  assert.strictEqual(phoneBusy({ noted: { by: 'person' } }).busyCardInfo('forge'), null);
+  assert.strictEqual(phoneBusy({ noted: {} }).busyCardInfo('forge'), null);
+  // Advanced: a program turn is still shown live (no card)
+  assert.strictEqual(phoneBusy({ simple: false, noted: { by: 'program' } }).busyCardInfo('forge'), null);
+  // a hub-origin turn: its own words, unchanged
+  assert.strictEqual(phoneBusy({ noted: { origin: { kind: 'schedule', label: 'Nightly' }, by: 'program' } }).busyCardInfo('forge').text, 'Working on a scheduled task: Nightly');
 });
 
 // ── desktop: onHubTurnStart ──
@@ -237,22 +292,23 @@ test('desktop onHubTurnStart: a by: person turn from another device, Advanced, a
 });
 
 // ── desktop: catchUpTurn (re-attach) and onHubForOwner ──
-async function deskCatchUp({ simple = true, turn, hubForOwnerPending = {} }) {
+async function deskCatchUp({ simple = true, turn, hubForOwnerPending = {}, hubOwnerMarked = new Set() }) {
+  const fetched = { turn };
   const hidden = new Set();
   const el = { classList: { add: (c) => hidden.add(c), remove: (c) => hidden.delete(c) } };
   const ra = { msgId: 'msg1', content: null, partial: '', items: new Map(), workers: new Set(), turnId: null };
   const chat = { id: 'c1', agent: 'forge', reattach: ra, controller: null };
   const calls = [];
   const ctx = vm.createContext({
-    chats: { c1: chat }, fetchTurn: async () => ({ turn }), applyTurnNotify() {}, hubTurns: {}, turnMatchesReattach: () => true, turnTrack: () => ({ items: new Map(), msgId: 'msg1' }),
+    chats: { c1: chat }, fetchTurn: async () => ({ turn: fetched.turn }), applyTurnNotify() {}, hubTurns: {}, turnMatchesReattach: () => true, turnTrack: () => ({ items: new Map(), msgId: 'msg1' }),
     turnActivityApply() {}, turnWorkerUpsert() {}, setReasoning() {}, applyTurnProgress() {}, showQuestionModal: () => Promise.resolve(), paintReattach: () => calls.push('paint'), reattachLine: () => 'line',
-    finishReattach: (id, text) => calls.push(['finish', text]), withNotice: (a, b) => b, simpleOn: () => simple, chatViewAnswersPerson: V.chatViewAnswersPerson, hubForOwnerPending,
+    finishReattach: (id, text) => calls.push(['finish', text]), withNotice: (a, b) => b, simpleOn: () => simple, chatViewAnswersPerson: V.chatViewAnswersPerson, hubForOwnerPending, hubOwnerMarked,
     document: { getElementById: (id) => (id === 'msg1' ? el : null) },
   });
   vm.runInContext(`${extractApp('catchUpTurn')}\nthis.f = catchUpTurn;`, ctx);
   await ctx.f('c1');
-  return { hidden, calls, ra, chat, el, forOwner: (ev) => {
-    const c2 = vm.createContext({ hubTurnCards: {}, hubTurns: {}, hubMoveReplyOut() {}, findSoloChat: () => chat, AGENTS: [], ownerNoticeAddFor() {}, activeChat: 'c1', hubForOwnerPending: {}, document: { getElementById: (id) => (id === 'msg1' ? el : null) } });
+  return { hidden, calls, ra, chat, el, fetched, again: () => ctx.f('c1'), hubOwnerMarked, forOwner: (ev) => {
+    const c2 = vm.createContext({ hubTurnCards: {}, hubTurns: {}, hubMoveReplyOut() {}, findSoloChat: () => chat, AGENTS: [], ownerNoticeAddFor() {}, activeChat: 'c1', hubForOwnerPending: {}, hubOwnerMarked, document: { getElementById: (id) => (id === 'msg1' ? el : null) } });
     vm.runInContext(`${extractApp('onHubForOwner')}\nthis.f = onHubForOwner;`, c2);
     c2.f(ev);
   } };
@@ -275,6 +331,62 @@ test('desktop catchUpTurn: by: person, Advanced, no by and an already-seen for_o
   }
 });
 
-test('desktop: the busy-origin fetch records a program turn as not the person\'s own in Simple', () => {
-  assert.match(app, /if \(t\.origin\.kind === 'user' && t\.by === 'program' && typeof simpleOn === 'function' && simpleOn\(\) && !\(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson\(t\.origin\)\)\) busyRun\[agent\]\.own = false;/);
+test('desktop: catch-up -> for_owner -> catch-up -> first answer text: the reply stays visible; the snapshot\'s forOwner alone also keeps it shown', async () => {
+  const base = { turnId: 'P1', origin: { kind: 'user' }, by: 'program', activity: [], workers: [], startedAt: '2026-11-29T12:00:00Z' };
+  const h = await deskCatchUp({ turn: base });
+  assert.ok(h.hidden.has('chat-view-hidden'), 'folded at the first catch-up');
+  h.forOwner({ turnId: 'P1', agent: 'forge' });
+  assert.ok(!h.hidden.has('chat-view-hidden'), 'for_owner shows it');
+  assert.strictEqual(h.hubOwnerMarked.has('P1'), true, 'the page keeps the mark');
+  await h.again();   // re-attach / reconnect before any answer text (a snapshot without the mark: an older hub)
+  assert.ok(!h.hidden.has('chat-view-hidden'), 'not folded again');
+  assert.strictEqual(h.ra.progHidden, false);
+  h.fetched.turn = { ...base, text: 'First words of the answer' };
+  await h.again();
+  assert.ok(!h.hidden.has('chat-view-hidden'), 'still visible with the first answer text');
+  // the turn's end clears the page's mark
+  assert.match(app, /function onHubTurnEnd\(ev\) \{\n\s+const endedRun = busyRun\[ev\.agent\];\n\s+if \(ev\.turnId\) hubOwnerMarked\.delete\(ev\.turnId\);/);
+  // the snapshot's mark alone (a reloaded page never saw the event): shown; folded before and then marked by the snapshot: shown
+  const s = await deskCatchUp({ turn: { ...base, forOwner: true } });
+  assert.ok(!s.hidden.has('chat-view-hidden'));
+  const late = await deskCatchUp({ turn: base });
+  assert.ok(late.hidden.has('chat-view-hidden'));
+  late.fetched.turn = { ...base, forOwner: true };
+  await late.again();
+  assert.ok(!late.hidden.has('chat-view-hidden'), 'the snapshot says marked: shown');
+});
+
+test('desktop: the busy-origin fetch records a program turn as not the person\'s own in Simple (and as a program turn)', () => {
+  assert.match(app, /if \(t\.origin\.kind === 'user' && t\.by === 'program' && typeof simpleOn === 'function' && simpleOn\(\) && !\(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson\(t\.origin\)\)\) \{ busyRun\[agent\]\.own = false; busyRun\[agent\]\.prog = true; \}/);
+});
+
+test('desktop onHubTurnStart: busyRun.own and prog are set in one assignment (a program turn in Simple: own false, prog true)', async () => {
+  const r = await deskStart({ by: 'program' });
+  assert.strictEqual(r.busyRun.forge.own, false);
+  assert.strictEqual(r.busyRun.forge.prog, true);
+  const p = await deskStart({ by: 'person' });
+  assert.ok(!('prog' in p.busyRun.forge));
+  const held = await deskStart({ by: 'program', origin: { kind: 'user', answersPerson: true } });
+  assert.strictEqual(held.busyRun.forge.own, true);
+  assert.ok(!('prog' in held.busyRun.forge));
+  assert.doesNotMatch(app, /busyRun\[ev\.agent\]\.own = false/, 'no second assignment');
+});
+
+test('desktop busyCardState / agentDoingNow: a folded program turn (prog) says "Working on a Maestro task", not "Replying to your message"; a hub turn keeps its words', () => {
+  const run = { turnId: 'P1', origin: { kind: 'user' }, since: 1, own: false, prog: true };
+  const mk = (r) => {
+    const ctx = vm.createContext({
+      chatViewGet: () => 'main', localStorage: {}, busyRun: { forge: r }, agentStatus: { forge: { busy: true, activity: 'replying to you' } }, localBusy: new Set(), chatViewBusyText: V.chatViewBusyText, agentDisplayName: (n) => n,
+      chatViewWaiting: () => '', chatViewStep: () => '', chatViewStepsNewest: () => null, agentSteps: {}, busyOriginFetch() {},
+    });
+    vm.runInContext(`${extractApp('agentDoingNow')}\n${extractApp('busyCardState')}\nthis.s = busyCardState; this.d = agentDoingNow;`, ctx);
+    return ctx;
+  };
+  const chat = { id: 'c1', agent: 'forge' };
+  const c = mk(run);
+  assert.strictEqual(c.s(chat).text, 'Working on a Maestro task');
+  assert.strictEqual(c.d('forge').words, 'Working on a Maestro task');
+  const hub = mk({ turnId: 'H1', origin: { kind: 'schedule', label: 'Nightly' }, since: 1, own: false });
+  assert.strictEqual(hub.s(chat).text, 'Working on a scheduled task: Nightly');
+  assert.strictEqual(mk({ turnId: 'U1', origin: { kind: 'user' }, since: 1, own: true }).s(chat), null);
 });

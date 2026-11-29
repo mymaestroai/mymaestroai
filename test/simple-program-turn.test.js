@@ -77,6 +77,22 @@ test('a turn with a hub origin carries no by (the origin says who started it); t
   assert.ok(!('by' in hubEvents.events.turnFor(AG.origin)), 'by is only for an origin-less user turn');
 });
 
+test('the turn snapshot carries forOwner once the for_owner event of that turn was published (not before, not for another turn)', () => {
+  const res = { write: () => true };
+  const agent = AG.api;
+  const tap = hubEvents.events.tapTurn(res, { agent, origin: { kind: 'user' }, message: 'x', by: 'program', turnId: 'fo-turn-1' });
+  assert.ok(!('forOwner' in hubEvents.events.turnFor(agent)), 'no mark before the event');
+  hubEvents.events.publish('for_owner', { agent, reason: 'other turn', turnId: 'fo-other' });
+  assert.ok(!('forOwner' in hubEvents.events.turnFor(agent)), 'another turn\'s mark is not this turn\'s');
+  hubEvents.events.publish('for_owner', { agent, reason: 'needs you', turnId: 'fo-turn-1' });
+  assert.strictEqual(hubEvents.events.turnFor(agent).forOwner, true);
+  assert.strictEqual(hubEvents.events.turnFor(agent).by, 'program');
+  if (tap && typeof tap.finish === 'function') tap.finish();
+  assert.strictEqual(hubEvents.events.turnFor(agent).forOwner, true, 'kept on the finished turn too');
+  hubEvents.events.tapTurn(res, { agent, origin: { kind: 'user' }, message: 'next', by: 'program', turnId: 'fo-turn-2' });
+  assert.ok(!('forOwner' in hubEvents.events.turnFor(agent)), 'a new turn starts unmarked');
+});
+
 test('the source passes the hub\'s own mark to the tap, never a body field', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /const liveBy = turnOrigin\.kind === 'user' && !\(origin && typeof origin === 'object' && origin\.kind\) \? \(personLine \? 'person' : 'program'\) : null;/);

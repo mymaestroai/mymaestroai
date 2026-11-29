@@ -42,6 +42,7 @@ let activity = loadJson('hub-mobile-activity', []);
 let actUnseen = 0;
 const hubTurns = {};           // turnId -> { agent, el, body }
 const forOwnerPending = {};    // turnId -> { reason, at }: a for_owner that came before its live card existed
+const ownerMarked = new Set();   // turn ids the agent marked for the owner (for_owner), kept until the turn ends: a later catch-up never folds that turn again
 let lastHistoryCard = null;    // { wrap, body, line, label, prompt, agent }: the last card renderHistory drew
 let collapsed = loadJson('hub-mobile-collapsed', { experimental: true });
 
@@ -11262,7 +11263,12 @@ async function catchUpReattach(ra) {
   // Simple: a program's origin-less turn (the turn view's by: 'program', set by the hub) is folded like a hub turn: no note, no prompt
   // bubble, and the waiting reply stays out of sight (a for_owner brings it back); the finished exchange is read back from history.
   const programTurn = !ra.text && turn.origin && turn.origin.kind === 'user' && turn.by === 'program' && typeof simpleOn === 'function' && simpleOn();
-  if (programTurn && !ra.progHidden && bubbleLive(ra) && !forOwnerPending[turn.turnId]) { ra.progHidden = true; ra.bubble.el.classList.add('chat-view-hidden'); }
+  // A turn marked for the owner (the snapshot's forOwner, or this page's own mark kept from the for_owner event) is never folded, and one folded before the mark came is shown.
+  if (programTurn) {
+    const ownerMark = !!turn.forOwner || ownerMarked.has(turn.turnId) || !!forOwnerPending[turn.turnId];
+    if (ownerMark && ra.progHidden) { ra.progHidden = false; if (ra.bubble && ra.bubble.el) ra.bubble.el.classList.remove('chat-view-hidden'); }
+    else if (!ra.progHidden && !ownerMark && bubbleLive(ra)) { ra.progHidden = true; ra.bubble.el.classList.add('chat-view-hidden'); }
+  }
   if (!ra.text && !ra.msgShown && !programTurn && typeof turn.message === 'string' && turn.message && bubbleLive(ra)) {
     // The message that started the turn (another device, a consultation, a job...) above the bubble.
     ra.msgShown = true;
@@ -17081,7 +17087,10 @@ function busyCardInfo(agent) {
   if (!s || !s.busy) return null;
   const o = currentTurnOrigin(agent);
   if (o) {
-    return o.hub ? { text: chatViewBusyText(o.origin, s.activity, displayName), since: o.since } : null;
+    if (o.hub) return { text: chatViewBusyText(o.origin, s.activity, displayName), since: o.since };
+    // Simple: a folded program turn (no bubble in the chat) gets the card too, in plain words: no origin, no activity ("Working on a Maestro task"), not "Replying to your message"
+    if (o.prog && typeof simpleOn === 'function' && simpleOn()) return { text: chatViewBusyText(null, null, displayName), since: o.since };
+    return null;
   }
   // No turn_start seen (the page opened mid-turn): the status feed's words.
   if (s.pendingQuestion || s.activity === 'replying to you') return null;
@@ -17098,6 +17107,7 @@ function chatBusyWords(name) {
   const s = live[name] || {};
   if (s.pendingQuestion) return 'Waiting for your answer';
   const o = currentTurnOrigin(name);
+  if (o && o.prog && typeof simpleOn === 'function' && simpleOn()) return chatViewBusyText(null, null, displayName);   // a folded program turn: plain words
   return chatViewBusyText(o ? o.origin : null, s.activity, displayName);
 }
 // A page opened mid-turn got no turn_start: ask the hub once per turn who started it, so the text can name the caller.
@@ -17383,6 +17393,8 @@ function moveReplyOut(t) {
 }
 function onForOwner(ev) {
   if (!ev || !ev.turnId) return;
+  ownerMarked.add(ev.turnId);
+  if (ownerMarked.size > 50) ownerMarked.delete(ownerMarked.values().next().value);
   const t = hubTurns[ev.turnId];
   if (t) { moveReplyOut(t); return; }
   const hra = ev.agent && reattaches.get(ev.agent);   // a re-attached program turn (Simple) kept out of sight: marked for the owner, its reply shows
@@ -17395,6 +17407,7 @@ function onForOwner(ev) {
 
 function onTurnEnd(ev) {
   const to = turnOrigins[ev.agent];
+  if (ev.turnId) ownerMarked.delete(ev.turnId);
   if (!activeTurnEnd(openTurns, ev.agent, ev.turnId)) setLive(ev.agent, { busy: false });   // busy while another turn is open
   if (ev.agent) wkSettleAgent(ev.agent, ev.turnId || null);
   if (ev.agent && notifyArmed[ev.agent]) { notifyArmed[ev.agent] = null; if (ev.agent === current) paintNotifyBtn(); }
