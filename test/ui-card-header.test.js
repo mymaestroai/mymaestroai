@@ -1122,28 +1122,31 @@ test('desktop: a hub card opens with focus on its safe answer and gives focus ba
 });
 
 // the research card when today's limit is used up (onNoAnswer 'research-limit'): nothing starts, both variants of the wait line
-test('the research-limit wait line: "nothing starts: today\'s research limit is used up", with the time left and with "Time is almost up"', () => {
+// Easel 2026-11-29: plain wording
+test('the research-limit wait line: "nothing starts. Research without your yes has reached today\'s limit; you can still say yes.", with the time left and with "Time is almost up"', () => {
   const T = Date.parse('2026-11-29T12:00:00.000Z');
   const card = { agent: 'hazel', kind: 'deep_research', waitSeconds: 120, askedAt: new Date(T).toISOString(), onNoAnswer: 'research-limit' };
   const at = (ms, c = card) => CH.headerModel(c, { lookupAgent: lookup, now: T + ms }).waitLine;
-  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 120 seconds, nothing starts: today's research limit is used up.");
-  assert.strictEqual(at(30000), "Hazel is waiting for your answer. If nobody answers within 90 seconds, nothing starts: today's research limit is used up.");
-  assert.strictEqual(at(200000), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, nothing starts: today's research limit is used up.");
+  const END = "nothing starts. Research without your yes has reached today's limit; you can still say yes.";
+  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 120 seconds, " + END);
+  assert.strictEqual(at(30000), "Hazel is waiting for your answer. If nobody answers within 90 seconds, " + END);
+  assert.strictEqual(at(200000), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, " + END);
   // no askedAt: the full wait (waitWords: 2 minutes; the countdown says 120 seconds)
   const { askedAt, ...noAsked } = card; void askedAt;
-  assert.strictEqual(CH.headerModel(noAsked, { lookupAgent: lookup }).waitLine, "Hazel is waiting for your answer. If nobody answers within 2 minutes, nothing starts: today's research limit is used up.");
+  assert.strictEqual(CH.headerModel(noAsked, { lookupAgent: lookup }).waitLine, "Hazel is waiting for your answer. If nobody answers within 2 minutes, " + END);
   // an approval card stays 'denied' whatever onNoAnswer says
   const ap = CH.headerModel({ agent: 'hazel', expiresAt: new Date(T + 60000).toISOString(), onNoAnswer: 'research-limit' }, { approval: true, lookupAgent: lookup, now: T }).waitLine;
   assert.match(ap, /it is denied\./);
 });
 
 // review r1: an unreadable research count has its own no-answer word: nothing starts, and the line says why
-test('the research-count wait line: "nothing starts: today\'s research count could not be read", with the full wait and with "Time is almost up"', () => {
+// Easel 2026-11-29: plain wording
+test('the research-count wait line: "nothing starts.", with the full wait and with "Time is almost up"', () => {
   const T = Date.parse('2026-11-29T12:00:00.000Z');
   const card = { agent: 'hazel', kind: 'deep_research', waitSeconds: 120, askedAt: new Date(T).toISOString(), onNoAnswer: 'research-count' };
   const at = (ms, c = card) => CH.headerModel(c, { lookupAgent: lookup, now: T + ms }).waitLine;
-  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 120 seconds, nothing starts: today's research count could not be read.");
-  assert.strictEqual(at(200000), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, nothing starts: today's research count could not be read.");
+  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 120 seconds, nothing starts.");
+  assert.strictEqual(at(200000), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, nothing starts.");
   const { askedAt, ...noAsked } = card; void askedAt;
-  assert.strictEqual(CH.headerModel(noAsked, { lookupAgent: lookup }).waitLine, "Hazel is waiting for your answer. If nobody answers within 2 minutes, nothing starts: today's research count could not be read.");
+  assert.strictEqual(CH.headerModel(noAsked, { lookupAgent: lookup }).waitLine, "Hazel is waiting for your answer. If nobody answers within 2 minutes, nothing starts.");
 });

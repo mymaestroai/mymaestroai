@@ -11505,7 +11505,7 @@
       "labels": [
         "Wait for an answer"
       ],
-      "what": "When an agent asks whether to do deep research and you do not answer, this is how long it waits. After that a quick run starts by itself, and its report says so. When today's research limit is already used up, the question says beforehand that nothing will start.",
+      "what": "When an agent asks whether to do deep research and you do not answer, this is how long it waits. After that a quick run starts by itself, and its report says so. When today's research limit is already used up, the card says beforehand that nothing will start.",
       "when": "Choose Don't wait to have quick research start at once with no question. Choose a longer wait if you often answer late.",
       "risk": "A short wait means more quick runs start without your yes, and they cost plan use or money. They count toward the daily limits.",
       "def": "Default: 2 minutes. We recommend leaving it.",

@@ -1393,29 +1393,31 @@ test('T3: an Always offer, the choice and level unchanged: the run starts; a tho
 
 // ── E (design fixes): the card says what happens if nobody answers; the push title; the done event carries the wait ──
 // changed on purpose (review r1): the hub starts the run itself and checks the limit again then, so the card names that one way a start can still be refused
-const NOBODY = / No answer in ([^:]+): a quick run starts, unless today's research limit fills up first\.$/;
-test('E7: with the change on and a wait above 0 the card ends with "No answer in {N}: a quick run starts, unless the research limit fills up first."', async () => {
-  for (const [secs, words] of [[undefined, '2 minutes'], [30, '30 seconds'], [60, '1 minute'], [600, '10 minutes']]) {
+// Easel 2026-11-29: said once, in the waiting line
+test('E7: the question has no "No answer in" sentence, whatever the wait; onNoAnswer still says quick-research', async () => {
+  for (const secs of [undefined, 30, 60, 600]) {
     const L = load({ askAnswer: 'No', settings: secs === undefined ? {} : { researchOfferWaitSeconds: secs } });
     L.turn('sam-agent');
     await L.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
-    const m = NOBODY.exec(L.asked[0].card.question);
-    assert.ok(m, 'the sentence is last: ' + L.asked[0].card.question.slice(-120));
-    assert.equal(m[1], words);
+    assert.doesNotMatch(L.asked[0].card.question, /No answer in/);
+    assert.doesNotMatch(L.asked[0].card.question, /quick run starts/);
+    assert.equal(L.asked[0].card.onNoAnswer, 'quick-research');
   }
 });
-test('E7: not added when the change is off; no card at all when the wait is 0', async () => {
+// Easel 2026-11-29: said once, in the waiting line
+test('E7: no sentence with the change off either; no card at all when the wait is 0', async () => {
   const off = load({ ons: ['deep-research'], askAnswer: 'No' });
   off.turn('sam-agent');
   await off.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
   assert.equal(off.asked.length, 1);
   assert.doesNotMatch(off.asked[0].card.question, /No answer in/);
+  assert.equal(off.asked[0].card.onNoAnswer, 'carry-on');
   const zero = load({ askAnswer: 'No', settings: { researchOfferWaitSeconds: 0 } });
   zero.turn('sam-agent');
   await zero.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
   assert.equal(zero.asked.length, 0);
-  // cardFor itself: the sentence only for a wait above 0
-  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 90 }).question, / No answer in 90 seconds: a quick run starts, unless today's research limit fills up first\.$/);
+  // cardFor itself: never the sentence, even with a wait
+  assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 90 }).question, /No answer in/);
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?' }).question, /No answer in/);
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 0 }).question, /No answer in/);
 });
@@ -1457,7 +1459,8 @@ test('H1: silence with the limit left: the hub starts the quick run (startedBy n
   const L = load({ askAnswer: 'TIMEOUT' });
   L.turn('sam-agent');
   assert.equal(await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: ['plan one', 'plan two', 'plan three'] }), STARTED_2M);
-  assert.match(L.asked[0].card.question, / No answer in 2 minutes: a quick run starts, unless today's research limit fills up first\.$/);
+  // Easel 2026-11-29: said once, in the waiting line
+  assert.doesNotMatch(L.asked[0].card.question, /No answer in/);
   assert.equal(L.asked[0].card.onNoAnswer, 'quick-research');
   assert.equal(L.started.length, 1);
   const s = L.started[0];
@@ -1495,7 +1498,8 @@ test('H2: limit used up when the card is built: the card says nothing starts, on
   L.store.countAgentStart('sam-agent');
   L.turn('sam-agent');
   const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
-  assert.match(L.asked[0].card.question, / No answer in 2 minutes: nothing starts, because today's limit for research started without a yes is used up\.$/);
+  // Easel 2026-11-29: said once, in the waiting line
+  assert.doesNotMatch(L.asked[0].card.question, /No answer in|nothing starts/);
   assert.doesNotMatch(L.asked[0].card.question, /quick run starts/);
   assert.equal(L.asked[0].card.onNoAnswer, 'research-limit');
   assert.equal(out, "Nobody answered within 2 minutes and today's limit for research started without a yes is used up, so no run was started: answer normally, and say in your reply that the research was not done.");
@@ -1507,7 +1511,8 @@ test('H2: the count unreadable when the card is built: "could not be read", onNo
   const L = load({ askAnswer: 'TIMEOUT', runnerExtra: { agentStartsToday: () => { throw new Error('damaged'); } } });
   L.turn('sam-agent');
   const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
-  assert.match(L.asked[0].card.question, / No answer in 2 minutes: nothing starts, because today's research count could not be read\.$/);
+  // Easel 2026-11-29: said once, in the waiting line
+  assert.doesNotMatch(L.asked[0].card.question, /No answer in|nothing starts/);
   // changed on purpose (review r1): an unreadable count has its own no-answer word, so the waiting line does not say the limit is used up
   assert.equal(L.asked[0].card.onNoAnswer, 'research-count');
   assert.match(out, /^Nobody answered within 2 minutes and today's research count could not be read, so no run was started: answer normally/);
@@ -1518,7 +1523,9 @@ test('H3: limit left at card time but used up at silence: no run, "No answer cam
   L = load({ askAnswer: () => { L.store.countAgentStart('sam-agent'); return 'TIMEOUT'; }, settings: { researchAgentCaps: { perAgent: 1, install: 10 } } });
   L.turn('sam-agent');
   const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
-  assert.match(L.asked[0].card.question, / a quick run starts, unless today's research limit fills up first\.$/, 'the limit was left when the card was built');
+  // Easel 2026-11-29: said once, in the waiting line
+  assert.equal(L.asked[0].card.onNoAnswer, 'quick-research', 'the limit was left when the card was built');
+  assert.doesNotMatch(L.asked[0].card.question, /No answer in/);
   assert.equal(out, 'No answer came within 2 minutes, but no run was started: ' + CAP_TEXT);
   assert.equal(L.started.length, 0);
   assert.equal(L.ctx.capsToday().today.install, 1, 'nothing counted by the hub');
@@ -1569,8 +1576,9 @@ test('H5: wait 0 with the auto behaviour on: no card, the hub starts the quick r
   assert.equal(L.started[0].waitSeconds, 0);
 });
 test('H6: the new texts and the card sentences from the plain functions', () => {
-  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, / No answer in 2 minutes: nothing starts, because today's limit for research started without a yes is used up\.$/);
-  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'count' }).question, / No answer in 2 minutes: nothing starts, because today's research count could not be read\.$/);
+  // Easel 2026-11-29: said once, in the waiting line
+  assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, /No answer in|nothing starts/);
+  assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'count' }).question, /No answer in|nothing starts/);
   assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, /^Sam asks/);
   assert.equal(research.noAnswerNotStartedText(0, 'why'), 'The wait for an answer is set to 0, but no run was started: why');
 });
