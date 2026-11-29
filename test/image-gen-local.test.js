@@ -30,6 +30,7 @@ case "$mode" in
   text) echo "not an image at all" > "$out"; echo "$out"; exit 0;;
   sleep) echo partial > "$out"; sleep 30 & echo $! > "$LOG.pid"; wait; exit 0;;
   slow) sleep 0.4;;
+  seedrep) echo "loading" >&2; echo "editing (8 steps, seed 4242, 512x512)" >&2;;
 esac
 cp "$in" "$out"
 echo "end $(date +%s%N)" >> "$LOG.times"
@@ -440,4 +441,72 @@ test('local A4: a stopped program that is still alive keeps the queue closed unt
   assert.strictEqual(logs.filter(l => /is gone; the picture queue is open again/.test(l)).length, 1, 'one line when released');
   await sleep(1200);
   assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 }, 'released once, not again');
+});
+
+// ---- seed ----
+test('local seed: --seed N is passed only when a seed is given; a digit string is accepted as a number', async () => {
+  const r = rig();
+  await r.call({ seed: 7 });
+  let a = lines(r.fake.log + '.lastargs');
+  assert.deepStrictEqual(a.slice(4), ['--seed', '7']);
+  await r.call();
+  a = lines(r.fake.log + '.lastargs');
+  assert.strictEqual(a.length, 4); assert.ok(!a.includes('--seed'));
+  await r.call({ seed: '12' });
+  a = lines(r.fake.log + '.lastargs');
+  assert.deepStrictEqual(a.slice(4), ['--seed', '12']);
+  await r.call({ seed: 0 });
+  assert.deepStrictEqual(lines(r.fake.log + '.lastargs').slice(4), ['--seed', '0'], 'zero is a seed');
+  await r.call({ seed: 4294967295 });
+  assert.deepStrictEqual(lines(r.fake.log + '.lastargs').slice(4), ['--seed', '4294967295']);
+});
+
+test('local seed: -1, 1.5, 4294967296, "abc" are refused with the sentence and the program never runs (every provider)', async () => {
+  const r = rig();
+  for (const bad of [-1, 1.5, 4294967296, 'abc', '-3', '1.5', 'NaN', NaN, true]) {
+    for (const provider of ['local', 'google', 'openai']) {
+      await assert.rejects(r.call({ seed: bad, provider }), (e) => e.status === 400 && e.message === 'seed must be a whole number from 0 to 4294967295.', `${String(bad)} / ${provider}`);
+    }
+  }
+  assert.ok(!fs.existsSync(r.fake.log + '.args'), 'the program never ran');
+  assert.deepStrictEqual(r.keyCalls, [], 'refused before any provider work');
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local seed: a seed the program reports on stderr is told to the agent; the last report wins; none reported but given: "Seed used: N."; neither: no line', async () => {
+  const r = rig();
+  const rep = await r.call({ prompt: 'seedrep' });
+  assert.strictEqual(rep.seed, 4242);
+  assert.match(describe(rep), /\nSeed used: 4242 \(pass seed 4242 to get the same result again\)\./);
+  const repGiven = await r.call({ prompt: 'seedrep', seed: 5 });
+  assert.strictEqual(repGiven.seed, 4242, 'what the program reports is what was used');
+  assert.match(describe(repGiven), /Seed used: 4242 \(pass seed 4242/);
+  const given = await r.call({ seed: 9 });
+  assert.match(describe(given), /\nSeed used: 9\.(\n|$)/);
+  assert.doesNotMatch(describe(given), /pass seed/);
+  const none = await r.call();
+  assert.doesNotMatch(describe(none), /Seed used/);
+  assert.strictEqual(none.seed, undefined);
+});
+
+test('seed with a cloud provider: a valid seed is ignored and the note says so, with an existing note kept', async () => {
+  const calls = [];
+  const gen = createImageGen({
+    getProviderKey: () => 'k', getSetting: () => undefined, spendRefusal: () => null,
+    fetchImpl: async (url, opts) => { calls.push(opts.body); return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: PNG.toString('base64') } }, { text: 'a nice one' }] } }] }) }; },
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'imgseed-'));
+  const sentence = 'seed applies to the picture model on this computer only, so it was ignored.';
+  const out = await gen.generate({ agentName: 'agent-a', root, prompt: 'a cat', provider: 'google', seed: 5 });
+  assert.strictEqual(out.note, 'a nice one ' + sentence);
+  assert.doesNotMatch(calls[0], /seed/, 'the seed is not sent to the cloud');
+  const out2 = await gen.generate({ agentName: 'agent-a', root, prompt: 'a cat', provider: 'google' });
+  assert.doesNotMatch(out2.note || '', /seed/);
+});
+
+test('seed is in the generate_image tool: props, zod schema and handler', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  assert.match(src, /seed: \{ type: 'integer', description: 'local only: a whole number \(0 to 4294967295\)/);
+  assert.match(src, /seed: z\.number\(\)\.int\(\)\.min\(0\)\.max\(4294967295\)\.optional\(\)/);
+  assert.match(src, /mask: args\.mask \|\| null, seed: args\.seed,/);
 });

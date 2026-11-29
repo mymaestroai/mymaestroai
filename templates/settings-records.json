@@ -31267,7 +31267,7 @@
         "imageLocalCommand"
       ],
       "what": "A program on this computer that edits pictures. When it is set, your agents can edit a photo with it: the picture never leaves this computer and nothing is paid per picture. Empty means no local picture model.",
-      "when": "Set it after installing a picture-editing program on this computer. It must take a picture, an instruction and an output file, and print the output file's path when it is done.",
+      "when": "Set it after installing a picture-editing program on this computer. It must take a picture, an instruction and an output file, and print the output file's path when it is done. When an agent asks for a seed, Your Maestro passes --seed N to the program, and it reads a \"seed N\" line from the program's error output to tell the agent which seed was used. A stop or restart of Your Maestro stops a picture program that is running.",
       "risk": "Your Maestro runs this program for every local picture, so only enter a program you installed and trust. A wrong path makes local pictures fail with a plain message.",
       "def": "Default: empty (off). We recommend leaving it empty unless you installed such a program.",
       "restart": false,
