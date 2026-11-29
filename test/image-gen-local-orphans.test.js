@@ -406,12 +406,14 @@ test('cleanup: the leader is gone but the group still exists: nothing signalled,
     await sleep(500);
     assert.strictEqual(groupExists(c.pid), true, 'never signalled');
     assert.ok(fs.existsSync(recOf(parent, 'job-l')) && fs.existsSync(d), 'record and folder stay');
-    assert.strictEqual((await cleanupLocalLeftovers(opts(parent))).notOurs, 1, 'a later start counts it again');
+    // review r2: the group may still hold the GPU, so the picture queue stays closed while it exists (never signalled)
+    assert.strictEqual(require('../lib/image-gen').localQueueState().running, true, 'the queue waits for the leaderless group');
     killQuiet(c.pid);
     await waitFor(() => !groupExists(c.pid), 3000);
+    await waitFor(() => !require('../lib/image-gen').localQueueState().running, 4000);
+    assert.ok(!fs.existsSync(recOf(parent, 'job-l')) && !fs.existsSync(d), 'record and folder go once the group is gone');
     const s2 = await cleanupLocalLeftovers(opts(parent));
-    assert.deepStrictEqual(s2, { folders: 1, stopped: 0, notOurs: 0, skipped: 0 });
-    assert.ok(!fs.existsSync(recOf(parent, 'job-l')) && !fs.existsSync(d));
+    assert.deepStrictEqual(s2, { folders: 0, stopped: 0, notOurs: 0, skipped: 0 });
   } finally { killQuiet(c.pid); }
 });
 
@@ -425,4 +427,18 @@ test('a timed-out job whose group is still running keeps its record until the ho
   gone = true;
   await waitFor(() => !localQueueState().running, 3000);
   assert.deepStrictEqual(r.records(), [], 'removed once the group is gone');
+});
+
+test('review r2: a job records folder that cannot be listed: nothing is touched, not even work folders without a record', async () => {
+  const parent = parentDir();
+  const d = leftover(parent, 'job-n', { pgid: 999999, start: '1', boot: 'x' });
+  const j = jobsOf(parent);
+  fs.chmodSync(j, 0o300);   // private (no group/other bits) but not listable
+  try {
+    const logs = [];
+    const s = await cleanupLocalLeftovers(opts(parent, { log: (l) => logs.push(l) }));
+    assert.deepStrictEqual(s, { folders: 0, stopped: 0, notOurs: 0, skipped: 0 });
+    assert.ok(fs.existsSync(d), 'the work folder stays');
+    assert.ok(logs.some(l => /could not be listed/.test(l)));
+  } finally { fs.chmodSync(j, 0o700); }
 });
