@@ -61,7 +61,8 @@ test('page: Refresh shows "Refreshing…" while it fetches and "Updated just now
   const data = { ok: true, now: NOW, yours: [], other: [] };
   const busy = T.render(data, { busy: true });
   assert.match(busy, /Refreshing…/);
-  assert.match(busy, /aria-busy="true" disabled/);
+  assert.match(busy, /aria-busy="true" aria-disabled="true"/);
+  assert.doesNotMatch(busy, / disabled[ >]/, 'not disabled: the keyboard focus stays on the button');
   assert.match(T.render(data, { justNow: true }), /Updated just now/);
   assert.match(T.render({ ...data, yours: [{ id: 'x', kind: 'hand_off', title: 't', agent: { name: 'a', display: 'A' }, state: 'running', eta: { at: null, late: false }, children: [] }] }, { error: true }), /Could not refresh/);
 });
