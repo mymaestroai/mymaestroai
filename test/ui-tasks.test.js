@@ -109,14 +109,15 @@ test('a withheld child shows only its kind word, never a title', () => {
   assert.match(text(w), /Scheduled/);
 });
 
-test('Other work (n) is collapsed by default and lists its items; Your tasks is open', () => {
+// (changed with the refresh fix: Other work is open by default; what agents are working on must be in view without a tap)
+test('Other work (n) is open by default and lists its items; Your tasks is open', () => {
   const h = T.render(view([task()], [item(), item({ id: 'j2' }), item({ id: 'j3' }), item({ id: 'j4' })]));
   assert.match(text(h), /Other work \(4\)/);
-  assert.match(h, /data-tv="sec:other" aria-expanded="false"/);
-  assert.match(h, /id="tv-s-other" hidden/);
+  assert.match(h, /data-tv="sec:other" aria-expanded="true"/);
+  assert.doesNotMatch(h, /id="tv-s-other" hidden/);
   assert.match(h, /data-tv="sec:yours" aria-expanded="true"/);
   assert.doesNotMatch(h, /id="tv-s-yours" hidden/);
-  assert.match(T.render(view([task()], [item()]), { open: { 'sec:other': true } }), /id="tv-s-other"(?! hidden)/);
+  assert.match(T.render(view([task()], [item()]), { open: { 'sec:other': false } }), /id="tv-s-other" hidden/);
 });
 
 test('empty: one plain sentence; loading and error have their own words', () => {

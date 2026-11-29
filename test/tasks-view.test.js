@@ -149,7 +149,8 @@ test('buildTasks (admin): every linked hand-off with the asker and words, nestin
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.now, NOW);
   const yours = r.yours.map((t) => t.id);
-  assert.deepStrictEqual(yours.sort(), ['ho-00000001', 'ho-00000003', 'ho-00000005', 'ho-00000007', 'ho-00000008'].sort());
+  // ho-00000004 has no recorded person (started in a hub-started turn): an admin sees it as a task too ("Started by Lead"), since the refresh fix
+  assert.deepStrictEqual(yours.sort(), ['ho-00000001', 'ho-00000003', 'ho-00000004', 'ho-00000005', 'ho-00000007', 'ho-00000008'].sort());
   assert.ok(!yours.includes('ho-00000002'), 'a sub-hand-off sits under its parent');
   assert.ok(!yours.includes('ho-00000006'), 'ended over 2 hours ago');
   const t1 = find(r.yours, 'ho-00000001');
@@ -187,7 +188,7 @@ test('buildTasks (admin): every linked hand-off with the asker and words, nestin
   assert.strictEqual(t5.eta.late, false);
   // other work
   const other = r.other.map((i) => `${i.kind}:${i.id}`).sort();
-  assert.deepStrictEqual(other, ['hand_off:ho-00000004', 'job:j2', 'job:j3', 'research:dr-1', 'scheduled:s3', 'worker:w2'].sort());
+  assert.deepStrictEqual(other, ['job:j2', 'job:j3', 'research:dr-1', 'scheduled:s3', 'worker:w2'].sort());
   assert.ok(!other.includes('scheduled:s2'), 'due in 48 hours is not shown');
   for (const i of r.other) { assert.ok('withheld' in i && Array.isArray(i.children) && i.eta); }
 });
@@ -274,8 +275,8 @@ test('member: a hand-off with no recorded person shows no topic and no step, in 
   const dump = JSON.stringify(m);
   for (const bad of ['Old unlinked', 'Nested no person', 'secret step', 'nested secret']) assert.ok(!dump.includes(bad), `leaked: ${bad}`);
   const a = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: deps({}) });
-  assert.strictEqual(find(a.other, 'ho-00000004').title, 'Old unlinked');
-  assert.strictEqual(find(a.other, 'ho-00000004').step, 'secret step here');
+  assert.strictEqual(find(a.yours, 'ho-00000004').title, 'Old unlinked');   // an admin's task since the refresh fix (no person: "Started by")
+  assert.strictEqual(find(a.yours, 'ho-00000004').step, 'secret step here');
   assert.strictEqual(find(find(a.yours, 'ho-00000001').children, 'ho-00000010').title, 'Nested no person');
 });
 
