@@ -80,12 +80,12 @@ test('create refusals', async () => {
   assert.strictEqual(env.h.items.size, 0);
 });
 
-test('cap of 5 open hand-offs', async () => {
+test('cap of open hand-offs per caller', async () => {
   const env = setup();
   env.active.add('lead');
   for (let i = 0; i < MAX_OPEN_PER_CALLER; i++) await mk(env, { topic: `job ${i}` });
   await assert.rejects(mk(env, { topic: 'one more' }),
-    /You have 5 hand-offs open \(queued or running\)\. Wait for one to finish or cancel one\./);
+    new RegExp(`You have ${MAX_OPEN_PER_CALLER} hand-offs open \\(queued or running\\)\\. Wait for one to finish or cancel one\\.`));
   // another caller is not affected
   await env.h.create({ caller: 'scout', target: 'lead', topic: 'mine', brief: 'b' });
   // cancelling frees a slot
