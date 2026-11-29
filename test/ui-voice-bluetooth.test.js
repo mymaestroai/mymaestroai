@@ -447,7 +447,9 @@ function callHarness(over) {
 async function callStarted(over) { const h = callHarness(over); assert.strictEqual(await h.call.start(), true); return h; }
 const keepAliveFake = (log) => ({ start: () => log.push('ka.start'), stop: () => log.push('ka.stop') });
 
-test('keep-alive: start() is called before anything is awaited and the first speak waits until 300 ms after start', async () => {
+// (changed with the iPhone echo fixes: the first line waits for deps.prime() when the page gives one, see test/voice-iphone-echo.test.js;
+// without it, a keep-alive route keeps the fixed 300 ms wait, now counted from the first line rather than the call start.)
+test('keep-alive: start() is called before anything is awaited; without deps.prime the first speak waits 300 ms', async () => {
   const log = [];
   let answer;
   const h = callHarness({ keepAlive: keepAliveFake(log) });
@@ -471,21 +473,15 @@ test('keep-alive: start() is called before anything is awaited and the first spe
   await h.finish();
   h.call.onAsk({ request_id: 'q', question: 'Later question?', options: [] });
   await tick();
-  assert.strictEqual(h.spoken.length, 4, 'no second lead-in');
+  assert.strictEqual(h.spoken.length, 4);
   await h.call.hangUp();
   assert.ok(log.includes('ka.stop'), 'teardown stops the keep-alive');
   assert.strictEqual(log.filter(x => x === 'ka.stop').length, 1);
 });
 
-test('keep-alive: when the first speak comes after the lead-in it is not delayed; a hang-up during the wait speaks nothing', async () => {
-  const log = [];
-  const h = await callStarted({ keepAlive: keepAliveFake(log) });
-  await h.k.advance(400);
-  h.call.onAsk({ request_id: 'q', question: 'Hello?', options: [] });
-  await tick();
-  assert.strictEqual(h.spoken.length, 1);
+test('keep-alive: a hang-up during the pre-roll wait (deps.prime) speaks nothing', async () => {
   const log2 = [];
-  const g = await callStarted({ keepAlive: keepAliveFake(log2) });
+  const g = await callStarted({ keepAlive: keepAliveFake(log2), prime: () => new Promise(() => {}) });
   g.call.onAsk({ request_id: 'q', question: 'Hello?', options: [] });
   await tick();
   await g.call.hangUp();
@@ -574,6 +570,7 @@ test('events: ui.reply(\'end\') still comes before the state settles to listenin
   assert.deepStrictEqual(h.sent, ['What time is it?']);
   h.call.onReplyText('It is noon.', true);
   await tick();
+  await h.k.advance(300);   // the keep-alive route's wait before the first line (no deps.prime here)
   await h.finish();
   assert.ok(log.includes('ka.start'));
   const iEnd = h.log.lastIndexOf('reply:end'), iListen = h.log.lastIndexOf('state:listening');

@@ -18380,6 +18380,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const VOICE_EMPTY_LINE = 'I didn\'t catch that.';   // the recognizer answered with no words at all for a piece of at least 1 s
     // While a reply plays, a stricter talk-over (iPhone, iPad: the speaker's echo is loud) caps the sensitivity at this value.
     const VOICE_STRICT_TALKOVER_SENS = 20;
+    // ... and, while a reply plays, a real start needs at least this many frames of speech (12 x 32 ms = 384 ms): the echo of a word or two does not cut it.
+    const VOICE_STRICT_TALKOVER_MIN_FRAMES = 12;
+    // The echo-text guard: the texts of the lines spoken in the last VOICE_ECHO_TEXT_MS (and the one playing) are what an echo of the reply would say.
+    const VOICE_ECHO_TEXT_MS = 4000;
+    // The output pre-roll (deps.prime): waited for at most VOICE_PRIME_MAX_MS before the first line of the call, after a reconnect and after VOICE_PRIME_IDLE_MS of no playback.
+    const VOICE_PRIME_MAX_MS = 1000, VOICE_PRIME_IDLE_MS = 20000;
     const VOICE_CALL_HEARTBEAT_MS = 15000, VOICE_CALL_STATUS_GAP_MS = 10000, VOICE_CALL_PAUSE_MS = 1500, VOICE_CALL_ANSWER_MS = 20000;
     const VOICE_CALL_JOIN_MS = 2000, VOICE_CALL_STILL_MS = 20000, VOICE_CALL_THINK_MS = 1000, VOICE_CALL_CONTINUE_MS = 3000, VOICE_CALL_HOLD_MS = 5000, VOICE_CALL_WAIT_HOLD_MS = 20000;
     // After 20 s with no reply speech, ONE of these is spoken (never the same one twice in a wait).
@@ -18395,6 +18401,29 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const VOICE_CALL_ORDINALS = [['first', '1st', 'one', '1'], ['second', '2nd', 'two', '2'], ['third', '3rd', 'three', '3'], ['fourth', '4th', 'four', '4'], ['fifth', '5th', 'five', '5']];
     function voiceCallNorm(text) {
       return String(text == null ? '' : text).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    }
+    // A transcript that is ONLY bracketed / parenthesised tags (the recognizer's '(buzzing)', '[BLANK_AUDIO]', '(static) (music)') holds no words.
+    function voiceIsNonSpeech(text) {
+      return /^(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]))+\s*$/.test(String(text == null ? '' : text));
+    }
+    // Is what was heard the echo of what was just spoken? Both normalised, heard has 2 words at least (one word, 'yes' or 'beta', is too
+    // likely a real answer): heard is a run of the spoken text (its last word may be cut short, 'corro' for 'correction'), or at least 60% of
+    // its words appear in the spoken text in order. A stop command is never an echo.
+    function voiceEchoMatch(heard, spoken) {
+      const h = voiceCallNorm(heard), s = voiceCallNorm(spoken);
+      if (!h || !s || voiceIsStopCommand(heard)) return false;
+      const hw = h.split(' '), sw = s.split(' ');
+      if (hw.length < 2) return false;
+      if ((' ' + s).includes(' ' + h)) return true;
+      // the longest run of heard words found in order in the spoken words
+      let prev = new Array(sw.length + 1).fill(0);
+      for (let i = 1; i <= hw.length; i++) {
+        const row = new Array(sw.length + 1).fill(0);
+        for (let j = 1; j <= sw.length; j++) row[j] = hw[i - 1] === sw[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], row[j - 1]);
+        prev = row;
+      }
+      const inOrder = prev[sw.length];
+      return inOrder >= 2 && inOrder >= 0.6 * hw.length;
     }
     function voiceJoinOr(list) {
       const a = Array.from(list || []).filter(Boolean);
@@ -18689,9 +18718,21 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         recDecided = false;
         if (recOn) { recOn = false; quiet(() => recorder.drop()); }
       }
-      // deps.keepAlive ({ start(), stop() }, optional): an inaudible sound that keeps a Bluetooth / car audio route awake. It starts with the call and
-      // the first spoken line of the call waits until VOICE_CALL_LEAD_IN_MS after that (the route needs a moment to open, or the first syllable is lost).
-      let leadInUntil = 0, keepAliveOn = false, micLost = false;
+      // deps.keepAlive ({ start(), stop() }, optional): an inaudible sound that keeps a Bluetooth / car audio route awake. It starts with the call; the wait
+      // for the route before the first line is deps.prime (below).
+      let keepAliveOn = false, micLost = false;
+      // The output pre-roll (deps.prime(), optional: a promise that resolves when the audio output is ready, e.g. a Bluetooth / car route is open): runQueue waits
+      // for it (VOICE_PRIME_MAX_MS at most) before the first line of the call, the first after a reconnect (primeDue) and the first after VOICE_PRIME_IDLE_MS
+      // without playback (lastPlayEndAt). It replaced the fixed lead-in after the keep-alive started (VOICE_CALL_LEAD_IN_MS).
+      let primeDue = true, lastPlayEndAt = null;
+      // deps.speakConfirms === true: d.speak(text, { onPlaying }) calls onPlaying() when the audio really plays, and the state 'speaking' is shown only from
+      // then (audible); the controller's own speaking (thresholds, echo guard) starts with the line as ever. Otherwise audible is true while speaking.
+      let audible = false;
+      // backSeq counts the reconnects: a line that started before the last one (item.backSeq) and still plays was stuck on the lost link (setLinkLost).
+      let backSeq = 0;
+      // The echo-text guard: echoTexts { text, at, open } of the lines spoken lately; segEcho: the spoken text a piece of speech that began during
+      // playback (or its echo hold) is compared with, null when it began in quiet.
+      let echoTexts = [], segEcho = null;
       // Mute (setMuted, the call bar's Mute button). sinceUnmute: a piece of speech began after the last unmute (an end or misfire for one that began before is ignored,
       // a stray fragment of the detector). muteEnd: the pieceId of the piece Mute ended at the tap (-1: none): its one end or misfire is taken, muted or not.
       // muteSeq counts the Mute taps: a piece that sees it change (or the call muted) while it would wait for more is sent at once. muteEnding: endAtMute is running.
@@ -18857,7 +18898,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (ended) return;
         if (cuePending) tryCue();   // a cue that waited for the speaking to be over
         if (!speaking && !personSpeaking && queue.length) { clearQuiet(); runQueue(); return; }   // lines that waited while the person spoke are read now
-        setState(speaking ? 'speaking' : standby ? 'standby' : personSpeaking ? 'hearing' : bgWords.length && bgMode() !== 'off' ? 'background' : awaitingReply ? 'thinking' : 'listening');
+        if (!(speaking && !audible)) setState(speaking ? 'speaking' : standby ? 'standby' : personSpeaking ? 'hearing' : bgWords.length && bgMode() !== 'off' ? 'background' : awaitingReply ? 'thinking' : 'listening');   // a line not yet audible keeps what is shown
         armQuiet();
         pumpAnnounce();
         armStill();
@@ -18878,28 +18919,67 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         n.prefetched = true;
         quiet(() => { const r = d.prefetch(n.text); if (r && typeof r.catch === 'function') r.catch(() => {}); });
       }
+      // The pre-roll: d.prime() is waited for, VOICE_PRIME_MAX_MS at most (a prime that never answers does not hold the call).
+      async function primeOutput() {
+        let timer = null;
+        await Promise.race([
+          // no d.prime (the desktop page): a keep-alive route (Bluetooth, car) still gets the old fixed wait, now before the first line itself
+          typeof d.prime === 'function'
+            ? new Promise((resolve) => { let p; try { p = d.prime(); } catch { p = null; } Promise.resolve(p).then(resolve, resolve); })
+            : new Promise((resolve) => { d.setTimer(resolve, VOICE_CALL_LEAD_IN_MS); }),
+          new Promise((resolve) => { timer = d.setTimer(resolve, VOICE_PRIME_MAX_MS); }),
+        ]);
+        if (timer !== null) quiet(() => d.clearTimer(timer));
+      }
+      const needPrime = () => (typeof d.prime === 'function' || !!d.keepAlive) && (primeDue || (lastPlayEndAt !== null && now() - lastPlayEndAt > VOICE_PRIME_IDLE_MS));
+      // The texts spoken lately (the one playing, and those that ended within VOICE_ECHO_TEXT_MS), as one text.
+      function echoSnapshot() {
+        const t = now();
+        echoTexts = echoTexts.filter(e => e.open || t - e.at <= VOICE_ECHO_TEXT_MS);
+        return echoTexts.map(e => e.text).join(' ');
+      }
+      // A piece of speech begins: during playback or its echo hold, what was just spoken is kept to compare its transcript with (else null).
+      function echoAtBegin() {
+        const p = Number(prefs().echoHold), hold = Number.isFinite(p) && p >= 0 ? p : VOICE_ECHO_HOLD_MS;
+        const inHold = lastPlayEndAt !== null && now() - lastPlayEndAt <= hold;
+        if (!speaking && !inHold) return null;
+        const t = echoSnapshot();
+        return t ? t : null;
+      }
       async function runQueue() {
         const my = gen;
-        speaking = true; stopThinking(); setState('speaking'); quiet(() => vad.setPlaybackActive(true));
-        const lead = leadInUntil; leadInUntil = 0;   // only before the first speak of the call
-        if (lead && now() < lead) {
-          await new Promise((resolve) => { d.setTimer(resolve, lead - now()); });
-          if (my !== gen) return;
-        }
+        const confirms = d.speakConfirms === true;
+        speaking = true; audible = !confirms; stopThinking(); if (audible) setState('speaking'); quiet(() => vad.setPlaybackActive(true));
+        let primed = false;
         while (queue.length && my === gen && !personSpeaking) {
+          if (!primed && needPrime()) {
+            primed = true;
+            await primeOutput();
+            if (my !== gen) return;   // cut or hung up meanwhile: nothing is spoken (primeDue stays: the next line primes again)
+            continue;   // the person may have begun to speak meanwhile
+          }
+          primed = true; primeDue = false;
           current = queue.shift();
+          const line = current;
+          line.backSeq = backSeq;
           if (current.onStart) { const f = current.onStart; current.onStart = null; quiet(f); }   // the line really starts playing
           let ok = true;
           lastSpokenAt = now();
+          const echo = { text: line.text, at: now(), open: true };
+          line.echo = echo;
+          if (line.kind === 'reply') echoTexts.push(echo);   // only a reply's own lines are compared with what is heard (a question's options are answered by name)
+          // speakConfirms: 'speaking' is shown once the audio of a line of this run really plays
+          const onPlaying = () => { if (ended || my !== gen || current !== line || audible) return; audible = true; setState('speaking'); };
           // This line starts first, then the one waiting behind it is fetched ahead: starting a line may stop the previous playback (the desktop page
           // does, and clears its fetched-ahead audio then), so a prefetch made before it would be thrown away.
           let spoken;
-          try { spoken = d.speak(current.text); } catch { spoken = Promise.resolve(false); }
+          try { spoken = d.speak(current.text, { onPlaying }); } catch { spoken = Promise.resolve(false); }
           prefetchNext();
           try { ok = await spoken; } catch { ok = false; }
           if (my !== gen) return;
           const item = current; current = null;
           lastSpokenAt = now();
+          echo.open = false; echo.at = now(); lastPlayEndAt = now();
           if (item.kind !== 'still') stillSaid = false;   // something new was said: the next long silence may be filled again
           if (ok === false) {
             // A failed or cut line drops what waits behind it, except a microphone line ('mic': lost / back / switched), which is
@@ -18915,7 +18995,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           runAfter(item);
         }
         if (my !== gen) return;
-        speaking = false; quiet(() => vad.setPlaybackActive(false));
+        speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false));
         maybeReplyEnd();
         settle();
       }
@@ -18929,8 +19009,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         // a mic line that was PLAYING when cut is kept once (it is not replayed on every barge-in); waiting ones are kept as they are
         const keep = byPerson ? items.filter(i => i.kind === 'mic' && !i.again && !(i === current && i.retried)) : [];
         if (current && keep.includes(current)) current.retried = true;
+        if (current && current.echo) { current.echo.open = false; current.echo.at = now(); }
+        if (current) lastPlayEndAt = now();
         gen++; queue = keep; current = null;
-        if (speaking) { speaking = false; quiet(() => vad.setPlaybackActive(false, !!byPerson)); }
+        if (speaking) { speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false, !!byPerson)); }
         quiet(() => d.cancelSpeech());
         items.filter(i => !keep.includes(i)).forEach(runAfter);
         return hadReply;
@@ -19176,6 +19258,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         capWake = { sb: standby, seq: wakeSeq };
         speechAnn = heardAnnouncement();
         segLinkGen = linkLost ? -1 : linkGen;
+        segEcho = echoAtBegin();
         clearBegin();
         segmentStarting();
         recBegin();
@@ -19189,7 +19272,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         sinceUnmute = true;
         clearBegin();
         if (watchTimer === null) { pieceStartAt = now(); armWatch(); }   // real speech: the watchdog runs until the piece ends
-        if (!personSpeaking) { speechAnn = heardAnnouncement(); segLinkGen = linkLost ? -1 : linkGen; }   // no onSpeechBegin came first
+        if (!personSpeaking) { speechAnn = heardAnnouncement(); segLinkGen = linkLost ? -1 : linkGen; segEcho = echoAtBegin(); }   // no onSpeechBegin came first
         if (!personSpeaking || !capWake) capWake = { sb: standby, seq: wakeSeq };
         personSpeaking = true; stopThinking(); clearQuiet();
         quiet(() => ui.reply('drop'));   // real speech: a reaction that has not played is dropped
@@ -19212,9 +19295,20 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (ended || (muteEnd !== pieceId && (muted || !sinceUnmute))) return;
         dropSpeech();
       }
+      // A piece whose transcript was the reply's echo or no words at all (onSpeechEnd): the reply it cut is read on, as dropSpeech does, unless the
+      // person has begun to speak again or a new turn began since. -> true when it was resumed.
+      function resumeCut(rec, turn) {
+        if (!rec || ended || personSpeaking || segActive || turnAt !== turn) return false;
+        quiet(() => ui.reply('resume'));
+        if (rec.setSkip) cutSkip = false;
+        spokenCount = rec.mark;
+        if (rec.noteCut) noteSpoken = false;
+        onReplyText(lastText, lastDone);
+        return true;
+      }
       function dropSpeech() {
         clearBegin(); disarmWatch(); pieceId++; segmentDropped(); recDrop();
-        personSpeaking = false; speechAnn = null; capWake = null;
+        personSpeaking = false; speechAnn = null; capWake = null; segEcho = null;
         quiet(() => ui.reply('resume'));
         const rec = cutRec; cutRec = null;
         if (rec) {
@@ -19243,7 +19337,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         // The recorded audio of this speech (null when it was not recorded: standby, paused, no recorder): its transcript is saved below.
         const recHandle = recOn ? quiet(() => recorder.end()) || null : null;
         recOn = false; recDecided = false;
-        personSpeaking = false; speechEndAt = now(); cutRec = null;
+        personSpeaking = false; speechEndAt = now();
+        // The reply this piece cut (if any) and the text spoken while it began: an echo of the reply, or a transcript with no words, reads the reply on (resumeCut).
+        const cut = cutRec, cutTurn = turnAt, echoText = segEcho; cutRec = null; segEcho = null;
         // sb and seq: was this said in standby (when it began, or now), and how many wakes had there been. Said in standby, it needs the phrase unless a wake came
         // in between (the phrase said alone, then this): so neither a switch-off nor a lost recognizer check can release it.
         const cap = capWake || { sb: standby, seq: wakeSeq }; capWake = null;
@@ -19272,16 +19368,22 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
                 else if (!ended) enqueue('Say that again.', 'mic', undefined, undefined, true);   // the link is already back
               }
             }
+            const raw = String(text || '').trim();
+            // Only tags ('(buzzing)', '[BLANK_AUDIO]'): no words, as an empty transcript. Begun during playback (or its echo hold) and matching what was
+            // just spoken: the reply's own echo. Neither is the person's words.
+            const nonSpeech = !failed && !!raw && voiceIsNonSpeech(raw);
+            const echoed = !failed && !nonSpeech && !!raw && echoText !== null && voiceEchoMatch(raw, echoText);
             // The person's words for this piece, as the recognizer gave them, are saved with its audio (also a filler or text that is not sent).
-            if (recHandle && !failed && !dropLong && String(text || '').trim()) quiet(() => d.recordTranscript(recHandle.seq, String(text).trim()));
+            if (recHandle && !failed && !dropLong && raw && !nonSpeech && !echoed) quiet(() => d.recordTranscript(recHandle.seq, raw));
             if (ended) return;
-            const own = String(text || '').trim(), n = voiceCallNorm(own);
+            const own = nonSpeech || echoed ? '' : raw, n = voiceCallNorm(own);
             const ownOk = !failed && !(n.length < 2 || n.split(' ').every(w => VOICE_CALL_FILLERS.has(w)));
             let t = ownOk ? own : '';
             if (mine.carry) t = ownOk ? (voiceIsStopCommand(own) || (wakeMode && voiceIsSleepCommand(own)) ? own : mine.carry + ' ' + own) : mine.carry;   // a stop or sleep command in this piece wins over the earlier one
             // A real stretch of sound (1 s or more) that the recognizer answered with no words at all: say so, nothing is spoken. A filler ('um'), a failed
             // recognizer (it has its own line), standby, and text carried from an earlier piece stay as they were.
-            if (!t && !failed && !dropLong && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
+            if (!t && !failed && !dropLong && !echoed && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
+            if (!t && (nonSpeech || echoed)) { resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
             if (!t) return;
             if (mustMatch()) {   // only the wake phrase is listened for: anything else is dropped (not shown, not sent, nothing kept)
               const w = wake();
@@ -19482,12 +19584,28 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         if (!linkLost) return;
         linkLost = false;
+        primeDue = true;   // the output may have gone with the link: the next line primes it first
+        // A line that started before this reconnect and still plays is stuck on the lost link (its audio never came): it is cut (not a barge-in:
+        // nothing is skipped, no after() runs) and put back at the front, behind 'Reconnected.'.
+        const stuck = speaking && current && current.backSeq === backSeq ? current : null;
+        backSeq++;
+        if (stuck) {
+          if (stuck.echo) { stuck.echo.open = false; stuck.echo.at = now(); }
+          const rest = queue;
+          gen++; current = null; queue = [];
+          speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false));
+          quiet(() => d.cancelSpeech());
+          stuck.prefetched = false; stuck.echo = null;
+          queue = [stuck].concat(rest);
+        }
         if (linkWasLost) {
           linkWasLost = false;
-          enqueue('Reconnected.', 'mic');
+          if (stuck) queue.unshift({ text: 'Reconnected.', kind: 'mic', note: false });
+          else enqueue('Reconnected.', 'mic');
           if (linkDropped) enqueue('Say that again.', 'mic', undefined, undefined, true);
         }
         linkDropped = false;
+        if (stuck && !speaking && !personSpeaking) runQueue();
       }
 
       // The microphone (from the VAD adapter): onMicInfo shows which one is open; onMicChange says a reopen after the microphone ended or
@@ -19594,7 +19712,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       async function start() {
         if (started) return !ended;
         started = true; setState('starting');
-        if (d.keepAlive) { keepAliveOn = true; quiet(() => d.keepAlive.start()); leadInUntil = now() + VOICE_CALL_LEAD_IN_MS; }   // inside the tap, before anything is awaited
+        if (d.keepAlive) { keepAliveOn = true; quiet(() => d.keepAlive.start()); }   // inside the tap, before anything is awaited (the first line waits for deps.prime, not a fixed lead-in)
         const fail = async (msg) => { quiet(() => ui.toast(msg)); teardown(); await Promise.resolve().then(() => (callId ? server.end(callId) : null)).catch(() => {}); return false; };   // no id: never end another call of this person
         // Standby is decided before the microphone opens, so nothing said while the call starts gets past it.
         const w0 = wake();
@@ -19804,7 +19922,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceLinkTone(ctx, up) {
       try {
         if (!ctx || typeof ctx.createOscillator !== 'function' || typeof ctx.createGain !== 'function') return false;
-        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') { try { Promise.resolve(ctx.resume()).catch(() => {}); } catch { /* not resumable */ } }
+        if ((ctx.state !== 'running' && ctx.state !== 'closed') && typeof ctx.resume === 'function') { try { Promise.resolve(ctx.resume()).catch(() => {}); } catch { /* not resumable */ } }
         const t0 = (Number(ctx.currentTime) || 0) + 0.02, freqs = up ? [440, 660] : [660, 440], len = 0.16;
         freqs.forEach((hz, i) => {
           const osc = ctx.createOscillator(), g = ctx.createGain(), s = t0 + i * len;
@@ -20074,7 +20192,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         start() {
           if (running || !ctx) return;
           running = true;
-          try { if (ctx.state === 'suspended' && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); } } catch { /* the page resumes it */ }
+          try { if ((ctx.state !== 'running' && ctx.state !== 'closed') && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); } } catch { /* the page resumes it */ }
           master = makeMaster();
           pulse();
           timer = setIv(pulse, 6500);
@@ -20086,12 +20204,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           if (!ctx) return ev ? false : undefined;
           const wants = ev && typeof ev === 'object';
           if (wants && ctx.state !== undefined && ctx.state !== 'running') {
-            try { if (ctx.state === 'suspended' && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); } } catch { /* the page resumes it */ }
+            try { if ((ctx.state !== 'running' && ctx.state !== 'closed') && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); } } catch { /* the page resumes it */ }
             return false;
           }
           if (!running) {
             running = true;
-            try { if (ctx.state === 'suspended' && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); } } catch { /* the page resumes it */ }
+            try { if ((ctx.state !== 'running' && ctx.state !== 'closed') && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); } } catch { /* the page resumes it */ }
             master = makeMaster();
           }
           pulse(wants ? ev : undefined);
@@ -20132,7 +20250,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const play = () => {
         if (!ctx || src) return;
         try {
-          if (ctx.state === 'suspended' && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); }
+          if ((ctx.state !== 'running' && ctx.state !== 'closed') && ctx.resume) { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); }
           if (!buffer) {
             const rate = ctx.sampleRate, amp = Math.pow(10, db / 20);
             buffer = ctx.createBuffer(1, Math.max(1, Math.round(rate * 2)), rate);
@@ -20181,6 +20299,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         manual: o.manual === true,   // tap to talk: the detector's speech events decide nothing; a piece is the frames heard between setMuted(false) and setMuted(true)
         open: null, ended: [],   // manual: each press is its own { frames (Float32Array, 16 kHz), len, endedAt, taken }; the press that is open now, and the ended ones that are still in their tail or not yet taken by endPiece
         muted: o.manual === true,   // setMuted: every microphone track of the call is switched off (a tap-to-talk call starts switched off)
+        noEc: false,   // the detector's track does not report echo cancellation on: the strict talk-over thresholds apply while playing (see apply)
         paused: false };   // endPiece paused the detector and has not started it again (a failed start): reopen() starts it
       const win = () => o.win || window;
       const nowMs = typeof o.now === 'function' ? o.now : () => Date.now();
@@ -20193,10 +20312,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         win().document.head.appendChild(el);
       }));
       const apply = () => {
-        // strictTalkOver (iPhone, iPad: the speaker is loud and close to the microphone): while a reply plays the sensitivity is capped, so only clear speech cuts it.
-        const sens = o.strictTalkOver && st.playing ? Math.min(Number.isFinite(Number(st.sens)) ? Number(st.sens) : 50, VOICE_STRICT_TALKOVER_SENS) : st.sens;
+        // strictTalkOver (iPhone, iPad: the speaker is loud and close to the microphone): while a reply plays the sensitivity is capped, so only clear speech cuts it,
+        // and a real start needs at least VOICE_STRICT_TALKOVER_MIN_FRAMES of speech. The same holds on any device whose detector track does not report echo
+        // cancellation on (st.noEc, set at every open).
+        const strict = (o.strictTalkOver || st.noEc) && st.playing;
+        const sens = strict ? Math.min(Number.isFinite(Number(st.sens)) ? Number(st.sens) : 50, VOICE_STRICT_TALKOVER_SENS) : st.sens;
         const t = voiceVadThresholds(sens, st.playing);
-        if (st.vad) st.vad.setOptions({ positiveSpeechThreshold: t.positiveSpeechThreshold, negativeSpeechThreshold: t.negativeSpeechThreshold, minSpeechMs: t.minSpeechFrames * 32 });
+        const frames = strict ? Math.max(t.minSpeechFrames, VOICE_STRICT_TALKOVER_MIN_FRAMES) : t.minSpeechFrames;
+        if (st.vad) st.vad.setOptions({ positiveSpeechThreshold: t.positiveSpeechThreshold, negativeSpeechThreshold: t.negativeSpeechThreshold, minSpeechMs: frames * 32 });
       };
       // The microphone helpers. A handler (onMicInfo, onMicChange) must never break the microphone.
       const callH = (name, arg) => { try { const f = st.handlers[name]; if (typeof f === 'function') f(arg); } catch { /* the handler's own problem */ } };
@@ -20251,11 +20374,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       // The recording's microphone (a recorded call). Not unprocessed: the call's own source is tapped ('processed'). Unprocessed: a SECOND stream is opened with
       // echo cancellation, noise suppression and auto gain off (the call track's device when known) and used only when its track says echo cancellation is off
-      // ('second-track'); else it is let go and the call's own microphone is opened again without that processing ('call-track'; 'processed' if even that failed).
+      // ('second-track'); else it is let go and the recorder taps the call's own processed source ('processed'). The call's own microphone (the detector's) is
+      // never opened without echo cancellation. On iOS (strictTalkOver, or voiceIsIOSNav) no second stream is opened at all: 'processed'.
       // -> Promise of { processing, node } (node: what the recorder taps).
       async function openRecordingTap(unprocessed) {
         if (!st.ctx || !st.src) return { processing: 'processed', node: null };
         if (!unprocessed) return { processing: 'processed', node: st.src };
+        if (o.strictTalkOver || (typeof voiceIsIOSNav === 'function' && voiceIsIOSNav(st.nav))) return { processing: 'processed', node: st.src };
         const my = st.gen;
         let dev;
         try { dev = st.track && typeof st.track.getSettings === 'function' ? st.track.getSettings().deviceId : undefined; } catch { dev = undefined; }
@@ -20277,8 +20402,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               st.recRaw = raw; st.recSrc = src; st.recTrack = tr;
               applyMute();
               if (tr && typeof tr.addEventListener === 'function') {
-                // The second track ended: the recording goes back to the call's own microphone, opened without processing.
-                const f = () => { if (st.recTrack !== tr) return; dropRecording(); st.unprocessed = true; reopen('recording', true).then(() => fireSource(), () => fireSource()); };
+                // The second track ended: the recording goes back to the call's own (processed) source.
+                const f = () => { if (st.recTrack !== tr) return; dropRecording(); fireSource(); };
                 tr.addEventListener('ended', f);
                 st.recOff = () => { if (typeof tr.removeEventListener === 'function') tr.removeEventListener('ended', f); };
               }
@@ -20288,9 +20413,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           voiceStopStream(raw);   // processing is still on (or unusable): not used
         }
         if (st.gen !== my || !st.ctx) return { processing: 'processed', node: null };
-        st.unprocessed = true;
-        const ok = await reopen('recording', true);
-        return { processing: ok ? 'call-track' : 'processed', node: st.src };
+        return { processing: 'processed', node: st.src };
       }
       // Mute: each track of the call's microphone and of the recording's own second microphone gets enabled = !muted (a switched-off track gives digital silence;
       // the microphone stays open, so unmute is instant). Run after every open, so a microphone opened while muted starts switched off.
@@ -20317,6 +20440,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         st.src = src; st.raw = raw;
         applyMute();
         const tr = rawTrack(raw);
+        // The detector's track without echo cancellation (its settings do not say echoCancellation: true): the strict talk-over thresholds apply while a reply plays.
+        let ec;
+        try { ec = tr && typeof tr.getSettings === 'function' ? (tr.getSettings() || {}).echoCancellation : true; } catch { ec = true; }
+        const noEc = ec !== true;
+        if (noEc !== !!st.noEc) { st.noEc = noEc; apply(); }
         if (tr && typeof tr.addEventListener === 'function') {
           const f = () => { if (st.track === tr) reopen('ended').catch(() => {}); };   // ended: opened again at once
           tr.addEventListener('ended', f);

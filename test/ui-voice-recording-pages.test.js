@@ -565,26 +565,26 @@ test('VAD adapter, mic unprocessed: a SECOND stream with echo cancellation, nois
   assert.ok(w.nodes.every(n => n.links.length === 0));
 });
 
-test('VAD adapter, mic unprocessed: the second stream fails: the call\'s own microphone is opened again without processing and tapped (call-track)', async () => {
+// (changed with the iPhone echo fixes: the call's own microphone, which the detector hears, is never reopened without echo cancellation; the
+// recorder taps the processed call source instead of the old 'call-track' fallback)
+test('VAD adapter, mic unprocessed: the second stream fails: the recorder taps the call\'s processed source; the call mic is not reopened', async () => {
   const { w, vad } = vadWorld({ seconds: 'fails' });
   await vad.start({});
-  const heard = [];
   const r = await vad.openRecordingTap(true);
-  assert.strictEqual(r.processing, 'call-track');
+  assert.strictEqual(r.processing, 'processed');
   assert.strictEqual(r.node, vad.tapNode());
-  assert.strictEqual(w.opens.length, 3, 'call mic, failed second stream, the call mic reopened');
-  assert.strictEqual(w.opens[2].audio.echoCancellation, false, 'the reopen asks for no processing');
-  assert.strictEqual(heard.length, 0);
+  assert.strictEqual(w.opens.length, 2, 'call mic, failed second stream; no reopen');
   await vad.stop();
 });
 
-test('VAD adapter, mic unprocessed: the second track still says echo cancellation is on: it is let go and the call track is reopened (call-track)', async () => {
+test('VAD adapter, mic unprocessed: the second track still says echo cancellation is on: it is let go and the processed call source is tapped', async () => {
   const { w, vad } = vadWorld({ seconds: 'still-processed' });
   await vad.start({});
   const r = await vad.openRecordingTap(true);
-  assert.strictEqual(r.processing, 'call-track');
+  assert.strictEqual(r.processing, 'processed');
+  assert.strictEqual(r.node, vad.tapNode());
   assert.strictEqual(CALL.voiceLiveTracks() >= 0, true);
-  assert.strictEqual(w.opens.length, 3);
+  assert.strictEqual(w.opens.length, 2);
   await vad.stop();
 });
 
