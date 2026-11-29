@@ -317,3 +317,19 @@ test('stop route source: the POST re-checks the session and the account after th
   assert.match(seg, /isAdmin\(tvUser\)/);
   assert.doesNotMatch(seg.slice(rb), /isAdmin\(req\.hubUser\)|isOwner\(req\.hubUser\)/);
 });
+
+test('stop (member): when the complete plan cannot be built, the project is not stoppable and stopProject cancels nothing (review r2)', () => {
+  const s = stubs();
+  let n = 0;
+  // the member's own build reads the jobs once; the complete (admin) build is the second read, and it fails
+  const d = member({ canAccessAgent: noHelper, projects: () => [proj(PJ)], ...s.over,
+    jobs: () => { n += 1; if (n % 2 === 0) throw new Error('store unreadable'); return [jb('j1', { project: PJ, owner: 'lead' })]; } });
+  const p = P(build(SAM, d), PJ);
+  assert.ok(p.stop, 'the open job still gives a stop field');
+  assert.equal(p.stop.can, false);
+  assert.ok(p.work.every((w) => w.stoppable !== true));
+  n = 0;
+  const out = tv.stopProject({ viewer: SAM, deps: d, id: PJ });
+  assert.equal(out.status, 409);
+  assert.equal(s.calls.length, 0, 'nothing is cancelled');
+});
