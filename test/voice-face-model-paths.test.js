@@ -1174,3 +1174,59 @@ test('sdk: prompt: the mood note rides the per-turn voice note only when faceMoo
     assert.deepEqual(moodsOf(off.run.events), [], label);
   }
 });
+
+// ── gateway: automatic continuation at the step limit (MAX_TOOL_TURNS; setting autoContinueLimit) ──
+function stepLimitRun(limit, toolCalls) {
+  const saved = [];
+  const calls = [];
+  for (let i = 0; i < toolCalls; i++) calls.push([toolCall(`c${i}`, 'Echo')]);
+  calls.push(chunksOf(['All done.']));
+  const g = gatewayRun({
+    calls,
+    extra: {
+      MAX_TOOL_TURNS: 3,
+      autoContinueLib: { limit: () => limit },
+      autoContinueLine: (n) => `_Still working: picked up again after ${n} steps._\n\n`,
+      autoContinueStoppedText: (n) => `\n\n**Stopped after ${n} automatic continuations.** press Continue to carry on.`,
+      autoContinueTellOwner() {},
+      buildAllTools: async () => ({ openaiTools: [echoTool], handlers: new Map([['Echo', async () => 'echoed']]) }),
+      appendConversationLog: (agent, role, text, overwrite, meta) => { saved.push({ role, text, meta }); return true; },
+      withDeliveredHeld: (m) => m,
+    },
+  });
+  return { g, saved };
+}
+const stepText = (run) => run.events.map(e => (e && typeof e.content === 'string' ? e.content : (e && e.choices && e.choices[0] && e.choices[0].delta && e.choices[0].delta.content) || '')).join('');
+const stepEvents = (run) => JSON.stringify(run.events);
+
+test('gateway step limit: carried on by itself with the quiet line, then finished; no "Hit turn limit"', async () => {
+  const { g, saved } = stepLimitRun(10, 7);   // 7 tool steps at 3 per leg: two joins, then the answer
+  await g.exec();
+  assert.equal(g.requests.length, 8, 'every call ran: 7 tool calls and the answer');
+  const all = stepText(g.run) + saved.map(s => s.text).join('');
+  assert.match(all, /Still working: picked up again after 3 steps/);
+  assert.match(all, /Still working: picked up again after 6 steps/);
+  assert.match(all, /All done\./);
+  assert.doesNotMatch(all + stepEvents(g.run), /Hit turn limit|Send another message/);
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
+});
+
+test('gateway step limit: the guard stops after N continuations, says so, sends the event and saves the count', async () => {
+  const { g, saved } = stepLimitRun(2, 20);
+  await g.exec();
+  assert.equal(g.requests.length, 9, '3 legs of 3 steps, then stopped');
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /Stopped after 2 automatic continuations/);
+  assert.equal(last.meta && last.meta.autoContinueStopped, 2);
+  assert.match(stepEvents(g.run), /"type":"auto_continue_stopped","count":2/);
+});
+
+test('gateway step limit: with the setting at 0 it stops at the limit with Continue (count 0), not the old warning', async () => {
+  const { g, saved } = stepLimitRun(0, 20);
+  await g.exec();
+  assert.equal(g.requests.length, 3);
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /Stopped at the step limit\.\*\* .*press Continue to carry on\./);
+  assert.equal(last.meta && last.meta.autoContinueStopped, 0);
+  assert.doesNotMatch(last.text, /Hit turn limit/);
+});

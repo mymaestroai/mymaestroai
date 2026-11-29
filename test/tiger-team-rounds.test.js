@@ -29,6 +29,7 @@ function harness(respond, toolHandlers = {}, team = {}) {
     gate: { check: async () => ({ allowed: true }) }, ledger: { record() {} },   // tool policy + ledger are no-ops in this sandbox
     sendSSE: (res, event) => events.push(event), makeChunk: (content, model, gateway) => ({ content, model, gateway }),
     MAX_TOOL_TURNS: 12, MAX_TRUNCATION_RESUMES: 3, MAX_LENGTH_CONTINUATIONS: 3, REASON_FLUSH_MS: 250,
+    autoContinueLib: { limit: () => 0 }, autoContinueLine: (n) => `_Still working: picked up again after ${n} steps._\n\n`, autoContinueStoppedText: (n) => `\n\n**Stopped after ${n} automatic continuations.**`, autoContinueTellOwner() {},   // automatic continuation at the step limit: off in this sandbox
     drainInterjections: () => [], interjectionQueues: new Map(),
     retryUnloggedInterjections() {}, activityForFlush: () => undefined,   // interjection history helpers (lib/sdk-chat): no-ops here
     sdkInterject: { takeUndelivered: () => [], formatCarried: () => '', carriedImages: () => [], stashUndelivered() {} },   // no carried interjections in this sandbox
