@@ -283,16 +283,35 @@ test('local A3/A4: the images folder swapped for a link at the last moment: no p
   // an unrelated file already lives where the link points to, under the name the picture would first try
   fs.writeFileSync(path.join(other, 'pic.png'), 'UNRELATED');
   const swap = (dir) => { fs.rmSync(dir, { recursive: true, force: true }); fs.symlinkSync(other, dir); };
-  await assert.rejects(r.call({ filename: 'pic', beforeSave: swap }), (e) => e.status === 409 && /images folder changed while the picture was being saved; the picture was not saved\./.test(e.message));
+  const before = fs.readdirSync(other).sort();
+  await assert.rejects(r.call({ filename: 'pic', beforeSave: swap }), (e) => e.status === 409 && /images folder is a symbolic link; the picture was not made\./.test(e.message));
+  assert.deepStrictEqual(fs.readdirSync(other).sort(), before, 'the outside folder listing is exactly unchanged');
   assert.strictEqual(fs.readFileSync(path.join(other, 'pic.png'), 'utf8'), 'UNRELATED', 'the unrelated file is untouched');
-  for (const f of fs.readdirSync(other)) {
-    const b = fs.readFileSync(path.join(other, f));
-    assert.ok(b.length === 0 || b.toString() === 'UNRELATED', `${f} keeps no picture bytes`);
-  }
   // and normally the picture is written through the checked file
   const r2 = rig(); const out = await r2.call();
   assert.ok(fs.readFileSync(out.path).equals(PNG));
   assert.strictEqual(fs.statSync(out.path).mode & 0o777, 0o644);
+});
+
+test('local A5: the images folder swapped for a link AFTER it was opened: the picture lands in the held folder, nothing outside', async () => {
+  const r = rig(); const other = fs.mkdtempSync(path.join(os.tmpdir(), 'imgother-'));
+  const imagesDir = path.join(r.root, 'images');
+  const moved = path.join(r.root, 'images-moved');
+  const swap = (dir) => { fs.renameSync(dir, moved); fs.symlinkSync(other, dir); };
+  const out = await r.call({ filename: 'held', afterPin: swap });
+  assert.deepStrictEqual(fs.readdirSync(other), [], 'nothing appears in the outside folder');
+  assert.ok(fs.readFileSync(path.join(moved, 'held.png')).equals(PNG), 'the picture is in the folder the hub opened');
+  assert.strictEqual(out.path, path.join(imagesDir, 'held.png'));
+});
+
+test('local A5: _statGroupState reads /proc stat lines (comm may hold spaces and parentheses)', () => {
+  const { _statGroupState } = require('../lib/image-gen');
+  assert.deepStrictEqual(_statGroupState('1234 (node) S 1 4321 4321 0 -1 4194560 100'), { state: 'S', pgrp: 4321 });
+  assert.deepStrictEqual(_statGroupState('1235 (sh) Z 1234 4321 4321 0 -1 4194560 0'), { state: 'Z', pgrp: 4321 });
+  assert.deepStrictEqual(_statGroupState('1236 (other) R 1 999 999 0 -1 0 0'), { state: 'R', pgrp: 999 });
+  assert.deepStrictEqual(_statGroupState('1237 (a) (b) S 1 4321 4321 0 -1 0 0'), { state: 'S', pgrp: 4321 });
+  assert.deepStrictEqual(_statGroupState('1237 (we ) ( ird) S 1 77 77 0'), { state: 'S', pgrp: 77 });
+  assert.strictEqual(_statGroupState('garbage'), null);
 });
 
 test('local A3: a reference over 20 MB is refused', async () => {
