@@ -51,10 +51,10 @@ test('desktop history draws an interjection as the person\'s bubble with the liv
   const app = read('app.js');
   assert.ok(app.includes("const ijView = interjectionView(msg);"), 'the history renderer asks the helper');
   // tidy-followups: a held outside message (transport 'after-compression') is a plain user bubble (heldView.text); every other interjection keeps the marker
-  assert.ok(app.includes('appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? interjectionBubbleText(ijView) : msg.content, into)'), 'and draws the bubble from it');
+  assert.ok(app.includes('appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? (simpleDraw ? ijView.text : interjectionBubbleText(ijView)) : msg.content, into)'), 'and draws the bubble from it (Simple: the plain text, test/ui-simple-traffic-desktop.test.js)');
   const { interjectionBubbleText } = load(app, ['interjectionBubbleText']);
   assert.strictEqual(interjectionBubbleText({ text: 'hurry', emergency: false }), '⚡ [Interjection] hurry', 'the same marker sendInterjection shows');
-  assert.ok(app.includes('appendMessageWithImages(chatId, \'user\', `⚡ [Interjection] ${content}`.trim(), imagesToSend)'), 'the live send still uses that marker (and draws its pictures)');
+  assert.ok(app.includes('appendMessageWithImages(chatId, \'user\', (typeof simpleOn === \'function\' && simpleOn() ? content : `⚡ [Interjection] ${content}`).trim(), imagesToSend)'), 'the live send still uses that marker outside Simple (and draws its pictures)');
   assert.match(interjectionBubbleText({ text: 'stop', emergency: true }), /^🚨 \[Emergency interjection\] stop$/);
 });
 
@@ -109,9 +109,9 @@ test('desktop live turn: an interjection item is drawn in its place in the reply
   assert.deepStrictEqual(Array.from(turnToolActivity(t), x => x.type), ['call', 'result'], 'the interjections are not tool rows');
   // the page's activity apply turns the hub's item into that shape
   const apply = fnSource(app, 'turnActivityApply');
-  assert.ok(apply.includes("if (item.kind === 'interjection')") && apply.includes('ij: { text: String(item.message || \'\'), emergency: item.priority === \'emergency\', images: savedImageUrls(item.images) }'));
+  assert.ok(apply.includes("if (item.kind === 'interjection')") && apply.includes('ij: { text: String(item.message || \'\'), emergency: item.priority === \'emergency\', images: savedImageUrls(item.images), source: item.source, from: item.from }'));
   assert.ok(app.includes("else if (kind === 'tool' || kind === 'interjection') paintTurn(h.chatId, h.t, h.t.text);"), 'a followed turn repaints when one comes');
-  assert.ok(app.includes("for (const ij of step.ijs || []) html += `<div class=\"step-interjection\""), 'renderSteps draws the marker');
+  assert.ok(app.includes("for (const ij of (step.ijs || []).filter(x => !(simpleStep && simpleIjFromAgent(x)))) html += `<div class=\"step-interjection\""), 'renderSteps draws the marker (Simple leaves out another agent\'s note)');
 });
 
 test('phone live turn: interjections are laid out among the text and tool groups by their place in the reply', () => {

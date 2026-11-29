@@ -147,14 +147,19 @@ function sandbox(extra = {}) {
   return { ctx, h: ctx.__h, classes, store };
 }
 
-test('simpleThinkModel: the last five reasoning lines and the consult line', () => {
+// changed (simple traffic): the box never shows the raw reasoning, only "Working…" with the time in whole minutes, and the consult line
+test('simpleThinkModel: "Working…" with the time from the first minute on, and the consult line; no reasoning lines', () => {
   const { h } = sandbox();
-  const text = ['one', 'two', '', 'three', 'four', 'five', 'six', '**Heading** here'].join('\n');
-  const m = h.simpleThinkModel(text, 'Asking Agent A…');
-  assert.deepStrictEqual(Array.from(m.lines), ['three', 'four', 'five', 'six', 'Heading here']);
+  const t0 = Date.parse('2026-11-29T12:00:00Z');
+  const m = h.simpleThinkModel(t0, t0 + 30000, 'Asking Agent A…');
+  assert.strictEqual(m.head, 'Working…');
   assert.strictEqual(m.consult, 'Asking Agent A…');
-  assert.deepStrictEqual(Array.from(h.simpleThinkModel('', null).lines), []);
-  assert.strictEqual(h.simpleThinkModel('x').consult, null);
+  assert.strictEqual(m.lines, undefined);
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 3 * 60000 + 59000, null).head, 'Working… · 3 min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 125 * 60000, null).head, 'Working… · 2 h 5 min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 120 * 60000, null).head, 'Working… · 2 h');
+  assert.strictEqual(h.simpleThinkModel(0, t0).head, 'Working…');
+  assert.strictEqual(h.simpleThinkModel(t0, t0).consult, null);
 });
 
 test('simpleAutoOf: label, hide, or null for an ordinary message', () => {
@@ -209,11 +214,16 @@ test('Advanced is untouched: without mm-simple, or without hubSimple, the gate i
 });
 
 // ── hub-started turns, one mic and one call button ──
-test('Simple reads the chat view as "all" without writing localStorage; Advanced keeps the stored choice', () => {
+// changed (simple traffic): Simple uses the main view (hub turns are run lines and the busy card, not raw messages), even when Advanced stored 'all'
+test('Simple reads the chat view as "main" without writing localStorage; Advanced keeps the stored choice', () => {
   const chatViewGet = (st) => (st && st.getItem('hub-chat-view') === 'all' ? 'all' : 'main');
   const { ctx, classes, store } = sandbox({ chatViewGet });
-  assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'all');
+  assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'main');
   assert.strictEqual(store.size, 0, 'nothing was written');
+  store.set('hub-chat-view', 'all');
+  assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'main', 'a stored Agent work choice does not apply in Simple');
+  assert.strictEqual(store.get('hub-chat-view'), 'all', 'and it is kept for Advanced');
+  store.clear();
   classes.delete('mm-simple');
   assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'main');
   store.set('hub-chat-view', 'all');
@@ -286,7 +296,7 @@ test('simple think: after the first reply text a consult still shows (alone), re
   h.simpleConsultSet(hd, 'Asking Health Helper…', 'w1');
   assert.ok(w.box(), 'a consult that starts after intro text shows');
   assert.strictEqual(w.box().parts['.st-consult'].textContent, 'Asking Health Helper…');
-  assert.strictEqual(w.box().parts['.st-lines'].textContent, '', 'no reasoning lines');
+  assert.ok(!/st-lines/.test(w.box().innerHTML), 'no reasoning lines (changed, simple traffic: the box never has them)');
   h.simpleConsultSet(hd, null, 'w1');
   assert.strictEqual(w.box(), null, 'consult over, box gone');
 });

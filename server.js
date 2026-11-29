@@ -3761,7 +3761,8 @@ async function handleHttpRequest(req, res) {
         try { const found = (await getAgents()).find(a => a.name === target); if (found && found.display) display = found.display; } catch {}
         addressee = display;
       }
-      for (const agent of live) { const r = ttInterject({ agent, message: `[Interjection from the war room, addressed to ${addressee}]: ${message}` }); if (r.success) delivered.push({ agent, how: 'live' }); }
+      // source 'person': a person's words from the war room (not an agent's)
+      for (const agent of live) { const r = ttInterject({ agent, message: `[Interjection from the war room, addressed to ${addressee}]: ${message}` }, { source: 'person' }); if (r.success) delivered.push({ agent, how: 'live' }); }
       try { ttStore.append(ttId, state, { type: 'tt_interjection', message, target, delivered, at: new Date().toISOString() }); } catch {}
       console.log(`[tiger-team] interjection for ${ttId} (${target}): ${delivered.map(d => `${d.agent}:${d.how}`).join(', ') || 'nobody'}`);
       // Every page on this team sees the interjection (and a page that replays later draws it too).

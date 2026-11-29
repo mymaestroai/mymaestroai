@@ -182,7 +182,7 @@ test('3: a held message is a plain user message under a small label, never "[Int
 });
 
 test('3: desktop history draws it without the marker; the live draw at the end of a tidying uses the same text; phone too', () => {
-  assert.match(app, /heldView \? heldView\.text : ijView \? interjectionBubbleText\(ijView\) : msg\.content/);
+  assert.match(app, /heldView \? heldView\.text : ijView \? \(simpleDraw \? ijView\.text : interjectionBubbleText\(ijView\)\) : msg\.content/);   // Simple: the person's interjection plain (ui-simple-traffic-desktop)
   assert.match(app, /if \(heldView && notice\) appendSystemNotice\(chatId, heldInterjectionNotice\(heldView, msg\.ts\)\);/);
   assert.match(app, /if \(!ev\.busy && ev\.ok !== false && !ev\.error\) compactionDrawHeld\(chat\);/);
   const drawLive = fnSource(app, 'compactionDrawHeld');

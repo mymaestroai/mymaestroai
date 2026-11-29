@@ -287,7 +287,7 @@ test('desktop: a message with pictures while the agent is busy goes as an interj
   // history: a user line with images draws them with the existing gallery code
   assert.match(APP, /msg\.role === 'user' && Array\.isArray\(msg\.images\) && msg\.images\.length[\s\S]{0,260}imageGalleryHtml\(savedImageUrls\(msg\.images\)/);
   // the live turn's interjection block
-  assert.match(APP, /images: savedImageUrls\(item\.images\) \}, done: true/);
+  assert.match(APP, /images: savedImageUrls\(item\.images\), source: item\.source, from: item\.from \}, done: true/);   // the hub's source / sender kept for Simple (ui-simple-traffic-desktop)
   assert.match(APP, /\$\{imageGalleryHtml\(ij\.images, 'max-height:200px;'\)\}<\/div>`;/);
   const t = { items: new Map() };
   const { api } = load(APP, ['savedImageUrls', 'turnActivityApply'], { turnWorkerUpsert() {} });

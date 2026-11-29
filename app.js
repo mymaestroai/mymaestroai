@@ -149,13 +149,32 @@
     }
     // 'Switch to Simple' needs a real account (the legacy single-password login has none to save the preference on).
     function simpleAccountOk(me) { return !!(me && me.user && me.user.id && String(me.user.id) !== 'legacy'); }
+    // An interjection another agent sent (a note on a hand-off), not one the person typed: Simple never shows it.
+    // x: a history entry ({ content, interjection: { source, from } }), a live turn item ({ message, source }) or the page's own
+    // ij ({ text, source }). Without a source (an older hub), the text tells: '[Note from agent ' after an optional operator prefix.
+    function simpleIjFromAgent(x) {
+      if (!x || typeof x !== 'object') return false;
+      const ij = x.interjection && typeof x.interjection === 'object' ? x.interjection : x;
+      if (ij.source === 'agent') return true;
+      if (ij.source === 'person') return false;
+      const raw = typeof x.content === 'string' ? x.content : typeof x.message === 'string' ? x.message : typeof x.text === 'string' ? x.text : '';
+      return /^\[Note from agent /.test(raw.trimStart().replace(/^\[OPERATOR INTERJECTION\]: ?/, ''));
+    }
+    // The busy card's and the re-attach line's words in Simple: what the agent does and for how long, plus only whom it waits
+    // on (chatViewWaiting's words); never a tool name or its input. ('Working on a task from Maestro · 36 min')
+    function simpleBusyLine(words, sinceMs, nowMs, waiting) {
+      const w = typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '';
+      return [words || 'Working', chatViewElapsed(sinceMs, nowMs), w].filter(Boolean).join(' · ');
+    }
 
-    // The reasoning box: "Thinking…" and the last lines, above the reply; one per chat. Two separate states feed it:
-    // the reasoning lines (only before the first reply text of that reply, never again for it) and the active consults
-    // (a map keyed by worker_id; the box may show with only the consult line while one runs). All of it clears at turn end, error and stop.
-    const simpleReplied = new Set();   // reply bubbles whose first text has arrived: their reasoning never shows again
-    const simpleLines = new Map();     // chatId -> the reasoning text shown now
+    // The working box: "Working…" (with how long, once a minute) above the reply, never the agent's raw reasoning; one per chat.
+    // Two separate states feed it: the turn's reasoning (only before the first reply text of that reply, never again for it; it
+    // only keeps the box up, its text is never shown) and the active consults (a map keyed by worker_id; the box may show with
+    // only the consult line while one runs). All of it clears at turn end, error and stop.
+    const simpleReplied = new Set();   // reply bubbles whose first text has arrived: their reasoning never keeps the box up again
+    const simpleLines = new Map();     // chatId -> when the turn's reasoning began (ms): the box is up, "Working… N min"
     const simpleConsults = new Map();  // chatId -> Map(worker_id -> "Asking <Name>…")
+    let simpleThinkTimer = null;       // repaints the elapsed time once a minute while a box is up
     function simpleThinkRoot(el) { return el ? (el.closest('.messages') || el.parentElement) : null; }
     function simpleThinkBox(root, before, create) {
       if (!root) return null;
@@ -163,10 +182,16 @@
       if (!box && create) {
         box = document.createElement('div');
         box.className = 'simple-think';
-        box.innerHTML = '<div class="st-head"><span class="st-dot"></span><span>Thinking…</span></div><div class="st-body"></div><div class="st-consult"></div>';
+        box.innerHTML = '<div class="st-head"><span class="st-dot"></span><span class="st-word">Working…</span></div><div class="st-body"></div><div class="st-consult"></div>';
         if (before && before.parentNode) before.parentNode.insertBefore(box, before); else root.appendChild(box);
       }
       return box;
+    }
+    // The head's words: "Working…", then "Working… 36 min" from the first full minute (chatViewElapsed's words).
+    function simpleWorkingText(sinceMs, nowMs) {
+      const s = Number(sinceMs);
+      if (!Number.isFinite(s) || !(nowMs - s >= 60000)) return 'Working…';
+      return `Working… ${chatViewElapsed(s, nowMs)}`;
     }
     function simpleThinkDrop(root) { if (root) root.querySelectorAll('.simple-think').forEach(b => b.remove()); }
     function simpleConsultText(chatId) {   // the most recent active consult; "… and N more" when several run
@@ -175,15 +200,24 @@
       const lines = [...m.values()];
       return lines.length > 1 ? `${lines[lines.length - 1]} and ${lines.length - 1} more` : lines[0];
     }
-    function simpleThinkSync(chatId, before) {   // the box shows while there are reasoning lines OR an active consult
+    function simpleThinkSync(chatId, before) {   // the box shows while the turn reasons (before its reply text) OR a consult runs
       const root = document.getElementById(`messages-${chatId}`);
       if (!root) return;
-      const text = simpleLines.get(chatId) || '';
+      const since = simpleLines.get(chatId);
       const consult = simpleConsultText(chatId);
-      if (!text && !consult) { simpleThinkDrop(root); return; }
+      if (since === undefined && !consult) { simpleThinkDrop(root); return; }
       const box = simpleThinkBox(root, before, true);
-      box.querySelector('.st-body').textContent = text;
+      const body = box.querySelector('.st-body');
+      if (body && body.textContent !== '') body.textContent = '';   // the raw reasoning is never shown in Simple
+      const word = box.querySelector('.st-word');
+      const head = simpleWorkingText(since, Date.now());
+      if (word && word.textContent !== head) word.textContent = head;
       box.querySelector('.st-consult').textContent = consult;
+      if (since !== undefined && !simpleThinkTimer && typeof setInterval === 'function') simpleThinkTimer = setInterval(simpleThinkTick, 60000);
+    }
+    function simpleThinkTick() {   // once a minute: the head's elapsed time; the timer stops when no box is up
+      if (!simpleLines.size) { clearInterval(simpleThinkTimer); simpleThinkTimer = null; return; }
+      for (const id of [...simpleLines.keys()]) { try { simpleThinkSync(id, null); } catch { /* cosmetic */ } }
     }
     function simpleThinkClear(chatId) {
       if (!simpleOn()) return;
@@ -202,8 +236,12 @@
       const root = simpleThinkRoot(host);
       if (!host || !root) return;
       const chatId = String(root.id || '').replace(/^messages-/, '');
-      if (!st.live) simpleLines.delete(chatId);   // reasoning of a history reload is never shown
-      else if (!simpleReplied.has(msgId)) simpleLines.set(chatId, simpleTailText(window.hubSimple, st.text, 5));
+      if (!st.live) simpleLines.delete(chatId);   // reasoning of a history reload never puts the box up
+      else if (!simpleReplied.has(msgId) && !simpleLines.has(chatId)) {   // the turn's start: a followed turn's own start time when the page has it
+        const ra = typeof chats !== 'undefined' && chats[chatId] ? chats[chatId].reattach : null;
+        const since = ra ? (Date.parse(ra.since) || ra.startedAt) : NaN;
+        simpleLines.set(chatId, Number.isFinite(since) ? since : Date.now());
+      }
       simpleThinkSync(chatId, host);
     }
     function simpleConsultNote(chatId, oc) {   // a consult: one line "Asking <Name>…" in the same box, kept per worker_id
@@ -701,8 +739,9 @@
       document.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.simple-lvl')) document.querySelectorAll('.simple-lvl-menu').forEach(m => { m.hidden = true; }); });
       const panels = document.getElementById('chat-panels');
       if (panels && typeof MutationObserver === 'function') new MutationObserver(simpleScanSoon).observe(panels, { childList: true, subtree: true });
-      // Simple shows hub-started turns as short ordinary messages: the chat view is 'all' here, and nothing is written to localStorage (Advanced keeps the person's own choice).
-      if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'all' : viewWas(storage); }; }
+      // Simple shows the main view: hub-started turns stay out of the chat (the hub's filter, one quiet run line, the busy card), and
+      // nothing is written to localStorage (Advanced keeps the person's own choice; the Agent work toggle stays hidden here).
+      if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'main' : viewWas(storage); }; }
       // The reasoning-level button follows the model and the agent: refreshed when the page refreshes its own effort picker (chat open, model pick change, model list), and when the agent list reloads.
       if (typeof refreshEffortPick === 'function') { const pickWas = refreshEffortPick; refreshEffortPick = function (chat) { const r = pickWas.apply(this, arguments); if (chat && chat.id) simpleLvlRefresh(chat.id); return r; }; }
       if (typeof switchToChat === 'function') { const switchWas = switchToChat; switchToChat = function (chatId) { const r = switchWas.apply(this, arguments); simpleLvlRefresh(chatId); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); try { simpleTalkPaint(); } catch { /* cosmetic */ } return r; }; }   // the "Talking to" pill follows the open chat
@@ -11639,6 +11678,9 @@
               const msg = history[i];
               if (msg.role === 'hidden_run') { soloRunLine(chatId, msg, into); return null; }   // one quiet line, not a message
               if (notice) { if (msg.role === 'user' && msg.origin?.kind) appendSystemNotice(chatId, hubTurnNotice(msg.origin, msg.ts)); }
+              // Simple: another agent's interjection (a note on a hand-off) is never drawn; it stays in chat.messages as before
+              const simpleDraw = typeof simpleOn === 'function' && simpleOn();
+              if (simpleDraw && msg.role === 'user' && msg.interjection && simpleIjFromAgent(msg)) { if (push) chats[chatId].messages.push({ role: msg.role, content: msg.content }); return null; }
               const heldView = interjectionHeld(msg);   // an outside message held while the agent tidied its memory: a plain user message under a small label, no "[Interjection]"
               if (heldView && notice) appendSystemNotice(chatId, heldInterjectionNotice(heldView, msg.ts));
               if (heldView && msg.interjection.id) (chats[chatId].heldDrawn || (chats[chatId].heldDrawn = new Set())).add(String(msg.interjection.id));   // the live draw at the end of a tidying does not repeat it
@@ -11647,7 +11689,7 @@
               // Build Team, Set up teams, Optimize team: the hub's own prompt ("Follow TEAM-PLAYBOOK.md…") is never the person's bubble in the main view
               if (view === 'main' && msg.role === 'user' && autoOwnOrigin(msg.origin)) return null;
               const ijView = interjectionView(msg);   // an interjection: the person's bubble with the interjection marker
-              const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? interjectionBubbleText(ijView) : msg.content, into);
+              const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? (simpleDraw ? ijView.text : interjectionBubbleText(ijView)) : msg.content, into);   // Simple: the person's interjection is a plain bubble
               if (msg.role === 'user' && Array.isArray(msg.images) && msg.images.length) {   // the pictures this line was sent with (an interjection's or a normal message's)
                 const picEl = document.getElementById(hid);
                 if (picEl) picEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(msg.images), 'max-height:200px;'));
@@ -11738,15 +11780,31 @@
       }
       const wrap = document.createElement('div');
       wrap.className = 'run-wrap'; wrap._run = run;
+      // Simple: the same words, but the line never unfolds the turns here; pressing it opens the Tasks panel, where the work is listed
+      // (the full detail stays in Advanced's Agent work view). Simple can only change with a page reload, so it is read once.
+      const simple = typeof simpleOn === 'function' && simpleOn();
       const head = document.createElement('button');
-      head.type = 'button'; head.className = 'run-line'; head.setAttribute('aria-expanded', 'false');
-      const chev = foldPart('span', 'run-chev', '▸'), kindsEl = foldPart('span', 'run-kinds', ''), whenEl = foldPart('span', 'run-when', '');
+      head.type = 'button'; head.className = 'run-line';
+      if (!simple) head.setAttribute('aria-expanded', 'false');
+      const chev = foldPart('span', 'run-chev', simple ? '›' : '▸'), kindsEl = foldPart('span', 'run-kinds', ''), whenEl = foldPart('span', 'run-when', '');
       head.append(chev, kindsEl, whenEl);   // the time range never shrinks; only the kinds part is cut with an ellipsis
       const body = document.createElement('div');
       body.className = 'run-body'; body.hidden = true;
       wrap.append(head, body);
       host.appendChild(wrap);
-      const words = () => { const p = chatViewRunParts(wrap._run, soloRunTime); kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : ''; head.title = chatViewRunText(wrap._run, soloRunTime); };
+      const words = () => {
+        const p = chatViewRunParts(wrap._run, soloRunTime); kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : '';
+        const all = chatViewRunText(wrap._run, soloRunTime);
+        if (simple) { head.title = 'See this work in Tasks'; head.setAttribute('aria-label', `${all}. See this work in Tasks`); }
+        else head.title = all;
+      };
+      if (simple) {   // no fetch, no inline turns: the line counts the work and opens Tasks
+        st.open = false; st.ui = { words, setOpen: () => {}, fill: () => {} };
+        words();
+        wrap._runReset = () => { st.gen = (st.gen || 0) + 1; st.entries = null; st.more = false; st.partial = false; words(); };
+        head.addEventListener('click', () => { if (typeof openTasksPanel === 'function') openTasksPanel(); });
+        return wrap;
+      }
       const setOpen = (on) => { st.open = on; head.setAttribute('aria-expanded', on ? 'true' : 'false'); body.hidden = !on; chev.textContent = on ? '▾' : '▸'; };
       // the fetched turns, each as its own folded card (never a stack: opening the line shows the cards at once); never pushed into chat.messages
       const fill = () => {
@@ -11942,8 +12000,9 @@
       if (question) words = 'Waiting for your answer';
       else if (!run && localBusy.has(name)) words = 'Replying to your message';
       else words = chatViewBusyText(run ? run.origin : null, st.activity, agentDisplayName);
-      const detail = question ? '' : (chatViewWaiting(name, agentStatus, Date.now(), agentDisplayName) || chatViewStep(chatViewStepsNewest(agentSteps[name])));
-      return { words, detail, question };
+      const waiting = question ? '' : chatViewWaiting(name, agentStatus, Date.now(), agentDisplayName);
+      const detail = question ? '' : (waiting || chatViewStep(chatViewStepsNewest(agentSteps[name])));
+      return { words, detail, question, waiting };   // waiting: only whom it waits on (Simple's plain line never shows the step)
     }
     function busyCardState(chat) {
       if (!chat || chat.isGroup || chat.isWorker || chat.isHistory || !chat.agent) return null;
@@ -11952,12 +12011,13 @@
       let run = busyRun[chat.agent];
       const stNow = agentStatus[chat.agent];
       if (run && !(stNow && stNow.busy)) { delete busyRun[chat.agent]; run = null; }   // a turn_end was missed: the card must not stay
-      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.origin, null, agentDisplayName), detail: d.detail, since: run.since }; }
+      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.origin, null, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: run.since }; }
       const st = agentStatus[chat.agent];   // the page opened mid-turn: the status feed's words
       if (!st || !st.busy || st.pendingQuestion || localBusy.has(chat.agent)) return null;
       if (st.activity === 'replying to you') return null;
       busyOriginFetch(chat.agent);   // who called is not in the feed: ask the hub once
-      return { text: chatViewBusyText(null, st.activity, agentDisplayName), detail: agentDoingNow(chat.agent).detail, since: Date.parse(st.busySince) || Date.now() };
+      const d = agentDoingNow(chat.agent);
+      return { text: chatViewBusyText(null, st.activity, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: Date.parse(st.busySince) || Date.now() };
     }
     // The page opened mid-turn: no turn_start was seen, so busyRun is empty. Ask the hub once per turn who started it.
     const busyOriginMemo = new Set();     // `${agent}|${busySince}` already asked
@@ -12038,7 +12098,9 @@
       let el = panel.querySelector(':scope > .chat-busy-card');
       const st = busyCardState(chat);
       if (!st) { if (el) el.remove(); return header; }
-      const text = `⏳ ${st.text} · ${chatViewElapsed(st.since, Date.now())}${st.detail ? ' · ' + st.detail : ''}`;
+      // Simple: one plain line, the words, how long and whom it waits on; never the step's tool name or input
+      const text = typeof simpleOn === 'function' && simpleOn() ? simpleBusyLine(st.text, st.since, Date.now(), st.waiting)
+        : `⏳ ${st.text} · ${chatViewElapsed(st.since, Date.now())}${st.detail ? ' · ' + st.detail : ''}`;
       const fresh = !el;
       if (!el) { el = document.createElement('div'); el.className = 'chat-busy-card'; el.setAttribute('role', 'status'); }
       if (el.textContent !== text) el.textContent = text;
@@ -13736,6 +13798,12 @@
 
     function reattachLine(chat, ra) {
       const live = agentStatus[chat.agent];
+      if (typeof simpleOn === 'function' && simpleOn()) {   // Simple: the busy card's plain words and how long; never the running tool or its input
+        const run = busyRun[chat.agent];
+        const words = live && live.pendingQuestion ? 'Waiting for your answer' : chatViewBusyText(run ? run.origin : null, live ? live.activity : '', agentDisplayName);
+        const sinceMs = Date.parse(ra.since || (live && live.busySince) || '') || ra.startedAt || Date.now();
+        return simpleBusyLine(words, sinceMs, Date.now(), chatViewWaiting(chat.agent, agentStatus, Date.now(), agentDisplayName));
+      }
       const what = turnStatusText(ra) || chatViewActivityWord(live?.activity) || 'still working';
       const since = ra.since || live?.busySince || new Date(ra.startedAt).toISOString();
       return `⏳ ${chat.display || chat.agent}: ${what} on the server (${elapsedLabel(since, true) || 'just now'}). This window will show the reply when it lands.`;
@@ -13832,7 +13900,7 @@
         return 'tool';
       }
       if (item.kind === 'interjection') {   // a message the person sent into the running turn (journaled by the hub when it was sent)
-        if (!t.items.has(item.id)) t.items.set(item.id, { ij: { text: String(item.message || ''), emergency: item.priority === 'emergency', images: savedImageUrls(item.images) }, done: true, at: Number.isFinite(item.at) ? item.at : 0, ts: item.ts });
+        if (!t.items.has(item.id)) t.items.set(item.id, { ij: { text: String(item.message || ''), emergency: item.priority === 'emergency', images: savedImageUrls(item.images), source: item.source, from: item.from }, done: true, at: Number.isFinite(item.at) ? item.at : 0, ts: item.ts });
         return 'interjection';
       }
       if (item.kind === 'worker') { turnWorkerUpsert(chatId, t, item); return 'worker'; }
@@ -14190,6 +14258,7 @@
       for (const m of list) {
         const held = interjectionHeld(m);
         const id = held && m.interjection.id ? String(m.interjection.id) : '';
+        if (id && typeof simpleOn === 'function' && simpleOn() && simpleIjFromAgent(m)) continue;   // Simple: another agent's note is never drawn
         if (!id || (Number.isFinite(hubStart) && Date.parse(m.ts) < hubStart - 2000)) continue;
         if (!chats[chat.id]) return;   // closed meanwhile
         const seen = chat.heldDrawn || (chat.heldDrawn = new Set());
@@ -16286,7 +16355,7 @@
       }
 
       // Show the interjection in the chat as a user message with a distinct style (with its pictures)
-      const ijBubbleId = appendMessageWithImages(chatId, 'user', `⚡ [Interjection] ${content}`.trim(), imagesToSend);
+      const ijBubbleId = appendMessageWithImages(chatId, 'user', (typeof simpleOn === 'function' && simpleOn() ? content : `⚡ [Interjection] ${content}`).trim(), imagesToSend);   // Simple: a plain bubble, just the words
       setMessageTime(document.getElementById(ijBubbleId), msgTimeLabel(Date.now()));
 
       // Show a transient "sent" notice that will be updated when the agent picks it up
@@ -23042,7 +23111,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     async function voiceCallInterject(chatId, text) {
       const chat = chats[chatId];
       if (!chat) throw new Error('chat closed');
-      appendMessage(chatId, 'user', `⚡ [Interjection] ${text}`);
+      appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`);   // Simple: a plain bubble, just the words
       try { await voiceCallApi('/api/chat/interject', { agent: chat.agent, message: text }); }
       catch (e) {
         if (/not currently processing/i.test(String(e.message))) { voiceCallSend(chatId, text); return; }   // the turn had just ended
@@ -25804,6 +25873,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
 
       // The text the agent writes stays in the reply, in order; every tool call goes into the reply's tool panel.
       let html = '';
+      const simpleStep = typeof simpleOn === 'function' && simpleOn();
 
       for (let si = 0; si < steps.length; si++) {
         const step = steps[si];
@@ -25818,7 +25888,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           html += `<div class="${cls}">${formatContent(step.text.replace(/^\s*\n/, ''))}</div>`;   // the paragraph break after a tool call is the layout's job
         }
         // The person's interjections, where they came in the reply (the same marker as the bubble sendInterjection draws).
-        for (const ij of step.ijs || []) html += `<div class="step-interjection" style="margin:6px 0;padding:6px 10px;border-left:3px solid ${ij.emergency ? 'var(--interject-emergency)' : 'var(--interject-normal)'};background:var(--interject-bg);border-radius:4px">${esc(interjectionBubbleText(ij))}${imageGalleryHtml(ij.images, 'max-height:200px;')}</div>`;
+        // Simple: just the person's words; another agent's note is never shown.
+        for (const ij of (step.ijs || []).filter(x => !(simpleStep && simpleIjFromAgent(x)))) html += `<div class="step-interjection" style="margin:6px 0;padding:6px 10px;border-left:3px solid ${ij.emergency ? 'var(--interject-emergency)' : 'var(--interject-normal)'};background:var(--interject-bg);border-radius:4px">${esc(simpleStep ? ij.text : interjectionBubbleText(ij))}${imageGalleryHtml(ij.images, 'max-height:200px;')}</div>`;
       }
 
       // Append images (escaped; click handled by the delegated listener)

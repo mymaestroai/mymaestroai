@@ -3659,7 +3659,7 @@
     html.mm-simple .system-notice,
     html.mm-simple .step-text.step-intermediate,
     html.mm-simple .message.synthesis,
-    html.mm-simple .notify-done-btn, html.mm-simple .chat-view-btn, html.mm-simple .busy-card,
+    html.mm-simple .notify-done-btn, html.mm-simple .chat-view-btn,
     html.mm-simple .simple-auto > *, html.mm-simple .simple-auto-hide,
     html.mm-simple .tool-stream, html.mm-simple .reason-stream,
     html.mm-simple [id^="panel-worker-"] { display: none !important; }
@@ -3752,6 +3752,9 @@
     html.mm-simple .run-chev, html.mm-simple .run-more-btn { color: var(--sm-sec); }
     html.mm-simple .run-body { border-left-color: var(--sm-border); }
     html.mm-simple .run-more, html.mm-simple .run-error { color: var(--sm-muted); }
+    html.mm-simple .run-body { display: none !important; }   /* Simple never unfolds the hidden turns inline: the line opens Tasks */
+    /* The busy card: one quiet plain line ("Working on a task from Maestro · 36 min"), no tool names */
+    html.mm-simple .chat-busy-card { margin: 0 0 18px; padding: 0; font-size: 12.5px; color: var(--sm-muted); }
 
     /* Empty chat: greeting and starters */
     html.mm-simple .simple-empty { margin: 14vh auto 0; max-width: 720px; text-align: center; }

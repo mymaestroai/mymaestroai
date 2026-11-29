@@ -9347,12 +9347,15 @@ function renderRunLine(run, host = bubbleHost()) {
   const kindsEl = document.createElement('span'); kindsEl.className = 'run-kinds';
   const whenEl = document.createElement('span'); whenEl.className = 'run-when';
   head.append(chev, kindsEl, whenEl);   // the time range never shrinks; only the kinds part is cut with an ellipsis
+  // Simple: the same words, but the line never unfolds the raw turns: pressing it opens Tasks
+  const simple = typeof simpleOn === 'function' && simpleOn();
+  if (simple) { head.removeAttribute('aria-expanded'); head.setAttribute('aria-label', 'See this work in Tasks'); head.classList.add('run-line-tasks'); chev.hidden = true; }
   const body = document.createElement('div');
   body.className = 'run-body'; body.hidden = true;
   wrap.append(head, body);
   host.appendChild(wrap);
   const words = () => { const p = chatViewRunParts(wrap._run, runTime); kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : ''; head.title = chatViewRunText(wrap._run, runTime); };
-  const setOpen = (on) => { st.open = on; head.setAttribute('aria-expanded', on ? 'true' : 'false'); body.hidden = !on; chev.textContent = on ? '▾' : '▸'; };
+  const setOpen = (on) => { st.open = on; if (!simple) head.setAttribute('aria-expanded', on ? 'true' : 'false'); body.hidden = !on; chev.textContent = on ? '▾' : '▸'; };
   const fill = () => {
     body.textContent = '';
     const list = (st.entries || []).filter(e => e && !e.inProgress);
@@ -9390,6 +9393,7 @@ function renderRunLine(run, host = bubbleHost()) {
   wrap._runReset = () => { st.gen = (st.gen || 0) + 1; st.entries = null; st.more = false; st.partial = false; setOpen(false); body.textContent = ''; words(); };
   const clearErr = () => wrap.querySelectorAll(':scope > .run-error').forEach(n => n.remove());
   head.addEventListener('click', async () => {
+    if (simple) { if (typeof navigate === 'function') navigate('tasks'); return; }
     if (st.loading) return;
     clearErr();
     if (st.open) { setOpen(false); return; }
@@ -9416,6 +9420,7 @@ function renderRunLine(run, host = bubbleHost()) {
     const ui = st.ui || { words, setOpen, fill };   // the line may have been drawn again meanwhile: the newest one shows the turns
     ui.fill(); ui.setOpen(true); ui.words();
   });
+  if (simple) return wrap;   // never opened here
   if (st.open && st.entries) { fill(); setOpen(true); }
   else if (reopen) head.click();
   return wrap;
@@ -9796,6 +9801,7 @@ function feedUpsert(holder, item) {
   const feed = holderFeed(holder);
   let it = null;
   if (item.kind === 'interjection') {   // the person's message sent into the running turn: drawn in its place in the reply (replyBlocks), not a row
+    if (typeof simpleIjHidden === 'function' && simpleIjHidden(item)) return null;   // Simple: another agent's note is never drawn (it would look like the person's own words)
     if (!feed.ijs) feed.ijs = new Map();
     if (!feed.ijs.has(item.id)) {
       feed.ijs.set(item.id, { kind: 'ij', id: item.id, text: String(item.message || ''), emergency: item.priority === 'emergency', images: savedImageUrls(item.images), at: placeOf(holder, feed, item), ijId: item.ijId || null });
@@ -17141,8 +17147,9 @@ function paintBusyCard() {
     busyCardEl.className = 'chat-busy-card';
     busyCardEl.setAttribute('role', 'status');
   }
-  const detail = chatBusyDetail(current);
-  busyCardEl.textContent = `\u23F3 ${info.text} \u00B7 ${chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
+  const simple = typeof simpleOn === 'function' && simpleOn();   // Simple: a quiet plain line, only who it waits on, never a tool's name or input
+  const detail = simple ? chatViewWaiting(current, live, Date.now(), displayName) : chatBusyDetail(current);
+  busyCardEl.textContent = `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
   if (typeof qomDecorate === 'function') qomDecorate(busyCardEl, current);   // Answer me now while one of the person's messages waits for this agent
   if (box.lastElementChild !== busyCardEl) box.appendChild(busyCardEl);
   if (fresh) scrollChat();
@@ -17200,7 +17207,9 @@ function onTurnStart(ev) {
         if (!card) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
         const ownMain = typeof viewNow === 'function' && viewNow() === 'main' && !!ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team');
-        if (!ownMain) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with
+        // Simple: a prompt the hub started (a hand-off brief, a consultation, a note) is never the person's bubble, not even once its reply is marked for the owner
+        const simpleHub = typeof simpleOn === 'function' && simpleOn() && chatViewIsHubOrigin(ev.origin);
+        if (!ownMain && !simpleHub) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with
       }
       try { window.FeatureCard && FeatureCard.messageArrived($('messages')); } catch { /* cosmetic */ }   // a live hub-started turn: its reply bubble is about to land
       return addAssistantBubble('…');
@@ -19877,12 +19886,12 @@ function simpleSendLook(b, input, interject) {
 function simpleAskText(role, content) {
   return simpleOn() && typeof window.hubSimple.askText === 'function' ? window.hubSimple.askText(role, content) : content;
 }
-const SIMPLE_THINK_LINES = 5;
-// What the Thinking box shows: the last lines of the reasoning (a summary's **headings** lose their asterisks) and the consult line.
-function simpleThinkModel(text, consult) {
-  const H = window.hubSimple;
-  const t = String(text || '').replace(/\*\*([^*\n]+)\*\*/g, '$1');
-  return { lines: H && H.reasoningTail ? H.reasoningTail(t, SIMPLE_THINK_LINES) : [], consult: consult || null };
+// What the working box shows: "Working…" (from the first minute on with the time, in whole minutes) and the consult line.
+// Never the agent's raw reasoning: that stays in Advanced.
+function simpleThinkModel(sinceMs, nowMs, consult) {
+  const m = Math.floor(Math.max(0, (Number(nowMs) || 0) - (Number(sinceMs) || 0)) / 60000);
+  const t = !sinceMs || m < 1 ? '' : m < 60 ? `${m} min` : (m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 60)} h`);
+  return { head: t ? `Working… · ${t}` : 'Working…', consult: consult || null };
 }
 // A hub-started prompt: { label } to show as a muted line, { hide: true } to show nothing, null for an ordinary message.
 function simpleAutoOf(text) {
@@ -19919,7 +19928,7 @@ function simplePrefsPost(body) {
     .then(r => r.ok, () => false);
 }
 
-// The Thinking box (above the reply, inside the assistant bubble): "Thinking…", the last reasoning lines, and while a consult runs one line.
+// The working box (above the reply, inside the assistant bubble): "Working…" with the time, and while a consult runs one line.
 function simpleThinkPaint(holder) {
   if (!simpleOn() || !holder || holder.simpleThinkDone) return;
   const el = holder.bubble && holder.bubble.el;
@@ -19935,19 +19944,17 @@ function simpleThinkPaint(holder) {
     box = document.createElement('div');
     box.className = 'simple-think';
     box.setAttribute('role', 'status');
-    box.innerHTML = '<div class="st-lab"><span class="st-dot"></span>Thinking…</div><div class="st-lines"></div><div class="st-consult" hidden></div>';
+    box.innerHTML = '<div class="st-lab"><span class="st-dot"></span><span class="st-head">Working…</span></div><div class="st-consult" hidden></div>';
     el.insertBefore(box, el.firstChild);
   }
-  const m = simpleThinkModel(r && reasoning ? r.text : '', consult);
-  const ln = box.querySelector('.st-lines');
-  const sig = m.lines.join('\n');
-  if (ln.dataset.sig !== sig) {
-    ln.dataset.sig = sig; ln.textContent = '';
-    for (const t of m.lines) { const d = document.createElement('div'); d.textContent = t; ln.appendChild(d); }
-    ln.hidden = !m.lines.length;
-  }
+  if (!holder.simpleThinkSince) holder.simpleThinkSince = Date.parse(holder.startedAt) || (Number(holder.startedAt) > 0 ? Number(holder.startedAt) : 0) || Date.now();
+  const m = simpleThinkModel(holder.simpleThinkSince, Date.now(), consult);
+  const hd = box.querySelector('.st-head');
+  if (hd && hd.textContent !== m.head) hd.textContent = m.head;
   const c = box.querySelector('.st-consult');
   c.textContent = m.consult || ''; c.hidden = !m.consult;
+  // the time moves on by itself, at most once a minute (a paint on a box that is gone does nothing and stops)
+  if (!holder.simpleThinkTimer && typeof setTimeout === 'function') holder.simpleThinkTimer = setTimeout(() => { holder.simpleThinkTimer = null; simpleThinkPaint(holder); }, 60000);
   if (current === holder.agent) scrollChat();
 }
 function simpleThinkStart(rec) {
@@ -20002,6 +20009,19 @@ function simpleActivityHook(h, item) {
   simpleConsultSet(h, l, item.workerId != null ? item.workerId : item.id);
 }
 
+// An interjection another agent sent into a turn (a note on a hand-off, a message from another agent) is not the person's: Simple
+// never shows it. The hub says who sent it (source 'agent' | 'person'); an older entry without that is known by its text.
+function simpleIjFromAgent(source, text) {
+  if (source === 'agent') return true;
+  if (source === 'person') return false;
+  return String(text || '').replace(/^\[OPERATOR INTERJECTION\]: /, '').startsWith('[Note from agent ');
+}
+// A live interjection item ({ kind: 'interjection', message, source, from }): true when Simple leaves it out.
+function simpleIjHidden(item) {
+  if (!simpleOn() || !item || item.kind !== 'interjection') return false;
+  return simpleIjFromAgent(item.source, item.message);
+}
+
 // Hub-started prompts: a small muted line instead of the prompt (nothing for a hidden one). Also clears the greeting once a message is added.
 function simpleUserBubbleHook(d, text) {
   if (!simpleOn()) return;
@@ -20014,6 +20034,7 @@ function simpleUserBubbleHook(d, text) {
 }
 function simpleHubEntry(m, time) {
   if (!simpleOn()) return false;
+  if (m && m.interjection && typeof m.interjection === 'object' && simpleIjFromAgent(m.interjection.source, m.content)) return true;   // another agent's note: never shown here
   const n = simpleAutoOf(m.content);
   if (!n) return false;
   if (!n.hide) addNote(n.label).classList.add('simple-auto-line');
@@ -20583,8 +20604,9 @@ function simpleRoute(route) {
   if (route.screen === 'agents') { const a = simpleStartAgent(agents, localStorage.getItem('hub-mobile-last')); if (a) { route.screen = 'chat'; route.agent = a; } }
   simpleTopPaint();
 }
-// Simple shows hub-started turns as short ordinary messages: the chat view is 'all' here, and nothing is written to localStorage.
-if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'all' : viewWas(storage); }; }
+// Simple uses the main view: the turns the hub starts (hand-off briefs, consultations, notes) stay out of the chat as quiet run
+// lines and the busy card. Nothing is written to localStorage (the Agent work toggle is hidden here), so Advanced keeps its choice.
+if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'main' : viewWas(storage); }; }
 // A live hub-started turn: the page's "⚡ Scheduled task …" note is skipped (hidden), only Simple's muted label shows.
 if (typeof addNote === 'function') {
   const noteWas = addNote;
