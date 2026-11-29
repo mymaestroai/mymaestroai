@@ -315,6 +315,15 @@ test('local A6: the images folder replaced by a different real folder after it w
   assert.strictEqual(fs.readFileSync(path.join(r.root, 'images', 'held.png'), 'utf8'), 'OTHER', 'the other file is untouched');
 });
 
+test('local r5: an unreadable /proc entry counts only when it is the hub user\'s own (another user\'s process cannot be in the group)', { skip: typeof process.getuid !== 'function' || !fs.existsSync('/proc/self') }, () => {
+  const { _ownEntry } = require('../lib/image-gen');
+  const uid = process.getuid();
+  assert.strictEqual(_ownEntry(String(process.pid), uid), true, 'our own process is ours');
+  assert.strictEqual(_ownEntry(String(process.pid), uid + 1), false, 'a process of another user is not');
+  assert.strictEqual(_ownEntry('999999999', uid), false, 'a vanished entry is skipped');
+  assert.strictEqual(_ownEntry(String(process.pid), null), true, 'without getuid every entry counts, as before');
+});
+
 test('local A6: _groupGoneDecision: ESRCH is gone; zombies need two scans 200 ms apart; unreadable, no member seen, or any live member is not gone', () => {
   const { _groupGoneDecision } = require('../lib/image-gen');
   const esrch = () => { const e = new Error('no such process'); e.code = 'ESRCH'; throw e; };
