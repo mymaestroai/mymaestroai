@@ -58,13 +58,15 @@ function rig({ settings = {}, spend = null } = {}) {
 const lines = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
 const alive = (pid) => { try { const s = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return s.slice(s.lastIndexOf(')') + 2, s.lastIndexOf(')') + 3) !== 'Z'; } catch { return false; } };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// the path the agent gets must lead to the bytes the fake editor wrote (it copies the reference, which is PNG)
+const assertWritten = (out, expected = PNG) => assert.ok(fs.readFileSync(out.path).equals(expected), 'out.path leads to the written bytes');
 
 test('local success: png under <root>/images, markdown, provider local, the exact arguments, no key and no spend gate', async () => {
   const r = rig();
   const out = await r.call({ prompt: 'ok' });
   assert.deepStrictEqual([out.provider, out.model, out.edited], ['local', 'local', true]);
   assert.ok(out.path.startsWith(path.join(r.root, 'images') + path.sep) && out.path.endsWith('.png'));
-  assert.ok(fs.readFileSync(out.path).equals(PNG));
+  assertWritten(out);
   assert.match(out.markdown, /^!\[ok\]\(.*\.png\)$/);
   const a = lines(r.fake.log + '.lastargs');
   assert.strictEqual(a.length, 4, 'no --mask / --seed when not given');
@@ -75,6 +77,7 @@ test('local success: png under <root>/images, markdown, provider local, the exac
   assert.deepStrictEqual(r.keyCalls, [], 'no API key asked for');
   assert.match(describe(out), /^Picture edited with the picture model on this computer in [\d.]+ s/);
   const again = await r.call({ prompt: 'ok' });
+  assertWritten(again);
   assert.notStrictEqual(again.path, out.path);
   assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
 });
@@ -87,6 +90,7 @@ test('local: mask and seed are passed only when given; size other than the defau
   assert.deepStrictEqual([a[1], a[2], a[4], a[6], a[7]], ['ok', '-o', '--mask', '--seed', '7']);
   assert.strictEqual(path.basename(a[5]), 'mask.png'); assert.strictEqual(path.dirname(a[5]), path.dirname(a[3]));
   assert.ok(out.path.startsWith(path.join(r.root, 'images')));
+  assertWritten(out);
   assert.match(out.note, /size was ignored/);
   assert.doesNotMatch((await r.call()).note || '', /size was ignored/);
 });
@@ -247,12 +251,13 @@ test('local A2: links pre-made at the names in images/ are never written through
   const out = await r.call({ filename: 'pic' });
   assert.ok(!fs.existsSync(victim), 'nothing was created through the links');
   assert.strictEqual(path.basename(out.path), 'pic-3.png');
-  assert.ok(fs.readFileSync(out.path).equals(PNG));
+  assertWritten(out);
 });
 
 test('local A2: a regular reference in the folder is accepted; a swapped-in link is refused', async () => {
   const r = rig();
-  assert.strictEqual((await r.call()).provider, 'local');
+  const okOut = await r.call();
+  assert.strictEqual(okOut.provider, 'local'); assertWritten(okOut);
   const outside = path.join(r.dir, 'outside.png'); fs.writeFileSync(outside, PNG);
   const l = path.join(r.ws, 'l.png'); fs.symlinkSync(outside, l);
   await assert.rejects(r.call({ reference: l }), /not a symbolic link/);
@@ -289,19 +294,47 @@ test('local A3/A4: the images folder swapped for a link at the last moment: no p
   assert.strictEqual(fs.readFileSync(path.join(other, 'pic.png'), 'utf8'), 'UNRELATED', 'the unrelated file is untouched');
   // and normally the picture is written through the checked file
   const r2 = rig(); const out = await r2.call();
-  assert.ok(fs.readFileSync(out.path).equals(PNG));
+  assertWritten(out);
   assert.strictEqual(fs.statSync(out.path).mode & 0o777, 0o644);
 });
 
-test('local A5: the images folder swapped for a link AFTER it was opened: the picture lands in the held folder, nothing outside', async () => {
+test('local A6: the images folder swapped for a link AFTER it was opened: 409 (the returned path would not lead to the file), nothing outside', async () => {
   const r = rig(); const other = fs.mkdtempSync(path.join(os.tmpdir(), 'imgother-'));
-  const imagesDir = path.join(r.root, 'images');
   const moved = path.join(r.root, 'images-moved');
   const swap = (dir) => { fs.renameSync(dir, moved); fs.symlinkSync(other, dir); };
-  const out = await r.call({ filename: 'held', afterPin: swap });
+  await assert.rejects(r.call({ filename: 'held', afterPin: swap }), (e) => e.status === 409 && /Your images folder changed while the picture was being saved; the picture was not saved where you can find it\./.test(e.message));
   assert.deepStrictEqual(fs.readdirSync(other), [], 'nothing appears in the outside folder');
-  assert.ok(fs.readFileSync(path.join(moved, 'held.png')).equals(PNG), 'the picture is in the folder the hub opened');
-  assert.strictEqual(out.path, path.join(imagesDir, 'held.png'));
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local A6: the images folder replaced by a different real folder after it was opened: 409 (the path leads to another file)', async () => {
+  const r = rig();
+  const moved = path.join(r.root, 'images-moved');
+  const swap = (dir) => { fs.renameSync(dir, moved); fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'held.png'), 'OTHER'); };
+  await assert.rejects(r.call({ filename: 'held', afterPin: swap }), (e) => e.status === 409 && /not saved where you can find it/.test(e.message));
+  assert.strictEqual(fs.readFileSync(path.join(r.root, 'images', 'held.png'), 'utf8'), 'OTHER', 'the other file is untouched');
+});
+
+test('local A6: _groupGoneDecision: ESRCH is gone; zombies need two scans 200 ms apart; unreadable, no member seen, or any live member is not gone', () => {
+  const { _groupGoneDecision } = require('../lib/image-gen');
+  const esrch = () => { const e = new Error('no such process'); e.code = 'ESRCH'; throw e; };
+  const alivePg = () => {};   // kill(-pgid, 0) succeeds
+  // call k sees scans[k] and the clock times[k]
+  const mk = (scans, kill, times) => { let k = -1; const state = {}; return () => { k++; return _groupGoneDecision(5, { scan: () => scans[Math.min(k, scans.length - 1)], kill, now: () => times[Math.min(k, times.length - 1)] }, state); }; };
+  assert.strictEqual(mk([{ live: 3, dead: 0, unreadable: 0 }], esrch, [0])(), true, 'ESRCH: gone');
+  const z = { live: 0, dead: 2, unreadable: 0 };
+  const two = mk([z, z], alivePg, [1000, 1200]);
+  assert.strictEqual(two(), false, 'one zombie-only scan: not yet');
+  assert.strictEqual(two(), true, 'two zombie-only scans 200 ms apart: gone');
+  const tooSoon = mk([z, z], alivePg, [1000, 1050]);
+  tooSoon(); assert.strictEqual(tooSoon(), false, 'second scan too soon');
+  const withUnreadable = mk([z, { live: 0, dead: 2, unreadable: 1 }], alivePg, [1000, 1200]);
+  withUnreadable(); assert.strictEqual(withUnreadable(), false, 'zombie-only + unreadable: not gone');
+  const resets = mk([z, { live: 1, dead: 1, unreadable: 0 }, z], alivePg, [1000, 1200, 1400]);
+  resets(); resets(); assert.strictEqual(resets(), false, 'a live member in between starts the count again');
+  assert.strictEqual(mk([{ live: 0, dead: 0, unreadable: 0 }], alivePg, [0])(), false, 'no member seen while kill succeeds: not gone');
+  assert.strictEqual(mk([{ live: 1, dead: 0, unreadable: 0 }], alivePg, [0])(), false, 'a live member: not gone');
+  assert.strictEqual(mk([null], alivePg, [0])(), false, 'no /proc: not gone');
 });
 
 test('local A5: _statGroupState reads /proc stat lines (comm may hold spaces and parentheses)', () => {
