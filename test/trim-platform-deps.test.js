@@ -208,7 +208,7 @@ test('the real SDK still resolves its client the documented way (read only: the 
   if (!fs.existsSync(src)) return;
   const text = fs.readFileSync(src, 'utf8');
   assert.match(text, /glibcVersionRuntime===void 0/);
-  assert.match(text, /\?\[`\$\{fd\}-linux-\$\{r\}-musl`,`\$\{fd\}-linux-\$\{r\}`\]:\[`\$\{fd\}-linux-\$\{r\}`,`\$\{fd\}-linux-\$\{r\}-musl`\]/);
+  assert.match(text, /\?\[`\$\{([\w$]+)\}-linux-\$\{([\w$]+)\}-musl`,`\$\{\1\}-linux-\$\{\2\}`\]:\[`\$\{\1\}-linux-\$\{\2\}`,`\$\{\1\}-linux-\$\{\2\}-musl`\]/); // minified names differ per SDK version
   // the plan for the real tree is computed (never applied): it keeps the host's preferred copy
   const plan = T.planTrim(path.join(ROOT, 'node_modules'));
   if (plan.keep) assert.ok(plan.keep.endsWith(T.hostLibc() === 'musl' ? `-${process.arch}-musl` : `-${process.arch}`));
