@@ -472,6 +472,9 @@
     .teams-setup-undo, .team-undo-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
     .team-offer-slot { padding: 8px 12px 0; flex-shrink: 0; overflow-y: auto; }   /* teamOfferSlotFit (app.js) sets its max-height from the room above the box; a taller card scrolls inside */
     .team-offer-slot .question-modal { max-width: none; width: auto; max-height: none; padding: 16px; margin-bottom: 8px; }
+    /* The suggestion card's three answers sit on ONE row when they fit, each as wide as its words; they wrap when the column is narrow */
+    .team-offer-card .question-options { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+    .team-offer-card .question-option { flex: 0 1 auto; width: auto; }
     /* Too little room for the whole card (a short window): teamOfferSlotFit folds it to one line, the phone's words; a press opens it in full */
     .team-offer-fold { display: none; }
     .team-offer-slot.team-offer-folded .team-offer-card { display: none; }
@@ -784,8 +787,19 @@
     /* All Agents: 'Solo · Build team' fits when the list is about 200px or wider; below that only the whole link stays (the rule above for the Teams list hides the words at 219px: this shows them again from 200px, here, where the row has more room than its list) */
     #agent-list { container-type: inline-size; }
     @container (min-width: 200px) { #agent-list .agent-build-line .tbs-prefix { display: inline; } }
-    .build-team-link { display: inline; padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+    /* "Build team" is its own small control (a pill), apart from the row: the row around it opens the chat, only the pill starts a build (and asks first: app.js buildTeamAsk) */
+    .build-team-link { display: inline-flex; align-items: center; vertical-align: middle; box-sizing: border-box; min-height: 22px; padding: 2px 8px; margin-left: 4px; border: 1px solid var(--accent); border-radius: 10px; background: none; font: inherit; line-height: 1.2; color: var(--accent); text-decoration: none; cursor: pointer; }
+    .build-team-link:hover:not(.is-building) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
     .build-team-link.is-building, .build-team-btn.is-building { color: var(--text-dim); text-decoration: none; cursor: default; }
+    .build-team-link.is-building { border-color: var(--border-strong); }
+    /* The Build team question (app.js buildTeamAsk): a small modal in the page's dialog look */
+    .bt-ask { margin: auto; inset: 0; padding: 18px; width: min(360px, calc(100vw - 32px)); box-sizing: border-box; border: 1px solid var(--dialog-border); border-radius: 12px; background: var(--dialog-bg); color: var(--dialog-text); }
+    .bt-ask::backdrop { background: var(--overlay-bg-dim); }
+    .bt-ask .bt-ask-text { margin: 0 0 14px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+    .bt-ask .bt-ask-btns { display: flex; gap: 8px; justify-content: flex-end; }
+    .bt-ask .bt-ask-btns button { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 8px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); }
+    .bt-ask .bt-ask-btns .bt-ask-yes { border-color: var(--accent); background: var(--accent); color: var(--on-color-text); font-weight: 600; }
+    .bt-ask .bt-ask-btns button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .build-team-btn { align-self: flex-start; margin-top: 4px; padding: 3px 10px; border: 1px solid var(--accent); border-radius: 6px; background: transparent; color: var(--accent); font: inherit; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
     .build-team-btn:hover:not(:disabled) { background: var(--accent); color: var(--on-color-text); }
     .build-team-btn:disabled { border-color: var(--border-strong); opacity: 0.7; cursor: default; }

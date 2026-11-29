@@ -25,6 +25,8 @@ function fnSrc(name) {
   throw new Error('unbalanced');
 }
 const hubEscLine = app.split('\n').find((l) => l.trim().startsWith('const hubEsc = '));
+const { fakeAskDialog } = require('./helpers/fake-ask-dialog.js');
+const btAskDialogFake = (ctx) => fakeAskDialog({ auto: ctx.btAuto });   // the Build team question; ctx.btAuto answers it at once
 
 // ---- the fake page
 function fakeEl(over) {
@@ -67,10 +69,12 @@ function world({ stored, storageThrows, simple, member } = {}) {
       if (m) return tabs.find((t) => t.dataset.tab === m[1]) || null;
       throw new Error('unexpected selector ' + sel);
     },
-    docListeners: [], createElement: () => menuEl(), addEventListener(t, f, c) { document.docListeners.push([t, f, c]); }, removeEventListener(t, f) { document.docListeners = document.docListeners.filter((x) => x[1] !== f); },
+    docListeners: [], createElement: (tag) => (tag === 'dialog' ? (ctx.btDialog = btAskDialogFake(ctx)) : menuEl()), addEventListener(t, f, c) { document.docListeners.push([t, f, c]); }, removeEventListener(t, f) { document.docListeners = document.docListeners.filter((x) => x[1] !== f); },
+    activeElement: null,
     getElementById(id) {
       if (id === 'teams-list') return list;
       if (id === 'teams-panel') return panels[1];
+      if (id === 'build-team-ask') return ctx.btDialog || null;   // the Build team question (buildTeamAsk), once made
       return null;
     },
   };
@@ -111,7 +115,7 @@ function world({ stored, storageThrows, simple, member } = {}) {
     "const optimizeTeamPending = new Set();",
     fnSrc('teamBuilding'), fnSrc('agentCanBuildTeam'), fnSrc('teamReviewing'), fnSrc('agentCanOptimizeTeam'), fnSrc('agentRowNameAttrs'),
     'async ' + fnSrc('optimizeTeamStart'), fnSrc('buildTeamCtlHtml'), fnSrc('buildLineHtml'),
-    fnSrc('paintBuildControls'), 'async ' + fnSrc('buildTeamStart'), fnSrc('agentButton'),
+    fnSrc('paintBuildControls'), 'let buildTeamAskOpen = false;', fnSrc('buildTeamAskDialog'), fnSrc('buildTeamAsk'), 'async ' + fnSrc('buildTeamStart'), fnSrc('agentButton'),
     fnSrc('questionChecklistOf'), fnSrc('questionChecklistHtml'), fnSrc('questionCheckedIds'), fnSrc('askResponseBody'),
     fnSrc('teamsPillText'), fnSrc('teamsPillLabel'), fnSrc('teamsPillHtml'), fnSrc('teamsRowHtml'), fnSrc('teamsBlockHtml'), fnSrc('teamsSubtreeHtml'), fnSrc('renderTeams'), fnSrc('teamsRepaintSoon'),
     // Set up teams (renderTeams, setupTabs and teamsClick call these): the harness carries them so the pinned Teams tests keep running as before.
@@ -119,7 +123,7 @@ function world({ stored, storageThrows, simple, member } = {}) {
     fnSrc('agentWorksAlone'), fnSrc('teamSetupLeadDisplay'), fnSrc('teamSetupBusy'), fnSrc('teamSetupLines'), fnSrc('teamSetupDate'), fnSrc('teamSetupLineHtml'), fnSrc('teamSetupApply'),
     'async ' + fnSrc('teamSetupLoad'), fnSrc('teamSetupLoadSoon'), fnSrc('teamSetupPaint'), fnSrc('teamSetupOfferHtml'), fnSrc('teamSetupUndoRows'), fnSrc('teamSetupChatPaint'),
     'async ' + fnSrc('teamSetupStart'), 'async ' + fnSrc('teamSetupUndo'), 'function setAgentLive() {} function loadAgents() { return Promise.resolve(); }',
-    'this.api = { setupTabs, sidebarViewSet, sidebarTabsApply, renderTeams, teamsClick, teamsRepaintSoon, teamsOpenToggle, agentRowNameAttrs, buildLineHtml, agentButton, buildTeamStart, optimizeTeamStart, paintBuildControls, questionChecklistOf, questionChecklistHtml, askResponseBody };'].join('\n');
+    'this.api = { setupTabs, sidebarViewSet, sidebarTabsApply, renderTeams, teamsClick, teamsRepaintSoon, teamsOpenToggle, agentRowNameAttrs, buildLineHtml, agentButton, buildTeamStart, buildTeamAsk, optimizeTeamStart, paintBuildControls, questionChecklistOf, questionChecklistHtml, askResponseBody };'].join('\n');
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(src, ctx);
@@ -665,6 +669,7 @@ test('Building…: any status entry with buildingTeamFor === name disables the B
 });
 test('buildTeamStart: 202 opens the lead\'s chat with its model; an error alerts the server\'s text; a second click while building does nothing', async () => {
   const w = world();
+  w.ctx.btAuto = 'yes';   // changed (Build team asks first, buildTeamAsk): the question is answered "Build team"; what it guards is tested below
   w.ctx.AGENTS = [MAIN('solo'), MAIN('lead', { model: 'x/lead-model' })];
   const calls = [];
   w.ctx.fetch = async (url, o) => { calls.push([url, o.method]); return { status: 202, ok: true, json: async () => ({ ok: true, lead: 'lead', turnId: 't1' }) }; };
@@ -679,6 +684,103 @@ test('buildTeamStart: 202 opens the lead\'s chat with its model; an error alerts
   let n = 0; w.ctx.fetch = async () => { n++; return { ok: false }; };
   await w.api.buildTeamStart('solo');
   assert.strictEqual(n, 0, 'disabled while building');
+  assert.strictEqual(w.ctx.btDialog.opens, 2, 'no question while that agent is already building');
+});
+
+// ── Build team asks once before it starts a turn (the mis-click guard) ──
+const flushAsk = () => new Promise((r) => setImmediate(r));
+function askWorld() {
+  const w = world();
+  w.ctx.AGENTS = [MAIN('solo', { display: 'Solo Sam' }), MAIN('lead', { model: 'x/lead-model' })];
+  w.calls = [];
+  w.ctx.fetch = async (url, o) => { w.calls.push([url, o.method]); return { status: 202, ok: true, json: async () => ({ ok: true, lead: 'lead' }) }; };
+  return w;
+}
+test('Build team (desktop) asks first: the words, both buttons, a modal <dialog> made once; focus on Cancel', async () => {
+  const w = askWorld();
+  const p = w.api.buildTeamStart('solo');
+  await flushAsk();
+  const d = w.ctx.btDialog;
+  assert.ok(d && d.open && d.opens === 1, 'a modal dialog is open');
+  assert.strictEqual(d.text(), 'Build a team for Solo Sam? Your lead agent will propose one for you to approve. It counts as one message to your lead agent.');
+  assert.match(d.innerHTML, /<button type="button" class="bt-ask-no" data-bt-ask="no">Cancel<\/button><button type="button" class="bt-ask-yes" data-bt-ask="yes">Build team<\/button>/);
+  assert.strictEqual(d.focusedOn, 'no', 'focus starts on Cancel');
+  assert.deepStrictEqual(w.calls, [], 'nothing is sent while it asks');
+  d.press('yes');
+  await p;
+  assert.deepStrictEqual(w.calls, [['/api/agents/solo/build-team', 'POST']], 'Build team: one POST');
+  assert.ok(!d.open);
+  w.ctx.AGENTS = [MAIN('solo'), MAIN('lead')];
+  const p2 = w.api.buildTeamStart('solo');
+  await flushAsk();
+  assert.strictEqual(w.ctx.btDialog, d, 'the same dialog, reused');
+  assert.strictEqual(d.text(), 'Build a team for Solo? Your lead agent will propose one for you to approve. It counts as one message to your lead agent.', 'no display: the capitalised name, as the page shows it');
+  d.press('no'); await p2;
+  assert.ok(!app.includes('window.confirm(\'Build') && !/confirm\(`Build a team/.test(app), 'not window.confirm');
+});
+test('Build team (desktop): Cancel, Escape and a click outside send nothing and change nothing; focus goes back to the pressed control', async () => {
+  for (const how of ['no', 'escape', 'outside']) {
+    const w = askWorld();
+    const pressed = { focused: 0, focus() { this.focused++; } };
+    const ev = { currentTarget: pressed, stopPropagation() {}, preventDefault() {} };
+    const p = w.api.buildTeamStart('solo', ev);
+    await flushAsk();
+    w.ctx.btDialog.press(how);
+    assert.strictEqual(await p, false, how);
+    assert.deepStrictEqual(w.calls, [], how + ': no fetch');
+    assert.ok(!w.ctx.btDialog.open, how + ': closed');
+    assert.strictEqual(pressed.focused, 1, how + ': focus back on the control');
+    assert.deepStrictEqual(w.started, [], how + ': no chat opened');
+    // nothing marked: the next press asks again and can start
+    const p2 = w.api.buildTeamStart('solo');
+    await flushAsk();
+    assert.strictEqual(w.ctx.btDialog.opens, 2, how + ': asks again');
+    w.ctx.btDialog.press('yes'); await p2;
+    assert.strictEqual(w.calls.length, 1, how + ': then one POST');
+  }
+});
+test('Build team (desktop): a second press while the question is open opens no second one and sends nothing', async () => {
+  const w = askWorld();
+  const p1 = w.api.buildTeamStart('solo');
+  await flushAsk();
+  const p2 = w.api.buildTeamStart('solo');
+  assert.strictEqual(await p2, false, 'the second press does nothing');
+  assert.strictEqual(w.ctx.btDialog.opens, 1, 'one question');
+  w.ctx.btDialog.press('yes'); await p1;
+  assert.deepStrictEqual(w.calls, [['/api/agents/solo/build-team', 'POST']], 'one POST');
+});
+test('Build team (desktop): the agent card\'s row goes through window.buildTeamStart and asks once', async () => {
+  const w = askWorld();
+  w.ctx.buildTeamStart = w.api.buildTeamStart;   // app.js: window.buildTeamStart = buildTeamStart
+  assert.match(app, /window\.buildTeamStart = buildTeamStart;/);
+  const basics = require(path.join(ROOT, 'lib', 'ui-agent-card-basics.js'));
+  const saved = basics.ROWS['OPT-0138'].save({ name: 'solo' }, true, { win: w.ctx, name: 'solo', agents: w.ctx.AGENTS });
+  await flushAsk();
+  assert.strictEqual(w.ctx.btDialog.opens, 1, 'the card asks through the page: one question');
+  w.ctx.btDialog.press('yes');
+  assert.deepStrictEqual(await saved, { ok: true });
+  assert.deepStrictEqual(w.calls, [['/api/agents/solo/build-team', 'POST']]);
+  assert.strictEqual(w.ctx.btDialog.opens, 1, 'asked once');
+});
+test('desktop: Build team is a pill of its own (22px, border, no underline, a few px from "Solo ·"); its press stops at the pill', async () => {
+  const rule = html.match(/\n\s*\.build-team-link \{([^}]*)\}/)[1];
+  for (const re of [/display: inline-flex/, /min-height: 22px/, /padding: 2px 8px/, /border: 1px solid var\(--accent\)/, /border-radius: 10px/, /text-decoration: none/, /margin-left: 4px/]) assert.match(rule, re);
+  assert.doesNotMatch(rule, /underline/);
+  // the pill's own handlers: the row's click never sees the press (it opens the chat only when the press is outside the pill)
+  const w = askWorld();
+  const span = buildTeamCtlHtmlOf(w, 'solo');
+  assert.match(span, /onclick="buildTeamStart\('solo', event\)"/);
+  let stopped = 0;
+  const p = w.api.buildTeamStart('solo', { currentTarget: null, stopPropagation() { stopped++; }, preventDefault() {} });
+  assert.strictEqual(stopped, 1, 'stopped before anything else');
+  await flushAsk(); w.ctx.btDialog.press('no'); await p;
+});
+const buildTeamCtlHtmlOf = (w, name) => w.api.buildLineHtml(w.ctx.AGENTS.find((a) => a.name === name));
+test('index.html: the question uses the page\'s dialog look (theme variables only)', () => {
+  const css = html.split('\n').filter((l) => /\.bt-ask/.test(l)).join('\n');
+  assert.match(css, /\.bt-ask \{[^}]*background: var\(--dialog-bg\)/);
+  assert.match(css, /\.bt-ask::backdrop \{ background: var\(--overlay-bg-dim\); \}/);
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, 'no colour literals');
 });
 // removed (P4-2): 'the shared menu: right-click path opens it, Escape closes it, ...' pinned the ⋯ menu; its Settings item is now Enter on the row's name (tested above), Build team / Optimize team are card rows (ui-agent-card-basics tests).
 test('app.js wiring: status copy points carry buildingTeamFor, Simple and CSS pins', () => {

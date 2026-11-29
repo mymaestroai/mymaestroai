@@ -69,7 +69,8 @@ for (const kind of ['build_team', 'team_setup']) {
     assert.equal(items.length, 1);
     assert.equal(items[0].type, 'card');
     assert.deepStrictEqual(items[0].open, [1]);
-    assert.equal(items[0].firstLine, 'Follow the playbook');
+    // 2026-11-28: the card says what it is once (its label); the hub's own prompt is never its one line (it showed after a reload)
+    assert.equal(items[0].firstLine, '');
     // another hub turn's reply stays folded
     const other = autoGroupHistory([{ role: 'user', content: 'x', origin: { kind: 'task' } }, { role: 'assistant', content: 'y' }]);
     assert.deepStrictEqual(other[0].open, []);

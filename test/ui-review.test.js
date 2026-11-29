@@ -601,3 +601,18 @@ test('phone red banner: a Health item with the restart fix shows a Restart your 
   assert.ok(m.includes("if (rs) rs.addEventListener('click', () => confirmRestart());"));
   assert.ok(m.includes("const act = bar.querySelector('button.rvb-fix:not(.rvb-restart)');"), 'the api fix handler never takes the restart button');
 });
+
+// Build team polish 3a: a Health item's detail was cut to its first sentence, so health-held-messages lost "If they are still waiting
+// after that, restart the computer." Health rows (and health-* rows the checklist forwards) now show the whole detail; other kinds keep one line.
+test('3a: a Health item shows its whole detail (health-held-messages keeps its second and third sentences); other kinds keep the first sentence', () => {
+  const HELD = 'Your Maestro has not been able to send them for a day. Press Restart your Maestro. If they are still waiting after that, restart the computer.';
+  const r = R.build({ health: { items: [item('health-held-messages', 'warn', { detail: HELD, action: 'restart' }), item('health-disk', 'critical', { detail: 'The disk is  full.  Free some space.' })] },
+    security: { items: [item('modes', 'warn')] }, readiness: { items: [item('search', 'warn')] }, now: NOW });
+  assert.strictEqual(r.problems.find((p) => p.id === 'health:health-held-messages').text, HELD);
+  assert.strictEqual(r.problems.find((p) => p.id === 'health:health-disk').text, 'The disk is full. Free some space.', 'whitespace still tidied');
+  assert.strictEqual(r.problems.find((p) => p.id === 'sec:modes').text, 'Detail of modes.', 'a security item: first sentence as before');
+  assert.strictEqual(r.problems.find((p) => p.id === 'ready:search').text, 'Detail of search.', 'a checklist item: first sentence as before');
+  // the checklist forwarding the same Health item: whichever row survives the dedupe says it all
+  const fwd = R.build({ readiness: { items: [item('health-held-messages', 'critical', { detail: HELD })] }, now: NOW });
+  assert.strictEqual(fwd.problems.find((p) => p.id === 'ready:health-held-messages').text, HELD);
+});

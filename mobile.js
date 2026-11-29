@@ -3095,8 +3095,61 @@ async function optimizeTeamStart(name) {
     optimizeTeamPending.delete(name);
   }
 }
+// Ask once before a Build team turn starts (a mis-click on the small link must not start a turn). Every start (All Agents and Teams rows,
+// Simple Teams rows, the agent card's row via window.buildTeamStart) goes through buildTeamStart, so the question lives there, once. One small
+// modal <dialog> made once and reused, in the page's dialog look (as #restart-confirm). Escape, Cancel or a tap outside = no turn. Focus starts on
+// Cancel and goes back to the pressed control after Cancel. A second press while it is open opens no second one (that press resolves false).
+let buildTeamAskOpen = false;
+function buildTeamAskDialog() {
+  if (typeof document === 'undefined' || !document.getElementById) return null;
+  let d = document.getElementById('build-team-ask');
+  if (d) return d;
+  if (!document.createElement || !document.body) return null;
+  d = document.createElement('dialog');
+  if (!d || typeof d.showModal !== 'function') return null;
+  d.id = 'build-team-ask';
+  d.setAttribute('aria-labelledby', 'build-team-ask-text');
+  d.innerHTML = '<p id="build-team-ask-text"></p><div class="btns"><button type="button" id="build-team-ask-no">Cancel</button><button type="button" id="build-team-ask-yes" class="go accent">Build team</button></div>';
+  d.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('#build-team-ask-no, #build-team-ask-yes') : null;
+    if (b) { if (d._btAnswer) d._btAnswer(b.id === 'build-team-ask-yes'); return; }
+    if (e.target !== d || !d.getBoundingClientRect) return;
+    const r = d.getBoundingClientRect();   // a tap on the backdrop targets the dialog itself, outside its box
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { if (d._btAnswer) d._btAnswer(false); }
+  });
+  d.addEventListener('cancel', (e) => { if (e.preventDefault) e.preventDefault(); if (d._btAnswer) d._btAnswer(false); });   // Escape
+  d.addEventListener('close', () => { if (d._btAnswer) d._btAnswer(false); });
+  document.body.appendChild(d);
+  return d;
+}
+function buildTeamAsk(name, back) {
+  if (buildTeamAskOpen) return Promise.resolve(false);
+  const d = buildTeamAskDialog();
+  if (!d) return Promise.resolve(false);   // no dialog on this page: no turn without the question
+  if (!back) back = document.activeElement;
+  buildTeamAskOpen = true;
+  const text = d.querySelector('#build-team-ask-text');
+  // What happens and what it costs, in the owner's words: the lead proposes, the owner approves, one message to the lead
+  let lead = '';
+  try { lead = typeof teamSetupLeadDisplay === 'function' ? String(teamSetupLeadDisplay() || '') : ''; } catch { lead = ''; }
+  if (lead === 'Your lead') lead = '';   // the helper's no-name fallback: the sentence uses its own words instead
+  if (text) text.textContent = `Build a team for ${displayName(name)}? ${lead || 'Your lead agent'} will propose one for you to approve. It counts as one message to ${lead || 'your lead agent'}.`;
+  return new Promise((resolve) => {
+    d._btAnswer = (yes) => {
+      d._btAnswer = null; buildTeamAskOpen = false;
+      if (d.open) d.close();
+      if (!yes && back && typeof back.focus === 'function' && back.isConnected !== false) { try { back.focus(); } catch { /* gone */ } }
+      resolve(!!yes);
+    };
+    try { if (!d.open) d.showModal(); } catch { d._btAnswer(false); return; }   // a dialog that will not open: no turn, and the next press can ask again
+    const no = d.querySelector('#build-team-ask-no');
+    if (no && no.focus) no.focus();
+  });
+}
 async function buildTeamStart(name) {
-  if (!name || buildingTeam(name) || buildTeamPending.has(name)) return;
+  if (!name || buildingTeam(name) || buildTeamPending.has(name)) return false;
+  if (!(await buildTeamAsk(name))) return false;
+  if (buildingTeam(name) || buildTeamPending.has(name)) return false;   // it started elsewhere while the question was open
   buildTeamPending.add(name);
   paintStatus();
   try {
@@ -3155,7 +3208,9 @@ function teamSetupOfferHtml() {
     return `<div class="question team-offer-card team-offer-collapsed" role="group" aria-label="${lead} has a suggestion"><button type="button" class="team-offer-expand" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button></div>`;
   }
   const btn = (choice, label) => `<button type="button" class="opt" data-team-offer="${choice}"><strong>${label}</strong></button>`;
-  return `<div class="question team-offer-card" role="group" aria-label="${lead} has a suggestion"><div class="qh"><b>${lead} has a suggestion</b></div>` +
+  // Tight mode, opened from its one line: the title is the control that folds it again, and it says the card is open (aria-expanded="true")
+  const head = composerTight ? `<button type="button" class="team-offer-head" data-team-offer-expand aria-expanded="true"><b>${lead} has a suggestion</b></button>` : `<b>${lead} has a suggestion</b>`;
+  return `<div class="question team-offer-card" role="group" aria-label="${lead} has a suggestion"><div class="qh">${head}</div>` +
     `<div class="qt">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</div>` +
     `${btn('show', 'Show me the proposal')}${btn('not_now', 'Not now')}${btn('never', "Don't ask again")}</div>`;
 }
@@ -3343,7 +3398,7 @@ function teamSetupWire() {
   slot.addEventListener('click', (e) => {
     const t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
-    if (t.closest('[data-team-offer-expand]')) { e.preventDefault(); teamOfferOpen = true; teamSetupSlotPaint(); return; }
+    if (t.closest('[data-team-offer-expand]')) { e.preventDefault(); teamOfferOpen = !teamOfferOpen; teamSetupSlotPaint(); return; }   // the line opens it; the open card's title folds it again
     const ans = t.closest('[data-team-offer]');
     if (ans) { e.preventDefault(); teamSetupAnswer(ans.dataset.teamOffer); return; }
     if (t.closest('[data-team-undo-dismiss]')) { e.preventDefault(); teamSetupDismiss(); return; }
@@ -4119,6 +4174,9 @@ function autoInfoOf(entry) {
       }
       return { kind, from, label, noFrom: true, note };
     }
+    // Build Team, Set up teams and Optimize team say what they are once too: the label, no one line (never the label again, never
+    // the hub's prompt: "Follow TEAM-PLAYBOOK.md…") and no "from …" line above the replies shown open under the card.
+    if (autoOwnOrigin(o)) return { kind, from, label, noFrom: true, note: '' };
     return { kind, from, label, ...(tidy ? { tidy: true } : {}) };
   }
   const text = typeof entry.content === 'string' ? entry.content.trimStart() : '';
@@ -4181,8 +4239,8 @@ function autoSummaryOf(cards) {
 function autoCardLine(history, indexes, kindsInfoLabel) {
   const isAsst = (i) => history[i].role === 'assistant';
   const asst = indexes.filter(isAsst);
-  const own = indexes.some((i) => autoOwnOrigin(history[i].origin));
-  const pick = own ? undefined : [...asst].reverse().find((i) => !history[i].for_owner);   // a reply shown open below the card is not repeated in it
+  if (indexes.some((i) => autoOwnOrigin(history[i].origin))) return '';   // a person-pressed team turn: never the hub's prompt, never the label again
+  const pick = [...asst].reverse().find((i) => !history[i].for_owner);   // a reply shown open below the card is not repeated in it
   if (pick !== undefined) return autoFirstLine(history[pick].content);
   for (const i of [...indexes].reverse()) {
     if (isAsst(i)) continue;
@@ -8503,6 +8561,8 @@ function copyWholeChat() {
 
 function renderEntry(m, time = '') {
   if (m.role === 'hidden_run') { renderRunLine(m); return; }   // a run of hub-started turns: one quiet line, not a message
+  // Build Team, Set up teams, Optimize team: the hub's own prompt ("Follow TEAM-PLAYBOOK.md…") is never the person's bubble in the main view
+  if (m.role === 'user' && m.origin && (m.origin.kind === 'build_team' || m.origin.kind === 'team_setup' || m.origin.kind === 'optimize_team') && viewNow() === 'main') return;   // nothing at all: it sits inside its card, whose head already says what it is (no second title)
   if (m.archived === true) { renderArchived(m, time); return; }
   if (m.role === 'user') {
     if (typeof simpleHubEntry === 'function' && simpleHubEntry(m, time)) return;   // Simple: a hub-started prompt is a muted line (or hidden)
@@ -16312,7 +16372,9 @@ function onTurnStart(ev) {
     const paint = () => {
       if (typeof ev.message === 'string' && !dup) {
         if (!card) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);
-        setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with
+        // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
+        const ownMain = typeof viewNow === 'function' && viewNow() === 'main' && !!ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team');
+        if (!ownMain) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with
       }
       try { window.FeatureCard && FeatureCard.messageArrived($('messages')); } catch { /* cosmetic */ }   // a live hub-started turn: its reply bubble is about to land
       return addAssistantBubble('…');

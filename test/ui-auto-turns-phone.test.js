@@ -164,7 +164,7 @@ test('CSS: kind colours, left border, stack, from line', () => {
 });
 
 test('the service worker is bumped so open phones load this page', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v150'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v151'/);
 });
 
 test('samePrompt and promptRecent: clipped prompts match by start; stale or undated cards are not adopted', () => {
