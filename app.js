@@ -25164,14 +25164,19 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const btn = top && top.querySelector(full ? '.rsn-full-newest' : '.rs-newest');
       if (btn) btn.hidden = !(top.classList.contains('live') && !rsnFollowing(b) && !rsnAtEnd(b));
     }
-    function rsnGoEnd(b) { b.dataset.follow = '1'; rsnPut(b, b.scrollHeight); rsnNewestSync(b); }
+    function rsnGoEnd(b) {
+      const btn = document.activeElement;   // the Newest button hides itself: keep focus in the view (on the text)
+      b.dataset.follow = '1'; rsnPut(b, b.scrollHeight); rsnNewestSync(b);
+      if (btn && btn.hidden && typeof b.focus === 'function') b.focus({ preventScroll: true });
+    }
     function rsnOnScroll(e) {
       const b = e && e.target;
       if (!b || !b.classList || !(b.classList.contains('rs-body') || b.classList.contains('rsn-full-body'))) return;
       const own = b._rsnOwn != null && Math.abs(b.scrollTop - b._rsnOwn) < 1;
       b._rsnOwn = null;
       if (!own) {
-        const up = b._rsnLast != null && b.scrollTop < b._rsnLast - 0.5;
+        const pinned = b.scrollTop >= b.scrollHeight - b.clientHeight - 1;   // at the very end: a clamp (a taller body) or a bounce, not the reader
+        const up = !pinned && b._rsnLast != null && b.scrollTop < b._rsnLast - 0.5;
         if (up) b.dataset.follow = '0';          // the reader scrolled up
         else if (rsnAtEnd(b)) b.dataset.follow = '1';   // and back to the bottom
         else if (b._rsnLast == null) b.dataset.follow = '0';
