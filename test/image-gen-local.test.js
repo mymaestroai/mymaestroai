@@ -278,11 +278,17 @@ test('local A3: an instruction starting with a dash is refused before anything r
   assert.strictEqual((await r.call({ prompt: 'a - b' })).provider, 'local');
 });
 
-test('local A3: the images folder swapped for a link at the last moment: the picture is taken back and 409 is said', async () => {
+test('local A3/A4: the images folder swapped for a link at the last moment: no picture bytes stay outside, nothing outside is deleted, 409 is said', async () => {
   const r = rig(); const other = fs.mkdtempSync(path.join(os.tmpdir(), 'imgother-'));
+  // an unrelated file already lives where the link points to, under the name the picture would first try
+  fs.writeFileSync(path.join(other, 'pic.png'), 'UNRELATED');
   const swap = (dir) => { fs.rmSync(dir, { recursive: true, force: true }); fs.symlinkSync(other, dir); };
-  await assert.rejects(r.call({ beforeSave: swap }), (e) => e.status === 409 && /images folder changed while the picture was being saved; the picture was not saved\./.test(e.message));
-  assert.deepStrictEqual(fs.readdirSync(other), [], 'nothing left outside');
+  await assert.rejects(r.call({ filename: 'pic', beforeSave: swap }), (e) => e.status === 409 && /images folder changed while the picture was being saved; the picture was not saved\./.test(e.message));
+  assert.strictEqual(fs.readFileSync(path.join(other, 'pic.png'), 'utf8'), 'UNRELATED', 'the unrelated file is untouched');
+  for (const f of fs.readdirSync(other)) {
+    const b = fs.readFileSync(path.join(other, f));
+    assert.ok(b.length === 0 || b.toString() === 'UNRELATED', `${f} keeps no picture bytes`);
+  }
   // and normally the picture is written through the checked file
   const r2 = rig(); const out = await r2.call();
   assert.ok(fs.readFileSync(out.path).equals(PNG));
@@ -332,19 +338,45 @@ test('local A3: imageLocalMembers turned off while a member call waits gives 403
   assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
 });
 
-test('local A3: imageEditProvider local falls back when local is not set up or a member has no access; an explicit local still errors', async () => {
+test('local A4: imageEditProvider local never falls back to a cloud service: plain local errors plus a hint, no fetch, no key lookup', async () => {
   const r = rig({ settings: { imageEditProvider: 'local', imageProvider: 'openai' } });
-  // not set up -> imageProvider (openai, which has no key here)
+  const hint = / To use a cloud service for this picture instead, pass provider google or openai\.$/;
   r.st.imageLocalCommand = '';
-  await assert.rejects(r.call({ provider: undefined }), /No OpenAI API key/);
-  await assert.rejects(r.call({ provider: 'local' }), (e) => e.status === 503 && /No picture model is set up/.test(e.message));
+  await assert.rejects(r.call({ provider: undefined }), (e) => e.status === 503 && /No picture model is set up/.test(e.message) && hint.test(e.message));
+  // an explicit local gets the plain error without the hint
+  await assert.rejects(r.call({ provider: 'local' }), (e) => e.status === 503 && /No picture model is set up/.test(e.message) && !/cloud service/.test(e.message));
   // member without access
   r.st.imageLocalCommand = r.fake.file;
-  await assert.rejects(r.call({ provider: undefined, memberOwned: true }), /No OpenAI API key/);
-  await assert.rejects(r.call({ provider: 'local', memberOwned: true }), (e) => e.status === 403);
+  await assert.rejects(r.call({ provider: undefined, memberOwned: true }), (e) => e.status === 403 && /not open to members/.test(e.message) && hint.test(e.message));
+  await assert.rejects(r.call({ provider: 'local', memberOwned: true }), (e) => e.status === 403 && !/cloud service/.test(e.message));
+  assert.deepStrictEqual(r.keyCalls, [], 'no cloud key was even looked up (so no fetch could be made)');
   // usable again -> local
   assert.strictEqual((await r.call({ provider: undefined })).provider, 'local');
-  // no imageProvider at all -> google
+  // no imageProvider at all: still local, not google
   delete r.st.imageProvider; r.st.imageLocalCommand = '';
-  await assert.rejects(r.call({ provider: undefined }), /No Google \(Gemini\) API key/);
+  await assert.rejects(r.call({ provider: undefined }), (e) => /No picture model is set up/.test(e.message) && hint.test(e.message));
+  assert.deepStrictEqual(r.keyCalls, []);
+});
+
+test('local A4: a stopped program that is still alive keeps the queue closed until its group is gone; the slot is released once', async () => {
+  const r = rig(); const logs = [];
+  let gone = false;
+  const groupGoneCheck = () => gone;   // simulates "still alive" (a real child ignoring TERM and KILL cannot be made)
+  const a = r.call({ prompt: 'sleep', localTimeoutMs: 300, localKillAfterMs: 100, localGraceMs: 300, groupGoneCheck, log: (l) => logs.push(l) });
+  await assert.rejects(a, (e) => e.status === 504 && /may still be running; the next picture waits/.test(e.message));   // the caller is answered at once
+  assert.deepStrictEqual(localQueueState(), { running: true, waiting: 0 });
+  const b = r.call({ prompt: 'ok', groupGoneCheck, log: (l) => logs.push(l) });
+  let bDone = false; b.then(() => { bDone = true; }, () => { bDone = true; });
+  await sleep(1600);   // more than one 1 s poll
+  assert.strictEqual(bDone, false, 'the queued call has not started');
+  assert.deepStrictEqual(localQueueState(), { running: true, waiting: 1 });
+  assert.strictEqual(lines(r.fake.log + '.times').filter(l => l.startsWith('start')).length, 1, 'the program ran only once so far');
+  gone = true;
+  const keepAlive = setInterval(() => {}, 100);   // the hub's release poll is unref'd; a test has nothing else keeping node running
+  const rb = await b; clearInterval(keepAlive);
+  assert.strictEqual(rb.provider, 'local');
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+  assert.strictEqual(logs.filter(l => /is gone; the picture queue is open again/.test(l)).length, 1, 'one line when released');
+  await sleep(1200);
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 }, 'released once, not again');
 });
