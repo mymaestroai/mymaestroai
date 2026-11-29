@@ -22352,7 +22352,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceAgentDefaultsOf(agent) { const a = voiceAgentRecord(agent); return a && a.voiceDefaults && typeof a.voiceDefaults === 'object' ? a.voiceDefaults : null; }
     function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent)); }
     function voiceCallAgent() { const c = voiceCallS.chatId && chats[voiceCallS.chatId]; return c && c.agent ? c.agent : ''; }
-    function voiceSpeedFor(agent) { const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v); }
+    // Narrate's own rate (1.25-2) holds only for the playback it started: any other playback raises voicePlay.token and ends it.
+    let voiceNarrateRate = { token: -1, rate: 0 };
+    function voiceSpeedFor(agent) {
+      try { if (voiceNarrateRate.rate && voicePlay.token === voiceNarrateRate.token) return voiceNarrateRate.rate; } catch { /* voicePlay not set up yet */ }
+      const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v);
+    }
     // "Following <agent>'s default: <value>" under a control while the agent's default is the one in force for that key.
     function voiceFollowLine(agent, key) {
       const d = voiceAgentDefaultsOf(agent);
@@ -22841,6 +22846,97 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const el = document.getElementById(msgId);
       voiceSpeakText(chat.agent, text, el ? el.querySelector(':scope > .msg-speak') : null);
     }
+
+    // Narrate: the reasoning card's button reads the reasoning aloud while it streams (lib/ui-reason-narrate.js decides what
+    // to say and when; speech goes through voiceSpeakText above, so the agent's own voice engine setting applies).
+    // narrateFeed is called on every reasoning change (rsnSchedule), narratePaint by paintReasoning.
+    let narrator = null;
+    function narrateChatOf(msgId) {
+      const el = msgId && document.getElementById(msgId);
+      const holder = el && el.closest('[id^="messages-"]');
+      return holder ? holder.id.slice('messages-'.length) : null;
+    }
+    function narrateNotReady() {
+      if (voiceReady() || voiceDeviceFallback()) return null;
+      const admin = isHubAdmin(), k = voiceKind();
+      if (k === 'off' || k === '') return admin ? 'Voice is off, so the reasoning cannot be read aloud.' : `Voice is off on this Maestro, so the reasoning cannot be read aloud. Ask ${voiceAdminName()} to turn it on.`;
+      return voiceSettingsLine(voiceStatus, admin) || 'Voice is not ready yet, so the reasoning cannot be read aloud.';
+    }
+    function narrateGet() {
+      if (narrator || typeof ReasonNarrate === 'undefined') return narrator;
+      const me = window.hubMe && window.hubMe.user;
+      narrator = ReasonNarrate.createNarrator({
+        speak: (agent, text, { speed, pre } = {}) => {
+          const out = {};
+          const p = voiceSpeakText(agent, null, null, { sentences: [text], pre, out });   // its first step (voiceStopPlayback) raises the token at once
+          voiceNarrateRate = { token: voicePlay.token, rate: speed || 0 };   // every request and utterance of this playback uses Narrate's rate (voiceSpeedFor)
+          return p.then(() => out.played === true, () => false);
+        },
+        prefetch: (agent, text) => (voiceReady() ? voiceFetchTts(agent, voiceSpeechText(text), undefined) : null),   // called while that sentence plays: the same rate
+        stopPlayback: () => voiceStopPlayback(),
+        clean: (raw) => voiceSpeechText(raw),
+        notReady: narrateNotReady,
+        inCall: () => !!voiceCallS.call,
+        isWatched: (msgId, chatId) => !!chatId && chatId === activeChat && !!document.getElementById(msgId),
+        agentOf: (chatId) => (chats[chatId] && chats[chatId].agent) || '',
+        storage: localStorage, who: (me && me.id) || 'me',
+        onChange: () => document.querySelectorAll('.reason-stream').forEach((box) => { if (box.parentElement) narratePaint(box.parentElement.id, box); }),
+        log: (e) => { try { (window.__narrateLog = window.__narrateLog || []).push(Object.assign({ t: Date.now() }, e)); if (window.__narrateLog.length > 2000) window.__narrateLog.shift(); } catch {} },
+      });
+      return narrator;
+    }
+    function narrateFeed(msgId, st) {
+      try {
+        const n = narrateGet();
+        if (n) n.feed(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
+      } catch { /* narration never breaks the reasoning card */ }
+    }
+    // The button in the card's header (added here, before ⤢), its label, and the one-line note when voice is not ready.
+    function narratePaint(msgId, box) {
+      if (!box || typeof ReasonNarrate === 'undefined') return;
+      const head = box.querySelector('.rs-head');
+      if (!head) return;
+      let b = head.querySelector('.rs-narrate');
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button'; b.className = 'rs-narrate';
+        b.title = 'Read the reasoning aloud as it is written';
+        head.insertBefore(b, head.querySelector('.rs-full'));
+      }
+      const on = !!(narrator && narrator.isNarrating(msgId));
+      const label = on ? 'Stop narrating' : 'Narrate';
+      if (b.textContent !== label) b.textContent = label;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      if (on) { const note = box.querySelector(':scope > .rs-narrate-note'); if (note) note.remove(); }
+    }
+    function narrateNote(box, text) {
+      let note = box.querySelector(':scope > .rs-narrate-note');
+      if (!note) { note = document.createElement('div'); note.className = 'rs-narrate-note'; box.querySelector('.rs-head').after(note); }
+      note.textContent = text + ' ';
+      if (isHubAdmin()) {
+        const go = document.createElement('button');
+        go.type = 'button'; go.className = 'rs-narrate-go'; go.textContent = 'Open Voice settings';
+        go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); note.remove(); openSettingsAt('st-voice-section'); });
+        note.appendChild(go);
+      }
+    }
+    // The button sits inside the header (which opens and closes the card): its clicks and keys are taken first, here.
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('.reason-stream .rs-narrate');
+      if (!b) return;
+      e.preventDefault(); e.stopPropagation();
+      const box = b.closest('.reason-stream'), msgId = box.parentElement && box.parentElement.id;
+      const n = narrateGet();
+      if (!n || !msgId) return;
+      const st = reasonState.get(msgId) || { text: '', total: 0, live: false };
+      const r = n.toggle(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
+      if (r && r.blocked) narrateNote(box, r.blocked);
+      narratePaint(msgId, box);
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('.reason-stream .rs-narrate')) e.stopPropagation();   // the button's own click, not the header's toggle
+    }, true);
 
     // Settings, Voices.
     function voiceSettingsHtml(data) {
@@ -25632,6 +25728,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     }
     function rsnSchedule(msgId) {
       const st = reasonState.get(msgId);
+      if (st) narrateFeed(msgId, st);   // Narrate hears every change (lib/ui-reason-narrate.js)
       if (st && !st.raf) st.raf = requestAnimationFrame(() => paintReasoning(msgId));
     }
 
@@ -25734,6 +25831,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       box.querySelector('.rs-head').setAttribute('aria-expanded', String(open));
       box.querySelector('.rs-toggle').textContent = open ? 'hide' : 'show';
       box.querySelector('.rs-status').textContent = st.live ? 'thinking…' : '';
+      narratePaint(msgId, box);   // the Narrate button
       const words = rsnWords(st.text);
       box.querySelector('.rs-count').textContent = `· ${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
       const body = box.querySelector('.rs-body');
