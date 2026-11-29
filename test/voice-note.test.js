@@ -34,7 +34,7 @@ test('handleChatStreamReserved reads voice from the body and passes voice: !!voi
   const end = lineOf('\nasync function ', start + 10);
   const body = src.slice(start, end);
   assert.match(body, /\bturn_link, owner_turn, voice \} = body;/);
-  for (const route of ['streamViaCodex', 'streamViaSdk', 'streamViaGateway']) {
+  for (const route of ['streamViaCodex', 'streamViaSdkReply', 'streamViaGateway']) {
     const call = body.slice(body.indexOf(`await ${route}(agent, finalMessage, imagePaths, res, {`));
     assert.ok(call.length, route);
     assert.match(call.slice(0, 200), /voice: !!voice,/, `${route} gets the flag`);

@@ -207,7 +207,8 @@ test('faceMoodFor: a raw client flag or prompt is never the decision: other fiel
 test('the three provider calls get the checked boolean, not the request\'s own value', () => {
   const h = SRC.slice(SRC.indexOf('async function handleChatStreamReserved('), SRC.indexOf('async function handleChat('));
   assert.match(h, /const faceMood = faceMoodFor\(body, \{ agent, turnOrigin, ephemeral: !!ephemeral, tigerTeam: !!tiger_team, consultedBy: consulted_by, userId: trustedUserId, service: trustedService, accounts: trustedAccounts \}\);/);
-  for (const fn of ['streamViaCodex', 'streamViaSdk', 'streamViaGateway']) {
+  // the Claude client's turn goes through streamViaSdkReply (it runs streamViaSdk once per leg: automatic continuation)
+  for (const fn of ['streamViaCodex', 'streamViaSdkReply', 'streamViaGateway']) {
     const call = h.slice(h.indexOf(`await ${fn}(`));
     assert.match(call.slice(0, call.indexOf('});')), /voice: !!voice,\n\s+faceMood,\n/, `${fn} is passed the validated faceMood`);
   }
@@ -1068,7 +1069,7 @@ test('handleChatStream takes the account id only from the route\'s own argument,
 test('the three provider calls also get the checked moodStrip boolean; the mood prompt still follows faceMood alone', () => {
   const h = SRC.slice(SRC.indexOf('async function handleChatStreamReserved('), SRC.indexOf('async function handleChat('));
   assert.match(h, /const moodStrip = faceMood \|\| voiceStripFor\(body, \{ agent, turnOrigin, ephemeral: !!ephemeral, tigerTeam: !!tiger_team, consultedBy: consulted_by, userId: trustedUserId, service: trustedService, accounts: trustedAccounts \}\);/);
-  for (const fn of ['streamViaCodex', 'streamViaSdk', 'streamViaGateway']) {
+  for (const fn of ['streamViaCodex', 'streamViaSdkReply', 'streamViaGateway']) {
     const call = h.slice(h.indexOf(`await ${fn}(`));
     assert.match(call.slice(0, call.indexOf('});')), /faceMood,\n\s+moodStrip,\n/, `${fn} is passed moodStrip`);
   }

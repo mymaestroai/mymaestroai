@@ -4676,6 +4676,14 @@
         </div>
         <div class="st-hint">How often someone who chose Never for deep research is reminded, at the end of a reply, that it is off.</div>`;
         })() : ''}
+        ${isHubAdmin() ? (() => {
+          const ac = Number.isInteger(data.autoContinueLimit) && data.autoContinueLimit >= 0 && data.autoContinueLimit <= 50 ? data.autoContinueLimit : 10;
+          return `<div class="st-row">
+          <label for="st-auto-continue">Automatic continuations at the step limit</label>
+          <input type="number" id="st-auto-continue" min="0" max="50" step="1" value="${ac}" data-saved="${ac}" style="max-width:90px" onchange="saveAutoContinueLimit(this)">
+        </div>
+        <div class="st-hint">One reply stops after 200 tool steps. This is how many times in a row your Maestro may carry on the same work by itself. 0 turns it off: the work stops and waits for you to press Continue.</div>`;
+        })() : ''}
         ${isHubAdmin() ? researchOwnWorkBlockHtml(data) : ''}
         ${isHubAdmin() ? researchThoroughBlockHtml(data) : ''}
       </div>`;
@@ -6429,6 +6437,22 @@
         hubToast(days === 0 ? 'Deep research reminder: never.' : `Deep research reminder: every ${days} days.`);
       } catch (e) {
         if (sel && researchReminderSaved !== null) sel.value = researchReminderSaved;
+        hubToast('Could not save: ' + e.message);
+      }
+    }
+
+    // Automatic continuations at the 200-step limit (settings.autoContinueLimit, 0..50, 0 = off): saved at once; a failure puts the old number back.
+    async function saveAutoContinueLimit(el) {
+      const saved = el.dataset.saved;
+      const value = Number(el.value);
+      if (el.value === '' || !Number.isInteger(value) || value < 0 || value > 50) { el.value = saved; hubToast('Enter a whole number from 0 to 50.'); return; }
+      try {
+        const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ autoContinueLimit: value }) });
+        if (!r.ok) { let m = 'HTTP ' + r.status; try { const j = await r.json(); if (j && j.error) m = j.error; } catch {} throw new Error(m); }
+        el.dataset.saved = String(value);
+        hubToast(value === 0 ? 'Automatic continuations: off.' : `Automatic continuations: up to ${value} in a row.`);
+      } catch (e) {
+        el.value = saved;
         hubToast('Could not save: ' + e.message);
       }
     }
@@ -11631,6 +11655,9 @@
                   for (let k = i - 1; k >= 0; k--) { const u = history[k]; if (u && u.role === 'user' && !u.ask && !u.interjection) { again = typeof u.content === 'string' ? u.content : null; break; } }
                 }
                 paintClaudeSigninNotice(chatId, document.getElementById(hid), msg.claudeSigninDetail, again);
+              }
+              if (msg.role === 'assistant' && Number.isInteger(msg.autoContinueStopped) && msg.autoContinueStopped >= 0) {   // stopped after too many automatic continuations: "Continue" only on the chat's newest reply
+                paintAutoContinueButton(chatId, document.getElementById(hid), history.findLastIndex(m => m && m.role === 'assistant' && !m.ask && !m.inProgress) === i);
               }
               if (msg.role === 'assistant') attachFileCards(document.getElementById(hid));   // a saved reply's download cards
               // An archived entry is text only (the hub saved no tool calls or reasoning for it) and says where it comes from.
@@ -17439,6 +17466,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc.type === 'context_exhausted') { showContextExhausted(chatId, oc); continue; }
               if (oc.type === 'session_interrupted') { showSessionInterrupted(chatId, oc); continue; }
               if (oc.type === 'claude_signin') { showClaudeSignin(chatId, oc, false); continue; }
+              if (oc.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc, false); continue; }   // a group's turn: no Continue (it sends to one agent)
               if (oc.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc.type === 'approval_request' || oc.type === 'approval_resolved') {
                 onApprovalEvent(oc);
@@ -17659,6 +17687,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               // Context exhausted — session died
               if (oc2.type === 'session_interrupted') { showSessionInterrupted(chatId, oc2); continue; }
               if (oc2.type === 'claude_signin') { showClaudeSignin(chatId, oc2, true); continue; }
+              if (oc2.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc2, true); continue; }
               if (oc2.type === 'context_exhausted') {
                 showContextExhausted(chatId, oc2);
                 continue;
@@ -17902,6 +17931,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc3.type === 'context_exhausted') { showContextExhausted(chatId, oc3); continue; }
               if (oc3.type === 'session_interrupted') { showSessionInterrupted(chatId, oc3); continue; }
               if (oc3.type === 'claude_signin') { showClaudeSignin(chatId, oc3, false); continue; }
+              if (oc3.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc3, false); continue; }   // a group's turn: no Continue (it sends to one agent)
               if (oc3.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc3.type === 'approval_request' || oc3.type === 'approval_resolved') {
                 onApprovalEvent(oc3);
@@ -24419,6 +24449,25 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         for (let k = msgs.length - 1; k >= 0; k--) if (msgs[k] && msgs[k].role === 'user') { again = typeof msgs[k].content === 'string' ? msgs[k].content : null; break; }
       }
       paintClaudeSigninNotice(chatId, bubble, data && data.detail, again);
+    }
+
+    // A reply stopped after too many automatic continuations ({ type: 'auto_continue_stopped', count }; saved as autoContinueStopped):
+    // a "Continue" button right under the reply, once per bubble. Pressing it sends "continue" to this chat like a typed message.
+    function paintAutoContinueButton(chatId, bubble, active) {
+      if (!window.ClaudeSignin || !bubble || !bubble.parentNode || bubble.dataset.autoContinue) return;
+      bubble.dataset.autoContinue = '1';
+      if (!active || !chats[chatId] || chats[chatId].isGroup) return;
+      const wrap = document.createElement('div');
+      bubble.after(wrap);
+      ClaudeSignin.actionButton(wrap, 'Continue', () => { wrap.remove(); sendSoloMessage(chatId, 0, { fallback: { text: 'continue' } }); });
+      const container = document.getElementById(`messages-${chatId}`);
+      if (container) autoScroll(container);
+    }
+    function showAutoContinueStopped(chatId, data, canSend) {
+      const container = document.getElementById(`messages-${chatId}`);
+      if (!container || !canSend) return;
+      const bubbles = container.querySelectorAll(':scope > .message.assistant');
+      paintAutoContinueButton(chatId, bubbles[bubbles.length - 1], true);
     }
 
     // A crash, not a full window: the session resumes on the next message, so say so, calmly.

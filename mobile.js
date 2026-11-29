@@ -9049,7 +9049,31 @@ function renderEntry(m, time = '') {
       }
       paintClaudeSigninNotice(b.el, m.claudeSigninDetail, again);
     }
+    if (Number.isInteger(m.autoContinueStopped) && m.autoContinueStopped >= 0) {   // stopped after too many automatic continuations: "Continue" only on the chat's newest reply
+      const at = chatHistory.indexOf(m);
+      paintAutoContinueButton(b.el, at >= 0 && chatHistory.findLastIndex(x => x && x.role === 'assistant' && !x.ask && !x.inProgress) === at);
+    }
   }
+}
+
+// A reply stopped after too many automatic continuations ({ type: 'auto_continue_stopped', count }; saved as autoContinueStopped):
+// a "Continue" button right under the reply, once per bubble. Pressing it sends "continue" to the same agent like a typed message.
+function paintAutoContinueButton(bubbleEl, active) {
+  if (!window.ClaudeSignin || !bubbleEl || !bubbleEl.parentNode || bubbleEl.dataset.autoContinue) return;
+  bubbleEl.dataset.autoContinue = '1';
+  const agent = current;
+  if (!active || !agent) return;
+  const wrap = document.createElement('div');
+  bubbleEl.after(wrap);
+  ClaudeSignin.actionButton(wrap, 'Continue', () => {
+    if (current !== agent) { toast('Open that chat to continue'); return; }
+    wrap.remove();
+    stick = true;
+    const userEl = addUserBubble('continue', []);
+    setBubbleTime(userEl, msgTimeLabel(Date.now()));
+    sendMessage({ agent, text: 'continue', userEl });
+  });
+  scrollChat();
 }
 
 // "Claude is signed out" (lib/ui-claude-signin.js): the notice goes right under the reply bubble, once per bubble.
@@ -9575,6 +9599,7 @@ function attachStreamBubble(rec) {
   if (!rec.gotAny) { b.body.innerHTML = '<span style="opacity:.6">⏳ Thinking…</span>'; return; }
   paintReply(rec, rec.full);   // text and activity rows in the order they happened
   if (rec.claudeSignin) paintClaudeSigninNotice(b.el, rec.claudeSignin.detail, rec.text);   // the signed-out notice, on this new bubble (once per bubble)
+  if (Number.isInteger(rec.autoContinueStopped)) paintAutoContinueButton(b.el, true);   // the Continue button, on this new bubble (once per bubble)
   if (rec.question) showQuestion(rec.question, () => { rec.question = null; });
   const pq = pendingQuestionsByAgent.get(rec.agent);
   if (pq) { pendingQuestionsByAgent.delete(rec.agent); showQuestion(pq); }
@@ -15281,6 +15306,10 @@ async function readStream(response, rec) {
       case 'claude_signin':   // Claude is signed out on the computer: the notice under this reply (kept on the record for a redraw after a chat switch)
         rec.claudeSignin = { detail: g.detail };
         if (visible()) paintClaudeSigninNotice(rec.bubble.el, g.detail, rec.text);
+        break;
+      case 'auto_continue_stopped':   // stopped after too many automatic continuations: a Continue button under this reply (kept on the record for a redraw)
+        rec.autoContinueStopped = Math.max(0, Number(g.count) || 0);
+        if (visible()) paintAutoContinueButton(rec.bubble.el, true);
         break;
       case 'context_exhausted': if (visible()) addNote('⚠ Context is full; use Clear chat / new session'); break;
       default: break;   // session_id, context_health, token_usage, expression_change, auto_model, progress, ...

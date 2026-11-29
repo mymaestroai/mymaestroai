@@ -1,5 +1,5 @@
 {
-  "version": "3858ed980e7996b3e4809d12615a7d282accbc08",
+  "version": "ec079ccd9483c0233985b8319b7c4a6554e2263e",
   "records": [
     {
       "id": "OPT-0001",
@@ -31401,6 +31401,48 @@
         }
       ],
       "facts": "google, openai or local; unset means the Picture service setting (OPT-0961); an agent's own choice wins; read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1104",
+      "kind": "setting",
+      "name": "Automatic continuations at the step limit",
+      "labels": [
+        "Automatic continuations at the step limit"
+      ],
+      "what": "One reply of an agent may take up to 200 tool steps. When a reply reaches that limit before its work is done, your Maestro carries on with the same work by itself in a new reply. This is how many times in a row that may happen for one piece of work.",
+      "when": "Raise it for long jobs you want finished without pressing Continue. Lower it to keep a closer watch on long jobs. Choose 0 to be asked every time.",
+      "risk": "A higher number lets a stuck agent spend more of the plan before it stops. At 0 a long job stops at 200 steps and waits for someone to press Continue.",
+      "def": "Default: 10 (up to about 2,200 steps for one piece of work). 0 turns it off.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "step limit",
+        "steps",
+        "200 steps",
+        "continue",
+        "carry on",
+        "keep going",
+        "automatic continuation",
+        "auto continue",
+        "long job",
+        "stops"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections",
+      "storedAs": "settings.autoContinueLimit",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "label": "Automatic continuations at the step limit"
+        },
+        {
+          "surface": "desktop",
+          "selector": "#st-auto-continue"
+        }
+      ],
+      "facts": "default 10, whole number 0..50, 0 = off: lib/auto-continue.js; check lib/settings-apply.js; the screen saves at once through /api/settings (app.js saveAutoContinueLimit); read each time a reply stops at the limit, no restart."
     }
   ]
 }
