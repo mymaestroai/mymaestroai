@@ -22824,6 +22824,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     async function voiceSpeakText(agent, md, btn, opts = {}) {
       voiceStopPlayback();
       const my = voicePlay.token;
+      if (opts.speed) voiceNarrateRate = { token: my, rate: opts.speed };   // Narrate's own speed, for this playback only (voiceSpeedFor): set before any request or utterance is made
       // Every spoken string goes through the cleaner (voiceSpeechText): replies, call lines, the sample.
       const sentences = opts.sentences ? opts.sentences.map(s => voiceSpeechText(s)).filter(Boolean) : voiceSentences(voiceSpeechText(md));
       if (!sentences || !sentences.length) return;
@@ -22902,11 +22903,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       narrator = ReasonNarrate.createNarrator({
         speak: (agent, text, { speed, pre } = {}) => {
           const out = {};
-          const p = voiceSpeakText(agent, null, null, { sentences: [text], pre, out });   // its first step (voiceStopPlayback) raises the token at once
-          voiceNarrateRate = { token: voicePlay.token, rate: speed || 0 };   // every request and utterance of this playback uses Narrate's rate (voiceSpeedFor)
-          return p.then(() => out.played === true, () => false);
+          return voiceSpeakText(agent, null, null, { sentences: [text], pre, out, speed }).then(() => out.played === true, () => false);   // speed: every request and utterance of this playback (set inside before the first request)
         },
-        prefetch: (agent, text) => (voiceReady() ? voiceFetchTts(agent, voiceSpeechText(text), undefined) : null),   // called while that sentence plays: the same rate
+        prefetch: (agent, text, speed) => {   // the next sentence's sound, made at the speed it will be played at (never the person's ordinary speed)
+          if (!voiceReady()) return null;
+          const keep = voiceNarrateRate;
+          voiceNarrateRate = { token: voicePlay.token, rate: speed || 0 };   // voiceFetchTts builds its request at once
+          try { return voiceFetchTts(agent, voiceSpeechText(text), undefined); } finally { voiceNarrateRate = keep; }
+        },
         stopPlayback: () => voiceStopPlayback(),
         clean: (raw) => voiceSpeechText(raw),
         notReady: narrateNotReady,

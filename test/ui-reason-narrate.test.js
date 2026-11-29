@@ -484,7 +484,7 @@ test('desktop wiring: the card hands every change to Narrate, the button is pain
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.match(app, /function rsnSchedule\(msgId\) \{\s*const st = reasonState\.get\(msgId\);\s*if \(st\) narrateFeed\(msgId, st\);/);
   assert.match(app, /narratePaint\(msgId, box\);   \/\/ the Narrate button/);
-  assert.match(app, /voiceSpeakText\(agent, null, null, \{ sentences: \[text\], pre, out \}\)/, 'speech goes through voiceSpeakText (the agent decides the engine)');
+  assert.match(app, /voiceSpeakText\(agent, null, null, \{ sentences: \[text\], pre, out, speed \}\)/, 'speech goes through voiceSpeakText (the agent decides the engine)');
   assert.match(app, /voiceNarrateRate\.rate && voicePlay\.token === voiceNarrateRate\.token/, 'the rate holds only for its own playback');
   assert.match(app, /document\.addEventListener\('click', \(e\) => \{\s*const b = e\.target\.closest && e\.target\.closest\('\.rs-narrate'\);[\s\S]*?\}, true\);/, 'clicks taken in the capture phase');
   assert.ok(html.indexOf('<script src="/ui-reason-narrate.js"></script>') > 0 && html.indexOf('<script src="/ui-reason-narrate.js"></script>') < html.indexOf('<script src="app.js"></script>'), 'loaded before app.js');
