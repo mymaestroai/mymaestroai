@@ -4390,6 +4390,15 @@ server.listen(PORT, HOST, () => {
       remoteDesktop().reconcile().catch(() => {});
     } catch { /* the Computers box ends them when it is opened */ }
   }, 30000).unref();
+  // npm installs both the glibc and the musl Claude client on Linux and only one is ever used: once, 30 s after the start, the
+  // unused copy in this install's node_modules goes (catches a manual npm install and an update run by an older git-sync copy).
+  // Never under tests; never throws (lib/trim-platform-deps logs one line, only when it removed something or failed).
+  setTimeout(() => {
+    try {
+      if (process.env.NODE_TEST_CONTEXT || process.env.MM_TEST_NO_REAL_CLAUDE === '1' || require('./lib/claude-signin-guard').underTest()) return;
+      require('./lib/trim-platform-deps').trimPlatformDeps(__dirname, { log: (m) => console.log(m) });
+    } catch (e) { console.error('[trim]', e.message); }
+  }, 30000).unref();
   // A restored setup that has run for 30 s counts as healthy: its 7-day undo clock starts (lib/backup/apply).
   setTimeout(() => { try { if (require('./lib/backup/apply').markHealthy({ root: __dirname })) console.log('[restore] the restored setup started fine; it can be undone for 7 days'); } catch (e) { console.error('[restore]', e.message); } }, 30000).unref();
   // once a day: set-aside copies past their 7 days, a checked restore nobody confirmed, old uploads (not only at a start)
