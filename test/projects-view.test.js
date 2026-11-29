@@ -646,3 +646,13 @@ test('r2b: a live question wins over an old stored decision (its words and its r
     assert.equal(p.link.requestId, 'rq-live-' + state, state);
   }
 });
+
+test('proof: a resume made in a report turn (no person of its own) and the original with its person, both in one project, are one item', () => {
+  const old = ho('ho-0000e001', { project: PJ, state: 'interrupted', endedAt: NOW - 50 * MIN, originPerson: { key: 'owner', text: 'x', at: NOW - 3 * HOUR } });
+  const neu = ho('ho-0000e002', { project: PJ, topic: 'Resume: topic ho-0000e001', continues: 'ho-0000e001', createdAt: NOW - 45 * MIN });
+  const r = build(ADMIN, deps({ projects: () => [proj(PJ, { person: { key: 'owner', words: 'x', at: NOW - 3 * HOUR, ref: null } })], handOffs: () => [old, neu] }));
+  const items = P(r, PJ).work.filter((w) => w.kind === 'Task');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].resumed, 1);
+  assert.equal(items[0].id, 'ho-0000e001');
+});
