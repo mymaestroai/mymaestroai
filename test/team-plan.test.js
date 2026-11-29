@@ -76,6 +76,10 @@ function make(o = {}) {
     now: () => 0,
   });
   const log = () => { try { return fs.readFileSync(path.join(dir, 'team-changes-log.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+  // updated on purpose (confirm-card context): team_set needs the lead's reason now (shown on the card); these tests give one unless
+  // they set reason themselves (the refusal is tested in test/confirm-card-context.test.js)
+  const rawSet = svc.runSet;
+  svc.runSet = (args, c) => rawSet(args && typeof args === 'object' && !('reason' in args) ? { ...args, reason: 'the person asked for these lines' } : args, c);
   return { svc, list, calls, files, dir, log, file: path.join(dir, 'team-changes-log.jsonl'), cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 const ctx = (m, over = {}) => ({ lead: 'lead', turnOf: () => 't1', stillAllowed: () => true, forUser: 'u-admin', ...over });

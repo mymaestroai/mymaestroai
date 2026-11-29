@@ -3220,7 +3220,7 @@ let searchFormOpen = false;
 function searchCardHtml() {
   if (!searchCardShows()) return '';
   const lead = esc(teamSetupLeadDisplay());
-  if (composerTight && !teamOfferOpen) {
+  if ((composerTight || (typeof questionFold !== 'undefined' && questionFold)) && !teamOfferOpen) {   // tight mode, or a question card waiting in the chat
     return `<div class="question team-offer-card team-offer-collapsed search-card" role="group" aria-label="${lead} has a suggestion"><button type="button" class="team-offer-expand" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button></div>`;
   }
   const note = searchSetup.note;
@@ -3428,12 +3428,13 @@ function teamSetupEmptyHtml() {
 }
 function teamSetupOfferHtml() {
   const lead = esc(teamSetupLeadDisplay());
-  if (composerTight && !teamOfferOpen) {
+  const folds = composerTight || (typeof questionFold !== 'undefined' && questionFold);   // tight mode, or a question card waiting in the chat
+  if (folds && !teamOfferOpen) {
     return `<div class="question team-offer-card team-offer-collapsed" role="group" aria-label="${lead} has a suggestion"><button type="button" class="team-offer-expand" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button></div>`;
   }
   const btn = (choice, label) => `<button type="button" class="opt" data-team-offer="${choice}"><strong>${label}</strong></button>`;
   // Tight mode, opened from its one line: the title is the control that folds it again, and it says the card is open (aria-expanded="true")
-  const head = composerTight ? `<button type="button" class="team-offer-head" data-team-offer-expand aria-expanded="true"><b>${lead} has a suggestion</b></button>` : `<b>${lead} has a suggestion</b>`;
+  const head = folds ? `<button type="button" class="team-offer-head" data-team-offer-expand aria-expanded="true"><b>${lead} has a suggestion</b></button>` : `<b>${lead} has a suggestion</b>`;
   return `<div class="question team-offer-card" role="group" aria-label="${lead} has a suggestion"><div class="qh">${head}</div>` +
     `<div class="qt">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</div>` +
     `${btn('show', 'Show me the proposal')}${btn('not_now', 'Not now')}${btn('never', "Don't ask again")}</div>`;
@@ -3450,6 +3451,11 @@ let teamSetupListOpen = false;
 // line until tapped (teamOfferOpen), the Undo line stays one line and its list stays closed. composerTightPaint (below) flips teamSetupTight.
 let composerTight = false;
 let teamOfferOpen = false;
+// An agent's question card waiting in the open chat (questionCardWaiting, below showQuestion) folds the card to its one line too, so the
+// question's answers are in view; it unfolds when the question is answered or gone (unless tight mode keeps it folded). A tap still opens it.
+// teamSetupSlotPaint follows it on every paint; questionCardFoldSync paints when a question box comes, is answered or goes.
+// (The card builders read it as `typeof questionFold !== 'undefined' && questionFold`: the tests run them on their own.)
+let questionFold = false;
 function teamSetupTight(on) {
   on = !!on;
   if (composerTight === on) return;
@@ -3493,6 +3499,8 @@ function teamSetupSlotPaint() {
   if (!slot) return;
   const lead = teamSetup.lead && teamSetup.lead.name;
   let html = '';
+  // A question card waiting in the open chat folds the card (it starts folded when the question comes, unfolds when it goes)
+  if (typeof questionCardWaiting === 'function') { const qf = questionCardWaiting(); if (qf !== questionFold) { questionFold = qf; teamOfferOpen = false; } }
   if (isAdmin() && lead && current === lead && screen === 'chat') {
     if (teamSetup.offer === 'pending') html += teamSetupOfferHtml();
     else if (typeof searchCardHtml === 'function') html += searchCardHtml();   // ONE card in the slot: the team offer first, else the web search card
@@ -9433,6 +9441,7 @@ async function openChat(name) {
   if (!same) restoreDraft(name);   // each chat keeps its own draft; the box no longer carries text from another agent
   chatEl().innerHTML = '';
   addNote('Loading…');
+  if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the last chat's question boxes left the page: the suggestion card and the bar follow
   stick = true;
   if (!same) chatRuns = {};   // another chat: its run lines start closed
   const openSeq = ++chatOpenSeq;
@@ -10428,7 +10437,9 @@ function forYouWatchSizes() {
 }
 let forYouWatch = null;
 function forYouPaint() {
-  const list = forYouGet();
+  // A question whose card waits in the chat on screen is not repeated in the bar (its answers are right there); the entry is kept, so
+  // the bar shows it again in another chat or the list (questionCardOnScreen, by the showQuestion code).
+  const list = forYouGet().filter((e) => !(e && e.kind === 'question' && typeof questionCardOnScreen === 'function' && questionCardOnScreen(e.agent, e.turnId)));
   // The All/Teams list redraws itself (renderAgents rewrites its children): the dot follows each redraw.
   const al = document.getElementById('agents-list');
   if (!forYouWatch && al && typeof MutationObserver === 'function') { forYouWatch = new MutationObserver(() => forYouRowsMark(al)); forYouWatch.observe(al, { childList: true }); }
@@ -15302,6 +15313,7 @@ function closeQuestion(requestId, how, waitedSeconds, stopped) {
   if (how !== 'answered' || !box.querySelector('.done')) box.innerHTML = `<div class="done">${how === 'no_answer' ? (stopped === true ? 'Question closed when the turn stopped' : 'No answer in time; the agent carried on') : how === 'skipped' ? 'Skipped' : 'Answered elsewhere'}</div>`;
   questionBoxes.delete(requestId);
   retireSoon(box);
+  if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // gone: the suggestion card unfolds
 }
 function showQuestion(data, onAnswered) {
   const { request_id, questions } = data;
@@ -15309,7 +15321,7 @@ function showQuestion(data, onAnswered) {
   if (shownQuestions.has(request_id)) {
     // Shown before and still unanswered, but the chat was redrawn since (closed and reopened): put the same box back.
     const old = questionBoxes.get(request_id);
-    if (old && !old.isConnected) { chatEl().appendChild(old); scrollChat(); }
+    if (old && !old.isConnected) { chatEl().appendChild(old); scrollChat(); if (typeof questionCardFoldSync === 'function') questionCardFoldSync(); }
     return;
   }
   shownQuestions.add(request_id);
@@ -15329,6 +15341,7 @@ function showQuestion(data, onAnswered) {
     }).then(r => { if (r.ok) { questionBoxes.delete(request_id); retireSoon(box); } })   // the hub has the answer: the box can go
       .catch(err => toast(`Could not send answer: ${err.message}`));
     box.innerHTML = `<div class="done">Answered: ${esc(label)}</div>`;   // kept in questionBoxes until the hub confirms or closes it
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // answered: the suggestion card unfolds, the bar comes back for other questions
   };
   // A card the hub built for a change (fixed: true, lib/settings-tool): the change as rows, Confirm and Cancel; no text box.
   // The answer is exactly one of the two choices.
@@ -15342,7 +15355,7 @@ function showQuestion(data, onAnswered) {
     box.appendChild(t);
     const rows = document.createElement('dl');
     rows.className = 'qrows';
-    for (const [k, v, kind] of FH.fixedRows(data.change)) {
+    for (const [k, v, kind] of FH.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data) : '' })) {
       if (k) { const dt = document.createElement('dt'); dt.textContent = k; rows.appendChild(dt); }
       const dd = document.createElement('dd');
       if (!k) dd.className = 'qrow-note';
@@ -15364,8 +15377,11 @@ function showQuestion(data, onAnswered) {
     grp.appendChild(cancel); grp.appendChild(confirm);
     acts.appendChild(grp);
     box.appendChild(acts);
+    if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);   // who is asking and why, the wait line, What is this? (lib/ui-card-header.js)
     chatEl().appendChild(box);
     scrollChat();
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the suggestion card folds, the bar leaves this question out
+    if (typeof questionBoxTopInView === 'function') questionBoxTopInView(box);   // who is asking stays in view
     return;
   }
   // The hub's "Skip" choice (ask_user allow_skip) is a Skip button beside Submit that answers at once; with several
@@ -15481,15 +15497,110 @@ function showQuestion(data, onAnswered) {
   if (!hasChecklist) box.appendChild(custom);
   box.appendChild(actions);
   refresh();
+  if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);   // who is asking and why, the wait line, What is this? (lib/ui-card-header.js)
   chatEl().appendChild(box);
   scrollChat();
-  // A box taller than the chat's visible area would have scrolled past its question: it opens with its top at the top of that area instead,
-  // and the chat stops following new text (stick), so a later delta does not scroll past it again (review r8: the viewport is #chat-scroll)
+  if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the suggestion card folds, the bar leaves this question out
+  if (typeof questionBoxTopInView === 'function') questionBoxTopInView(box);   // who is asking stays in view
+}
+
+// A box whose top (who is asking) would sit above the chat's visible area opens with its top at the top of that area instead: a box
+// taller than the area, or one that fits but has chat content after it (a notice card) that the scroll to the end brought into view.
+// The chat then stops following new text (stick), so a later delta does not scroll past it again (review r8: the viewport is #chat-scroll).
+// Checked again on the next frame: the new-features card (lib/ui-feature-card.js) moves itself after the box and scrolls a chat found
+// near its bottom back to the bottom, which would hide the box's top again.
+function questionBoxTopInView(box) {
   const view = typeof $ === 'function' ? $('chat-scroll') : null;
-  if (view && box.offsetHeight > view.clientHeight && box.getBoundingClientRect && view.getBoundingClientRect) {
-    view.scrollTop += box.getBoundingClientRect().top - view.getBoundingClientRect().top;
-    stick = false;
-  }
+  if (!view || !box || !box.getBoundingClientRect || !view.getBoundingClientRect) return;
+  const apply = () => {
+    if (box.isConnected === false) return;
+    const above = box.getBoundingClientRect().top - view.getBoundingClientRect().top;
+    if (box.offsetHeight > view.clientHeight || above < 0) {
+      view.scrollTop += above;
+      stick = false;
+    }
+  };
+  apply();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+}
+
+// ── Who is asking and why (lib/ui-card-header.js), on every question box and on the approval sheet (the desktop page has the same) ──
+// The hub sends agentDisplay / agentIcon / reason / waitSeconds...; an older hub or a catch-up record without them falls back to
+// this page's own agent list (and the open chat's agent), and the box reads as it did, with the asking line on top.
+function cardHeaderLookup(name) {
+  const a = name && typeof agentByName === 'function' ? agentByName(name) : null;
+  return a ? { display: a.display || '', icon: a.icon || '' } : null;
+}
+// The header's fields of an ask_user event (the rest of the event is not the card's).
+function cardHeaderFields(ev) {
+  const out = {};
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  return out;
+}
+function questionCardOf(data) {
+  const agent = String((data && data.agent) || (typeof current === 'string' && current) || '');
+  return agent && !data.agent ? { ...data, agent } : data;
+}
+// The name in a change card's restart row: the changed agent's display name (the session that restarts is that agent's).
+function questionRestartName(data) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  return CH ? CH.headerModel(questionCardOf(data), { lookupAgent: cardHeaderLookup }).restartName || '' : '';
+}
+// The header in the box: icon and "<Name> is asking" first, then the box's title (its first question, in bold), then the Why line,
+// the wait line and "What is this?". "What is this?" opens its panel in place: it never answers and never closes the box.
+function questionHeaderMount(box, data) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  if (!CH || !box || !data) return null;
+  const card = questionCardOf(data);
+  const H = window.hubSettingsHelp;
+  if (H && data.change && data.change.recordId && typeof H.load === 'function') H.load().catch(() => {});   // the setting's help for the panel
+  const remodel = () => CH.headerModel(card, { lookupAgent: cardHeaderLookup });
+  const parts = CH.build(remodel(), { doc: box.ownerDocument || document, remodel, onShowWhere: () => questionShowWhere(box, card.agent) });
+  if (!parts) return null;
+  box.insertBefore(parts.top, box.firstChild);
+  const title = box.querySelector('.qt');
+  if (title && title.classList) title.classList.add('cch-question');   // the question right under "<Name> is asking", in bold
+  if (title && title.parentNode) title.parentNode.insertBefore(parts.bottom, title.nextSibling); else box.appendChild(parts.bottom);
+  if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, cardHeaderTimers());   // the time left, once a minute while the box is open
+  return parts;
+}
+// The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
+function cardHeaderTimers() {
+  return { setInterval: typeof setInterval === 'function' ? setInterval : null, clearInterval: typeof clearInterval === 'function' ? clearInterval : null };
+}
+// "Show where I was asked": the box is in the chat itself, so it scrolls into view and flashes (the agent's chat is opened first
+// when another screen is showing). The approval sheet (no box): the agent's chat at its newest message. Nothing is answered.
+async function questionShowWhere(box, agent) {
+  if (agent && !chatOpenFor(agent)) { navigate('chat', agent); await new Promise((r) => setTimeout(r, 350)); }   // as a tap on the agent would (back returns)
+  if (box && !box.isConnected && chatOpenFor(agent)) chatEl().appendChild(box);
+  if (box && box.isConnected) {
+    if (box.scrollIntoView) box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    box.classList.add('cch-flash');
+    setTimeout(() => box.classList.remove('cch-flash'), 2400);
+  } else if (agent && chatOpenFor(agent)) scrollChat(true);
+}
+// A question box still waiting for its answer in the chat on screen (in the page, in the open chat, not answered or closed yet: those show
+// a .done line). While one waits, the "<Lead> has a suggestion" card above the message box folds to its one line (teamSetupSlotPaint) and the
+// "<Name> needs your answer" bar leaves out that question (forYouPaint), so the answers are in view when the card arrives.
+function questionBoxWaiting(box) {
+  const host = typeof chatEl === 'function' ? chatEl() : null;
+  return !!(box && box.isConnected && (!host || !host.contains || host.contains(box)) && !(box.querySelector && box.querySelector('.done')));
+}
+function questionCardWaiting() {
+  if (typeof screen !== 'undefined' && screen !== 'chat') return false;
+  for (const box of questionBoxes.values()) if (questionBoxWaiting(box)) return true;
+  return false;
+}
+// The question of a "for you" entry is on screen: its agent's chat is open and the box (by request id; without one, any box) waits there.
+function questionCardOnScreen(agent, requestId) {
+  if (!agent || typeof chatOpenFor !== 'function' || !chatOpenFor(agent)) return false;
+  if (requestId) return questionBoxWaiting(questionBoxes.get(String(requestId)));
+  return questionCardWaiting();
+}
+// A question box came, was answered or went: the suggestion card and the "for you" bar follow.
+function questionCardFoldSync() {
+  if (typeof teamSetupSlotPaint === 'function') teamSetupSlotPaint();
+  if (typeof forYouPaint === 'function') forYouPaint();
 }
 
 // ── Action approvals: tool calls the agent's policy marks "ask" ─────────────
@@ -15505,9 +15616,31 @@ const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send
 const APPROVAL_DETAIL_LABELS = { command: 'Command', path: 'Path', paths: 'Paths', to: 'To', channel: 'Channel', text: 'Text', reason: 'Why flagged', tool: 'Tool', input: 'Arguments', name: 'Name', model: 'Model', module: 'Module' };
 
 function approvalWants(ev) {
-  if (ev.cls === 'module') return `${displayName(ev.agent)} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
+  const who = ev.agentDisplay || displayName(ev.agent);   // the hub's display name when it sends one
+  if (ev.cls === 'module') return `${who} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
   const label = APPROVAL_CLASS_LABELS[ev.cls] || String(ev.cls || 'do something that needs approval');
-  return `${displayName(ev.agent)} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+  return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+}
+// The sheet's header (lib/ui-card-header.js, as on the question boxes): the agent's icon and "<Name> wants to ...", then the summary,
+// "Why this needs you: ...", the wait line and "What is this?" (Show where I was asked opens the agent's chat). Without the shared
+// file the sheet keeps its own head.
+function approvalHeaderMount(sheet, ev) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  if (!CH || !sheet) return null;
+  const remodel = () => CH.headerModel(ev, { approval: true, askingLine: approvalWants(ev), lookupAgent: cardHeaderLookup });
+  const parts = CH.build(remodel(), { doc: sheet.ownerDocument || document, onShowWhere: () => questionShowWhere(null, ev.agent) });
+  if (!parts) return null;
+  const head = sheet.querySelector('.ah b');
+  if (head) head.replaceWith(parts.top);   // in the head row, beside "+N more"
+  else sheet.insertBefore(parts.top, sheet.firstChild);
+  const ic = sheet.querySelector('.ah > span:first-child');
+  if (ic && !ic.classList.contains('acount')) ic.remove();   // the agent's icon is in the header now
+  const summary = sheet.querySelector('.as');
+  if (summary) summary.after(parts.bottom); else sheet.appendChild(parts.bottom);
+  // the time left, once a minute while this card is the one on the sheet (the sheet stays in the page: the card goes when it
+  // is answered, gone, or another card is drawn)
+  if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, { ...cardHeaderTimers(), alive: () => parts.bottom.isConnected !== false && sheet.dataset.id === ev.id && approvals.has(ev.id) });
+  return parts;
 }
 function approvalCountdown(expiresAt) {
   const ms = expiresAt ? Date.parse(expiresAt) - Date.now() : NaN;
@@ -15600,6 +15733,7 @@ function renderApprovalSheet(sheet, ev, more) {
     '<button class="deny" data-decision="deny">Deny</button>' +
     '<button class="later">Later</button>' +
     '</div>';
+  if (typeof approvalHeaderMount === 'function') approvalHeaderMount(sheet, ev);   // who is asking and why (lib/ui-card-header.js)
   for (const b of sheet.querySelectorAll('button[data-decision]')) b.addEventListener('click', () => answerApproval(ev.id, b.dataset.decision, b.dataset.remember || null));
   sheet.querySelector('.later').addEventListener('click', () => { approvalsHidden = true; paintApprovals(); });
 }
@@ -16311,7 +16445,7 @@ function connectEvents() {
     setLive(ev.agent, { busy: true, pendingQuestion: true }); paintStatus();
     // The question itself: shown now if that chat is open, else kept until it is (dedup by request id in showQuestion).
     if (ev.request_id && Array.isArray(ev.questions)) {
-      const q = { request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}) };
+      const q = { request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}), ...(typeof cardHeaderFields === 'function' ? cardHeaderFields(ev) : {}) };   // who is asking and why (lib/ui-card-header.js)
       if (chatOpenFor(ev.agent)) showQuestion(q);
       else {
         pendingQuestionsByAgent.set(ev.agent, q);

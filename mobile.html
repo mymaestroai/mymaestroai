@@ -778,6 +778,28 @@
     /* A change's own details (a local model's command, model file, arguments): in full, line breaks kept, long words wrapped */
     .question-fixed .qrows dd.qrow-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; }
     .question .qcancel { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); }
+    /* Who is asking and why (lib/ui-card-header.js) on a question box and the approval sheet: icon and "<Name> is asking", then the
+       title (the question, in bold), then the Why line, the wait line and "What is this?" (at least 40 px to tap) with its panel,
+       opened in place; the panel scrolls inside its own box so the answers stay near */
+    .question .qt.cch-question, .cch-question { font-weight: 600; font-size: 1.05em; }
+    .cch-top { margin-bottom: 8px; }
+    .cch-head { display: flex; align-items: center; gap: 8px; }
+    .cch-icon { font-size: 20px; line-height: 1; flex-shrink: 0; }
+    .cch-asking { font-size: 15px; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
+    .cch-why { margin-bottom: 4px; font-size: 14px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+    .cch-bottom { margin: 0 0 8px; font-size: 13px; color: var(--text-dim); }
+    .cch-wait { line-height: 1.4; margin-bottom: 4px; }
+    .cch-more-btn { min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
+    .cch-more-btn[aria-expanded="true"] { border-color: var(--accent); background: var(--bg-input); }
+    .cch-more { margin-top: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); color: var(--text); line-height: 1.45; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; }
+    .cch-more[hidden] { display: none; }
+    .cch-more-h { font-weight: 600; margin-top: 6px; }
+    .cch-more-h:first-child { margin-top: 0; }
+    .cch-more-p, .cch-line { margin: 2px 0 6px; overflow-wrap: anywhere; }
+    .cch-where { min-height: 40px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
+    .question.cch-flash { box-shadow: 0 0 0 3px var(--accent); transition: box-shadow 0.3s; }
+    #approval-sheet .ah .cch-top { flex: 1; margin-bottom: 0; }
+    #approval-sheet .cch-bottom { margin: 6px 0 0; }
     /* The strip above the lead's composer: what it changed in the last 24 h, each with Undo; the × dismisses */
     .change-strip { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 6px 44px 6px 12px; font-size: 13px; color: var(--text-dim); }
     .change-strip[hidden] { display: none; }
@@ -1595,6 +1617,12 @@ html.mm-simple .question button.opt small { font-size: 14px; color: var(--text-t
 html.mm-simple .question .qsubmit { min-height: 48px; border-radius: 24px; background: var(--accent); font-size: 17px; }
 html.mm-simple .question .qskip { min-height: 48px; border-radius: 24px; border-color: var(--border); }
 html.mm-simple .question .qcustom textarea, html.mm-simple .question .qmodel select { font-size: 17px; background: var(--bg-input); border-color: var(--border); color: var(--text); }
+/* Who is asking and why (lib/ui-card-header.js): the same header, larger, in Simple */
+html.mm-simple .question .cch-asking { font-size: 18px; color: var(--text); }
+html.mm-simple .question .cch-why { font-size: 16px; }
+html.mm-simple .question .cch-bottom { font-size: 15px; color: var(--text-tertiary); }
+html.mm-simple .question .cch-more-btn { min-height: 44px; border-radius: 22px; font-size: 16px; }
+html.mm-simple .question .cch-more { border-radius: 14px; background: var(--sp-soft); font-size: 16px; }
 html.mm-simple .question .qhint, html.mm-simple .question .done { font-size: 14px; color: var(--text-tertiary); }
 /* Simple: the web search card in the lead's chat, the same card with Simple's sizes */
 html.mm-simple .search-card .search-title { font-size: 16px; }
@@ -2001,6 +2029,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-simple.js"></script>
   <script src="/ui-twofactor.js"></script>
   <script src="/ui-settings-help.js"></script>
+  <script src="/ui-card-header.js"></script>
   <script src="/ui-agent-card.js"></script>
   <script src="/ui-agent-card-basics.js"></script>
   <script src="/ui-agent-card-more.js"></script>

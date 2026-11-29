@@ -8499,9 +8499,26 @@
       return AGENTS.find(a => a.name === name)?.display || capName(String(name || 'An agent'));
     }
     function approvalWants(ev) {
-      if (ev.cls === 'module') return `${agentDisplayName(ev.agent)} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
+      const who = ev.agentDisplay || agentDisplayName(ev.agent);   // the hub's display name when it sends one
+      if (ev.cls === 'module') return `${who} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
       const label = APPROVAL_CLASS_LABELS[ev.cls] || String(ev.cls || 'do something that needs approval');
-      return `${agentDisplayName(ev.agent)} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+      return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+    }
+    // The card's header (lib/ui-card-header.js, as on the question cards): the agent's icon and "<Name> wants to ...", then the
+    // summary, "Why this needs you: ...", the wait line and "What is this?" (Show where I was asked opens the agent's chat). Without the
+    // shared file the card keeps its own head.
+    function approvalHeaderMount(card, ev) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      if (!CH || !card) return null;
+      const remodel = () => CH.headerModel(ev, { approval: true, askingLine: approvalWants(ev), lookupAgent: cardHeaderLookup });
+      const parts = CH.build(remodel(), { doc: card.ownerDocument || document, onShowWhere: () => questionShowWhere(null, ev.agent, null) });
+      if (!parts) return null;
+      const head = card.querySelector('.approval-head');
+      if (head) head.replaceWith(parts.top); else card.insertBefore(parts.top, card.firstChild);
+      const summary = card.querySelector('.approval-summary');
+      if (summary) summary.after(parts.bottom); else card.appendChild(parts.bottom);
+      if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, cardHeaderTimers());   // the time left, once a minute while the card is up
+      return parts;
     }
     function approvalCountdown(expiresAt) {
       const ms = expiresAt ? Date.parse(expiresAt) - Date.now() : NaN;
@@ -8558,6 +8575,7 @@
           ${ev.cls === 'module' ? '' : '<button class="allow-1h" type="button" title="Also allow this kind of action for this agent for the next hour (for sending: this recipient or host only)">Approve this kind for 1 hour</button>'}
           <button class="approve" type="button">Approve</button>
         </div>`;
+      if (typeof approvalHeaderMount === 'function') approvalHeaderMount(card, ev);   // who is asking and why (lib/ui-card-header.js)
       card.querySelector('.approve').onclick = () => answerApproval(ev.id, 'allow', null);
       const always = card.querySelector('.allow-1h');   // a module's question is asked once: no "remember" choice
       if (always) always.onclick = () => answerApproval(ev.id, 'allow', '1h');
@@ -14305,7 +14323,7 @@
         if (ev.request_id && Array.isArray(ev.questions)) {
           const chat = findSoloChat(ev.agent);
           const chatId = chat ? Object.keys(chats).find(k => chats[k] === chat) : null;
-          showQuestionModal({ request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}) }, chatId || null).catch(() => {});
+          showQuestionModal({ request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}), ...(typeof cardHeaderFields === 'function' ? cardHeaderFields(ev) : {}) }, chatId || null).catch(() => {});   // who is asking and why (lib/ui-card-header.js)
         }
       });
       // A Do it on a set-up card wrote reporting lines: the lead's chat shows "Undo this team" at once; the Teams tab and list follow.
@@ -17008,7 +17026,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (shownQuestions.has(request_id)) return resolve();
         shownQuestions.add(request_id);
         const esc = escapeHtmlSafe;
-        if (chatId) questionNotices.set(request_id, questions.map(q => { const n = appendSystemNotice(chatId, '❓ ' + q.question); if (n) n.dataset.question = String(q.question == null ? '' : q.question); return n; }).filter(Boolean));
+        // each ❓ line carries its request id: "Show where I was asked" on the card finds it (lib/ui-card-header.js)
+        if (chatId) questionNotices.set(request_id, questions.map(q => { const n = appendSystemNotice(chatId, '❓ ' + q.question); if (n) { n.dataset.question = String(q.question == null ? '' : q.question); n.dataset.requestId = String(request_id); } return n; }).filter(Boolean));
 
         const overlay = document.createElement('div');
         overlay.className = 'question-overlay';
@@ -17027,8 +17046,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         // Nothing to pick (no choices but Skip, no model list): the question is answered in words, the text box leads.
         const textOnly = questions.every(q => !shownOptions(q).length && !(Array.isArray(q.models) && q.models.length));
 
-        let html = '<div class="question-modal">';
-        html += '<h3>Agent needs your input</h3>';
+        // The generic heading is gone: the header (who is asking and why, lib/ui-card-header.js) goes in first, below.
+        // The card never grows past the window: everything but the answer buttons scrolls in .question-scroll, and the
+        // buttons (.question-actions) stay at the card's foot, also when "What is this?" is open.
+        let html = '<div class="question-modal question-ask"><div class="question-scroll">';
 
         for (let i = 0; i < questions.length; i++) {
           const q = questions[i];
@@ -17056,6 +17077,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         // lines, then scrolls) and its corner drags to any size. Return makes a new line; ⌘Return / Ctrl+Enter sends.
         if (!checklist) html += `<textarea rows="3" placeholder="${textOnly ? 'Type your answer…' : 'Type your own answer…'}" id="question-custom-input"></textarea>`;
         if (!checklist) html += '</div>';
+        html += '</div>';   // .question-scroll ends: the answer buttons below stay in view
         html += '<div class="question-actions"><span class="question-hint" id="question-hint">Pick an answer, then press Submit.</span>'
           + '<span class="question-buttons">' + (canSkip ? '<button id="question-skip" type="button">Skip</button>' : '') + '<button id="question-submit" disabled>Submit</button></span></div>';
         html += '</div>';
@@ -17065,11 +17087,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const fixed = !!(fixedHelp && fixedHelp.isFixedCard(data));
         if (fixed) {
           const fixedBtn = (label) => ((questions[0].options || []).find(o => o && String(o.label) === label) || { label }).label;
-          html = '<div class="question-modal question-fixed"><h3>Confirm a change</h3>'
+          // (no generic heading: the header says who is asking; the restart row says what restarts)
+          html = '<div class="question-modal question-ask question-fixed"><div class="question-scroll">'
             + `<p class="question-text">${esc(questions[0].question)}</p>`
-            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
+            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data, chatId) : '' }).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
+            + '</div>'   // .question-scroll ends: Cancel and Confirm stay in view
             + '<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">Cancel</button><button id="question-submit" type="button">Confirm</button></span></div></div>';
           overlay.innerHTML = html;
+          if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
           overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));
           overlay.querySelector('#question-cancel').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Cancel') }));
           document.body.appendChild(overlay);
@@ -17077,6 +17102,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           return;
         }
         overlay.innerHTML = html;
+        if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
 
         function submitAnswers(answers) {
           fetch('/api/ask_response', {
@@ -17170,10 +17196,84 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         document.body.appendChild(overlay);
         // The card opens at its top (the question visible): focus never scrolls, and the card's scroll container is set to its top after it is shown
         const modalBox = overlay.querySelector('.question-modal');
-        const toTop = () => { if (modalBox) modalBox.scrollTop = 0; overlay.scrollTop = 0; };
+        const scrollBox = overlay.querySelector('.question-scroll');
+        const toTop = () => { if (modalBox) modalBox.scrollTop = 0; if (scrollBox) scrollBox.scrollTop = 0; overlay.scrollTop = 0; };
         toTop();
         setTimeout(() => { const f = checklist ? overlay.querySelector('.question-option') : customInput; if (f && f.focus) f.focus({ preventScroll: true }); toTop(); }, 100);
       });
+    }
+
+    // ── Who is asking and why (lib/ui-card-header.js), on every question card and approval card ──
+    // The hub sends agentDisplay / agentIcon / reason / waitSeconds...; an older hub or a catch-up record without them falls back to
+    // this page's own agent list (and the open chat's agent), and the card reads as it did, with the asking line on top.
+    function cardHeaderLookup(name) {
+      if (!name) return null;
+      const a = (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS)) ? AGENTS.find(x => x && x.name === name) : null;
+      const c = typeof findSoloChat === 'function' ? findSoloChat(name) : null;
+      if (!a && !c) return null;
+      return { display: (a && a.display) || (c && c.display) || '', icon: (a && a.icon) || (c && c.icon) || '' };
+    }
+    // The header's fields of an ask_user event (the rest of the event is not the card's).
+    function cardHeaderFields(ev) {
+      const out = {};
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      return out;
+    }
+    // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
+    function cardHeaderTimers() {
+      return { setInterval: typeof setInterval === 'function' ? setInterval : null, clearInterval: typeof clearInterval === 'function' ? clearInterval : null };
+    }
+    function questionAgentOf(data, chatId) {
+      return String((data && data.agent) || (chatId && chats[chatId] && !chats[chatId].isGroup && chats[chatId].agent) || '');
+    }
+    // The name in a change card's restart row: the changed agent's display name (the session that restarts is that agent's).
+    function questionRestartName(data, chatId) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      if (!CH) return '';
+      const agent = questionAgentOf(data, chatId);
+      return CH.headerModel(agent && !data.agent ? { ...data, agent } : data, { lookupAgent: cardHeaderLookup }).restartName || '';
+    }
+    // The header on the question card: icon and "<Name> is asking" first, then the card's title (its first question, in bold), then
+    // the Why line, the wait line and "What is this?". "What is this?" opens its panel in place: it never answers and never closes the
+    // card. The header goes in the card's scrolling part (.question-scroll); the answer buttons stay below it.
+    function questionHeaderMount(modal, data, chatId) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      if (!CH || !modal || !data) return null;
+      const agent = questionAgentOf(data, chatId);
+      const card = agent && !data.agent ? { ...data, agent } : data;
+      const H = window.hubSettingsHelp;
+      if (H && data.change && data.change.recordId && typeof H.load === 'function') H.load().catch(() => {});   // the setting's help for the panel
+      const remodel = () => CH.headerModel(card, { lookupAgent: cardHeaderLookup });
+      const parts = CH.build(remodel(), { doc: modal.ownerDocument || document, remodel, onShowWhere: () => questionShowWhere(data.request_id, agent, modal.closest('.question-overlay')) });
+      if (!parts) return null;
+      const host = modal.querySelector('.question-scroll') || modal;
+      host.insertBefore(parts.top, host.firstChild);
+      const title = modal.querySelector('.question-text');
+      if (title && title.classList) title.classList.add('cch-question');   // the question right under "<Name> is asking", in bold
+      if (title && title.parentNode) title.parentNode.insertBefore(parts.bottom, title.nextSibling); else host.appendChild(parts.bottom);
+      if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, cardHeaderTimers());   // the time left, once a minute while the card is open
+      return parts;
+    }
+    // "Show where I was asked": the chat with the question's ❓ line comes forward (the agent's chat is opened when it is not open),
+    // the line scrolls into view and flashes, and the card fades for a moment so the line can be seen. Nothing is answered.
+    // An approval (no ❓ line) or a question that arrived while its chat was closed: the agent's chat at its newest message.
+    function questionShowWhere(requestId, agent, overlay) {
+      const find = () => (requestId ? Array.from(document.querySelectorAll('.system-notice[data-request-id]')).find(n => n.dataset.requestId === String(requestId)) : null) || null;
+      let n = find();
+      let chatId = null;
+      if (n) { const box = n.closest('[id^="messages-"]'); chatId = box ? box.id.slice('messages-'.length) : null; }
+      else if (agent) { if (!findSoloChat(agent)) bgOpenChat(agent); const c = findSoloChat(agent); chatId = c ? c.id : null; }   // opened as a click on the agent would (its own model)
+      if (chatId && chats[chatId]) switchToChat(chatId);
+      n = n || find();
+      if (overlay) { overlay.classList.add('cch-peek'); setTimeout(() => overlay.classList.remove('cch-peek'), 2500); }
+      if (n) {
+        if (n.scrollIntoView) n.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        n.classList.add('cch-flash');
+        setTimeout(() => n.classList.remove('cch-flash'), 2400);
+      } else if (chatId) {
+        const box = document.getElementById(`messages-${chatId}`);
+        if (box) box.scrollTop = box.scrollHeight;
+      }
     }
 
     // A question asked during a reply: show the card, but keep reading the reply. The hub holds the

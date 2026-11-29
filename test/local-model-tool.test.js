@@ -49,7 +49,9 @@ async function run(args, { t = turn(), answer = 'Confirm', stillOffered = () => 
     agentName: 'maestro', turn: t, stillOffered, emit: (ids) => emitted.push(...ids),
     ask: async (a) => { cards.push(a); return typeof answer === 'function' ? answer(a) : answer; },
   };
-  const out = await tool.run(args, ctx);
+  // updated on purpose (confirm-card context): every change needs the agent's reason now; a test of the refusal passes reason: null
+  const withReason = args && typeof args === 'object' && args.action !== 'list' && !('reason' in args) ? { ...args, reason: 'the owner asked for it' } : args;
+  const out = await tool.run(withReason, ctx);
   return { out, cards, emitted, t };
 }
 const entryOf = (id) => journal.list({ limit: 500 }).find((e) => e.store === 'localmodels' && e.key === `localmodels.${id}`);
@@ -172,7 +174,7 @@ test('add with a model file (llama.cpp): the card shows the model file and the p
   try {
     const tool = lmTool.createLocalModelTool();   // the hub's own rediscover
     const cards = [];
-    const out = await tool.run({ action: 'add', id: 'gg1', model: { engine: 'llama.cpp', path: GGUF } }, { agentName: 'maestro', turn: turn(), stillOffered: () => true, emit: () => {}, ask: async (a) => { cards.push(a); return 'Confirm'; } });
+    const out = await tool.run({ action: 'add', id: 'gg1', model: { engine: 'llama.cpp', path: GGUF }, reason: 'the owner asked for it' }, { agentName: 'maestro', turn: turn(), stillOffered: () => true, emit: () => {}, ask: async (a) => { cards.push(a); return 'Confirm'; } });
     assert.match(out, /^Local model gg1 added\./, out);
     assert.equal(label(cards[0], 'Model file'), GGUF);
     assert.equal(label(cards[0], 'When idle / enabled'), 'unloads after the proxy default; enabled');
@@ -337,7 +339,8 @@ test('a tainted turn and a voice turn get the same card (never at once, never re
 test('through sdk-chat: the card goes out on the chat stream with the details rows kept by cleanChange; Cancel writes nothing', async () => {
   startTurn('maestro');
   const res = fakeRes();
-  const p = S.runLocalModel('maestro', res, { action: 'add', id: 'sse1', model: { engine: 'command', cmd: CMD, env: ['X=1'] } }, 0, null);
+  // reason added on purpose (confirm-card context): a change without it is refused before any card
+  const p = S.runLocalModel('maestro', res, { action: 'add', id: 'sse1', model: { engine: 'command', cmd: CMD, env: ['X=1'] }, reason: 'the owner asked for it' }, 0, null);
   const findDeep = (o, pred, d = 0) => { if (!o || typeof o !== 'object' || d > 6) return null; if (pred(o)) return o; for (const v of Object.values(o)) { const r = findDeep(v, pred, d + 1); if (r) return r; } return null; };
   let card = null;
   for (let i = 0; i < 500 && !card; i++) { card = res.events().map((e) => findDeep(e, (x) => x.type === 'ask_user_question')).find(Boolean); if (!card) await new Promise((r) => setTimeout(r, 10)); }

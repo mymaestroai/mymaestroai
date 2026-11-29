@@ -72,7 +72,8 @@ test('retireSoon: an element gone from the page by then is left alone; nothing t
 
 test('desktop: a question\'s "❓" lines leave once the hub confirms the answer, or closes the question', () => {
   const app = read('app.js');
-  assert.ok(app.includes("if (chatId) questionNotices.set(request_id, questions.map(q => { const n = appendSystemNotice(chatId, '❓ ' + q.question); if (n) n.dataset.question = String(q.question == null ? '' : q.question); return n; }).filter(Boolean));"));
+  // changed on purpose (confirm cards say who and why): each line also carries its request id, for "Show where I was asked"
+  assert.ok(app.includes("if (chatId) questionNotices.set(request_id, questions.map(q => { const n = appendSystemNotice(chatId, '❓ ' + q.question); if (n) { n.dataset.question = String(q.question == null ? '' : q.question); n.dataset.requestId = String(request_id); } return n; }).filter(Boolean));"));
   assert.match(block(app, 'function retireQuestionNotices(requestId) {', '\n    }'), /for \(const n of questionNotices\.get\(requestId\) \|\| \[\]\) retireSoon\(n\);\s*questionNotices\.delete\(requestId\);/);
   assert.match(block(app, 'function closeQuestion(requestId, ev) {', '\n    }'), /retireQuestionNotices\(requestId\);/, 'closed by the hub (answered elsewhere, no answer in time)');
   const submit = block(app, 'function submitAnswers(answers) {', '\n        }');

@@ -2632,6 +2632,41 @@
     .question-fixed dd.question-row-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 0.82rem; }
     #question-cancel { padding: 9px 18px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-weight: 500; cursor: pointer; }
     #question-cancel:hover { border-color: var(--text-dim); background: var(--bg-input); }
+    /* The question card never grows past the window: the body (.question-scroll) scrolls, the answer buttons (.question-actions)
+       stay at the card's foot, also with "What is this?" open */
+    .question-modal.question-ask { display: flex; flex-direction: column; max-height: 90vh; overflow: hidden; }
+    .question-ask > .question-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    .question-ask > .question-actions { flex-shrink: 0; }
+    /* Who is asking and why (lib/ui-card-header.js) on the question card and the approval cards: icon and "<Name> is asking", then the
+       card's title (the question, in bold), then the Why line, the wait line and "What is this?" with its panel, opened in place */
+    .question-modal .question-text.cch-question, .cch-question { font-weight: 600; font-size: 1.05em; }
+    .cch-top { margin-bottom: 10px; }
+    .cch-head { display: flex; align-items: center; gap: 8px; }
+    .cch-icon { font-size: 1.3rem; line-height: 1; flex-shrink: 0; }
+    .cch-asking { font-size: 1.05rem; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
+    .cch-why { margin-bottom: 6px; font-size: 0.88rem; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+    .cch-bottom { margin: 0 0 12px; font-size: 0.82rem; color: var(--text-dim); }
+    .cch-wait { line-height: 1.4; margin-bottom: 6px; }
+    .cch-more-btn { padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+    .cch-more-btn:hover, .cch-more-btn[aria-expanded="true"] { border-color: var(--accent); background: var(--bg-input); }
+    .cch-more-btn:focus-visible, .cch-where:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .cch-more { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); color: var(--text); line-height: 1.45; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; }
+    .cch-more[hidden] { display: none; }
+    .cch-more-h { font-weight: 600; margin-top: 6px; }
+    .cch-more-h:first-child { margin-top: 0; }
+    .cch-more-p, .cch-line { margin: 2px 0 6px; overflow-wrap: anywhere; }
+    .cch-where { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+    .system-notice.cch-flash { outline: 2px solid var(--accent); background: var(--hover-tint-strong); transition: background 0.3s; }
+    .question-overlay.cch-peek { background: transparent; backdrop-filter: none; pointer-events: none; }
+    .question-overlay.cch-peek .question-modal { opacity: 0.12; transition: opacity 0.2s; }
+    .approval-card .cch-top { margin-bottom: 6px; }
+    .approval-card .cch-asking { font-size: 0.95rem; }
+    .approval-card .cch-bottom { margin: 6px 0 0; }
+    html.mm-simple .cch-asking { color: var(--sm-text); }
+    html.mm-simple .cch-why, html.mm-simple .cch-more { color: var(--sm-text); }
+    html.mm-simple .cch-bottom { color: var(--sm-sec); }
+    html.mm-simple .cch-more { background: var(--sm-bubble); border-color: var(--sm-border); border-radius: 12px; }
+    html.mm-simple .cch-more-btn { color: var(--sm-text); border-color: var(--sm-border); border-radius: 14px; }
     /* The strip in the lead's chat: what the lead changed in the last 24 h, each with Undo */
     .change-strip { display: flex; flex-direction: column; gap: 4px; position: relative; max-width: var(--chat-max-width); width: 100%; margin: 0 auto; padding: 6px calc(var(--chat-pad-x) + 28px) 0 var(--chat-pad-x); box-sizing: border-box; font-size: 13px; color: var(--text-dim); }
     .change-strip[hidden] { display: none; }
@@ -4041,6 +4076,7 @@
   <script src="/ui-simple.js"></script>
   <script src="/ui-twofactor.js"></script>
   <script src="/ui-settings-help.js"></script>
+  <script src="/ui-card-header.js"></script>
   <script src="/ui-settings-groups.js"></script>
   <script src="/ui-review.js"></script>
   <script src="/ui-settings-expert.js"></script>

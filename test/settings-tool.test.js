@@ -198,7 +198,13 @@ test('a confirm record shows a fixed card; Confirm applies; the card carries the
   assert.equal(card.fixed, true);
   assert.deepEqual(card.questions[0].options.map((o) => o.label), ['Confirm', 'Cancel']);
   assert.equal(card.questions[0].fixed, true);
-  assert.deepEqual(Object.keys(card.change).sort(), ['after', 'agent', 'before', 'meaning', 'name', 'restart']);
+  // updated on purpose (confirm-card context): the change also carries its record id and how it takes effect (restartKind)
+  assert.deepEqual(Object.keys(card.change).sort(), ['after', 'agent', 'before', 'meaning', 'name', 'recordId', 'restart', 'restartKind']);
+  assert.equal(card.change.recordId, WORKERS);
+  assert.equal(card.change.restartKind, records.byId(WORKERS).restart ? 'maestro' : '');
+  assert.equal(card.kind, 'change_setting');
+  assert.equal(card.reason, 'faster');
+  assert.equal(card.reasonFrom, 'agent');
   assert.equal(card.change.name, records.byId(WORKERS).name);
   assert.equal(card.change.agent, null);
   assert.equal(card.change.before, '3');

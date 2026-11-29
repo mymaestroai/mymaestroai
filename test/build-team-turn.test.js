@@ -90,7 +90,8 @@ test('an agent\'s own ask_user input never makes a checklist (nor adminOnly / fo
   const res = fakeRes();
   const server = await buildHubMcpServer(AGENT, res, sdkStub, {});
   const tool = server.tools.find(t => t.name === 'ask_user');
-  const p = tool.handler({ question: 'Which?', options: ['x', 'y'], checklist: CHECKLIST, adminOnly: true, forUser: 'u1' });
+  // reason added on purpose (confirm-card context): ask_user without a reason is refused before any card
+  const p = tool.handler({ question: 'Which?', options: ['x', 'y'], checklist: CHECKLIST, adminOnly: true, forUser: 'u1', reason: 'to pick one' });
   await tick();
   const [card] = cards(res);
   assert.equal(card.questions[0].checklist, undefined);
@@ -102,7 +103,9 @@ test('an agent\'s own ask_user input never makes a checklist (nor adminOnly / fo
   assert.deepEqual(TP.agentAskArgs({ question: 'q', checklist: [1], adminOnly: true, forUser: 'u', header: 'h' }), { question: 'q', header: 'h' });
   // the gateway tool list uses the same strip (source pin: the handler is not the raw args)
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
-  assert.match(src, /handler: \(args\) => runAskUser\(agentName, sseRes, agentAskArgs\(args\), \{ consultationDepth, signal \}\)/);
+  // updated on purpose (confirm-card context): both paths go through runAgentAskUser (the reason check), which strips with agentAskArgs
+  assert.match(src, /handler: \(args\) => runAgentAskUser\(agentName, sseRes, args, \{ consultationDepth, signal \}\)/);
+  assert.match(src, /function runAgentAskUser[\s\S]{0,600}return runAskUser\(agentName, sseRes, agentAskArgs\(args\), opts\);\n\}/);
 });
 
 test('handleAskResponse passes checked on only as an array of at most 60 strings of at most 40 characters', () => {
@@ -296,10 +299,11 @@ test('end to end on the real rules: Do it applies the ticked line through update
     assert.deepEqual(lines.map(l => [l.by, l.action, l.agent, l.from, l.to]), [['zz_lead', 'reports_to', 'zz_builder', null, 'zz_studio']]);
     assert.equal(fs.statSync(logFile).mode & 0o777, 0o600);
     // team_set: the approved line (same agent, same boss) is set again without a question; clearing it is NOT approved, so it asks
-    const same = await TP.runTeamSet('zz_lead', fakeRes(), { lines: [{ agent: 'zz_builder', reports_to: 'zz_studio' }] }, 0, null);
+    // reason added on purpose (confirm-card context): team_set without a reason is refused before any card
+    const same = await TP.runTeamSet('zz_lead', fakeRes(), { lines: [{ agent: 'zz_builder', reports_to: 'zz_studio' }], reason: 'the plan was approved' }, 0, null);
     assert.match(same, /1 approved in the plan, 0 asked/);
     const res2 = fakeRes();
-    const q = TP.runTeamSet('zz_lead', res2, { lines: [{ agent: 'zz_builder', reports_to: null }] }, 0, null);
+    const q = TP.runTeamSet('zz_lead', res2, { lines: [{ agent: 'zz_builder', reports_to: null }], reason: 'clear the line' }, 0, null);
     await tick(); await tick();
     const [ask] = cards(res2);
     assert.deepEqual(ask.questions[0].options.map(o => o.label), ['Set them', 'Leave as is', 'Skip'].slice(0, 2).concat(ask.questions[0].options.length === 3 ? ['Skip'] : []));

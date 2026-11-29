@@ -110,7 +110,14 @@ test('fixedRows: Setting, For, Now, After, What it means, and the restart line o
   assert.deepStrictEqual(rows.map((r) => r[0]), ['Setting', 'For', 'Now', 'After', 'What it means', '']);
   assert.deepStrictEqual(rows[2], ['Now', 'off']);
   assert.deepStrictEqual(rows[3], ['After', 'on']);
-  assert.strictEqual(rows[5][1], 'Needs a restart to take effect');
+  // changed on purpose (confirm cards say who and why): the restart row says what restarts; restart: true alone (an older
+  // hub, no restartKind) is a Maestro restart, and a box / folders / tools change restarts only that agent's session
+  assert.strictEqual(rows[5][1], 'Takes effect after your Maestro restarts.');
+  assert.strictEqual(H.fixedRows({ name: 'Keep this agent in a box', agent: 'Hazel', before: true, after: false, restartKind: 'agent-session', restart: false }).find((r) => r[0] === '')[1],
+    "Restarts Hazel's current conversation (not your whole Maestro).");   // changed on purpose (confirm card design pass P2): no "session"
+  assert.strictEqual(H.fixedRows({ name: 'x', agent: 'hazel', before: 1, after: 2, restartKind: 'agent-session' }, { name: 'Hazel B' }).find((r) => r[0] === '')[1],
+    "Restarts Hazel B's current conversation (not your whole Maestro).");
+  assert.ok(!H.fixedRows({ name: 'x', before: 1, after: 2, restartKind: '', restart: true }).some((r) => r[0] === ''), "restartKind '' wins over restart");
   const plain = H.fixedRows({ name: 'Theme', agent: null, before: 'dark', after: 'light', meaning: 'Colours.', restart: false });
   assert.ok(!plain.some((r) => r[0] === 'For') && !plain.some((r) => /restart/.test(r[1])));
   assert.strictEqual(H.isFixedCard({ fixed: true, change: { name: 'x' } }), true);
@@ -143,7 +150,8 @@ test('fixedRows: change.details become rows after the others, in full, escaped b
   const app = read('app.js');
   const escSrc = app.match(/function escapeHtmlSafe\(s\) \{[\s\S]*?\n    \}/)[0];
   const esc = new Function(escSrc + '; return escapeHtmlSafe;')();
-  const mapSrc = app.match(/fixedHelp\.fixedRows\(data\.change\)\.map\((\(\[k, v, kind\]\) => [^\n]*?)\)\.join\(''\)/)[1];
+  // changed on purpose (confirm cards say who and why): fixedRows also gets the name for the restart line ({ name: ... })
+  const mapSrc = app.match(/fixedHelp\.fixedRows\(data\.change, \{ name: [^}]*\}\)\.map\((\(\[k, v, kind\]\) => [^\n]*?)\)\.join\(''\)/)[1];
   const html = H.fixedRows({ name: 'Local model qwen', details }).map(new Function('esc', 'return ' + mapSrc)(esc)).join('');
   assert.ok(html.includes('<dt>Notes</dt><dd class="question-row-detail">&lt;script&gt;alert(1)&lt;/script&gt; &amp; more</dd>'), html);
   assert.ok(!html.includes('<script>'));
@@ -152,7 +160,7 @@ test('fixedRows: change.details become rows after the others, in full, escaped b
 
   // Phone: the card's own loop (mobile.js) against the fake DOM: text, never markup.
   const mob = read('mobile.js');
-  const loop = mob.match(/    for \(const \[k, v, kind\] of FH\.fixedRows\(data\.change\)\) \{[\s\S]*?\n    \}/)[0];
+  const loop = mob.match(/    for \(const \[k, v, kind\] of FH\.fixedRows\(data\.change, \{ name: [^}]*\}\)\) \{[\s\S]*?\n    \}/)[0];   // (with the restart line's name, see above)
   const doc = makeDoc();
   const dl = doc.createElement('dl');
   new Function('document', 'rows', 'FH', 'data', loop)(doc, dl, H, { change: { name: 'Local model qwen', details } });
@@ -176,7 +184,9 @@ test('desktop and phone: a fixed card has no text box and no "type an answer", o
   assert.ok(f0 > 0 && f1 > f0, 'the fixed branch is there');
   const branch = body.slice(f0, f1);
   assert.ok(!/textarea|type an answer|type your/i.test(branch), 'no text box in the desktop card');
-  assert.ok(/Confirm/.test(branch) && /Cancel/.test(branch) && /fixedRows\(data\.change\)/.test(branch));
+  // changed on purpose (confirm cards say who and why): fixedRows(data.change, { name }) — the name goes in the restart line
+  assert.ok(/Confirm/.test(branch) && /Cancel/.test(branch) && /fixedRows\(data\.change, \{ name: /.test(branch));
+  assert.ok(!/Confirm a change/.test(branch), 'the old heading is gone: the header says who is asking');
   assert.ok(branch.includes("submitAnswers({ '0': fixedBtn('Confirm') })") && branch.includes("submitAnswers({ '0': fixedBtn('Cancel') })"));
   assert.match(app, /ev\.fixed === true \? \{ fixed: true, change: ev\.change \}/, 'the /api/events question keeps fixed and change');
   const mob = read('mobile.js');
@@ -184,7 +194,7 @@ test('desktop and phone: a fixed card has no text box and no "type an answer", o
   const m1 = mob.indexOf('const isSkip', m0);
   const mbranch = mob.slice(m0, m1).slice(mob.slice(m0, m1).indexOf('FH.isFixedCard(data)'));
   assert.ok(mbranch.length > 100 && !/textarea|qcustom|type your/i.test(mbranch), 'no text box in the phone card');
-  assert.ok(/'Confirm'/.test(mbranch) && /'Cancel'/.test(mbranch) && /FH\.fixedRows\(data\.change\)/.test(mbranch));
+  assert.ok(/'Confirm'/.test(mbranch) && /'Cancel'/.test(mbranch) && /FH\.fixedRows\(data\.change, \{ name: /.test(mbranch));   // (changed on purpose, as above)
   assert.match(mob, /ev\.fixed === true \? \{ fixed: true, change: ev\.change \}/, 'the phone keeps fixed and change from the ask_user event');
 });
 
@@ -456,7 +466,7 @@ test('page wiring: Recent changes is a Settings section for admins, in the For y
 
 // ---- 5. the rest ---------------------------------------------------------------------------------------------------------
 test('the phone service worker is bumped (v99) and the new CSS uses only variables the pages define', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v155'/);
+  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v156'/);
   for (const f of ['index.html', 'mobile.html']) {
     const css = read(f);
     for (const sel of ['.change-strip', '.question-fixed']) assert.ok(css.includes(sel), f + ' has ' + sel);
