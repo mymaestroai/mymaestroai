@@ -259,3 +259,55 @@ test('8. an interjection queued during the leg is not lost (delivered in leg 1\'
   assert.ok(inLeg1 || inLeg2 || inLeg2Stream, 'the interjection reached a prompt of one of the legs');
   assert.strictEqual(r.done, 1);
 });
+
+// ── a continued leg whose session file is gone: stop plainly, never a fresh session told only "continue" ──
+const SESS_DIR = path.join(ISO.home, '.claude/projects', '-' + path.resolve(ISO.lib, '..').replace(/\//g, '-').replace(/^-/, '').replace(/\./g, '-'));
+const SESS_FILE = path.join(SESS_DIR, 's1.jsonl');
+const SESS_AWAY = path.join(SESS_DIR, 's1.jsonl.away');
+const SESSION_MAP = path.join(ISO.data, 'agent-sessions.json');
+
+test('9. continued leg, session file missing: no second client run, the stop words with Continue, saved as stopped, one DONE and one end()', async () => {
+  hooks[1] = async () => { fs.renameSync(SESS_FILE, SESS_AWAY); };   // the session disappears while leg 1 runs
+  let r;
+  try { r = await run(['limit', 'success']); } finally { if (fs.existsSync(SESS_AWAY)) fs.renameSync(SESS_AWAY, SESS_FILE); }
+  assert.strictEqual(calls.length, 1, 'no fresh client run with a bare "continue"');
+  assert.match(r.text, /could not pick it up again by itself because the earlier part of this conversation was not found/);
+  assert.match(r.text, /press Continue to carry on/);
+  assert.doesNotMatch(r.text, /Still working/);
+  const ev = r.events.find((e) => e.type === 'auto_continue_stopped');
+  assert.ok(ev, `events: ${types(r.events)}`);
+  assert.strictEqual(ev.count, 0);
+  const last = lastAssistant();
+  assert.match(last.content, /could not pick it up again by itself/);
+  assert.strictEqual(last.autoContinueStopped, 0);
+  assert.strictEqual(r.done, 1, 'one [DONE]');
+  assert.strictEqual(r.res.ended, 1, 'one end()');
+});
+
+test('10. continued leg, session file present: resumes as before', async () => {
+  const r = await run(['limit', 'success']);
+  assert.strictEqual(calls.length, 2);
+  assert.strictEqual(calls[1].options.resume, 's1');
+  assert.doesNotMatch(r.text, /could not pick it up again/);
+});
+
+test('11. first leg with a stored session whose file is missing: starts fresh as before (no resume, stored id cleared)', async () => {
+  fs.writeFileSync(SESSION_MAP, JSON.stringify({ [A]: { sessionId: 'gone-0001', timestamp: new Date().toISOString() } }));
+  const r = await run(['success']);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].options.resume, undefined, 'fresh session');
+  assert.match(calls[0].promptText, /please work$/);
+  assert.doesNotMatch(r.text, /could not pick it up again/);
+  const map = JSON.parse(fs.readFileSync(SESSION_MAP, 'utf8'));
+  assert.notStrictEqual(map[A] && map[A].sessionId, 'gone-0001', 'the missing stored id was cleared');
+});
+
+test('12. the leg itself refuses a missing session for a continued leg (source): it throws before anything is taken or sent', () => {
+  const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
+  const at = src.indexOf('const storedSessionId = options.resumeSessionId || getAgentSessionId(agentName);');
+  assert.ok(at > 0);
+  const block = src.slice(at, src.indexOf('let sessionIdSeen = resumeSessionId;', at));
+  assert.match(block, /if \(options\.resumeSessionId \|\| options\.continuationLeg\) \{[\s\S]*autoContinueSessionMissing = true;[\s\S]*throw e;/);
+  assert.ok(block.indexOf('throw e;') < block.indexOf('clearAgentSessionId(agentName)'), 'a continued leg never clears the stored id or starts fresh');
+  assert.ok(at < src.indexOf('sdkInterject.takeUndelivered(agentName)', at), 'checked before carried interjections are taken');
+});
