@@ -492,6 +492,51 @@ test('r3-1 salvageLead: when the state and the source files disagree, a source c
   assert.ok(s.markdown.includes('Claim one [1](https://one.example/a). Claim two. Claim three.'), s.markdown);
 });
 
+test('r4 salvageLead: a source whose own file is missing never counts as opened, even when the state says it was read', () => {
+  const dir = tmp();
+  for (const sub of ['drafts', 'notes', 'sources']) fs.mkdirSync(path.join(dir, sub));
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+    draftVersion: 1,
+    sources: [
+      { n: 1, url: 'https://one.example/a', title: 'One', ok: true, chars: 10, read: true, ranges: [[0, 10]] },
+      { n: 2, url: 'https://two.example/b', title: 'Two', ok: true, chars: 10, read: true, ranges: [[0, 10]] },
+    ],
+  }));
+  fs.writeFileSync(path.join(dir, 'sources/S1.json'), JSON.stringify({ n: 1, url: 'https://one.example/a', title: 'One', ok: true, chars: 10, read: false, ranges: [] }));
+  // no sources/S2.json at all
+  fs.writeFileSync(path.join(dir, 'drafts/v1.md'), 'Claim one [S1]. Claim two [S2].');
+  const s = L.salvageLead({ dir, question: 'Q?', preparedDate: 'd', reason: 'it stopped' });
+  assert.match(String(s.openPoints[0]), /^Some citations were not resolved: .*S2 \(/, String(s.openPoints[0]));
+  assert.ok(!/\[S2\]|\(https:\/\/two\.example\/b\)/.test(s.markdown.split('## Sources')[0]), 'the unbacked tag is removed from the report text');
+});
+
+test('r4 salvageLead: a stop after a ceiling-stripped draft file was written but before the state was saved still warns (the version keeps its own record)', () => {
+  const dir = tmp();
+  for (const sub of ['drafts', 'notes', 'sources']) fs.mkdirSync(path.join(dir, sub));
+  // the state is one save behind: it knows v1 only and no stripped citations
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+    draftVersion: 1, draftUnresolved: [],
+    sources: [{ n: 1, url: 'https://one.example/a', title: 'One', ok: true, chars: 10, read: true, ranges: [[0, 10]] }],
+  }));
+  fs.writeFileSync(path.join(dir, 'sources/S1.json'), JSON.stringify({ n: 1, url: 'https://one.example/a', title: 'One', ok: true, chars: 10, read: false, ranges: [] }));
+  fs.writeFileSync(path.join(dir, 'drafts/v1.md'), 'Claim one [S1]. Claim two [S2].');
+  // v2: the ceiling rule stripped [S2]; its own record says so
+  fs.writeFileSync(path.join(dir, 'drafts/v2.unresolved.json'), JSON.stringify([{ n: 2, why: 'waived' }]));
+  fs.writeFileSync(path.join(dir, 'drafts/v2.md'), 'Claim one [S1]. Claim two.\n\nMore text.');
+  const s = L.salvageLead({ dir, question: 'Q?', preparedDate: 'd', reason: 'it stopped' });
+  assert.strictEqual(s.openPoints[0], unresolved('S2 (waived)'));
+  assert.ok(s.markdown.includes('More text.'), 'the newest version is delivered');
+});
+
+test('r4 storeDraft writes the version record before its text, with the citations stripped so far', async () => {
+  // a ceiling write_draft with an unread tag: v1 and v1.unresolved.json both on disk, the record naming the stripped tag
+  const e = env({ settings: { leadSteps: 1 }, lead: [OPEN_READ, A({ type: 'write_draft', markdown: 'The new method is preferred [S1]. Another study says so too [S5].' }, { type: 'finish', summary: 'done' })] });
+  await L.runLead(e.opts());
+  const rec = JSON.parse(fs.readFileSync(path.join(e.dir, 'drafts', 'v1.unresolved.json'), 'utf8'));
+  assert.deepStrictEqual(rec.map((x) => x.n), [5]);
+  assert.ok(fs.existsSync(path.join(e.dir, 'drafts', 'v1.md')));
+});
+
 test('r3-2 a not-accepted draft citing a waived source, then the ceiling: an unrelated append strips the tag; the finished document names it in the open point', async () => {
   const e = env({
     settings: { leadSteps: 2 },
