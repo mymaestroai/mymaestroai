@@ -93,7 +93,7 @@ test('welcome.html wires it: api() reports the re-send, the account and finish c
   assert.ok(page.includes("await settledAfterResend(res, 'POST', '/api/auth/setup', 'account-msg')"));
   assert.ok(page.includes("settledAfterResend(res, 'POST', '/api/welcome/finish')"));
   assert.ok(page.includes("RW.settleAfterResend((u) => api('GET', u))"));
-  assert.ok(page.includes("a.href = '/login?next=' + encodeURIComponent('/welcome')"), 'the sign-in link carries no typed value');
+  assert.ok(page.includes("location.href = '/login?next=' + encodeURIComponent('/welcome')"), 'the Sign in button carries no typed value (showSignInOnly)');
   const fn = page.slice(page.indexOf('async function settledAfterResend'), page.indexOf('let awayButton'));
   assert.ok(!/password|a-pass|a-email|setItem\(/.test(fn), 'nothing typed is read or stored there');
   // storage writes in the whole page: only the setup code, the non-secret draft (name/email) and the kiosk flag

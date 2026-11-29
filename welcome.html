@@ -73,6 +73,7 @@
   .so-hand { margin-top: 14px; font-size: 13px; color: var(--text-dim); } .so-hand summary { cursor: pointer; }
   .so-term { margin-top: 10px; } .so-term[hidden], .so-termline[hidden] { display: none; } .so-termline { margin-top: 6px; }
   .so-flow [hidden] { display: none; }
+  section > [hidden] { display: none !important; }   /* showSignInOnly: the step keeps only its heading, the sentence and Sign in */
   .body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }
   ol.so-steps { margin: 8px 0 8px 22px; padding: 0; font-size: 15px; } ol.so-steps li { margin: 8px 0; }
   .so-big { display: block; width: 100%; padding: 16px 18px; font-size: 18px; margin: 10px 0; }
@@ -582,12 +583,24 @@
     setupCode = '';
     if (out.kind === 'route') { if (msgId) clear(msgId); await route(); return true; }
     if (!msgId) { await route(); return true; }   // route() sends a signed-out browser to the sign-in page
-    const el = $(msgId);
-    el.className = 'msg on warn';
-    el.textContent = RW.SIGNIN_SENTENCE + ' ';
-    const a = document.createElement('a'); a.href = '/login?next=' + encodeURIComponent('/welcome'); a.textContent = 'Sign in';
-    el.appendChild(a);
+    showSignInOnly(msgId);
     return true;
+  }
+  // The account exists but this browser is not signed in (the answer was lost in a restart): the step's form is of no use any
+  // more, so only the one sentence and one Sign in button are left in the step (no second "Create account" to press).
+  function showSignInOnly(msgId) {
+    const el = $(msgId);
+    const sec = el.closest('section');
+    if (sec) {
+      for (const c of sec.children) if (c !== el && c.tagName !== 'H2') c.hidden = true;
+      const h = sec.querySelector('h2'); if (h && sec.id === 's-account') h.textContent = 'Your account is ready';
+    }
+    el.className = 'msg on warn';
+    el.textContent = RW.SIGNIN_SENTENCE;
+    if ($('signin-only-go')) return;   // shown once
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'primary'; b.id = 'signin-only-go'; b.textContent = 'Sign in';
+    b.addEventListener('click', () => { location.href = '/login?next=' + encodeURIComponent('/welcome'); });
+    el.after(b);
   }
   let awayButton = null, awayButtonText = '', awayLoadingText = null, lastPressed = null;
   document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button'); if (b) { lastPressed = b; setTimeout(() => { if (lastPressed === b) lastPressed = null; }, 5000); } }, true);
@@ -879,8 +892,7 @@
         try { sessionStorage.removeItem('mm-setup-code'); } catch { /* nothing kept */ }
         setupCode = '';
         if (s.signedIn) { await route(); return; }
-        const el = $('account-msg'); el.className = 'msg on warn'; el.textContent = RW.SIGNIN_SENTENCE + ' ';
-        const a = document.createElement('a'); a.href = '/login?next=' + encodeURIComponent('/welcome'); a.textContent = 'Sign in'; el.appendChild(a);
+        showSignInOnly('account-msg');
         return;
       }
       return say('account-msg', 'Your Maestro restarted while the account was being created. Please try again.');   // no account: the form stays, nothing was typed away
