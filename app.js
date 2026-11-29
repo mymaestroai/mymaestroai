@@ -9557,9 +9557,64 @@
       window.optimizeTeamStart = optimizeTeamStart;
       if (typeof startSoloChat === 'function') window.startSoloChat = startSoloChat;
     }
+    // Ask once before a Build team turn starts (a mis-click on the small link must not start a turn). Every start (All Agents link, Teams
+    // button, the agent card's row via window.buildTeamStart) goes through buildTeamStart, so the question lives there, once. One small modal
+    // <dialog> made once and reused; Escape, Cancel or a click outside = no turn. Focus starts on Cancel and goes back to the pressed control after
+    // Cancel. A second press while it is open opens no second one (that press resolves false).
+    let buildTeamAskOpen = false;
+    function buildTeamAskDialog() {
+      if (typeof document === 'undefined' || !document.getElementById) return null;
+      let d = document.getElementById('build-team-ask');
+      if (d) return d;
+      if (!document.createElement || !document.body) return null;
+      d = document.createElement('dialog');
+      if (!d || typeof d.showModal !== 'function') return null;
+      d.id = 'build-team-ask';
+      d.className = 'bt-ask';
+      d.setAttribute('aria-labelledby', 'build-team-ask-text');
+      d.innerHTML = '<p id="build-team-ask-text" class="bt-ask-text"></p><div class="bt-ask-btns"><button type="button" class="bt-ask-no" data-bt-ask="no">Cancel</button><button type="button" class="bt-ask-yes" data-bt-ask="yes">Build team</button></div>';
+      d.addEventListener('click', (e) => {
+        const b = e.target && e.target.closest ? e.target.closest('[data-bt-ask]') : null;
+        if (b) { if (d._btAnswer) d._btAnswer(b.dataset.btAsk === 'yes'); return; }
+        if (e.target !== d || !d.getBoundingClientRect) return;
+        const r = d.getBoundingClientRect();   // a click on the backdrop targets the dialog itself, outside its box
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { if (d._btAnswer) d._btAnswer(false); }
+      });
+      d.addEventListener('cancel', (e) => { if (e.preventDefault) e.preventDefault(); if (d._btAnswer) d._btAnswer(false); });   // Escape
+      d.addEventListener('close', () => { if (d._btAnswer) d._btAnswer(false); });
+      document.body.appendChild(d);
+      return d;
+    }
+    function buildTeamAsk(name, back) {
+      if (buildTeamAskOpen) return Promise.resolve(false);
+      const d = buildTeamAskDialog();
+      if (!d) return Promise.resolve(false);   // no dialog on this page: no turn without the question
+      const a = (typeof AGENTS !== 'undefined' && AGENTS.find(x => x && x.name === name)) || { name };
+      if (!back && typeof document !== 'undefined') back = document.activeElement;
+      buildTeamAskOpen = true;
+      const text = d.querySelector('.bt-ask-text');
+      // What happens and what it costs, in the owner's words: the lead proposes, the owner approves, one message to the lead
+      let lead = '';
+      try { lead = typeof teamSetupLeadDisplay === 'function' ? String(teamSetupLeadDisplay() || '') : ''; } catch { lead = ''; }
+      if (lead === 'Your lead') lead = '';   // the helper's no-name fallback: the sentence uses its own words instead
+      if (text) text.textContent = `Build a team for ${a.display || capName(a.name)}? ${lead || 'Your lead agent'} will propose one for you to approve. It counts as one message to ${lead || 'your lead agent'}.`;
+      return new Promise((resolve) => {
+        d._btAnswer = (yes) => {
+          d._btAnswer = null; buildTeamAskOpen = false;
+          if (d.open) d.close();
+          if (!yes && back && typeof back.focus === 'function' && back.isConnected !== false) { try { back.focus(); } catch { /* gone */ } }
+          resolve(!!yes);
+        };
+        try { if (!d.open) d.showModal(); } catch { d._btAnswer(false); return; }   // a dialog that will not open: no turn, and the next press can ask again
+        const no = d.querySelector('.bt-ask-no');
+        if (no && no.focus) no.focus();
+      });
+    }
     async function buildTeamStart(name, event) {
       if (event) { event.stopPropagation(); if (event.preventDefault) event.preventDefault(); }
-      if (!name || teamBuilding(name)) return;
+      if (!name || teamBuilding(name)) return false;
+      if (!(await buildTeamAsk(name, event && event.currentTarget))) return false;
+      if (teamBuilding(name)) return false;   // it started elsewhere while the question was open
       buildTeamPending.add(name); paintBuildControls();
       if (typeof teamsRepaintSoon === 'function') teamsRepaintSoon();
       try {
@@ -10023,11 +10078,12 @@
       if (typeof teamsRepaintSoon === 'function') teamsRepaintSoon();
       try { for (const c of Object.values(chats)) if (c && c.agent && !c.isGroup && !c.isWorker && !c.isHistory) teamSetupChatPaint(c); } catch { /* cosmetic */ }
     }
-    function teamSetupOfferHtml() {
+    // open: the person opened the card with the folded line (slot.dataset.offerOpen === '1'); the line's aria-expanded says so.
+    function teamSetupOfferHtml(open) {
       const lead = hubEsc(teamSetupLeadDisplay());
       const btn = (choice, label) => `<button type="button" class="question-option" data-team-offer="${choice}"><strong>${label}</strong></button>`;
-      // The folded line (shown instead of the card by teamOfferSlotFit when the whole card does not fit above the box; the phone's tight-mode words)
-      return `<button type="button" class="team-offer-fold" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button>`
+      // The folded line (shown instead of the card by teamOfferSlotFit when the whole card does not fit above the box; the phone's tight-mode line, with a desktop word: Click)
+      return `<button type="button" class="team-offer-fold" data-team-offer-expand aria-expanded="${open ? 'true' : 'false'}"><b>${lead} has a suggestion</b><span class="team-offer-more">Click to open</span></button>`
         + `<div class="question-modal team-offer-card" role="group" aria-label="${lead} has a suggestion"><h3>${lead} has a suggestion</h3>`
         + `<div class="question-header">Teams</div>`
         + `<p class="question-text">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</p>`
@@ -10076,7 +10132,7 @@
       const lead = teamSetup.lead && teamSetup.lead.name;
       let html = '';
       if (isHubAdmin() && lead && chat.agent === lead) {
-        if (teamSetup.offer === 'pending') html += teamSetupOfferHtml();
+        if (teamSetup.offer === 'pending') html += teamSetupOfferHtml(!!(slot.dataset && slot.dataset.offerOpen === '1'));
         html += teamSetupUndoHtml();
       }
       if (slot.dataset.shown === html) return;   // unchanged: no flicker, no lost focus
@@ -10114,7 +10170,7 @@
       const vv = window.visualViewport, zoomed = !!(vv && vv.scale && vv.scale >= 1.01);
       const g = { viewTop: vv && !zoomed ? vv.offsetTop : 0, viewH: vv && !zoomed ? vv.height : (window.innerHeight || 0), top: msgs.getBoundingClientRect().top, bottom: br.bottom, restH: below - sr.bottom };
       let cap = teamOfferSlotCap(g);
-      // The suggestion card: when its whole height does not fit the room, it shows as ONE line ("<Lead> has a suggestion · Tap to open", as the
+      // The suggestion card: when its whole height does not fit the room, it shows as ONE line ("<Lead> has a suggestion · Click to open", as the
       // phone does with the keyboard up). A press opens it (dataset.offerOpen): it then takes the room it needs, the strip of chat included (the
       // messages scroll in what is left), still above the box; it stays open until the card goes. Not pressed: folded exactly while it does not fit.
       const card = slot.querySelector ? slot.querySelector('.team-offer-card') : null;
@@ -10146,17 +10202,36 @@
       const slot = btn && btn.closest ? btn.closest('.team-offer-slot') : null;
       if (!slot || !slot.id) return;
       slot.dataset.offerOpen = '1';
+      if (btn.setAttribute) btn.setAttribute('aria-expanded', 'true');   // the line that opened it says so (a later paint keeps it: teamSetupOfferHtml(open))
+      // the painted html now reads as teamSetupOfferHtml(true) would (the fold line comes first): the next paint does not redraw the card and lose the focus
+      if (typeof slot.dataset.shown === 'string') slot.dataset.shown = slot.dataset.shown.replace('data-team-offer-expand aria-expanded="false"', 'data-team-offer-expand aria-expanded="true"');
       teamOfferSlotFit(slot.id.slice('team-offer-slot-'.length));
       const first = slot.querySelector('[data-team-offer]');
       if (first && first.focus) { try { first.focus({ preventScroll: true }); } catch { /* old browser */ } }
-      slot.scrollTop = 0;
+      // the answers sit at the card's end: a card taller than its room is shown scrolled to them (the text above scrolls), never cut below them
+      slot.scrollTop = slot.scrollHeight || 0;
     }
     // One ResizeObserver per slot: the chat column (window and visual viewport resizes) and every part of it except the slot and the messages (whose
     // size follows the slot's): the box growing with a multi-line message, the Working on lines, the header wrapping.
+    // Each chat's observer is kept (chatId -> observer) and disconnected when its slot goes: hidden (nothing to show), replaced by a new
+    // slot (the old observer first), or the chat closed (closeChat). A hidden slot is watched again when it shows again.
+    const teamOfferObservers = new Map();
+    function teamOfferSlotUnwatch(chatId) {
+      const ro = teamOfferObservers.get(chatId);
+      if (!ro) return;
+      teamOfferObservers.delete(chatId);
+      try { ro.disconnect(); } catch { /* already gone */ }
+      const slot = document.getElementById(`team-offer-slot-${chatId}`);
+      if (slot && slot._fitWatch === ro) delete slot._fitWatch;
+    }
     function teamOfferSlotWatch(slot, chatId) {
-      if (!slot || slot._fitWatch || typeof ResizeObserver !== 'function' || !slot.parentElement) return;
+      if (!slot || slot.hidden || !slot.parentElement) { teamOfferSlotUnwatch(chatId); return; }
+      if (typeof ResizeObserver !== 'function') return;
+      if (slot._fitWatch && teamOfferObservers.get(chatId) === slot._fitWatch) return;   // this slot is watched already
+      teamOfferSlotUnwatch(chatId);   // an earlier slot of this chat: its observer goes before the new one observes
       const ro = new ResizeObserver(() => teamOfferSlotFit(chatId));
       slot._fitWatch = ro;
+      teamOfferObservers.set(chatId, ro);
       ro.observe(slot.parentElement);
       for (const el of Array.from(slot.parentElement.children)) if (el !== slot && !el.classList.contains('messages')) ro.observe(el);
     }
@@ -11154,6 +11229,8 @@
               if (heldView && msg.interjection.id) (chats[chatId].heldDrawn || (chats[chatId].heldDrawn = new Set())).add(String(msg.interjection.id));   // the live draw at the end of a tidying does not repeat it
               if (push) chats[chatId].messages.push({ role: msg.role, content: msg.content });
               if (!show) return null;
+              // Build Team, Set up teams, Optimize team: the hub's own prompt ("Follow TEAM-PLAYBOOK.md…") is never the person's bubble in the main view
+              if (view === 'main' && msg.role === 'user' && autoOwnOrigin(msg.origin)) return null;
               const ijView = interjectionView(msg);   // an interjection: the person's bubble with the interjection marker
               const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? interjectionBubbleText(ijView) : msg.content, into);
               if (msg.role === 'user' && Array.isArray(msg.images) && msg.images.length) {   // the pictures this line was sent with (an interjection's or a normal message's)
@@ -12746,6 +12823,9 @@
           }
           return { kind, from, label, noFrom: true, note };
         }
+        // Build Team, Set up teams and Optimize team say what they are once too: the label, no one line (never the label again, never
+        // the hub's prompt: "Follow TEAM-PLAYBOOK.md…") and no "from …" line above the replies shown open under the card.
+        if (autoOwnOrigin(o)) return { kind, from, label, noFrom: true, note: '' };
         return { kind, from, label, ...(tidy ? { tidy: true } : {}) };
       }
       const text = typeof entry.content === 'string' ? entry.content.trimStart() : '';
@@ -12808,8 +12888,8 @@
     function autoCardLine(history, indexes, kindsInfoLabel) {
       const isAsst = (i) => history[i].role === 'assistant';
       const asst = indexes.filter(isAsst);
-      const own = indexes.some((i) => autoOwnOrigin(history[i].origin));
-      const pick = own ? undefined : [...asst].reverse().find((i) => !history[i].for_owner);   // a reply shown open below the card is not repeated in it
+      if (indexes.some((i) => autoOwnOrigin(history[i].origin))) return '';   // a person-pressed team turn: never the hub's prompt, never the label again
+      const pick = [...asst].reverse().find((i) => !history[i].for_owner);   // a reply shown open below the card is not repeated in it
       if (pick !== undefined) return autoFirstLine(history[pick].content);
       for (const i of [...indexes].reverse()) {
         if (isAsst(i)) continue;
@@ -13139,8 +13219,9 @@
         const um = { role: 'user', content: ev.message };
         if (card && card.hiddenMsgs) { um.hidden = true; card.hiddenMsgs.push(um); }   // not shown: not saved either (saveChat)
         chat.messages.push(um);
-        const umId = appendMessage(chat.id, 'user', ev.message, card && card.body);
-        setMessageTime(document.getElementById(umId), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));
+        // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
+        const umId = chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
+        if (umId) setMessageTime(document.getElementById(umId), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));
         // The pictures the line was sent with (another device): drawn under it as the history redraw does.
         if (Array.isArray(ev.images) && ev.images.length) {
           const umEl = document.getElementById(umId);
@@ -14258,6 +14339,7 @@
       if (!chat.isWorker) closeWorkerCardsOf(chatId);
 
       document.getElementById(`tab-${chatId}`)?.remove();
+      teamOfferSlotUnwatch(chatId);   // the suggestion slot goes with the panel: its ResizeObserver is disconnected
       document.getElementById(`panel-${chatId}`)?.remove();
       delete chats[chatId];
       rsnSweep();

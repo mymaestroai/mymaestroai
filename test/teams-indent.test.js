@@ -127,7 +127,8 @@ test('phone: Build team sits in the main agent\'s row (its second line) in the S
   assert.ok(teams >= 0 && none > teams && h.indexOf('data-build-team="solo"') > none, 'Build team only in the Solo agents section');
   assert.ok(!/\.tm-build-line/.test(mhtml));
   const lk = body(mhtml, '.agent-build-sub .build-team-link');
-  assert.match(lk, /padding: 10px 8px; margin: -10px -8px -10px -2px/, '17px line + 2 x 10px = 37px tap area, margin takes it back so the row keeps its height');
+  // changed (Build team polish, item 2: a clear hit area separate from the row): the invisible tap padding taken back by negative margins is a visible 32px pill
+  assert.match(lk, /min-height: 32px; padding: 2px 8px; margin: 0 0 0 4px; border: 1px solid var\(--accent\); border-radius: 10px;/, 'a 32px pill of its own, 4px from "Solo ·"');
   assert.ok(!/\.tm-build \{/.test(mhtml));
 });
 

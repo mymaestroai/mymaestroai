@@ -237,14 +237,29 @@ test('chat ⋮ menu: no Agent settings, Build team or Optimize team items; no le
   assert.match(menu, /id="menu-settings"[^>]*>[^<]*Settings<\/button>\s*<!-- This device/, 'Settings is followed directly by the This device group: no empty section left behind');
 });
 
+// The Build team question (mobile.js buildTeamAsk): a page with a fake <dialog> (test/helpers/fake-ask-dialog.js) and the page's own displayName.
+const { fakeAskDialog } = require('./helpers/fake-ask-dialog.js');
+function askPage(auto) {
+  const page = { dlg: null, appended: 0 };
+  page.document = {
+    querySelectorAll: () => [], activeElement: null, body: { appendChild() { page.appended++; } },
+    getElementById: (id) => (id === 'build-team-ask' ? page.dlg : null),
+    createElement: (tag) => { assert.strictEqual(tag, 'dialog'); page.dlg = fakeAskDialog({ auto }); return page.dlg; },
+  };
+  page.agentByName = (n) => AGENTS.find((a) => a.name === n);
+  return page;
+}
+const BUILD_ASK = () => BUILD() + '\n' + fnSource('displayName');
 test('buildTeamStart: POST the route, 202 opens the lead chat, an error shows the server text; one request at a time', async () => {
   const run = async (status, body, over) => {
     const calls = [], nav = [], toasts = [];
+    const page = askPage('yes');   // changed (Build team asks first, buildTeamAsk): the question is answered "Build team"; what it guards is tested below
     const e = env({ env: Object.assign({
       api: async (url, o) => { calls.push([url, o]); return { status, json: async () => body }; },
       navigate: (...a) => nav.push(a), toast: (t) => toasts.push(t), paintStatus() {},
+      document: page.document, agentByName: page.agentByName,
     }, over || {}) });
-    const api = load(e, BUILD(), '{ buildTeamStart }');
+    const api = load(e, BUILD_ASK(), '{ buildTeamStart }');
     await api.buildTeamStart('bea');
     return { calls, nav, toasts };
   };
@@ -261,10 +276,87 @@ test('buildTeamStart: POST the route, 202 opens the lead chat, an error shows th
   assert.match(r.toasts[0], /503/);
   r = await run(0, null, { api: async () => { throw new Error('offline'); } });
   assert.match(r.toasts[0], /offline/);
-  // already building: no request
-  const e = env({ env: { api: async () => { throw new Error('no call expected'); }, navigate() {}, toast() {}, paintStatus() {} } });
+  // already building: no request, and no question
+  const busyPage = askPage('yes');
+  const e = env({ env: { api: async () => { throw new Error('no call expected'); }, navigate() {}, toast() {}, paintStatus() {}, document: busyPage.document, agentByName: busyPage.agentByName } });
   e.live = { ann: { buildingTeamFor: 'bea' } };
-  await load(e, BUILD(), 'buildTeamStart')('bea');
+  await load(e, BUILD_ASK(), 'buildTeamStart')('bea');
+  assert.strictEqual(busyPage.dlg, null, 'no question while that agent is already building');
+});
+
+// ── Build team asks once before it starts a turn (the mis-click guard), phone and Simple (the same buildTeamStart) ──
+const flushAsk = () => new Promise((r) => setImmediate(r));
+function askApi(over) {
+  const page = askPage(null);
+  const calls = [], nav = [];
+  const e = env({ env: Object.assign({
+    api: async (url, o) => { calls.push([url, o.method]); return { status: 202, json: async () => ({ ok: true, lead: 'ann' }) }; },
+    navigate: (...a) => nav.push(a), toast() {}, paintStatus() {}, document: page.document, agentByName: page.agentByName,
+  }, over || {}) });
+  return { page, calls, nav, api: load(e, BUILD_ASK(), '{ buildTeamStart, buildTeamActivate, buildTeamAsk }') };
+}
+test('Build team (phone) asks first: the words, both buttons in the page\'s dialog look, focus on Cancel; Build team = one POST', async () => {
+  const t = askApi();
+  const p = t.api.buildTeamStart('sam');
+  await flushAsk();
+  const d = t.page.dlg;
+  assert.ok(d && d.open && d.opens === 1 && t.page.appended === 1, 'one modal dialog, added to the page');
+  assert.strictEqual(d.text(), 'Build a team for Sam? Ann will propose one for you to approve. It counts as one message to Ann.');
+  assert.match(d.innerHTML, /<div class="btns"><button type="button" id="build-team-ask-no">Cancel<\/button><button type="button" id="build-team-ask-yes" class="go accent">Build team<\/button><\/div>/, 'the #restart-confirm classes: .btns, button.go.accent');
+  assert.strictEqual(d.focusedOn, 'no', 'focus starts on Cancel');
+  assert.deepStrictEqual(t.calls, [], 'nothing is sent while it asks');
+  d.press('yes'); await p;
+  assert.deepStrictEqual(t.calls, [['/api/agents/sam/build-team', 'POST']]);
+  assert.deepStrictEqual(t.nav, [['chat', 'ann']]);
+  const p2 = t.api.buildTeamStart('bea');
+  await flushAsk();
+  assert.strictEqual(t.page.appended, 1, 'made once, reused');
+  assert.strictEqual(d.text(), 'Build a team for Bea <b>? Ann will propose one for you to approve. It counts as one message to Ann.', 'the display name as text (textContent), never markup');
+  d.press('no'); await p2;
+  assert.doesNotMatch(js, /confirm\(`Build a team/, 'not window.confirm');
+});
+test('Build team (phone): Cancel, Escape and a tap outside send nothing and change nothing; focus goes back to the pressed control', async () => {
+  for (const how of ['no', 'escape', 'outside']) {
+    const t = askApi();
+    const pressed = { focused: 0, focus() { this.focused++; } };
+    t.page.document.activeElement = pressed;
+    const p = t.api.buildTeamActivate({ disabled: false, getAttribute: () => null, dataset: { buildTeam: 'sam' } });
+    await flushAsk();
+    t.page.dlg.press(how);
+    await p; await flushAsk();
+    assert.deepStrictEqual(t.calls, [], how + ': no fetch');
+    assert.ok(!t.page.dlg.open, how + ': closed');
+    assert.strictEqual(pressed.focused, 1, how + ': focus back on the pressed control');
+    assert.deepStrictEqual(t.nav, [], how + ': no chat opened');
+    const p2 = t.api.buildTeamStart('sam');
+    await flushAsk();
+    assert.strictEqual(t.page.dlg.opens, 2, how + ': nothing marked, the next press asks again');
+    t.page.dlg.press('yes'); await p2;
+    assert.strictEqual(t.calls.length, 1, how + ': then one POST');
+  }
+});
+test('Build team (phone): a second press while the question is open opens no second one and sends nothing', async () => {
+  const t = askApi();
+  const p1 = t.api.buildTeamStart('sam');
+  await flushAsk();
+  assert.strictEqual(await t.api.buildTeamStart('sam'), false);
+  assert.strictEqual(await t.api.buildTeamStart('bea'), false, 'another agent: no second question either');
+  assert.strictEqual(t.page.dlg.opens, 1);
+  t.page.dlg.press('yes'); await p1;
+  assert.deepStrictEqual(t.calls, [['/api/agents/sam/build-team', 'POST']]);
+});
+test('Build team (phone): the agent card\'s row goes through window.buildTeamStart (a page function) and asks once', async () => {
+  const t = askApi();
+  const basics = require('../lib/ui-agent-card-basics.js');
+  const win = { buildTeamStart: t.api.buildTeamStart, navigate() {} };
+  const saved = basics.ROWS['OPT-0138'].save({ name: 'sam' }, true, { win, name: 'sam', agents: AGENTS });
+  await flushAsk();
+  assert.strictEqual(t.page.dlg.opens, 1);
+  t.page.dlg.press('yes');
+  assert.deepStrictEqual(await saved, { ok: true });
+  assert.deepStrictEqual(t.calls, [['/api/agents/sam/build-team', 'POST']]);
+  assert.strictEqual(t.page.dlg.opens, 1, 'asked once');
+  assert.match(js, /^async function buildTeamStart\(name\) \{\n  if \(!name \|\| buildingTeam\(name\) \|\| buildTeamPending\.has\(name\)\) return false;\n  if \(!\(await buildTeamAsk\(name\)\)\) return false;/m, 'a top-level page function (window.buildTeamStart), asking before it marks or sends');
 });
 
 test('applySnapshot keeps buildingTeamFor in live entries, setLive clears it when idle, the list click starts a build', () => {
@@ -395,23 +487,29 @@ test('All Agents (phone): an admin sees "Solo · Build team" under every no-team
 });
 
 // ── design review item 1: All Agents rows keep their height ──
-test('item 1 (All Agents): no .build-line CSS; the build sub-line is one nowrap line with a tap area of at least 36px made by padding and negative margin', () => {
+// changed (Build team polish, item 2: "a clear hit area for the link, separate from the row"): the invisible 37px tap area (padding taken back by
+// negative margins, which overlapped the row) is now a visible pill of its own, 32px tall; the row around it opens the chat.
+const pillOk = (link, what) => {
+  assert.match(link, /display: inline-flex/, what);
+  assert.match(link, /min-height: 32px/, what + ': 32px tall on the phone');
+  assert.match(link, /padding: 2px 8px/, what);
+  assert.match(link, /border: 1px solid var\(--accent\)/, what);
+  assert.match(link, /border-radius: 10px/, what);
+  assert.match(link, /text-decoration: none/, what + ': no underline');
+  assert.match(link, /margin: 0 0 0 4px/, what + ': a few px from "Solo ·"');
+  assert.doesNotMatch(link, /margin: -/, what + ': no negative margin reaching into the row');
+};
+test('item 1 (All Agents): no .build-line CSS; the build sub-line is one nowrap line; Build team is a 32px pill of its own', () => {
   assert.ok(!/\.build-line\b/.test(html), 'the line-under-the-row rule is gone');
   const sub = html.match(/\.agent-build-sub \{([^}]*)\}/)[1];
   assert.match(sub, /white-space: nowrap/);
-  const link = html.match(/\.agent-build-sub \.build-team-link \{([^}]*)\}/)[1];
-  assert.match(link, /padding: 10px 8px/);
-  assert.match(link, /margin: -10px -8px -10px -2px/);
-  // font 14px (Simple) .. 0.85rem: line-height 1.25 plus 2 x 10px of padding is at least 36px
-  assert.ok(14 * 1.25 + 20 >= 36);
+  pillOk(html.match(/\.agent-build-sub \.build-team-link \{([^}]*)\}/)[1], 'All Agents / Teams');
 });
 
 // ── design review items 2, 3, 6 (phone Simple) ──
-test('item 3 (phone Simple): the build link is styled with a 37px tap area and the small words do not clip it', () => {
+test('item 3 (phone Simple): Build team is the same 32px pill and the small words do not clip it', () => {
   assert.match(html, /html\.mm-simple \.sa-txt small\.sa-sub\.sa-build-sub \{ overflow: visible; \}/);
-  const link = html.match(/html\.mm-simple \.sa-sub \.build-team-link \{([^}]*)\}/)[1];
-  assert.match(link, /padding: 10px 8px/);
-  assert.match(link, /margin: -10px -8px -10px -2px/);
+  pillOk(html.match(/html\.mm-simple \.sa-sub \.build-team-link \{([^}]*)\}/)[1], 'Simple');
 });
 
 // ── item 1 (phone Simple): a leader's workers behind the leader's own fold arrow ──
@@ -815,14 +913,14 @@ test('Simple CSS (phone sheet): ranks 60/50/40px, sheet x positions (page 54/101
 });
 
 // ── design review fixes (phone) ──
-test('Build team link alone on a main row\'s second line starts at the name\'s x: phone and Simple sheet (the 8px tap padding is taken back by a -8px margin)', () => {
-  // Fails before: margin-left was -2px, so the visible text started 6 px right of the name (phone 62 -> 68, Simple sheet 107 -> 112).
-  assert.match(html, /\.agent-build-only \.build-team-link \{ margin-left: -8px; \}/, 'phone: padding-left 8 + margin-left -8 = the text at the name x');
+// changed (Build team polish, item 2): the link is now a visible pill; alone on the line, the pill's left edge (not its text) starts at the name's x,
+// so the -8px that took back the invisible tap padding is margin-left 0 (a negative margin would push the pill's border left of the name).
+test('Build team pill alone on a main row\'s second line starts at the name\'s x: phone and Simple sheet', () => {
+  assert.match(html, /\.agent-build-only \.build-team-link \{ margin-left: 0; \}/, 'phone: the pill edge at the name x');
   assert.ok(html.indexOf('.agent-build-only .build-team-link') > html.indexOf('.agent-build-sub .build-team-link {'), 'after the general rule (same specificity: later wins)');
-  assert.match(html, /html\.mm-simple \.sa-build-sub \.build-team-link \{ margin-left: -8px; \}/, 'Simple sheet');
+  assert.match(html, /html\.mm-simple \.sa-build-sub \.build-team-link \{ margin-left: 0; \}/, 'Simple sheet');
   assert.ok(html.indexOf('html.mm-simple .sa-build-sub .build-team-link {') > html.indexOf('html.mm-simple .sa-sub .build-team-link {'));
-  // the tap box keeps its height (10px padding top and bottom, taken back by the margins) and its 8px left padding
-  assert.match(html, /html\.mm-simple \.sa-sub \.build-team-link \{[^}]*padding: 10px 8px;/);
+  assert.match(html, /html\.mm-simple \.sa-sub \.build-team-link \{[^}]*padding: 2px 8px;/);
   // only where the link is alone on the line: the phone's own markup carries the class; the All Agents 'Solo · Build team' line does not (changed Owner 2026-11-24 07:32: "Create a classification of solo agents" / "Instead of 'no team'")
   const h = teamsApi(env({ store: { 'hub-teams-open': OPEN_ALL } })).teamsListHtml();
   assert.match(rowOf(h, 'bea'), /agent-build-sub agent-build-only"><span role="button"[^>]*class="build-team-link"/);
