@@ -31,14 +31,14 @@ test('app.js carries the helpers byte for byte', () => {
 
 test('history: folding on goes through autoGroupHistory; entries, cards and stacks are drawn', () => {
   const loop = block(app, 'if (foldAutoOn()) {', '// Scroll to bottom after loading history');
-  assert.match(loop, /autoGroupHistory\(history\)/);
+  assert.match(loop, /autoGroupHistory\(history, 0, \{ simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);   // the page passes the Simple state; the shared block never asks for it
   assert.match(loop, /draw\(item\.index\)/);
   assert.match(loop, /item\.type === 'entry'/);
   assert.match(loop, /item\.type === 'card'/);
   assert.match(loop, /foldRenderHistoryStack\(/);
   // tidy-followups: the loop is an index loop now so a finished memory tidying (its prompt and reply) can be drawn as ONE line (autoTidyRun);
   // every other entry is still drawn in full by draw(i).
-  assert.match(loop, /autoTidyRun\(history, i\)/);
+  assert.match(loop, /autoTidyRun\(history, i, \{ simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);
   assert.match(loop, /\n\s*draw\(i\);/, 'folding off keeps every entry in full');
   assert.match(app, /document\.getElementById\(`messages-\$\{chatId\}`\);\s*if \(panel && !keepScroll\) setTimeout\(\(\) => panel\.scrollTop = panel\.scrollHeight, 100\)/, 'still lands at the bottom');
 });

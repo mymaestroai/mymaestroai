@@ -175,7 +175,7 @@ const ISO = makeIsolatedInstall('simple-traffic-iso-');
 const L = (p) => require(path.join(ISO.lib, p));
 L('model-discovery').runDiscovery = async () => ({});
 const AG = { person: 'zz_st_person', note: 'zz_st_note', token: 'zz_st_token', held: 'zz_st_held', body: 'zz_st_body', war: 'zz_st_war',
-  typed: 'zz_st_typed', api: 'zz_st_api', hubt: 'zz_st_hubt', cons: 'zz_st_cons', forge: 'zz_st_forge', sched: 'zz_st_sched', sched2: 'zz_st_sched2', sched3: 'zz_st_sched3', sched4: 'zz_st_sched4' };
+  typed: 'zz_st_typed', api: 'zz_st_api', hubt: 'zz_st_hubt', cons: 'zz_st_cons', forge: 'zz_st_forge', sched: 'zz_st_sched', sched2: 'zz_st_sched2', sched3: 'zz_st_sched3', sched4: 'zz_st_sched4', mail: 'zz_st_mail', tt: 'zz_st_tt' };
 const convDir = path.join(ISO.data, 'conversations');
 fs.mkdirSync(convDir, { recursive: true });
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(Object.values(AG).map(name => ({ name, model: 'claude-sdk/claude-sonnet-5-5', displayName: name }))));
@@ -364,7 +364,7 @@ test('a person-typed turn\'s log line has by: "person" and no origin; historyPag
   }
 });
 
-test('a token\'s, a hub caller\'s and a consultation\'s turn lines have no by; a body cannot set it', async () => {
+test('a token\'s, a hub caller\'s and a consultation\'s turn lines are by: "program" (or carry an origin); a body cannot set it', async () => {
   await runTurn({ agent: AG.api, message: 'from a program' }, TOKEN_CTX);
   await runTurn({ agent: AG.hubt, message: 'Do the nightly check', origin: { kind: 'task', from: 'hub', label: 'Follow-up list' } }, undefined);
   await runTurn({ agent: AG.hubt, message: 'in-process, no origin' }, undefined);
@@ -373,10 +373,21 @@ test('a token\'s, a hub caller\'s and a consultation\'s turn lines have no by; a
   for (const [agent, text] of [[AG.api, 'from a program'], [AG.hubt, 'Do the nightly check'], [AG.hubt, 'in-process, no origin'], [AG.cons, 'a question from another agent'], [AG.forge, 'forged']]) {
     const line = userLines(agent).find(e => e.content === text);
     assert.ok(line, `${agent}: the line is written`);
-    assert.ok(!('by' in line), `${agent}: ${JSON.stringify(line)}`);
+    // every user line carries an origin or a `by`: an origin-less program turn is by 'program' (never 'person'); a hub-origin turn keeps its origin and has no by
+    if (line.origin && line.origin.kind) assert.ok(!('by' in line), `${agent}: ${JSON.stringify(line)}`);
+    else assert.strictEqual(line.by, 'program', `${agent}: ${JSON.stringify(line)}`);
     const row = archiveUserRows(agent).find(r => r.text === text);
     assert.ok(row, `${agent}: the archive row`); assert.notStrictEqual(entryOfRow(row).by, 'person', `${agent}: archive ${JSON.stringify(row)}`);
+    // the archive row is never ambiguous: it keeps the origin (a consultation's row has origin 'consultation') or meta.by 'program'
+    const re = entryOfRow(row);
+    assert.ok((re.origin && re.origin.kind) || re.by === 'program', `${agent}: archive row ${JSON.stringify(row)} -> ${JSON.stringify(re)}`);
   }
+  // in Simple the origin-less token turn's '[Job finished] backup complete'-style text is hidden with its reply, and an unmarked legacy line of the same shape is not
+  const tokenJob = { ...userLines(AG.api).find(e => e.content === 'from a program'), content: '[Job finished] Job "backup" complete' };
+  const legacy = { ts: at(0), role: 'user', content: '[Job finished] Why did this job fail?' };
+  const rep = (s) => ({ ts: at(s), role: 'assistant', content: 'reply' });
+  assert.deepStrictEqual(filterMainView([tokenJob, rep(1)], { simple: true }), [false, false]);
+  assert.deepStrictEqual(filterMainView([legacy, rep(1)], { simple: true }), [true, true]);
   // a person's ctx with a caller origin (a hub route's own origin) is not a typed message either
   await runTurn({ agent: AG.api, message: 'a comms relay', origin: { kind: 'comms', from: 'email' } }, PERSON_CTX);
   assert.ok(!('by' in userLines(AG.api).find(e => e.content === 'a comms relay')));
@@ -387,7 +398,8 @@ test('entryOfRow: an archive user row with origin "user" is by: "person" unless 
   assert.strictEqual(entryOfRow({ ...base, origin: 'user', meta: { by: 'person' } }).by, 'person');
   assert.strictEqual(entryOfRow({ ...base, origin: 'user', meta: {} }).by, 'person', 'a row from before the mark');
   assert.strictEqual(entryOfRow({ ...base, origin: 'user', meta: null }).by, 'person', 'a row from before the mark');
-  assert.ok(!('by' in entryOfRow({ ...base, origin: 'user', meta: { by: 'program' } })));
+  assert.strictEqual(entryOfRow({ ...base, origin: 'user', meta: { by: 'program' } }).by, 'program', 'a program\'s row keeps its mark (never ambiguous)');
+  assert.strictEqual(entryOfRow({ ...base, origin: null, meta: { by: 'program' } }).by, 'program', 'an origin-less program row too');
   assert.ok(!('by' in entryOfRow({ ...base, origin: 'task', meta: { by: 'person' } })), 'only a user-origin row');
   assert.ok(!('by' in entryOfRow({ ...base, kind: 'assistant', origin: 'user', meta: {} })), 'only a user row');
   assert.ok(!('by' in entryOfRow({ ...base, origin: 'interjection', meta: {} })));
@@ -552,14 +564,62 @@ test('chatViewHistoryUrl adds simple=1 only for simple: true', () => {
   assert.ok(!chatViewHistoryUrl('forge', { view: 'main', simple: false }).includes('simple'));
 });
 
+test('chatViewRunUrl adds simple=1 only for simple: true (lib, desktop and phone copies alike)', () => {
+  const { chatViewRunUrl } = require('../lib/ui-chat-view');
+  const run = { ts: 'T1', last_ts: 'T2', turn: 'turn-a' };
+  assert.strictEqual(chatViewRunUrl('forge', run, { simple: true }), '/api/history/forge?view=run&from=T1&to=T2&turn=turn-a&simple=1');
+  assert.strictEqual(chatViewRunUrl('forge', { ts: 'T1', rank: 2 }, { simple: true }), '/api/history/forge?view=run&from=T1&to=T1&rank=2&simple=1');
+  assert.strictEqual(chatViewRunUrl('forge', run), '/api/history/forge?view=run&from=T1&to=T2&turn=turn-a');
+  assert.ok(!chatViewRunUrl('forge', run, { simple: false }).includes('simple'));
+  for (const f of ['app.js', 'mobile.js']) {
+    const js = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.match(js, /chatViewRunUrl\((?:chat\.agent|agent), wrap\._run, \{ simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/, `${f}: the run fetch passes the Simple state`);
+    assert.ok(js.includes("const simple = opts && opts.simple === true ? '&simple=1' : '';"), `${f}: the helper copy`);
+  }
+});
+
 test('entryOfRow: an old user row (no meta.by) whose text starts with a hub prefix is not marked by: "person"; plain text and explicit marks are', () => {
   const base = { ts: at(0), kind: 'user', origin: 'user' };
   for (const text of ['[Job finished] Why did this job fail?', '[Consultation from agent "maestro"] hi', '[Scheduled task — started by the hub scheduler] run']) {
     assert.ok(!('by' in entryOfRow({ ...base, text, meta: {} })), text);
     assert.ok(!('by' in entryOfRow({ ...base, text, meta: null })), text);
     assert.strictEqual(entryOfRow({ ...base, text, meta: { by: 'person' } }).by, 'person', 'explicit mark stays');
-    assert.ok(!('by' in entryOfRow({ ...base, text, meta: { by: 'program' } })));
+    assert.strictEqual(entryOfRow({ ...base, text, meta: { by: 'program' } }).by, 'program');
   }
   assert.strictEqual(entryOfRow({ ...base, text: 'hello there', meta: {} }).by, 'person');
   assert.strictEqual(entryOfRow({ ...base, text: 'hello there', meta: null }).by, 'person');
+});
+
+// ── every user line the hub or a program writes carries an origin or a `by` ──
+test('the queued consultation reply line is by: "program"; in Simple it is hidden (log and archive row), a person\'s line after it shows', async () => {
+  L('consult-queue').getConsultQueue().notice(AG.mail, 'sam', 'The order shipped.');
+  await runTurn({ agent: AG.mail, message: 'hello again' }, PERSON_CTX);
+  const lines = userLines(AG.mail);
+  const queued = lines.find(e => e.content.startsWith('[Queued consultation reply from agent "sam"'));
+  assert.ok(queued, 'the reply line is written');
+  assert.strictEqual(queued.by, 'program');
+  assert.ok(!(queued.origin && queued.origin.kind), 'no origin');
+  const typed = lines.find(e => e.content === 'hello again');
+  assert.strictEqual(typed.by, 'person');
+  const rep = (s) => ({ ts: at(s), role: 'assistant', content: 'reply' });
+  assert.deepStrictEqual(filterMainView([queued, rep(1), { ...typed, ts: at(2) }, rep(3)], { simple: true }), [false, false, true, true]);
+  // an archive row of such a line (origin null, meta.by program)
+  const asRow = { ts: at(0), kind: 'user', text: queued.content, origin: null, meta: { by: 'program' } };
+  assert.strictEqual(entryOfRow(asRow).by, 'program');
+  assert.deepStrictEqual(filterMainView([entryOfRow(asRow), rep(1)], { simple: true }), [false, false]);
+});
+
+test('the tiger-team consultation line is by: "program" (source) and hidden in Simple, marked or not; its archive row too', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  assert.match(src, /\[Consultation from agent "\$\{coordinatorName \|\| 'unknown'\}"\]\\n\\n\$\{call\.prompt\}`, false, \{ tiger_team: true, by: 'program' \}\)/);
+  const text = '[Consultation from agent "lead"]\n\nWhat is the plan?';
+  const rep = (s) => ({ ts: at(s), role: 'assistant', content: 'The plan.', tiger_team: true });
+  const ttLine = { ts: at(0), role: 'user', content: text, tiger_team: true, by: 'program' };
+  assert.deepStrictEqual(filterMainView([ttLine, rep(1)], { simple: true }), [false, false]);
+  // a line saved before the mark (tiger_team only, even with words that match no hub prefix) is not ambiguous either
+  assert.deepStrictEqual(filterMainView([{ ts: at(0), role: 'user', content: 'What is the plan?', tiger_team: true }, rep(1)], { simple: true }), [false, false]);
+  const row = { ts: at(0), kind: 'user', text, origin: null, meta: { tiger_team: true, by: 'program' } };
+  assert.deepStrictEqual(filterMainView([entryOfRow(row), rep(1)], { simple: true }), [false, false]);
+  // the wallet executor's note is a program's line too
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'wallet', 'executor.js'), 'utf8'), /appendConversationLog\(a, 'user', text, false, \{ by: 'program' \}\)/);
 });

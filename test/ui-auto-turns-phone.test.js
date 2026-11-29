@@ -29,12 +29,12 @@ test('the helper block in mobile.js is byte-identical to lib/ui-auto-turns.js, t
 test('renderHistory groups with autoGroupHistory when folding is on, and draws cards, stacks and entries', () => {
   const rh = js.slice(js.indexOf('function renderHistory()'), js.indexOf('function loadEarlier()'));
   assert.match(rh, /if \(foldAutoOn\(\)\)/);
-  assert.match(rh, /autoGroupHistory\(chatHistory, start\)/);
+  assert.match(rh, /autoGroupHistory\(chatHistory, start, \{ simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);   // the page passes the Simple state; the shared block never asks for it
   assert.match(rh, /renderEntry\(chatHistory\[it\.index\], times\[it\.index\]\)/);
   assert.match(rh, /renderAutoCard\(it, times\)/);
   assert.match(rh, /renderAutoStack\(it, times\)/);
   // tidy-followups: a block loop now (a finished memory tidying is one note, via autoTidyRun); every other entry is rendered as before
-  assert.match(rh, /for \(let i = start; i < chatHistory\.length; i\+\+\) \{[\s\S]*?autoTidyRun\(chatHistory, i\)[\s\S]*?renderEntry\(chatHistory\[i\], times\[i\]\);/, 'folding off renders every entry as before');
+  assert.match(rh, /for \(let i = start; i < chatHistory\.length; i\+\+\) \{[\s\S]*?autoTidyRun\(chatHistory, i, \{ simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)[\s\S]*?renderEntry\(chatHistory\[i\], times\[i\]\);/, 'folding off renders every entry as before');
 });
 
 test('cards: header button with kind class, closed body, open entries after it under a "from" line', () => {

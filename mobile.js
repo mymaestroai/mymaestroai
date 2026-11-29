@@ -4333,10 +4333,11 @@ function chatViewMergeRuns(history) {
 // Fetch one run's turns: GET /api/history/<agent>?view=run&from=<ts>&to=<last_ts>&turn=<id> (the run is named by the turn id of
 // its first prompt); a run without one (an old entry) sends rank: how many hub-started prompts saved at exactly ts come before it.
 const CHAT_VIEW_TURN_RE = /^[A-Za-z0-9_-]{1,100}$/;
-function chatViewRunUrl(agent, run) {
+function chatViewRunUrl(agent, run, opts) {
   const turn = run && typeof run.turn === 'string' && CHAT_VIEW_TURN_RE.test(run.turn) ? run.turn : '';
   const rank = !turn && run ? Math.floor(Number(run.rank)) || 0 : 0;
-  return `/api/history/${encodeURIComponent(agent)}?view=run&from=${encodeURIComponent(String(run && run.ts))}&to=${encodeURIComponent(String((run && run.last_ts) || (run && run.ts)))}${turn ? `&turn=${turn}` : rank > 0 ? `&rank=${rank}` : ''}`;
+  const simple = opts && opts.simple === true ? '&simple=1' : '';   // Simple mode (like chatViewHistoryUrl): a line with no origin.kind and no `by` is never a hub turn
+  return `/api/history/${encodeURIComponent(agent)}?view=run&from=${encodeURIComponent(String(run && run.ts))}&to=${encodeURIComponent(String((run && run.last_ts) || (run && run.ts)))}${turn ? `&turn=${turn}` : rank > 0 ? `&rank=${rank}` : ''}${simple}`;
 }
 // A run's key for the page's open state and fetched turns: its turn id, else its first time and rank (two runs can start in the same ms).
 function chatViewRunKey(run) {
@@ -4453,10 +4454,11 @@ function autoFirstLine(text, max = 140) {
   }
   return '';
 }
-// In Simple mode an entry with no origin.kind and no `by` (a line saved before the hub marked a person's typed lines) is never a hub turn,
-// whatever its first words; Advanced keeps the text-prefix fallback of autoInfoOf.
-function autoPageInfoOf(entry) {
-  if (typeof simpleOn === 'function' && simpleOn() && entry && entry.role === 'user' && !(entry.origin && entry.origin.kind) && entry.by == null && !entry.interjection) return null;
+// In Simple mode (opts.simple, passed by the page) an entry with no origin.kind and no `by` (a line saved before the hub marked a person's
+// typed lines) is never a hub turn, whatever its first words; a tiger-team line (tiger_team === true) is never ambiguous. Advanced keeps
+// the text-prefix fallback of autoInfoOf.
+function autoPageInfoOf(entry, { simple = false } = {}) {
+  if (simple && entry && entry.role === 'user' && !(entry.origin && entry.origin.kind) && entry.by == null && entry.tiger_team !== true && !entry.interjection) return null;
   return autoInfoOf(entry);
 }
 function autoCardKind(kind) {
@@ -4505,10 +4507,10 @@ function autoCardLine(history, indexes, kindsInfoLabel) {
 // ONE quiet line, "✓ Memory tidied" ("…, fresh session started" when the resume prompt follows), as the live banner reads at its end.
 // null while the run is still going (no reply yet, or a reply in progress): the live banner covers that.
 // → { indexes, held (indexes of held outside messages saved inside the run), end (the index after the run), reset, text }
-function autoTidyRun(history, i) {
+function autoTidyRun(history, i, { simple = false } = {}) {
   const n = Array.isArray(history) ? history.length : 0;
   const first = history && history[i];
-  const fi = first ? autoPageInfoOf(first) : null;
+  const fi = first ? autoPageInfoOf(first, { simple }) : null;
   if (!fi || fi.tidy !== true) return null;
   const indexes = [i], held = [];
   let j = i + 1, replied = false, running = false;
@@ -4519,7 +4521,7 @@ function autoTidyRun(history, i) {
     // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
     if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
     if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
-    if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
+    if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
     break;
   }
   if (running || !replied) return null;
@@ -4527,17 +4529,17 @@ function autoTidyRun(history, i) {
   const reset = !!next && next.role === 'user' && typeof next.content === 'string' && next.content.trimStart().startsWith('[Resumed after compression, from the hub]');
   return { indexes, held, end: j, reset, text: reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied' };
 }
-function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {}) {
+function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN, simple = false } = {}) {
   const items = [];
   const n = Array.isArray(history) ? history.length : 0;
   let i = Math.max(0, from | 0);
   while (i < n) {
     const e = history[i];
     if (!e || e.inProgress) { i++; continue; }
-    const info = autoPageInfoOf(e);
+    const info = autoPageInfoOf(e, { simple });
     if (!info) { items.push({ type: 'entry', index: i }); i++; continue; }
     if (info.tidy === true) {
-      const t = autoTidyRun(history, i);
+      const t = autoTidyRun(history, i, { simple });
       if (t) { items.push({ type: 'tidy', indexes: t.indexes, text: t.text, reset: t.reset, ts: e.ts }); for (const h of t.held) items.push({ type: 'entry', index: h }); i = t.end; continue; }
     }
     let last = info, lastWork = autoWorkOf(e), firstTs = e.ts, hasAsst = false;
@@ -4550,7 +4552,7 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {})
       if (x.ask === true || x.interjection) break;
       if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
       if (x.role !== 'user' || hasAsst) break;
-      const xi = autoPageInfoOf(x);
+      const xi = autoPageInfoOf(x, { simple });
       if (!xi || autoOwnOrigin(e.origin) || autoOwnOrigin(x.origin)) break;
       last = xi; lastWork = autoWorkOf(x); indexes.push(j);
     }
@@ -9200,7 +9202,7 @@ function renderHistory() {
   const times = msgTimeLines(chatHistory);   // the date and time under each message
   lastHistoryCard = null;
   if (foldAutoOn()) {
-    for (const it of autoGroupHistory(chatHistory, start)) {
+    for (const it of autoGroupHistory(chatHistory, start, { simple: typeof simpleOn === 'function' && simpleOn() })) {
       if (it.type === 'entry') renderEntry(chatHistory[it.index], times[it.index]);
       else if (it.type === 'card') renderAutoCard(it, times);
       else if (it.type === 'tidy') addNote(it.text);   // a finished memory tidying: one quiet line, as the live note ends as
@@ -9208,7 +9210,7 @@ function renderHistory() {
     }
   } else {
     for (let i = start; i < chatHistory.length; i++) {
-      const tidy = autoTidyRun(chatHistory, i);   // a finished memory tidying is one quiet line here too (Simple draws this way), not its prompt and reply
+      const tidy = autoTidyRun(chatHistory, i, { simple: typeof simpleOn === 'function' && simpleOn() });   // a finished memory tidying is one quiet line here too (Simple draws this way), not its prompt and reply
       if (tidy) { addNote(tidy.text); for (const h of tidy.held) renderEntry(chatHistory[h], times[h]); i = tidy.end - 1; continue; }
       renderEntry(chatHistory[i], times[i]);
     }
@@ -9378,13 +9380,13 @@ function renderRunLine(run, host = bubbleHost()) {
     withRenderTarget(body, () => {
       if (typeof simpleOn === 'function' && simpleOn()) {
         for (let i = 0; i < list.length; i++) {
-          const tidy = autoTidyRun(list, i);
+          const tidy = autoTidyRun(list, i, { simple: true });
           if (tidy) { addNote(tidy.text); for (const h of tidy.held) renderEntry(list[h], times[h]); i = tidy.end - 1; continue; }
           renderEntry(list[i], times[i]);
         }
         return;
       }
-      for (const it of autoGroupHistory(list, 0)) {
+      for (const it of autoGroupHistory(list, 0, { simple: false })) {
         if (it.type === 'entry') renderEntry(list[it.index], times[it.index]);
         else if (it.type === 'tidy') addNote(it.text);
         else if (it.type === 'card') renderAutoCard(it, times, body, list, runTime);
@@ -9418,7 +9420,7 @@ function renderRunLine(run, host = bubbleHost()) {
       const showErr = (msg) => { const err = document.createElement('div'); err.className = 'run-error'; err.setAttribute('role', 'status'); err.textContent = msg; wrap.appendChild(err); };
       try {
         // a live line is named by its first turn's id and sends the hub's times it counted (never this device's clock)
-        const res = await api(chatViewRunUrl(agent, wrap._run));
+        const res = await api(chatViewRunUrl(agent, wrap._run, { simple: typeof simpleOn === 'function' && simpleOn() }));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
         if ((st.gen || 0) !== gen) { st.loading = false; head.removeAttribute('aria-busy'); words(); return; }   // the run grew meanwhile: this answer is for the old one

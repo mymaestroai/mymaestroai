@@ -599,23 +599,27 @@ test('desktop: in Simple an entry with no origin.kind and no by is not a hub tur
   const typed = { ts: 't1', role: 'user', content: '[Job finished] Why did this job fail?' };
   const reply = { ts: 't2', role: 'assistant', content: 'The disk was full.' };
   const hub = { ts: 't0', role: 'user', content: 'Do the job', origin: { kind: 'job_notice' } };
-  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply])), ['entry', 'entry']);
-  assert.deepStrictEqual(types(box.autoGroupHistory([hub, { ts: 't0b', role: 'assistant', content: 'x' }, typed, reply])), ['card', 'entry', 'entry'], 'it ends the earlier card');
-  assert.strictEqual(box.autoGroupHistory([{ ...typed, origin: { kind: 'job_notice' } }, reply])[0].type, 'card', 'a verified origin is still a hub turn');
-  assert.strictEqual(box.autoGroupHistory([{ ...typed, by: 'program' }, reply])[0].type, 'card', 'a set `by` is not ambiguous');
+  const S = () => ({ simple: on.v });   // the page passes the Simple state: the shared block never asks for it
+  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply], 0, S())), ['entry', 'entry']);
+  assert.deepStrictEqual(types(box.autoGroupHistory([hub, { ts: 't0b', role: 'assistant', content: 'x' }, typed, reply], 0, S())), ['card', 'entry', 'entry'], 'it ends the earlier card');
+  assert.strictEqual(box.autoGroupHistory([{ ...typed, origin: { kind: 'job_notice' } }, reply], 0, S())[0].type, 'card', 'a verified origin is still a hub turn');
+  assert.strictEqual(box.autoGroupHistory([{ ...typed, by: 'program' }, reply], 0, S())[0].type, 'card', 'a set `by` is not ambiguous');
+  assert.strictEqual(box.autoGroupHistory([{ ...typed, content: 'plain words', tiger_team: true }, reply], 0, S())[0].type, 'card', 'a tiger-team line is not ambiguous');
   on.v = false;
-  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply])), ['card'], 'Advanced: the text-prefix fallback');
+  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply], 0, S())), ['card'], 'Advanced: the text-prefix fallback');
+  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply])), ['card'], 'no options: Advanced');
   // identical to the lib copy's behaviour
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(box.autoGroupHistory([typed, reply]))), JSON.parse(JSON.stringify(A.autoGroupHistory([typed, reply]))));
+  on.v = true;
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(box.autoGroupHistory([typed, reply], 0, S()))), JSON.parse(JSON.stringify(A.autoGroupHistory([typed, reply], 0, { simple: true }))));
 });
 test('desktop: a memory-tidy-looking line with no origin or by is not a tidy run in Simple', () => {
   const on = { v: true };
   const box = autoBlockBox(on);
   const typed = { ts: 't1', role: 'user', content: '[Context compression, from the hub] hello' };
   const reply = { ts: 't2', role: 'assistant', content: 'ok' };
-  assert.strictEqual(box.autoTidyRun([typed, reply], 0), null);
+  assert.strictEqual(box.autoTidyRun([typed, reply], 0, { simple: on.v }), null);
   on.v = false;
-  assert.ok(box.autoTidyRun([typed, reply], 0));
+  assert.ok(box.autoTidyRun([typed, reply], 0, { simple: on.v }));
 });
 
 test('desktop: the main-view history fetch passes simple=1 in Simple and not in Advanced', async () => {
