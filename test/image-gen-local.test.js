@@ -21,7 +21,9 @@ out=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; done
 env > "$LOG.env"
 echo "start $(date +%s%N)" >> "$LOG.times"
+if [ -f "$LOG.pid" ]; then p=$(cat "$LOG.pid"); s=$(cut -d' ' -f3 /proc/$p/stat 2>/dev/null); if [ -n "$s" ] && [ "$s" != Z ]; then echo alive >> "$LOG.prevalive"; fi; fi
 case "$mode" in
+  stubborn) trap '' TERM; echo partial > "$out"; sleep 60 & echo $! > "$LOG.pid"; wait; exit 0;;
   fail) echo "boom: model exploded" >&2; exit 3;;
   nowrite) echo "$out"; exit 0;;
   other) cp "$in" "$out"; echo /somewhere/else.png; exit 0;;
@@ -263,4 +265,86 @@ test('local A2: a member whose owner lookup throws counts as a member (generate 
   const body = src.slice(src.indexOf('async function isMemberOwnedAgent'), src.indexOf('async function handleGenerateImage'));
   assert.match(body, /catch \{ return true; \}/);
   assert.doesNotMatch(body, /catch\(\(\) => null\)|\.catch\(/);
+});
+
+// ---- A3: review fixes ----
+test('local A3: an instruction starting with a dash is refused before anything runs', async () => {
+  const r = rig();
+  for (const bad of ['--mask=/etc/passwd', '-h', '  --seed 3']) {
+    await assert.rejects(r.call({ prompt: bad }), (e) => e.status === 400 && /The instruction must not start with a dash\./.test(e.message));
+  }
+  assert.ok(!fs.existsSync(r.fake.log + '.args'), 'the program never ran');
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+  assert.strictEqual((await r.call({ prompt: 'a - b' })).provider, 'local');
+});
+
+test('local A3: the images folder swapped for a link at the last moment: the picture is taken back and 409 is said', async () => {
+  const r = rig(); const other = fs.mkdtempSync(path.join(os.tmpdir(), 'imgother-'));
+  const swap = (dir) => { fs.rmSync(dir, { recursive: true, force: true }); fs.symlinkSync(other, dir); };
+  await assert.rejects(r.call({ beforeSave: swap }), (e) => e.status === 409 && /images folder changed while the picture was being saved; the picture was not saved\./.test(e.message));
+  assert.deepStrictEqual(fs.readdirSync(other), [], 'nothing left outside');
+  // and normally the picture is written through the checked file
+  const r2 = rig(); const out = await r2.call();
+  assert.ok(fs.readFileSync(out.path).equals(PNG));
+  assert.strictEqual(fs.statSync(out.path).mode & 0o777, 0o644);
+});
+
+test('local A3: a reference over 20 MB is refused', async () => {
+  const r = rig();
+  const big = path.join(r.root, 'big.png'); fs.writeFileSync(big, PNG); fs.truncateSync(big, 21 * 1024 * 1024);
+  await assert.rejects(r.call({ reference: big }), /must be a file under 20 MB/);
+  assert.ok(!fs.existsSync(r.fake.log + '.args'));
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local A3: a program that ignores the stop signal is killed, and the next queued call starts only after it is gone', async () => {
+  const r = rig();
+  const a = r.call({ prompt: 'stubborn', localTimeoutMs: 500, localKillAfterMs: 1200 });
+  const b = r.call({ prompt: 'ok' });
+  const [ra, rb] = await Promise.allSettled([a, b]);
+  assert.strictEqual(ra.status, 'rejected');
+  assert.ok(ra.reason.status === 504 && /did not finish within 1 minute; it was stopped\./.test(ra.reason.message));
+  assert.doesNotMatch(ra.reason.message, /may still be running/);
+  assert.strictEqual(rb.status, 'fulfilled', rb.reason && rb.reason.message);
+  const pid = Number(fs.readFileSync(r.fake.log + '.pid', 'utf8').trim());
+  assert.strictEqual(alive(pid), false, 'the stubborn child is gone');
+  assert.ok(!fs.existsSync(r.fake.log + '.prevalive'), 'it was already gone when the second call started');
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local A3: the setting cleared while a call waits applies to that call', async () => {
+  const r = rig();
+  const a = r.call({ prompt: 'slow' }); const b = r.call();
+  await sleep(150);   // a is running now
+  r.st.imageLocalCommand = '';
+  assert.strictEqual((await a).provider, 'local', 'the running call is not affected');
+  await assert.rejects(b, (e) => e.status === 503 && /No picture model is set up/.test(e.message));
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local A3: imageLocalMembers turned off while a member call waits gives 403', async () => {
+  const r = rig({ settings: { imageLocalMembers: true } });
+  const a = r.call({ prompt: 'slow', memberOwned: true }); const b = r.call({ memberOwned: true });
+  await sleep(150);
+  r.st.imageLocalMembers = false;
+  await a;
+  await assert.rejects(b, (e) => e.status === 403 && /not open to members/.test(e.message));
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local A3: imageEditProvider local falls back when local is not set up or a member has no access; an explicit local still errors', async () => {
+  const r = rig({ settings: { imageEditProvider: 'local', imageProvider: 'openai' } });
+  // not set up -> imageProvider (openai, which has no key here)
+  r.st.imageLocalCommand = '';
+  await assert.rejects(r.call({ provider: undefined }), /No OpenAI API key/);
+  await assert.rejects(r.call({ provider: 'local' }), (e) => e.status === 503 && /No picture model is set up/.test(e.message));
+  // member without access
+  r.st.imageLocalCommand = r.fake.file;
+  await assert.rejects(r.call({ provider: undefined, memberOwned: true }), /No OpenAI API key/);
+  await assert.rejects(r.call({ provider: 'local', memberOwned: true }), (e) => e.status === 403);
+  // usable again -> local
+  assert.strictEqual((await r.call({ provider: undefined })).provider, 'local');
+  // no imageProvider at all -> google
+  delete r.st.imageProvider; r.st.imageLocalCommand = '';
+  await assert.rejects(r.call({ provider: undefined }), /No Google \(Gemini\) API key/);
 });
