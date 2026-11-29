@@ -180,7 +180,8 @@ test('parse failure: a retry with the error line succeeds', async () => {
   assert.strictEqual(res.counts.steps, 2);
   const calls = e.calls.filter((c) => /^Lead step/.test(c.label));
   assert.strictEqual(calls.length, 3);
-  assert.strictEqual(calls[1].task, `${calls[0].task}\n\nYour last answer was not valid action JSON: no JSON object found. Answer with the JSON object only.`);
+  // changed on purpose (research-unreadable): the retry is the repair prompt with its strict tail (prose: not cut off)
+  assert.strictEqual(calls[1].task, `${calls[0].task}\n\nYour last answer could not be read: no JSON object found. Answer again with ONE JSON object {"actions":[...]}, at most 3 actions, nothing before or after it. If you were writing the draft, send only its first one or two sections with write_draft (under 12,000 characters); add the rest with append_draft in the next steps.`);
   assert.strictEqual(res.ceiling, '');
 });
 
@@ -188,7 +189,8 @@ test('two parse failures end the run with "unreadable answer" and a document bui
   const e = env({ lead: [{ actions: [{ type: 'open', url: URL_A }, { type: 'read', parts: ['S1'], brief: 'b' }] }, ['garbage', '{"actions": [oops]}']] });
   const res = await L.runLead(e.opts());
   assert.strictEqual(res.ceiling, 'unreadable answer');
-  const ending = "This report stopped early: the lead's answers could not be read twice in a row.";
+  // changed on purpose (research-unreadable): without a salvage draft (the stand-in has no salvage reply) the line says the document holds only notes
+  const ending = "This report stopped early: the lead's answers could not be read twice in a row. The document holds only the readers' notes: no verdict, no claims table, no review.";
   assert.strictEqual(res.summary, ending);
   assert.ok(res.markdown.includes(`**${ending}**`) && !res.markdown.includes('at a ceiling'));
   assert.ok(res.markdown.includes('## Survey A') && res.markdown.includes('END-OF-NOTE-MARKER'));
@@ -501,7 +503,7 @@ test('exports and defaults', () => {
   assert.strictEqual(L.LEAD_DEFAULTS.sourcesPerSubMin, 2);
   assert.strictEqual(L.LEAD_DEFAULTS.leadSteps, 60);
   assert.strictEqual(L.LEAD_DEFAULTS.stepPromptMax, 600000);
-  assert.ok(L.ACTION_TYPES.includes('finish') && L.ACTION_TYPES.length === 24 && L.ACTION_TYPES.includes('plan') && L.ACTION_TYPES.includes('unanswerable') && L.ACTION_TYPES.includes('show_sources'));
+  assert.ok(L.ACTION_TYPES.includes('finish') && L.ACTION_TYPES.length === 25 /* append_draft added on purpose (research-unreadable) */ && L.ACTION_TYPES.includes('plan') && L.ACTION_TYPES.includes('unanswerable') && L.ACTION_TYPES.includes('show_sources'));
   for (const t of ['show_index', 'show_notebook', 'show_quickpass', 'rank', 'waive', 'missing', 'show_required']) assert.ok(L.ACTION_TYPES.includes(t), t);
   assert.ok(Array.isArray(L.READER_RULES) && L.READER_RULES.length >= 6);
 });

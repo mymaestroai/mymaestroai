@@ -1,0 +1,205 @@
+'use strict';
+// An unreadable lead answer never ends a Thorough run with nothing: drafts in parts (append_draft), a repair prompt, a salvage draft.
+// Stand-in spawn functions only: no model or network call.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const L = require('../lib/research-lead');
+
+const PLAYBOOK = 'PLAYBOOK-TEXT: work carefully and cite every claim.';
+const URL_A = 'https://example.org/a';
+const TEXT_A = 'Owner survey. Table 6 shows the main result: the new method is preferred 56.4% against 43.6% for the baseline. Sam rated 1,450 comparisons.';
+const NOTE_A = 'Note on A: the new method is preferred 56.4% (Table 6, raters, 1,450 comparisons). ' + 'x'.repeat(700) + ' END-OF-NOTE-MARKER';
+const CUT_DRAFT = '{"actions":[{"type":"write_draft","markdown":"## Verdict\\nThe new method is preferred in 56.4% of comparisons [S1]. It is a long draft that ran past the li';
+const TAIL_START = 'Your last answer could not be read: ';
+const STRICT = 'Answer again with ONE JSON object {"actions":[...]}, at most 3 actions, nothing before or after it. If you were writing the draft, send only its first one or two sections with write_draft (under 12,000 characters); add the rest with append_draft in the next steps.';
+const SALVAGED_LINE = "This report stopped early: the research lead's answers could not be read twice in a row, so the verdict and findings below were written from the readers' notes in one pass. They were not reviewed, and no figures were checked against the sources.";
+const NOTES_ONLY_LINE = "This report stopped early: the lead's answers could not be read twice in a row. The document holds only the readers' notes: no verdict, no claims table, no review.";
+const NOT_REVIEWED = "**Not reviewed.** This report was put together from the readers' notes after the research lead's answers could not be read; its claims were not reviewed or checked against the sources.";
+const SALVAGE_MD = '## Verdict\nThe new method is preferred over the baseline in the one survey read [S1]. The sample is 1,450 comparisons [S1]. No second source was read.\n\n## Key findings\n- Preferred in 56.4% of comparisons [S1]\n\n## Open points\n- Only one source was read.';
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'unreadable-test-'));
+const A = (...actions) => ({ actions });
+const OPEN_READ = A({ type: 'open', url: URL_A, title: 'Survey A' }, { type: 'read', parts: ['S1'], brief: 'Find the main result.' });
+
+// lead: replies by step (an array = one reply per attempt); salvage: a function (task) -> reply, or throws
+function env(opts = {}) {
+  const dir = tmp();
+  const e = { dir, calls: [], prompts: [], salvage: [] };
+  const attempts = {};
+  e.spawn = async (task, model, label) => {
+    e.calls.push({ task, model, label });
+    const m = /^Lead step (\d+)/.exec(label);
+    if (m) {
+      e.prompts.push(task);
+      const step = Number(m[1]);
+      attempts[step] = (attempts[step] || 0) + 1;
+      let r = opts.lead[step - 1];
+      if (Array.isArray(r)) r = r[attempts[step] - 1];
+      if (r === undefined) throw new Error(`no scripted lead reply for step ${step}`);
+      return typeof r === 'string' ? r : JSON.stringify(r);
+    }
+    if (/^Lead salvage/.test(label)) {
+      e.salvage.push(task);
+      if (!opts.salvage) throw new Error('no salvage reply');
+      return opts.salvage(task);
+    }
+    if (/^Read N/.test(label)) return NOTE_A;
+    throw new Error(`unexpected label ${label}`);
+  };
+  e.opts = () => ({
+    run: { id: 'r1', agent: 'sam', question: 'Is the new method better than the baseline?', subQuestions: ['Which result is the main one?'] },
+    firstPass: 'Quick summary: the new method seems better.', findingsText: 'Helper 1 found a table.',
+    playbook: PLAYBOOK,
+    settings: { topicSearchesMin: 0, sourcesPerSubMin: 0, topNewPerSub: 0, ...(opts.settings || {}) },
+    models: { lead: 'lead-m', reader: 'reader-m', readerTop: 'top-m', reviewers: [] },
+    deps: {
+      spawn: e.spawn,
+      search: async () => [],
+      fetchSources: async (list) => list.map((x) => (x.url === URL_A ? { url: x.url, title: 'Survey A', ok: true, text: TEXT_A, chars: TEXT_A.length, via: 'html', error: '', partial: false, partialReason: null }
+        : { url: x.url, title: x.title, ok: false, text: '', chars: 0, via: '', error: 'HTTP 404' })),
+      dir, now: Date.now, isDead: () => false, preparedDate: '2026-11-29',
+    },
+  });
+  return e;
+}
+
+// ---------------------------------------------------------------- looksCutOff
+test('looksCutOff: a cut-off write_draft JSON is cut off; valid JSON without actions and prose are not', () => {
+  assert.strictEqual(L.looksCutOff(CUT_DRAFT), true);
+  assert.strictEqual(L.looksCutOff(CUT_DRAFT, L.parseActions(CUT_DRAFT).error), true);
+  assert.strictEqual(L.looksCutOff('{"foo":1}'), false);
+  assert.strictEqual(L.looksCutOff('{"foo":1}', L.parseActions('{"foo":1}').error), false);
+  assert.strictEqual(L.looksCutOff('I think we should search first.'), false);
+  assert.strictEqual(L.looksCutOff('I think we should search first.', 'no JSON object found'), false);
+  // a readable answer is never cut off
+  assert.strictEqual(L.looksCutOff('{"actions":[{"type":"show_draft"}]}'), false);
+  // the JSON error alone says so
+  assert.strictEqual(L.looksCutOff('x', 'not valid JSON (Unexpected end of JSON input)'), true);
+});
+
+// ---------------------------------------------------------------- the repair prompt
+test('a cut-off answer gets the repair prompt: the same prompt, "It was cut off" and the 12,000 limit', async () => {
+  const e = env({ lead: [[CUT_DRAFT, A({ type: 'write_draft', markdown: '## Verdict\nA plain claim.' }, { type: 'check' })], A({ type: 'finish', summary: 's' })] });
+  const res = await L.runLead(e.opts());
+  assert.strictEqual(res.ceiling, '');
+  const calls = e.calls.filter((c) => /^Lead step 1/.test(c.label));
+  assert.strictEqual(calls.length, 2);
+  assert.ok(calls[1].task.startsWith(`${calls[0].task}\n\n${TAIL_START}`), 'the same prompt, then the tail');
+  assert.ok(calls[1].task.endsWith(`. It was cut off: it was too long. ${STRICT}`), calls[1].task.slice(-500));
+  assert.ok(calls[1].task.includes('under 12,000 characters'));
+});
+
+// ---------------------------------------------------------------- the salvage draft
+test('both answers unreadable: one salvage call on the notes digest (not the step prompt, no JSON); the document has the verdict, "Not reviewed." and the new ceiling line', async () => {
+  const e = env({ lead: [OPEN_READ, [CUT_DRAFT, CUT_DRAFT]], salvage: () => SALVAGE_MD });
+  const res = await L.runLead(e.opts());
+  assert.strictEqual(res.ceiling, 'unreadable answer');
+  assert.strictEqual(e.salvage.length, 1, 'one salvage call');
+  const sp = e.salvage[0];
+  assert.ok(sp.includes('END-OF-NOTE-MARKER') && sp.includes('[S1]') && sp.includes('Survey A'), 'the notes digest with tags and titles');
+  assert.ok(sp.includes('Is the new method better than the baseline?') && sp.includes('Which result is the main one?'), 'the question and sub-questions');
+  assert.ok(!sp.includes(PLAYBOOK) && !sp.includes('ACTIONS (at most') && !sp.includes('QUICK PASS'), 'not the step prompt');
+  assert.ok(!/JSON|"actions"/.test(sp), 'no JSON request');
+  assert.ok(sp.includes('## Verdict') && sp.includes('## Key findings') && sp.includes('## Open points') && sp.includes('12,000'));
+  assert.ok(res.markdown.includes('## Verdict') && res.markdown.includes('56.4% of comparisons'));
+  assert.ok(res.markdown.includes(NOT_REVIEWED));
+  assert.ok(res.markdown.includes(SALVAGED_LINE));
+  assert.strictEqual(res.summary, SALVAGED_LINE);
+  assert.strictEqual(res.counts.salvaged, true);
+  assert.strictEqual(res.state.draftVersion, 1);
+  const v1 = fs.readFileSync(path.join(e.dir, 'drafts', 'v1.md'), 'utf8');
+  assert.ok(v1.startsWith(`${NOT_REVIEWED}\n\n## Verdict`));
+  // the salvage call is counted
+  assert.strictEqual(res.counts.steps, 3);
+  assert.ok(res.counts.replyChars >= SALVAGE_MD.length);
+});
+
+test('the notes digest keeps at least 600 characters of every note and stays near 120,000 characters', async () => {
+  const big = (i) => `NOTE-${i}-START ` + 'y'.repeat(30000) + ` NOTE-${i}-END`;
+  let reads = 0;
+  const e = env({ lead: [A({ type: 'open', url: URL_A }, ...Array.from({ length: 6 }, () => ({ type: 'read', parts: ['S1'], brief: 'b' }))), ['garbage', 'more garbage']], salvage: () => SALVAGE_MD });
+  const spawn0 = e.spawn;
+  e.spawn = async (task, model, label) => (/^Read N/.test(label) ? big(++reads) : spawn0(task, model, label));
+  const o = e.opts(); o.deps.spawn = e.spawn;
+  await L.runLead(o);
+  const sp = e.salvage[0];
+  for (let i = 1; i <= 6; i++) assert.ok(sp.includes(`NOTE-${i}-START`), `note ${i} is in the digest`);
+  assert.ok(sp.length < 125000, String(sp.length));
+});
+
+test('the salvage call fails, or answers JSON: the notes-only document with the "holds only the readers\' notes" line', async () => {
+  for (const salvage of [null, () => '{"actions":[]}', () => '   ']) {
+    const e = env({ lead: [OPEN_READ, ['garbage', CUT_DRAFT]], salvage });
+    const res = await L.runLead(e.opts());
+    assert.strictEqual(res.ceiling, 'unreadable answer');
+    assert.strictEqual(e.salvage.length, 1);
+    assert.strictEqual(res.summary, NOTES_ONLY_LINE);
+    assert.ok(res.markdown.includes(`**${NOTES_ONLY_LINE}**`));
+    assert.ok(res.markdown.includes('## Survey A') && res.markdown.includes('END-OF-NOTE-MARKER'));
+    assert.ok(!res.markdown.includes('Not reviewed.'));
+    assert.notStrictEqual(res.counts.salvaged, true);
+    assert.strictEqual(res.state.draftVersion, 0);
+  }
+});
+
+// ---------------------------------------------------------------- append_draft
+test('append_draft: refused without a draft; appends to the draft; a later finish works', async () => {
+  const P1 = '## Verdict\nThe new method is preferred in 56.4% of comparisons [S1].';
+  const P2 = '## Details\nThe raters made 1,450 comparisons [S1].';
+  const e = env({
+    lead: [
+      OPEN_READ,
+      A({ type: 'append_draft', markdown: P2 }, { type: 'write_draft', markdown: P1 }, { type: 'append_draft', markdown: P2 }, { type: 'check' }),
+      A({ type: 'finish', summary: 'The new method wins.' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  assert.ok(e.prompts[2].includes('refused: append_draft needs a draft; write_draft first'));
+  assert.ok(/\[action 3: append_draft\]\ndraft v2 stored/.test(e.prompts[2]), 'the append stored v2');
+  assert.strictEqual(fs.readFileSync(path.join(e.dir, 'drafts', 'v2.md'), 'utf8'), `${P1}\n\n${P2}`);
+  assert.strictEqual(res.ceiling, '');
+  assert.strictEqual(res.summary, 'The new method wins.');
+  assert.ok(res.markdown.includes('## Verdict') && res.markdown.includes('## Details'));
+});
+
+test('append_draft keeps the tag rule and blocks a finish in the same step', async () => {
+  const e = env({
+    lead: [
+      OPEN_READ,
+      A({ type: 'write_draft', markdown: 'First part [S1].' }, { type: 'append_draft', markdown: 'A claim from an unread source [S9].' }, { type: 'check' }),
+      A({ type: 'append_draft', markdown: 'Second part.' }, { type: 'finish', summary: 's' }),
+      A({ type: 'check' }),
+      A({ type: 'finish', summary: 's' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  assert.ok(/\[action 2: append_draft\]\nrefused: the draft cites sources that were never read: S9/.test(e.prompts[2]));
+  assert.ok(/\[action 2: finish\]\nrefused: finish in a step of its own[^\n]*append_draft/.test(e.prompts[3]));
+  assert.strictEqual(res.summary, 's');
+});
+
+test('append_draft is allowed in a ceiling step', async () => {
+  const e = env({
+    settings: { leadSteps: 1 },
+    lead: [
+      A({ type: 'write_draft', markdown: '## Verdict\nA plain first part.' }),
+      A({ type: 'append_draft', markdown: '## More\nA plain second part.' }, { type: 'finish', summary: 'done at the ceiling' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  assert.strictEqual(res.ceiling, 'steps');
+  assert.match(e.prompts[1], /CEILING REACHED: steps/);
+  assert.strictEqual(res.summary, 'done at the ceiling');
+  assert.ok(res.markdown.includes('A plain first part.') && res.markdown.includes('A plain second part.'));
+  assert.strictEqual(res.state.draftVersion, 2);
+});
+
+// ---------------------------------------------------------------- the prompt
+test('the step prompt has append_draft and the 12,000-character rule', () => {
+  const p = L.leadStepPrompt({ run: { question: 'Q' } });
+  assert.ok(p.includes('- {"type":"append_draft","markdown":"..."}'));
+  assert.ok(p.includes('Keep every answer under about 12,000 characters. Write a long draft in parts: write_draft with the first sections, then append_draft with the next ones, one or two sections per step.'));
+  assert.ok(L.ACTION_TYPES.includes('append_draft'));
+});
