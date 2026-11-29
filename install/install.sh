@@ -276,12 +276,14 @@ get_code() {
 
 install_packages() {
   step "Installing packages"
-  [ "$DRY" = 1 ] && { info "would run: npm ci --omit=dev --ignore-scripts, then npm rebuild better-sqlite3"; return 0; }
+  [ "$DRY" = 1 ] && { info "would run: npm ci --omit=dev --ignore-scripts, then npm rebuild better-sqlite3"; info "would run: node $DIR/lib/trim-platform-deps.js $DIR (drops the unused libc copy of the Claude client)"; return 0; }
   ( cd "$DIR" && PATH="$NODE_DIR/bin:$PATH" npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error ) || die "npm could not install the packages. See the messages above."
   if ! ( cd "$DIR" && PATH="$NODE_DIR/bin:$PATH" npm rebuild better-sqlite3 --loglevel=error >/dev/null 2>&1 ); then
     if [ "$OS" = darwin ]; then die "The database module needs Apple's command line tools: run  xcode-select --install  then run the installer again."
     else die "The database module needs build tools: run  sudo apt-get install -y build-essential python3  then run the installer again."; fi
   fi
+  # npm installs both the glibc and the musl Claude client on Linux; only one is ever used (a failure never stops the install)
+  PATH="$NODE_DIR/bin:$PATH" node "$DIR/lib/trim-platform-deps.js" "$DIR" || true
   ( cd "$DIR" && "$NODE" -e "new (require('better-sqlite3'))(':memory:').prepare('select 1').get()" ) || die "The database module does not load on this machine."
   info "Packages installed."
 }
