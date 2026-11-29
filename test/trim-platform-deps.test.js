@@ -394,3 +394,53 @@ test('server.js: one start-up trim of its own node_modules, deferred, unref\'d, 
   assert.match(block, /\}, 30000\)\.unref\(\);$/);
   assert.match(block, /try \{/);
 });
+
+// ── review r1: links ──
+test('r1: a node_modules that is a link to another install is left alone (a dev checkout sharing a live tree)', () => {
+  const other = tree();                       // the "live" install's node_modules with both twins
+  const dev = fresh();
+  fs.symlinkSync(other, path.join(dev, 'node_modules'));
+  const q = quiet();
+  const r = T.trimPlatformDeps(dev, { platform: 'linux', arch: 'x64', libc: 'glibc', log: q.log });
+  assert.strictEqual(r.skipped, 'node_modules is a link to another folder');
+  assert.deepStrictEqual(r.removed, []);
+  assert.ok(has(path.join(other, SCOPE, name('x64', true))), 'the other install keeps its musl copy');
+  assert.ok(has(path.join(other, SCOPE, name('x64', false))));
+});
+test('r1: an @anthropic-ai or SDK folder that links outside the install is left alone', () => {
+  const shared = tree();
+  const nm = path.join(fresh(), 'node_modules');
+  fs.mkdirSync(nm, { recursive: true });
+  fs.symlinkSync(path.join(shared, SCOPE), path.join(nm, SCOPE));
+  const r = T.trimPlatformDeps(nm, { platform: 'linux', arch: 'x64', libc: 'glibc', log: () => {} });
+  assert.strictEqual(r.skipped, '@anthropic-ai is a link to another folder');
+  assert.ok(has(path.join(shared, SCOPE, name('x64', true))));
+  const nm2 = path.join(fresh(), 'node_modules');
+  fs.mkdirSync(path.join(nm2, SCOPE), { recursive: true });
+  fs.symlinkSync(path.join(shared, SCOPE, 'claude-agent-sdk'), path.join(nm2, SCOPE, 'claude-agent-sdk'));
+  pkg(nm2, SCOPE, name('x64', false)); pkg(nm2, SCOPE, name('x64', true));
+  const r2 = T.trimPlatformDeps(nm2, { platform: 'linux', arch: 'x64', libc: 'glibc', log: () => {} });
+  assert.strictEqual(r2.skipped, '@anthropic-ai/claude-agent-sdk is a link to another folder');
+  assert.ok(has(path.join(nm2, SCOPE, name('x64', true))));
+});
+test('r1: a kept package (or its claude file) that links into the twin keeps the twin; the SDK still finds its binary', () => {
+  // the whole preferred package is a link to the twin folder
+  const nm = path.join(fresh(), 'node_modules');
+  sdk(nm);
+  const twin = pkg(nm, SCOPE, name('x64', true));
+  fs.symlinkSync(twin, path.join(nm, SCOPE, name('x64', false)));
+  const r = T.trimPlatformDeps(nm, { platform: 'linux', arch: 'x64', libc: 'glibc', log: () => {} });
+  assert.deepStrictEqual(r.removed, []);
+  assert.ok(has(path.join(twin, 'claude')));
+  assert.ok(sdkPick(nm, { libc: 'glibc', arch: 'x64' }), 'the SDK still resolves a binary');
+  // only the claude file links into the twin
+  const nm2 = path.join(fresh(), 'node_modules');
+  sdk(nm2);
+  const twin2 = pkg(nm2, SCOPE, name('x64', true));
+  const keep2 = pkg(nm2, SCOPE, name('x64', false), { binary: false });
+  fs.symlinkSync(path.join(twin2, 'claude'), path.join(keep2, 'claude'));
+  const r2 = T.trimPlatformDeps(nm2, { platform: 'linux', arch: 'x64', libc: 'glibc', log: () => {} });
+  assert.deepStrictEqual(r2.removed, []);
+  assert.ok(fs.existsSync(path.join(keep2, 'claude')), 'the kept path still works');
+  assert.ok(sdkPick(nm2, { libc: 'glibc', arch: 'x64' }));
+});
