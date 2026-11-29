@@ -158,7 +158,8 @@ test('change_setting set: refused without a reason, before any card (also a blan
 });
 
 test('change_setting: the box (OPT-0053) card says agent-session, a restart:true record says maestro; the card carries the record id, kind and reason', async () => {
-  const box = await runSetting({ action: 'set', setting: BOX, agent: 'hazel', value: 'off', reason: 'Hazel needs to reach the printer.' });
+  // changed on purpose (confirm-card polish, Easel): the default boxes Hazel here, else going outside a box is the same in practice and has no restart line
+  const box = await runSettingWith({ boxed: () => true }, { action: 'set', setting: BOX, agent: 'hazel', value: 'off', reason: 'Hazel needs to reach the printer.' });
   assert.equal(box.cards.length, 1, box.out);
   const c = box.cards[0];
   assert.equal(c.kind, 'change_setting');
@@ -186,6 +187,9 @@ test('change_setting through sdk-chat: the change card on the stream and the hub
   const seen = [];
   const off = bus.onPublish((ev) => { if (ev && ev.type === 'ask_user') seen.push(ev); });
   const res = fakeRes();
+  // changed on purpose (confirm-card polish, Easel): Hazel is stored in a box, so going outside a box is a real change (with a restart line)
+  const savedAgents = fs.readFileSync(AGENTS_FILE, 'utf8');
+  { const all = JSON.parse(savedAgents); all.find((a) => a.name === 'hazel').sandbox = 'container'; fs.writeFileSync(AGENTS_FILE, JSON.stringify(all)); }
   try {
     const p = S.runChangeSetting('maestro', res, { action: 'set', setting: BOX, agent: 'hazel', value: 'off', reason: 'Hazel needs the printer.' }, 0, null);
     const ev = await until(() => questionsOf(res)[0]);
@@ -199,7 +203,7 @@ test('change_setting through sdk-chat: the change card on the stream and the hub
     assert.equal(bus.questionFor('maestro').change.recordId, BOX);
     sdk.handleAskResponse({ request_id: ev.request_id, answers: { 0: 'Cancel' }, agent: 'maestro' }, { isAdmin: true, personKey: admin.id });
     assert.match(await p, /^Not changed/);
-  } finally { off(); S.turnRegistry.delete('maestro'); }
+  } finally { off(); S.turnRegistry.delete('maestro'); fs.writeFileSync(AGENTS_FILE, savedAgents); }
 });
 
 test('the Stop / Resume all agents card is the hub\'s: never refused for want of a reason; kind halt, the hub\'s sentence', async () => {
@@ -280,7 +284,7 @@ test('ask_user: the agent\'s call without a reason is refused before any card; r
   assert.equal(ev.reason, 'To pick the shed colour.');
   assert.equal(ev.kind, 'ask_user');
   assert.equal(ev.reasonFrom, 'agent');
-  assert.equal(ev.onNoAnswer, 'nothing');
+  assert.equal(ev.onNoAnswer, 'carry-on');   // changed on purpose (confirm-card polish): the agent's own question: on no answer it carries on; the agent's own onNoAnswer is still dropped
   sdk.handleAskResponse({ request_id: ev.request_id, answers: { 0: 'Green' }, agent: 'hazel' }, {});
   assert.equal((await p).content[0].text, 'Green');
 });
@@ -288,7 +292,8 @@ test('ask_user: the agent\'s call without a reason is refused before any card; r
 test('the hub-built cards name their kind and reason in the source (connector, behaviour, model offer, team, research)', () => {
   const src = fs.readFileSync(path.join(inst.lib, 'sdk-chat.js'), 'utf8');
   for (const k of ['connector_access', 'behaviour_change', 'model_offer', 'team_set']) assert.match(src, new RegExp(`kind: '${k}', reason: args && args\\.reason, reasonFrom: 'agent'`), k);
-  assert.match(src, /kind: 'deep_research', reason: `Research this question: “\$\{researchLib\.oneLine\(question, 260\)\}”`, reasonFrom: 'hub', onNoAnswer: auto \? 'quick-research' : 'nothing'/);
+  // changed on purpose (confirm-card polish): the offer's reason no longer repeats the question; no-answer words 'carry-on' when the auto run is off
+  assert.match(src, /kind: 'deep_research', \.\.\.\(reasonOk \? \{ reason: reasonGiven, reasonFrom: 'agent' \} : \{ reason: RESEARCH_OFFER_WHY, reasonFrom: 'hub' \}\), onNoAnswer: auto \? 'quick-research' : 'carry-on'/);
   const tp = fs.readFileSync(path.join(inst.lib, 'team-plan.js'), 'utf8');
   assert.match(tp, /kind: 'team_plan', reason: p\.summary, reasonFrom: 'agent'/);
   assert.equal(cardReason.REASON_REQUIRED, REFUSAL);
@@ -438,8 +443,8 @@ test('S4: the behaviour card names the lead by its display name; the record, the
   const q2 = [];
   await behaviourSwitch.runTool(sw, { action: 'on', id: 'x-new', reason: 'r' }, 'maestro', async (q) => { q2.push(q); return false; }, () => true, null);
   assert.match(q2[0], /^maestro wants to turn on "/);
-  // aboutOf: the change's own first sentences
-  assert.deepEqual(sw.aboutOf('x-new'), { what: 'Does x.', cost: 'A little.' });
+  // aboutOf: the change's own whole text (changed on purpose, confirm-card polish: it was the first sentence)
+  assert.deepEqual(sw.aboutOf('x-new'), { what: 'Does x. And more.', cost: 'A little. Then more.' });
   assert.equal(sw.aboutOf('nope'), null);
   fs.rmSync(d, { recursive: true, force: true });
 });
@@ -458,13 +463,13 @@ test('S4/S5 through sdk-chat: the behaviour card says "Maestro wants…" and car
     assert.ok(ev, 'card sent');
     assert.equal(ev.kind, 'behaviour_change');
     assert.equal(ev.questions[0].question, `Maestro wants to turn on "${entry.title}". Turn it on?`);
-    // the first sentence of "changes" (cut to 300) and of "costs" (cut to 200), from the switch's own catalogue
-    const cut = (t, max) => { const s = t.replace(/\s+/g, ' ').trim(); const m = /^(.+?[.!?])(?:\s|$)/.exec(s); const r = m ? m[1] : s; return r.length > max ? `${r.slice(0, max - 1).trimEnd()}…` : r; };
-    const want = `${cut(entry.changes, 300)} Cost: ${cut(entry.costs, 200)}`;
+    // changed on purpose (confirm-card polish): the whole "changes" (cut to 1200) and the whole "costs" (cut to 400), from the switch's own catalogue
+    const cut = (t, max) => { const s = t.replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s; };
+    const want = `${cut(entry.changes, 1200)} Cost: ${cut(entry.costs, 400)}`;
     assert.equal(ev.about, want);
     const ab = behaviourSwitch.getBehaviourSwitch().aboutOf('work-check-ins');
-    assert.ok(ab.what.length <= 300 && ab.cost.length <= 200 && entry.changes.startsWith(ab.what.slice(0, 100)), 'capped first sentences');
-    assert.ok(ev.about.length <= 600);
+    assert.ok(ab.what.length <= 1200 && ab.cost.length <= 400 && entry.changes.startsWith(ab.what.slice(0, 100)), 'capped whole texts');
+    assert.ok(ev.about.length <= 1700);
     assert.equal(seen.find((e) => e.request_id === ev.request_id).about, want, 'hub event');
     assert.equal(bus.questionFor('maestro').about, want, 'remembered question');
     sdk.handleAskResponse({ request_id: ev.request_id, answers: { 0: 'Leave as is' }, agent: 'maestro' }, { isAdmin: true, personKey: admin.id });
@@ -494,7 +499,7 @@ test('S5: about is the hub\'s only: the agent\'s ask_user input never carries it
   await tick();
   const [ev2] = questionsOf(res2);
   assert.ok(ev2.about.startsWith('Line one with bell. w'), ev2.about.slice(0, 40));
-  assert.equal(ev2.about.length, 600);
+  assert.equal(ev2.about.length, 720);   // changed on purpose (confirm-card polish): the cap is 1600 now; this text is shorter than that
   assert.doesNotMatch(ev2.about, /[\u0000-\u001f]/);
   sdk.handleAskResponse({ request_id: ev2.request_id, answers: { 0: 'x' }, agent: 'hazel' }, {});
   await p2;

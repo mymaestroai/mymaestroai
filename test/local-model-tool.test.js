@@ -140,6 +140,9 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   assert.deepEqual(c.options, ['Confirm', 'Cancel']);
   assert.equal(c.fixed, true); assert.equal(c.allow_skip, false); assert.equal(c.adminOnly, true); assert.equal(c.forUser, String(admin.id));
   assert.equal(c.change.name, 'Local model tm1');
+  // confirm-card polish S2: the words on the two buttons; the answers stay Confirm / Cancel (the options above)
+  assert.equal(c.change.yesLabel, 'Yes, do it');
+  assert.equal(c.change.noLabel, 'No, leave it');
   assert.equal(c.change.before, 'not there');
   assert.match(c.change.after, /^command /);
   assert.equal(c.change.meaning, 'Adds a local model agents can use as local/tm1. The command runs on this computer when a request needs the model.');

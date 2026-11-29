@@ -15346,6 +15346,7 @@ function showQuestion(data, onAnswered) {
   // A card the hub built for a change (fixed: true, lib/settings-tool): the change as rows, Confirm and Cancel; no text box.
   // The answer is exactly one of the two choices.
   const FH = typeof window !== 'undefined' ? window.hubSettingsHelp : null;
+  const cardHead = typeof window !== 'undefined' ? window.hubCardHeader : null;
   if (FH && FH.isFixedCard(data) && questions[0]) {
     const pick = (label) => ((questions[0].options || []).find((o) => o && String(o.label) === label) || { label }).label;
     box.classList.add('question-fixed');
@@ -15369,11 +15370,14 @@ function showQuestion(data, onAnswered) {
     const grp = document.createElement('span');
     grp.className = 'qbuttons';
     const cancel = document.createElement('button');
-    cancel.type = 'button'; cancel.className = 'qcancel'; cancel.textContent = 'Cancel';
-    cancel.addEventListener('click', () => submit({ '0': pick('Cancel') }, 'Cancel'));
+    // The buttons say the hub's words (change.noLabel / yesLabel); the answer sent stays Cancel / Confirm
+    const words = cardHead && cardHead.changeLabels ? cardHead.changeLabels(data.change) : { yes: 'Yes, change it', no: 'No, leave it' };
+    cancel.type = 'button'; cancel.className = 'qcancel'; cancel.textContent = words.no;
+    cancel.addEventListener('click', () => submit({ '0': pick('Cancel') }, words.no));
     const confirm = document.createElement('button');
-    confirm.type = 'button'; confirm.className = 'qsubmit'; confirm.textContent = 'Confirm';
-    confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, 'Confirm'));
+    confirm.type = 'button'; confirm.className = 'qsubmit'; confirm.textContent = words.yes;
+    if (data.change && data.change.yesDanger === true) confirm.classList.add('qdanger');   // Stop all's yes is red
+    confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
     grp.appendChild(cancel); grp.appendChild(confirm);
     acts.appendChild(grp);
     box.appendChild(acts);
@@ -15387,6 +15391,35 @@ function showQuestion(data, onAnswered) {
   // The hub's "Skip" choice (ask_user allow_skip) is a Skip button beside Submit that answers at once; with several
   // questions each keeps its own Skip choice and the button skips them all (as on the desktop page).
   const isSkip = (o) => o && String(o.label || '').trim().toLowerCase() === 'skip';
+  // A hub confirm card that is only a choice (data.choicesOnly, or a hub confirm kind without the mark): the options are buttons and one
+  // tap answers at once. No Skip, no typed box, no hint, no Submit step. Real <button>s in tab order.
+  if (cardHead && typeof cardHead.choicesOnly === 'function' && cardHead.choicesOnly(data)) {
+    box.classList.add('question-choices');
+    const t = document.createElement('div');
+    t.className = 'qt';
+    t.textContent = questions[0].question || '';
+    box.appendChild(t);
+    // the option buttons sit in one container that sticks to the bottom of the chat's visible area (two options side by side)
+    const optsBox = document.createElement('div');
+    optsBox.className = 'qopts';
+    const shownChoices = (questions[0].options || []).filter((o) => o && String(o.label || '').trim() && !isSkip(o));
+    if (shownChoices.length === 2) optsBox.classList.add('qopts-two');
+    for (const opt of shownChoices) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      b.innerHTML = `<strong>${esc(opt.label)}</strong>${opt.description ? `<small>${esc(opt.description)}</small>` : ''}`;
+      b.addEventListener('click', () => submit({ '0': opt.label }, opt.label));
+      optsBox.appendChild(b);
+    }
+    box.appendChild(optsBox);
+    if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);
+    chatEl().appendChild(box);
+    scrollChat();
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();
+    if (typeof questionBoxTopInView === 'function') questionBoxTopInView(box);
+    return;
+  }
   // A plan card (hub-built q.checklist on the first question): checkbox rows, all ticked; the answer carries the ids still
   // ticked (checked) with the chosen option. Such a card has no Skip and no typed answer.
   const checklist = Array.isArray(questions[0] && questions[0].checklist) ? questions[0].checklist.filter(c => c && c.id != null) : null;
@@ -15400,7 +15433,8 @@ function showQuestion(data, onAnswered) {
   const groups = {};
   const picks = {};
   questions.forEach((q, i) => {
-    if (q.header) { const h = document.createElement('div'); h.className = 'qh'; h.textContent = q.header; box.appendChild(h); }
+    // A card whose kind is known keeps its kind label in the What is this? panel (lib/ui-card-header.js); an old record without a kind keeps it here
+    if (q.header && !(i === 0 && cardHead && cardHead.kindLabelOf(data))) { const h = document.createElement('div'); h.className = 'qh'; h.textContent = q.header; box.appendChild(h); }
     const t = document.createElement('div');
     t.className = 'qt';
     t.textContent = q.question || '';
@@ -15534,7 +15568,7 @@ function cardHeaderLookup(name) {
 // The header's fields of an ask_user event (the rest of the event is not the card's).
 function cardHeaderFields(ev) {
   const out = {};
-  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly']) if (ev && ev[k] !== undefined) out[k] = ev[k];
   return out;
 }
 function questionCardOf(data) {
@@ -15728,10 +15762,11 @@ function renderApprovalSheet(sheet, ev, more) {
     (rows.length ? `<details><summary>Details</summary><div class="kv">${rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('')}</div></details>` : '') +
     `<div class="ameta"><span class="acountdown">${esc(approvalCountdown(ev.expiresAt))}</span><span class="anote"></span></div>` +
     '<div class="abtns">' +
-    '<button class="ok" data-decision="allow">Approve</button>' +
-    (ev.cls === 'module' ? '' : '<button class="ok1h" data-decision="allow" data-remember="1h">Approve this kind for 1 hour</button>') +   // a module's question is asked once: no "remember" choice
+    // One order on both pages: Deny (the safe answer) first, then Approve this kind for 1 hour, then Approve; "Decide later" is not an answer
     '<button class="deny" data-decision="deny">Deny</button>' +
-    '<button class="later">Later</button>' +
+    (ev.cls === 'module' ? '' : '<button class="ok1h" data-decision="allow" data-remember="1h">Approve this kind for 1 hour</button>') +   // a module's question is asked once: no "remember" choice
+    '<button class="ok" data-decision="allow">Approve</button>' +
+    '<button class="later" type="button">Decide later</button>' +
     '</div>';
   if (typeof approvalHeaderMount === 'function') approvalHeaderMount(sheet, ev);   // who is asking and why (lib/ui-card-header.js)
   for (const b of sheet.querySelectorAll('button[data-decision]')) b.addEventListener('click', () => answerApproval(ev.id, b.dataset.decision, b.dataset.remember || null));

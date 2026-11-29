@@ -222,7 +222,8 @@ test('sdk-chat: behaviour_change is offered only with connector_access (the lead
   // outside the owner's turn only the hub's own review turn gets the tool (list and recommend, no question: it switches nothing)
   assert.match(body, /if \(review\) return behaviourSwitchLib\.runTool\(behaviourSwitchLib\.getBehaviourSwitch\(\), args, agentName, null, null, review\);/);
   // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[yesLabel, 'Leave as is'\], header: 'Changes to how agents behave', adminOnly: true, kind: 'behaviour_change', reason: args && args\.reason, reasonFrom: 'agent', about \}/);
+  // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[yesLabel, 'Leave as is'\], header: 'Changes to how agents behave', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'behaviour_change', reason: args && args\.reason, reasonFrom: 'agent', about \}/);
   // updated on purpose (Easel S4/S5): the card carries what the change is, from the switch's own catalogue (never the agent's input),
   // and the question names the lead by its display name
   assert.match(body, /const ab = sw\.aboutOf\(args && args\.id\);/);

@@ -290,7 +290,8 @@ test('an adminOnly question is answered only by an admin; other questions are un
 test('the data connector access question is asked adminOnly', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   // updated on purpose (confirm-card context): the card now also carries its kind and the agent's reason after adminOnly
-  assert.match(src, /header: 'Data connector access', adminOnly: true, kind: 'connector_access'/);
+  // changed on purpose (confirm-card polish): the buttons are the whole answer (no Skip: allow_skip false, choicesOnly) before adminOnly
+  assert.match(src, /header: 'Data connector access', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'connector_access'/);
 });
 
 test('ask_user_done: a stopped turn says stopped and no waitedSeconds; an admin-only question\'s completion is admin-only and a member never gets it', async () => {

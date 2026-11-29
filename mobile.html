@@ -781,6 +781,20 @@
     /* A change's own details (a local model's command, model file, arguments): in full, line breaks kept, long words wrapped */
     .question-fixed .qrows dd.qrow-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; }
     .question .qcancel { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); }
+    /* The answers stay in view: while any part of the card is on screen, its answer area sticks to the bottom of the chat's visible
+       area (#chat-scroll; no ancestor between the box and it clips), on the card's own background with a line above it, over the card body.
+       Fixed card: .qactions; choices-only card: .qopts (the option buttons); ask_user / research card: .qactions (Skip / Submit). */
+    .question .qactions, .question .qopts { position: sticky; bottom: 0; z-index: 2; background: var(--bg-card); border-top: 1px solid var(--border-strong); box-shadow: 0 -6px 8px -6px var(--shadow-color); margin-left: -10px; margin-right: -10px; padding: 8px 10px 10px; margin-bottom: -10px; border-radius: 0 0 11px 11px; }
+    .question .qopts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .question .qopts > button.opt { margin-top: 0; min-width: 0; overflow-wrap: anywhere; }
+    /* Two answers (the fixed card's two buttons, a two-option choices-only card) sit side by side, 50% each, text wrapping to two lines; never stacked, also at 320 px */
+    .question .qopts.qopts-two { flex-direction: row; }
+    .question .qopts.qopts-two > button.opt { flex: 1 1 0; width: auto; }
+    .question-fixed .qactions { flex-wrap: nowrap; }
+    .question-fixed .qbuttons { flex: 1 1 100%; flex-shrink: 1; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
+    .question-fixed .qbuttons > button { flex: 1 1 0; min-width: 0; max-width: 100%; padding-left: 10px; padding-right: 10px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+    /* Stop all's yes (change.yesDanger === true) is red */
+    .question .qsubmit.qdanger, html.mm-simple .question .qsubmit.qdanger { background: var(--error); color: var(--on-error); }
     /* Who is asking and why (lib/ui-card-header.js) on a question box and the approval sheet: icon and "<Name> is asking", then the
        title (the question, in bold), then the Why line, the wait line and "What is this?" (at least 40 px to tap) with its panel,
        opened in place; the panel scrolls inside its own box so the answers stay near */
@@ -798,7 +812,11 @@
     .cch-more[hidden] { display: none; }
     .cch-more-h { font-weight: 600; margin-top: 6px; }
     .cch-more-h:first-child { margin-top: 0; }
+    .cch-more-kind { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
     .cch-more-p, .cch-line { margin: 2px 0 6px; overflow-wrap: anywhere; }
+    .cch-more-set { min-height: 40px; margin: 4px 0 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
+    .cch-more-set[aria-expanded="true"] { border-color: var(--accent); background: var(--bg-input); }
+    .cch-more-extra[hidden] { display: none; }
     .cch-where { min-height: 40px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
     .question.cch-flash { box-shadow: 0 0 0 3px var(--accent); transition: box-shadow 0.3s; }
     #approval-sheet .ah .cch-top { flex: 1; margin-bottom: 0; }

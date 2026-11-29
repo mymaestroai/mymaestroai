@@ -218,7 +218,8 @@ test('the handlers re-check the offer and ask the owner through ask_user', () =>
   assert.match(sdk, /const CONNECTOR_ACCESS_NOT_OFFERED = 'This can only be done in a turn the owner started\.';/);
   assert.match(body, /const confirm = async \(question, yesLabel\) =>/);
   // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[yesLabel, other\], header: 'Data connector access', adminOnly: true, kind: 'connector_access', reason: args && args\.reason, reasonFrom: 'agent' \}, \{ consultationDepth, signal \}\)/);
+  // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[yesLabel, other\], header: 'Data connector access', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'connector_access', reason: args && args\.reason, reasonFrom: 'agent' \}, \{ consultationDepth, signal \}\)/);
   assert.match(body, /yesLabel === 'Allow' \? "Don't allow" : 'Keep access'/);
   assert.match(body, /answer === yesLabel/);
   assert.match(body, /const stillAllowed = \(\) => connectorAccessOffered\(agentName, consultationDepth\) && !\(signal && signal\.aborted\);/);

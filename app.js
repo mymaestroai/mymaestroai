@@ -17051,11 +17051,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         // The generic heading is gone: the header (who is asking and why, lib/ui-card-header.js) goes in first, below.
         // The card never grows past the window: everything but the answer buttons scrolls in .question-scroll, and the
         // buttons (.question-actions) stay at the card's foot, also when "What is this?" is open.
+        const cardHead = typeof window !== 'undefined' ? window.hubCardHeader : null;
         let html = '<div class="question-modal question-ask"><div class="question-scroll">';
 
         for (let i = 0; i < questions.length; i++) {
           const q = questions[i];
-          if (q.header) {
+          // A card whose kind is known keeps its kind label in the What is this? panel (lib/ui-card-header.js); an old record without a kind keeps it here
+          if (q.header && !(i === 0 && cardHead && cardHead.kindLabelOf(data))) {
             html += `<div class="question-header">${esc(q.header)}</div>`;
           }
           html += `<p class="question-text">${esc(q.question)}</p>`;
@@ -17089,18 +17091,36 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const fixed = !!(fixedHelp && fixedHelp.isFixedCard(data));
         if (fixed) {
           const fixedBtn = (label) => ((questions[0].options || []).find(o => o && String(o.label) === label) || { label }).label;
+          const fixedWords = cardHead && cardHead.changeLabels ? cardHead.changeLabels(data.change) : { yes: 'Yes, change it', no: 'No, leave it' };
           // (no generic heading: the header says who is asking; the restart row says what restarts)
           html = '<div class="question-modal question-ask question-fixed"><div class="question-scroll">'
             + `<p class="question-text">${esc(questions[0].question)}</p>`
             + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data, chatId) : '' }).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
             + '</div>'   // .question-scroll ends: Cancel and Confirm stay in view
-            + '<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">Cancel</button><button id="question-submit" type="button">Confirm</button></span></div></div>';
+            + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
           overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));
           overlay.querySelector('#question-cancel').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Cancel') }));
           document.body.appendChild(overlay);
-          setTimeout(() => { const b = overlay.querySelector('#question-submit'); if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
+          // focus starts on the safe answer ("No, leave it"), so a stray Enter changes nothing
+          setTimeout(() => { const b = overlay.querySelector('#question-cancel'); if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
+          return;
+        }
+        // A hub confirm card that is only a choice (data.choicesOnly, or a hub confirm kind without the mark): the options are buttons, and one
+        // tap answers at once. No Skip, no typed box, no divider, no "Pick an answer" hint, no Submit step. The buttons are real <button>s.
+        if (cardHead && typeof cardHead.choicesOnly === 'function' && cardHead.choicesOnly(data)) {
+          const choices = (questions[0].options || []).filter(o => o && String(o.label || '').trim() && !isSkip(o));
+          html = '<div class="question-modal question-ask question-choices"><div class="question-scroll">'
+            + `<p class="question-text">${esc(questions[0].question)}</p>`
+            + '<div class="question-options">' + choices.map((opt) => `<button type="button" class="question-option" data-qi="0" data-label="${esc(opt.label).replace(/"/g, '&quot;')}"><strong>${esc(opt.label)}</strong>${opt.description ? `<span>${esc(opt.description)}</span>` : ''}</button>`).join('') + '</div>'
+            + '</div></div>';
+          overlay.innerHTML = html;
+          if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);
+          overlay.querySelectorAll('.question-option').forEach((btn) => btn.addEventListener('click', () => submitAnswers({ '0': btn.dataset.label })));
+          document.body.appendChild(overlay);
+          // focus starts on the last choice (the "leave it" answer of every hub confirm card), so a stray Enter changes nothing
+          setTimeout(() => { const all = overlay.querySelectorAll('.question-option'); const b = all[all.length - 1]; if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
           return;
         }
         overlay.innerHTML = html;
@@ -17119,6 +17139,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             .catch(err => console.error('Failed to submit question answer:', err));
           overlay.remove();
           delete questionOverlays[request_id];
+          // keyboard users land back in the chat's message box (unless another card is still open)
+          if (!Object.keys(questionOverlays).length) {
+            const box = chatId ? document.getElementById('input-' + chatId) : null;
+            if (box && box.focus && !box.disabled) { try { box.focus({ preventScroll: true }); } catch { /* cosmetic */ } }
+          }
           resolve();
         }
 
@@ -17218,7 +17243,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The header's fields of an ask_user event (the rest of the event is not the card's).
     function cardHeaderFields(ev) {
       const out = {};
-      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly']) if (ev && ev[k] !== undefined) out[k] = ev[k];
       return out;
     }
     // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).

@@ -34,7 +34,9 @@ test('ask_user: "<Name> is asking", the Why in the agent\'s words, the wait line
   assert.strictEqual(m.icon, '🦉');
   assert.strictEqual(m.name, 'Hazel');
   assert.strictEqual(m.askingLine, 'Hazel is asking');
-  assert.strictEqual(m.why, "Why (in Hazel's words): I need to know which report to send.");
+  // changed on purpose (confirm-card polish P4): the agent's words are labelled "<Name>'s reason:"
+  assert.strictEqual(m.why, "Hazel's reason: I need to know which report to send.");
+  assert.strictEqual(m.whyLabel, "Hazel's reason:");
   assert.strictEqual(m.waitLine, 'Hazel is waiting for your answer. If nobody answers within 10 minutes, nothing changes and Hazel is told.');
   assert.strictEqual(m.restartLine, '');
   // review r1: the hub does not know what an ask_user answer does: one line, no per-button guesses (even with the agent's
@@ -59,7 +61,7 @@ test('a hub-built card: "Why: <the hub\'s sentence>"; the research card says a q
 
 test('the reason is cut at 300 characters; no reason (an older hub) means no Why line; no wait means no wait line', () => {
   const long = CH.headerModel({ agent: 'hazel', reason: 'x'.repeat(400), reasonFrom: 'agent' }, { lookupAgent: lookup });
-  assert.strictEqual(long.why.length, "Why (in Hazel's words): ".length + 300);
+  assert.strictEqual(long.why.length, "Hazel's reason: ".length + 300);   // changed on purpose (confirm-card polish P4)
   const old = CH.headerModel({ agent: 'hazel', questions: [{ question: 'q' }] }, { lookupAgent: lookup });
   assert.strictEqual(old.why, '');
   assert.strictEqual(old.waitLine, '');
@@ -78,9 +80,11 @@ test('change card: restart lines (maestro, agent-session, none), the setting\'s 
   // changed on purpose (confirm card design pass P2): "current conversation", no "session"
   assert.strictEqual(box.restartLine, "Restarts Sam's current conversation (not your whole Maestro).", 'the changed agent\'s session');
   assert.deepStrictEqual(box.more.sections.map((s) => s.title), ['What it does', 'When to change it', 'Risk', 'Default']);
-  assert.strictEqual(box.more.sections[3].text, 'follow the family default.');
-  assert.strictEqual(box.more.confirmLine, 'If you press Confirm: Keep this agent in a box changes to off (Sam works directly on your computer).');
-  assert.strictEqual(box.more.cancelLine, 'If you press Cancel: nothing changes.');
+  // changed on purpose (confirm-card polish P5): the Default text starts with a capital letter
+  assert.strictEqual(box.more.sections[3].text, 'Follow the family default.');
+  // changed on purpose (confirm-card polish P2): the buttons say "Yes, change it" / "No, leave it" (the answer sent stays Confirm / Cancel)
+  assert.strictEqual(box.more.confirmLine, 'If you press Yes, change it: Keep this agent in a box changes to off (Sam works directly on your computer).');
+  assert.strictEqual(box.more.cancelLine, 'If you press No, leave it: nothing changes.');
   assert.strictEqual(box.more.undoLine, 'You can change it back later in Agent card > Access.');
   const maestro = CH.headerModel(card({ name: 'Port', before: 1, after: 2, restart: true, restartKind: 'maestro', recordId: 'OPT-9999' }), { lookupAgent: lookup });
   assert.strictEqual(maestro.restartLine, 'Takes effect after your Maestro restarts.');
@@ -249,7 +253,7 @@ test('desktop ask_user card: the header goes first, the old heading is gone, the
   assert.deepStrictEqual(kids.slice(0, 3), ['cch-top', 'question-text cch-question', 'cch-bottom']);
   assert.deepStrictEqual(texts(modal, '.cch-asking'), ['Hazel is asking']);
   assert.deepStrictEqual(texts(modal, '.cch-icon'), ['🦉']);
-  assert.deepStrictEqual(texts(modal, '.cch-why'), ["Why (in Hazel's words): I need to know which report to send."]);
+  assert.deepStrictEqual(texts(modal, '.cch-why'), ["Hazel's reason: I need to know which report to send."]);   // changed on purpose (confirm-card polish P4)
   assert.deepStrictEqual(texts(modal, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 10 minutes, nothing changes and Hazel is told.']);
   const btn = modal.querySelector('.cch-more-btn');
   assert.strictEqual(btn.tagName, 'BUTTON'); assert.strictEqual(btn.getAttribute('type'), 'button'); assert.strictEqual(btn.textContent, 'What is this?');
@@ -310,8 +314,10 @@ test('desktop change card: header, rows with the agent-session restart line, the
   assert.ok(!texts(modal, 'dd').some((t) => /Needs a restart/.test(t)));
   modal.querySelector('.cch-more-btn').click();
   const panel = modal.querySelector('.cch-more');
-  assert.deepStrictEqual(texts(panel, '.cch-more-h'), ['What it does', 'When to change it', 'Risk', 'Default']);
-  assert.deepStrictEqual(texts(panel, '.cch-line'), ['If you press Confirm: Keep this agent in a box changes to off.', 'If you press Cancel: nothing changes.', 'You can change it back later in Agent card > Access.']);
+  // changed on purpose (confirm-card polish P5): "When to change it" and "Default" sit behind "More about this setting" (after Risk)
+  assert.deepStrictEqual(texts(panel, '.cch-more-h'), ['What it does', 'Risk', 'When to change it', 'Default']);
+  // changed on purpose (confirm-card polish P2): the button words
+  assert.deepStrictEqual(texts(panel, '.cch-line'), ['If you press Yes, change it: Keep this agent in a box changes to off.', 'If you press No, leave it: nothing changes.', 'You can change it back later in Agent card > Access.']);
   assert.strictEqual(d.fetches.length, 0);
   d.doc.getElementById('question-submit').click();
   assert.strictEqual(d.fetches.length, 1, 'Confirm answers as before');
@@ -371,7 +377,7 @@ test('phone ask_user box: the header first, then the title, the wait line and Wh
   const box = p.messages.querySelector('.question');
   assert.deepStrictEqual(box.children.map((c) => c.className).slice(0, 3), ['cch-top', 'qt cch-question', 'cch-bottom']);   // (P1: the bold question)
   assert.deepStrictEqual(texts(box, '.cch-asking'), ['Hazel is asking']);
-  assert.deepStrictEqual(texts(box, '.cch-why'), ["Why (in Hazel's words): I need to know which report to send."]);
+  assert.deepStrictEqual(texts(box, '.cch-why'), ["Hazel's reason: I need to know which report to send."]);   // changed on purpose (confirm-card polish P4)
   assert.deepStrictEqual(texts(box, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 10 minutes, nothing changes and Hazel is told.']);
   const btn = box.querySelector('.cch-more-btn');
   btn.click();
@@ -405,7 +411,7 @@ test('phone change box: header, the restart row names what restarts, the help in
   assert.deepStrictEqual(box.children.map((c) => c.className).slice(0, 3), ['cch-top', 'qt cch-question', 'cch-bottom']);
   assert.deepStrictEqual(texts(box, '.qrow-note'), ["Restarts Sam's current conversation (not your whole Maestro)."]);
   box.querySelector('.cch-more-btn').click();
-  assert.deepStrictEqual(texts(box, '.cch-more-h'), ['What it does', 'When to change it', 'Risk', 'Default']);
+  assert.deepStrictEqual(texts(box, '.cch-more-h'), ['What it does', 'Risk', 'When to change it', 'Default']);   // changed on purpose (confirm-card polish P5)
   assert.strictEqual(p.calls.length, 0);
   box.querySelector('.qsubmit').click();
   assert.strictEqual(p.calls.length, 1);
@@ -439,9 +445,9 @@ test('phone approval sheet: the same header in the head row; What is this? and S
 
 test('source: both pages mount the header on every question path and on approvals; the restart row gets the name', () => {
   const dq = app.slice(app.indexOf('function showQuestionModal('), app.indexOf('function askFromStream('));
-  assert.strictEqual((dq.match(/questionHeaderMount\(overlay\.querySelector\('\.question-modal'\), data, chatId\)/g) || []).length, 2, 'desktop: the change card and every other card');
+  assert.strictEqual((dq.match(/questionHeaderMount\(overlay\.querySelector\('\.question-modal'\), data, chatId\)/g) || []).length, 3, 'desktop: the change card, the choices-only card and every other card');   // changed on purpose (confirm-card polish P1)
   const mq = mob.slice(mob.indexOf('function showQuestion(data, onAnswered) {'), mob.indexOf('// ── Who is asking and why'));
-  assert.strictEqual((mq.match(/questionHeaderMount\(box, data\)/g) || []).length, 2, 'phone: the change box and every other box');
+  assert.strictEqual((mq.match(/questionHeaderMount\(box, data\)/g) || []).length, 3, 'phone: the change box, the choices-only box and every other box');   // changed on purpose (confirm-card polish P1)
   assert.match(app, /approvalHeaderMount\(card, ev\)/);
   assert.match(mob, /approvalHeaderMount\(sheet, ev\)/);
 });
@@ -460,7 +466,8 @@ test('r1: the hub\'s own confirm cards: the first option is the action, every ot
   assert.deepStrictEqual(desc.more.lines, ['If you press Download: the model is downloaded to this computer.', 'If you press Keep it as is: nothing changes.']);
   // a change card: the first option is the action with the new value, even when it is not labelled Confirm
   const ch = CH.headerModel({ agent: 'hazel', kind: 'change_setting', fixed: true, change: { name: 'Theme', before: 'dark', after: 'light' }, questions: [{ question: 'Change?', options: [{ label: 'Yes, change it' }, { label: 'No' }] }] }, { lookupAgent: lookup });
-  assert.deepStrictEqual(ch.more.lines, ['If you press Yes, change it: Theme changes to light.', 'If you press No: nothing changes.']);
+  // changed on purpose (confirm-card polish P2): a change card's two buttons say the hub's words (here the defaults), whatever the options are called
+  assert.deepStrictEqual(ch.more.lines, ['If you press Yes, change it: Theme changes to light.', 'If you press No, leave it: nothing changes.']);
 });
 
 test('r1: ask_user, team_plan, deep_research and unknown kinds get one line, never a guessed button line', () => {
@@ -731,7 +738,7 @@ test('P4: phone: a question card waiting in the open chat folds the suggestion c
   assert.match(slot.textContent, /Show me the proposal/);
   // the hooks: every way a box comes or goes repaints; the desktop page has none of it
   const sq = fnFrom(mob, 'showQuestion');
-  assert.strictEqual((sq.match(/questionCardFoldSync\(\)/g) || []).length, 4, 'put back, answered, the change card, the question card');
+  assert.strictEqual((sq.match(/questionCardFoldSync\(\)/g) || []).length, 5, 'put back, answered, the change card, the choices-only card, the question card');   // changed on purpose (confirm-card polish P1)
   assert.match(fnFrom(mob, 'closeQuestion'), /questionCardFoldSync\(\)/);
   assert.match(fnFrom(mob, 'openChat'), /chatEl\(\)\.innerHTML = '';\n\s*addNote\('Loading…'\);\n\s*if \(typeof questionCardFoldSync === 'function'\) questionCardFoldSync\(\);/);
   assert.doesNotMatch(app, /questionCardFoldSync|questionFold/);
@@ -744,7 +751,8 @@ test('P5: What is this? starts with the card\'s own "about" (heading "What it is
   const m = CH.headerModel(BEH, { lookupAgent: lookup });
   assert.strictEqual(m.more.about, about);
   assert.strictEqual(CH.headerModel({ ...BEH, about: '' }, {}).more.about, '');
-  assert.strictEqual(CH.headerModel({ ...BEH, about: 'x'.repeat(900) }, {}).more.about.length, 600, 'capped');
+  assert.strictEqual(CH.headerModel({ ...BEH, about: 'x'.repeat(2000) }, {}).more.about.length, 1700, 'capped (changed on purpose, confirm-card polish P5: 1700, room for the whole changes and costs texts)');
+  assert.strictEqual(CH.headerModel({ ...BEH, about: 'x'.repeat(900) }, {}).more.about.length, 900, 'a long text is kept in full up to the cap');
   assert.strictEqual(CH.headerModel({ id: 'a1', agent: 'hazel', cls: 'admin', about }, { approval: true }).more.about, '', 'never on an approval');
   const check = (panel, where) => {
     const kids = panel.children;
@@ -768,7 +776,7 @@ test('P5: What is this? starts with the card\'s own "about" (heading "What it is
   d2.doc.querySelector('.cch-more-btn').click();
   assert.strictEqual(d2.doc.querySelector('.cch-more').children[0].className, 'cch-line');
   // the stream event's about reaches the card on both pages
-  for (const src of [app, mob]) assert.match(fnFrom(src, 'cardHeaderFields'), /'onNoAnswer', 'about'\]/);
+  for (const src of [app, mob]) assert.match(fnFrom(src, 'cardHeaderFields'), /'onNoAnswer', 'about', 'choicesOnly'\]/);   // changed on purpose (confirm-card polish P1: choicesOnly travels too)
 });
 
 test('phone: a question box whose top would sit above the chat opens with "<Name> is asking" in view (it fits, but a notice card follows it)', () => {
@@ -795,5 +803,319 @@ test('phone: a question box whose top would sit above the chat opens with "<Name
   assert.deepStrictEqual(run(150, 400, 95, 565, false), { scrollTop: 1000, stick: true });
   // both box paths (a hub confirm card and a question) call it after the scroll to the end
   const show = fnFrom(mob, 'showQuestion');
-  assert.strictEqual((show.match(/questionBoxTopInView\(box\)/g) || []).length, 2);
+  assert.strictEqual((show.match(/questionBoxTopInView\(box\)/g) || []).length, 3);   // changed on purpose (confirm-card polish P1: the choices-only box too)
+});
+
+// ── confirm-card polish (P1-P8) ────────────────────────────────────────────────────────────────────────────────
+const CHOICES = { request_id: 'c1', agent: 'hazel', agentDisplay: 'Hazel', kind: 'behaviour_change', choicesOnly: true, reason: 'You asked for notes.', reasonFrom: 'agent', waitSeconds: 600, onNoAnswer: 'nothing',
+  questions: [{ header: 'Changes to how agents behave', question: 'Turn on Notes?', options: [{ label: 'Turn on', description: 'Hazel keeps notes' }, { label: 'Leave as is' }] }] };
+const SKIPPY = { request_id: 's1', agent: 'hazel', agentDisplay: 'Hazel', kind: 'ask_user', reason: 'Need it.', reasonFrom: 'agent', waitSeconds: 600,
+  questions: [{ header: 'Report', question: 'Which?', options: [{ label: 'Short' }, { label: 'Long' }, { label: 'Skip', description: 'Leave this for later' }] }] };
+const RESEARCH = { request_id: 'd1', agent: 'hazel', agentDisplay: 'Hazel', kind: 'deep_research', reason: 'A deep run reads many sources.', reasonFrom: 'hub', waitSeconds: 120, onNoAnswer: 'carry-on',
+  questions: [{ header: 'Deep research', question: 'Research this?', options: [{ label: 'Yes, quick' }, { label: 'No' }, { label: 'Skip', description: 'Leave this for later' }] }] };
+
+test('P1 desktop: a choices-only card has only its option buttons: no Skip, typed box, divider, hint or Submit; one tap answers at once', () => {
+  for (const card of [CHOICES, { ...CHOICES, choicesOnly: undefined }, { ...CHOICES, kind: 'model_offer', choicesOnly: undefined }, { ...CHOICES, kind: 'connector_access', choicesOnly: undefined }, { ...CHOICES, kind: 'team_set', choicesOnly: undefined }]) {
+    const d = desktop();
+    d.ctx.show(card, 'chat-1');
+    const modal = d.doc.querySelector('.question-modal');
+    assert.ok(modal, card.kind);
+    for (const sel of ['#question-skip', '#question-custom-input', 'textarea', '.question-divider', '#question-hint', '.question-hint', '#question-submit', '.question-actions']) assert.strictEqual(modal.querySelector(sel), null, `${card.kind}: no ${sel}`);
+    const btns = modal.querySelectorAll('.question-option');
+    assert.deepStrictEqual(btns.map((b) => b.dataset.label), ['Turn on', 'Leave as is']);
+    assert.ok(btns.every((b) => b.tagName === 'BUTTON' && b.getAttribute('type') === 'button'), 'real buttons');
+    assert.deepStrictEqual(texts(modal, '.cch-asking'), ['Hazel is asking'], 'the header stays');
+    assert.ok(modal.querySelector('.cch-more-btn'), 'What is this? stays');
+    assert.strictEqual(d.fetches.length, 0);
+    btns[0].click();
+    assert.strictEqual(d.fetches.length, 1, 'one tap answers');
+    assert.deepStrictEqual(JSON.parse(d.fetches[0][1].body).answers, { 0: 'Turn on' });
+    assert.strictEqual(d.doc.querySelector('.question-overlay'), null, 'the card closes');
+  }
+  const d = desktop();
+  d.ctx.show(CHOICES, 'chat-1');
+  d.doc.querySelectorAll('.question-option')[1].click();
+  assert.deepStrictEqual(JSON.parse(d.fetches[0][1].body).answers, { 0: 'Leave as is' });
+  // a Skip option an older hub left in the list is not drawn
+  const d2 = desktop();
+  d2.ctx.show({ ...CHOICES, choicesOnly: undefined, questions: [{ ...CHOICES.questions[0], options: [...CHOICES.questions[0].options, { label: 'Skip' }] }] }, 'chat-1');
+  assert.deepStrictEqual(d2.doc.querySelectorAll('.question-option').map((b) => b.dataset.label), ['Turn on', 'Leave as is']);
+});
+
+test('P1 desktop: the agent\'s own ask_user card and the research card keep Skip, the typed box and Submit; the mark is ignored on ask_user', () => {
+  for (const card of [SKIPPY, RESEARCH, { ...SKIPPY, choicesOnly: true }]) {
+    const d = desktop();
+    d.ctx.show(card, 'chat-1');
+    const modal = d.doc.querySelector('.question-modal');
+    assert.ok(modal.querySelector('#question-skip'), `${card.kind}: Skip`);
+    assert.ok(modal.querySelector('#question-custom-input'), `${card.kind}: typed box`);
+    assert.ok(modal.querySelector('#question-submit') && modal.querySelector('.question-divider') && modal.querySelector('#question-hint'));
+    assert.strictEqual(modal.querySelector('#question-hint').textContent, 'Pick an answer, then press Submit.');
+    modal.querySelector('.question-option').click();
+    assert.strictEqual(d.fetches.length, 0, 'a tap only selects');
+  }
+  // checklist / several questions: never choices-only
+  assert.strictEqual(CH.choicesOnly({ kind: 'behaviour_change', choicesOnly: true, questions: [{ question: 'a', options: [{ label: 'x' }], checklist: [{ id: 1 }] }] }), false);
+  assert.strictEqual(CH.choicesOnly({ kind: 'behaviour_change', questions: [{ question: 'a', options: [{ label: 'x' }] }, { question: 'b', options: [{ label: 'y' }] }] }), false);
+  assert.strictEqual(CH.choicesOnly({ kind: 'team_plan', questions: [{ question: 'a', options: [{ label: 'x' }] }] }), false);
+  assert.strictEqual(CH.choicesOnly({ kind: 'deep_research', questions: [{ question: 'a', options: [{ label: 'x' }] }] }), false);
+  assert.strictEqual(CH.choicesOnly({ kind: 'ask_user', questions: [{ question: 'a', options: [{ label: 'x' }] }] }), false);
+  assert.strictEqual(CH.choicesOnly({ kind: 'change_setting', fixed: true, change: { name: 'x' }, questions: [{ question: 'a', options: [{ label: 'Confirm' }] }] }), false);
+  assert.strictEqual(CH.choicesOnly({ kind: 'behaviour_change', questions: [{ question: 'a', options: [{ label: 'x' }] }] }), true);
+  assert.strictEqual(CH.choicesOnly({ questions: [{ question: 'a', options: [{ label: 'x' }] }] }), false, 'an old record without a kind keeps today\'s card');
+});
+
+test('P1 phone: a choices-only box has only its option buttons: no Skip, typed box, hint or Submit; one tap answers at once; ask_user and research boxes are unchanged', () => {
+  for (const card of [CHOICES, { ...CHOICES, choicesOnly: undefined, kind: 'team_set' }]) {
+    const p = phone();
+    p.ctx.show(card);
+    const box = p.messages.querySelector('.question');
+    for (const sel of ['.qskip', 'textarea', '.qcustom', '.qhint', '.qsubmit', '.qactions']) assert.strictEqual(box.querySelector(sel), null, `no ${sel}`);
+    const btns = box.querySelectorAll('button.opt');
+    assert.strictEqual(btns.length, 2);
+    assert.deepStrictEqual(texts(box, '.cch-asking'), ['Hazel is asking']);
+    assert.strictEqual(p.calls.length, 0);
+    btns[0].click();
+    assert.strictEqual(p.calls.length, 1, 'one tap answers');
+    assert.deepStrictEqual(JSON.parse(p.calls[0][1].body).answers, { 0: 'Turn on' });
+    assert.strictEqual(box.querySelector('.done').textContent, 'Answered: Turn on');
+  }
+  for (const card of [SKIPPY, RESEARCH]) {
+    const p = phone();
+    p.ctx.show(card);
+    const box = p.messages.querySelector('.question');
+    assert.ok(box.querySelector('.qskip') && box.querySelector('textarea') && box.querySelector('.qsubmit'), card.kind);
+    assert.strictEqual(box.querySelector('.qhint').textContent, 'Pick an answer, then press Submit.');
+  }
+});
+
+test('P2: a fixed change card draws change.yesLabel / noLabel (else "Yes, change it" / "No, leave it") and still sends Confirm / Cancel; the panel lines use the same words', () => {
+  const withLabels = { ...CHANGE, request_id: 'f1', change: { ...CHANGE.change, yesLabel: 'Yes, stop all agents', noLabel: 'No, keep them running' } };
+  const d = desktop();
+  d.ctx.show(withLabels, 'chat-1');
+  assert.strictEqual(d.doc.getElementById('question-submit').textContent, 'Yes, stop all agents');
+  assert.strictEqual(d.doc.getElementById('question-cancel').textContent, 'No, keep them running');
+  d.doc.getElementById('question-cancel').click();
+  assert.deepStrictEqual(JSON.parse(d.fetches[0][1].body).answers, { 0: 'Cancel' });
+  const d2 = desktop();
+  d2.ctx.show(CHANGE, 'chat-1');
+  assert.strictEqual(d2.doc.getElementById('question-submit').textContent, 'Yes, change it');
+  assert.strictEqual(d2.doc.getElementById('question-cancel').textContent, 'No, leave it');
+  d2.doc.getElementById('question-submit').click();
+  assert.deepStrictEqual(JSON.parse(d2.fetches[0][1].body).answers, { 0: 'Confirm' });
+  const p = phone();
+  p.ctx.show(withLabels);
+  const box = p.messages.querySelector('.question');
+  assert.strictEqual(box.querySelector('.qsubmit').textContent, 'Yes, stop all agents');
+  assert.strictEqual(box.querySelector('.qcancel').textContent, 'No, keep them running');
+  box.querySelector('.qsubmit').click();
+  assert.deepStrictEqual(JSON.parse(p.calls[0][1].body).answers, { 0: 'Confirm' });
+  const p2 = phone();
+  p2.ctx.show(CHANGE);
+  assert.strictEqual(p2.messages.querySelector('.qcancel').textContent, 'No, leave it');
+  p2.messages.querySelector('.qcancel').click();
+  assert.deepStrictEqual(JSON.parse(p2.calls[0][1].body).answers, { 0: 'Cancel' });
+  const m = CH.headerModel(withLabels, { lookupAgent: lookup });
+  assert.strictEqual(m.more.confirmLine, 'If you press Yes, stop all agents: Keep this agent in a box changes to off.');
+  assert.strictEqual(m.more.cancelLine, 'If you press No, keep them running: nothing changes.');
+  // approvals keep Approve / Deny
+  assert.strictEqual(CH.headerModel({ id: 'a', agent: 'hazel', cls: 'admin' }, { approval: true }).more.confirmLine, 'If you press Approve: Hazel does this one action.');
+});
+
+test('P3: the wait line for a card whose agent carries on without an answer; nothing, quick-research and denied are unchanged; no onNoAnswer means nothing', () => {
+  const T = Date.parse('2026-11-29T12:00:00.000Z');
+  const card = { agent: 'hazel', kind: 'ask_user', waitSeconds: 600, askedAt: new Date(T).toISOString(), onNoAnswer: 'carry-on' };
+  const at = (ms, c = card) => CH.headerModel(c, { lookupAgent: lookup, now: T + ms }).waitLine;
+  assert.strictEqual(at(0), 'Hazel is waiting for your answer. If nobody answers within 10 minutes, Hazel carries on without an answer.');
+  assert.strictEqual(at(10 * 60000), 'Hazel is waiting for your answer. Time is almost up: if nobody answers now, Hazel carries on without an answer.');
+  const { onNoAnswer, ...old } = card; void onNoAnswer;
+  assert.strictEqual(at(0, old), 'Hazel is waiting for your answer. If nobody answers within 10 minutes, nothing changes and Hazel is told.');
+  assert.strictEqual(at(0, { ...card, onNoAnswer: 'nothing' }), 'Hazel is waiting for your answer. If nobody answers within 10 minutes, nothing changes and Hazel is told.');
+  assert.match(at(0, { ...card, onNoAnswer: 'quick-research' }), /a quick research run starts/);
+  assert.strictEqual(CH.headerModel(RESEARCH, { lookupAgent: lookup }).waitLine, 'Hazel is waiting for your answer. If nobody answers within 2 minutes, Hazel carries on without an answer.');
+});
+
+test('P4: the agent\'s words are labelled "<Name>\'s reason:", the hub\'s "Why:", an approval "Why this needs you:"; one wording on both pages', () => {
+  assert.strictEqual(CH.headerModel(ASK, {}).why, "Hazel's reason: I need to know which report to send.");
+  assert.strictEqual(CH.headerModel(RESEARCH, {}).why, 'Why: A deep run reads many sources.');
+  assert.strictEqual(CH.headerModel({ id: 'a', agent: 'hazel', cls: 'admin', reason: 'Rule.' }, { approval: true }).why, 'Why this needs you: Rule.');
+  assert.ok(!read('lib/ui-card-header.js').includes("words):"), 'the old label is gone');
+  for (const f of ['app.js', 'mobile.js', 'index.html', 'mobile.html']) assert.ok(!read(f).includes("in ${name}'s words"), f);
+});
+
+test('P5: What is this? keeps When to change it and Default behind a "More about this setting" button (folded, aria-expanded), Default starts with a capital, the kind label is its first small line', () => {
+  const d = desktop();
+  d.ctx.show({ ...CHANGE, questions: [{ ...CHANGE.questions[0], header: 'Change a setting' }] }, 'chat-1');
+  const modal = d.doc.querySelector('.question-modal');
+  assert.strictEqual(modal.querySelector('.question-header'), null, 'the kind label is not in the card body');
+  modal.querySelector('.cch-more-btn').click();
+  const panel = modal.querySelector('.cch-more');
+  assert.strictEqual(panel.children[0].className, 'cch-more-kind');
+  assert.strictEqual(panel.children[0].textContent, 'Change a setting');
+  const more = panel.querySelector('.cch-more-set');
+  assert.strictEqual(more.tagName, 'BUTTON'); assert.strictEqual(more.getAttribute('type'), 'button'); assert.strictEqual(more.textContent, 'More about this setting');
+  assert.strictEqual(more.getAttribute('aria-expanded'), 'false');
+  const extra = d.doc.getElementById(more.getAttribute('aria-controls'));
+  assert.strictEqual(extra.hidden, true, 'folded by default');
+  assert.deepStrictEqual(texts(extra, '.cch-more-h'), ['When to change it', 'Default']);
+  assert.deepStrictEqual(texts(extra, '.cch-more-p'), ['Keep the box on for agents you share.', 'Follow the family default.']);
+  assert.strictEqual(panel.children.filter((c) => c.className === 'cch-more-h').map((c) => c.textContent).join('|'), 'What it does|Risk', 'the first screen: What it does and Risk');
+  assert.ok(panel.querySelector('.cch-where'), 'Show where I was asked is on the first screen');
+  more.click();
+  assert.strictEqual(more.getAttribute('aria-expanded'), 'true'); assert.strictEqual(extra.hidden, false);
+  more.click();
+  assert.strictEqual(more.getAttribute('aria-expanded'), 'false'); assert.strictEqual(extra.hidden, true);
+  assert.strictEqual(d.fetches.length, 0, 'never answers');
+  assert.ok(d.doc.querySelector('.question-overlay'), 'never closes the card');
+  // a card with no When / Default has no More button
+  const d2 = desktop();
+  d2.ctx.show({ ...CHANGE, request_id: 'f9', change: { ...CHANGE.change, recordId: 'OPT-9999' } }, 'chat-1');
+  d2.doc.querySelector('.cch-more-btn').click();
+  assert.strictEqual(d2.doc.querySelector('.cch-more-set'), null);
+  // the phone: the same panel; its box has no .qh for a card with a kind, and keeps it for an old record without one
+  const p = phone();
+  p.ctx.show({ ...CHANGE, questions: [{ ...CHANGE.questions[0], header: 'Change a setting' }] });
+  const box = p.messages.querySelector('.question');
+  box.querySelector('.cch-more-btn').click();
+  assert.strictEqual(box.querySelector('.cch-more').children[0].textContent, 'Change a setting');
+  assert.strictEqual(box.querySelector('.cch-more-set').getAttribute('aria-expanded'), 'false');
+  const p2 = phone();
+  p2.ctx.show({ request_id: 'o1', agent: 'hazel', questions: [{ header: 'Report', question: 'Which?', options: [{ label: 'A' }] }] });
+  assert.strictEqual(p2.messages.querySelector('.qh').textContent, 'Report', 'an old record without a kind keeps the line in the box');
+  const p3 = phone();
+  p3.ctx.show(CHOICES);
+  assert.strictEqual(p3.messages.querySelector('.qh'), null, 'not between the asking line and the question');
+  p3.messages.querySelector('.cch-more-btn').click();
+  assert.strictEqual(p3.messages.querySelector('.cch-more-kind').textContent, 'Changes to how agents behave');
+  const d3 = desktop();
+  d3.ctx.show({ request_id: 'o2', agent: 'hazel', questions: [{ header: 'Report', question: 'Which?', options: [{ label: 'A' }] }] }, 'chat-1');
+  assert.strictEqual(d3.doc.querySelector('.question-header').textContent, 'Report', 'desktop: an old record keeps it too');
+  const d4 = desktop();
+  d4.ctx.show(SKIPPY, 'chat-1');
+  assert.strictEqual(d4.doc.querySelector('.question-header').textContent, 'Report', 'the agent\'s own header stays on its own card');
+});
+
+test('P6: a change that acts the same today gets an "In practice" row after "What it means" (both pages use fixedRows); nothing without it', () => {
+  const rows = H.fixedRows({ name: 'Keep this agent in a box', agent: 'Sam', before: 'the default', after: 'in a box', meaning: 'Sam would follow the default.', sameEffect: 'Nothing changes in practice today: this only keeps Sam in a box even if the default changes later.' });
+  const i = rows.findIndex((r) => r[0] === 'What it means');
+  assert.deepStrictEqual(rows[i + 1], ['In practice', 'Nothing changes in practice today: this only keeps Sam in a box even if the default changes later.']);
+  assert.ok(!H.fixedRows({ name: 'x', before: 1, after: 2 }).some((r) => r[0] === 'In practice'));
+  assert.ok(!H.fixedRows({ name: 'x', before: 1, after: 2, sameEffect: '  ' }).some((r) => r[0] === 'In practice'));
+  assert.ok(!H.fixedRows({ name: 'x', before: 1, after: 2, sameEffect: 5 }).some((r) => r[0] === 'In practice'));
+  const d = desktop();
+  d.ctx.show({ ...CHANGE, change: { ...CHANGE.change, sameEffect: 'Nothing changes <b>today</b>.' } }, 'chat-1');
+  const dts = d.doc.querySelectorAll('dt').map((n) => n.textContent);
+  assert.ok(dts.includes('In practice'));
+  assert.strictEqual(d.doc.querySelector('b'), null, 'escaped');
+  const p = phone();
+  p.ctx.show({ ...CHANGE, change: { ...CHANGE.change, sameEffect: 'Nothing changes today.' } });
+  assert.ok(p.messages.querySelectorAll('dt').some((n) => n.textContent === 'In practice'));
+});
+
+test('P7: over Simple\'s Settings frame a question card keeps its own layout (body scrolls, buttons at the foot); the older rule stays for Create New Agent', () => {
+  const css = read('index.html');
+  assert.match(css, /html\.mm-settings-only \.question-modal \{ min-width: 0 !important;/, 'the Create New Agent rule is kept');
+  const m = css.match(/html\.mm-settings-only \.question-modal\.question-ask \{([^}]*)\}/);
+  assert.ok(m, 'the scoped rule');
+  assert.match(m[1], /display: flex/); assert.match(m[1], /flex-direction: column/); assert.match(m[1], /overflow: hidden/); assert.match(m[1], /max-height: 92vh/);
+  assert.ok(css.indexOf(m[0]) > css.indexOf('html.mm-settings-only .question-modal { min-width: 0'), 'after the broader rule');
+});
+
+// changed on purpose (confirm-card polish, Easel): the phone no longer stacks the two answers under 360 px (see the E3 tests below); the desktop rule stays
+test('P8: the fixed card\'s buttons wrap and, under 360 px, stack full width on the desktop page', () => {
+  for (const [page, actions, group] of [['index.html', '.question-fixed .question-actions', '.question-fixed .question-buttons']]) {
+    const css = read(page);
+    assert.match(css, new RegExp(actions.replace(/[.]/g, '\\.') + ' \\{ flex-wrap: wrap; \\}'), page);
+    assert.match(css, new RegExp(group.replace(/[.]/g, '\\.') + ' \\{[^}]*flex-wrap: wrap'), page);
+    assert.match(css, new RegExp(group.replace(/[.]/g, '\\.') + ' > button \\{[^}]*white-space: normal; overflow-wrap: anywhere'), page);
+    const at = css.indexOf(actions + ' { flex-direction: column');
+    assert.ok(at > css.lastIndexOf('@media (max-width: 360px) {', at) && css.lastIndexOf('@media (max-width: 360px) {', at) > css.indexOf(actions + ' { flex-wrap'), `${page}: stacked in a 360 px query`);
+    assert.match(css.slice(at, at + 400), /> button \{ width: 100%; \}/, page);
+  }
+});
+
+test('E3: phone answers stick to the bottom (fixed card, choices-only card, ask_user row); two answers side by side at any width; the stacking rule is gone', () => {
+  const css = read('mobile.html');
+  const rule = css.match(/\.question \.qactions, \.question \.qopts \{([^}]*)\}/);
+  assert.ok(rule, 'one rule for the three answer areas');
+  assert.match(rule[1], /position: sticky/); assert.match(rule[1], /bottom: 0/); assert.match(rule[1], /background: var\(--bg-card\)/); assert.match(rule[1], /border-top:/); assert.match(rule[1], /z-index: 2/);
+  assert.match(css, /\.question \.qopts\.qopts-two \{ flex-direction: row; \}/);
+  assert.match(css, /\.question-fixed \.qbuttons \{[^}]*flex-wrap: nowrap/);
+  assert.match(css, /\.question-fixed \.qbuttons > button \{[^}]*flex: 1 1 0/);
+  assert.match(css, /\.question \.qopts > button\.opt \{[^}]*margin-top: 0/);
+  // the old stacking rule (under 360 px, one column) is gone from the phone page
+  assert.ok(!/\.question-fixed \.qactions \{ flex-direction: column/.test(css), 'no stacking');
+  assert.ok(!/\.question-fixed \.qbuttons \{ flex-direction: column/.test(css), 'no stacking');
+  // no clipping ancestor between the box and #chat-scroll
+  assert.match(css, /\.scroll \{[^}]*overflow-y: auto/);
+  assert.doesNotMatch(css, /#messages \{[^}]*overflow/);
+  assert.doesNotMatch(css, /\.question \{[^}]*overflow/);
+});
+
+test('E3: a choices-only card puts its option buttons in one .qopts container (two options: .qopts-two)', () => {
+  const p = phone();
+  p.ctx.show({ ...ASK, request_id: 'c1', choicesOnly: true, kind: 'confirm', questions: [{ question: 'Go?', options: [{ label: 'Yes' }, { label: 'No' }] }] });
+  const box = p.messages.querySelector('.question');
+  const opts = box.querySelector('.qopts');
+  assert.ok(opts, 'container');
+  assert.ok(opts.className.includes('qopts-two'));
+  assert.deepStrictEqual(opts.children.map((c) => c.className), ['opt', 'opt']);
+  const p3 = phone();
+  p3.ctx.show({ ...ASK, request_id: 'c2', choicesOnly: true, kind: 'confirm', questions: [{ question: 'Go?', options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] }] });
+  assert.ok(!p3.messages.querySelector('.qopts').className.includes('qopts-two'), 'three stay in a column');
+});
+
+test('E4: approval buttons come in one order on both pages (Deny, Approve this kind for 1 hour, Approve); the phone adds a quiet "Decide later" line', () => {
+  const ev = { id: 'a1', agent: 'hazel', cls: 'write_outside', summary: 'Write /tmp/x', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 300000).toISOString() };
+  const d = desktop();
+  d.ctx.upsert({ ...ev, agentDisplay: 'Hazel' });
+  assert.deepStrictEqual(d.doc.querySelector('.approval-card').querySelector('.approval-actions').children.map((c) => c.textContent), ['Deny', 'Approve this kind for 1 hour', 'Approve']);
+  const dm = desktop();
+  dm.ctx.upsert({ ...ev, id: 'a2', cls: 'module' });
+  assert.deepStrictEqual(dm.doc.querySelector('.approval-card').querySelector('.approval-actions').children.map((c) => c.textContent), ['Deny', 'Approve']);
+  const p = phone('sam');
+  const sheet = p.doc.body.appendChild(p.doc.createElement('dialog')); sheet.id = 'approval-sheet';
+  p.ctx.render(sheet, ev, 0);
+  assert.deepStrictEqual(sheet.querySelector('.abtns').children.map((c) => c.textContent), ['Deny', 'Approve this kind for 1 hour', 'Approve', 'Decide later']);
+  assert.deepStrictEqual(sheet.querySelector('.abtns').children.map((c) => c.className), ['deny', 'ok1h', 'ok', 'later']);
+  const sm = p.doc.body.appendChild(p.doc.createElement('dialog')); sm.id = 'approval-sheet';
+  p.ctx.render(sm, { ...ev, id: 'a3', cls: 'module' }, 0);
+  assert.deepStrictEqual(sm.querySelector('.abtns').children.map((c) => c.textContent), ['Deny', 'Approve', 'Decide later']);
+  assert.match(read('mobile.html'), /#approval-sheet \.abtns \.later \{ background: none;/);
+});
+
+test('E5: change.yesDanger === true makes the fixed card\'s yes button red on both pages; otherwise unchanged', () => {
+  const danger = { ...CHANGE, change: { ...CHANGE.change, yesDanger: true } };
+  const d = desktop();
+  d.ctx.show(danger, 'chat-1');
+  assert.ok(d.doc.getElementById('question-submit').className.includes('question-danger'));
+  const d2 = desktop();
+  d2.ctx.show(CHANGE, 'chat-1');
+  assert.ok(!d2.doc.getElementById('question-submit').className.includes('question-danger'));
+  const d3 = desktop();
+  d3.ctx.show({ ...CHANGE, change: { ...CHANGE.change, yesDanger: 'true' } }, 'chat-1');
+  assert.ok(!d3.doc.getElementById('question-submit').className.includes('question-danger'), 'only boolean true');
+  const p = phone();
+  p.ctx.show(danger);
+  assert.ok(p.messages.querySelector('.qsubmit').classList.contains('qdanger'));
+  const p2 = phone();
+  p2.ctx.show(CHANGE);
+  assert.ok(!p2.messages.querySelector('.qsubmit').classList.contains('qdanger'));
+  assert.match(read('mobile.html'), /\.question \.qsubmit\.qdanger[^{]*\{ background: var\(--error\)/);
+  assert.match(read('index.html'), /#question-submit\.question-danger[^{]*\{ background: var\(--error\)/);
+});
+
+test('P1-P8: the card header file stays text-only and free of emoji selectors and invisible characters', () => {
+  // built from char codes, so this file holds no invisible character itself
+  const bad = new RegExp('[' + String.fromCharCode(0x200b) + '-' + String.fromCharCode(0x200f) + String.fromCharCode(0x2060) + String.fromCharCode(0xfeff) + String.fromCharCode(0xfe0f) + ']');
+  for (const f of ['lib/ui-card-header.js']) assert.doesNotMatch(read(f), bad, f);
+});
+
+test('desktop: a hub card opens with focus on its safe answer and gives focus back to the message box when it closes', () => {
+  const app = read('app.js');
+  const show = fnFrom(app, 'showQuestionModal');
+  assert.match(show, /querySelector\('#question-cancel'\); if \(b && b\.focus\) b\.focus/, 'the fixed card focuses "No, leave it"');
+  assert.ok(!/querySelector\('#question-submit'\); if \(b && b\.focus\) b\.focus/.test(show), 'never the yes button');
+  assert.match(show, /const all = overlay\.querySelectorAll\('\.question-option'\); const b = all\[all\.length - 1\]/, 'a choices-only card focuses its last ("leave it") option');
+  assert.match(show, /if \(!Object\.keys\(questionOverlays\)\.length\) \{\s*const box = chatId \? document\.getElementById\('input-' \+ chatId\)/, 'focus returns to the chat input after the last card closes');
 });

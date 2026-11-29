@@ -100,12 +100,15 @@ test('an agent\'s own ask_user input never makes a checklist (nor adminOnly / fo
   assert.equal(pendingQuestions.get(card.request_id).checklistIds, null);
   sdkChat.handleAskResponse({ request_id: card.request_id, answers: { 0: 'x' }, checked: ['a'] }, {});
   assert.equal((await p).content[0].text, 'x');
-  assert.deepEqual(TP.agentAskArgs({ question: 'q', checklist: [1], adminOnly: true, forUser: 'u', header: 'h' }), { question: 'q', header: 'h' });
+  // choicesOnly added on purpose (confirm-card polish): the agent never makes a choices-only card either
+  assert.deepEqual(TP.agentAskArgs({ question: 'q', checklist: [1], adminOnly: true, forUser: 'u', choicesOnly: true, header: 'h' }), { question: 'q', header: 'h' });
   // the gateway tool list uses the same strip (source pin: the handler is not the raw args)
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
   // updated on purpose (confirm-card context): both paths go through runAgentAskUser (the reason check), which strips with agentAskArgs
   assert.match(src, /handler: \(args\) => runAgentAskUser\(agentName, sseRes, args, \{ consultationDepth, signal \}\)/);
-  assert.match(src, /function runAgentAskUser[\s\S]{0,600}return runAskUser\(agentName, sseRes, agentAskArgs\(args\), opts\);\n\}/);
+  // changed on purpose (confirm-card polish): the agent's own question also says onNoAnswer 'carry-on' (set after the strip)
+  assert.match(src, /function runAgentAskUser[\s\S]{0,900}return runAskUser\(agentName, sseRes, own\(\), opts\);\n\}/);
+  assert.match(src, /const own = \(\) => \(\{ \.\.\.agentAskArgs\(args\), onNoAnswer: 'carry-on' \}\);/);
 });
 
 test('handleAskResponse passes checked on only as an array of at most 60 strings of at most 40 characters', () => {

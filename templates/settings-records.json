@@ -1,5 +1,5 @@
 {
-  "version": "01fcc97093b51e2fd6ff6d428188b4da04a3a40c",
+  "version": "3858ed980e7996b3e4809d12615a7d282accbc08",
   "records": [
     {
       "id": "OPT-0001",
@@ -458,7 +458,7 @@
       "labels": [
         "Effective (table column)"
       ],
-      "what": "Shows, for each kind of action, what will really happen for this agent (allowed, ask first or refused) and where that came from: its role, the family default, a grant for its owner, or a choice made on this agent.",
+      "what": "Shows, for each kind of action, what will really happen for this agent (allowed, ask first or refused) and where that came from: its role, the rule for all agents like it, a grant for its owner, or a choice made on this agent.",
       "when": "Look at it when an agent was refused something or you wonder what it is allowed to do. To change a line, use the matching setting above it.",
       "risk": "None. It only shows information.",
       "def": "Nothing to set; it always shows the current result.",
@@ -1618,8 +1618,8 @@
       ],
       "what": "Runs this agent's commands and file work inside a closed box that holds only its own folders, so it cannot see your Maestro's data, keys or other agents. Without the box it works directly on your computer.",
       "when": "Keep the box on for agents you share or do not fully trust. Turn it off only for an agent that must work directly on your computer.",
-      "risk": "Turning the box off lets the agent run commands on your computer, so a mistake could damage your files. The box needs Docker and its image; without them a boxed agent gets no command line at all.",
-      "def": "Default: follow the family default (in a box for members' agents, no box for the owner's). We recommend a box for anyone you do not fully trust.",
+      "risk": "Turning the box off lets the agent run commands on your computer, so a mistake could damage your files. If boxes can't run on this computer, an agent in a box can't run any commands at all.",
+      "def": "Default: in a box for agents that belong to members, no box for the owner's own agents. We recommend a box for anyone you do not fully trust.",
       "restart": false,
       "danger": "dangerous",
       "who": "admin",
@@ -12864,7 +12864,7 @@
       ],
       "what": "Decides whether agents that belong to family members or staff run in a closed box. In the box they can reach only their own folders, not your Maestro's data or keys.",
       "when": "Leave it on. Turn it off only if you fully trust the members and need their agents to work directly on this computer.",
-      "risk": "Turning it off lets members' agents run commands on your computer, so a mistake could damage your files. The box needs Docker; without it a boxed agent gets no command line at all.",
+      "risk": "Turning it off lets members' agents run commands on your computer, so a mistake could damage your files. If boxes can't run on this computer, an agent in a box can't run any commands at all.",
       "def": "Default: in a box. We recommend leaving it in a box.",
       "restart": false,
       "danger": "dangerous",
@@ -13223,7 +13223,7 @@
       "labels": [
         "Read outside its folders"
       ],
-      "what": "Sets the family default for whether members' agents may read files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
+      "what": "Sets, for all members' agents, whether they may read files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
       "when": "Allow it only if members' agents must look at shared files on this computer.",
       "risk": "Allowing it lets members' agents read files that may be private. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
       "def": "Default: refused. We recommend leaving it refused.",
@@ -13259,7 +13259,7 @@
       "labels": [
         "Write outside its folders"
       ],
-      "what": "Sets the family default for whether members' agents may create or change files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
+      "what": "Sets, for all members' agents, whether they may create or change files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
       "when": "Leave it refused. Allow it only for a member who needs an agent to change files on a shared part of this computer.",
       "risk": "Allowing it lets members' agents change or overwrite files elsewhere. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
       "def": "Default: refused. We recommend leaving it refused.",
@@ -13295,7 +13295,7 @@
       "labels": [
         "Send off this machine"
       ],
-      "what": "Sets the family default for whether members' agents may send things off this computer, such as emails and messages: refused, ask you first, or allowed. An owner can still change one member or one agent.",
+      "what": "Sets, for all members' agents, whether they may send things off this computer, such as emails and messages: refused, ask you first, or allowed. An owner can still change one member or one agent.",
       "when": "Leave it refused unless a member needs their agent to send on its own. Use ask to approve each one.",
       "risk": "Allowing it lets members' agents send things you cannot take back. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
       "def": "Default: refused. We recommend leaving it refused.",
