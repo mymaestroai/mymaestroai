@@ -71,7 +71,7 @@ test('the project row: chip, lead, "+N helping", title, and a labelled line per 
   const h = T.render(fixture());
   const a1 = rowOf(h, 'a1');
   assert.match(a1, /<div class="tv-l1"><span class="tv-chip tv-c-work"><span aria-hidden="true">⏳<\/span> Working<\/span><span class="tv-who">/, 'the chip comes first');
-  assert.match(a1, /<span class="tv-agent">Lead<\/span><\/span><span class="tv-plus">\+3 helping<\/span>/);
+  assert.match(a1, /<span class="tv-agent">Lead<\/span><\/span><span class="tv-plus tv-plus1">\+3 helping<\/span>/);
   assert.match(a1, /<div class="tv-title">Fix the printer setup<\/div>/);
   const label = (p) => /<div class="tv-l3[^"]*"><b>([^<]*)<\/b>/.exec(T.projectRow(p, { now: NOW, open: {}, shown: {} }))[1];
   assert.equal(label(proj()), 'Now:');
@@ -124,7 +124,7 @@ test('a waiting row says "asked N min ago" from waitingSince (never an older tim
 test('line 4 of queued and ended rows: asked / started, finished, failed, stopped (with the date on earlier days)', () => {
   const l4 = (p) => T.line4(p, NOW).parts.map((x) => x.text).join(' | ');
   assert.equal(l4(proj({ state: 'queued', line: { label: 'Not started:', text: 'x' }, person: { at: at(5, 12), own: true } })), 'asked 5:12 AM');
-  assert.equal(l4(proj({ state: 'queued', line: { label: 'Paused:', text: 'x' }, startedAt: at(5, 46) })), 'started 5:46 AM');
+  assert.equal(l4(proj({ state: 'queued', line: { label: 'Not started:', text: 'x' }, person: null, startedAt: at(5, 46) })), 'asked 5:46 AM');
   assert.equal(l4(done()), 'finished 6:05 AM');
   assert.equal(l4(done({ endedAt: at(15, 41, 28) })), 'finished Nov 28, 3:41 PM');
   assert.equal(l4(failed()), 'failed 2:10 AM');
@@ -360,4 +360,34 @@ test('one WORDS table and the small functions the brief names; no variation sele
     { open: { 'sec:housekeeping': true, undefined: true } }));
   assert.match(text(T.render({ ok: true, now: NOW, projects: [{ id: 'q' }] })), /Another agent/, 'no lead: a neutral word');
   assert.doesNotMatch(text(T.render(fixture(), { open: { a1: true, 'work:a1': true, 'sec:housekeeping': true, 'sec:earlier': true } })), /\bhub\b/i);
+});
+
+test('opened: "What this is" and the sentence come first, before "You asked"; with no sentence there is no such block', () => {
+  const d = T.details(proj({ id: 'w1' }), { now: NOW, open: {}, shown: {} });
+  const i = d.indexOf('What this is');
+  assert.ok(i >= 0 && i < d.indexOf('You asked'), 'What this is comes first');
+  assert.match(d, /^<div class="tv-body" id="tv-b-w1"><div class="tv-k">What this is<\/div><div class="tv-v">The printer at home prints again\.<\/div>/);
+  const none = T.details(proj({ id: 'w2', what: null }), { now: NOW, open: {}, shown: {} });
+  assert.ok(!none.includes('What this is'));
+  assert.ok(!T.details(proj({ id: 'w3', what: '  ' }), { now: NOW, open: {}, shown: {} }).includes('What this is'));
+});
+
+test('a queued row\'s line 4 says asked, never started', () => {
+  const q = T.projectRow(proj({ id: 'q1', state: 'queued', line: { label: 'Not started:', text: 'waits for Studio to be free.' }, person: { at: at(5, 12), own: true }, startedAt: at(5, 30) }), { now: NOW, open: {}, shown: {} });
+  assert.match(text(q), /asked 5:12 AM/);
+  assert.doesNotMatch(text(q), /started 5:/);
+});
+
+test('narrow panel: "+N helping" is drawn on line 1 and at the start of line 4, and CSS shows one; line 4 wraps with its link on the right', () => {
+  const row = T.projectRow(proj({ id: 'h1', helping: 3 }), { now: NOW, open: {}, shown: {} });
+  assert.equal((row.match(/\+3 helping/g) || []).length, 2);
+  assert.match(row, /<div class="tv-l1">.*<span class="tv-plus tv-plus1">\+3 helping<\/span>/);
+  assert.match(row, /<span class="tv-meta"><span class="tv-p tv-plus tv-plus4">\+3 helping<\/span>/);
+  assert.ok(!T.projectRow(proj({ id: 'h2', helping: 0 }), { now: NOW, open: {}, shown: {} }).includes('helping'));
+  assert.match(SRC, /\.tv-view \{ container: tv \/ inline-size; \}/);
+  assert.match(SRC, /@container tv \(max-width: 359\.98px\) \{ \.tv-plus1 \{ display: none; \} \.tv-plus4 \{ display: inline; \} \}/);
+  assert.match(SRC, /\.tv-plus4 \{ display: none; \}/);
+  assert.match(SRC, /\.tv-l4 \{ display: flex; flex-wrap: wrap;/);
+  assert.match(SRC, /\.tv-go \{[^}]*margin: -6px 0 -6px auto;/);
+  assert.match(SRC, /\.tv-meta \{ flex: 1 1 auto;/);
 });

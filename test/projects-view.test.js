@@ -155,7 +155,7 @@ test('working: an item working, or only the lead\'s own turn on it (Now: its act
   assert.deepEqual(b.work, []);
 });
 
-test('queued: "Not started:" with what it waits for; "Paused:" when it started before', () => {
+test('queued: always "Not started:", with what it waits for in lowercase words', () => {
   const r = build(ADMIN, deps({
     projects: () => [proj(PJ), proj(PJ2)],
     handOffs: () => [
@@ -167,10 +167,10 @@ test('queued: "Not started:" with what it waits for; "Paused:" when it started b
   }));
   const a = P(r, PJ);
   assert.equal(a.state, 'queued');
-  assert.deepEqual(a.line, { label: 'Not started:', text: 'Starts when Studio is free' });
+  assert.deepEqual(a.line, { label: 'Not started:', text: 'waits for Studio to be free.' });
   const b = P(r, PJ2);
   assert.equal(b.state, 'queued');
-  assert.deepEqual(b.line, { label: 'Paused:', text: 'Starts when Vault finishes "Simple mode fix"' });
+  assert.deepEqual(b.line, { label: 'Not started:', text: 'waits for \u201CSimple mode fix\u201D to finish.' });
 });
 
 test('done: the result is the first sentence of the newest report from the record, linking to its report turn; else the lead\'s chat as the report', () => {
@@ -663,4 +663,54 @@ test('proof: a stored decision that names no message still links "Go to the ques
   assert.equal(p.state, 'waiting_you');
   assert.equal(p.link.kind, 'question');
   assert.equal(p.link.agent, 'lead');
+});
+
+test('queued words: the busy hand-off\'s title, the agent\'s turn, or the agent being free (buildTasks keeps its own words)', () => {
+  const q = (extra, over) => build(ADMIN, deps({
+    projects: () => [proj(PJ)],
+    handOffs: () => [ho('ho-00000150', { project: PJ, state: 'queued', startedAt: null, target: 'studio' }), ...extra],
+    ...over,
+  }));
+  assert.equal(P(q([ho('ho-00000151', { state: 'running', target: 'studio', topic: 'Resume: Fix ho-12345678 the printer' })]), PJ).line.text, 'waits for “Fix the printer” to finish.');
+  assert.equal(P(q([], { activity: () => new Map([['studio', { text: 'replying', at: NOW }]]) }), PJ).line.text, 'waits for Studio to finish its turn.');
+  assert.equal(P(q([]), PJ).line.text, 'waits for Studio to be free.');
+  assert.equal(P(q([]), PJ).line.label, 'Not started:');
+});
+
+test('what: with no summary anywhere it comes from the oldest hand-off\'s brief (first plain sentence, ids and Resume: stripped, 200 characters)', () => {
+  const noSummary = (o = {}) => proj(PJ, { summary: null, ...o });
+  const r = build(ADMIN, deps({
+    projects: () => [noSummary()],
+    handOffs: () => [
+      ho('ho-00000160', { project: PJ, state: 'done', endedAt: NOW - HOUR, createdAt: NOW - 3 * HOUR, brief: '# Brief\n\nFrom agent Lead to Helper\n\nResume: ho-0abc1234 Make the garden plan for spring. Then more words.\n' }),
+      ho('ho-00000161', { project: PJ, state: 'running', createdAt: NOW - HOUR, brief: 'A newer brief that must not win.' }),
+    ],
+  }));
+  assert.equal(P(r, PJ).what, 'Make the garden plan for spring.');
+  const long = build(ADMIN, deps({ projects: () => [noSummary()], handOffs: () => [ho('ho-00000162', { project: PJ, brief: 'word '.repeat(80) })] }));
+  assert.ok(P(long, PJ).what.length <= 200);
+  assert.match(P(long, PJ).what, /…$/);
+  // a stored summary still wins
+  const kept = build(ADMIN, deps({ projects: () => [proj(PJ)], handOffs: () => [ho('ho-00000163', { project: PJ, brief: 'Other words.' })] }));
+  assert.equal(P(kept, PJ).what, `What ${PJ} is.`);
+});
+
+test('what: the brief is read from brief.md in the record\'s folder (a regular file, at most 4 KB); a link or a big file gives null', () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pv-brief-'));
+  const mk = (name, body) => { const d = path.join(dir, name); fs.mkdirSync(d); if (body != null) fs.writeFileSync(path.join(d, 'brief.md'), body); return d; };
+  const fine = mk('fine', '## Heading\nFrom agent Lead\nPlan the move to the new office.\nMore.');
+  const big = mk('big', 'x'.repeat(5000));
+  const linked = mk('linked', null);
+  fs.writeFileSync(path.join(dir, 'real.md'), 'Linked words.');
+  fs.symlinkSync(path.join(dir, 'real.md'), path.join(linked, 'brief.md'));
+  const run = (folder) => P(build(ADMIN, deps({ projects: () => [proj(PJ, { summary: null })], handOffs: () => [ho('ho-00000170', { project: PJ, folder })] })), PJ).what;
+  assert.equal(run(fine), 'Plan the move to the new office.');
+  assert.equal(run(big), null);
+  assert.equal(run(linked), null);
+});
+
+test('what: a member gets the brief sentence only for their own project', () => {
+  const mine = proj(PJ, { summary: null });
+  const r = build(SAM, member({ projects: () => [mine], handOffs: () => [ho('ho-00000180', { project: PJ, brief: 'Do the thing for Sam.', originPerson: OP })] }));
+  assert.equal(P(r, PJ).what, 'Do the thing for Sam.');
 });
