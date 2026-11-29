@@ -8558,7 +8558,11 @@
     // page shows outstanding cards. Cards stack top-right, newest first, and never block the page:
     // the agent's turn keeps streaming underneath while the owner decides. Answers go to
     // POST /api/approvals/<id>; a 404 means someone else (or the timeout) answered first.
-    const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: "change your Maestro's data / another agent", destroy: 'destructive action', money: 'move money' };
+    // The kinds' words (title label and one-hour button) are one table for both pages: lib/ui-card-header.js approvalKind
+    function approvalKindOf(cls) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      return CH && typeof CH.approvalKind === 'function' ? CH.approvalKind(cls) : { label: String(cls || 'do something that needs approval'), button: 'Approve this kind for 1 hour' };
+    }
     const APPROVAL_DETAIL_LABELS = { command: 'Command', path: 'Path', paths: 'Paths', to: 'To', channel: 'Channel', text: 'Text', reason: 'Why flagged', tool: 'Tool', input: 'Arguments', name: 'Name', model: 'Model', module: 'Module' };
     const approvals = new Map();   // id -> { data, card }
     let approvalsTimer = null;
@@ -8569,8 +8573,7 @@
     function approvalWants(ev) {
       const who = ev.agentDisplay || agentDisplayName(ev.agent);   // the hub's display name when it sends one
       if (ev.cls === 'module') return `${who} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
-      const label = APPROVAL_CLASS_LABELS[ev.cls] || String(ev.cls || 'do something that needs approval');
-      return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+      return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${approvalKindOf(ev.cls).label}`;
     }
     // The card's header (lib/ui-card-header.js, as on the question cards): the agent's icon and "<Name> wants to ...", then the
     // summary, "Why this needs you: ...", the wait line and "What is this?" (Show where I was asked opens the agent's chat). Without the
@@ -8585,14 +8588,13 @@
       if (head) head.replaceWith(parts.top); else card.insertBefore(parts.top, card.firstChild);
       const summary = card.querySelector('.approval-summary');
       if (summary) summary.after(parts.bottom); else card.appendChild(parts.bottom);
-      if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, cardHeaderTimers());   // the time left, once a minute while the card is up
+      if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, { ...cardHeaderTimers(), tickMs: 1000 });   // the time left, redrawn each second (written only when the words change) while the card is up
       return parts;
     }
     function approvalCountdown(expiresAt) {
       const ms = expiresAt ? Date.parse(expiresAt) - Date.now() : NaN;
-      if (!(ms > 0)) return Number.isNaN(ms) ? '' : 'expired: not done';
-      const s = Math.ceil(ms / 1000);
-      return `expires in ${s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`}`;
+      // only the expired state is shown here: the time left is the wait line's, by the minute (changed on purpose, confirm-card polish 2)
+      return ms > 0 || Number.isNaN(ms) ? '' : 'expired: not done';
     }
     // detail is { command, path, paths, to, channel, text, reason, tool, input, ... }: readable rows, not raw JSON.
     function approvalDetailRows(ev) {
@@ -8640,14 +8642,19 @@
         <div class="approval-meta"><span class="approval-countdown">${esc(approvalCountdown(ev.expiresAt))}</span><span class="approval-note"></span></div>
         <div class="approval-actions">
           <button class="deny" type="button">Deny</button>
-          ${ev.cls === 'module' ? '' : '<button class="allow-1h" type="button" title="Also allow this kind of action for this agent for the next hour (for sending: this recipient or host only)">Approve this kind for 1 hour</button>'}
+          ${ev.cls === 'module' ? '' : `<button class="allow-1h" type="button" title="Also allow this kind of action for this agent for the next hour (for sending: this recipient or host only)">${esc(approvalKindOf(ev.cls).button)}</button>`}
           <button class="approve" type="button">Approve</button>
-        </div>`;
+        </div>
+        <div class="approval-later-row"><button class="approval-later" type="button">Decide later</button></div>
+        <div class="approval-folded"><span>${esc(ev.agentDisplay || agentDisplayName(ev.agent))} needs your approval</span><button class="approval-open" type="button">Open</button></div>`;
       if (typeof approvalHeaderMount === 'function') approvalHeaderMount(card, ev);   // who is asking and why (lib/ui-card-header.js)
       card.querySelector('.approve').onclick = () => answerApproval(ev.id, 'allow', null);
       const always = card.querySelector('.allow-1h');   // a module's question is asked once: no "remember" choice
       if (always) always.onclick = () => answerApproval(ev.id, 'allow', '1h');
       card.querySelector('.deny').onclick = () => answerApproval(ev.id, 'deny', null);
+      // "Decide later" never answers: it folds the card to one line; Open brings it back. The wait line and the expiry keep running.
+      card.querySelector('.approval-later').onclick = () => { card.classList.add('folded'); const o = card.querySelector('.approval-open'); if (o && o.focus) o.focus(); };
+      card.querySelector('.approval-open').onclick = () => { card.classList.remove('folded'); const a = card.querySelector('.deny'); if (a && a.focus) a.focus(); };
       const stack = approvalStack();
       stack.insertBefore(card, stack.firstChild);   // newest on top
       approvals.set(ev.id, { data: ev, card });
@@ -17079,6 +17086,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
       const m = /^(.+?) asks: research this\? “([\s\S]*?)”(?= This looks like a research question\.)/.exec(t);
       if (m) return `${m[1]} asked whether to research “${m[2]}”. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
+      // the research card's question now: `Research this in depth? “{Q}”` (confirm-card polish 2)
+      const m2 = /^Research this in depth\? “([\s\S]*?)”$/.exec(t);
+      if (m2) return `The question whether to research “${m2[1]}” was not answered. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
       const first = (/^[\s\S]*?[.!?](?=\s|$)/.exec(t) || [t + '.'])[0];
       return first + ' Nobody answered in time.';
     }
@@ -17209,8 +17219,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);
           overlay.querySelectorAll('.question-option').forEach((btn) => btn.addEventListener('click', () => submitAnswers({ '0': btn.dataset.label })));
           document.body.appendChild(overlay);
-          // focus starts on the last choice (the "leave it" answer of every hub confirm card), so a stray Enter changes nothing
-          setTimeout(() => { const all = overlay.querySelectorAll('.question-option'); const b = all[all.length - 1]; if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
+          // focus starts on the safe answer ("leave it": the first choice, now listed first; a card with no yesLabel is an older one
+          // with the safe answer last), so a stray Enter changes nothing
+          setTimeout(() => { const all = overlay.querySelectorAll('.question-option'); const b = data && data.yesLabel ? all[0] : all[all.length - 1]; if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
           return;
         }
         overlay.innerHTML = html;
@@ -17333,7 +17344,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The header's fields of an ask_user event (the rest of the event is not the card's).
     function cardHeaderFields(ev) {
       const out = {};
-      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
       return out;
     }
     // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).

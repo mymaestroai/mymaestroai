@@ -253,10 +253,13 @@ test('the card says who asks and the question in one line (up to 140 characters)
   await L.call('sam-agent', { action: 'offer', question: long });
   const c = L.asked[0].card;
   assert.equal(c.header, 'Deep research');
-  assert.match(c.question, /^Sam-agent asks: research this\? “Which judge is best\? x+…” This looks like a research question\. Research it\? Quick takes a few minutes;/);
+  // changed on purpose (confirm-card polish 2): the asker is in the card's header, the question is `Research this in depth? “<topic>”`
+  assert.match(c.question, /^Research this in depth\? “Which judge is best\? x+…”$/);
   assert.ok(!c.question.split('”')[0].includes('\n'), 'one line');
   assert.equal(c.question.split('“')[1].split('”')[0].length, 140);
-  assert.match(c.question, /Claude sign-in plan allowance/);
+  assert.match(c.descriptions[0], /Claude sign-in plan allowance/);
+  assert.equal(c.descriptions[2], 'Sam-agent answers now from what it knows and a quick search.');
+  assert.equal(c.allow_skip, false);
   assert.deepEqual(c.options, ['Yes, quick', 'Yes, thorough', 'No', 'Always yes', 'Never']);
 });
 
@@ -1416,10 +1419,10 @@ test('E7: no sentence with the change off either; no card at all when the wait i
   zero.turn('sam-agent');
   await zero.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
   assert.equal(zero.asked.length, 0);
-  // cardFor itself: never the sentence, even with a wait
-  assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 90 }).question, /No answer in/);
-  assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?' }).question, /No answer in/);
-  assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 0 }).question, /No answer in/);
+  // cardFor itself: never a tail, whatever the wait (the wait line says it)
+  for (const o of [{ noAnswerWait: 90 }, {}, { noAnswerWait: 0 }, { noAnswerWait: 90, limitUsed: true }]) {
+    assert.equal(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', ...o }).question, 'Research this in depth? “Q?”');
+  }
 });
 test('E4: the ask_user_done event carries waitedSeconds only when the wait\'s own timer ended the question', async () => {
   const ask = realAskUser();
@@ -1579,6 +1582,18 @@ test('H6: the new texts and the card sentences from the plain functions', () => 
   // Easel 2026-11-29: said once, in the waiting line
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, /No answer in|nothing starts/);
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'count' }).question, /No answer in|nothing starts/);
-  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, /^Sam asks/);
+  assert.equal(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, 'Research this in depth? “Q?”');
   assert.equal(research.noAnswerNotStartedText(0, 'why'), 'The wait for an answer is set to 0, but no run was started: why');
+});
+test('polish 2: the report of a run started because nobody answered says so in one line', () => {
+  const m = research.reportMessage({ id: 'dr-1', question: 'Which judge is best?', report: 'The report.', level: 'quick', startedBy: 'no-answer', waitSeconds: 120 });
+  assert.match(m, /Nobody answered the question about research within 2 minutes, so this was done as a quick run\./);
+  assert.doesNotMatch(research.reportMessage({ id: 'dr-1', question: 'Q', report: 'The report.', level: 'quick', startedBy: 'person' }), /Nobody answered/);
+});
+test('polish 2: cardFor carries no promise about silence in the question (the wait line says it), the limit used up or not', () => {
+  const q = (o) => research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 120, ...o }).question;
+  // changed on purpose (confirm-card polish 2)
+  assert.equal(q({ limitUsed: true }), 'Research this in depth? “Q?”');
+  assert.equal(q({}), 'Research this in depth? “Q?”');
+  assert.equal(research.cardFor('claude-sdk/claude-test-big', {}).question, 'Research this in depth?', 'no topic: no quotes');
 });

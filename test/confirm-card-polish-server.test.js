@@ -128,7 +128,10 @@ test('S1 through sdk-chat: the behaviour card is choices only; a typed "Turn on"
     assert.ok(ev, 'card sent');
     assert.equal(ev.choicesOnly, true);
     assert.equal(ev.kind, 'behaviour_change');
-    assert.deepEqual(ev.questions[0].options.map((o) => o.label), ['Turn on', 'Leave as is']);
+    // changed on purpose (confirm-card polish 2): the safe answer first; the card names the go-ahead
+    assert.deepEqual(ev.questions[0].options.map((o) => o.label), ['Leave as is', 'Turn on']);
+    assert.equal(ev.yesLabel, 'Turn on');
+    assert.equal(bus.questionFor('maestro').yesLabel, 'Turn on', 'remembered question');
     assert.equal(bus.questionFor('maestro').choicesOnly, true);
     assert.equal(sdk.handleAskResponse({ request_id: ev.request_id, answers: { 0: 'turn on' }, agent: 'maestro' }, { isAdmin: true, personKey: admin.id }).success, false);
     assert.equal(sdk.handleAskResponse({ request_id: ev.request_id, answers: { 0: 'Leave as is' }, agent: 'maestro' }, { isAdmin: true, personKey: admin.id }).success, true);
@@ -366,7 +369,8 @@ test('E2: the Stop card\'s change has yesDanger true; Resume and the other chang
 
 test('S5: the research offer uses the agent\'s own reason when its call has one, else the hub\'s sentence that does not repeat the question', () => {
   assert.match(src, /kind: 'deep_research', \.\.\.\(reasonOk \? \{ reason: reasonGiven, reasonFrom: 'agent' \} : \{ reason: RESEARCH_OFFER_WHY, reasonFrom: 'hub' \}\)/);
-  assert.match(src, /const RESEARCH_OFFER_WHY = "A deep research run reads many sources before answering; it takes a few minutes and counts toward today's research limit\.";/);
+  // changed on purpose (confirm-card polish 2): the hub's words, shown as "Why: this looks like a question that needs several sources."
+  assert.match(src, /const RESEARCH_OFFER_WHY = 'this looks like a question that needs several sources\.';/);
   assert.doesNotMatch(src, /reason: `Research this question:/);
   // the field exists on the offer already (own_work uses it): no new required field
   assert.match(src, /const reasonGiven = typeof a\.reason === 'string'/);

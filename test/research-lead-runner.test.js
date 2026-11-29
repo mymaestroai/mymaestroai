@@ -321,6 +321,30 @@ test('leadReport lists open points on a normal finish; the Thorough card text fi
   assert.ok(t.includes('Open points:\n- one thing left'));
   const c = R.cardFor('claude-sdk/claude-sonnet-5-5', { recommend: 'thorough' });
   for (const d of c.descriptions) assert.ok(d.length <= 160, `${d.length}: ${d}`);
+  assert.strictEqual(c.descriptions[1], '1 to 2 hours (at most 6 hours), in the background. Reads key sources in full, checks every figure. Uses much more of your Claude sign-in plan. Recommended.');
+  // every plan and both engines, with and without "Recommended.", and a pay-per-use estimate shortened to card length
+  const est = 'Pay-per-use estimate: a typical Thorough run costs about $1.20 to $3.00 on these models; at its limits it could reach about $14.';
+  for (const model of ['claude-sdk/claude-sonnet-5-5', 'codex-cli/gpt-6.2-astra', 'anthropic/claude-sonnet-5-5', 'local/qwen', 'odd/model']) {
+    for (const engine of ['lead', 'pipeline']) {
+      for (const recommend of ['thorough', 'quick', undefined]) {
+        const k = R.cardFor(model, { recommend, engine, thoroughCost: model.startsWith('anthropic/') ? est : '', thoroughHours: 12, timeLimitMinutes: 90 });
+        for (const d of k.descriptions) assert.ok(d.length <= 160, `${model} ${engine} ${recommend}: ${d.length}: ${d}`);
+        assert.match(k.descriptions[1], /in the background\./);
+      }
+    }
+  }
+  // the ceiling comes from minutes / 60: under 2 hours the exact ceiling (no range), else whole hours
+  assert.ok(R.cardFor('claude-sdk/claude-sonnet-5-5', { thoroughHours: 100 / 60 }).descriptions[1].startsWith('Up to 100 minutes, in the background.'));
+  assert.ok(R.cardFor('claude-sdk/claude-sonnet-5-5', { thoroughHours: 1 }).descriptions[1].startsWith('Up to an hour, in the background.'));
+  assert.ok(R.cardFor('claude-sdk/claude-sonnet-5-5', { thoroughHours: 2.4 }).descriptions[1].startsWith('1 to 2 hours (at most 144 minutes), in the background.'));
+  assert.ok(R.cardFor('claude-sdk/claude-sonnet-5-5', { thoroughHours: 7.6 }).descriptions[1].startsWith('1 to 2 hours (at most 456 minutes), in the background.'));
+  assert.ok(R.cardFor('claude-sdk/claude-sonnet-5-5', { thoroughHours: 'x' }).descriptions[1].startsWith('1 to 2 hours (at most 6 hours), in the background.'));
+  // a large estimate with thousands separators keeps its last figure and fits
+  const big = R.cardFor('anthropic/claude-sonnet-5-5', { recommend: 'thorough', thoroughCost: 'Pay-per-use estimate: a typical Thorough run costs about $1,200 to $15,000 on these models; at its limits it could reach about $120,000.' });
+  assert.ok(big.descriptions[1].length <= 160, big.descriptions[1]);
+  assert.match(big.descriptions[1], /up to about \$120,000\. Recommended\.$/);
+  const api = R.cardFor('anthropic/claude-sonnet-5-5', { recommend: 'thorough', thoroughCost: est });
+  assert.match(api.descriptions[1], /Pay-per-use: \$1\.20 to \$3\.00 a run, up to about \$14\. Recommended\.$/);
 });
 
 // ================================================================ review round 1 fixes

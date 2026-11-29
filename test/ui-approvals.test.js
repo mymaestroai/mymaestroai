@@ -48,8 +48,11 @@ test('both UIs answer through POST /api/approvals/<id> with allow / deny and off
 
 test('cards read in plain words with a readable detail block and a countdown', () => {
   for (const src of [app, mobile]) {
-    assert.ok(src.includes("send: 'send off this machine'") && src.includes("write_outside: 'write outside its folders'"));
-    assert.ok(src.includes(`admin: "change your Maestro's data / another agent"`) && src.includes("money: 'move money'"));
+    // changed on purpose (confirm-card polish 2): the kinds' words are one table in lib/ui-card-header.js, read through approvalKindOf
+    assert.ok(src.includes('function approvalKindOf(cls)') && src.includes('approvalKindOf(ev.cls).label'));
+    const lib = read('lib/ui-card-header.js');
+    assert.ok(lib.includes("send: { label: 'send something outside this computer'") && lib.includes("write_outside: { label: 'write outside its folders'"));
+    assert.ok(lib.includes(`admin: { label: "change your Maestro's data / another agent"`) && lib.includes("money: { label: 'move money'"));
     assert.ok(src.includes('wants to ${'), 'agent display name + what it wants');
     assert.ok(src.includes("command: 'Command'") && src.includes("to: 'To'") && src.includes("path: 'Path'"), 'detail keys become labels');
     assert.ok(src.includes('function approvalCountdown(expiresAt)'));

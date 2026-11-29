@@ -94,62 +94,76 @@ test('costLine: by kind', () => {
 test('cardFor: the ask_user arguments (engine pipeline: the earlier wording)', () => {
   const c = research.cardFor('openai/test-mini', { engine: 'pipeline' });
   assert.equal(c.header, 'Deep research');
-  assert.equal(c.question, 'This looks like a research question. Research it? Quick takes a few minutes; Thorough takes up to an hour. Pay-per-use: Quick costs several times a normal answer; Thorough costs much more (it reads whole papers and pages and has them checked).');
+  // changed on purpose (confirm-card polish 2): the question is only `Research this in depth?` and the topic; each option carries its own words and cost line
+  assert.equal(c.question, 'Research this in depth?');
   assert.deepEqual(c.options, ['Yes, quick', 'Yes, thorough', 'No', 'Always yes', 'Never']);
   assert.deepEqual(c.descriptions, [
-    'A few minutes: many searches, the results summarised. You can keep talking meanwhile.',
-    'Up to an hour: also reads the key sources in full and checks every figure against them.',
-    'Answer now from what I know and a quick search.',
-    'Research questions like this without asking, at the level set in Settings (now: Quick).',
-    'Never ask; always answer normally. You can change this in Settings.',
+    'A few minutes. Many searches, results summarised. You can keep talking meanwhile. Pay-per-use: costs several times a normal answer.',
+    'Up to an hour, in the background. Reads key sources in full, checks every figure. Pay-per-use: costs much more than Quick.',
+    'The agent answers now from what it knows and a quick search.',
+    "Don't ask again. Research questions like this at the level set in Settings (now: Quick).",
+    "Don't ask again. Never offer research. You can change this in Settings.",
   ]);
-  assert.equal(c.allow_skip, true);
+  assert.equal(c.allow_skip, false, 'No is the way to decline: no Skip');
   // its time limit is the setting's timeLimitMinutes; a lead cost line does not apply to it
   const q = (mins) => research.cardFor('openai/test-mini', { engine: 'pipeline', timeLimitMinutes: mins, thoroughCost: 'LEAD COST' });
-  assert.ok(q(45).question.includes('Thorough takes up to 45 minutes. ') && q(45).descriptions[1].startsWith('Up to 45 minutes: '));
-  assert.ok(q(120).question.includes('Thorough takes up to 2 hours. '));
-  assert.ok(q(60).question.includes('Thorough takes up to an hour. ') && !q(60).question.includes('LEAD COST'));
-  assert.equal(research.cardFor('openai/test-mini', { engine: 'pipeline' }).descriptions[1].length <= 160, true);
+  assert.ok(q(45).descriptions[1].startsWith('Up to 45 minutes, in the background. '));
+  assert.ok(q(120).descriptions[1].startsWith('Up to 2 hours, in the background. '));
+  assert.ok(q(60).descriptions[1].startsWith('Up to an hour, in the background. ') && !q(60).descriptions[1].includes('LEAD COST'));
 });
 
 test('cardFor: the lead wording is the default and stays for engine lead', () => {
   for (const c of [research.cardFor('openai/test-mini'), research.cardFor('openai/test-mini', { engine: 'lead' }), research.cardFor('openai/test-mini', { engine: 'other' })]) {
-    assert.ok(c.question.includes('Thorough usually takes one to two hours (at most 6 hours).') && c.question.includes('a lead model reads the key sources in full'));
-    assert.equal(c.descriptions[1], 'One to two hours in the background: a lead model reads the key sources in full, checks every figure and has the report reviewed until it holds up.');
+    assert.equal(c.descriptions[1], '1 to 2 hours (at most 6 hours), in the background. Reads key sources in full, checks every figure. Pay-per-use: costs much more than Quick.');
   }
+  // the configured ceiling is shown, not a fixed number (restored: the review follow-up)
+  assert.ok(research.cardFor('openai/test-mini', { thoroughHours: 4 }).descriptions[1].startsWith('1 to 2 hours (at most 4 hours), in the background. '));
 });
 
 test('cardFor: the ask_user arguments', () => {
   const c = research.cardFor('openai/test-mini');
   assert.equal(c.header, 'Deep research');
-  assert.equal(c.question, 'This looks like a research question. Research it? Quick takes a few minutes; Thorough usually takes one to two hours (at most 6 hours). Pay-per-use: Quick costs several times a normal answer; Thorough costs much more (a lead model reads the key sources in full and has the report reviewed).');
+  assert.equal(c.question, 'Research this in depth?');   // changed on purpose (confirm-card polish 2)
   assert.deepEqual(c.options, ['Yes, quick', 'Yes, thorough', 'No', 'Always yes', 'Never']);
   assert.deepEqual(c.descriptions, [
-    'A few minutes: many searches, the results summarised. You can keep talking meanwhile.',
-    'One to two hours in the background: a lead model reads the key sources in full, checks every figure and has the report reviewed until it holds up.',
-    'Answer now from what I know and a quick search.',
-    'Research questions like this without asking, at the level set in Settings (now: Quick).',
-    'Never ask; always answer normally. You can change this in Settings.',
+    'A few minutes. Many searches, results summarised. You can keep talking meanwhile. Pay-per-use: costs several times a normal answer.',
+    '1 to 2 hours (at most 6 hours), in the background. Reads key sources in full, checks every figure. Pay-per-use: costs much more than Quick.',
+    'The agent answers now from what it knows and a quick search.',
+    "Don't ask again. Research questions like this at the level set in Settings (now: Quick).",
+    "Don't ask again. Never offer research. You can change this in Settings.",
   ]);
-  assert.equal(c.allow_skip, true);
+  assert.equal(c.allow_skip, false);
   assert.deepEqual(Object.keys(c).sort(), ['allow_skip', 'descriptions', 'header', 'options', 'question']);
+  // the question with a topic (cut to 140 characters), and the asker's name in the No line
+  const t = research.cardFor('openai/test-mini', { asker: 'Sam', topic: 'Which judge is best?' });
+  assert.equal(t.question, 'Research this in depth? “Which judge is best?”');
+  assert.equal(t.descriptions[2], 'Sam answers now from what it knows and a quick search.');
+  assert.ok(!/Skip/.test(JSON.stringify(t)), 'no Skip anywhere');
 });
 
-test('cardFor: the cost sentence per billing kind (engine pipeline: the earlier sentences)', () => {
-  const q = (m) => research.cardFor(m, { engine: 'pipeline' }).question.replace('This looks like a research question. Research it? Quick takes a few minutes; Thorough takes up to an hour. ', '');
-  assert.equal(q(BIG), 'Both use your Claude sign-in plan allowance; Thorough uses several times more than Quick.');
-  assert.equal(q('codex-cli/test-x'), 'Both use your ChatGPT plan allowance; Thorough uses several times more than Quick.');
-  assert.equal(q('openai/test-mini'), 'Pay-per-use: Quick costs several times a normal answer; Thorough costs much more (it reads whole papers and pages and has them checked).');
-  assert.equal(q('local/test-model'), "Both run on this computer's own model: no cost, but Thorough can take well over an hour.");
-  assert.equal(q('mystery/thing'), 'Thorough costs several times more than Quick.');
+test('cardFor: the cost sentence per billing kind (engine pipeline: the Quick and the Thorough lines)', () => {
+  const d = (m) => research.cardFor(m, { engine: 'pipeline' }).descriptions;
+  const quick = (m) => d(m)[0].replace('A few minutes. Many searches, results summarised. You can keep talking meanwhile.', '').trim();
+  const thorough = (m) => d(m)[1].replace('Up to an hour, in the background. Reads key sources in full, checks every figure.', '').trim();
+  assert.equal(quick(BIG), 'Uses your Claude sign-in plan allowance.');
+  assert.equal(thorough(BIG), 'Uses much more of your Claude sign-in plan.');
+  assert.equal(quick('codex-cli/test-x'), 'Uses your ChatGPT plan allowance.');
+  assert.equal(thorough('codex-cli/test-x'), 'Uses much more of your ChatGPT plan.');
+  assert.equal(quick('openai/test-mini'), 'Pay-per-use: costs several times a normal answer.');
+  assert.equal(thorough('openai/test-mini'), 'Pay-per-use: costs much more than Quick.');
+  assert.equal(quick('local/test-model'), "Runs on this computer's own model: no cost.");
+  assert.equal(thorough('local/test-model'), "Runs on this computer's own model: no cost, but can take well over an hour.");
+  assert.equal(quick('mystery/thing'), '', 'no quick cost line when the billing is not known');
+  assert.equal(thorough('mystery/thing'), 'Costs much more than Quick.');
 });
 
 test('cardFor: the cost sentence per billing kind', () => {
-  const q = (m) => research.cardFor(m).question.replace('This looks like a research question. Research it? Quick takes a few minutes; Thorough usually takes one to two hours (at most 6 hours). ', '');
-  assert.equal(q(BIG), 'Both use your Claude sign-in plan allowance; Thorough uses several times more than Quick.');
-  assert.equal(q('codex-cli/test-x'), 'Both use your ChatGPT plan allowance; Thorough uses several times more than Quick.');
-  assert.equal(q('local/test-model'), "Both run on this computer's own model: no cost, but Thorough can take several hours.");
-  assert.equal(q('mystery/thing'), 'Thorough costs several times more than Quick.');
+  const d = (m) => research.cardFor(m).descriptions;
+  const thorough = (m) => d(m)[1].replace('1 to 2 hours (at most 6 hours), in the background.', '').replace(' Reads key sources in full, checks every figure.', '').trim();
+  assert.equal(thorough(BIG), 'Uses much more of your Claude sign-in plan.');
+  assert.equal(thorough('codex-cli/test-x'), 'Uses much more of your ChatGPT plan.');
+  assert.equal(thorough('local/test-model'), "Runs on this computer's own model: no cost, but can take several hours.");
+  assert.equal(thorough('mystery/thing'), 'Costs much more than Quick.');
 });
 
 test('cardFor: Recommended marks only the level named; the always wording follows alwaysLevel', () => {
@@ -2316,9 +2330,36 @@ test('I7 runner: a group where one source has hub text goes to the reader with t
   assert.ok(report.includes(`(${SRC_B})\n- Full text opened: no (the hub could not fetch it)`));
 });
 
-test('cardFor: a lead cost line replaces the general cost sentence; the time ceiling follows thoroughHours', () => {
-  const c = research.cardFor('openai/test-mini', { thoroughCost: 'Pay-per-use: a typical Thorough run costs about $1.00 to $2.00 on these models, at most about $5 at its limits.', thoroughHours: 3 });
-  assert.ok(c.question.endsWith('(at most 3 hours). Pay-per-use: a typical Thorough run costs about $1.00 to $2.00 on these models, at most about $5 at its limits.'));
+test('cardFor: a lead cost line replaces the general Thorough cost sentence', () => {
+  // changed on purpose (confirm-card polish 2): the cost line sits in the Thorough option, not in the question
+  // the lead's estimate (lib/research-lead leadCostLine) is shortened to card length; a lead line is never replaced by the chat model's billing: it drops the 'what it does' sentence first, then shortens to 'Includes pay-per-use calls; cost unknown.'
+  const c = research.cardFor('openai/test-mini', { thoroughCost: 'Pay-per-use estimate: a typical Thorough run costs about $1.00 to $2.00 on these models; at its limits it could reach about $5.', thoroughHours: 3 });
+  assert.equal(c.descriptions[1], '1 to 2 hours (at most 3 hours), in the background. Reads key sources in full, checks every figure. Pay-per-use: $1.00 to $2.00 a run, up to about $5.');
+  const long = research.cardFor('openai/test-mini', { thoroughCost: 'Pay-per-use: no estimate can be given because the price of R/x is not known here; a Thorough run makes many calls.', thoroughHours: 3 });
+  // too long for the card even without the "what it does" sentence: the billing warning shortens, it is never dropped
+  assert.equal(long.descriptions[1], '1 to 2 hours (at most 3 hours), in the background. Reads key sources in full, checks every figure. Includes pay-per-use calls; cost unknown.');
+  // a short lead line that fits only without the "what it does" sentence keeps its own words
+  const mid = research.cardFor('openai/test-mini', { thoroughCost: 'Pay-per-use: no estimate can be given because the price of R/x is not known here; many calls.', thoroughHours: 3 });
+  assert.equal(mid.descriptions[1], '1 to 2 hours (at most 3 hours), in the background. Pay-per-use: no estimate can be given because the price of R/x is not known here; many calls.');
+  // a local chat model whose Thorough run uses an unpriced pay-per-use reviewer: the card never says "no cost"
+  for (const recommend of ['thorough', undefined]) {
+    const loc = research.cardFor('local/test-model', { recommend, thoroughCost: 'Pay-per-use: no estimate can be given because the price of reviewer-provider/some-long-model-name is not known here; a Thorough run makes many calls.' });
+    assert.ok(!/no cost/.test(loc.descriptions[1]), loc.descriptions[1]);
+    assert.match(loc.descriptions[1], /pay-per-use/i);
+    assert.ok(loc.descriptions[1].length <= 160, loc.descriptions[1]);
+  }
+  assert.ok(!c.descriptions[0].includes('typical Thorough'));
+  assert.equal(c.question, 'Research this in depth?');
+});
+
+test('waitPhrase: whole minutes when the wait is a multiple of 60, else seconds (never "120 seconds")', () => {
+  // confirm-card polish 2
+  assert.equal(research.waitPhrase(120), '2 minutes');
+  assert.equal(research.waitPhrase(60), '1 minute');
+  assert.equal(research.waitPhrase(600), '10 minutes');
+  assert.equal(research.waitPhrase(90), '90 seconds');
+  assert.equal(research.waitPhrase(30), '30 seconds');
+  assert.equal(research.waitPhrase(1), '1 second');
 });
 
 test('typed answers: politeness alone never approves, and a grouped amount decides alike with or without its commas (review r1)', async () => {

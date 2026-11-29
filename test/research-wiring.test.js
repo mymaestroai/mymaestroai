@@ -83,7 +83,9 @@ test('offer: the person who typed the turn is asked with the card; Always yes is
   const out = await L.ctx.run('sam-agent', L.live, { action: 'offer', question: 'Which judge is best?' });
   assert.equal(L.asked.length, 1);
   assert.deepEqual(L.asked[0].options, ['Yes, quick', 'Yes, thorough', 'No', 'Always yes', 'Never']);
-  assert.match(L.asked[0].question, /Claude sign-in plan allowance/);
+  assert.equal(L.asked[0].question, 'Research this in depth? “Which judge is best?”');   // changed on purpose (confirm-card polish 2): the cost line sits in the options
+  assert.match(L.asked[0].descriptions[0], /Claude sign-in plan allowance/);
+  assert.equal(L.asked[0].allow_skip, false);
   assert.match(out, /^The person wants a quick deep research run \(and from now on without being asked\)/);
   assert.equal(L.prefs.choiceOf('u_sam'), 'always');
   // the next research question runs without a card

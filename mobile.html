@@ -964,7 +964,7 @@
     #approval-sheet .abtns button { min-height: 44px; border-radius: 8px; background: var(--border); font-size: 15px; }
     #approval-sheet .abtns button:disabled { opacity: .5; }
     #approval-sheet .abtns .ok { background: var(--success); color: var(--on-warning); font-weight: 600; }
-    #approval-sheet .abtns .ok1h { border: 1px solid var(--success); color: var(--success); background: var(--bg-dark); }
+    #approval-sheet .abtns .ok1h { border: 1px solid var(--success); color: var(--success); background: var(--bg-dark); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }   /* it names its kind: it may wrap to two lines at 320 px, never wider than the card */
     #approval-sheet .abtns .deny { background: var(--error-fill); color: var(--on-error); }
     #approval-sheet .abtns .later { background: none; color: var(--text-tertiary); min-height: 36px; }
   /* Multi-user: owner switcher, account items in the menu, Security sheet */

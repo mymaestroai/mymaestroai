@@ -15385,6 +15385,9 @@ function questionNoAnswerLine(text, waitedSeconds) {
   const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   const m = /^(.+?) asks: research this\? “([\s\S]*?)”(?= This looks like a research question\.)/.exec(t);
   if (m) return `${m[1]} asked whether to research “${m[2]}”. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
+  // the research card's question now: `Research this in depth? “{Q}”` (confirm-card polish 2)
+  const m2 = /^Research this in depth\? “([\s\S]*?)”$/.exec(t);
+  if (m2) return `The question whether to research “${m2[1]}” was not answered. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
   const first = (/^[\s\S]*?[.!?](?=\s|$)/.exec(t) || [t + '.'])[0];
   return first + ' Nobody answered in time.';
 }
@@ -15658,7 +15661,7 @@ function cardHeaderLookup(name) {
 // The header's fields of an ask_user event (the rest of the event is not the card's).
 function cardHeaderFields(ev) {
   const out = {};
-  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
   return out;
 }
 function questionCardOf(data) {
@@ -15736,14 +15739,17 @@ function questionCardFoldSync() {
 const approvals = new Map();   // id -> card data, in arrival order
 let approvalsTimer = null;
 let approvalsHidden = false;
-const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: "change your Maestro's data / another agent", destroy: 'destructive action', money: 'move money' };
+// The kinds' words (title label and one-hour button) are one table for both pages: lib/ui-card-header.js approvalKind
+function approvalKindOf(cls) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  return CH && typeof CH.approvalKind === 'function' ? CH.approvalKind(cls) : { label: String(cls || 'do something that needs approval'), button: 'Approve this kind for 1 hour' };
+}
 const APPROVAL_DETAIL_LABELS = { command: 'Command', path: 'Path', paths: 'Paths', to: 'To', channel: 'Channel', text: 'Text', reason: 'Why flagged', tool: 'Tool', input: 'Arguments', name: 'Name', model: 'Model', module: 'Module' };
 
 function approvalWants(ev) {
   const who = ev.agentDisplay || displayName(ev.agent);   // the hub's display name when it sends one
   if (ev.cls === 'module') return `${who} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
-  const label = APPROVAL_CLASS_LABELS[ev.cls] || String(ev.cls || 'do something that needs approval');
-  return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+  return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${approvalKindOf(ev.cls).label}`;
 }
 // The sheet's header (lib/ui-card-header.js, as on the question boxes): the agent's icon and "<Name> wants to ...", then the summary,
 // "Why this needs you: ...", the wait line and "What is this?" (Show where I was asked opens the agent's chat). Without the shared
@@ -15763,14 +15769,13 @@ function approvalHeaderMount(sheet, ev) {
   if (summary) summary.after(parts.bottom); else sheet.appendChild(parts.bottom);
   // the time left, once a minute while this card is the one on the sheet (the sheet stays in the page: the card goes when it
   // is answered, gone, or another card is drawn)
-  if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, { ...cardHeaderTimers(), alive: () => parts.bottom.isConnected !== false && sheet.dataset.id === ev.id && approvals.has(ev.id) });
+  if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, { ...cardHeaderTimers(), tickMs: 1000, alive: () => parts.bottom.isConnected !== false && sheet.dataset.id === ev.id && approvals.has(ev.id) });
   return parts;
 }
 function approvalCountdown(expiresAt) {
   const ms = expiresAt ? Date.parse(expiresAt) - Date.now() : NaN;
-  if (!(ms > 0)) return Number.isNaN(ms) ? '' : 'expired: not done';
-  const s = Math.ceil(ms / 1000);
-  return `expires in ${s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`}`;
+  // only the expired state is shown here: the time left is the wait line's, by the minute (changed on purpose, confirm-card polish 2)
+  return ms > 0 || Number.isNaN(ms) ? '' : 'expired: not done';
 }
 function approvalDetailRows(ev) {
   const d = ev.detail && typeof ev.detail === 'object' ? ev.detail : {};
@@ -15854,7 +15859,7 @@ function renderApprovalSheet(sheet, ev, more) {
     '<div class="abtns">' +
     // One order on both pages: Deny (the safe answer) first, then Approve this kind for 1 hour, then Approve; "Decide later" is not an answer
     '<button class="deny" data-decision="deny">Deny</button>' +
-    (ev.cls === 'module' ? '' : '<button class="ok1h" data-decision="allow" data-remember="1h">Approve this kind for 1 hour</button>') +   // a module's question is asked once: no "remember" choice
+    (ev.cls === 'module' ? '' : '<button class="ok1h" data-decision="allow" data-remember="1h">' + esc(approvalKindOf(ev.cls).button) + '</button>') +   // a module's question is asked once: no "remember" choice
     '<button class="ok" data-decision="allow">Approve</button>' +
     '<button class="later" type="button">Decide later</button>' +
     '</div>';

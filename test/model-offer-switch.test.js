@@ -133,7 +133,8 @@ test('sdk-chat: model_offer is offered only inside the connectorAccessOffered br
   const body = sdk.match(/async function runModelOffer\([\s\S]*?\n\}/)[0];
   assert.match(body, /^async function runModelOffer\(agentName, sseRes, args, consultationDepth, signal\) \{\n  if \(!connectorAccessOffered\(agentName, consultationDepth\)\) return CONNECTOR_ACCESS_NOT_OFFERED;/);
   // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
-  assert.match(body, /options: \[yesLabel, 'Leave as is'\], header: 'Model suggestion', allow_skip: false, choicesOnly: true, adminOnly: true/);
+  // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
+  assert.match(body, /options: \['Leave as is', yesLabel\], yesLabel, header: 'Model suggestion', allow_skip: false, choicesOnly: true, adminOnly: true/);
   assert.match(body, /const stillAllowed = \(\) => connectorAccessOffered\(agentName, consultationDepth\) && !\(signal && signal\.aborted\);/);
   assert.match(sdk, /createModelOfferSwitch\(\{ isBusy: \(n\) => isAgentActive\(n\) \}\)/);
   assert.match(sdk, /temporalWorkers\.modelFacts\(available\)/);

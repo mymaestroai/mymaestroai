@@ -309,7 +309,8 @@ test('end to end on the real rules: Do it applies the ticked line through update
     const q = TP.runTeamSet('zz_lead', res2, { lines: [{ agent: 'zz_builder', reports_to: null }], reason: 'clear the line' }, 0, null);
     await tick(); await tick();
     const [ask] = cards(res2);
-    assert.deepEqual(ask.questions[0].options.map(o => o.label), ['Set them', 'Leave as is', 'Skip'].slice(0, 2).concat(ask.questions[0].options.length === 3 ? ['Skip'] : []));
+    assert.deepEqual(ask.questions[0].options.map(o => o.label), ['Leave as is', 'Set them']);   // changed on purpose (confirm-card polish 2): the safe answer first, no Skip
+    assert.equal(ask.yesLabel, 'Set them');
     sdkChat.handleAskResponse({ request_id: ask.request_id, agent: 'zz_lead', answers: { 0: 'Leave as is' } }, { isAdmin: true, personKey: 'owner' });
     assert.match(await q, /zz_builder: left as is/);
     assert.equal(JSON.parse(fs.readFileSync(AGENTS_FILE, 'utf8')).find(a => a.name === 'zz_builder').reportsTo, 'zz_studio');

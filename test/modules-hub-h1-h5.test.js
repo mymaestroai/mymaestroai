@@ -481,7 +481,7 @@ test('R1 approvals: a module request ignores "remember" and cancelOrigin denies 
 test('R1 cards: module requests do not offer "remember" on the desktop or the phone', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const mob = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
-  assert.match(app, /ev\.cls === 'module' \? '' : '<button class="allow-1h"/);
+  assert.match(app, /ev\.cls === 'module' \? '' : `<button class="allow-1h"/);   // the button text names the kind of approval (confirm-card polish 2)
   assert.match(mob, /ev\.cls === 'module' \? '' : '<button class="ok1h"/);
 });
 

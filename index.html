@@ -1209,7 +1209,17 @@
     }
     .approval-actions button:disabled { opacity: 0.5; cursor: default; }
     .approval-actions .approve { background: var(--success); color: var(--approval-actions-approve-text); border-color: var(--success); }
-    .approval-actions .allow-1h { border-color: var(--success); color: var(--success); }
+    .approval-actions .allow-1h { border-color: var(--success); color: var(--success); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }   /* it names its kind: it may wrap, never wider than the card */
+    /* "Decide later" (quiet, under the three answers) folds the card to one line; it never answers. */
+    .approval-later-row { display: flex; justify-content: flex-end; margin-top: 4px; }
+    .approval-later { background: none; border: 0; padding: 4px 6px; font: inherit; font-size: 0.78rem; color: var(--text-tertiary); cursor: pointer; text-decoration: underline; }
+    .approval-later:hover:not(:disabled) { color: var(--text-secondary); }
+    .approval-later:disabled { opacity: 0.5; cursor: default; }
+    .approval-folded { display: none; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.85rem; }
+    .approval-folded button { padding: 4px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-input); color: var(--text); cursor: pointer; font-size: 0.8rem; }
+    .approval-card.folded { padding: 8px 12px; }
+    .approval-card.folded > :not(.approval-folded) { display: none; }
+    .approval-card.folded > .approval-folded { display: flex; }
     .approval-actions .deny { background: var(--error-fill); color: var(--on-error); border-color: var(--error-fill); }
     .approval-actions .deny:hover:not(:disabled) { background: var(--error-fill-hover); border-color: var(--error-fill-hover); }
     .chat-tab {

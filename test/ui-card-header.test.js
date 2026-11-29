@@ -104,14 +104,14 @@ test('approval: "<Name> wants to ...", "Why this needs you: ...", the wait from 
   const m = CH.headerModel(ev, { approval: true, askingLine: 'Hazel wants to send off this machine', lookupAgent: lookup, now: Date.parse('2026-11-29T12:00:00.000Z') });
   assert.strictEqual(m.askingLine, 'Hazel wants to send off this machine');
   assert.strictEqual(m.why, 'Why this needs you: sending off this machine needs your OK');
-  assert.strictEqual(m.waitLine, 'Hazel is waiting for your answer. If nobody answers within 10 minutes, it is denied.');
+  assert.strictEqual(m.waitLine, 'Hazel is waiting for your answer. If nobody answers in 10 minutes, it is denied.');   // changed on purpose (confirm-card polish 2): an approval says "in", by the whole minute
   assert.strictEqual(m.more.confirmLine, 'If you press Approve: Hazel does this one action: Email the report to sam@example.com.');
   assert.strictEqual(m.more.cancelLine, 'If you press Deny: nothing changes.');
   // review r1: a send approval says who the 1-hour grant covers (here no recipient field: "the same recipient or host")
-  assert.strictEqual(m.more.undoLine, 'Approve once lets this one action run; it is not remembered. Approve this kind for 1 hour also lets Hazel send to the same recipient or host for the next hour, and only there.');
+  assert.strictEqual(m.more.undoLine, 'Approve once lets this one action run; it is not remembered. Approve sending outside this computer for 1 hour also lets Hazel send to the same recipient or host for the next hour, and only there.');   // changed on purpose (confirm-card polish 2): the button's own words
   const hub = CH.headerModel({ ...ev, agentDisplay: 'Hazel H', waitSeconds: 600, onNoAnswer: 'denied', reason: 'The send rule says ask.' }, { approval: true, askingLine: 'Hazel H wants to send off this machine', now: Date.parse('2026-11-29T12:05:00.000Z') });
   assert.strictEqual(hub.why, 'Why this needs you: The send rule says ask.');
-  assert.strictEqual(hub.waitLine, 'Hazel H is waiting for your answer. If nobody answers within 5 minutes, it is denied.');
+  assert.strictEqual(hub.waitLine, 'Hazel H is waiting for your answer. If nobody answers in 5 minutes, it is denied.');   // changed on purpose (confirm-card polish 2)
   const plain = CH.headerModel({ id: 'a2', agent: 'sam', cls: 'module' }, { approval: true, lookupAgent: lookup });
   assert.strictEqual(plain.why, "Why this needs you: Sam's action rules say to ask you before this kind of action");
   assert.strictEqual(plain.more.undoLine, 'Approve once lets this one action run; it is not remembered.');
@@ -230,7 +230,7 @@ function desktop() {
     console, Promise, String, Array, Map, Set, JSON, Object, Number, Date, Math, RegExp,
   });
   vm.runInContext(app.slice(app.indexOf('function showQuestionModal('), app.indexOf('// A question asked during a reply')) + '\nthis.show = showQuestionModal;', ctx);
-  vm.runInContext(app.slice(app.indexOf('const APPROVAL_CLASS_LABELS'), app.indexOf('function removeApproval(')) + '\nthis.upsert = upsertApproval; this.approvals = approvals;', ctx);
+  vm.runInContext(app.slice(app.indexOf('function approvalKindOf('), app.indexOf('function removeApproval(')) + '\nthis.upsert = upsertApproval; this.approvals = approvals;', ctx);
   return { doc, ctx, fetches, timers, switched, msgs };
 }
 const ASK = { request_id: 'r1', agent: 'hazel', agentDisplay: 'Hazel', agentIcon: '🦉', kind: 'ask_user', reason: 'I need to know which report to send.', reasonFrom: 'agent', waitSeconds: 600, onNoAnswer: 'nothing',
@@ -335,14 +335,14 @@ test('desktop: a catch-up record without the new fields still gets a header from
 
 test('desktop approval card: the same header (icon, "<Name> wants to ...", Why this needs you, wait), What is this? does not answer', () => {
   const d = desktop();
-  d.ctx.upsert({ id: 'a1', agent: 'hazel', agentDisplay: 'Hazel', agentIcon: '🦉', cls: 'send', summary: 'Email the report', detail: { reason: 'sending needs your OK' }, waitSeconds: 600, onNoAnswer: 'denied', expiresAt: new Date(Date.now() + 600000).toISOString() });
+  d.ctx.upsert({ id: 'a1', agent: 'hazel', agentDisplay: 'Hazel', agentIcon: '🦉', cls: 'send', summary: 'Email the report', detail: { reason: 'sending needs your OK' }, waitSeconds: 600, onNoAnswer: 'denied', expiresAt: new Date(Date.now() + 605000).toISOString() });   // 5 s over: whole minutes round down
   const card = d.doc.querySelector('.approval-card');
   assert.ok(!card.querySelector('.approval-head'), 'the old head is replaced');
   assert.deepStrictEqual(card.children.map((c) => c.className).slice(0, 3), ['cch-top', 'approval-summary', 'cch-bottom']);
-  assert.deepStrictEqual(texts(card, '.cch-asking'), ['Hazel wants to send off this machine']);
+  assert.deepStrictEqual(texts(card, '.cch-asking'), ['Hazel wants to send something outside this computer']);   // changed on purpose (confirm-card polish 2)
   assert.deepStrictEqual(texts(card, '.cch-icon'), ['🦉']);
   assert.deepStrictEqual(texts(card, '.cch-why'), ['Why this needs you: sending needs your OK']);
-  assert.deepStrictEqual(texts(card, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 10 minutes, it is denied.']);
+  assert.deepStrictEqual(texts(card, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers in 10 minutes, it is denied.']);   // changed on purpose (confirm-card polish 2)
   card.querySelector('.cch-more-btn').click();
   assert.ok(texts(card, '.cch-line').includes('If you press Deny: nothing changes.'));
   card.querySelector('.cch-where').click();
@@ -367,7 +367,7 @@ function phone(open = 'hazel') {
     setTimeout: (f, ms) => { if (ms < 1000) f(); return 1; }, console, Promise, String, Array, Map, Set, JSON, Object, Number, Date, Math, RegExp,
   });
   vm.runInContext(mob.slice(mob.indexOf('function showQuestion(data, onAnswered) {'), mob.indexOf('// ── Action approvals')) + '\nthis.show = showQuestion;', ctx);
-  vm.runInContext(mob.slice(mob.indexOf('const APPROVAL_CLASS_LABELS'), mob.indexOf('async function answerApproval(')).replace(/^function paintApprovals[\s\S]*?\n\}\n/m, '') + '\nthis.render = renderApprovalSheet;', ctx);
+  vm.runInContext(mob.slice(mob.indexOf('function approvalKindOf('), mob.indexOf('async function answerApproval(')).replace(/^function paintApprovals[\s\S]*?\n\}\n/m, '') + '\nthis.render = renderApprovalSheet;', ctx);
   return { doc, ctx, calls, navs, messages };
 }
 
@@ -429,12 +429,12 @@ test('phone approval sheet: the same header in the head row; What is this? and S
   const p = phone('sam');
   const sheet = p.doc.body.appendChild(p.doc.createElement('dialog')); sheet.id = 'approval-sheet';
   // review r1: the wait line counts down from now, so the card expires 5 minutes from now (fixed dates would be in the past)
-  p.ctx.render(sheet, { id: 'a1', agent: 'hazel', cls: 'write_outside', summary: 'Write /tmp/x', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 300000).toISOString() }, 0);
+  p.ctx.render(sheet, { id: 'a1', agent: 'hazel', cls: 'write_outside', summary: 'Write /tmp/x', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 305000).toISOString() }, 0);   // 5 s over: whole minutes round down
   const head = sheet.querySelector('.ah');
   assert.deepStrictEqual(head.children.map((c) => c.className), ['cch-top', 'acount'], 'the agent\'s icon replaces the lock; +N more stays');
   assert.deepStrictEqual(texts(sheet, '.cch-asking'), ['Hazel wants to write outside its folders']);
   assert.deepStrictEqual(texts(sheet, '.cch-why'), ["Why this needs you: Hazel's action rules say to ask you before this kind of action"]);
-  assert.deepStrictEqual(texts(sheet, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 5 minutes, it is denied.']);
+  assert.deepStrictEqual(texts(sheet, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers in 5 minutes, it is denied.']);   // changed on purpose (confirm-card polish 2)
   sheet.querySelector('.cch-more-btn').click();
   sheet.querySelector('.cch-where').click();
   return new Promise((r) => setImmediate(r)).then(() => {
@@ -506,19 +506,29 @@ test('r1: the wait line says the time left from askedAt (minutes rounded up abov
   assert.strictEqual(at(9 * 60000, noAsked), 'Hazel is waiting for your answer. If nobody answers within 10 minutes, nothing changes and Hazel is told.');
   // an approval: expiresAt - now
   const ap = { id: 'a9', agent: 'hazel', cls: 'admin', expiresAt: new Date(T + 100000).toISOString(), waitSeconds: 600 };
-  assert.strictEqual(CH.headerModel(ap, { approval: true, lookupAgent: lookup, now: T }).waitLine, 'Hazel is waiting for your answer. If nobody answers within 100 seconds, it is denied.');
-  assert.strictEqual(CH.headerModel(ap, { approval: true, lookupAgent: lookup, now: T + 100000 }).waitLine, 'Hazel is waiting for your answer. Time is almost up: if nobody answers now, it is denied.');
+  // changed on purpose (confirm-card polish 2): an approval counts down by the whole minute, rounded down; "in", not "within"
+  const apWait = (ms) => CH.headerModel(ap, { approval: true, lookupAgent: lookup, now: T + ms }).waitLine;
+  assert.strictEqual(apWait(0), 'Hazel is waiting for your answer. If nobody answers in 1 minute, it is denied.');
+  assert.strictEqual(apWait(41000), 'Hazel is waiting for your answer. If nobody answers in less than a minute, it is denied.');
+  assert.strictEqual(apWait(99000), 'Hazel is waiting for your answer. If nobody answers in less than a minute, it is denied.');
+  assert.strictEqual(CH.headerModel({ ...ap, expiresAt: new Date(T + 3599500).toISOString() }, { approval: true, lookupAgent: lookup, now: T }).waitLine, 'Hazel is waiting for your answer. If nobody answers in 59 minutes, it is denied.');
+  assert.strictEqual(CH.headerModel({ ...ap, expiresAt: new Date(T + 119000).toISOString() }, { approval: true, lookupAgent: lookup, now: T }).waitLine, 'Hazel is waiting for your answer. If nobody answers in 1 minute, it is denied.');
+  assert.strictEqual(CH.headerModel({ ...ap, expiresAt: new Date(T + 120000).toISOString() }, { approval: true, lookupAgent: lookup, now: T }).waitLine, 'Hazel is waiting for your answer. If nobody answers in 2 minutes, it is denied.');
+  assert.strictEqual(apWait(100000), 'Hazel is waiting for your answer. Time is almost up: if nobody answers now, it is denied.');
   assert.strictEqual(CH.remainingWords(121), '3 minutes');
-  assert.strictEqual(CH.remainingWords(119.2), '120 seconds');
+  assert.strictEqual(CH.remainingWords(120), '2 minutes', 'never "120 seconds"');
+  assert.strictEqual(CH.remainingWords(119.2), '2 minutes', 'never "120 seconds"');
+  assert.strictEqual(CH.remainingWords(119), '119 seconds');
   assert.strictEqual(CH.remainingWords(0), '');
 });
 
 // The pages' timers: the minute interval is caught, Date.now moves forward, the tick runs.
 function withClock(ctx) {
-  const ticks = [], cleared = [];
-  ctx.setInterval = (f, ms) => { if (ms === 60000) { ticks.push(f); return 'tick-' + ticks.length; } return 'other'; };
+  const ticks = [], cleared = [], intervals = [];
+  // the wait line's own interval: once a minute on a question card, each second on an approval (the pages' own paint loops are not it)
+  ctx.setInterval = (f, ms) => { if (ms === 60000 || (ms === 1000 && f.name !== 'paintApprovalCountdowns' && f.name !== 'paintApprovals')) { ticks.push(f); intervals.push(ms); return 'tick-' + ticks.length; } return 'other'; };
   ctx.clearInterval = (id) => cleared.push(id);
-  return { ticks, cleared };
+  return { ticks, cleared, intervals };
 }
 function later(ms, fn) { const real = Date.now; Date.now = () => real() + ms; try { fn(); } finally { Date.now = real; } }
 
@@ -538,15 +548,50 @@ test('r1: desktop: the question card and the approval card re-render their wait 
   clock.ticks[0]();
   assert.deepStrictEqual(clock.cleared, ['tick-1'], 'the card is gone: its interval is cleared');
 
-  d.ctx.upsert({ id: 'a1', agent: 'hazel', agentDisplay: 'Hazel', cls: 'admin', summary: 'x', expiresAt: new Date(Date.now() + 600000).toISOString() });
+  d.ctx.upsert({ id: 'a1', agent: 'hazel', agentDisplay: 'Hazel', cls: 'admin', summary: 'x', expiresAt: new Date(Date.now() + 605000).toISOString() });
   const card = d.doc.querySelector('.approval-card');
   assert.strictEqual(clock.ticks.length, 2);
   later(5 * 60000, () => clock.ticks[1]());
-  assert.deepStrictEqual(texts(card, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 5 minutes, it is denied.']);
+  assert.deepStrictEqual(texts(card, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers in 5 minutes, it is denied.']);   // changed on purpose (confirm-card polish 2)
   card.remove();
   clock.ticks[1]();
   assert.deepStrictEqual(clock.cleared, ['tick-1', 'tick-2']);
-  assert.match(app, /CH\.keepWaitFresh\(parts, remodel, cardHeaderTimers\(\)\)/);
+  assert.match(app, /CH\.keepWaitFresh\(parts, remodel, cardHeaderTimers\(\)\)/);   // the question card: by the minute
+  assert.match(app, /CH\.keepWaitFresh\(parts, remodel, \{ \.\.\.cardHeaderTimers\(\), tickMs: 1000 \}\)/);   // the approval card: each second
+  assert.deepStrictEqual(clock.intervals, [60000, 1000], 'the approval wait line ticks each second');
+});
+
+test('r2: an approval says "in less than a minute" as soon as under 60 s remain (fake clock, both pages); a question card still ticks by the minute', () => {
+  const sec = 'Hazel is waiting for your answer. If nobody answers in 1 minute, it is denied.';
+  const under = 'Hazel is waiting for your answer. If nobody answers in less than a minute, it is denied.';
+  const expiresAt = new Date(Date.now() + 90000).toISOString();   // 1 min 30 s from now
+  const d = desktop();
+  const dc = withClock(d.ctx);
+  d.ctx.upsert({ id: 'a2', agent: 'hazel', agentDisplay: 'Hazel', cls: 'admin', summary: 'x', expiresAt });
+  const card = d.doc.querySelector('.approval-card');
+  assert.deepStrictEqual(dc.intervals, [1000]);
+  assert.deepStrictEqual(texts(card, '.cch-wait'), [sec]);
+  later(29000, () => dc.ticks[0]());   // 61 s left
+  assert.deepStrictEqual(texts(card, '.cch-wait'), [sec]);
+  later(31000, () => dc.ticks[0]());   // 59 s left: the very next second says it
+  assert.deepStrictEqual(texts(card, '.cch-wait'), [under]);
+  const p = phone();
+  const pc = withClock(p.ctx);
+  p.ctx.approvals = new Map([['a2', { id: 'a2' }]]);
+  const sheet = p.doc.body.appendChild(p.doc.createElement('dialog')); sheet.id = 'approval-sheet';
+  p.ctx.render(sheet, { id: 'a2', agent: 'hazel', cls: 'admin', summary: 'x', expiresAt }, 0);
+  assert.deepStrictEqual(pc.intervals, [1000]);
+  later(31000, () => pc.ticks[0]());
+  assert.deepStrictEqual(texts(sheet, '.cch-wait'), [under]);
+});
+
+test('r2: the admin approval says what it covers: the button, and one plain scope sentence in What is this?, on both pages', () => {
+  const scope = "Admin actions are changes to your Maestro's own data, to other agents' files and to system files on this computer.";
+  assert.strictEqual(CH.approvalKind('admin').button, 'Approve its admin actions for 1 hour');
+  const m = CH.headerModel({ id: 'x', agent: 'hazel', cls: 'admin' }, { approval: true });
+  assert.strictEqual(m.more.undoLine, 'Approve once lets this one action run; it is not remembered. Approve its admin actions for 1 hour also lets Hazel do this kind of action for the next hour. ' + scope);
+  assert.ok(!/Maestro's data for 1 hour/.test(JSON.stringify(CH.APPROVAL_KINDS)));
+  assert.ok(!CH.headerModel({ id: 'y', agent: 'hazel', cls: 'money' }, { approval: true }).more.undoLine.includes('Admin actions'));
 });
 
 test('r1: phone: the question box and the approval sheet re-render their wait line once a minute, and stop when the card goes', () => {
@@ -556,7 +601,7 @@ test('r1: phone: the question box and the approval sheet re-render their wait li
   const box = p.messages.querySelector('.question');
   assert.strictEqual(clock.ticks.length, 1);
   later(8 * 60000, () => clock.ticks[0]());
-  assert.deepStrictEqual(texts(box, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 120 seconds, nothing changes and Hazel is told.']);
+  assert.deepStrictEqual(texts(box, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 2 minutes, nothing changes and Hazel is told.']);   // changed on purpose (confirm-card polish 2): never "120 seconds"
   box.remove();
   clock.ticks[0]();
   assert.deepStrictEqual(clock.cleared, ['tick-1']);
@@ -566,7 +611,7 @@ test('r1: phone: the question box and the approval sheet re-render their wait li
   p.ctx.render(sheet, { id: 'a1', agent: 'hazel', cls: 'admin', summary: 'x', expiresAt: new Date(Date.now() + 600000).toISOString() }, 0);
   assert.strictEqual(clock.ticks.length, 2);
   later(9 * 60000 + 30000, () => clock.ticks[1]());
-  assert.deepStrictEqual(texts(sheet, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers within 30 seconds, it is denied.']);
+  assert.deepStrictEqual(texts(sheet, '.cch-wait'), ['Hazel is waiting for your answer. If nobody answers in less than a minute, it is denied.']);   // changed on purpose (confirm-card polish 2)
   assert.strictEqual(p.calls.length, 0, 'a tick never answers');
   sheet.dataset.id = '';   // answered: the sheet stays in the page, the card is gone
   clock.ticks[1]();
@@ -587,7 +632,7 @@ test('r1: sendTarget: the recipient or host of a send approval, from detail or t
 
 test('r1: the approval What is this? names the send grant\'s recipient or host, on the desktop card and the phone sheet; other classes keep their sentence', () => {
   const ev = { id: 'a1', agent: 'hazel', agentDisplay: 'Hazel', cls: 'send', summary: 'Email the report', detail: { channel: 'email', to: 'sam@example.com' }, allowKey: 'hazel|send|email:sam@example.com', expiresAt: new Date(Date.now() + 600000).toISOString() };
-  const want = 'Approve once lets this one action run; it is not remembered. Approve this kind for 1 hour also lets Hazel send to sam@example.com for the next hour, and only there.';
+  const want = 'Approve once lets this one action run; it is not remembered. Approve sending outside this computer for 1 hour also lets Hazel send to sam@example.com for the next hour, and only there.';   // changed on purpose (confirm-card polish 2)
   assert.strictEqual(CH.headerModel(ev, { approval: true }).more.undoLine, want);
   const d = desktop();
   d.ctx.upsert(ev);
@@ -602,9 +647,11 @@ test('r1: the approval What is this? names the send grant\'s recipient or host, 
   assert.strictEqual(d.fetches.length + p.calls.length, 0, 'not answered');
   // unknown target
   assert.strictEqual(CH.headerModel({ ...ev, detail: {}, allowKey: 'hazel|send|curl' }, { approval: true }).more.undoLine,
-    'Approve once lets this one action run; it is not remembered. Approve this kind for 1 hour also lets Hazel send to the same recipient or host for the next hour, and only there.');
-  // another class: today's sentence
+    'Approve once lets this one action run; it is not remembered. Approve sending outside this computer for 1 hour also lets Hazel send to the same recipient or host for the next hour, and only there.');
+  // another class: the sentence with that kind's button words (changed on purpose, confirm-card polish 2)
   assert.strictEqual(CH.headerModel({ ...ev, cls: 'write_outside' }, { approval: true }).more.undoLine,
+    'Approve once lets this one action run; it is not remembered. Approve writing outside its folders for 1 hour also lets Hazel do this kind of action for the next hour.');
+  assert.strictEqual(CH.headerModel({ ...ev, cls: 'something_new' }, { approval: true }).more.undoLine,
     'Approve once lets this one action run; it is not remembered. Approve this kind for 1 hour also lets Hazel do this kind of action for the next hour.');
 });
 
@@ -777,7 +824,7 @@ test('P5: What is this? starts with the card\'s own "about" (heading "What it is
   d2.doc.querySelector('.cch-more-btn').click();
   assert.strictEqual(d2.doc.querySelector('.cch-more').children[0].className, 'cch-line');
   // the stream event's about reaches the card on both pages
-  for (const src of [app, mob]) assert.match(fnFrom(src, 'cardHeaderFields'), /'onNoAnswer', 'about', 'choicesOnly'\]/);   // changed on purpose (confirm-card polish P1: choicesOnly travels too)
+  for (const src of [app, mob]) assert.match(fnFrom(src, 'cardHeaderFields'), /'onNoAnswer', 'about', 'choicesOnly', 'yesLabel'\]/);   // changed on purpose (confirm-card polish P1: choicesOnly travels too; confirm-card polish 2: yesLabel too)
 });
 
 test('phone: a question box whose top would sit above the chat opens with "<Name> is asking" in view (it fits, but a notice card follows it)', () => {
@@ -1070,14 +1117,15 @@ test('E4: approval buttons come in one order on both pages (Deny, Approve this k
   const ev = { id: 'a1', agent: 'hazel', cls: 'write_outside', summary: 'Write /tmp/x', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 300000).toISOString() };
   const d = desktop();
   d.ctx.upsert({ ...ev, agentDisplay: 'Hazel' });
-  assert.deepStrictEqual(d.doc.querySelector('.approval-card').querySelector('.approval-actions').children.map((c) => c.textContent), ['Deny', 'Approve this kind for 1 hour', 'Approve']);
+  // changed on purpose (confirm-card polish 2): the one-hour button names its kind
+  assert.deepStrictEqual(d.doc.querySelector('.approval-card').querySelector('.approval-actions').children.map((c) => c.textContent), ['Deny', 'Approve writing outside its folders for 1 hour', 'Approve']);
   const dm = desktop();
   dm.ctx.upsert({ ...ev, id: 'a2', cls: 'module' });
   assert.deepStrictEqual(dm.doc.querySelector('.approval-card').querySelector('.approval-actions').children.map((c) => c.textContent), ['Deny', 'Approve']);
   const p = phone('sam');
   const sheet = p.doc.body.appendChild(p.doc.createElement('dialog')); sheet.id = 'approval-sheet';
   p.ctx.render(sheet, ev, 0);
-  assert.deepStrictEqual(sheet.querySelector('.abtns').children.map((c) => c.textContent), ['Deny', 'Approve this kind for 1 hour', 'Approve', 'Decide later']);
+  assert.deepStrictEqual(sheet.querySelector('.abtns').children.map((c) => c.textContent), ['Deny', 'Approve writing outside its folders for 1 hour', 'Approve', 'Decide later']);   // changed on purpose (confirm-card polish 2)
   assert.deepStrictEqual(sheet.querySelector('.abtns').children.map((c) => c.className), ['deny', 'ok1h', 'ok', 'later']);
   const sm = p.doc.body.appendChild(p.doc.createElement('dialog')); sm.id = 'approval-sheet';
   p.ctx.render(sm, { ...ev, id: 'a3', cls: 'module' }, 0);
@@ -1118,7 +1166,8 @@ test('desktop: a hub card opens with focus on its safe answer and gives focus ba
   const show = fnFrom(app, 'showQuestionModal');
   assert.match(show, /querySelector\('#question-cancel'\); if \(b && b\.focus\) b\.focus/, 'the fixed card focuses "No, leave it"');
   assert.ok(!/querySelector\('#question-submit'\); if \(b && b\.focus\) b\.focus/.test(show), 'never the yes button');
-  assert.match(show, /const all = overlay\.querySelectorAll\('\.question-option'\); const b = all\[all\.length - 1\]/, 'a choices-only card focuses its last ("leave it") option');
+  // changed on purpose (confirm-card polish 2): the safe answer is listed first now; a card without the hub's yesLabel is an older one, safe answer last
+  assert.match(show, /const b = data && data\.yesLabel \? all\[0\] : all\[all\.length - 1\]/, 'a choices-only card focuses its first ("leave it") option');
   assert.match(show, /if \(!Object\.keys\(questionOverlays\)\.length\) \{\s*const box = chatId \? document\.getElementById\('input-' \+ chatId\)/, 'focus returns to the chat input after the last card closes');
 });
 
@@ -1129,7 +1178,8 @@ test('the research-limit wait line: "nothing starts. Research without your yes h
   const card = { agent: 'hazel', kind: 'deep_research', waitSeconds: 120, askedAt: new Date(T).toISOString(), onNoAnswer: 'research-limit' };
   const at = (ms, c = card) => CH.headerModel(c, { lookupAgent: lookup, now: T + ms }).waitLine;
   const END = "nothing starts. Research without your yes has reached today's limit; you can still say yes.";
-  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 120 seconds, " + END);
+  // changed on purpose (batch 1, with the card polish): a full wait of 120 s reads as 2 minutes
+  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 2 minutes, " + END);
   assert.strictEqual(at(30000), "Hazel is waiting for your answer. If nobody answers within 90 seconds, " + END);
   assert.strictEqual(at(200000), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, " + END);
   // no askedAt: the full wait (waitWords: 2 minutes; the countdown says 120 seconds)
@@ -1146,8 +1196,134 @@ test('the research-count wait line: "nothing starts.", with the full wait and wi
   const T = Date.parse('2026-11-29T12:00:00.000Z');
   const card = { agent: 'hazel', kind: 'deep_research', waitSeconds: 120, askedAt: new Date(T).toISOString(), onNoAnswer: 'research-count' };
   const at = (ms, c = card) => CH.headerModel(c, { lookupAgent: lookup, now: T + ms }).waitLine;
-  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 120 seconds, nothing starts.");
+  // changed on purpose (batch 1, with the card polish): a full wait of 120 s reads as 2 minutes
+  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 2 minutes, nothing starts.");
   assert.strictEqual(at(200000), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, nothing starts.");
   const { askedAt, ...noAsked } = card; void askedAt;
   assert.strictEqual(CH.headerModel(noAsked, { lookupAgent: lookup }).waitLine, "Hazel is waiting for your answer. If nobody answers within 2 minutes, nothing starts.");
+});
+
+// ── confirm-card polish 2, Coder D (item 4): answer order, Decide later, one-hour words, wait line by the minute ─────────
+const BEH2 = { request_id: 'b2', agent: 'hazel', agentDisplay: 'Hazel', kind: 'behaviour_change', choicesOnly: true, yesLabel: 'Turn on', reason: 'You asked.', reasonFrom: 'agent', waitSeconds: 600,
+  questions: [{ question: 'Turn on check-ins?', options: [{ label: 'Leave as is' }, { label: 'Turn on' }] }] };
+
+test('D-a: the safe answer comes first on a choices-only card (both pages) and the "If you press" lines find the go-ahead by yesLabel', () => {
+  const m = CH.headerModel(BEH2, { lookupAgent: lookup });
+  assert.strictEqual(m.more.confirmLine, 'If you press Turn on: Hazel goes ahead with it.', 'the go-ahead is the yesLabel, not options[0]');
+  assert.strictEqual(m.more.cancelLine, 'If you press Leave as is: nothing changes.');
+  // an older card without yesLabel keeps the first option as the go-ahead
+  const old = CH.headerModel({ ...BEH2, yesLabel: undefined, questions: [{ question: 'Q?', options: [{ label: 'Turn on' }, { label: 'Leave as is' }] }] }, { lookupAgent: lookup });
+  assert.strictEqual(old.more.confirmLine, 'If you press Turn on: Hazel goes ahead with it.');
+  assert.strictEqual(old.more.cancelLine, 'If you press Leave as is: nothing changes.');
+  // a connector card: Don't allow, then Allow
+  const con = CH.headerModel({ ...BEH2, kind: 'connector_access', yesLabel: 'Allow', questions: [{ question: 'Q?', options: [{ label: "Don't allow" }, { label: 'Allow' }] }] }, { lookupAgent: lookup });
+  assert.strictEqual(con.more.confirmLine, 'If you press Allow: Hazel goes ahead with it.');
+  assert.strictEqual(con.more.cancelLine, "If you press Don't allow: nothing changes.");
+  const d = desktop();
+  d.ctx.show(BEH2, 'chat-1');
+  assert.deepStrictEqual(d.doc.querySelectorAll('.question-option').map((b) => b.dataset.label), ['Leave as is', 'Turn on']);
+  const p = phone();
+  p.ctx.show(BEH2);
+  assert.deepStrictEqual(p.messages.querySelector('.qopts').children.map((b) => b.querySelector('strong').textContent), ['Leave as is', 'Turn on']);
+  // the field travels from the event to the card on both pages
+  for (const src of [app, mob]) assert.match(fnFrom(src, 'cardHeaderFields'), /'yesLabel'/);
+  // server: the hub names the go-ahead only on a choices-only card, and never from an agent's own ask_user input
+  const sdk = read('lib/sdk-chat.js');
+  assert.match(sdk, /delete a\.yesLabel;/);
+  assert.match(sdk, /\.\.\.\(choicesOnly && typeof args\.yesLabel === 'string' && options\.includes\(args\.yesLabel\) \? \{ yesLabel: args\.yesLabel \} : \{\}\)/);
+  for (const re of [/options: \['Leave as is', yesLabel\], yesLabel, header: 'Changes to how agents behave'/, /options: \['Leave as is', yesLabel\], yesLabel, header: 'Model suggestion'/, /options: \['Leave as is', yesLabel\], yesLabel, header: 'Team lines'/, /options: \[other, yesLabel\], yesLabel, header: 'Data connector access'/]) assert.match(sdk, re);
+  assert.match(sdk, /answer === yesLabel/);
+});
+
+test('D-b: desktop approval: "Decide later" under the three answers folds the card to one line with Open; it never answers; the phone keeps its own', () => {
+  const ev = { id: 'a1', agent: 'hazel', agentDisplay: 'Hazel', cls: 'write_outside', summary: 'Write /tmp/x', expiresAt: new Date(Date.now() + 605000).toISOString() };
+  const d = desktop();
+  d.ctx.upsert(ev);
+  const card = d.doc.querySelector('.approval-card');
+  const later = card.querySelector('.approval-later');
+  assert.strictEqual(later.textContent, 'Decide later');
+  assert.deepStrictEqual(card.children.map((c) => c.className).slice(-3), ['approval-actions', 'approval-later-row', 'approval-folded'], 'under the three answers');
+  assert.deepStrictEqual(card.querySelector('.approval-actions').children.map((c) => c.className), ['deny', 'allow-1h', 'approve'], 'the three answers stay three');
+  assert.strictEqual(card.querySelector('.approval-folded').querySelector('span').textContent, 'Hazel needs your approval');
+  assert.strictEqual(card.querySelector('.approval-open').textContent, 'Open');
+  assert.ok(!card.classList.contains('folded'));
+  later.click();
+  assert.ok(card.classList.contains('folded'), 'folded');
+  assert.strictEqual(d.fetches.length, 0, 'never answers');
+  card.querySelector('.approval-open').click();
+  assert.ok(!card.classList.contains('folded'), 'Open reopens it');
+  assert.strictEqual(d.fetches.length, 0);
+  // the countdown and the expiry keep running while it is folded: nothing in the fold code stops the wait line's or the page's timers
+  const fold = app.slice(app.indexOf('"Decide later" never answers'), app.indexOf('const stack = approvalStack();'));
+  assert.ok(!/clearInterval|answerApproval|removeApproval|fetch/.test(fold), 'folding only toggles a class');
+  // CSS: folded hides everything but the one line; the quiet button is text-like
+  const css = read('index.html');
+  assert.match(css, /\.approval-card\.folded > :not\(\.approval-folded\) \{ display: none; \}/);
+  assert.match(css, /\.approval-card\.folded > \.approval-folded \{ display: flex; \}/);
+  assert.match(css, /\.approval-later \{ background: none; border: 0;/);
+  // the phone: Decide later stays what it was (hides the sheet), no desktop fold on the phone
+  assert.match(read('mobile.js'), /sheet\.querySelector\('\.later'\)\.addEventListener\('click', \(\) => \{ approvalsHidden = true; paintApprovals\(\); \}\);/);
+  assert.doesNotMatch(read('mobile.js'), /approval-folded/);
+});
+
+test('D-c: Stop all says what it means in the hub\'s words', () => {
+  const src = read('lib/settings-tool.js');
+  assert.ok(src.includes("meaning: 'Everything your agents are doing stops now: answers being written, background work and research. Nothing new starts until you press Resume.'"));
+  assert.ok(!src.includes('Every running turn, worker, job and research run stops'));
+});
+
+test('D-d: an approval card drops the separate "expires in" line on both pages and keeps only the expired state', () => {
+  for (const src of [app, mob]) {
+    assert.ok(!/expires in/.test(fnFrom(src, 'approvalCountdown')), 'no "expires in"');
+    assert.ok(!src.includes('`expires in '));
+    const body = fnFrom(src, 'approvalCountdown');
+    assert.match(body, /'expired: not done'/);
+  }
+  const run = (src) => { const ctx = vm.createContext({ Date, Number }); vm.runInContext(fnFrom(src, 'approvalCountdown') + '\nthis.f = approvalCountdown;', ctx); return ctx.f; };
+  for (const src of [app, mob]) {
+    const f = run(src);
+    assert.strictEqual(f(new Date(Date.now() + 600000).toISOString()), '', 'time left is the wait line\'s');
+    assert.strictEqual(f(new Date(Date.now() - 1000).toISOString()), 'expired: not done');
+    assert.strictEqual(f(undefined), '');
+  }
+  // the wait line of an approval: by the whole minute, rounded down, "in"; a question card keeps "within"
+  const T = Date.parse('2026-11-29T12:00:00.000Z');
+  const wait = (ms, extra) => CH.headerModel({ id: 'a', agent: 'hazel', cls: 'admin', expiresAt: new Date(T + ms).toISOString(), ...extra }, { approval: true, lookupAgent: lookup, now: T }).waitLine;
+  assert.strictEqual(wait(3599000), 'Hazel is waiting for your answer. If nobody answers in 59 minutes, it is denied.');
+  assert.strictEqual(wait(3540000), 'Hazel is waiting for your answer. If nobody answers in 59 minutes, it is denied.');
+  assert.strictEqual(wait(3539000), 'Hazel is waiting for your answer. If nobody answers in 58 minutes, it is denied.');
+  assert.strictEqual(wait(60000), 'Hazel is waiting for your answer. If nobody answers in 1 minute, it is denied.');
+  assert.strictEqual(wait(59000), 'Hazel is waiting for your answer. If nobody answers in less than a minute, it is denied.');
+  assert.strictEqual(wait(1000), 'Hazel is waiting for your answer. If nobody answers in less than a minute, it is denied.');
+});
+
+test('D-e: the one-hour button names its kind on both pages, from one table; the send title says outside this computer', () => {
+  const want = { write_outside: 'Approve writing outside its folders for 1 hour', send: 'Approve sending outside this computer for 1 hour', admin: 'Approve its admin actions for 1 hour', destroy: 'Approve deleting and overwriting for 1 hour', money: 'Approve payments for 1 hour', something_else: 'Approve this kind for 1 hour' };
+  for (const [cls, button] of Object.entries(want)) {
+    assert.strictEqual(CH.approvalKind(cls).button, button, cls);
+    const d = desktop();
+    d.ctx.upsert({ id: 'k-' + cls, agent: 'hazel', agentDisplay: 'Hazel', cls, summary: 's', expiresAt: new Date(Date.now() + 300000).toISOString() });
+    assert.strictEqual(d.doc.querySelector('.allow-1h').textContent, button, 'desktop ' + cls);
+    const p = phone();
+    const sheet = p.doc.body.appendChild(p.doc.createElement('dialog')); sheet.id = 'approval-sheet';
+    p.ctx.render(sheet, { id: 'k-' + cls, agent: 'hazel', cls, summary: 's', expiresAt: new Date(Date.now() + 300000).toISOString() }, 0);
+    assert.strictEqual(sheet.querySelector('.ok1h').textContent, button, 'phone ' + cls);
+  }
+  assert.strictEqual(CH.approvalKind('write_outside').label, 'write outside its folders');
+  assert.strictEqual(CH.approvalKind('send').label, 'send something outside this computer');
+  assert.strictEqual(CH.approvalKind('admin').label, "change your Maestro's data / another agent");
+  assert.strictEqual(CH.approvalKind('destroy').label, 'destructive action');
+  assert.strictEqual(CH.approvalKind('money').label, 'move money');
+  // the title (send)
+  const d = desktop();
+  d.ctx.upsert({ id: 's1', agent: 'hazel', agentDisplay: 'Hazel', cls: 'send', summary: 's', expiresAt: new Date(Date.now() + 300000).toISOString() });
+  assert.deepStrictEqual(texts(d.doc.querySelector('.approval-card'), '.cch-asking'), ['Hazel wants to send something outside this computer']);
+  // What is this? uses the same words
+  assert.strictEqual(CH.headerModel({ id: 'x', agent: 'hazel', cls: 'money' }, { approval: true }).more.undoLine, 'Approve once lets this one action run; it is not remembered. Approve payments for 1 hour also lets Hazel do this kind of action for the next hour.');
+  // a module card has no one-hour button; the toast stays
+  assert.match(read('mobile.js'), /toast\(decision === 'allow' \? \(remember === '1h' \? 'Approved for 1 hour' : 'Approved'\) : 'Denied'\)/);
+  assert.match(app, /'Approved for 1 hour'/);
+  // the button may wrap, never wider than the card (both pages)
+  assert.match(read('index.html'), /\.approval-actions \.allow-1h \{[^}]*max-width: 100%; white-space: normal; overflow-wrap: anywhere;/);
+  assert.match(read('mobile.html'), /#approval-sheet \.abtns \.ok1h \{[^}]*max-width: 100%; white-space: normal; overflow-wrap: anywhere;/);
 });
