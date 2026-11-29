@@ -1,5 +1,5 @@
 {
-  "version": "8aa191dc7eceb840943ad26ee7fcdfddbfc0aafd",
+  "version": "01fcc97093b51e2fd6ff6d428188b4da04a3a40c",
   "records": [
     {
       "id": "OPT-0001",
@@ -14594,7 +14594,7 @@
       "what": "Sets the order your Maestro tries its search services in. The first one that answers is used. Services without a key or address are skipped.",
       "when": "Change it to put a favorite service first, or to try the free one last.",
       "risk": "A paid service placed first is used for every search and may cost you money.",
-      "def": "Default: Brave, Perplexity, Serper, Tavily, SearXNG, then DuckDuckGo. We recommend keeping it.",
+      "def": "Default: Perplexity, Brave, Serper, Tavily, SearXNG, then DuckDuckGo. We recommend keeping it.",
       "restart": false,
       "danger": "care",
       "who": "admin",

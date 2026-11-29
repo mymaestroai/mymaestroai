@@ -72,7 +72,7 @@ test('keys and the SearXNG URL make backends configured; the order is the owner\
   assert.deepStrictEqual(ws.chain(), ['searxng', 'brave', 'perplexity', 'duckduckgo']);
   assert.strictEqual(ws.configured('serper'), false);
   assert.strictEqual(ws.configured('tavily'), false);
-  assert.deepStrictEqual(BACKENDS, ['brave', 'perplexity', 'serper', 'tavily', 'searxng', 'duckduckgo']);
+  assert.deepStrictEqual(BACKENDS, ['perplexity', 'brave', 'serper', 'tavily', 'searxng', 'duckduckgo'], 'Perplexity first by default');
   assert.deepStrictEqual(Object.keys(ws.ENV_KEYS), ['brave', 'serper', 'tavily'], 'the config route reads ENV_KEYS off the instance');
 });
 
@@ -138,12 +138,14 @@ test('a named backend goes first; an unknown or unconfigured name is noted and t
   assert.strictEqual(calls[0].init.headers.Authorization, 'Bearer p');
   const bad = await ws.search('q', { backend: 'bing' });
   assert.deepStrictEqual(bad.tried, [{ backend: 'bing', error: 'unknown backend' }]);
-  assert.strictEqual(bad.backend, 'brave', 'the chain answers');
+  assert.strictEqual(bad.backend, 'perplexity', 'the chain answers (Perplexity first by default)');
   const off = await ws.search('q', { backend: 'tavily' });
   assert.deepStrictEqual(off.tried, [{ backend: 'tavily', error: 'not configured on this hub' }]);
-  assert.strictEqual(off.backend, 'brave');
-  assert.match(ws.render(off), /via Brave Search API; tried first: tavily \(not configured on this hub\)/);
-  assert.deepStrictEqual(calls.map(c => c.host), ['api.perplexity.ai', 'api.search.brave.com', 'api.search.brave.com']);
+  assert.strictEqual(off.backend, 'perplexity');
+  assert.match(ws.render(off), /via Perplexity Search API; tried first: tavily \(not configured on this hub\)/);
+  const viaBrave = await ws.search('q', { backend: 'brave' });
+  assert.strictEqual(viaBrave.backend, 'brave', 'a named backend still goes first');
+  assert.deepStrictEqual(calls.map(c => c.host), ['api.perplexity.ai', 'api.perplexity.ai', 'api.perplexity.ai', 'api.search.brave.com']);
 });
 
 test('a worker that names Brave on an install without it still gets results', async () => {

@@ -245,7 +245,7 @@ test('every page with a typed-password field loads the helper and starts it once
 test('the phone service worker version moved (mobile.html and mobile.js changed); the shell list stays the page and its script', () => {
   const sw = read('sw.js');
   assert.match(sw, /const SHELL = \['\/mobile\.html', '\/mobile\.js'\];/, 'helper scripts are not precached (as with the /ui-*.js files)');
-  assert.match(sw, /const VERSION = 'hub-mobile-v152'/);
+  assert.match(sw, /const VERSION = 'hub-mobile-v153'/);
 });
 
 // The password-type inputs the source holds today: typed passwords (account, backup, restore, step-up, keystore
@@ -261,9 +261,10 @@ const TYPED = {
   'mobile.js': ['wl-pass', 'wl-pk-pass', 'sec-pw-current', 'sec-pw-new', 'sec-pw-new2', 'sec-2fa-password'],
 };
 const KEYS = {
-  'welcome.html': ['k-key'],
+  'welcome.html': ['k-key', 'sr-key', 'sr-key', 'sr-key', 'sr-key'],   // + the web search step's four key boxes (Perplexity, Brave, Serper, Tavily)
   'modules.html': ['sec-${esc(x.name)}'],   // a connector's secret values (service keys, tokens)
-  'app.js': ['st-key-${p.id}', 'st-ws-key-${id}', 'cx-secret-value'],
+  'app.js': ['st-key-${p.id}', 'st-ws-key-${id}', 'cx-secret-value', 'search-key' /* the web search card's key box in the lead's chat */],
+  'mobile.js': ['search-key' /* the web search card's key box in the lead's chat */],
   'comms-panel.js': ['comms-token'],
 };
 const passwordInputs = (file) => (read(file).match(/<input\b[^>]*\btype="password"[^>]*>/g) || []).map((tag) => {

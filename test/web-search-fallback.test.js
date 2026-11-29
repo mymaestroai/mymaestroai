@@ -100,8 +100,11 @@ test('render: through a real search with an injected fetch (DuckDuckGo page), th
   assert.match(ws.render(r), /via DuckDuckGo, the free no-key fallback: results are thin$/);
 });
 
-test('render: the no-results line is unchanged', () => {
-  assert.strictEqual(mk().render({ results: [], tried: [{ backend: 'duckduckgo', error: 'no results' }] }), '(no search results found — duckduckgo: no results)');
+test('render: the no-results line is unchanged when a search service is set up; with DuckDuckGo alone the fallback line comes first', () => {
+  const keyed = mk({ webSearch: { keys: { brave: 'test-key-0000000000' } } });
+  assert.strictEqual(keyed.render({ results: [], tried: [{ backend: 'brave', error: 'no results' }, { backend: 'duckduckgo', error: 'no results' }] }), '(no search results found — brave: no results; duckduckgo: no results)');
+  assert.strictEqual(mk().render({ results: [], tried: [{ backend: 'duckduckgo', error: 'no results' }] }),
+    'No search service is set up, so this used the free fallback (DuckDuckGo); results may be thin or missing.\n\n(no search results found — duckduckgo: no results)');
 });
 
 // ── readiness 'search' item ───────────────────────────────────────────────────────────────────────────────────────
