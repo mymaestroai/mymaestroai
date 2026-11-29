@@ -360,7 +360,7 @@ test('phone: the lead row gets the existing question marker while offerPending (
   assert.match(mjs, /const question = !done && !!\(s && \(s\.pendingQuestion \|\| \(s\.offerPending && isAdmin\(\)\)\)\);/);
   assert.match(mjs, /'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]\) \{/);
   assert.match(mjs, /next\.buildingTeamFor = null; next\.reviewingTeamFor = null; next\.settingUpTeams = null; \}/);
-  assert.match(mjs, /ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team'\) \{/, 'a set-up turn stays in the main view');
+  assert.match(mjs, /ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team'\)+ \{/, 'a set-up turn stays in the main view');   // ')+': the condition also folds a program's turn in Simple
 });
 test('phone: Teams list empty state has the lead named and a "Set up teams" button (admins); Setting up… while the turn runs; start POSTs and opens the lead\'s chat', async () => {
   const w = phone();

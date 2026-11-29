@@ -116,7 +116,7 @@ test('phone wiring: no Agent settings / Build team / Optimize team in the ⋮ me
   assert.match(mob, /navigate\('chat', d\.reviewer \|\| name\)/);
   assert.match(mob, /'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams'\]/);
   assert.match(mob, /next\.buildingTeamFor = null; next\.reviewingTeamFor = null;/);
-  assert.match(mob, /ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team'\) \{/);
+  assert.match(mob, /ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team'\)+ \{/);   // ')+': the condition also folds a program's turn in Simple
 });
 
 test('phone optimizeTeamStart: 202 navigates to the reviewer, an error toasts the server text', async () => {
