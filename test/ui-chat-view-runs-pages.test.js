@@ -172,7 +172,7 @@ test('desktop: a live hub-started turn makes a line at the end of the chat, and 
 
 test('desktop: onHubTurnStart counts the turn in a live line only in the main view and only when history did not already hold it', () => {
   const start = cutApp('async function onHubTurnStart(', 'function onHubTurnDelta(');
-  assert.match(start, /if \(hubMain && !dup\) soloRunLive\(chat, ev\.origin, ev\.startedAt, ev\.turnId\);/);
+  assert.match(start, /if \(hubMain && !dup && !\(simpleNow && foldIsTidyOrigin\(ev\.origin\)\)\) \{ if \(simpleNow\) runLater = \[ev\.origin, ev\.startedAt, ev\.turnId\]; else soloRunLive\(chat, ev\.origin, ev\.startedAt, ev\.turnId\); \}/);   // Simple: the memory tidy turn is never saved as history, so not counted live; the run line waits for the turn's end
   assert.match(start, /card\.wrap\.classList\.add\('chat-view-hidden'\)/, 'the card stays hidden as before');
   assert.match(start, /um\.hidden = true/);
 });

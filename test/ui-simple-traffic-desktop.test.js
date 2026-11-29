@@ -66,6 +66,7 @@ class El {
   addEventListener(t, f) { (this.handlers[t] = this.handlers[t] || []).push(f); }
   async click() { for (const h of this.handlers.click || []) await h(); }
   get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  querySelector(sel) { const m = /^:scope > \.(\S+)$/.exec(sel); return m ? this.children.find((c) => c.classList.contains(m[1])) || null : this.all(sel.replace(/^\./, ''))[0] || null; }
   get previousElementSibling() { const c = this.parentNode && this.parentNode.children; return c ? c[c.indexOf(this) - 1] || null : null; }
   all(cls) { const out = []; const walk = (e) => { for (const c of e.children) { if (c.classList.contains(cls)) out.push(c); walk(c); } }; walk(this); return out; }
   querySelectorAll(sel) { const m = /^:scope > \.(\S+)$/.exec(sel); if (m) return this.children.filter((c) => c.classList.contains(m[1])); return this.all(sel.replace(/^\./, '')); }
@@ -83,12 +84,12 @@ function runHarness(simple) {
   const fetched = []; const opened = { n: 0 }; const drawn = [];
   const chat = { id: 'c1', agent: 'scout', messages: [{ role: 'system' }] };
   chat.makeDraw = (list) => (i, o = {}) => { const m = new El('div'); m.className = `message ${list[i].role}`; m.textContent = list[i].content; ((o && o.into) || panel).appendChild(m); drawn.push(list[i].content); return `m${i}`; };
-  const f = new Function('document', 'chats', 'fetch', 'chatViewRunText', 'chatViewRunParts', 'chatViewRunUrl', 'chatViewRunKey', 'chatViewRunOpenKey', 'chatViewRunKindOf', 'chatViewRunAdd', 'autoGroupHistory', 'autoCardKind', 'msgTimeLines', 'simpleOn', 'soloViewToggle', 'openTasksPanel', 'autoTidyRun', 'foldRenderHistoryTidy',
+  const f = new Function('document', 'chats', 'fetch', 'chatViewRunText', 'chatViewRunParts', 'chatViewRunUrl', 'chatViewRunKey', 'chatViewRunOpenKey', 'chatViewRunKindOf', 'chatViewRunAdd', 'autoGroupHistory', 'autoCardKind', 'msgTimeLines', 'simpleOn', 'soloViewToggle', 'openTasksPanel', 'autoTidyRun', 'foldRenderHistoryTidy', 'chatViewTaskRunText', 'chatViewRunTarget', 'agentDisplayName',
     `${src}; return { soloRunLine, soloRunLive, soloRunTime };`)(
     { createElement: (t) => new El(t), getElementById: () => panel }, { c1: chat },
     async (url) => { fetched.push(url); return { ok: true, json: async () => ({ history: TURNS }) }; },
     V.chatViewRunText, V.chatViewRunParts, V.chatViewRunUrl, V.chatViewRunKey, V.chatViewRunOpenKey, V.chatViewRunKindOf, V.chatViewRunAdd, A.autoGroupHistory, A.autoCardKind, T.msgTimeLines,
-    () => simple, () => {}, () => { opened.n++; }, A.autoTidyRun || (() => null), () => {});
+    () => simple, () => {}, () => { opened.n++; }, A.autoTidyRun || (() => null), () => {}, V.chatViewTaskRunText, V.chatViewRunTarget, (n) => n);
   return { f, panel, chat, fetched, opened, drawn };
 }
 
@@ -151,28 +152,30 @@ function busyPage(simple, { status, run, helper = false }) {
   if (helper) agentStatus['w-1'] = { busy: true, worker: true, parent: 'forge', label: 'RULES coder', busySince: new Date(NOW - 9 * 60000).toISOString() };
   const steps = { forge: { calls: [{ key: 't1|c1', item: { kind: 'tool', tool: TOOL, summary: JSON_IN, status: 'running' } }], done: [] } };
   const FakeDate = { now: () => NOW, parse: Date.parse };
-  const body = `let busyCardTimer = null; const agentSteps = steps;\n${extract('simpleBusyLine')}\n${extract('agentDoingNow')}\n${extract('busyCardState')}\n${extract('busyCardRefresh')}\nreturn { busyCardRefresh };`;
-  const api = new Function('steps', 'document', 'agentStatus', 'busyRun', 'localBusy', 'localStorage', 'chatViewGet', 'chatViewBusyText', 'chatViewElapsed', 'autoScroll', 'setInterval', 'clearInterval', 'Date', 'agentDisplayName', 'busyOriginFetch', 'headerBusyPaint', 'chatViewWaiting', 'chatViewStep', 'chatViewStepsNewest', 'simpleOn', 'busyCardRefreshAll', 'bgPaintChat', body)(
-    steps, { getElementById: () => panel, createElement: () => el() }, agentStatus, Object.assign({}, run), new Map(), storage(null), V.chatViewGet, V.chatViewBusyText, V.chatViewElapsed, () => {}, () => 1, () => {}, FakeDate,
-    (n) => n.charAt(0).toUpperCase() + n.slice(1), () => {}, () => false, V.chatViewWaiting, V.chatViewStep, V.chatViewStepsNewest, () => simple, () => {}, () => {});
+  const body = `let busyCardTimer = null; const agentSteps = steps;\n${extract('simpleBusyLine')}\n${extract('simpleTaskIdOf')}\n${extract('simpleBusyCardFill')}\n${extract('simpleStopButton')}\n${extract('simpleStopSync')}\n${extract('agentDoingNow')}\n${extract('busyCardState')}\n${extract('busyCardRefresh')}\nreturn { busyCardRefresh };`;
+  const api = new Function('steps', 'document', 'agentStatus', 'busyRun', 'localBusy', 'localStorage', 'chatViewGet', 'chatViewBusyText', 'chatViewElapsed', 'autoScroll', 'setInterval', 'clearInterval', 'Date', 'agentDisplayName', 'busyOriginFetch', 'headerBusyPaint', 'chatViewWaiting', 'chatViewStep', 'chatViewStepsNewest', 'simpleOn', 'busyCardRefreshAll', 'bgPaintChat', 'chatViewTaskBusyText', 'openTasksPanel', 'simpleStopPress', body)(
+    steps, { getElementById: (id) => (String(id).startsWith('messages-') ? panel : null), createElement: (t) => new El(t) }, agentStatus, Object.assign({}, run), new Map(), storage(null), V.chatViewGet, V.chatViewBusyText, V.chatViewElapsed, () => {}, () => 1, () => {}, FakeDate,
+    (n) => n.charAt(0).toUpperCase() + n.slice(1), () => {}, () => false, V.chatViewWaiting, V.chatViewStep, V.chatViewStepsNewest, () => simple, () => {}, () => {}, V.chatViewTaskBusyText, () => {}, () => {});
   const chat = { id: 'c1', agent: 'forge' };
   api.busyCardRefresh(chat);
-  const card = panel.children.find(c => c.className === 'chat-busy-card');
-  return card ? card.textContent : null;
+  const card = panel.children.find(c => c.className.split(' ').includes('chat-busy-card'));
+  if (!card) return null;
+  const words = card.querySelector(':scope > .simple-busy-words');
+  return simple && words ? words.textContent : card.textContent;   // Simple: the words, then a Stop button at the end of the line
 }
 const HANDOFF_RUN = { forge: { turnId: 't1', origin: { kind: 'hand_off', from: 'maestro', label: 'Hand-off from maestro: topic' }, since: NOW - 36 * 60000, own: false } };
 
 test('the busy card in Simple: the words and how long, never the tool name or its JSON; normal mode unchanged', () => {
   const st = { forge: { busy: true, busySince: new Date(NOW - 36 * 60000).toISOString(), activity: 'hand-off' } };
   const simple = busyPage(true, { status: st, run: HANDOFF_RUN });
-  assert.strictEqual(simple, 'Working on a task from Maestro · 36 min');
+  assert.strictEqual(simple, 'Working on “topic” for Maestro · 36 min', 'Simple names the task');
   const normal = busyPage(false, { status: st, run: HANDOFF_RUN });
   assert.ok(normal.startsWith('⏳ Working on a task from Maestro · 36 min · '), normal);
   assert.ok(normal.includes('helpers') || normal.includes('spawn') || normal.length > '⏳ Working on a task from Maestro · 36 min · '.length, 'normal mode keeps its step detail');
   assert.strictEqual(normal, `⏳ Working on a task from Maestro · 36 min · ${V.chatViewStep(HANDOFF_STEP)}`);
   // waiting on a helper: Simple keeps only those words
   const sw = busyPage(true, { status: st, run: HANDOFF_RUN, helper: true });
-  assert.strictEqual(sw, 'Working on a task from Maestro · 36 min · waiting on 1 helper (RULES coder, 9 min)');
+  assert.strictEqual(sw, 'Working on “topic” for Maestro · 36 min · waiting on 1 helper (RULES coder, 9 min)');
   const nw = busyPage(false, { status: st, run: HANDOFF_RUN, helper: true });
   assert.strictEqual(nw, '⏳ Working on a task from Maestro · 36 min · waiting on 1 helper (RULES coder, 9 min)');
   // the page opened mid-turn (no turn_start): the status feed's words
@@ -224,7 +227,7 @@ function boxWorld(now) {
   room.appendChild(host); els['msg-1'] = host;
   const clock = { t: now };
   const timers = { set: 0, cleared: 0 };
-  const ctx = vm.createContext({ window: { hubSimple }, document: doc, simpleOn: () => true, chats: { c1: { reattach: { since: new Date(now - 36 * 60000).toISOString() } } }, chatViewElapsed: V.chatViewElapsed, Date: { now: () => clock.t, parse: Date.parse },
+  const ctx = vm.createContext({ window: { hubSimple }, document: doc, simpleOn: () => true, simpleStopSync: () => {}, simpleStopButton: () => ({}), chats: { c1: { reattach: { since: new Date(now - 36 * 60000).toISOString() } } }, chatViewElapsed: V.chatViewElapsed, Date: { now: () => clock.t, parse: Date.parse },
     setInterval: () => { timers.set++; return 7; }, clearInterval: () => { timers.cleared++; } });
   const boxSrc = cut('    // The working box:', '    // The reasoning level in the composer');
   vm.runInContext(boxSrc + '\nthis.__api = { simpleThinkPaint, simpleConsultNote, simpleWorkingText, simpleThinkTick, simpleLines };', ctx);

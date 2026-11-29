@@ -215,8 +215,8 @@ test('phone: catch-up -> for_owner -> catch-up -> first answer text: the reply s
 function phoneBusy({ simple = true, noted, busy = true }) {
   const src = cutFrom(mobile, 'function busyCardInfo(agent) {', '// A hub-started turn kept out of sight');
   const turnSrc = cutFrom(mobile, 'const turnOrigins = {};', '// What the busy card says for this agent');
-  const full = new Function('chatViewIsHubOrigin', 'chatViewAnswersPerson', 'viewNow', 'ownTurnFor', 'live', 'openTurns', 'chatViewBusyText', 'displayName', 'simpleOn',
-    `${turnSrc}; ${src}; return { noteTurnOrigin, busyCardInfo };`)(V.chatViewIsHubOrigin, V.chatViewAnswersPerson, () => 'main', () => false, { forge: { busy, activity: 'replying to you', busySince: '2026-11-29T12:00:00Z' } }, {}, V.chatViewBusyText, (n) => n, () => simple);
+  const full = new Function('chatViewIsHubOrigin', 'chatViewAnswersPerson', 'viewNow', 'ownTurnFor', 'live', 'openTurns', 'chatViewBusyText', 'displayName', 'simpleOn', 'chatViewTaskBusyText',
+    `${turnSrc}; ${src}; return { noteTurnOrigin, busyCardInfo };`)(V.chatViewIsHubOrigin, V.chatViewAnswersPerson, () => 'main', () => false, { forge: { busy, activity: 'replying to you', busySince: '2026-11-29T12:00:00Z' } }, {}, V.chatViewBusyText, (n) => n, () => simple, V.chatViewTaskBusyText);
   full.noteTurnOrigin('forge', 'P1', noted.origin || { kind: 'user' }, '2026-11-29T12:00:00Z', noted.by);
   return full;
 }
@@ -231,8 +231,9 @@ test('phone busyCardInfo: Simple draws the busy card for a folded program turn, 
   assert.strictEqual(phoneBusy({ noted: {} }).busyCardInfo('forge'), null);
   // Advanced: a program turn is still shown live (no card)
   assert.strictEqual(phoneBusy({ simple: false, noted: { by: 'program' } }).busyCardInfo('forge'), null);
-  // a hub-origin turn: its own words, unchanged
-  assert.strictEqual(phoneBusy({ noted: { origin: { kind: 'schedule', label: 'Nightly' }, by: 'program' } }).busyCardInfo('forge').text, 'Working on a scheduled task: Nightly');
+  // a hub-origin turn: Simple names the task (the easel spec); Advanced keeps its own words
+  assert.strictEqual(phoneBusy({ noted: { origin: { kind: 'schedule', label: 'Nightly' }, by: 'program' } }).busyCardInfo('forge').text, 'Working on “Nightly”');
+  assert.strictEqual(phoneBusy({ simple: false, noted: { origin: { kind: 'schedule', label: 'Nightly' }, by: 'program' } }).busyCardInfo('forge').text, 'Working on a scheduled task: Nightly');
 });
 
 // ── desktop: onHubTurnStart ──
@@ -251,7 +252,7 @@ async function deskStart({ by, simple = true, view = 'main', fold = false, origi
   });
   vm.runInContext(`${extractApp('onHubTurnStart')}\nthis.f = onHubTurnStart;`, ctx);
   await ctx.f({ turnId: 'P1', agent: 'forge', origin, ...(by ? { by } : {}), message: 'Summarize today\'s sales', startedAt: '2026-11-29T12:00:00Z' });
-  return { bubbles, notices, cards, runs, chat, attrs, busyRun, hubTurnCards: ctx.hubTurnCards };
+  return { bubbles, notices, cards, runs, chat, attrs, busyRun, hubTurnCards: ctx.hubTurnCards, hubTurns: ctx.hubTurns };
 }
 
 test('desktop onHubTurnStart: Simple folds an origin-less program turn (by: program) into a hidden "Message from a program" card, counted in the run line; no notice', async () => {
@@ -261,7 +262,8 @@ test('desktop onHubTurnStart: Simple folds an origin-less program turn (by: prog
     assert.ok(r.cards[0].cls.includes('chat-view-hidden'), 'hidden');
     assert.strictEqual(r.cards[0].opts.kind, 'notice');
     assert.strictEqual(r.cards[0].opts.label, 'Message from a program');
-    assert.deepStrictEqual(r.runs, ['P1'], 'the quiet run line counts it');
+    assert.deepStrictEqual(r.runs, [], 'Simple: no run line while the turn runs (the working line is the one line)');
+    assert.strictEqual(JSON.stringify(r.hubTurns.P1.runLater), JSON.stringify([{ kind: 'user' }, '2026-11-29T12:00:00Z', 'P1']), 'the quiet run line counts it once the turn ends');
     assert.deepStrictEqual(r.notices, [], 'no "sent from another device"');
     assert.ok(r.chat.messages.every(m => m.hidden === true), 'its messages are kept out of the saved chat view');
     assert.deepStrictEqual(r.attrs.at(-2).slice(1), ['-data-own'], 'a program\'s prompt is not stamped as the person\'s');

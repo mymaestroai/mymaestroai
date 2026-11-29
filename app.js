@@ -168,6 +168,85 @@
       const w = typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '';
       return [words || 'Working', chatViewElapsed(sinceMs, nowMs), w].filter(Boolean).join(' · ');
     }
+    // The task a working line names, for Tasks to open at: a hand-off id the turn's origin carries, or null.
+    function simpleTaskIdOf(origin) {
+      const o = origin && typeof origin === 'object' ? origin : null;
+      const v = o ? o.handOffId || o.handOff : null;
+      return typeof v === 'string' && v ? v : null;
+    }
+    // Simple's busy card: the words (pressing them opens Tasks at the task) and a red Stop at the line's end.
+    function simpleBusyCardFill(el, chat, text, origin) {
+      let words = el.querySelector(':scope > .simple-busy-words');
+      if (!words) { el.textContent = ''; words = document.createElement('span'); words.className = 'simple-busy-words'; el.appendChild(words); }
+      if (words.textContent !== text) words.textContent = text;
+      el._taskOrigin = origin || null;
+      if (!el._simplePress) {
+        el._simplePress = true;
+        el.classList.add('simple-task-press');
+        const go = () => { if (typeof openTasksPanel === 'function') openTasksPanel(simpleTaskIdOf(el._taskOrigin)); };
+        words.tabIndex = 0; words.setAttribute('role', 'button'); words.title = 'See this work in Tasks';
+        el.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.simple-stop')) go(); });
+        words.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+      }
+      if (!el.querySelector(':scope > .simple-stop')) el.appendChild(simpleStopButton(chat.id));
+    }
+    function simpleStopButton(chatId) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'simple-stop'; b.textContent = 'Stop';
+      b.addEventListener('click', (e) => { e.stopPropagation(); simpleStopPress(chatId); });
+      return b;
+    }
+    // The separate Stop at the top of the chat steps aside while a working line carries its own.
+    function simpleStopSync(chatId) {
+      if (!simpleOn()) return;
+      const btn = document.getElementById(`cancel-${chatId}`);
+      if (!btn) return;
+      const root = document.getElementById(`messages-${chatId}`);
+      btn.classList.toggle('simple-stop-moved', !!(root && root.querySelector('.chat-busy-card .simple-stop, .simple-think .simple-stop')));
+    }
+    // A hub turn (hand-off, consultation, schedule, job notice: the page is not streaming it and it is not the person's own) is
+    // stopped only after the question; the person's own turn stops at once. Both are cancelRequest: POST /api/chat/stop { agent }.
+    function simpleStopTurn(chat) {
+      const run = chat && !chat.controller && chat.agent ? busyRun[chat.agent] : null;
+      if (!run || run.own) return null;
+      const t = run.prog ? '' : chatViewRunKindOf(run.origin).title;
+      return { title: t || '' };
+    }
+    async function simpleStopPress(chatId) {
+      const chat = chats[chatId];
+      if (!chat) return;
+      const hub = simpleStopTurn(chat);
+      if (hub) {
+        const yes = await simpleStopAsk(hub.title ? `Stop “${hub.title}”?` : 'Stop this task?');
+        if (!yes || !chats[chatId]) return;   // Keep working, Escape, or the chat closed meanwhile
+      }
+      cancelRequest(chatId);
+    }
+    // In-page question (no window.confirm): "Keep working" first (focused, Escape), then a red "Stop". Resolves true for Stop.
+    function simpleStopAsk(words) {
+      return new Promise((resolve) => {
+        const ov = document.createElement('div');
+        ov.className = 'simple-stop-ask';
+        const box = document.createElement('div');
+        box.className = 'ssa-box'; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
+        const q = document.createElement('p');
+        q.className = 'ssa-q'; q.id = 'simple-stop-ask-q'; q.textContent = words;
+        box.setAttribute('aria-labelledby', q.id);
+        const row = document.createElement('div');
+        row.className = 'ssa-actions';
+        const keep = document.createElement('button'); keep.type = 'button'; keep.className = 'ssa-keep'; keep.textContent = 'Keep working';
+        const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'ssa-stop'; stop.textContent = 'Stop';
+        row.append(keep, stop); box.append(q, row); ov.appendChild(box); document.body.appendChild(ov);
+        let over = false;
+        const done = (yes) => { if (over) return; over = true; dialogGuard.closed(ov); ov.remove(); resolve(yes); };
+        // the page's dialog guard: Escape (= Keep working), Tab kept inside, and the focus back where it was when it closes
+        dialogGuard.open(ov, { close: () => done(false) });
+        keep.addEventListener('click', () => done(false));
+        stop.addEventListener('click', () => done(true));
+        ov.addEventListener('click', (e) => { if (e.target === ov) done(false); });
+        keep.focus();
+      });
+    }
 
     // The working box: "Working…" (with how long, once a minute) above the reply, never the agent's raw reasoning; one per chat.
     // Two separate states feed it: the turn's reasoning (only before the first reply text of that reply, never again for it; it
@@ -185,6 +264,8 @@
         box = document.createElement('div');
         box.className = 'simple-think';
         box.innerHTML = '<div class="st-head"><span class="st-dot"></span><span class="st-word">Working…</span></div><div class="st-body"></div><div class="st-consult"></div>';
+        const hd = box.querySelector ? box.querySelector('.st-head') : null;
+        if (hd) hd.appendChild(simpleStopButton(String(root.id || '').replace(/^messages-/, '')));   // the working line's own Stop (the person's turn: at once)
         if (before && before.parentNode) before.parentNode.insertBefore(box, before); else root.appendChild(box);
       }
       return box;
@@ -195,7 +276,11 @@
       if (!Number.isFinite(s) || !(nowMs - s >= 60000)) return 'Working…';
       return `Working… ${chatViewElapsed(s, nowMs)}`;
     }
-    function simpleThinkDrop(root) { if (root) root.querySelectorAll('.simple-think').forEach(b => b.remove()); }
+    function simpleThinkDrop(root) {
+      if (!root) return;
+      root.querySelectorAll('.simple-think').forEach(b => b.remove());
+      simpleStopSync(String(root.id || '').replace(/^messages-/, ''));   // its Stop goes with it: the top Stop is back unless the busy card has one
+    }
     function simpleConsultText(chatId) {   // the most recent active consult; "… and N more" when several run
       const m = simpleConsults.get(chatId);
       if (!m || !m.size) return '';
@@ -216,6 +301,7 @@
       const head = simpleWorkingText(since, Date.now());
       if (word && word.textContent !== head) word.textContent = head;
       box.querySelector('.st-consult').textContent = consult;
+      simpleStopSync(chatId);
       if (since !== undefined && !simpleThinkTimer && typeof setInterval === 'function') simpleThinkTimer = setInterval(simpleThinkTick, 60000);
     }
     function simpleThinkTick() {   // once a minute: the head's elapsed time; the timer stops when no box is up
@@ -2909,15 +2995,19 @@
       window.addEventListener('resize', size);   // a narrower window or a wider sidebar: dock or lie over again
       tasksDockWatch = { mo, ro, size };
     }
-    function openTasksPanel() {
+    // focus: a hand-off id (Simple's run line and working line): the panel opens at that task, or moves to it when it is already open.
+    function openTasksPanel(focus) {
       if (typeof TasksView === 'undefined') return;
+      const focusId = typeof focus === 'string' && focus ? focus : null;
+      const openNow = document.getElementById('tasks-panel');
+      if (focusId && openNow && openNow.isConnected && typeof TasksView.focus === 'function') { TasksView.focus(focusId); return; }
       const overlay = gsModal('<div id="tasks-panel"></div>', { dock: true, title: 'Tasks' });
       const box = overlay.querySelector('#tasks-panel');
       // the panel bar already says Tasks: the view leaves its own heading out; the signed-in person's id (or 'owner' with no accounts) keys which sections they keep open on this device
       const viewer = () => { const u = window.hubMe && window.hubMe.user; return u && u.id && String(u.id) !== 'legacy' ? String(u.id) : 'owner'; };
       // "Answer →", "Open chat →" and "Open chat with …" open that agent's chat beside the panel; "All scheduled tasks →" opens the scheduler
       const openChat = (name) => { const a = AGENTS.find((x) => x.name === name); if (a) startSoloChat(name, a.model || ''); };
-      if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel(), restart: () => restartHub(), isAdmin: () => isHubAdmin() });
+      if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel(), restart: () => restartHub(), isAdmin: () => isHubAdmin(), ...(focusId ? { focus: focusId } : {}) });
       tasksDock(overlay);
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
       overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
@@ -11810,16 +11900,24 @@
       wrap.append(head, body);
       host.appendChild(wrap);
       const words = () => {
-        const p = chatViewRunParts(wrap._run, soloRunTime); kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : '';
-        const all = chatViewRunText(wrap._run, soloRunTime);
-        if (simple) { head.title = 'See this work in Tasks'; head.setAttribute('aria-label', `${all}. See this work in Tasks`); }
-        else head.title = all;
+        const p = chatViewRunParts(wrap._run, soloRunTime);
+        if (simple) {
+          // Simple names the task: '“Weekly household plan” for Beacon · 11:58–11:59 AM' (chatViewTaskRunText); nothing to name: no line
+          const named = chatViewTaskRunText(wrap._run, agentDisplayName, '');
+          wrap.hidden = named == null;
+          kindsEl.textContent = named || ''; whenEl.textContent = named && p.when ? ` · ${p.when}` : '';
+          const all = chatViewTaskRunText(wrap._run, agentDisplayName, p.when) || '';
+          head.title = 'See this work in Tasks'; head.setAttribute('aria-label', `${all}. See this work in Tasks`);
+          return;
+        }
+        kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : '';
+        head.title = chatViewRunText(wrap._run, soloRunTime);
       };
       if (simple) {   // no fetch, no inline turns: the line counts the work and opens Tasks
         st.open = false; st.ui = { words, setOpen: () => {}, fill: () => {} };
         words();
         wrap._runReset = () => { st.gen = (st.gen || 0) + 1; st.entries = null; st.more = false; st.partial = false; words(); };
-        head.addEventListener('click', () => { if (typeof openTasksPanel === 'function') openTasksPanel(); });
+        head.addEventListener('click', () => { if (typeof openTasksPanel === 'function') openTasksPanel(chatViewRunTarget(wrap._run)); });   // at the run's first hand-off, when it has one
         return wrap;
       }
       const setOpen = (on) => { st.open = on; head.setAttribute('aria-expanded', on ? 'true' : 'false'); body.hidden = !on; chev.textContent = on ? '▾' : '▸'; };
@@ -11895,22 +11993,24 @@
     }
     // A hub-started turn begins while the chat is open in the main view: its card stays hidden as ever, and the run line
     // at the end of the chat counts it (a new line, or the last line grown by one turn).
-    function soloRunLive(chat, origin, startedAt, turnId) {
+    function soloRunLive(chat, origin, startedAt, turnId, endedAt) {
       const panel = document.getElementById(`messages-${chat.id}`);
       if (!panel) return null;
       const ts = Number.isFinite(Date.parse(startedAt)) ? new Date(startedAt).toISOString() : new Date().toISOString();
       const k = chatViewRunKindOf(origin);
+      const widen = (r) => { const e = Date.parse(endedAt); if (Number.isFinite(e) && (!r.last_ts || e > Date.parse(r.last_ts))) r.last_ts = new Date(e).toISOString(); return r; };   // Simple draws at the turn's end
       let last = panel.lastElementChild;
       while (last && (last.classList.contains('chat-view-hidden') || last.classList.contains('chat-busy-card'))) last = last.previousElementSibling;
       if (last && last.classList.contains('run-wrap') && last._run) {
-        const grown = { ...last._run, live: true, kinds: last._run.kinds.map(x => ({ ...x })) };   // the page's saved list keeps its own copy
-        chatViewRunAdd(grown, k.kind, k.from, ts, turnId);   // the line keeps its FIRST turn id
-        last._run = grown;
+        const grown = { ...last._run, live: true, kinds: last._run.kinds.map(x => ({ ...x, ...(x.titles ? { titles: [...x.titles] } : {}), ...(x.handOffs ? { handOffs: [...x.handOffs] } : {}) })) };   // the page's saved list keeps its own copy
+        chatViewRunAdd(grown, k.kind, k.from, ts, turnId, k);   // the line keeps its FIRST turn id; k carries the title and hand-off id (Simple names the task)
+        last._run = widen(grown);
         last._runReset();   // the turns fetched before no longer match: closed, fetched again when opened
         return last;
       }
       const run = { role: 'hidden_run', ts, last_ts: ts, turns: 0, kinds: [], content: '', live: true };
-      chatViewRunAdd(run, k.kind, k.from, ts, turnId);
+      chatViewRunAdd(run, k.kind, k.from, ts, turnId, k);
+      widen(run);
       if (chat.runs) delete chat.runs[chatViewRunKey(run)];
       return soloRunLine(chat.id, run, panel);
     }
@@ -12029,7 +12129,7 @@
       let run = busyRun[chat.agent];
       const stNow = agentStatus[chat.agent];
       if (run && !(stNow && stNow.busy)) { delete busyRun[chat.agent]; run = null; }   // a turn_end was missed: the card must not stay
-      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.prog ? null : run.origin, null, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: run.since }; }
+      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.prog ? null : run.origin, null, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: run.since, origin: run.prog ? null : run.origin }; }
       const st = agentStatus[chat.agent];   // the page opened mid-turn: the status feed's words
       if (!st || !st.busy || st.pendingQuestion || localBusy.has(chat.agent)) return null;
       if (st.activity === 'replying to you') return null;
@@ -12116,16 +12216,20 @@
       if (!panel) return header;
       let el = panel.querySelector(':scope > .chat-busy-card');
       const st = busyCardState(chat);
-      if (!st) { if (el) el.remove(); return header; }
+      if (!st) { if (el) el.remove(); if (typeof simpleOn === 'function' && simpleOn()) simpleStopSync(chat.id); return header; }
       // Simple: one plain line, the words, how long and whom it waits on; never the step's tool name or input
-      const text = typeof simpleOn === 'function' && simpleOn() ? simpleBusyLine(st.text, st.since, Date.now(), st.waiting)
+      const simple = typeof simpleOn === 'function' && simpleOn();
+      // Simple names the task when the turn has a title: 'Working on “Weekly household plan” for Beacon · 12 min' (else today's words)
+      const text = simple ? simpleBusyLine(chatViewTaskBusyText(st.origin, agentDisplayName) || st.text, st.since, Date.now(), st.waiting)
         : `⏳ ${st.text} · ${chatViewElapsed(st.since, Date.now())}${st.detail ? ' · ' + st.detail : ''}`;
       const fresh = !el;
       if (!el) { el = document.createElement('div'); el.className = 'chat-busy-card'; el.setAttribute('role', 'status'); }
-      if (el.textContent !== text) el.textContent = text;
+      if (simple) simpleBusyCardFill(el, chat, text, st.origin);
+      else if (el.textContent !== text) el.textContent = text;
       if (typeof qomDecorate === 'function') qomDecorate(el, chat.agent);   // Answer me now while one of the person's messages waits for this agent
       if (panel.lastElementChild !== el) panel.appendChild(el);
       if (fresh) autoScroll(panel);
+      if (simple) simpleStopSync(chat.id);
       return keep(true);
     }
     function busyCardRefreshAll() {
@@ -13687,6 +13791,7 @@
     // the same "✓ Memory tidied" the live banner turns into (settleCompactionNotice).
     function foldRenderHistoryTidy(draw, t, parent) {
       for (const k of t.indexes) draw(k, { notice: false, show: false });
+      if (typeof simpleOn === 'function' && simpleOn()) return null;   // Simple: no "✓ Memory tidied" line (the "Tidying its memory" state shows only while it runs)
       const line = document.createElement('div');
       line.className = 'system-notice notice-complete';
       line.textContent = t.text;
@@ -13783,6 +13888,7 @@
       const dup = typeof ev.message === 'string' && !!last && last.role === 'user' && foldSamePrompt(last.content, ev.message);
       // An automatic turn (consultation, scheduled task, hub notice) draws into a closed card that updates as it runs.
       let card = null;
+      let runLater = null;   // Simple: the run line waits for the turn's end (the working line is the one line while it runs)
       let retiredReattach = false;   // a re-attach of this turn was followed before turn_start came; its bubble gave way to the card
       // Main view: a hub-started turn is still followed (its card), but hidden unless its reply is marked for the owner.
       // (Build Team, Set up teams and Optimize team are the exception: the person pressed them, so their card and reply stay in view.)
@@ -13814,8 +13920,10 @@
           // A memory tidying reads as the start banner, then "✓ Memory tidied" (as after a reload): its prompt and reply stay out of sight.
           foldHideTidy(card, info);
           chat.lastAutoCard = null;
-          if (hubMain && !dup) soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId);   // the quiet line at the end of the chat counts it
-          else if (progTurn && !dup) soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId);
+          // Simple: the memory tidying / context compression turn is never saved as a history row, so it is not counted either (a live run reads as after a reload)
+          const simpleNow = typeof simpleOn === 'function' && simpleOn();
+          if (hubMain && !dup && !(simpleNow && foldIsTidyOrigin(ev.origin))) { if (simpleNow) runLater = [ev.origin, ev.startedAt, ev.turnId]; else soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId); }   // the quiet line at the end of the chat counts it
+          else if (progTurn && !dup) runLater = [ev.origin, ev.startedAt, ev.turnId];   // progTurn is Simple only
           // The card now shows this turn live: the waiting bubble of a re-attach would be a second copy of the reply.
           if (raSame) {
             const ra = chat.reattach;
@@ -13851,7 +13959,7 @@
       if (answersHide) { /* the person's own turn's reply: no hub notice */ } else if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
       const msgId = appendMessage(chat.id, 'assistant', '…', card && card.body);
       try { window.FeatureCard && FeatureCard.messageArrived(document.getElementById(`messages-${chat.id}`)); } catch { /* cosmetic */ }   // a live hub-started turn's reply bubble just landed
-      hubTurns[ev.turnId] = { chatId: chat.id, msgId, text: '', startedAt: Date.parse(ev.startedAt), card, prompt: ev.message };
+      hubTurns[ev.turnId] = { chatId: chat.id, msgId, text: '', startedAt: Date.parse(ev.startedAt), card, prompt: ev.message, runLater };
       if (card) {
         card.msgId = msgId;
         hubTurnCards[ev.turnId] = card;
@@ -14298,6 +14406,10 @@
       }
       if (!chats[t.chatId]) return;
       const chat = chats[t.chatId];
+      // Simple: the turn is over, so its run line is drawn now, its time range running to the turn's end (as a reload shows it)
+      if (t.runLater && typeof simpleOn === 'function' && simpleOn() && chatViewGet(localStorage) === 'main') {
+        try { soloRunLive(chat, t.runLater[0], t.runLater[1], t.runLater[2], ev.endedAt || new Date().toISOString()); } catch { /* the reload draws it */ }
+      }
       const reply = ev.reply || (ev.ok ? '(no reply)' : `⚠ turn failed: ${ev.error || 'unknown error'}`);
       const el = document.getElementById(t.msgId);
       clearLiveActivity(t.msgId);
@@ -14389,6 +14501,12 @@
       if (!chat) return;
       if (ev.busy) settleCompactionNotice(chat, `⏸ memory tidying postponed: ${ev.error || 'the agent stayed busy'}`, 'working');   // not a failure: it runs again after a later turn
       else if (ev.ok === false || ev.error) settleCompactionNotice(chat, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`, 'failed');
+      else if (typeof simpleOn === 'function' && simpleOn()) {   // Simple: the start banner goes and no "✓ Memory tidied" takes its place
+        const box = document.getElementById(`messages-${chat.id}`);
+        if (box) for (const el of Array.from(box.querySelectorAll('[data-compaction="run"]'))) el.remove();
+        if (chat.compactionNotice && chat.compactionNotice.isConnected) chat.compactionNotice.remove();
+        chat.compactionNotice = null; chat.compactionDone = null;
+      }
       else settleCompactionNotice(chat, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied', 'complete');
       if (!ev.busy && ev.ok !== false && !ev.error) compactionDrawHeld(chat);
       compactionRefresh(chat.id);

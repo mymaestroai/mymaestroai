@@ -79,12 +79,12 @@ function runHarness({ simple }) {
   const box = new El('div');
   const urls = [], nav = [], drawn = [];
   const turns = [{ ts: RUN.ts, role: 'user', content: '[Consultation from agent "Beacon"] raw question', origin: { kind: 'consultation', from: 'Beacon' } }, { ts: RUN.ts, role: 'assistant', content: 'raw answer' }];
-  const f = new Function('document', 'chatEl', 'api', 'chatViewRunText', 'chatViewRunParts', 'chatViewRunUrl', 'chatViewRunKey', 'chatViewRunOpenKey', 'chatViewRunKindOf', 'chatViewRunAdd', 'autoGroupHistory', 'autoCardKind', 'msgTimeLines', 'simpleOn', 'timeLabel', 'renderEntryImpl', 'busyCard', 'toggleAgentWork', 'navigate', 'autoTidyRun',
+  const f = new Function('document', 'chatEl', 'api', 'chatViewRunText', 'chatViewRunParts', 'chatViewRunUrl', 'chatViewRunKey', 'chatViewRunOpenKey', 'chatViewRunKindOf', 'chatViewRunAdd', 'autoGroupHistory', 'autoCardKind', 'msgTimeLines', 'simpleOn', 'timeLabel', 'renderEntryImpl', 'busyCard', 'toggleAgentWork', 'navigate', 'autoTidyRun', 'openTasksAt', 'chatViewTaskRunText', 'chatViewRunTarget', 'displayName',
     `let current = 'scout', lastHistoryCard = null, chatHistory = []; const busyCardEl = busyCard; function renderEntry(m, t) { renderEntryImpl(m, t, bubbleHost()); }
      ${src}; return { renderRunLine };`)(
     { createElement: (t) => new El(t) }, () => box, async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => ({ history: turns }) }; },
     V.chatViewRunText, V.chatViewRunParts, V.chatViewRunUrl, V.chatViewRunKey, V.chatViewRunOpenKey, V.chatViewRunKindOf, V.chatViewRunAdd, A.autoGroupHistory, A.autoCardKind, T.msgTimeLines, () => simple, () => 't',
-    (m, t, host) => { drawn.push(m); const e = new El('div'); e.className = `msg ${m.role}`; e.textContent = m.content; host.appendChild(e); }, null, () => {}, (name) => nav.push(name), () => null);
+    (m, t, host) => { drawn.push(m); const e = new El('div'); e.className = `msg ${m.role}`; e.textContent = m.content; host.appendChild(e); }, null, () => {}, (name) => nav.push(name), () => null, (id) => nav.push('tasks'), V.chatViewTaskRunText, V.chatViewRunTarget, (n) => n);
   return { f, box, urls, nav, drawn };
 }
 
@@ -95,7 +95,7 @@ test('run line in Simple: the same words, labelled "See this work in Tasks"; a p
   assert.strictEqual(line.tag, 'button');
   assert.strictEqual(line.getAttribute('aria-label'), 'See this work in Tasks');
   assert.strictEqual(line.getAttribute('aria-expanded'), null, 'nothing unfolds here');
-  assert.strictEqual(line.children[0].hidden, true, 'no ▸ chevron');
+  assert.strictEqual(line.children[0].textContent, '›', 'the desktop\'s › sign, not the ▸ chevron');
   assert.strictEqual(line.children[1].textContent + line.children[2].textContent, '4 consultations from Beacon' + line.children[2].textContent);
   await line.click();
   assert.deepStrictEqual(s.nav, ['tasks']);
@@ -129,7 +129,8 @@ function mkBox() {
 }
 function mkEl() {
   const cl = new Set();
-  return { parentNode: null, attrs: {}, classList: { add: (c) => cl.add(c), remove: (c) => cl.delete(c), contains: (c) => cl.has(c) }, className: '', textContent: '', setAttribute(k, v) { this.attrs[k] = v; },
+  return { parentNode: null, attrs: {}, children: [], handlers: {}, classList: { add: (c) => cl.add(c), remove: (c) => cl.delete(c), contains: (c) => cl.has(c) }, className: '', textContent: '', setAttribute(k, v) { this.attrs[k] = v; },
+    append(...n) { for (const x of n) { x.parentNode = this; this.children.push(x); } }, addEventListener(t, f) { (this.handlers[t] = this.handlers[t] || []).push(f); },
     remove() { if (this.parentNode) { const c = this.parentNode.children; c.splice(c.indexOf(this), 1); this.parentNode = null; } },
     get nextElementSibling() { const c = this.parentNode && this.parentNode.children; return c ? c[c.indexOf(this) + 1] || null : null; } };
 }
@@ -138,14 +139,15 @@ function busyText({ simple, live, origin, steps, waiting }) {
   const box = mkBox();
   const now = Date.parse('2026-11-29T12:36:30Z');
   const turnSteps = { forge: steps || V.chatViewStepsNew() };
-  const mod = new Function('viewNow', 'ownTurnFor', 'live', 'turnOrigins', 'openTurns', 'chatViewBusyText', 'chatViewElapsed', 'displayName', 'chatEl', 'scrollChat', 'document', 'setInterval', 'clearInterval', 'MutationObserver', 'Date', 'chatViewWaiting', 'chatViewStep', 'turnSteps', 'chatViewStepsNewest', 'simpleOn',
+  const tasksOpened = [];
+  const mod = new Function('chatViewTaskBusyText', 'openTasksAt', 'busyStopPress', 'viewNow', 'ownTurnFor', 'live', 'turnOrigins', 'openTurns', 'chatViewBusyText', 'chatViewElapsed', 'displayName', 'chatEl', 'scrollChat', 'document', 'setInterval', 'clearInterval', 'MutationObserver', 'Date', 'chatViewWaiting', 'chatViewStep', 'turnSteps', 'chatViewStepsNewest', 'simpleOn',
     `let screen = 'chat', current = 'forge'; ${src}; return { paintBusyCard };`)(
-    () => 'main', () => false, live, { forge: { turnId: 'T1', origin, hub: true, since: Date.parse('2026-11-29T12:00:00Z') } }, { forge: ['T1'] }, V.chatViewBusyText, V.chatViewElapsed,
+    V.chatViewTaskBusyText, (id) => tasksOpened.push(id), () => {}, () => 'main', () => false, live, { forge: { turnId: 'T1', origin, hub: true, since: Date.parse('2026-11-29T12:00:00Z') } }, { forge: ['T1'] }, V.chatViewBusyText, V.chatViewElapsed,
     (n) => ({ maestro: 'Maestro', forge: 'Forge' })[n] || '', () => box, () => {}, { createElement: () => mkEl() }, () => 1, () => {}, undefined, { now: () => now, parse: Date.parse },
     waiting || V.chatViewWaiting, V.chatViewStep, turnSteps, V.chatViewStepsNewest, () => simple);
   mod.paintBusyCard();
   const c = box.children.filter(x => x.className === 'chat-busy-card');
-  return c.length ? c[0].textContent : null;
+  return c.length ? (c[0].children.length ? c[0].children[0].textContent : c[0].textContent) : null;   // Simple: the words are the first button
 }
 
 test('busy card in Simple: the words and the time, plus only who it waits on; never a tool name, its input or JSON', () => {
@@ -154,14 +156,14 @@ test('busy card in Simple: the words and the time, plus only who it waits on; ne
   V.chatViewStepsOn(steps, 'T1', { kind: 'tool', status: 'running', tool: 'Bash', summary: '{"command":"git status --short"}', callId: 'c1' });
   const live = { forge: { busy: true, busySince: '2026-11-29T12:00:00Z', activity: 'hand-off from maestro' } };
   const simpleText = busyText({ simple: true, live, origin, steps });
-  assert.strictEqual(simpleText, 'Working on a task from Maestro · 36 min');
+  assert.strictEqual(simpleText, 'Working on “Fix the composer” for Maestro · 36 min');   // the task is named (the easel spec)
   assert.ok(!/Bash|command|\{|running/.test(simpleText));
   // normal mode, the same inputs: unchanged (the step with its summary, the ⏳)
   assert.strictEqual(busyText({ simple: false, live, origin, steps }), '⏳ Working on a task from Maestro · 36 min · running a command: {"command":"git status --short"}');
   // a helper runs: Simple adds the plain "waiting on" words (and still no tool)
   const withHelper = { ...live, 'w-1': { busy: true, busySince: '2026-11-29T12:30:00Z', worker: true, parent: 'forge', label: 'part2 phone page' } };
   const t2 = busyText({ simple: true, live: withHelper, origin, steps });
-  assert.strictEqual(t2, `Working on a task from Maestro · 36 min · ${V.chatViewWaiting('forge', withHelper, Date.parse('2026-11-29T12:36:30Z'), (n) => ({ maestro: 'Maestro', forge: 'Forge' })[n] || '')}`);
+  assert.strictEqual(t2, `Working on “Fix the composer” for Maestro · 36 min · ${V.chatViewWaiting('forge', withHelper, Date.parse('2026-11-29T12:36:30Z'), (n) => ({ maestro: 'Maestro', forge: 'Forge' })[n] || '')}`);
   assert.match(t2, /waiting on 1 helper \(part2 phone page, 6 min\)/);
   assert.ok(!/Bash|\{/.test(t2));
   // the Simple CSS draws it as a quiet line
@@ -304,7 +306,8 @@ test('a live hub turn start in Simple adds no user bubble (the brief), counts it
   const s = turnHarness({ simple: true });
   s.f.onTurnStart(BRIEF);
   assert.deepStrictEqual(s.userBubbles, [], 'the hand-off brief is never the person\'s bubble');
-  assert.deepStrictEqual(s.runLives, ['T1'], 'the quiet run line counts it');
+  assert.deepStrictEqual(s.runLives, ['T1'], 'the quiet run line counts it (the page\'s runLive draws nothing in Simple until the turn has ended)');
+  assert.strictEqual(s.hubTurns.T1.runEv, BRIEF, 'the end draws it');
   assert.ok(s.hubTurns.T1.hiddenEls.length >= 1 && s.hubTurns.T1.hiddenEls.every(e => e.classList.contains('chat-view-hidden')), 'the reply is followed out of sight');
   // the person's own message from another device still shows as theirs
   const own = turnHarness({ simple: true });
@@ -392,8 +395,8 @@ test('the same words as the desktop: "Working… 5 min" (no " · "), and the bus
   // the busy card with a chatViewWaiting that gives something else: left out, as on the desktop; "waiting on …" stays
   const origin = { kind: 'hand_off', from: 'maestro', label: 'Hand-off from maestro: Fix it' };
   const live = { forge: { busy: true, busySince: '2026-11-29T12:00:00Z', activity: 'hand-off from maestro' } };
-  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'running Bash: {"command":"ls"}' }), 'Working on a task from Maestro · 36 min');
-  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'waiting on Beacon (2 min)' }), 'Working on a task from Maestro · 36 min · waiting on Beacon (2 min)');
+  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'running Bash: {"command":"ls"}' }), 'Working on “Fix it” for Maestro · 36 min');
+  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'waiting on Beacon (2 min)' }), 'Working on “Fix it” for Maestro · 36 min · waiting on Beacon (2 min)');
 });
 
 // ── 8. review r2: the hub's by:'person' mark on history entries; the re-attach and the restart delivery; the Agent work view ──

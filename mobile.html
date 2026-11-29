@@ -1584,13 +1584,17 @@ html.mm-simple .msg.assistant pre code { background: none; }
 html.mm-simple .msg.simple-auto { align-self: center; max-width: 100%; padding: 0; background: none; color: var(--text-tertiary); font-size: 14px; }
 html.mm-simple .note { color: var(--text-tertiary); font-size: 14px; }
 html.mm-simple .note.simple-auto-line { margin: -10px 0; }
-html.mm-simple .run-line { color: var(--text-tertiary); font-size: 12.5px; }
+html.mm-simple .run-line { color: var(--text-tertiary); font-size: 12.5px; min-height: 44px; }   /* a tap target of at least 44 px; its '›' sign shows, as on the desktop */
 html.mm-simple .run-body { border-left-color: var(--border); }
 /* The running-turn status line ("Agent: running ...") and the orange interjection look are Advanced only: an interjection is an ordinary user bubble */
 html.mm-simple .reattach, html.mm-simple .ij-seg .note.interject { display: none !important; }
 html.mm-simple .ij-seg { margin: 14px 0 14px auto; padding: 12px 18px; width: fit-content; max-width: 86%; border: 0; border-radius: 22px 22px 6px 22px; background: var(--sp-bubble); color: var(--text); font-size: 18px; line-height: 1.55; }
 html.mm-simple .note.interject { color: var(--text-tertiary); font-size: 13px; font-style: normal; }
 html.mm-simple .chat-busy-card { align-self: center; color: var(--text-tertiary); font-size: 14px; background: none; border: 0; }
+/* The working line: its words (a button: Tasks at the task) and a red "Stop" at its end, at least 44 px tall (the red of the Working on panel's Stop) */
+html.mm-simple .chat-busy-card:has(.chat-busy-stop) { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; }
+html.mm-simple .chat-busy-words { min-width: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; text-align: center; overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+html.mm-simple .chat-busy-stop { flex: none; min-height: 44px; min-width: 44px; padding: 0 16px; font: inherit; font-size: 14px; border-radius: 22px; cursor: pointer; background: transparent; color: var(--pill-failed); border: 1px solid var(--pill-failed); }
 
 /* Empty chat: greeting and big stacked starter buttons */
 html.mm-simple .simple-empty { display: flex; flex-direction: column; align-items: center; margin: auto 0; padding: 8px 0 24px; text-align: center; }
@@ -1773,7 +1777,8 @@ html.mm-simple #simple-side { display: none; }
   html.mm-simple .ssd-me .st-avatar { width: 36px; height: 36px; font-size: 15px; }
   html.mm-simple .ssd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
   html.mm-simple #simple-top { justify-content: flex-end; }
-  html.mm-simple #simple-top .st-pill, html.mm-simple #simple-top .st-mark, html.mm-simple #simple-top .st-avatar { display: none; }
+  html.mm-simple #simple-top .st-mark, html.mm-simple #simple-top .st-avatar { display: none; }
+  html.mm-simple #simple-top .st-pill { order: 6; flex: 1 1 100%; width: 100%; }
   html.mm-simple #simple-effort-sheet { max-width: 736px; }
   html.mm-simple #approval-sheet { left: 268px; }
   html.mm-simple #toast { left: calc(50% + 130px); }
