@@ -410,6 +410,7 @@ test('S7: carry-on for the agent\'s own ask_user and the research offer; the hub
   assert.ok(cardReason.ON_NO_ANSWER.includes('carry-on'));
   assert.deepEqual(cardReason.ON_NO_ANSWER.slice(0, 2), ['nothing', 'quick-research']);
   assert.ok(cardReason.ON_NO_ANSWER.includes('research-limit'));
+  assert.ok(cardReason.ON_NO_ANSWER.includes('research-count'), 'review r1: an unreadable research count has its own word');
 
   const res = fakeRes();
   const server = await buildHubMcpServer('hazel', res, sdkStub, {});
@@ -437,7 +438,7 @@ test('S7: carry-on for the agent\'s own ask_user and the research offer; the hub
   await p3;
 
   // the research offer: carry-on unless the auto run is on; approvals stay 'denied'; quick-research is unchanged
-  assert.match(src, /onNoAnswer: auto \? \(cardBlock \? 'research-limit' : 'quick-research'\) : 'carry-on'/);
+  assert.match(src, /onNoAnswer: auto \? \(cardBlock === 'count' \? 'research-count' : cardBlock \? 'research-limit' : 'quick-research'\) : 'carry-on'/);
   assert.match(src, /const own = \(\) => \(\{ \.\.\.agentAskArgs\(args\), onNoAnswer: 'carry-on' \}\);/);
   assert.doesNotMatch(src, /onNoAnswer: 'carry-on'[^\n]*kind: 'change_setting'/);
   assert.match(fs.readFileSync(path.join(inst.lib, 'approvals.js'), 'utf8'), /onNoAnswer: 'denied'|'denied'/);

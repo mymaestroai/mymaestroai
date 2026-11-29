@@ -1392,8 +1392,9 @@ test('T3: an Always offer, the choice and level unchanged: the run starts; a tho
 });
 
 // ── E (design fixes): the card says what happens if nobody answers; the push title; the done event carries the wait ──
-const NOBODY = / No answer in ([^:]+): a quick run starts\.$/;
-test('E7: with the change on and a wait above 0 the card ends with "No answer in {N}: a quick run starts."', async () => {
+// changed on purpose (review r1): the hub starts the run itself and checks the limit again then, so the card names that one way a start can still be refused
+const NOBODY = / No answer in ([^:]+): a quick run starts, unless today's research limit fills up first\.$/;
+test('E7: with the change on and a wait above 0 the card ends with "No answer in {N}: a quick run starts, unless the research limit fills up first."', async () => {
   for (const [secs, words] of [[undefined, '2 minutes'], [30, '30 seconds'], [60, '1 minute'], [600, '10 minutes']]) {
     const L = load({ askAnswer: 'No', settings: secs === undefined ? {} : { researchOfferWaitSeconds: secs } });
     L.turn('sam-agent');
@@ -1414,7 +1415,7 @@ test('E7: not added when the change is off; no card at all when the wait is 0', 
   await zero.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
   assert.equal(zero.asked.length, 0);
   // cardFor itself: the sentence only for a wait above 0
-  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 90 }).question, / No answer in 90 seconds: a quick run starts\.$/);
+  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 90 }).question, / No answer in 90 seconds: a quick run starts, unless today's research limit fills up first\.$/);
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?' }).question, /No answer in/);
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 0 }).question, /No answer in/);
 });
@@ -1456,7 +1457,7 @@ test('H1: silence with the limit left: the hub starts the quick run (startedBy n
   const L = load({ askAnswer: 'TIMEOUT' });
   L.turn('sam-agent');
   assert.equal(await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: ['plan one', 'plan two', 'plan three'] }), STARTED_2M);
-  assert.match(L.asked[0].card.question, / No answer in 2 minutes: a quick run starts\.$/);
+  assert.match(L.asked[0].card.question, / No answer in 2 minutes: a quick run starts, unless today's research limit fills up first\.$/);
   assert.equal(L.asked[0].card.onNoAnswer, 'quick-research');
   assert.equal(L.started.length, 1);
   const s = L.started[0];
@@ -1502,12 +1503,13 @@ test('H2: limit used up when the card is built: the card says nothing starts, on
   assert.equal(L.ctx.capsToday().today.install, 1, 'nothing more counted');
   assert.match(await startQ(L), /^Ask first/);
 });
-test('H2: the count unreadable when the card is built: "could not be read", onNoAnswer research-limit, nothing starts', async () => {
+test('H2: the count unreadable when the card is built: "could not be read", onNoAnswer research-count, nothing starts', async () => {
   const L = load({ askAnswer: 'TIMEOUT', runnerExtra: { agentStartsToday: () => { throw new Error('damaged'); } } });
   L.turn('sam-agent');
   const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
   assert.match(L.asked[0].card.question, / No answer in 2 minutes: nothing starts, because today's research count could not be read\.$/);
-  assert.equal(L.asked[0].card.onNoAnswer, 'research-limit');
+  // changed on purpose (review r1): an unreadable count has its own no-answer word, so the waiting line does not say the limit is used up
+  assert.equal(L.asked[0].card.onNoAnswer, 'research-count');
   assert.match(out, /^Nobody answered within 2 minutes and today's research count could not be read, so no run was started: answer normally/);
   assert.equal(L.started.length, 0);
 });
@@ -1516,7 +1518,7 @@ test('H3: limit left at card time but used up at silence: no run, "No answer cam
   L = load({ askAnswer: () => { L.store.countAgentStart('sam-agent'); return 'TIMEOUT'; }, settings: { researchAgentCaps: { perAgent: 1, install: 10 } } });
   L.turn('sam-agent');
   const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
-  assert.match(L.asked[0].card.question, / a quick run starts\.$/, 'the limit was left when the card was built');
+  assert.match(L.asked[0].card.question, / a quick run starts, unless today's research limit fills up first\.$/, 'the limit was left when the card was built');
   assert.equal(out, 'No answer came within 2 minutes, but no run was started: ' + CAP_TEXT);
   assert.equal(L.started.length, 0);
   assert.equal(L.ctx.capsToday().today.install, 1, 'nothing counted by the hub');

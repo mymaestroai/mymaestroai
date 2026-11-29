@@ -464,8 +464,9 @@ test('levels: a tool call with always_level changes nothing, on any turn; only t
   assert.equal(L.prefs.choiceOf('u_sam'), 'always');
 });
 
+// changed on purpose (commit 85dff56d): the guidance now tells the agent to pass sub_questions with offer
 test('levels: the guidance mentions the recommendation; the route has GET alwaysLevel and POST alwaysLevel', () => {
-  assert.match(load().ctx.guidance('sam-agent', 0), /you may recommend quick or thorough; the person chooses\. Start the level they chose\./);
+  assert.match(load().ctx.guidance('sam-agent', 0), /you may recommend quick or thorough; the person chooses\. When you offer, also pass sub_questions, your plan of 2 to 8: if nobody answers the card in time, the hub starts a quick run itself with them \(and tells you\)\. Start the level they chose\./);
   const server = fs.readFileSync(path.join(REAL, 'server.js'), 'utf8');
   assert.match(server, /alwaysLevel: prefs\.alwaysLevelOf\(key\)/);
   assert.match(server, /prefs\.setAlwaysLevel\(key, body\.alwaysLevel\)/);
