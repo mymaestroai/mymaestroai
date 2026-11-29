@@ -9084,7 +9084,7 @@ function paintReasoning(holder) {
   const open = !box.classList.contains('closed');
   box.querySelector('.rsn-head').setAttribute('aria-expanded', String(open));
   box.querySelector('.rsn-chev').textContent = open ? '▾' : '▸';
-  box.querySelector('.rsn-count').textContent = `· ${rsnCount(r)}${r.live ? ' · thinking…' : ''}`;
+  box.querySelector('.rsn-count').textContent = `\u200b·\u00a0${rsnCount(r).replace(/ /g, '\u00a0')}${r.live ? '\u200b ·\u00a0thinking…' : ''}`;   // each part whole or not at all (.rsn-count in mobile.html)
   const body = box.querySelector('.rsn-body');
   if (body.dataset.v !== String(r.v)) {
     body.dataset.v = String(r.v);

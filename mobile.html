@@ -591,15 +591,19 @@
     .rsn-newest:focus-visible, .rsn-sheet-newest:focus-visible { outline: 2px solid var(--reasoning); outline-offset: 2px; }
     .rsn-newest[hidden], .rsn-sheet-newest[hidden], .rsn.closed .rsn-newest { display: none; }
     .rsn:not(.live) { border-left-color: var(--rsn-border-3); background: var(--rsn-bg-2); }
-    .rsn-head { display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 2px 2px 2px 10px; font-size: 12px; user-select: none; -webkit-user-select: none; cursor: pointer; }
+    .rsn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 36px; padding: 2px 2px 2px 8px; font-size: 12px; user-select: none; -webkit-user-select: none; cursor: pointer; }
     .rsn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--reasoning); opacity: .45; flex-shrink: 0; }
     .rsn.live .rsn-dot, .rsn-sheet.live .rsn-dot { opacity: 1; animation: rsn-pulse 1.4s ease-in-out infinite; }
     @keyframes rsn-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-    .rsn-label { color: var(--reasoning); font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
-    .rsn-count { color: var(--text-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rsn-label { color: var(--reasoning); font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; flex-shrink: 0; }
+    /* The count gives way first: one line tall, and its "N words" never breaks (mobile.js writes it with no-break spaces after a zero-width
+       break), so when it does not fit it drops whole onto the hidden second line instead of being cut; "thinking…" goes before it. */
+    .rsn-count { color: var(--text-dim); flex: 1 1 0; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: normal; word-break: normal; height: 1.4em; line-height: 1.4em; }
     .rsn-full { margin-left: auto; flex-shrink: 0; width: 36px; height: 32px; border-radius: 8px; color: var(--text-dim); font-size: 16px; display: flex; align-items: center; justify-content: center; }
     .rsn-full:active { background: var(--rsn-full-bg); }
     .rsn-chev { flex-shrink: 0; width: 22px; text-align: center; color: var(--text-dim); }
+    .rsn-head .rsn-full { width: 32px; }   /* with Narrate in the header the row still fits a 320 px screen */
+    .rsn-head .rsn-chev { width: 16px; }
     .rsn-body { padding: 0 10px 6px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; font: 12px/1.5 var(--font-mono-sys); color: var(--text-dim); white-space: pre-wrap; word-break: break-word; }
     .rsn-grip { height: 20px; touch-action: none; display: flex; align-items: center; justify-content: center; border-top: 1px solid var(--rsn-grip-border); }
     .rsn-grip::after { content: ''; width: 44px; height: 4px; border-radius: 2px; background: var(--rsn-grip-bg); }
@@ -721,8 +725,8 @@
        full-screen sheet's header and Simple's thinking box; the speed row under the header while it speaks; the note when voice is not ready.
        Every button is at least 32px tall for a finger. */
     .rs-narrate {
-      margin-left: auto; flex-shrink: 0; min-height: 32px; box-sizing: border-box; background: none; border: 1px solid var(--border-strong); border-radius: 8px;
-      color: var(--text-dim); font: inherit; font-size: 12px; letter-spacing: .02em; line-height: 1.3; padding: 4px 10px; cursor: pointer;
+      margin-left: auto; flex-shrink: 0; min-height: 36px; box-sizing: border-box; background: none; border: 1px solid var(--border-strong); border-radius: 8px;
+      color: var(--text-dim); font: inherit; font-size: 12px; letter-spacing: .02em; line-height: 1.3; padding: 4px 7px; cursor: pointer; white-space: nowrap;
     }
     .rs-narrate + .rsn-full, .rs-narrate + .rsn-sheet-close { margin-left: 0; }
     .rs-narrate:active { background: var(--rsn-full-bg); }

@@ -23,9 +23,9 @@ test('mobile.html loads the shared module before mobile.js', () => {
   if (mobile >= 0) assert.ok(m < mobile);
 });
 
-test('mobile.html styles the buttons for a finger (32px) with the phone variables', () => {
+test('mobile.html styles the buttons for a finger (the Narrate button 36px, the others 32px) with the phone variables', () => {
   for (const sel of ['.rs-narrate', '.rs-narrate-rate', '.rs-narrate-go', '.rs-narrate-speed', '.rs-narrate-note']) assert.ok(new RegExp(sel.replace('.', '\\.') + '[ ,{]').test(html), sel);
-  assert.match(html, /\.rs-narrate \{[^}]*min-height: 32px/);
+  assert.match(html, /\.rs-narrate \{[^}]*min-height: 36px/);
   assert.match(html, /\.rs-narrate-rate \{[^}]*min-height: 32px/);
   assert.match(html, /\.rs-narrate \+ \.rsn-full, \.rs-narrate \+ \.rsn-sheet-close \{ margin-left: 0; \}/);
 });
@@ -81,4 +81,23 @@ test('the narrator is made lazily with the desktop deps and words', () => {
   assert.match(js, /Voice is not ready yet, so the reasoning cannot be read aloud\./);
   assert.match(js, /label: 'Open Voice settings'/);
   assert.match(js, /storage: localStorage, tabStorage: tab, who: /);
+});
+
+test('phone reasoning header: the label never wraps or shrinks, the count gives way whole, Narrate keeps its words and a 36px tap height', () => {
+  const fs = require('fs'), path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'mobile.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
+  const rule = (sel) => { const m = html.match(new RegExp('\\n\\s*' + sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{([^}]*)\\}')); assert.ok(m, sel); return m[1]; };
+  const label = rule('.rsn-label');
+  assert.match(label, /white-space: nowrap/); assert.match(label, /flex-shrink: 0/);
+  const count = rule('.rsn-count');
+  assert.match(count, /flex: 1 1 0/); assert.match(count, /min-width: 0/); assert.match(count, /overflow: hidden/); assert.match(count, /height: 1\.4em/);
+  assert.doesNotMatch(count, /text-overflow: ellipsis/, 'never cut mid-word');
+  assert.match(rule('.rsn-head'), /flex-wrap: wrap/, 'buttons may go to a second line, never the label');
+  const btn = rule('.rs-narrate');
+  assert.match(btn, /min-height: 36px/); assert.match(btn, /white-space: nowrap/); assert.match(btn, /flex-shrink: 0/);
+  // "N words" is one unbreakable piece after a zero-width break; "thinking…" is a separate piece after it
+  assert.match(js, /textContent = `\\u200b·\\u00a0\$\{rsnCount\(r\)\.replace\(\/ \/g, '\\u00a0'\)\}\$\{r\.live \? '\\u200b ·\\u00a0thinking…' : ''\}`;/);
+  const RN = require('../lib/ui-reason-narrate');
+  assert.equal(RN.LABEL_OFF, 'Narrate'); assert.equal(RN.LABEL_ON, 'Stop narrating');
 });
