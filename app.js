@@ -4491,8 +4491,11 @@
           <span class="st-hint" id="st-chatgpt-state" style="margin:0;flex:1">Checking…</span>
           <button class="st-test-btn" id="st-chatgpt-check">Check</button>
         </div>
-        <div class="st-hint">Uses your paid ChatGPT plan through OpenAI's Codex. To connect it, run <code>mymaestro connect chatgpt</code> in a terminal on this computer, then press Check.</div>`;
+        <div class="st-hint">Uses your paid ChatGPT plan through OpenAI's Codex. To connect it, run <code>mymaestro connect chatgpt</code> in a terminal on this computer, then press Check.</div>
+        <div class="st-hint" id="st-chatgpt-term"></div>`;
       setTimeout(loadChatGPTRow, 0);
+      // MaestroOS: "Open a terminal" under the hint, shown only when its browser allows one (lib/ui-claude-signin.js)
+      setTimeout(() => { const t = document.getElementById('st-chatgpt-term'); const b = t && typeof ClaudeSignin !== 'undefined' && ClaudeSignin.terminalButton ? ClaudeSignin.terminalButton('st-test-btn') : null; if (b) t.appendChild(b); }, 0);
       html += `</div>`;
 
       // OpenRouter (lib/openrouter): which of its models the pickers offer, and the privacy switch.

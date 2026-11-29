@@ -71,6 +71,7 @@
   .so-code { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .so-code input { flex: 1; min-width: 160px; }
   .so-usercode { font-family: ui-monospace, Menlo, monospace; font-size: 26px; font-weight: 700; letter-spacing: 3px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); }
   .so-hand { margin-top: 14px; font-size: 13px; color: var(--text-dim); } .so-hand summary { cursor: pointer; }
+  .so-term { margin-top: 10px; } .so-term[hidden], .so-termline[hidden] { display: none; } .so-termline { margin-top: 6px; }
   .so-flow [hidden] { display: none; }
   .body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }
   ol.so-steps { margin: 8px 0 8px 22px; padding: 0; font-size: 15px; } ol.so-steps li { margin: 8px 0; }
@@ -297,6 +298,7 @@
             <div class="row"><button class="secondary" id="c-retry" type="button" hidden>Try again</button><button class="link" id="c-cancel" type="button">Cancel</button></div>
           </div>
           <details class="so-hand"><summary>For experts: use a terminal</summary>
+            <div class="so-term" hidden><button class="secondary so-termbtn" type="button">Open a terminal</button><p class="hint so-termline" hidden>A terminal opened over this screen. Type exit or press Alt+Home to come back.</p></div>
             <ol class="how">
               <li>Install Claude Code on this computer:
                 <div class="cmd"><code>curl -fsSL https://claude.ai/install.sh | bash</code><button class="secondary" data-copy="curl -fsSL https://claude.ai/install.sh | bash">Copy</button></div></li>
@@ -344,6 +346,7 @@
             <div class="row"><button class="secondary" id="g-retry" type="button" hidden>Try again</button><button class="link" id="g-cancel" type="button">Cancel</button></div>
           </div>
           <details class="so-hand"><summary>For experts: use a terminal</summary>
+            <div class="so-term" hidden><button class="secondary so-termbtn" type="button">Open a terminal</button><p class="hint so-termline" hidden>A terminal opened over this screen. Type exit or press Alt+Home to come back.</p></div>
             <ol class="how">
               <li>Open a <b>new</b> terminal window on this computer and run:
                 <div class="cmd"><code>mymaestro connect chatgpt</code><button class="secondary" data-copy="mymaestro connect chatgpt">Copy</button></div></li>
@@ -1059,6 +1062,21 @@
     document.querySelectorAll('.so-kiosk').forEach((el) => { el.hidden = false; });
     $('resume').textContent = 'If this page ever disappears, press Back to My Maestro.';
   }
+  // MaestroOS: when its browser allows a terminal on this screen it sets data-maestroos-terminal="1" on <html> (possibly after this
+  // script ran, so it is watched). The expert sections then show "Open a terminal"; the kiosk opens it on the event (no request here).
+  function maestroosTerminal() {
+    const root = document.documentElement;
+    const allowed = () => root.getAttribute('data-maestroos-terminal') === '1';
+    const paint = () => { const on = allowed(); document.querySelectorAll('.so-term').forEach((el) => { el.hidden = !on; }); };
+    document.querySelectorAll('.so-termbtn').forEach((b) => b.addEventListener('click', () => {
+      if (!allowed()) return;
+      document.dispatchEvent(new CustomEvent('maestroos-open-terminal'));
+      const line = b.parentNode.querySelector('.so-termline'); if (line) line.hidden = false;
+    }));
+    paint();
+    if (typeof MutationObserver === 'function') new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-maestroos-terminal'] });
+  }
+  maestroosTerminal();
   // Coming back to this page with a card open re-checks by itself, except while that card's own sign-in is still running (it finishes on its own).
   const cardOpen = (id) => $('s-ai').classList.contains('on') && $(id).classList.contains('open');
   const checkForOpenCard = () => cardOpen('o-claude') && $('c-flow').hidden ? claudeCheck : cardOpen('o-chatgpt') && $('g-flow').hidden ? chatgptCheck : null;
