@@ -656,3 +656,11 @@ test('proof: a resume made in a report turn (no person of its own) and the origi
   assert.equal(items[0].resumed, 1);
   assert.equal(items[0].id, 'ho-0000e001');
 });
+
+test('proof: a stored decision that names no message still links "Go to the question" (to the lead\'s chat), never "Open the chat"', () => {
+  const r = build(ADMIN, deps({ projects: () => [proj(PJ, { state: 'waiting_you', decision: { text: 'Restart to load it?', ref: null, at: NOW - MIN }, person: { key: 'owner', words: 'x', at: NOW - HOUR, ref: null } })] }));
+  const p = P(r, PJ);
+  assert.equal(p.state, 'waiting_you');
+  assert.equal(p.link.kind, 'question');
+  assert.equal(p.link.agent, 'lead');
+});
