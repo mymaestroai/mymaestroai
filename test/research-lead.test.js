@@ -1431,7 +1431,9 @@ test('r4 gate: off at a ceiling; later drafts are never gated', async () => {
   assert.strictEqual((await L.runLead(q)).state.draftVersion, 1);
 });
 
-test('r4 cite: a draft citing a never opened and an opened-unread source is refused naming both; an edit adding such a tag too; read sources pass', async () => {
+// research-unreadable r2 (keep a refused draft): a draft that fails only the citation rule is now SAVED but not accepted (it was refused
+// with nothing stored); the assertions below changed on purpose from "refused: the draft cites sources..." to "saved but NOT accepted".
+test('r4 cite: a draft citing a never opened and an opened-unread source is saved but not accepted, naming both; an edit adding such a tag too; read sources pass', async () => {
   const e = env({
     reviewers: [],
     lead: [
@@ -1444,12 +1446,13 @@ test('r4 cite: a draft citing a never opened and an opened-unread source is refu
   });
   const o = e.opts(); o.settings.leadSteps = 4;
   const res = await L.runLead(o);
-  assert.ok(e.prompts[2].includes('refused: the draft cites sources that were never read: S2 (opened, never read), S3 (not opened), S9 (no such source). Read them, or move them to plain mention without a tag; works you have not read belong only in the "Also found" list the run adds.'));
-  assert.ok(e.prompts[3].includes('draft v1 stored'));
-  assert.ok(e.prompts[4].includes('refused: the draft cites sources that were never read: S2 (opened, never read).'));
-  assert.ok(e.prompts[4].includes('draft v2 stored; 1 of 1 replacements applied'));
-  assert.strictEqual(res.state.draftVersion, 2, 'nothing was stored for the refused ones');
-  assert.ok(fs.readFileSync(path.join(e.dir, 'drafts', 'v2.md'), 'utf8').startsWith('The first claim [S1].'));
+  assert.ok(e.prompts[2].includes('draft v1 saved but NOT accepted: it cites sources that were never read: S2 (opened, never read), S3 (not opened), S9 (no such source). Do not send the draft again.'));
+  assert.strictEqual(fs.readFileSync(path.join(e.dir, 'drafts', 'v1.md'), 'utf8'), 'First claim [S1]. Second claim [S2]. Third claim [S3]. Fourth [S9].', 'kept as sent');
+  assert.ok(e.prompts[3].includes('draft v2 stored'));
+  assert.ok(e.prompts[4].includes('draft v3 saved but NOT accepted: it cites sources that were never read: S2 (opened, never read).'));
+  assert.ok(/draft v4 saved but NOT accepted: it cites sources that were never read: S2 \(opened, never read\)\.[^\n]* 1 of 1 replacements applied/.test(e.prompts[4]));
+  assert.strictEqual(res.state.draftVersion, 4, 'every one was stored');
+  assert.ok(fs.readFileSync(path.join(e.dir, 'drafts', 'v4.md'), 'utf8').startsWith('The first claim [S1].'));
 });
 
 test('r4 cite: at a ceiling the bad tags are stripped and the draft is stored, saying which were removed', async () => {
@@ -1754,10 +1757,12 @@ test('r5 required: a read item cannot be waived; a waived item that is read coun
   const p = e.prompts[3];
   assert.ok(e.prompts[2].includes('F1 | read as S1 |'));
   assert.match(p, /refused: already read: F1 \(read as S1\)/);
-  assert.match(p, /refused: the draft cites sources that were never read: S2 \(waived\)/);
-  assert.ok(p.includes('draft v1 stored; 12 characters') && /refused: the draft cites sources that were never read: S2 \(waived\)[^]*refused: the draft cites sources that were never read: S2 \(waived\)/.test(p), 'the write and the edit are both refused');
-  // F2 is read after its waiver: it counts as read and its tag is allowed
+  // research-unreadable r2: changed on purpose from "refused" (nothing stored) to "saved but NOT accepted" (stored, not accepted)
+  assert.match(p, /draft v1 saved but NOT accepted: it cites sources that were never read: S2 \(waived\)/);
+  assert.ok(p.includes('draft v2 stored; 12 characters') && /draft v3 saved but NOT accepted: it cites sources that were never read: S2 \(waived\)/.test(p), 'the write and the edit are both saved, not accepted');
+  // F2 is read after its waiver: it counts as read and its tag is allowed (the stored draft is accepted now)
   assert.ok(lastPrompt(e).includes('F2 | read as S2 |'));
+  assert.ok(!lastPrompt(e).includes('not accepted: cites'));
   assert.strictEqual(res.state.required[1].waived, 'skip two');
 });
 

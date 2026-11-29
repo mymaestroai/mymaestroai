@@ -164,19 +164,22 @@ test('append_draft: refused without a draft; appends to the draft; a later finis
   assert.ok(res.markdown.includes('## Verdict') && res.markdown.includes('## Details'));
 });
 
+// r2 (keep a refused draft): changed on purpose: an append with an unread tag is now saved but not accepted (it was refused), so the
+// check after it is refused and the next step removes the tag with edit_draft before appending again.
 test('append_draft keeps the tag rule and blocks a finish in the same step', async () => {
   const e = env({
     lead: [
       OPEN_READ,
       A({ type: 'write_draft', markdown: 'First part [S1].' }, { type: 'append_draft', markdown: 'A claim from an unread source [S9].' }, { type: 'check' }),
-      A({ type: 'append_draft', markdown: 'Second part.' }, { type: 'finish', summary: 's' }),
+      A({ type: 'edit_draft', replace: [{ old: ' [S9]', new: '' }] }, { type: 'append_draft', markdown: 'Second part.' }, { type: 'finish', summary: 's' }),
       A({ type: 'check' }),
       A({ type: 'finish', summary: 's' }),
     ],
   });
   const res = await L.runLead(e.opts());
-  assert.ok(/\[action 2: append_draft\]\nrefused: the draft cites sources that were never read: S9/.test(e.prompts[2]));
-  assert.ok(/\[action 2: finish\]\nrefused: finish in a step of its own[^\n]*append_draft/.test(e.prompts[3]));
+  assert.ok(/\[action 2: append_draft\]\ndraft v2 saved but NOT accepted: it cites sources that were never read: S9/.test(e.prompts[2]));
+  assert.ok(/\[action 3: check\]\nrefused: draft v2 is not accepted yet/.test(e.prompts[2]));
+  assert.ok(/\[action 3: finish\]\nrefused: finish in a step of its own[^\n]*append_draft/.test(e.prompts[3]));
   assert.strictEqual(res.summary, 's');
 });
 
@@ -333,4 +336,114 @@ test('r1: write_draft in an extra ceiling step is refused; a step that stores no
   assert.ok(!res.markdown.includes('A whole new draft.') && res.markdown.includes('The raters made 1,450 comparisons'));
   assert.ok(!res.markdown.includes('Only one survey was read.'));
   assert.ok(!res.openPoints.includes(STILL_APPENDING));
+});
+
+// ================================================================ r2: keep a draft refused only for citations
+const URL_B = 'https://example.org/b';
+const TEXT_B = 'Second survey. The second survey agrees with the first one on the main result and reports the same direction of the effect.';
+const UNREADABLE_LINE = "This report stopped early: the lead's answers could not be read twice in a row.";
+const HOW_TO_FIX = 'Do not send the draft again. Fix it with a small edit_draft: replace each passage that carries those tags, removing the tag (or name the work in plain words without a tag), or read the source first. check, review and finish wait until the draft is accepted.';
+const unresolved = (list) => `Some citations were not resolved: the report cited sources that were never read (${list}); those tags were removed and the passages were not checked.`;
+// URL_B opens too (the stand-in fetch of env() opens only URL_A)
+const withB = (o) => {
+  const f = o.deps.fetchSources;
+  o.deps.fetchSources = async (list) => (await f(list)).map((r, i) => (list[i].url === URL_B ? { url: URL_B, title: 'Survey B', ok: true, text: TEXT_B, chars: TEXT_B.length, via: 'html', error: '', partial: false, partialReason: null } : r));
+  return o;
+};
+const count = (s, part) => s.split(part).length - 1;
+
+test('r2 replay of the real run: a complete draft citing a waived source, then two unreadable answers: the draft is delivered without the tag, with the "not resolved" open point', async () => {
+  const FULL = '## Verdict\nThe new method is preferred in 56.4% of comparisons [S1]. A second survey agrees [S2].\n\n## Details\nThe raters made 1,450 comparisons [S1].';
+  const e = env({
+    lead: [
+      A({ type: 'open', url: URL_A, title: 'Survey A' }, { type: 'open', url: URL_B, title: 'Survey B' }, { type: 'read', parts: ['S1'], brief: 'Find the main result.' }, { type: 'waive', items: ['F2'], reason: 'Off topic for this question.' }),
+      A({ type: 'write_draft', markdown: FULL }, { type: 'check' }, { type: 'notebook', append: '## Step 2\nWrote draft v1.' }),
+      ['Not JSON at all, sorry.', 'Still not JSON.'],
+    ],
+  });
+  const o = withB(e.opts()); o.firstPass = `Quick: ${URL_A} ${URL_B}`;
+  const res = await L.runLead(o);
+  assert.ok(/\[action 4: waive\]\n(?!refused)/.test(e.prompts[1]), 'F2 was waived');
+  const p = e.prompts[2];
+  assert.ok(p.includes(`[action 1: write_draft]\ndraft v1 saved but NOT accepted: it cites sources that were never read: S2 (waived). ${HOW_TO_FIX} `));
+  assert.ok(p.includes('[action 2: check]\nrefused: draft v1 is not accepted yet: it cites sources that were never read: S2 (waived). Fix it with edit_draft first.'));
+  assert.ok(p.includes(', not accepted: cites S2 (waived) (show_draft for the text)'), 'the step prompt shows the draft state');
+  assert.strictEqual(e.prompts.length, 4, 'step 3: the answer and its repair, both unreadable');
+  assert.strictEqual(e.salvage.length, 0, 'a draft is stored: no salvage from the notes');
+  assert.strictEqual(res.state.draftVersion, 1);
+  assert.strictEqual(res.ceiling, 'unreadable answer');
+  assert.strictEqual(res.openPoints[0], unresolved('S2 (waived)'));
+  assert.ok(res.markdown.includes(unresolved('S2 (waived)')));
+  assert.ok(res.markdown.includes('A second survey agrees.') && res.markdown.includes('The raters made 1,450 comparisons'), 'the draft text, minus the bad tag');
+  assert.ok(!/agrees \[S2\]/.test(res.markdown));
+  assert.ok(res.markdown.includes(UNREADABLE_LINE) && !res.markdown.includes(NOTES_ONLY_LINE), 'the draft ending, not the notes-only one');
+  assert.ok(!res.markdown.includes('END-OF-NOTE-MARKER'), 'the notes are not printed as the report');
+});
+
+test('r2 write_draft citing an unread source: saved as v1, not accepted; check, review and finish refused; show_draft and the step prompt say so; an edit removing the tag makes it accepted', async () => {
+  const NA = 'refused: draft v1 is not accepted yet: it cites sources that were never read: S2 (not opened). Fix it with edit_draft first.';
+  const e = env({
+    lead: [
+      A({ type: 'open', url: URL_A, title: 'Survey A' }, { type: 'open', url: URL_B, title: 'Survey B' }, { type: 'read', parts: ['S1'], brief: 'Find the main result.' }),
+      A({ type: 'write_draft', markdown: 'The new method is preferred in most comparisons [S1]. A second survey agrees with it fully [S2].' }, { type: 'check' }, { type: 'review' }, { type: 'finish', summary: 'too early' }),
+      A({ type: 'show_draft' }, { type: 'edit_draft', replace: [{ old: ' [S2]', new: '' }] }, { type: 'check' }),
+      A({ type: 'finish', summary: 'done' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  const p = e.prompts[2];
+  assert.ok(new RegExp(`draft v1 saved but NOT accepted: it cites sources that were never read: S2 \\(not opened\\)\\. Do not send the draft again\\.[^\\n]*until the draft is accepted\\. \\d+ characters; \\d+ sentences without a source tag`).test(p));
+  assert.ok(p.includes(HOW_TO_FIX));
+  assert.strictEqual(fs.readFileSync(path.join(e.dir, 'drafts', 'v1.md'), 'utf8'), 'The new method is preferred in most comparisons [S1]. A second survey agrees with it fully [S2].', 'stored as sent');
+  assert.strictEqual(count(p, NA), 3, 'check, review and finish are refused');
+  assert.ok(p.includes(', not accepted: cites S2 (not opened) (show_draft for the text)'));
+  const q = e.prompts[3];
+  assert.ok(q.includes('[action 1: show_draft]\n(not accepted: cites sources never read: S2 (not opened))\ndraft v1, '));
+  assert.ok(q.includes('[action 2: edit_draft]\ndraft v2 stored; 1 of 1 replacements applied'));
+  assert.ok(q.includes('[action 3: check]\ncheck of draft v2'));
+  assert.ok(!q.includes(', not accepted: cites'), 'the next step prompt: v2 is accepted');
+  assert.deepStrictEqual(res.state.draftUnread, []);
+  assert.strictEqual(res.summary, 'done');
+  assert.strictEqual(res.ceiling, '');
+});
+
+test('r2 append_draft or edit_draft adding an unread tag: stored, not accepted; other refusals store nothing; an unfixed draft at a ceiling ending is delivered without the tag', async () => {
+  const e = env({
+    settings: { leadSteps: 2 },
+    lead: [
+      OPEN_READ,
+      A({ type: 'write_draft', markdown: '' }, { type: 'write_draft', markdown: `${'x'.repeat(200001)} [S9]` }, { type: 'write_draft', markdown: 'Plain part [S1].' },
+        { type: 'append_draft', markdown: 'Added claim [S9].' }, { type: 'edit_draft', replace: [{ old: ' [S9]', new: '' }] },
+        { type: 'edit_draft', replace: [{ old: 'Plain part [S1].', new: 'Plain part [S1] and more [S7].' }] }),
+      A({ type: 'show_draft' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  const p = e.prompts[2];
+  assert.ok(p.includes('[action 1: write_draft]\nrefused: write_draft needs a "markdown" string'));
+  assert.ok(p.includes('[action 2: write_draft]\nrefused: markdown is longer than 200000 characters'));
+  assert.ok(p.includes('[action 3: write_draft]\ndraft v1 stored'));
+  assert.ok(/\[action 4: append_draft\]\ndraft v2 saved but NOT accepted: it cites sources that were never read: S9 \(no such source\)\.[^\n]* 17 characters appended; /.test(p));
+  assert.ok(p.includes('[action 5: edit_draft]\ndraft v3 stored'));
+  assert.ok(p.includes('[action 6: edit_draft]\ndraft v4 saved but NOT accepted: it cites sources that were never read: S7 (no such source).'));
+  assert.strictEqual(res.state.draftVersion, 4, 'the empty and the too long one stored nothing');
+  assert.strictEqual(fs.readFileSync(path.join(e.dir, 'drafts', 'v4.md'), 'utf8'), 'Plain part [S1] and more [S7].\n\nAdded claim.');
+  // the ceiling step changed nothing: the run ends with v4 still not accepted
+  assert.strictEqual(res.ceiling, 'steps');
+  assert.strictEqual(res.openPoints[0], unresolved('S7 (no such source)'));
+  assert.ok(res.markdown.includes('and more.') && !res.markdown.includes('[S7]'));
+  // the discovery gate is still a refusal that stores nothing
+  const g = env({ settings: { topicSearchesMin: 3, leadSteps: 1 }, lead: [A({ type: 'write_draft', markdown: 'A claim [S9].' }), A({ type: 'notebook', append: 'x' })] });
+  const gr = await L.runLead(g.opts());
+  assert.ok(g.prompts[1].includes('[action 1: write_draft]\nrefused: the first draft waits for discovery.'));
+  assert.strictEqual(gr.state.draftVersion, 0);
+});
+
+test('r2 the playbook says a draft citing a source never read is saved but not accepted; the step prompt shows "not accepted"', () => {
+  const pb = fs.readFileSync(path.join(__dirname, '..', 'lib', 'research-playbook.md'), 'utf8');
+  assert.ok(pb.includes('A draft that cites a source never read is saved but not accepted: fix it with edit_draft, never by sending it again.'));
+  assert.ok(!pb.includes('never read is refused'));
+  const p = L.leadStepPrompt({ run: { question: 'Q' }, draftVersion: 2, draftLength: 900, draftUnread: 'S44 (waived)' });
+  assert.ok(p.includes('DRAFT\nversion 2, 900 characters, not accepted: cites S44 (waived) (show_draft for the text)'));
+  assert.ok(L.leadStepPrompt({ run: { question: 'Q' }, draftVersion: 2, draftLength: 900 }).includes('DRAFT\nversion 2, 900 characters (show_draft for the text)'));
 });
