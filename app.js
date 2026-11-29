@@ -13263,6 +13263,7 @@
     }
     function autoFirstLine(text, max = 140) {
       if (typeof text !== 'string') return '';
+      text = text.replace(/^\s+/, '').replace(/^_Still working: picked up again after [\d,]+ steps\._\s*/, '');   // a continued piece's quiet first line is not the summary
       for (const raw of text.split(/\r?\n/)) {
         let s = raw.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)+/, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
         if (!s || /^[-*_=\s]*$/.test(s)) continue;
@@ -24271,7 +24272,16 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         sp.className = 'msg-speak'; sp.type = 'button'; sp.title = 'Read aloud (tap again to stop)'; sp.textContent = '\u25B6';
         el.appendChild(sp);
       }
+      simpleMarkStill(el);
       paintMessageTime(el);
+    }
+    // A continued piece starts with the quiet line "_Still working: picked up again after N steps._": tagged here (any view), hidden by the
+    // Simple CSS only (html.mm-simple .simple-still), so a Simple reply made of several pieces shows no such line; the normal view is unchanged.
+    function simpleMarkStill(el) {
+      for (const p of el.querySelectorAll('p')) {
+        const em = p.firstElementChild;
+        if (em && (em.tagName === 'EM' || em.tagName === 'I') && em === p.lastElementChild && /^Still working: picked up again after [\d,]+ steps\.$/.test((p.textContent || '').trim())) p.classList.add('simple-still');
+      }
     }
     // The line under a message (msgTimeLabel / msgTimeLine), in the gap below it. Kept per element, so a repaint of
     // the message (streaming, tool steps) puts it back with the copy button; '' removes it.

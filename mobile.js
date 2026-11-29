@@ -4437,6 +4437,7 @@ function autoInfoOf(entry) {
 }
 function autoFirstLine(text, max = 140) {
   if (typeof text !== 'string') return '';
+  text = text.replace(/^\s+/, '').replace(/^_Still working: picked up again after [\d,]+ steps\._\s*/, '');   // a continued piece's quiet first line is not the summary
   for (const raw of text.split(/\r?\n/)) {
     let s = raw.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)+/, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
     if (!s || /^[-*_=\s]*$/.test(s)) continue;

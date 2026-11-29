@@ -3703,6 +3703,11 @@
     html.mm-simple .message .agent-label { display: none; }
     html.mm-simple .message > .msg-time { color: var(--sm-muted); }
     html.mm-simple .message.assistant > .msg-time { left: 64px; right: auto; }   /* no bubble: the time sits under the reply's text, after the Copy (left 0) and Play (left 30px) buttons, not across the full-width column */
+    /* A reply saved as several consecutive pieces (a step-limit continuation, an interruption): in Simple the pieces read as one reply, so only the LAST piece
+       carries the time line (and Copy / Play); an earlier piece's line would print on top of the next piece's text (its own text may be hidden, so it is short). */
+    html.mm-simple .message.assistant:has(+ .message.assistant) > .msg-time, html.mm-simple .message.assistant:has(+ .message.assistant) > .msg-copy,
+    html.mm-simple .message.assistant:has(+ .message.assistant) > .msg-speak { display: none; }
+    html.mm-simple .simple-still { display: none; }   /* the quiet "Still working: picked up again after N steps." line of a continued piece: Simple shows none of them (tagged by decorateMessage) */
     /* Play and copy: never on the text. A reply: a small muted pair just below it, on hover (always on touch screens). A user bubble: beside it, on hover. */
     html.mm-simple .message > .msg-copy, html.mm-simple .message > .msg-speak {
       top: 100%; right: auto; left: 0; margin-top: 2px; border: 0; background: none; color: var(--sm-muted);
