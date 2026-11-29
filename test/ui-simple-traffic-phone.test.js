@@ -133,7 +133,7 @@ function mkEl() {
     remove() { if (this.parentNode) { const c = this.parentNode.children; c.splice(c.indexOf(this), 1); this.parentNode = null; } },
     get nextElementSibling() { const c = this.parentNode && this.parentNode.children; return c ? c[c.indexOf(this) + 1] || null : null; } };
 }
-function busyText({ simple, live, origin, steps }) {
+function busyText({ simple, live, origin, steps, waiting }) {
   const src = cut('function busyCardInfo(agent)', '// A hub-started turn kept out of sight');
   const box = mkBox();
   const now = Date.parse('2026-11-29T12:36:30Z');
@@ -142,7 +142,7 @@ function busyText({ simple, live, origin, steps }) {
     `let screen = 'chat', current = 'forge'; ${src}; return { paintBusyCard };`)(
     () => 'main', () => false, live, { forge: { turnId: 'T1', origin, hub: true, since: Date.parse('2026-11-29T12:00:00Z') } }, { forge: ['T1'] }, V.chatViewBusyText, V.chatViewElapsed,
     (n) => ({ maestro: 'Maestro', forge: 'Forge' })[n] || '', () => box, () => {}, { createElement: () => mkEl() }, () => 1, () => {}, undefined, { now: () => now, parse: Date.parse },
-    V.chatViewWaiting, V.chatViewStep, turnSteps, V.chatViewStepsNewest, () => simple);
+    waiting || V.chatViewWaiting, V.chatViewStep, turnSteps, V.chatViewStepsNewest, () => simple);
   mod.paintBusyCard();
   const c = box.children.filter(x => x.className === 'chat-busy-card');
   return c.length ? c[0].textContent : null;
@@ -194,7 +194,7 @@ test('working box in Simple: "Working…" with the time, never the raw reasoning
   assert.ok(box, 'the box shows while it works');
   assert.ok(!/st-lines/.test(box.innerHTML), 'no reasoning lines element');
   assert.ok(!/SECRET|Heading|Thinking/.test(box.innerHTML));
-  assert.strictEqual(box.parts['.st-head'].textContent, 'Working… · 3 min');
+  assert.strictEqual(box.parts['.st-head'].textContent, 'Working… 3 min');
   assert.ok(!/SECRET/.test(JSON.stringify(box.parts)));
   w.holder.rsn.text += '\nmore SECRET';
   w.ctx.simpleThinkPaint(w.holder); w.ctx.simpleThinkPaint(w.holder);
@@ -233,8 +233,10 @@ const OWN = '[OPERATOR INTERJECTION]: please also check the tests';
 test('history in Simple: another agent\'s interjection (source "agent", or the old text form) is left out; the person\'s own stays', () => {
   const notes = [];
   const { ctx, classes } = simpleBox({ addNote: (t) => { notes.push(t); return { classList: { add() {} } }; } });
-  const entry = (content, source) => ({ role: 'user', ts: '2026-11-29T12:00:00Z', content, interjection: { id: 'ij1', transport: 'live', ...(source ? { source } : {}) } });
-  assert.strictEqual(ctx.simpleHubEntry(entry('Look at this too', 'agent'), ''), true, 'source agent: hidden whatever the text');
+  const entry = (content, source, from) => ({ role: 'user', ts: '2026-11-29T12:00:00Z', content, interjection: { id: 'ij1', transport: 'live', ...(source ? { source } : {}), ...(from ? { from } : {}) } });
+  // changed (trusted notes only): source agent hides only with a sender (a hand-off note); without one it is an API token (the person's script)
+  assert.strictEqual(ctx.simpleHubEntry(entry('Look at this too', 'agent', 'maestro'), ''), true, 'source agent with a sender: hidden whatever the text');
+  assert.strictEqual(ctx.simpleHubEntry(entry(NOTE, 'agent'), ''), false, 'source agent without a sender: shown, whatever the text');
   assert.strictEqual(ctx.simpleHubEntry(entry(NOTE), ''), true, 'an old entry: known by its text');
   assert.strictEqual(ctx.simpleHubEntry(entry(NOTE.replace('[OPERATOR INTERJECTION]: ', '')), ''), true);
   assert.strictEqual(ctx.simpleHubEntry(entry(OWN, 'person'), ''), false, 'the person\'s own: drawn as their bubble');
@@ -242,7 +244,7 @@ test('history in Simple: another agent\'s interjection (source "agent", or the o
   assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: 'Hello' }, ''), false);
   assert.deepStrictEqual(notes, [], 'no muted line for a hidden note');
   classes.delete('mm-simple');
-  assert.strictEqual(ctx.simpleHubEntry(entry(NOTE, 'agent'), ''), false, 'Advanced: drawn as before');
+  assert.strictEqual(ctx.simpleHubEntry(entry(NOTE, 'agent', 'maestro'), ''), false, 'Advanced: drawn as before');
   // renderEntry asks simpleHubEntry first, before any interjection drawing
   const re = cut('function renderEntry(m, time', '} else if (m.role === \'assistant\') {');
   assert.ok(re.indexOf('simpleHubEntry(m, time)') < re.indexOf('interjectionView(m)'));
@@ -315,4 +317,76 @@ test('a live hub turn start in Simple adds no user bubble (the brief), counts it
     assert.deepStrictEqual(n.userBubbles, [BRIEF.message]);
     assert.deepStrictEqual(n.runLives, ['T1']);
   }
+});
+
+// ── 7. review r1: the person's own message is never hidden by its text; trusted agent notes only; answersPerson; same words ──
+const PERSON_NOTE = '[Note from agent "x" — pasted by the person] this is what the other agent said';
+function bubbleEl(text) { const e = mkEl(); e.textContent = text; return e; }
+test('simpleHubEntry: prefix matching only for a hub-origin or origin-less entry; never origin user/comms or an interjection the hub names', () => {
+  const notes = [];
+  const { ctx } = simpleBox({ addNote: (t) => { notes.push(t); return { classList: { add() {} } }; }, chatViewIsHubOrigin: V.chatViewIsHubOrigin });
+  const u = (content, extra) => ({ role: 'user', ts: '2026-11-29T12:00:00Z', content, ...extra });
+  assert.strictEqual(ctx.simpleHubEntry(u(PERSON_NOTE, { origin: { kind: 'user' } }), ''), false, 'the person\'s own: drawn as their bubble');
+  assert.strictEqual(ctx.simpleHubEntry(u('[Hand-off from agent "m"] pasted', { origin: { kind: 'comms' } }), ''), false);
+  assert.strictEqual(ctx.simpleHubEntry(u('[Scheduled task "x"] pasted', { origin: { kind: 'user' } }), ''), false, 'not relabeled either');
+  assert.strictEqual(ctx.simpleHubEntry(u(`[OPERATOR INTERJECTION]: ${PERSON_NOTE}`, { interjection: { id: 'i', source: 'person' } }), ''), false);
+  assert.strictEqual(ctx.simpleHubEntry(u(PERSON_NOTE, { origin: { kind: 'hand_off', from: 'maestro' } }), ''), true, 'a hub origin: still hidden');
+  assert.strictEqual(ctx.simpleHubEntry(u(PERSON_NOTE), ''), true, 'no origin (archive, older data): still hidden');
+  assert.deepStrictEqual(notes, []);
+});
+test('simpleUserBubbleHook: the person\'s outgoing bubble is never hidden or relabeled; only a line marked auto (hub or unknown origin) is', () => {
+  const { ctx } = simpleBox({ chatEl: () => ({ querySelector: () => null }), chatViewIsHubOrigin: V.chatViewIsHubOrigin });
+  const own = bubbleEl(PERSON_NOTE); ctx.simpleUserBubbleHook(own, PERSON_NOTE);
+  assert.ok(!own.classList.contains('simple-auto') && !own.classList.contains('simple-auto-hide') && own.textContent === PERSON_NOTE, 'live outgoing: shown');
+  const hub = bubbleEl(PERSON_NOTE); ctx.simpleUserBubbleHook(hub, PERSON_NOTE, true);
+  assert.ok(hub.classList.contains('simple-auto-hide'), 'a hub line: hidden');
+  assert.strictEqual(ctx.simpleAutoProvenance({ kind: 'user' }), false);
+  assert.strictEqual(ctx.simpleAutoProvenance({ kind: 'comms' }), false);
+  assert.strictEqual(ctx.simpleAutoProvenance({ kind: 'hand_off' }), true);
+  assert.strictEqual(ctx.simpleAutoProvenance(undefined), true);
+  // addUserBubble passes auto only when its caller says so; the person's own send paths never do
+  const add = cut('function addUserBubble(text, images, auto) {', 'function addAssistantBubble(');
+  assert.match(add, /simpleUserBubbleHook\(d, text, auto === true\)/);
+  const withAuto = js.split('\n').filter(l => /addUserBubble\(/.test(l) && /simpleAutoProvenance/.test(l));
+  assert.strictEqual(withAuto.length, 3, 'only the archive row, the followed turn and a live hub turn start');
+  for (const own2 of ['userEl = addUserBubble(text, images);', 'const userEl = addUserBubble(text, images);', 'const userEl = addUserBubble(text, null);', 'rec.userEl = addUserBubble(rec.text, rec.images);', 'w.userEl = addUserBubble(w.message, w.images || []);'])
+    assert.ok(js.includes(own2), own2);
+});
+test('simpleIjFromAgent (phone): source agent hides only with a sender; no source: the old text form', () => {
+  const { ctx } = simpleBox();
+  assert.strictEqual(ctx.simpleIjFromAgent('agent', 'x', 'maestro'), true);
+  assert.strictEqual(ctx.simpleIjFromAgent('agent', NOTE), false, 'an API token: shown');
+  assert.strictEqual(ctx.simpleIjFromAgent('person', NOTE), false);
+  assert.strictEqual(ctx.simpleIjFromAgent(undefined, NOTE), true);
+  assert.strictEqual(ctx.simpleIjFromAgent(undefined, 'hello'), false);
+  assert.strictEqual(ctx.simpleIjHidden({ kind: 'interjection', message: 'from my script', source: 'agent' }), false);
+  assert.strictEqual(ctx.simpleIjHidden({ kind: 'interjection', message: 'check X', source: 'agent', from: 'maestro' }), true);
+});
+test('the turn that answers the person\'s held messages (answersPerson): like their own turn\'s reply in Simple and normal mode, no prompt bubble', () => {
+  const HELD = { ...BRIEF, origin: { kind: 'task', label: 'held messages', answersPerson: true }, message: '[Delivery turn] the person wrote while the hub restarted' };
+  for (const simple of [true, false]) for (const fold of [false, true]) {
+    const r = turnHarness({ simple, fold });
+    r.f.onTurnStart(HELD);
+    assert.deepStrictEqual(r.userBubbles, [], `${simple}/${fold}: the hub's prompt is never the person's bubble`);
+    assert.deepStrictEqual(r.runLives, [], 'not counted into a run line');
+    assert.strictEqual(r.hubTurns.T1.card, null, 'not in a card');
+    assert.strictEqual(r.hubTurns.T1.hiddenEls, null, 'not hidden from the main view');
+    assert.strictEqual(r.box.children.length, 1, 'only the reply bubble (no note)');
+    assert.ok(!r.box.children[0].classList.contains('chat-view-hidden'));
+  }
+  // the same origin without the marker: hidden and counted as before
+  const n = turnHarness({ simple: false });
+  n.f.onTurnStart({ ...HELD, origin: { kind: 'task', label: 'held messages' } });
+  assert.deepStrictEqual(n.runLives, ['T1']);
+  assert.match(cut('function onTurnStart(ev) {', 'function onTurnDelta(ev) {'), /typeof chatViewAnswersPerson === 'function' \? chatViewAnswersPerson\(ev\.origin\) : !!\(ev\.origin && ev\.origin\.answersPerson === true\)/);
+});
+test('the same words as the desktop: "Working… 5 min" (no " · "), and the busy card keeps only "waiting on …" words', () => {
+  const { ctx } = simpleBox();
+  const t0 = Date.parse('2026-11-29T12:00:00Z');
+  assert.strictEqual(ctx.simpleThinkModel(t0, t0 + 5 * 60000).head, 'Working… 5 min');
+  // the busy card with a chatViewWaiting that gives something else: left out, as on the desktop; "waiting on …" stays
+  const origin = { kind: 'hand_off', from: 'maestro', label: 'Hand-off from maestro: Fix it' };
+  const live = { forge: { busy: true, busySince: '2026-11-29T12:00:00Z', activity: 'hand-off from maestro' } };
+  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'running Bash: {"command":"ls"}' }), 'Working on a task from Maestro · 36 min');
+  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'waiting on Beacon (2 min)' }), 'Working on a task from Maestro · 36 min · waiting on Beacon (2 min)');
 });

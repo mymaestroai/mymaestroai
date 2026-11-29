@@ -4077,6 +4077,11 @@ function chatViewIsHubOrigin(origin) {
   const k = origin && typeof origin === 'object' ? origin.kind : '';
   return !!k && typeof k === 'string' && k !== 'user' && k !== 'comms';
 }
+// A hub turn that answers the person (the hub's mark on the delivery of their messages held during a restart): the main view
+// shows its reply and their interjections, not its prompt.
+function chatViewAnswersPerson(origin) {
+  return !!(origin && typeof origin === 'object' && origin.answersPerson === true);
+}
 function chatViewBusyText(origin, activity, nameOf) {
   const o = origin && typeof origin === 'object' ? origin : null;
   const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
@@ -8644,7 +8649,8 @@ function savedImageUrls(paths) {
   return out;
 }
 
-function addUserBubble(text, images) {
+// auto: true only for a line of unknown or hub provenance (Simple may show it as a muted line); the person's own lines leave it out.
+function addUserBubble(text, images, auto) {
   if (typeof simpleAskText === 'function') text = simpleAskText('user', text);   // Simple: a saved answer in plain words
   const d = document.createElement('div');
   d.className = 'msg user';
@@ -8658,7 +8664,7 @@ function addUserBubble(text, images) {
   setRaw(d, text);
   addCopyButton(d);
   bubbleHost().appendChild(d);
-  if (typeof simpleUserBubbleHook === 'function') simpleUserBubbleHook(d, text);   // Simple: a hub-started prompt shows as a small muted line
+  if (typeof simpleUserBubbleHook === 'function') simpleUserBubbleHook(d, text, auto === true);   // Simple: a hub-started prompt shows as a small muted line (never the person's own)
   return d;
 }
 
@@ -9132,7 +9138,7 @@ function renderArchived(m, time) {
   let el = null;
   if (m.role === 'user') {
     if (m.origin?.kind) addNote(`⚡ ${originLabel(m.origin)} — ${timeLabel(m.ts)}`);
-    el = addUserBubble(m.content, null);
+    el = addUserBubble(m.content, null, typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(m.origin) && !(m.interjection && m.interjection.source));   // Simple matches only a hub or unknown line by its text
   } else if (m.role === 'assistant') {
     const b = addAssistantBubble(m.content);
     el = b.el;
@@ -11245,7 +11251,7 @@ async function catchUpReattach(ra) {
     const last = chatHistory[chatHistory.length - 1];
     if (!(last && last.role === 'user' && last.content === turn.message)) {
       const note = addNote(`⚡ ${turn.origin?.kind === 'user' ? 'sent from another device' : originLabel(turn.origin)} — ${timeLabel(turn.startedAt)}`);
-      const u = addUserBubble(turn.message, savedImageUrls(turn.images));   // with the pictures it was sent with
+      const u = addUserBubble(turn.message, savedImageUrls(turn.images), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(turn.origin));   // with the pictures it was sent with (Simple matches only a hub or unknown line by its text)
       setBubbleTime(u, msgTimeLabel(turn.startedAt));
       ra.bubble.el.before(note, u);
     }
@@ -17148,7 +17154,8 @@ function paintBusyCard() {
     busyCardEl.setAttribute('role', 'status');
   }
   const simple = typeof simpleOn === 'function' && simpleOn();   // Simple: a quiet plain line, only who it waits on, never a tool's name or input
-  const detail = simple ? chatViewWaiting(current, live, Date.now(), displayName) : chatBusyDetail(current);
+  const waiting = simple ? chatViewWaiting(current, live, Date.now(), displayName) : '';
+  const detail = simple ? (typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '') : chatBusyDetail(current);   // the desktop's '^waiting on' filter
   busyCardEl.textContent = `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
   if (typeof qomDecorate === 'function') qomDecorate(busyCardEl, current);   // Answer me now while one of the person's messages waits for this agent
   if (box.lastElementChild !== busyCardEl) box.appendChild(busyCardEl);
@@ -17180,7 +17187,10 @@ function onTurnStart(ev) {
     const dup = typeof ev.message === 'string' && !!last && last.role === 'user' && samePrompt(last.content, ev.message);
     // A turn the hub started by itself draws straight into a closed card (tap it to watch the turn live).
     const tidyOrigin = !!ev.origin && ev.origin.kind === 'task' && ev.origin.label === 'context compression';   // a memory tidying: always a (hidden) card, whatever the fold setting
-    const info = (foldAutoOn() || tidyOrigin) && autoKindOfOrigin(ev.origin) ? autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' }) : null;
+    // The turn that answers the person's messages held during a restart (answersPerson): drawn like the person's own turn's reply
+    // (no card, no run line, not hidden from the main view, no note) in both modes; its hub prompt is never drawn as their bubble.
+    const answersPerson = typeof chatViewAnswersPerson === 'function' ? chatViewAnswersPerson(ev.origin) : !!(ev.origin && ev.origin.answersPerson === true);
+    const info = !answersPerson && (foldAutoOn() || tidyOrigin) && autoKindOfOrigin(ev.origin) ? autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' }) : null;
     let card = null;
     let retired = false;   // a re-attach of this turn gave way to the card
     if (info) {
@@ -17203,13 +17213,13 @@ function onTurnStart(ev) {
       if (raEl) { reasoningEnd(ra); raEl.remove(); reattaches.delete(ev.agent); paintChatStatus(); retired = true; }
     }
     const paint = () => {
-      if (typeof ev.message === 'string' && !dup) {
+      if (typeof ev.message === 'string' && !dup && !answersPerson) {
         if (!card) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
         const ownMain = typeof viewNow === 'function' && viewNow() === 'main' && !!ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team');
         // Simple: a prompt the hub started (a hand-off brief, a consultation, a note) is never the person's bubble, not even once its reply is marked for the owner
         const simpleHub = typeof simpleOn === 'function' && simpleOn() && chatViewIsHubOrigin(ev.origin);
-        if (!ownMain && !simpleHub) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with
+        if (!ownMain && !simpleHub) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(ev.origin)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with (Simple matches only a hub or unknown line by its text)
       }
       try { window.FeatureCard && FeatureCard.messageArrived($('messages')); } catch { /* cosmetic */ }   // a live hub-started turn: its reply bubble is about to land
       return addAssistantBubble('…');
@@ -17220,7 +17230,7 @@ function onTurnStart(ev) {
     // Main view: a hub-started turn is followed as ever but not shown (until its reply is marked for the owner).
     let hiddenEls = null;
     let hiddenFromMain = false;
-    if (viewNow() === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team') {   // Build Team, Set up teams and Optimize team: the person pressed it, so it stays in view
+    if (!answersPerson && viewNow() === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team') {   // Build Team, Set up teams and Optimize team: the person pressed it, so it stays in view
       hiddenFromMain = true;
       if (card) card.wrap.classList.add('chat-view-hidden');
       else {
@@ -19891,7 +19901,7 @@ function simpleAskText(role, content) {
 function simpleThinkModel(sinceMs, nowMs, consult) {
   const m = Math.floor(Math.max(0, (Number(nowMs) || 0) - (Number(sinceMs) || 0)) / 60000);
   const t = !sinceMs || m < 1 ? '' : m < 60 ? `${m} min` : (m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 60)} h`);
-  return { head: t ? `Working… · ${t}` : 'Working…', consult: consult || null };
+  return { head: t ? `Working… ${t}` : 'Working…', consult: consult || null };   // the desktop's words ('Working… 5 min')
 }
 // A hub-started prompt: { label } to show as a muted line, { hide: true } to show nothing, null for an ordinary message.
 function simpleAutoOf(text) {
@@ -20011,21 +20021,30 @@ function simpleActivityHook(h, item) {
 
 // An interjection another agent sent into a turn (a note on a hand-off, a message from another agent) is not the person's: Simple
 // never shows it. The hub says who sent it (source 'agent' | 'person'); an older entry without that is known by its text.
-function simpleIjFromAgent(source, text) {
-  if (source === 'agent') return true;
-  if (source === 'person') return false;
+// Only a trusted agent note is hidden: source 'agent' WITH a sender (a hand-off note). Source 'agent' without one is an API token
+// (the person's own script): shown as a plain bubble.
+function simpleIjFromAgent(source, text, from) {
+  if (source === 'agent') return !!from;
+  if (source) return false;   // 'person' (or anything else the hub names): never hidden by its text
   return String(text || '').replace(/^\[OPERATOR INTERJECTION\]: /, '').startsWith('[Note from agent ');
 }
 // A live interjection item ({ kind: 'interjection', message, source, from }): true when Simple leaves it out.
 function simpleIjHidden(item) {
   if (!simpleOn() || !item || item.kind !== 'interjection') return false;
-  return simpleIjFromAgent(item.source, item.message);
+  return simpleIjFromAgent(item.source, item.message, item.from);
+}
+// A line whose provenance is unknown or the hub's (no origin, or a hub origin): only such a line is matched by its text (autoNote).
+// Never the person's own (origin 'user'/'comms', an interjection the hub names, a bubble sent from this phone).
+function simpleAutoProvenance(origin) {
+  return !(origin && origin.kind) || chatViewIsHubOrigin(origin);
 }
 
 // Hub-started prompts: a small muted line instead of the prompt (nothing for a hidden one). Also clears the greeting once a message is added.
-function simpleUserBubbleHook(d, text) {
+// auto: true only for a line of unknown or hub provenance (simpleAutoProvenance); the person's own bubble is never hidden or relabeled.
+function simpleUserBubbleHook(d, text, auto) {
   if (!simpleOn()) return;
   const c = chatEl(); const e = c && c.querySelector(':scope > .simple-empty'); if (e) e.remove();
+  if (auto !== true) return;
   const n = simpleAutoOf(text);
   if (!n) return;
   d.classList.add('simple-auto');
@@ -20034,7 +20053,10 @@ function simpleUserBubbleHook(d, text) {
 }
 function simpleHubEntry(m, time) {
   if (!simpleOn()) return false;
-  if (m && m.interjection && typeof m.interjection === 'object' && simpleIjFromAgent(m.interjection.source, m.content)) return true;   // another agent's note: never shown here
+  const ij = m && m.interjection && typeof m.interjection === 'object' ? m.interjection : null;
+  if (ij && simpleIjFromAgent(ij.source, m.content, ij.from)) return true;   // another agent's note: never shown here
+  if (ij && ij.source) return false;   // an interjection the hub names (the person's, an API token's): their words, whatever they start with
+  if (!simpleAutoProvenance(m && m.origin)) return false;   // the person's own message (origin 'user'/'comms'): never matched by its text
   const n = simpleAutoOf(m.content);
   if (!n) return false;
   if (!n.hide) addNote(n.label).classList.add('simple-auto-line');

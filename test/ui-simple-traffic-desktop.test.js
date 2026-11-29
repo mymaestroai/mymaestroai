@@ -223,11 +223,13 @@ function boxWorld(now) {
   const host = { id: 'msg-1', classList: { contains: () => false }, closest: () => room, parentElement: room, parentNode: null };
   room.appendChild(host); els['msg-1'] = host;
   const clock = { t: now };
-  const ctx = vm.createContext({ window: { hubSimple }, document: doc, simpleOn: () => true, chats: { c1: { reattach: { since: new Date(now - 36 * 60000).toISOString() } } }, chatViewElapsed: V.chatViewElapsed, Date: { now: () => clock.t, parse: Date.parse } });
+  const timers = { set: 0, cleared: 0 };
+  const ctx = vm.createContext({ window: { hubSimple }, document: doc, simpleOn: () => true, chats: { c1: { reattach: { since: new Date(now - 36 * 60000).toISOString() } } }, chatViewElapsed: V.chatViewElapsed, Date: { now: () => clock.t, parse: Date.parse },
+    setInterval: () => { timers.set++; return 7; }, clearInterval: () => { timers.cleared++; } });
   const boxSrc = cut('    // The working box:', '    // The reasoning level in the composer');
-  vm.runInContext(boxSrc + '\nthis.__api = { simpleThinkPaint, simpleConsultNote, simpleWorkingText, simpleThinkTick };', ctx);
+  vm.runInContext(boxSrc + '\nthis.__api = { simpleThinkPaint, simpleConsultNote, simpleWorkingText, simpleThinkTick, simpleLines };', ctx);
   const box = () => room.kids.find((k) => k.className === 'simple-think') || null;
-  return { api: ctx.__api, box, clock };
+  return { api: ctx.__api, box, clock, els, room, timers };
 }
 test('the working box in Simple: "Working…" with how long, never the raw reasoning; the consult line stays', () => {
   const w = boxWorld(NOW);
@@ -265,7 +267,10 @@ test('simpleIjFromAgent: the source when the hub sends it, else the old text for
   assert.strictEqual(fromAgent({ kind: 'interjection', message: 'x', source: 'agent', from: 'maestro' }), true, 'a live item');
   assert.strictEqual(fromAgent({ kind: 'interjection', message: NOTE }), true, 'a live item from an older hub');
   assert.strictEqual(fromAgent({ text: 'hurry', emergency: false }), false, 'the page\'s own ij: the person\'s');
-  assert.strictEqual(fromAgent({ text: 'hurry', source: 'agent' }), true);
+  // changed (trusted notes only): source 'agent' hides only with a sender (a hand-off note); without one it is an API token (the person's script)
+  assert.strictEqual(fromAgent({ text: 'hurry', source: 'agent' }), false, 'an API token\'s interjection: shown');
+  assert.strictEqual(fromAgent({ text: 'hurry', source: 'agent', from: 'maestro' }), true);
+  assert.strictEqual(fromAgent({ role: 'user', content: NOTE, interjection: { id: 'i1', source: 'agent' } }), false, 'no sender: shown, whatever the text');
   assert.strictEqual(fromAgent(null), false);
 });
 
@@ -279,7 +284,7 @@ function drawHistory(simple, history) {
     `${ijHelpers}\n${src}\nreturn makeDraw;`)(
     'c1', chats, 'main', (id, role, text) => { bubbles.push({ role, text }); return `m${bubbles.length}`; }, (id, t) => notices.push(t), () => 'notice', () => 'held notice',
     (v) => `${v.emergency ? '🚨 [Emergency interjection]' : '⚡ [Interjection]'} ${v.text}`, () => null, () => false, () => simple, fromAgent,
-    { getElementById: () => ({ classList: { add() {} }, insertAdjacentHTML() {} }) }, () => {}, () => {}, () => '', () => []);
+    { getElementById: () => ({ classList: { add() {} }, insertAdjacentHTML() {}, setAttribute() {} }) }, () => {}, () => {}, () => '', () => []);
   const draw = fn(history, history.map(() => ''), true);
   for (let i = 0; i < history.length; i++) draw(i);
   return { bubbles, messages: chats.c1.messages };
@@ -342,4 +347,143 @@ test('autoNote: hand-off briefs and agents\' notes are hidden, hand-off reports 
   assert.strictEqual(hubSimple.autoNote('Tell me about the hand-off from agent maestro'), null);
   assert.deepStrictEqual(hubSimple.autoNote('[Scheduled task "x"] do it'), { label: 'Reminder' });
   assert.deepStrictEqual(hubSimple.autoNote('[Consultation from agent "a"] hi'), { label: 'Update' });
+});
+
+// ── 8. review r1: the person's own message is never hidden by its text; trusted agent notes only; answersPerson; tick; tooltip ──
+const PERSON_NOTE = '[Note from agent "x" — pasted by the person] this is what the other agent said';
+function userEl(text, attrs = {}) {
+  const cls = new Set(['message', 'user']);
+  return { textContent: text, dataset: {}, attrs: { ...attrs }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = String(v); },
+    classList: { add: (c) => cls.add(c), contains: (c) => cls.has(c), toggle() {} }, cls };
+}
+// simpleScan over the given user bubbles (the stand-in ignores the :not() parts of the selector: the loop's own check is tested)
+function scan(els) {
+  const sels = [];
+  const panels = { querySelectorAll: (sel) => { sels.push(sel); return sel.startsWith('.message.user') ? els.filter(e => !e.dataset.sn) : []; }, querySelector: () => null };
+  const ctx = vm.createContext({ simpleOn: () => true, simpleAgentsSync() {}, simpleTopSync() {}, window: { hubSimple }, document: { getElementById: (id) => (id === 'chat-panels' ? panels : null) }, chats: {} });
+  vm.runInContext(`${extract('simpleNoteState')}\n${extract('simpleScan')}\nthis.scan = simpleScan;`, ctx);
+  ctx.scan();
+  return sels;
+}
+const hidden = (e) => e.cls.has('simple-auto-hide') || e.cls.has('simple-auto');
+test('simpleScan: a bubble marked as the person\'s own (data-own) is never hidden or relabeled, whatever it starts with; others still are', () => {
+  const own = userEl(PERSON_NOTE, { 'data-own': '1' });
+  const ownHandoff = userEl('[Hand-off from agent "maestro"] pasted text', { 'data-own': '1' });
+  const hub = userEl(PERSON_NOTE);
+  const sched = userEl('[Scheduled task "x"] do it');
+  const sels = scan([own, ownHandoff, hub, sched]);
+  assert.ok(!hidden(own) && !hidden(ownHandoff), 'the person\'s own: shown as their bubble');
+  assert.ok(hub.cls.has('simple-auto-hide'), 'a line of unknown provenance with that text: hidden as before');
+  assert.ok(sched.cls.has('simple-auto') && sched.attrs['data-note'] === 'Reminder');
+  assert.match(sels[0], /:not\(\[data-own\]\)/, 'the selector leaves them out too');
+});
+
+// the history draw, with a document that keeps each bubble (data-own is stamped on it), then simpleScan over the result
+function drawOwn(history, simple = true) {
+  const src = cut('const makeDraw = (history, times, pushDefault) =>', 'const draw = makeDraw(history, times, true)');
+  const ijHelpers = cut('    function interjectionView(entry) {', '    // ── interjection helpers (end) ──');
+  const els = {}; const order = [];
+  const fn = new Function('chatId', 'chats', 'view', 'appendMessage', 'appendSystemNotice', 'hubTurnNotice', 'heldInterjectionNotice', 'interjectionBubbleText', 'soloRunLine', 'autoOwnOrigin', 'simpleOn', 'simpleIjFromAgent', 'document', 'setMessageTime', 'attachFileCards', 'imageGalleryHtml', 'savedImageUrls',
+    `${ijHelpers}\n${src}\nreturn makeDraw;`)(
+    'c1', { c1: { messages: [] } }, 'main', (id, role, text) => { const k = `m${order.length + 1}`; els[k] = userEl(text); els[k].role = role; order.push(els[k]); return k; }, () => {}, () => 'notice', () => 'held notice',
+    (v) => `⚡ [Interjection] ${v.text}`, () => null, () => false, () => simple, fromAgent,
+    { getElementById: (id) => els[id] || null }, () => {}, () => {}, () => '', () => []);
+  const draw = fn(history, history.map(() => ''), true);
+  for (let i = 0; i < history.length; i++) draw(i);
+  return order.filter(e => e.role === 'user');
+}
+test('history: the person\'s message (origin user/comms, or an interjection the hub names) starting "[Note from agent" is their bubble; a hub-origin or origin-less one is still hidden', () => {
+  const H = [
+    { ts: 't1', role: 'user', content: PERSON_NOTE, origin: { kind: 'user' } },
+    { ts: 't2', role: 'user', content: '[Hand-off from agent "maestro"] pasted', origin: { kind: 'comms' } },
+    { ts: 't3', role: 'user', content: `[OPERATOR INTERJECTION]: ${PERSON_NOTE}`, interjection: { id: 'i1', transport: 'sdk', source: 'person' } },
+    { ts: 't4', role: 'user', content: 'from my script', interjection: { id: 'i2', transport: 'api', source: 'agent' } },   // an API token: no sender
+    { ts: 't5', role: 'user', content: PERSON_NOTE, origin: { kind: 'hand_off', from: 'maestro' } },
+    { ts: 't6', role: 'user', content: PERSON_NOTE },   // archive / older data: no origin
+  ];
+  const els = drawOwn(H);
+  assert.deepStrictEqual(els.map(e => e.attrs['data-own'] || ''), ['1', '1', '1', '1', '', ''], 'stamped on the person\'s own lines only');
+  scan(els);
+  assert.deepStrictEqual(els.map(hidden), [false, false, false, false, true, true]);
+  assert.strictEqual(els[2].textContent, PERSON_NOTE, 'the interjection: just their words');
+  assert.strictEqual(els[3].textContent, 'from my script', 'the API token\'s interjection is a plain bubble');
+});
+test('live: every bubble the person sends from this page is marked data-own (send, queue, answer, interjection, voice, another device)', () => {
+  const stamped = app.split("?.setAttribute('data-own', '1')").length - 1;
+  assert.ok(stamped >= 7, `stamped in each path (${stamped})`);
+  assert.ok(app.includes("document.getElementById(appendMessageWithImages(chatId, 'user', content, pendingImages))?.setAttribute('data-own', '1');   // the person's own line: Simple's prefix matching never hides it"), 'sendSoloMessage');
+  assert.ok(app.includes("document.getElementById(appendMessageWithImages(chatId, 'user', content, images))?.setAttribute('data-own', '1');"), 'qomQueueMessage');
+  assert.match(extract('sendInterjection'), /document\.getElementById\(ijBubbleId\)\?\.setAttribute\('data-own', '1'\)/);
+  assert.match(extract('voiceCallInterject'), /document\.getElementById\(appendMessage\(chatId, 'user', [^\n]*\)\)\?\.setAttribute\('data-own', '1'\)/);
+  assert.match(extract('onHubTurnStart'), /if \(umId && ev\.origin && ev\.origin\.kind && !chatViewIsHubOrigin\(ev\.origin\)\) document\.getElementById\(umId\)\?\.setAttribute\('data-own', '1'\)/);
+  for (const name of ['appendMessageWithImages']) assert.ok(!/data-own/.test(extract(name)), 'not in the shared helper: hub lines go through it too');
+  // the live outgoing bubble (as stamped) with that text: shown
+  const live = userEl(PERSON_NOTE, { 'data-own': '1' });
+  scan([live]);
+  assert.ok(!hidden(live));
+});
+
+// onHubTurnStart with stubs: what is drawn for a turn
+async function hubStart(origin, { view = 'main', fold = false } = {}) {
+  const bubbles = [], notices = [], cards = [], runs = [];
+  const chat = { id: 'c1', agent: 'forge', messages: [], historyLoaded: Promise.resolve(), status: 'idle' };
+  const ctx = vm.createContext({
+    activeTurnStart() {}, openTurns: {}, busyRun: {}, chatViewIsHubOrigin: V.chatViewIsHubOrigin, hubTurns: {}, setAgentLive() {}, hubOriginLabel: () => 'Update',
+    findSoloChat: () => chat, chats: { c1: chat }, foldSamePrompt: () => false, chatViewGet: () => view, localStorage: {}, foldAutoOn: () => fold,
+    autoKindOfOrigin: A.autoKindOfOrigin, foldIsTidyOrigin: () => false, foldHideTidy() {}, autoInfoOf: () => ({ kind: 'task', label: 'Update' }),
+    foldBuildCard: () => { const c = { wrap: { classList: { add: (x) => c.cls.push(x) } }, cls: [], body: {}, setLine() {} }; cards.push(c); return c; }, soloRunLive: (c, o, s, id) => runs.push(id), autoScroll() {},
+    appendMessage: (cid, role, text) => { bubbles.push([role, text]); return `m${bubbles.length}`; }, setMessageTime() {}, msgTimeLabel: () => 't', appendSystemNotice: (cid, t) => notices.push(t), hubTurnNotice: () => '⚡ notice',
+    hubTurnCards: {}, hubForOwnerPending: {}, hubMoveReplyOut() {}, busyCardKeepLast() {}, busyCardRefresh() {}, catchUpTurn() {}, setStatus() {}, markTabUnread() {},
+    turnTrack: () => ({ items: new Map() }), turnActivityApply() {}, paintTurn() {}, imageGalleryHtml: () => '', savedImageUrls: () => [], autoOwnOrigin: A.autoOwnOrigin,
+    document: { getElementById: () => ({ setAttribute() {}, insertAdjacentHTML() {} }) }, window: {}, qomOwnsTurn: () => false,
+  });
+  vm.runInContext(`${extract('onHubTurnStart')}\nthis.f = onHubTurnStart;`, ctx);
+  await ctx.f({ turnId: 'T9', agent: 'forge', origin, message: '[Delivery turn] the person wrote while the hub restarted: …', startedAt: '2026-11-29T12:00:00Z' });
+  return { bubbles, notices, cards, runs, chat };
+}
+test('the turn that answers the person\'s held messages (answersPerson): drawn like their own turn\'s reply, no card, no run line, no prompt bubble; any view, fold on or off', async () => {
+  const HELD = { kind: 'task', label: 'held messages', answersPerson: true };
+  for (const view of ['main', 'all']) for (const fold of [false, true]) {
+    const r = await hubStart(HELD, { view, fold });
+    assert.deepStrictEqual(r.bubbles, [['assistant', '…']], `${view}/${fold}: only the reply, never the hub's prompt as the person's bubble`);
+    assert.deepStrictEqual(r.cards, [], 'not in a card'); assert.deepStrictEqual(r.runs, [], 'not counted into a run line'); assert.deepStrictEqual(r.notices, [], 'no hub notice');
+    assert.strictEqual(r.chat.messages[0].hidden, true, 'the prompt is kept out of the saved chat');
+  }
+  // the same origin without the marker: as before (a hidden card counted into the run line in the main view)
+  const before = await hubStart({ kind: 'task', label: 'held messages' });
+  assert.strictEqual(before.cards.length, 1); assert.deepStrictEqual(before.runs, ['T9']); assert.ok(before.cards[0].cls.includes('chat-view-hidden'));
+  assert.strictEqual(before.bubbles[0][0], 'user', 'the prompt is drawn (inside the hidden card)');
+  // the helper from lib/ui-chat-view.js when the page has it
+  assert.match(extract('onHubTurnStart'), /typeof chatViewAnswersPerson === 'function' \? chatViewAnswersPerson\(ev\.origin\) : !!\(ev\.origin && ev\.origin\.answersPerson === true\)/);
+});
+
+test('working box tick: a chat whose panel is gone loses its entry (the timer stops); the tick never makes a box, only updates one', () => {
+  const w = boxWorld(NOW);
+  w.api.simpleThinkPaint('msg-1', { live: true, text: 'x' });
+  assert.ok(w.box());
+  // a redraw took the box away (the panel stays): the tick does not bring it back
+  w.box().remove();
+  w.clock.t += 60000; w.api.simpleThinkTick();
+  assert.strictEqual(w.box(), null, 'no box made on a tick');
+  assert.strictEqual(w.api.simpleLines.size, 1, 'the turn still counts');
+  // the chat closed: its entry goes and the timer is cleared
+  delete w.els['messages-c1'];
+  w.api.simpleThinkTick();
+  assert.strictEqual(w.api.simpleLines.size, 0);
+  assert.ok(w.timers.cleared >= 1, 'the timer stops');
+});
+
+test('sidebar dot tooltip in Simple: whom it waits on, never the step (a tool and its input); Advanced unchanged', () => {
+  const STEP = `running ${TOOL}: ${JSON_IN}`;
+  const make = (simple, waiting) => {
+    const c = { agentStatus: { forge: { busy: true } }, localBusy: new Map(), statusKnown: true, isHubAdmin: () => true, busyRun: {}, chatViewActivityWord: (a) => a || '', elapsedLabel: () => '5 min', bgCountOf: () => 0,
+      AgentDot: { bgLine: () => '' }, simpleOn: () => simple, agentDoingNow: () => ({ words: 'Working on a task from Maestro', detail: waiting || STEP, waiting: waiting || '' }) };
+    vm.runInNewContext(`${extract('agentStateWords')}\n${extract('agentLiveState')}\nthis.live = agentLiveState;`, c);
+    return c.live('forge');
+  };
+  const s = make(true, '');
+  assert.strictEqual(s.tip, 'Working on a task from Maestro · 5 min');
+  assert.ok(!s.tip.includes(TOOL) && !s.line.includes(TOOL) && !s.tip.includes('{'));
+  assert.strictEqual(make(true, 'waiting on 1 helper (part2, 3 min)').tip, 'Working on a task from Maestro · 5 min · waiting on 1 helper (part2, 3 min)');
+  assert.strictEqual(make(false, '').tip, `Working on a task from Maestro · 5 min · ${STEP}`, 'Advanced: the step as before');
 });

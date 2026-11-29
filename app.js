@@ -152,11 +152,13 @@
     // An interjection another agent sent (a note on a hand-off), not one the person typed: Simple never shows it.
     // x: a history entry ({ content, interjection: { source, from } }), a live turn item ({ message, source }) or the page's own
     // ij ({ text, source }). Without a source (an older hub), the text tells: '[Note from agent ' after an optional operator prefix.
+    // Only a trusted agent note is hidden: source 'agent' WITH a sender (a hand-off note). Source 'agent' without one is an API
+    // token (the person's own script): shown as a plain bubble.
     function simpleIjFromAgent(x) {
       if (!x || typeof x !== 'object') return false;
       const ij = x.interjection && typeof x.interjection === 'object' ? x.interjection : x;
-      if (ij.source === 'agent') return true;
-      if (ij.source === 'person') return false;
+      if (ij.source === 'agent') return !!(ij.from || x.from);
+      if (ij.source) return false;   // 'person' (or anything else the hub names): never hidden by its text
       const raw = typeof x.content === 'string' ? x.content : typeof x.message === 'string' ? x.message : typeof x.text === 'string' ? x.text : '';
       return /^\[Note from agent /.test(raw.trimStart().replace(/^\[OPERATOR INTERJECTION\]: ?/, ''));
     }
@@ -200,13 +202,14 @@
       const lines = [...m.values()];
       return lines.length > 1 ? `${lines[lines.length - 1]} and ${lines.length - 1} more` : lines[0];
     }
-    function simpleThinkSync(chatId, before) {   // the box shows while the turn reasons (before its reply text) OR a consult runs
+    function simpleThinkSync(chatId, before, tick) {   // the box shows while the turn reasons (before its reply text) OR a consult runs
       const root = document.getElementById(`messages-${chatId}`);
       if (!root) return;
       const since = simpleLines.get(chatId);
       const consult = simpleConsultText(chatId);
       if (since === undefined && !consult) { simpleThinkDrop(root); return; }
-      const box = simpleThinkBox(root, before, true);
+      const box = simpleThinkBox(root, before, !tick);   // the minute tick only updates a box that is up, never makes one
+      if (!box) return;
       const body = box.querySelector('.st-body');
       if (body && body.textContent !== '') body.textContent = '';   // the raw reasoning is never shown in Simple
       const word = box.querySelector('.st-word');
@@ -217,7 +220,11 @@
     }
     function simpleThinkTick() {   // once a minute: the head's elapsed time; the timer stops when no box is up
       if (!simpleLines.size) { clearInterval(simpleThinkTimer); simpleThinkTimer = null; return; }
-      for (const id of [...simpleLines.keys()]) { try { simpleThinkSync(id, null); } catch { /* cosmetic */ } }
+      for (const id of [...simpleLines.keys()]) {
+        if (!document.getElementById(`messages-${id}`)) { simpleLines.delete(id); simpleConsults.delete(id); continue; }   // the chat closed: its entry goes (the timer stops once none is left)
+        try { simpleThinkSync(id, null, true); } catch { /* cosmetic */ }
+      }
+      if (!simpleLines.size) { clearInterval(simpleThinkTimer); simpleThinkTimer = null; }
     }
     function simpleThinkClear(chatId) {
       if (!simpleOn()) return;
@@ -306,7 +313,10 @@
       simpleAgentsSync(); simpleTopSync();
       const panels = document.getElementById('chat-panels');
       if (!panels) return;
-      panels.querySelectorAll('.message.user:not([data-sn])').forEach(el => {
+      // Prefix matching (autoNote) only for a line of unknown or hub provenance: never the person's own (data-own: drawn from an
+      // entry whose origin is theirs, or sent from this page), whatever it starts with
+      panels.querySelectorAll('.message.user:not([data-sn]):not([data-own])').forEach(el => {
+        if (el.getAttribute && el.getAttribute('data-own') === '1') return;
         const txt = (el.textContent || '').trim();
         if (!txt) return;
         const st = simpleNoteState(window.hubSimple, txt);
@@ -11690,6 +11700,9 @@
               if (view === 'main' && msg.role === 'user' && autoOwnOrigin(msg.origin)) return null;
               const ijView = interjectionView(msg);   // an interjection: the person's bubble with the interjection marker
               const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? (simpleDraw ? ijView.text : interjectionBubbleText(ijView)) : msg.content, into);   // Simple: the person's interjection is a plain bubble
+              // The person's own line (origin 'user'/'comms', or an interjection the hub names as theirs): Simple's prefix matching
+              // (simpleScan) never hides or relabels it, whatever it starts with
+              if (msg.role === 'user' && ((msg.origin && (msg.origin.kind === 'user' || msg.origin.kind === 'comms')) || (msg.interjection && msg.interjection.source && !simpleIjFromAgent(msg)))) document.getElementById(hid)?.setAttribute('data-own', '1');
               if (msg.role === 'user' && Array.isArray(msg.images) && msg.images.length) {   // the pictures this line was sent with (an interjection's or a normal message's)
                 const picEl = document.getElementById(hid);
                 if (picEl) picEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(msg.images), 'max-height:200px;'));
@@ -12809,7 +12822,10 @@
       if (question) line = `❓ ${agentStateWords('question')}${elapsedShort ? ` · ${elapsedShort}` : ''}`;
       else if (busy && named) {
         const d = agentDoingNow(name);
-        const det = d.detail ? ` · ${d.detail}` : '';
+        // Simple: only whom it waits on (the busy card's '^waiting on' words), never the step (chatViewStep can name a tool and its input)
+        const simpleTip = typeof simpleOn === 'function' && simpleOn();
+        const shown = simpleTip ? (typeof d.waiting === 'string' && /^waiting on /.test(d.waiting) ? d.waiting : '') : d.detail;
+        const det = shown ? ` · ${shown}` : '';
         line = `⏳ ${agentStateWords('busy', { words: d.words })}${elapsedShort ? ` · ${elapsedShort}` : ''}${det}`;
         lineTitle = `${d.words}${elapsed ? ` · ${elapsed}` : ''}${det}`;
         tip = lineTitle;
@@ -12971,6 +12987,11 @@
     function chatViewIsHubOrigin(origin) {
       const k = origin && typeof origin === 'object' ? origin.kind : '';
       return !!k && typeof k === 'string' && k !== 'user' && k !== 'comms';
+    }
+    // A hub turn that answers the person (the hub's mark on the delivery of their messages held during a restart): the main view
+    // shows its reply and their interjections, not its prompt.
+    function chatViewAnswersPerson(origin) {
+      return !!(origin && typeof origin === 'object' && origin.answersPerson === true);
     }
     function chatViewBusyText(origin, activity, nameOf) {
       const o = origin && typeof origin === 'object' ? origin : null;
@@ -13659,8 +13680,12 @@
       let retiredReattach = false;   // a re-attach of this turn was followed before turn_start came; its bubble gave way to the card
       // Main view: a hub-started turn is still followed (its card), but hidden unless its reply is marked for the owner.
       // (Build Team, Set up teams and Optimize team are the exception: the person pressed them, so their card and reply stay in view.)
+      // The turn that answers the person's messages held during a restart (answersPerson): drawn like the person's own turn's
+      // reply (no card, no run line, no notice) in both modes; its hub prompt is never drawn as their bubble.
+      // (no card: autoKind is null for it, so hubMain never hides it or counts it into a run line)
+      const answersPerson = typeof chatViewAnswersPerson === 'function' ? chatViewAnswersPerson(ev.origin) : !!(ev.origin && ev.origin.answersPerson === true);
       const hubMain = chatViewGet(localStorage) === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team';
-      const autoKind = foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : foldIsTidyOrigin(ev.origin) ? autoKindOfOrigin(ev.origin) : null;   // a memory tidying is always a (hidden) card, whatever the fold setting
+      const autoKind = answersPerson ? null : foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : foldIsTidyOrigin(ev.origin) ? autoKindOfOrigin(ev.origin) : null;   // a memory tidying is always a (hidden) card, whatever the fold setting
       if (autoKind) {
         const info = autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' });
         if (info) {
@@ -13699,17 +13724,19 @@
       if (typeof ev.message === 'string' && !dup) {   // history may already hold the notice
         const um = { role: 'user', content: ev.message };
         if (card && card.hiddenMsgs) { um.hidden = true; card.hiddenMsgs.push(um); }   // not shown: not saved either (saveChat)
+        if (answersPerson) um.hidden = true;   // the hub's prompt for held messages: not shown, not saved
         chat.messages.push(um);
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
-        const umId = chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
+        const umId = answersPerson || chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
         if (umId) setMessageTime(document.getElementById(umId), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));
+        if (umId && ev.origin && ev.origin.kind && !chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-own', '1');   // sent by the person (another device): never hidden by its text
         // The pictures the line was sent with (another device): drawn under it as the history redraw does.
         if (Array.isArray(ev.images) && ev.images.length) {
           const umEl = document.getElementById(umId);
           if (umEl) umEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(ev.images), 'max-height:200px;'));
         }
       }
-      if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
+      if (answersPerson) { /* the person's own turn's reply: no hub notice */ } else if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
       const msgId = appendMessage(chat.id, 'assistant', '…', card && card.body);
       try { window.FeatureCard && FeatureCard.messageArrived(document.getElementById(`messages-${chat.id}`)); } catch { /* cosmetic */ }   // a live hub-started turn's reply bubble just landed
       hubTurns[ev.turnId] = { chatId: chat.id, msgId, text: '', startedAt: Date.parse(ev.startedAt), card, prompt: ev.message };
@@ -16303,7 +16330,7 @@
       const ts = Date.now();
       if (!userEl) {
         chat.messages.push({ role: 'user', content, images: images.length > 0 ? [...images] : undefined });
-        appendMessageWithImages(chatId, 'user', content, images);
+        document.getElementById(appendMessageWithImages(chatId, 'user', content, images))?.setAttribute('data-own', '1');   // the person's own line
         userEl = document.getElementById(`messages-${chatId}`)?.lastElementChild || null;
         setMessageTime(userEl, msgTimeLabel(ts));
       }
@@ -16356,6 +16383,7 @@
 
       // Show the interjection in the chat as a user message with a distinct style (with its pictures)
       const ijBubbleId = appendMessageWithImages(chatId, 'user', (typeof simpleOn === 'function' && simpleOn() ? content : `⚡ [Interjection] ${content}`).trim(), imagesToSend);   // Simple: a plain bubble, just the words
+      document.getElementById(ijBubbleId)?.setAttribute('data-own', '1');   // the person's own line: Simple's prefix matching never hides it
       setMessageTime(document.getElementById(ijBubbleId), msgTimeLabel(Date.now()));
 
       // Show a transient "sent" notice that will be updated when the agent picks it up
@@ -16496,7 +16524,7 @@
 
         // Store images with message for history
         chat.messages.push({ role: 'user', content, images: pendingImages.length > 0 ? [...pendingImages] : undefined });
-        appendMessageWithImages(chatId, 'user', content, pendingImages);
+        document.getElementById(appendMessageWithImages(chatId, 'user', content, pendingImages))?.setAttribute('data-own', '1');   // the person's own line: Simple's prefix matching never hides it
         userMsgEl = document.getElementById(`messages-${chatId}`)?.lastElementChild || null;
         chat.sentAtMs = Date.now();   // the reply's "how long it took" counts from here
         setMessageTime(userMsgEl, msgTimeLabel(chat.sentAtMs));
@@ -16753,7 +16781,7 @@
         input.value = '';
         input.style.height = 'auto';
         chat.messages.push({ role: 'user', content, images: pendingImages.length > 0 ? [...pendingImages] : undefined });
-        appendMessageWithImages(chatId, 'user', content, pendingImages);
+        document.getElementById(appendMessageWithImages(chatId, 'user', content, pendingImages))?.setAttribute('data-own', '1');   // the person's own line
         setMessageTime(document.getElementById(`messages-${chatId}`)?.lastElementChild, msgTimeLabel(Date.now()));
         clearPendingImages(chatId);
       }
@@ -23111,7 +23139,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     async function voiceCallInterject(chatId, text) {
       const chat = chats[chatId];
       if (!chat) throw new Error('chat closed');
-      appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`);   // Simple: a plain bubble, just the words
+      document.getElementById(appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`))?.setAttribute('data-own', '1');   // Simple: a plain bubble, just the words (the person's own line)
       try { await voiceCallApi('/api/chat/interject', { agent: chat.agent, message: text }); }
       catch (e) {
         if (/not currently processing/i.test(String(e.message))) { voiceCallSend(chatId, text); return; }   // the turn had just ended

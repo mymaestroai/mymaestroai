@@ -58,7 +58,8 @@ test('hook points: each existing function got its one added line, which tolerate
   assert.match(js, /if \(holder\.replyText && typeof simpleThinkEnd === 'function'\) simpleThinkEnd\(holder, true\);/);
   assert.match(js, /addNote\('No messages yet'\);\n  if \(typeof simpleEmptyPaint === 'function'\) simpleEmptyPaint\(/);
   assert.match(js, /if \(typeof simpleHubEntry === 'function' && simpleHubEntry\(m, time\)\) return;/);
-  assert.match(js, /if \(typeof simpleUserBubbleHook === 'function'\) simpleUserBubbleHook\(d, text\);[^\n]*\n  return d;/);
+  // changed (Simple provenance): the hook is told whether the line may be matched by its text (auto, hub or unknown origin only)
+  assert.match(js, /if \(typeof simpleUserBubbleHook === 'function'\) simpleUserBubbleHook\(d, text, auto === true\);[^\n]*\n  return d;/);
   // changed (tonight): the start route comes through reloadResume (the ↻ arrows); the Simple hook is still its one line right after it
   assert.match(js, /const route = resumed\.route;\n  if \(typeof simpleRoute === 'function'\) simpleRoute\(route\);/);
   assert.match(js, /function foldAutoOn\(\) \{\n  if \(typeof simpleOn === 'function' && simpleOn\(\)\) return false;/);
@@ -155,9 +156,9 @@ test('simpleThinkModel: "Working…" with the time from the first minute on, and
   assert.strictEqual(m.head, 'Working…');
   assert.strictEqual(m.consult, 'Asking Agent A…');
   assert.strictEqual(m.lines, undefined);
-  assert.strictEqual(h.simpleThinkModel(t0, t0 + 3 * 60000 + 59000, null).head, 'Working… · 3 min');
-  assert.strictEqual(h.simpleThinkModel(t0, t0 + 125 * 60000, null).head, 'Working… · 2 h 5 min');
-  assert.strictEqual(h.simpleThinkModel(t0, t0 + 120 * 60000, null).head, 'Working… · 2 h');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 3 * 60000 + 59000, null).head, 'Working… 3 min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 125 * 60000, null).head, 'Working… 2 h 5 min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 120 * 60000, null).head, 'Working… 2 h');
   assert.strictEqual(h.simpleThinkModel(0, t0).head, 'Working…');
   assert.strictEqual(h.simpleThinkModel(t0, t0).consult, null);
 });

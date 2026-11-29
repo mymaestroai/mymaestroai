@@ -200,7 +200,7 @@ function deskHarness({ result, pending = [PNG_URL], text = '', during = null }) 
   const chat = { agent: 'agent_x', pendingImages: pending.slice() };
   const ctx = {
     chats: { c1: chat }, skipInterjectOnce: new Set(),
-    document: { getElementById: (id) => (id === 'input-c1' ? input : { id }) },
+    document: { getElementById: (id) => (id === 'input-c1' ? input : { id, setAttribute() {} }) },   // changed (Simple provenance): the person's bubble gets data-own
     clearPendingImages: (id) => { chat.pendingImages = []; },
     renderImagePreviews: () => { calls.previews++; },
     appendMessageWithImages: (id, role, content, imgs) => { calls.messages.push({ content, images: imgs }); return 'm1'; },

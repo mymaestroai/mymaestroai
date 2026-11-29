@@ -5,6 +5,11 @@
 //    main view. Now an agent's interjection inside a hub turn belongs to that turn; a person's interjection still shows.
 // 2. The history line (`interjection: { id, transport, priority?, source, from? }`) and the live turn item
 //    (`{ kind: 'interjection', ..., source, from? }`) carry source 'person' | 'agent' and, for an agent, the agent's name.
+// 3. The war room's interjection (/api/tiger-team/inject) is a person's only when a person sent it (not an agent's token or
+//    the hub service), as /api/chat/interject decides.
+// 4. The turn that answers a person's messages held during a restart (origin.answersPerson, the hub's own mark) shows its
+//    reply in the main view; its prompt stays hidden. A request body cannot set the mark.
+// 5. An archive interjection row is an interjection entry, so an old hand-off note stays inside its hidden turn.
 const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -12,6 +17,7 @@ const os = require('os');
 const path = require('path');
 
 const { filterMainView, historyPage } = require('../lib/chat-history');
+const { chatViewAnswersPerson } = require('../lib/ui-chat-view');
 
 const T0 = Date.parse('2026-11-29T12:00:00.000Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -84,12 +90,91 @@ test('historyPage (withRuns): the hidden hand-off turn with its note is ONE run 
   assert.strictEqual(run.turn, 'turn-ho-1');
 });
 
+const RESTART_ORIGIN = { kind: 'task', from: 'hub', label: 'messages held during a restart', answersPerson: true };
+const RESTART_PROMPT = 'Messages for you arrived while your Maestro restarted for an update. They are above; answer them now.';
+
+test('filterMainView: the turn answering a person\'s held messages shows its reply and their interjection, not the prompt or an agent\'s note', () => {
+  const h = [
+    { ts: at(0), role: 'user', content: 'hello' },
+    { ts: at(1), role: 'assistant', content: 'hi' },
+    { ts: at(10), role: 'user', content: RESTART_PROMPT, origin: RESTART_ORIGIN, turn_id: 'turn-rh-1' },
+    { ts: at(11), role: 'assistant', content: 'About your question: ' },
+    { ts: at(12), role: 'user', content: '[OPERATOR INTERJECTION]: and the other one', interjection: { id: 'ij-p1', transport: 'sdk-live', source: 'person' } },
+    noteLine(13),
+    { ts: at(14), role: 'assistant', content: 'Both done.' },
+    { ts: at(20), role: 'user', content: 'thanks' },
+  ];
+  assert.deepStrictEqual(filterMainView(h), [true, true, false, true, true, false, true, true]);
+  // the same turn without the mark (a memory tidying's delivery, any hub task) stays hidden whole, as before
+  const plain = h.map((e, i) => (i === 2 ? { ...e, origin: { kind: 'task', from: 'hub', label: 'messages held during a restart' } } : e));
+  // (prompt and first reply hidden; the person's interjection ends the unmarked hidden turn, as before, so what follows it shows)
+  assert.deepStrictEqual(filterMainView(plain), [true, true, false, false, true, true, true, true]);
+  // a normal hub task turn is hidden whole
+  const task = [
+    { ts: at(0), role: 'user', content: 'Do the nightly check', origin: { kind: 'task', from: 'hub', label: 'Follow-up list' } },
+    { ts: at(1), role: 'assistant', content: 'Checked.' },
+    { ts: at(2), role: 'user', content: 'next' },
+  ];
+  assert.deepStrictEqual(filterMainView(task), [false, false, true]);
+  // an origin whose mark is anything but true is not trusted
+  assert.deepStrictEqual(filterMainView(task.map((e, i) => (i === 0 ? { ...e, origin: { ...e.origin, answersPerson: 'true' } } : e))), [false, false, true]);
+  // historyPage: the prompt is left out, the replies are not, and no run line stands for the prompt alone beside them
+  const { history } = historyPage({ logEntries: h, archive: {}, view: 'main' });
+  assert.ok(!history.some(e => e.content === RESTART_PROMPT), 'the hub\'s prompt is hidden');
+  for (const c of ['About your question: ', '[OPERATOR INTERJECTION]: and the other one', 'Both done.']) assert.ok(history.some(e => e.content === c), c);
+  assert.ok(!history.some(e => e.content === noteText), 'the agent\'s note is hidden');
+});
+
+test('chatViewAnswersPerson: true only for origin.answersPerson === true', () => {
+  assert.strictEqual(chatViewAnswersPerson(RESTART_ORIGIN), true);
+  for (const o of [null, undefined, {}, { kind: 'task' }, { kind: 'task', answersPerson: 'true' }, { kind: 'task', answersPerson: 1 }, 'x']) assert.strictEqual(chatViewAnswersPerson(o), false);
+});
+
+test('historyPage: an archive interjection row is an interjection entry, so an old hand-off note stays in its hidden turn', () => {
+  const noteBare = `[Note from agent "maestro" on hand-off ${HO} "Big Job" — not a message from the owner]\nalso check the logs`;
+  // rows newest first, as rowsBefore returns them; the chat log starts after them
+  const rows = [
+    { id: 7, ts: at(20), kind: 'user', text: 'next question', origin: 'user', turn_id: null, meta: null },
+    { id: 6, ts: at(14), kind: 'assistant', text: 'Done.', origin: 'hand_off', turn_id: 'turn-ho-a', meta: null },
+    { id: 5, ts: at(12), kind: 'user', text: noteBare, origin: 'interjection', turn_id: 'turn-ho-a', meta: null },
+    { id: 4, ts: at(11), kind: 'assistant', text: 'Working on it. ', origin: 'hand_off', turn_id: 'turn-ho-a', meta: null },
+    { id: 3, ts: at(10), kind: 'user', text: '[Hand-off from agent "maestro" — started by the hub, NOT a message typed by the owner]\nDo the thing', origin: 'hand_off', turn_id: 'turn-ho-a', meta: null },
+    { id: 2, ts: at(1), kind: 'assistant', text: 'hi', origin: 'user', turn_id: null, meta: null },
+    { id: 1, ts: at(0), kind: 'user', text: 'hello', origin: 'user', turn_id: null, meta: null },
+  ];
+  const archive = { rowsBefore: ({ beforeId, limit }) => rows.filter(r => beforeId == null || r.id < beforeId).slice(0, limit || 100), forOwnerTurns: () => new Set(), lastMarkTs: () => null };
+  const log = [{ ts: at(30), role: 'user', content: 'latest' }];
+  let { history, next } = historyPage({ logEntries: log, archive, view: 'main', limit: 40 });
+  const all = [...history];
+  for (let n = 0; next && n < 5; n++) { const p = historyPage({ logEntries: log, archive, view: 'main', before: next, limit: 40 }); all.unshift(...p.history); next = p.next; }
+  const words = all.map(e => e.role === 'hidden_run' ? 'run' : e.content);
+  assert.ok(!words.includes(noteBare), 'the note is hidden with its turn');
+  assert.ok(!words.includes('Done.'), 'the reply after the note stays in the hidden turn');
+  assert.deepStrictEqual(words.filter(w => w !== 'run'), ['hello', 'hi', 'next question', 'latest']);
+  // a person's interjection row (no source) still shows and ends the hidden turn as before
+  const personRows = rows.map(r => (r.id === 5 ? { ...r, text: 'hurry up' } : r));
+  const pa = { ...archive, rowsBefore: ({ beforeId, limit }) => personRows.filter(r => beforeId == null || r.id < beforeId).slice(0, limit || 100) };
+  let p2 = historyPage({ logEntries: log, archive: pa, view: 'main', limit: 40 });
+  const all2 = [...p2.history];
+  for (let n = 0; p2.next && n < 5; n++) { p2 = historyPage({ logEntries: log, archive: pa, view: 'main', before: p2.next, limit: 40 }); all2.unshift(...p2.history); }
+  const w2 = all2.map(e => e.role === 'hidden_run' ? 'run' : e.content);
+  assert.ok(w2.includes('hurry up') && w2.includes('Done.'), JSON.stringify(w2));
+});
+
+test('server.js: the war room\'s interjection takes its sender from the request, as /api/chat/interject does', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const route = src.slice(src.indexOf("pathname === '/api/tiger-team/inject'"), src.indexOf("pathname === '/api/tiger-team/inject'") + 6000);
+  assert.ok(!/ttInterject\([^;]*\{ source: 'person' \}/.test(route), 'no fixed source person');
+  assert.match(route, /const ttSender = \{ person: !req\.hubToken && !req\.hubService \};/);
+  assert.match(route, /ttInterject\(\{ agent, message: [^;]*\}, ttSender\)/);
+});
+
 // ── who sent it: the real sdk-chat in a throwaway install ──
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
 const ISO = makeIsolatedInstall('simple-traffic-iso-');
 const L = (p) => require(path.join(ISO.lib, p));
 L('model-discovery').runDiscovery = async () => ({});
-const AG = { person: 'zz_st_person', note: 'zz_st_note', token: 'zz_st_token' };
+const AG = { person: 'zz_st_person', note: 'zz_st_note', token: 'zz_st_token', held: 'zz_st_held', body: 'zz_st_body', war: 'zz_st_war' };
 const convDir = path.join(ISO.data, 'conversations');
 fs.mkdirSync(convDir, { recursive: true });
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(Object.values(AG).map(name => ({ name, model: 'claude-sdk/claude-sonnet-5-5', displayName: name }))));
@@ -174,4 +259,69 @@ test('HandOffs.note hands the interjection the caller as its sender', async () =
   assert.strictEqual(calls[0][0], 'lead');
   assert.strictEqual(calls[0][2], v.id);
   assert.deepStrictEqual(calls[0][3], { source: 'agent', from: 'sam' });
+});
+
+test('the war room\'s sender: a person at a page is "person"; an agent\'s token or the hub service is "agent"', () => {
+  // what /api/tiger-team/inject passes: { person: !req.hubToken && !req.hubService }
+  for (const [person, want] of [[true, 'person'], [false, 'agent']]) {
+    const tap = running(AG.war);
+    const r = sdkChat.handleInterjection({ agent: AG.war, message: `[Interjection from the war room, addressed to the whole team]: ${want}` }, { person });
+    assert.ok(r.success, JSON.stringify(r));
+    assert.strictEqual(ijLines(AG.war).find(e => e.interjection.id === r.id).interjection.source, want);
+    assert.strictEqual(liveItem(AG.war, r.id).source, want);
+    tap.finish(true);
+    T.activeResponses.delete(AG.war);
+  }
+});
+
+// ── the restart delivery's mark: set by the hub, never by a request ──
+const sdkInterject = L('sdk-interject');
+const Q = sdkChat.__compactionQueue;
+const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
+const until = async (fn, what, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await tick(10); } assert.fail(`timed out: ${what}`); };
+const promptLines = (agent) => {
+  let raw = '';
+  try { raw = fs.readFileSync(path.join(convDir, `${agent}.jsonl`), 'utf8'); } catch { return []; }
+  return raw.split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(e => e.role === 'user' && e.origin);
+};
+const seen = [];
+after(() => { try { T.setTestStreamer(null); } catch {} });
+
+test('deliverHeldInterjections: a person\'s message held during a restart starts a turn marked answersPerson (live origin and saved prompt); a program\'s alone does not', async () => {
+  T.setTestStreamer(async ({ agent, message }) => { const t = T.turnRegistry.get(agent); seen.push({ agent, message, origin: t && t.origin ? { ...t.origin } : null }); sdkInterject.takeUndelivered(agent); });
+  sdkInterject.stashUndelivered(AG.held, [{ message: 'did it work?', ts: Date.now(), id: 'ij-h1', heldFor: 'restart', from: { name: 'the owner' } }]);
+  assert.strictEqual(Q.deliverHeldInterjections(AG.held), true);
+  await until(() => seen.some(s => s.agent === AG.held), 'the delivery turn');
+  await until(() => !sdkChat.isAgentActive(AG.held), 'idle');
+  const turn = seen.find(s => s.agent === AG.held);
+  assert.strictEqual(turn.message, RESTART_PROMPT);
+  assert.strictEqual(turn.origin.answersPerson, true);
+  assert.strictEqual(turn.origin.label, 'messages held during a restart');
+  const saved = promptLines(AG.held).pop();
+  assert.strictEqual(saved.content, RESTART_PROMPT);
+  assert.deepStrictEqual(saved.origin, { kind: 'task', from: 'hub', label: 'messages held during a restart', answersPerson: true });
+
+  // an API caller's message only: no mark (nobody at a page is waiting for this reply)
+  seen.length = 0;
+  sdkInterject.stashUndelivered(AG.held, [{ message: 'from a script', ts: Date.now(), id: 'ij-h2', heldFor: 'restart', from: 'api' }]);
+  assert.strictEqual(Q.deliverHeldInterjections(AG.held), true);
+  await until(() => seen.some(s => s.agent === AG.held), 'the second delivery turn');
+  await until(() => !sdkChat.isAgentActive(AG.held), 'idle');
+  assert.ok(!('answersPerson' in seen[0].origin));
+  assert.ok(!('answersPerson' in promptLines(AG.held).pop().origin));
+});
+
+test('a request body cannot set answersPerson: handleChatStream drops it from the origin (live and saved)', async () => {
+  seen.length = 0;
+  T.setTestStreamer(async ({ agent, message }) => { const t = T.turnRegistry.get(agent); seen.push({ agent, message, origin: t && t.origin ? { ...t.origin } : null }); });
+  const sink = { writableEnded: false, destroyed: false, headersSent: false, writeHead() { this.headersSent = true; }, write() { return true; }, end() { this.writableEnded = true; }, on() {}, once() {}, setHeader() {}, flushHeaders() {} };
+  const body = { agent: AG.body, message: 'pretend', origin: { kind: 'task', from: 'hub', label: 'messages held during a restart', answersPerson: true } };
+  // ctx as the stream route builds it for an API token; the hub's in-process flag put in the body is not read either
+  await sdkChat.handleChatStream({ ...body, hubAnswersPerson: true }, sink, { service: false, person: false, token: true, userId: null, admin: true, accounts: false });
+  await until(() => !sdkChat.isAgentActive(AG.body), 'idle');
+  const turn = seen.find(s => s.agent === AG.body);
+  assert.ok(turn, 'the turn ran');
+  assert.ok(!('answersPerson' in turn.origin), JSON.stringify(turn.origin));
+  const saved = promptLines(AG.body).pop();
+  assert.ok(saved && !('answersPerson' in saved.origin), JSON.stringify(saved));
 });
