@@ -447,3 +447,91 @@ test('r2 the playbook says a draft citing a source never read is saved but not a
   assert.ok(p.includes('DRAFT\nversion 2, 900 characters, not accepted: cites S44 (waived) (show_draft for the text)'));
   assert.ok(L.leadStepPrompt({ run: { question: 'Q' }, draftVersion: 2, draftLength: 900 }).includes('DRAFT\nversion 2, 900 characters (show_draft for the text)'));
 });
+
+// ================================================================ r3: keep-draft review fixes
+const WAIVE_STEP = A({ type: 'open', url: URL_A, title: 'Survey A' }, { type: 'open', url: URL_B, title: 'Survey B' }, { type: 'read', parts: ['S1'], brief: 'Find the main result.' }, { type: 'waive', items: ['F2'], reason: 'Off topic for this question.' });
+const FULL_R3 = '## Verdict\nThe new method is preferred in 56.4% of comparisons [S1]. A second survey agrees [S2].\n\n## Details\nThe raters made 1,450 comparisons [S1].';
+
+test('r3-1 salvageLead (a stopped run) applies the citation rule to the draft on disk: the waived tag is removed and the "not resolved" open point comes first; a draft citing only read sources is unchanged', async () => {
+  // a run that stops after storing a not-accepted draft (the stand-in lead has no reply for step 3: the run throws)
+  const e = env({ lead: [WAIVE_STEP, A({ type: 'write_draft', markdown: FULL_R3 })] });
+  const o = withB(e.opts()); o.firstPass = `Quick: ${URL_A} ${URL_B}`;
+  await assert.rejects(L.runLead(o), /no scripted lead reply/);
+  assert.ok(fs.readFileSync(path.join(e.dir, 'drafts', 'v1.md'), 'utf8').includes('agrees [S2]'), 'stored as sent');
+  const s = L.salvageLead({ dir: e.dir, question: 'Q?', preparedDate: 'd', reason: 'it stopped' });
+  assert.strictEqual(s.openPoints[0], unresolved('S2 (waived)'));
+  assert.ok(s.markdown.includes(unresolved('S2 (waived)')));
+  // the document renders a kept tag [S<n>] as the link [<n>](url)
+  assert.ok(s.markdown.includes('A second survey agrees.') && !s.markdown.includes('[S2]'), s.markdown);
+  assert.ok(s.markdown.includes(`comparisons [1](${URL_A})`), 'the read source keeps its tag');
+  // a draft citing only read sources: unchanged, no open point about citations
+  const g = env({ lead: [OPEN_READ, A({ type: 'write_draft', markdown: 'The new method is preferred in 56.4% of comparisons [S1].' })] });
+  await assert.rejects(L.runLead(g.opts()), /no scripted lead reply/);
+  const gs = L.salvageLead({ dir: g.dir, question: 'Q?', preparedDate: 'd', reason: 'it stopped' });
+  assert.ok(gs.markdown.includes(`The new method is preferred in 56.4% of comparisons [1](${URL_A}).`), gs.markdown);
+  assert.ok(!gs.openPoints.some((x) => /not resolved/.test(x)) && !gs.markdown.includes('Some citations were not resolved'));
+});
+
+test('r3-1 salvageLead: when the state and the source files disagree, a source counts as read only if both say so; an older state without draftUnresolved works', () => {
+  const dir = tmp();
+  for (const sub of ['drafts', 'notes', 'sources']) fs.mkdirSync(path.join(dir, sub));
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+    draftVersion: 1,
+    sources: [
+      { n: 1, url: 'https://one.example/a', title: 'One', ok: true, chars: 10, read: true, ranges: [[0, 10]] },
+      { n: 2, url: 'https://two.example/b', title: 'Two', ok: true, chars: 10, read: true, ranges: [[0, 10]] },
+    ],
+  }));
+  // S1: both say ok and the state says read; S2: the file says it has no text; S3: a file only (a stop before the state was saved)
+  fs.writeFileSync(path.join(dir, 'sources/S1.json'), JSON.stringify({ n: 1, url: 'https://one.example/a', title: 'One', ok: true, chars: 10, read: false, ranges: [] }));
+  fs.writeFileSync(path.join(dir, 'sources/S2.json'), JSON.stringify({ n: 2, url: 'https://two.example/b', title: 'Two', ok: false, chars: 0, read: false, ranges: [] }));
+  fs.writeFileSync(path.join(dir, 'sources/S3.json'), JSON.stringify({ n: 3, url: 'https://three.example/c', title: 'Three', ok: true, chars: 10, read: false, ranges: [] }));
+  fs.writeFileSync(path.join(dir, 'drafts/v1.md'), 'Claim one [S1]. Claim two [S2]. Claim three [S3].');
+  const s = L.salvageLead({ dir, question: 'Q?', preparedDate: 'd', reason: 'it stopped' });
+  assert.strictEqual(s.openPoints[0], unresolved('S2 (not opened), S3 (opened, never read)'));
+  assert.ok(s.markdown.includes('Claim one [1](https://one.example/a). Claim two. Claim three.'), s.markdown);
+});
+
+test('r3-2 a not-accepted draft citing a waived source, then the ceiling: an unrelated append strips the tag; the finished document names it in the open point', async () => {
+  const e = env({
+    settings: { leadSteps: 2 },
+    lead: [
+      WAIVE_STEP,
+      A({ type: 'write_draft', markdown: FULL_R3 }),
+      A({ type: 'append_draft', markdown: '## Limits\nOnly one survey was read in full.' }),
+      A({ type: 'finish', summary: 'done at the ceiling' }),
+    ],
+  });
+  const o = withB(e.opts()); o.firstPass = `Quick: ${URL_A} ${URL_B}`;
+  const res = await L.runLead(o);
+  assert.ok(e.prompts[2].includes('draft v1 saved but NOT accepted: it cites sources that were never read: S2 (waived).'));
+  assert.ok(/\[action 1: append_draft\]\ndraft v2 stored[^\n]*tags removed because those sources were never read: S2 \(waived\)/.test(e.prompts[3]), e.prompts[3]);
+  assert.deepStrictEqual(res.state.draftUnread, [], 'v2 is accepted (the ceiling stripped the tag)');
+  assert.deepStrictEqual(res.state.draftUnresolved, [{ n: 2, why: 'waived' }]);
+  assert.strictEqual(res.ceiling, 'steps');
+  assert.strictEqual(res.summary, 'done at the ceiling');
+  assert.ok(!res.markdown.includes('[S2]') && res.markdown.includes('A second survey agrees.') && res.markdown.includes('Only one survey was read in full.'));
+  assert.strictEqual(res.openPoints[0], unresolved('S2 (waived)'));
+  assert.ok(res.markdown.includes(unresolved('S2 (waived)')));
+  // saved in the state on disk
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(e.dir, 'state.json'), 'utf8')).draftUnresolved, [{ n: 2, why: 'waived' }]);
+});
+
+test('r3-2 a ceiling write_draft citing an unread source: the tag is removed and the open point names it; salvageLead of a stopped run keeps the record', async () => {
+  const e = env({
+    settings: { leadSteps: 1 },
+    lead: [OPEN_READ, A({ type: 'write_draft', markdown: 'The new method is preferred [S1]. Another study says so too [S5].' }, { type: 'finish', summary: 'done' })],
+  });
+  const res = await L.runLead(e.opts());
+  assert.strictEqual(res.ceiling, 'steps');
+  assert.ok(res.markdown.includes('Another study says so too.') && !res.markdown.includes('[S5]'));
+  assert.strictEqual(res.openPoints[0], unresolved('S5 (no such source)'));
+  // the same, but the run stops after the ceiling step stored the draft: salvageLead names the stripped tag from the state's record
+  const g = env({ settings: { leadSteps: 1 }, lead: [OPEN_READ, A({ type: 'write_draft', markdown: 'The new method is preferred [S1]. Another study says so too [S5].' })] });
+  await assert.rejects(L.runLead(g.opts()), /no scripted lead reply/);
+  const st = JSON.parse(fs.readFileSync(path.join(g.dir, 'state.json'), 'utf8'));
+  assert.deepStrictEqual(st.draftUnresolved, [{ n: 5, why: 'no such source' }]);
+  const s = L.salvageLead({ dir: g.dir, question: 'Q?', preparedDate: 'd', reason: 'it stopped' });
+  assert.strictEqual(s.openPoints[0], unresolved('S5 (no such source)'));
+  assert.ok(!s.markdown.includes('[S5]'));
+});
