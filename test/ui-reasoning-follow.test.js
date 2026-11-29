@@ -22,6 +22,7 @@ function run(code, doc, extra, names) {
   const q = [];
   const ctx = vm.createContext({
     Map, WeakMap, Number, Math, Set, document: doc, localStorage: { getItem: () => null, setItem() {} },
+    narrateFeed() {}, narratePaintAt() {}, narratePaint() {}, narrateGet() { return null; }, narrateChatOf() { return null; },   // Narrate (lib/ui-reason-narrate.js) hears every change: not under test here
     requestAnimationFrame: (f) => { q.push(f); return q.length; }, cancelAnimationFrame() {},
     ...extra,
   });

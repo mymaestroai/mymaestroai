@@ -181,7 +181,8 @@ test('Stop on the working line: a hub turn asks first (title words, Keep working
   assert.deepStrictEqual(h.toasts, ['Forge stopped'.replace('Forge', 'forge')]);
   // the dialog's words and order
   assert.match(js, /<button type="button" id="stop-task-ask-keep">Keep working<\/button><button type="button" id="stop-task-ask-yes" class="go">Stop<\/button>/);
-  assert.match(html, /dialog \.btns button\.go \{ background: var\(--error\); \}/, 'the Stop button is red');
+  // changed on purpose (batch 1): the button contrast work gives the phone's red buttons the darker fill
+  assert.match(html, /dialog \.btns button\.go \{ background: var\(--error-fill\); color: var\(--on-error\); \}/, 'the Stop button is red');
 });
 test('Stop on the working line: Keep working, Escape and the backdrop all keep the task; a title-less task says "Stop this task?"', async () => {
   for (const how of ['keep', 'escape', 'backdrop']) {
@@ -300,7 +301,7 @@ test('the Stop question\'s red Stop is red text and a red border on the dialog\'
   assert.ok(ratio(errorRed, val(dark, '--bg-card')) >= 4.5, `dark: ${ratio(errorRed, val(dark, '--bg-card')).toFixed(2)}`);
   assert.ok(ratio(failFg, val(light, '--bg-card')) >= 4.5, `light: ${ratio(failFg, val(light, '--bg-card')).toFixed(2)}`);
   // the old look (dark ink on the red fill) was the problem: the base rule stays for the other dialogs
-  assert.match(html, /dialog \.btns button\.go \{ background: var\(--error\); \}/);
+  assert.match(html, /dialog \.btns button\.go \{ background: var\(--error-fill\); color: var\(--on-error\); \}/);
 });
 test('the working line on the phone: Stop stays at the end of the line (no wrapping to its own row); a number and its unit are joined by a no-break space', () => {
   const card = /html\.mm-simple \.chat-busy-card:has\(\.chat-busy-stop\) \{([^}]*)\}/.exec(html)[1];
