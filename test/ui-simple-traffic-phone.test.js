@@ -25,7 +25,7 @@ function simpleBox(extra = {}) {
   const ctx = {
     window: { hubSimple, localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) } },
     document: { documentElement: { classList: { contains: c => classes.has(c) } }, getElementById: () => null },
-    agentByName: () => null, effortSupported: () => false, ...extra,
+    agentByName: () => null, effortSupported: () => false, chatViewIsHubOrigin: V.chatViewIsHubOrigin, ...extra,
   };
   vm.createContext(ctx);
   vm.runInContext(block, ctx);
@@ -322,7 +322,8 @@ test('a live hub turn start in Simple adds no user bubble (the brief), counts it
 // ── 7. review r1: the person's own message is never hidden by its text; trusted agent notes only; answersPerson; same words ──
 const PERSON_NOTE = '[Note from agent "x" — pasted by the person] this is what the other agent said';
 function bubbleEl(text) { const e = mkEl(); e.textContent = text; return e; }
-test('simpleHubEntry: prefix matching only for a hub-origin or origin-less entry; never origin user/comms or an interjection the hub names', () => {
+// changed (r3): an origin-less entry is no longer matched by its text (shown verbatim)
+test('simpleHubEntry: prefix matching only for a hub-origin entry; never origin user/comms or an interjection the hub names', () => {
   const notes = [];
   const { ctx } = simpleBox({ addNote: (t) => { notes.push(t); return { classList: { add() {} } }; }, chatViewIsHubOrigin: V.chatViewIsHubOrigin });
   const u = (content, extra) => ({ role: 'user', ts: '2026-11-29T12:00:00Z', content, ...extra });
@@ -331,10 +332,13 @@ test('simpleHubEntry: prefix matching only for a hub-origin or origin-less entry
   assert.strictEqual(ctx.simpleHubEntry(u('[Scheduled task "x"] pasted', { origin: { kind: 'user' } }), ''), false, 'not relabeled either');
   assert.strictEqual(ctx.simpleHubEntry(u(`[OPERATOR INTERJECTION]: ${PERSON_NOTE}`, { interjection: { id: 'i', source: 'person' } }), ''), false);
   assert.strictEqual(ctx.simpleHubEntry(u(PERSON_NOTE, { origin: { kind: 'hand_off', from: 'maestro' } }), ''), true, 'a hub origin: still hidden');
-  assert.strictEqual(ctx.simpleHubEntry(u(PERSON_NOTE), ''), true, 'no origin (archive, older data): still hidden');
+  assert.strictEqual(ctx.simpleHubEntry(u(PERSON_NOTE), ''), false, 'no origin (archive, older data): shown verbatim');
+  assert.strictEqual(ctx.simpleHubEntry(u('[Hand-off from agent "maestro"] pasted'), ''), false, 'no origin, a hand-off brief text: shown verbatim');
+  assert.strictEqual(ctx.simpleHubEntry(u('[Hand-off from agent "maestro"] pasted', { origin: { kind: 'hand_off', from: 'maestro' } }), ''), true, 'a hub origin with that text: hidden');
+  assert.strictEqual(ctx.simpleHubEntry(u('[Hand-off from agent "maestro"] pasted', { by: 'person' }), ''), false, 'by person: shown');
   assert.deepStrictEqual(notes, []);
 });
-test('simpleUserBubbleHook: the person\'s outgoing bubble is never hidden or relabeled; only a line marked auto (hub or unknown origin) is', () => {
+test('simpleUserBubbleHook: the person\'s outgoing bubble is never hidden or relabeled; only a line marked auto (hub origin) is', () => {
   const { ctx } = simpleBox({ chatEl: () => ({ querySelector: () => null }), chatViewIsHubOrigin: V.chatViewIsHubOrigin });
   const own = bubbleEl(PERSON_NOTE); ctx.simpleUserBubbleHook(own, PERSON_NOTE);
   assert.ok(!own.classList.contains('simple-auto') && !own.classList.contains('simple-auto-hide') && own.textContent === PERSON_NOTE, 'live outgoing: shown');
@@ -343,7 +347,8 @@ test('simpleUserBubbleHook: the person\'s outgoing bubble is never hidden or rel
   assert.strictEqual(ctx.simpleAutoProvenance({ kind: 'user' }), false);
   assert.strictEqual(ctx.simpleAutoProvenance({ kind: 'comms' }), false);
   assert.strictEqual(ctx.simpleAutoProvenance({ kind: 'hand_off' }), true);
-  assert.strictEqual(ctx.simpleAutoProvenance(undefined), true);
+  assert.strictEqual(ctx.simpleAutoProvenance(undefined), false);   // changed (r3): no origin is not a hub line
+  assert.strictEqual(ctx.simpleAutoProvenance({}), false);
   // addUserBubble passes auto only when its caller says so; the person's own send paths never do
   const add = cut('function addUserBubble(text, images, auto) {', 'function addAssistantBubble(');
   assert.match(add, /simpleUserBubbleHook\(d, text, auto === true\)/);
@@ -418,7 +423,7 @@ test('history in Simple: an origin-less entry the hub marks by:"person" is shown
     assert.ok(bubbles.every(e => !e.classList.contains('simple-auto') && !e.classList.contains('simple-auto-hide')), 'never relabeled or hidden');
     assert.deepStrictEqual(h.notes, [], 'no muted line');
   }
-  // old data (no mark, no origin): still matched by its text; a hub origin: still hidden
+  // old data (no mark, no origin): shown verbatim too (changed r3); a hub origin: still hidden
   for (const archived of [false, true]) {
     const old = historyHarness();
     old.f.renderEntry({ role: 'user', ts: 't', content: JOB_TEXT, ...(archived ? { archived: true } : {}) }, 't');
@@ -426,20 +431,20 @@ test('history in Simple: an origin-less entry the hub marks by:"person" is shown
     const hub = historyHarness();
     hub.f.renderEntry({ role: 'user', ts: 't', content: HANDOFF_TEXT, origin: { kind: 'hand_off', from: 'maestro' }, ...(archived ? { archived: true } : {}) }, 't');
     if (!archived) {
-      assert.deepStrictEqual(old.notes, ['Background job finished'], 'history: the job line is a muted line');
-      assert.strictEqual(old.box.children.filter(e => e.textContent === HANDOFF_TEXT).length, 0, 'history: the brief is left out');
+      assert.deepStrictEqual(old.notes, [], 'history: an origin-less job line: no muted line');
+      assert.strictEqual(old.box.children.filter(e => e.textContent === HANDOFF_TEXT).length, 1, 'history: an origin-less brief text: verbatim');
       assert.strictEqual(hub.box.children.filter(e => e.textContent === HANDOFF_TEXT).length, 0, 'history: a hub-origin brief is left out');
     } else {
       const ob = old.box.children.filter(e => !old.notes.includes(e.textContent));
-      assert.ok(ob[0].classList.contains('simple-auto') && ob[0].textContent === 'Background job finished', 'archive: relabeled');
-      assert.ok(ob[1].classList.contains('simple-auto-hide'), 'archive: the brief is hidden');
+      assert.ok(!ob[0].classList.contains('simple-auto') && ob[0].textContent === JOB_TEXT, 'archive: origin-less: verbatim');
+      assert.ok(!ob[1].classList.contains('simple-auto-hide') && ob[1].textContent === HANDOFF_TEXT, 'archive: origin-less brief text: verbatim');
       const hb = hub.box.children.filter(e => !hub.notes.includes(e.textContent));
       assert.ok(hb[0].classList.contains('simple-auto-hide'), 'archive: a hub-origin brief is hidden');
     }
   }
   const { ctx } = simpleBox({ addNote: () => ({ classList: { add() {} } }), chatViewIsHubOrigin: V.chatViewIsHubOrigin });
   assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: HANDOFF_TEXT, by: 'person' }, ''), false);
-  assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: HANDOFF_TEXT }, ''), true);
+  assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: HANDOFF_TEXT }, ''), false);
   assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: HANDOFF_TEXT, origin: { kind: 'hand_off', from: 'maestro' } }, ''), true);
 });
 
@@ -455,7 +460,7 @@ function reattachHarness({ simple = true, view = 'main', turn }) {
     `${src}; return catchUpReattach;`)(
     reattaches, async () => ({ turn }), () => true, () => {}, () => true, [], (t) => { drawn.push(['note', t]); return { t }; }, (t, i, auto) => { drawn.push(['user', t, auto]); return { t }; }, () => [], () => {}, () => 't', () => 't', () => 'Task',
     () => calls.push('feed'), () => {}, () => calls.push('progress'), () => false, () => {}, new Map(), (r, text) => calls.push(['finish', text]), () => calls.push('paint'), () => 'line', () => simple, () => view, V.chatViewAnswersPerson,
-    (o) => !(o && o.kind) || V.chatViewIsHubOrigin(o));
+    (o) => V.chatViewIsHubOrigin(o));
   return { run: () => f(ra), drawn, calls, before, ra };
 }
 const DELIVERY = { turnId: 'T9', startedAt: '2026-11-29T12:00:00Z', origin: { kind: 'task', label: 'held messages', answersPerson: true }, message: 'Messages for you arrived while your Maestro restarted. Answer them…' };

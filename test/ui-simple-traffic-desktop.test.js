@@ -280,11 +280,11 @@ function drawHistory(simple, history) {
   const bubbles = []; const notices = [];
   const chats = { c1: { messages: [] } };
   const ijHelpers = cut('    function interjectionView(entry) {', '    // ── interjection helpers (end) ──');
-  const fn = new Function('chatId', 'chats', 'view', 'appendMessage', 'appendSystemNotice', 'hubTurnNotice', 'heldInterjectionNotice', 'interjectionBubbleText', 'soloRunLine', 'autoOwnOrigin', 'simpleOn', 'simpleIjFromAgent', 'document', 'setMessageTime', 'attachFileCards', 'imageGalleryHtml', 'savedImageUrls',
+  const fn = new Function('chatId', 'chats', 'view', 'appendMessage', 'appendSystemNotice', 'hubTurnNotice', 'heldInterjectionNotice', 'interjectionBubbleText', 'soloRunLine', 'autoOwnOrigin', 'simpleOn', 'simpleIjFromAgent', 'document', 'setMessageTime', 'attachFileCards', 'imageGalleryHtml', 'savedImageUrls', 'chatViewIsHubOrigin',
     `${ijHelpers}\n${src}\nreturn makeDraw;`)(
     'c1', chats, 'main', (id, role, text) => { bubbles.push({ role, text }); return `m${bubbles.length}`; }, (id, t) => notices.push(t), () => 'notice', () => 'held notice',
     (v) => `${v.emergency ? '🚨 [Emergency interjection]' : '⚡ [Interjection]'} ${v.text}`, () => null, () => false, () => simple, fromAgent,
-    { getElementById: () => ({ classList: { add() {} }, insertAdjacentHTML() {}, setAttribute() {} }) }, () => {}, () => {}, () => '', () => []);
+    { getElementById: () => ({ classList: { add() {} }, insertAdjacentHTML() {}, setAttribute() {} }) }, () => {}, () => {}, () => '', () => [], V.chatViewIsHubOrigin);
   const draw = fn(history, history.map(() => ''), true);
   for (let i = 0; i < history.length; i++) draw(i);
   return { bubbles, messages: chats.c1.messages };
@@ -366,16 +366,21 @@ function scan(els) {
   return sels;
 }
 const hidden = (e) => e.cls.has('simple-auto-hide') || e.cls.has('simple-auto');
-test('simpleScan: a bubble marked as the person\'s own (data-own) is never hidden or relabeled, whatever it starts with; others still are', () => {
+// changed (r3): prefix matching only for a bubble drawn as the hub's (data-hub); an unmarked bubble (no origin) is shown verbatim
+test('simpleScan: only a bubble drawn as the hub\'s (data-hub) is hidden or relabeled; the person\'s own (data-own) and an unmarked one never are', () => {
   const own = userEl(PERSON_NOTE, { 'data-own': '1' });
   const ownHandoff = userEl('[Hand-off from agent "maestro"] pasted text', { 'data-own': '1' });
-  const hub = userEl(PERSON_NOTE);
-  const sched = userEl('[Scheduled task "x"] do it');
-  const sels = scan([own, ownHandoff, hub, sched]);
-  assert.ok(!hidden(own) && !hidden(ownHandoff), 'the person\'s own: shown as their bubble');
-  assert.ok(hub.cls.has('simple-auto-hide'), 'a line of unknown provenance with that text: hidden as before');
+  const hub = userEl(PERSON_NOTE, { 'data-hub': '1' });
+  const sched = userEl('[Scheduled task "x"] do it', { 'data-hub': '1' });
+  const plain = userEl('[Hand-off from agent "maestro"] pasted text');   // no origin (old data): verbatim
+  const both = userEl(PERSON_NOTE, { 'data-own': '1', 'data-hub': '1' });
+  const sels = scan([own, ownHandoff, hub, sched, plain, both]);
+  assert.ok(!hidden(own) && !hidden(ownHandoff) && !hidden(both), 'the person\'s own: shown as their bubble');
+  assert.ok(!hidden(plain) && plain.textContent === '[Hand-off from agent "maestro"] pasted text', 'an unmarked (origin-less) line: verbatim');
+  assert.ok(hub.cls.has('simple-auto-hide'), 'a hub line with that text: hidden');
   assert.ok(sched.cls.has('simple-auto') && sched.attrs['data-note'] === 'Reminder');
-  assert.match(sels[0], /:not\(\[data-own\]\)/, 'the selector leaves them out too');
+  assert.match(sels[0], /\[data-hub="1"\]/, 'the selector takes only hub lines');
+  assert.match(sels[0], /:not\(\[data-own\]\)/, 'and leaves the person\'s own out');
 });
 
 // the history draw, with a document that keeps each bubble (data-own is stamped on it), then simpleScan over the result
@@ -383,16 +388,17 @@ function drawOwn(history, simple = true) {
   const src = cut('const makeDraw = (history, times, pushDefault) =>', 'const draw = makeDraw(history, times, true)');
   const ijHelpers = cut('    function interjectionView(entry) {', '    // ── interjection helpers (end) ──');
   const els = {}; const order = [];
-  const fn = new Function('chatId', 'chats', 'view', 'appendMessage', 'appendSystemNotice', 'hubTurnNotice', 'heldInterjectionNotice', 'interjectionBubbleText', 'soloRunLine', 'autoOwnOrigin', 'simpleOn', 'simpleIjFromAgent', 'document', 'setMessageTime', 'attachFileCards', 'imageGalleryHtml', 'savedImageUrls',
+  const fn = new Function('chatId', 'chats', 'view', 'appendMessage', 'appendSystemNotice', 'hubTurnNotice', 'heldInterjectionNotice', 'interjectionBubbleText', 'soloRunLine', 'autoOwnOrigin', 'simpleOn', 'simpleIjFromAgent', 'document', 'setMessageTime', 'attachFileCards', 'imageGalleryHtml', 'savedImageUrls', 'chatViewIsHubOrigin',
     `${ijHelpers}\n${src}\nreturn makeDraw;`)(
     'c1', { c1: { messages: [] } }, 'main', (id, role, text) => { const k = `m${order.length + 1}`; els[k] = userEl(text); els[k].role = role; order.push(els[k]); return k; }, () => {}, () => 'notice', () => 'held notice',
     (v) => `⚡ [Interjection] ${v.text}`, () => null, () => false, () => simple, fromAgent,
-    { getElementById: (id) => els[id] || null }, () => {}, () => {}, () => '', () => []);
+    { getElementById: (id) => els[id] || null }, () => {}, () => {}, () => '', () => [], V.chatViewIsHubOrigin);
   const draw = fn(history, history.map(() => ''), true);
   for (let i = 0; i < history.length; i++) draw(i);
   return order.filter(e => e.role === 'user');
 }
-test('history: the person\'s message (origin user/comms, or an interjection the hub names) starting "[Note from agent" is their bubble; a hub-origin or origin-less one is still hidden', () => {
+// changed (r3): an origin-less entry (t6) is no longer matched by its text: shown verbatim
+test('history: the person\'s message (origin user/comms, or an interjection the hub names) starting "[Note from agent" is their bubble; a hub-origin one is hidden; an origin-less one is verbatim', () => {
   const H = [
     { ts: 't1', role: 'user', content: PERSON_NOTE, origin: { kind: 'user' } },
     { ts: 't2', role: 'user', content: '[Hand-off from agent "maestro"] pasted', origin: { kind: 'comms' } },
@@ -403,8 +409,10 @@ test('history: the person\'s message (origin user/comms, or an interjection the 
   ];
   const els = drawOwn(H);
   assert.deepStrictEqual(els.map(e => e.attrs['data-own'] || ''), ['1', '1', '1', '1', '', ''], 'stamped on the person\'s own lines only');
+  assert.deepStrictEqual(els.map(e => e.attrs['data-hub'] || ''), ['', '', '', '', '1', ''], 'data-hub only on the hub-origin line');
   scan(els);
-  assert.deepStrictEqual(els.map(hidden), [false, false, false, false, true, true]);
+  assert.deepStrictEqual(els.map(hidden), [false, false, false, false, true, false]);
+  assert.strictEqual(els[5].textContent, PERSON_NOTE, 'the origin-less line: verbatim');
   assert.strictEqual(els[2].textContent, PERSON_NOTE, 'the interjection: just their words');
   assert.strictEqual(els[3].textContent, 'from my script', 'the API token\'s interjection is a plain bubble');
 });
@@ -424,7 +432,7 @@ test('live: every bubble the person sends from this page is marked data-own (sen
 });
 
 // onHubTurnStart with stubs: what is drawn for a turn
-async function hubStart(origin, { view = 'main', fold = false, simple = false, busyRun = {} } = {}) {
+async function hubStart(origin, { view = 'main', fold = false, simple = false, busyRun = {}, doc = null } = {}) {
   const bubbles = [], notices = [], cards = [], runs = [];
   const chat = { id: 'c1', agent: 'forge', messages: [], historyLoaded: Promise.resolve(), status: 'idle' };
   const ctx = vm.createContext({
@@ -435,7 +443,7 @@ async function hubStart(origin, { view = 'main', fold = false, simple = false, b
     appendMessage: (cid, role, text) => { bubbles.push([role, text]); return `m${bubbles.length}`; }, setMessageTime() {}, msgTimeLabel: () => 't', appendSystemNotice: (cid, t) => notices.push(t), hubTurnNotice: () => '⚡ notice',
     hubTurnCards: {}, hubForOwnerPending: {}, hubMoveReplyOut() {}, busyCardKeepLast() {}, busyCardRefresh() {}, catchUpTurn() {}, setStatus() {}, markTabUnread() {},
     turnTrack: () => ({ items: new Map() }), turnActivityApply() {}, paintTurn() {}, imageGalleryHtml: () => '', savedImageUrls: () => [], autoOwnOrigin: A.autoOwnOrigin,
-    document: { getElementById: () => ({ setAttribute() {}, insertAdjacentHTML() {} }) }, window: {}, qomOwnsTurn: () => false,
+    document: doc || { getElementById: () => ({ setAttribute() {}, insertAdjacentHTML() {} }) }, window: {}, qomOwnsTurn: () => false,
   });
   vm.runInContext(`${extract('onHubTurnStart')}\nthis.f = onHubTurnStart;`, ctx);
   await ctx.f({ turnId: 'T9', agent: 'forge', origin, message: '[Delivery turn] the person wrote while the hub restarted: …', startedAt: '2026-11-29T12:00:00Z' });
@@ -491,7 +499,9 @@ test('sidebar dot tooltip in Simple: whom it waits on, never the step (a tool an
 // ── 9. review r2: the hub's by:'person' mark; the restart delivery in the Agent work view; answersPerson counts as the person's own ──
 const HANDOFF_TEXT = '[Hand-off from agent "maestro"] I pasted this brief to show you';
 const JOB_TEXT = '[Job finished] what the job printed, pasted by me';
-test('history: an origin-less entry the hub marks by:"person" is the person\'s bubble, verbatim, whatever it starts with; old unmarked data and hub origins are still matched', () => {
+// changed (r3): old unmarked origin-less data (t3, t4) is shown verbatim too (in the main view the server already left hub
+// prompts out by their text); only the hub-origin line (t5) is matched
+test('history: an origin-less entry (marked by:"person" or old unmarked data) is shown verbatim, whatever it starts with; only a hub origin is matched', () => {
   const H = [
     { ts: 't1', role: 'user', content: HANDOFF_TEXT, by: 'person' },
     { ts: 't2', role: 'user', content: JOB_TEXT, by: 'person' },
@@ -501,10 +511,25 @@ test('history: an origin-less entry the hub marks by:"person" is the person\'s b
   ];
   const els = drawOwn(H);
   assert.deepStrictEqual(els.map(e => e.attrs['data-own'] || ''), ['1', '1', '', '', '']);
+  assert.deepStrictEqual(els.map(e => e.attrs['data-hub'] || ''), ['', '', '', '', '1']);
   scan(els);
-  assert.deepStrictEqual(els.map(hidden), [false, false, true, true, true]);
-  assert.deepStrictEqual([els[0].textContent, els[1].textContent], [HANDOFF_TEXT, JOB_TEXT], 'verbatim');
-  assert.ok(els[2].cls.has('simple-auto-hide') && els[3].attrs['data-note'] === 'Background job finished' && els[4].cls.has('simple-auto-hide'));
+  assert.deepStrictEqual(els.map(hidden), [false, false, false, false, true]);
+  assert.deepStrictEqual(els.slice(0, 4).map(e => e.textContent), [HANDOFF_TEXT, JOB_TEXT, HANDOFF_TEXT, JOB_TEXT], 'verbatim');
+  assert.ok(els[4].cls.has('simple-auto-hide'));
+});
+test('onHubTurnStart: the hub\'s prompt drawn as a bubble is stamped data-hub (Simple may match it); a turn with no origin or the person\'s origin is not', async () => {
+  assert.match(extract('onHubTurnStart'), /else if \(umId && chatViewIsHubOrigin\(ev\.origin\)\) document\.getElementById\(umId\)\?\.setAttribute\('data-hub', '1'\)/);
+  const stamps = async (origin) => {
+    const attrs = {};
+    await hubStart(origin, { view: 'all', doc: { getElementById: () => ({ setAttribute: (k, v) => { attrs[k] = v; }, insertAdjacentHTML() {} }) } });
+    return attrs;
+  };
+  const hub = await stamps({ kind: 'hand_off', from: 'maestro' });
+  assert.strictEqual(hub['data-hub'], '1'); assert.ok(!('data-own' in hub));
+  const none = await stamps(undefined);
+  assert.ok(!('data-hub' in none) && !('data-own' in none), JSON.stringify(none));
+  const own = await stamps({ kind: 'user' });
+  assert.ok(!('data-hub' in own) && own['data-own'] === '1', JSON.stringify(own));
 });
 test('qomRestore: a waiting message redrawn after a reload is marked as the person\'s own', () => {
   const el = userEl(HANDOFF_TEXT);

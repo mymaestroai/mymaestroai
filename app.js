@@ -313,10 +313,11 @@
       simpleAgentsSync(); simpleTopSync();
       const panels = document.getElementById('chat-panels');
       if (!panels) return;
-      // Prefix matching (autoNote) only for a line of unknown or hub provenance: never the person's own (data-own: drawn from an
-      // entry whose origin is theirs, or sent from this page), whatever it starts with
-      panels.querySelectorAll('.message.user:not([data-sn]):not([data-own])').forEach(el => {
-        if (el.getAttribute && el.getAttribute('data-own') === '1') return;
+      // Prefix matching (autoNote) only for a line the hub says it started (data-hub: drawn from an entry or a live turn with a hub
+      // origin). Every other user line is shown verbatim, whatever it starts with: the person's own (data-own), and a line with no
+      // origin (an old one: in the main view the server already left hub prompts out by their text)
+      panels.querySelectorAll('.message.user[data-hub="1"]:not([data-sn]):not([data-own])').forEach(el => {
+        if (el.getAttribute && (el.getAttribute('data-own') === '1' || el.getAttribute('data-hub') !== '1')) return;
         const txt = (el.textContent || '').trim();
         if (!txt) return;
         const st = simpleNoteState(window.hubSimple, txt);
@@ -11704,6 +11705,8 @@
               // (simpleScan) never hides or relabels it, whatever it starts with
               // by: 'person' is the hub's own mark on a line the person typed (history entries carry no origin)
               if (msg.role === 'user' && (msg.by === 'person' || (msg.origin && (msg.origin.kind === 'user' || msg.origin.kind === 'comms')) || (msg.interjection && msg.interjection.source && !simpleIjFromAgent(msg)))) document.getElementById(hid)?.setAttribute('data-own', '1');
+              // A hub-started prompt (its origin says so): the only user line Simple's prefix matching may hide or relabel
+              else if (msg.role === 'user' && !msg.interjection && chatViewIsHubOrigin(msg.origin)) document.getElementById(hid)?.setAttribute('data-hub', '1');
               if (msg.role === 'user' && Array.isArray(msg.images) && msg.images.length) {   // the pictures this line was sent with (an interjection's or a normal message's)
                 const picEl = document.getElementById(hid);
                 if (picEl) picEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(msg.images), 'max-height:200px;'));
@@ -13288,6 +13291,8 @@
     }
     function autoInfoOf(entry) {
       if (!entry || entry.role !== 'user' || entry.ask === true || entry.interjection) return null;
+      // a line the person typed (the hub marks it by: 'person') is never a hub turn, whatever its first words
+      if (entry.by === 'person') return null;
       const o = entry.origin;
       if (o && typeof o === 'object' && o.kind) {
         const kind = autoKindOfOrigin(o);
@@ -13733,6 +13738,7 @@
         const umId = answersHide || chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
         if (umId) setMessageTime(document.getElementById(umId), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));
         if (umId && ev.origin && ev.origin.kind && !chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-own', '1');   // sent by the person (another device): never hidden by its text
+        else if (umId && chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-hub', '1');   // the hub's prompt: Simple may hide or relabel it by its text
         // The pictures the line was sent with (another device): drawn under it as the history redraw does.
         if (Array.isArray(ev.images) && ev.images.length) {
           const umEl = document.getElementById(umId);

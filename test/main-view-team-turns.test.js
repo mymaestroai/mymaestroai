@@ -218,9 +218,9 @@ test('2b desktop after a reload: the history draw skips a team turn prompt in th
     const appended = [], chats = { c1: { messages: [] } };
     const doc = { getElementById: () => null };
     const makeDraw = new Function('chatId', 'chats', 'view', 'soloRunLine', 'appendSystemNotice', 'hubTurnNotice', 'interjectionHeld', 'heldInterjectionNotice', 'interjectionView', 'interjectionBubbleText',
-      'appendMessage', 'document', 'imageGalleryHtml', 'savedImageUrls', 'paintSavedActivity', 'setReasoning', 'setMessageTime', 'paintClaudeSigninNotice', 'attachFileCards', 'autoOwnOrigin',
+      'appendMessage', 'document', 'imageGalleryHtml', 'savedImageUrls', 'paintSavedActivity', 'setReasoning', 'setMessageTime', 'paintClaudeSigninNotice', 'attachFileCards', 'autoOwnOrigin', 'chatViewIsHubOrigin',
       `${src}; return makeDraw;`)('c1', chats, view, () => {}, () => {}, () => '', () => null, () => '', () => null, () => '',
-      (id, role, text) => { appended.push([role, text]); return 'm1'; }, doc, () => '', () => [], () => {}, () => {}, () => {}, () => {}, () => {}, A.autoOwnOrigin);
+      (id, role, text) => { appended.push([role, text]); return 'm1'; }, doc, () => '', () => [], () => {}, () => {}, () => {}, () => {}, () => {}, A.autoOwnOrigin, V.chatViewIsHubOrigin);
     makeDraw([msg], ['t'], true)(0, { notice: false });
     return { appended, pushed: chats.c1.messages.length };
   };

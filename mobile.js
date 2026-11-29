@@ -4376,6 +4376,8 @@ function autoIsTidyText(text) {
 }
 function autoInfoOf(entry) {
   if (!entry || entry.role !== 'user' || entry.ask === true || entry.interjection) return null;
+  // a line the person typed (the hub marks it by: 'person') is never a hub turn, whatever its first words
+  if (entry.by === 'person') return null;
   const o = entry.origin;
   if (o && typeof o === 'object' && o.kind) {
     const kind = autoKindOfOrigin(o);
@@ -9138,7 +9140,7 @@ function renderArchived(m, time) {
   let el = null;
   if (m.role === 'user') {
     if (m.origin?.kind) addNote(`⚡ ${originLabel(m.origin)} — ${timeLabel(m.ts)}`);
-    el = addUserBubble(m.content, null, m.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(m.origin) && !(m.interjection && m.interjection.source));   // Simple matches only a hub or unknown line by its text (never one the hub marks as the person's: by 'person')
+    el = addUserBubble(m.content, null, m.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(m.origin) && !(m.interjection && m.interjection.source));   // Simple matches only a hub-origin line by its text (never an origin-less one, never one the hub marks as the person's: by 'person')
   } else if (m.role === 'assistant') {
     const b = addAssistantBubble(m.content);
     el = b.el;
@@ -11254,7 +11256,7 @@ async function catchUpReattach(ra) {
     const answersHidden = typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(turn.origin) && ((typeof simpleOn === 'function' && simpleOn()) || typeof viewNow !== 'function' || viewNow() === 'main');
     if (!answersHidden && !(last && last.role === 'user' && last.content === turn.message)) {
       const note = addNote(`⚡ ${turn.origin?.kind === 'user' ? 'sent from another device' : originLabel(turn.origin)} — ${timeLabel(turn.startedAt)}`);
-      const u = addUserBubble(turn.message, savedImageUrls(turn.images), turn.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(turn.origin));   // with the pictures it was sent with (Simple matches only a hub or unknown line by its text)
+      const u = addUserBubble(turn.message, savedImageUrls(turn.images), turn.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(turn.origin));   // with the pictures it was sent with (Simple matches only a hub-origin line by its text)
       setBubbleTime(u, msgTimeLabel(turn.startedAt));
       ra.bubble.el.before(note, u);
     }
@@ -17225,7 +17227,7 @@ function onTurnStart(ev) {
         const ownMain = typeof viewNow === 'function' && viewNow() === 'main' && !!ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team');
         // Simple: a prompt the hub started (a hand-off brief, a consultation, a note) is never the person's bubble, not even once its reply is marked for the owner
         const simpleHub = typeof simpleOn === 'function' && simpleOn() && chatViewIsHubOrigin(ev.origin);
-        if (!ownMain && !simpleHub) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(ev.origin)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with (Simple matches only a hub or unknown line by its text)
+        if (!ownMain && !simpleHub) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(ev.origin)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with (Simple matches only a hub-origin line by its text)
       }
       try { window.FeatureCard && FeatureCard.messageArrived($('messages')); } catch { /* cosmetic */ }   // a live hub-started turn: its reply bubble is about to land
       return addAssistantBubble('…');
@@ -20039,14 +20041,15 @@ function simpleIjHidden(item) {
   if (!simpleOn() || !item || item.kind !== 'interjection') return false;
   return simpleIjFromAgent(item.source, item.message, item.from);
 }
-// A line whose provenance is unknown or the hub's (no origin, or a hub origin): only such a line is matched by its text (autoNote).
-// Never the person's own (origin 'user'/'comms', an interjection the hub names, a bubble sent from this phone).
+// A line the hub says it started (a hub origin): only such a line is matched by its text (autoNote). A line with no origin is
+// shown verbatim, whatever it starts with (an old one: in the main view the server already left hub prompts out by their text),
+// and so is the person's own (origin 'user'/'comms', an interjection the hub names, a bubble sent from this phone).
 function simpleAutoProvenance(origin) {
-  return !(origin && origin.kind) || chatViewIsHubOrigin(origin);
+  return chatViewIsHubOrigin(origin);
 }
 
 // Hub-started prompts: a small muted line instead of the prompt (nothing for a hidden one). Also clears the greeting once a message is added.
-// auto: true only for a line of unknown or hub provenance (simpleAutoProvenance); the person's own bubble is never hidden or relabeled.
+// auto: true only for a line of hub provenance (simpleAutoProvenance); every other bubble is never hidden or relabeled.
 function simpleUserBubbleHook(d, text, auto) {
   if (!simpleOn()) return;
   const c = chatEl(); const e = c && c.querySelector(':scope > .simple-empty'); if (e) e.remove();
@@ -20063,7 +20066,7 @@ function simpleHubEntry(m, time) {
   if (ij && simpleIjFromAgent(ij.source, m.content, ij.from)) return true;   // another agent's note: never shown here
   if (ij && ij.source) return false;   // an interjection the hub names (the person's, an API token's): their words, whatever they start with
   if (m && m.by === 'person') return false;   // the hub's mark on a line the person typed (history entries carry no origin): never matched by its text
-  if (!simpleAutoProvenance(m && m.origin)) return false;   // the person's own message (origin 'user'/'comms'): never matched by its text
+  if (!simpleAutoProvenance(m && m.origin)) return false;   // only a hub-origin prompt is matched by its text: the person's own (origin 'user'/'comms') and an origin-less line are shown verbatim
   const n = simpleAutoOf(m.content);
   if (!n) return false;
   if (!n.hide) addNote(n.label).classList.add('simple-auto-line');

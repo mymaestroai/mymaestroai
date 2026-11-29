@@ -175,7 +175,7 @@ const ISO = makeIsolatedInstall('simple-traffic-iso-');
 const L = (p) => require(path.join(ISO.lib, p));
 L('model-discovery').runDiscovery = async () => ({});
 const AG = { person: 'zz_st_person', note: 'zz_st_note', token: 'zz_st_token', held: 'zz_st_held', body: 'zz_st_body', war: 'zz_st_war',
-  typed: 'zz_st_typed', api: 'zz_st_api', hubt: 'zz_st_hubt', cons: 'zz_st_cons', forge: 'zz_st_forge', sched: 'zz_st_sched', sched2: 'zz_st_sched2' };
+  typed: 'zz_st_typed', api: 'zz_st_api', hubt: 'zz_st_hubt', cons: 'zz_st_cons', forge: 'zz_st_forge', sched: 'zz_st_sched', sched2: 'zz_st_sched2', sched3: 'zz_st_sched3', sched4: 'zz_st_sched4' };
 const convDir = path.join(ISO.data, 'conversations');
 fs.mkdirSync(convDir, { recursive: true });
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(Object.values(AG).map(name => ({ name, model: 'claude-sdk/claude-sonnet-5-5', displayName: name }))));
@@ -449,4 +449,30 @@ test('F2: a hub turn that starts first after a restart and takes a person\'s res
   await runTurn({ agent: AG.sched2, message: 'Run it again', origin: { kind: 'schedule', from: 'nightly' } }, undefined);
   for (const s of seen.filter(x => x.agent === AG.sched2)) assert.ok(!('answersPerson' in s.origin), JSON.stringify(s.origin));
   for (const l of promptLines(AG.sched2)) assert.ok(!('answersPerson' in l.origin), JSON.stringify(l));
+});
+
+// ── r3: a person's own line is never a hub turn; a consultation never answers the person ──
+const JOB_LINE = '[Job finished] Job "x" printed this, pasted by the owner';
+test('r3: filterMainView keeps a by:"person" user line that starts like a hub turn, and the reply after it; an unmarked origin-less one is still a hub turn', () => {
+  const reply = { ts: at(1), role: 'assistant', content: 'Got it' };
+  assert.deepStrictEqual(filterMainView([{ ts: at(0), role: 'user', content: JOB_LINE, by: 'person' }, reply]), [true, true]);
+  const viaRow = entryOfRow({ id: 1, ts: at(0), kind: 'user', text: JOB_LINE, origin: 'user', turn_id: 't1', meta: { by: 'person' } });
+  assert.strictEqual(viaRow.by, 'person');
+  assert.deepStrictEqual(filterMainView([viaRow, reply]), [true, true], 'archive row with meta.by person');
+  assert.deepStrictEqual(filterMainView([{ ts: at(0), role: 'user', content: JOB_LINE }, reply]), [false, false], 'no mark, no origin: unchanged');
+  assert.deepStrictEqual(filterMainView([{ ts: at(0), role: 'user', content: JOB_LINE, origin: { kind: 'job', from: 'hub' } }, reply]), [false, false], 'a hub origin: unchanged');
+});
+test('r3: a consultation turn that starts first after a restart never gets answersPerson (consulted_by, or origin kind consultation)', async () => {
+  seen.length = 0;
+  sdkInterject.stashUndelivered(AG.sched3, [{ message: 'are you there?', ts: Date.now(), id: 'ij-c1', heldFor: 'restart', from: { name: 'the owner' } }]);
+  await runTurn({ agent: AG.sched3, message: 'What do you think?', consulted_by: 'maestro', origin: { kind: 'consultation', from: 'maestro' } }, undefined);
+  const t1 = seen.find(x => x.agent === AG.sched3);
+  assert.ok(t1, 'the turn ran');
+  assert.ok(!t1.origin || !('answersPerson' in t1.origin), JSON.stringify(t1.origin));
+  for (const l of promptLines(AG.sched3)) assert.ok(!l.origin || !('answersPerson' in l.origin), JSON.stringify(l));
+  seen.length = 0;
+  sdkInterject.stashUndelivered(AG.sched4, [{ message: 'are you there?', ts: Date.now(), id: 'ij-c2', heldFor: 'restart', from: { name: 'the owner' } }]);
+  await runTurn({ agent: AG.sched4, message: 'What do you think?', origin: { kind: 'consultation', from: 'maestro' } }, undefined);
+  const t2 = seen.find(x => x.agent === AG.sched4);
+  assert.ok(t2 && !('answersPerson' in t2.origin), JSON.stringify(t2 && t2.origin));
 });
