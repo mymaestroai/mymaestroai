@@ -535,6 +535,25 @@ test('module-turn virtual: ids are mt-…, the role denies every decided class, 
   assert.notStrictEqual(toolPolicy.classifyTool({ tool: 'door__lookup', input: {}, agentName: v.id }).cls, 'read', 'after the turn the name is not special any more');
 });
 
+test('a module turn keeps its own limits after the agent client isolation is merged in (no user settings, skills or built-ins come back)', () => {
+  const iso = require('../lib/client-isolation');
+  const base = { systemPrompt: { type: 'preset', preset: 'claude_code' }, tools: { type: 'preset' }, mcpServers: { 'agent-hub': 'HUB', hub: 'HANDS' }, settings: { a: 1 } };
+  const args = { allow: ['door__lookup'], systemText: 'SYS' };
+  for (const isolation of [iso.isolationFor({}), iso.isolationFor({ boxed: true })]) {
+    const o = sdkChat.clientOptionsFor(sdkChat.moduleSdkOverrides(base, args), isolation, args);
+    assert.deepStrictEqual(o.settingSources, [], 'no settings files');
+    assert.deepStrictEqual(o.tools, [], 'no client built-ins');
+    assert.deepStrictEqual(o.plugins, [], 'no plugins');
+    assert.strictEqual(o.strictMcpConfig, true);
+    assert.deepStrictEqual(Object.keys(o.mcpServers), ['agent-hub']);
+    assert.deepStrictEqual(o.allowedTools, ['mcp__agent-hub__door__lookup']);
+    assert.strictEqual(o.systemPrompt, 'SYS');
+  }
+  // an ordinary turn still gets the isolation as before
+  const plain = sdkChat.clientOptionsFor(base, iso.isolationFor({}), null);
+  assert.deepStrictEqual(plain.settingSources, iso.isolationFor({}).settingSources);
+});
+
 test('module turn: only the listed tools are in the tool list AND the handlers (no built-ins, hands, hub, connector or skill tools)', async () => {
   const { v, calls } = newTurn();
   const { openaiTools, handlers } = await sdkChat.__moduleTurn.buildAllTools(v.id, fakeRes(), 0, false, null, null, null);
@@ -693,7 +712,7 @@ test('runModuleTurn: cancelling stops the model call and rejects with cancelled;
   ac.abort();
   await assert.rejects(p, (e) => e.message === 'cancelled');
   assert.strictEqual(modelSignal.aborted, true, 'the model call itself was aborted');
-  assert.strictEqual(tw.listVirtual().filter(v => v.kind === 'module-turn').length, 0);
+  assert.strictEqual(tw.listVirtual({ includeModuleTurns: true }).filter(v => v.kind === 'module-turn').length, 0);   // the module turn is gone, not merely hidden
 });
 
 test('runModuleTurn: through createAgentTurns the module hears the reply and the deltas, and cancel stops the real turn', async () => {
