@@ -22,39 +22,40 @@ const find = (list, id) => list.find((t) => t.id === id);
 test('admin: a hand-off started in a hub-started turn (no person, report_to_owner false) is a task, with who started it', () => {
   const hos = [ho('ho-a', { topic: 'Follow-up from a report turn', reportToOwner: false })];
   const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: deps(hos) });
-  const t = find(r.yours, 'ho-a');
-  assert.ok(t, 'in Your tasks');
-  assert.strictEqual(t.startedBy, 'Maestro');
+  const t = find(r.rows, 'ho-a');
+  assert.ok(t, 'listed as a task');
+  assert.strictEqual(t.state, 'working');
+  assert.strictEqual(t.source, 'started by Maestro');
   assert.strictEqual(t.asker, null);
   assert.strictEqual(t.title, 'Follow-up from a report turn');
-  assert.ok(!r.other.some((i) => i.id === 'ho-a'), 'not in Other work');
 });
 
-test('admin: such a hand-off that finished in the last 2 hours still shows; one asked by a person keeps its asker', () => {
+test('admin: such a hand-off still shows after it ends; one asked by a person keeps its asker', () => {
   const hos = [
-    ho('ho-done', { state: 'done', endedAt: NOW - 20 * MIN }),
+    ho('ho-done', { state: 'done', endedAt: NOW - 3 * 60 * MIN }),
     ho('ho-asked', { originPerson: { key: 'owner', name: 'Owner', text: 'do it', at: NOW - 40 * MIN } }),
   ];
   const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: deps(hos) });
-  assert.strictEqual(find(r.yours, 'ho-done').state, 'done');
-  assert.strictEqual(find(r.yours, 'ho-done').startedBy, 'Maestro');
-  assert.deepStrictEqual(find(r.yours, 'ho-asked').asker, { key: 'owner', name: 'Owner' });
-  assert.strictEqual(find(r.yours, 'ho-asked').startedBy, null);
+  assert.strictEqual(find(r.rows, 'ho-done').state, 'done');
+  assert.strictEqual(find(r.rows, 'ho-done').source, 'started by Maestro');
+  assert.deepStrictEqual(find(r.rows, 'ho-asked').asker, { key: 'owner', name: 'Owner' });
+  assert.strictEqual(find(r.rows, 'ho-asked').source, 'You asked');
 });
 
-test('member: unchanged: a hand-off with no person is never their task; open, it stays in Other work without its topic', () => {
+test('member: a hand-off with no person never shows its topic', () => {
   const hos = [ho('ho-a', { topic: 'Secret follow-up' })];
   const r = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps: deps(hos, { isAdmin: false }) });
-  assert.ok(!r.yours.some((t) => t.id === 'ho-a'));
   assert.ok(!JSON.stringify(r).includes('Secret follow-up'));
+  const t = find(r.rows, 'ho-a');
+  assert.ok(!t || t.mine === false, 'never their task');
 });
 
-test('page: "Started by Maestro" on a task nobody asked for; Other work open by default', () => {
-  const data = { ok: true, now: NOW, yours: [{ id: 'ho-a', kind: 'hand_off', title: 'Follow-up', asker: null, startedBy: 'Maestro', agent: { name: 'forge', display: 'Forge' }, state: 'running', askedAt: NOW - 30 * MIN, endedAt: null, eta: { at: null, late: false }, children: [] }],
-    other: [{ id: 'j1', kind: 'job', title: 'A job', agent: { name: 'forge', display: 'Forge' }, state: 'running', startedAt: NOW, endedAt: null, eta: { at: null, late: false }, children: [], withheld: false }] };
-  const h = T.render(data);
-  assert.match(h, /Started by Maestro/);
-  assert.match(h, /data-tv="sec:other" aria-expanded="true"/);
+test('page: a task nobody asked for is drawn under Working now, and its details say who started it', () => {
+  const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: deps([ho('ho-a', { topic: 'Follow-up' })]) });
+  const h = T.render(r, { open: { 'ho-a': true } });
+  assert.match(h, /Working now/);
+  assert.match(h, /Follow-up/);
+  assert.match(h, /started by Maestro/i);
 });
 
 test('page: Refresh shows "Refreshing…" while it fetches and "Updated just now" after; a failure says so', () => {

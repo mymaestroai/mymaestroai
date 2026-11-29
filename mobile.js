@@ -3850,7 +3850,7 @@ function show(name) {
   $('menu').classList.remove('open');
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
-  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true, heading: false, viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner') }); else TasksView.close(); }   // Tasks: live only while its screen shows
+  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true, heading: false, viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner'), openChat: (agent) => { if (agent && agentByName(agent)) navigate('chat', agent); } }); else TasksView.close(); }   // Tasks: live only while its screen shows; "Answer →" and "Open chat" open that agent's chat
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
 }

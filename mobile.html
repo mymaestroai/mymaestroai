@@ -162,6 +162,9 @@
     .tasks-bar h1 { font-family: var(--font-heading); font-size: 17px; font-weight: 600; flex: 1; min-width: 0; margin: 0; }
     #tasks-body { padding: 8px 12px 24px; overflow-x: hidden; }
     #tasks-body .tv-name { display: none; }   /* the bar above already says Tasks */
+    /* Tasks view (tasks-view-2) in Simple: its font; the chip colours are --tasks-* in Simple's variable blocks (simple-css), the dark defaults in lib/ui-tasks.js */
+    html.mm-simple .tv { font-family: var(--font-simple); }
+    html.mm-simple #tasks-body.tv { font-size: 15px; }   /* Simple's 18 px body: the rows keep the phone sizes of the note */
     .topbar h1 { font-family: var(--font-heading); font-size: 17px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* Agents list header: the product name keeps its width; the owner picker gives way first (narrow phones). */
     #agents-head h1 { flex: 0 0 auto; min-width: 0; }
@@ -1453,6 +1456,7 @@ html.mm-simple {
   --voice-ready: #ffffff; --on-voice-ready: #1a1a19;   /* Tap to talk idle: white ink on the dark Simple page */
   --sp-bubble: #2a2a28; --sp-soft: #232322; --sp-shadow: none;
   --sp-me-bg: #5b46a8; --sp-me-text: #ffffff; --sp-me-code: rgba(255,255,255,.18);
+  --tasks-wait-fg: #c3b3f0; --tasks-wait-bg: rgba(139,111,214,.18);   /* the Tasks view's "Waiting for you" chip (lib/ui-tasks.js) */
   color-scheme: dark;
 }
 html.mm-simple.mm-light {
@@ -1461,6 +1465,10 @@ html.mm-simple.mm-light {
   --voice-ready: #1a1a19; --on-voice-ready: #ffffff;   /* Tap to talk idle: dark ink on the light Simple page */
   --sp-bubble: #f1efe9; --sp-soft: #f6f6f3; --sp-shadow: 0 2px 12px rgba(0,0,0,.08);
   --sp-me-bg: #ebe6fb; --sp-me-text: #1d1640; --sp-me-code: rgba(29,22,64,.10);
+  /* the Tasks view's chips (lib/ui-tasks.js, Easel's light colours; every pair at least 4.5 to 1 on its fill) */
+  --tasks-work-fg: #8a5a00; --tasks-work-bg: rgba(245,166,35,.20); --tasks-wait-fg: #5b46a8; --tasks-wait-bg: rgba(139,111,214,.16);
+  --tasks-idle-fg: #55544c; --tasks-idle-bg: rgba(85,84,76,.10); --tasks-done-fg: #0a7d5a; --tasks-done-bg: rgba(0,211,149,.14);
+  --tasks-fail-fg: #c62828; --tasks-fail-bg: rgba(255,76,76,.12);
   color-scheme: light;
 }
 html.mm-simple body { font: 18px/1.55 var(--font-simple); background: var(--bg-dark); color: var(--text); }

@@ -31,3 +31,38 @@ test('sdk-chat: workerAttributionFor and personTurnsNow read the trusted per-tur
   }
 });
 
+
+test('sdk-chat: the Tasks view\'s read-only pictures (questions, tool confirms, consultations running and queued, waiting messages, activity)', () => {
+  const sdk = L('sdk-chat');
+  const { turnRegistry, turnLinks, ownerWaiters, pendingToolConfirms } = sdk.__turn;
+  const { pendingQuestions, questionAgents } = sdk.__askUser;
+  const cq = L('consult-queue').getConsultQueue();
+  const ac = new AbortController();
+  const started = new Date(TURN_AT).toISOString();
+  const savedJobs = cq.state.jobs;
+  try {
+    pendingQuestions.set('rq-tv', { resolve() {}, reject() {}, adminOnly: true, forUser: null, question: 'Which day?', at: TURN_AT });
+    questionAgents.set('rq-tv', 'tvt-atlas');
+    pendingToolConfirms.set('tc-tv', { resolve() {}, agent: 'tvt-atlas' });
+    turnRegistry.set('tvt-studio', { turnId: 't-c', origin: { kind: 'consultation', from: 'tvt-atlas' }, startedAt: started, abortController: ac, typed: '  what   colour ' });
+    turnLinks.set(ac, { agent: 'tvt-studio', parentAgent: 'tvt-atlas', parentTurnId: 't-p' });
+    ownerWaiters.set('tvt-studio', [{ agent: 'tvt-studio', clientId: 'c1', user: 'sam', body: { message: 'is it ready' }, queuedAt: started, behind: { kind: 'consultation', from: 'tvt-atlas', label: null } }]);
+    cq.state.jobs = [{ id: 'cq-tv', from: 'tvt-atlas', to: 'tvt-studio', prompt: 'p '.repeat(200), ts: TURN_AT, key: 'k' }];
+    assert.deepStrictEqual(sdk.pendingQuestionsNow().filter((q) => q.requestId === 'rq-tv'), [{ requestId: 'rq-tv', agent: 'tvt-atlas', question: 'Which day?', adminOnly: true, forUser: null, at: TURN_AT }]);
+    assert.deepStrictEqual(sdk.pendingToolConfirmsNow().filter((q) => q.requestId === 'tc-tv'), [{ requestId: 'tc-tv', agent: 'tvt-atlas', at: null }]);
+    assert.deepStrictEqual(sdk.consultTurnsNow().filter((c) => c.agent === 'tvt-studio'), [{ agent: 'tvt-studio', turnId: 't-c', from: 'tvt-atlas', text: 'what colour', startedAt: TURN_AT, parentAgent: 'tvt-atlas', parentTurnId: 't-p' }]);
+    assert.deepStrictEqual(sdk.ownerWaitersNow().filter((w) => w.agent === 'tvt-studio'), [{ agent: 'tvt-studio', user: 'sam', clientId: 'c1', text: 'is it ready', queuedAt: TURN_AT, behind: { kind: 'consultation', from: 'tvt-atlas', label: null }, position: 1 }]);
+    const q = sdk.consultQueueNow().find((j) => j.id === 'cq-tv');
+    assert.strictEqual(q.prompt.length, 200);
+    assert.strictEqual(q.to, 'tvt-studio');
+    cq.runningJobs.set('tvt-studio', 'cq-tv');
+    assert.strictEqual(sdk.consultQueueNow().find((j) => j.id === 'cq-tv'), undefined, 'the one in flight is a consultation turn, not a queued row');
+    assert.deepStrictEqual(sdk.agentActivityNow().get('tvt-studio'), { text: 'consulted by tvt-atlas', at: TURN_AT });
+    assert.ok(Array.isArray(sdk.pendingApprovalsNow()) && Array.isArray(sdk.researchTaskRuns()));
+    assert.deepStrictEqual(sdk.personTurnsNow().filter((t) => t.agent === 'tvt-studio'), [], 'a consultation is never a person\'s turn');
+  } finally {
+    pendingQuestions.delete('rq-tv'); questionAgents.delete('rq-tv'); pendingToolConfirms.delete('tc-tv');
+    turnRegistry.delete('tvt-studio'); turnLinks.delete(ac); ownerWaiters.delete('tvt-studio');
+    cq.runningJobs.delete('tvt-studio'); cq.state.jobs = savedJobs;
+  }
+});

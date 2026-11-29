@@ -2841,9 +2841,11 @@
       if (typeof TasksView === 'undefined') return;
       const overlay = gsModal('<div id="tasks-panel"></div>', { dock: true, title: 'Tasks' });
       const box = overlay.querySelector('#tasks-panel');
-      // the panel bar already says Tasks: the view leaves its own heading out; the signed-in person's id (or 'owner' with no accounts) makes their rows read "You asked"
+      // the panel bar already says Tasks: the view leaves its own heading out; the signed-in person's id (or 'owner' with no accounts) keys which sections they keep open on this device
       const viewer = () => { const u = window.hubMe && window.hubMe.user; return u && u.id && String(u.id) !== 'legacy' ? String(u.id) : 'owner'; };
-      if (box) TasksView.open(box, { heading: false, viewerKey: viewer });
+      // "Answer →", "Open chat →" and "Open chat with …" open that agent's chat beside the panel; "All scheduled tasks →" opens the scheduler
+      const openChat = (name) => { const a = AGENTS.find((x) => x.name === name); if (a) startSoloChat(name, a.model || ''); };
+      if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel() });
       tasksDock(overlay);
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
       overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
