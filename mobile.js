@@ -3842,7 +3842,7 @@ function updateDots() {
 function show(name) {
   if (name !== 'chat' && typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp();   // leaving the chat view ends a hands-free call
   screen = name;
-  document.documentElement.classList.toggle('on-tasks', name === 'tasks');   // Simple: the 'Talking to' pill is hidden while the Tasks screen shows (CSS)
+  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.classList.toggle('on-tasks', name === 'tasks');   // Simple: the 'Talking to' pill is hidden while the Tasks screen shows (CSS)
   if (typeof voiceHintSync === 'function') voiceHintSync();
   for (const s of ['agents', 'chat', 'activity', 'tasks']) {
     $(`screen-${s}`).classList.toggle('active', s === name);
