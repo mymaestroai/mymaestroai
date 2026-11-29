@@ -170,6 +170,28 @@ test('brief: one line while behaviour changes wait for the owner, left out when 
   assert.strictEqual((await createHubMap(deps()).briefFor('maestro')).includes('Changes to how agents behave'), false);
 });
 
+test('brief: a web search line while some agents can\'t search and the card is not answered never or done', async () => {
+  const apiAgents = async () => [{ name: 'maestro', category: 'primary', model: 'claude-sdk/claude-x' }, { name: 'sam', category: 'worker', model: 'anthropic/claude-x' }];
+  const facts = (state, fallbackOnly = true, until = null) => () => ({ summary: { fallbackOnly }, offer: { state, until } });
+  const line = async (extra) => (await createHubMap(deps({ agents: apiAgents, ...extra })).briefFor('maestro')).split('\n').find(l => l.startsWith('- Web search'));
+  const l = await line({ searchSetup: facts('pending') });
+  assert.ok(l, 'the line is there');
+  assert.match(l, /some agents have only a weak free web search/);
+  assert.doesNotMatch(l, /can't search the web yet/);
+  assert.match(l, /never be typed into the chat: if they paste one, tell them to use the card or Settings, Web search \(\[Web search settings\]\(\/\?websearch=1\)\) instead/);
+  // Not now: the card's own rule (24 h): no line while snoozed, the line again after
+  const T = Date.parse('2026-11-28T12:00:00Z');
+  const until = new Date(T + 24 * 60 * 60 * 1000).toISOString();
+  assert.strictEqual(await line({ searchSetup: facts('not_now', true, until), now: () => new Date(T + 60 * 60 * 1000) }), undefined, 'not now, within 24 h');
+  assert.ok(await line({ searchSetup: facts('not_now', true, until), now: () => new Date(T + 25 * 60 * 60 * 1000) }), 'not now, after 24 h');
+  assert.strictEqual(await line({ searchSetup: facts('never') }), undefined, 'never');
+  assert.strictEqual(await line({ searchSetup: facts('done') }), undefined, 'done');
+  assert.strictEqual(await line({ searchSetup: facts('pending', false) }), undefined, 'a search service is set up');
+  assert.strictEqual(await line({ searchSetup: () => { throw new Error('boom'); } }), undefined, 'a read error omits the line');
+  assert.strictEqual(await (async () => (await createHubMap(deps({ searchSetup: facts('pending') })).briefFor('maestro')).includes('- Web search'))(), false, 'agents without an API model: no line');
+  assert.strictEqual(await createHubMap(deps({ agents: apiAgents, searchSetup: facts('pending') })).briefFor('sam'), '', 'only the lead gets the brief');
+});
+
 test('brief: a line for agents with long waits and no build partner; none when the notice setting is off', async () => {
   const lwFile = path.join(ISO.data, 'long-waits.jsonl');
   const now = Date.now();

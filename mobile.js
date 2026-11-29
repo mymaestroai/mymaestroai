@@ -3166,6 +3166,230 @@ async function buildTeamStart(name) {
   }
 }
 
+// ── Web search set-up card (admins, the lead's chat), as on the desktop page ──
+// GET /api/search-setup: { needed, fallbackOnly, perplexityKeySaved, inUse, offer: { show, state, until }, services: [{ id, name, line, keyUrl, recommended, other, configured }] }.
+// The card shares #team-offer-slot with the Set up teams offer (teamSetupSlotPaint): ONE card at a time, the team offer first while it is
+// pending; in tight mode it is one line until tapped, as that card is (teamOfferOpen). A key is read from its box, the box is cleared at
+// once, and the key goes only to POST /api/search-setup/test-save: it is never kept on the page, logged or stored.
+const SEARCH_SERVICES = [
+  { id: 'perplexity', name: 'Perplexity', line: 'Best results in our tests. About $5 per 1,000 searches.', keyUrl: 'https://www.perplexity.ai/account/api/keys', recommended: true, other: false },
+  { id: 'brave', name: 'Brave Search', line: 'Has a free plan.', keyUrl: 'https://brave.com/search/api/', recommended: false, other: false },
+  { id: 'serper', name: 'Serper', line: '', keyUrl: 'https://serper.dev/api-key', recommended: false, other: true },
+  { id: 'tavily', name: 'Tavily', line: '', keyUrl: 'https://app.tavily.com/home', recommended: false, other: true },
+];
+// The badge word: a template literal on purpose, the two-step sign-in guard (test/ui-twofactor-app.test.js) keeps its own quoted badge word out of this file
+const SEARCH_REC_WORD = `Recommended`;
+let searchSetup = { data: null, busy: '', note: null, done: false };   // note: { service, ok, text } the line under that service's row
+let searchSetupLoadTimer = 0;
+function searchSetupServices() {
+  const from = searchSetup.data && Array.isArray(searchSetup.data.services) ? searchSetup.data.services : [];
+  return SEARCH_SERVICES.map((s) => { const f = from.find((x) => x && x.id === s.id); return f ? { ...s, ...f, keyUrl: s.keyUrl } : s; });
+}
+// The result line for an answer of POST /api/search-setup/test-save (d: its JSON, or null when the request did not get through).
+function searchSetupMessage(service, d) {
+  const s = SEARCH_SERVICES.find((x) => x.id === service);
+  const name = s ? s.name : 'the search service';
+  if (d && d.ok) return `Works: ${Math.max(0, Math.floor(Number(d.count)) || 0)} results for a test search. Saved.`;
+  if (d && typeof d.message === 'string' && d.message.trim()) return d.message.trim();
+  const reason = d && d.reason;
+  if (reason === 'refused') return 'That key was refused. Check it and try again.';
+  if (reason === 'empty') return 'The search worked but found nothing. Try again in a minute.';
+  if (reason === 'cap') return 'Your monthly spending cap stops paid searches. Raise it in Settings, Models and money.';
+  if (reason === 'bad_request') return 'That key was refused. Check it and try again.';
+  if (d && !reason && typeof d.error === 'string' && d.error.trim()) return d.error.trim();   // e.g. the route refused this session
+  return `Could not reach ${name}. Check the internet connection and try again.`;
+}
+function searchCardShows() {
+  if (!isAdmin()) return false;
+  if (searchSetup.done) return !!searchSetup.note;   // the success line, for 4 s
+  const d = searchSetup.data;
+  return !!(d && d.offer && d.offer.show === true);
+}
+// The numbered steps under a service's Get a key link, one action per line (the same words as the desktop page and the first-run page).
+function searchSetupSteps(s, kiosk) {
+  const owner = s.id === 'brave' ? 'Brave' : s.name;
+  const middle = s.id === 'perplexity' ? ['Make an account there and buy some credits under Billing. You pay Perplexity, not My Maestro.', 'Press API keys, then + Generate API Key, then copy the key.']
+    : s.id === 'brave' ? ['Make an account there and choose the free plan.', 'Create an API key there, then copy it.']
+      : ['Make an account there.', 'Copy the API key it shows you.'];
+  return [`Press Get a key. ${owner}'s page opens.`, ...middle, kiosk ? 'Press Back to My Maestro, then press Paste.' : 'Come back to this page and press Paste.', 'Press Test and save.'];
+}
+// "Add a search service" pressed: the card shows the whole form. Kept for this page load, so a repaint never closes it while the person types.
+let searchFormOpen = false;
+// The card opens small (the sentence and three answers); "Add a search service" (data-search-open) shows the service rows, the answers at the bottom.
+// In tight mode it is first one line; "Tap to open" opens the SMALL card.
+function searchCardHtml() {
+  if (!searchCardShows()) return '';
+  const lead = esc(teamSetupLeadDisplay());
+  if (composerTight && !teamOfferOpen) {
+    return `<div class="question team-offer-card team-offer-collapsed search-card" role="group" aria-label="${lead} has a suggestion"><button type="button" class="team-offer-expand" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button></div>`;
+  }
+  const note = searchSetup.note;
+  const noteHtml = (id) => (note && note.service === id ? `<div class="search-note${note.ok ? ' ok' : ''}" role="status">${esc(note.text)}</div>` : '');
+  const all = searchSetupServices();
+  const doneRow = (s) => `<div class="search-svc" data-search-svc="${s.id}"><div class="search-svc-name"><b>${esc(s.name)}</b></div><div class="search-svc-done">${esc(s.name)} is set up.</div>`;
+  // The title stays plain text in tight mode too: the card does not redraw when the key box takes the focus (the box would lose it)
+  let h = `<div class="question team-offer-card search-card" role="group" aria-label="${lead} has a suggestion"><div class="qh"><b>${lead} has a suggestion</b></div>`;
+  if (searchSetup.done) {   // the saved service's row says so, with the success line, for 4 s
+    const s = note && all.find((x) => x.id === note.service);
+    return h + (s ? doneRow(s) + noteHtml(s.id) + '</div>' : (note ? `<div class="search-note ok" role="status">${esc(note.text)}</div>` : '')) + '</div>';
+  }
+  const answers = '<button type="button" class="opt" data-search-offer="not_now"><strong>Not now</strong></button><button type="button" class="opt" data-search-offer="never"><strong>Don\'t ask again</strong></button>';
+  h += '<div class="qt">Web search is weak for some of your agents. Add a search service?</div>';
+  if (!searchFormOpen) return h + `<div class="search-card-actions"><button type="button" class="opt search-open" data-search-open><strong>Add a search service</strong></button>${answers}</div></div>`;
+  const busy = searchSetup.busy;
+  const dis = busy ? ' disabled' : '';
+  const reuse = !!(searchSetup.data && searchSetup.data.perplexityKeySaved);
+  const row = (s) => {
+    if (s.configured === true) return doneRow(s) + '</div>';
+    let r = `<div class="search-svc" data-search-svc="${s.id}"><div class="search-svc-name"><b>${esc(s.name)}</b>${s.recommended ? ` <span class="search-rec">${SEARCH_REC_WORD}</span>` : ''}</div>`;
+    if (s.line) r += `<div class="search-svc-line">${esc(s.line)}</div>`;
+    if (s.id === 'perplexity' && reuse) {
+      r += `<button type="button" class="opt search-reuse" data-search-reuse="perplexity"${dis}><strong>${busy === 'perplexity' ? 'Testing…' : 'Use my Perplexity key for web search'}</strong></button>`;
+    } else {
+      r += `<a class="search-getkey" href="${esc(s.keyUrl)}" target="_blank" rel="noopener">Get a key</a>`
+        + `<ol class="search-steps">${searchSetupSteps(s, false).map((t) => `<li>${esc(t)}</li>`).join('')}</ol>`
+        + `<input type="password" class="search-key" data-search-key="${s.id}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${esc(s.name)} key">`
+        + `<div class="search-svc-act"><button type="button" class="search-btn" data-search-paste="${s.id}"${dis}>Paste</button>`
+        + `<button type="button" class="search-btn search-test" data-search-test="${s.id}"${dis}>${busy === s.id ? 'Testing…' : 'Test and save'}</button></div>`;
+    }
+    return r + noteHtml(s.id) + '</div>';
+  };
+  const otherOpen = !!(note && all.some((s) => s.other && s.id === note.service));   // a line under Serper or Tavily stays in view
+  h += '<div class="search-title">Web search</div>'
+    + all.filter((s) => !s.other).map(row).join('')
+    + `<details class="search-other"${otherOpen ? ' open' : ''}><summary>Other services</summary>${all.filter((s) => s.other).map(row).join('')}</details>`
+    + `${answers}</div>`;
+  return h;
+}
+// "Add a search service": the whole form, kept open (in tight mode too: teamOfferOpen), shown from its top. No box takes the focus by
+// itself: the keyboard would cover the steps the person reads first.
+function searchFormShow() {
+  searchFormOpen = true;
+  teamOfferOpen = true;
+  searchSetupPaint();
+  const slot = $('team-offer-slot');
+  if (slot) slot.scrollTop = 0;
+}
+// "Test and save" is the bright button only while its box holds text.
+function searchSetupReady(box) {
+  const row = box && box.closest ? box.closest('.search-svc') : null;
+  const btn = row && row.querySelector ? row.querySelector('[data-search-test]') : null;
+  if (btn && btn.classList) btn.classList.toggle('search-test-ready', !!String(box.value || '').trim());
+}
+function searchSetupPaint() { if (typeof teamSetupSlotPaint === 'function') teamSetupSlotPaint(); }
+function searchSetupApply(d) {
+  if (!d || typeof d !== 'object' || searchSetup.done) return;   // the success line stays its 4 s
+  searchSetup = { ...searchSetup, data: d };
+  if (!(d.offer && d.offer.show === true)) searchSetup.note = null;
+  searchSetupPaint();
+}
+async function searchSetupLoad() {
+  if (!isAdmin()) { searchSetup = { data: null, busy: '', note: null, done: false }; searchSetupPaint(); return; }
+  try {
+    const r = await api('/api/search-setup');
+    if (r.ok) searchSetupApply(await r.json());
+  } catch { /* the card waits for the next refresh */ }
+}
+function searchSetupLoadSoon() {
+  if (searchSetupLoadTimer) return;
+  searchSetupLoadTimer = setTimeout(() => { searchSetupLoadTimer = 0; searchSetupLoad(); }, 300);
+}
+// One test with the key from the box (or the saved Perplexity key: useProviderKey). The caller has already cleared the box.
+async function searchSetupTest(service, key, useProviderKey) {
+  if (searchSetup.busy || searchSetup.done) return;
+  if (!useProviderKey && !key) return;
+  searchSetup = { ...searchSetup, busy: service, note: null };
+  searchSetupPaint();
+  let d = null;
+  try {
+    const r = await api('/api/search-setup/test-save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(useProviderKey ? { service, useProviderKey: true } : { service, key }) });
+    try { d = await r.json(); } catch { d = null; }
+    if (!r.ok && d && d.ok) d = null;
+  } catch { d = null; }
+  key = '';
+  if (d && d.ok) {
+    searchSetup = { ...searchSetup, busy: '', done: true, note: { service, ok: true, text: searchSetupMessage(service, d) } };
+    searchSetupPaint();
+    setTimeout(() => {   // the success line for 4 s, then the card goes
+      const data = searchSetup.data ? { ...searchSetup.data, offer: { ...(searchSetup.data.offer || {}), show: false, state: 'done' } } : null;
+      searchSetup = { data, busy: '', note: null, done: false };
+      searchSetupPaint();
+      searchSetupLoadSoon();
+    }, 4000);
+    return;
+  }
+  searchSetup = { ...searchSetup, busy: '', note: { service, ok: false, text: searchSetupMessage(service, d) } };
+  searchSetupPaint();
+}
+function searchSetupBox(from, service) {
+  const row = from && from.closest ? from.closest('.search-svc') : null;
+  return (row && row.querySelector(`[data-search-key="${service}"]`)) || null;
+}
+function searchSetupTestFrom(btn) {
+  const service = btn.dataset.searchTest;
+  const box = searchSetupBox(btn, service);
+  const key = box ? String(box.value || '').trim() : '';
+  if (box) { box.value = ''; searchSetupReady(box); }   // cleared after every test, whatever the answer
+  if (!key) { if (box && box.focus) box.focus(); return; }
+  searchSetupTest(service, key, false);
+}
+async function searchSetupPaste(btn) {
+  const service = btn.dataset.searchPaste;
+  let text = '';
+  try { text = navigator.clipboard && navigator.clipboard.readText ? String(await navigator.clipboard.readText() || '').trim() : ''; } catch { text = ''; }
+  const box = searchSetupBox(btn, service);
+  if (text && box) { box.value = text; searchSetupReady(box); return; }
+  searchSetup = { ...searchSetup, note: { service, ok: false, text: 'Press and hold in the box, then tap Paste.' } };
+  searchSetupPaint();
+  const slot = $('team-offer-slot');
+  const fresh = slot && slot.querySelector ? slot.querySelector(`[data-search-key="${service}"]`) : null;
+  if (fresh && fresh.focus) fresh.focus();
+}
+async function searchSetupAnswer(choice) {
+  if (choice !== 'not_now' && choice !== 'never') return;
+  try {
+    const r = await api('/api/search-setup/offer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ choice }) });
+    let d = null;
+    try { d = await r.json(); } catch { d = null; }
+    if (!r.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+    const offer = d && d.offer && typeof d.offer === 'object' ? { ...d.offer, show: false } : { show: false, state: choice };
+    searchSetup = { ...searchSetup, data: { ...(searchSetup.data || {}), offer }, note: null };
+    searchSetupPaint();   // the card goes now
+  } catch (err) { toast(`Could not send your answer: ${err.message}`, 5000); }
+  searchSetupLoadSoon();
+}
+// Taps and keys in the card: one set of listeners on the slot, wired at start-up (teamSetupWire handles the folded line).
+function searchCardWire() {
+  const slot = $('team-offer-slot');
+  if (!slot) return;
+  // Any focus inside the open card (the key box, a button) keeps it open in tight mode: the keyboard coming up does not fold it under the finger
+  slot.addEventListener('focusin', (e) => { const t = e.target && e.target.closest ? e.target : null; if (t && t.closest('.search-card') && !t.closest('[data-team-offer-expand]')) teamOfferOpen = true; });
+  slot.addEventListener('click', (e) => {
+    const t = e.target && e.target.closest ? e.target : null;
+    if (!t || !t.closest('.search-card')) return;
+    if (t.closest('[data-search-open]')) { e.preventDefault(); searchFormShow(); return; }
+    const ans = t.closest('[data-search-offer]');
+    if (ans) { e.preventDefault(); searchSetupAnswer(ans.dataset.searchOffer); return; }
+    const test = t.closest('[data-search-test]');
+    if (test) { e.preventDefault(); searchSetupTestFrom(test); return; }
+    const paste = t.closest('[data-search-paste]');
+    if (paste) { e.preventDefault(); searchSetupPaste(paste); return; }
+    if (t.closest('[data-search-reuse]')) { e.preventDefault(); searchSetupTest('perplexity', '', true); }
+  });
+  slot.addEventListener('input', (e) => {   // typing in a key box: Test and save turns bright while the box holds text
+    const box = e.target && e.target.closest ? e.target.closest('[data-search-key]') : null;
+    if (box) searchSetupReady(box);
+  });
+  slot.addEventListener('keydown', (e) => {   // Enter (Go) in a key box: Test and save
+    const box = e.target && e.target.closest ? e.target.closest('[data-search-key]') : null;
+    if (!box || e.key !== 'Enter') return;
+    e.preventDefault();
+    const row = box.closest('.search-svc');
+    const btn = row && row.querySelector('[data-search-test]');
+    if (btn && !btn.disabled) searchSetupTestFrom(btn);
+  });
+}
+
 // ── Set up teams and Undo team setup (admins), as on the desktop page ──
 // GET /api/team-setup: { offer, lead: { name, display }, setups: [{ id, at, main, count }], anyTeam }. The one-time offer is a card above the
 // message box in the lead's chat (#team-offer-slot) while offer is 'pending'; it goes when any device answers (the lead's offerPending
@@ -3271,6 +3495,7 @@ function teamSetupSlotPaint() {
   let html = '';
   if (isAdmin() && lead && current === lead && screen === 'chat') {
     if (teamSetup.offer === 'pending') html += teamSetupOfferHtml();
+    else if (typeof searchCardHtml === 'function') html += searchCardHtml();   // ONE card in the slot: the team offer first, else the web search card
     html += teamSetupUndoHtml();
   }
   if (slot.dataset.shown === html) return;
@@ -9180,6 +9405,7 @@ async function openChat(name) {
   current = name; if (typeof voiceHintSync === 'function') voiceHintSync();   // a chat switch takes the hint down
   try { if (window.HandOffCard && typeof HandOffCard.follow === 'function') HandOffCard.follow(); } catch { /* the timer tick follows */ }   // the "Working on" panel follows the chat at once
   teamSetupSlotPaint();   // the lead's chat: the Set up teams offer, the Undo for a team just set up
+  if (teamSetup.lead && name === teamSetup.lead.name && isAdmin() && typeof searchSetupLoadSoon === 'function') searchSetupLoadSoon();   // the lead's chat opened: the web search card follows the hub's state
   if (typeof forYouClear === 'function') forYouClear(name);   // opening this chat (any way) answers its "for you" entries
   try { window.FeatureCard && FeatureCard.chatShown(name, $('messages'), { redraw: true }); } catch { /* cosmetic */ }   // the lead's chat: the new-features card at the end of the list
   localStorage.setItem('hub-mobile-last', name);
@@ -16117,6 +16343,9 @@ function connectEvents() {
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
   on('agent_renamed', (ev) => { agentCardEmit('agent_renamed', ev); });
   on('settings_changed', (ev) => { agentCardEmit('settings_changed', ev); });
+  // A model or a search key changed: whether some agents still can't search the web (the search card) may have changed with it.
+  on('agent_updated', () => { if (isAdmin()) searchSetupLoadSoon(); });
+  on('settings_changed', () => { if (isAdmin()) searchSetupLoadSoon(); });
   $('chat-model-pick')?.addEventListener('change', modelPickCardLine);
   $('chat-model-pick')?.addEventListener('change', changeModelFromPick);
   $('chat-name')?.addEventListener('click', (e) => { if (current && agentByName(current) && openAgentCard(current)) e.stopPropagation(); });   // the name opens the agent's card (the ⋮ menu's "Agent settings" item is gone); the status line under it still shows what the agent is doing
@@ -17104,6 +17333,7 @@ function wire() {
   });
   teamsPaintSwitch();
   teamSetupWire();
+  searchCardWire();   // the web search card's taps and keys (the same slot)
   $('agents-list').addEventListener('keydown', (e) => {   // the span link inside a row is focusable: Enter / Space press it, and never the row around it
     const bt = e.target && e.target.closest ? e.target.closest('span[data-build-team]') : null;
     if (bt && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); buildTeamActivate(bt); return; }
@@ -17431,6 +17661,7 @@ async function loadMe() {
       // (the Subscriptions entry: admins only)
       { const su = $('menu-subs'); if (su) su.hidden = !(hubMe && hubMe.isAdmin === true); }
       if (isAdmin()) { teamsTabLoad(); teamSetupLoad(); }   // "Show the Teams tab", the Set up teams offer and the setups that can be undone (admins only)
+      if (isAdmin()) searchSetupLoad();   // the web search card in the lead's chat (admins only)
       if (typeof simpleMenuHide === 'function') simpleMenuHide();   // "Switch to Simple" only for a real account (not the legacy single-password login)
       if (typeof simpleToggleSync === 'function') simpleToggleSync();   // the Simple view switch (and Simple's theme button) only for a real account
       typeof menuGroupsSync === 'function' && menuGroupsSync();

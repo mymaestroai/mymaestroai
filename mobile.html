@@ -319,6 +319,33 @@
     #composer.composer-tight .handoff-cards:has(.ho-strip) { max-height: none; overflow: visible; }
     #composer.composer-tight .handoff-cards .ho-list { max-height: max(96px, calc(var(--vvh, 100dvh) * 0.2)); }
     .team-offer-slot .question { margin-bottom: 8px; }
+    /* The web search card (mobile.js searchCardHtml) in the same slot: one row per service; the key box takes the row's width, Paste and Test and save below it (44 px targets) */
+    .search-card .search-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .search-card .search-svc { margin: 8px 0 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+    .search-card .search-rec { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--accent); border-radius: 999px; font-size: 11px; color: var(--accent-hover); }
+    .search-card .search-svc-line { margin-top: 2px; font-size: 12px; color: var(--text-dim); }
+    .search-card .search-getkey { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-hover); text-decoration: underline; font-size: 14px; }
+    .search-card .search-key { display: block; box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text); font-size: 16px; }   /* 16 px: iOS does not zoom the page on focus */
+    .search-card .search-svc-act { display: flex; gap: 8px; margin-top: 8px; }
+    .search-card .search-btn { flex: 1 1 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-dark); color: var(--text); font-size: 14px; }
+    /* Test and save: a plain button while its box is empty, the bright one once the box holds text (mobile.js searchSetupReady) */
+    .search-card .search-btn.search-test-ready { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+    .search-card .search-btn:disabled, .search-card .search-reuse:disabled { opacity: 0.55; }
+    .search-card .search-steps { margin: 0 0 8px; padding-left: 20px; font-size: 13px; line-height: 1.45; color: var(--text-dim); }   /* the numbered steps under Get a key: small, one action per line, readable at 390 px */
+    .search-card .search-steps li { margin: 2px 0; overflow-wrap: anywhere; }
+    .search-card .search-svc-done { margin-top: 6px; font-size: 14px; color: var(--success); }
+    /* The small card: three answers in one row that wraps on a narrow screen; "Add a search service" is the bright one */
+    .search-card .search-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .search-card .search-card-actions button.opt { flex: 1 1 auto; width: auto; margin-top: 0; text-align: center; }
+    .search-card .search-card-actions button.opt.search-open { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+    .search-card .search-note { margin-top: 8px; font-size: 13px; color: var(--warning); }
+    .search-card .search-note.ok { color: var(--success); }
+    .search-card .search-other { margin-top: 8px; }
+    .search-card .search-other summary { display: flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--text-dim); cursor: pointer; list-style: none; }
+    /* the flex summary loses its marker: "▸ Other services" closed, "▾ Other services" open, as the desktop page shows it */
+    .search-card .search-other summary::-webkit-details-marker { display: none; }
+    .search-card .search-other summary::before { content: "\25B8"; display: inline-block; width: 1.1em; flex: none; }
+    .search-card .search-other[open] > summary::before { content: "\25BE"; }
     /* The Undo line: one text line above the "Working on" cards (own row in the same flow), ellipsis when narrow; the list opens below it */
     .team-undo-line { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; font-size: 13px; line-height: 1.4; color: var(--text-dim); white-space: nowrap; }
     .team-undo-line[data-team-undo-toggle] { cursor: pointer; }
@@ -1569,6 +1596,14 @@ html.mm-simple .question .qsubmit { min-height: 48px; border-radius: 24px; backg
 html.mm-simple .question .qskip { min-height: 48px; border-radius: 24px; border-color: var(--border); }
 html.mm-simple .question .qcustom textarea, html.mm-simple .question .qmodel select { font-size: 17px; background: var(--bg-input); border-color: var(--border); color: var(--text); }
 html.mm-simple .question .qhint, html.mm-simple .question .done { font-size: 14px; color: var(--text-tertiary); }
+/* Simple: the web search card in the lead's chat, the same card with Simple's sizes */
+html.mm-simple .search-card .search-title { font-size: 16px; }
+html.mm-simple .search-card .search-svc { border-radius: 14px; padding: 12px; }
+html.mm-simple .search-card .search-svc-line, html.mm-simple .search-card .search-getkey, html.mm-simple .search-card .search-other summary { font-size: 15px; }
+html.mm-simple .search-card .search-key { min-height: 48px; border-radius: 12px; font-size: 17px; }
+html.mm-simple .search-card .search-btn { min-height: 48px; border-radius: 24px; font-size: 16px; }
+html.mm-simple .search-card .search-steps, html.mm-simple .search-card .search-svc-done { font-size: 15px; }
+html.mm-simple .search-card .search-note { font-size: 15px; }
 
 /* Download cards and the save sheet */
 html.mm-simple .file-card { border-radius: 16px; background: var(--bg-card); border-color: var(--border); box-shadow: var(--sp-shadow); padding: 14px; }

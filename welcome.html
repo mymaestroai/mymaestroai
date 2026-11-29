@@ -118,6 +118,37 @@
   @media (max-width: 480px) { .choices { grid-template-columns: 1fr; } }
   input[type="file"] { width: 100%; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text-dim); font-size: 14px; }
   ul.notes { margin: 10px 0 0 18px; font-size: 13px; color: var(--text-dim); } ul.notes li { margin: 5px 0; }
+  /* the web search step: fits 390 px with no sideways scroll; 44 px buttons on narrow screens */
+  .srows { display: grid; gap: 10px; margin-top: 4px; min-width: 0; }
+  .srow { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-soft); padding: 12px 14px; min-width: 0; }
+  .srow .sr-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .srow .sr-head .t { font-weight: 600; font-size: 15px; }
+  .srow .tag { font-size: 11px; color: var(--success); border: 1px solid rgba(0,211,149,.4); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .srow .sr-line { color: var(--text-dim); font-size: 13px; margin-top: 2px; }
+  .srow .sr-entry { margin-top: 8px; }
+  .srow .sr-get { display: inline-block; color: var(--accent); font-size: 13px; margin-bottom: 6px; }
+  .srow .sr-key { width: 100%; max-width: 100%; }
+  .srow .sr-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .srow .sr-btns .sr-btn { flex: 1 1 120px; margin-top: 0; }
+  .srow .sr-reuse .sr-btn { margin-top: 8px; }
+  /* Test and save: a plain button while its box is empty, the bright one once the box holds text (searchReady) */
+  .srow .sr-btns .sr-save.ready { border-color: var(--accent); background: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
+  /* the numbered steps under Get a key: small text, one action per line, readable at 390 px */
+  .srow .sr-steps { margin: 0 0 8px; padding-left: 20px; font-size: 13px; line-height: 1.45; color: var(--text-dim); }
+  .srow .sr-steps li { margin: 2px 0; overflow-wrap: anywhere; }
+  .srow .sr-done { margin-top: 8px; font-size: 14px; color: var(--success); }
+  .srow [hidden], #s-search [hidden] { display: none !important; }
+  .srow .msg { margin-top: 10px; word-break: break-word; }
+  .sr-other { border: 1px solid var(--border); border-radius: 10px; padding: 0 14px; }
+  .sr-other summary { cursor: pointer; padding: 12px 0; font-size: 14px; }
+  .sr-other .srow { margin-bottom: 10px; }
+  .sr-until { margin-top: 14px; }
+  .sr-until + .skip { margin-top: 6px; }
+  .sr-skip { min-height: 36px; padding: 8px 12px; }
+  @media (max-width: 600px) {
+    .srow .sr-btn, #search-go, .sr-other summary, .sr-skip { min-height: 44px; }
+    .sr-skip { padding: 8px 12px; }
+  }
   /* the update bar: one slim line at the very top, never over the page's inputs */
   #hub-update-bar { position: fixed; top: env(safe-area-inset-top, 0px); left: 50%; transform: translateX(-50%); z-index: 100000; max-width: calc(100% - 16px); padding: 5px 16px; border: 1px solid var(--border-strong); border-top: 0; border-radius: 0 0 10px 10px; background: var(--bg-card); color: var(--text); font-size: 13px; line-height: 1.3; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,.25); pointer-events: none; }
 </style>
@@ -347,6 +378,91 @@
     </div>
     <button class="primary" id="ai-go" disabled>Continue</button>
     <p class="skip"><button class="link" type="button" data-skip>Skip for now and open My Maestro AI</button></p>
+  </section>
+
+  <!-- Step 2b: web search (only when some agents can't search by themselves) -->
+  <section id="s-search">
+    <h2>Web search</h2>
+    <p class="sub">Some of your agents search the web through your Maestro. Without a search service they find little, and sometimes nothing.</p>
+    <p class="hint" id="search-inuse" hidden></p>
+    <div class="srows">
+      <div class="srow" data-service="perplexity" data-name="Perplexity">
+        <div class="sr-head"><span class="t">Perplexity</span><span class="tag">Recommended</span></div>
+        <div class="sr-line">Best results in our tests. About $5 per 1,000 searches.</div>
+        <div class="sr-reuse" hidden><button class="primary sr-btn" type="button" data-act="reuse">Use my Perplexity key for web search</button></div>
+        <div class="sr-entry">
+          <a class="sr-get" href="https://www.perplexity.ai/account/api/keys" target="_blank" rel="noopener">Get a key</a>
+          <ol class="sr-steps">
+            <li>Press Get a key. Perplexity's page opens.</li>
+            <li>Make an account there and buy some credits under Billing. You pay Perplexity, not My Maestro.</li>
+            <li>Press API keys, then + Generate API Key, then copy the key.</li>
+            <li class="sr-step-paste">Come back to this page and press Paste.</li>
+            <li>Press Test and save.</li>
+          </ol>
+          <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Perplexity key">
+          <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
+        </div>
+        <div class="sr-done" hidden></div>
+        <div class="msg sr-msg"></div>
+      </div>
+      <div class="srow" data-service="brave" data-name="Brave Search">
+        <div class="sr-head"><span class="t">Brave Search</span></div>
+        <div class="sr-line">Has a free plan.</div>
+        <div class="sr-entry">
+          <a class="sr-get" href="https://brave.com/search/api/" target="_blank" rel="noopener">Get a key</a>
+          <ol class="sr-steps">
+            <li>Press Get a key. Brave's page opens.</li>
+            <li>Make an account there and choose the free plan.</li>
+            <li>Create an API key there, then copy it.</li>
+            <li class="sr-step-paste">Come back to this page and press Paste.</li>
+            <li>Press Test and save.</li>
+          </ol>
+          <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Brave Search key">
+          <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
+        </div>
+        <div class="sr-done" hidden></div>
+        <div class="msg sr-msg"></div>
+      </div>
+      <details class="sr-other" id="search-other"><summary>Other services</summary>
+        <div class="srow" data-service="serper" data-name="Serper">
+          <div class="sr-head"><span class="t">Serper</span></div>
+          <div class="sr-entry">
+            <a class="sr-get" href="https://serper.dev/api-key" target="_blank" rel="noopener">Get a key</a>
+            <ol class="sr-steps">
+              <li>Press Get a key. Serper's page opens.</li>
+              <li>Make an account there.</li>
+              <li>Copy the API key it shows you.</li>
+              <li class="sr-step-paste">Come back to this page and press Paste.</li>
+              <li>Press Test and save.</li>
+            </ol>
+            <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Serper key">
+            <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
+          </div>
+          <div class="sr-done" hidden></div>
+          <div class="msg sr-msg"></div>
+        </div>
+        <div class="srow" data-service="tavily" data-name="Tavily">
+          <div class="sr-head"><span class="t">Tavily</span></div>
+          <div class="sr-entry">
+            <a class="sr-get" href="https://app.tavily.com/home" target="_blank" rel="noopener">Get a key</a>
+            <ol class="sr-steps">
+              <li>Press Get a key. Tavily's page opens.</li>
+              <li>Make an account there.</li>
+              <li>Copy the API key it shows you.</li>
+              <li class="sr-step-paste">Come back to this page and press Paste.</li>
+              <li>Press Test and save.</li>
+            </ol>
+            <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Tavily key">
+            <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
+          </div>
+          <div class="sr-done" hidden></div>
+          <div class="msg sr-msg"></div>
+        </div>
+      </details>
+    </div>
+    <button class="primary" id="search-go" type="button" hidden>Continue</button>
+    <p class="hint sr-until" id="search-until">Until you add one, those agents use a free search that often finds little.</p>
+    <p class="skip" id="search-skip-line"><button class="link sr-skip" type="button" id="search-skip">Skip for now</button></p>
   </section>
 
   <!-- Step 3: meet the lead agent -->
@@ -1014,8 +1130,138 @@
     sel.insertBefore(o, sel.firstChild);
   }
   // </models-select>
-  $('ai-go').addEventListener('click', () => startMeet());
+  $('ai-go').addEventListener('click', () => startSearch());
   $('m-change').addEventListener('click', () => startAi());
+
+  // <search-step>
+  // Step 2b, web search: shown when some agents can only search through the Maestro (GET /api/search-setup answers
+  // needed) or when the AI just chosen is an API key or a local model. A key goes only to POST /api/search-setup/test-save
+  // (tested there before it is saved), is cleared from its box before the request, and is never logged, stored or put in a URL.
+  const SEARCH_WORDS = {
+    refused: 'That key was refused. Check it and try again.',
+    empty: 'The search worked but found nothing. Try again in a minute.',
+    cap: 'Your monthly spending cap stops paid searches. Raise it in Settings, Models and money.',
+    paste: 'Press and hold in the box, then tap Paste.',
+  };
+  // The source ('claude' | 'chatgpt' | 'key:<provider>' | 'local') that offered the model chosen in step 2, or ''.
+  function chosenSource() {
+    for (const [key, g] of offered) if (g.models.includes(chosenModel)) return key;
+    return '';
+  }
+  // Show the step? needed from the server, or an AI that is not a Claude/ChatGPT subscription.
+  function searchStepWanted(setup, source) {
+    if (setup && setup.needed === true) return true;
+    const s = String(source || '');
+    return s.startsWith('key:') || s === 'local';
+  }
+  async function startSearch() {
+    $('ai-go').disabled = true;
+    const res = await api('GET', '/api/search-setup');
+    $('ai-go').disabled = false;
+    const setup = res.status === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+    if (!searchStepWanted(setup, chosenSource())) return startMeet();
+    paintSearch(setup);
+    show('s-search', 2);
+  }
+  function paintSearch(setup) {
+    const s = setup || {};
+    const reuse = s.perplexityKeySaved === true;
+    const row = document.querySelector('#s-search .srow[data-service="perplexity"]');
+    row.querySelector('.sr-reuse').hidden = !reuse;
+    row.querySelector('.sr-entry').hidden = reuse;
+    $('search-inuse').hidden = !s.inUse;
+    $('search-inuse').textContent = s.inUse ? `Your Maestro searches with ${s.inUse} now. You can add another service or skip.` : '';
+    document.querySelectorAll('#s-search .sr-key').forEach(k => { k.value = ''; });
+    document.querySelectorAll('#s-search .sr-msg').forEach(m => { m.className = 'msg sr-msg'; m.textContent = ''; });
+    document.querySelectorAll('#s-search .sr-save').forEach(b => { if (b.classList && b.classList.remove) b.classList.remove('ready'); });
+    // Step 4 of every service's steps: in the kiosk the way back is its Back control
+    const pasteStep = typeof kiosk !== 'undefined' && kiosk ? 'Press Back to My Maestro, then press Paste.' : 'Come back to this page and press Paste.';
+    document.querySelectorAll('#s-search .sr-step-paste').forEach(li => { li.textContent = pasteStep; });
+    $('search-go').hidden = true;
+    $('search-until').hidden = false;
+    $('search-skip-line').hidden = false;
+    // A service already set up says so instead of its box and buttons
+    const ready = new Set((Array.isArray(s.services) ? s.services : []).filter(x => x && x.configured === true).map(x => x.id));
+    document.querySelectorAll('#s-search .srow').forEach(r => {
+      const done = r.querySelector('.sr-done');
+      if (done) { done.hidden = true; done.textContent = ''; }
+      if (r.dataset.service !== 'perplexity') { const entry = r.querySelector('.sr-entry'); if (entry) entry.hidden = false; }
+      if (ready.has(r.dataset.service)) searchMarkDone(r);
+    });
+  }
+  // A service saved (or already set up): its row says "<Name> is set up." instead of the box and buttons; the foot line and
+  // Skip for now go, Continue stays.
+  function searchMarkDone(row) {
+    const done = row.querySelector('.sr-done');
+    if (done) { done.textContent = `${row.dataset.name} is set up.`; done.hidden = false; }
+    for (const sel of ['.sr-entry', '.sr-reuse']) { const el = row.querySelector(sel); if (el) el.hidden = true; }
+    $('search-go').hidden = false;
+    $('search-until').hidden = true;
+    $('search-skip-line').hidden = true;
+  }
+  // Test and save is the bright button only while its box holds text.
+  function searchReady(row) {
+    const box = row && row.querySelector('.sr-key'), save = row && row.querySelector('.sr-save');
+    if (save && save.classList && save.classList.toggle) save.classList.toggle('ready', !!(box && box.value.trim()));
+  }
+  // The words for one answer of POST /api/search-setup/test-save.
+  function searchResultText(body, name) {
+    const b = body || {};
+    if (b.ok === true) return `Works: ${Number(b.count) || 0} results for a test search. Saved.`;
+    if (b.reason === 'network') return `Could not reach ${name}. Check the internet connection and try again.`;
+    if (SEARCH_WORDS[b.reason] && b.reason !== 'paste') return SEARCH_WORDS[b.reason];
+    return (typeof b.message === 'string' && b.message) || (typeof b.error === 'string' && b.error) || SEARCH_WORDS.refused;
+  }
+  function searchSay(row, text, kind) {
+    const m = row.querySelector('.sr-msg');
+    m.className = 'msg sr-msg on' + (kind === 'ok' ? ' ok' : kind === 'warn' ? ' warn' : '');
+    m.textContent = text;
+  }
+  async function searchTest(row, useProviderKey) {
+    const service = row.dataset.service, name = row.dataset.name;
+    const box = row.querySelector('.sr-key');
+    const key = box ? box.value.trim() : '';
+    if (box) box.value = '';   // cleared before anything is sent, whatever the answer
+    searchReady(row);
+    if (!useProviderKey && !key) {
+      if (box) box.focus();
+      return searchSay(row, 'Paste or type the key first.', 'warn');
+    }
+    const buttons = row.querySelectorAll('.sr-btn');
+    buttons.forEach(b => { b.disabled = true; });
+    searchSay(row, 'Trying a test search…', 'warn');
+    const body = useProviderKey ? { service, useProviderKey: true } : { service, key };
+    const res = await api('POST', '/api/search-setup/test-save', body);
+    buttons.forEach(b => { b.disabled = false; });
+    if (box) box.value = '';
+    const ok = !!(res.body && res.body.ok === true);
+    if (ok) searchMarkDone(row);   // "<Name> is set up."; the foot line and Skip go, Continue stays
+    searchSay(row, res.status === 0 ? `Could not reach ${name}. Check the internet connection and try again.` : searchResultText(res.body, name), ok ? 'ok' : 'err');
+    return ok;
+  }
+  function searchPaste(row) {
+    const box = row.querySelector('.sr-key');
+    const refused = () => { box.focus(); searchSay(row, SEARCH_WORDS.paste, 'warn'); };
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') return refused();
+    navigator.clipboard.readText().then((t) => { box.value = String(t || '').trim(); searchReady(row); if (!box.value) refused(); }).catch(refused);
+  }
+  $('s-search').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const row = b.closest('.srow'); if (!row) return;
+    if (b.dataset.act === 'paste') searchPaste(row);
+    else if (b.dataset.act === 'save') searchTest(row, false);
+    else if (b.dataset.act === 'reuse') searchTest(row, true);
+  });
+  $('s-search').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target.classList || !e.target.classList.contains('sr-key')) return;
+    e.preventDefault(); searchTest(e.target.closest('.srow'), false);
+  });
+  $('s-search').addEventListener('input', (e) => {   // typing in a key box: Test and save turns bright while the box holds text
+    if (e.target.classList && e.target.classList.contains('sr-key')) searchReady(e.target.closest('.srow'));
+  });
+  $('search-go').addEventListener('click', () => startMeet());
+  $('search-skip').addEventListener('click', () => startMeet());
+  // </search-step>
 
   // ── Step 3: meet the lead agent ──
   async function startMeet() {

@@ -1793,6 +1793,32 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, out.status, out.body);
     }
 
+    // Web search set-up (lib/search-setup): GET /api/search-setup, POST /api/search-setup/test-save | offer. Only an admin's own signed-in
+    // browser session (the team-setup gate). A key is tested with one search before it is saved; it is never logged or returned.
+    if (/^\/api\/search-setup(\/(test-save|offer))?$/.test(pathname) && (req.method === 'POST' ? pathname !== '/api/search-setup' : req.method === 'GET' && pathname === '/api/search-setup')) {
+      const searchSetupLib = require('./lib/search-setup');
+      const action = req.method === 'GET' ? 'get' : pathname.split('/')[3];
+      let body = {}; if (req.method === 'POST') { try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return jsonResponse(res, 400, { error: 'bad JSON' }); } }
+      const out = await searchSetupLib.routeSearchSetup(action, {
+        adminSession: req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser),
+        agents: await getAgents(), ws: require('./lib/web-search').getWebSearch(), svc: searchSetupLib.getOfferStore(), body,
+        getSetting: (k) => hubSettings.getSetting(k), getProviderKey: (p) => hubSettings.getProviderKey(p), getProviderUrl: (p) => hubSettings.getProviderUrl(p),
+        updateSettings: (patch) => hubSettings.updateSettings(patch),
+        userId: req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : null,
+        // Asked again right before a key is saved (the test search takes seconds): the sign-in still stands (not signed out,
+        // revoked, expired or owing a code) and the account, read fresh from the user store, still exists, is not disabled and is an admin.
+        stillAdmin: () => {
+          try {
+            if (!req.hubUser || req.hubUser.id == null || !req.hubSessionId) return false;
+            if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return false;
+            const fresh = hubAuth.getUser(req.hubUser.id);
+            return !!(fresh && !fresh.disabled && access.isAdmin(fresh));
+          } catch { return false; }
+        },
+      });
+      return jsonResponse(res, out.status, out.body);
+    }
+
     // POST /api/agents/:name/optimize-team: start the review of a main agent's team (lib/team-review, lib/sdk-chat startOptimizeTeam).
     // The same gate as build-team: only an admin's own signed-in browser session. The lead runs it, or the boss itself when its content stays on its own service.
     // GET /api/agents/:name/optimize-team/estimate: the counts the menu entry shows ({ days, turns, handOffs }), same gate.
@@ -2618,7 +2644,14 @@ async function handleHttpRequest(req, res) {
       }
       if (pathname === '/api/websearch/searxng/start' && req.method === 'POST') {
         const b = JSON.parse((await readBody(req)) || '{}');
-        const port = Math.max(1024, Math.min(Number(b.port) || ws.searxng.port, 65535));
+        // Never the hub's own port or one in use: a given port is checked, none given picks the first free one from 8890 to 8999.
+        // The port the hub's own container holds counts as free (the start command removes that container first), but only while
+        // that container is running and only the port Docker publishes for it (lib/web-search searxngOwnPort); any other port must be free.
+        const wsLib = require('./lib/web-search');
+        let ownPort = 0; try { ownPort = wsLib.searxngOwnPort(await ws.searxng.status()); } catch { ownPort = 0; }
+        const pick = await wsLib.pickSearxngPort({ port: b.port, hubPort: PORT, isFree: (p) => (ownPort && p === ownPort ? Promise.resolve(true) : wsLib.portFree(p)) });
+        if (!pick.ok) return jsonResponse(res, 400, { ok: false, error: pick.error });
+        const port = pick.port;
         const runner = getJobRunner();
         const job = await runner.run({ owner: 'maestro', name: 'start SearXNG search container', command: ws.searxng.startCommand(port), cwd: __dirname, timeoutMinutes: 15 });
         const cur = hubSettings.getSetting('webSearch') || {};
