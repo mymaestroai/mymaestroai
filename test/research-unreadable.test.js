@@ -203,3 +203,134 @@ test('the step prompt has append_draft and the 12,000-character rule', () => {
   assert.ok(p.includes('Keep every answer under about 12,000 characters. Write a long draft in parts: write_draft with the first sections, then append_draft with the next ones, one or two sections per step.'));
   assert.ok(L.ACTION_TYPES.includes('append_draft'));
 });
+
+// ================================================================ review round 1
+const P1 = '## Verdict\nThe new method is preferred in 56.4% of comparisons [S1].';
+const P2 = '## Details\nThe raters made 1,450 comparisons [S1].';
+const P3 = '## Limits\nOnly one survey was read.';
+const P4 = '## Extra\nA fourth part that never ends.';
+const CUT_APPEND = '{"actions":[{"type":"append_draft","markdown":"## Details\\nThe raters made 1,450 compar';
+const DRAFT_TAIL = 'A draft is already stored: do not send write_draft again. Send only the next one or two sections with append_draft (under 12,000 characters).';
+const STILL_APPENDING = 'The report may be missing its last sections: the run ended at a ceiling while the lead was still adding to it.';
+
+// ---------------------------------------------------------------- 1. the repair tail depends on the draft
+test('r1: a cut-off append_draft after a stored draft gets the append_draft repair sentence, not the write_draft one; following it gives both parts', async () => {
+  const e = env({
+    lead: [
+      OPEN_READ,
+      A({ type: 'write_draft', markdown: P1 }),
+      [CUT_APPEND, A({ type: 'append_draft', markdown: P2 }, { type: 'check' })],
+      A({ type: 'finish', summary: 'Both parts.' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  const calls = e.calls.filter((c) => /^Lead step 3/.test(c.label));
+  assert.strictEqual(calls.length, 2);
+  assert.ok(calls[1].task.endsWith(`. It was cut off: it was too long. Answer again with ONE JSON object {"actions":[...]}, at most 3 actions, nothing before or after it. ${DRAFT_TAIL}`), calls[1].task.slice(-400));
+  assert.ok(!calls[1].task.includes('send only its first one or two sections with write_draft'));
+  assert.strictEqual(res.ceiling, '');
+  assert.strictEqual(res.summary, 'Both parts.');
+  assert.ok(res.markdown.includes('56.4% of comparisons') && res.markdown.includes('The raters made 1,450 comparisons'));
+  assert.strictEqual(fs.readFileSync(path.join(e.dir, 'drafts', 'v2.md'), 'utf8'), `${P1}\n\n${P2}`);
+});
+
+// ---------------------------------------------------------------- 2. a salvage answer counts only with substance
+test('r1: salvageHasSubstance: verdict prose of 80+ characters and one key-finding bullet of 20+ characters', () => {
+  assert.strictEqual(L.salvageHasSubstance(SALVAGE_MD), true);
+  assert.strictEqual(L.salvageHasSubstance('## Verdict'), false);
+  assert.strictEqual(L.salvageHasSubstance('## Verdict\nToo short [S1].\n\n## Key findings\n- Preferred in 56.4% of comparisons [S1]'), false);
+  assert.strictEqual(L.salvageHasSubstance('## Verdict\n### Sub\n' + 'x'.repeat(100) + '\n## Key findings\n- Preferred in 56.4% of comparisons [S1]'), false, 'prose under a sub-heading is not the verdict');
+  const verdict = '## Verdict\nThe new method is preferred over the baseline in the one survey read [S1]. The sample is 1,450 comparisons [S1].';
+  assert.strictEqual(L.salvageHasSubstance(`${verdict}\n\n## Key findings\n\n## Open points\n- Only one source was read.`), false);
+  assert.strictEqual(L.salvageHasSubstance(`${verdict}\n\n## Key findings\n- short [S1]`), false);
+  assert.strictEqual(L.salvageHasSubstance(verdict), false);
+  assert.strictEqual(L.salvageHasSubstance(`${verdict}\n\n## Key findings\n* Preferred in 56.4% of comparisons [S1]`), true);
+  assert.strictEqual(L.salvageHasSubstance(`${verdict}\n\n## Key findings\n1. Preferred in 56.4% of comparisons [S1]`), true);
+});
+
+test('r1: a salvage answer without substance is a failed salvage: notes-only ending, salvaged not set; a proper one is accepted', async () => {
+  const verdict = '## Verdict\nThe new method is preferred over the baseline in the one survey read [S1]. The sample is 1,450 comparisons [S1].';
+  for (const md of ['## Verdict', `${verdict}\n\n## Key findings\n\n## Open points\n- Only one source was read.`]) {
+    const e = env({ lead: [OPEN_READ, ['garbage', CUT_DRAFT]], salvage: () => md });
+    const res = await L.runLead(e.opts());
+    assert.strictEqual(e.salvage.length, 1);
+    assert.strictEqual(res.summary, NOTES_ONLY_LINE, md);
+    assert.ok(res.markdown.includes(`**${NOTES_ONLY_LINE}**`) && res.markdown.includes('END-OF-NOTE-MARKER'));
+    assert.ok(!res.markdown.includes('Not reviewed.'));
+    assert.notStrictEqual(res.counts.salvaged, true);
+    assert.strictEqual(res.state.draftVersion, 0);
+  }
+  const ok = env({ lead: [OPEN_READ, ['garbage', CUT_DRAFT]], salvage: () => SALVAGE_MD });
+  const res = await L.runLead(ok.opts());
+  assert.strictEqual(res.counts.salvaged, true);
+  assert.strictEqual(res.summary, SALVAGED_LINE);
+  assert.ok(res.markdown.includes(NOT_REVIEWED) && res.markdown.includes('## Key findings'));
+});
+
+// ---------------------------------------------------------------- 3. ceilings and drafts in parts
+test('r1: a ceiling step with no draft: write_draft, then append_draft twice, then finish: the document holds all three parts', async () => {
+  const e = env({
+    settings: { leadSteps: 1 },
+    lead: [
+      OPEN_READ,
+      A({ type: 'write_draft', markdown: P1 }),
+      A({ type: 'append_draft', markdown: P2 }),
+      A({ type: 'append_draft', markdown: P3 }),
+      A({ type: 'finish', summary: 'done in parts' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  assert.strictEqual(e.prompts.length, 5);
+  assert.ok(e.prompts[1].includes('\n\nCEILING REACHED: steps. Finish now. If the report is not written yet, send it with write_draft in this step (under 12,000 characters); you then get up to 3 more steps to add the rest with append_draft, then finish.'));
+  assert.ok(e.prompts[2].includes('\n\nCEILING REACHED: steps. Extra step 1 of 3: add the next sections with append_draft, or finish.'));
+  assert.ok(e.prompts[3].includes('Extra step 2 of 3'));
+  assert.ok(e.prompts[4].includes('Extra step 3 of 3'));
+  assert.strictEqual(res.ceiling, 'steps');
+  assert.strictEqual(res.summary, 'done in parts');
+  assert.strictEqual(fs.readFileSync(path.join(e.dir, 'drafts', 'v3.md'), 'utf8'), `${P1}\n\n${P2}\n\n${P3}`);
+  for (const p of ['56.4% of comparisons', 'The raters made 1,450 comparisons', 'Only one survey was read.']) assert.ok(res.markdown.includes(p), p);
+  assert.ok(!res.openPoints.includes(STILL_APPENDING));
+});
+
+test('r1: the lead keeps appending past 3 extra steps: the run ends after the 3rd with the "may be missing its last sections" open point', async () => {
+  const e = env({
+    settings: { leadSteps: 1 },
+    lead: [
+      OPEN_READ,
+      A({ type: 'write_draft', markdown: P1 }),
+      A({ type: 'append_draft', markdown: P2 }),
+      A({ type: 'append_draft', markdown: P3 }),
+      A({ type: 'append_draft', markdown: P4 }),
+      A({ type: 'append_draft', markdown: '## Never\nNot asked for.' }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  assert.strictEqual(e.prompts.length, 5, 'the ceiling step and 3 extra steps');
+  assert.strictEqual(res.ceiling, 'steps');
+  assert.strictEqual(res.state.ceilingExtraSteps, 3);
+  assert.strictEqual(res.openPoints[0], STILL_APPENDING);
+  assert.ok(res.markdown.includes(STILL_APPENDING));
+  assert.ok(res.markdown.includes('A fourth part that never ends.') && !res.markdown.includes('Not asked for.'));
+  assert.ok(res.markdown.includes('**This report stopped at a ceiling: steps.**'));
+});
+
+test('r1: write_draft in an extra ceiling step is refused; a step that stores no part ends the run without the open point', async () => {
+  const e = env({
+    settings: { leadSteps: 1 },
+    lead: [
+      OPEN_READ,
+      A({ type: 'write_draft', markdown: P1 }),
+      A({ type: 'write_draft', markdown: '## Replaced\nA whole new draft.' }, { type: 'append_draft', markdown: P2 }),
+      A({ type: 'show_draft' }),
+      A({ type: 'append_draft', markdown: P3 }),
+    ],
+  });
+  const res = await L.runLead(e.opts());
+  assert.strictEqual(e.prompts.length, 4);
+  assert.ok(e.prompts[3].includes('[action 1: write_draft]\nrefused: a draft is stored; add to it with append_draft'));
+  assert.ok(/\[action 2: append_draft\]\ndraft v2 stored/.test(e.prompts[3]));
+  assert.strictEqual(res.state.draftVersion, 2);
+  assert.ok(!res.markdown.includes('A whole new draft.') && res.markdown.includes('The raters made 1,450 comparisons'));
+  assert.ok(!res.markdown.includes('Only one survey was read.'));
+  assert.ok(!res.openPoints.includes(STILL_APPENDING));
+});

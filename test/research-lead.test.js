@@ -209,7 +209,8 @@ test('steps ceiling: CEILING REACHED prompt, other actions refused, the engine e
   });
   const res = await L.runLead(e.opts());
   assert.strictEqual(e.prompts.length, 4);
-  assert.ok(e.prompts[3].includes('\n\nCEILING REACHED: steps. Finish now: write or edit the draft if needed, then finish.') && e.prompts[3].startsWith(PLAYBOOK));
+  // the ceiling note now tells the lead how to send a long report in parts (research-unreadable r1)
+  assert.ok(e.prompts[3].includes('\n\nCEILING REACHED: steps. Finish now. If the report is not written yet, send it with write_draft in this step (under 12,000 characters); you then get up to 3 more steps to add the rest with append_draft, then finish.') && e.prompts[3].startsWith(PLAYBOOK));
   assert.ok(!e.prompts[2].includes('CEILING REACHED'));
   assert.strictEqual(e.searches.length, 0, 'search was refused');
   assert.deepStrictEqual(e.fetches, [URL_A]);
@@ -1411,7 +1412,8 @@ test('r4 unanswerable: refused before 3 counted searches (with the count), then 
 });
 
 test('r4 gate: off at a ceiling; later drafts are never gated', async () => {
-  const e = env({ reviewers: [], settings: { ...R4, leadSteps: 1 }, lead: [{ actions: [{ type: 'write_draft', markdown: 'Plain.' }] }, { actions: [{ type: 'write_draft', markdown: 'Plain, at a ceiling.' }] }] });
+  // the ceiling step stores a draft part, so the run gets an extra ceiling step (research-unreadable r1): show_draft stores no part and ends it
+  const e = env({ reviewers: [], settings: { ...R4, leadSteps: 1 }, lead: [{ actions: [{ type: 'write_draft', markdown: 'Plain.' }] }, { actions: [{ type: 'write_draft', markdown: 'Plain, at a ceiling.' }] }, { actions: [{ type: 'show_draft' }] }] });
   const res = await L.runLead(e.opts());
   assert.ok(e.prompts[1].includes('CEILING REACHED: steps') && e.prompts[1].includes('refused: the first draft waits for discovery.'));
   assert.strictEqual(res.state.draftVersion, 1);
@@ -1457,14 +1459,16 @@ test('r4 cite: at a ceiling the bad tags are stripped and the draft is stored, s
       { actions: [{ type: 'open', url: URL_A }, { type: 'open', url: URL_B }, { type: 'read', parts: ['S1'], brief: 'b' }] },
       { actions: [{ type: 'show_draft' }] },
       { actions: [{ type: 'write_draft', markdown: 'First claim [S1]. Second claim [S2][S1]. Third claim [S4].' }] },
+      // the ceiling step stored a draft part: an extra ceiling step follows (research-unreadable r1); show_draft stores no part and ends it
+      { actions: [{ type: 'show_draft' }] },
     ],
   });
   const res = await L.runLead(e.opts());
   assert.ok(e.calls.length && res.ceiling === 'steps');
   const v1 = fs.readFileSync(path.join(e.dir, 'drafts', 'v1.md'), 'utf8');
   assert.strictEqual(v1, 'First claim [S1]. Second claim [S1]. Third claim.');
-  const log = fs.readFileSync(path.join(e.dir, 'results.md'), 'utf8');
-  assert.ok(log.includes('tags removed because those sources were never read: S2 (opened, never read), S4 (no such source)'));
+  // results.md now holds the extra step's results: the write_draft's result is in the extra step's prompt
+  assert.ok(e.prompts[3].includes('tags removed because those sources were never read: S2 (opened, never read), S4 (no such source)'));
 });
 
 test('r4 check: a figure whose sources are all abstract-only is abstract_only, with the text and the total; a full source beside it still counts', () => {

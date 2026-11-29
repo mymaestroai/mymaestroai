@@ -147,13 +147,15 @@ test('progress: stage lead with the counts label', async () => {
 
 test('a ceiling (leadSteps 5) ends with the ceiling line in the report', async () => {
   const note = (i) => act({ type: 'notebook', append: `Open: question ${i}` });
-  const lead = [note(1), note(2), note(3), note(4), note(5), act({ type: 'write_draft', markdown: 'Partial draft.' })];
+  // the ceiling step stores a draft part, so an extra ceiling step follows (research-unreadable r1): show_draft stores no part and ends the
+  // run, which now takes 7 lead steps
+  const lead = [note(1), note(2), note(3), note(4), note(5), act({ type: 'write_draft', markdown: 'Partial draft.' }), act({ type: 'show_draft' })];
   const m = make({ settings: { leadSteps: 5 }, lead });
   const r = startThorough(m);
   const msg = await delivered(m, r.id);
   assert.match(msg, /This run stopped at a ceiling: steps\./);
   assert.match(msg, /- Open: question 5/);
-  assert.match(msg, /Lead steps: 6\./);
+  assert.match(msg, /Lead steps: 7\./);
   assert.strictEqual(m.runner.get(r.id).leadCeiling, 'steps');
   assert.match(m.written[0].doc.markdown, /This report stopped at a ceiling: steps\./);
 });
