@@ -1230,3 +1230,24 @@ test('gateway step limit: with the setting at 0 it stops at the limit with Conti
   assert.equal(last.meta && last.meta.autoContinueStopped, 0);
   assert.doesNotMatch(last.text, /Hit turn limit/);
 });
+
+test('gateway step limit: a reply that ends by itself on exactly the last step gets no stop words and no Continue', async () => {
+  const { g, saved } = stepLimitRun(0, 2);   // MAX_TOOL_TURNS 3 here: two tool calls, then the answer on call 3
+  await g.exec();
+  assert.equal(g.requests.length, 3);
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /All done\./);
+  assert.doesNotMatch(last.text, /Stopped at the step limit|Stopped after/);
+  assert.ok(!(last.meta && 'autoContinueStopped' in last.meta));
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
+});
+
+test('gateway step limit: a reply that needs one more call than the limit carries on as before', async () => {
+  const { g, saved } = stepLimitRun(10, 3);   // three tool calls fill the 3 steps; the answer comes on call 4
+  await g.exec();
+  assert.equal(g.requests.length, 4);
+  const all = stepText(g.run) + saved.map(s => s.text).join('');
+  assert.match(all, /Still working: picked up again after 3 steps/);
+  assert.match(all, /All done\./);
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
+});
