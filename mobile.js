@@ -5231,10 +5231,14 @@ const VOICE_PRESS_LONG_LINE = 'You talked for 15 minutes, so I sent what I heard
 const VOICE_EMPTY_LINE = 'I didn\'t catch that.';   // the recognizer answered with no words at all for a piece of at least 1 s
 // While a reply plays, a stricter talk-over (iPhone, iPad: the speaker's echo is loud) caps the sensitivity at this value.
 const VOICE_STRICT_TALKOVER_SENS = 20;
-// ... and, while a reply plays, a real start needs at least this many frames of speech (12 x 32 ms = 384 ms): the echo of a word or two does not cut it.
-const VOICE_STRICT_TALKOVER_MIN_FRAMES = 12;
+// ... and, while a reply plays on a detector track that does not report echo cancellation on (st.noEc), a real start needs at least this many frames
+// of speech (9 x 32 ms = 288 ms): the raw echo of a word does not cut it. Not for strictTalkOver alone: iOS's own echo cancellation is on there, and
+// 12 frames (384 ms) made a real "stop" too slow to cut the reply; the capped sensitivity stays.
+const VOICE_NOEC_MIN_FRAMES = 9;
 // The echo-text guard: the texts of the lines spoken in the last VOICE_ECHO_TEXT_MS (and the one playing) are what an echo of the reply would say.
 const VOICE_ECHO_TEXT_MS = 4000;
+// speakConfirms: a later line of a reply whose audio has not started (onPlaying) within this long shows 'thinking' again, not 'speaking'.
+const VOICE_LINE_CONFIRM_MS = 1500;
 // The output pre-roll (deps.prime): waited for at most VOICE_PRIME_MAX_MS before the first line of the call, after a reconnect and after VOICE_PRIME_IDLE_MS of no playback.
 const VOICE_PRIME_MAX_MS = 1000, VOICE_PRIME_IDLE_MS = 20000;
 const VOICE_CALL_HEARTBEAT_MS = 15000, VOICE_CALL_STATUS_GAP_MS = 10000, VOICE_CALL_PAUSE_MS = 1500, VOICE_CALL_ANSWER_MS = 20000;
@@ -5257,24 +5261,30 @@ function voiceCallNorm(text) {
 function voiceIsNonSpeech(text) {
   return /^(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]))+\s*$/.test(String(text == null ? '' : text));
 }
-// Is what was heard the echo of what was just spoken? Both normalised, heard has 2 words at least (one word, 'yes' or 'beta', is too
-// likely a real answer): heard is a run of the spoken text (its last word may be cut short, 'corro' for 'correction'), or at least 60% of
-// its words appear in the spoken text in order. A stop command is never an echo.
+// Is what was heard the echo of what was just spoken? Both normalised, heard has 3 words at least (a short answer, 'yes do it' aside, 'option
+// two', is too likely the person's own words even when the reply said them) and its words are ONE contiguous run of the spoken words, the last
+// heard word possibly cut short: it begins like the spoken word, 2 letters at least and at least half its own letters ('corro' for 'correction':
+// the word was cut and its last sound misheard). Words in order with gaps are not an echo (a person repeating part of a question: 'is that
+// right' for 'That is the right approach'). A stop command is never an echo.
+function voiceEchoCut(last, w) {
+  if (last === w) return true;
+  if (last.length < 2 || last.length > w.length) return false;
+  let p = 0;
+  while (p < last.length && last[p] === w[p]) p++;
+  return p >= 2 && p * 2 >= last.length;
+}
 function voiceEchoMatch(heard, spoken) {
   const h = voiceCallNorm(heard), s = voiceCallNorm(spoken);
   if (!h || !s || voiceIsStopCommand(heard)) return false;
   const hw = h.split(' '), sw = s.split(' ');
-  if (hw.length < 2) return false;
-  if ((' ' + s).includes(' ' + h)) return true;
-  // the longest run of heard words found in order in the spoken words
-  let prev = new Array(sw.length + 1).fill(0);
-  for (let i = 1; i <= hw.length; i++) {
-    const row = new Array(sw.length + 1).fill(0);
-    for (let j = 1; j <= sw.length; j++) row[j] = hw[i - 1] === sw[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], row[j - 1]);
-    prev = row;
+  const n = hw.length, last = hw[n - 1];
+  if (n < 3) return false;
+  for (let j = 0; j + n <= sw.length; j++) {
+    let k = 0;
+    while (k < n - 1 && hw[k] === sw[j + k]) k++;
+    if (k === n - 1 && voiceEchoCut(last, sw[j + n - 1])) return true;
   }
-  const inOrder = prev[sw.length];
-  return inOrder >= 2 && inOrder >= 0.6 * hw.length;
+  return false;
 }
 function voiceJoinOr(list) {
   const a = Array.from(list || []).filter(Boolean);
@@ -5782,7 +5792,14 @@ function voiceCreateCall(deps) {
     ]);
     if (timer !== null) quiet(() => d.clearTimer(timer));
   }
-  const needPrime = () => (typeof d.prime === 'function' || !!d.keepAlive) && (primeDue || (lastPlayEndAt !== null && now() - lastPlayEndAt > VOICE_PRIME_IDLE_MS));
+  // With d.prime: the first line of the call, after a reconnect (primeDue) and after VOICE_PRIME_IDLE_MS idle. Without it (the desktop page) the
+  // keep-alive route's fixed wait only before the first line of the call and after a reconnect: it plays no sound, so an idle re-wait only delays.
+  const needPrime = () => typeof d.prime === 'function'
+    ? primeDue || (lastPlayEndAt !== null && now() - lastPlayEndAt > VOICE_PRIME_IDLE_MS)
+    : !!d.keepAlive && primeDue;
+  // Echo is plausible (the echo-text guard applies) only where the page says so (deps.echoGuard: the phone page on iOS, the speaker close to the
+  // microphone) or where the detector's track reports no echo cancellation. Elsewhere words said over a reply are always the person's.
+  const echoPlausible = () => d.echoGuard === true || quiet(() => { const i = vad.info && vad.info(); return !!i && i.echoCancellation === false; }) === true;
   // The texts spoken lately (the one playing, and those that ended within VOICE_ECHO_TEXT_MS), as one text.
   function echoSnapshot() {
     const t = now();
@@ -5817,16 +5834,34 @@ function voiceCreateCall(deps) {
       let ok = true;
       lastSpokenAt = now();
       const echo = { text: line.text, at: now(), open: true };
-      line.echo = echo;
-      if (line.kind === 'reply') echoTexts.push(echo);   // only a reply's own lines are compared with what is heard (a question's options are answered by name)
-      // speakConfirms: 'speaking' is shown once the audio of a line of this run really plays
-      const onPlaying = () => { if (ended || my !== gen || current !== line || audible) return; audible = true; setState('speaking'); };
+      line.echo = echo; line.heard = false;
+      // only a reply's own lines are compared with what is heard (a question's options are answered by name), and with speakConfirms only once
+      // the line is audible (its onPlaying): a line whose audio never came cannot have an echo
+      const pushEcho = () => { if (line.kind === 'reply' && !echoTexts.includes(echo)) echoTexts.push(echo); };
+      if (!confirms) pushEcho();
+      // speakConfirms: 'speaking' is shown while the audio of THIS line really plays (per line: onPlaying of a line only acts for that line). A later
+      // line of the run whose onPlaying has not come within VOICE_LINE_CONFIRM_MS shows 'thinking' again until it does.
+      let confirmTimer = null;
+      const onPlaying = () => {
+        if (ended || my !== gen || current !== line || line.heard) return;
+        line.heard = true; pushEcho();
+        if (confirmTimer !== null) { const id = confirmTimer; confirmTimer = null; quiet(() => d.clearTimer(id)); }
+        if (!audible) { audible = true; setState('speaking'); }
+      };
+      if (confirms && audible) {
+        confirmTimer = d.setTimer(() => {
+          confirmTimer = null;
+          if (ended || my !== gen || current !== line || line.heard || !audible) return;
+          audible = false; setState('thinking');
+        }, VOICE_LINE_CONFIRM_MS);
+      }
       // This line starts first, then the one waiting behind it is fetched ahead: starting a line may stop the previous playback (the desktop page
       // does, and clears its fetched-ahead audio then), so a prefetch made before it would be thrown away.
       let spoken;
       try { spoken = d.speak(current.text, { onPlaying }); } catch { spoken = Promise.resolve(false); }
       prefetchNext();
       try { ok = await spoken; } catch { ok = false; }
+      if (confirmTimer !== null) { const id = confirmTimer; confirmTimer = null; quiet(() => d.clearTimer(id)); }
       if (my !== gen) return;
       const item = current; current = null;
       lastSpokenAt = now();
@@ -6223,7 +6258,10 @@ function voiceCreateCall(deps) {
         // Only tags ('(buzzing)', '[BLANK_AUDIO]'): no words, as an empty transcript. Begun during playback (or its echo hold) and matching what was
         // just spoken: the reply's own echo. Neither is the person's words.
         const nonSpeech = !failed && !!raw && voiceIsNonSpeech(raw);
-        const echoed = !failed && !nonSpeech && !!raw && echoText !== null && voiceEchoMatch(raw, echoText);
+        const echoed = !failed && !nonSpeech && !!raw && echoText !== null && echoPlausible() && voiceEchoMatch(raw, echoText);
+        // No words at all ('' : the server strips a tag-only '(buzzing)' to '') for a piece that began during playback or its echo hold and cut a
+        // reply: the reply's own sound cut it, as for a tag-only transcript. A piece begun in quiet keeps the empty-transcript handling.
+        const emptyOver = !failed && !raw && echoText !== null && !!cut;
         // The person's words for this piece, as the recognizer gave them, are saved with its audio (also a filler or text that is not sent).
         if (recHandle && !failed && !dropLong && raw && !nonSpeech && !echoed) quiet(() => d.recordTranscript(recHandle.seq, raw));
         if (ended) return;
@@ -6234,7 +6272,7 @@ function voiceCreateCall(deps) {
         // A real stretch of sound (1 s or more) that the recognizer answered with no words at all: say so, nothing is spoken. A filler ('um'), a failed
         // recognizer (it has its own line), standby, and text carried from an earlier piece stay as they were.
         if (!t && !failed && !dropLong && !echoed && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
-        if (!t && (nonSpeech || echoed)) { resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
+        if (!t && (nonSpeech || echoed || emptyOver)) { resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
         if (!t) return;
         if (mustMatch()) {   // only the wake phrase is listened for: anything else is dropped (not shown, not sent, nothing kept)
           const w = wake();
@@ -6436,9 +6474,10 @@ function voiceCreateCall(deps) {
     if (!linkLost) return;
     linkLost = false;
     primeDue = true;   // the output may have gone with the link: the next line primes it first
-    // A line that started before this reconnect and still plays is stuck on the lost link (its audio never came): it is cut (not a barge-in:
-    // nothing is skipped, no after() runs) and put back at the front, behind 'Reconnected.'.
-    const stuck = speaking && current && current.backSeq === backSeq ? current : null;
+    // A line that started before this reconnect, still plays and was NEVER heard (speakConfirms: its onPlaying never came) is stuck on the lost link:
+    // it is cut (not a barge-in: nothing is skipped, no after() runs) and put back at the front, behind 'Reconnected.'. A line that is playing
+    // (heard) goes on: its audio is already here. Without speakConfirms nothing tells a stuck line from a playing one: it is never cut.
+    const stuck = d.speakConfirms === true && speaking && current && current.backSeq === backSeq && !current.heard ? current : null;
     backSeq++;
     if (stuck) {
       if (stuck.echo) { stuck.echo.open = false; stuck.echo.at = now(); }
@@ -7164,12 +7203,12 @@ function voiceCreateVad(opts) {
   }));
   const apply = () => {
     // strictTalkOver (iPhone, iPad: the speaker is loud and close to the microphone): while a reply plays the sensitivity is capped, so only clear speech cuts it,
-    // and a real start needs at least VOICE_STRICT_TALKOVER_MIN_FRAMES of speech. The same holds on any device whose detector track does not report echo
-    // cancellation on (st.noEc, set at every open).
+    // with the normal frames for it. The same cap holds on any device whose detector track does not report echo cancellation on (st.noEc, set at
+    // every open), and there a real start also needs at least VOICE_NOEC_MIN_FRAMES of speech (the raw echo reaches the detector).
     const strict = (o.strictTalkOver || st.noEc) && st.playing;
     const sens = strict ? Math.min(Number.isFinite(Number(st.sens)) ? Number(st.sens) : 50, VOICE_STRICT_TALKOVER_SENS) : st.sens;
     const t = voiceVadThresholds(sens, st.playing);
-    const frames = strict ? Math.max(t.minSpeechFrames, VOICE_STRICT_TALKOVER_MIN_FRAMES) : t.minSpeechFrames;
+    const frames = st.noEc && st.playing ? Math.max(t.minSpeechFrames, VOICE_NOEC_MIN_FRAMES) : t.minSpeechFrames;
     if (st.vad) st.vad.setOptions({ positiveSpeechThreshold: t.positiveSpeechThreshold, negativeSpeechThreshold: t.negativeSpeechThreshold, minSpeechMs: frames * 32 });
   };
   // The microphone helpers. A handler (onMicInfo, onMicChange) must never break the microphone.
@@ -12153,9 +12192,11 @@ async function voiceTtsBlob(agent, text) {   // null when the hub cannot say it 
   const linkOwner = typeof voiceCall !== 'undefined' ? voiceCall : null;   // a failure is charged only to the call that made the request
   let linkRec = null;   // the recorder of the call at the moment of the request: the audio is copied to it only if it later starts playing in that same call (voicePlayBlob)
   try { linkRec = linkOwner && linkOwner.rec ? linkOwner.rec : null; } catch { linkRec = null; }
-  // A request on a dead link fails after 10 s (request and body read) instead of hanging the call; voiceStopPlayback aborts the ones in flight.
+  // A request on a dead link fails (request and body read) instead of hanging the call: after 10 s plus 60 ms per character (a long sentence takes the
+  // server longer to say), 30 s at most; voiceStopPlayback aborts the ones in flight.
   let ctl = null, ttsTimer = null;
-  try { if (typeof AbortController === 'function') { ctl = new AbortController(); ttsTimer = setTimeout(() => { try { ctl.abort(); } catch { /* done */ } }, 10000); (voicePlay.ttsAborts || (voicePlay.ttsAborts = new Set())).add(ctl); } } catch { ctl = null; }
+  const ttsMs = Math.min(30000, 10000 + 60 * String(text == null ? '' : text).length);
+  try { if (typeof AbortController === 'function') { ctl = new AbortController(); ttsTimer = setTimeout(() => { try { ctl.abort(); } catch { /* done */ } }, ttsMs); (voicePlay.ttsAborts || (voicePlay.ttsAborts = new Set())).add(ctl); } } catch { ctl = null; }
   const apiOut = api;
   const ttsDone = () => { if (ttsTimer !== null) { clearTimeout(ttsTimer); ttsTimer = null; } try { if (ctl && voicePlay.ttsAborts) voicePlay.ttsAborts.delete(ctl); } catch { /* gone */ } };
   try {
@@ -12191,10 +12232,11 @@ function voicePlayBlob(blob, my, meta) {
     // Runs once; the shared <audio> element's handlers are cleared only while they are still this playback's (a late
     // rejection of an older play() must not take the handlers of the playback that replaced it).
     let settled = false;
-    // Watchdog (iPhone: an element can "play" into a dead route, or never start): no audible start within 2500 ms, the position stuck for 2000 ms while
-    // not paused, or no end by duration + 2000 ms -> the same failure an error gives, so the call moves on and never shows Speaking over silence.
-    let started = false, confirmed = false, wdStart = null, wdTick = null, wdEnd = null, wdRescue = null, lastPos = null, lastMove = 0;
-    const wdClear = () => { if (wdRescue !== null) { clearTimeout(wdRescue); wdRescue = null; } if (wdStart !== null) { clearTimeout(wdStart); wdStart = null; } if (wdTick !== null) { clearInterval(wdTick); wdTick = null; } if (wdEnd !== null) { clearTimeout(wdEnd); wdEnd = null; } };
+    // Watchdog (iPhone: an element can "play" into a dead route, or never start): no audible start within 2500 ms, or no progress (the position not
+    // advancing) for 2000 ms while not ended, whether the element says paused or not -> the same failure an error gives, so the call moves on and never
+    // shows Speaking over silence. No fixed end deadline: a piece longer than its reported duration (a wrong estimate) that keeps advancing plays to its end.
+    let started = false, confirmed = false, wdStart = null, wdTick = null, wdRescue = null, lastPos = null, lastMove = 0;
+    const wdClear = () => { if (wdRescue !== null) { clearTimeout(wdRescue); wdRescue = null; } if (wdStart !== null) { clearTimeout(wdStart); wdStart = null; } if (wdTick !== null) { clearInterval(wdTick); wdTick = null; } };
     const wdFail = () => { if (settled) return; try { a.pause(); } catch { /* not playing */ } done(false); };
     const done = (ok) => {
       if (settled) return;
@@ -12226,10 +12268,8 @@ function voicePlayBlob(blob, my, meta) {
       if (settled) return;
       confirm();
       const pos = Number(a.currentTime), now = Date.now();
-      if (a.paused === true || a.ended === true || pos !== lastPos) { lastPos = pos; lastMove = now; }
-      else if (now - lastMove >= 2000) { wdFail(); return; }
-      const dur = Number(a.duration);
-      if (wdEnd === null && Number.isFinite(dur) && dur > 0) wdEnd = setTimeout(wdFail, Math.max(0, dur * 1000 - (Number.isFinite(pos) ? pos * 1000 : 0)) + 2000);
+      if (a.ended === true || pos !== lastPos) { lastPos = pos; lastMove = now; }
+      else if (now - lastMove >= 2000) wdFail();
     };
     // The reply audio really started (not when it was fetched): the display's analyser and caption begin here.
     const onPlaying = () => {
@@ -13346,6 +13386,7 @@ function voiceCallDeps(vc) {
     stop: () => stopTurn(agent),
     speak: (text, opts) => voiceCallSpeak(agent, text, opts),   // opts.onPlaying: called once when the reply is really heard
     speakConfirms: true,   // this page calls opts.onPlaying (the controller shows Speaking only then)
+    echoGuard: typeof voiceIsIOS === 'function' && voiceIsIOS(),   // iPhone / iPad: the speaker is close to the microphone, words of the reply heard over it may be its echo (the controller's echo-text guard)
     prime: () => voiceCallPrime(vc),   // ~300 ms of silence on the reply's context before the first piece, after a reconnect or after idle
     prefetch: (text) => voicePrefetch(agent, text),   // the next line's audio is fetched while this one plays
     cancelSpeech: () => voiceStopPlayback(),

@@ -52,8 +52,24 @@ test('TTS: a request on a dead link fails after 10 s (null) instead of hanging, 
   assert.ok(e.calls[0].opts.signal, 'the request carries a signal');
   assert.strictEqual(e.calls[0].p, '/api/voice/tts');
   await e.ck.advance(9900); assert.strictEqual(s.done, false, 'still waiting before 10 s');
-  await e.ck.advance(200); assert.strictEqual(s.done, true, 'given up at 10 s'); assert.strictEqual(s.value, null);
+  // changed with review r1: 10 s + 60 ms per character ('Hello.': 10.36 s)
+  await e.ck.advance(400); assert.strictEqual(s.done, false, 'still waiting at 10.3 s');
+  await e.ck.advance(100); assert.strictEqual(s.done, true, 'given up at 10.36 s'); assert.strictEqual(s.value, null);
   assert.strictEqual(e.ck.timers.size, 0, 'no timer left');
+});
+
+test('TTS: the timeout is 10 s + 60 ms per character, 30 s at most', async () => {
+  const text = 'x'.repeat(100);   // 10 s + 6 s
+  const e = ttsEnv();
+  const s = settledState(e.voiceTtsBlob('a', text));
+  await flush();
+  await e.ck.advance(15900); assert.strictEqual(s.done, false, 'still waiting before 16 s');
+  await e.ck.advance(200); assert.strictEqual(s.done, true); assert.strictEqual(s.value, null);
+  const long = ttsEnv();
+  const t = settledState(long.voiceTtsBlob('a', 'y'.repeat(1000)));   // 70 s: capped
+  await flush();
+  await long.ck.advance(29900); assert.strictEqual(t.done, false);
+  await long.ck.advance(200); assert.strictEqual(t.done, true); assert.strictEqual(t.value, null);
 });
 
 test('TTS: a stop (voiceStopPlayback) aborts the requests in flight; a normal answer clears its timer', async () => {
@@ -109,14 +125,19 @@ test('watchdog: the position stuck for 2000 ms while not paused -> false; onPlay
   assert.strictEqual(heard, 1); assert.strictEqual(e.ck.timers.size, 0);
 });
 
-test('watchdog: no "ended" by duration + 2000 ms -> false; a normal end -> true and every timer cleared', async () => {
+// Changed with review r1: no fixed end deadline (duration + 2 s cut long pieces whose duration was underestimated); only no progress fails.
+test('watchdog: a piece that keeps advancing 10 s past its duration is not cut; one that stops advancing for 2000 ms (paused or not) fails; a normal end -> true', async () => {
   const e = playEnv();
   const s = settledState(e.voicePlayBlob({ size: 3 }, 1, {}));
   await flush(); const a = e.voicePlay.audio; a.duration = 1;
-  const t0 = e.ck.now; Object.defineProperty(a, 'currentTime', { get: () => (e.ck.now - t0) / 1000, configurable: true });   // keeps moving, never ends
+  const t0 = e.ck.now; let frozen = null;
+  Object.defineProperty(a, 'currentTime', { get: () => frozen !== null ? frozen : (e.ck.now - t0) / 1000, configurable: true });   // keeps moving, past the duration
   a.onplaying();
-  await e.ck.advance(2900); assert.strictEqual(s.done, false);
-  await e.ck.advance(200); assert.strictEqual(s.done, true); assert.strictEqual(s.value, false);
+  await e.ck.advance(11000); assert.strictEqual(s.done, false, 'still advancing: not cut');
+  frozen = a.currentTime; a.paused = true;   // stops advancing (and says paused: still a failure)
+  await e.ck.advance(1900); assert.strictEqual(s.done, false);
+  await e.ck.advance(400); assert.strictEqual(s.done, true); assert.strictEqual(s.value, false);
+  assert.strictEqual(e.ck.timers.size, 0);
   const n = playEnv();
   const q = n.voicePlayBlob({ size: 3 }, 1, {}); await flush(); const b = n.voicePlay.audio; b.duration = 1;
   b.onplaying(); await n.ck.advance(250); b.currentTime = 0.5; await n.ck.advance(250); b.currentTime = 1; b.ended = true; b.onended();
@@ -207,6 +228,7 @@ test('deps: speak passes opts, speakConfirms is true, prime is given', () => {
   assert.match(deps, /speak: \(text, opts\) => voiceCallSpeak\(agent, text, opts\)/);
   assert.match(deps, /speakConfirms: true,/);
   assert.match(deps, /prime: \(\) => voiceCallPrime\(vc\)/);
+  assert.match(deps, /echoGuard: typeof voiceIsIOS === 'function' && voiceIsIOS\(\),/, 'the echo-text guard only on iOS');
 });
 
 test('voiceCallSpeak: opts.onPlaying is called exactly once (hub voice; device voice fallback when the hub voice failed)', async () => {

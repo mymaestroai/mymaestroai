@@ -56,8 +56,9 @@ async function replyPlaying(over) {
 }
 
 // ── 1. the echo-text guard ──
+// The guard applies only where echo is plausible: deps.echoGuard (the phone page on iOS) or a detector track without echo cancellation.
 test('echo guard: the reply\'s own words heard over it are dropped and the cut reply is read on', async () => {
-  const h = await replyPlaying();
+  const h = await replyPlaying({ echoGuard: true });
   h.vadHandlers.onSpeechStart();   // the speaker's echo passes the detector: the reply is cut
   assert.ok(h.log.includes('cancelSpeech'));
   h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
@@ -69,7 +70,7 @@ test('echo guard: the reply\'s own words heard over it are dropped and the cut r
 });
 
 test('echo guard: other words said over the reply are sent and the reply stays cut', async () => {
-  const h = await replyPlaying();
+  const h = await replyPlaying({ echoGuard: true });
   h.vadHandlers.onSpeechStart();
   h.vadHandlers.onSpeechEnd({ text: 'stop please' });
   await tick();
@@ -78,7 +79,7 @@ test('echo guard: other words said over the reply are sent and the reply stays c
 });
 
 test('echo guard: the same words said in quiet (no playback, after the echo hold) are sent', async () => {
-  const h = await replyPlaying();
+  const h = await replyPlaying({ echoGuard: true });
   await h.finish();
   await h.advance(5000);
   h.vadHandlers.onSpeechStart();
@@ -90,7 +91,7 @@ test('echo guard: the same words said in quiet (no playback, after the echo hold
 test('echo guard: an echo is not saved as the person\'s words in a recorded call', async () => {
   const rec = { begin() {}, drop() {}, end: () => ({ seq: 7 }) };
   const recorded = [];
-  const h = await replyPlaying({ recorder: rec, recordTranscript: (seq, t) => recorded.push([seq, t]), recordReplyText() {} });
+  const h = await replyPlaying({ echoGuard: true, recorder: rec, recordTranscript: (seq, t) => recorded.push([seq, t]), recordReplyText() {} });
   recorded.length = 0;
   h.vadHandlers.onSpeechBegin(); h.vadHandlers.onSpeechStart();
   h.vadHandlers.onSpeechEnd({ text: 'thanks for the correction I will' });
@@ -99,9 +100,18 @@ test('echo guard: an echo is not saved as the person\'s words in a recorded call
   assert.deepStrictEqual(h.interjected, []);
 });
 
-test('voiceEchoMatch: a run of the spoken words, or 60% of the words in order (2 words at least); never a stop command', () => {
+// Changed with review r1: an echo is ONE contiguous run of 3 words or more (the last may be cut short); words in order with gaps, or 2 words,
+// dropped real answers ('yes do it', 'option two').
+test('voiceEchoMatch: one contiguous run of the spoken words, 3 words at least, the last may be cut short; never a stop command', () => {
   assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', REPLY), true);
-  assert.strictEqual(C.voiceEchoMatch('got it thanks the fix', REPLY), true, 'words in order with gaps');
+  assert.strictEqual(C.voiceEchoMatch('thanks for the correction I will', REPLY), true);
+  assert.strictEqual(C.voiceEchoMatch('got it thanks the fix', REPLY), false, 'words in order with gaps are not an echo');
+  assert.strictEqual(C.voiceEchoMatch('yes do it', 'Should I do it?'), false);
+  assert.strictEqual(C.voiceEchoMatch('don\'t send it', 'I can send it now.'), false);
+  assert.strictEqual(C.voiceEchoMatch('option two', 'option one is email, option two is phone'), false);
+  assert.strictEqual(C.voiceEchoMatch('is that right', 'That is the right approach.'), false);
+  assert.strictEqual(C.voiceEchoMatch('thanks for the c', REPLY), false, 'a cut-short last word needs 2 letters');
+  assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', 'Got it, thanks for the correction'.replace('thanks', 'many thanks')), false, 'not contiguous');
   assert.strictEqual(C.voiceEchoMatch('stop please', REPLY), false);
   assert.strictEqual(C.voiceEchoMatch('now', REPLY), false, 'one word is never taken for an echo');
   assert.strictEqual(C.voiceEchoMatch('stop', 'stop the music'), false);
@@ -109,6 +119,64 @@ test('voiceEchoMatch: a run of the spoken words, or 60% of the words in order (2
 });
 
 // ── 2. transcripts that are only tags ──
+test('echo gate: without echoGuard and with echo cancellation on, the reply\'s own words heard over it are the person\'s (sent)', async () => {
+  const h = await replyPlaying();   // no echoGuard, the fake detector has no info()
+  h.vadHandlers.onSpeechStart();
+  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  await tick();
+  assert.deepStrictEqual(h.interjected, ['it thanks for the corro']);
+  assert.deepStrictEqual(h.spoken, [REPLY]);
+  const g = await replyPlaying({ echoGuard: false });
+  g.vad.info = () => ({ echoCancellation: true });   // the controller asks the detector when the transcript comes
+  g.vadHandlers.onSpeechStart();
+  g.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  await tick();
+  assert.deepStrictEqual(g.interjected, ['it thanks for the corro']);
+});
+
+test('echo gate: a detector track without echo cancellation (vad.info) turns the guard on without echoGuard', async () => {
+  const h = await replyPlaying();
+  h.vad.info = () => ({ echoCancellation: false });
+  h.vadHandlers.onSpeechStart();
+  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  await tick();
+  assert.deepStrictEqual(h.interjected, []);
+  assert.deepStrictEqual(h.spoken, [REPLY, REPLY]);
+});
+
+test('echo guard with speakConfirms: a line enters the echo texts only once it is audible (its onPlaying)', async () => {
+  const h = await replyPlaying({ echoGuard: true, speakConfirms: true });
+  h.vadHandlers.onSpeechStart();   // the line's audio never started: nothing of it can be echoed
+  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  await tick();
+  assert.deepStrictEqual(h.interjected, ['it thanks for the corro']);
+  const g = await replyPlaying({ echoGuard: true, speakConfirms: true });
+  g.speakOpts[0].onPlaying();   // the reply's audio plays
+  g.vadHandlers.onSpeechStart();
+  g.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  await tick();
+  assert.deepStrictEqual(g.interjected, []);
+  assert.deepStrictEqual(g.spoken, [REPLY, REPLY]);
+});
+
+test('an empty transcript (\'\') for a piece begun over the reply that cut it reads the reply on; begun in quiet it does not', async () => {
+  const h = await replyPlaying();
+  h.vadHandlers.onSpeechStart();
+  h.vadHandlers.onSpeechEnd({ text: '' });   // the server strips '(buzzing)' to ''
+  await tick();
+  assert.deepStrictEqual(h.interjected, []);
+  assert.deepStrictEqual(h.spoken, [REPLY, REPLY], 'the cut reply is read on');
+  assert.strictEqual(h.replies[h.replies.length - 1], 'resume');
+  const q = await replyPlaying();
+  await q.finish();
+  await q.advance(5000);
+  q.vadHandlers.onSpeechStart();
+  q.vadHandlers.onSpeechEnd({ text: '', length: 32000 });
+  await tick();
+  assert.deepStrictEqual(q.spoken, [REPLY], 'in quiet: nothing read again');
+  assert.deepStrictEqual(q.toasts, ['I didn\'t catch that.']);
+});
+
 test('a tag-only transcript heard over the reply counts as no words: not sent, the cut reply is read on', async () => {
   const h = await replyPlaying();
   h.vadHandlers.onSpeechStart();
@@ -170,12 +238,13 @@ function vadWorld(extra, settings) {
 }
 const lastOpts = (w) => w.setOpts[w.setOpts.length - 1];
 
-test('iOS talk-over: while a reply plays a real start needs at least 12 frames (384 ms); not playing it is as before', async () => {
+// Changed with review r1: strictTalkOver alone keeps the capped sensitivity with its normal frames (12 frames made a real "stop" too slow);
+// only a detector track without echo cancellation needs VOICE_NOEC_MIN_FRAMES (9) while playing.
+test('iOS talk-over: while a reply plays the sensitivity is capped with its normal frames; not playing it is as before', async () => {
   const { w, vad } = vadWorld({ strictTalkOver: true, interruptSensitivity: 50 });
   await vad.start({});
   vad.setPlaybackActive(true);
-  assert.ok(lastOpts(w).minSpeechMs >= 384, 'minSpeechMs ' + lastOpts(w).minSpeechMs);
-  assert.strictEqual(lastOpts(w).minSpeechMs, 12 * 32);
+  assert.strictEqual(lastOpts(w).minSpeechMs, voiceVadThresholds(20, true).minSpeechFrames * 32);
   assert.strictEqual(lastOpts(w).positiveSpeechThreshold, voiceVadThresholds(20, true).positiveSpeechThreshold);
   vad.setPlaybackActive(false, true);
   assert.strictEqual(lastOpts(w).minSpeechMs, voiceVadThresholds(50, false).minSpeechFrames * 32);
@@ -186,13 +255,15 @@ test('iOS talk-over: while a reply plays a real start needs at least 12 frames (
   await b.vad.stop();
 });
 
-test('a detector track without echo cancellation keeps the strict thresholds while playing even without strictTalkOver; micInfo reports it', async () => {
+test('a detector track without echo cancellation keeps the strict thresholds and needs 9 frames while playing, even without strictTalkOver; micInfo reports it', async () => {
   const { w, vad } = vadWorld({ interruptSensitivity: 50 }, { echoCancellation: false });
   const infos = [];
   await vad.start({ onMicInfo: (i) => infos.push(i) });
   assert.strictEqual(infos[0].echoCancellation, false);
   vad.setPlaybackActive(true);
-  assert.strictEqual(lastOpts(w).minSpeechMs, 12 * 32);
+  assert.strictEqual(C.VOICE_NOEC_MIN_FRAMES, 9);
+  assert.strictEqual(lastOpts(w).minSpeechMs, Math.max(9, voiceVadThresholds(20, true).minSpeechFrames) * 32);
+  assert.ok(lastOpts(w).minSpeechMs >= 9 * 32);
   assert.strictEqual(lastOpts(w).positiveSpeechThreshold, voiceVadThresholds(20, true).positiveSpeechThreshold);
   await vad.stop();
 });
@@ -284,8 +355,9 @@ test('without speakConfirms the state is speaking at once (as before), and d.spe
 });
 
 // ── 7. the reconnect unsticks a line stuck on the lost link ──
+// Changed with review r1: only a line never heard (speakConfirms, its onPlaying never came) is stuck; before, any line playing across a reconnect was cut.
 test('reconnect: a line stuck on the lost link is cut (not a barge-in) and spoken again by a fresh d.speak, behind "Reconnected."', async () => {
-  const h = await started();
+  const h = await started({ speakConfirms: true });
   let n = 0;
   h.deps.speak = (text) => { h.spoken.push(text); n++; return n === 1 ? new Promise(() => {}) : Promise.resolve(true); };   // the first one never ends
   h.deps.cancelSpeech = () => { h.log.push('cancelSpeech'); };
@@ -299,4 +371,72 @@ test('reconnect: a line stuck on the lost link is cut (not a barge-in) and spoke
   assert.deepStrictEqual(h.spoken, ['One.', 'Reconnected.', 'One.', 'Two.']);
   assert.ok(!h.replies.includes('drop'), 'not a barge-in');
   assert.strictEqual(h.last(), 'listening');
+});
+
+test('reconnect: a line confirmed playing (onPlaying) goes on: not cut, not spoken again; without speakConfirms a line is never cut', async () => {
+  for (const confirms of [true, false]) {
+    const h = await started({ speakConfirms: confirms });
+    h.call.onReplyText('One. Two.', true);
+    await tick();
+    assert.deepStrictEqual(h.spoken, ['One.']);
+    if (confirms) h.speakOpts[0].onPlaying();
+    h.call.setLinkLost(true);
+    h.call.setLinkLost(false);
+    await tick();
+    assert.ok(!h.log.includes('cancelSpeech'), 'not cut (speakConfirms ' + confirms + ')');
+    assert.deepStrictEqual(h.spoken, ['One.']);
+    await h.finish(); await h.finish(); await h.finish();
+    assert.deepStrictEqual(h.spoken, ['One.', 'Two.', 'Reconnected.'], 'One. is not spoken again');
+  }
+});
+
+test('speakConfirms per line: a later line whose audio has not started within 1500 ms shows thinking, its onPlaying shows speaking', async () => {
+  const h = await started({ speakConfirms: true });
+  h.vadHandlers.onSpeechStart(); h.vadHandlers.onSpeechEnd({ text: 'hello there' }); await tick();
+  h.call.onReplyText('One. Two.', true);
+  await tick();
+  h.speakOpts[0].onPlaying();
+  assert.strictEqual(h.last(), 'speaking');
+  await h.finish();
+  assert.deepStrictEqual(h.spoken, ['One.', 'Two.']);
+  await h.advance(1499);
+  assert.strictEqual(h.last(), 'speaking');
+  await h.advance(1);
+  assert.strictEqual(h.last(), 'thinking', 'the second line hangs: not shown as speaking');
+  h.speakOpts[0].onPlaying();   // the first line's (late) onPlaying acts only for its own line
+  assert.strictEqual(h.last(), 'thinking');
+  h.speakOpts[1].onPlaying();
+  assert.strictEqual(h.last(), 'speaking');
+});
+
+test('speakConfirms per line: a later line confirmed in time never flips to thinking', async () => {
+  const h = await started({ speakConfirms: true });
+  h.call.onReplyText('One. Two.', true);
+  await tick();
+  h.speakOpts[0].onPlaying();
+  await h.finish();
+  h.speakOpts[1].onPlaying();
+  await h.advance(3000);
+  assert.ok(!h.states.slice(h.states.lastIndexOf('speaking')).includes('thinking'));
+  assert.strictEqual(h.last(), 'speaking');
+});
+
+test('desktop (keep-alive, no d.prime): the 300 ms wait only before the first line and after a reconnect, never after idle', async () => {
+  const h = await started({ keepAlive: { start() {}, stop() {} } });
+  h.call.onReplyText('One.', true);
+  await tick();
+  assert.deepStrictEqual(h.spoken, [], 'the first line waits');
+  await h.advance(300);
+  assert.deepStrictEqual(h.spoken, ['One.']);
+  await h.finish();
+  await h.advance(21000);
+  h.call.onAsk({ request_id: 'q1', question: 'Still there?', options: [] });
+  await tick();
+  assert.deepStrictEqual(h.spoken, ['One.', 'Still there?'], 'no wait after 21 s idle');
+  await h.finish();
+  h.call.setLinkLost(true); h.call.setLinkLost(false);
+  await tick();
+  assert.deepStrictEqual(h.spoken, ['One.', 'Still there?'], 'after a reconnect it waits again');
+  await h.advance(300);
+  assert.deepStrictEqual(h.spoken, ['One.', 'Still there?', 'Reconnected.']);
 });

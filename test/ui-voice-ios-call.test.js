@@ -265,9 +265,10 @@ test('adapter: a detector endPiece left paused (its start failed) is started aga
 
 // ── stricter talk-over ──
 function thr(w) { const x = w.setOpts[w.setOpts.length - 1]; return { positiveSpeechThreshold: x.positiveSpeechThreshold, negativeSpeechThreshold: x.negativeSpeechThreshold, minSpeechFrames: x.minSpeechMs / 32 }; }
-// The strict thresholds while playing: the capped sensitivity, and a real start needs at least VOICE_STRICT_TALKOVER_MIN_FRAMES (12) frames
-// (changed with the iPhone echo fixes: before, the frames followed the capped sensitivity, 7 at 20).
-const strictThr = (s) => { const t = voiceVadThresholds(s, true); return Object.assign({}, t, { minSpeechFrames: Math.max(t.minSpeechFrames, 12) }); };
+// The strict thresholds while playing: the capped sensitivity with its normal frames. (The iPhone echo fixes had raised strictTalkOver to 12 frames;
+// review r1 took that back: iOS's echo cancellation is on and 384 ms made a real "stop" slow. Only a track without echo cancellation needs
+// VOICE_NOEC_MIN_FRAMES (9); these tracks report it on.)
+const strictThr = (s) => voiceVadThresholds(s, true);
 
 test('strictTalkOver: while a reply plays sensitivity 50 acts as 20', async () => {
   const { w, vad } = vadWorld({ strictTalkOver: true, interruptSensitivity: 50 });
