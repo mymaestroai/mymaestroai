@@ -358,3 +358,70 @@ test('the scheduled-task prompt itself ends with the reminder', () => {
   assert.ok(m.endsWith(REMINDER), m);
   st.stop && st.stop();
 });
+
+// A program's origin-less turn: origin.kind 'user' plus the server's by: 'program'. Simple folds it, so it can be marked.
+function startProgramTurn(turnId) {
+  return hubEvents.events.tapTurn({ write: () => true }, { agent: AGENT, origin: { kind: 'user' }, message: 'x', turnId, by: 'program' });
+}
+
+test('a program\'s turn (origin user, by program) is marked and published; a person\'s own turn keeps the early return', () => {
+  forOwnerMarks.clear();
+  const seen = [];
+  const off = hubEvents.events.onPublish(ev => { if (ev.type === 'for_owner') seen.push(ev); });
+  const prog = startProgramTurn('fo-prog-1');
+  assert.strictEqual(hubEvents.events.turnFor(AGENT).by, 'program');
+  assert.match(handleForOwner(AGENT, { reason: 'needs a decision', asks: true }), /^Marked/);
+  assert.strictEqual(forOwnerMarks.get(AGENT).turnId, 'fo-prog-1');
+  assert.strictEqual(seen.length, 1);
+  assert.strictEqual(seen[0].asks, true);
+  assert.strictEqual(hubEvents.events.turnFor(AGENT).forOwner, true);
+  prog.finish(true, null);
+  // a person's own turn (by: 'person', or no by at all)
+  for (const by of ['person', undefined]) {
+    forOwnerMarks.clear();
+    const own = hubEvents.events.tapTurn({ write: () => true }, { agent: AGENT, origin: { kind: 'user' }, message: 'x', turnId: 'fo-own-' + by, by });
+    assert.match(handleForOwner(AGENT, { reason: 'r', asks: true }), /^Not needed here: the person started this turn/);
+    assert.strictEqual(forOwnerMarks.has(AGENT), false);
+    assert.strictEqual(hubEvents.events.turnFor(AGENT).forOwner, undefined);
+    own.finish(true, null);
+  }
+  if (typeof off === 'function') off();
+});
+
+test('the snapshot keeps who a mark is for: Alice true and Bob false for a scoped mark, both true for an unscoped one', () => {
+  const access = L('access');
+  const isAlice = (k) => k === 'alice';
+  const isBob = (k) => k === 'bob';
+  forOwnerMarks.clear();
+  const scoped = startTurn({ kind: 'schedule', label: 'check' }, 'fo-scope-1');
+  assert.match(handleForOwner(AGENT, { reason: 'Done', requested: true }, null, true, 'alice'), /^Marked/);
+  const snap = hubEvents.events.turnFor(AGENT);
+  assert.strictEqual(snap.forOwner, true);
+  assert.strictEqual(snap.forOwnerFor, 'alice');
+  const forAlice = access.forOwnerForPerson(snap, isAlice);
+  const forBob = access.forOwnerForPerson(snap, isBob);
+  assert.strictEqual(forAlice.forOwner, true);
+  assert.strictEqual(forBob.forOwner, undefined, 'Bob did not get the mark');
+  assert.ok(!('forOwnerFor' in forAlice) && !('forOwnerFor' in forBob), 'the person key is never served');
+  assert.strictEqual(access.forOwnerForPerson(snap, undefined).forOwner, undefined, 'no person check counts as no');
+  assert.strictEqual(access.forOwnerForPerson(snap, () => { throw new Error('x'); }).forOwner, undefined);
+  scoped.finish(true, null);
+
+  forOwnerMarks.clear();
+  const open = startTurn({ kind: 'schedule', label: 'check' }, 'fo-scope-2');
+  assert.match(handleForOwner(AGENT, { reason: 'Needs you', asks: true }), /^Marked/);
+  const snap2 = hubEvents.events.turnFor(AGENT);
+  assert.strictEqual(snap2.forOwnerFor, null);
+  assert.strictEqual(access.forOwnerForPerson(snap2, isAlice).forOwner, true);
+  assert.strictEqual(access.forOwnerForPerson(snap2, isBob).forOwner, true);
+  assert.strictEqual(access.forOwnerForPerson(snap2, undefined).forOwner, true);
+  open.finish(true, null);
+  // a turn with no mark is passed through; the route applies the filter after questionForPerson
+  assert.strictEqual(access.forOwnerForPerson(null, isBob), null);
+  assert.deepStrictEqual(access.forOwnerForPerson({ active: true }, isBob), { active: true });
+});
+
+test('server.js: the turn route filters forOwner by the viewer through access.forOwnerForPerson', () => {
+  const body = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(body, /turn = access\.forOwnerForPerson\(turn, \(key\) => require\('\.\/lib\/push'\)\.requestIsPerson\(key, ident, !hubAuth\.hasUsers\(\)\)\);/);
+});

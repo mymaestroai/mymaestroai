@@ -17077,7 +17077,7 @@ function noteTurnOrigin(agent, turnId, origin, startedAt, by) {
   if (!agent || !origin || typeof origin !== 'object') return;
   // a turn that answers the person's held messages (answersPerson) counts as their own: no busy card, re-attached like theirs
   // prog: an origin-less turn a program sent (the hub's by: 'program'): Simple folds it like a hub turn (its reply stays out of the chat)
-  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin) && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), prog: origin.kind === 'user' && by === 'program', since: Date.parse(startedAt) || Date.now() };
+  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin) && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), prog: origin.kind === 'user' && by === 'program' && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), since: Date.parse(startedAt) || Date.now() };
 }
 // What the busy card says for this agent, or null: only in the main view, only while the agent works on a hub-started turn
 // (never the person's own: that reply streams live).
@@ -17407,11 +17407,11 @@ function onForOwner(ev) {
 
 function onTurnEnd(ev) {
   const to = turnOrigins[ev.agent];
-  if (ev.turnId) ownerMarked.delete(ev.turnId);
   if (!activeTurnEnd(openTurns, ev.agent, ev.turnId)) setLive(ev.agent, { busy: false });   // busy while another turn is open
   if (ev.agent) wkSettleAgent(ev.agent, ev.turnId || null);
   if (ev.agent && notifyArmed[ev.agent]) { notifyArmed[ev.agent] = null; if (ev.agent === current) paintNotifyBtn(); }
   if (ev.agent && ev.agent === current) setTimeout(() => refreshCtx(ev.agent), 3500);   // the hub records the size 2.5 s after the turn
+  if (ev.turnId) ownerMarked.delete(ev.turnId);
   if (ev && ev.agent && chatViewStepsEndTurn(turnSteps[ev.agent], ev.turnId)) repaintAgentStatus(ev.agent);   // only this turn's calls: another open turn keeps its own
   if (ev.agent) pollStatusSoon();   // re-read the status once: a reply can run without a turn of its own
   const reply = ev.reply || (ev.ok ? '(no reply)' : `⚠ turn failed: ${ev.error || 'unknown error'}`);

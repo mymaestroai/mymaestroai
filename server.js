@@ -1106,6 +1106,8 @@ async function handleHttpRequest(req, res) {
         {
           const ident = { kind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, service: req.hubService };
           turn = access.questionForPerson(turn, (key) => require('./lib/push').requestIsPerson(key, ident, !hubAuth.hasUsers()));
+          // forOwner (the agent marked this reply for the person) is kept only for the person the mark was made for (none named = everyone)
+          turn = access.forOwnerForPerson(turn, (key) => require('./lib/push').requestIsPerson(key, ident, !hubAuth.hasUsers()));
         }
         return jsonResponse(res, 200, { ok: true, agent: agentName, active: !!(turn && turn.active), turn });
       }
