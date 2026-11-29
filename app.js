@@ -12056,6 +12056,7 @@
           if (Array.isArray(t.activity) && chatViewStepsSnapshot(agentSteps[agent] ||= chatViewStepsNew(), t.turnId, t.activity)) turnStepRepaint(agent);
           if (!t.origin || typeof t.origin !== 'object' || busyRun[agent]) return;
           busyRun[agent] = { turnId: t.turnId, origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin)) };   // a turn answering the person's held messages counts as theirs
+          if (t.origin.kind === 'user' && t.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin))) busyRun[agent].own = false;   // Simple: a program's origin-less turn is folded like a hub turn (the busy card, no live bubble)
           const solo = findSoloChat(agent);
           if (solo) busyCardRefresh(solo);
         } catch { /* the status words still show */ } finally { busyOriginFlight.delete(agent); }
@@ -13676,6 +13677,11 @@
     async function onHubTurnStart(ev) {
       if (ev && ev.agent) activeTurnStart(openTurns, ev.agent, ev.turnId);
       if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !chatViewIsHubOrigin(ev.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin)) };   // a turn answering the person's held messages counts as theirs
+      // Simple: a turn a program's token (or the hub's service) sent with no origin is announced as origin 'user' but carries the hub's by: 'program'
+      // (turn_start, the turn view). It is folded like a hub turn (no prompt bubble, its reply hidden until marked for the owner), as a reload
+      // shows it; a by: 'person' turn from another device keeps its bubble. Not the restart delivery (answersPerson).
+      const progTurn = !!ev.origin && ev.origin.kind === 'user' && ev.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin));
+      if (progTurn && ev.agent && busyRun[ev.agent]) busyRun[ev.agent].own = false;   // the busy card, not a live bubble, as for a hub turn
       if (ev.turnId && hubTurns[ev.turnId]) return;   // replayed after a reconnect (?since=): the turn is already followed
       setAgentLive(ev.agent, { busy: true, busySince: ev.startedAt || null, activity: ev.activity || hubOriginLabel(ev.origin),
         ...(ev.buildingTeamFor || (ev.origin && ev.origin.kind === 'build_team' && ev.origin.for) ? { buildingTeamFor: ev.buildingTeamFor || ev.origin.for } : {}),
@@ -13703,9 +13709,9 @@
       // (no card: autoKind is null for it, so hubMain never hides it or counts it into a run line)
       const answersPerson = typeof chatViewAnswersPerson === 'function' ? chatViewAnswersPerson(ev.origin) : !!(ev.origin && ev.origin.answersPerson === true);
       const hubMain = chatViewGet(localStorage) === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team';
-      const autoKind = answersPerson ? null : foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : foldIsTidyOrigin(ev.origin) ? autoKindOfOrigin(ev.origin) : null;   // a memory tidying is always a (hidden) card, whatever the fold setting
+      const autoKind = progTurn ? 'notice' : answersPerson ? null : foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : foldIsTidyOrigin(ev.origin) ? autoKindOfOrigin(ev.origin) : null;   // a memory tidying is always a (hidden) card, whatever the fold setting
       if (autoKind) {
-        const info = autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' });
+        const info = progTurn ? { kind: 'notice', from: null, label: 'Message from a program' } : autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' });
         if (info) {
           const panel = document.getElementById(`messages-${chat.id}`);
           // Opened while this turn runs: history already drew a card with its prompt (the reply, still in progress, is
@@ -13721,11 +13727,13 @@
             const reportBits = info.noFrom ? { noFrom: true, note: info.note || '' } : null;   // a research report: its row says it once, no "from" line
             card = foldBuildCard(panel, { kind: info.kind, label: info.label, ts: Date.now(), firstLine: 'working…', ...reportBits });
             if (hubMain) { card.wrap.classList.add('chat-view-hidden'); card.hiddenMsgs = []; }
+            else if (progTurn) { card.wrap.classList.add('chat-view-hidden'); card.hiddenMsgs = []; }   // Simple: a program's origin-less turn is a hidden 'Message from a program' card, as history draws it
           }
           // A memory tidying reads as the start banner, then "✓ Memory tidied" (as after a reload): its prompt and reply stay out of sight.
           foldHideTidy(card, info);
           chat.lastAutoCard = null;
           if (hubMain && !dup) soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId);   // the quiet line at the end of the chat counts it
+          else if (progTurn && !dup) soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId);
           // The card now shows this turn live: the waiting bubble of a re-attach would be a second copy of the reply.
           if (raSame) {
             const ra = chat.reattach;
@@ -13751,6 +13759,7 @@
         if (umId) setMessageTime(document.getElementById(umId), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));
         if (umId && ev.origin && ev.origin.kind && !chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-own', '1');   // sent by the person (another device): never hidden by its text
         else if (umId && chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-hub', '1');   // the hub's prompt: Simple may hide or relabel it by its text
+        if (umId && progTurn) { const pe = document.getElementById(umId); if (pe) { pe.removeAttribute('data-own'); pe.setAttribute('data-hub', '1'); } }   // a program's prompt (inside its hidden card): the hub's, not the person's
         // The pictures the line was sent with (another device): drawn under it as the history redraw does.
         if (Array.isArray(ev.images) && ev.images.length) {
           const umEl = document.getElementById(umId);
@@ -14042,6 +14051,9 @@
         if (!turnMatchesReattach(ra, turn)) return;
         ra.turnId = turn.turnId || ra.turnId;
         if (!ra.since && turn.startedAt) ra.since = turn.startedAt;
+        // Simple: a program's origin-less turn (the turn view's by: 'program') is folded like a hub turn: the waiting reply stays out of
+        // sight (a for_owner brings it back); the finished exchange is read back from history.
+        if (!ra.content && !ra.progHidden && turn.origin && turn.origin.kind === 'user' && turn.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(turn.origin)) && !hubForOwnerPending[turn.turnId]) { ra.progHidden = true; document.getElementById(ra.msgId)?.classList.add('chat-view-hidden'); }
         t = turnTrack(ra);
       } else if (entry) {
         if (entry[0] !== turn.turnId) return;
@@ -14162,6 +14174,8 @@
       const card = hubTurnCards[ev.turnId];
       if (card) { hubMoveReplyOut(card); return; }
       if (hubTurns[ev.turnId]) return;   // followed without a card (folding off): nothing to move
+      { const hc = ev.agent && findSoloChat(ev.agent), hra = hc && hc.reattach;   // a re-attached program turn (Simple) kept out of sight: marked for the owner, its reply shows
+        if (hra && hra.progHidden && hra.turnId === ev.turnId) { hra.progHidden = false; document.getElementById(hra.msgId)?.classList.remove('chat-view-hidden'); return; } }
       // The card is not there yet (onHubTurnStart waits for the history): keep the mark for when it is.
       hubForOwnerPending[ev.turnId] = { reason: typeof ev.reason === 'string' ? ev.reason : '', at: Date.now() };
       const ids = Object.keys(hubForOwnerPending);

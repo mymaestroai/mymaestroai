@@ -329,7 +329,7 @@ test('busy card: removed at turn_end, in the all view, when the chat closes; the
   assert.match(te, /delete turnOrigins\[ev\.agent\]/);
   assert.match(te, /paintStatus\(\);/);
   assert.match(cut('function paintChatStatus()', '// ── "Notify me when done"'), /setSendMode\(own\);\s*paintBusyCard\(\);/);
-  assert.match(cut('function onTurnStart(ev) {', 'function onTurnDelta('), /noteTurnOrigin\(ev\.agent, ev\.turnId, ev\.origin, ev\.startedAt\);/);
+  assert.match(cut('function onTurnStart(ev) {', 'function onTurnDelta('), /noteTurnOrigin\(ev\.agent, ev\.turnId, ev\.origin, ev\.startedAt(, ev\.by)?\);/);   // changed: the hub's by mark is passed too
 });
 
 test('a hub-started turn this page never followed does not draw its reply into the main chat at turn_end', () => {

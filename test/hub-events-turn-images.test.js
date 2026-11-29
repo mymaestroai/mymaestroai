@@ -60,7 +60,7 @@ test('sdk-chat passes only the uploaded paths to tapTurn, not image_files', () =
   const chat = fs.readFileSync(path.join(ROOT, 'lib/sdk-chat.js'), 'utf8');
   assert.match(chat, /const uploadedPaths = \[\];/);
   assert.match(chat, /if \(p\) \{ imagePaths\.push\(p\); uploadedPaths\.push\(p\); \}/);
-  assert.match(chat, /tapTurn\(res, \{[^}]*images: uploadedPaths \}\)/);
+  assert.match(chat, /tapTurn\(res, \{[^}]*images: uploadedPaths(, by: liveBy)? \}\)/);   // changed: the hub's own by mark may ride along
   // the image_files loop must not feed uploadedPaths
   const m = chat.match(/for \(const p of r\.paths\) if \(!imagePaths\.includes\(p\)\) imagePaths\.push\(p\);/);
   assert.ok(m, 'image_files still only extends imagePaths');

@@ -169,7 +169,8 @@ test('a hub-started live turn in the main view: its card wrapper gets chat-view-
   assert.match(start, /const hubMain = chatViewGet\(localStorage\) === 'main' && chatViewIsHubOrigin\(ev\.origin\) && ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team';/);
   assert.match(start, /card = foldBuildCard\(panel, \{[^}]*\}\);\s*if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\); card\.hiddenMsgs = \[\]; \}/);
   assert.match(start, /foldAutoOn\(\) \|\| hubMain \? autoKindOfOrigin\(ev\.origin\)/, 'the card is built even with folding off: it is how the turn stays hideable');
-  assert.ok(!/chat-view-hidden/.test(start.replace(/if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '')), 'only the hubMain branch hides');
+  // changed: Simple's program turn (turn_start by: 'program', test/ui-simple-program-turn.test.js) is the one other branch that hides its card
+  assert.ok(!/chat-view-hidden/.test(start.replace(/if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '').replace(/else if \(progTurn\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '')), 'only the hubMain branch (and Simple\'s program turn) hides');
   assert.match(html, /\.chat-view-hidden \{ display: none !important; \}/);
 });
 

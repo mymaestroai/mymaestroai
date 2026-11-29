@@ -11259,7 +11259,11 @@ async function catchUpReattach(ra) {
   applyTurnNotify(ra.agent, turn);
   ra.turnId = turn.turnId || ra.turnId;
   if (!ra.since && turn.startedAt) ra.since = turn.startedAt;
-  if (!ra.text && !ra.msgShown && typeof turn.message === 'string' && turn.message && bubbleLive(ra)) {
+  // Simple: a program's origin-less turn (the turn view's by: 'program', set by the hub) is folded like a hub turn: no note, no prompt
+  // bubble, and the waiting reply stays out of sight (a for_owner brings it back); the finished exchange is read back from history.
+  const programTurn = !ra.text && turn.origin && turn.origin.kind === 'user' && turn.by === 'program' && typeof simpleOn === 'function' && simpleOn();
+  if (programTurn && !ra.progHidden && bubbleLive(ra) && !forOwnerPending[turn.turnId]) { ra.progHidden = true; ra.bubble.el.classList.add('chat-view-hidden'); }
+  if (!ra.text && !ra.msgShown && !programTurn && typeof turn.message === 'string' && turn.message && bubbleLive(ra)) {
     // The message that started the turn (another device, a consultation, a job...) above the bubble.
     ra.msgShown = true;
     const last = chatHistory[chatHistory.length - 1];
@@ -11327,7 +11331,7 @@ async function probeTurn(agent) {
   const d = await fetchTurn(agent);
   if (!d || !d.turn || d.turn.ended || !chatOpenFor(agent) || streams.has(agent) || reattaches.has(agent)) return;
   setLive(agent, { busy: true, busySince: d.turn.startedAt || null, activity: d.turn.activityLabel || originLabel(d.turn.origin) });
-  noteTurnOrigin(agent, d.turn.turnId, d.turn.origin, d.turn.startedAt);
+  noteTurnOrigin(agent, d.turn.turnId, d.turn.origin, d.turn.startedAt, d.turn.by);
   paintStatus();
   reattachIfIdle(agent);
 }
@@ -17063,10 +17067,11 @@ function toggleAgentWork() {
 
 // Per agent: the origin of its running turn, from turn_start ({ turnId, origin, hub, since }); gone at turn_end.
 const turnOrigins = {};
-function noteTurnOrigin(agent, turnId, origin, startedAt) {
+function noteTurnOrigin(agent, turnId, origin, startedAt, by) {
   if (!agent || !origin || typeof origin !== 'object') return;
   // a turn that answers the person's held messages (answersPerson) counts as their own: no busy card, re-attached like theirs
-  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin) && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), since: Date.parse(startedAt) || Date.now() };
+  // prog: an origin-less turn a program sent (the hub's by: 'program'): Simple folds it like a hub turn (its reply stays out of the chat)
+  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin) && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), prog: origin.kind === 'user' && by === 'program', since: Date.parse(startedAt) || Date.now() };
 }
 // What the busy card says for this agent, or null: only in the main view, only while the agent works on a hub-started turn
 // (never the person's own: that reply streams live).
@@ -17116,7 +17121,7 @@ async function turnOriginFetch(agent) {
     if (!now || !now.busy || now.busySince !== since0) return;   // the answer is about a turn that is over
     const stepsChanged = chatViewStepsSnapshot(turnSteps[agent] ||= chatViewStepsNew(), t.turnId, t.activity);
     const noteOrigin = !!t.origin && typeof t.origin === 'object' && !currentTurnOrigin(agent);
-    if (noteOrigin) noteTurnOrigin(agent, t.turnId, t.origin, t.startedAt);
+    if (noteOrigin) noteTurnOrigin(agent, t.turnId, t.origin, t.startedAt, t.by);
     if (noteOrigin && agent === current) { paintChatStatus(); paintBusyCard(); }
     else if (noteOrigin || stepsChanged) repaintAgentStatus(agent);   // the agents list (the open chat was just painted)
   } catch (e) { /* leave it: the status feed's words stay */ }
@@ -17196,7 +17201,7 @@ function onTurnStart(ev) {
   if (ev && ev.agent) activeTurnStart(openTurns, ev.agent, ev.turnId);
   if (ev.turnId && hubTurns[ev.turnId]) return;   // replayed after a reconnect (?since=): the turn is already followed
   setLive(ev.agent, { busy: true, busySince: ev.startedAt || null, activity: ev.activity || originLabel(ev.origin), ...(ev.reviewingTeamFor || (ev.origin && ev.origin.kind === 'optimize_team' && ev.origin.for) ? { reviewingTeamFor: ev.reviewingTeamFor || ev.origin.for } : {}), ...(ev.settingUpTeams || (ev.origin && ev.origin.kind === 'team_setup') ? { settingUpTeams: true } : {}) });
-  noteTurnOrigin(ev.agent, ev.turnId, ev.origin, ev.startedAt);
+  noteTurnOrigin(ev.agent, ev.turnId, ev.origin, ev.startedAt, ev.by);
   const own = ev.origin?.kind === 'user' && (ownTurnFor(ev.agent) || (typeof qomOwnsTurn === 'function' && qomOwnsTurn(ev.agent, ev.origin)));   // a waiting message of this phone's: its own stream draws it
   if (chatOpenFor(ev.agent) && !streams.has(ev.agent) && !own) {
     // The last saved entry: renderHistory leaves out a running turn's inProgress entry, so does this.
@@ -17209,6 +17214,9 @@ function onTurnStart(ev) {
     // (no card, no run line, not hidden from the main view, no note) in both modes; its hub prompt is never drawn as their bubble.
     const answersPerson = typeof chatViewAnswersPerson === 'function' ? chatViewAnswersPerson(ev.origin) : !!(ev.origin && ev.origin.answersPerson === true);
     const info = !answersPerson && (foldAutoOn() || tidyOrigin) && autoKindOfOrigin(ev.origin) ? autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' }) : null;
+    // Simple: a turn a program's token (or the hub's service) sent with no origin is announced as origin 'user' but carries the hub's
+    // by: 'program'. It is folded like a hub turn (no prompt bubble, no note, its reply hidden until marked for the owner), as a reload shows it.
+    const programTurn = !answersPerson && typeof simpleOn === 'function' && simpleOn() && !!ev.origin && ev.origin.kind === 'user' && ev.by === 'program';
     let card = null;
     let retired = false;   // a re-attach of this turn gave way to the card
     if (info) {
@@ -17234,11 +17242,11 @@ function onTurnStart(ev) {
     const answersHide = answersPerson && ((typeof simpleOn === 'function' && simpleOn()) || typeof viewNow !== 'function' || viewNow() === 'main');
     const paint = () => {
       if (typeof ev.message === 'string' && !dup && !answersHide) {
-        if (!card) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);
+        if (!card && !programTurn) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);   // a program's turn was not sent from a device: no note
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
         const ownMain = typeof viewNow === 'function' && viewNow() === 'main' && !!ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team');
         // Simple: a prompt the hub started (a hand-off brief, a consultation, a note) is never the person's bubble, not even once its reply is marked for the owner
-        const simpleHub = typeof simpleOn === 'function' && simpleOn() && chatViewIsHubOrigin(ev.origin);
+        const simpleHub = typeof simpleOn === 'function' && simpleOn() && (chatViewIsHubOrigin(ev.origin) || programTurn);
         if (!ownMain && !simpleHub) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(ev.origin)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with (Simple matches only a hub-origin line by its text)
       }
       try { window.FeatureCard && FeatureCard.messageArrived($('messages')); } catch { /* cosmetic */ }   // a live hub-started turn: its reply bubble is about to land
@@ -17250,7 +17258,7 @@ function onTurnStart(ev) {
     // Main view: a hub-started turn is followed as ever but not shown (until its reply is marked for the owner).
     let hiddenEls = null;
     let hiddenFromMain = false;
-    if (!answersPerson && viewNow() === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team') {   // Build Team, Set up teams and Optimize team: the person pressed it, so it stays in view
+    if (!answersPerson && (programTurn || (viewNow() === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team'))) {   // Build Team, Set up teams and Optimize team: the person pressed it, so it stays in view
       hiddenFromMain = true;
       if (card) card.wrap.classList.add('chat-view-hidden');
       else {
@@ -17377,6 +17385,8 @@ function onForOwner(ev) {
   if (!ev || !ev.turnId) return;
   const t = hubTurns[ev.turnId];
   if (t) { moveReplyOut(t); return; }
+  const hra = ev.agent && reattaches.get(ev.agent);   // a re-attached program turn (Simple) kept out of sight: marked for the owner, its reply shows
+  if (hra && hra.progHidden && hra.turnId === ev.turnId) { hra.progHidden = false; if (hra.bubble && hra.bubble.el) hra.bubble.el.classList.remove('chat-view-hidden'); return; }
   // The live card is not there yet (a replayed turn_start, or the turn not drawn yet): keep the mark for when it is.
   forOwnerPending[ev.turnId] = { reason: typeof ev.reason === 'string' ? ev.reason : '', at: Date.now() };
   const ids = Object.keys(forOwnerPending);
@@ -17396,9 +17406,11 @@ function onTurnEnd(ev) {
   delete hubTurns[ev.turnId];
   if (to && (!ev.turnId || !to.turnId || to.turnId === ev.turnId) && turnOrigins[ev.agent] === to) delete turnOrigins[ev.agent];   // `to` was read first: setLive drops the origin when the agent goes idle   // the busy card goes with paintStatus below
   if (ev.agent) repaintNotifyAgentSheet(ev.agent);   // an open agent sheet drops its "Notify me" item when the reply ends
-  const ownTurn = ev.origin?.kind === 'user';
+  // Simple: a program's origin-less turn (turn_start's by: 'program') is folded like a hub turn, not the person's own
+  const progEnd = typeof simpleOn === 'function' && simpleOn() && !!(to && to.prog && (!ev.turnId || !to.turnId || to.turnId === ev.turnId));
+  const ownTurn = ev.origin?.kind === 'user' && !progEnd;
   // Hub-started: by the turn_start this page saw (read before it was cleared above) or by the end event's origin.
-  const hubStarted = chatViewIsHubOrigin(ev.origin) || !!(to && to.hub && (!ev.turnId || !to.turnId || to.turnId === ev.turnId));
+  const hubStarted = chatViewIsHubOrigin(ev.origin) || !!(to && to.hub && (!ev.turnId || !to.turnId || to.turnId === ev.turnId)) || progEnd;
   // A turn this device streamed itself: sendMessage paints and flags it; the hub's event is a duplicate.
   const ownStream = streams.has(ev.agent) || (Date.now() - (recentOwn.get(ev.agent) || 0) < 15000);
   const ra = reattaches.get(ev.agent);
