@@ -187,6 +187,9 @@ test('echo: a cut-short last word needs 3 letters and at most one more; never "c
   assert.strictEqual(C.voiceEchoMatch('use the card', 'You can use the cash instead.'), false);
   assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', 'Got it, thanks for the correction, I will fix it now.'), true);
   assert.strictEqual(C.voiceEchoMatch('thanks for the co', 'Got it, thanks for the correction.'), false);
+  assert.strictEqual(C.voiceEchoMatch('use the blue', 'Use the blur tool.'), false, 'two words before a same-length near word: not echo');
+  assert.strictEqual(C.voiceEchoMatch('please use the blue', 'Please use the blur tool.'), false, 'blue is a whole word as long as blur: never a garbled cut');
+  assert.strictEqual(C.voiceEchoMatch('thanks for the correc', 'Got it, thanks for the correction.'), true, 'a genuine shorter prefix');
 });
 
 test('an empty transcript for a piece that cut the first line while its audio was still on its way reads it on (echo guard on)', async () => {
