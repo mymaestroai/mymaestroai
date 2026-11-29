@@ -168,19 +168,20 @@ const HANDOFF_RUN = { forge: { turnId: 't1', origin: { kind: 'hand_off', from: '
 test('the busy card in Simple: the words and how long, never the tool name or its JSON; normal mode unchanged', () => {
   const st = { forge: { busy: true, busySince: new Date(NOW - 36 * 60000).toISOString(), activity: 'hand-off' } };
   const simple = busyPage(true, { status: st, run: HANDOFF_RUN });
-  assert.strictEqual(simple, 'Working on “topic” for Maestro · 36 min', 'Simple names the task');
+  // changed: Simple's line joins a number and its unit with a no-break space ('36\xa0min') so the line never wraps between them
+  assert.strictEqual(simple, 'Working on “topic” for Maestro · 36\xa0min', 'Simple names the task');
   const normal = busyPage(false, { status: st, run: HANDOFF_RUN });
   assert.ok(normal.startsWith('⏳ Working on a task from Maestro · 36 min · '), normal);
   assert.ok(normal.includes('helpers') || normal.includes('spawn') || normal.length > '⏳ Working on a task from Maestro · 36 min · '.length, 'normal mode keeps its step detail');
   assert.strictEqual(normal, `⏳ Working on a task from Maestro · 36 min · ${V.chatViewStep(HANDOFF_STEP)}`);
   // waiting on a helper: Simple keeps only those words
   const sw = busyPage(true, { status: st, run: HANDOFF_RUN, helper: true });
-  assert.strictEqual(sw, 'Working on “topic” for Maestro · 36 min · waiting on 1 helper (RULES coder, 9 min)');
+  assert.strictEqual(sw, 'Working on “topic” for Maestro · 36\xa0min · waiting on 1 helper (RULES coder, 9 min)');   // changed: no-break space in the line's own time
   const nw = busyPage(false, { status: st, run: HANDOFF_RUN, helper: true });
   assert.strictEqual(nw, '⏳ Working on a task from Maestro · 36 min · waiting on 1 helper (RULES coder, 9 min)');
   // the page opened mid-turn (no turn_start): the status feed's words
   const feed = busyPage(true, { status: { forge: { busy: true, busySince: new Date(NOW - 4 * 60000).toISOString(), activity: 'consulted by beacon' } }, run: {} });
-  assert.strictEqual(feed, 'Answering a consultation from Beacon · 4 min');
+  assert.strictEqual(feed, 'Answering a consultation from Beacon · 4\xa0min');   // changed: no-break space in the line's own time
   for (const t of [simple, sw, feed]) { assert.ok(!t.includes(TOOL) && !t.includes('{') && !t.includes('⏳'), t); }
 });
 const HANDOFF_STEP = { kind: 'tool', tool: TOOL, summary: JSON_IN, status: 'running' };
@@ -197,7 +198,7 @@ function reattach(simple, { workerRunning = true } = {}) {
 }
 test('the re-attach line in Simple: plain words and how long, never turnStatusText (tool name, JSON, workers); normal mode unchanged', () => {
   const s = reattach(true);
-  assert.strictEqual(s, 'Replying to your message · 36 min');
+  assert.strictEqual(s, 'Replying to your message · 36\xa0min');   // changed: no-break space in the line's own time
   assert.ok(!s.includes(TOOL) && !s.includes('{') && !s.includes('worker'));
   const n = reattach(false);
   assert.strictEqual(n, `⏳ Forge: running ${TOOL}: ${JSON_IN.slice(0, 60)} · 1 worker working on the server (36m). This window will show the reply when it lands.`);
@@ -243,14 +244,14 @@ test('the working box in Simple: "Working…" with how long, never the raw reaso
   assert.ok(!b.html.includes('Thinking'), 'its head never says Thinking');
   assert.match(b.html, /<span class="st-word">Working…<\/span>/);
   assert.strictEqual(b.parts['.st-body'].textContent, '', 'no raw reasoning text');
-  assert.strictEqual(b.parts['.st-word'].textContent, 'Working… 36 min', 'how long (a followed turn: its own start)');
+  assert.strictEqual(b.parts['.st-word'].textContent, 'Working… 36\xa0min', 'how long (a followed turn: its own start; a no-break space joins the number and its unit)');
   for (const p of Object.values(b.parts)) assert.ok(!p.textContent.includes('hand-off brief') && !p.textContent.includes('spawn_workers'));
   w.api.simpleConsultNote('c1', { type: 'worker_started', worker_id: 'w1', agent_type: 'temporal' });
   assert.strictEqual(b.parts['.st-consult'].textContent, 'Asking a helper…', 'the plain consult line stays');
   w.clock.t += 60000; w.api.simpleThinkTick();
-  assert.strictEqual(b.parts['.st-word'].textContent, 'Working… 37 min', 'the minute tick moves it');
+  assert.strictEqual(b.parts['.st-word'].textContent, 'Working… 37\xa0min', 'the minute tick moves it');
   assert.strictEqual(w.api.simpleWorkingText(NOW, NOW + 59000), 'Working…', 'under a minute: no time');
-  assert.strictEqual(w.api.simpleWorkingText(NOW, NOW + 65 * 60000), 'Working… 1 h 5 min');
+  assert.strictEqual(w.api.simpleWorkingText(NOW, NOW + 65 * 60000), 'Working… 1\xa0h\xa05\xa0min');
   assert.strictEqual(w.api.simpleWorkingText(undefined, NOW), 'Working…');
 });
 

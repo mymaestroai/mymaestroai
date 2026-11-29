@@ -1609,8 +1609,8 @@ html.mm-simple .ij-seg { margin: 14px 0 14px auto; padding: 12px 18px; width: fi
 html.mm-simple .note.interject { color: var(--text-tertiary); font-size: 13px; font-style: normal; }
 html.mm-simple .chat-busy-card { align-self: center; color: var(--text-tertiary); font-size: 14px; background: none; border: 0; }
 /* The working line: its words (a button: Tasks at the task) and a red "Stop" at its end, at least 44 px tall (the red of the Working on panel's Stop) */
-html.mm-simple .chat-busy-card:has(.chat-busy-stop) { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; }
-html.mm-simple .chat-busy-words { min-width: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; text-align: center; overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+html.mm-simple .chat-busy-card:has(.chat-busy-stop) { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 4px 10px; }   /* one row: the words wrap inside their own box, Stop stays at the end of the line (never alone on a second row); a number and its unit are joined with a no-break space where mobile.js builds the line */
+html.mm-simple .chat-busy-words { flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; text-align: center; overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 html.mm-simple .chat-busy-stop { flex: none; min-height: 44px; min-width: 44px; padding: 0 16px; font: inherit; font-size: 14px; border-radius: 22px; cursor: pointer; background: transparent; color: var(--pill-failed); border: 1px solid var(--pill-failed); }
 
 /* Empty chat: greeting and big stacked starter buttons */
@@ -1716,6 +1716,9 @@ html.mm-simple #call-ended-bar { background: var(--bg-card); color: var(--text-d
 html.mm-simple dialog { border-radius: 24px; width: min(92vw, 420px); padding: 20px; font-size: 17px; background: var(--bg-card); color: var(--text); border-color: var(--border); }
 html.mm-simple dialog h3 { font-size: 20px; margin-bottom: 14px; }
 html.mm-simple dialog .btns button { min-height: 48px; border-radius: 24px; }
+/* The Stop question's red "Stop": red text and a red border on the dialog's own background, as the computer's question (dark ink on the red fill was 2.3 to 1).
+   Light look: --tasks-fail-fg (5.6 to 1 on white); dark look: --error (4.8 to 1 on the card). */
+html.mm-simple #stop-task-ask .btns button.go { background: transparent; color: var(--tasks-fail-fg, var(--error)); border: 1px solid var(--tasks-fail-fg, var(--error)); }
 html.mm-simple #simple-agents-sheet, html.mm-simple #simple-settings-sheet { margin: auto auto 0; margin-bottom: max(12px, var(--sab)); max-height: 80dvh; overflow-y: auto; }
 html.mm-simple .sa-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 60px; padding: 8px 12px; border-radius: 16px; text-align: left; color: var(--text); }
 html.mm-simple .sa-row.sel { background: var(--sp-soft); }

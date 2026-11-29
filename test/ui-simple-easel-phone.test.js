@@ -74,7 +74,8 @@ test('the focus id reaches TasksView.open (and TasksView.focus when Tasks is alr
   assert.strictEqual(old.opens.length, 2);
   // who passes which id
   assert.match(js, /openTasksAt\(chatViewRunTarget\(wrap\._run\)\)/, 'the run line');
-  assert.match(js, /openTasksAt\(o && o\.origin \? \(o\.origin\.handOffId \|\| o\.origin\.handOff \|\| null\) : null\)/, 'the working line');
+  // changed: a scheduled task's own id (origin.taskId of a 'schedule' origin) is the target when there is no hand-off id
+  assert.match(js, /openTasksAt\(o && o\.origin \? \(o\.origin\.handOffId \|\| o\.origin\.handOff \|\| \(o\.origin\.kind === 'schedule' && o\.origin\.taskId\) \|\| null\) : null\)/, 'the working line');
   assert.match(js, /typeof TasksView\.focus === 'function'/);
 });
 
@@ -138,7 +139,7 @@ test('the run line shows the "›" sign (as the desktop) and is at least 44 px t
 });
 
 // ── Stop on the working line ──
-function stopHarness({ own = false, origin = null, hub = true, prog = false, busy = true } = {}) {
+function stopHarness({ own = false, origin = null, hub = true, prog = false, busy = true, turnId = 'T1', open = null, reply = { ok: true } } = {}) {
   const src = cut('async function stopRemoteTurn() {', '// ── Provider pacing');
   const calls = [], toasts = [], handlers = {};
   let focused = null, opened = false;
@@ -150,14 +151,18 @@ function stopHarness({ own = false, origin = null, hub = true, prog = false, bus
   };
   let made = false;
   const document = { getElementById: () => (made ? dialog : null), createElement: () => { made = true; return dialog; }, body: { appendChild() {} }, activeElement: { focus() { calls.push('back-focus'); }, isConnected: true } };
-  const o = origin ? { turnId: 'T1', origin, hub, prog } : null;
-  const api = async (url, opts) => { calls.push(['api', url, JSON.parse(opts.body)]); return { ok: true, json: async () => ({ ok: true }) }; };
-  const f = new Function('current0', 'ownTurnFor', 'stopOwnTurn0', 'currentTurnOrigin', 'isBusy', 'chatViewTaskBusyText', 'displayName', 'document', 'api', 'toast', 'setLive', 'paintStatus', 'paintChatStatus', 'confirm', 'voiceStopPlayback',
+  const o = origin ? { turnId, origin, hub, prog } : null;
+  const api = async (url, opts) => { calls.push(['api', url, JSON.parse(opts.body)]); return { ok: true, json: async () => reply }; };
+  // the page's dialog guard: a layer per open dialog, closed through the close the page registered (what Back does)
+  const layers = [];
+  const dialogGuard = { open: (el, opts) => { layers.push({ el, close: opts && opts.close }); return {}; }, closed: (el) => { const i = layers.findIndex((l) => l.el === el); if (i >= 0) layers.splice(i, 1); } };
+  const openTurns = open || {};
+  const f = new Function('current0', 'ownTurnFor', 'stopOwnTurn0', 'currentTurnOrigin', 'isBusy', 'chatViewTaskTitle', 'displayName', 'document', 'api', 'toast', 'setLive', 'paintStatus', 'paintChatStatus', 'confirm', 'voiceStopPlayback', 'dialogGuard', 'openTurns',
     `let current = current0; const stopOwnTurn = stopOwnTurn0; ${src}; ${cut('function stopTurn(agent) {', 'function markUnread(')}; return { busyStopPress, stopRemoteTurn };`)(
-    'forge', () => own, (a) => calls.push(['own', a]), () => o, () => busy, V.chatViewTaskBusyText, nameOf, document, api, (t) => toasts.push(t), () => {}, () => {}, () => {}, () => { calls.push('window.confirm'); return true; }, () => {});
+    'forge', () => own, (a) => calls.push(['own', a]), () => o, () => busy, V.chatViewTaskTitle, nameOf, document, api, (t) => toasts.push(t), () => {}, () => {}, () => {}, () => { calls.push('window.confirm'); return true; }, () => {}, dialogGuard, openTurns);
   const click = async (id) => { const el = parts[`#${id}`]; for (const h of handlers.click || []) await h({ target: { closest: () => el } }); };
   const key = async (t) => { for (const h of handlers[t] || []) await h({ preventDefault() {} }); };
-  return { f, calls, toasts, parts, dialog, click, key, focused: () => focused, opened: () => opened, handlers };
+  return { f, calls, toasts, parts, dialog, click, key, focused: () => focused, opened: () => opened, handlers, layers };
 }
 const TASK = { kind: 'hand_off', from: 'maestro', label: 'Hand-off from maestro: Weekly household plan' };
 
@@ -171,7 +176,7 @@ test('Stop on the working line: a hub turn asks first (title words, Keep working
   assert.deepStrictEqual(h.calls, [], 'nothing stopped yet');
   await h.click('stop-task-ask-yes');
   await p;
-  assert.deepStrictEqual(h.calls, [['api', '/api/chat/stop', { agent: 'forge' }]]);
+  assert.deepStrictEqual(h.calls, [['api', '/api/chat/stop', { agent: 'forge' }]], 'the confirmed stop: the plain stop of the agent');
   assert.ok(!h.calls.includes('window.confirm'));
   assert.deepStrictEqual(h.toasts, ['Forge stopped'.replace('Forge', 'forge')]);
   // the dialog's words and order
@@ -197,14 +202,26 @@ test('Stop on the working line: Keep working, Escape and the backdrop all keep t
   assert.strictEqual(await h.f.busyStopPress(null), undefined);
   await h.key('cancel'); await p1;
 });
-test('Stop on the working line: the person\'s own turn (or a turn with no known origin) stops at once, no question', async () => {
+test('Stop on the working line: the person\'s own turn stops at once; a turn with no known origin asks (it used to stop at once)', async () => {
   const own = stopHarness({ own: true, origin: TASK });
   await own.f.busyStopPress(null);
   assert.deepStrictEqual(own.calls, [['own', 'forge']]);
+  // changed from before: an unknown origin is not positively the person's own turn, so the question is asked
   const none = stopHarness({ origin: null });
-  await none.f.busyStopPress(null);
+  const pn = none.f.busyStopPress(null);
+  await Promise.resolve();
+  assert.ok(none.opened(), 'the question opens');
+  assert.strictEqual(none.parts['#stop-task-ask-text'].textContent, 'Stop this task?');
+  assert.deepStrictEqual(none.calls, [], 'nothing stopped before the answer');
+  await none.click('stop-task-ask-yes'); await pn;
+  // after the answer: the plain stop of the agent, as the header's Stop sends it
   assert.deepStrictEqual(none.calls, [['api', '/api/chat/stop', { agent: 'forge' }]]);
-  assert.ok(!none.opened());
+  // Keep working on an unknown turn stops nothing
+  const keep = stopHarness({ origin: null });
+  const pk = keep.f.busyStopPress(null);
+  await Promise.resolve();
+  await keep.click('stop-task-ask-keep'); await pk;
+  assert.deepStrictEqual(keep.calls.filter((c) => Array.isArray(c) && c[0] === 'api'), []);
   // a program's folded turn is a hub turn too
   const prog = stopHarness({ origin: { kind: 'user' }, hub: false, prog: true });
   const p = prog.f.busyStopPress(null);
@@ -217,6 +234,41 @@ test('Stop on the working line: the person\'s own turn (or a turn with no known 
   await hdr.f.stopRemoteTurn();
   assert.ok(hdr.calls.includes('window.confirm'));
 });
+test('Stop asks with the same title as the computer for every origin (chatViewTaskTitle), a Build Team label included', async () => {
+  const BT = { kind: 'build_team', from: 'beacon', label: 'Garden shed plan' };
+  for (const [origin, want] of [[TASK, 'Stop “Weekly household plan”?'], [BT, 'Stop “Garden shed plan”?'], [{ kind: 'schedule', from: 'Morning brief' }, 'Stop “Morning brief”?'], [{ kind: 'task', from: 'hub', label: 'context compression' }, 'Stop this task?'], [{ kind: 'consultation', from: 'beacon' }, 'Stop this task?']]) {
+    const h = stopHarness({ origin });
+    const p = h.f.busyStopPress(null);
+    await Promise.resolve();
+    assert.strictEqual(h.parts['#stop-task-ask-text'].textContent, want, JSON.stringify(origin));
+    await h.click('stop-task-ask-keep'); await p;
+  }
+});
+
+test('the Stop question is a dialog-guard layer: Back closes it as Keep working, and it leaves the guard when answered', async () => {
+  const h = stopHarness({ origin: TASK });
+  const p = h.f.busyStopPress(null);
+  await Promise.resolve();
+  assert.strictEqual(h.layers.length, 1, 'registered with the page\'s dialogGuard');
+  assert.strictEqual(h.layers[0].el, h.dialog);
+  assert.strictEqual(typeof h.layers[0].close, 'function', 'with a close of its own');
+  h.layers[0].close();   // what the guard does on Back
+  await p;
+  assert.deepStrictEqual(h.calls.filter((c) => Array.isArray(c) && c[0] === 'api'), [], 'Back = Keep working: nothing stopped');
+  assert.ok(!h.dialog.open, 'the dialog is closed');
+  assert.strictEqual(h.layers.length, 0, 'the layer is gone');
+  // answered by a button: also gone
+  const g = stopHarness({ origin: TASK });
+  const q = g.f.busyStopPress(null);
+  await Promise.resolve();
+  assert.strictEqual(g.layers.length, 1);
+  await g.click('stop-task-ask-yes'); await q;
+  assert.strictEqual(g.layers.length, 0);
+  // the registration is in the page's code
+  assert.match(js, /dialogGuard\.open\(d, \{ close: \(\) => \{ if \(d\._stAnswer\) d\._stAnswer\(false\);/);
+  assert.match(js, /dialogGuard\.closed\(d\);\s*if \(d\.open\) d\.close\(\);/);
+});
+
 test('the working line in Simple is the words (a button to Tasks) and a red "Stop" button of at least 44 px at its end; normal mode keeps its text', () => {
   const src = cut('function paintBusyCard() {', '// A hub-started turn kept out of sight');
   assert.match(src, /busyCardEl\.append\(words, stop\)/, 'the Stop is the last part');
@@ -225,6 +277,41 @@ test('the working line in Simple is the words (a button to Tasks) and a red "Sto
   assert.match(html, /html\.mm-simple \.chat-busy-stop \{[^}]*min-height: 44px;[^}]*color: var\(--pill-failed\);[^}]*border: 1px solid var\(--pill-failed\)/);
   assert.match(html, /\.handoff-cards \.wo-row \.wo-stop \{ color: var\(--pill-failed\); border: 1px solid var\(--pill-failed\); \}/, 'the Working on panel\'s red');
   assert.match(js, /words\.addEventListener\('click'/);
+});
+
+// ── the phone's Stop question and working line: colours and layout ──
+const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+test('the Stop question\'s red Stop is red text and a red border on the dialog\'s own background, at least 4.5 to 1 in the light and the dark look; existing variables only', () => {
+  const rule = /html\.mm-simple #stop-task-ask \.btns button\.go \{([^}]*)\}/.exec(html);
+  assert.ok(rule, 'the rule is there');
+  assert.match(rule[1], /background: transparent;/);
+  assert.match(rule[1], /color: var\(--tasks-fail-fg, var\(--error\)\);/);
+  assert.match(rule[1], /border: 1px solid var\(--tasks-fail-fg, var\(--error\)\);/);
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgb/.test(rule[1]), 'no literal colour in the rule');
+  // the values it resolves to
+  const dark = /html\.mm-simple \{([^}]*)\}/.exec(html)[1];
+  const light = /html\.mm-simple\.mm-light \{([^}]*)\}/.exec(html)[1];
+  const root = /:root \{([^}]*)\}/.exec(html)[1];
+  const val = (block, name) => { const m = new RegExp(`${name}: (#[0-9a-fA-F]{6})`).exec(block); return m && m[1]; };
+  const errorRed = val(root, '--error'), failFg = val(light, '--tasks-fail-fg');
+  assert.ok(errorRed && failFg, 'both reds are defined');
+  assert.ok(!val(dark, '--tasks-fail-fg'), 'the dark look has no --tasks-fail-fg, so the Stop uses --error there');
+  assert.ok(ratio(errorRed, val(dark, '--bg-card')) >= 4.5, `dark: ${ratio(errorRed, val(dark, '--bg-card')).toFixed(2)}`);
+  assert.ok(ratio(failFg, val(light, '--bg-card')) >= 4.5, `light: ${ratio(failFg, val(light, '--bg-card')).toFixed(2)}`);
+  // the old look (dark ink on the red fill) was the problem: the base rule stays for the other dialogs
+  assert.match(html, /dialog \.btns button\.go \{ background: var\(--error\); \}/);
+});
+test('the working line on the phone: Stop stays at the end of the line (no wrapping to its own row); a number and its unit are joined by a no-break space', () => {
+  const card = /html\.mm-simple \.chat-busy-card:has\(\.chat-busy-stop\) \{([^}]*)\}/.exec(html)[1];
+  assert.match(card, /display: flex;/);
+  assert.match(card, /flex-wrap: nowrap;/);
+  assert.doesNotMatch(card, /flex-wrap: wrap;/);
+  assert.match(html, /html\.mm-simple \.chat-busy-words \{[^}]*flex: 0 1 auto; min-width: 0;/, 'the words wrap inside their own box');
+  assert.match(html, /html\.mm-simple \.chat-busy-stop \{ flex: none;/, 'Stop never shrinks');
+  const src = cut('function paintBusyCard() {', '// A hub-started turn kept out of sight');
+  assert.match(src, /simple \? chatViewElapsed\(info\.since, Date\.now\(\)\)\.replace\(\/ \/g, '\\xa0'\) : chatViewElapsed\(info\.since, Date\.now\(\)\)/);
+  assert.match(cut('function simpleThinkModel(', '// A hub-started prompt'), /t\.replace\(\/ \/g, '\\xa0'\)/);
 });
 
 // ── the wide layout keeps the 'Talking to' pill ──

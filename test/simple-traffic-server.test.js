@@ -84,7 +84,7 @@ test('historyPage (withRuns): the hidden hand-off turn with its note is ONE run 
   assert.deepStrictEqual(history.map(e => e.role === 'hidden_run' ? 'run' : e.content), ['hello', 'hi', 'run', 'next question']);
   const run = history[2];
   assert.strictEqual(run.turns, 1);
-  assert.deepStrictEqual(run.kinds, [{ kind: 'hand_off', from: 'maestro', n: 1, titles: ['Big Job'], handOffs: [HO] }]);   // the task's own title and id ride along (Simple names the task and opens Tasks at it)
+  assert.deepStrictEqual(run.kinds, [{ kind: 'hand_off', from: 'maestro', n: 1, titles: ['Big Job'], handOffs: [HO], keys: [HO] }]);   // the task's own title and id ride along (Simple names the task and opens Tasks at it); keys (new): the distinct task keys, here the hand-off id
   assert.strictEqual(run.ts, at(10));
   assert.strictEqual(run.last_ts, at(14));
   assert.strictEqual(run.turn, 'turn-ho-1');

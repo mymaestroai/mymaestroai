@@ -156,14 +156,14 @@ test('busy card in Simple: the words and the time, plus only who it waits on; ne
   V.chatViewStepsOn(steps, 'T1', { kind: 'tool', status: 'running', tool: 'Bash', summary: '{"command":"git status --short"}', callId: 'c1' });
   const live = { forge: { busy: true, busySince: '2026-11-29T12:00:00Z', activity: 'hand-off from maestro' } };
   const simpleText = busyText({ simple: true, live, origin, steps });
-  assert.strictEqual(simpleText, 'Working on “Fix the composer” for Maestro · 36 min');   // the task is named (the easel spec)
+  assert.strictEqual(simpleText, 'Working on “Fix the composer” for Maestro · 36\xa0min');   // the task is named (the easel spec); changed: a no-break space joins the number and its unit
   assert.ok(!/Bash|command|\{|running/.test(simpleText));
   // normal mode, the same inputs: unchanged (the step with its summary, the ⏳)
   assert.strictEqual(busyText({ simple: false, live, origin, steps }), '⏳ Working on a task from Maestro · 36 min · running a command: {"command":"git status --short"}');
   // a helper runs: Simple adds the plain "waiting on" words (and still no tool)
   const withHelper = { ...live, 'w-1': { busy: true, busySince: '2026-11-29T12:30:00Z', worker: true, parent: 'forge', label: 'part2 phone page' } };
   const t2 = busyText({ simple: true, live: withHelper, origin, steps });
-  assert.strictEqual(t2, `Working on “Fix the composer” for Maestro · 36 min · ${V.chatViewWaiting('forge', withHelper, Date.parse('2026-11-29T12:36:30Z'), (n) => ({ maestro: 'Maestro', forge: 'Forge' })[n] || '')}`);
+  assert.strictEqual(t2, `Working on “Fix the composer” for Maestro · 36\xa0min · ${V.chatViewWaiting('forge', withHelper, Date.parse('2026-11-29T12:36:30Z'), (n) => ({ maestro: 'Maestro', forge: 'Forge' })[n] || '')}`);
   assert.match(t2, /waiting on 1 helper \(part2 phone page, 6 min\)/);
   assert.ok(!/Bash|\{/.test(t2));
   // the Simple CSS draws it as a quiet line
@@ -196,7 +196,7 @@ test('working box in Simple: "Working…" with the time, never the raw reasoning
   assert.ok(box, 'the box shows while it works');
   assert.ok(!/st-lines/.test(box.innerHTML), 'no reasoning lines element');
   assert.ok(!/SECRET|Heading|Thinking/.test(box.innerHTML));
-  assert.strictEqual(box.parts['.st-head'].textContent, 'Working… 3 min');
+  assert.strictEqual(box.parts['.st-head'].textContent, 'Working… 3\xa0min');   // changed: a no-break space joins the number and its unit
   assert.ok(!/SECRET/.test(JSON.stringify(box.parts)));
   w.holder.rsn.text += '\nmore SECRET';
   w.ctx.simpleThinkPaint(w.holder); w.ctx.simpleThinkPaint(w.holder);
@@ -391,12 +391,12 @@ test('the turn that answers the person\'s held messages (answersPerson): like th
 test('the same words as the desktop: "Working… 5 min" (no " · "), and the busy card keeps only "waiting on …" words', () => {
   const { ctx } = simpleBox();
   const t0 = Date.parse('2026-11-29T12:00:00Z');
-  assert.strictEqual(ctx.simpleThinkModel(t0, t0 + 5 * 60000).head, 'Working… 5 min');
+  assert.strictEqual(ctx.simpleThinkModel(t0, t0 + 5 * 60000).head, 'Working… 5\xa0min');   // changed: a no-break space joins the number and its unit (the desktop's box does the same)
   // the busy card with a chatViewWaiting that gives something else: left out, as on the desktop; "waiting on …" stays
   const origin = { kind: 'hand_off', from: 'maestro', label: 'Hand-off from maestro: Fix it' };
   const live = { forge: { busy: true, busySince: '2026-11-29T12:00:00Z', activity: 'hand-off from maestro' } };
-  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'running Bash: {"command":"ls"}' }), 'Working on “Fix it” for Maestro · 36 min');
-  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'waiting on Beacon (2 min)' }), 'Working on “Fix it” for Maestro · 36 min · waiting on Beacon (2 min)');
+  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'running Bash: {"command":"ls"}' }), 'Working on “Fix it” for Maestro · 36\xa0min');
+  assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'waiting on Beacon (2 min)' }), 'Working on “Fix it” for Maestro · 36\xa0min · waiting on Beacon (2 min)');
 });
 
 // ── 8. review r2: the hub's by:'person' mark on history entries; the re-attach and the restart delivery; the Agent work view ──

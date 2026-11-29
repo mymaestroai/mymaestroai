@@ -2697,7 +2697,11 @@ async function stopRemoteTurn() {
   if (!current) return;
   if (ownTurnFor(current)) { stopOwnTurn(current); return; }
   if (!confirm(`Stop ${displayName(current)}'s current turn?`)) return;
-  return stopRemoteRun();
+  const r = await stopTurn(current);
+  toast(r && r.ok ? `${displayName(current)} stopped` : `${displayName(current)} was not running`);
+  setLive(current, { busy: false });
+  paintStatus();
+  paintChatStatus();
 }
 // The stop itself (POST /api/chat/stop { agent } through stopTurn), after any question was answered.
 async function stopRemoteRun() {
@@ -2708,12 +2712,9 @@ async function stopRemoteRun() {
   paintStatus();
   paintChatStatus();
 }
-// Simple: the working line's Stop. The person's own turn stops at once; a hub turn (hand-off, consultation, schedule, job notice: anything the
-// hub started, or a program's folded turn) first asks in an in-page dialog. The same stop as the header's Stop (stopOwnTurn / stopRemoteRun).
-function busyTaskTitle(origin) {
-  const m = /^Working on “([\s\S]*)”(?: for [^”]*)?$/.exec(String(chatViewTaskBusyText(origin, displayName) || ''));
-  return m ? m[1] : '';
-}
+// Simple: the working line's Stop. The person's own turn stops at once; anything else (a hub turn, a program's folded turn, an origin
+// not known yet) first asks in an in-page dialog. The same stop as the header's Stop (stopOwnTurn / stopRemoteRun).
+// The question's title is chatViewTaskTitle (the title the working line shows, the same words as the computer's), '' for none.
 function stopTaskWords(title) { return title ? `Stop “${title}”?` : 'Stop this task?'; }
 let stopTaskAskOpen = false;
 function stopTaskAskDialog() {
@@ -2749,11 +2750,13 @@ function stopTaskAsk(title, back) {
   return new Promise((resolve) => {
     d._stAnswer = (yes) => {
       d._stAnswer = null; stopTaskAskOpen = false;
+      dialogGuard.closed(d);
       if (d.open) d.close();
       if (!yes && back && typeof back.focus === 'function' && back.isConnected !== false) { try { back.focus(); } catch { /* gone */ } }
       resolve(!!yes);
     };
     try { if (!d.open) d.showModal(); } catch { d._stAnswer(false); return; }
+    dialogGuard.open(d, { close: () => { if (d._stAnswer) d._stAnswer(false); else if (d.open) d.close(); } });   // Back closes it as Keep working
     const keep = d.querySelector('#stop-task-ask-keep');
     if (keep && keep.focus) keep.focus();   // default focus: Keep working
   });
@@ -2763,8 +2766,8 @@ async function busyStopPress(btn) {
   if (!agent) return;
   if (ownTurnFor(agent)) { stopOwnTurn(agent); return; }
   const o = currentTurnOrigin(agent);
-  if (o && (o.hub || o.prog)) {
-    if (!(await stopTaskAsk(busyTaskTitle(o.origin), btn))) return;
+  if (!o || o.hub || o.prog) {   // not positively the person's own (an unknown origin too): ask first
+    if (!(await stopTaskAsk(o && o.origin ? chatViewTaskTitle(o.origin) : '', btn))) return;
     if (current !== agent || !isBusy(agent)) return;   // it ended, or the chat moved on, while the question was open
   }
   return stopRemoteRun();
@@ -4345,9 +4348,10 @@ function chatViewRunKindOf(origin) {
   if (title) out.title = title;
   const ho = kind !== 'other' && origin && typeof origin === 'object' ? origin.handOff || origin.handOffId || origin.handOffReport : null;
   if (typeof ho === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(ho)) out.handOff = ho;
+  if (kind === 'schedule' && origin && typeof origin.taskId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(origin.taskId)) out.taskId = origin.taskId;   // a scheduled task's own id
   return out;
 }
-// Count one more turn (kind, from) into a run, widening its time range; returns the run. more: { title, handOff } from chatViewRunKindOf.
+// Count one more turn (kind, from) into a run, widening its time range; returns the run. more: { title, handOff, taskId } from chatViewRunKindOf.
 function chatViewRunAdd(run, kind, from, ts, turn, more) {
   const k = CHAT_VIEW_RUN_WORDS[kind] ? kind : 'other';
   const f = from || null;
@@ -4360,6 +4364,9 @@ function chatViewRunAdd(run, kind, from, ts, turn, more) {
   const m = more && typeof more === 'object' ? more : {};
   if (typeof m.title === 'string' && m.title) { if (!grp.titles) grp.titles = []; if (grp.titles.length < 3 && !grp.titles.includes(m.title)) grp.titles.push(m.title); }
   if (typeof m.handOff === 'string' && m.handOff) { if (!grp.handOffs) grp.handOffs = []; if (grp.handOffs.length < 3 && !grp.handOffs.includes(m.handOff)) grp.handOffs.push(m.handOff); }
+  if (typeof m.taskId === 'string' && m.taskId) { if (!grp.taskIds) grp.taskIds = []; if (grp.taskIds.length < 3 && !grp.taskIds.includes(m.taskId)) grp.taskIds.push(m.taskId); }
+  const tk = typeof m.handOff === 'string' && m.handOff ? m.handOff : typeof m.taskId === 'string' && m.taskId ? `s:${m.taskId}` : typeof m.title === 'string' && m.title ? `t:${m.title}` : '';   // the task's key: its hand-off id, else its scheduled task's id, else its title
+  if (tk) { if (!grp.keys) grp.keys = []; if (grp.keys.length < 100 && !grp.keys.includes(tk)) grp.keys.push(tk); }
   run.turns = (Number(run.turns) || 0) + 1;
   if (ts && (!run.ts || Date.parse(ts) < Date.parse(run.ts))) run.ts = ts;
   if (ts && (!run.last_ts || Date.parse(ts) > Date.parse(run.last_ts))) run.last_ts = ts;
@@ -4400,20 +4407,27 @@ function chatViewRunText(run, timeFmt) {
 // Simple mode's words that NAME the task. The busy line: 'Working on “Weekly household plan” for Beacon' (from known), 'Working on
 // “Weekly household plan”' (no sender); null when the origin carries no title (the caller then uses chatViewBusyText). A hand-off's
 // label is "Hand-off from <caller>: <topic>" (the topic is the title); a hub-internal turn (kind 'task') and a hand-off report name no task here.
-function chatViewTaskBusyText(origin, nameOf) {
+function chatViewTaskTitle(origin) {
   const o = origin && typeof origin === 'object' ? origin : null;
-  if (!o) return null;
+  if (!o) return '';
   const k = typeof o.kind === 'string' ? o.kind : '';
-  if (k === 'task' || k === 'hand_off_report') return null;
+  if (k === 'task' || k === 'hand_off_report') return '';
   let label = typeof o.label === 'string' ? o.label : '';
   if (k === 'hand_off') {
-    if (/^Hand-off \S+:/.test(label) && !/^Hand-off from /.test(label)) return null;   // "Hand-off done: <topic>": a report, not the work
+    if (/^Hand-off \S+:/.test(label) && !/^Hand-off from /.test(label)) return '';   // "Hand-off done: <topic>": a report, not the work
     label = label.replace(/^Hand-off from [^:\n]*:\s*/, '');
   }
   if (!label && k === 'schedule' && typeof o.from === 'string' && o.by !== 'TASKS.md') label = o.from;   // a scheduled task's label is its `from` (a TASKS.md run's `from` is only an id)
   label = label.replace(/\s+/g, ' ').trim();
-  if (!label) return null;
   if (label.length > 80) label = label.slice(0, 79).trimEnd() + '…';
+  return label;
+}
+function chatViewTaskBusyText(origin, nameOf) {
+  const o = origin && typeof origin === 'object' ? origin : null;
+  if (!o) return null;
+  const k = typeof o.kind === 'string' ? o.kind : '';
+  const label = chatViewTaskTitle(o);
+  if (!label) return null;
   const from = k !== 'schedule' && typeof o.from === 'string' && o.from ? o.from : '';
   let name = from;
   if (from) { try { const d = typeof nameOf === 'function' ? nameOf(from) : ''; if (d && typeof d === 'string') name = d; } catch (e) { /* the plain name */ } }
@@ -4434,27 +4448,37 @@ function chatViewTaskRunText(run, nameOf, timeText) {
   for (const x of kinds) {
     if (x.kind === 'other' || !CHAT_VIEW_RUN_WORDS[x.kind]) { other = true; continue; }
     const ts = (Array.isArray(x.titles) ? x.titles : []).filter((t) => typeof t === 'string' && t);
-    if (ts.length) { for (const t of ts) if (!titled.some((y) => y.t === t)) titled.push({ t, from: x.from || null }); continue; }
+    if (ts.length) { for (const t of ts) if (!titled.some((y) => y.t === t)) titled.push({ t, from: x.from || null, g: x }); continue; }
     const w = CHAT_VIEW_RUN_WORDS[x.kind];
     const nm = w[2] && x.from ? ` from ${who(x.from)}` : '';
     counts.push(`${x.n} ${x.n === 1 ? w[0] : w[1]}${nm}`);
   }
   const q = (t) => `“${t}”`;
   const parts = [];
-  if (titled.length === 1) parts.push(`${q(titled[0].t)}${titled[0].from ? ` for ${who(titled[0].from)}` : ''}`);
-  else if (titled.length === 2) parts.push(`${q(titled[0].t)} and ${q(titled[1].t)}`);
-  else if (titled.length > 2) parts.push(`${q(titled[0].t)}, ${q(titled[1].t)} and ${titled.length - 2} more`);
+  // named tasks: each titled group counts its distinct task keys (the older entry with no keys: its titles), so 4 hand-offs
+  // with 3 kept titles read '“A”, “B” and 2 more' and a title repeated by two hand-offs is still two tasks
+  const named = Math.max(titled.length, kinds.reduce((s, x) => s + (x.kind !== 'other' && CHAT_VIEW_RUN_WORDS[x.kind] && Array.isArray(x.titles) && x.titles.some((t) => typeof t === 'string' && t) ? ((Array.isArray(x.keys) && x.keys.length) || x.titles.length) : 0), 0));
+  const groups = new Set(titled.map((y) => y.g)).size;
+  if (named === 1) parts.push(`${q(titled[0].t)}${groups === 1 && titled[0].from ? ` for ${who(titled[0].from)}` : ''}`);
+  else if (named === 2 && titled.length === 2) parts.push(`${q(titled[0].t)} and ${q(titled[1].t)}`);
+  else if (titled.length >= 2) parts.push(`${q(titled[0].t)}, ${q(titled[1].t)} and ${named - 2} more`);
+  else if (titled.length === 1) parts.push(`${q(titled[0].t)} and ${named - 1} more`);
   parts.push(...counts);
   const what = parts.length ? parts.join(', ') : other ? 'Background work' : '';
   if (!what) return null;
   const when = typeof timeText === 'string' ? timeText : '';
   return when ? `${what} · ${when}` : what;
 }
-// The first hand-off id a run carries (to open Tasks at that task), or null.
+// The first hand-off id a run carries, else the first scheduled task's id (to open Tasks at that task), or null.
 function chatViewRunTarget(run) {
-  for (const x of run && Array.isArray(run.kinds) ? run.kinds : []) {
+  const kinds = run && Array.isArray(run.kinds) ? run.kinds : [];
+  for (const x of kinds) {
     const h = x && Array.isArray(x.handOffs) ? x.handOffs.find((v) => typeof v === 'string' && v) : null;
     if (h) return h;
+  }
+  for (const x of kinds) {
+    const s = x && Array.isArray(x.taskIds) ? x.taskIds.find((v) => typeof v === 'string' && v) : null;
+    if (s) return s;
   }
   return null;
 }
@@ -4468,9 +4492,9 @@ function chatViewMergeRuns(history) {
       for (const x of e.kinds || []) {
         let hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
         if (hit) hit.n += x.n; else { hit = { kind: x.kind, from: x.from || null, n: x.n }; m.kinds.push(hit); }
-        for (const f of ['titles', 'handOffs']) {   // the task names and hand-off ids ride along (at most 3 each)
+        for (const f of ['titles', 'handOffs', 'taskIds', 'keys']) {   // the task names, hand-off ids and scheduled task ids ride along (at most 3 each), the distinct task keys (at most 100)
           if (!Array.isArray(x[f]) || !x[f].length) continue;
-          hit[f] = [...new Set([...(hit[f] || []), ...x[f]])].slice(0, 3);
+          hit[f] = [...new Set([...(hit[f] || []), ...x[f]])].slice(0, f === 'keys' ? 100 : 3);
         }
       }
       if (Date.parse(e.ts) < Date.parse(m.ts)) { m.ts = e.ts; m.rank = e.rank || 0; if (e.turn) m.turn = e.turn; else delete m.turn; }
@@ -17473,14 +17497,14 @@ function paintBusyCard() {
   const simple = typeof simpleOn === 'function' && simpleOn();   // Simple: a quiet plain line, only who it waits on, never a tool's name or input
   const waiting = simple ? chatViewWaiting(current, live, Date.now(), displayName) : '';
   const detail = simple ? (typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '') : chatBusyDetail(current);   // the desktop's '^waiting on' filter
-  const busyWords = `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
+  const busyWords = `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${simple ? chatViewElapsed(info.since, Date.now()).replace(/ /g, '\xa0') : chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
   if (!simple) busyCardEl.textContent = busyWords;
   else {
     // Simple: the words are a button that opens Tasks at the task, and "Stop" (red, 44 px) ends the line; built once, so a repaint keeps the focus
     if (!busyCardEl._simpleParts || busyCardEl._simpleParts.parentNode !== busyCardEl) {
       busyCardEl.textContent = '';
       const words = document.createElement('button'); words.type = 'button'; words.className = 'chat-busy-words';
-      words.addEventListener('click', () => { const o = currentTurnOrigin(current); openTasksAt(o && o.origin ? (o.origin.handOffId || o.origin.handOff || null) : null); });   // Tasks at this task (no id: Tasks as today)
+      words.addEventListener('click', () => { const o = currentTurnOrigin(current); openTasksAt(o && o.origin ? (o.origin.handOffId || o.origin.handOff || (o.origin.kind === 'schedule' && o.origin.taskId) || null) : null); });   // Tasks at this task: its hand-off id, else a scheduled task's id (no id: Tasks as today)
       const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'chat-busy-stop'; stop.textContent = 'Stop';
       stop.addEventListener('click', () => busyStopPress(stop));
       busyCardEl.append(words, stop);
@@ -20251,7 +20275,7 @@ function simpleAskText(role, content) {
 function simpleThinkModel(sinceMs, nowMs, consult) {
   const m = Math.floor(Math.max(0, (Number(nowMs) || 0) - (Number(sinceMs) || 0)) / 60000);
   const t = !sinceMs || m < 1 ? '' : m < 60 ? `${m} min` : (m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 60)} h`);
-  return { head: t ? `Working… ${t}` : 'Working…', consult: consult || null };   // the desktop's words ('Working… 5 min')
+  return { head: t ? `Working… ${t.replace(/ /g, '\xa0')}` : 'Working…', consult: consult || null };   // the desktop's words ('Working… 5 min'), the number kept with its unit by a no-break space
 }
 // A hub-started prompt: { label } to show as a muted line, { hide: true } to show nothing, null for an ordinary message.
 function simpleAutoOf(text) {

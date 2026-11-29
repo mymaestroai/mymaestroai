@@ -71,9 +71,14 @@ test('the working line in Simple: the task words, then · and the elapsed time a
   const ctx = vm.createContext({ chatViewElapsed: V.chatViewElapsed });
   const line = vm.runInContext(extract('simpleBusyLine') + '; simpleBusyLine', ctx);
   const now = Date.now();
-  assert.equal(line(V.chatViewTaskBusyText(HAND, nameOf), now - 12 * 60000, now, ''), `Working on “Weekly household plan” for Beacon · ${V.chatViewElapsed(now - 12 * 60000, now)}`);
+  // changed: the number and its unit are joined by a no-break space ('12\xa0min', '1\xa0h\xa05\xa0min') so the line never wraps between them
+  const nb = (s) => s.replace(/ /g, '\xa0');
+  assert.equal(line(V.chatViewTaskBusyText(HAND, nameOf), now - 12 * 60000, now, ''), `Working on “Weekly household plan” for Beacon · ${nb(V.chatViewElapsed(now - 12 * 60000, now))}`);
+  assert.equal(line(V.chatViewTaskBusyText(HAND, nameOf), now - 12 * 60000, now, ''), 'Working on “Weekly household plan” for Beacon · 12\xa0min');
+  assert.equal(line('x', now - 65 * 60000, now, ''), 'x · 1\xa0h\xa05\xa0min');
+  assert.equal(line('x', now - 15000, now, ''), 'x · 15\xa0s');
   assert.equal(V.chatViewTaskBusyText({ kind: 'job_notice', jobName: 'x' }, nameOf), null, 'no title: today\'s text');
-  assert.equal(line('Reading a job result: x', now - 60000, now, ''), `Reading a job result: x · ${V.chatViewElapsed(now - 60000, now)}`);
+  assert.equal(line('Reading a job result: x', now - 60000, now, ''), `Reading a job result: x · ${nb(V.chatViewElapsed(now - 60000, now))}`);
 });
 
 // ── 4. Tasks opens at the task ──
@@ -84,6 +89,11 @@ test('Tasks opens at the task: the id comes from the origin, and openTasksPanel 
   assert.equal(idOf({ handOff: 'ho-2' }), 'ho-2');
   assert.equal(idOf({ kind: 'schedule' }), null);
   assert.equal(idOf(null), null);
+  // a scheduled task's own id (origin.taskId of a 'schedule' origin) when no hand-off id is there; a hand-off id still comes first
+  assert.equal(idOf({ kind: 'schedule', taskId: 'sch-7' }), 'sch-7');
+  assert.equal(idOf({ kind: 'schedule', taskId: 'sch-7', handOff: 'ho-2' }), 'ho-2');
+  assert.equal(idOf({ kind: 'job_notice', taskId: 'sch-7' }), null, 'only a schedule origin carries a task id for Tasks');
+  assert.equal(idOf({ kind: 'schedule', taskId: 5 }), null);
   const fill = extract('simpleBusyCardFill');
   assert.match(fill, /openTasksPanel\(simpleTaskIdOf\(el\._taskOrigin\)\)/);
   const open = extract('openTasksPanel');
@@ -164,37 +174,44 @@ test('Stop: the person\'s own turn stops at once; a hub turn asks first (title, 
   let answer = true;
   const chats = { c1: { id: 'c1', agent: 'helper' } };
   const busyRun = {};
-  const ctx = vm.createContext({ chats, busyRun, chatViewRunKindOf: V.chatViewRunKindOf, cancelRequest: (id) => stopped.push(id), simpleStopAsk: async (w) => { asked.push(w); return answer; } });
+  const turnIds = [];   // the turn id cancelRequest was given with each stop
+  // a confirmed stop bound to a turn goes through stopAgentTurn (then this page's cancelLocal); the rest through cancelRequest
+  const ctx = vm.createContext({ chats, busyRun, chatViewTaskTitle: V.chatViewTaskTitle, cancelRequest: (id, turnId) => { stopped.push(id); turnIds.push(turnId); },
+    stopAgentTurn: (agent, turnId) => { stopped.push('c1'); turnIds.push(turnId); return Promise.resolve({ json: async () => ({ ok: true, stopped: true }) }); }, cancelLocal() {},
+    simpleStopAsk: async (w) => { asked.push(w); return answer; } });
   const press = vm.runInContext(extract('simpleStopTurn') + extract('simpleStopPress') + '; simpleStopPress', ctx);
   // own turn: this page streams it
   chats.c1.controller = {};
-  busyRun.helper = { own: false, origin: HAND };
+  busyRun.helper = { own: false, origin: HAND, turnId: 'tn-1' };
   await press('c1');
   assert.deepEqual(stopped, ['c1']); assert.deepEqual(asked, []);
+  assert.deepEqual(turnIds, [undefined], 'the person\'s own turn stops at once, with no turn id');
   // own turn without a stream of this page (own flag)
-  delete chats.c1.controller; busyRun.helper = { own: true, origin: { kind: 'user' } };
+  delete chats.c1.controller; busyRun.helper = { own: true, origin: { kind: 'user' }, turnId: 'tn-2' };
   await press('c1');
   assert.deepEqual(stopped, ['c1', 'c1']); assert.deepEqual(asked, []);
-  // no run known at all: the person's own turn
+  // changed from before: no run known at all and no stream of this page is NOT positively the person's own, so it asks (it used to stop at once)
   delete busyRun.helper;
   await press('c1');
-  assert.equal(stopped.length, 3); assert.deepEqual(asked, []);
+  assert.deepEqual(asked, ['Stop this task?']); assert.equal(stopped.length, 3);
+  assert.equal(turnIds[2], undefined, 'no turn known: the stop names none');
   // a hand-off with a title
-  busyRun.helper = { own: false, origin: HAND };
+  busyRun.helper = { own: false, origin: HAND, turnId: 'tn-3' };
   await press('c1');
-  assert.deepEqual(asked, ['Stop “Weekly household plan”?']); assert.equal(stopped.length, 4);
+  assert.deepEqual(asked, ['Stop this task?', 'Stop “Weekly household plan”?']); assert.equal(stopped.length, 4);
+  assert.equal(turnIds[3], undefined, 'a plain stop of the agent (cancelRequest), as the header Stop');
   // a hub turn with no title; Keep working does not stop
   busyRun.helper = { own: false, origin: { kind: 'task', from: 'hub', label: 'context compression' } };
   answer = false;
   await press('c1');
-  assert.equal(asked[1], 'Stop this task?'); assert.equal(stopped.length, 4, 'Keep working: nothing stopped');
+  assert.equal(asked[2], 'Stop this task?'); assert.equal(stopped.length, 4, 'Keep working: nothing stopped');
   // a consultation, a schedule and a job notice are hub turns too
   answer = true;
   for (const kind of ['consultation', 'schedule', 'job_notice']) { busyRun.helper = { own: false, origin: { kind, from: 'sam' } }; await press('c1'); }
-  assert.equal(asked.length, 5); assert.equal(stopped.length, 7);
+  assert.equal(asked.length, 6); assert.equal(stopped.length, 7);
   // the endpoint cancelRequest uses
   assert.match(extract('stopAgentTurn'), /fetch\('\/api\/chat\/stop', \{[^}]*method: 'POST'/s);
-  assert.match(extract('cancelRequest'), /stopAgentTurn\(chat\.agent\)/);
+  assert.match(extract('cancelRequest'), /stopAgentTurn\(chat\.agent\);/);
 });
 
 test('the Stop is a button at the end of the working line (busy card and Working… box) and the top one steps aside', () => {
@@ -211,4 +228,25 @@ test('the Stop is a button at the end of the working line (busy card and Working
   // normal mode: the Stop control and the busy card are untouched (the Simple code is behind simpleOn)
   assert.match(extract('simpleStopSync'), /if \(!simpleOn\(\)\) return;/);
   assert.match(extract('busyCardRefresh'), /else if \(el\.textContent !== text\) el\.textContent = text;/);
+});
+
+// ── 7. a confirmed Stop with no known turn id; what the page does with the answer ──
+// A press with no known turn id sends minAgeMs (the time since the press); the hub then stops nothing that began after the press.
+// The page changes its own state only for { ok: true }, and never aborts a stream it started meanwhile.
+function stopWorld(reply, opts = {}) {
+  const chats = { c1: { id: 'c1', agent: 'helper' } };
+  const busyRun = { helper: opts.run || { own: false, origin: HAND } };
+  const calls = []; const locals = [];
+  let release; let ticks = 0;
+  const ctx = vm.createContext({ chats, busyRun, chatViewTaskTitle: V.chatViewTaskTitle, cancelRequest() { throw new Error('a hub turn does not use cancelRequest'); },
+    performance: { now: () => (ticks += 250) },   // each reading is 250 ms after the one before
+    stopAgentTurn: (agent, turnId, minAgeMs) => { calls.push([agent, turnId, minAgeMs]); if (opts.during) opts.during(chats); return reply === 'throw' ? Promise.reject(new Error('offline')) : Promise.resolve(reply); },
+    cancelLocal: (id) => locals.push(id), simpleStopAsk: () => new Promise((r) => { release = r; }) });
+  const press = vm.runInContext(extract('simpleStopTurn') + extract('simpleStopPress') + '; simpleStopPress', ctx);
+  return { chats, calls, locals, press, release: (v) => release(v) };
+}
+const said = (o) => ({ json: async () => o });
+
+test('the Stop question: Keep working shows a focus ring when the question opens (not only :focus-visible)', () => {
+  assert.match(html, /html\.mm-simple \.simple-stop-ask \.ssa-actions button:focus, html\.mm-simple \.simple-stop-ask \.ssa-actions button:focus-visible \{ outline: 2px solid var\(--accent\); outline-offset: 2px; \}/);
 });

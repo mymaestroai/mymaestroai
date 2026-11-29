@@ -156,9 +156,10 @@ test('simpleThinkModel: "Working…" with the time from the first minute on, and
   assert.strictEqual(m.head, 'Working…');
   assert.strictEqual(m.consult, 'Asking Agent A…');
   assert.strictEqual(m.lines, undefined);
-  assert.strictEqual(h.simpleThinkModel(t0, t0 + 3 * 60000 + 59000, null).head, 'Working… 3 min');
-  assert.strictEqual(h.simpleThinkModel(t0, t0 + 125 * 60000, null).head, 'Working… 2 h 5 min');
-  assert.strictEqual(h.simpleThinkModel(t0, t0 + 120 * 60000, null).head, 'Working… 2 h');
+  // changed: a no-break space joins each number and its unit ('3\xa0min') so the line never wraps between them
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 3 * 60000 + 59000, null).head, 'Working… 3\xa0min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 125 * 60000, null).head, 'Working… 2\xa0h\xa05\xa0min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 120 * 60000, null).head, 'Working… 2\xa0h');
   assert.strictEqual(h.simpleThinkModel(0, t0).head, 'Working…');
   assert.strictEqual(h.simpleThinkModel(t0, t0).consult, null);
 });

@@ -166,12 +166,12 @@
     // on (chatViewWaiting's words); never a tool name or its input. ('Working on a task from Maestro · 36 min')
     function simpleBusyLine(words, sinceMs, nowMs, waiting) {
       const w = typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '';
-      return [words || 'Working', chatViewElapsed(sinceMs, nowMs), w].filter(Boolean).join(' · ');
+      return [words || 'Working', chatViewElapsed(sinceMs, nowMs).replace(/ /g, '\xa0'), w].filter(Boolean).join(' · ');   // '15 s', '36 min': a no-break space keeps the number with its unit when the line wraps
     }
-    // The task a working line names, for Tasks to open at: a hand-off id the turn's origin carries, or null.
+    // The task a working line names, for Tasks to open at: a hand-off id the turn's origin carries, else a scheduled task's id, or null.
     function simpleTaskIdOf(origin) {
       const o = origin && typeof origin === 'object' ? origin : null;
-      const v = o ? o.handOffId || o.handOff : null;
+      const v = o ? o.handOffId || o.handOff || (o.kind === 'schedule' ? o.taskId : null) : null;
       return typeof v === 'string' && v ? v : null;
     }
     // Simple's busy card: the words (pressing them opens Tasks at the task) and a red Stop at the line's end.
@@ -205,19 +205,22 @@
       btn.classList.toggle('simple-stop-moved', !!(root && root.querySelector('.chat-busy-card .simple-stop, .simple-think .simple-stop')));
     }
     // A hub turn (hand-off, consultation, schedule, job notice: the page is not streaming it and it is not the person's own) is
-    // stopped only after the question; the person's own turn stops at once. Both are cancelRequest: POST /api/chat/stop { agent }.
+    // stopped only after the question; the person's own turn (this page's stream, or busyRun own) stops at once. Anything not positively
+    // theirs asks, an unknown turn too. Both are cancelRequest: POST /api/chat/stop { agent }. The question's title is chatViewTaskTitle,
+    // the title the working line shows (the same rule as the phone's).
     function simpleStopTurn(chat) {
-      const run = chat && !chat.controller && chat.agent ? busyRun[chat.agent] : null;
-      if (!run || run.own) return null;
-      const t = run.prog ? '' : chatViewRunKindOf(run.origin).title;
+      if (!chat || !chat.agent || chat.controller) return null;
+      const run = busyRun[chat.agent];
+      if (run && run.own) return null;
+      const t = run && !run.prog ? chatViewTaskTitle(run.origin) : '';
       return { title: t || '' };
     }
     async function simpleStopPress(chatId) {
       const chat = chats[chatId];
       if (!chat) return;
-      const hub = simpleStopTurn(chat);
-      if (hub) {
-        const yes = await simpleStopAsk(hub.title ? `Stop “${hub.title}”?` : 'Stop this task?');
+      const asked = simpleStopTurn(chat);
+      if (asked) {
+        const yes = await simpleStopAsk(asked.title ? `Stop “${asked.title}”?` : 'Stop this task?');
         if (!yes || !chats[chatId]) return;   // Keep working, Escape, or the chat closed meanwhile
       }
       cancelRequest(chatId);
@@ -274,7 +277,7 @@
     function simpleWorkingText(sinceMs, nowMs) {
       const s = Number(sinceMs);
       if (!Number.isFinite(s) || !(nowMs - s >= 60000)) return 'Working…';
-      return `Working… ${chatViewElapsed(s, nowMs)}`;
+      return `Working… ${chatViewElapsed(s, nowMs).replace(/ /g, '\xa0')}`;
     }
     function simpleThinkDrop(root) {
       if (!root) return;
@@ -13291,9 +13294,10 @@
       if (title) out.title = title;
       const ho = kind !== 'other' && origin && typeof origin === 'object' ? origin.handOff || origin.handOffId || origin.handOffReport : null;
       if (typeof ho === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(ho)) out.handOff = ho;
+      if (kind === 'schedule' && origin && typeof origin.taskId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(origin.taskId)) out.taskId = origin.taskId;   // a scheduled task's own id
       return out;
     }
-    // Count one more turn (kind, from) into a run, widening its time range; returns the run. more: { title, handOff } from chatViewRunKindOf.
+    // Count one more turn (kind, from) into a run, widening its time range; returns the run. more: { title, handOff, taskId } from chatViewRunKindOf.
     function chatViewRunAdd(run, kind, from, ts, turn, more) {
       const k = CHAT_VIEW_RUN_WORDS[kind] ? kind : 'other';
       const f = from || null;
@@ -13306,6 +13310,9 @@
       const m = more && typeof more === 'object' ? more : {};
       if (typeof m.title === 'string' && m.title) { if (!grp.titles) grp.titles = []; if (grp.titles.length < 3 && !grp.titles.includes(m.title)) grp.titles.push(m.title); }
       if (typeof m.handOff === 'string' && m.handOff) { if (!grp.handOffs) grp.handOffs = []; if (grp.handOffs.length < 3 && !grp.handOffs.includes(m.handOff)) grp.handOffs.push(m.handOff); }
+      if (typeof m.taskId === 'string' && m.taskId) { if (!grp.taskIds) grp.taskIds = []; if (grp.taskIds.length < 3 && !grp.taskIds.includes(m.taskId)) grp.taskIds.push(m.taskId); }
+      const tk = typeof m.handOff === 'string' && m.handOff ? m.handOff : typeof m.taskId === 'string' && m.taskId ? `s:${m.taskId}` : typeof m.title === 'string' && m.title ? `t:${m.title}` : '';   // the task's key: its hand-off id, else its scheduled task's id, else its title
+      if (tk) { if (!grp.keys) grp.keys = []; if (grp.keys.length < 100 && !grp.keys.includes(tk)) grp.keys.push(tk); }
       run.turns = (Number(run.turns) || 0) + 1;
       if (ts && (!run.ts || Date.parse(ts) < Date.parse(run.ts))) run.ts = ts;
       if (ts && (!run.last_ts || Date.parse(ts) > Date.parse(run.last_ts))) run.last_ts = ts;
@@ -13346,20 +13353,27 @@
     // Simple mode's words that NAME the task. The busy line: 'Working on “Weekly household plan” for Beacon' (from known), 'Working on
     // “Weekly household plan”' (no sender); null when the origin carries no title (the caller then uses chatViewBusyText). A hand-off's
     // label is "Hand-off from <caller>: <topic>" (the topic is the title); a hub-internal turn (kind 'task') and a hand-off report name no task here.
-    function chatViewTaskBusyText(origin, nameOf) {
+    function chatViewTaskTitle(origin) {
       const o = origin && typeof origin === 'object' ? origin : null;
-      if (!o) return null;
+      if (!o) return '';
       const k = typeof o.kind === 'string' ? o.kind : '';
-      if (k === 'task' || k === 'hand_off_report') return null;
+      if (k === 'task' || k === 'hand_off_report') return '';
       let label = typeof o.label === 'string' ? o.label : '';
       if (k === 'hand_off') {
-        if (/^Hand-off \S+:/.test(label) && !/^Hand-off from /.test(label)) return null;   // "Hand-off done: <topic>": a report, not the work
+        if (/^Hand-off \S+:/.test(label) && !/^Hand-off from /.test(label)) return '';   // "Hand-off done: <topic>": a report, not the work
         label = label.replace(/^Hand-off from [^:\n]*:\s*/, '');
       }
       if (!label && k === 'schedule' && typeof o.from === 'string' && o.by !== 'TASKS.md') label = o.from;   // a scheduled task's label is its `from` (a TASKS.md run's `from` is only an id)
       label = label.replace(/\s+/g, ' ').trim();
-      if (!label) return null;
       if (label.length > 80) label = label.slice(0, 79).trimEnd() + '…';
+      return label;
+    }
+    function chatViewTaskBusyText(origin, nameOf) {
+      const o = origin && typeof origin === 'object' ? origin : null;
+      if (!o) return null;
+      const k = typeof o.kind === 'string' ? o.kind : '';
+      const label = chatViewTaskTitle(o);
+      if (!label) return null;
       const from = k !== 'schedule' && typeof o.from === 'string' && o.from ? o.from : '';
       let name = from;
       if (from) { try { const d = typeof nameOf === 'function' ? nameOf(from) : ''; if (d && typeof d === 'string') name = d; } catch (e) { /* the plain name */ } }
@@ -13380,27 +13394,37 @@
       for (const x of kinds) {
         if (x.kind === 'other' || !CHAT_VIEW_RUN_WORDS[x.kind]) { other = true; continue; }
         const ts = (Array.isArray(x.titles) ? x.titles : []).filter((t) => typeof t === 'string' && t);
-        if (ts.length) { for (const t of ts) if (!titled.some((y) => y.t === t)) titled.push({ t, from: x.from || null }); continue; }
+        if (ts.length) { for (const t of ts) if (!titled.some((y) => y.t === t)) titled.push({ t, from: x.from || null, g: x }); continue; }
         const w = CHAT_VIEW_RUN_WORDS[x.kind];
         const nm = w[2] && x.from ? ` from ${who(x.from)}` : '';
         counts.push(`${x.n} ${x.n === 1 ? w[0] : w[1]}${nm}`);
       }
       const q = (t) => `“${t}”`;
       const parts = [];
-      if (titled.length === 1) parts.push(`${q(titled[0].t)}${titled[0].from ? ` for ${who(titled[0].from)}` : ''}`);
-      else if (titled.length === 2) parts.push(`${q(titled[0].t)} and ${q(titled[1].t)}`);
-      else if (titled.length > 2) parts.push(`${q(titled[0].t)}, ${q(titled[1].t)} and ${titled.length - 2} more`);
+      // named tasks: each titled group counts its distinct task keys (the older entry with no keys: its titles), so 4 hand-offs
+      // with 3 kept titles read '“A”, “B” and 2 more' and a title repeated by two hand-offs is still two tasks
+      const named = Math.max(titled.length, kinds.reduce((s, x) => s + (x.kind !== 'other' && CHAT_VIEW_RUN_WORDS[x.kind] && Array.isArray(x.titles) && x.titles.some((t) => typeof t === 'string' && t) ? ((Array.isArray(x.keys) && x.keys.length) || x.titles.length) : 0), 0));
+      const groups = new Set(titled.map((y) => y.g)).size;
+      if (named === 1) parts.push(`${q(titled[0].t)}${groups === 1 && titled[0].from ? ` for ${who(titled[0].from)}` : ''}`);
+      else if (named === 2 && titled.length === 2) parts.push(`${q(titled[0].t)} and ${q(titled[1].t)}`);
+      else if (titled.length >= 2) parts.push(`${q(titled[0].t)}, ${q(titled[1].t)} and ${named - 2} more`);
+      else if (titled.length === 1) parts.push(`${q(titled[0].t)} and ${named - 1} more`);
       parts.push(...counts);
       const what = parts.length ? parts.join(', ') : other ? 'Background work' : '';
       if (!what) return null;
       const when = typeof timeText === 'string' ? timeText : '';
       return when ? `${what} · ${when}` : what;
     }
-    // The first hand-off id a run carries (to open Tasks at that task), or null.
+    // The first hand-off id a run carries, else the first scheduled task's id (to open Tasks at that task), or null.
     function chatViewRunTarget(run) {
-      for (const x of run && Array.isArray(run.kinds) ? run.kinds : []) {
+      const kinds = run && Array.isArray(run.kinds) ? run.kinds : [];
+      for (const x of kinds) {
         const h = x && Array.isArray(x.handOffs) ? x.handOffs.find((v) => typeof v === 'string' && v) : null;
         if (h) return h;
+      }
+      for (const x of kinds) {
+        const s = x && Array.isArray(x.taskIds) ? x.taskIds.find((v) => typeof v === 'string' && v) : null;
+        if (s) return s;
       }
       return null;
     }
@@ -13414,9 +13438,9 @@
           for (const x of e.kinds || []) {
             let hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
             if (hit) hit.n += x.n; else { hit = { kind: x.kind, from: x.from || null, n: x.n }; m.kinds.push(hit); }
-            for (const f of ['titles', 'handOffs']) {   // the task names and hand-off ids ride along (at most 3 each)
+            for (const f of ['titles', 'handOffs', 'taskIds', 'keys']) {   // the task names, hand-off ids and scheduled task ids ride along (at most 3 each), the distinct task keys (at most 100)
               if (!Array.isArray(x[f]) || !x[f].length) continue;
-              hit[f] = [...new Set([...(hit[f] || []), ...x[f]])].slice(0, 3);
+              hit[f] = [...new Set([...(hit[f] || []), ...x[f]])].slice(0, f === 'keys' ? 100 : 3);
             }
           }
           if (Date.parse(e.ts) < Date.parse(m.ts)) { m.ts = e.ts; m.rank = e.rank || 0; if (e.turn) m.turn = e.turn; else delete m.turn; }
