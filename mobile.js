@@ -3851,7 +3851,7 @@ function show(name) {
   $('menu').classList.remove('open');
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
-  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true, heading: false, viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner'), openChat: (agent) => { if (agent && agentByName(agent)) navigate('chat', agent); } }); else TasksView.close(); }   // Tasks: live only while its screen shows; "Answer →" and "Open chat" open that agent's chat
+  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true, heading: false, viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner'), openChat: (agent) => { if (agent && agentByName(agent)) navigate('chat', agent); }, restart: () => confirmRestart(), isAdmin: () => !!hubMe && isAdmin() }); else TasksView.close(); }   // Tasks: live only while its screen shows; "Answer →" and "Open chat" open that agent's chat
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
 }
@@ -16312,7 +16312,7 @@ async function walletLockedNotice(box) {
 function confirmRestart() {
   $('menu').classList.remove('open');
   const busy = agents.map(a => a.name).filter(n => isBusy(n));
-  let text = 'Restart My Maestro AI? Saved chats, memory and notes are kept. Your Maestro is unavailable for about 15 seconds.';
+  let text = 'Restart My Maestro AI? Saved chats, memory and notes are kept. Your Maestro is unavailable for about 15 seconds. Work your agents are doing right now is interrupted.';
   if (busy.length) text = `${busy.length} agent${busy.length > 1 ? 's are' : ' is'} still working (${busy.map(displayName).join(', ')}). Restarting now cuts ${busy.length > 1 ? 'those turns' : 'that turn'} short. ` + text;
   $('restart-text').textContent = text;
   $('restart-confirm').showModal();

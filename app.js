@@ -1698,7 +1698,7 @@
     }
     // ── Restart Hub Button ──
     async function restartHub() {
-      if (!confirm('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output')) return;
+      if (!confirm('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output\n• Work your agents are doing right now is interrupted')) return;
       const btn = document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep
       btn.classList.add('restarting');
       btn.title = 'Restarting...';
@@ -2867,7 +2867,7 @@
       const viewer = () => { const u = window.hubMe && window.hubMe.user; return u && u.id && String(u.id) !== 'legacy' ? String(u.id) : 'owner'; };
       // "Answer →", "Open chat →" and "Open chat with …" open that agent's chat beside the panel; "All scheduled tasks →" opens the scheduler
       const openChat = (name) => { const a = AGENTS.find((x) => x.name === name); if (a) startSoloChat(name, a.model || ''); };
-      if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel() });
+      if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel(), restart: () => restartHub(), isAdmin: () => isHubAdmin() });
       tasksDock(overlay);
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
       overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };

@@ -274,7 +274,7 @@ test('members: only their own projects; agents they may not access are "Another 
   assert.equal(W(p, 'j-a').line, null);
   assert.equal(jobLines, 0, 'a member never gets a job\'s output line');
   assert.equal(W(p, 'dr-a').title, 'A research run');
-  assert.equal(W(p, 'dr-a').line, 'Researching');
+  assert.equal(W(p, 'dr-a').line, 'Researching.');
   assert.equal(W(p, 'w-a').title, 'A temporary worker');
   assert.equal(W(p, 's-a').title, 'A scheduled task');
   assert.equal(W(p, 's-a').dueAt, NOW + HOUR);

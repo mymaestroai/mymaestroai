@@ -245,8 +245,8 @@ test('job line: the last output line for admins only (a member sees "A backgroun
 });
 
 test('research line: the stage label and when the stage changed', () => {
-  const r = build(ADMIN, deps({ research: () => [{ id: 'dr-1', agent: 'atlas', question: 'q', state: 'running', startedAt: NOW - HOUR, stageLabel: 'Reading sources 3 of 8', stageAt: NOW - 4 * MIN }] }));
-  assert.strictEqual(find(r.rows, 'dr-1').statusLine, 'Reading sources 3 of 8');
+  const r = build(ADMIN, deps({ research: () => [{ id: 'dr-1', agent: 'atlas', question: 'q', state: 'running', startedAt: NOW - HOUR, stage: 'read', stageDone: 3, stageTotal: 8, stageLabel: 'reading sources in full (3 of 8)', stageAt: NOW - 4 * MIN }] }));
+  assert.strictEqual(find(r.rows, 'dr-1').statusLine, 'Reading sources: 3 of 8.');
   assert.strictEqual(find(r.rows, 'dr-1').statusAt, NOW - 4 * MIN);
 });
 
@@ -385,12 +385,12 @@ test('research: the stage time is set when the stage label changes', () => {
 
 // ---- review r1 (blockers) ----
 test('r1: a member never gets a research run\'s own stage words (they can carry the question): a fixed "Researching" instead', () => {
-  const run = { id: 'dr-9', agent: 'helper', question: 'private question', state: 'running', startedAt: NOW - HOUR, stageLabel: 'Checking the price for the private thing', stageAt: NOW - 2 * MIN };
+  const run = { id: 'dr-9', agent: 'helper', question: 'private question', state: 'running', startedAt: NOW - HOUR, stage: 'select', stageLabel: 'Checking the price for the private thing', stageAt: NOW - 2 * MIN };
   const m = build(SAM, member({ research: () => [run] }));
-  assert.strictEqual(find(m.rows, 'dr-9').statusLine, 'Researching');
+  assert.strictEqual(find(m.rows, 'dr-9').statusLine, 'Researching.');
   assert.ok(!JSON.stringify(m).includes('private thing'));
   const a = build(ADMIN, deps({ research: () => [run] }));
-  assert.strictEqual(find(a.rows, 'dr-9').statusLine, 'Checking the price for the private thing');
+  assert.strictEqual(find(a.rows, 'dr-9').statusLine, 'Choosing the sources to read.');
 });
 
 test('r1: a question meant for a member is gone once they lose access to the asking agent', () => {

@@ -33,6 +33,7 @@ function load({ on = true, virtual = false, handOff = null, agents = [], hasUser
     './agents': { getAgentsSync: () => agents },
     './tool-policy': require(path.join(ISO.inst, 'lib', 'tool-policy.js')),
     './research-thorough': require(path.join(ISO.inst, 'lib', 'research-thorough.js')),
+    './tasks-view': require(path.join(ISO.inst, 'lib', 'tasks-view.js')),   // the research line's plain words (researchProgressWords)
     ...extraMods,
   };
   const ctx = vm.createContext({
@@ -510,7 +511,7 @@ test('the runner is wired for Thorough runs: page fetch (no private addresses), 
   assert.match(SRC, /teamFolderOf\(rec\)/);
   assert.match(SRC, /keptOnBox: researchKeptOnBox,/);
   // changed: the event also carries startedBy, reason, waitSeconds, costLine, active and upgradable (...researchWhoFields(run))
-  assert.match(SRC, /hubEvents\.events\.publish\('research_progress', \{ agent: run\.agent, id: run\.id, level: run\.level, stage: run\.stage \|\| '', label: run\.stageLabel \|\| '', done: run\.stageDone \|\| 0, total: run\.stageTotal \|\| 0, state: run\.state, startedAt: run\.startedAt, seq: run\.seq \|\| 0, \.\.\.researchWhoFields\(run\) \}\)/);
+  assert.match(SRC, /hubEvents\.events\.publish\('research_progress', \{ agent: run\.agent, id: run\.id, level: run\.level, stage: run\.stage \|\| '', label: researchWords\(run\), done: run\.stageDone \|\| 0, total: run\.stageTotal \|\| 0, state: run\.state, startedAt: run\.startedAt, seq: run\.seq \|\| 0, \.\.\.researchWhoFields\(run\) \}\)/);
   assert.match(SRC, /module\.exports = \{\n  researchStatusFor,/);
 });
 
@@ -523,10 +524,10 @@ test('researchStatusFor: only the agent\'s active runs, in the contract shape; r
   const st = JSON.parse(JSON.stringify(L.ctx.statusFor('sam-agent')));
   assert.deepEqual(st.map((x) => x.id), ['dr-1', 'dr-2']);
   // changed: each run also says who decided it and what the notice may offer (a run with no startedBy is the person's)
-  assert.deepEqual(st[0], { id: 'dr-1', level: 'thorough', stage: 'read', label: 'reading sources in full (1 of 3)', done: 1, total: 3, startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false });
+  assert.deepEqual(st[0], { id: 'dr-1', level: 'thorough', stage: 'read', label: 'Reading sources: 1 of 3.', done: 1, total: 3, startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false });
   assert.equal(L.ctx.statusFor('nobody').length, 0);
   L.ctx.onProgress(runs[0]);
-  assert.deepEqual(JSON.parse(JSON.stringify(published)), [{ t: 'research_progress', p: { agent: 'sam-agent', id: 'dr-1', level: 'thorough', stage: 'read', label: 'reading sources in full (1 of 3)', done: 1, total: 3, state: 'running', startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(published)), [{ t: 'research_progress', p: { agent: 'sam-agent', id: 'dr-1', level: 'thorough', stage: 'read', label: 'Reading sources: 1 of 3.', done: 1, total: 3, state: 'running', startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false } }]);
   const broken = load({ globals: { hubEvents: { events: { publish: () => { throw new Error('bus down'); } } } } });
   broken.ctx.onProgress(runs[0]);
   const noBus = load();

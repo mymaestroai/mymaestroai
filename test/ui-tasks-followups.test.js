@@ -212,15 +212,15 @@ test('an answer without v: 3 shows "Restart your Maestro to see the new Tasks vi
   const v2 = { ok: true, v: 2, now: NOW, dayStart: DAY, rows: [{ id: 'r1', title: 'Fix the printer', agent: { name: 'lead', display: 'Lead' }, state: 'working', children: [] },
     { id: 'r2', title: 'Old report', agent: { name: 'helper', display: 'Helper' }, state: 'done', children: [] }],
     comingUp: [{ id: 'c1', agent: { name: 'lead', display: 'Lead' }, title: 'Nightly backup', dueAt: at(23, 0), source: 'scheduled' }] };
-  const h = T.render(v2, {});
+  const h = T.render(v2, { isAdmin: () => true });   // the line for an administrator (a member reads other words: ui-tasks-small-things)
   const t = text(h);
   assert.match(t, /Restart your Maestro to see the new Tasks view\./);
   assert.match(t, /Fix the printer ⏳ Working Lead/);
   assert.match(t, /Old report ✓ Done Helper/);
   assert.match(t, /Nightly backup ◷ Queued Lead · due 11:00 PM/);
   assert.doesNotMatch(h, /tv-sec|Working now/, 'no v3 sections');
-  assert.match(text(T.render({ ok: true, now: NOW }, {})), /Restart your Maestro to see the new Tasks view\./, 'no lists at all: still the line');
-  assert.match(text(T.render({ ok: true, v: 3, now: NOW, projects: 'x' }, {})), /Restart your Maestro/, 'projects not an array');
+  assert.match(text(T.render({ ok: true, now: NOW }, { isAdmin: () => true })), /Restart your Maestro to see the new Tasks view\./, 'no lists at all: still the line');
+  assert.match(text(T.render({ ok: true, v: 3, now: NOW, projects: 'x' }, { isAdmin: () => true })), /Restart your Maestro/, 'projects not an array');
   assert.doesNotMatch(T.render(view([]), {}), /Restart your Maestro/, 'a v3 answer is never told to restart');
   assert.equal(T.WORDS.oldServer, 'Restart your Maestro to see the new Tasks view.');
 });
