@@ -4260,16 +4260,31 @@ function chatViewRunKindOf(origin) {
   const k = raw === 'hand_off_report' ? 'hand_off' : raw === 'job_report' ? 'job_notice' : raw;   // counted as the server counts them
   const kind = CHAT_VIEW_RUN_WORDS[k] && k !== 'other' ? k : 'other';
   const from = kind === 'consultation' || kind === 'hand_off' ? (origin.from && typeof origin.from === 'string' ? origin.from : null) : null;
-  return { kind, from };
+  const out = { kind, from };
+  // the task's title and hand-off id, by the server's own rules (lib/chat-history.js runKindOf), so a live run reads as a reloaded one
+  let title = '';
+  if (raw === 'hand_off' && typeof origin.label === 'string' && /^Hand-off from [^:\n]*:/.test(origin.label)) title = origin.label.replace(/^Hand-off from [^:\n]*:\s*/, '');
+  else if (kind === 'schedule' && typeof origin.from === 'string' && origin.by !== 'TASKS.md') title = origin.from;
+  title = title.replace(/\s+/g, ' ').trim();
+  if (title.length > 80) title = title.slice(0, 79).trimEnd() + '…';
+  if (title) out.title = title;
+  const ho = kind !== 'other' && origin && typeof origin === 'object' ? origin.handOff || origin.handOffId || origin.handOffReport : null;
+  if (typeof ho === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(ho)) out.handOff = ho;
+  return out;
 }
-// Count one more turn (kind, from) into a run, widening its time range; returns the run.
-function chatViewRunAdd(run, kind, from, ts, turn) {
+// Count one more turn (kind, from) into a run, widening its time range; returns the run. more: { title, handOff } from chatViewRunKindOf.
+function chatViewRunAdd(run, kind, from, ts, turn, more) {
   const k = CHAT_VIEW_RUN_WORDS[kind] ? kind : 'other';
   const f = from || null;
   if (!Array.isArray(run.kinds)) run.kinds = [];
   if (turn && !(Number(run.turns) > 0) && !run.turn) run.turn = String(turn);   // the run is named by its FIRST turn
   const hit = run.kinds.find((x) => x.kind === k && (x.from || null) === f);
-  if (hit) hit.n += 1; else run.kinds.push({ kind: k, from: f, n: 1 });
+  const grp = hit || { kind: k, from: f, n: 0 };
+  if (!hit) run.kinds.push(grp);
+  grp.n += 1;
+  const m = more && typeof more === 'object' ? more : {};
+  if (typeof m.title === 'string' && m.title) { if (!grp.titles) grp.titles = []; if (grp.titles.length < 3 && !grp.titles.includes(m.title)) grp.titles.push(m.title); }
+  if (typeof m.handOff === 'string' && m.handOff) { if (!grp.handOffs) grp.handOffs = []; if (grp.handOffs.length < 3 && !grp.handOffs.includes(m.handOff)) grp.handOffs.push(m.handOff); }
   run.turns = (Number(run.turns) || 0) + 1;
   if (ts && (!run.ts || Date.parse(ts) < Date.parse(run.ts))) run.ts = ts;
   if (ts && (!run.last_ts || Date.parse(ts) > Date.parse(run.last_ts))) run.last_ts = ts;
@@ -4307,6 +4322,67 @@ function chatViewRunText(run, timeFmt) {
   const p = chatViewRunParts(run, timeFmt);
   return p.when ? `${p.kinds} \u00b7 ${p.when}` : p.kinds;
 }
+// Simple mode's words that NAME the task. The busy line: 'Working on “Weekly household plan” for Beacon' (from known), 'Working on
+// “Weekly household plan”' (no sender); null when the origin carries no title (the caller then uses chatViewBusyText). A hand-off's
+// label is "Hand-off from <caller>: <topic>" (the topic is the title); a hub-internal turn (kind 'task') and a hand-off report name no task here.
+function chatViewTaskBusyText(origin, nameOf) {
+  const o = origin && typeof origin === 'object' ? origin : null;
+  if (!o) return null;
+  const k = typeof o.kind === 'string' ? o.kind : '';
+  if (k === 'task' || k === 'hand_off_report') return null;
+  let label = typeof o.label === 'string' ? o.label : '';
+  if (k === 'hand_off') {
+    if (/^Hand-off \S+:/.test(label) && !/^Hand-off from /.test(label)) return null;   // "Hand-off done: <topic>": a report, not the work
+    label = label.replace(/^Hand-off from [^:\n]*:\s*/, '');
+  }
+  if (!label && k === 'schedule' && typeof o.from === 'string' && o.by !== 'TASKS.md') label = o.from;   // a scheduled task's label is its `from` (a TASKS.md run's `from` is only an id)
+  label = label.replace(/\s+/g, ' ').trim();
+  if (!label) return null;
+  if (label.length > 80) label = label.slice(0, 79).trimEnd() + '…';
+  const from = k !== 'schedule' && typeof o.from === 'string' && o.from ? o.from : '';
+  let name = from;
+  if (from) { try { const d = typeof nameOf === 'function' ? nameOf(from) : ''; if (d && typeof d === 'string') name = d; } catch (e) { /* the plain name */ } }
+  return `Working on “${label}”${name ? ` for ${name}` : ''}`;
+}
+// A hidden_run's Simple line: '“Weekly household plan” for Beacon · 11:58–11:59 AM'; two tasks '“A” and “B”'; more '“A”, “B” and 2 more';
+// a run of only background updates 'Background work'; null when the run has nothing. The kind 'other' (updates) is never named.
+function chatViewTaskRunText(run, nameOf, timeText) {
+  const kinds = (run && Array.isArray(run.kinds) ? run.kinds : []).filter((x) => x && x.n > 0);
+  if (!kinds.length) return null;
+  const who = (n) => {
+    if (!n) return '';
+    try { const d = typeof nameOf === 'function' ? nameOf(String(n)) : ''; if (d && typeof d === 'string') return d; } catch (e) { /* the plain name */ }
+    return String(n);
+  };
+  const titled = [], counts = [];
+  let other = false;
+  for (const x of kinds) {
+    if (x.kind === 'other' || !CHAT_VIEW_RUN_WORDS[x.kind]) { other = true; continue; }
+    const ts = (Array.isArray(x.titles) ? x.titles : []).filter((t) => typeof t === 'string' && t);
+    if (ts.length) { for (const t of ts) if (!titled.some((y) => y.t === t)) titled.push({ t, from: x.from || null }); continue; }
+    const w = CHAT_VIEW_RUN_WORDS[x.kind];
+    const nm = w[2] && x.from ? ` from ${who(x.from)}` : '';
+    counts.push(`${x.n} ${x.n === 1 ? w[0] : w[1]}${nm}`);
+  }
+  const q = (t) => `“${t}”`;
+  const parts = [];
+  if (titled.length === 1) parts.push(`${q(titled[0].t)}${titled[0].from ? ` for ${who(titled[0].from)}` : ''}`);
+  else if (titled.length === 2) parts.push(`${q(titled[0].t)} and ${q(titled[1].t)}`);
+  else if (titled.length > 2) parts.push(`${q(titled[0].t)}, ${q(titled[1].t)} and ${titled.length - 2} more`);
+  parts.push(...counts);
+  const what = parts.length ? parts.join(', ') : other ? 'Background work' : '';
+  if (!what) return null;
+  const when = typeof timeText === 'string' ? timeText : '';
+  return when ? `${what} · ${when}` : what;
+}
+// The first hand-off id a run carries (to open Tasks at that task), or null.
+function chatViewRunTarget(run) {
+  for (const x of run && Array.isArray(run.kinds) ? run.kinds : []) {
+    const h = x && Array.isArray(x.handOffs) ? x.handOffs.find((v) => typeof v === 'string' && v) : null;
+    if (h) return h;
+  }
+  return null;
+}
 // The list with adjacent hidden_run entries merged into one (turns and kinds added, widest time range).
 function chatViewMergeRuns(history) {
   const out = [];
@@ -4315,8 +4391,12 @@ function chatViewMergeRuns(history) {
     if (e && e.role === 'hidden_run' && last && last.role === 'hidden_run') {
       const m = { ...last, kinds: last.kinds.map((x) => ({ ...x })), turns: (Number(last.turns) || 0) + (Number(e.turns) || 0) };
       for (const x of e.kinds || []) {
-        const hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
-        if (hit) hit.n += x.n; else m.kinds.push({ kind: x.kind, from: x.from || null, n: x.n });
+        let hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
+        if (hit) hit.n += x.n; else { hit = { kind: x.kind, from: x.from || null, n: x.n }; m.kinds.push(hit); }
+        for (const f of ['titles', 'handOffs']) {   // the task names and hand-off ids ride along (at most 3 each)
+          if (!Array.isArray(x[f]) || !x[f].length) continue;
+          hit[f] = [...new Set([...(hit[f] || []), ...x[f]])].slice(0, 3);
+        }
       }
       if (Date.parse(e.ts) < Date.parse(m.ts)) { m.ts = e.ts; m.rank = e.rank || 0; if (e.turn) m.turn = e.turn; else delete m.turn; }
       if (Date.parse(e.last_ts) > Date.parse(m.last_ts)) m.last_ts = e.last_ts;
