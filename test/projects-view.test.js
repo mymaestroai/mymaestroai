@@ -630,3 +630,19 @@ test('r2: a question asked in a project the lead marked working (or done) still 
     assert.ok(!r.projects.some((x) => x.id === 'question-rq-r2-' + state), 'not also a stand-alone row');
   }
 });
+
+test('r2b: a live question wins over an old stored decision (its words and its request id), whatever state the lead stored', () => {
+  for (const state of ['done', 'working', 'waiting_you']) {
+    const q = { requestId: 'rq-live-' + state, agent: 'helper', question: 'Ship today?', adminOnly: false, forUser: null, at: NOW - MIN };
+    const r = build(ADMIN, deps({
+      projects: () => [proj(PJ, { state, decision: { text: 'Which board?', ref: { agent: 'lead', turnId: 't-old' }, at: NOW - DAY }, person: { key: 'owner', words: 'x', at: NOW - DAY, ref: null } })],
+      handOffs: () => [ho('ho-0000b0a1', { project: PJ })],
+      questions: () => [q], turnProject: (a) => (a === 'helper' ? PJ : null),
+      activity: () => new Map([['helper', { text: 'asking', at: NOW - MIN }]]),
+    }));
+    const p = P(r, PJ);
+    assert.equal(p.state, 'waiting_you', state);
+    assert.equal(p.line.text, 'Ship today?', state);
+    assert.equal(p.link.requestId, 'rq-live-' + state, state);
+  }
+});

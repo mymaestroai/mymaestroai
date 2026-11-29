@@ -461,3 +461,20 @@ test('r2: a resume asked for in a new chat message joins the continued hand-off\
     assert.equal(X.mayContinueHandOff('helper', 0, 'ho-0000c0a2'), false, 'not another agent\'s');
   } finally { done(); runner.items.delete('ho-0000c0a1'); runner.items.delete('ho-0000c0a2'); }
 });
+
+test('r2b: a hand-off turn works for its hand-off\'s person: it cannot touch another person\'s project its agent leads, and an unreadable record refuses', () => {
+  const S = L('projects').getProjects();
+  const bobs = S.create({ title: 'Bob\'s project', lead: 'helper', person: { key: 'bob', words: 'x', at: 1, ref: null } });
+  const runner = sdk.getHandOffRunner();
+  runner.items.set('ho-0000a11c', { id: 'ho-0000a11c', caller: 'lead', target: 'helper', topic: 'For Alice', state: 'running', originPerson: { key: 'alice', text: 'x', at: 1 }, createdAt: new Date().toISOString() });
+  const hto = sdk.__followUps.handOffTurnAgents;
+  const tr = sdk.__turn.turnRegistry;
+  hto.set('helper', 'ho-0000a11c');
+  tr.set('helper', { turnId: 't-ho', origin: { kind: 'hand_off', handOff: 'ho-0000a11c' }, startedAt: new Date().toISOString(), abortController: new AbortController() });
+  try {
+    assert.equal(sdk.__projects.turnPersonKeyOf('helper', 1), 'alice');
+    assert.equal(sdk.projectForWork('helper', 1, { project: bobs.id }, 'x').project, null, 'Alice\'s hand-off turn cannot use Bob\'s project');
+    hto.set('helper', 'ho-0000dead');   // a record that can't be read
+    assert.equal(sdk.projectForWork('helper', 1, { project: bobs.id }, 'x').project, null, 'unreadable: refused');
+  } finally { hto.delete('helper'); tr.delete('helper'); runner.items.delete('ho-0000a11c'); }
+});
