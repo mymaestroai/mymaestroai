@@ -444,7 +444,7 @@ test('page: wiring in app.js and index.html (refresh on load, every 5 minutes, o
   assert.match(app, /reviewMount\(wrap\);/);
   assert.match(app, /Object\.assign|ST_SUM_HOME = \{ status: \{ setup: 'review-checks'/);
   const html = read('index.html');
-  for (const rule of [/\.rv-badge\.rv-critical \{ background: var\(--banner-critical-bg\); color: var\(--on-color-text\); \}/, /\.rv-badge\.rv-warn \{ background: var\(--banner-warn-bg\); color: var\(--on-color-text\); \}/, /\.rv-badge\.rv-info \{ background: var\(--accent\); color: var\(--on-accent\); \}/]) assert.match(html, rule);
+  for (const rule of [/\.rv-badge\.rv-critical \{ background: var\(--banner-critical-bg\); color: var\(--on-color-text\); \}/, /\.rv-badge\.rv-warn \{ background: var\(--banner-warn-bg\); color: var\(--on-color-text\); \}/, /\.rv-badge\.rv-info \{ background: var\(--accent-fill\); color: var\(--on-accent\); \}/]) assert.match(html, rule);   // changed on purpose (confirm-card polish 2): info badge uses the shared fill
   assert.match(html, /<button id="settings-btn" class="header-btn" title="Settings" onclick="openSettings\(\)">/, 'the gear is still the same button');
   const css = html.slice(html.indexOf('/* For your review (lib/ui-review.js)'), html.indexOf('.st-gpane { min-width: 0; }'));
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgba?\(|font-family/, 'no colour literals or font stacks');

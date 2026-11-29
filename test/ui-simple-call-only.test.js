@@ -60,7 +60,7 @@ test('desktop: the look is applied when the composer is set up and after every c
   assert.match(fnSource(app, 'simpleComposerInit'), /if \(mic\) simpleCallLook\(mic, mic\.classList\.contains\('call'\)\);/);
   const css = read('index.html');
   // looks-vars: the value is unchanged; index.html/app.js now spell it as a variable (defined in index.html :root)
-  assert.match(css, /html\.mm-simple \.input-area \.mic-btn\.simple-call \{[^}]*background: var\(--brand-violet\);/);
+  assert.match(css, /html\.mm-simple \.input-area \.mic-btn\.simple-call \{[^}]*background: var\(--accent-fill\);/);   // changed on purpose (confirm-card polish 2): the shared filled-button colour (white text 5.3 to 1)
   assert.match(css, /--brand-violet:\s*#8b6fd6;/);
   assert.match(css, /html\.mm-simple \.input-area \.mic-btn\.simple-call\.call \{ background: var\(--simple-call-live-bg\);/);
   assert.match(css, /--simple-call-live-bg:\s*#e5484d;/);

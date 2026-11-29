@@ -1102,8 +1102,9 @@ test('E5: change.yesDanger === true makes the fixed card\'s yes button red on bo
   const p2 = phone();
   p2.ctx.show(CHANGE);
   assert.ok(!p2.messages.querySelector('.qsubmit').classList.contains('qdanger'));
-  assert.match(read('mobile.html'), /\.question \.qsubmit\.qdanger[^{]*\{ background: var\(--error\)/);
-  assert.match(read('index.html'), /#question-submit\.question-danger[^{]*\{ background: var\(--error\)/);
+  // changed on purpose (confirm-card polish 2): the red yes is the shared red fill (white text 5.6 to 1)
+  assert.match(read('mobile.html'), /\.question \.qsubmit\.qdanger[^{]*\{ background: var\(--error-fill\)/);
+  assert.match(read('index.html'), /#question-submit\.question-danger[^{]*\{ background: var\(--error-fill\)/);
 });
 
 test('P1-P8: the card header file stays text-only and free of emoji selectors and invisible characters', () => {

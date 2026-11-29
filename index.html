@@ -22,11 +22,14 @@
   <style>
     :root {
       --on-accent: #fff;   /* text on the accent colour; looks override it */
+      --on-error: #fff;   /* text on a red fill; looks override it */
       --bg-dark: #090B0F;
       --bg-card: #14171F;
       --bg-input: #040507;
       --accent: #3D7BFF;
       --accent-hover: #5A93FF;
+      /* Filled buttons (white text at least 4.5 to 1: 5.17, 6.70, 5.62, 6.5). --accent stays as it is: it is also the TEXT colour of links and "<Name> is asking" on cards. Looks and Simple set their own. */
+      --accent-fill: #2563EB; --accent-fill-hover: #1D4ED8; --error-fill: #C62828; --error-fill-hover: #B3261E;
       --text: #F3F4F6;
       --text-dim: #9CA3AF;
       --text-tertiary: #6B7280;
@@ -445,7 +448,7 @@
     .about-modal .sec-btn:hover { border-color: var(--accent); }
     .about-modal .sec-btn:disabled { opacity: 0.5; cursor: default; }
     .about-v .sec-btn { margin-left: 6px; padding: 3px 10px; }
-    .about-modal .about-primary { background: var(--accent); border-color: var(--accent); color: var(--on-color-text); }
+    .about-modal .about-primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-color-text); }
     
     /* Tabs */
     .tabs { display: flex; border-bottom: 1px solid var(--border); }
@@ -493,10 +496,10 @@
     .search-card .search-key { flex: 1 1 160px; min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-input, var(--bg-dark)); color: var(--text); font: inherit; }
     .search-card .search-btn { min-height: 32px; padding: 4px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); color: var(--text); font: inherit; cursor: pointer; }
     /* Test and save: a plain button while its box is empty, the bright one once the box holds text (app.js searchSetupReady) */
-    .search-card .search-btn.search-test-ready { border-color: var(--accent); background: var(--accent); color: var(--on-color-text); font-weight: 600; }
+    .search-card .search-btn.search-test-ready { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--on-color-text); font-weight: 600; }
     /* The small card: "Add a search service" is the bright answer; the three sit on one row and wrap when narrow */
-    .search-card .question-option.search-open { border-color: var(--accent); background: var(--accent); color: var(--on-color-text); }
-    .search-card .question-option.search-open:hover { border-color: var(--accent); background: var(--accent); filter: brightness(1.08); }
+    .search-card .question-option.search-open { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--on-color-text); }
+    .search-card .question-option.search-open:hover { border-color: var(--accent-fill-hover); background: var(--accent-fill-hover); }
     .search-card .search-btn:disabled { opacity: 0.55; cursor: default; }
     .search-card .search-svc-act .question-option { flex: 0 1 auto; width: auto; }
     .search-card .search-note { margin-top: 8px; font-size: 0.85rem; color: var(--warning, var(--text)); }
@@ -716,7 +719,7 @@
     html.mm-settings-only #mm-2fa-reminder { display: none; }   /* the phone settings frame is a page of its own: no space to keep */
     #mm-2fa-reminder .tf-remind-text { flex: 1 1 260px; }
     #mm-2fa-reminder button { padding: 4px 12px; border-radius: 5px; border: 1px solid var(--notice-bar-border); background: transparent; color: var(--notice-bar-text); cursor: pointer; font-size: 0.78rem; }
-    #mm-2fa-reminder .tf-remind-setup { background: var(--accent); border-color: var(--accent); color: var(--on-color-text); font-weight: 600; }
+    #mm-2fa-reminder .tf-remind-setup { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-color-text); font-weight: 600; }
     .security-modal .sec-qr { align-self: center; background: var(--on-color-text); padding: 4px; border-radius: 6px; line-height: 0; }
     .security-modal .sec-secret { word-break: break-all; padding: 6px 8px; background: var(--bg-input); border-radius: 5px; font-size: 0.78rem; user-select: all; }
     .security-modal .sec-codes { margin: 0; padding: 8px 10px; background: var(--bg-input); border-radius: 5px; font-size: 0.85rem; columns: 2; user-select: all; }
@@ -753,7 +756,7 @@
       color: var(--accent); cursor: pointer; padding: 2px 6px;
       border: 1px solid var(--border); border-radius: var(--radius); transition: all 0.15s;
     }
-    .group-action-btn:hover { background: var(--accent); color: var(--on-color-text); border-color: var(--accent); }
+    .group-action-btn:hover { background: var(--accent-fill); color: var(--on-color-text); border-color: var(--accent-fill); }
     .agent-btn {
       width: 100%; padding: 12px 14px; margin-bottom: 6px;
       background: var(--bg-card); border: 1px solid var(--border);
@@ -820,10 +823,10 @@
     .bt-ask .bt-ask-text { margin: 0 0 14px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
     .bt-ask .bt-ask-btns { display: flex; gap: 8px; justify-content: flex-end; }
     .bt-ask .bt-ask-btns button { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 8px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); }
-    .bt-ask .bt-ask-btns .bt-ask-yes { border-color: var(--accent); background: var(--accent); color: var(--on-color-text); font-weight: 600; }
+    .bt-ask .bt-ask-btns .bt-ask-yes { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--on-color-text); font-weight: 600; }
     .bt-ask .bt-ask-btns button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .build-team-btn { align-self: flex-start; margin-top: 4px; padding: 3px 10px; border: 1px solid var(--accent); border-radius: 6px; background: transparent; color: var(--accent); font: inherit; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
-    .build-team-btn:hover:not(:disabled) { background: var(--accent); color: var(--on-color-text); }
+    .build-team-btn:hover:not(:disabled) { background: var(--accent-fill); color: var(--on-color-text); }
     .build-team-btn:disabled { border-color: var(--border-strong); opacity: 0.7; cursor: default; }
     #agent-active-group .agent-build-line { display: none; }
     html.mm-simple .agent-build-line, html.mm-simple .build-team-btn { display: none !important; }   /* Simple shows no controls */
@@ -1136,7 +1139,7 @@
     @media (max-width: 600px) { .st-nb-box { margin-left: 0; max-width: none; } }
     /* "Notify me when done": next to Interject while a reply runs; filled once clicked. */
     .input-area .notify-done-btn { border: 1px solid var(--accent); color: var(--accent); background: var(--agent-btn-active-bg); font-weight: 600; white-space: nowrap; cursor: pointer; }
-    .input-area .notify-done-btn.on { background: var(--accent); border-color: var(--accent); color: var(--on-color-text); }
+    .input-area .notify-done-btn.on { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-color-text); }
     .chat-actions .resync-btn.spinning { animation: spin 0.9s linear infinite; pointer-events: none; opacity: 0.7; }
     #hub-toast { position: fixed; left: 50%; top: 150px; transform: translateX(-50%); background: var(--hub-toast-bg); color: var(--text-primary); border: 1px solid var(--line-tint); padding: 10px 16px; border-radius: 20px; font-size: 14px; z-index: 100000; display: none; max-width: 90%; text-align: center; }
     #hub-toast.on { display: block; }
@@ -1207,7 +1210,8 @@
     .approval-actions button:disabled { opacity: 0.5; cursor: default; }
     .approval-actions .approve { background: var(--success); color: var(--approval-actions-approve-text); border-color: var(--success); }
     .approval-actions .allow-1h { border-color: var(--success); color: var(--success); }
-    .approval-actions .deny { background: var(--error); color: var(--on-color-text); border-color: var(--error); }
+    .approval-actions .deny { background: var(--error-fill); color: var(--on-error); border-color: var(--error-fill); }
+    .approval-actions .deny:hover:not(:disabled) { background: var(--error-fill-hover); border-color: var(--error-fill-hover); }
     .chat-tab {
       display: flex; align-items: center; gap: 6px;
       padding: 6px 10px; background: transparent;
@@ -1253,7 +1257,7 @@
       line-height: 1; transition: all 0.15s;
     }
     .chat-tab .close-tab:hover {
-      opacity: 1; background: var(--accent); color: var(--on-color-text);
+      opacity: 1; background: var(--accent-fill); color: var(--on-color-text);
     }
     
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
@@ -1588,12 +1592,12 @@
     }
     .input-area textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--more-btn-more-badge-bg); }
     .input-area button {
-      padding: 10px 20px; background: var(--accent);
+      padding: 10px 20px; background: var(--accent-fill);
       border: none; border-radius: var(--radius); color: var(--on-color-text);
       cursor: pointer; font-weight: 600; transition: all 0.15s;
       font-size: 0.85rem; letter-spacing: 0.01em;
     }
-    .input-area button:hover { background: var(--accent-hover); }
+    .input-area button:hover { background: var(--accent-fill-hover); }
     .input-area button:disabled { background: var(--border); cursor: not-allowed; opacity: 0.5; }
     /* Voice: mic button in the composer (idle, recording, waiting for the text), its level meter, the speaker on replies */
     .input-area .mic-btn { background: var(--bg-input); border: 1px solid var(--border); padding: 8px 10px; font-size: 1rem; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -1604,7 +1608,7 @@
     .input-area .mic-btn.listening, .input-area .mic-btn.listening:hover { background: var(--voice-listening); border-color: var(--voice-listening); color: var(--on-voice-listening); }   /* a Tap to talk call while listening */
     .input-area .mic-btn.wait { opacity: 0.7; cursor: progress; }
     /* The one-time "talk to your agents" callout, above the microphone (placed by voiceHintPlace, inside the window) */
-    .voice-hint { position: fixed; z-index: 60; max-width: min(260px, calc(100vw - 16px)); box-sizing: border-box; padding: 8px 28px 8px 12px; border-radius: 10px; background: var(--accent); color: var(--on-color-text); font-size: 0.85rem; line-height: 1.3; box-shadow: 0 4px 14px var(--shadow-color); --voice-hint-arrow: 20px; }
+    .voice-hint { position: fixed; z-index: 60; max-width: min(260px, calc(100vw - 16px)); box-sizing: border-box; padding: 8px 28px 8px 12px; border-radius: 10px; background: var(--accent-fill); color: var(--on-color-text); font-size: 0.85rem; line-height: 1.3; box-shadow: 0 4px 14px var(--shadow-color); --voice-hint-arrow: 20px; }
     .voice-hint::after { content: ''; position: absolute; bottom: -6px; right: var(--voice-hint-arrow); width: 12px; height: 12px; background: inherit; transform: rotate(45deg); }
     .voice-hint .voice-hint-close { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; }
     .voice-hint .voice-hint-close:hover { background: var(--hover-tint); }
@@ -1665,9 +1669,9 @@
     .voice-pop input[type=range] { width: 110px; }
     .voice-pop .vp-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
     .voice-pop .vp-seg button { background: var(--bg-input); border: 0; color: var(--text-dim); padding: 4px 10px; font-size: 0.8rem; cursor: pointer; }
-    .voice-pop .vp-seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-color-text); }
+    .voice-pop .vp-seg button[aria-pressed="true"] { background: var(--accent-fill); color: var(--on-color-text); }
     .voice-left-bar { flex-direction: row; align-items: center; gap: 10px; }
-    .voice-left-bar button { background: var(--accent); border: 0; color: var(--on-color-text); border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+    .voice-left-bar button { background: var(--accent-fill); border: 0; color: var(--on-color-text); border-radius: 6px; padding: 4px 12px; cursor: pointer; }
     .voice-left-bar button[data-vleft="dismiss"] { background: var(--bg-input); color: var(--text); border: 1px solid var(--border); }
     .message > .msg-speak {
       display: none; position: absolute; top: 4px; right: 34px; border: 1px solid var(--border); background: var(--bg-card);
@@ -1708,11 +1712,11 @@
     .image-preview .remove-preview {
       position: absolute; top: 2px; right: 2px;
       width: 20px; height: 20px; border-radius: 50%;
-      background: var(--accent); color: var(--on-color-text);
+      background: var(--accent-fill); color: var(--on-color-text);
       border: none; cursor: pointer; font-size: 12px;
       display: flex; align-items: center; justify-content: center;
     }
-    .image-preview .remove-preview:hover { background: var(--accent-hover); }
+    .image-preview .remove-preview:hover { background: var(--accent-fill-hover); }
     .paste-hint {
       font-size: 0.75rem; color: var(--text-dim);
       padding: 4px 0;
@@ -2441,7 +2445,7 @@
     .st-help-x { flex: none; width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--text); font-size: 1.15rem; line-height: 1; cursor: pointer; }
     .st-help-h { margin-top: 10px; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
     .st-help-p { margin: 2px 0 0; color: var(--text); }
-    .st-help-ask { margin-top: 14px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+    .st-help-ask { margin-top: 14px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent-fill); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
     .st-help-scrim { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 10049; background: var(--overlay-bg); }
     .st-help-sheet { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; max-height: 70vh; border-radius: 14px 14px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px)); font-size: 0.95rem; }
     .st-help-sheet .st-help-ask { display: block; width: 100%; padding: 12px 14px; }
@@ -2636,10 +2640,12 @@
     #question-skip { padding: 9px 18px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-weight: 500; cursor: pointer; }
     #question-skip:hover { border-color: var(--text-dim); background: var(--bg-input); }
     .question-hint { font-size: 0.8rem; color: var(--text-dim); }
-    #question-submit { padding: 9px 18px; border-radius: 8px; border: none; background: var(--accent); color: var(--on-color-text); font-weight: 600; cursor: pointer; }
+    #question-submit { padding: 9px 18px; border-radius: 8px; border: none; background: var(--accent-fill); color: var(--on-color-text); font-weight: 600; cursor: pointer; }
+    #question-submit:hover:not(:disabled) { background: var(--accent-fill-hover); }
     #question-submit:disabled { opacity: 0.45; cursor: not-allowed; }
     /* Stop all's yes (change.yesDanger === true) is red, as the Deny button on an approval */
-    #question-submit.question-danger, html.mm-simple #question-submit.question-danger { background: var(--error); color: var(--on-color-text); }
+    #question-submit.question-danger, html.mm-simple #question-submit.question-danger { background: var(--error-fill); color: var(--on-error); }
+    #question-submit.question-danger:hover:not(:disabled), html.mm-simple #question-submit.question-danger:hover:not(:disabled) { background: var(--error-fill-hover); }
     /* The confirm card for a change the lead wants to make (fixed: the change as rows, Confirm and Cancel, no typed answer) */
     .question-fixed .question-rows { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 6px; }
     .question-fixed dt { color: var(--text-dim); font-size: 0.85rem; }
@@ -2751,7 +2757,7 @@
     .ac-value { color: var(--text-dim); }
     .ac-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
     .ac-seg-b { padding: 6px 12px; border: 0; background: var(--bg-input); color: var(--text); font: inherit; cursor: pointer; }
-    .ac-seg-b.on { background: var(--accent); color: var(--on-accent); }
+    .ac-seg-b.on { background: var(--accent-fill); color: var(--on-accent); }
     .ac-action, .ac-reset, .ac-more-head { border: 1px solid var(--border-strong); border-radius: 6px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
     .ac-action { padding: 6px 12px; }
     .ac-reset { margin-top: 6px; padding: 4px 10px; font-size: 0.8rem; }
@@ -2826,7 +2832,7 @@
       border-color: var(--accent);
     }
     .question-custom button {
-      background: var(--accent);
+      background: var(--accent-fill);
       border: none;
       border-radius: 6px;
       padding: 8px 16px;
@@ -2834,7 +2840,7 @@
       cursor: pointer;
       font-size: 0.85rem;
     }
-    .question-custom button:hover { background: var(--accent-hover); }
+    .question-custom button:hover { background: var(--accent-fill-hover); }
 
     /* Tool activity lines (inline in chat messages) */
     .tool-line {
@@ -2927,10 +2933,10 @@
       margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border);
     }
     .st-btn {
-      background: var(--accent); border: none; border-radius: 6px;
+      background: var(--accent-fill); border: none; border-radius: 6px;
       padding: 8px 20px; color: var(--on-color-text); cursor: pointer; font-size: 0.82rem;
     }
-    .st-btn:hover { background: var(--accent-hover); }
+    .st-btn:hover { background: var(--accent-fill-hover); }
     .st-btn.secondary { background: var(--bg-input); border: 1px solid var(--border); color: var(--text); }
     .st-saved {
       font-size: 0.78rem; color: var(--success); opacity: 0;
@@ -2945,7 +2951,7 @@
     .bk-strip.bk-bad { border-color: var(--bk-strip-bk-bad-border); background: var(--bk-strip-bk-bad-bg); }
     .bk-strip-text { flex: 1; line-height: 1.4; }
     .bk-strip.bk-ok b { color: var(--success); }
-    .st-test-btn.bk-primary { background: var(--accent); border-color: var(--accent); color: var(--on-color-text); }
+    .st-test-btn.bk-primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-color-text); }
     .st-test-btn:disabled { opacity: 0.55; cursor: default; }
     .bk-sub { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); margin: 14px 0 6px; font-weight: 600; }
     .bk-note { font-size: 0.75rem; color: var(--text-dim); margin: 2px 0 8px; line-height: 1.4; }
@@ -3041,7 +3047,7 @@
     .rv-badge { position: absolute; top: -6px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-size: 10px; line-height: 16px; font-weight: 700; text-align: center; pointer-events: none; }
     .rv-badge.rv-critical { background: var(--banner-critical-bg); color: var(--on-color-text); }
     .rv-badge.rv-warn { background: var(--banner-warn-bg); color: var(--on-color-text); }
-    .rv-badge.rv-info { background: var(--accent); color: var(--on-accent); }
+    .rv-badge.rv-info { background: var(--accent-fill); color: var(--on-accent); }
     .st-gpane { min-width: 0; }
     .st-group { border: 1px solid var(--border); border-radius: 8px; padding: 4px 14px 12px; margin-bottom: 8px; }
     .st-group[hidden] { display: none; }
@@ -3167,10 +3173,10 @@
     }
     .gs-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 4px; }
     .gs-btn {
-      background: var(--accent); border: none; border-radius: 6px;
+      background: var(--accent-fill); border: none; border-radius: 6px;
       padding: 6px 16px; color: var(--on-color-text); cursor: pointer; font-size: 0.82rem;
     }
-    .gs-btn:hover { background: var(--accent-hover); }
+    .gs-btn:hover { background: var(--accent-fill-hover); }
     .gs-btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .gs-btn.secondary { background: var(--bg-input); border: 1px solid var(--border); color: var(--text); }
     /* OpenRouter: every model, searched from the chat header's model picker (openOrPicker in app.js) */
@@ -3199,7 +3205,7 @@
     .sched-seg button { background: transparent; border: 0; color: var(--text-dim); padding: 5px 10px; font: inherit; cursor: pointer; }
     .sched-seg button + button { border-left: 1px solid var(--border); }
     .sched-seg button:not(.on):hover { color: var(--text); }
-    .sched-seg button.on { background: var(--accent); color: var(--on-color-text); }
+    .sched-seg button.on { background: var(--accent-fill); color: var(--on-color-text); }
     .sched-sections { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-dim); }
     .sched-sections label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
     .sched-bar #sched-form-btn { margin-left: auto; }
@@ -3401,8 +3407,8 @@
     .file-card .fc-sub { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .file-card .fc-preview { max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; align-self: flex-start; }
     .file-card .fc-preview-link { color: var(--accent); font-size: 13px; text-decoration: none; align-self: flex-start; }
-    .file-card .fc-download { display: block; text-align: center; background: var(--accent); border: none; border-radius: 6px; padding: 10px 16px; color: var(--on-color-text); cursor: pointer; font-size: 0.95rem; font-weight: 600; text-decoration: none; }
-    .file-card .fc-download:hover { background: var(--accent-hover); }
+    .file-card .fc-download { display: block; text-align: center; background: var(--accent-fill); border: none; border-radius: 6px; padding: 10px 16px; color: var(--on-color-text); cursor: pointer; font-size: 0.95rem; font-weight: 600; text-decoration: none; }
+    .file-card .fc-download:hover { background: var(--accent-fill-hover); }
     @media (max-width: 480px) { .file-card { max-width: 100%; } }
     /* Context compression line under a chat's toolbar (see compactionRefresh in app.js) */
     .compaction-line { padding: 3px 20px; font-size: 0.72rem; color: var(--text-dim); border-bottom: 1px solid var(--border); background: var(--compaction-line-bg); }
@@ -3591,6 +3597,7 @@
     html.mm-simple {
       --bg-dark: #1a1a19; --bg-card: #1a1a19; --bg-input: #232322; --bg-tertiary: #232322;
       --accent: #8b6fd6; --accent-hover: #9d84e0; --purple: #8b6fd6;
+      --accent-fill: #7556CC; --accent-fill-hover: #5B3FAF;   /* filled buttons in Simple (white text 5.3 and 7.6; the light theme inherits them); --error-fill stays the default red */
       --text: #ffffff; --text-primary: #ffffff; --text-dim: #c3c2b7; --text-secondary: #c3c2b7; --text-tertiary: #8a897f;
       --border: #2f2f2d; --border-strong: #3a3a37;
       --voice-ready: #ffffff; --on-voice-ready: #1a1a19;   /* Tap to talk idle: white ink on the dark Simple page */
@@ -3671,7 +3678,7 @@
     html.mm-simple #user-chip { height: 48px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--sm-text); font-size: 15px; gap: 12px; }
     html.mm-simple #user-chip:hover { background: var(--sm-hover); border: 0; }
     html.mm-simple #user-chip .user-chip-role { display: none; }
-    html.mm-simple #user-chip .simple-av, html.mm-simple .simple-modal .simple-av { width: 30px; height: 30px; border-radius: 50%; background: var(--brand-violet); color: var(--on-color-text); display: inline-grid; place-items: center; font-size: 14px; font-weight: 600; flex: none; }
+    html.mm-simple #user-chip .simple-av, html.mm-simple .simple-modal .simple-av { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-fill); color: var(--on-color-text); display: inline-grid; place-items: center; font-size: 14px; font-weight: 600; flex: none; }
 
     /* Conversation: user bubbles right, agent text left without a bubble */
     html.mm-simple .chat-container { background: var(--sm-page); }
@@ -3721,8 +3728,8 @@
     html.mm-simple .message > .msg-speak.on { color: var(--brand-violet); }
     @media (hover: none) { html.mm-simple .message.assistant > .msg-copy, html.mm-simple .message.assistant > .msg-speak { opacity: .6; } }
     /* While a turn runs the composer's Interject button and the Cancel pill use the Simple colours (the page sets the orange inline) */
-    html.mm-simple .input-area [id^="send-"][style*="--warning"] { background: var(--brand-violet) !important; color: var(--on-color-text) !important; }
-    html.mm-simple .input-area [id^="send-"][style*="--warning"]:hover { background: var(--simple-accent-hover) !important; }
+    html.mm-simple .input-area [id^="send-"][style*="--warning"] { background: var(--accent-fill) !important; color: var(--on-color-text) !important; }
+    html.mm-simple .input-area [id^="send-"][style*="--warning"]:hover { background: var(--accent-fill-hover) !important; }
     html.mm-simple .chat-actions [id^="cancel-"] { background: var(--sm-raised) !important; color: var(--sm-sec) !important; border: 1px solid var(--sm-border) !important; box-shadow: none; }
     html.mm-simple .chat-actions [id^="cancel-"]:hover { background: var(--sm-hover) !important; color: var(--sm-text) !important; }
     html.mm-simple .message.user.simple-auto { background: none; padding: 0; margin: 0 0 18px; max-width: 100%; width: auto; border-radius: 0; }
@@ -3780,10 +3787,10 @@
     html.mm-simple .input-area .mic-btn { width: 40px; height: 40px; border: 0; background: none; color: var(--sm-sec); border-radius: 50%; }
     html.mm-simple .input-area .mic-btn:hover { background: var(--sm-hover); border: 0; }
     html.mm-simple .input-area .mic-btn.listening, html.mm-simple .input-area .mic-btn.listening:hover { background: var(--voice-listening); color: var(--on-voice-listening); }
-    html.mm-simple .input-area .mic-btn.call { background: var(--brand-violet); color: var(--on-color-text); }
+    html.mm-simple .input-area .mic-btn.call { background: var(--accent-fill); color: var(--on-color-text); }
     /* Simple has no dictation: the voice button is the voice call (purple, sound-wave icon); during a call it is the red Hang up */
-    html.mm-simple .input-area .mic-btn.simple-call { width: 44px; height: 44px; background: var(--brand-violet); color: var(--on-color-text); }
-    html.mm-simple .input-area .mic-btn.simple-call:hover { background: var(--simple-accent-hover); }
+    html.mm-simple .input-area .mic-btn.simple-call { width: 44px; height: 44px; background: var(--accent-fill); color: var(--on-color-text); }
+    html.mm-simple .input-area .mic-btn.simple-call:hover { background: var(--accent-fill-hover); }
     html.mm-simple .input-area .mic-btn.simple-call.call { background: var(--simple-call-live-bg); box-shadow: 0 0 0 3px var(--simple-call-live-shadow); }
     /* the icon in the middle of the 44px circle (the phone's #simple-call-btn: grid, centred); the page's inline display:none still hides it */
     html.mm-simple .input-area .mic-btn.simple-call { display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none; }
@@ -3791,8 +3798,8 @@
     /* a Tap to talk call: the press button carries data-press (set by the page while it is one). Idle it is the ready ink, not the accent; listening is the green. Three classes + an attribute (+ :not / :hover) beat the plain .simple-call and .listening rules above */
     html.mm-simple .input-area .mic-btn.simple-call[data-press]:not(.listening), html.mm-simple .input-area .mic-btn.simple-call[data-press]:not(.listening):hover { background: var(--voice-ready); border-color: var(--voice-ready); color: var(--on-voice-ready); }
     html.mm-simple .input-area .mic-btn.simple-call[data-press].listening, html.mm-simple .input-area .mic-btn.simple-call[data-press].listening:hover { background: var(--voice-listening); color: var(--on-voice-listening); }
-    html.mm-simple .input-area [id^="send-"] { background: var(--brand-violet); color: var(--on-color-text); border-radius: 20px; padding: 0 18px; height: 40px; font-size: 14px; font-weight: 600; }
-    html.mm-simple .input-area [id^="send-"]:hover { background: var(--simple-accent-hover); }
+    html.mm-simple .input-area [id^="send-"] { background: var(--accent-fill); color: var(--on-color-text); border-radius: 20px; padding: 0 18px; height: 40px; font-size: 14px; font-weight: 600; }
+    html.mm-simple .input-area [id^="send-"]:hover { background: var(--accent-fill-hover); }
     html.mm-simple .input-area .image-preview-area { background: none; }
     html.mm-simple .input-area .voice-extra .voice-set-btn { display: none; }
     html.mm-simple .input-area .voice-mode-chip { display: none !important; }   /* no "Tap to talk" in Simple: the button is the voice call */
@@ -3818,12 +3825,13 @@
     html.mm-simple .question-option { background: var(--sm-raised); color: var(--sm-text); border: 1px solid var(--sm-border); border-radius: 12px; }
     html.mm-simple .question-option:hover, html.mm-simple .question-option.selected { border-color: var(--brand-violet); background: var(--sm-sel); }
     html.mm-simple .question-modal textarea, html.mm-simple .question-modal input[type=text] { background: var(--sm-page); color: var(--sm-text); border: 1px solid var(--sm-border); border-radius: 12px; }
-    html.mm-simple #question-submit { background: var(--brand-violet); color: var(--on-color-text); border: 0; border-radius: 18px; }
+    html.mm-simple #question-submit { background: var(--accent-fill); color: var(--on-color-text); border: 0; border-radius: 18px; }
+    html.mm-simple #question-submit:hover:not(:disabled) { background: var(--accent-fill-hover); }
     html.mm-simple #question-skip { background: none; color: var(--sm-sec); border: 1px solid var(--sm-border); border-radius: 18px; }
     html.mm-simple .file-card { background: var(--sm-raised); border: 1px solid var(--sm-border); border-radius: 14px; }
     html.mm-simple .file-card .fc-name { color: var(--sm-text); }
     html.mm-simple .file-card .fc-sub { color: var(--sm-muted); }
-    html.mm-simple .file-card .fc-download { background: var(--brand-violet); color: var(--on-color-text); border-radius: 18px; }
+    html.mm-simple .file-card .fc-download { background: var(--accent-fill); color: var(--on-color-text); border-radius: 18px; }
     html.mm-simple .file-card .fc-preview-link { color: var(--brand-violet); }
     html.mm-simple .voice-callbar { background: var(--sm-raised); border: 1px solid var(--sm-border); border-radius: 16px; color: var(--sm-text); }
     html.mm-simple .voice-callbar .vcb-state { color: var(--brand-violet); }

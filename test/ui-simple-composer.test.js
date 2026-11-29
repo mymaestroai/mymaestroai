@@ -59,7 +59,7 @@ test('the generic composer button rule resets colours only: it no longer rounds 
 
 test('the call button centres its icon in the 44px circle; colours unchanged', () => {
   assert.match(css, /html\.mm-simple \.input-area \.mic-btn\.simple-call \{ display: inline-flex; align-items: center; justify-content: center; padding: 0;/);
-  assert.match(css, /html\.mm-simple \.input-area \.mic-btn\.simple-call \{ width: 44px; height: 44px; background: var\(--brand-violet\);/);
+  assert.match(css, /html\.mm-simple \.input-area \.mic-btn\.simple-call \{ width: 44px; height: 44px; background: var\(--accent-fill\);/);   // changed on purpose (confirm-card polish 2): the shared filled-button colour
   assert.match(css, /html\.mm-simple \.input-area \.mic-btn\.simple-call\.call \{ background: var\(--simple-call-live-bg\);/);
 });
 
