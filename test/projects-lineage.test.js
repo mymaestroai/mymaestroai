@@ -322,3 +322,127 @@ test('the tool schemas offer project, title and summary (and continues on hand_o
   const v = tw.createVirtual({ parent: 'lead', model: 'm', handOff: 'ho-000000a1', turnId: 't-1', project: 'pj-12345678' });
   try { assert.equal(v.project, 'pj-12345678'); assert.equal(sdk.turnProjectOf(v.id), 'pj-12345678'); } finally { tw.releaseVirtual(v.id); }
 });
+
+// ── round 1 fixes (share/common/leads/beacon/tasks-view-2/r1-fixes.md) ─────────────────────────────────────────────────────────
+
+test('r1 fix 2: an explicit project id of another person is ignored (as an unknown id is); its own person, no person, or the turn\'s own is used', async () => {
+  const done = typedTurn('lead', 't-typed-r1');   // the owner's typed turn
+  created.length = 0;
+  try {
+    const theirs = store.create({ title: 'Their work', lead: 'lead', person: { key: 'person-two', words: 'w', at: T0, ref: null } });
+    const mine = store.create({ title: 'My work', lead: 'lead', person: { key: 'owner', words: 'w', at: T0, ref: null } });
+    const nobody = store.create({ title: 'Nobody in particular', lead: 'lead' });
+    await handOff('lead', 0, { project: theirs.id });
+    const own = created[0].project;
+    assert.notEqual(own, theirs.id, 'another person\'s project: ignored');
+    assert.match(own, /^pj-[0-9a-f]{8}$/, 'the typed turn then starts its own, as for an unknown id');
+    await handOff('lead', 0, { project: mine.id });
+    assert.equal(created[1].project, mine.id);
+    await handOff('lead', 0, { project: nobody.id });
+    assert.equal(created[2].project, nobody.id);
+    await handOff('lead', 0, { project: own });
+    assert.equal(created[3].project, own, 'the turn\'s own project');
+    const job = await runJob('lead', { project: theirs.id });
+    assert.equal(job.project, own, 'run_job too: the turn\'s project, never theirs');
+  } finally { done(); }
+  // a hub-started turn whose own project is a person's: that person counts as the turn's person
+  const p = store.create({ title: 'For person two', lead: 'lead', person: { key: 'person-two', words: 'w', at: T0, ref: null } });
+  const other = store.create({ title: 'For person one', lead: 'lead', person: { key: 'person-one', words: 'w', at: T0, ref: null } });
+  const same = store.create({ title: 'Also for person two', lead: 'lead', person: { key: 'person-two', words: 'w', at: T0, ref: null } });
+  runner.items.set('ho-0000e0e1', { id: 'ho-0000e0e1', caller: 'lead', target: 'helper', topic: 'For two', state: 'running', turns: 1, notes: [], project: p.id });
+  const got = await hubTurn('start', 'helper', { origin: { kind: 'hand_off', from: 'lead', handOff: 'ho-0000e0e1', label: 'For two' }, body: { consultation_depth: 1 } }, async () => ({
+    other: sdk.projectForWork('helper', 1, { project: other.id }, 'x').project,
+    same: sdk.projectForWork('helper', 1, { project: same.id }, 'x').project,
+    person: sdk.__projects.turnPersonKeyOf('helper', 1),
+  }));
+  assert.equal(got.person, 'person-two');
+  assert.equal(got.other, p.id, 'another person\'s id: the turn\'s project instead');
+  assert.equal(got.same, same.id);
+});
+
+test('r1 fix 2: hand_off drops `continues` when the earlier hand-off was for another person', async () => {
+  runner.items.set('ho-0000c0d1', { id: 'ho-0000c0d1', caller: 'lead', target: 'helper', topic: 'Theirs', state: 'done', originPerson: { key: 'person-two', text: 'x', at: T0 } });
+  runner.items.set('ho-0000c0d2', { id: 'ho-0000c0d2', caller: 'lead', target: 'helper', topic: 'Mine', state: 'done', originPerson: { key: 'owner', text: 'x', at: T0 } });
+  const done = typedTurn('lead', 't-typed-r2');
+  created.length = 0;
+  try {
+    await handOff('lead', 0, { topic: 'Resume: theirs', continues: 'ho-0000c0d1' });
+    assert.equal(created[0].continues, undefined, 'another person\'s hand-off: dropped');
+    await handOff('lead', 0, { topic: 'Resume: mine', continues: 'ho-0000c0d2' });
+    assert.equal(created[1].continues, 'ho-0000c0d2');
+  } finally { done(); runner.items.delete('ho-0000c0d1'); runner.items.delete('ho-0000c0d2'); }
+});
+
+test('r1 fix 7: project "none" is kept on the record: hand-off, job, scheduled task, research run and worker', async () => {
+  const done = typedTurn('lead', 't-typed-r3');
+  created.length = 0;
+  let job;
+  try {
+    await handOff('lead', 0, { project: 'none' });
+    assert.equal(created[0].noProject, true);
+    await handOff('lead', 0, { topic: 'Part of a project' });
+    assert.equal(created[1].noProject, undefined, 'only when the call said "none"');
+    job = await runJob('lead', { project: 'none' });
+    assert.equal(job.noProject, true);
+    const st = scheduledLib.getScheduledTasks();
+    const view = JSON.parse(await scheduledLib.runTool(st, scheduledLib.TOOL_SPECS[0], 'lead', { when: 'in 2 hours', prompt: 'tidy', label: 'Tidy', project: 'none' }, {}));
+    assert.equal(st.tasks.get(view.id).noProject, true);
+    assert.equal(st.tasks.get(view.id).project, undefined);
+  } finally { done(); }
+  // the stores keep it: hand-offs (lib/hand-offs) and jobs (lib/jobs)
+  const { HandOffs } = L('hand-offs');
+  const dataDir = tmp(); const files = tmp();
+  const h = new HandOffs({ dataDir, log: () => {}, pollMs: 1e9, now: () => T0, startTurn: async () => ({ done: new Promise(() => {}) }), deliver: async () => {}, isAgentActive: () => true, agentExists: async () => true, hasContinuation: () => false, interject: () => true, stopTurn: () => {}, cancelContinuations: () => {}, filesFolderFor: (a) => path.join(files, a), holds: () => false });
+  const v = await h.create({ caller: 'helper', target: 'lead', topic: 'Tidy', brief: 'Go.', noProject: true });
+  assert.equal(h.items.get(v.id).noProject, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'hand-offs.json'), 'utf8')).items.find((r) => r.id === v.id).noProject, true);
+  const jobsDir = tmp();
+  const jr = new jobsLib.JobRunner({ dataDir: jobsDir, spawnMode: 'setsid', pollMs: 1e9, log: () => {}, notify: async () => {}, isAgentActive: () => false, agentExists: async () => true, defaultCwd: async () => jobsDir });
+  const j = await jr.run({ owner: 'lead', name: 'tidy', command: 'true', noProject: true });
+  assert.equal(jr.jobs.get(j.id).noProject, true);
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(jobsDir, 'jobs', j.id, 'exit')); i++) await new Promise((r) => setTimeout(r, 50));
+  // research: the runner keeps it from its projectFor dep (lib/sdk-chat projectForWork), and an upgrade keeps it
+  const research = L('research');
+  const rr = research.createResearchRunner({ store: null, log: () => {}, wake: async () => {}, projectFor: (agent, pick, q) => sdk.projectForWork(agent, 0, pick, q) });
+  const started = rr.start({ agent: 'lead', question: 'Which board?', subQuestions: ['a?', 'b?'] }, { project: 'none' });
+  assert.equal(started.ok, true);
+  assert.equal(rr.get(started.id).noProject, true);
+  rr.stop(started.id);
+  // a worker
+  const tw = L('temporal-workers');
+  const w = tw.createVirtual({ parent: 'lead', model: 'm', handOff: 'ho-000000a1', noProject: true });
+  try { assert.equal(w.noProject, true); } finally { tw.releaseVirtual(w.id); }
+  const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
+  assert.match(src, /if \(pj && pj\.noProject === true\) attribution\.noProject = true;/, 'spawn_workers passes "none" to its workers');
+  assert.match(fs.readFileSync(path.join(ISO.lib, 'temporal-workers.js'), 'utf8'), /noProject: !!\(attribution && attribution\.noProject === true\) \}\);/);
+});
+
+test('r1 fix 8: a batch of consultation replies gives the delivery turn a project only when every reply that names one names the same', async () => {
+  const a = store.create({ title: 'Batch A', lead: 'lead' });
+  const b = store.create({ title: 'Batch B', lead: 'lead' });
+  const q = L('consult-queue').getConsultQueue();
+  const real = q.takeMailbox;
+  const deliveryTurn = async (replies) => {
+    q.takeMailbox = () => replies;
+    try { return await hubTurn('start', 'lead', { origin: { kind: 'consult_reply', from: 'helper' } }, async (t) => t.project); } finally { q.takeMailbox = real; }
+  };
+  const reply = (project) => ({ from: 'helper', reply: 'ok', prompt: 'check', ...(project ? { project } : {}) });
+  assert.equal(await deliveryTurn([reply(a.id), reply(null), reply(a.id)]), a.id);
+  assert.equal(await deliveryTurn([reply(a.id), reply(b.id)]), null, 'two projects: none');
+  assert.equal(sdk.__projects.mailboxProjectOf([reply(b.id), reply(a.id)]), null);
+  assert.equal(sdk.__projects.mailboxProjectOf([reply(null)]), null);
+});
+
+test('a lead in a turn with no person (a report turn) may add work to a project it leads, not to another lead\'s', () => {
+  const S = L('projects').getProjects();
+  const mine = S.create({ title: 'Mine', lead: 'lead', person: { key: 'owner', words: 'x', at: 1, ref: null } });
+  const theirs = S.create({ title: 'Theirs', lead: 'helper', person: { key: 'owner', words: 'y', at: 1, ref: null } });
+  const tr = sdk.__turn.turnRegistry;
+  const before = tr.get('lead');
+  tr.set('lead', { turnId: 't-rep', origin: { kind: 'hand_off_report', from: 'hub' }, startedAt: new Date().toISOString(), abortController: new AbortController() });
+  try {
+    // a fresh report turn (no person, no project): another lead's project is refused, its own is taken
+    assert.equal(sdk.projectForWork('lead', 0, { project: theirs.id }, 'x').project, null);
+    assert.equal(sdk.projectForWork('lead', 0, { project: mine.id }, 'x').project, mine.id);
+  } finally { if (before) tr.set('lead', before); else tr.delete('lead'); }
+});

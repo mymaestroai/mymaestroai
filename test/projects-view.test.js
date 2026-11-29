@@ -123,6 +123,7 @@ test('waiting_you: a question of an item\'s agent; the line is the question in f
     projects: () => [proj(PJ)],
     handOffs: () => [ho('ho-00000030', { project: PJ })],
     activity: () => new Map([['helper', { text: 'reading files', at: NOW - 90 * MIN }]]),
+    turnProject: (a) => (a === 'helper' ? PJ : null),   // the helper's running hand-off turn carries the hand-off's project
     questions: () => [{ requestId: 'rq-1', agent: 'helper', question: long, adminOnly: false, forUser: null, at: NOW - 3 * MIN }],
   }));
   const p = P(r, PJ);
@@ -172,7 +173,7 @@ test('queued: "Not started:" with what it waits for; "Paused:" when it started b
   assert.deepEqual(b.line, { label: 'Paused:', text: 'Starts when Vault finishes "Simple mode fix"' });
 });
 
-test('done: the result is the first sentence of the newest report from the record, linking to its report turn; else "Finished." and the chat', () => {
+test('done: the result is the first sentence of the newest report from the record, linking to its report turn; else the lead\'s chat as the report', () => {
   const r = build(ADMIN, deps({
     projects: () => [proj(PJ), proj(PJ2)],
     handOffs: () => [
@@ -189,8 +190,8 @@ test('done: the result is the first sentence of the newest report from the recor
   assert.equal(a.endedAt, NOW - HOUR);
   assert.equal(a.eta, null);
   const b = P(r, PJ2);
-  assert.deepEqual(b.line, { label: 'Result:', text: 'Finished.' });
-  assert.deepEqual(b.link, { kind: 'chat', agent: 'lead', turnId: null, requestId: null });
+  assert.deepEqual(b.line, { label: 'Result:', text: 'The answer is in the chat with Lead.' });
+  assert.deepEqual(b.link, { kind: 'report', agent: 'lead', turnId: null, requestId: null });
 });
 
 test('failed and stopped come from the newest ended item; failed links the lead\'s chat', () => {
@@ -350,8 +351,9 @@ test('project tool in the hub: registered beside hand_off on both tool paths; a 
     assert.ok(Number.isFinite(p.decision.at), 'the time it was asked is kept (waitingSince)');
     assert.equal(sdk.turnProjectOf('lead'), id, 'the turn now has the project, so later work joins it');
     const again = await sdk.runProjectTool({ result: 'Built.' }, 'lead', 0);
-    assert.match(again, new RegExp(`^Project ${id} .*set result\\.$`));
+    assert.match(again, new RegExp(`^Project ${id} .*set result, state done\\.$`));
     assert.equal(store.get(id).result.text, 'Built.');
+    assert.equal(store.get(id).state, 'done', 'a result without a state ends the project');
   } finally { done(); }
   assert.match(await sdk.runProjectTool({}, 'lead', 1), /only in your own turns/, 'a consultation or hand-off turn: refused');
   assert.match(await sdk.runProjectTool({}, 'helper', 0), /only in your own turns/, 'an agent with no hand_off');
@@ -408,4 +410,201 @@ test('the person typing to the lead clears the lead\'s own "waiting_you" for tha
   assert.equal(store.get(b.id).state, 'waiting_you');
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
   assert.match(src, /if \(turnTrack\.personKey && \(!turnOrigin \|\| !turnOrigin\.kind \|\| turnOrigin\.kind === 'user'\)\) clearWaitingFor\(agent, turnTrack\.personKey\);/);
+});
+
+// ---- round 1 fixes (share/common/leads/beacon/tasks-view-2/r1-fixes.md) ----------------------------------------------------
+const P1 = { key: 'person-one', name: 'Person One', text: 'first ask', at: NOW - 6 * HOUR };
+const P2 = { key: 'person-two', name: 'Person Two', text: 'second ask', at: NOW - 6 * HOUR };
+const allItems = (r) => [...r.projects.flatMap((p) => p.work), ...r.housekeeping];
+
+test('r1 fix 1: a "Resume" topic or continues joins only the same person and project; continues joins the head of its chain', () => {
+  const r = build(ADMIN, deps({
+    projects: () => [proj(PJ), proj(PJ2)],
+    handOffs: () => [
+      ho('ho-000001a0', { originPerson: P1, topic: 'Build the image', state: 'interrupted', createdAt: NOW - 5 * HOUR, endedAt: NOW - 4 * HOUR }),
+      ho('ho-000001a1', { originPerson: P2, topic: 'Resume: Build the image', createdAt: NOW - HOUR }),                    // another person: its own item
+      ho('ho-000001a2', { originPerson: P2, topic: 'Carry on', continues: 'ho-000001a0', createdAt: NOW - 50 * MIN }),   // another person: its own item
+      ho('ho-000001b0', { project: PJ, target: 'studio', topic: 'Tidy', state: 'done', result: 'Tidied.', createdAt: NOW - 4 * HOUR, endedAt: NOW - 3 * HOUR }),
+      ho('ho-000001b1', { target: 'studio', topic: 'Resume: Tidy', createdAt: NOW - HOUR }),                            // no project vs PJ: its own item
+      ho('ho-000001c0', { project: PJ2, target: 'vault', state: 'interrupted', createdAt: NOW - 5 * HOUR, endedAt: NOW - 4 * HOUR }),
+      ho('ho-000001c1', { project: PJ2, target: 'vault', continues: 'ho-000001c0', state: 'interrupted', createdAt: NOW - 3 * HOUR, endedAt: NOW - 2 * HOUR }),
+      ho('ho-000001c2', { project: PJ2, target: 'vault', continues: 'ho-000001c0', createdAt: NOW - HOUR }),             // c0 is taken: joins its head c1
+    ],
+  }));
+  const ids = allItems(r).map((w) => w.id).sort();
+  assert.deepEqual(ids, ['ho-000001a0', 'ho-000001a1', 'ho-000001a2', 'ho-000001b0', 'ho-000001b1', 'ho-000001c0']);
+  for (const id of ['ho-000001a0', 'ho-000001a1', 'ho-000001a2', 'ho-000001b0', 'ho-000001b1']) assert.equal(allItems(r).find((w) => w.id === id).resumed, 0, id);
+  const c = W(P(r, PJ2), 'ho-000001c0');
+  assert.equal(c.resumed, 2, 'A <- R1 <- R2 is one item');
+  assert.equal(c.state, 'working', 'the newest record (R2) gives the state');
+});
+
+test('r1 fix 3: a question goes to the asking agent\'s running-turn project, or none; with no running turn, a project of the same person', () => {
+  const q = (id, agent, o = {}) => ({ requestId: id, agent, question: `Question ${id}?`, adminOnly: false, forUser: null, at: NOW - 2 * MIN, ...o });
+  // a running turn with no project (a typed turn): the question is its own row, even though the agent leads a project with open work
+  let r = build(ADMIN, deps({
+    projects: () => [proj(PJ)],
+    handOffs: () => [ho('ho-000002a0', { project: PJ })],
+    activity: () => new Map([['lead', { text: 'replying to you', at: NOW - MIN }]]),
+    turns: () => [{ agent: 'lead', turnId: 't-1', personKey: 'sam', text: 'hi', startedAt: NOW - MIN, step: null }],
+    questions: () => [q('rq-a', 'lead')],
+  }));
+  assert.equal(P(r, PJ).state, 'working', 'no guessed project');
+  assert.equal(P(r, 'question-rq-a').state, 'waiting_you');
+  // no running turn: the project of that agent whose person is the question's person
+  const two = (o) => deps({
+    projects: () => [proj(PJ, { person: { key: 'person-one', words: 'a', at: NOW - HOUR, ref: null } }), proj(PJ2, { person: { key: 'person-two', words: 'b', at: NOW - HOUR, ref: null } })],
+    handOffs: () => [ho('ho-000002b0', { project: PJ }), ho('ho-000002b1', { project: PJ2 })],
+    ...o,
+  });
+  r = build({ key: 'person-two', isAdmin: true }, two({ questions: () => [q('rq-b', 'helper', { forUser: 'person-two' })] }));   // a forUser question shows to that person only
+  assert.equal(P(r, PJ).state, 'working');
+  assert.equal(P(r, PJ2).state, 'waiting_you');
+  assert.equal(P(r, PJ2).link.requestId, 'rq-b');
+  assert.equal(P(r, 'question-rq-b'), undefined);
+  // no running turn and no project of that person: its own row
+  r = build({ key: 'person-three', isAdmin: true }, two({ questions: () => [q('rq-c', 'helper', { forUser: 'person-three' })] }));
+  assert.equal(P(r, PJ).state, 'working');
+  assert.equal(P(r, PJ2).state, 'working');
+  assert.equal(P(r, 'question-rq-c').state, 'waiting_you');
+});
+
+test('r1 fix 4: a stored project with a result and no state, nothing open and no lead turn, is done with that result', () => {
+  const res = { text: 'Delivered the plan.', ref: { agent: 'lead', turnId: 't-res' }, at: NOW - 10 * MIN };
+  let r = build(ADMIN, deps({
+    projects: () => [proj(PJ, { result: res, updatedAt: NOW - 10 * MIN }), proj(PJ2, { result: res })],
+    handOffs: () => [ho('ho-000003a0', { project: PJ, state: 'failed', error: 'broke', endedAt: NOW - HOUR })],
+  }));
+  assert.equal(P(r, PJ).state, 'done');
+  assert.deepEqual(P(r, PJ).line, { label: 'Result:', text: 'Delivered the plan.' });
+  assert.deepEqual(P(r, PJ).link, { kind: 'report', agent: 'lead', turnId: 't-res', requestId: null });
+  assert.equal(P(r, PJ).endedAt, NOW - 10 * MIN);
+  assert.equal(P(r, PJ2).state, 'done', 'a result alone (no work listed) is a done project');
+  // the lead's turn on it still running: working
+  r = build(ADMIN, deps({
+    projects: () => [proj(PJ, { result: res })],
+    activity: () => new Map([['lead', { text: 'replying to you', at: NOW - MIN }]]),
+    turnProject: (a) => (a === 'lead' ? PJ : null),
+  }));
+  assert.equal(P(r, PJ).state, 'working');
+});
+
+test('r1 fix 4: the project tool sets done with a result given without a state (not when the call asks for waiting_you)', () => {
+  const st = fakeStore([proj(PJ)]);
+  const d = { store: st, resolve: () => ({ project: PJ }), turnProject: () => PJ, turnId: 'turn-9', etaAt: () => NOW, now: () => NOW };
+  assert.equal(pt.runTool({ result: 'Delivered.' }, 'lead', d), `Project ${PJ} ("Project ${PJ}"): set result, state done.`);
+  assert.equal(st.calls[0][1].state, 'done');
+  pt.runTool({ result: 'Half of it.', state: 'waiting_you', decision: 'Go on?' }, 'lead', d);
+  assert.equal(st.calls[1][1].state, 'waiting_you');
+  pt.runTool({ result: 'It broke.', state: 'failed' }, 'lead', d);
+  assert.equal(st.calls[2][1].state, 'failed');
+});
+
+test('r1 fix 5: a project\'s scheduled task counts whatever its due time; ended parts plus a pending schedule is queued, never done', () => {
+  const tomorrow9 = Date.parse('2026-11-30T09:00:00Z');
+  const tuesday9 = Date.parse('2026-12-01T09:00:00Z');   // more than 24 hours ahead
+  const r = build(ADMIN, deps({
+    projects: () => [proj(PJ), proj(PJ2)],
+    handOffs: () => [ho('ho-000004a0', { project: PJ, state: 'done', result: 'First pass done.', endedAt: NOW - HOUR })],
+    scheduled: () => [
+      { id: 'st-0000a001', agent: 'lead', label: 'Check again', status: 'active', nextRunAt: iso(tomorrow9), project: PJ },
+      { id: 'st-0000a002', agent: 'lead', label: 'Weekly look', status: 'active', nextRunAt: iso(tuesday9), project: PJ2 },
+      { id: 'st-0000a003', agent: 'lead', label: 'Far housekeeping', status: 'active', nextRunAt: iso(tuesday9) },
+    ],
+  }));
+  const a = P(r, PJ);
+  assert.equal(a.state, 'queued');
+  assert.deepEqual(a.line, { label: 'Not started:', text: 'Waits for its scheduled time tomorrow 9:00 AM' });
+  assert.equal(a.endedAt, null);
+  const b = P(r, PJ2);
+  assert.ok(b, 'a schedule more than 24 hours ahead still shows in its project');
+  assert.equal(b.state, 'queued');
+  assert.equal(W(b, 'st-0000a002').dueAt, tuesday9);
+  assert.deepEqual(b.line, { label: 'Not started:', text: 'Waits for its scheduled time Tue 9:00 AM' });
+  assert.deepEqual(r.housekeeping.map((w) => w.id), [], 'housekeeping keeps the 24-hour window');
+  assert.equal(tv.dueWords(Date.parse('2026-11-29T18:30:00Z'), 'UTC', NOW), 'today 6:30 PM');
+});
+
+test('r1 fix 7: work whose call said project "none" is housekeeping; it never derives a project or inherits its parent\'s', () => {
+  const r = build(ADMIN, deps({
+    projects: () => [proj(PJ)],
+    handOffs: () => [
+      ho('ho-000005a0', { project: PJ }),
+      ho('ho-000005a1', { parentHandOff: 'ho-000005a0', caller: 'helper', target: 'studio', noProject: true }),
+      ho('ho-000005a2', { originPerson: OP, noProject: true, topic: 'Tidy logs' }),
+    ],
+    jobs: () => [jb('j-none', { handOff: 'ho-000005a0', noProject: true }), jb('j-in', { handOff: 'ho-000005a0' })],
+    workers: () => [{ id: 'w-none', parent: 'helper', label: 'reader', createdAt: iso(NOW - MIN), handOff: 'ho-000005a0', noProject: true }],
+    scheduled: () => [{ id: 'st-0000b001', agent: 'helper', label: 'later', status: 'active', nextRunAt: iso(NOW + HOUR), handOff: 'ho-000005a0', noProject: true }],
+    research: () => [{ id: 'dr-none', agent: 'lead', question: 'q', state: 'running', startedAt: NOW - MIN, noProject: true }],
+  }));
+  assert.deepEqual(r.projects.map((p) => p.id), [PJ], 'no derived project for ho-000005a2');
+  assert.deepEqual(P(r, PJ).work.map((w) => w.id).sort(), ['ho-000005a0', 'j-in']);
+  assert.deepEqual(r.housekeeping.map((w) => w.id).sort(), ['dr-none', 'ho-000005a1', 'ho-000005a2', 'j-none', 'st-0000b001', 'w-none']);
+  // the real sources carry the mark from the records (withProject)
+  assert.deepEqual(tv.withProject({ id: 'j' }, { noProject: true }), { id: 'j', noProject: true });
+});
+
+test('r1 fix 9: a done project always has a result: a research run\'s report, else "The answer is in the chat with {Lead}."; members get the lead\'s chat', () => {
+  let r = build(ADMIN, deps({
+    projects: () => [proj(PJ), proj(PJ2)],
+    research: () => [{ id: 'dr-done', agent: 'lead', question: 'Which board?', state: 'delivered', startedAt: NOW - 2 * HOUR, endedAt: NOW - HOUR, project: PJ,
+      reportHead: '## Verdict\n\n**Board B fits best** for the price. Details follow.' }],
+    handOffs: () => [ho('ho-000006a0', { project: PJ2, state: 'done', result: '', endedAt: NOW - HOUR })],
+  }));
+  assert.deepEqual(P(r, PJ).line, { label: 'Result:', text: 'Board B fits best for the price.' });
+  assert.deepEqual(P(r, PJ).link, { kind: 'report', agent: 'lead', turnId: null, requestId: null });
+  assert.deepEqual(P(r, PJ2).line, { label: 'Result:', text: 'The answer is in the chat with Lead.' });
+  assert.deepEqual(P(r, PJ2).link, { kind: 'report', agent: 'lead', turnId: null, requestId: null });
+  // the research runs' real source carries the report start
+  assert.equal(tv.withProject({ id: 'dr-x' }, { reportHead: 'The answer.' }).reportHead, 'The answer.');
+  // a member who may not see the caller of the report: the lead's chat
+  r = build(SAM, member({
+    projects: () => [proj(PJ)],
+    handOffs: () => [ho('ho-000006b0', { project: PJ, caller: 'vault', target: 'helper', state: 'done', result: 'All set. More.', endedAt: NOW - HOUR })],
+  }));
+  assert.deepEqual(P(r, PJ).line, { label: 'Result:', text: 'All set.' });
+  assert.deepEqual(P(r, PJ).link, { kind: 'report', agent: 'lead', turnId: null, requestId: null });
+});
+
+test('r1 fix 6: one reply clears one decision: only the most recently set one of that lead and person', () => {
+  const who = { key: 'person-six', words: 'x', at: NOW, ref: null };
+  const older = store.create({ title: 'Older decision', lead: 'helper', person: who });
+  const newer = store.create({ title: 'Newer decision', lead: 'helper', person: who });
+  const middle = store.create({ title: 'Middle decision', lead: 'helper', person: who });
+  store.update(older.id, { state: 'waiting_you', decision: { text: 'A?', at: NOW - 30 * MIN } });
+  store.update(newer.id, { state: 'waiting_you', decision: { text: 'B?', at: NOW - 5 * MIN } });
+  store.update(middle.id, { state: 'waiting_you', decision: { text: 'C?', at: NOW - 15 * MIN } });
+  sdk.__projects.clearWaitingFor('helper', 'person-six');
+  assert.equal(store.get(newer.id).state, null);
+  assert.equal(store.get(older.id).state, 'waiting_you');
+  assert.equal(store.get(middle.id).state, 'waiting_you');
+  sdk.__projects.clearWaitingFor('helper', 'person-six');
+  assert.equal(store.get(middle.id).state, null, 'the next reply clears the next one');
+  assert.equal(store.get(older.id).state, 'waiting_you');
+});
+
+test('r1 fix 10: a decision is kept whole up to 2000 characters; a result stays at 200', () => {
+  const p = store.create({ title: 'Long question', lead: 'helper' });
+  const long = 'Should the build keep the old layout or move to the new one? '.repeat(25).trim();
+  assert.ok(long.length > 1400 && long.length < 2000);
+  const u = store.update(p.id, { decision: long, result: 'r '.repeat(300) });
+  assert.equal(u.decision.text, long);
+  assert.equal(u.result.text.length, 200);
+  assert.equal(store.update(p.id, { decision: 'x'.repeat(2500) }).decision.text.length, 2000);
+  // and the view shows it in full
+  const r = build(ADMIN, deps({ projects: () => [proj(PJ, { state: 'waiting_you', decision: { text: long, ref: null, at: NOW - MIN } })] }));
+  assert.equal(P(r, PJ).line.text, long);
+});
+
+test('r1 fix 2: the project tool changes a project by id only when it is the turn\'s, or the caller leads it for the turn\'s person (or nobody)', () => {
+  const st = fakeStore([proj(PJ), proj(PJ2, { person: null })]);
+  const d = (person, turnPj = null) => ({ store: st, resolve: () => ({ project: null }), turnProject: () => turnPj, turnPerson: () => person, turnId: 'turn-1', etaAt: () => NOW, now: () => NOW });
+  assert.match(pt.runTool({ project: PJ, state: 'done' }, 'lead', d('person-two')), /is another person's/);
+  assert.match(pt.runTool({ project: PJ, state: 'done' }, 'lead', d(null)), /is another person's/);
+  assert.equal(st.calls.length, 0, 'refused: nothing changed');
+  assert.match(pt.runTool({ project: PJ, state: 'done' }, 'lead', d('sam')), /set state done/);
+  assert.match(pt.runTool({ project: PJ2, state: 'done' }, 'lead', d('person-two')), /set state done/, 'a project with no person');
+  assert.match(pt.runTool({ project: PJ, state: 'working' }, 'helper', d('person-two', PJ)), /set state working/, 'the turn\'s own project');
+  assert.equal(st.calls.length, 3);
 });
