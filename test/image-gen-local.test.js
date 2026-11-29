@@ -1,0 +1,266 @@
+'use strict';
+// generate_image provider "local": a picture-editing program on this computer, run by the hub itself.
+// The fake editor is a small bash script written by the test; its behaviour is chosen by the instruction text
+// (the hub gives the program a minimal environment, so no variables can steer it).
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { createImageGen, describe, localQueueState } = require('../lib/image-gen');
+
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f6d0000000049454e44ae426082', 'hex');
+
+function fakeScript(dir) {
+  const log = path.join(dir, 'log');
+  const file = path.join(dir, 'imgedit');
+  fs.writeFileSync(file, `#!/bin/bash
+LOG="${log}"
+printf '%s\\n' "$@" > "$LOG.lastargs"
+printf '%s\\n' "$@" >> "$LOG.args"
+in="$1"; mode="$2"; shift 2
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; done
+env > "$LOG.env"
+echo "start $(date +%s%N)" >> "$LOG.times"
+case "$mode" in
+  fail) echo "boom: model exploded" >&2; exit 3;;
+  nowrite) echo "$out"; exit 0;;
+  other) cp "$in" "$out"; echo /somewhere/else.png; exit 0;;
+  text) echo "not an image at all" > "$out"; echo "$out"; exit 0;;
+  sleep) echo partial > "$out"; sleep 30 & echo $! > "$LOG.pid"; wait; exit 0;;
+  slow) sleep 0.4;;
+esac
+cp "$in" "$out"
+echo "end $(date +%s%N)" >> "$LOG.times"
+echo "$out"
+`, { mode: 0o755 });
+  return { file, log };
+}
+
+function rig({ settings = {}, spend = null } = {}) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'imgloc-')));
+  const fake = fakeScript(dir);
+  const root = path.join(dir, 'owner-files'); const ws = path.join(dir, 'agent-a-ws');
+  fs.mkdirSync(root); fs.mkdirSync(ws);
+  const ref = path.join(root, 'photo.png'); fs.writeFileSync(ref, PNG);
+  const st = { imageLocalCommand: fake.file, ...settings };
+  const spendCalls = []; const keyCalls = [];
+  const gen = createImageGen({
+    getProviderKey: (p) => { keyCalls.push(p); return null; },
+    getSetting: (k) => st[k],
+    spendRefusal: (a) => { spendCalls.push(a); return spend; },
+    fetchImpl: async () => { throw new Error('no network for local'); },
+  });
+  const call = (o = {}) => gen.generate({ agentName: 'agent-a', root, extraRoots: [ws], prompt: 'ok', provider: 'local', reference: ref, ...o });
+  return { dir, fake, root, ws, ref, st, gen, call, spendCalls, keyCalls };
+}
+const lines = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
+const alive = (pid) => { try { const s = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return s.slice(s.lastIndexOf(')') + 2, s.lastIndexOf(')') + 3) !== 'Z'; } catch { return false; } };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+test('local success: png under <root>/images, markdown, provider local, the exact arguments, no key and no spend gate', async () => {
+  const r = rig();
+  const out = await r.call({ prompt: 'ok' });
+  assert.deepStrictEqual([out.provider, out.model, out.edited], ['local', 'local', true]);
+  assert.ok(out.path.startsWith(path.join(r.root, 'images') + path.sep) && out.path.endsWith('.png'));
+  assert.ok(fs.readFileSync(out.path).equals(PNG));
+  assert.match(out.markdown, /^!\[ok\]\(.*\.png\)$/);
+  const a = lines(r.fake.log + '.lastargs');
+  assert.strictEqual(a.length, 4, 'no --mask / --seed when not given');
+  assert.deepStrictEqual([a[1], a[2]], ['ok', '-o']);
+  assert.strictEqual(path.dirname(a[0]), path.dirname(a[3]));
+  assert.strictEqual(path.basename(a[0]), 'input.png'); assert.strictEqual(path.basename(a[3]), 'output.png');
+  assert.deepStrictEqual(r.spendCalls, [], 'spend gate not called for local');
+  assert.deepStrictEqual(r.keyCalls, [], 'no API key asked for');
+  assert.match(describe(out), /^Picture edited with the picture model on this computer in [\d.]+ s/);
+  const again = await r.call({ prompt: 'ok' });
+  assert.notStrictEqual(again.path, out.path);
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local: mask and seed are passed only when given; size other than the default is said to be ignored', async () => {
+  const r = rig();
+  const mask = path.join(r.ws, 'mask.png'); fs.writeFileSync(mask, PNG);
+  const out = await r.call({ mask, seed: 7, size: 'landscape' });
+  const a = lines(r.fake.log + '.lastargs');
+  assert.deepStrictEqual([a[1], a[2], a[4], a[6], a[7]], ['ok', '-o', '--mask', '--seed', '7']);
+  assert.strictEqual(path.basename(a[5]), 'mask.png'); assert.strictEqual(path.dirname(a[5]), path.dirname(a[3]));
+  assert.ok(out.path.startsWith(path.join(r.root, 'images')));
+  assert.match(out.note, /size was ignored/);
+  assert.doesNotMatch((await r.call()).note || '', /size was ignored/);
+});
+
+test('local refusals: not set up, command not absolute / missing / not executable, no reference', async () => {
+  const r = rig({ settings: { imageLocalCommand: '' } });
+  await assert.rejects(r.call(), (e) => e.status === 503 && /No picture model is set up on this computer/.test(e.message));
+  r.st.imageLocalCommand = 'imgedit';
+  await assert.rejects(r.call(), (e) => e.status === 503 && /command is not usable: it is not an absolute path/.test(e.message));
+  r.st.imageLocalCommand = path.join(r.dir, 'nope');
+  await assert.rejects(r.call(), (e) => e.status === 503 && /not usable: the file does not exist\. The owner can fix it in Settings \(Local picture model\)/.test(e.message));
+  const plain = path.join(r.dir, 'plain'); fs.writeFileSync(plain, 'x', { mode: 0o644 }); r.st.imageLocalCommand = plain;
+  await assert.rejects(r.call(), (e) => e.status === 503 && /not executable/.test(e.message));
+  r.st.imageLocalCommand = r.fake.file;
+  await assert.rejects(r.call({ reference: null }), (e) => e.status === 400 && /edits a picture you give it: pass reference/.test(e.message));
+  assert.ok(!fs.existsSync(path.join(r.root, 'images')), 'nothing ran, nothing made');
+});
+
+test('local paths: reference outside the folders, via a symlink, mask outside, wrong types', async () => {
+  const r = rig();
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'imgother-')); const outside = path.join(other, 'x.png'); fs.writeFileSync(outside, PNG);
+  await assert.rejects(r.call({ reference: outside }), /must be in your own Files folder or workspace/);
+  const link = path.join(r.root, 'link.png'); fs.symlinkSync(outside, link);
+  await assert.rejects(r.call({ reference: link }), /not a symbolic link/);
+  const inLink = path.join(r.root, 'inlink.png'); fs.symlinkSync(r.ref, inLink);
+  await assert.rejects(r.call({ reference: inLink }), /not a symbolic link/, 'even a link that points inside is refused');
+  const dirLink = path.join(r.root, 'dirlink'); fs.symlinkSync(other, dirLink);
+  await assert.rejects(r.call({ reference: path.join(dirLink, 'x.png') }), /must be in your own Files folder or workspace/, 'a folder link leading out is caught by the real path');
+  await assert.rejects(r.call({ mask: outside }), /mask image must be in your own Files folder or workspace/);
+  const jm = path.join(r.root, 'm.jpg'); fs.writeFileSync(jm, PNG);
+  await assert.rejects(r.call({ mask: jm }), /mask image must be png/);
+  fs.writeFileSync(path.join(r.root, 'n.txt'), 'x');
+  await assert.rejects(r.call({ reference: path.join(r.root, 'n.txt') }), /must be png, jpg, jpeg, webp/);
+  await assert.rejects(r.call({ reference: 'photo.png' }), /absolute path/);
+  assert.ok(!fs.existsSync(r.fake.log + '.args'), 'the program never ran');
+});
+
+test('local: images folder that is a symlink is refused', async () => {
+  const r = rig(); const other = fs.mkdtempSync(path.join(os.tmpdir(), 'imgother-'));
+  fs.symlinkSync(other, path.join(r.root, 'images'));
+  await assert.rejects(r.call(), /symbolic link/);
+  assert.deepStrictEqual(fs.readdirSync(other), []);
+});
+
+test('local failures: exit code reason, no output, wrong last line, not a picture; partial files removed', async () => {
+  const r = rig();
+  await assert.rejects(r.call({ prompt: 'fail' }), (e) => e.status === 502 && /failed: boom: model exploded$/.test(e.message));
+  await assert.rejects(r.call({ prompt: 'nowrite' }), (e) => e.status === 502 && /left no usable picture/.test(e.message));
+  await assert.rejects(r.call({ prompt: 'other' }), (e) => e.status === 502 && /different output path/.test(e.message));
+  await assert.rejects(r.call({ prompt: 'text' }), (e) => e.status === 502 && /left no usable picture/.test(e.message));
+  assert.ok(!fs.existsSync(path.join(r.root, 'images')) || fs.readdirSync(path.join(r.root, 'images')).length === 0, 'no leftovers');
+  assert.ok(!fs.existsSync(workOf(r)), 'work folder removed');
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local timeout: 504, the whole process group is gone, partial file removed, environment has no hub secrets', async () => {
+  const r = rig();
+  const t0 = Date.now();
+  await assert.rejects(r.call({ prompt: 'sleep', localTimeoutMs: 1000 }), (e) => e.status === 504 && /did not finish within 1 minute; it was stopped/.test(e.message));
+  assert.ok(Date.now() - t0 < 8000);
+  const pid = Number(fs.readFileSync(r.fake.log + '.pid', 'utf8').trim());
+  await sleep(200);
+  assert.strictEqual(alive(pid), false, 'the editor\'s child process is gone');
+  assert.ok(!fs.existsSync(path.join(r.root, 'images')) || fs.readdirSync(path.join(r.root, 'images')).length === 0);
+  assert.ok(!fs.existsSync(workOf(r)), 'partial file and work folder removed');
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+});
+
+test('local environment: no variable ending in _KEY or _TOKEN reaches the program', async () => {
+  const r = rig();
+  process.env.HUBTEST_API_KEY = 'secret-a'; process.env.HUBTEST_ACCESS_TOKEN = 'secret-b';
+  try { await r.call(); } finally { delete process.env.HUBTEST_API_KEY; delete process.env.HUBTEST_ACCESS_TOKEN; }
+  const names = lines(r.fake.log + '.env').map(l => l.split('=')[0]);
+  assert.ok(!names.some(n => /(_KEY|_TOKEN)$/.test(n)), names.join(','));
+  assert.ok(names.includes('PATH'));
+  assert.doesNotMatch(fs.readFileSync(r.fake.log + '.env', 'utf8'), /secret-[ab]/);
+});
+
+test('local queue: two calls run one after the other; the 5th concurrent call is busy; the queue frees after an error', async () => {
+  const r = rig();
+  const two = await Promise.all([r.call({ prompt: 'slow' }), r.call({ prompt: 'slow' })]);
+  const ts = lines(r.fake.log + '.times').map(l => l.split(' ')).map(([k, v]) => [k, BigInt(v)]);
+  assert.deepStrictEqual(ts.map(t => t[0]), ['start', 'end', 'start', 'end'], 'no overlap');
+  assert.ok(ts[2][1] >= ts[1][1]);
+  assert.ok(two.some(o => /waited \d+ s for the picture model/.test(o.note || '') || o.ms >= 0));
+  // five at once: 1 running + 3 waiting, the 5th refused at once
+  const all = await Promise.allSettled([1, 2, 3, 4, 5].map(() => r.call({ prompt: 'slow' })));
+  const rej = all.filter(x => x.status === 'rejected');
+  assert.strictEqual(rej.length, 1);
+  assert.strictEqual(rej[0].reason.status, 429);
+  assert.match(rej[0].reason.message, /busy with other pictures; try again in a few minutes/);
+  assert.strictEqual(all.filter(x => x.status === 'fulfilled').length, 4);
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+  await assert.rejects(r.call({ prompt: 'fail' }));
+  assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
+  await r.call({ prompt: 'ok' });
+});
+
+test('local queue: a waiting call says how long it waited', async () => {
+  const r = rig();
+  let t = 1_760_000_000_000;
+  const gen = createImageGen({ getSetting: (k) => r.st[k], spendRefusal: () => null, now: () => t });
+  const mk = () => gen.generate({ agentName: 'agent-a', root: r.root, prompt: 'slow', provider: 'local', reference: r.ref });
+  const a = mk(); const b = mk(); t += 5000;
+  const [, second] = await Promise.all([a, b]);
+  assert.match(second.note || '', /waited \d+ s for the picture model/);
+});
+
+test('local members: refused unless imageLocalMembers is true; cloud providers unaffected', async () => {
+  const r = rig();
+  await assert.rejects(r.call({ memberOwned: true }), (e) => e.status === 403 && /not open to members' agents.*Local picture model for members/.test(e.message));
+  r.st.imageLocalMembers = false;
+  await assert.rejects(r.call({ memberOwned: true }), /not open to members/);
+  r.st.imageLocalMembers = true;
+  assert.strictEqual((await r.call({ memberOwned: true })).provider, 'local');
+  assert.strictEqual((await r.call({ memberOwned: false })).provider, 'local');
+});
+
+test('imageEditProvider local is used for an edit without a provider, not for a new picture', async () => {
+  const r = rig({ settings: { imageEditProvider: 'local' } });
+  const out = await r.call({ provider: undefined });
+  assert.strictEqual(out.provider, 'local');
+  // no reference: today's rule (google by default, which has no key here)
+  await assert.rejects(r.call({ provider: undefined, reference: null }), /No Google \(Gemini\) API key/);
+  // imageProvider is the fallback for edits when imageEditProvider is unset
+  delete r.st.imageEditProvider; r.st.imageProvider = 'local';
+  assert.strictEqual((await r.call({ provider: undefined })).provider, 'local');
+  // an explicit provider wins over the settings
+  r.st.imageEditProvider = 'local';
+  await assert.rejects(r.call({ provider: 'openai' }), /No OpenAI API key/);
+});
+
+// ---- A2: the program never touches the agent's folder ----
+const workOf = (r) => path.dirname(lines(r.fake.log + '.lastargs')[3]);
+
+test('local A2: the program gets private paths in os.tmpdir(), never in the agent\'s folder; the work folder is gone after success, failure, timeout', async () => {
+  const r = rig();
+  await r.call();
+  let a = lines(r.fake.log + '.lastargs'); let w = workOf(r);
+  assert.ok(isInside(a[0], os.tmpdir()) && isInside(a[3], os.tmpdir()), 'input and -o are in the temp folder');
+  assert.ok(!isInside(a[0], r.root) && !isInside(a[3], r.root) && !isInside(a[0], r.ws));
+  assert.ok(!fs.existsSync(w), 'gone after success');
+  await assert.rejects(r.call({ prompt: 'fail' }));
+  assert.ok(!fs.existsSync(workOf(r)), 'gone after failure');
+  await assert.rejects(r.call({ prompt: 'sleep', localTimeoutMs: 1000 }));
+  assert.ok(!fs.existsSync(workOf(r)), 'gone after timeout');
+  const mask = path.join(r.ws, 'mask.png'); fs.writeFileSync(mask, PNG);
+  await r.call({ mask }); a = lines(r.fake.log + '.lastargs');
+  assert.ok(isInside(a[5], os.tmpdir()) && !fs.existsSync(path.dirname(a[5])), 'mask copied into the work folder too');
+});
+function isInside(p, dir) { const rel = path.relative(dir, p); return !rel.startsWith('..') && !path.isAbsolute(rel); }
+
+test('local A2: links pre-made at the names in images/ are never written through; the picture lands on a free name', async () => {
+  const r = rig(); const victim = path.join(r.dir, 'victim.txt');
+  fs.mkdirSync(path.join(r.root, 'images'));
+  fs.symlinkSync(victim, path.join(r.root, 'images', 'pic.png'));
+  fs.symlinkSync(victim, path.join(r.root, 'images', 'pic-2.png'));
+  const out = await r.call({ filename: 'pic' });
+  assert.ok(!fs.existsSync(victim), 'nothing was created through the links');
+  assert.strictEqual(path.basename(out.path), 'pic-3.png');
+  assert.ok(fs.readFileSync(out.path).equals(PNG));
+});
+
+test('local A2: a regular reference in the folder is accepted; a swapped-in link is refused', async () => {
+  const r = rig();
+  assert.strictEqual((await r.call()).provider, 'local');
+  const outside = path.join(r.dir, 'outside.png'); fs.writeFileSync(outside, PNG);
+  const l = path.join(r.ws, 'l.png'); fs.symlinkSync(outside, l);
+  await assert.rejects(r.call({ reference: l }), /not a symbolic link/);
+});
+
+test('local A2: a member whose owner lookup throws counts as a member (generate path and source)', async () => {
+  const r = rig();
+  await assert.rejects(r.call({ memberOwned: true }), /not open to members/);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const body = src.slice(src.indexOf('async function isMemberOwnedAgent'), src.indexOf('async function handleGenerateImage'));
+  assert.match(body, /catch \{ return true; \}/);
+  assert.doesNotMatch(body, /catch\(\(\) => null\)|\.catch\(/);
+});

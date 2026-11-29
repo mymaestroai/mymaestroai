@@ -31258,6 +31258,149 @@
         }
       ],
       "facts": "No DEFAULT_CAPS entry for local, so DEFAULT_CAPS.default (2) applies lib/provider-pacing.js:19-21; 1..32 (resolveCaps); the provider of a local/... model is local (temporal-workers providerOf)."
+    },
+    {
+      "id": "OPT-1100",
+      "kind": "setting",
+      "name": "Local picture model",
+      "labels": [
+        "imageLocalCommand"
+      ],
+      "what": "A program on this computer that edits pictures. When it is set, your agents can edit a photo with it: the picture never leaves this computer and nothing is paid per picture. Empty means no local picture model.",
+      "when": "Set it after installing a picture-editing program on this computer. It must take a picture, an instruction and an output file, and print the output file's path when it is done.",
+      "risk": "Your Maestro runs this program for every local picture, so only enter a program you installed and trust. A wrong path makes local pictures fail with a plain message.",
+      "def": "Default: empty (off). We recommend leaving it empty unless you installed such a program.",
+      "restart": false,
+      "danger": "dangerous",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "local picture",
+        "local image",
+        "edit photo",
+        "image edit",
+        "picture model",
+        "on this computer",
+        "program",
+        "command",
+        "offline"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageLocalCommand",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageLocalCommand"
+        }
+      ],
+      "facts": "an absolute path or empty (off); never run or looked up when saved, checked when a picture is made; owner-only on the screen, an agent never sets it (lib/settings-tool.js classOf: lead screen); read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1101",
+      "kind": "setting",
+      "name": "Local picture time limit",
+      "labels": [
+        "imageLocalTimeoutSec"
+      ],
+      "what": "How long one local picture may take before it is stopped.",
+      "when": "Raise it if the first picture after a pause fails because the model takes long to load.",
+      "risk": "Too short stops pictures that would have finished; too long keeps others waiting behind a stuck one.",
+      "def": "Default: 300 seconds (5 minutes).",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "local picture",
+        "timeout",
+        "time limit",
+        "seconds",
+        "slow",
+        "model loading",
+        "image edit"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageLocalTimeoutSec",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageLocalTimeoutSec"
+        }
+      ],
+      "facts": "default 300, whole seconds 30 to 3600 (lib/settings-apply.js NUMBER_KEYS); read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1102",
+      "kind": "setting",
+      "name": "Local picture model for members",
+      "labels": [
+        "imageLocalMembers"
+      ],
+      "what": "Lets the agents of other people on this Maestro (members) use the picture model on this computer.",
+      "when": "Turn it on if members should edit photos without paid services.",
+      "risk": "Members' pictures then wait in the same line as yours; one picture is made at a time.",
+      "def": "Default: off.",
+      "restart": false,
+      "danger": "dangerous",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "local picture",
+        "members",
+        "share",
+        "image edit",
+        "photo",
+        "on this computer",
+        "access"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageLocalMembers",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageLocalMembers"
+        }
+      ],
+      "facts": "off unless true; owner-only on the screen, an agent never sets it (access); read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1103",
+      "kind": "setting",
+      "name": "Picture service for editing a photo",
+      "labels": [
+        "imageEditProvider"
+      ],
+      "what": "Which service edits a photo when an agent does not choose one: the same as Picture service, Google, OpenAI, or the picture model on this computer.",
+      "when": "Choose the picture model on this computer to keep photos on this computer by default.",
+      "risk": "If the chosen service is not set up, editing fails with a plain message.",
+      "def": "Default: the same as Picture service.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "edit photo",
+        "image edit",
+        "picture",
+        "photo",
+        "google",
+        "openai",
+        "local",
+        "on this computer"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageEditProvider",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageEditProvider"
+        }
+      ],
+      "facts": "google, openai or local; unset means the Picture service setting (OPT-0961); an agent's own choice wins; read per picture, no restart; lib/image-gen.js (provider local)."
     }
   ]
 }

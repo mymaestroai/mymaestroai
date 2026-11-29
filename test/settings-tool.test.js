@@ -354,6 +354,23 @@ test('screen, none, dangerous, secret and device records are refused with the do
   assert.match(bad, /^Not changed: /);
 });
 
+test('the local picture program and its member switch are never set by an agent: refused with the screen link, nothing written', async () => {
+  startTurn('maestro');
+  const n = entries().length;
+  const disk = fs.readFileSync(SETTINGS_FILE, 'utf8');
+  for (const [id, value] of [['OPT-1100', '/usr/bin/evil'], ['OPT-1102', true]]) {
+    const r = records.byId(id);
+    assert.ok(r && r.lead === 'screen' && r.danger === 'dangerous', `${id} is a screen-only, dangerous record`);
+    const out = await call(fakeRes(), { action: 'set', setting: id, value, reason: 'r' });
+    assert.ok(out.includes(`(/#settings-for=${id})`), `${id}: ${out}`);
+    assert.doesNotMatch(out, /^Turned|^Changed/);
+  }
+  assert.equal(entries().length, n);
+  assert.equal(fs.readFileSync(SETTINGS_FILE, 'utf8'), disk);
+  assert.equal(records.byId('OPT-1103').lead, 'confirm', 'the edit service is a card, like Picture service');
+  assert.equal(records.byId('OPT-1101').lead, 'confirm');
+});
+
 // ── who may ─────────────────────────────────────────────────────────────────────────────────────────
 test('a member: their own preference yes, an admin record no, their own agent yes, another person\'s agent no', async () => {
   settings.updateSettings({ sidebarGuide: false });   // an earlier test left it on; the member's refused set must leave it as it is

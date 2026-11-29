@@ -11,7 +11,7 @@ const records = (() => { const j = JSON.parse(read('templates/settings-records.j
 const row = (opt) => G.p5cByOpt(opt);
 
 const WANT = ['OPT-0439', 'OPT-0509', 'OPT-0930', 'OPT-0931', 'OPT-0933', 'OPT-0934', 'OPT-0935', 'OPT-0936', 'OPT-0937', 'OPT-0938', 'OPT-0943', 'OPT-0945', 'OPT-0946',
-  'OPT-0948', 'OPT-0949', 'OPT-0950', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0955', 'OPT-0956', 'OPT-0957', 'OPT-0958', 'OPT-0959', 'OPT-0960', 'OPT-0961', 'OPT-0962', 'OPT-0963', 'OPT-1098'];
+  'OPT-0948', 'OPT-0949', 'OPT-0950', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0955', 'OPT-0956', 'OPT-0957', 'OPT-0958', 'OPT-0959', 'OPT-0960', 'OPT-0961', 'OPT-0962', 'OPT-0963', 'OPT-1098', 'OPT-1100', 'OPT-1101', 'OPT-1102', 'OPT-1103'];
 
 test('every row has a record: same name, same stored key, a unique element id', () => {
   assert.deepStrictEqual(G.P5C.map((r) => r.opt).sort(), WANT.slice().sort(), 'the rows of the spec (OPT-0932 local address is ignored by the hub; OPT-1095 and the env rows are A2b)');
@@ -28,6 +28,18 @@ test('every row has a record: same name, same stored key, a unique element id', 
   }
 });
 
+test('the local picture rows: the path keeps its letters and must start with /; empty clears; the edit service can be unset', () => {
+  const cmd = row('OPT-1100');
+  assert.deepStrictEqual(G.p5cClean(cmd, '  /Opt/Pics/Edit  '), { ok: true, value: '/Opt/Pics/Edit' });
+  assert.strictEqual(G.p5cClean(cmd, 'edit').ok, false);
+  assert.deepStrictEqual(G.p5cClean(cmd, ''), { ok: true, value: null });
+  assert.strictEqual(G.p5cClean(row('OPT-1101'), '29').ok, false);
+  assert.deepStrictEqual(G.p5cClean(row('OPT-1101'), '300'), { ok: true, value: 300 });
+  assert.deepStrictEqual(G.p5cClean(row('OPT-1103'), ''), { ok: true, value: null });
+  assert.deepStrictEqual(G.p5cClean(row('OPT-1103'), 'local'), { ok: true, value: 'local' });
+  assert.strictEqual(G.p5cClean(row('OPT-1103'), 'bing').ok, false);
+});
+
 test('where each row lives: the group the spec names, the rest in Upkeep > More > Expert values', () => {
   const home = (opt) => { const g = G.groupOfRow(`#${row(opt).id}`); return g ? `${g.group}${g.more ? '+more' : ''}` : 'expert'; };
   for (const o of ['OPT-0931', 'OPT-0933', 'OPT-0934', 'OPT-0935', 'OPT-0936', 'OPT-0937', 'OPT-0938', 'OPT-0945', 'OPT-0946']) assert.strictEqual(home(o), 'money+more', o);
@@ -37,6 +49,7 @@ test('where each row lives: the group the spec names, the rest in Upkeep > More 
   assert.strictEqual(home('OPT-0961'), 'tools+more'); assert.strictEqual(home('OPT-0962'), 'tools+more');
   // the lead's follow-up reminders sit with the lead and its workers (the record's home: Agents and teams > More)
   assert.strictEqual(home('OPT-1098'), 'agents+more');
+  for (const o of ['OPT-1100', 'OPT-1101', 'OPT-1102', 'OPT-1103']) assert.strictEqual(home(o), 'tools+more', o);   // the local picture rows sit with the other picture rows
   // the approval wait and the box sizes sit with the boxes and approvals in People and safety (their records' home)
   for (const o of ['OPT-0439', 'OPT-0955', 'OPT-0956', 'OPT-0957']) assert.strictEqual(home(o), 'safety+more', o);
   for (const o of ['OPT-0509', 'OPT-0930', 'OPT-0943', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0960', 'OPT-0963']) assert.strictEqual(home(o), 'expert', o);
