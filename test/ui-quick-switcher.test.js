@@ -292,7 +292,8 @@ function page({ agents = [A('aide', 'Aide'), A('researcher', 'Researcher'), A('r
     requestAnimationFrame: (f) => { c.frames.push(f); return c.frames.length; }, flush: () => { const f = c.frames.splice(0); f.forEach(x => x()); },
     ownerView: () => 'mine', agentOwnerCache: new Map(), CYBER_MODELS: new Set(['x']), applyStatusSnapshot() {}, renderAgents() {},
   };
-  vm.runInNewContext('let qsList = [], qsSel = 0, qsLastQ = null, qsWaiting = new Set(); const QS_MAC = true; let simpleLookOff = null, simpleThemeSaving = false; let rsnFullFor = null, rsnFullReturn = null, toolsFullFor = null, toolsFullReturn = null;\n'
+  vm.runInNewContext('let qsList = [], qsSel = 0, qsLastQ = null, qsWaiting = new Set(); const QS_MAC = true; let simpleLookOff = null, simpleThemeSaving = false; let rsnFullFor = null, rsnFullReturn = null, toolsFullFor = null, toolsFullReturn = null;\n' +
+    'function narratePaintAt() {} function narratePaint() {} function narrateFeed() {}   // Narrate: not under test here\n'
     + ['qsRecentStore', 'qsRecent', 'qsNoteOpened', 'qsRecentKeys', 'qsForgetRecents', 'qsScore', 'qsRank', 'qsUnread', 'qsBlocked', 'closeQuickSwitcher',
       'openQuickSwitcher', 'renderQuickSwitcher', 'qsPaintSel', 'qsKey', 'qsOpen', 'qsShortcut',
       'simpleCloseSettings', 'openSimpleSettings', 'openReasoningFull', 'paintReasoningFull', 'closeReasoningFull', 'openToolsFull', 'closeToolsFull', 'loadAgents'].map(fn).join('')
