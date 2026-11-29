@@ -2850,6 +2850,26 @@
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
       overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
     }
+    // The sidebar's Tasks link carries the Tasks panel's own numbers ("Tasks: 2 waiting for you · 5 working →"), read from the same /api/tasks answer:
+    // while the panel is open it gets each answer from the panel (TasksView.onData); otherwise a fetch now, on tasks_changed (after a moment) and every minute.
+    let tasksLinkTimer = null;
+    async function paintTasksLink(data) {
+      const b = document.getElementById('agents-tasks');
+      if (!b || typeof TasksView === 'undefined') return;
+      if (!data || typeof data !== 'object' || typeof data.type === 'string') data = await TasksView.load();
+      if (!data) return;
+      b.textContent = TasksView.linkWords(data);
+      b.classList.add('counted');
+    }
+    function tasksLinkSoon() {
+      if (tasksLinkTimer || typeof TasksView === 'undefined' || (TasksView._state && TasksView._state.box)) return;   // the open panel already feeds the link
+      tasksLinkTimer = setTimeout(() => { tasksLinkTimer = null; paintTasksLink(); }, 1200);
+    }
+    if (typeof TasksView !== 'undefined') {
+      TasksView.onData(paintTasksLink);
+      setTimeout(paintTasksLink, 2500);
+      setInterval(() => { if (!document.hidden && !(TasksView._state && TasksView._state.box)) paintTasksLink(); }, 60000);
+    }
     async function openSchedulePanel(flash) {
       const dock = { dock: true, title: '📅 Task scheduler' };
       let data, agents = [];
@@ -14300,7 +14320,7 @@
       source.addEventListener('provider_ramp', e => { const ev = parse(e); if (ev) upsertPacing(ev, 'ramping'); });
       source.addEventListener('provider_recovered', e => { const ev = parse(e); if (ev && ev.provider) clearPacing(ev.provider); });
       source.addEventListener('background', e => { const ev = parse(e); if (ev) onHubBackground(ev); });
-      source.addEventListener('tasks_changed', e => { parse(e); if (typeof TasksView !== 'undefined') TasksView.onChanged(); });   // the Tasks panel looks again (about a second later)
+      source.addEventListener('tasks_changed', e => { parse(e); if (typeof TasksView !== 'undefined') TasksView.onChanged(); tasksLinkSoon(); });   // the Tasks panel looks again (about a second later); the sidebar link too
       source.addEventListener('turn_start', e => { const ev = parse(e); if (ev) onHubTurnStart(ev).catch(err => console.error('[hub-events]', err)); });
       source.addEventListener('turn_delta', e => { const ev = parse(e); if (ev) onHubTurnDelta(ev); });
       source.addEventListener('turn_activity', e => { const ev = parse(e); if (ev) { try { if (ev.agent && chatViewStepsOn(agentSteps[ev.agent] ||= chatViewStepsNew(), ev.turnId, ev.item)) turnStepRepaint(ev.agent); } catch {} onHubTurnActivity(ev); if (ev.item && ev.item.kind === 'worker') scheduleWorkerStatusPoll(); } });

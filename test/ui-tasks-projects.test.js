@@ -192,10 +192,10 @@ test('"Work behind this (N)" is folded with its counts; unfolded: working first,
   const u = T.render(view([p]), { open: { big: true, 'work:big': true } });
   assert.deepEqual([...u.matchAll(/<li class="tv-kid" data-key="w:([^"]+)"/g)].map((m) => m[1]), ['k-work', 'k-q', 'k-done', 'k-old'], 'working, queued, then finished newest first');
   const t = text(u);
-  assert.match(t, /Helper Task ⏳ Working Keep a draft · Writing the check · updated 4 min ago/);
+  assert.match(t, /Helper Task ⏳ Working Keep a draft Writing the check updated 4 min ago/);
   assert.match(t, /Second helper Research ◷ Queued Find the scanner/);
-  assert.match(t, /Fix unreadable answers · both reviews accepted · resumed once · finished 6:50 AM/);
-  assert.match(t, /Older · resumed 3 times · finished 5:00 AM/);
+  assert.match(t, /Fix unreadable answers both reviews accepted picked up again after a break · finished 6:50 AM/);
+  assert.match(t, /Older picked up again 3 times · finished 5:00 AM/);
   assert.equal((u.match(/data-key="w:k-done"/g) || []).length, 1, 'a resumed hand-off is one item');
   // more than five: "Show N more (all done)"
   const seven = proj({ id: 'seven', work: [item({ id: 's0' }), ...Array.from({ length: 6 }, (_, i) => item({ id: 's' + (i + 1), state: 'done', endedAt: at(6, i) }))] });
@@ -213,7 +213,7 @@ test('Housekeeping: folded, one sentence, four items then "Show N more"; only wh
   const h = sectionOf(T.render(view([proj()], hk), { open: { 'sec:housekeeping': true } }), 'housekeeping');
   assert.match(text(h), /Upkeep your agents run by themselves\. Not part of anything you asked for\./);
   assert.equal((h.match(/<li class="tv-it"/g) || []).length, 4);
-  assert.match(text(h), /Full test run 0 ✓ Done \u{1F3BC} Lead · Background job · finished 6:24 AM/u);
+  assert.match(text(h), /Full test run 0 ✓ Done \u{1F3BC} Lead · Background job finished 6:24 AM/u);
   assert.match(h, /data-tv-more="hk">Show 2 more<\/button>/);
   assert.match(text(T.render(view([], hk))), /Nothing is being worked on right now\..*Housekeeping \(6\)/, 'housekeeping alone: the empty sentences, then the section');
 });
@@ -358,7 +358,7 @@ test('one WORDS table and the small functions the brief names; no variation sele
   assert.match(h, /&lt;b&gt;/, 'the icon is escaped too (the row\'s own <b> is the label)');
   assert.doesNotThrow(() => T.render({ ok: true, v: 3, projects: [{}, null, 7, { state: 'failed', link: {} }, { work: [null, {}], helping: 'x', eta: {}, person: {} }], housekeeping: [{}, null] },
     { open: { 'sec:housekeeping': true, undefined: true } }));
-  assert.match(text(T.render({ ok: true, now: NOW, projects: [{ id: 'q' }] })), /Another agent/, 'no lead: a neutral word');
+  assert.match(text(T.render({ ok: true, v: 3, now: NOW, projects: [{ id: 'q' }] })), /Another agent/, 'no lead: a neutral word');
   assert.doesNotMatch(text(T.render(fixture(), { open: { a1: true, 'work:a1': true, 'sec:housekeeping': true, 'sec:earlier': true } })), /\bhub\b/i);
 });
 

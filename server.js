@@ -2904,11 +2904,31 @@ async function handleHttpRequest(req, res) {
         const tvAgents = await getAgents();
         const tvAdmin = !!req.hubService || access.isAdmin(req.hubUser);
         const tvKey = hubAuth.hasUsers() ? (req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : '') : 'owner';
+        const tvOwner = !!req.hubUser && !req.hubService && hubAuth.isOwner(req.hubUser);
         const tasksLib = require('./lib/tasks-view');
         const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(req.hubUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
         // version 3 (projects; contract-v3.md): the work grouped into the projects people asked for, plus housekeeping (admins only)
-        return jsonResponse(res, 200, tasksLib.buildProjects({ viewer: { key: tvKey, isAdmin: tvAdmin }, deps }));
+        return jsonResponse(res, 200, tasksLib.buildProjects({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps }));
       } catch (e) { return jsonResponse(res, 500, { error: 'could not list tasks' }); }
+    }
+    // Stop what is open in one project (lib/tasks-view stopProject): signed in; the project is worked out again for this viewer, an
+    // admin may stop any, a member their own; each open piece stops through its own existing cancel path. { id } -> { ok, stopped, failed }.
+    if (pathname === '/api/tasks/stop' && req.method === 'POST') {
+      if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+      let body = {};
+      try { body = JSON.parse(await readBody(req) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
+      const tvAdmin = !!req.hubService || access.isAdmin(req.hubUser);
+      if (!tvAdmin && !req.hubUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+      try {
+        const tvAgents = await getAgents();
+        const tvKey = hubAuth.hasUsers() ? (req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : '') : 'owner';
+        const tvOwner = !!req.hubUser && !req.hubService && hubAuth.isOwner(req.hubUser);
+        const tasksLib = require('./lib/tasks-view');
+        const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(req.hubUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+        const out = tasksLib.stopProject({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps, id: typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '' });
+        if (out.status === 200) tasksLib.poke('stop');
+        return jsonResponse(res, out.status, out.body);
+      } catch (e) { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
     }
 
     // Background work of one agent (lib/background-work): hand-offs it gave, its jobs (named for admins only), its temporary

@@ -1,0 +1,250 @@
+'use strict';
+// Tasks view follow-ups, the server part: a work item's own title, who asked (the owner account), Stop (the stop/stoppable fields and
+// stopProject, the logic behind POST /api/tasks/stop), and the fallback title (briefSentence). lib/ comes from a throwaway install.
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('tasks-followups-');
+const L = (p) => require(path.join(ISO.lib, p));
+fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify([
+  { name: 'lead', display: 'Lead', category: 'primary', lead: true, model: 'claude-sdk/claude-opus-5-5' },
+  { name: 'helper', display: 'Helper', category: 'worker', model: 'claude-sdk/claude-sonnet-5-5' },
+]));
+fs.mkdirSync(path.join(ISO.data, 'conversations'), { recursive: true });
+const tv = L('tasks-view');
+after(() => { try { fs.rmSync(ISO.root, { recursive: true, force: true }); } catch { /* left for the OS */ } });
+
+const NOW = Date.parse('2026-11-29T15:00:00Z');
+const MIN = 60000;
+const HOUR = 3600000;
+const PJ = 'pj-0000aaaa';
+const PJ2 = 'pj-0000bbbb';
+
+function deps(over = {}) {
+  return {
+    handOffs: () => [], jobs: () => [], workers: () => [], scheduled: () => [], research: () => [], turns: () => [],
+    consults: () => [], consultQueue: () => [], questions: () => [], toolConfirms: () => [], approvals: () => [], ownerWaiters: () => [],
+    activity: () => new Map(), projects: () => [], turnProject: () => null,
+    display: (n) => ({ lead: 'Lead', helper: 'Helper' }[n] || n), icon: () => null,
+    canAccessAgent: () => true, isAdmin: true, now: () => NOW,
+    readStatus: () => null, zoneFor: () => 'UTC', personName: (k) => ({ sam: 'Sam', owner: 'Owner Person' }[k] || null),
+    ...over,
+  };
+}
+const OWNER_ACCOUNT = { key: 'acc-owner', isAdmin: true, isOwner: true };
+const OTHER_ADMIN = { key: 'acc-other', isAdmin: true, isOwner: false };
+const SAM = { key: 'sam', isAdmin: false };
+const OTHER_MEMBER = { key: 'patient-a', isAdmin: false };
+const member = (over = {}) => deps({ isAdmin: false, ...over });
+const ho = (id, o = {}) => ({ id, caller: 'lead', target: 'helper', topic: `topic ${id}`, folder: `/f/${id}`, state: 'running', createdAt: NOW - HOUR, startedAt: NOW - HOUR, endedAt: null, ...o });
+const jb = (id, o = {}) => ({ id, name: `job ${id}`, owner: 'helper', status: 'running', startedAt: new Date(NOW - 10 * MIN).toISOString(), endedAt: null, handOff: null, exitCode: null, note: null, ...o });
+const proj = (id, o = {}) => ({ id, title: `Project ${id}`, summary: `What ${id} is.`, person: { key: 'sam', words: 'please do it', at: NOW - 2 * HOUR, ref: null }, lead: 'lead', createdAt: NOW - 2 * HOUR, updatedAt: NOW - HOUR, state: null, decision: null, result: null, eta: null, ...o });
+const build = (viewer, d) => tv.buildProjects({ viewer, deps: d });
+const P = (r, id) => r.projects.find((p) => p.id === id);
+const OP = (key, name) => ({ key, name, text: 'make it', at: NOW - 2 * HOUR });
+
+// ---- work item title ---------------------------------------------------------------------------------------------------------
+test('a work item keeps its own title: the project title in front of it is dropped', () => {
+  const r = build(OWNER_ACCOUNT, deps({
+    projects: () => [proj(PJ, { title: 'Tasks view' })],
+    handOffs: () => [ho('ho-00000001', { project: PJ, topic: 'Tasks view: build the projects page', originPerson: OP('sam', 'Sam') })],
+    jobs: () => [jb('j1', { project: PJ, name: 'Tasks view - run the checks' })],
+  }));
+  const p = P(r, PJ);
+  assert.equal(p.title, 'Tasks view');
+  assert.equal(p.work.find((w) => w.id === 'ho-00000001').title, 'Build the projects page');
+  assert.equal(p.work.find((w) => w.id === 'j1').title, 'Run the checks');
+});
+
+test('a title that is only the project title, or does not start with it, stays as it is', () => {
+  const r = build(OWNER_ACCOUNT, deps({
+    projects: () => [proj(PJ, { title: 'Tasks view' })],
+    handOffs: () => [ho('ho-00000001', { project: PJ, topic: 'Tasks view', originPerson: OP('sam', 'Sam') }), ho('ho-00000002', { project: PJ, topic: 'Check the sidebar', originPerson: OP('sam', 'Sam') })],
+  }));
+  const p = P(r, PJ);
+  assert.equal(p.work.find((w) => w.id === 'ho-00000001').title, 'Tasks view');
+  assert.equal(p.work.find((w) => w.id === 'ho-00000002').title, 'Check the sidebar');
+});
+
+// ---- who asked: the owner account --------------------------------------------------------------------------------------------
+const ownerRecord = () => deps({
+  projects: () => [proj(PJ, { person: { key: 'owner', words: 'do it', at: NOW - HOUR, ref: null } })],
+  handOffs: () => [ho('ho-00000001', { project: PJ, originPerson: OP('owner', null) })],
+});
+
+test('a record made on an owner turn (key owner) is own for the owner account', () => {
+  const p = P(build(OWNER_ACCOUNT, ownerRecord()), PJ);
+  assert.equal(p.person.own, true);
+});
+
+test('another admin sees the owner-keyed record with the owner\'s name, not own', () => {
+  const p = P(build(OTHER_ADMIN, ownerRecord()), PJ);
+  assert.equal(p.person.own, false);
+  assert.equal(p.person.name, 'Owner Person');
+});
+
+test('a viewer with no accounts (key owner) is still own', () => {
+  const p = P(build({ key: 'owner', isAdmin: true }, ownerRecord()), PJ);
+  assert.equal(p.person.own, true);
+});
+
+test('the owner account sees its own owner-keyed project as a member would (visibility key matches owner records)', () => {
+  const d = deps({ isAdmin: false, projects: () => [proj(PJ, { person: { key: 'owner', words: 'x', at: NOW - HOUR, ref: null } })], handOffs: () => [ho('ho-00000001', { project: PJ, originPerson: OP('owner', null) })] });
+  assert.ok(P(build({ key: 'acc-owner', isAdmin: false, isOwner: true }, d), PJ));
+  assert.equal(P(build({ key: 'acc-other', isAdmin: false, isOwner: false }, d), PJ), undefined);
+});
+
+test('members: own project shown with own true, another person\'s project never shown', () => {
+  const d = member({
+    projects: () => [proj(PJ), proj(PJ2, { person: { key: 'patient-a', words: 'mine', at: NOW - HOUR, ref: null } })],
+    handOffs: () => [ho('ho-00000001', { project: PJ, originPerson: OP('sam', 'Sam') }), ho('ho-00000002', { project: PJ2, originPerson: OP('patient-a', 'A') })],
+  });
+  const r = build(SAM, d);
+  assert.equal(r.projects.length, 1);
+  assert.equal(r.projects[0].id, PJ);
+  assert.equal(r.projects[0].person.own, true);
+});
+
+// ---- stop --------------------------------------------------------------------------------------------------------------------
+const openProject = (over = {}) => deps({
+  projects: () => [proj(PJ)],
+  handOffs: () => [ho('ho-00000001', { project: PJ, originPerson: OP('sam', 'Sam') })],
+  jobs: () => [jb('j1', { project: PJ })],
+  ...over,
+});
+
+test('stop: an admin may stop any project; the fields say what stops and how many pieces', () => {
+  const r = build(OTHER_ADMIN, openProject());
+  const p = P(r, PJ);
+  assert.deepEqual(p.stop, { can: true, what: 'This stops 1 task and 1 background job that are still going.', n: 2 });
+  assert.ok(p.work.every((w) => w.stoppable === true));
+});
+
+test('stop: a member may stop their own project', () => {
+  const p = P(build(SAM, member({
+    projects: () => [proj(PJ)],
+    handOffs: () => [ho('ho-00000001', { project: PJ, originPerson: OP('sam', 'Sam') })],
+  })), PJ);
+  assert.equal(p.stop.can, true);
+  assert.equal(p.stop.n, 1);
+});
+
+test('stop: nothing open means no stop field', () => {
+  const p = P(build(OTHER_ADMIN, deps({
+    projects: () => [proj(PJ)],
+    handOffs: () => [ho('ho-00000001', { project: PJ, state: 'done', endedAt: NOW - MIN, result: 'Done it.', originPerson: OP('sam', 'Sam') })],
+  })), PJ);
+  assert.equal(p.stop, undefined);
+  assert.equal(p.work[0].stoppable, undefined);
+});
+
+test('stop: a temporary helper open means can false with a plain why, and the helper is not stoppable', () => {
+  const p = P(build(OTHER_ADMIN, openProject({ workers: () => [{ id: 'w-1', parent: 'lead', label: 'Helper call', createdAt: NOW - MIN, project: PJ }] })), PJ);
+  assert.equal(p.stop.can, false);
+  assert.match(p.stop.why, /helper/i);
+  assert.equal(p.stop.what, undefined);
+  assert.equal(p.work.find((w) => w.id === 'w-1').stoppable, false);
+  assert.equal(p.work.find((w) => w.id === 'ho-00000001').stoppable, true);
+});
+
+test('stop: a consultation in progress means can false with a why', () => {
+  const p = P(build(OTHER_ADMIN, openProject({ consults: () => [{ agent: 'helper', turnId: 't1', text: 'asks', startedAt: NOW - MIN, from: 'lead' }], turnProject: (a) => (a === 'helper' ? PJ : null) })), PJ);
+  assert.equal(p.stop.can, false);
+  assert.match(p.stop.why, /consultation/i);
+});
+
+test('stop: a research run still researching, and a scheduled run not yet fired, can be stopped; one being delivered cannot', () => {
+  const research = (state) => () => [{ id: 'dr-00000001', agent: 'lead', question: 'what fits', state, startedAt: NOW - 20 * MIN, project: PJ }];
+  const sched = () => [{ id: 's1', agent: 'lead', label: 'check', status: 'active', nextRunAt: NOW + HOUR, project: PJ }];
+  const ok = P(build(OTHER_ADMIN, deps({ projects: () => [proj(PJ)], research: research('running'), scheduled: sched })), PJ);
+  assert.equal(ok.stop.can, true);
+  assert.equal(ok.stop.n, 2);
+  const no = P(build(OTHER_ADMIN, deps({ projects: () => [proj(PJ)], research: research('delivering') })), PJ);
+  assert.equal(no.stop.can, false);
+});
+
+function stubs() {
+  const calls = [];
+  return { calls, over: {
+    stopHandOff: (a) => { calls.push(['hand_off', a]); },
+    stopJob: (id) => { calls.push(['job', id]); },
+    stopResearch: (id, o) => { calls.push(['research', id, o]); return { ok: true }; },
+    stopScheduled: (id) => { calls.push(['scheduled', id]); },
+  } };
+}
+const fullProject = (over = {}) => ({
+  projects: () => [proj(PJ)],
+  handOffs: () => [ho('ho-00000001', { project: PJ, originPerson: OP('sam', 'Sam') })],
+  jobs: () => [jb('j1', { project: PJ })],
+  research: () => [{ id: 'dr-00000001', agent: 'lead', question: 'what fits', state: 'running', startedAt: NOW - 20 * MIN, project: PJ }],
+  scheduled: () => [{ id: 's1', agent: 'lead', label: 'check', status: 'active', nextRunAt: NOW + HOUR, project: PJ }],
+  ...over,
+});
+
+test('stop route logic: every open piece stops through its own cancel path, then ok', () => {
+  const s = stubs();
+  const out = tv.stopProject({ viewer: OTHER_ADMIN, deps: deps({ ...fullProject(), ...s.over }), id: PJ });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.ok, true);
+  assert.deepEqual(out.body.failed, []);
+  assert.deepEqual(out.body.stopped.map((x) => x.kind).sort(), ['hand_off', 'job', 'research', 'scheduled']);
+  assert.deepEqual(s.calls.find((c) => c[0] === 'hand_off')[1], { caller: 'lead', id: 'ho-00000001' });
+  assert.deepEqual(s.calls.find((c) => c[0] === 'research').slice(1), ['dr-00000001', { by: 'person' }]);
+  assert.deepEqual(s.calls.find((c) => c[0] === 'job'), ['job', 'j1']);
+  assert.deepEqual(s.calls.find((c) => c[0] === 'scheduled'), ['scheduled', 's1']);
+});
+
+test('stop route logic: a piece that fails is listed with its words, the others still stop', () => {
+  const s = stubs();
+  s.over.stopJob = () => { throw new Error('no job with id "j1"'); };
+  const out = tv.stopProject({ viewer: OTHER_ADMIN, deps: deps({ ...fullProject(), ...s.over }), id: PJ });
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.failed, [{ id: 'j1', kind: 'job', why: 'no job with id "j1"' }]);
+  assert.equal(out.body.stopped.length, 3);
+});
+
+test('stop route logic: a member stops their own project but is refused (403) on another person\'s', () => {
+  const s = stubs();
+  const d = member({ ...fullProject(), ...s.over });
+  const own = tv.stopProject({ viewer: SAM, deps: d, id: PJ });
+  assert.equal(own.status, 200);
+  const before = s.calls.length;
+  const other = tv.stopProject({ viewer: OTHER_MEMBER, deps: d, id: PJ });
+  assert.equal(other.status, 403);
+  assert.ok(other.body.error);
+  assert.equal(s.calls.length, before);   // nothing was stopped
+});
+
+test('stop route logic: 409 with the why when a helper is open (nothing stops); 409 when nothing is open; 404 for an admin and an unknown id', () => {
+  const s = stubs();
+  const withHelper = deps({ ...fullProject({ workers: () => [{ id: 'w-1', parent: 'lead', label: 'x', createdAt: NOW - MIN, project: PJ }] }), ...s.over });
+  const a = tv.stopProject({ viewer: OTHER_ADMIN, deps: withHelper, id: PJ });
+  assert.equal(a.status, 409);
+  assert.match(a.body.error, /helper/i);
+  assert.equal(s.calls.length, 0);
+  const idle = deps({ projects: () => [proj(PJ)], handOffs: () => [ho('ho-00000001', { project: PJ, state: 'done', endedAt: NOW - MIN, result: 'Done.', originPerson: OP('sam', 'Sam') })], ...s.over });
+  assert.equal(tv.stopProject({ viewer: OTHER_ADMIN, deps: idle, id: PJ }).status, 409);
+  assert.equal(tv.stopProject({ viewer: OTHER_ADMIN, deps: idle, id: 'pj-ffffffff' }).status, 404);
+});
+
+// ---- fallback title ----------------------------------------------------------------------------------------------------------
+const brief = (text) => tv.briefSentence({ brief: text });
+
+test('briefSentence: FOR THE OWNER (plain): gives the sentence after the label, in any case and with bold', () => {
+  assert.equal(brief('From Maestro: setup\n\nFOR THE OWNER (plain): Build the sign-in page.\nMore detail.'), 'Build the sign-in page.');
+  assert.equal(brief('Intro line.\n**For the owner (plain):** Fix the sidebar counts.'), 'Fix the sidebar counts.');
+  assert.equal(brief('for the owner: Tidy the menu'), 'Tidy the menu.');
+  assert.equal(brief('FOR THE OWNER (plain):\nWrite the summary.'), 'Write the summary.');
+});
+
+test('briefSentence: skips From Maestro / From agent / From <Name>, lines, paths, ids and hashes', () => {
+  assert.equal(brief('From Maestro (the hub): you were asked.\nFrom agent lead: hi.\nFrom Sam, a note.\nCheck the colours.'), 'Check the colours.');
+  assert.equal(brief('Work in /tmp/x/y first.\nCheck the colours.'), 'Check the colours.');
+  assert.equal(brief('Continue ho-0a1b2c3d now.\nCheck the colours.'), 'Check the colours.');
+  assert.equal(brief('Job 1a2b3c4d is slow.\nCheck the colours.'), 'Check the colours.');
+  assert.equal(brief('Revert to 9fceb02d7a1 please.\nCheck the colours.'), 'Check the colours.');
+  assert.equal(brief('From Maestro: only this.'), null);
+});

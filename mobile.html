@@ -225,6 +225,7 @@
     /* after the chips, only while one of them shows: opens the Tasks screen (the chips keep their own taps) */
     #chip-tasks { display: none; margin: 8px 14px 0; padding: 0 12px; min-height: 44px; box-sizing: border-box; border: 0; border-radius: 16px; background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; text-decoration: underline; }
     #working-chip.on ~ #chip-tasks, #bg-chip.on ~ #chip-tasks { display: block; }
+    #chip-tasks.counted { display: block; }   /* once the Tasks numbers are known ("Tasks: 2 waiting for you · 5 working →") the link always shows */
     /* the ring: free with work in the background. Hollow, var(--bg-work-ring), 7px + 2px line = 11px, no fill, no pulse; busy and question win */
     .dot.bg-work:not(.busy):not(.question) { width: 7px; height: 7px; border: 2px solid var(--bg-work-ring); border-radius: 50%; background: transparent; animation: none; box-sizing: content-box; }
     .agent-bg-line { font-size: 11px; color: var(--bg-work-ring); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -1532,6 +1533,8 @@ html.mm-simple #simple-top .st-mark { margin-inline-end: 2px; }
 }
 /* The Tasks button always shows its word (measured: mark 34 + switch 89 + Tasks about 88 + avatar 44 + 3 gaps 18 + padding 24 = about 297px, room at 320px). With the theme button's words (121px) row 1 would be about 418px, too tight under 431px, so up to 430px the theme button is not in the bar; the same three choices stay in the settings sheet (Appearance). */
 @media (max-width: 430px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
+/* The Tasks screen has its own bar and is about every agent, not the chat's agent: while it shows, the 'Talking to' pill is not drawn, so nothing sits over or above its first row (row 1 of the top bar stays) */
+html.mm-simple.on-tasks #simple-top .st-pill { display: none; }
 
 /* Agent list screen (only reached when there is no chat to open) */
 html.mm-simple #screen-agents .view-switch { display: none; }

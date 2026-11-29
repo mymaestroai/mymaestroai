@@ -65,12 +65,12 @@ test('v3 shape: projects and housekeeping; work with a project goes to it, the r
   assert.deepEqual(Object.keys(r), ['ok', 'v', 'now', 'dayStart', 'projects', 'housekeeping']);
   assert.equal(r.v, 3);
   const p = P(r, PJ);
-  assert.deepEqual(Object.keys(p), ['id', 'title', 'what', 'lead', 'helping', 'state', 'line', 'lineAt', 'eta', 'waitingSince', 'startedAt', 'endedAt', 'person', 'who', 'link', 'work']);
+  assert.deepEqual(Object.keys(p), ['id', 'title', 'what', 'lead', 'helping', 'state', 'line', 'lineAt', 'eta', 'waitingSince', 'startedAt', 'endedAt', 'person', 'who', 'link', 'work', 'stop']);   // 'stop': added by the Tasks follow-ups (a project with open work)
   assert.equal(p.title, `Project ${PJ}`);
   assert.equal(p.what, `What ${PJ} is.`);
   assert.deepEqual(p.lead, { name: 'lead', display: 'Lead', icon: 'L' });
   assert.deepEqual(p.work.map((w) => w.kind).sort(), ['Background job', 'Research', 'Review', 'Task']);
-  for (const w of p.work) assert.deepEqual(Object.keys(w), ['id', 'kind', 'agent', 'state', 'title', 'line', 'lineAt', 'endedAt', 'dueAt', 'resumed']);
+  for (const w of p.work) assert.deepEqual(Object.keys(w).filter((k) => k !== 'stoppable'), ['id', 'kind', 'agent', 'state', 'title', 'line', 'lineAt', 'endedAt', 'dueAt', 'resumed']);
   assert.deepEqual(r.housekeeping.map((w) => w.id), ['j-hk']);
   assert.equal(p.helping, 2, 'helper and studio, not the lead');
   assert.deepEqual(p.who, ['Lead', 'Helper', 'Studio']);
@@ -292,7 +292,7 @@ test('GET /api/tasks answers with buildProjects; realDeps has projects() and tur
   const v2 = tv.buildTasks({ viewer: ADMIN, deps: deps() });
   assert.deepEqual(Object.keys(v2), ['ok', 'v', 'now', 'dayStart', 'rows', 'comingUp']);
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  assert.match(server, /if \(pathname === '\/api\/tasks' && req\.method === 'GET'\) \{[\s\S]{0,1200}?tasksLib\.buildProjects\(\{ viewer: \{ key: tvKey, isAdmin: tvAdmin \}, deps \}\)/);
+  assert.match(server, /if \(pathname === '\/api\/tasks' && req\.method === 'GET'\) \{[\s\S]{0,1200}?tasksLib\.buildProjects\(\{ viewer: \{ key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner \}, deps \}\)/);
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'tasks-view.js'), 'utf8');
   assert.match(src, /projects: \(\) => require\('\.\/projects'\)\.getProjects\(\)\.list\(\),/);
   assert.match(src, /turnProject: \(agent\) => sdk\.turnProjectOf\(agent\),/);

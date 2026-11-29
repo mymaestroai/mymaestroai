@@ -3842,6 +3842,7 @@ function updateDots() {
 function show(name) {
   if (name !== 'chat' && typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp();   // leaving the chat view ends a hands-free call
   screen = name;
+  document.documentElement.classList.toggle('on-tasks', name === 'tasks');   // Simple: the 'Talking to' pill is hidden while the Tasks screen shows (CSS)
   if (typeof voiceHintSync === 'function') voiceHintSync();
   for (const s of ['agents', 'chat', 'activity', 'tasks']) {
     $(`screen-${s}`).classList.toggle('active', s === name);
@@ -16462,7 +16463,7 @@ function connectEvents() {
   on('provider_recovered', (ev) => { if (ev && ev.provider) clearPacing(ev.provider); });
   on('turn_start', onTurnStart);
   on('background', onBackgroundEvent);
-  on('tasks_changed', () => { if (typeof TasksView !== 'undefined') TasksView.onChanged(); });   // the Tasks screen looks again (about a second later)
+  on('tasks_changed', () => { if (typeof TasksView !== 'undefined') { TasksView.onChanged(); if (typeof window.tasksLinkSoon === 'function') window.tasksLinkSoon(); } });   // the Tasks screen looks again (about a second later)
   on('turn_delta', onTurnDelta);
   on('turn_reasoning', onTurnReasoning);
   on('turn_activity', onTurnActivity);
@@ -17596,6 +17597,26 @@ function wire() {
   $('push-banner-on').addEventListener('click', enablePush);
   $('push-banner-later').addEventListener('click', () => { saveJson(PUSH_PREF, 'later'); paintPush(); });
   $('chip-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
+  // the link carries the Tasks screen's own numbers ("Tasks: 2 waiting for you · 5 working →") from the same /api/tasks answer: a fetch now, on tasks_changed and every minute; the open screen feeds it too
+  let tasksLinkTimer = null;
+  const paintTasksLink = async (data) => {
+    const b = $('chip-tasks');
+    if (!b || typeof TasksView === 'undefined') return;
+    if (!data || typeof data !== 'object' || typeof data.type === 'string') data = await TasksView.load();
+    if (!data) return;
+    b.textContent = TasksView.linkWords(data);
+    b.classList.add('counted');
+  };
+  const tasksLinkSoon = () => {
+    if (tasksLinkTimer || typeof TasksView === 'undefined' || (TasksView._state && TasksView._state.box)) return;
+    tasksLinkTimer = setTimeout(() => { tasksLinkTimer = null; paintTasksLink(); }, 1200);
+  };
+  window.tasksLinkSoon = tasksLinkSoon;
+  if (typeof TasksView !== 'undefined') {
+    TasksView.onData(paintTasksLink);
+    setTimeout(paintTasksLink, 2500);
+    setInterval(() => { if (!document.hidden && !(TasksView._state && TasksView._state.box)) paintTasksLink(); }, 60000);
+  }
   $('working-chip').addEventListener('click', () => { workingFilter = !workingFilter; renderAgents(); });
   $('confirm-no').addEventListener('click', () => $('confirm').close());
   $('confirm-yes').addEventListener('click', clearSession);

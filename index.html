@@ -863,6 +863,8 @@
     #agents-tasks { display: none; margin: 4px 0 0 4px; padding: 2px 8px; min-height: 36px; box-sizing: border-box; border: 0; border-radius: var(--radius); font: inherit; font-size: 0.72rem; color: var(--text-dim); background: transparent; text-decoration: underline; cursor: pointer; vertical-align: top; }
     #agents-working.on + #agents-tasks, #agents-working.bg-on + #agents-tasks { display: inline-block; }
     #agents-tasks:hover { color: var(--text); }
+    /* once the Tasks numbers are known the link always shows, on its own line under the busy-agents chip: "Tasks: 2 waiting for you · 5 working →" (the panel's own summary words; the chip counts agents, not projects) */
+    #agents-working + #agents-tasks.counted { display: block; width: fit-content; margin: 4px 0 0; }
     #agents-working.filtering { background: var(--warning); color: var(--on-light-text); }
     #spend-today {
       display: none; margin: 4px 0 0 4px; padding: 2px 8px; border-radius: var(--radius);
@@ -3227,12 +3229,14 @@
        are --tasks-* in the html.mm-simple and html.mm-simple.mm-light blocks below; the dark ones are the module's defaults. */
     #tasks-panel.tv { padding: 4px 6px 24px; }
     html.mm-simple .tv { font-family: var(--font-simple); }
-    /* Docked, the chat area is narrower: the chat tabs shrink (name cut with an ellipsis) and the header controls wrap onto a second line if they still do not fit, so every header control stays whole inside the chat area. Scoped to the docked panel; nothing changes when it is closed. */
+    /* Docked, the chat area is narrower: the chat tabs shrink (name cut with an ellipsis) and the header controls wrap onto a second line if they still do not fit, so every header control stays whole inside the chat area. The tab list asks for 160 px before it shares the row (the controls wrap under it instead of squeezing it) and a tab's name keeps at least 5 characters, so a tab at 1280 px with the panel open shows its name cut with an ellipsis, never the icon alone. Scoped to the docked panel; nothing changes when it is closed. */
     @media (min-width: 900px) {
       html.tasks-docked .main-header-top { flex-wrap: wrap; column-gap: 12px; row-gap: 6px; min-width: 0; }
       html.tasks-docked .main-header-top .active-chats { min-width: 0; }
       html.tasks-docked .main-header-top .chat-tab { min-width: 0; max-width: 100%; }
       html.tasks-docked .main-header-top .chat-tab .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      html.tasks-docked .main-header-top .active-chats { flex: 1 1 160px; }
+      html.tasks-docked .main-header-top .chat-tab .name { flex: 1 1 auto; min-width: 5ch; }
       html.tasks-docked .main-header-top .header-controls { flex-wrap: wrap; row-gap: 6px; max-width: 100%; }
     }
     /* Files panel (docked, see openFilesPanel in app.js) */
@@ -3986,7 +3990,7 @@
         <h1>🟦 My Maestro AI</h1>
         <button type="button" id="hub-version" class="hub-version" hidden onclick="openAboutDialog()"></button>
         <p>Multi-agent chat · Multi-provider LLM</p>
-        <span id="agents-working" onclick="toggleBusyFilter()" title="Click to show only the agents that are working"></span><button type="button" id="agents-tasks" aria-label="Open Tasks: what your agents are working on" onclick="openTasksPanel()">Tasks &rarr;</button><span id="spend-today" onclick="openSettingsAt('st-spend-section')" title="Pay-per-use spend today (API keys and paid cloud voices); click for caps"></span><span id="credit-meter" onclick="openSettingsAt('st-spend-section')"></span><span id="update-chip" onclick="showUpdateCard()" title="An update is ready"></span><span id="plan-warn" onclick="openPlanSettings()"></span>
+        <span id="agents-working" onclick="toggleBusyFilter()" title="Agents busy right now (this counts agents, not the projects in Tasks). Click to show only the agents that are working"></span><button type="button" id="agents-tasks" aria-label="Open Tasks: what your agents are working on" onclick="openTasksPanel()">Tasks &rarr;</button><span id="spend-today" onclick="openSettingsAt('st-spend-section')" title="Pay-per-use spend today (API keys and paid cloud voices); click for caps"></span><span id="credit-meter" onclick="openSettingsAt('st-spend-section')"></span><span id="update-chip" onclick="showUpdateCard()" title="An update is ready"></span><span id="plan-warn" onclick="openPlanSettings()"></span>
       </div>
       <button class="sidebar-collapse-btn" onclick="collapseSidebar()" title="Collapse sidebar">◀</button>
     </div>
