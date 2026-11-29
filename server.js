@@ -193,15 +193,17 @@ process.on('unhandledRejection', (reason) => {
 // Graceful shutdown — flush in-flight responses so they survive restarts
 function gracefulShutdown(signal, code = 0) {
   console.log(`[shutdown] ${signal} received, flushing active responses...${code ? ` (exit ${code}: restart requested)` : ''}`);
-  // a running local picture program is stopped first, so the GPU is freed before anything slower; 3 s + 1 s because
+  // a running local picture program is told to stop first (SIGTERM, returns at once), so it winds down while the flush
+  // steps below run; just before the exit the hub waits for it, KILLs what is left, and waits again: 3 s + 1 s because
   // scripts/restart.sh force-stops the hub 5 s after its own stop signal (anything still alive is handled at the next start)
-  try { require('./lib/image-gen').stopLocalJobs({ killAfterMs: 3000, finalWaitMs: 1000, log: console.log }); } catch {}
+  try { require('./lib/image-gen').stopLocalJobs({ termOnly: true, log: console.log }); } catch {}
   try { flushActiveResponses(); } catch (e) { console.error('[shutdown] flush error:', e.message); }
   try { shutdownSkills(); } catch {}
   try { require('./lib/connectors').getConnectors().shutdown(); } catch {}
   try { stopTaskQueue(); } catch {}
   try { getCompaction().flush(); } catch {}   // context readings waiting to be written (lib/memory-health reads them)
   try { require('./lib/sdk-chat').flushFollowUps(); } catch {}   // a given follow-up reminder whose save failed is written before the exit
+  try { require('./lib/image-gen').stopLocalJobs({ killAfterMs: 3000, finalWaitMs: 1000, log: console.log }); } catch {}
   process.exit(code);
 }
 
@@ -4356,12 +4358,12 @@ try { fs.chmodSync(path.join(__dirname, 'data'), 0o700); } catch {}
 try { require('./lib/push').getPush().start(require('./lib/hub-events').events); } catch (e) { console.error('[push] not started:', e.message); }
 
 server.listen(PORT, HOST, () => {
-  // A local picture program an earlier run of this install left behind (proven by its job record) is stopped and its work folder removed.
-  try { require('./lib/image-gen').cleanupLocalLeftovers({ log: console.log }).then(s => { if (s && s.folders) console.log(`[image] start-up clean-up: ${s.folders} leftover picture folder(s) removed, ${s.stopped} program group(s) stopped, ${s.notOurs} not proven ours`); }).catch(() => {}); } catch {}
   // The conversation archive of earlier versions (one file for every agent) is split into one file per agent, once.
   // Only now: this process holds the port, so no older hub on it is still writing; and first, before any turn can
   // write (lib/transcript splitCombined; the old file is kept as transcript.db.pre-split).
   try { require('./lib/transcript').getTranscript().migrate(); } catch (e) { console.error('[transcript] split not run:', e.message); }
+  // A local picture program an earlier run of this install left behind (proven by its job record) is stopped and its work folder removed.
+  try { require('./lib/image-gen').cleanupLocalLeftovers({ log: console.log }).then(s => { if (s && (s.folders || s.skipped)) console.log(`[image] start-up clean-up: ${s.folders} leftover picture folder(s) removed, ${s.stopped} program group(s) stopped, ${s.notOurs} not proven ours, ${s.skipped || 0} left to another running hub`); }).catch(() => {}); } catch {}
   // Once a minute: a stamp watch of the protected files that have no per-key change journal (accounts, connectors, modules, local models,
   // research / voice / push preferences, behaviour reviews, wallet files). A change the hub did not make is journaled as an outside edit
   // (file level, no values) and told to the admins in the batched notice (lib/settings-journal startWatch). The hub's own writes stay quiet.

@@ -52,6 +52,7 @@ function rig({ settings = {}, spend = null } = {}) {
     getSetting: (k) => st[k],
     spendRefusal: (a) => { spendCalls.push(a); return spend; },
     fetchImpl: async () => { throw new Error('no network for local'); },
+    jobsDir: path.join(dir, 'jobs'),   // never the real data folder
   });
   const call = (o = {}) => gen.generate({ agentName: 'agent-a', root, extraRoots: [ws], prompt: 'ok', provider: 'local', reference: ref, ...o });
   return { dir, fake, root, ws, ref, st, gen, call, spendCalls, keyCalls };
@@ -193,7 +194,7 @@ test('local queue: two calls run one after the other; the 5th concurrent call is
 test('local queue: a waiting call says how long it waited', async () => {
   const r = rig();
   let t = 1_760_000_000_000;
-  const gen = createImageGen({ getSetting: (k) => r.st[k], spendRefusal: () => null, now: () => t });
+  const gen = createImageGen({ getSetting: (k) => r.st[k], spendRefusal: () => null, now: () => t, jobsDir: path.join(r.dir, 'jobs') });
   const mk = () => gen.generate({ agentName: 'agent-a', root: r.root, prompt: 'slow', provider: 'local', reference: r.ref });
   const a = mk(); const b = mk(); t += 5000;
   const [, second] = await Promise.all([a, b]);
@@ -473,7 +474,7 @@ test('local seed: -1, 1.5, 4294967296, "abc" are refused with the sentence and t
   assert.deepStrictEqual(localQueueState(), { running: false, waiting: 0 });
 });
 
-test('local seed: a seed the program reports on stderr is told to the agent; the last report wins; none reported but given: "Seed used: N."; neither: no line', async () => {
+test('local seed: a seed the program reports on stderr is told to the agent; the last report wins; none reported but given: "Seed given: N (the picture model did not confirm it)."; neither: no line', async () => {
   const r = rig();
   const rep = await r.call({ prompt: 'seedrep' });
   assert.strictEqual(rep.seed, 4242);
@@ -482,8 +483,8 @@ test('local seed: a seed the program reports on stderr is told to the agent; the
   assert.strictEqual(repGiven.seed, 4242, 'what the program reports is what was used');
   assert.match(describe(repGiven), /Seed used: 4242 \(pass seed 4242/);
   const given = await r.call({ seed: 9 });
-  assert.match(describe(given), /\nSeed used: 9\.(\n|$)/);
-  assert.doesNotMatch(describe(given), /pass seed/);
+  assert.match(describe(given), /\nSeed given: 9 \(the picture model did not confirm it\)\.(\n|$)/);
+  assert.doesNotMatch(describe(given), /pass seed|Seed used/);
   const none = await r.call();
   assert.doesNotMatch(describe(none), /Seed used/);
   assert.strictEqual(none.seed, undefined);
