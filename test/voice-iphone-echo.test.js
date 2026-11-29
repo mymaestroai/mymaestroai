@@ -61,7 +61,7 @@ test('echo guard: the reply\'s own words heard over it are dropped and the cut r
   const h = await replyPlaying({ echoGuard: true });
   h.vadHandlers.onSpeechStart();   // the speaker's echo passes the detector: the reply is cut
   assert.ok(h.log.includes('cancelSpeech'));
-  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the correc' });
   await tick();
   assert.deepStrictEqual(h.interjected, [], 'not sent as the person\'s words');
   assert.deepStrictEqual(h.sent, ['hello there']);
@@ -103,7 +103,7 @@ test('echo guard: an echo is not saved as the person\'s words in a recorded call
 // Changed with review r1: an echo is ONE contiguous run of 3 words or more (the last may be cut short); words in order with gaps, or 2 words,
 // dropped real answers ('yes do it', 'option two').
 test('voiceEchoMatch: one contiguous run of the spoken words, 3 words at least, the last may be cut short; never a stop command', () => {
-  assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', REPLY), true);
+  assert.strictEqual(C.voiceEchoMatch('it thanks for the correc', REPLY), true);
   assert.strictEqual(C.voiceEchoMatch('thanks for the correction I will', REPLY), true);
   assert.strictEqual(C.voiceEchoMatch('got it thanks the fix', REPLY), false, 'words in order with gaps are not an echo');
   assert.strictEqual(C.voiceEchoMatch('yes do it', 'Should I do it?'), false);
@@ -111,7 +111,7 @@ test('voiceEchoMatch: one contiguous run of the spoken words, 3 words at least, 
   assert.strictEqual(C.voiceEchoMatch('option two', 'option one is email, option two is phone'), false);
   assert.strictEqual(C.voiceEchoMatch('is that right', 'That is the right approach.'), false);
   assert.strictEqual(C.voiceEchoMatch('thanks for the c', REPLY), false, 'a cut-short last word needs 2 letters');
-  assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', 'Got it, thanks for the correction'.replace('thanks', 'many thanks')), false, 'not contiguous');
+  assert.strictEqual(C.voiceEchoMatch('it thanks for the correc', 'Got it, thanks for the correction'.replace('thanks', 'many thanks')), false, 'not contiguous');
   assert.strictEqual(C.voiceEchoMatch('stop please', REPLY), false);
   assert.strictEqual(C.voiceEchoMatch('now', REPLY), false, 'one word is never taken for an echo');
   assert.strictEqual(C.voiceEchoMatch('stop', 'stop the music'), false);
@@ -122,23 +122,23 @@ test('voiceEchoMatch: one contiguous run of the spoken words, 3 words at least, 
 test('echo gate: without echoGuard and with echo cancellation on, the reply\'s own words heard over it are the person\'s (sent)', async () => {
   const h = await replyPlaying();   // no echoGuard, the fake detector has no info()
   h.vadHandlers.onSpeechStart();
-  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the correc' });
   await tick();
-  assert.deepStrictEqual(h.interjected, ['it thanks for the corro']);
+  assert.deepStrictEqual(h.interjected, ['it thanks for the correc']);
   assert.deepStrictEqual(h.spoken, [REPLY]);
   const g = await replyPlaying({ echoGuard: false });
   g.vad.info = () => ({ echoCancellation: true });   // the controller asks the detector when the transcript comes
   g.vadHandlers.onSpeechStart();
-  g.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  g.vadHandlers.onSpeechEnd({ text: 'it thanks for the correc' });
   await tick();
-  assert.deepStrictEqual(g.interjected, ['it thanks for the corro']);
+  assert.deepStrictEqual(g.interjected, ['it thanks for the correc']);
 });
 
 test('echo gate: a detector track without echo cancellation (vad.info) turns the guard on without echoGuard', async () => {
   const h = await replyPlaying();
   h.vad.info = () => ({ echoCancellation: false });
   h.vadHandlers.onSpeechStart();
-  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the correc' });
   await tick();
   assert.deepStrictEqual(h.interjected, []);
   assert.deepStrictEqual(h.spoken, [REPLY, REPLY]);
@@ -147,13 +147,13 @@ test('echo gate: a detector track without echo cancellation (vad.info) turns the
 test('echo guard with speakConfirms: a line enters the echo texts only once it is audible (its onPlaying)', async () => {
   const h = await replyPlaying({ echoGuard: true, speakConfirms: true });
   h.vadHandlers.onSpeechStart();   // the line's audio never started: nothing of it can be echoed
-  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  h.vadHandlers.onSpeechEnd({ text: 'it thanks for the correc' });
   await tick();
-  assert.deepStrictEqual(h.interjected, ['it thanks for the corro']);
+  assert.deepStrictEqual(h.interjected, ['it thanks for the correc']);
   const g = await replyPlaying({ echoGuard: true, speakConfirms: true });
   g.speakOpts[0].onPlaying();   // the reply's audio plays
   g.vadHandlers.onSpeechStart();
-  g.vadHandlers.onSpeechEnd({ text: 'it thanks for the corro' });
+  g.vadHandlers.onSpeechEnd({ text: 'it thanks for the correc' });
   await tick();
   assert.deepStrictEqual(g.interjected, []);
   assert.deepStrictEqual(g.spoken, [REPLY, REPLY]);
@@ -185,9 +185,11 @@ test('an empty transcript (\'\') for a piece begun over the reply that cut it re
 
 test('echo: a cut-short last word needs 3 letters and at most one more; never "card" for "cash"', () => {
   assert.strictEqual(C.voiceEchoMatch('use the card', 'You can use the cash instead.'), false);
-  assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', 'Got it, thanks for the correction, I will fix it now.'), true);
+  assert.strictEqual(C.voiceEchoMatch('it thanks for the correc', 'Got it, thanks for the correction, I will fix it now.'), true);
   assert.strictEqual(C.voiceEchoMatch('thanks for the co', 'Got it, thanks for the correction.'), false);
   assert.strictEqual(C.voiceEchoMatch('use the blue', 'Use the blur tool.'), false, 'two words before a same-length near word: not echo');
+  assert.strictEqual(C.voiceEchoMatch('please send to Alice', 'Please send to Alicia'), false, 'a misheard or changed last word is never echo: a correction is kept');
+  assert.strictEqual(C.voiceEchoMatch('it thanks for the corro', 'Got it, thanks for the correction, I will fix it now.'), false, 'a garbled last word is not accepted (the price of never dropping a correction)');
   assert.strictEqual(C.voiceEchoMatch('please use the blue', 'Please use the blur tool.'), false, 'blue is a whole word as long as blur: never a garbled cut');
   assert.strictEqual(C.voiceEchoMatch('thanks for the correc', 'Got it, thanks for the correction.'), true, 'a genuine shorter prefix');
 });

@@ -5262,19 +5262,12 @@ function voiceIsNonSpeech(text) {
   return /^(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]))+\s*$/.test(String(text == null ? '' : text));
 }
 // Is what was heard the echo of what was just spoken? Both normalised, and its words are ONE contiguous run of the spoken words:
-// - every heard word exact, the last one possibly a genuine shorter prefix of its spoken word (cut off: 'correc' of 'correction'), 3 words at least;
-// - or, when the last heard word is garbled (the word was cut and its last sound misheard: 'corro' for 'correction'), the words before it are already
-//   an exact run of 3 words at least, and the garbled word is shorter than the next spoken word, shares 4 leading letters with it and has at most one more.
+// every heard word exact, the last one possibly a genuine shorter prefix of its spoken word (cut off: 'correc' of 'correction'), 3 words at least.
+// A misheard last word is never accepted ('corro' for 'correction' would also accept 'Alice' for 'Alicia': a correction must never be dropped).
 // A short answer ('yes do it', 'option two', 'use the blue' for 'use the blur tool') is too likely the person's own words even when the reply said
 // them; words in order with gaps are not an echo ('is that right' for 'That is the right approach'). A stop command is never an echo.
 function voiceEchoCut(last, w) {
   return last === w || (last.length >= 3 && last.length < w.length && w.startsWith(last));
-}
-function voiceEchoGarbled(last, w) {
-  if (last.length >= w.length) return false;   // a whole word of the same length or longer ('blue' for 'blur') was said, not cut
-  let p = 0;
-  while (p < last.length && last[p] === w[p]) p++;
-  return p >= 4 && last.length - p <= 1;
 }
 function voiceEchoMatch(heard, spoken) {
   const h = voiceCallNorm(heard), s = voiceCallNorm(spoken);
@@ -5287,7 +5280,6 @@ function voiceEchoMatch(heard, spoken) {
     while (k < n - 1 && hw[k] === sw[j + k]) k++;
     if (k < n - 1) continue;
     if (voiceEchoCut(last, sw[j + n - 1])) return true;
-    if (n - 1 >= 3 && voiceEchoGarbled(last, sw[j + n - 1])) return true;
   }
   return false;
 }
