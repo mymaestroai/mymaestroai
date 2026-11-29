@@ -11702,7 +11702,8 @@
               const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? (simpleDraw ? ijView.text : interjectionBubbleText(ijView)) : msg.content, into);   // Simple: the person's interjection is a plain bubble
               // The person's own line (origin 'user'/'comms', or an interjection the hub names as theirs): Simple's prefix matching
               // (simpleScan) never hides or relabels it, whatever it starts with
-              if (msg.role === 'user' && ((msg.origin && (msg.origin.kind === 'user' || msg.origin.kind === 'comms')) || (msg.interjection && msg.interjection.source && !simpleIjFromAgent(msg)))) document.getElementById(hid)?.setAttribute('data-own', '1');
+              // by: 'person' is the hub's own mark on a line the person typed (history entries carry no origin)
+              if (msg.role === 'user' && (msg.by === 'person' || (msg.origin && (msg.origin.kind === 'user' || msg.origin.kind === 'comms')) || (msg.interjection && msg.interjection.source && !simpleIjFromAgent(msg)))) document.getElementById(hid)?.setAttribute('data-own', '1');
               if (msg.role === 'user' && Array.isArray(msg.images) && msg.images.length) {   // the pictures this line was sent with (an interjection's or a normal message's)
                 const picEl = document.getElementById(hid);
                 if (picEl) picEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(msg.images), 'max-height:200px;'));
@@ -12051,7 +12052,7 @@
           if (!t || !now || !now.busy || now.busySince !== since0) return;   // the turn ended or a new one began while asking
           if (Array.isArray(t.activity) && chatViewStepsSnapshot(agentSteps[agent] ||= chatViewStepsNew(), t.turnId, t.activity)) turnStepRepaint(agent);
           if (!t.origin || typeof t.origin !== 'object' || busyRun[agent]) return;
-          busyRun[agent] = { turnId: t.turnId, origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) };
+          busyRun[agent] = { turnId: t.turnId, origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin)) };   // a turn answering the person's held messages counts as theirs
           const solo = findSoloChat(agent);
           if (solo) busyCardRefresh(solo);
         } catch { /* the status words still show */ } finally { busyOriginFlight.delete(agent); }
@@ -13657,7 +13658,7 @@
 
     async function onHubTurnStart(ev) {
       if (ev && ev.agent) activeTurnStart(openTurns, ev.agent, ev.turnId);
-      if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !chatViewIsHubOrigin(ev.origin) };
+      if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !chatViewIsHubOrigin(ev.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin)) };   // a turn answering the person's held messages counts as theirs
       if (ev.turnId && hubTurns[ev.turnId]) return;   // replayed after a reconnect (?since=): the turn is already followed
       setAgentLive(ev.agent, { busy: true, busySince: ev.startedAt || null, activity: ev.activity || hubOriginLabel(ev.origin),
         ...(ev.buildingTeamFor || (ev.origin && ev.origin.kind === 'build_team' && ev.origin.for) ? { buildingTeamFor: ev.buildingTeamFor || ev.origin.for } : {}),
@@ -13721,13 +13722,15 @@
           autoScroll(panel);
         }
       }
+      // The delivery prompt and its notice are left out only in the main view or Simple; the Agent work view ('all') draws them as before
+      const answersHide = answersPerson && ((typeof simpleOn === 'function' && simpleOn()) || chatViewGet(localStorage) === 'main');
       if (typeof ev.message === 'string' && !dup) {   // history may already hold the notice
         const um = { role: 'user', content: ev.message };
         if (card && card.hiddenMsgs) { um.hidden = true; card.hiddenMsgs.push(um); }   // not shown: not saved either (saveChat)
-        if (answersPerson) um.hidden = true;   // the hub's prompt for held messages: not shown, not saved
+        if (answersHide) um.hidden = true;   // the hub's prompt for held messages: not shown, not saved
         chat.messages.push(um);
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
-        const umId = answersPerson || chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
+        const umId = answersHide || chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
         if (umId) setMessageTime(document.getElementById(umId), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));
         if (umId && ev.origin && ev.origin.kind && !chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-own', '1');   // sent by the person (another device): never hidden by its text
         // The pictures the line was sent with (another device): drawn under it as the history redraw does.
@@ -13736,7 +13739,7 @@
           if (umEl) umEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(ev.images), 'max-height:200px;'));
         }
       }
-      if (answersPerson) { /* the person's own turn's reply: no hub notice */ } else if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
+      if (answersHide) { /* the person's own turn's reply: no hub notice */ } else if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
       const msgId = appendMessage(chat.id, 'assistant', '…', card && card.body);
       try { window.FeatureCard && FeatureCard.messageArrived(document.getElementById(`messages-${chat.id}`)); } catch { /* cosmetic */ }   // a live hub-started turn's reply bubble just landed
       hubTurns[ev.turnId] = { chatId: chat.id, msgId, text: '', startedAt: Date.parse(ev.startedAt), card, prompt: ev.message };
@@ -14297,6 +14300,7 @@
         const bubble = document.getElementById(hid);
         setMessageTime(bubble, (Number.isFinite(Date.parse(m.ts)) ? msgTimeLabel(Date.parse(m.ts)) : ''));
         if (bubble) bubble.classList.add('message-outside');   // an outside message is not drawn as the person's own
+        if (bubble && (m.by === 'person' || m.interjection.source === 'person')) bubble.setAttribute('data-own', '1');   // the person's own words (hub-set mark): Simple's prefix matching never hides them; a program's message stays unmarked
         if (at) for (const el of [note, bubble]) if (el) { at.after(el); at = el; }   // the line is not in the chat (closed and reopened): the end of the chat, as before
       }
       chat.compactionDone = null;
@@ -16235,8 +16239,9 @@
     function qomRestore(e) {
       const chat = findSoloChat(e.agent);
       if (!chat || !document.getElementById(`messages-${chat.id}`)) return null;
-      appendMessageWithImages(chat.id, 'user', e.message, []);
-      const userEl = document.getElementById(`messages-${chat.id}`).lastElementChild || null;
+      const rid = appendMessageWithImages(chat.id, 'user', e.message, []);
+      const userEl = (rid && document.getElementById(rid)) || document.getElementById(`messages-${chat.id}`).lastElementChild || null;
+      if (userEl && userEl.setAttribute) userEl.setAttribute('data-own', '1');   // the person's own waiting line: Simple's prefix matching never hides it
       setMessageTime(userEl, msgTimeLabel(e.ts));
       return { chatId: chat.id, agent: e.agent, message: e.message, images: [], userEl, ts: e.ts, client_id: e.client_id, user: String(e.user || ''), position: 1, runId: 0, drawn: true, behindName: qomName(e.agent), fromName: qomName((qomHubTurn(e.agent) || {}).from || (agentStatus[e.agent] || {}).consultedBy) || 'another agent', kind: (qomHubTurn(e.agent) || {}).kind || 'consultation', pausable: ((qomHubTurn(e.agent) || {}).kind || 'consultation') === 'consultation' };
     }

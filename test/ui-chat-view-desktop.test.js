@@ -268,7 +268,7 @@ test('busy card: never for an own turn (turn_start origin user), removed when th
 
 test('busy card: wired to turn_start (origin kept per agent), turn_end (cleared), the status feed, and the list\'s appenders', () => {
   const start = src.slice(src.indexOf('async function onHubTurnStart('), src.indexOf('function onHubTurnDelta('));
-  assert.match(start, /busyRun\[ev\.agent\] = \{ turnId: ev\.turnId, origin: ev\.origin, since: Date\.parse\(ev\.startedAt\) \|\| Date\.now\(\), own: !chatViewIsHubOrigin\(ev\.origin\) \};/);
+  assert.match(start, /busyRun\[ev\.agent\] = \{ turnId: ev\.turnId, origin: ev\.origin, since: Date\.parse\(ev\.startedAt\) \|\| Date\.now\(\), own: !chatViewIsHubOrigin\(ev\.origin\) \|\| \(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson\(ev\.origin\)\) \};/);   // changed (review r2): a turn answering the person's held messages is theirs
   assert.match(start, /busyCardKeepLast\([^)]*\)\);\s*busyCardRefresh\(chat\);/);
   // tidy-followups: the page's auto-turn helpers now carry the words "Context compression" earlier in the file (the tidying prompt's marker), so the end is the section heading
   const end = src.slice(src.indexOf('function onHubTurnEnd('), src.indexOf('Context compression (agent-authored'));

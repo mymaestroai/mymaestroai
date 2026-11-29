@@ -16,7 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { filterMainView, historyPage } = require('../lib/chat-history');
+const { filterMainView, historyPage, entryOfRow } = require('../lib/chat-history');
 const { chatViewAnswersPerson } = require('../lib/ui-chat-view');
 
 const T0 = Date.parse('2026-11-29T12:00:00.000Z');
@@ -174,7 +174,8 @@ const { makeIsolatedInstall } = require('./helpers/isolated-install');
 const ISO = makeIsolatedInstall('simple-traffic-iso-');
 const L = (p) => require(path.join(ISO.lib, p));
 L('model-discovery').runDiscovery = async () => ({});
-const AG = { person: 'zz_st_person', note: 'zz_st_note', token: 'zz_st_token', held: 'zz_st_held', body: 'zz_st_body', war: 'zz_st_war' };
+const AG = { person: 'zz_st_person', note: 'zz_st_note', token: 'zz_st_token', held: 'zz_st_held', body: 'zz_st_body', war: 'zz_st_war',
+  typed: 'zz_st_typed', api: 'zz_st_api', hubt: 'zz_st_hubt', cons: 'zz_st_cons', forge: 'zz_st_forge', sched: 'zz_st_sched', sched2: 'zz_st_sched2' };
 const convDir = path.join(ISO.data, 'conversations');
 fs.mkdirSync(convDir, { recursive: true });
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(Object.values(AG).map(name => ({ name, model: 'claude-sdk/claude-sonnet-5-5', displayName: name }))));
@@ -324,4 +325,128 @@ test('a request body cannot set answersPerson: handleChatStream drops it from th
   assert.ok(!('answersPerson' in turn.origin), JSON.stringify(turn.origin));
   const saved = promptLines(AG.body).pop();
   assert.ok(saved && !('answersPerson' in saved.origin), JSON.stringify(saved));
+});
+
+// ── a person's typed message carries the hub's mark by: 'person' (never from the body; never for a program or the hub) ──
+const userLines = (agent) => {
+  let raw = '';
+  try { raw = fs.readFileSync(path.join(convDir, `${agent}.jsonl`), 'utf8'); } catch { return []; }
+  return raw.split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(e => e.role === 'user' && !e.interjection);
+};
+const mkSink = () => ({ writableEnded: false, destroyed: false, headersSent: false, writeHead() { this.headersSent = true; }, write() { return true; }, end() { this.writableEnded = true; }, on() {}, once() {}, setHeader() {}, flushHeaders() {} });
+const PERSON_CTX = { userId: null, service: false, accounts: false, admin: true, person: true, token: false, browser: true };
+const TOKEN_CTX = { userId: null, service: false, accounts: false, admin: true, person: false, token: true, browser: false };
+const runTurn = async (body, ctx) => {
+  T.setTestStreamer(async ({ agent, message }) => { const t = T.turnRegistry.get(agent); seen.push({ agent, message, origin: t && t.origin ? { ...t.origin } : null }); sdkInterject.takeUndelivered(agent); });
+  await sdkChat.handleChatStream(body, mkSink(), ctx);
+  await until(() => !sdkChat.isAgentActive(body.agent), 'idle');
+};
+const archiveUserRows = (agent) => L('transcript').getTranscript().rowsBefore(agent, { kinds: ['user'], limit: 50 }) || [];
+
+test('a person-typed turn\'s log line has by: "person" and no origin; historyPage returns it; its archive row keeps meta.by', async () => {
+  await runTurn({ agent: AG.typed, message: 'my own words' }, PERSON_CTX);
+  const line = userLines(AG.typed).find(e => e.content === 'my own words');
+  assert.ok(line, 'the line is written');
+  assert.strictEqual(line.by, 'person');
+  assert.ok(!('origin' in line), JSON.stringify(line));
+  // the history API's entry carries it (main and all)
+  const log = sdkChat.loadConversationLog ? sdkChat.loadConversationLog(AG.typed, 0) : userLines(AG.typed);
+  for (const view of ['main', 'all']) {
+    const { history } = historyPage({ logEntries: log, archive: {}, view });
+    const e = history.find(x => x.content === 'my own words');
+    assert.ok(e && e.by === 'person', `${view}: ${JSON.stringify(e)}`);
+  }
+  const row = archiveUserRows(AG.typed).find(r => r.text === 'my own words');
+  assert.ok(row, 'the archive row is written'); {   // the row says who typed it
+    assert.strictEqual(row.origin, 'user');
+    assert.strictEqual(row.meta.by, 'person');
+    assert.strictEqual(entryOfRow(row).by, 'person');
+  }
+});
+
+test('a token\'s, a hub caller\'s and a consultation\'s turn lines have no by; a body cannot set it', async () => {
+  await runTurn({ agent: AG.api, message: 'from a program' }, TOKEN_CTX);
+  await runTurn({ agent: AG.hubt, message: 'Do the nightly check', origin: { kind: 'task', from: 'hub', label: 'Follow-up list' } }, undefined);
+  await runTurn({ agent: AG.hubt, message: 'in-process, no origin' }, undefined);
+  await runTurn({ agent: AG.cons, message: 'a question from another agent', consulted_by: 'other' }, { service: true });
+  await runTurn({ agent: AG.forge, message: 'forged', by: 'person', meta: { by: 'person' } }, TOKEN_CTX);
+  for (const [agent, text] of [[AG.api, 'from a program'], [AG.hubt, 'Do the nightly check'], [AG.hubt, 'in-process, no origin'], [AG.cons, 'a question from another agent'], [AG.forge, 'forged']]) {
+    const line = userLines(agent).find(e => e.content === text);
+    assert.ok(line, `${agent}: the line is written`);
+    assert.ok(!('by' in line), `${agent}: ${JSON.stringify(line)}`);
+    const row = archiveUserRows(agent).find(r => r.text === text);
+    assert.ok(row, `${agent}: the archive row`); assert.notStrictEqual(entryOfRow(row).by, 'person', `${agent}: archive ${JSON.stringify(row)}`);
+  }
+  // a person's ctx with a caller origin (a hub route's own origin) is not a typed message either
+  await runTurn({ agent: AG.api, message: 'a comms relay', origin: { kind: 'comms', from: 'email' } }, PERSON_CTX);
+  assert.ok(!('by' in userLines(AG.api).find(e => e.content === 'a comms relay')));
+});
+
+test('entryOfRow: an archive user row with origin "user" is by: "person" unless its meta says a program wrote it; answersPerson comes back', () => {
+  const base = { id: 1, ts: at(0), kind: 'user', text: 'hello', turn_id: 't1' };
+  assert.strictEqual(entryOfRow({ ...base, origin: 'user', meta: { by: 'person' } }).by, 'person');
+  assert.strictEqual(entryOfRow({ ...base, origin: 'user', meta: {} }).by, 'person', 'a row from before the mark');
+  assert.strictEqual(entryOfRow({ ...base, origin: 'user', meta: null }).by, 'person', 'a row from before the mark');
+  assert.ok(!('by' in entryOfRow({ ...base, origin: 'user', meta: { by: 'program' } })));
+  assert.ok(!('by' in entryOfRow({ ...base, origin: 'task', meta: { by: 'person' } })), 'only a user-origin row');
+  assert.ok(!('by' in entryOfRow({ ...base, kind: 'assistant', origin: 'user', meta: {} })), 'only a user row');
+  assert.ok(!('by' in entryOfRow({ ...base, origin: 'interjection', meta: {} })));
+  assert.ok(!('origin' in entryOfRow({ ...base, origin: 'user', meta: { by: 'person' } })), 'no origin: pages draw a notice for one');
+  // answersPerson (F5): restored from the row's meta onto the origin, only for exactly true
+  assert.deepStrictEqual(entryOfRow({ ...base, origin: 'task', meta: { answersPerson: true } }).origin, { kind: 'task', answersPerson: true });
+  assert.deepStrictEqual(entryOfRow({ ...base, origin: 'task', meta: { answersPerson: 'true' } }).origin, { kind: 'task' });
+});
+
+test('F5: a delivery turn\'s archive rows keep answersPerson, so an archived delivery reply shows in the main view', () => {
+  const rows = [
+    { id: 4, ts: at(20), kind: 'user', text: 'thanks', origin: 'user', turn_id: 'u2', meta: { by: 'person' } },
+    { id: 3, ts: at(11), kind: 'assistant', text: 'About your question.', origin: 'task', turn_id: 'rh', meta: null },
+    { id: 2, ts: at(10), kind: 'user', text: RESTART_PROMPT, origin: 'task', turn_id: 'rh', meta: { answersPerson: true } },
+    { id: 1, ts: at(0), kind: 'user', text: 'did it work?', origin: 'user', turn_id: 'u1', meta: null },
+  ];
+  const archive = { rowsBefore: ({ beforeId, limit }) => rows.filter(r => beforeId == null || r.id < beforeId).slice(0, limit || 100), forOwnerTurns: () => new Set(), lastMarkTs: () => null };
+  let p = historyPage({ logEntries: [], archive, view: 'main', limit: 40 });
+  const all = [...p.history];
+  for (let n = 0; p.next && n < 5; n++) { p = historyPage({ logEntries: [], archive, view: 'main', before: p.next, limit: 40 }); all.unshift(...p.history); }
+  const words = all.filter(e => e.role !== 'hidden_run').map(e => e.content);
+  assert.deepStrictEqual(words, ['did it work?', 'About your question.', 'thanks']);
+  assert.ok(all.filter(e => e.role === 'user' && e.role !== 'hidden_run').every(e => e.by === 'person'));
+});
+
+test('F1: filterMainView takes answersPerson from the newest prompt: a hub task prompt after an unanswered delivery keeps its reply hidden', () => {
+  const h = [
+    { ts: at(0), role: 'user', content: 'hello', by: 'person' },
+    { ts: at(1), role: 'assistant', content: 'hi' },
+    { ts: at(10), role: 'user', content: RESTART_PROMPT, origin: RESTART_ORIGIN, turn_id: 'turn-rh-2' },
+    { ts: at(11), role: 'user', content: 'Do the nightly check', origin: { kind: 'task', from: 'hub', label: 'Follow-up list' }, turn_id: 'turn-t-2' },
+    { ts: at(12), role: 'assistant', content: 'Nightly check done.' },
+    { ts: at(20), role: 'user', content: 'next', by: 'person' },
+  ];
+  assert.deepStrictEqual(filterMainView(h), [true, true, false, false, false, true]);
+  // the other order: the delivery prompt is the newest one, so its reply shows
+  const h2 = [h[0], h[1], { ...h[3], ts: at(10) }, { ...h[2], ts: at(11) }, h[4], h[5]];
+  assert.deepStrictEqual(filterMainView(h2), [true, true, false, false, true, true]);
+});
+
+test('F2: a hub turn that starts first after a restart and takes a person\'s restart-held message is marked answersPerson (live and saved); a program\'s held message does not mark it', async () => {
+  seen.length = 0;
+  sdkInterject.stashUndelivered(AG.sched, [{ message: 'are you there?', ts: Date.now(), id: 'ij-s1', heldFor: 'restart', from: { name: 'the owner' } }]);
+  const origin = { kind: 'schedule', from: 'nightly', label: 'Nightly' };
+  await runTurn({ agent: AG.sched, message: 'Run the nightly job', origin }, undefined);
+  const turn = seen.find(s => s.agent === AG.sched);
+  assert.ok(turn, 'the turn ran');
+  assert.strictEqual(turn.origin.answersPerson, true);
+  assert.ok(!('answersPerson' in origin), 'the caller\'s own origin object is not changed');
+  const saved = promptLines(AG.sched).pop();
+  assert.strictEqual(saved.origin.answersPerson, true);
+  const row = archiveUserRows(AG.sched).find(r => r.text === 'Run the nightly job');
+  assert.ok(row, 'the archive row is written'); { assert.strictEqual(row.meta.answersPerson, true); assert.strictEqual(entryOfRow(row).origin.answersPerson, true); }
+
+  // only a program's message held: no mark; and nothing held: no mark
+  seen.length = 0;
+  sdkInterject.stashUndelivered(AG.sched2, [{ message: 'from a script', ts: Date.now(), id: 'ij-s2', heldFor: 'restart', from: 'api' }]);
+  await runTurn({ agent: AG.sched2, message: 'Run the nightly job', origin: { kind: 'schedule', from: 'nightly' } }, undefined);
+  await runTurn({ agent: AG.sched2, message: 'Run it again', origin: { kind: 'schedule', from: 'nightly' } }, undefined);
+  for (const s of seen.filter(x => x.agent === AG.sched2)) assert.ok(!('answersPerson' in s.origin), JSON.stringify(s.origin));
+  for (const l of promptLines(AG.sched2)) assert.ok(!('answersPerson' in l.origin), JSON.stringify(l));
 });

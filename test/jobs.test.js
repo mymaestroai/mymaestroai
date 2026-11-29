@@ -332,7 +332,7 @@ describe('run_job: hub wiring', () => {
   });
   it('the wake-up is a real saved turn for the notified agent, and the runner starts with the server', () => {
     // hand-offs: a wake-up that is part of a hand-off runs at consult depth (test/hand-off-wiring.test.js)
-    assert.match(src, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, ownerReport \? \{ ownerReport \} : undefined\)/);
+    assert.match(src, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
     assert.match(src, /notify: wakeAgent,\s*isAgentActive,/);
     // hand-offs: the reply callback goes through wakeAgent's once-only guard (test/hand-off-wiring.test.js runs it)
     assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk\)/, 'the woken agent\'s reply is captured for the hand-back');

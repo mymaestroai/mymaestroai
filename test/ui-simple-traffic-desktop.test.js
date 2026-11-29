@@ -424,11 +424,11 @@ test('live: every bubble the person sends from this page is marked data-own (sen
 });
 
 // onHubTurnStart with stubs: what is drawn for a turn
-async function hubStart(origin, { view = 'main', fold = false } = {}) {
+async function hubStart(origin, { view = 'main', fold = false, simple = false, busyRun = {} } = {}) {
   const bubbles = [], notices = [], cards = [], runs = [];
   const chat = { id: 'c1', agent: 'forge', messages: [], historyLoaded: Promise.resolve(), status: 'idle' };
   const ctx = vm.createContext({
-    activeTurnStart() {}, openTurns: {}, busyRun: {}, chatViewIsHubOrigin: V.chatViewIsHubOrigin, hubTurns: {}, setAgentLive() {}, hubOriginLabel: () => 'Update',
+    activeTurnStart() {}, openTurns: {}, busyRun, chatViewIsHubOrigin: V.chatViewIsHubOrigin, chatViewAnswersPerson: V.chatViewAnswersPerson, simpleOn: () => simple, hubTurns: {}, setAgentLive() {}, hubOriginLabel: () => 'Update',
     findSoloChat: () => chat, chats: { c1: chat }, foldSamePrompt: () => false, chatViewGet: () => view, localStorage: {}, foldAutoOn: () => fold,
     autoKindOfOrigin: A.autoKindOfOrigin, foldIsTidyOrigin: () => false, foldHideTidy() {}, autoInfoOf: () => ({ kind: 'task', label: 'Update' }),
     foldBuildCard: () => { const c = { wrap: { classList: { add: (x) => c.cls.push(x) } }, cls: [], body: {}, setLine() {} }; cards.push(c); return c; }, soloRunLive: (c, o, s, id) => runs.push(id), autoScroll() {},
@@ -443,9 +443,9 @@ async function hubStart(origin, { view = 'main', fold = false } = {}) {
 }
 test('the turn that answers the person\'s held messages (answersPerson): drawn like their own turn\'s reply, no card, no run line, no prompt bubble; any view, fold on or off', async () => {
   const HELD = { kind: 'task', label: 'held messages', answersPerson: true };
-  for (const view of ['main', 'all']) for (const fold of [false, true]) {
-    const r = await hubStart(HELD, { view, fold });
-    assert.deepStrictEqual(r.bubbles, [['assistant', '…']], `${view}/${fold}: only the reply, never the hub's prompt as the person's bubble`);
+  for (const [view, simple] of [['main', false], ['main', true], ['all', true]]) for (const fold of [false, true]) {
+    const r = await hubStart(HELD, { view, fold, simple });
+    assert.deepStrictEqual(r.bubbles, [['assistant', '…']], `${view}/${simple}/${fold}: only the reply, never the hub's prompt as the person's bubble`);
     assert.deepStrictEqual(r.cards, [], 'not in a card'); assert.deepStrictEqual(r.runs, [], 'not counted into a run line'); assert.deepStrictEqual(r.notices, [], 'no hub notice');
     assert.strictEqual(r.chat.messages[0].hidden, true, 'the prompt is kept out of the saved chat');
   }
@@ -486,4 +486,74 @@ test('sidebar dot tooltip in Simple: whom it waits on, never the step (a tool an
   assert.ok(!s.tip.includes(TOOL) && !s.line.includes(TOOL) && !s.tip.includes('{'));
   assert.strictEqual(make(true, 'waiting on 1 helper (part2, 3 min)').tip, 'Working on a task from Maestro · 5 min · waiting on 1 helper (part2, 3 min)');
   assert.strictEqual(make(false, '').tip, `Working on a task from Maestro · 5 min · ${STEP}`, 'Advanced: the step as before');
+});
+
+// ── 9. review r2: the hub's by:'person' mark; the restart delivery in the Agent work view; answersPerson counts as the person's own ──
+const HANDOFF_TEXT = '[Hand-off from agent "maestro"] I pasted this brief to show you';
+const JOB_TEXT = '[Job finished] what the job printed, pasted by me';
+test('history: an origin-less entry the hub marks by:"person" is the person\'s bubble, verbatim, whatever it starts with; old unmarked data and hub origins are still matched', () => {
+  const H = [
+    { ts: 't1', role: 'user', content: HANDOFF_TEXT, by: 'person' },
+    { ts: 't2', role: 'user', content: JOB_TEXT, by: 'person' },
+    { ts: 't3', role: 'user', content: HANDOFF_TEXT },   // old data: no mark, no origin
+    { ts: 't4', role: 'user', content: JOB_TEXT },
+    { ts: 't5', role: 'user', content: HANDOFF_TEXT, origin: { kind: 'hand_off', from: 'maestro' } },
+  ];
+  const els = drawOwn(H);
+  assert.deepStrictEqual(els.map(e => e.attrs['data-own'] || ''), ['1', '1', '', '', '']);
+  scan(els);
+  assert.deepStrictEqual(els.map(hidden), [false, false, true, true, true]);
+  assert.deepStrictEqual([els[0].textContent, els[1].textContent], [HANDOFF_TEXT, JOB_TEXT], 'verbatim');
+  assert.ok(els[2].cls.has('simple-auto-hide') && els[3].attrs['data-note'] === 'Background job finished' && els[4].cls.has('simple-auto-hide'));
+});
+test('qomRestore: a waiting message redrawn after a reload is marked as the person\'s own', () => {
+  const el = userEl(HANDOFF_TEXT);
+  const panel = { lastElementChild: el };
+  const ctx = vm.createContext({ findSoloChat: () => ({ id: 'c1' }), document: { getElementById: (id) => (id === 'messages-c1' ? panel : id === 'm1' ? el : null) },
+    appendMessageWithImages: () => 'm1', setMessageTime() {}, msgTimeLabel: () => 't', qomName: (n) => n, qomHubTurn: () => null, agentStatus: {} });
+  vm.runInContext(`${extract('qomRestore')}\nthis.f = qomRestore;`, ctx);
+  const w = ctx.f({ agent: 'forge', message: HANDOFF_TEXT, ts: 1, client_id: 'q1', user: 'u' });
+  assert.strictEqual(w.userEl, el);
+  assert.strictEqual(el.attrs['data-own'], '1');
+  scan([el]);
+  assert.ok(!hidden(el));
+});
+async function heldDraw(entry) {
+  const bubbles = [];
+  const ijHelpers = cut('    function interjectionView(entry) {', '    // ── interjection helpers (end) ──');
+  const chat = { id: 'c1', agent: 'forge', messages: [], compactionServerStart: NaN, compactionDone: null };
+  const ctx = vm.createContext({ fetch: async () => ({ ok: true, json: async () => ({ history: [entry] }) }), AbortSignal: { timeout: () => null }, simpleOn: () => true, simpleIjFromAgent: fromAgent, chats: { c1: chat },
+    appendSystemNotice: () => null, heldInterjectionNotice: () => 'held', appendMessage: (c, r, t) => { const e = userEl(t); e.classList.add = (x) => e.cls.add(x); bubbles.push(e); return 'b1'; },
+    document: { getElementById: () => bubbles[bubbles.length - 1] || null }, setMessageTime() {}, msgTimeLabel: () => 't', Number, Date });
+  vm.runInContext(`${ijHelpers}\n${extract('compactionDrawHeld')}\nthis.f = compactionDrawHeld;`, ctx);
+  await ctx.f(chat);
+  return bubbles;
+}
+test('held outside messages drawn live after a tidying: the person\'s own (by:"person" or source person) is marked; a program\'s message is not', async () => {
+  const base = { role: 'user', ts: '2026-11-29T12:00:00Z', content: `[OPERATOR INTERJECTION]: ${HANDOFF_TEXT}` };
+  const own = await heldDraw({ ...base, by: 'person', interjection: { id: 'h1', transport: 'after-compression' } });
+  assert.strictEqual(own[0].attrs['data-own'], '1');
+  const ownSrc = await heldDraw({ ...base, interjection: { id: 'h2', transport: 'after-compression', source: 'person' } });
+  assert.strictEqual(ownSrc[0].attrs['data-own'], '1');
+  const prog = await heldDraw({ ...base, interjection: { id: 'h3', transport: 'after-compression', source: 'agent' } });
+  assert.strictEqual(prog[0].attrs['data-own'], undefined, 'a program\'s message stays unmarked');
+  assert.ok(prog[0].cls.has('message-outside'));
+});
+test('the Agent work view in normal mode draws the restart-delivery prompt and its notice as before; answersPerson counts as the person\'s own turn (busyRun.own)', async () => {
+  const HELD = { kind: 'task', label: 'held messages', answersPerson: true };
+  const busyRun = {};
+  const all = await hubStart(HELD, { view: 'all', busyRun });
+  assert.deepStrictEqual(all.bubbles.map(b => b[0]), ['user', 'assistant'], 'the prompt and the reply');
+  assert.deepStrictEqual(all.notices, ['⚡ notice'], 'its notice');
+  assert.strictEqual(all.chat.messages[0].hidden, undefined, 'kept in the saved chat as before');
+  assert.deepStrictEqual(all.cards, [], 'still no card');
+  assert.strictEqual(busyRun.forge.own, true, 'an answersPerson turn is the person\'s own');
+  const br2 = {};
+  await hubStart({ kind: 'task', label: 'held messages' }, { busyRun: br2 });
+  assert.strictEqual(br2.forge.own, false, 'without the mark: a hub turn');
+  const br3 = {};
+  await hubStart({ kind: 'user' }, { busyRun: br3 });
+  assert.strictEqual(br3.forge.own, true);
+  // the page opened mid-turn: the same rule when it asks the hub who started the turn
+  assert.match(extract('busyOriginFetch'), /own: !chatViewIsHubOrigin\(t\.origin\) \|\| \(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson\(t\.origin\)\)/);
 });

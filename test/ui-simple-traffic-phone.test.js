@@ -279,7 +279,7 @@ test('live in Simple: an interjection item from another agent is never drawn; th
 });
 
 // ── 6. a live hub turn start ──
-function turnHarness({ simple, fold = false }) {
+function turnHarness({ simple, fold = false, view = 'main' }) {
   const src = cut('function onTurnStart(ev) {', 'function onTurnDelta(ev) {');
   const unhide = cut('function unhideHubTurn(', 'function onTurnStart(ev) {');
   const box = mkBox();
@@ -294,7 +294,7 @@ function turnHarness({ simple, fold = false }) {
     () => {}, {}, hubTurns, () => {}, () => {}, () => false, () => true, new Map(), [], () => false, () => fold,
     () => 'hand_off', () => ({ kind: 'hand_off', label: 'Task from Maestro', firstLine: 'x' }), new Map(), () => true, () => false,
     () => mkCard(), () => box, () => 't', () => el(), (text) => { userBubbles.push(text); return el(); }, () => {}, () => 't', () => { const e = el(); return { el: e, body: mkEl() }; },
-    (e, fn) => fn(), () => 'Hand-off', {}, () => {}, () => {}, () => {}, () => {}, () => 'main', V.chatViewIsHubOrigin,
+    (e, fn) => fn(), () => 'Hand-off', {}, () => {}, () => {}, () => {}, () => {}, () => view, V.chatViewIsHubOrigin,
     () => 'hand_off', () => {}, () => {}, null, () => [], (ev) => { runLives.push(ev.turnId); }, () => simple);
   return { f, box, hubTurns, userBubbles, runLives };
 }
@@ -389,4 +389,121 @@ test('the same words as the desktop: "Working… 5 min" (no " · "), and the bus
   const live = { forge: { busy: true, busySince: '2026-11-29T12:00:00Z', activity: 'hand-off from maestro' } };
   assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'running Bash: {"command":"ls"}' }), 'Working on a task from Maestro · 36 min');
   assert.strictEqual(busyText({ simple: true, live, origin, waiting: () => 'waiting on Beacon (2 min)' }), 'Working on a task from Maestro · 36 min · waiting on Beacon (2 min)');
+});
+
+// ── 8. review r2: the hub's by:'person' mark on history entries; the re-attach and the restart delivery; the Agent work view ──
+// A history load: renderEntry (and the archive rows it hands to renderArchived) with the real Simple block; addUserBubble applies
+// the real simpleUserBubbleHook, so a relabeled or hidden bubble shows in the result.
+function historyHarness({ simple = true } = {}) {
+  const notes = [];
+  const box = { children: [], appendChild(e) { this.children.push(e); return e; }, querySelector: () => null };
+  const { ctx, classes } = simpleBox({ addNote: (t) => { const e = bubbleEl(t); notes.push(t); box.appendChild(e); return e; }, chatEl: () => box, chatViewIsHubOrigin: V.chatViewIsHubOrigin });
+  if (!simple) classes.delete('mm-simple');
+  const src = [cut('function renderEntry(m, time', '} else if (m.role === \'assistant\') {') + '} }', cut('function renderArchived(m, time) {', '} else if (m.role === \'assistant\') {') + '} return el; }'].join('\n');
+  const addUserBubble = (text, images, auto) => { const d = bubbleEl(text); box.appendChild(d); ctx.simpleUserBubbleHook(d, text, auto === true); return d; };
+  const f = new Function('simpleHubEntry', 'simpleAutoProvenance', 'addNote', 'addUserBubble', 'interjectionView', 'interjectionHeld', 'savedImageUrls', 'setBubbleTime', 'originLabel', 'timeLabel', 'viewNow', 'renderRunLine', 'heldDrawn', 'simpleOn',
+    `let current = 'forge'; ${src}; return { renderEntry, renderArchived };`)(
+    ctx.simpleHubEntry, ctx.simpleAutoProvenance, ctx.addNote, addUserBubble, () => null, () => null, () => [], () => {}, () => 'Hand-off', () => 't', () => 'main', () => {}, new Set(), () => simple);
+  const shown = () => box.children.filter(e => !e.classList.contains('simple-auto-hide') && !notes.includes(e.textContent) || e.classList.contains('simple-auto')).map(e => e.textContent);
+  return { f, box, notes, shown };
+}
+const HANDOFF_TEXT = '[Hand-off from agent "maestro"] I pasted this brief to show you';
+const JOB_TEXT = '[Job finished] what the job printed, pasted by me';
+test('history in Simple: an origin-less entry the hub marks by:"person" is shown verbatim, whatever it starts with (live rows and archive rows)', () => {
+  for (const archived of [false, true]) {
+    const h = historyHarness();
+    for (const content of [HANDOFF_TEXT, JOB_TEXT]) h.f.renderEntry({ role: 'user', ts: '2026-11-29T12:00:00Z', content, by: 'person', ...(archived ? { archived: true } : {}) }, 't');
+    const bubbles = h.box.children.filter(e => !h.notes.includes(e.textContent));
+    assert.deepStrictEqual(bubbles.map(e => e.textContent), [HANDOFF_TEXT, JOB_TEXT], `${archived ? 'archive' : 'history'}: the person's words, verbatim`);
+    assert.ok(bubbles.every(e => !e.classList.contains('simple-auto') && !e.classList.contains('simple-auto-hide')), 'never relabeled or hidden');
+    assert.deepStrictEqual(h.notes, [], 'no muted line');
+  }
+  // old data (no mark, no origin): still matched by its text; a hub origin: still hidden
+  for (const archived of [false, true]) {
+    const old = historyHarness();
+    old.f.renderEntry({ role: 'user', ts: 't', content: JOB_TEXT, ...(archived ? { archived: true } : {}) }, 't');
+    old.f.renderEntry({ role: 'user', ts: 't', content: HANDOFF_TEXT, ...(archived ? { archived: true } : {}) }, 't');
+    const hub = historyHarness();
+    hub.f.renderEntry({ role: 'user', ts: 't', content: HANDOFF_TEXT, origin: { kind: 'hand_off', from: 'maestro' }, ...(archived ? { archived: true } : {}) }, 't');
+    if (!archived) {
+      assert.deepStrictEqual(old.notes, ['Background job finished'], 'history: the job line is a muted line');
+      assert.strictEqual(old.box.children.filter(e => e.textContent === HANDOFF_TEXT).length, 0, 'history: the brief is left out');
+      assert.strictEqual(hub.box.children.filter(e => e.textContent === HANDOFF_TEXT).length, 0, 'history: a hub-origin brief is left out');
+    } else {
+      const ob = old.box.children.filter(e => !old.notes.includes(e.textContent));
+      assert.ok(ob[0].classList.contains('simple-auto') && ob[0].textContent === 'Background job finished', 'archive: relabeled');
+      assert.ok(ob[1].classList.contains('simple-auto-hide'), 'archive: the brief is hidden');
+      const hb = hub.box.children.filter(e => !hub.notes.includes(e.textContent));
+      assert.ok(hb[0].classList.contains('simple-auto-hide'), 'archive: a hub-origin brief is hidden');
+    }
+  }
+  const { ctx } = simpleBox({ addNote: () => ({ classList: { add() {} } }), chatViewIsHubOrigin: V.chatViewIsHubOrigin });
+  assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: HANDOFF_TEXT, by: 'person' }, ''), false);
+  assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: HANDOFF_TEXT }, ''), true);
+  assert.strictEqual(ctx.simpleHubEntry({ role: 'user', content: HANDOFF_TEXT, origin: { kind: 'hand_off', from: 'maestro' } }, ''), true);
+});
+
+// catchUpReattach cut out of mobile.js with stubs: what it draws above the re-attach bubble.
+function reattachHarness({ simple = true, view = 'main', turn }) {
+  const src = cut('async function catchUpReattach(ra) {', '// Live status line under a re-attached bubble');
+  const drawn = [], calls = [];
+  const before = [];
+  const ra = { agent: 'forge', text: '', msgShown: false, bubble: { el: { before: (...n) => before.push(...n) } } };
+  const reattaches = new Map([['forge', ra]]);
+  const f = new Function('reattaches', 'fetchTurn', 'turnMatches', 'applyTurnNotify', 'bubbleLive', 'chatHistory', 'addNote', 'addUserBubble', 'savedImageUrls', 'setBubbleTime', 'msgTimeLabel', 'timeLabel', 'originLabel',
+    'applyTurnFeed', 'reasoningSet', 'applyTurnProgress', 'chatOpenFor', 'showQuestion', 'pendingQuestionsByAgent', 'finishReattach', 'paintReattach', 'reattachLine', 'simpleOn', 'viewNow', 'chatViewAnswersPerson', 'simpleAutoProvenance',
+    `${src}; return catchUpReattach;`)(
+    reattaches, async () => ({ turn }), () => true, () => {}, () => true, [], (t) => { drawn.push(['note', t]); return { t }; }, (t, i, auto) => { drawn.push(['user', t, auto]); return { t }; }, () => [], () => {}, () => 't', () => 't', () => 'Task',
+    () => calls.push('feed'), () => {}, () => calls.push('progress'), () => false, () => {}, new Map(), (r, text) => calls.push(['finish', text]), () => calls.push('paint'), () => 'line', () => simple, () => view, V.chatViewAnswersPerson,
+    (o) => !(o && o.kind) || V.chatViewIsHubOrigin(o));
+  return { run: () => f(ra), drawn, calls, before, ra };
+}
+const DELIVERY = { turnId: 'T9', startedAt: '2026-11-29T12:00:00Z', origin: { kind: 'task', label: 'held messages', answersPerson: true }, message: 'Messages for you arrived while your Maestro restarted. Answer them…' };
+test('re-attach before any reply text: the restart-delivery prompt is never drawn (main view or Simple); its reply is still followed', async () => {
+  for (const [simple, view] of [[true, 'main'], [false, 'main'], [true, 'all']]) {
+    const h = reattachHarness({ simple, view, turn: DELIVERY });
+    await h.run();
+    assert.deepStrictEqual(h.drawn, [], `${simple}/${view}: no note, no user bubble`);
+    assert.strictEqual(h.ra.msgShown, true, 'not tried again on the next catch-up');
+    assert.deepStrictEqual(h.calls, ['feed', 'progress', 'paint'], 'the reply is still followed');
+    const e = reattachHarness({ simple, view, turn: { ...DELIVERY, text: 'Here are your answers', ended: { ok: true } } });
+    await e.run();
+    assert.deepStrictEqual(e.drawn, []);
+    assert.deepStrictEqual(e.calls.at(-1), ['finish', 'Here are your answers'], 'an ended turn finishes with its reply');
+  }
+  // the Agent work view (normal mode): drawn as before
+  const all = reattachHarness({ simple: false, view: 'all', turn: DELIVERY });
+  await all.run();
+  assert.deepStrictEqual(all.drawn.map(d => d[0]), ['note', 'user']);
+  // another hub turn's prompt: drawn as before (Simple matches it by its text); the person's own (by: 'person') never is
+  const hub = reattachHarness({ turn: { ...DELIVERY, origin: { kind: 'hand_off', from: 'maestro' }, message: HANDOFF_TEXT } });
+  await hub.run();
+  assert.deepStrictEqual(hub.drawn[1], ['user', HANDOFF_TEXT, true]);
+  const own = reattachHarness({ turn: { ...DELIVERY, origin: null, by: 'person', message: HANDOFF_TEXT } });
+  await own.run();
+  assert.deepStrictEqual(own.drawn[1], ['user', HANDOFF_TEXT, false]);
+});
+test('noteTurnOrigin: a turn answering the person\'s held messages is not a hub turn (no busy card, re-attached like theirs)', () => {
+  const src = cut('const turnOrigins = {};', '// What the busy card says for this agent');
+  const t = new Function('chatViewIsHubOrigin', 'chatViewAnswersPerson', `${src}; return { turnOrigins, noteTurnOrigin };`)(V.chatViewIsHubOrigin, V.chatViewAnswersPerson);
+  t.noteTurnOrigin('forge', 'T9', DELIVERY.origin, DELIVERY.startedAt);
+  assert.strictEqual(t.turnOrigins.forge.hub, false);
+  t.noteTurnOrigin('forge', 'T10', { kind: 'task', label: 'held messages' }, DELIVERY.startedAt);
+  assert.strictEqual(t.turnOrigins.forge.hub, true, 'without the mark: a hub turn as before');
+  t.noteTurnOrigin('forge', 'T11', { kind: 'user' }, DELIVERY.startedAt);
+  assert.strictEqual(t.turnOrigins.forge.hub, false);
+});
+test('the Agent work view in normal mode draws the restart-delivery prompt and its note as before; main view and Simple leave them out', () => {
+  const HELD = { ...BRIEF, origin: DELIVERY.origin, message: DELIVERY.message };
+  const all = turnHarness({ simple: false, view: 'all' });
+  all.f.onTurnStart(HELD);
+  assert.deepStrictEqual(all.userBubbles, [DELIVERY.message], 'the prompt, as before');
+  assert.strictEqual(all.box.children.length, 3, 'the note, the prompt, the reply');
+  assert.strictEqual(all.hubTurns.T1.card, null);
+  for (const [simple, view] of [[false, 'main'], [true, 'main'], [true, 'all']]) {
+    const r = turnHarness({ simple, view });
+    r.f.onTurnStart(HELD);
+    assert.deepStrictEqual(r.userBubbles, [], `${simple}/${view}`);
+    assert.strictEqual(r.box.children.length, 1, 'only the reply');
+  }
 });

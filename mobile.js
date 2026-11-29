@@ -9138,7 +9138,7 @@ function renderArchived(m, time) {
   let el = null;
   if (m.role === 'user') {
     if (m.origin?.kind) addNote(`⚡ ${originLabel(m.origin)} — ${timeLabel(m.ts)}`);
-    el = addUserBubble(m.content, null, typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(m.origin) && !(m.interjection && m.interjection.source));   // Simple matches only a hub or unknown line by its text
+    el = addUserBubble(m.content, null, m.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(m.origin) && !(m.interjection && m.interjection.source));   // Simple matches only a hub or unknown line by its text (never one the hub marks as the person's: by 'person')
   } else if (m.role === 'assistant') {
     const b = addAssistantBubble(m.content);
     el = b.el;
@@ -11249,9 +11249,12 @@ async function catchUpReattach(ra) {
     // The message that started the turn (another device, a consultation, a job...) above the bubble.
     ra.msgShown = true;
     const last = chatHistory[chatHistory.length - 1];
-    if (!(last && last.role === 'user' && last.content === turn.message)) {
+    // The restart-delivery prompt ("Messages for you arrived while your Maestro restarted…", origin answersPerson) is the hub's
+    // wrapper, never a bubble: onTurnStart leaves it out of the main view and Simple, so the re-attach does too (the reply below still shows)
+    const answersHidden = typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(turn.origin) && ((typeof simpleOn === 'function' && simpleOn()) || typeof viewNow !== 'function' || viewNow() === 'main');
+    if (!answersHidden && !(last && last.role === 'user' && last.content === turn.message)) {
       const note = addNote(`⚡ ${turn.origin?.kind === 'user' ? 'sent from another device' : originLabel(turn.origin)} — ${timeLabel(turn.startedAt)}`);
-      const u = addUserBubble(turn.message, savedImageUrls(turn.images), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(turn.origin));   // with the pictures it was sent with (Simple matches only a hub or unknown line by its text)
+      const u = addUserBubble(turn.message, savedImageUrls(turn.images), turn.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(turn.origin));   // with the pictures it was sent with (Simple matches only a hub or unknown line by its text)
       setBubbleTime(u, msgTimeLabel(turn.startedAt));
       ra.bubble.el.before(note, u);
     }
@@ -17048,7 +17051,8 @@ function toggleAgentWork() {
 const turnOrigins = {};
 function noteTurnOrigin(agent, turnId, origin, startedAt) {
   if (!agent || !origin || typeof origin !== 'object') return;
-  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin), since: Date.parse(startedAt) || Date.now() };
+  // a turn that answers the person's held messages (answersPerson) counts as their own: no busy card, re-attached like theirs
+  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin) && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), since: Date.parse(startedAt) || Date.now() };
 }
 // What the busy card says for this agent, or null: only in the main view, only while the agent works on a hub-started turn
 // (never the person's own: that reply streams live).
@@ -17212,8 +17216,10 @@ function onTurnStart(ev) {
       // The card now shows this turn live: the waiting bubble of a re-attach would be a second copy of the reply.
       if (raEl) { reasoningEnd(ra); raEl.remove(); reattaches.delete(ev.agent); paintChatStatus(); retired = true; }
     }
+    // Its prompt and notice are left out only in the main view or Simple; the Agent work view ('all') draws them as before
+    const answersHide = answersPerson && ((typeof simpleOn === 'function' && simpleOn()) || typeof viewNow !== 'function' || viewNow() === 'main');
     const paint = () => {
-      if (typeof ev.message === 'string' && !dup && !answersPerson) {
+      if (typeof ev.message === 'string' && !dup && !answersHide) {
         if (!card) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
         const ownMain = typeof viewNow === 'function' && viewNow() === 'main' && !!ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team');
@@ -20056,6 +20062,7 @@ function simpleHubEntry(m, time) {
   const ij = m && m.interjection && typeof m.interjection === 'object' ? m.interjection : null;
   if (ij && simpleIjFromAgent(ij.source, m.content, ij.from)) return true;   // another agent's note: never shown here
   if (ij && ij.source) return false;   // an interjection the hub names (the person's, an API token's): their words, whatever they start with
+  if (m && m.by === 'person') return false;   // the hub's mark on a line the person typed (history entries carry no origin): never matched by its text
   if (!simpleAutoProvenance(m && m.origin)) return false;   // the person's own message (origin 'user'/'comms'): never matched by its text
   const n = simpleAutoOf(m.content);
   if (!n) return false;

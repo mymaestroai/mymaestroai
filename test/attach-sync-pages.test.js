@@ -302,7 +302,8 @@ test('phone onTurnStart: the turn\'s pictures go to the user bubble; without the
 test('phone catchUpReattach: the turn\'s message is drawn with its pictures (source check: the full function needs the whole page)', () => {
   const body = fnSource(MOBILE, 'catchUpReattach');
   // changed (Simple provenance): a third argument says whether Simple may match the line by its text (hub or unknown origin only)
-  assert.match(body, /addUserBubble\(turn\.message, savedImageUrls\(turn\.images\), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance\(turn\.origin\)\)/);
+  // changed (review r2): never for a line the hub marks as the person's (by 'person')
+  assert.match(body, /addUserBubble\(turn\.message, savedImageUrls\(turn\.images\), turn\.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance\(turn\.origin\)\)/);
 });
 
 test('phone savedImageUrls accepts undefined', () => {
