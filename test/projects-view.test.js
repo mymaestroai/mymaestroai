@@ -383,7 +383,9 @@ test('behaviour change project-titles: a manifest entry; the lead guidance only 
     assert.equal(sdk.projectGuidanceFor('helper', 0), '', 'not for an agent without hand_off');
   } finally { bc.isOn = real; }
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
-  assert.equal((src.match(/\(await workPracticesTextFor\(agentName\)\) \+ projectGuidanceFor\(agentName, /g) || []).length, 3, 'gateway, SDK and Codex instructions');
+  // the gateway appends it on its own line; the SDK and Codex add it at the end of their visuals text (the team-guidance lines stay as pinned)
+  assert.equal((src.match(/systemPrompt \+= projectGuidanceFor\(agentName, consultationDepth\);/g) || []).length, 1, 'gateway');
+  assert.equal((src.match(/\(await hubBriefTextFor\(agentName\)\) \+ projectGuidanceFor\(agentName, options\.consultationDepth \|\| 0\);/g) || []).length, 2, 'SDK and Codex instructions');
   // the view never asks for the change: projects show with it off
   assert.equal(build(ADMIN, deps({ projects: () => [proj(PJ)], handOffs: () => [ho('ho-000000c0', { project: PJ })] })).projects.length, 1);
 });
@@ -601,10 +603,30 @@ test('r1 fix 2: the project tool changes a project by id only when it is the tur
   const st = fakeStore([proj(PJ), proj(PJ2, { person: null })]);
   const d = (person, turnPj = null) => ({ store: st, resolve: () => ({ project: null }), turnProject: () => turnPj, turnPerson: () => person, turnId: 'turn-1', etaAt: () => NOW, now: () => NOW });
   assert.match(pt.runTool({ project: PJ, state: 'done' }, 'lead', d('person-two')), /is another person's/);
-  assert.match(pt.runTool({ project: PJ, state: 'done' }, 'lead', d(null)), /is another person's/);
-  assert.equal(st.calls.length, 0, 'refused: nothing changed');
+  // a turn with no person (a report or job notice turn): the project's own lead may change it (review r2)
+  assert.doesNotMatch(pt.runTool({ project: PJ, state: 'done' }, 'lead', d(null)), /is another person's|is not yours/);
+  assert.equal(st.calls.length, 1, 'the refusal changed nothing; the no-person turn of its lead did');
   assert.match(pt.runTool({ project: PJ, state: 'done' }, 'lead', d('sam')), /set state done/);
   assert.match(pt.runTool({ project: PJ2, state: 'done' }, 'lead', d('person-two')), /set state done/, 'a project with no person');
   assert.match(pt.runTool({ project: PJ, state: 'working' }, 'helper', d('person-two', PJ)), /set state working/, 'the turn\'s own project');
-  assert.equal(st.calls.length, 3);
+  assert.match(pt.runTool({ project: PJ, state: 'done' }, 'helper', d(null)), /is not yours/, 'a no-person turn of another agent is still refused');
+  assert.equal(st.calls.length, 4);
+});
+
+// ---- review r2 ----
+test('r2: a question asked in a project the lead marked working (or done) still makes it Waiting for you, with the question\'s request id', () => {
+  for (const state of ['working', 'done']) {
+    const q = { requestId: 'rq-r2-' + state, agent: 'helper', question: 'Keep the old photos?', adminOnly: false, forUser: null, at: NOW - 2 * MIN };
+    const r = build(ADMIN, deps({
+      projects: () => [proj(PJ, { state, person: { key: 'owner', words: 'x', at: NOW - HOUR, ref: null } })],
+      handOffs: () => [ho('ho-0000r201', { project: PJ, target: 'helper' })],
+      questions: () => [q], turnProject: (a) => (a === 'helper' ? PJ : null),
+      activity: () => new Map([['helper', { text: 'asking you something', at: NOW - 2 * MIN }]]),   // the helper's hand-off turn is running
+    }));
+    const p = P(r, PJ);
+    assert.equal(p.state, 'waiting_you', state);
+    assert.equal(p.line.text, 'Keep the old photos?');
+    assert.equal(p.link.requestId, 'rq-r2-' + state);
+    assert.ok(!r.projects.some((x) => x.id === 'question-rq-r2-' + state), 'not also a stand-alone row');
+  }
 });

@@ -446,3 +446,18 @@ test('a lead in a turn with no person (a report turn) may add work to a project 
     assert.equal(sdk.projectForWork('lead', 0, { project: mine.id }, 'x').project, mine.id);
   } finally { if (before) tr.set('lead', before); else tr.delete('lead'); }
 });
+
+test('r2: a resume asked for in a new chat message joins the continued hand-off\'s project; the lead may resume its own no-person hand-off', () => {
+  const S = L('projects').getProjects();
+  const old = S.create({ title: 'Photo library', lead: 'lead', person: { key: 'owner', words: 'x', at: 1, ref: null } });
+  const runner = sdk.getHandOffRunner();
+  runner.items.set('ho-0000c0a1', { id: 'ho-0000c0a1', caller: 'lead', target: 'helper', topic: 'Move the photos', state: 'interrupted', project: old.id, originPerson: { key: 'owner', text: 'x', at: 1 }, createdAt: new Date().toISOString() });
+  runner.items.set('ho-0000c0a2', { id: 'ho-0000c0a2', caller: 'lead', target: 'helper', topic: 'Tidy the drive', state: 'done', createdAt: new Date().toISOString() });
+  const done = typedTurn('lead', 't-typed-r2', 'pick that back up');
+  try {
+    const X = sdk.__projects;
+    assert.equal(X.resumeProjectArgs('lead', 0, { topic: 'Resume the photos', continues: 'ho-0000c0a1' }).project, old.id);
+    assert.equal(X.mayContinueHandOff('lead', 0, 'ho-0000c0a2'), true, 'its own hand-off for nobody in particular');
+    assert.equal(X.mayContinueHandOff('helper', 0, 'ho-0000c0a2'), false, 'not another agent\'s');
+  } finally { done(); runner.items.delete('ho-0000c0a1'); runner.items.delete('ho-0000c0a2'); }
+});
