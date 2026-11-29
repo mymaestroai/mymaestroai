@@ -230,6 +230,51 @@ test('stop route logic: 409 with the why when a helper is open (nothing stops); 
   assert.equal(tv.stopProject({ viewer: OTHER_ADMIN, deps: idle, id: 'pj-ffffffff' }).status, 404);
 });
 
+// ---- who stopped it ------------------------------------------------------------------------------------------------------------
+test('stop route logic: after cancelling, markStopped(projectId, viewer key) is called; a refused or 409 stop marks nothing; a throwing mark does not fail the stop', () => {
+  const s = stubs();
+  const marks = [];
+  const d = deps({ ...fullProject(), ...s.over, markStopped: (id, key) => { marks.push([id, key]); } });
+  assert.equal(tv.stopProject({ viewer: OTHER_ADMIN, deps: d, id: PJ }).status, 200);
+  assert.deepEqual(marks, [[PJ, 'acc-other']]);
+  assert.equal(tv.stopProject({ viewer: OTHER_MEMBER, deps: member({ ...fullProject(), ...s.over, markStopped: () => marks.push('bad') }), id: PJ }).status, 403);
+  assert.equal(marks.length, 1, 'a refused stop marks nothing');
+  const boom = deps({ ...fullProject(), ...s.over, markStopped: () => { throw new Error('no store'); } });
+  assert.equal(tv.stopProject({ viewer: OTHER_ADMIN, deps: boom, id: PJ }).status, 200);
+});
+
+test('a stopped project\'s line says who stopped it: "by you." / "by Sam." / "by someone else." / "Stopped before it finished."; never "Stopped: Stopped."', () => {
+  const stopped = (extra, viewer) => P(build(viewer, deps({ projects: () => [proj(PJ, { state: 'stopped', ...extra })] })), PJ);
+  const line = (p) => p.line.label + ' ' + p.line.text;
+  assert.equal(line(stopped({ stoppedBy: { key: 'acc-owner', at: NOW - MIN } }, OWNER_ACCOUNT)), 'Stopped: by you.');
+  assert.equal(line(stopped({ stoppedBy: { key: 'sam', at: NOW - MIN } }, OTHER_ADMIN)), 'Stopped: by Sam.');
+  assert.equal(line(stopped({ stoppedBy: { key: 'zed', at: NOW - MIN } }, OTHER_ADMIN)), 'Stopped: by someone else.');
+  assert.equal(line(stopped({}, OTHER_ADMIN)), 'Stopped: Stopped before it finished.');
+  assert.doesNotMatch(line(stopped({}, OTHER_ADMIN)), /Stopped: Stopped\.$/);
+  // a result the lead gave still wins
+  assert.equal(line(stopped({ stoppedBy: { key: 'sam', at: NOW }, result: { text: 'Paused at step 3.', ref: null } }, OTHER_ADMIN)), 'Stopped: Paused at step 3.');
+});
+
+test('a stopped hand-off with no status line has no fallback "Stopped." line; an interrupted one keeps its restart words', () => {
+  const items = (state) => P(build(OTHER_ADMIN, deps({ projects: () => [proj(PJ)], handOffs: () => [ho('ho-00000001', { project: PJ, state, endedAt: NOW - MIN, originPerson: OP('sam', 'Sam') })] })), PJ).work;
+  assert.notEqual(items('cancelled')[0] && items('cancelled')[0].line, 'Stopped.');
+  assert.equal(items('interrupted')[0].line, 'Interrupted by a restart.');
+});
+
+test('projects.update takes a valid stoppedBy and refuses a bad one', () => {
+  const { createProjects } = L('projects');
+  const file = path.join(ISO.data, 'stoppedby-projects.json');
+  const store = createProjects({ file, log: () => {} });
+  const p = store.create({ title: 'Stoppable' });
+  const ok = store.update(p.id, { stoppedBy: { key: 'sam', at: 1234 } });
+  assert.deepEqual(ok.stoppedBy, { key: 'sam', at: 1234 });
+  assert.equal(store.update(p.id, { stoppedBy: { key: 'x'.repeat(200), at: 5 } }).stoppedBy.key.length, 80);
+  for (const bad of [{ key: '', at: 1 }, { key: 'sam', at: NaN }, { key: 7, at: 1 }, { key: 'sam' }, 'sam', 5]) {
+    assert.equal(store.update(p.id, { stoppedBy: bad }), null, JSON.stringify(bad));
+  }
+  assert.equal(store.get(p.id).stoppedBy.key.length, 80, 'a refused change leaves the record as it was');
+});
+
 // ---- fallback title ----------------------------------------------------------------------------------------------------------
 const brief = (text) => tv.briefSentence({ brief: text });
 
@@ -332,4 +377,14 @@ test('stop (member): when the complete plan cannot be built, the project is not 
   const out = tv.stopProject({ viewer: SAM, deps: d, id: PJ });
   assert.equal(out.status, 409);
   assert.equal(s.calls.length, 0, 'nothing is cancelled');
+});
+
+test('a stopped project with a recorded stopper says "by you." even when a stopped piece has its own last progress line', () => {
+  const d = deps({ projects: () => [proj(PJ, { stoppedBy: { key: 'acc-owner', at: NOW - MIN } })],
+    handOffs: () => [ho('ho-0000000a', { project: PJ, state: 'cancelled', endedAt: new Date(NOW - MIN).toISOString() })],
+    readStatus: () => ({ text: '# Status\n\n- Now: Measuring the pipes\n', mtimeMs: NOW - 2 * MIN }) });
+  const p = P(build(OWNER_ACCOUNT, d), PJ);
+  assert.equal(p.state, 'stopped');
+  assert.ok(p.work.some((w) => /Measuring the pipes/.test(w.line || "")), "the fixture gives the piece its own line: " + JSON.stringify(p.work));
+  assert.equal(p.line.label + ' ' + p.line.text, 'Stopped: by you.');
 });

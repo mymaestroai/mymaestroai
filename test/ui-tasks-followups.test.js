@@ -89,13 +89,73 @@ test('opened project: "Stop…" when stop.can; the why line and no button when n
   assert.doesNotMatch(T.render(view([proj({ id: 's5', stop: stopCan })])), /Stop…/, 'folded rows show no Stop');
 });
 
-test('the confirm in place: "Stop “title”?", what stops, what is kept, "Stop it" (danger) and "Keep going"; busy "Stopping…"; a failure shows the words', () => {
+test('while a Stop was requested under 90 s ago and the project still works: line 3 reads "Stopping: this takes up to half a minute." and no Stop… button or why line; normal once the answer says stopped or after 90 s', () => {
+  const live = { s10: Date.now() };
+  const working = proj({ id: 's10', stop: stopCan });
+  const html = opened(working, { stopRequested: live });
+  assert.match(text(html), /Stopping: this takes up to half a minute\./);
+  assert.doesNotMatch(text(html), /Working:|Now:/);
+  assert.doesNotMatch(html, /data-tv-stop|Stop…|tv-stopwhy|tv-confirm/);
+  const folded = T.render(view([working]), { stopRequested: live });
+  assert.match(text(folded), /Stopping: this takes up to half a minute\./);
+  const cannot = opened(proj({ id: 's10', stop: { can: false, why: 'A temporary helper is still running.' } }), { stopRequested: live });
+  assert.doesNotMatch(cannot, /tv-stopwhy/);
+  const ended = opened(proj({ id: 's10', state: 'stopped', line: { label: 'Stopped:', text: 'by you.' }, endedAt: NOW - MIN }), { stopRequested: live });
+  assert.match(text(ended), /Stopped: by you\./);
+  assert.doesNotMatch(text(ended), /Stopping:/);
+  const old = opened(working, { stopRequested: { s10: Date.now() - 91000 } });
+  assert.doesNotMatch(text(old), /Stopping:/);
+  assert.match(old, /data-tv-stop="s10"/, 'after 90 s the row draws normally again');
+  assert.equal(T.WORDS.stop.stoppingLabel, 'Stopping:');
+  assert.equal(T.WORDS.stop.stoppingText, 'this takes up to half a minute.');
+});
+
+test('a Stop that answers 200 marks the project; the page refreshes every 5 s while the mark is live and the mark goes once the answer shows it stopped', async () => {
+  const p = proj({ id: 's11', title: 'Build it', stop: stopCan });
+  const box = { isConnected: true, classList: { add() {} }, handlers: {}, addEventListener(k, f) { this.handlers[k] = f; }, removeEventListener() {}, contains: () => true, parentElement: null, innerHTML: '', firstChild: null, scrollTop: 0 };
+  global.document = { hidden: false, getElementById: () => ({}), head: { appendChild() {} }, createElement: () => ({}), documentElement: {}, activeElement: null, addEventListener() {}, removeEventListener() {} };
+  let answer = view([p]), loads = 0;
+  global.fetch = async (url) => (url === '/api/tasks/stop' ? { ok: true, json: async () => ({ ok: true, stopped: [{ id: 'x', kind: 'job' }], failed: [{ id: 'y', kind: 'job', why: 'No job.' }] }) }
+    : (loads++, { ok: true, json: async () => answer }));
+  const realSet = global.setInterval, realClear = global.clearInterval;
+  const timers = [];
+  global.setInterval = (f, ms) => { timers.push([f, ms]); return timers.length; };
+  global.clearInterval = () => {};
+  const press = (attr, id) => box.handlers.click({ target: { closest: () => ({ hasAttribute: (k) => k === attr, getAttribute: (k) => (k === attr ? id : null) }) } });
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  try {
+    T.open(box, {});
+    await tick();
+    T._state.open['s11'] = true; T._state.html = ''; T._state.box.innerHTML = '';
+    press('data-tv-stop', 's11'); press('data-tv-stop-go', 's11');
+    await tick(); await tick();
+    assert.equal(typeof T._state.stopRequested.s11, 'number', 'marked after the 200 answer, even with a failed piece');
+    assert.match(box.innerHTML, /Stopping:<\/b> this takes up to half a minute\./);
+    assert.doesNotMatch(box.innerHTML, /Stop…/);
+    const watch = timers.find((t) => t[1] === 5000);
+    assert.ok(watch, 'a 5 s refresh was set');
+    const before = loads;
+    watch[0]; await watch[0](); await tick();
+    assert.ok(loads > before, 'it looked again');
+    assert.match(box.innerHTML, /Stopping:/, 'still working in the answer: still the Stopping line');
+    answer = view([proj({ id: 's11', title: 'Build it', state: 'stopped', line: { label: 'Stopped:', text: 'by you.' }, endedAt: NOW })]);
+    await watch[0](); await tick(); await watch[0](); await tick();
+    assert.match(box.innerHTML, /Stopped:<\/b> by you\./);
+    assert.doesNotMatch(box.innerHTML, /Stopping:/);
+    assert.equal(T._state.stopRequested.s11, undefined, 'the mark is dropped');
+    T.close();
+    assert.deepEqual(T._state.stopRequested, {}, 'cleared on close');
+  } finally { global.setInterval = realSet; global.clearInterval = realClear; T.close(); }
+});
+
+test('the confirm in place: "Stop “title”?", what stops, what is kept, "Keep running" first, then "Stop" (danger); busy "Stopping…"; a failure shows the words', () => {
   const p = proj({ id: 's6', title: 'Build the projects page', stop: stopCan });
   const c = opened(p, { confirm: { s6: true } });
   const t = text(c);
-  assert.match(t, /Stop “Build the projects page”\? This stops 2 pieces of work: Helper's research and a hand-off\. Finished work, reports and files are kept\. Stop it Keep going/);
-  assert.match(c, /<button type="button" class="tv-btn tv-danger" data-tv-stop-go="s6">Stop it<\/button>/);
-  assert.match(c, /<button type="button" class="tv-btn tv-keepgoing" data-tv-stop-no="s6">Keep going<\/button>/);
+  assert.match(t, /Stop “Build the projects page”\? This stops 2 pieces of work: Helper's research and a hand-off\. Finished work, reports and files are kept\. Keep running Stop Open the chat/);
+  assert.match(c, /<button type="button" class="tv-btn tv-danger" data-tv-stop-go="s6">Stop<\/button>/);
+  assert.match(c, /<button type="button" class="tv-btn tv-keepgoing" data-tv-stop-no="s6">Keep running<\/button>/);
+  assert.ok(c.indexOf('data-tv-stop-no') < c.indexOf('data-tv-stop-go'), 'the safe button comes first in the DOM');
   assert.doesNotMatch(c, /data-tv-stop="s6"/, 'the Stop… button gives way to the confirm');
   const busy = opened(p, { stopping: { s6: true } });
   assert.match(busy, /<button type="button" class="tv-btn tv-stopbtn" disabled aria-busy="true">Stopping…<\/button>/);
@@ -105,7 +165,7 @@ test('the confirm in place: "Stop “title”?", what stops, what is kept, "Stop
   assert.equal(T.WORDS.stop.ask, 'Stop “{title}”?');
 });
 
-test('pressing Stop… opens the confirm, Keep going closes it, Stop it posts { id } with the page\'s credentials, then refreshes; a refusal shows the server\'s words', async () => {
+test('pressing Stop… opens the confirm, Keep running closes it, Stop posts { id } with the page\'s credentials, then refreshes; a refusal shows the server\'s words', async () => {
   const p = proj({ id: 's7', title: 'Build it', stop: stopCan });
   const box = { isConnected: true, classList: { add() {} }, handlers: {}, addEventListener(k, f) { this.handlers[k] = f; }, removeEventListener() {}, contains: () => true, parentElement: null, innerHTML: '', firstChild: null, scrollTop: 0 };
   global.document = { hidden: false, getElementById: () => ({}), head: { appendChild() {} }, createElement: () => ({}), documentElement: {}, activeElement: null, addEventListener() {}, removeEventListener() {} };
@@ -129,7 +189,7 @@ test('pressing Stop… opens the confirm, Keep going closes it, Stop it posts { 
     assert.match(box.innerHTML, /Stop “Build it”\?/);
     press('data-tv-stop-no', 's7');
     assert.doesNotMatch(box.innerHTML, /Stop “Build it”\?/);
-    assert.equal(posts.length, 0, 'Keep going posts nothing');
+    assert.equal(posts.length, 0, 'Keep running posts nothing');
     press('data-tv-stop', 's7');
     press('data-tv-stop-go', 's7');
     assert.match(box.innerHTML, /Stopping…/, 'busy at once');
@@ -226,15 +286,15 @@ test('every new word is in the WORDS table; no variation selector', () => {
   for (const k of ['button', 'ask', 'keeps', 'go', 'keep', 'busy', 'failed']) assert.equal(typeof T.WORDS.stop[k], 'string', k);
   assert.equal(T.WORDS.stop.button, 'Stop…');
   assert.equal(T.WORDS.stop.keeps, 'Finished work, reports and files are kept.');
-  assert.equal(T.WORDS.stop.go, 'Stop it');
-  assert.equal(T.WORDS.stop.keep, 'Keep going');
+  assert.equal(T.WORDS.stop.go, 'Stop');
+  assert.equal(T.WORDS.stop.keep, 'Keep running');
   assert.equal(T.WORDS.stop.busy, 'Stopping…');
   const body = SRC.slice(SRC.indexOf('function fmtTime'));
-  assert.doesNotMatch(body, /'Stop it'|'Keep going'|'Stopping…'|Finished work, reports/, 'the words are not repeated outside the table');
+  assert.doesNotMatch(body, /'Keep running'|'Stopping…'|'Stopping:'|half a minute|Finished work, reports/, 'the words are not repeated outside the table');
   assert.ok(!SRC.includes(String.fromCharCode(0xfe0f)));
 });
 
-test('Stop it gives up after 30 s: a fetch that never answers ends the busy state and shows the failed words', async () => {
+test('Stop gives up after 30 s: a fetch that never answers ends the busy state and shows the failed words', async () => {
   assert.match(SRC, /AbortController/);
   const p = proj({ id: 's9', title: 'Build it', stop: stopCan });
   const box = { isConnected: true, classList: { add() {} }, handlers: {}, addEventListener(k, f) { this.handlers[k] = f; }, removeEventListener() {}, contains: () => true, parentElement: null, innerHTML: '', firstChild: null, scrollTop: 0 };

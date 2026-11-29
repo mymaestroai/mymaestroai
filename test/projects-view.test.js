@@ -209,7 +209,7 @@ test('failed and stopped come from the newest ended item; failed links the lead\
   assert.deepEqual(a.link, { kind: 'chat', agent: 'lead', turnId: null, requestId: null });
   const b = P(r, PJ2);
   assert.equal(b.state, 'stopped');
-  assert.deepEqual(b.line, { label: 'Stopped:', text: 'Stopped.' });
+  assert.deepEqual(b.line, { label: 'Stopped:', text: 'Stopped before it finished.' });
 });
 
 test('the lead\'s state wins: waiting_you with its decision over working parts; done with its own result', () => {
