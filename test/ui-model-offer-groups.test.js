@@ -32,7 +32,9 @@ function harness() {
   const calls = [];
   const win = {
     document, calls, groups: [], status: 200,
-    setInterval(fn) { this.poll = fn; },
+    // keeps every callback with its delay; poll stays the 60000 ms refresh so the existing tests work (review r1 added a 500 ms re-place interval)
+    intervals: [],
+    setInterval(fn, ms) { this.intervals.push({ fn, ms }); if (ms === 60000) this.poll = fn; },
     async fetch(url, init) {
       calls.push({ url, init });
       const payload = init.method ? { results: this.results } : { groups: this.groups };
@@ -172,4 +174,29 @@ test('without a visible composer the old bottom rule stays', async () => {
   assert.equal(panel.hidden, false);
   assert.match(panel.style.cssText, /bottom:max\(1rem,env\(safe-area-inset-bottom\)\)/);
   assert.equal(panel.style.bottom, 'max(1rem,env(safe-area-inset-bottom))');
+});
+
+// review r1: a chat opened after the panel appeared fires no resize event; the 500 ms interval re-places the panel
+test('a composer that appears after the panel was shown (no resize event) is picked up by the 500 ms interval', async () => {
+  const win = harness();
+  win.innerHeight = 900;
+  win.document.querySelectorAll = () => [];
+  win.groups = [group];
+  await mountModelOfferGroups(win);
+  const panel = win.document.body.firstChild;
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.style.bottom, 'max(1rem,env(safe-area-inset-bottom))', 'no composer yet: the old bottom rule');
+  const tick = win.intervals.find(i => i.ms === 500);
+  assert.ok(tick, 'a 500 ms interval is registered');
+  assert.ok(win.intervals.indexOf(tick) < win.intervals.findIndex(i => i.ms === 60000), 'registered before the 60 s refresh');
+  withComposer(win);   // the composer shows up: no resize event is fired
+  assert.equal(panel.style.bottom, 'max(1rem,env(safe-area-inset-bottom))', 'nothing moves until the interval runs');
+  tick.fn();
+  assert.equal(placed(win).bottom, 208, 'now above the composer');
+  assert.ok(placed(win).max <= 700 - 8 - 60 - 8);
+  // a hidden panel is left alone
+  panel.hidden = true;
+  panel.style.bottom = 'x';
+  tick.fn();
+  assert.equal(panel.style.bottom, 'x');
 });
