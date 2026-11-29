@@ -8963,6 +8963,7 @@ function reasoningEnd(holder) {
 }
 function reasoningSchedule(holder) {
   const r = holder.rsn;
+  if (r && typeof narrateFeed === 'function') narrateFeed(holder, r);   // Narrate hears every change (lib/ui-reason-narrate.js)
   if (r && !r.raf) r.raf = requestAnimationFrame(() => { r.raf = 0; paintReasoning(holder); });
 }
 // Shown as plain text: a summary's **headings** (Codex writes them) lose their asterisks; a cut start is marked.
@@ -9066,6 +9067,7 @@ function paintReasoning(holder) {
     rsnSetText(body, r, r.live);   // following: the end; not following: exactly where the reader is
   } else rsnNewestSync(body);
   if (r.live && current === holder.agent) scrollChat();   // keep a growing live panel in view (unless scrolled up)
+  if (typeof narratePaintAt === 'function') narratePaintAt(holder, box.querySelector('.rsn-head'), box.querySelector('.rsn-head .rsn-full'));   // the Narrate button
   if (rsnSheetFor === holder) paintReasoningSheet();
 }
 
@@ -9115,6 +9117,7 @@ function paintReasoningSheet() {
   if (!sh || !r) return;
   sh.classList.toggle('live', r.live);
   sh.querySelector('.rsn-sheet-count').textContent = `${rsnCount(r)}${r.live ? ' · thinking…' : ''}`;
+  if (typeof narratePaintAt === 'function') narratePaintAt(rsnSheetFor, sh.querySelector('.rsn-sheet-head'), sh.querySelector('.rsn-sheet-close'));   // the Narrate button
   const body = sh.querySelector('.rsn-sheet-body');
   if (body.dataset.v !== String(r.v)) {
     body.dataset.v = String(r.v);
@@ -12382,7 +12385,12 @@ function voicePrefsSave(patch) {
 // values, except a key the agent gives a default for that the person has not set on this device (voiceEffectivePrefs).
 function voiceAgentDefaultsOf(agent) { const a = typeof agentByName === 'function' ? agentByName(agent) : null; return a && a.voiceDefaults && typeof a.voiceDefaults === 'object' ? a.voiceDefaults : null; }
 function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent)); }
-function voiceSpeedFor(agent) { const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v); }
+// Narrate's own rate (1.25-2) holds only for the playback it started: any other playback raises voicePlay.token and ends it.
+let voiceNarrateRate = { token: -1, rate: 0 };
+function voiceSpeedFor(agent) {
+  try { if (voiceNarrateRate.rate && voicePlay.token === voiceNarrateRate.token) return voiceNarrateRate.rate; } catch { /* voicePlay not set up yet */ }
+  const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v);
+}
 function voiceEndPauseFor(agent) { const v = Number(voiceEffNow(agent).endPause); return VOICE_END_PAUSES.includes(v) ? v : 1200; }
 function voiceTakeDictated(agent) { const d = voiceDictatedFor === agent; voiceDictatedFor = null; return d; }
 function voiceOn() { return !!(voiceStatus && voiceStatus.enabled && voiceStatus.ready); }
@@ -12966,6 +12974,99 @@ function voiceAutoRead(rec) {   // a reply to a message dictated here is read wh
   if (!rec || !rec.dictated || !rec.full || !voicePrefsNow().readAloud || current !== rec.agent) return;
   voiceSpeak(rec.full, rec.agent, rec.bubble && rec.bubble.el);
 }
+// ── Narrate (phone): the reasoning panel's button reads the reasoning aloud while it streams ──
+// lib/ui-reason-narrate.js decides what to say and when, and draws the button and its speed row; speech goes through voiceSpeak
+// above (the phone's own read-aloud, so the agent's voice engine and the device fallback apply). narrateFeed is called from
+// reasoningSchedule (every change of a holder's reasoning); narratePaintAt by the panel (paintReasoning), the full-screen sheet
+// (paintReasoningSheet) and Simple's Thinking box (simpleThinkPaint). The same words and behaviour as the computer's button.
+let narrator = null, narrateSeq = 0;
+const narrateHolders = new Map();   // narration id -> the reasoning holder (the narrator knows ids, the page knows holders)
+function narrateIdOf(holder) {
+  if (!holder.narrId) {
+    holder.narrId = 'narr-' + (++narrateSeq);
+    if (narrateHolders.size > 60) for (const [k, h] of narrateHolders) if (!(h.bubble && h.bubble.el && h.bubble.el.isConnected)) narrateHolders.delete(k);
+  }
+  narrateHolders.set(holder.narrId, holder);
+  return holder.narrId;
+}
+function narrateDeviceVoice() {
+  try { return !!(voicePrefsNow().deviceVoiceFallback && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined'); } catch { return false; }
+}
+function narrateNotReady() {
+  if (voiceOn() || narrateDeviceVoice()) return null;
+  const admin = !!(hubMe && hubMe.isAdmin === true), st = voiceStatus || {};
+  if (st.enabled === false || !st.enabled) return admin ? 'Voice is off, so the reasoning cannot be read aloud.' : `Voice is off on this Maestro, so the reasoning cannot be read aloud. Ask ${voiceAdminLabel()} to turn it on.`;
+  return 'Voice is not ready yet, so the reasoning cannot be read aloud.';
+}
+// The fastest the agent's voice really reads: its cloud engine's limit, the local engine's, or the device voice's.
+function narrateMaxSpeed(agent) {
+  if (!voiceOn()) return ReasonNarrate.maxSpeedFor('device');
+  const a = typeof agentByName === 'function' ? agentByName(agent) : null;
+  return ReasonNarrate.maxSpeedFor((a && a.voice && a.voice.tts) || 'local');
+}
+// voiceSpeak gives no report: it ended well when its own last step ran (the token moved on by one), the hub voice's last sentence
+// really played (the element ended on a sentence that is new) or, on the device voice alone, nothing else took over.
+function narratePlayedToEnd(my, a0, s0) {
+  if (voicePlay.token !== my + 1 || voicePlay.el) return false;
+  if (voiceOn()) { const a = voicePlay.audio; return !!(a && a.ended === true && (a !== a0 || a.src !== s0)); }
+  return narrateDeviceVoice();
+}
+function narrateGet() {
+  if (narrator || typeof ReasonNarrate === 'undefined') return narrator;
+  const me = hubMe && hubMe.user;
+  let tab = null;
+  try { tab = window.sessionStorage; } catch { tab = null; }
+  narrator = ReasonNarrate.createNarrator({
+    speak: (agent, text, { speed } = {}) => {
+      voiceNarrateRate = { token: voicePlay.token + 1, rate: speed || 0 };   // voiceSpeak's first step (voiceStopPlayback) raises the token to exactly this: every request and utterance of this playback uses Narrate's rate (voiceSpeedFor)
+      const a0 = voicePlay.audio, s0 = a0 && a0.src;
+      const p = voiceSpeak(text, agent, null);
+      const my = voicePlay.token;
+      return Promise.resolve(p).then(() => narratePlayedToEnd(my, a0, s0), () => false);
+    },
+    stopPlayback: () => voiceStopPlayback(),
+    clean: (raw) => voiceSpeechText(raw),
+    notReady: narrateNotReady,
+    inCall: () => !!voiceCall,
+    isWatched: (msgId) => { const h = narrateHolders.get(msgId); return !!h && screen === 'chat' && h.agent === current && !!(h.bubble && h.bubble.el && h.bubble.el.isConnected); },
+    agentOf: (chatId) => chatId || '',
+    maxSpeed: narrateMaxSpeed,
+    storage: localStorage, tabStorage: tab, who: (me && me.id) || 'me',
+    onChange: () => document.querySelectorAll('.rs-narrate').forEach((b) => { const h = narrateHolders.get(b.dataset.msg); if (h) narratePaintAt(h, b.parentElement, null); }),
+  });
+  return narrator;
+}
+function narrateFeed(holder, r) {
+  try {
+    const n = narrateGet();
+    if (n && holder && r) n.feed(narrateIdOf(holder), { text: r.text, total: r.total, live: r.live, chatId: holder.agent });
+  } catch { /* narration never breaks the reasoning panel */ }
+}
+// The button in a header (before `before`, e.g. ⤢ or ✕) and, while it narrates this message, the speed row under the header.
+function narratePaintAt(holder, head, before) {
+  try {
+    if (!holder || !head || typeof ReasonNarrate === 'undefined') return;
+    const id = narrateIdOf(holder);
+    const b = ReasonNarrate.paintControl({ head, before, msgId: id, narrator: narrateGet(), max: narrateMaxSpeed(holder.agent) });
+    if (b) b.dataset.msg = id;
+  } catch { /* the panel works without it */ }
+}
+// A header holds the button (the panel's header also opens and closes it): its taps and keys are taken first, here.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.rs-narrate');
+  if (!b || !b.dataset.msg) return;
+  e.preventDefault(); e.stopPropagation();
+  const holder = narrateHolders.get(b.dataset.msg), n = narrateGet();
+  if (!holder || !n) return;
+  if (typeof voiceUnlockAudio === 'function') { try { voiceUnlockAudio(); } catch { /* the first sentence decides */ } }   // inside the tap: the phone's audio may start
+  const r = holder.rsn || { text: '', total: 0, live: false };
+  const res = n.toggle(b.dataset.msg, { text: r.text, total: r.total, live: r.live, chatId: holder.agent });
+  if (res && res.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: res.blocked, action: hubMe && hubMe.isAdmin === true ? { label: 'Open Voice settings', run: () => openVoiceSheet() } : null });
+  narratePaintAt(holder, b.parentElement, null);
+}, true);
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('.rs-narrate, .rs-narrate-rate, .rs-narrate-go')) e.stopPropagation();   // the button's own click, not the header's toggle
+}, true);
 function addSpeakButton(el) {
   const b = document.createElement('button');
   b.className = 'speak';
@@ -20212,6 +20313,7 @@ function simpleThinkPaint(holder) {
   if (hd && hd.textContent !== m.head) hd.textContent = m.head;
   const c = box.querySelector('.st-consult');
   c.textContent = m.consult || ''; c.hidden = !m.consult;
+  if (reasoning && r && r.live && typeof narratePaintAt === 'function') narratePaintAt(holder, box.querySelector('.st-lab'), null);   // Narrate in Simple's box
   // the time moves on by itself, at most once a minute (a paint on a box that is gone does nothing and stops)
   if (!holder.simpleThinkTimer && typeof setTimeout === 'function') holder.simpleThinkTimer = setTimeout(() => { holder.simpleThinkTimer = null; simpleThinkPaint(holder); }, 60000);
   if (current === holder.agent) scrollChat();

@@ -320,7 +320,7 @@ test('narrator: a call starting ends the target; no new target starts during the
   r.n.feed('m2', { text: 'Other. ', total: 7, live: true, chatId: 'c1' });
   await tick();
   assert.equal(r.n.isNarrating('m2'), false);
-  assert.equal(r.n.prefs().on, true);
+  assert.equal(r.n.prefs().on, false, "a call turns Narrate off (it does not come back by itself)");
 });
 
 test('narrator: isWatched false stops narrating but keeps prefs on', async () => {
@@ -486,7 +486,53 @@ test('desktop wiring: the card hands every change to Narrate, the button is pain
   assert.match(app, /narratePaint\(msgId, box\);   \/\/ the Narrate button/);
   assert.match(app, /voiceSpeakText\(agent, null, null, \{ sentences: \[text\], pre, out \}\)/, 'speech goes through voiceSpeakText (the agent decides the engine)');
   assert.match(app, /voiceNarrateRate\.rate && voicePlay\.token === voiceNarrateRate\.token/, 'the rate holds only for its own playback');
-  assert.match(app, /document\.addEventListener\('click', \(e\) => \{\s*const b = e\.target\.closest && e\.target\.closest\('\.reason-stream \.rs-narrate'\);[\s\S]*?\}, true\);/, 'clicks taken in the capture phase');
+  assert.match(app, /document\.addEventListener\('click', \(e\) => \{\s*const b = e\.target\.closest && e\.target\.closest\('\.rs-narrate'\);[\s\S]*?\}, true\);/, 'clicks taken in the capture phase');
   assert.ok(html.indexOf('<script src="/ui-reason-narrate.js"></script>') > 0 && html.indexOf('<script src="/ui-reason-narrate.js"></script>') < html.indexOf('<script src="app.js"></script>'), 'loaded before app.js');
+  assert.match(app, /narratePaintAt\(rsnFullFor, ov\.querySelector\('\.rsn-full-head'\)/, 'the enlarged view');
+  assert.match(app, /narratePaintAt\(msgId, sb, null\)/, 'Simple');
   assert.equal(require('../lib/static-files').resolve('/ui-reason-narrate.js'), fs.realpathSync(path.join(__dirname, '..', 'lib', 'ui-reason-narrate.js')));
+});
+
+function memStore() { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), m }; }
+
+test('prefs: the on switch lives only in the tab, the speed on the device', () => {
+  const dev = memStore(), tab = memStore(), otherTab = memStore();
+  RN.savePrefs(dev, 'owner', { on: true, speed: 2 }, tab);
+  assert.deepEqual(RN.loadPrefs(dev, 'owner', tab), { on: true, speed: 2 });
+  assert.deepEqual(RN.loadPrefs(dev, 'owner', otherTab), { on: false, speed: 2 }, 'another tab never starts by itself');
+  assert.ok(!/"on"/.test(dev.getItem(RN.prefsKey('owner'))));
+});
+
+test('speeds: each voice offers only what it really does', () => {
+  assert.equal(RN.maxSpeedFor('elevenlabs'), 1.2);
+  assert.equal(RN.maxSpeedFor('google'), 1);
+  assert.equal(RN.maxSpeedFor('nothing-known'), 2);
+  assert.deepEqual(RN.speedChoices(2), [1.25, 1.6, 2]);
+  assert.deepEqual(RN.speedChoices(1.2), [1.2]);
+  assert.deepEqual(RN.speedChoices(1), []);
+  assert.equal(RN.effectiveSpeed(1.6, 1.2), 1.2);
+  assert.equal(RN.effectiveSpeed(1.6, 2), 1.6);
+});
+
+test('narrator: a call that starts while narrating turns Narrate off in the tab; the speed sent is capped by the voice', async () => {
+  const dev = memStore(), tab = memStore();
+  let call = false; const spoken = []; let release;
+  const n = RN.createNarrator({
+    speak: (a, t, o) => { spoken.push(o.speed); return new Promise((r) => { release = r; }); },
+    stopPlayback: () => { if (release) release(false); }, clean: (x) => voiceSpeechText(x), notReady: () => null,
+    inCall: () => call, isWatched: () => true, agentOf: () => 'agent-a', maxSpeed: () => 1.2,
+    storage: dev, tabStorage: tab, who: 'owner', onChange() {},
+  });
+  n.toggle('m1', { text: 'One sentence here. Two is next. ', total: 32, live: true, chatId: 'c' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(spoken, [1.2]);
+  call = true;
+  n.feed('m1', { text: 'One sentence here. Two is next. Three. ', total: 39, live: true, chatId: 'c' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(n.isNarrating('m1'), false);
+  assert.equal(n.prefs().on, false);
+  assert.equal(tab.getItem(RN.prefsKey('owner') + ':tab'), 'off');
+  call = false;
+  n.feed('m2', { text: 'A new turn starts. ', total: 19, live: true, chatId: 'c' });
+  assert.equal(n.isNarrating('m2'), false, 'never back by itself after the call');
 });

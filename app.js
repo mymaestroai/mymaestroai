@@ -336,6 +336,7 @@
         simpleLines.set(chatId, Number.isFinite(since) ? since : Date.now());
       }
       simpleThinkSync(chatId, host);
+      if (st.live && !simpleReplied.has(msgId) && typeof narratePaintAt === 'function') { const sb = root.querySelector('.simple-think .st-head'); if (sb) narratePaintAt(msgId, sb, null); }   // Narrate in Simple's box
     }
     function simpleConsultNote(chatId, oc) {   // a consult: one line "Asking <Name>…" in the same box, kept per worker_id
       if (!simpleOn() || !oc) return;
@@ -22848,8 +22849,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     }
 
     // Narrate: the reasoning card's button reads the reasoning aloud while it streams (lib/ui-reason-narrate.js decides what
-    // to say and when; speech goes through voiceSpeakText above, so the agent's own voice engine setting applies).
-    // narrateFeed is called on every reasoning change (rsnSchedule), narratePaint by paintReasoning.
+    // to say and when, and draws the button and its speed row; speech goes through voiceSpeakText above, so the agent's own
+    // voice engine setting applies). narrateFeed is called on every reasoning change (rsnSchedule); narratePaintAt by the
+    // card (paintReasoning), the enlarged view (paintReasoningFull) and Simple's box (simpleThinkPaint).
     let narrator = null;
     function narrateChatOf(msgId) {
       const el = msgId && document.getElementById(msgId);
@@ -22862,9 +22864,17 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (k === 'off' || k === '') return admin ? 'Voice is off, so the reasoning cannot be read aloud.' : `Voice is off on this Maestro, so the reasoning cannot be read aloud. Ask ${voiceAdminName()} to turn it on.`;
       return voiceSettingsLine(voiceStatus, admin) || 'Voice is not ready yet, so the reasoning cannot be read aloud.';
     }
+    // The fastest the agent's voice really reads: its cloud engine's limit, the local engine's, or the device voice's.
+    function narrateMaxSpeed(agent) {
+      if (!voiceReady()) return ReasonNarrate.maxSpeedFor('device');
+      const a = voiceAgentRecord(agent);
+      return ReasonNarrate.maxSpeedFor((a && a.voice && a.voice.tts) || 'local');
+    }
     function narrateGet() {
       if (narrator || typeof ReasonNarrate === 'undefined') return narrator;
       const me = window.hubMe && window.hubMe.user;
+      let tab = null;
+      try { tab = window.sessionStorage; } catch { tab = null; }
       narrator = ReasonNarrate.createNarrator({
         speak: (agent, text, { speed, pre } = {}) => {
           const out = {};
@@ -22879,8 +22889,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         inCall: () => !!voiceCallS.call,
         isWatched: (msgId, chatId) => !!chatId && chatId === activeChat && !!document.getElementById(msgId),
         agentOf: (chatId) => (chats[chatId] && chats[chatId].agent) || '',
-        storage: localStorage, who: (me && me.id) || 'me',
-        onChange: () => document.querySelectorAll('.reason-stream').forEach((box) => { if (box.parentElement) narratePaint(box.parentElement.id, box); }),
+        maxSpeed: narrateMaxSpeed,
+        storage: localStorage, tabStorage: tab, who: (me && me.id) || 'me',
+        onChange: () => document.querySelectorAll('.rs-narrate').forEach((b) => narratePaintAt(b.dataset.msg, b.parentElement, null)),
         log: (e) => { try { (window.__narrateLog = window.__narrateLog || []).push(Object.assign({ t: Date.now() }, e)); if (window.__narrateLog.length > 2000) window.__narrateLog.shift(); } catch {} },
       });
       return narrator;
@@ -22891,51 +22902,30 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (n) n.feed(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
       } catch { /* narration never breaks the reasoning card */ }
     }
-    // The button in the card's header (added here, before ⤢), its label, and the one-line note when voice is not ready.
-    function narratePaint(msgId, box) {
-      if (!box || typeof ReasonNarrate === 'undefined') return;
-      const head = box.querySelector('.rs-head');
-      if (!head) return;
-      let b = head.querySelector('.rs-narrate');
-      if (!b) {
-        b = document.createElement('button');
-        b.type = 'button'; b.className = 'rs-narrate';
-        b.title = 'Read the reasoning aloud as it is written';
-        head.insertBefore(b, head.querySelector('.rs-full'));
-      }
-      const on = !!(narrator && narrator.isNarrating(msgId));
-      const label = on ? 'Stop narrating' : 'Narrate';
-      if (b.textContent !== label) b.textContent = label;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', String(on));
-      if (on) { const note = box.querySelector(':scope > .rs-narrate-note'); if (note) note.remove(); }
+    // The button in a header (before `before`, e.g. ⤢ or ✕) and, while it narrates this message, the speed row under the header.
+    function narratePaintAt(msgId, head, before) {
+      try {
+        if (!msgId || !head || typeof ReasonNarrate === 'undefined') return;
+        const n = narrateGet(), chatId = narrateChatOf(msgId);
+        const b = ReasonNarrate.paintControl({ head, before, msgId, narrator: n, max: narrateMaxSpeed((chats[chatId] && chats[chatId].agent) || '') });
+        if (b) b.dataset.msg = msgId;
+      } catch { /* the card works without it */ }
     }
-    function narrateNote(box, text) {
-      let note = box.querySelector(':scope > .rs-narrate-note');
-      if (!note) { note = document.createElement('div'); note.className = 'rs-narrate-note'; box.querySelector('.rs-head').after(note); }
-      note.textContent = text + ' ';
-      if (isHubAdmin()) {
-        const go = document.createElement('button');
-        go.type = 'button'; go.className = 'rs-narrate-go'; go.textContent = 'Open Voice settings';
-        go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); note.remove(); openSettingsAt('st-voice-section'); });
-        note.appendChild(go);
-      }
-    }
-    // The button sits inside the header (which opens and closes the card): its clicks and keys are taken first, here.
+    function narratePaint(msgId, box) { if (box) narratePaintAt(msgId, box.querySelector('.rs-head'), box.querySelector('.rs-head .rs-full')); }
+    // A header holds the button (the card's header also opens and closes it): its clicks and keys are taken first, here.
     document.addEventListener('click', (e) => {
-      const b = e.target.closest && e.target.closest('.reason-stream .rs-narrate');
-      if (!b) return;
+      const b = e.target.closest && e.target.closest('.rs-narrate');
+      if (!b || !b.dataset.msg) return;
       e.preventDefault(); e.stopPropagation();
-      const box = b.closest('.reason-stream'), msgId = box.parentElement && box.parentElement.id;
-      const n = narrateGet();
-      if (!n || !msgId) return;
+      const msgId = b.dataset.msg, n = narrateGet();
+      if (!n) return;
       const st = reasonState.get(msgId) || { text: '', total: 0, live: false };
       const r = n.toggle(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
-      if (r && r.blocked) narrateNote(box, r.blocked);
-      narratePaint(msgId, box);
+      if (r && r.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: r.blocked, action: isHubAdmin() ? { label: 'Open Voice settings', run: () => openSettingsAt('st-voice-section') } : null });
+      narratePaintAt(msgId, b.parentElement, null);
     }, true);
     document.addEventListener('keydown', (e) => {
-      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('.reason-stream .rs-narrate')) e.stopPropagation();   // the button's own click, not the header's toggle
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('.rs-narrate, .rs-narrate-rate, .rs-narrate-go')) e.stopPropagation();   // the button's own click, not the header's toggle
     }, true);
 
     // Settings, Voices.
@@ -25899,6 +25889,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       ov.classList.toggle('live', st.live);
       const words = rsnWords(st.text);
       ov.querySelector('.rsn-full-count').textContent = `${words.toLocaleString()} word${words === 1 ? '' : 's'}${st.live ? ' · thinking…' : ''}`;
+      narratePaintAt(rsnFullFor, ov.querySelector('.rsn-full-head'), ov.querySelector('.rsn-full-close'));   // the Narrate button
       const body = ov.querySelector('.rsn-full-body');
       if (body.dataset.v !== String(st.v)) {
         body.dataset.v = String(st.v);
