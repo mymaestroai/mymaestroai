@@ -240,25 +240,20 @@ test('rule 2: a hand-off turn\'s new job and new hand-off take the hand-off\'s p
   assert.equal(created[0].project, p.id);
 });
 
-test('a job notice turn (origin.job) takes the job\'s project, and its new hand-off too; a scheduled-task turn takes the task\'s', async () => {
+test('a job notice turn (origin.jobId) takes the job\'s project, and its new hand-off too; a scheduled-task turn takes the task\'s', async () => {
   const p = store.create({ title: 'Nightly build', lead: 'lead' });
   const jr = X.getJobRunner();
   jr.jobs.set('0a0b0c0d', { id: '0a0b0c0d', name: 'nightly build', owner: 'lead', status: 'done', startedAt: new Date(T0).toISOString(), endedAt: new Date(T0).toISOString(), command: 'true', project: p.id });
   created.length = 0;
-  const notice = await hubTurn('wake', 'lead', { kind: 'job_notice', jobId: '0a0b0c0d', jobName: 'nightly build', job: '0a0b0c0d' }, async (t) => {
+  const notice = await hubTurn('wake', 'lead', { kind: 'job_notice', jobId: '0a0b0c0d', jobName: 'nightly build' }, async (t) => {
     await handOff('lead', 0, { topic: 'Fix the build' });
     const v = JSON.parse(await scheduledLib.runTool(scheduledLib.getScheduledTasks(), scheduledLib.TOOL_SPECS[0], 'lead', { when: 'in 3 hours', prompt: 'look again', label: 'Recheck the build' }, {}));
     return { origin: { ...t.origin }, project: t.project, task: v.id };
   });
-  assert.equal(notice.origin.job, '0a0b0c0d', 'the origin carries the job id');
+  assert.equal(notice.origin.jobId, '0a0b0c0d', 'the origin carries the job id');
   assert.equal(notice.project, p.id);
   assert.equal(created[0].project, p.id);
   assert.equal(scheduledLib.getScheduledTasks().tasks.get(notice.task).project, p.id, 'a scheduled task made in that turn takes it too');
-  // the job runner's notice names its job (lib/jobs), and the scheduler's run names its task (lib/scheduled-tasks)
-  const jobsSrc = fs.readFileSync(path.join(ISO.lib, 'jobs.js'), 'utf8');
-  assert.match(jobsSrc, /\n {10}job: p\.jobId,/);
-  const stSrc = fs.readFileSync(path.join(ISO.lib, 'scheduled-tasks.js'), 'utf8');
-  assert.match(stSrc, /\n {10}scheduledTask: t\.id \}\);/);
   // a scheduled task made in a turn with a project records it; its run's turn starts with it
   const q = store.create({ title: 'Weekly check', lead: 'lead' });
   const st = scheduledLib.getScheduledTasks();
@@ -268,22 +263,22 @@ test('a job notice turn (origin.job) takes the job\'s project, and its new hand-
   assert.equal(task.summary, 'Check the build weekly.');
 });
 
-test('a scheduled-task turn (origin.scheduledTask) and a research report turn (origin.research) carry their trigger\'s id', async () => {
+test('a scheduled-task turn (origin.taskId) and a research report turn (origin.research) carry their trigger\'s id', async () => {
   const st = scheduledLib.getScheduledTasks();
   const q = store.create({ title: 'Weekly review', lead: 'lead' });
   st.tasks.set('st-0000abcd', { id: 'st-0000abcd', agent: 'lead', createdBy: 'lead', label: 'Weekly review', prompt: 'review', schedule: { type: 'once', at: new Date(T0).toISOString() }, status: 'done', runs: [], project: q.id });
-  const s = await hubTurn('wake', 'lead', { kind: 'schedule', from: 'Weekly review', taskId: 'st-0000abcd', by: 'lead', scheduledTask: 'st-0000abcd' }, async (t) => ({ origin: { ...t.origin }, project: t.project }));
-  assert.equal(s.origin.scheduledTask, 'st-0000abcd');
+  const s = await hubTurn('wake', 'lead', { kind: 'schedule', from: 'Weekly review', taskId: 'st-0000abcd', by: 'lead' }, async (t) => ({ origin: { ...t.origin }, project: t.project }));
+  assert.equal(s.origin.taskId, 'st-0000abcd');
   assert.equal(s.project, q.id);
-  // research: the runner's wake hands the run id to wakeAgent, which puts it in the origin
+  // research: the runner's noteWake hands the run id to wakeAgent, which puts it in the origin
   sdk.__projects.researchReportRuns.set('lead', 'dr-0a1b2c3d');
   const r = await hubTurn('wake', 'lead', { kind: 'research_report', from: 'hub' }, async (t) => ({ ...t.origin }));
   assert.equal(r.research, 'dr-0a1b2c3d');
   assert.equal(sdk.__projects.researchReportRuns.has('lead'), false, 'read once');
-  // the research runner records project and summary on the run, and hands the run id to its wake
+  // the research runner records project and summary on the run, and names the run (noteWake) right before its wake
   const research = L('research');
   const woke = [];
-  const rr = research.createResearchRunner({ store: null, log: () => {}, wake: async (agent, message, id) => { woke.push(id); } });
+  const rr = research.createResearchRunner({ store: null, log: () => {}, noteWake: (agent, id) => { woke.push(id); }, wake: async () => {} });
   const started = rr.start({ agent: 'lead', question: 'Which board?', subQuestions: ['a?', 'b?'], project: q.id, summary: 'Pick the board.' });
   assert.equal(started.ok, true);
   const run = rr.get(started.id);
@@ -291,7 +286,7 @@ test('a scheduled-task turn (origin.scheduledTask) and a research report turn (o
   assert.equal(run.summary, 'Pick the board.');
   rr.stop(started.id);
   for (let i = 0; i < 20 && !woke.length; i++) await flush();
-  assert.deepEqual(woke, [started.id], 'the wake names the run');
+  assert.deepEqual(woke, [started.id], 'the run is named right before its wake');
 });
 
 test('a hub-started turn with nothing upstream has no project, and its work records none (housekeeping)', async () => {

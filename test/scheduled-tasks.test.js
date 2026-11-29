@@ -175,7 +175,7 @@ test('one-off fires once when due, labelled as scheduled (not the owner), reply 
   assert.match(w.message, /set by agent "maestro"/);
   assert.match(w.message, /Follow up on the HYPE pair\./);
   assert.doesNotMatch(w.message, /LATE/);
-  assert.deepStrictEqual(w.meta, { kind: 'schedule', from: 'HYPE follow-up', taskId: t.id, by: 'maestro', scheduledTask: t.id });   // scheduledTask: the trigger's id (lib/projects lineage)
+  assert.deepStrictEqual(w.meta, { kind: 'schedule', from: 'HYPE follow-up', taskId: t.id, by: 'maestro' });
   const v = inst.list(st.OWNER)[0];
   assert.strictEqual(v.status, 'done'); assert.strictEqual(v.runCount, 1);
   assert.strictEqual(v.lastRun.status, 'replied'); assert.strictEqual(v.lastRun.replyPreview, 'done: trader');
