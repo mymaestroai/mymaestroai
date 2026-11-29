@@ -444,3 +444,30 @@ test('r1: a kept package (or its claude file) that links into the twin keeps the
   assert.ok(fs.existsSync(path.join(keep2, 'claude')), 'the kept path still works');
   assert.ok(sdkPick(nm2, { libc: 'glibc', arch: 'x64' }));
 });
+
+// ── review r2: links deeper in the tree ──
+test('r2: a nested scope that links to a shared folder (its twin linking back) is left alone; the shared folder keeps its entry', () => {
+  const nm = tree();                                          // top level: both twins, real
+  const shared = path.join(fresh(), 'shared-scope');
+  pkg(shared, '.', name('x64', false));                       // the shared folder's own preferred package
+  fs.symlinkSync(path.join(nm, SCOPE, name('x64', true)), path.join(shared, name('x64', true)));   // its twin entry links back into the checkout
+  fs.mkdirSync(path.join(nm, SCOPE, 'claude-agent-sdk', 'node_modules'), { recursive: true });
+  fs.symlinkSync(shared, path.join(nm, NESTED));              // the SDK's nested scope is a link to the shared folder
+  const r = T.trimPlatformDeps(nm, { platform: 'linux', arch: 'x64', libc: 'glibc', log: () => {} });
+  assert.deepStrictEqual(r.removed, []);
+  assert.match(String(r.skipped), /is a link/);
+  assert.ok(has(path.join(shared, name('x64', true))), 'the shared folder keeps its entry');
+  assert.ok(has(path.join(nm, SCOPE, name('x64', true))), 'nothing removed at the top either');
+});
+test('r2: a nested kept binary that links into the top-level twin stops the whole trim; the SDK still resolves its binary', () => {
+  const nm = tree();                                          // top level: both twins with their own binaries
+  const nestedKeep = pkg(nm, NESTED, name('x64', false), { binary: false });
+  fs.symlinkSync(path.join(nm, SCOPE, name('x64', true), 'claude'), path.join(nestedKeep, 'claude'));
+  const before = sdkPick(nm, { libc: 'glibc', arch: 'x64' });
+  const r = T.trimPlatformDeps(nm, { platform: 'linux', arch: 'x64', libc: 'glibc', log: () => {} });
+  assert.deepStrictEqual(r.removed, []);
+  assert.match(String(r.skipped), /is a link/);
+  assert.ok(has(path.join(nm, SCOPE, name('x64', true), 'claude')), 'the top-level twin stays');
+  assert.strictEqual(sdkPick(nm, { libc: 'glibc', arch: 'x64' }), before, 'the SDK resolves the same binary');
+  assert.ok(fs.existsSync(before));
+});
