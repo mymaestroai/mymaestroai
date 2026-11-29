@@ -230,6 +230,12 @@ async function openModule(id, stepId) {
   document.getElementById('panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+// A module with an admin page (manifest.ui) that is installed and switched on gets an "Open" link; plain text, escaped.
+function openUiLink(m) {
+  if (!m || !m.ui || !m.installed || !m.enabled || !m.finishedAt || !/^[a-z][a-z0-9-]{1,31}$/.test(String(m.id))) return '';
+  return `<a class="open-ui" href="/modules/${esc(m.id)}/ui/">Open</a> `;
+}
+
 function render() {
   stopSignin(); permPending = null;
   const m = current; const p = document.getElementById('panel');
@@ -238,7 +244,7 @@ function render() {
   p.innerHTML = `
     <div class="panel-head"><span style="font-size:24px">${esc(m.icon || '🧩')}</span><h2>${esc(m.name)}</h2>
       ${m.risk === 'money' ? '<span class="pill money">money</span>' : ''}<span class="pill ${esc(m.state)}">${esc(STATE_LABEL[m.state] || m.state)}</span>
-      <span class="spacer"></span><button onclick="closePanel()">Close</button></div>
+      <span class="spacer"></span>${openUiLink(m)}<button onclick="closePanel()">Close</button></div>
     ${m.problems && m.problems.length ? `<div class="msg err show">This module's files have problems: ${esc(m.problems.join('; '))}</div>` : ''}
     <div class="layout">
       <div><ol class="steps">${steps}<li class="${selected === null ? 'cur' : ''}" onclick="selectStep(null)"><span class="mark">⚙</span>${m.finishedAt ? 'Status and limits' : 'Overview'}</li></ol></div>

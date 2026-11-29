@@ -175,7 +175,7 @@ test('every route and every place an agent reads a time uses the person\'s zone'
   // the local time still comes first; a voice turn's note sits between it and the carried interjections
   assert.ok(chat.includes("let prompt = `${timeZoneLib.localTimeTag(timeZoneLib.zoneForAgent(agentName))}\\n` + (voiceNoteFor(options, ephemeral) ? `${voiceNoteFor(options, ephemeral)}\\n` : '') + sdkInterject.formatCarried(carried)"), 'Codex route');
   assert.ok(chat.includes("annotateForContext(trimmed, { hubContext: hubContextOut.text || '', timeZone: timeZoneLib.zoneForAgent(agentName), modelLine: gwModelLine })"), 'API route');
-  assert.strictEqual((chat.match(/timeZoneLib\.policyText\(\)/g) || []).length, 3, 'the TIME section on all three routes');
+  assert.strictEqual((chat.match(/timeZoneLib\.policyText\(\)/g) || []).length, 5, 'the TIME section on all three routes and in a module turn');
   assert.ok(chat.includes('handler: async (args) => recallFor(agentName, args),') && chat.includes('async (args) => text(recallFor(agentName, args)),'), 'recall reads local from/to on both tool sets');
   assert.strictEqual((chat.match(/formatRecall\([^;]*?, (zone|timeZoneLib\.zoneForAgent\(agentName\))\)/g) || []).length, 3, 'recall and both recall_context tools answer in local time');
   assert.doesNotMatch(chat, /Xm ago/, 'the old history-stamp wording is gone');

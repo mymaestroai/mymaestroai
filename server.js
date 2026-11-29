@@ -486,6 +486,21 @@ function receivers() {
   }
   return _receivers;
 }
+// A module's admin page and actions (manifest.ui): /modules/<id>/ui/ and POST /api/modules/<id>/action/<name> (lib/modules/ui).
+let _uiRoutes = null;
+function uiRoutes() {
+  if (!_uiRoutes) {
+    _uiRoutes = require('./lib/modules/ui').createUiRoutes({
+      uiOf: (id) => require('./lib/modules').getModules().uiOf(id),
+      request: (...a) => require('./lib/connectors').getConnectors().request(...a),
+      getSetting: hubSettings.getSetting,
+      port: PORT,
+      isAdmin: (u) => access.isAdmin(u),
+      log: (m) => console.log(m),
+    });
+  }
+  return _uiRoutes;
+}
 // Passkey (Face ID / fingerprint) unlock of the wallet keystore (lib/wallet/passkey-routes).
 let _pkRoutes = null;
 const passkeyRoutes = () => _pkRoutes || (_pkRoutes = require('./lib/wallet/passkey-routes').createPasskeyRoutes({ svc: require('./lib/wallet/service').getWalletService(), getSetting: (k) => hubSettings.getSetting(k), notify: (p) => require('./lib/push').getPush().notifyEach(p, { adminsOnly: true, urgency: 'high', kind: 'security' }) }));   // passkey added/removed: a security notice
@@ -2688,8 +2703,11 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 404, { error: 'unknown websearch route' });
     }
     // ── Data connectors (lib/connectors): admin-only (every /api route not listed in lib/access is admin). ──
+    // ── A module's admin page (manifest.ui): static files for a signed-in admin's browser session only (lib/modules/ui checks it) ──
+    { const uiHit = uiRoutes().matchPage(pathname); if (uiHit) return uiRoutes().handlePage(req, res, uiHit); }
     // ── Modules: optional capabilities with a guided setup (lib/modules, modules/<id>/) ──
     if (pathname === '/api/modules' || pathname.startsWith('/api/modules/')) {
+      { const am = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/action\/([a-z][a-z0-9_]{0,40})$/); if (am) return uiRoutes().handleAction(req, res, { id: am[1], name: am[2] }); }
       const mods = require('./lib/modules').getModules();
       const bodyJson = async () => { try { return JSON.parse((await readBody(req)) || '{}'); } catch { return {}; } };
       const userHasTotp = () => !!(req.hubUser && ((req.hubUser.totp && req.hubUser.totp.enabled) || req.hubUser.totpEnabled));
