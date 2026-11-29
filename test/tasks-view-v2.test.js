@@ -382,3 +382,31 @@ test('research: the stage time is set when the stage label changes', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'research.js'), 'utf8');
   assert.match(src, /if \(nextLabel !== run\.stageLabel \|\| !run\.stageAt\) run\.stageAt = now\(\);/);
 });
+
+// ---- review r1 (blockers) ----
+test('r1: a member never gets a research run\'s own stage words (they can carry the question): a fixed "Researching" instead', () => {
+  const run = { id: 'dr-9', agent: 'helper', question: 'private question', state: 'running', startedAt: NOW - HOUR, stageLabel: 'Checking the price for the private thing', stageAt: NOW - 2 * MIN };
+  const m = build(SAM, member({ research: () => [run] }));
+  assert.strictEqual(find(m.rows, 'dr-9').statusLine, 'Researching');
+  assert.ok(!JSON.stringify(m).includes('private thing'));
+  const a = build(ADMIN, deps({ research: () => [run] }));
+  assert.strictEqual(find(a.rows, 'dr-9').statusLine, 'Checking the price for the private thing');
+});
+
+test('r1: a question meant for a member is gone once they lose access to the asking agent', () => {
+  const q = { requestId: 'rq-1', agent: 'vault', question: 'Shall I go on?', adminOnly: false, forUser: 'sam', at: NOW - MIN };
+  const m = build(SAM, member({ questions: () => [q] }));
+  assert.ok(!JSON.stringify(m).includes('rq-1'));
+  assert.ok(!JSON.stringify(m).includes('vault'));
+  const ok = build(SAM, member({ questions: () => [{ ...q, agent: 'helper' }] }));
+  assert.ok(JSON.stringify(ok).includes('rq-1'), 'with access, their own question shows');
+});
+
+test('r1: a tool confirmation is Waiting for you only for an admin (only an admin can answer it)', () => {
+  const c = { requestId: 'tc-1', agent: 'helper', at: NOW - MIN };
+  const m = build(SAM, member({ toolConfirms: () => [c] }));
+  assert.ok(!JSON.stringify(m).includes('tc-1'));
+  assert.ok(!m.rows.some((r) => r.state === 'waiting_you'));
+  const a = build(ADMIN, deps({ toolConfirms: () => [c] }));
+  assert.ok(JSON.stringify(a).includes('tc-1'));
+});
