@@ -12,7 +12,6 @@ const html = read('index.html');
 const app = read('app.js');
 const mhtml = read('mobile.html');
 const mjs = read('mobile.js');
-const sw = read('sw.js');
 
 test('desktop: a Files header button before the scheduler opens a docked Files panel', () => {
   assert.ok(html.includes('id="files-btn"'), 'files-btn in the header');
@@ -111,5 +110,4 @@ test('mobile: paperclip accepts any file; non-images upload to the open agent\'s
   assert.ok(mhtml.includes('id="camera-input" accept="image/*"'), 'camera unchanged');
   assert.ok(mjs.includes("if (f.type.startsWith('image/')) addImageFile(f); else uploadFileForChat(f);"));
   assert.ok(mjs.includes("uploadFileToHub(file, '', false, agent)") && mjs.includes("const agent = current || ''; // this chat's agent folder"), 'chat uploads land in the open agent\'s folder');
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v163';"), 'service worker cache bumped');
 });

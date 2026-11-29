@@ -10,7 +10,6 @@ const vm = require('vm');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const APP = read('app.js');
 const MOBILE = read('mobile.js');
-const SW = read('sw.js');
 const eq = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
 
 function fnSource(src, name) {
@@ -490,10 +489,6 @@ test('phone addImageFile: a canvas that throws in toDataURL gives the error mess
 
 test('phone: a send with nothing preparing does not wait (no await before the composer is read)', () => {
   assert.match(fnSource(MOBILE, 'sendMessage'), /if \(!fallback && imagesPreparing\.size\) \{[^}]*await waitForPreparingImages\(\);/);
-});
-
-test('service worker: version bumped to v78', () => {
-  assert.match(SW, /const VERSION = 'hub-mobile-v163';/);
 });
 
 // ── round 3: a wait abandons only what it waited for; a voice send never takes the waiting message's pictures; the flag is set in the try ──

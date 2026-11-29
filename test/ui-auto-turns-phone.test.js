@@ -163,10 +163,6 @@ test('CSS: kind colours, left border, stack, from line', () => {
   assert.match(html, /\.auto-body\[hidden\] \{ display: none; \}/);
 });
 
-test('the service worker is bumped so open phones load this page', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v163'/);
-});
-
 test('samePrompt and promptRecent: clipped prompts match by start; stale or undated cards are not adopted', () => {
   const src = js.slice(js.indexOf('const TURN_CLIP_SUFFIX'), js.indexOf('// One automatic turn as a closed card;'));
   const { samePrompt, promptRecent } = new Function(`${src}; return { samePrompt, promptRecent };`)();

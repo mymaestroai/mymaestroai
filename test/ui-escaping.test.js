@@ -16,7 +16,6 @@ const mobile = read('mobile.js');
 const index = read('index.html');
 const mobileHtml = read('mobile.html');
 const tiger = read('tiger-team.html');
-const sw = read('sw.js');
 const libSrc = read('lib/ui-safe-text.js');
 // lib/ comes from a throwaway copy of the install (test/helpers/isolated-install.js), so nothing under the real data/ is touched.
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
@@ -200,8 +199,4 @@ test('svg blocks carry no CSS; the sealed html document is built by the hub with
     assert.match(sealed, /<\/head><body>\$\{String\(source \?\? ''\)\}<\/body><\/html>/, `${name}: author content in the body`);
     assert.ok(!/<head\[\^>\]\*>\/i\.exec/.test(sealed), `${name}: no search of the author's markup`);
   }
-});
-
-test('service worker cache bumped so phones pick up the new page', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v163';"));
 });

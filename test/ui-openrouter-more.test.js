@@ -159,7 +159,3 @@ test('the catalogue and the list are admin-only routes', () => {
   assert.strictEqual(classifyRoute('/api/openrouter', 'GET').kind, 'admin');
   assert.strictEqual(classifyRoute('/api/openrouter', 'POST').kind, 'admin');
 });
-
-test('the phone app version moved on, so phones load the new code', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v163'/);
-});

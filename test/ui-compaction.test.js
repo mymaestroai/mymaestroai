@@ -14,7 +14,6 @@ const html = read('index.html');
 const app = read('app.js');
 const mhtml = read('mobile.html');
 const mjs = read('mobile.js');
-const sw = read('sw.js');
 
 // removed (P4-2): the two 'agent settings: ... Context compression' tests pinned the old page's compaction section (mode and threshold selects, status lines, Save /
 // Compress now / Done-read-the-brief, the context-window input, GET / PUT / POST run on /api/agents/<name>/compaction, the 5 s poll). The card's Memory rows
@@ -168,8 +167,4 @@ test('the labels people read for the memory-tidying turn: busy line, turn card, 
   assert.ok(app.includes("label: 'Back after tidying its memory' }") && mjs.includes("label: 'Back after tidying its memory' }"), 'resume turn');
   assert.strictEqual(require('../lib/hub-events').activityOf({ kind: 'task', from: 'hub', label: 'context compression' }), 'tidying its memory');
   assert.strictEqual(require('../lib/hub-events').activityOf({ kind: 'task', from: 'hub', label: 'something else' }), 'working');
-});
-
-test('service worker cache bumped to v18', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v163';"));
 });

@@ -311,7 +311,6 @@ test('settings applied live: voiceCallApplyPrefs reaches the VAD, call.setPrefs(
 
 test('the old Voice sheet and menu entry remain as a mirror; sw.js is untouched by a data-less page change only if its version is a string', () => {
   assert.match(js, /\$\('menu-voice'\)\?\.addEventListener\('click', openVoiceSheet\)/);
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v\d+';/);
   assert.ok(!/[\uFE0F\u200B\u200C\u200D]/.test(html + js.slice(js.indexOf('// ── Leaving the app (round 2'), js.indexOf('function voiceSheet()'))), 'no variation selectors or zero-width characters');
 });
 

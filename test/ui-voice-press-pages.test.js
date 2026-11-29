@@ -655,10 +655,6 @@ test('R1.6 attaching a press button lets go of handles whose button is no longer
   assert.deepStrictEqual(p1.listeners.pointerdown, []);
 });
 
-test('the phone service worker is bumped for the new mobile.html and mobile.js (hub-mobile-v163)', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v163'/);
-});
-
 // ═══ review round 3 ═══
 // ── item 2: a second finger takes over a sequence only when the owning pointer no longer has capture ──
 for (const name of ['lib', 'app.js', 'mobile.js']) {

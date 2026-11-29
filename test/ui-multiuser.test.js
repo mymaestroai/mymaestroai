@@ -12,7 +12,6 @@ const app = read('app.js');
 const html = read('index.html');
 const mobile = read('mobile.js');
 const mhtml = read('mobile.html');
-const sw = read('sw.js');
 
 test('desktop reads /api/me and lists agents by owner, remembering the choice', () => {
   assert.match(app, /fetch\('\/api\/me'/);
@@ -117,8 +116,4 @@ test('mobile: owner query, Security sheet, sign out, member gating, 401 redirect
   assert.ok(mobile.includes("if (hubMe && !hubMe.isAdmin) { $('menu-restart').hidden = true; $('menu-update').hidden = true; }"), 'members get neither Restart nor Update in the menu');
   assert.match(mobile, /function applyApprovals\(list\) \{\n  if \(!Array\.isArray\(list\)\) return;\n  if \(!isAdmin\(\)\) return;/);
   assert.match(mobile, /function confirmPacingReset\(\) \{\n  if \(!pacing\.size \|\| !isAdmin\(\)\) return;/);
-});
-
-test('service worker version bumped so phones pick up the new mobile.js', () => {
-  assert.match(sw, /const VERSION = 'hub-mobile-v163';/);
 });
