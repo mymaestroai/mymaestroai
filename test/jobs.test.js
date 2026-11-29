@@ -280,8 +280,9 @@ describe('run_job: tool surface and prompt', () => {
     const z = { string: () => ({ describe(d) { calls.push(['string', d]); return this; }, optional() { calls.push(['opt']); return this; } }), number: () => ({ describe(d) { calls.push(['number', d]); return this; }, optional() { calls.push(['opt']); return this; } }) };
     const shape = zodShape(TOOL_SPECS[0], z);
     // report_to_owner is advertised only while lead-follow-through is on (the test run has it off); test/followups.test.js covers it on
-    assert.deepEqual(Object.keys(shape), ['name', 'command', 'cwd', 'report_to', 'timeout_minutes']);
-    assert.equal(calls.filter(c => c[0] === 'opt').length, 3);
+    // project, title and summary (lib/projects lineage): optional, see test/projects-lineage.test.js
+    assert.deepEqual(Object.keys(shape), ['name', 'command', 'cwd', 'report_to', 'timeout_minutes', 'project', 'title', 'summary']);
+    assert.equal(calls.filter(c => c[0] === 'opt').length, 6);
     assert.equal(rj.properties.report_to_owner, undefined);
   });
 
