@@ -543,7 +543,8 @@ test('settings: short labels, the detail in the help lines, the controls and key
   const h = ctx.html({});
   assert.match(h, /<b>Research started by agents<\/b>/);
   assert.match(h, /<label for="st-ro-wait">Wait for an answer<\/label>/);
-  assert.match(h, /<div class="st-hint">How long a research question waits for you\. After that the agent starts a quick run and says so in its report\.<\/div>/);
+  // the hub itself starts the quick run on no answer now (not the agent): the hint says what happens
+  assert.match(h, /<div class="st-hint">How long a research question waits for you\. After that a quick run starts by itself, and its report says so\.<\/div>/);
   for (const o of ['0">Don\'t wait<', '30">30 seconds<', '60">1 minute<', '120" selected>2 minutes<', '300">5 minutes<', '600">10 minutes<']) assert.ok(h.includes('value="' + o), o);
   assert.match(h, /saveResearchOwnWork\('researchOfferWaitSeconds', this\)/);
   assert.match(h, /<label for="st-ro-per-agent">Per agent, per day<\/label>[\s\S]*?id="st-ro-per-agent"[^>]*value="3"/);

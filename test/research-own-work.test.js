@@ -218,18 +218,27 @@ test('a thorough start after an auto grant is refused (own work, no answer and a
   const N = load({ askAnswer: 'TIMEOUT' });
   N.turn('sam-agent');
   await N.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
-  assert.equal(await startQ(N, { level: 'thorough' }), REFUSED);
+  // changed on purpose: the hub itself started the quick run on silence, and its approval is spent, so the agent's thorough start is "Ask first"
+  assert.equal(N.started.length, 1);
+  assert.equal(N.started[0].level, 'quick');
+  assert.match(await startQ(N, { level: 'thorough' }), /^Ask first/);
+  assert.equal(N.started.length, 1);
 });
 
 // ── a person's offer: the wait, then a quick run ──
 test('person offer, no answer within the wait: the no-answer text, then a quick start (startedBy no-answer, counted); the card asks within the setting', async () => {
   const L = load({ askAnswer: 'TIMEOUT' });
   L.turn('sam-agent');
-  const out = await L.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
-  assert.equal(out, 'No answer came within 2 minutes: start a quick run. Plan 2 to 8 sub-questions that together answer it, then call deep_research with action "start", the same question, sub_questions and level "quick". Tell the person in one line that a quick run has started because nobody answered, then carry on.');
+  const out = await L.call('sam-agent', { action: 'offer', question: 'Which judge is best?', sub_questions: ['plan one', 'plan two'] });
+  // changed on purpose: the hub starts the run itself on silence (it no longer tells the agent to start one)
+  assert.equal(out, 'No answer came within 2 minutes, so a quick run started (id dr-00000001). Its report will come to this chat when it is done; do not start another run for this question. Tell the person in one line that a quick run started because nobody answered, then carry on.');
   assert.equal(L.asked.length, 1);
   assert.equal(L.asked[0].opts.timeoutMs, 120000);
-  assert.match(await startQ(L), /^Started \(id dr-00000001\)\. The research runs in the background; its report will come to this chat/);
+  assert.equal(L.started.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(L.started[0].subQuestions)), ['plan one', 'plan two']);   // the hub passes its cleaned copy (made in the sandbox)
+  assert.equal(L.store.agentStartsToday().agents['sam-agent'], 1, 'counted');
+  assert.match(await startQ(L), /^Ask first/, 'the approval is spent: a later agent start for the same question is refused');
+  assert.equal(L.started.length, 1);
   assert.equal(L.started[0].startedBy, 'no-answer');
   assert.equal(L.started[0].waitSeconds, 120);
   assert.equal(L.started[0].level, 'quick');
@@ -257,13 +266,13 @@ test('wait 0: no card at all, the quick run at once', async () => {
   const out = await L.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
   assert.equal(L.asked.length, 0);
   // a wait of 0 asks nobody, so it never says "nobody answered" (the report and the notice say the same)
-  assert.match(out, /^Research questions start at the quick level without asking here \(the wait for an answer is set to 0\): start a quick run\./);
-  assert.doesNotMatch(out, /No answer came/);
+  assert.match(out, /^Research questions start at the quick level without asking here \(the wait for an answer is set to 0\), so a quick run started \(id dr-00000001\)\./);
+  assert.doesNotMatch(out, /No answer came|nobody answered/);
   const R = require('../lib/research');
   const msg = R.reportMessage({ id: 'dr-0', question: 'Q?', report: 'The report.', level: 'quick', startedBy: 'no-answer', waitSeconds: 0 });
   assert.match(msg, /Report:\nThis was done as a quick run without asking, because the wait for an answer is set to 0 in Settings\./);
   assert.doesNotMatch(msg, /within 0 seconds/);
-  assert.match(await startQ(L), /^Started/);
+  assert.equal(L.started.length, 1, 'the hub started it itself');
   assert.equal(L.started[0].startedBy, 'no-answer');
   // with the change off: still no card, and the old no-answer text
   const O = load({ ons: ['deep-research'], settings: { researchOfferWaitSeconds: 0 } });
@@ -385,10 +394,12 @@ test('caps: per agent and for the install, 0 = unlimited, the over-cap text (at 
   // a person's no-answer run is counted and capped the same way
   const N = load({ askAnswer: 'TIMEOUT', settings: { researchAgentCaps: { perAgent: 1, install: 5 } } });
   N.turn('sam-agent');
-  await N.call('sam-agent', { action: 'offer', question: 'Q?' });
-  await N.call('sam-agent', { action: 'start', question: 'Q?', sub_questions: SUBS });
+  await N.call('sam-agent', { action: 'offer', question: 'Q?' });   // the hub starts it itself on silence
+  assert.equal(N.started.length, 1);
   N.turn('sam-agent');
-  assert.equal(await N.call('sam-agent', { action: 'offer', question: 'Q again?' }), CAP_TEXT);
+  // changed on purpose: the card already says nothing starts (the limit is used up), so silence starts nothing and says why
+  assert.match(await N.call('sam-agent', { action: 'offer', question: 'Q again?' }), /^Nobody answered within 2 minutes and today's limit for research started without a yes is used up, so no run was started/);
+  assert.equal(N.started.length, 1);
   // 0 = unlimited, for either limit
   const U = load({ settings: { researchAgentCaps: { perAgent: 0, install: 0 } } });
   for (let i = 0; i < 12; i++) {
@@ -458,7 +469,7 @@ test('the card\'s wait is the setting (default 120 s, 30 s, 1 minute, 10 minutes
     L.turn('sam-agent');
     const out = await L.call('sam-agent', { action: 'offer', question: 'Q?' });
     assert.equal(L.asked[0].opts.timeoutMs, ms, String(secs));
-    assert.ok(out.startsWith(`No answer came within ${phrase}: start a quick run.`), out.slice(0, 60));
+    assert.ok(out.startsWith(`No answer came within ${phrase}, so a quick run started (id `), out.slice(0, 60));
   }
   assert.equal(research.waitPhrase(90), '90 seconds');
   assert.equal(research.waitPhrase(1), '1 second');
@@ -837,8 +848,8 @@ test('S1: a real short timeout through the REAL runAskUser starts the quick run;
   const L = load({ settings: { researchOfferWaitSeconds: 1 }, realAsk: (agent, res, card, opts) => ask(agent, writableRes(), card, opts) });
   L.turn('sam-agent');
   const out = await L.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
-  assert.match(out, /^No answer came within 1 second: start a quick run\./);
-  assert.match(await startQ(L), /^Started/);
+  assert.match(out, /^No answer came within 1 second, so a quick run started \(id dr-00000001\)\./);
+  assert.equal(L.started.length, 1, 'the hub started it itself');
   assert.equal(L.started[0].startedBy, 'no-answer');
   // the real function: onTimeout runs for the timer only
   let n = 0;
@@ -1205,7 +1216,7 @@ test('S7: wait 0 with the switch off shows no card and returns the new text; wit
   const N = load({ settings: { researchOfferWaitSeconds: 0 } });
   N.turn('sam-agent');
   assert.match(await N.call('sam-agent', { action: 'offer', question: 'Q?' }), /^Research questions start at the quick level without asking here/);
-  assert.match(await startQ(N, { question: 'Q?' }), /^Started/);
+  assert.equal(N.started.length, 1, 'the hub started it itself');
   assert.equal(N.started[0].startedBy, 'no-answer');
   // with the switch off and a real wait, a timeout still gets the old text
   const W = load({ ons: ['deep-research'], askAnswer: 'TIMEOUT', settings: { researchOfferWaitSeconds: 45 } });
@@ -1381,8 +1392,8 @@ test('T3: an Always offer, the choice and level unchanged: the run starts; a tho
 });
 
 // ── E (design fixes): the card says what happens if nobody answers; the push title; the done event carries the wait ──
-const NOBODY = / No answer in ([^:]+): Sam-agent starts a quick run if today's limit allows\.$/;
-test('E7: with the change on and a wait above 0 the card ends with "No answer in {N}: {Agent} starts a quick run if today\'s limit allows."', async () => {
+const NOBODY = / No answer in ([^:]+): a quick run starts\.$/;
+test('E7: with the change on and a wait above 0 the card ends with "No answer in {N}: a quick run starts."', async () => {
   for (const [secs, words] of [[undefined, '2 minutes'], [30, '30 seconds'], [60, '1 minute'], [600, '10 minutes']]) {
     const L = load({ askAnswer: 'No', settings: secs === undefined ? {} : { researchOfferWaitSeconds: secs } });
     L.turn('sam-agent');
@@ -1403,7 +1414,7 @@ test('E7: not added when the change is off; no card at all when the wait is 0', 
   await zero.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
   assert.equal(zero.asked.length, 0);
   // cardFor itself: the sentence only for a wait above 0
-  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 90 }).question, / No answer in 90 seconds: Sam-agent starts a quick run if today's limit allows\.$/);
+  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 90 }).question, / No answer in 90 seconds: a quick run starts\.$/);
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?' }).question, /No answer in/);
   assert.doesNotMatch(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam-agent', topic: 'Q?', noAnswerWait: 0 }).question, /No answer in/);
 });
@@ -1436,4 +1447,128 @@ test('E8: the push title for Always yes reads "started {quick|thorough} research
   await Q.call('sam-agent', { action: 'offer', question: 'Which judge is best?' });
   await startQ(Q);
   assert.equal(Q.pushes[0].p.title, 'Sam-agent started quick research because you chose Always yes');
+});
+
+// ── the card does what it says when nobody answers: the hub starts the quick run itself ──
+const Q = 'Which judge is best?';
+const STARTED_2M = 'No answer came within 2 minutes, so a quick run started (id dr-00000001). Its report will come to this chat when it is done; do not start another run for this question. Tell the person in one line that a quick run started because nobody answered, then carry on.';
+test('H1: silence with the limit left: the hub starts the quick run (startedBy no-answer, the offer\'s sub_questions, counted); the card promised it', async () => {
+  const L = load({ askAnswer: 'TIMEOUT' });
+  L.turn('sam-agent');
+  assert.equal(await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: ['plan one', 'plan two', 'plan three'] }), STARTED_2M);
+  assert.match(L.asked[0].card.question, / No answer in 2 minutes: a quick run starts\.$/);
+  assert.equal(L.asked[0].card.onNoAnswer, 'quick-research');
+  assert.equal(L.started.length, 1);
+  const s = L.started[0];
+  assert.equal(s.startedBy, 'no-answer'); assert.equal(s.level, 'quick'); assert.equal(s.waitSeconds, 120);
+  assert.equal(s.question, Q);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.subQuestions)), ['plan one', 'plan two', 'plan three']);
+  assert.equal(L.ctx.capsToday().today.agents['sam-agent'], 1, 'counted like any start without a yes');
+  assert.equal(L.pushes.length, 1, 'the owner is told');
+  // the approval is spent: an agent's later start for the same question is refused
+  assert.match(await startQ(L), /^Ask first/);
+  assert.equal(L.started.length, 1);
+});
+test('H1: no sub_questions, or invalid ones: the hub\'s two (the question; "Recent findings, figures and sources on: <question>")', async () => {
+  const FALLBACK = [Q, 'Recent findings, figures and sources on: ' + Q];
+  for (const subs of [undefined, [], ['only one'], ['same', 'same'], 'junk', [1, 2], ['x'.repeat(501), 'ok'], ['1', '2', '3', '4', '5', '6', '7', '8', '9']]) {
+    const L = load({ askAnswer: 'TIMEOUT' });
+    L.turn('sam-agent');
+    await L.call('sam-agent', { action: 'offer', question: Q, ...(subs === undefined ? {} : { sub_questions: subs }) });
+    assert.equal(L.started.length, 1, JSON.stringify(subs));
+    assert.deepEqual(JSON.parse(JSON.stringify(L.started[0].subQuestions)), FALLBACK, JSON.stringify(subs));
+  }
+  // a long question is cut to the runner's 500 characters in both
+  const L = load({ askAnswer: 'TIMEOUT' });
+  L.turn('sam-agent');
+  await L.call('sam-agent', { action: 'offer', question: 'q'.repeat(900) });
+  assert.ok(L.started[0].subQuestions.every((x) => x.length <= 500));
+});
+test('H1: the tool\'s description and the guidance tell the agent to pass sub_questions with the offer', () => {
+  assert.match(research.TOOL.parameters.properties.sub_questions.description, /For offer: your plan of 2 to 8, used if a quick run starts because nobody answered/);
+  const L = load();
+  assert.match(L.ctx.guidance('sam-agent'), /When you offer, also pass sub_questions, your plan of 2 to 8/);
+});
+test('H2: limit used up when the card is built: the card says nothing starts, onNoAnswer research-limit; on silence nothing starts and the result says so', async () => {
+  const L = load({ askAnswer: 'TIMEOUT', settings: { researchAgentCaps: { perAgent: 1, install: 10 } } });
+  L.store.countAgentStart('sam-agent');
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.match(L.asked[0].card.question, / No answer in 2 minutes: nothing starts, because today's limit for research started without a yes is used up\.$/);
+  assert.doesNotMatch(L.asked[0].card.question, /quick run starts/);
+  assert.equal(L.asked[0].card.onNoAnswer, 'research-limit');
+  assert.equal(out, "Nobody answered within 2 minutes and today's limit for research started without a yes is used up, so no run was started: answer normally, and say in your reply that the research was not done.");
+  assert.equal(L.started.length, 0);
+  assert.equal(L.ctx.capsToday().today.install, 1, 'nothing more counted');
+  assert.match(await startQ(L), /^Ask first/);
+});
+test('H2: the count unreadable when the card is built: "could not be read", onNoAnswer research-limit, nothing starts', async () => {
+  const L = load({ askAnswer: 'TIMEOUT', runnerExtra: { agentStartsToday: () => { throw new Error('damaged'); } } });
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.match(L.asked[0].card.question, / No answer in 2 minutes: nothing starts, because today's research count could not be read\.$/);
+  assert.equal(L.asked[0].card.onNoAnswer, 'research-limit');
+  assert.match(out, /^Nobody answered within 2 minutes and today's research count could not be read, so no run was started: answer normally/);
+  assert.equal(L.started.length, 0);
+});
+test('H3: limit left at card time but used up at silence: no run, "No answer came ..., but no run was started: <the cap text>"', async () => {
+  let L;
+  L = load({ askAnswer: () => { L.store.countAgentStart('sam-agent'); return 'TIMEOUT'; }, settings: { researchAgentCaps: { perAgent: 1, install: 10 } } });
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.match(L.asked[0].card.question, / a quick run starts\.$/, 'the limit was left when the card was built');
+  assert.equal(out, 'No answer came within 2 minutes, but no run was started: ' + CAP_TEXT);
+  assert.equal(L.started.length, 0);
+  assert.equal(L.ctx.capsToday().today.install, 1, 'nothing counted by the hub');
+  assert.match(await startQ(L), /^Ask first/, 'no approval left behind');
+});
+test('H3: the runner refusing the start: the count is given back, the text names the refusal', async () => {
+  const L = load({ askAnswer: 'TIMEOUT', startOk: false });
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.equal(out, 'No answer came within 2 minutes, but no run was started: engine said no');
+  assert.equal(L.ctx.capsToday().today.install, 0, 'uncounted');
+  assert.equal(L.started.length, 0);
+  assert.match(await startQ(L), /^Ask first/);
+});
+test('H3: the count becoming unreadable at silence: the COUNT_FAILED text after the prefix', async () => {
+  let broken = false;
+  const L = load({ askAnswer: () => { broken = true; return 'TIMEOUT'; }, runnerExtra: { agentStartsToday: () => { if (broken) throw new Error('damaged'); return { date: '2026-11-25', install: 0, agents: {} }; } } });
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.equal(out, 'No answer came within 2 minutes, but no run was started: ' + research.COUNT_FAILED);
+  assert.equal(L.started.length, 0);
+});
+test('H4: an explicit No, a Skip, a typed answer and Never start nothing; the auto behaviour off makes no promise and starts nothing; own_work is unchanged', async () => {
+  for (const ans of ['No', 'SKIPPED', 'Never', 'Please look at last year only']) {
+    const L = load({ askAnswer: ans });
+    L.turn('sam-agent');
+    await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+    assert.equal(L.started.length, 0, ans);
+  }
+  const off = load({ ons: ['deep-research'], askAnswer: 'TIMEOUT' });
+  off.turn('sam-agent');
+  assert.equal(await off.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS }), 'No answer came. Answer normally, and offer a deep research run in one line at the end.');
+  assert.doesNotMatch(off.asked[0].card.question, /No answer in/);
+  assert.equal(off.asked[0].card.onNoAnswer, 'carry-on');
+  assert.equal(off.started.length, 0);
+  const o = load();
+  o.hubTurn('sam-agent');
+  assert.match(await ownWork(o, { sub_questions: SUBS }), GRANT, 'own work still tells the agent to start');
+  assert.equal(o.started.length, 0, 'and the agent starts it');
+});
+test('H5: wait 0 with the auto behaviour on: no card, the hub starts the quick run itself', async () => {
+  const L = load({ settings: { researchOfferWaitSeconds: 0 } });
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.equal(L.asked.length, 0);
+  assert.equal(out, 'Research questions start at the quick level without asking here (the wait for an answer is set to 0), so a quick run started (id dr-00000001). Its report will come to this chat when it is done; do not start another run for this question. Tell the person in one line that a quick run started, then carry on.');
+  assert.equal(L.started[0].startedBy, 'no-answer');
+  assert.equal(L.started[0].waitSeconds, 0);
+});
+test('H6: the new texts and the card sentences from the plain functions', () => {
+  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, / No answer in 2 minutes: nothing starts, because today's limit for research started without a yes is used up\.$/);
+  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'count' }).question, / No answer in 2 minutes: nothing starts, because today's research count could not be read\.$/);
+  assert.match(research.cardFor('claude-sdk/claude-test-big', { asker: 'Sam', topic: 'Q?', noAnswerWait: 120, noAnswerState: 'limit' }).question, /^Sam asks/);
+  assert.equal(research.noAnswerNotStartedText(0, 'why'), 'The wait for an answer is set to 0, but no run was started: why');
 });

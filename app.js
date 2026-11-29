@@ -6694,7 +6694,7 @@
           <label for="st-ro-wait">Wait for an answer</label>
           <select id="st-ro-wait" data-saved="${wait}" onchange="saveResearchOwnWork('researchOfferWaitSeconds', this)">${waits.map(([v, l]) => `<option value="${v}"${v === wait ? ' selected' : ''}>${l}</option>`).join('')}</select>
         </div>
-        <div class="st-hint">How long a research question waits for you. After that the agent starts a quick run and says so in its report.</div>
+        <div class="st-hint">How long a research question waits for you. After that a quick run starts by itself, and its report says so.</div>
         <div class="st-row">
           <label for="st-ro-per-agent">Per agent, per day</label>
           <input type="number" id="st-ro-per-agent" min="0" max="100" step="1" value="${perAgent}" data-saved="${perAgent}" style="max-width:90px" onchange="saveResearchOwnWork('perAgent', this)">

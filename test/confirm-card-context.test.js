@@ -292,8 +292,8 @@ test('ask_user: the agent\'s call without a reason is refused before any card; r
 test('the hub-built cards name their kind and reason in the source (connector, behaviour, model offer, team, research)', () => {
   const src = fs.readFileSync(path.join(inst.lib, 'sdk-chat.js'), 'utf8');
   for (const k of ['connector_access', 'behaviour_change', 'model_offer', 'team_set']) assert.match(src, new RegExp(`kind: '${k}', reason: args && args\\.reason, reasonFrom: 'agent'`), k);
-  // changed on purpose (confirm-card polish): the offer's reason no longer repeats the question; no-answer words 'carry-on' when the auto run is off
-  assert.match(src, /kind: 'deep_research', \.\.\.\(reasonOk \? \{ reason: reasonGiven, reasonFrom: 'agent' \} : \{ reason: RESEARCH_OFFER_WHY, reasonFrom: 'hub' \}\), onNoAnswer: auto \? 'quick-research' : 'carry-on'/);
+  // changed on purpose (confirm-card polish): the offer's reason no longer repeats the question; no-answer words 'carry-on' when the auto run is off, 'research-limit' when today's limit is used up at card time
+  assert.match(src, /kind: 'deep_research', \.\.\.\(reasonOk \? \{ reason: reasonGiven, reasonFrom: 'agent' \} : \{ reason: RESEARCH_OFFER_WHY, reasonFrom: 'hub' \}\), onNoAnswer: auto \? \(cardBlock \? 'research-limit' : 'quick-research'\) : 'carry-on'/);
   const tp = fs.readFileSync(path.join(inst.lib, 'team-plan.js'), 'utf8');
   assert.match(tp, /kind: 'team_plan', reason: p\.summary, reasonFrom: 'agent'/);
   assert.equal(cardReason.REASON_REQUIRED, REFUSAL);

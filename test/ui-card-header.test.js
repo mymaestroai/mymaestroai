@@ -54,8 +54,8 @@ test('ask_user: "<Name> is asking", the Why in the agent\'s words, the wait line
 test('a hub-built card: "Why: <the hub\'s sentence>"; the research card says a quick run starts', () => {
   const m = CH.headerModel({ agent: 'sam', agentDisplay: 'Sam', kind: 'deep_research', reason: 'Research topic: sleep trackers.', reasonFrom: 'hub', waitSeconds: 120, onNoAnswer: 'quick-research', questions: [{ question: 'Research this?', options: [{ label: 'Quick' }, { label: 'Not now' }] }] });
   assert.strictEqual(m.why, 'Why: Research topic: sleep trackers.');
-  // review r1: the quick run only starts within today's research limit; the card's buttons get no guessed lines
-  assert.strictEqual(m.waitLine, "Sam is waiting for your answer. If nobody answers within 2 minutes, a quick research run starts, if today's research limit allows it.");
+  // changed on purpose: the limit is checked when the card is built (a used-up limit is the 'research-limit' card), so the quick card promises the run plainly; the card's buttons get no guessed lines
+  assert.strictEqual(m.waitLine, "Sam is waiting for your answer. If nobody answers within 2 minutes, a quick research run starts.");
   assert.deepStrictEqual(m.more.lines, ['Whichever answer you choose is sent to Sam, and Sam decides what to do next.']);
 });
 
@@ -498,8 +498,8 @@ test('r1: the wait line says the time left from askedAt (minutes rounded up abov
   assert.strictEqual(at(10 * 60000), 'Hazel is waiting for your answer. Time is almost up: if nobody answers now, nothing changes and Hazel is told.');
   assert.strictEqual(at(11 * 60000), 'Hazel is waiting for your answer. Time is almost up: if nobody answers now, nothing changes and Hazel is told.');
   const research = { ...card, kind: 'deep_research', onNoAnswer: 'quick-research', waitSeconds: 120 };
-  assert.strictEqual(at(30000, research), "Hazel is waiting for your answer. If nobody answers within 90 seconds, a quick research run starts, if today's research limit allows it.");
-  assert.strictEqual(at(200000, research), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, a quick research run starts, if today's research limit allows it.");
+  assert.strictEqual(at(30000, research), "Hazel is waiting for your answer. If nobody answers within 90 seconds, a quick research run starts.");
+  assert.strictEqual(at(200000, research), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, a quick research run starts.");
   // no askedAt: the full wait, as before
   const { askedAt, ...noAsked } = card; void askedAt;
   assert.strictEqual(at(9 * 60000, noAsked), 'Hazel is waiting for your answer. If nobody answers within 10 minutes, nothing changes and Hazel is told.');
@@ -1118,4 +1118,20 @@ test('desktop: a hub card opens with focus on its safe answer and gives focus ba
   assert.ok(!/querySelector\('#question-submit'\); if \(b && b\.focus\) b\.focus/.test(show), 'never the yes button');
   assert.match(show, /const all = overlay\.querySelectorAll\('\.question-option'\); const b = all\[all\.length - 1\]/, 'a choices-only card focuses its last ("leave it") option');
   assert.match(show, /if \(!Object\.keys\(questionOverlays\)\.length\) \{\s*const box = chatId \? document\.getElementById\('input-' \+ chatId\)/, 'focus returns to the chat input after the last card closes');
+});
+
+// the research card when today's limit is used up (onNoAnswer 'research-limit'): nothing starts, both variants of the wait line
+test('the research-limit wait line: "nothing starts: today\'s research limit is used up", with the time left and with "Time is almost up"', () => {
+  const T = Date.parse('2026-11-29T12:00:00.000Z');
+  const card = { agent: 'hazel', kind: 'deep_research', waitSeconds: 120, askedAt: new Date(T).toISOString(), onNoAnswer: 'research-limit' };
+  const at = (ms, c = card) => CH.headerModel(c, { lookupAgent: lookup, now: T + ms }).waitLine;
+  assert.strictEqual(at(0), "Hazel is waiting for your answer. If nobody answers within 120 seconds, nothing starts: today's research limit is used up.");
+  assert.strictEqual(at(30000), "Hazel is waiting for your answer. If nobody answers within 90 seconds, nothing starts: today's research limit is used up.");
+  assert.strictEqual(at(200000), "Hazel is waiting for your answer. Time is almost up: if nobody answers now, nothing starts: today's research limit is used up.");
+  // no askedAt: the full wait (waitWords: 2 minutes; the countdown says 120 seconds)
+  const { askedAt, ...noAsked } = card; void askedAt;
+  assert.strictEqual(CH.headerModel(noAsked, { lookupAgent: lookup }).waitLine, "Hazel is waiting for your answer. If nobody answers within 2 minutes, nothing starts: today's research limit is used up.");
+  // an approval card stays 'denied' whatever onNoAnswer says
+  const ap = CH.headerModel({ agent: 'hazel', expiresAt: new Date(T + 60000).toISOString(), onNoAnswer: 'research-limit' }, { approval: true, lookupAgent: lookup, now: T }).waitLine;
+  assert.match(ap, /it is denied\./);
 });
