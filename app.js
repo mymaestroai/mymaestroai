@@ -25145,6 +25145,60 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // Shown as plain text: a summary's **headings** (Codex writes them) lose their asterisks; a cut start is marked.
     const rsnShown = (st) => (st.total > st.text.length ? '… (the start is not kept)\n\n' : '') + st.text.replace(/\*\*([^*\n]+)\*\*/g, '$1');
 
+    // ── reasoning follow (begin) ──
+    // A scrolling reasoning body (the panel's .rs-body, the enlarged view's .rsn-full-body) follows its text while the
+    // reader is at the bottom. The reader decides: scrolling up stops following, reaching the bottom again (or "Newest ↓")
+    // resumes. The state sits on the element (dataset.follow '1' / '0', default following); our own scrollTop writes
+    // (rsnPut) never flip it. Taking a node out of the document resets its scroll position, so message rewrites put it back.
+    const RSN_NEAR = 40;
+    const rsnAtEnd = (b) => b.scrollHeight - b.scrollTop - b.clientHeight < RSN_NEAR;
+    const rsnFollowing = (b) => b.dataset.follow !== '0';
+    function rsnPut(b, top) {   // our own scroll: remembered, so its scroll event is not taken for the reader's
+      b._rsnOwn = top;
+      b.scrollTop = top;
+      b._rsnOwn = b._rsnLast = b.scrollTop;
+    }
+    function rsnNewestSync(b) {   // "Newest ↓": reasoning live, reader not following, text below the view
+      const full = b.classList.contains('rsn-full-body');
+      const top = b.closest(full ? '.rsn-full-overlay' : '.reason-stream');
+      const btn = top && top.querySelector(full ? '.rsn-full-newest' : '.rs-newest');
+      if (btn) btn.hidden = !(top.classList.contains('live') && !rsnFollowing(b) && !rsnAtEnd(b));
+    }
+    function rsnGoEnd(b) { b.dataset.follow = '1'; rsnPut(b, b.scrollHeight); rsnNewestSync(b); }
+    function rsnOnScroll(e) {
+      const b = e && e.target;
+      if (!b || !b.classList || !(b.classList.contains('rs-body') || b.classList.contains('rsn-full-body'))) return;
+      const own = b._rsnOwn != null && Math.abs(b.scrollTop - b._rsnOwn) < 1;
+      b._rsnOwn = null;
+      if (!own) {
+        const up = b._rsnLast != null && b.scrollTop < b._rsnLast - 0.5;
+        if (up) b.dataset.follow = '0';          // the reader scrolled up
+        else if (rsnAtEnd(b)) b.dataset.follow = '1';   // and back to the bottom
+        else if (b._rsnLast == null) b.dataset.follow = '0';
+      }
+      b._rsnLast = b.scrollTop;
+      rsnNewestSync(b);
+    }
+    document.addEventListener('scroll', rsnOnScroll, true);
+    // Show new text in a body: following -> the bottom (when `toEnd`); not following -> where the reader is. When the start
+    // was cut since the last paint (st.total - st.text.length grew by `removed` chars), the reader's place moves up by the
+    // height those chars took (their share of the old text's height), never below 0; nothing else moves.
+    function rsnSetText(b, st, toEnd) {
+      const shown = rsnShown(st), cut = st.total - st.text.length;
+      const follow = rsnFollowing(b), keep = b.scrollTop, hBefore = b.scrollHeight;
+      const oldLen = Number(b.dataset.len) || 0, removed = Math.max(0, cut - (Number(b.dataset.cut) || 0));
+      b.textContent = shown;
+      b.dataset.len = String(shown.length); b.dataset.cut = String(cut);
+      if (follow) { if (toEnd) rsnPut(b, b.scrollHeight); }
+      else {
+        const gone = removed > 0 && oldLen > 0 ? Math.round(hBefore * Math.min(1, removed / oldLen)) : 0;
+        const top = Math.max(0, keep - gone);
+        if (b.scrollTop !== top) rsnPut(b, top);
+      }
+      rsnNewestSync(b);
+    }
+    // ── reasoning follow (end) ──
+
     function rsnState(msgId) {
       let st = reasonState.get(msgId);
       if (!st) { rsnSweep(); st = { text: '', total: 0, live: false, v: 0, raf: 0, chatId: null }; reasonState.set(msgId, st); }
@@ -25220,9 +25274,17 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const kept = [tools, el.querySelector(':scope > .reason-stream')].find(n => n && n.contains(document.activeElement));
       const focused = kept ? document.activeElement : null;   // a reader on a panel's header or row stays there
       const box = el.querySelector(':scope > .reason-stream');
+      // Taking a node out of the document resets its scroll position: note where each kept scrolling body was
+      // (a following reasoning body, and a body at its end, go back to the end) and put it back after.
+      const rb = box && box.querySelector('.rs-body'), tb = tools && tools.querySelector('.ts-body');
+      const saved = [rb, tb].filter(Boolean).map(b => ({
+        b, top: b.scrollTop,
+        end: b.scrollHeight > b.clientHeight && (rsnAtEnd(b) || (b === rb && rsnFollowing(b) && box.classList.contains('live'))),
+      }));
       el.innerHTML = html;
       if (box) placeReasoningPanel(el, box);
       if (tools) placeToolPanel(el, tools);
+      for (const s of saved) { const top = s.end ? s.b.scrollHeight : s.top; if (s.b.scrollTop !== top) rsnPut(s.b, top); }
       if (focused && focused.isConnected) focused.focus({ preventScroll: true });
     }
 
@@ -25244,6 +25306,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             '<span class="rs-toggle"></span>' +
           '</div>' +
           '<div class="rs-body"></div>' +
+          '<button type="button" class="rs-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>' +
           '<div class="rs-grip" title="Drag to resize"></div>';
         box.querySelector('.rs-body').style.height = `${rsnHeightPref()}px`;
         box.classList.add('collapsed');   // minimized until the reader opens it
@@ -25258,11 +25321,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       box.querySelector('.rs-count').textContent = `· ${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
       const body = box.querySelector('.rs-body');
       if (body.dataset.v !== String(st.v)) {
-        const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-        body.textContent = rsnShown(st);
         body.dataset.v = String(st.v);
-        if (atEnd && st.live) body.scrollTop = body.scrollHeight;
-      }
+        rsnSetText(body, st, st.live);   // following: the end; not following: exactly where the reader is
+      } else rsnNewestSync(body);
       if (st.live && st.chatId) updateToolActivity(st.chatId, `Reasoning · ${words.toLocaleString()} words`, true);
       if (st.live && host.parentElement) autoScroll(host.parentElement);   // keep a growing live panel in view (unless scrolled up)
       if (rsnFullFor === msgId) paintReasoningFull();
@@ -25284,8 +25345,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             '<div class="rsn-full-head"><span class="rs-dot"></span><span class="rsn-full-title"></span>' +
             '<span class="rsn-full-count"></span><button type="button" class="rsn-full-close" title="Close (Esc)">✕</button></div>' +
             '<div class="rsn-full-body" tabindex="0"></div>' +
+            '<button type="button" class="rsn-full-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>' +
           '</div>';
-        ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('.rsn-full-close')) closeReasoningFull(); });
+        ov.addEventListener('click', (e) => {
+          if (e.target.closest('.rsn-full-newest')) { rsnGoEnd(ov.querySelector('.rsn-full-body')); return; }
+          if (e.target === ov || e.target.closest('.rsn-full-close')) closeReasoningFull();
+        });
         // Esc closes it here, before the chat box's Esc (which pauses a running reply) could see it; Tab stays inside
         // (the text, then ✕). A question or approval dialog that opens above it keeps its own focus, and the chat box's
         // Esc closes this view first (handleKeyDown).
@@ -25293,8 +25358,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeReasoningFull(); return; }
           if (e.key !== 'Tab') return;
           e.preventDefault();
-          const body = ov.querySelector('.rsn-full-body'), close = ov.querySelector('.rsn-full-close');
-          (document.activeElement === close ? body : close).focus();
+          const ring = [ov.querySelector('.rsn-full-body'), ov.querySelector('.rsn-full-newest'), ov.querySelector('.rsn-full-close')].filter(n => n && !n.hidden);
+          const at = ring.indexOf(document.activeElement);
+          ring[(at + (e.shiftKey ? ring.length - 1 : 1)) % ring.length].focus();
         });
         document.body.appendChild(ov);
       }
@@ -25304,11 +25370,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const chatId = host && host.parentElement && host.parentElement.id.startsWith('messages-') ? host.parentElement.id.slice(9) : null;
       const who = chatId && chats[chatId] ? (chats[chatId].display || chats[chatId].agent || '') : '';
       ov.querySelector('.rsn-full-title').textContent = who ? `Reasoning · ${who}` : 'Reasoning';
-      ov.querySelector('.rsn-full-body').dataset.v = '';
+      const b = ov.querySelector('.rsn-full-body');
+      b.dataset.v = ''; b.dataset.follow = '1'; b.dataset.len = ''; b.dataset.cut = '';   // opens following, at the bottom
       ov.classList.add('open');
       paintReasoningFull();
-      const b = ov.querySelector('.rsn-full-body');
-      b.scrollTop = b.scrollHeight;
+      rsnGoEnd(b);
       ov.querySelector('.rsn-full-body').focus({ preventScroll: true });
     }
     function paintReasoningFull() {
@@ -25320,11 +25386,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       ov.querySelector('.rsn-full-count').textContent = `${words.toLocaleString()} word${words === 1 ? '' : 's'}${st.live ? ' · thinking…' : ''}`;
       const body = ov.querySelector('.rsn-full-body');
       if (body.dataset.v !== String(st.v)) {
-        const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-        body.textContent = rsnShown(st);
         body.dataset.v = String(st.v);
-        if (atEnd) body.scrollTop = body.scrollHeight;
-      }
+        rsnSetText(body, st, true);
+      } else rsnNewestSync(body);
     }
     function closeReasoningFull() {
       const ov = document.getElementById('rsn-full');
@@ -25339,12 +25403,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       box.classList.toggle('collapsed', !open);
       box.querySelector('.rs-head').setAttribute('aria-expanded', String(open));
       box.querySelector('.rs-toggle').textContent = open ? 'hide' : 'show';
-      if (open && box.classList.contains('live')) { const body = box.querySelector('.rs-body'); body.scrollTop = body.scrollHeight; }
+      if (open && box.classList.contains('live')) rsnGoEnd(box.querySelector('.rs-body'));
     }
     document.addEventListener('click', (e) => {
       const box = e.target.closest && e.target.closest('.reason-stream');
       if (!box) return;
       const host = box.parentElement;
+      if (e.target.closest('.rs-newest')) { e.preventDefault(); rsnGoEnd(box.querySelector('.rs-body')); return; }
       if (e.target.closest('.rs-full')) { e.preventDefault(); if (host && host.id) openReasoningFull(host.id); return; }
       if (e.target.closest('.rs-head')) { e.preventDefault(); toggleReasoningPanel(box); }
     });

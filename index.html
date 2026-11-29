@@ -2071,6 +2071,19 @@
       border-radius: 8px;
       background: var(--reason-stream-bg);
     }
+    .reason-stream { position: relative; }
+    /* "Newest ↓": over the bottom-right corner of the reasoning body (the panel's and the enlarged view's), only while the
+       reasoning is live and the reader has scrolled up (app.js rsnNewestSync). */
+    .reason-stream .rs-newest, .rsn-full-box .rsn-full-newest {
+      position: absolute; z-index: 2; right: 24px; bottom: 18px; min-height: 32px; padding: 4px 14px;
+      border: 1px solid var(--reason-stream-rs-full-hover-border); border-radius: 16px;
+      background: var(--bg-card); color: var(--reasoning-accent);
+      font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; box-shadow: 0 2px 8px var(--shadow-color-heavy);
+    }
+    .rsn-full-box .rsn-full-newest { bottom: 16px; right: 30px; }
+    .reason-stream .rs-newest:hover, .rsn-full-box .rsn-full-newest:hover { border-color: var(--reasoning-accent); }
+    .reason-stream .rs-newest:focus-visible, .rsn-full-box .rsn-full-newest:focus-visible { outline: 2px solid var(--reason-stream-rs-head-focus-visibl-ring); outline-offset: 2px; }
+    .reason-stream .rs-newest[hidden], .rsn-full-box .rsn-full-newest[hidden], .reason-stream.collapsed .rs-newest { display: none; }
     .reason-stream:not(.live) { border-left-color: var(--reason-stream-border-3); background: var(--reason-stream-bg-2); }
     .reason-stream .rs-head {
       display: flex; align-items: center; gap: 8px;
@@ -2114,7 +2127,7 @@
     }
     .rsn-full-overlay.open { display: flex; }
     .rsn-full-box {
-      width: min(1100px, 94vw); height: 88vh; display: flex; flex-direction: column;
+      position: relative; width: min(1100px, 94vw); height: 88vh; display: flex; flex-direction: column;
       background: var(--bg-card); border: 1px solid var(--reason-stream-rs-grip-after-bg); border-radius: 10px;
       box-shadow: 0 12px 48px var(--shadow-color-heavy); outline: none;
     }

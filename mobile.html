@@ -576,6 +576,18 @@
     /* Reasoning panel (mobile.js paintReasoning): above the reply, outside its body. Tap the header to open or close it,
        drag the grip for any height, ⤢ for the whole screen. */
     .rsn { margin: 0 0 8px; border: 1px solid var(--rsn-border); border-left: 3px solid var(--rsn-border-2); border-radius: 8px; background: var(--rsn-bg); }
+    .rsn { position: relative; }
+    /* "Newest ↓": over the bottom-right corner of the reasoning body (the panel's and the full-screen sheet's), only while the
+       reasoning is live and the reader has scrolled up (mobile.js rsnNewestSync). */
+    .rsn-newest, .rsn-sheet-newest {
+      position: absolute; z-index: 2; right: 18px; bottom: 28px; min-height: 40px; padding: 6px 16px;
+      border: 1px solid var(--rsn-border); border-radius: 20px; background: var(--bg-dark); color: var(--reasoning);
+      font: inherit; font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px var(--shadow-color);
+    }
+    .rsn-sheet-newest { bottom: calc(16px + var(--sab)); right: 16px; }
+    .rsn-newest:active, .rsn-sheet-newest:active { background: var(--rsn-full-bg); }
+    .rsn-newest:focus-visible, .rsn-sheet-newest:focus-visible { outline: 2px solid var(--reasoning); outline-offset: 2px; }
+    .rsn-newest[hidden], .rsn-sheet-newest[hidden], .rsn.closed .rsn-newest { display: none; }
     .rsn:not(.live) { border-left-color: var(--rsn-border-3); background: var(--rsn-bg-2); }
     .rsn-head { display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 2px 2px 2px 10px; font-size: 12px; user-select: none; -webkit-user-select: none; cursor: pointer; }
     .rsn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--reasoning); opacity: .45; flex-shrink: 0; }

@@ -8797,6 +8797,60 @@ function rsnCount(r) {
   return `${n.toLocaleString()} word${n === 1 ? '' : 's'}`;
 }
 
+// ── reasoning follow (begin) ──
+// A scrolling reasoning body (the panel's .rsn-body, the full-screen sheet's .rsn-sheet-body) follows its text while the
+// reader is at the bottom. The reader decides: scrolling up stops following, reaching the bottom again (or "Newest ↓")
+// resumes. The state sits on the element (dataset.follow '1' / '0', default following); our own scrollTop writes
+// (rsnPut) never flip it. Same rule as the desktop page.
+const RSN_NEAR = 40;
+const rsnAtEnd = (b) => b.scrollHeight - b.scrollTop - b.clientHeight < RSN_NEAR;
+const rsnFollowing = (b) => b.dataset.follow !== '0';
+function rsnPut(b, top) {   // our own scroll: remembered, so its scroll event is not taken for the reader's
+  b._rsnOwn = top;
+  b.scrollTop = top;
+  b._rsnOwn = b._rsnLast = b.scrollTop;
+}
+function rsnNewestSync(b) {   // "Newest ↓": reasoning live, reader not following, text below the view
+  const sheet = b.classList.contains('rsn-sheet-body');
+  const top = b.closest(sheet ? '#rsn-sheet' : '.rsn');
+  const btn = top && top.querySelector(sheet ? '.rsn-sheet-newest' : '.rsn-newest');
+  if (btn) btn.hidden = !(top.classList.contains('live') && !rsnFollowing(b) && !rsnAtEnd(b));
+}
+function rsnGoEnd(b) { b.dataset.follow = '1'; rsnPut(b, b.scrollHeight); rsnNewestSync(b); }
+function rsnOnScroll(e) {
+  const b = e && e.target;
+  if (!b || !b.classList || !(b.classList.contains('rsn-body') || (b.classList.contains('rsn-sheet-body') && b.closest('#rsn-sheet')))) return;
+  const own = b._rsnOwn != null && Math.abs(b.scrollTop - b._rsnOwn) < 1;
+  b._rsnOwn = null;
+  if (!own) {
+    const up = b._rsnLast != null && b.scrollTop < b._rsnLast - 0.5;
+    if (up) b.dataset.follow = '0';          // the reader scrolled up
+    else if (rsnAtEnd(b)) b.dataset.follow = '1';   // and back to the bottom
+    else if (b._rsnLast == null) b.dataset.follow = '0';
+  }
+  b._rsnLast = b.scrollTop;
+  rsnNewestSync(b);
+}
+document.addEventListener('scroll', rsnOnScroll, true);
+// Show new text in a body: following -> the bottom (when `toEnd`); not following -> exactly where the reader is. When the
+// start was cut since the last paint (r.total - r.text.length grew by `removed` chars), the reader's place moves up by the
+// height those chars took (their share of the old text's height), never below 0; nothing else moves.
+function rsnSetText(b, r, toEnd) {
+  const shown = rsnText(r), cut = r.total - r.text.length;
+  const follow = rsnFollowing(b), keep = b.scrollTop, hBefore = b.scrollHeight;
+  const oldLen = Number(b.dataset.len) || 0, removed = Math.max(0, cut - (Number(b.dataset.cut) || 0));
+  b.textContent = shown;
+  b.dataset.len = String(shown.length); b.dataset.cut = String(cut);
+  if (follow) { if (toEnd) rsnPut(b, b.scrollHeight); }
+  else {
+    const gone = removed > 0 && oldLen > 0 ? Math.round(hBefore * Math.min(1, removed / oldLen)) : 0;
+    const top = Math.max(0, keep - gone);
+    if (b.scrollTop !== top) rsnPut(b, top);
+  }
+  rsnNewestSync(b);
+}
+// ── reasoning follow (end) ──
+
 function paintReasoning(holder) {
   const r = holder && holder.rsn;
   const el = holder && holder.bubble && holder.bubble.el;
@@ -8812,6 +8866,7 @@ function paintReasoning(holder) {
         '<button type="button" class="rsn-full" aria-label="Show reasoning full screen">⤢</button><span class="rsn-chev"></span>' +
       '</div>' +
       '<div class="rsn-body"></div>' +
+      '<button type="button" class="rsn-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>' +
       '<div class="rsn-grip" aria-hidden="true"></div>';
     box.querySelector('.rsn-body').style.height = `${rsnHeightPref()}px`;
     box.classList.add('closed');   // closed until the reader opens it
@@ -8825,11 +8880,9 @@ function paintReasoning(holder) {
   box.querySelector('.rsn-count').textContent = `· ${rsnCount(r)}${r.live ? ' · thinking…' : ''}`;
   const body = box.querySelector('.rsn-body');
   if (body.dataset.v !== String(r.v)) {
-    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    body.textContent = rsnText(r);
     body.dataset.v = String(r.v);
-    if (atEnd && r.live) body.scrollTop = body.scrollHeight;
-  }
+    rsnSetText(body, r, r.live);   // following: the end; not following: exactly where the reader is
+  } else rsnNewestSync(body);
   if (r.live && current === holder.agent) scrollChat();   // keep a growing live panel in view (unless scrolled up)
   if (rsnSheetFor === holder) paintReasoningSheet();
 }
@@ -8839,7 +8892,7 @@ function toggleReasoning(box) {
   box.classList.toggle('closed', !open);
   box.querySelector('.rsn-head').setAttribute('aria-expanded', String(open));
   box.querySelector('.rsn-chev').textContent = open ? '▾' : '▸';
-  if (open && box.classList.contains('live')) { const body = box.querySelector('.rsn-body'); body.scrollTop = body.scrollHeight; }
+  if (open && box.classList.contains('live')) rsnGoEnd(box.querySelector('.rsn-body'));
 }
 
 // ⤢: the whole screen, live while the turn runs.
@@ -8856,20 +8909,22 @@ function openReasoningSheet(holder) {
     sh.innerHTML =
       '<div class="rsn-sheet-head"><span class="rsn-dot"></span><span class="rsn-sheet-title"></span><span class="rsn-sheet-count"></span>' +
       '<button type="button" class="rsn-sheet-close" aria-label="Close">✕</button></div>' +
-      '<div class="rsn-sheet-body" tabindex="-1"></div>';
+      '<div class="rsn-sheet-body" tabindex="-1"></div>' +
+      '<button type="button" class="rsn-sheet-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>';
     sh.querySelector('.rsn-sheet-close').addEventListener('click', closeReasoningSheet);
+    sh.querySelector('.rsn-sheet-newest').addEventListener('click', () => rsnGoEnd(sh.querySelector('.rsn-sheet-body')));
     sh.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeReasoningSheet(); } });
     document.body.appendChild(sh);
   }
   rsnSheetFor = holder;
   const who = holder.agent ? displayName(holder.agent) : '';
   sh.querySelector('.rsn-sheet-title').textContent = who ? `Reasoning · ${who}` : 'Reasoning';
-  sh.querySelector('.rsn-sheet-body').dataset.v = '';
+  const body = sh.querySelector('.rsn-sheet-body');
+  body.dataset.v = ''; body.dataset.follow = '1'; body.dataset.len = ''; body.dataset.cut = '';   // opens following, at the bottom
   sh.classList.add('open');
   dialogGuard.open(sh, { close: closeReasoningSheet });   // Back and Esc close it first
   paintReasoningSheet();
-  const body = sh.querySelector('.rsn-sheet-body');
-  body.scrollTop = body.scrollHeight;
+  rsnGoEnd(body);
   body.focus({ preventScroll: true });
 }
 function paintReasoningSheet() {
@@ -8880,11 +8935,9 @@ function paintReasoningSheet() {
   sh.querySelector('.rsn-sheet-count').textContent = `${rsnCount(r)}${r.live ? ' · thinking…' : ''}`;
   const body = sh.querySelector('.rsn-sheet-body');
   if (body.dataset.v !== String(r.v)) {
-    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    body.textContent = rsnText(r);
     body.dataset.v = String(r.v);
-    if (atEnd) body.scrollTop = body.scrollHeight;
-  }
+    rsnSetText(body, r, true);
+  } else rsnNewestSync(body);
 }
 function closeReasoningSheet() {
   const sh = $('rsn-sheet');
@@ -8897,6 +8950,7 @@ function closeReasoningSheet() {
 function onReasoningClick(e) {
   const box = e.target.closest('.rsn');
   if (!box) return false;
+  if (e.target.closest('.rsn-newest')) { e.stopPropagation(); rsnGoEnd(box.querySelector('.rsn-body')); return true; }
   if (e.target.closest('.rsn-full')) { e.stopPropagation(); openReasoningSheet(rsnHolders.get(box)); return true; }
   if (e.target.closest('.rsn-head')) { e.stopPropagation(); toggleReasoning(box); return true; }
   return true;   // a tap inside the text: nothing (and not a feed row)
