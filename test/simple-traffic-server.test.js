@@ -476,3 +476,90 @@ test('r3: a consultation turn that starts first after a restart never gets answe
   const t2 = seen.find(x => x.agent === AG.sched4);
   assert.ok(t2 && !('answersPerson' in t2.origin), JSON.stringify(t2 && t2.origin));
 });
+
+// ── Simple mode: a line of unknown source is the person's (reviewer's rule) ──
+// In Simple a user row with no origin.kind, no `by` and no interjection stays visible verbatim and ends any hidden turn, even when its
+// words begin like a hub-started turn's. Advanced keeps the exact-text-prefix fallback.
+const OLD_LINE = { role: 'user', content: '[Job finished] Why did this job fail?' };
+const OLD_REPLY = { role: 'assistant', content: 'The disk was full.' };
+
+test('filterMainView simple: an old typed line that starts like a job notice, and its reply, stay visible; Advanced still hides them', () => {
+  assert.deepStrictEqual(filterMainView([OLD_LINE, OLD_REPLY], { simple: true }), [true, true]);
+  assert.deepStrictEqual(filterMainView([OLD_LINE, OLD_REPLY]), [false, false], 'Advanced: unchanged');
+  assert.deepStrictEqual(filterMainView([OLD_LINE, OLD_REPLY], { simple: false }), [false, false]);
+});
+
+test('filterMainView simple: the same words with a verified job origin are still hidden; so is a by-less line with an origin kind', () => {
+  const withOrigin = { ...OLD_LINE, origin: { kind: 'job_notice' } };
+  assert.deepStrictEqual(filterMainView([withOrigin, OLD_REPLY], { simple: true }), [false, false]);
+  assert.deepStrictEqual(filterMainView([withOrigin, OLD_REPLY]), [false, false]);
+  // a line with by: 'program' (not ambiguous: `by` is set) keeps the text fallback in Simple too
+  assert.deepStrictEqual(filterMainView([{ ...OLD_LINE, by: 'program' }, OLD_REPLY], { simple: true }), [false, false]);
+});
+
+test('filterMainView simple: an ambiguous line ends a preceding hidden hub turn; Advanced lets the hub turn swallow it', () => {
+  const hub = { role: 'user', content: 'Do the job', origin: { kind: 'job_notice' } };
+  const log = [hub, { role: 'assistant', content: 'working' }, OLD_LINE, OLD_REPLY];
+  assert.deepStrictEqual(filterMainView(log, { simple: true }), [false, false, true, true]);
+  assert.deepStrictEqual(filterMainView(log), [false, false, false, false]);
+  // the same at the start of a list that begins inside a hidden turn
+  assert.deepStrictEqual(filterMainView([{ role: 'assistant', content: 'tail' }, OLD_LINE, OLD_REPLY], { leadHidden: true, simple: true }), [false, true, true]);
+});
+
+test('filterMainView simple: an interjection with no origin or by is not ambiguous (agent notes stay in their hub turn)', () => {
+  const hub = { role: 'user', content: 'Do the job', origin: { kind: 'hand_off', from: 'maestro' } };
+  const note = { role: 'user', content: noteText, interjection: { id: 'ij', transport: 'sdk-live', source: 'agent', from: 'maestro' } };
+  assert.deepStrictEqual(filterMainView([hub, note, { role: 'assistant', content: 'ok' }], { simple: true }), [false, false, false]);
+});
+
+test('historyPage simple: the log and the archive both keep an ambiguous line; the same call without simple folds it into a run line', () => {
+  const log = [{ ts: at(1), role: 'user', content: OLD_LINE.content }, { ts: at(2), role: 'assistant', content: OLD_REPLY.content }];
+  const none = { rowsBefore: () => [], forOwnerTurns: () => new Set(), lastMarkTs: () => null };
+  const roles = (p) => p.history.map(x => x.role);
+  assert.deepStrictEqual(roles(historyPage({ logEntries: log, archive: none, view: 'main', simple: true })), ['user', 'assistant']);
+  assert.deepStrictEqual(roles(historyPage({ logEntries: log, archive: none, view: 'main' })), ['hidden_run'], 'Advanced: unchanged');
+  // archive rows: origin 'user', no meta.by, hub-prefixed words
+  const rows = [
+    { id: 1, ts: at(-10), kind: 'user', text: OLD_LINE.content, origin: 'user', meta: {} },
+    { id: 2, ts: at(-9), kind: 'assistant', text: OLD_REPLY.content, origin: 'user', meta: {} },
+  ];
+  const arch = { rowsBefore: (o) => (o.beforeId ? [] : rows.slice().reverse()), forOwnerTurns: () => new Set(), lastMarkTs: () => null };
+  const sim = historyPage({ logEntries: [], archive: arch, view: 'main', simple: true });
+  assert.deepStrictEqual(sim.history.map(x => x.content), [OLD_LINE.content, OLD_REPLY.content]);
+  assert.deepStrictEqual(roles(historyPage({ logEntries: [], archive: arch, view: 'main' })), ['hidden_run'], 'Advanced: a text-prefix row with no mark is a hub turn');
+  // a hub-origin archive row with the same words stays hidden in Simple
+  const hubRows = rows.map((r, i) => (i === 0 ? { ...r, origin: 'job_notice' } : r));
+  const arch2 = { ...arch, rowsBefore: (o) => (o.beforeId ? [] : hubRows.slice().reverse()) };
+  assert.deepStrictEqual(roles(historyPage({ logEntries: [], archive: arch2, view: 'main', simple: true })), ['hidden_run']);
+});
+
+test('the history route reads simple=1 and passes it to historyPage and runPage (and only then)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const a = src.indexOf("if (/^\\/api\\/history\\/([^/]+)$/.test(pathname)");
+  assert.ok(a > 0);
+  const route = src.slice(a, src.indexOf("if (/^\\/api\\/session\\/([^/]+)$/.test(pathname) && req.method === 'DELETE')", a));
+  assert.strictEqual((route.match(/simple: hq\.get\('simple'\) === '1'/g) || []).length, 2, 'runPage and historyPage');
+  const hp = route.slice(route.indexOf('.historyPage({'));
+  assert.match(hp, /simple: hq\.get\('simple'\) === '1'/);
+  assert.doesNotMatch(route, /simple: true/);
+});
+
+test('chatViewHistoryUrl adds simple=1 only for simple: true', () => {
+  const { chatViewHistoryUrl } = require('../lib/ui-chat-view');
+  assert.strictEqual(chatViewHistoryUrl('forge', { view: 'main', simple: true }), '/api/history/forge?view=main&limit=40&simple=1');
+  assert.strictEqual(chatViewHistoryUrl('forge', { view: 'main', before: 'log:x', simple: true }).endsWith('&simple=1'), true);
+  assert.ok(!chatViewHistoryUrl('forge', { view: 'main' }).includes('simple'));
+  assert.ok(!chatViewHistoryUrl('forge', { view: 'main', simple: false }).includes('simple'));
+});
+
+test('entryOfRow: an old user row (no meta.by) whose text starts with a hub prefix is not marked by: "person"; plain text and explicit marks are', () => {
+  const base = { ts: at(0), kind: 'user', origin: 'user' };
+  for (const text of ['[Job finished] Why did this job fail?', '[Consultation from agent "maestro"] hi', '[Scheduled task — started by the hub scheduler] run']) {
+    assert.ok(!('by' in entryOfRow({ ...base, text, meta: {} })), text);
+    assert.ok(!('by' in entryOfRow({ ...base, text, meta: null })), text);
+    assert.strictEqual(entryOfRow({ ...base, text, meta: { by: 'person' } }).by, 'person', 'explicit mark stays');
+    assert.ok(!('by' in entryOfRow({ ...base, text, meta: { by: 'program' } })));
+  }
+  assert.strictEqual(entryOfRow({ ...base, text: 'hello there', meta: {} }).by, 'person');
+  assert.strictEqual(entryOfRow({ ...base, text: 'hello there', meta: null }).by, 'person');
+});

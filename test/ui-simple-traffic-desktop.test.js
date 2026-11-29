@@ -582,3 +582,54 @@ test('the Agent work view in normal mode draws the restart-delivery prompt and i
   // the page opened mid-turn: the same rule when it asks the hub who started the turn
   assert.match(extract('busyOriginFetch'), /own: !chatViewIsHubOrigin\(t\.origin\) \|\| \(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson\(t\.origin\)\)/);
 });
+
+// ── Simple mode: a line of unknown source is the person's (history request flag and grouping) ──
+const types = (items) => JSON.parse(JSON.stringify(items.map(i => i.type)));
+function autoBlockBox(on) {
+  const BEGIN = '// ── auto-turn helpers (begin) ──', END = '// ── auto-turn helpers (end) ──';
+  const a = app.indexOf(BEGIN), b = app.indexOf(END);
+  assert.ok(a >= 0 && b > a);
+  const ctx = vm.createContext({ simpleOn: () => on.v });
+  vm.runInContext(app.slice(a, b), ctx);
+  return ctx;
+}
+test('desktop: in Simple an entry with no origin.kind and no by is not a hub turn (autoGroupHistory); Advanced groups it as before', () => {
+  const on = { v: true };
+  const box = autoBlockBox(on);
+  const typed = { ts: 't1', role: 'user', content: '[Job finished] Why did this job fail?' };
+  const reply = { ts: 't2', role: 'assistant', content: 'The disk was full.' };
+  const hub = { ts: 't0', role: 'user', content: 'Do the job', origin: { kind: 'job_notice' } };
+  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply])), ['entry', 'entry']);
+  assert.deepStrictEqual(types(box.autoGroupHistory([hub, { ts: 't0b', role: 'assistant', content: 'x' }, typed, reply])), ['card', 'entry', 'entry'], 'it ends the earlier card');
+  assert.strictEqual(box.autoGroupHistory([{ ...typed, origin: { kind: 'job_notice' } }, reply])[0].type, 'card', 'a verified origin is still a hub turn');
+  assert.strictEqual(box.autoGroupHistory([{ ...typed, by: 'program' }, reply])[0].type, 'card', 'a set `by` is not ambiguous');
+  on.v = false;
+  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply])), ['card'], 'Advanced: the text-prefix fallback');
+  // identical to the lib copy's behaviour
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(box.autoGroupHistory([typed, reply]))), JSON.parse(JSON.stringify(A.autoGroupHistory([typed, reply]))));
+});
+test('desktop: a memory-tidy-looking line with no origin or by is not a tidy run in Simple', () => {
+  const on = { v: true };
+  const box = autoBlockBox(on);
+  const typed = { ts: 't1', role: 'user', content: '[Context compression, from the hub] hello' };
+  const reply = { ts: 't2', role: 'assistant', content: 'ok' };
+  assert.strictEqual(box.autoTidyRun([typed, reply], 0), null);
+  on.v = false;
+  assert.ok(box.autoTidyRun([typed, reply], 0));
+});
+
+test('desktop: the main-view history fetch passes simple=1 in Simple and not in Advanced', async () => {
+  const src = extract('soloHistoryFetch');
+  assert.match(src, /chatViewHistoryUrl\(agentName, \{ view, before, simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);
+  const urls = [];
+  const on = { v: true };
+  const ctx = vm.createContext({ simpleOn: () => on.v, chatViewHistoryUrl: V.chatViewHistoryUrl, fetch: async (u) => { urls.push(u); return { ok: true, json: async () => ({ history: [], next: null }) }; } });
+  vm.runInContext(src, ctx);
+  await ctx.soloHistoryFetch('forge', 'main', null);
+  on.v = false;
+  await ctx.soloHistoryFetch('forge', 'main', null);
+  assert.ok(urls[0].endsWith('&simple=1'), urls[0]);
+  assert.ok(!urls[1].includes('simple'), urls[1]);
+  // every other history URL the page builds for a list read is the all view or the whole log, never the main view
+  for (const m of app.matchAll(/\/api\/history\/\$\{encodeURIComponent\([^)]*\)\}[^`]*/g)) assert.ok(!/view=main/.test(m[0]), m[0]);
+});

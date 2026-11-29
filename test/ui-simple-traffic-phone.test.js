@@ -512,3 +512,49 @@ test('the Agent work view in normal mode draws the restart-delivery prompt and i
     assert.strictEqual(r.box.children.length, 1, 'only the reply');
   }
 });
+
+// ── Simple mode: a line of unknown source is the person's (history request flag and grouping) ──
+const types = (items) => JSON.parse(JSON.stringify(items.map(i => i.type)));
+function autoBlockBox(on) {
+  const BEGIN = '// ── auto-turn helpers (begin) ──', END = '// ── auto-turn helpers (end) ──';
+  const a = js.indexOf(BEGIN), b = js.indexOf(END);
+  assert.ok(a >= 0 && b > a);
+  const ctx = vm.createContext({ simpleOn: () => on.v });
+  vm.runInContext(js.slice(a, b), ctx);
+  return ctx;
+}
+test('phone: in Simple an entry with no origin.kind and no by is not a hub turn (autoGroupHistory); Advanced groups it as before', () => {
+  const on = { v: true };
+  const box = autoBlockBox(on);
+  const typed = { ts: 't1', role: 'user', content: '[Job finished] Why did this job fail?' };
+  const reply = { ts: 't2', role: 'assistant', content: 'The disk was full.' };
+  const hub = { ts: 't0', role: 'user', content: 'Do the job', origin: { kind: 'job_notice' } };
+  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply])), ['entry', 'entry']);
+  assert.deepStrictEqual(types(box.autoGroupHistory([hub, { ts: 't0b', role: 'assistant', content: 'x' }, typed, reply])), ['card', 'entry', 'entry'], 'it ends the earlier card');
+  assert.strictEqual(box.autoGroupHistory([{ ...typed, origin: { kind: 'job_notice' } }, reply])[0].type, 'card', 'a verified origin is still a hub turn');
+  assert.strictEqual(box.autoGroupHistory([{ ...typed, by: 'program' }, reply])[0].type, 'card', 'a set `by` is not ambiguous');
+  on.v = false;
+  assert.deepStrictEqual(types(box.autoGroupHistory([typed, reply])), ['card'], 'Advanced: the text-prefix fallback');
+  // identical to the lib copy's behaviour
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(box.autoGroupHistory([typed, reply]))), JSON.parse(JSON.stringify(A.autoGroupHistory([typed, reply]))));
+});
+test('phone: a memory-tidy-looking line with no origin or by is not a tidy run in Simple', () => {
+  const on = { v: true };
+  const box = autoBlockBox(on);
+  const typed = { ts: 't1', role: 'user', content: '[Context compression, from the hub] hello' };
+  const reply = { ts: 't2', role: 'assistant', content: 'ok' };
+  assert.strictEqual(box.autoTidyRun([typed, reply], 0), null);
+  on.v = false;
+  assert.ok(box.autoTidyRun([typed, reply], 0));
+});
+
+test('phone: all three main-view history requests pass simple in Simple only (the call text), and the URL carries simple=1', () => {
+  const calls = js.match(/chatViewHistoryUrl\((?!agent, opts)[^\n]*\)/g) || [];
+  assert.strictEqual(calls.length, 3, calls.join('\n'));
+  for (const c of calls) assert.match(c, /simple: typeof simpleOn === 'function' && simpleOn\(\)/, c);
+  for (const on of [true, false]) {
+    const url = V.chatViewHistoryUrl('forge', { view: 'main', simple: on });
+    assert.strictEqual(url.includes('simple=1'), on);
+  }
+  for (const m of js.matchAll(/\/api\/history\/\$\{encodeURIComponent\([^)]*\)\}[^`]*/g)) assert.ok(!/view=main/.test(m[0]), m[0]);
+});

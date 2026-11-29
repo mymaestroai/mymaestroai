@@ -3033,7 +3033,7 @@ async function handleHttpRequest(req, res) {
             const run = require('./lib/chat-history').runPage({
               logEntries: loadConversationLog(name, 0),
               archive: { rowsBefore: (o) => trR.rowsBefore(name, o), forOwnerTurns: (ids) => trR.forOwnerTurns(name, ids), lastMarkTs: (tool) => trR.lastMarkTs(name, tool) },
-              from: hq.get('from'), to: hq.get('to'), rank: hq.get('rank'), turn: hq.has('turn') ? hq.get('turn') : null,
+              from: hq.get('from'), to: hq.get('to'), rank: hq.get('rank'), turn: hq.has('turn') ? hq.get('turn') : null, simple: hq.get('simple') === '1',
               inProgressMark: (entries) => hubEvR.markInProgress(entries, hubEvR.events.turnFor(name)),
             });
             return jsonResponse(res, 200, run.incomplete ? { history: [], more: false, incomplete: true } : { history: run.history, more: run.more, ...(run.partial ? { partial: true } : {}) });
@@ -3051,7 +3051,7 @@ async function handleHttpRequest(req, res) {
         const page = require('./lib/chat-history').historyPage({
           logEntries: loadConversationLog(name, 0),
           archive: { rowsBefore: (o) => tr.rowsBefore(name, o), forOwnerTurns: (ids) => tr.forOwnerTurns(name, ids), lastMarkTs: (tool) => tr.lastMarkTs(name, tool) },
-          view, before, limit: hq.get('limit'),
+          view, before, limit: hq.get('limit'), simple: hq.get('simple') === '1',
           inProgressMark: (entries) => hubEv.markInProgress(entries, hubEv.events.turnFor(name)),
         });
         return jsonResponse(res, 200, { history: page.history, next: page.next, view });

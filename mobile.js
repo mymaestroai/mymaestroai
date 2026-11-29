@@ -4071,6 +4071,7 @@ function chatViewHistoryUrl(agent, opts) {
   const o = opts || {};
   const q = [`view=${o.view === 'all' ? 'all' : 'main'}`, `limit=${Math.max(1, Math.min(200, Number(o.limit) || CHAT_VIEW_PAGE))}`];
   if (o.before != null && o.before !== '') q.push(`before=${encodeURIComponent(String(o.before))}`);
+  if (o.simple === true) q.push('simple=1');   // Simple mode: a line with no origin.kind and no `by` is never a hub turn (the server's filter)
   return `/api/history/${encodeURIComponent(agent)}?${q.join('&')}`;
 }
 function chatViewIsHubOrigin(origin) {
@@ -4452,6 +4453,12 @@ function autoFirstLine(text, max = 140) {
   }
   return '';
 }
+// In Simple mode an entry with no origin.kind and no `by` (a line saved before the hub marked a person's typed lines) is never a hub turn,
+// whatever its first words; Advanced keeps the text-prefix fallback of autoInfoOf.
+function autoPageInfoOf(entry) {
+  if (typeof simpleOn === 'function' && simpleOn() && entry && entry.role === 'user' && !(entry.origin && entry.origin.kind) && entry.by == null && !entry.interjection) return null;
+  return autoInfoOf(entry);
+}
 function autoCardKind(kind) {
   return kind === 'consultation' ? 'consult' : kind === 'schedule' ? 'schedule' : 'notice';
 }
@@ -4501,7 +4508,7 @@ function autoCardLine(history, indexes, kindsInfoLabel) {
 function autoTidyRun(history, i) {
   const n = Array.isArray(history) ? history.length : 0;
   const first = history && history[i];
-  const fi = first ? autoInfoOf(first) : null;
+  const fi = first ? autoPageInfoOf(first) : null;
   if (!fi || fi.tidy !== true) return null;
   const indexes = [i], held = [];
   let j = i + 1, replied = false, running = false;
@@ -4512,7 +4519,7 @@ function autoTidyRun(history, i) {
     // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
     if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
     if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
-    if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoInfoOf(x); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
+    if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
     break;
   }
   if (running || !replied) return null;
@@ -4527,7 +4534,7 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {})
   while (i < n) {
     const e = history[i];
     if (!e || e.inProgress) { i++; continue; }
-    const info = autoInfoOf(e);
+    const info = autoPageInfoOf(e);
     if (!info) { items.push({ type: 'entry', index: i }); i++; continue; }
     if (info.tidy === true) {
       const t = autoTidyRun(history, i);
@@ -4543,7 +4550,7 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {})
       if (x.ask === true || x.interjection) break;
       if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
       if (x.role !== 'user' || hasAsst) break;
-      const xi = autoInfoOf(x);
+      const xi = autoPageInfoOf(x);
       if (!xi || autoOwnOrigin(e.origin) || autoOwnOrigin(x.origin)) break;
       last = xi; lastWork = autoWorkOf(x); indexes.push(j);
     }
@@ -8769,7 +8776,7 @@ async function rereadHistory(agent, attempt = 0) {
   const gen = histGen;
   let hist = null, nextCursor = null;
   try {
-    const r = await api(chatViewHistoryUrl(agent, { view: viewNow(), limit: 50 }));   // the part of the chat that is shown
+    const r = await api(chatViewHistoryUrl(agent, { view: viewNow(), limit: 50, simple: typeof simpleOn === 'function' && simpleOn() }));   // the part of the chat that is shown
     if (r.ok) { const d = await r.json(); if (Array.isArray(d.history)) { hist = d.history; nextCursor = d.next != null ? d.next : null; } }
   } catch { /* tried again below */ }
   if (seq !== histReadSeq || gen !== histGen || current !== agent || streams.has(agent) || reattaches.has(agent)) return;   // dropped: resolves undefined (falsy: nothing replaced)
@@ -9467,7 +9474,7 @@ async function loadEarlier() {
   try {
     let cursor = chatNext, older = [], next = cursor;
     for (let tries = 0; tries < 5; tries++) {
-      const r = await api(chatViewHistoryUrl(agent, { view, before: cursor }));
+      const r = await api(chatViewHistoryUrl(agent, { view, before: cursor, simple: typeof simpleOn === 'function' && simpleOn() }));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       older = Array.isArray(d.history) ? d.history : [];
@@ -9546,7 +9553,7 @@ async function openChat(name) {
   chatNext = null;
   let loadedHist = [], loadedNext = null;
   try {
-    const r = await api(chatViewHistoryUrl(name, { view: viewNow() }));
+    const r = await api(chatViewHistoryUrl(name, { view: viewNow(), simple: typeof simpleOn === 'function' && simpleOn() }));
     const d = r.ok ? await r.json() : null;
     loadedHist = (d && d.history) || [];
     loadedNext = d && d.next != null ? d.next : null;

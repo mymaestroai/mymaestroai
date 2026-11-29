@@ -30,13 +30,13 @@ function mkEl(box) {
 // ── history load and Load earlier ──
 test('openChat fetches the history of the stored view with chatViewHistoryUrl and remembers next; the reread keeps to the view', () => {
   const oc = cut('async function openChat(name)', 'function attachStreamBubble(');
-  assert.match(oc, /api\(chatViewHistoryUrl\(name, \{ view: viewNow\(\) \}\)\)/);
+  assert.match(oc, /api\(chatViewHistoryUrl\(name, \{ view: viewNow\(\), simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)\)/);
   assert.match(oc, /loadedNext = d && d\.next != null \? d\.next : null;/);
   assert.match(oc, /chatHistory = loadedHist; chatNext = loadedNext;/);
   assert.doesNotMatch(oc, /api\(`\/api\/history\//, 'no bare history call any more');
   assert.match(oc, /openSeq !== chatOpenSeq\) return;/, 'a late answer of an older load is dropped');
   const rr = cut('async function rereadHistory(', 'function reasoningEnd(');
-  assert.match(rr, /chatViewHistoryUrl\(agent, \{ view: viewNow\(\), limit: 50 \}\)/);
+  assert.match(rr, /chatViewHistoryUrl\(agent, \{ view: viewNow\(\), limit: 50, simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);
   assert.match(rr, /chatHistory = older\.length \? chatViewMergeRuns\(chatViewMergeOlder\(older, hist\)\) : hist;[\s\S]*histGen\+\+;\s*return true;/);
   // the re-attach read-back keeps the bare form
   assert.match(cut('async function reattachCheck(', 'const ui = ra.text'), /api\(`\/api\/history\/\$\{encodeURIComponent\(ra\.agent\)\}`/);
