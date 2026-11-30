@@ -53,8 +53,8 @@ function paint(prefs) {
   const sel = (id) => (els[id] = els[id] || { value: '', id });
   const dummy = new Proxy({}, { get: (t, k) => (k === 'classList' ? { toggle() {}, contains: () => true } : k === 'querySelector' ? () => dummy : k === 'textContent' || k === 'value' || k === 'checked' ? t[k] : t[k]), set: (t, k, v) => { t[k] = v; return true; } });
   const sh = { classList: { contains: () => true }, querySelector: (s) => (s === '#vs-loudness' ? sel('vs-loudness') : s === '#vs-loudness-bt' ? sel('vs-loudness-bt') : s === '#vs-interrupt' ? null : dummy), querySelectorAll: () => [] };
-  const fn = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'voiceStatus', 'VOICE_CALL_HELP', 'voiceLoudnessFor', 'hubMe', 'setTimeout', 'clearTimeout',
-    paintSrc + '\nreturn paintVoiceSheet;')((id) => (id === 'voice-sheet' ? sh : null), () => prefs, () => 1200, () => 1, () => '1x', { activeElement: null }, undefined, () => true, {}, '', (p, k) => voiceLoudnessForReal(p, k), null, () => 0, () => {});
+  const fn = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'voiceStatus', 'VOICE_CALL_HELP', 'voiceLoudnessFor', 'hubMe', 'setTimeout', 'clearTimeout', 'voiceEffNow', 'current', 'voiceDetailsFollowText',
+    paintSrc + '\nreturn paintVoiceSheet;')((id) => (id === 'voice-sheet' ? sh : null), () => prefs, () => 1200, () => 1, () => '1x', { activeElement: null }, undefined, () => true, {}, '', (p, k) => voiceLoudnessForReal(p, k), null, () => 0, () => {}, () => ({ detailsReadWords: 40, ...prefs }), 'alex', () => '');   // voiceEffNow: the person's prefs over the install default (not what this test is about)
   fn();
   return els;
 }
