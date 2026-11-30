@@ -20,15 +20,16 @@ test('text(): the first line is exactly the sentence, then the device lines, the
   c.t = 13300; log.add('call.start', { ios: true, n: 2 });
   const lines = log.text({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari', standalone: true, version: '5.1.0', commit: 'abc1234', stt: 'local base.en', tts: 'local', origin: 'https://x.example' }).split('\n');
   assert.strictEqual(lines[0], FIRST);
-  assert.strictEqual(lines[1], 'device: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari');
-  assert.strictEqual(lines[2], 'mode: home-screen app');
-  assert.strictEqual(lines[3], 'app version: 5.1.0 (commit abc1234)');
-  assert.strictEqual(lines[4], 'speech-to-text: local base.en');
-  assert.strictEqual(lines[5], 'text-to-speech: local');
-  assert.strictEqual(lines[6], 'origin: https://x.example');
+  assert.strictEqual(lines[1], C.VOICE_LOG_SECOND_LINE);
+  assert.strictEqual(lines[2], 'device: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari');
+  assert.strictEqual(lines[3], 'mode: home-screen app');
+  assert.strictEqual(lines[4], 'app version: 5.1.0 (commit abc1234)');
+  assert.strictEqual(lines[5], 'speech-to-text: local base.en');
+  assert.strictEqual(lines[6], 'text-to-speech: local');
+  assert.strictEqual(lines[7], 'origin: https://x.example');
   assert.strictEqual(lines[lines.length - 1], '+12.3s call.start ios=true n=2');
   assert.ok(log.text({ standalone: false }).includes('mode: browser tab'));
-  assert.ok(log.text({ userAgent: 'x'.repeat(500) }).split('\n')[1].length === 'device: '.length + 200, 'the device line is cut to 200 characters');
+  assert.ok(log.text({ userAgent: 'x'.repeat(500) }).split('\n')[2].length === 'device: '.length + 200, 'the device line is cut to 200 characters');
 });
 
 test('times are seconds from creation, one decimal', () => {
@@ -442,4 +443,19 @@ test('late results: a link probe started in call A that answers after call B beg
   assert.deepStrictEqual(lines.map((l) => [l[0], l[1], l[2].result]), [['A', 'link.probe', 'ok']], 'a probe in the same call is still logged');
   assert.ok(mob.includes("if (linkOwner && voiceCall === linkOwner) voiceLogTo(linkOwner, 'timeout', { what: 'tts-fetch' });"), 'the read-aloud fetch timeout goes to the call that asked, only while it is up');
   assert.ok(!/voiceLog\('link\.probe'|voiceLog\('timeout', \{ what: 'tts-fetch' \}/.test(mob));
+});
+
+test('text(): the second line says in plain words what else is included (the browser type and this Maestro\'s web address)', () => {
+  assert.strictEqual(C.VOICE_LOG_SECOND_LINE, 'It also includes the type of browser and the web address of this Maestro.');
+  const lines = voiceCallLogCreate({ now: () => 0 }).text({}).split('\n');
+  assert.strictEqual(lines[0], FIRST);
+  assert.strictEqual(lines[1], C.VOICE_LOG_SECOND_LINE);
+  for (const f of ['app.js', 'mobile.js']) assert.ok(read(f).includes("const VOICE_LOG_SECOND_LINE = 'It also includes the type of browser and the web address of this Maestro.';"), f);
+});
+
+test('event values: a slash is never kept (no caller needs one), so a path-like value prints as removed', () => {
+  const log = voiceCallLogCreate({ now: () => 0 });
+  log.add('state', { to: 'a/b', was: 'home/sam', ok: 'idle' });
+  const last = log.text({}).split('\n').pop();
+  assert.strictEqual(last, '+0.0s state to=(text removed) was=(text removed) ok=idle');
 });

@@ -6020,8 +6020,9 @@ function voiceReadFullGate(state, ev) {
 // token and a field only when its value is a finite number, a boolean or a short token string (states, reasons, rule names, engine names, codes); any other string
 // (a sentence, a space, over 40 characters, an address) becomes "(text removed)", nested values are dropped, at most 12 fields. So no words of a call can get in,
 // whatever a caller passes. text(meta) is what the person copies: the sentence below, the device lines, then one line per event "+12.3s kind key=value".
-const VOICE_LOG_KIND_RE = /^[a-z][a-z0-9_.-]{0,39}$/, VOICE_LOG_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,29}$/, VOICE_LOG_TOKEN_RE = /^[A-Za-z0-9_.:\/-]{1,40}$/;
+const VOICE_LOG_KIND_RE = /^[a-z][a-z0-9_.-]{0,39}$/, VOICE_LOG_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,29}$/, VOICE_LOG_TOKEN_RE = /^[A-Za-z0-9_.:-]{1,40}$/;   // no slash: no caller needs one, and a path never fits
 const VOICE_LOG_FIRST_LINE = 'My Maestro call details. Timings and states only: no recording, no words of the call, no keys.';
+const VOICE_LOG_SECOND_LINE = 'It also includes the type of browser and the web address of this Maestro.';
 const VOICE_LOG_REMOVED = '(text removed)';
 // The device lines are cleaned inside text() too (only the browser's own userAgent is printed as it is): an engine or model name, the release number and the
 // commit are short tokens (letters, digits, . _ : -; no slash, backslash or space inside one, at most 40 characters), anything else "(text removed)"; a value with
@@ -6067,7 +6068,7 @@ function voiceCallLogCreate(o) {
   const oneLine = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, n);
   function text(meta) {
     const m = meta && typeof meta === 'object' ? meta : {};
-    const lines = [VOICE_LOG_FIRST_LINE];
+    const lines = [VOICE_LOG_FIRST_LINE, VOICE_LOG_SECOND_LINE];
     lines.push('device: ' + (oneLine(m.userAgent, 200) || 'unknown'));
     lines.push('mode: ' + (m.standalone ? 'home-screen app' : 'browser tab'));
     const has = (v) => v != null && String(v).trim() !== '';
