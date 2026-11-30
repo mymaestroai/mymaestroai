@@ -118,7 +118,8 @@ test('default assistant: SOUL names the member, explains rename_me, request_agen
   const sdk = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.ok(sdk.includes("sdk.tool('request_agent', REQUEST_AGENT_DESC,") && sdk.includes("name: 'request_agent',"), 'tool on both paths');
   assert.ok(sdk.includes("sdk.tool('rename_me', RENAME_ME_DESC,") && sdk.includes("name: 'rename_me',"));
-  assert.ok(sdk.includes("workerPolicy.disallowedToolsFor(memberOwned ? 'off' : workerMode)"), 'member agents get no SDK sub-agent tool');
+  // isolated agents (lib/isolation) add: an agent kept to itself gets no SDK sub-agent tool either
+  assert.ok(sdk.includes("workerPolicy.disallowedToolsFor(memberOwned || isIsolatedTurn(agentName) ? 'off' : workerMode)"), 'member agents get no SDK sub-agent tool');
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.strictEqual((server.match(/createDefaultAssistant\(/g) || []).length, 2, 'invite acceptance and admin creation both create the assistant');
   assert.ok(server.includes("pathname === '/api/agent-requests' && req.method === 'GET'"));

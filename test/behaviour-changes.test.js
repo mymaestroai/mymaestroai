@@ -189,7 +189,8 @@ const grab = (head) => {
 };
 
 test('gate team-guidance: teamGuidanceTextFor is empty for every agent, the lead included, unless the entry is on', async () => {
-  assert.match(grab('async function teamGuidanceTextFor('), /^async function teamGuidanceTextFor\(agentName\) \{\n\s+try \{\n[^\n]*\n\s+if \(!require\('\.\/behaviour-changes'\)\.isOn\('team-guidance'\)\) return '';/);
+  // isolated agents (lib/isolation) add: an early `if (isIsolatedTurn(agentName)) return '';` before the try
+  assert.match(grab('async function teamGuidanceTextFor('), /^async function teamGuidanceTextFor\(agentName\) \{\n\s+if \(isIsolatedTurn\(agentName\)\) return '';[^\n]*\n\s+try \{\n[^\n]*\n\s+if \(!require\('\.\/behaviour-changes'\)\.isOn\('team-guidance'\)\) return '';/);
   let on = false;
   const ctx = {
     require: (p) => {
@@ -198,6 +199,7 @@ test('gate team-guidance: teamGuidanceTextFor is empty for every agent, the lead
       throw new Error('unexpected ' + p);
     },
     temporalWorkers: { isVirtual: () => false },
+    isIsolatedTurn: () => false,   // isolated agents (lib/isolation): none of these test agents is kept to itself
     getAgents: async () => [{ name: 'maestro', lead: true }, { name: 'sam' }],
     adminIdSet: () => new Set(), isLeadAgent: (n) => n === 'maestro',
   };

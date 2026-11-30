@@ -29,6 +29,6 @@ test('getMemoryContext only embeds the shared pool of the requested owner', () =
 
 test('agents.js passes the owner pool when building the prompt', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agents.js'), 'utf8');
-  assert.ok(src.includes("memoryDb.getMemoryContext(agentName, 32768, { sharedPool: sharedPoolFor(agentName) })"));
+  assert.ok(src.includes("memoryDb.getMemoryContext(agentName, 32768, { sharedPool: sharedPoolFor(agentName), noShared: kept })"));   // isolated agents (lib/isolation) add: noShared
   assert.ok(src.includes('function sharedPoolFor(agentName)'));
 });
