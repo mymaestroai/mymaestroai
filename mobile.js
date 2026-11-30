@@ -6023,6 +6023,14 @@ function voiceReadFullGate(state, ev) {
 const VOICE_LOG_KIND_RE = /^[a-z][a-z0-9_.-]{0,39}$/, VOICE_LOG_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,29}$/, VOICE_LOG_TOKEN_RE = /^[A-Za-z0-9_.:\/-]{1,40}$/;
 const VOICE_LOG_FIRST_LINE = 'My Maestro call details. Timings and states only: no recording, no words of the call, no keys.';
 const VOICE_LOG_REMOVED = '(text removed)';
+// The device lines are cleaned inside text() too (only the browser's own userAgent is printed as it is): an engine or model name, the release number and the
+// commit are short tokens (letters, digits, . _ : -; no slash, backslash or space inside one, at most 40 characters), anything else "(text removed)"; a value with
+// a slash or backslash anywhere (a file path) is removed whole, never in parts; the origin is a scheme, a host and a port only.
+const VOICE_LOG_META_RE = /^[A-Za-z0-9_.:-]{1,40}$/, VOICE_LOG_VERSION_RE = /^v?[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}(?:-[A-Za-z0-9.]{1,20})?$/, VOICE_LOG_COMMIT_RE = /^[0-9a-f]{4,40}$/i;
+const VOICE_LOG_ORIGIN_RE = /^https?:\/\/(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$/;
+// The reasons the microphone reports (voiceCreateVad: openOnce / reopen); any other value is logged as "other", so a device label can never get in.
+const VOICE_MIC_REASONS = ['ended', 'devicechange', 'bluetooth', 'manual', 'choose'];
+function voiceMicReason(r) { return typeof r === 'string' && VOICE_MIC_REASONS.includes(r) ? r : 'other'; }
 function voiceCallLogCreate(o) {
   const opts = o && typeof o === 'object' ? o : {};
   const clock = typeof opts.now === 'function' ? opts.now : () => Date.now();
@@ -6062,10 +6070,14 @@ function voiceCallLogCreate(o) {
     const lines = [VOICE_LOG_FIRST_LINE];
     lines.push('device: ' + (oneLine(m.userAgent, 200) || 'unknown'));
     lines.push('mode: ' + (m.standalone ? 'home-screen app' : 'browser tab'));
-    lines.push('app version: ' + (oneLine(m.version, 60) || 'unknown') + (m.versionSource ? ' (' + oneLine(m.versionSource, 60) + ')' : ''));
-    lines.push('speech-to-text: ' + (oneLine(m.stt, 60) || 'unknown'));
-    lines.push('text-to-speech: ' + (oneLine(m.tts, 60) || 'unknown'));
-    lines.push('origin: ' + (oneLine(m.origin, 100) || 'unknown'));
+    const has = (v) => v != null && String(v).trim() !== '';
+    const only = (v, re) => { const x = String(v).trim(); return re.test(x) && !x.includes('://') ? x : VOICE_LOG_REMOVED; };
+    const names = (v) => { const x = String(v).trim(); return /[\\/]/.test(x) || x.includes('://') ? VOICE_LOG_REMOVED : x.split(/\s+/).map(p => only(p, VOICE_LOG_META_RE)).join(' '); };   // a path: removed whole
+    const commit = has(m.commit) ? only(m.commit, VOICE_LOG_COMMIT_RE) : '';
+    lines.push('app version: ' + (has(m.version) ? only(m.version, VOICE_LOG_VERSION_RE) : 'unknown') + (commit ? ' (commit ' + (commit === VOICE_LOG_REMOVED ? commit : commit.slice(0, 12)) + ')' : ''));
+    lines.push('speech-to-text: ' + (has(m.stt) ? names(m.stt) : 'unknown'));
+    lines.push('text-to-speech: ' + (has(m.tts) ? names(m.tts) : 'unknown'));
+    lines.push('origin: ' + (has(m.origin) ? (VOICE_LOG_ORIGIN_RE.test(String(m.origin).trim()) ? String(m.origin).trim() : VOICE_LOG_REMOVED) : 'unknown'));
     lines.push('events: ' + events.length + (dropped ? ' (the ' + dropped + ' earliest dropped)' : ''));
     for (const e of events) lines.push('+' + e.t.toFixed(1) + 's ' + e.kind + e.fields.map(f => ' ' + f[0] + '=' + String(f[1])).join(''));
     return lines.join('\n');
@@ -7109,19 +7121,19 @@ function voiceCreateCall(deps) {
     if (ended || !ev) return;
     if (ev.ok === false) {
       if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
-      log('mic.lost', { reason: typeof ev.reason === 'string' ? ev.reason : 'unknown' });
+      log('mic.lost', { reason: voiceMicReason(ev.reason) });
       micLost = true; quiet(() => ui.micLost(true));
       if (press && pressing) talk(false);   // Tap to talk: a press with no microphone hears nothing; it ends (what was heard is sent) and the button is let go
       enqueue(VOICE_MIC_LOST_LINE, 'mic');
       return;
     }
     if (micLost) {
-      log('mic.back', { reason: typeof ev.reason === 'string' ? ev.reason : 'unknown' });
+      log('mic.back', { reason: voiceMicReason(ev.reason) });
       micLost = false; quiet(() => ui.micLost(false));
       queue = queue.filter(q => !(q.kind === 'mic' && q.text === VOICE_MIC_LOST_LINE));   // a lost line still waiting is no longer true
       enqueue('The microphone is back.', 'mic'); return;
     }
-    if (ev.changed) { log('mic.changed', { reason: typeof ev.reason === 'string' ? ev.reason : 'unknown' }); enqueue('I\'ve switched microphones.', 'mic'); }
+    if (ev.changed) { log('mic.changed', { reason: voiceMicReason(ev.reason) }); enqueue('I\'ve switched microphones.', 'mic'); }
   }
   // Tries to open the microphone again (the answer arrives through onMicChange); the promise says whether it worked.
   function retryMic() {
@@ -13015,7 +13027,7 @@ async function voiceTtsBlob(agent, text) {   // null when the hub cannot say it 
   // server longer to say), 30 s at most; voiceStopPlayback aborts the ones in flight.
   let ctl = null, ttsTimer = null;
   const ttsMs = Math.min(30000, 10000 + 60 * String(text == null ? '' : text).length);
-  try { if (typeof AbortController === 'function') { ctl = new AbortController(); ttsTimer = setTimeout(() => { typeof voiceLog === 'function' && voiceLog('timeout', { what: 'tts-fetch' }); try { ctl.abort(); } catch { /* done */ } }, ttsMs); (voicePlay.ttsAborts || (voicePlay.ttsAborts = new Set())).add(ctl); } } catch { ctl = null; }
+  try { if (typeof AbortController === 'function') { ctl = new AbortController(); ttsTimer = setTimeout(() => { if (linkOwner && voiceCall === linkOwner) voiceLogTo(linkOwner, 'timeout', { what: 'tts-fetch' }); try { ctl.abort(); } catch { /* done */ } }, ttsMs); (voicePlay.ttsAborts || (voicePlay.ttsAborts = new Set())).add(ctl); } } catch { ctl = null; }
   const apiOut = api;
   const ttsDone = () => { if (ttsTimer !== null) { clearTimeout(ttsTimer); ttsTimer = null; } try { if (ctl && voicePlay.ttsAborts) voicePlay.ttsAborts.delete(ctl); } catch { /* gone */ } };
   try {
@@ -13726,14 +13738,28 @@ function voiceCallLogMeta() {
   let standalone = false;
   try { standalone = (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch { standalone = false; }
   let origin = ''; try { origin = location.origin; } catch { origin = ''; }
-  return { userAgent: (() => { try { return navigator.userAgent; } catch { return ''; } })(), standalone, version: hv && hv.version ? hv.version : '', versionSource: hv && hv.version ? 'from the server' + (hv.commit ? ', commit ' + String(hv.commit).slice(0, 12) : '') : '', stt: eng(st.stt), tts: eng(st.tts), origin };
+  return { userAgent: (() => { try { return navigator.userAgent; } catch { return ''; } })(), standalone, version: hv && hv.version ? hv.version : '', commit: hv && hv.commit ? String(hv.commit) : '', stt: eng(st.stt), tts: eng(st.tts), origin };
 }
 function voiceCallLogText() { const l = voiceCallLogCurrent(); return l ? l.text(voiceCallLogMeta()) : ''; }
+// The three copy places (call screen, "call ended" bar, Voice sheet). A new call clears them all (voiceCallLogReset), so one call's details are never shown
+// beside another's; a clipboard answer that arrives after a newer call began changes nothing on screen.
+const voiceCallLogBoxes = []; let voiceCallLogGen = 0;
+function voiceCallLogReset() {
+  voiceCallLogGen++;
+  for (const b of voiceCallLogBoxes) {
+    try {
+      if (b.statusEl) { if (b.statusEl.__cdTimer) { clearTimeout(b.statusEl.__cdTimer); b.statusEl.__cdTimer = null; } b.statusEl.textContent = ''; }
+      if (b.areaEl) { b.areaEl.value = ''; b.areaEl.hidden = true; }
+    } catch { /* a box that left the page */ }
+  }
+}
 // The copy button: Copied for 3 s, or (the clipboard refused) the text in a read-only box to select by hand.
 async function voiceCallLogCopy(statusEl, areaEl) {
   const text = voiceCallLogText(); if (!text) return false;
+  const gen = voiceCallLogGen;
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = false; }
+  if (gen !== voiceCallLogGen) return ok;   // a newer call began meanwhile: its boxes stay as they are
   if (statusEl) {
     if (statusEl.__cdTimer) { clearTimeout(statusEl.__cdTimer); statusEl.__cdTimer = null; }
     if (ok) { statusEl.textContent = 'Copied'; statusEl.__cdTimer = setTimeout(() => { statusEl.textContent = ''; statusEl.__cdTimer = null; }, 3000); }
@@ -13745,7 +13771,7 @@ async function voiceCallLogCopy(statusEl, areaEl) {
   }
   return ok;
 }
-function voiceCallLogWire(btn, statusEl, areaEl) { if (btn) btn.addEventListener('click', () => { voiceCallLogCopy(statusEl, areaEl); }); }
+function voiceCallLogWire(btn, statusEl, areaEl) { voiceCallLogBoxes.push({ statusEl, areaEl }); if (btn) btn.addEventListener('click', () => { voiceCallLogCopy(statusEl, areaEl); }); }
 function voiceCallLogPaint() {   // the sheet's and the "call ended" bar's buttons show only when a call's log exists
   const has = !!voiceCallLogCurrent();
   const sh = $('voice-sheet'); const sb = sh && sh.querySelector ? sh.querySelector('.vs-calllog') : null; if (sb) sb.hidden = !has;
@@ -13757,13 +13783,27 @@ function voiceCallEndLog(vc, by) {   // what ended the call, recorded once and b
   voiceLogTo(vc, 'call.end', { by: typeof by === 'string' && by ? by : 'teardown.other', secs: Math.round((Date.now() - (vc.startedAt || Date.now())) / 100) / 10 });
 }
 // Every AudioContext the call uses gets a small number and its state changes are logged (found by the one-second beat, so a context made anywhere is seen).
+// Watching is per call: each call logs the starting state of every context it uses and its changes (a context shared with an earlier call too), and its
+// listeners are removed at its teardown (voiceCtxUnwatch), so an ended call is never kept alive by a context.
 const voiceCtxIds = new WeakMap(); let voiceCtxSeq = 0;
 function voiceCtxWatch(vc, ctx) {
   try {
-    if (!ctx || !vc || !vc.log || voiceCtxIds.has(ctx)) return;
-    const id = ++voiceCtxSeq; voiceCtxIds.set(ctx, id);
+    if (!ctx || !vc || !vc.log) return;
+    if (!vc.ctxWatch) vc.ctxWatch = new Map();
+    if (vc.ctxWatch.has(ctx)) return;
+    let id = voiceCtxIds.get(ctx);
+    if (!id) { id = ++voiceCtxSeq; voiceCtxIds.set(ctx, id); }
+    const fn = () => { if (voiceCall === vc) voiceLogTo(vc, 'ctx.state', { id, to: ctx.state }); };
+    vc.ctxWatch.set(ctx, fn);
     voiceLogTo(vc, 'ctx.state', { id, to: ctx.state, initial: true, sampleRate: ctx.sampleRate });
-    if (typeof ctx.addEventListener === 'function') ctx.addEventListener('statechange', () => { if (voiceCall === vc) voiceLogTo(vc, 'ctx.state', { id, to: ctx.state }); });
+    if (typeof ctx.addEventListener === 'function') ctx.addEventListener('statechange', fn);
+  } catch { /* the log only */ }
+}
+function voiceCtxUnwatch(vc) {
+  try {
+    if (!vc || !vc.ctxWatch) return;
+    for (const [ctx, fn] of vc.ctxWatch) { try { if (typeof ctx.removeEventListener === 'function') ctx.removeEventListener('statechange', fn); } catch { /* gone */ } }
+    vc.ctxWatch.clear();
   } catch { /* the log only */ }
 }
 function voiceCtxScan(vc) {
@@ -13778,6 +13818,7 @@ function voiceCallTeardown(vc) {
   typeof voiceCallEndLog === 'function' && voiceCallEndLog(vc, 'teardown.other');   // (a path that named itself has already said how)
   if (vc.log) voiceLastCallLog = vc.log;   // the log is kept after the call (memory only) so it can still be copied
   voiceCall = null;
+  if (typeof voiceCtxUnwatch === 'function') voiceCtxUnwatch(vc);   // this call's context listeners go
   if (typeof voiceRouteDone === 'function') voiceRouteDone(vc);   // a sentence waiting for the first route goes on
   if (typeof voicePrefetchClear === 'function') voicePrefetchClear();
   if (vc.rec) { try { vc.rec.stop(); } catch { /* already stopped */ } }   // a recorded call: the recorder lets go of its tap (uploads in flight finish)
@@ -14466,8 +14507,9 @@ function voiceLinkAlive(vc, agent) {
 // while one of our own transfers was in flight (unknown). Limit: 4 s, or 2.5 s for the confirming probe (opts.confirm). The timer resolves FIRST and aborts after,
 // so its own abort can never be read as a network error ('down').
 function voiceLinkProbe(opts) {
+  const vcP = typeof voiceCall !== 'undefined' ? voiceCall : null;   // the call that asked: a late answer is written to it only while it is still up, never to a newer call
   return new Promise((resolve0) => {
-    const resolve = (r) => { typeof voiceLog === 'function' && voiceLog('link.probe', { result: r === true ? 'ok' : r === 'down' ? 'failed' : r === false ? 'timeout' : 'unknown', confirm: !!(opts && opts.confirm) }); resolve0(r); };   // the call log
+    const resolve = (r) => { if (vcP && voiceCall === vcP && typeof voiceLogTo === 'function') voiceLogTo(vcP, 'link.probe', { result: r === true ? 'ok' : r === 'down' ? 'failed' : r === false ? 'timeout' : 'unknown', confirm: !!(opts && opts.confirm) }); resolve0(r); };   // the call log
     let ac = null;
     try { ac = typeof AbortController === 'function' ? new AbortController() : null; } catch { ac = null; }
     const seq0 = voiceUp.seq;
@@ -14551,6 +14593,7 @@ function voiceCallStart() {
   const recCfg = typeof voiceRecSettings === 'function' ? voiceRecSettings(typeof agentByName === 'function' ? agentByName(agent) : null) : { keep: false, mic: 'processed' };
   if (recCfg.keep && typeof voiceRecMake === 'function') vc.rec = voiceRecMake(vc, recCfg, true);
   if (typeof voiceRecResendPending === 'function') voiceRecResendPending((u, i) => fetch(u, { credentials: 'include', ...i }), { userId: hubMe && hubMe.user ? hubMe.user.id : '' }).catch(() => {});   // pieces left from an earlier call or page are sent while this one starts
+  if (typeof voiceCallLogReset === 'function') voiceCallLogReset();   // the previous call's details leave every copy box
   vc.log = typeof voiceCallLogCreate === 'function' ? voiceCallLogCreate({ now: () => Date.now() }) : null;
   vc.call = voiceCreateCall(voiceCallDeps(vc));
   voiceCall = vc;

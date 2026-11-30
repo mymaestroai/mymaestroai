@@ -18,11 +18,11 @@ test('text(): the first line is exactly the sentence, then the device lines, the
   const { c, log } = logAt();
   assert.strictEqual(VOICE_LOG_FIRST_LINE, FIRST);
   c.t = 13300; log.add('call.start', { ios: true, n: 2 });
-  const lines = log.text({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari', standalone: true, version: '5.1.0', versionSource: 'from the hub', stt: 'local base.en', tts: 'local', origin: 'https://x.example' }).split('\n');
+  const lines = log.text({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari', standalone: true, version: '5.1.0', commit: 'abc1234', stt: 'local base.en', tts: 'local', origin: 'https://x.example' }).split('\n');
   assert.strictEqual(lines[0], FIRST);
   assert.strictEqual(lines[1], 'device: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari');
   assert.strictEqual(lines[2], 'mode: home-screen app');
-  assert.strictEqual(lines[3], 'app version: 5.1.0 (from the hub)');
+  assert.strictEqual(lines[3], 'app version: 5.1.0 (commit abc1234)');
   assert.strictEqual(lines[4], 'speech-to-text: local base.en');
   assert.strictEqual(lines[5], 'text-to-speech: local');
   assert.strictEqual(lines[6], 'origin: https://x.example');
@@ -309,7 +309,7 @@ test('copy: Copied for 3 s; a refused clipboard shows the text in the read-only 
   const status = { textContent: '' }, area = { hidden: true, value: '', focus() {}, select() { this.selected = true; } };
   assert.strictEqual(await f.voiceCallLogCopy(status, area), true);
   assert.ok(clip.startsWith(FIRST) && clip.includes('mode: home-screen app') && clip.includes('speech-to-text: local base.en') && clip.includes('origin: https://m.example') && clip.includes('+0.0s call.start ios=true'));
-  assert.ok(clip.includes('app version: 5.1.0 (from the server, commit abcdef123456)'));
+  assert.ok(clip.includes('app version: 5.1.0 (commit abcdef123456)'));
   assert.strictEqual(status.textContent, 'Copied');
   assert.strictEqual(timers[0].ms, 3000);
   timers[0].fn(); assert.strictEqual(status.textContent, '');
@@ -329,4 +329,117 @@ test('what ended the call: every path records call.end with its by= token before
   assert.ok(/voiceCallHangUp\('hub\.ended'\)/.test(s));
   assert.ok(/voiceCallHangUp\('media\.' \+ a\)/.test(s));
   assert.ok(/voiceCallRelease\('stall'\)/.test(s) && /voiceCallRelease\('hidden\.timeout'\)/.test(s) && /voiceCallRelease\('resume\.failed'\)/.test(s) && /voiceLeaveApp\('pagehide'\)/.test(s) && /voiceLeaveApp\('freeze'\)/.test(s) && /voiceCallRelease\('link'\)/.test(s));
+});
+
+// ── Review fixes before publishing (privacy of the device lines, stale copy boxes, shared audio contexts, late results) ──
+
+test('text(): engine, model, version, commit and origin are short tokens; a path or free text never gets out', () => {
+  const log = voiceCallLogCreate({ now: () => 0 });
+  const secrets = ['/home/sam/models/voice.onnx', 'C:\\Users\\Sam Smith\\voice.onnx', 'local /Users/patient-a/tts/m.onnx'];
+  for (const model of secrets) {
+    const t = log.text({ userAgent: 'UA', stt: model, tts: 'local ' + model, version: '5.1.0?user=sam', commit: 'abc def', origin: 'https://x.example/sam?q=1' });
+    for (const bit of ['sam', 'Sam', 'Smith', 'patient-a', 'voice.onnx', 'm.onnx', 'user=', 'abc def', '/sam', 'q=1']) assert.ok(!t.includes(bit), bit + ' in ' + t);
+    assert.ok(t.includes('speech-to-text: (text removed)'), t);
+    assert.ok(t.includes('text-to-speech: (text removed)'), t);
+    assert.ok(t.includes('app version: (text removed) (commit (text removed))'), t);
+    assert.ok(t.includes('origin: (text removed)'), t);
+  }
+  const ok = log.text({ stt: 'local base.en', tts: 'openai gpt-4o-mini-tts', version: '5.12.0', commit: '3220dd49abcdef', origin: 'http://192.0.2.10:3000' });
+  assert.ok(ok.includes('speech-to-text: local base.en') && ok.includes('text-to-speech: openai gpt-4o-mini-tts'), ok);
+  assert.ok(ok.includes('app version: 5.12.0 (commit 3220dd49abcd)') && ok.includes('origin: http://192.0.2.10:3000'), ok);
+  assert.ok(log.text({ tts: 'local ' + 'x'.repeat(41) }).includes('text-to-speech: local (text removed)'));
+});
+
+test('microphone reasons: only the fixed codes the microphone reports; anything else (a device label) is "other"', () => {
+  assert.deepStrictEqual(C.VOICE_MIC_REASONS, ['ended', 'devicechange', 'bluetooth', 'manual', 'choose']);
+  for (const r of C.VOICE_MIC_REASONS) assert.strictEqual(C.voiceMicReason(r), r);
+  for (const r of ['AirPods Pro (Sam)', 'unknown', '', null, undefined, 42]) assert.strictEqual(C.voiceMicReason(r), 'other');
+  const lib = fs.readFileSync(path.join(__dirname, '..', 'lib', 'ui-voice-call.js'), 'utf8');
+  for (const k of ['mic.lost', 'mic.back', 'mic.changed']) assert.ok(lib.includes("log('" + k + "', { reason: voiceMicReason(ev.reason) })"), k);
+  assert.ok(!/reason: typeof ev\.reason === 'string' \? ev\.reason/.test(lib));
+});
+
+function copyHarness() {
+  const a = mob.indexOf('function voiceCallLogMeta()'), b = mob.indexOf('function voiceCallLogPaint(');
+  const src = mob.slice(a, b);
+  let current = null, pending = null, refuse = false;
+  const nav = { userAgent: 'UA', clipboard: { writeText: (t) => new Promise((res, rej) => { pending = { res, rej, t }; if (refuse) { pending = null; rej(new Error('NotAllowed')); } }) } };
+  const make = new Function('navigator', 'voiceStatus', 'hubVersion', 'location', 'matchMedia', 'setTimeout', 'clearTimeout', 'voiceCallLogCurrent',
+    src + '\nreturn { voiceCallLogCopy, voiceCallLogWire, voiceCallLogReset };');
+  const f = make(nav, {}, null, { origin: 'https://m.example' }, () => ({ matches: false }), () => 1, () => {}, () => current);
+  const box = () => ({ status: { textContent: '' }, area: { hidden: true, value: '', focus() {}, select() {} } });
+  const boxes = [box(), box(), box()];
+  for (const x of boxes) f.voiceCallLogWire(null, x.status, x.area);
+  return { f, boxes, setLog: (l) => { current = l; }, refuse: (v) => { refuse = v; }, pending: () => pending };
+}
+
+test('copy boxes: a new call clears all three, so call A\'s details never show while reporting call B', async () => {
+  const h = copyHarness();
+  const A = voiceCallLogCreate({ now: () => 0 }); A.add('call.start', { ios: true });
+  h.setLog(A); h.refuse(true);
+  for (const x of h.boxes) assert.strictEqual(await h.f.voiceCallLogCopy(x.status, x.area), false);
+  assert.ok(h.boxes.every((x) => !x.area.hidden && x.area.value.includes('call.start')));
+  h.f.voiceCallLogReset();   // call B starts
+  assert.ok(h.boxes.every((x) => x.area.hidden && x.area.value === '' && x.status.textContent === ''));
+  assert.ok(/voiceCallLogReset\(\);[^\n]*\n\s*vc\.log = typeof voiceCallLogCreate/.test(mob), 'a call start clears the boxes before its log exists');
+});
+
+test('copy boxes: a clipboard answer for call A that arrives after call B began writes nothing on screen', async () => {
+  const h = copyHarness();
+  const A = voiceCallLogCreate({ now: () => 0 }); A.add('call.start', {});
+  h.setLog(A);
+  const x = h.boxes[0];
+  const done = h.f.voiceCallLogCopy(x.status, x.area);
+  await Promise.resolve();
+  h.f.voiceCallLogReset();   // call B starts
+  h.setLog(voiceCallLogCreate({ now: () => 0 }));
+  h.pending().res();
+  assert.strictEqual(await done, true);
+  assert.strictEqual(x.status.textContent, '', 'no "Copied" on call B\'s row');
+  assert.strictEqual(x.area.hidden, true);
+});
+
+function ctxHarness() {
+  const a = mob.indexOf('const voiceCtxIds = new WeakMap();'), b = mob.indexOf('function voiceCtxScan(vc) {');
+  const body = 'let voiceCall = null;\n' + mob.slice(a, b) + '\nreturn { watch: voiceCtxWatch, unwatch: voiceCtxUnwatch, setCall: (v) => { voiceCall = v; } };';
+  const h = new Function('voiceLogTo', body)((vc, k, f) => vc.lines.push([k, f]));
+  const ctx = { state: 'running', sampleRate: 48000, ls: new Set(), addEventListener(t, fn) { if (t === 'statechange') this.ls.add(fn); }, removeEventListener(t, fn) { if (t === 'statechange') this.ls.delete(fn); },
+    change(s) { this.state = s; for (const fn of [...this.ls]) fn(); } };
+  return { h, ctx, call: () => ({ log: {}, lines: [] }) };
+}
+
+test('audio contexts: watched per call: two calls in a row on one shared context both log its starting state and changes; teardown removes the listener', () => {
+  const { h, ctx, call } = ctxHarness();
+  const A = call(); h.setCall(A); h.watch(A, ctx); h.watch(A, ctx);
+  ctx.change('suspended');
+  assert.deepStrictEqual(A.lines.map((l) => [l[0], l[1].to, !!l[1].initial]), [['ctx.state', 'running', true], ['ctx.state', 'suspended', false]]);
+  h.unwatch(A); h.setCall(null);
+  assert.strictEqual(ctx.ls.size, 0, 'call A no longer listens');
+  const B = call(); h.setCall(B); h.watch(B, ctx);
+  ctx.change('running');
+  assert.deepStrictEqual(B.lines.map((l) => [l[0], l[1].to, !!l[1].initial]), [['ctx.state', 'suspended', true], ['ctx.state', 'running', false]]);
+  assert.strictEqual(B.lines[0][1].id, A.lines[0][1].id, 'the same context keeps its number');
+  assert.strictEqual(A.lines.length, 2, 'nothing more reaches call A');
+  assert.ok(/voiceCtxUnwatch\(vc\);/.test(mob.slice(mob.indexOf('function voiceCallTeardown('), mob.indexOf('function voiceCallTeardown(') + 1500)));
+});
+
+test('late results: a link probe started in call A that answers after call B began writes nothing to B (or A)', async () => {
+  const a = mob.indexOf('function voiceLinkProbe(opts) {'), b = mob.indexOf('// A network failure (fetch threw a TypeError');
+  let answer;
+  const body = 'let voiceCall = null;\n' + mob.slice(a, b) + '\nreturn { probe: voiceLinkProbe, setCall: (v) => { voiceCall = v; } };';
+  const lines = [];
+  const h = new Function('voiceLogTo', 'voiceUp', 'fetch', 'setTimeout', 'clearTimeout', 'AbortController', body)(
+    (vc, k, f) => lines.push([vc.name, k, f]), { seq: 0, n: 0 }, () => new Promise((res) => { answer = res; }), () => 1, () => {}, undefined);
+  const A = { name: 'A', log: {} }, B = { name: 'B', log: {} };
+  h.setCall(A);
+  const p = h.probe({});
+  h.setCall(B);
+  answer({ status: 200 });
+  assert.strictEqual(await p, true);
+  assert.deepStrictEqual(lines, []);
+  h.setCall(A);
+  const q = h.probe({}); answer({ status: 200 }); await q;
+  assert.deepStrictEqual(lines.map((l) => [l[0], l[1], l[2].result]), [['A', 'link.probe', 'ok']], 'a probe in the same call is still logged');
+  assert.ok(mob.includes("if (linkOwner && voiceCall === linkOwner) voiceLogTo(linkOwner, 'timeout', { what: 'tts-fetch' });"), 'the read-aloud fetch timeout goes to the call that asked, only while it is up');
+  assert.ok(!/voiceLog\('link\.probe'|voiceLog\('timeout', \{ what: 'tts-fetch' \}/.test(mob));
 });
