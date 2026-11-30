@@ -31517,6 +31517,66 @@
       "anchors": [],
       "facts": "Stored agents[].isolated (true or absent) lib/agents.js updateAgentField; what it means is in lib/isolation.js. Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). Like the box (OPT-0053), a change rebuilds the agent's box, which ends its current session; the next turn starts fresh.",
       "leadAgentAccess": true
+    },
+    {
+      "id": "OPT-1107",
+      "kind": "setting",
+      "name": "Models folder",
+      "labels": [
+        "Models folder"
+      ],
+      "what": "The folder on this computer where model files that Maestro downloads for you are kept (each model repository gets its own folder inside it). Files you remove are moved into a folder called removed that sits next to it.",
+      "when": "Change it when the default folder is on a disk without enough room for big model files.",
+      "risk": "Model files are large (often many gigabytes). Models already added keep pointing at their own files, so changing the folder does not move anything. It must be an absolute path.",
+      "def": "Default: a folder called models in the Maestro home folder. We recommend leaving it unless that disk is short of room.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "models folder",
+        "model files",
+        "download folder",
+        "gguf",
+        "where models are stored",
+        "disk space",
+        "local models"
+      ],
+      "scope": "install",
+      "home": "Settings > Models and money",
+      "storedAs": "local-models.json modelsFolder",
+      "anchors": [],
+      "facts": "default <hub home>/models lib/local-models.js defaultModelsFolder; set through POST /api/local-models/settings (update(): an absolute path, empty = the default); the lead's local_model fetch writes to <folder>/<owner>--<repo>/, files lists it, remove_file moves into the removed folder beside it (lib/model-files.js)."
+    },
+    {
+      "id": "OPT-1108",
+      "kind": "setting",
+      "name": "Days a removed model file is kept",
+      "labels": [
+        "Removed files kept (days)"
+      ],
+      "what": "How many days a model file that was removed is kept in the removed folder before Maestro deletes it for good. Until then it can be put back with Undo.",
+      "when": "Raise it if you want a longer safety net; lower it to free disk space sooner.",
+      "risk": "After the days are over the file is deleted and cannot be brought back. A whole number from 1 to 365.",
+      "def": "Default: 7 days. We recommend leaving it.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "removed",
+        "keep",
+        "days",
+        "delete model files",
+        "undo remove",
+        "model files",
+        "local models"
+      ],
+      "scope": "install",
+      "home": "Settings > Models and money",
+      "storedAs": "local-models.json removedKeepDays",
+      "anchors": [],
+      "facts": "default 7, a whole number 1..365 lib/local-models.js update(); an hourly timer deletes files older than this in the removed folder lib/model-files.js expire() (wired in server.js beside the memory-health timer)."
     }
   ]
 }

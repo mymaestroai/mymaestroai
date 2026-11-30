@@ -4538,6 +4538,10 @@ server.listen(PORT, HOST, () => {
   // the nightly check off (Check now still works).
   try { if (process.env.HUB_MEMORY_HEALTH !== 'off') require('./lib/memory-health').getMemoryHealth().schedule(); }
   catch (e) { console.warn(`[memory-health] ${e.message}`); }
+  // Removed model files (lib/model-files): an hourly look; a file the lead's remove_file moved into the 'removed' folder beside the
+  // models folder is deleted once it has been there removedKeepDays days (Local models settings, default 7). Nothing else is ever deleted.
+  try { require('./lib/model-files').schedule(); }
+  catch (e) { console.warn(`[model-files] ${e.message}`); }
   // Health check (lib/system-health): the computer itself (disk, memory, databases, backups, sign-ins...) a minute after
   // each start and each night; it only reports. The backup facts come from this server's backup service and scheduler.
   try {
