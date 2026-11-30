@@ -33,12 +33,23 @@ const ENV = { PATH: process.env.PATH || '/usr/bin:/bin', HOME: tmp };
 // ── the fake llama-server: --version prints "version: <N> (abc1234)" (N from the file "version" beside it); otherwise it serves /health
 // on --port (503 for a model whose file name has "stuck" in it) and logs its arguments to args.log beside it ──────────────────────────────
 const FAKE = path.join(tmp, 'fake-llama-server.js');
+// --version: with a file "srcdir" beside it the number and the short commit come from the checkout it names, the way llama.cpp's build does
+// (number = `git rev-list --count HEAD` + the file "offset", the commit = `git rev-parse --short=7 HEAD`, or the file "sha"); else the file "version".
 fs.writeFileSync(FAKE, `#!${process.execPath}
-const fs = require('fs'), path = require('path'), http = require('http');
+const fs = require('fs'), path = require('path'), http = require('http'), cp = require('child_process');
 const a = process.argv.slice(2);
-const ver = fs.readFileSync(path.join(__dirname, 'version'), 'utf8').trim();
-if (a.includes('--version')) { process.stderr.write('version: ' + ver + ' (abc1234)\\nbuilt with fake\\n'); process.exit(0); }
+const has = (f) => fs.existsSync(path.join(__dirname, f)); const rd = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8').trim();
+if (a.includes('--version')) {
+  let ver, sha = 'abc1234';
+  if (has('srcdir')) {
+    const src = rd('srcdir'); const g = (x) => cp.execFileSync('git', ['-C', src, ...x], { encoding: 'utf8' }).trim();
+    ver = String(Number(g(['rev-list', '--count', 'HEAD'])) + Number(rd('offset')));
+    sha = has('sha') ? rd('sha') : g(['rev-parse', '--short=7', 'HEAD']);
+  } else ver = rd('version');
+  process.stderr.write('version: ' + ver + ' (' + sha + ')\\nbuilt with fake\\n'); process.exit(0);
+}
 fs.appendFileSync(path.join(__dirname, 'args.log'), a.join(' ') + '\\n');
+fs.appendFileSync(path.join(__dirname, 'pids.log'), process.pid + '\\n');
 const port = Number(a[a.indexOf('--port') + 1]); const model = a[a.indexOf('-m') + 1] || '';
 process.stdout.write('fake llama-server loading ' + model + '\\n');
 http.createServer((q, r) => { if (q.url === '/health') { if (/stuck/.test(model)) { r.statusCode = 503; return r.end('{"error":"loading"}'); } r.statusCode = 200; return r.end('{"status":"ok"}'); } r.statusCode = 404; r.end(); }).listen(port, '127.0.0.1');
@@ -50,17 +61,23 @@ function makeFake(file, number) {
   fs.copyFileSync(FAKE, file); fs.chmodSync(file, 0o755);
   fs.writeFileSync(path.join(path.dirname(file), 'version'), String(number));
 }
-/** The stand-in for the page's build: puts the fake llama-server of that version into <dest>/build/bin (or fails). */
-const buildPart = (number, { fail = false, cuda = false } = {}) => (dest) => ({
+/**
+ * The stand-in for the page's build: puts the fake llama-server into <dest>/build/bin (or fails). A number: it reports that build; 'derive':
+ * it reports what the checkout in <dest> says (the commit count of its history + 11998, and its short commit), like llama.cpp's own build;
+ * sha: another short commit than the checkout's.
+ */
+const buildPart = (number, { fail = false, cuda = false, sha = null } = {}) => (dest) => ({
   cuda, env: 'true',
-  steps: fail ? ['echo building', 'exit 3'] : [`mkdir -p ${q(dest)}/build/bin`, `cp ${q(FAKE)} ${q(dest)}/build/bin/llama-server`, `chmod 755 ${q(dest)}/build/bin/llama-server`, `printf '%s' ${number} > ${q(dest)}/build/bin/version`, 'echo built'],
+  steps: fail ? ['echo building', 'exit 3'] : [`mkdir -p ${q(dest)}/build/bin`, `cp ${q(FAKE)} ${q(dest)}/build/bin/llama-server`, `chmod 755 ${q(dest)}/build/bin/llama-server`,
+    ...(number === 'derive' ? [`printf '%s' ${q(dest)} > ${q(dest)}/build/bin/srcdir`, `printf '%s' 11998 > ${q(dest)}/build/bin/offset`, ...(sha ? [`printf '%s' ${sha} > ${q(dest)}/build/bin/sha`] : [])] : [`printf '%s' ${number} > ${q(dest)}/build/bin/version`]), 'echo built'],
 });
 
 // ── a local git repository playing llama.cpp: tag b12000 (lightweight) and b12001 (annotated) ────────────────────────────────────────────────
 const git = (dir, args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', env: ENV }).trim();
 const repoDir = fresh('repo');
 execFileSync('git', ['init', '-q', repoDir], { env: ENV });
-fs.writeFileSync(path.join(repoDir, 'a.txt'), 'one'); git(repoDir, ['add', '.']); git(repoDir, ['commit', '-q', '-m', 'one']);
+fs.writeFileSync(path.join(repoDir, 'a.txt'), 'zero'); git(repoDir, ['add', '.']); git(repoDir, ['commit', '-q', '-m', 'zero']);   // older history: the build number counts it
+fs.writeFileSync(path.join(repoDir, 'a.txt'), 'one'); git(repoDir, ['commit', '-q', '-am', 'one']);
 const C1 = git(repoDir, ['rev-parse', 'HEAD']); git(repoDir, ['tag', 'b12000']);
 fs.writeFileSync(path.join(repoDir, 'a.txt'), 'two'); git(repoDir, ['commit', '-q', '-am', 'two']);
 const C2 = git(repoDir, ['rev-parse', 'HEAD']); git(repoDir, ['tag', '-a', 'b12001', '-m', 'release b12001']);
@@ -99,7 +116,7 @@ function makeTool(env, over = {}) {
   const jobs = [], rows = [];
   const jr = { jobs: new Map(), run: async (o) => { jobs.push(o); return { id: `job${jobs.length}` }; }, tasksRows: () => rows };
   const tool = lmTool.createLocalModelTool({
-    lm: env.lm, dataDir: env.data, journal: env.journal, engineApiBase: apiBase, allowHttp: true, gitUrl: REPO_URL, buildPart: buildPart(12000),
+    lm: env.lm, dataDir: env.data, journal: env.journal, engineApiBase: apiBase, allowHttp: true, gitUrl: REPO_URL, buildPart: buildPart('derive'),
     freeBytes: () => 1e12, personOf: () => ({ id: 'owner-1', isAdmin: true }), rediscover: () => Promise.resolve(), jobRunner: () => jr,
     healthMs: 3000, pollMs: 100, idle: { count: () => 0, checkMs: 5, maxMs: 25 }, ...over,
   });
@@ -291,17 +308,17 @@ test('the script: fetch of the tag only, the commit check, the build, the versio
   assert.match(r.stdout, /Updating the local engine to b12000/);
   assert.match(r.stdout, /ETA: \d\d:\d\d/);
   assert.match(r.stdout, new RegExp(`The commit matches the card \\(${C1.slice(0, 12)}\\)`));
-  assert.match(r.stdout, /The new llama-server reports b12000 \(commit abc1234\)/);
+  assert.match(r.stdout, new RegExp(`The new llama-server reports b12000 \\(commit ${C1.slice(0, 7)}\\)`), 'the number and the commit come from the checkout');
   assert.match(r.stdout, /Smoke test 1 of 2: alpha/); assert.match(r.stdout, /Smoke test 2 of 2: beta/);
   assert.doesNotMatch(r.stdout, /Smoke test 3|Testing off|Testing cmd/, 'only enabled llama.cpp entries are tested');
   const dir = path.join(env.root, 'llama.cpp-b12000');
   assert.equal(git(dir, ['rev-parse', 'HEAD']), C1);
-  assert.equal(git(dir, ['rev-list', '--count', 'HEAD']), '1', 'a shallow fetch of the one tag');
+  assert.equal(git(dir, ['rev-list', '--count', 'HEAD']), '2', 'the tag came with its commit history (not a depth-1 fetch): the build number counts it');
   assert.equal(git(dir, ['tag']), '', 'no other tag came along');
   const lines = fs.readFileSync(path.join(dir, 'build', 'bin', 'args.log'), 'utf8').trim().split('\n');
   assert.equal(lines.length, 2);
   for (const [i, id] of ['alpha', 'beta'].entries()) {
-    assert.match(lines[i], new RegExp(`^--host 127\\.0\\.0\\.1 --port \\d+ -m /models/${id}\\.gguf -ngl 99 --jinja -fa on -c 4096 --no-warmup -ngl 0 -c 512$`), 'the entry\'s own arguments, then -ngl 0 -c 512 last');
+    assert.match(lines[i], new RegExp(`^-m /models/${id}\\.gguf -ngl 99 --jinja -fa on -c 4096 --no-warmup -ngl 0 -c 512 --port \\d+ --host 127\\.0\\.0\\.1$`), 'the entry\'s own arguments, then -ngl 0 -c 512, --port, --host last');
   }
   const ports = lines.map((l) => /--port (\d+)/.exec(l)[1]);
   assert.notEqual(ports[0], '8080'); assert.ok(ports.every((p) => Number(p) > 1023));
@@ -360,7 +377,7 @@ test('the end hook: busy then idle -> the switch is one journaled write (store l
   assert.equal(e.key, 'localengine.llamaServer'); assert.equal(e.before, env.oldBin); assert.equal(e.after, nb);
   assert.deepEqual([e.who.kind, e.who.agent, e.who.user], ['lead', 'maestro', 'owner-1']);
   assert.equal(e.restorable, true); assert.deepEqual(emitted, [e.id]);
-  assert.match(notes.join(' '), /The local engine is now b12000\. The chat strip has Undo for it\./);
+  assert.match(notes.join(' '), /Updated the local engine to b12000\. The chat strip has Undo for it\./);
   // the strip line
   const v = sj.viewEntry(e);
   assert.equal(v.name, 'Local engine'); assert.equal(v.after, 'build b12000');
@@ -533,4 +550,209 @@ test('the lead\'s texts name the action: the tool description, the hub map line 
   assert.match(rd('lib/engine-update.js'), /MIN_FREE_BYTES = 4 \* 1024 \* 1024 \* 1024/);
   assert.match(rd('lib/jobs.js'), /require\('\.\/engine-update'\)\.jobFinished/);
   assert.match(rd('server.js'), /require\('\.\/lib\/engine-update'\)\.resume\(\)/);
+});
+
+// ── review fixes ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** Starts the build script and gives its child back (to signal it): { child, out() , done: Promise<status> }. */
+function startScript(specFile) {
+  const child = spawn(process.execPath, [path.join(inst.lib, 'engine-update.js'), specFile], { env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
+  const done = new Promise((resolve) => child.on('close', (status, signal) => resolve({ status, signal })));
+  return { child, out: () => out, done };
+}
+const waitFor = async (fn, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } return null; };
+const alive = (pid) => { try { process.kill(pid, 0); } catch { return false; } try { return !/^\w+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return true; } };
+
+test('build number: the tag is fetched with its commit history (not depth 1), so the new binary reports the tag\'s number and commit, for a lightweight and an annotated tag; a wrong commit part is refused', async () => {
+  // the fake server counts the commits of the checkout: with a depth-1 fetch it would report b11999 and the version check would refuse it
+  let env = newEnv(); let t = makeTool(env);
+  await call(t, {});
+  let r = await runScript(specFileOf(t));
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, new RegExp(`reports b12000 \\(commit ${C1.slice(0, 7)}\\)`));
+  assert.equal(git(path.join(env.root, 'llama.cpp-b12000'), ['rev-list', '--count', 'HEAD']), '2');
+  assert.equal(git(path.join(env.root, 'llama.cpp-b12000'), ['rev-parse', 'HEAD']), C1, 'the commit check still holds');
+  // the annotated tag b12001 (three commits in its history)
+  API.annotated = true; API.commit = C2; API.tag = 'b12001';
+  env = newEnv(); t = makeTool(env);
+  await call(t, {});
+  r = await runScript(specFileOf(t));
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, new RegExp(`reports b12001 \\(commit ${C2.slice(0, 7)}\\)`));
+  assert.equal(git(path.join(env.root, 'llama.cpp-b12001'), ['rev-list', '--count', 'HEAD']), '3');
+  // the right number but a commit that is not the expected commit's start: refused
+  API.annotated = false; API.commit = C1; API.tag = 'b12000';
+  env = newEnv(); t = makeTool(env, { buildPart: buildPart('derive', { sha: 'deadbee' }) });
+  await call(t, {});
+  r = await runScript(specFileOf(t));
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, new RegExp(`reports b12000 \\(commit deadbee\\), but b12000 is the commit ${C1.slice(0, 12)}`));
+  // the source: the fetch has a filter and no depth
+  const src = fs.readFileSync(path.join(inst.lib, 'engine-update.js'), 'utf8');
+  assert.match(src, /'fetch', '--filter=tree:0', spec\.gitUrl/);
+  assert.doesNotMatch(src, /'--depth'/);
+});
+
+test('smoke test without a shell: an extraArgs value with $HOME and "; touch <file>" is passed literally to llama-server and runs nothing', async () => {
+  const env = newEnv({ models: [] });
+  const marker = path.join(fresh('marker'), 'ran');
+  env.lm.models.upsert({ id: 'sneaky', engine: 'llama.cpp', path: '/models/sneaky.gguf', ctx: 4096, extraArgs: `--alias '$HOME' ; touch ${marker} "$(touch ${marker})" \`touch ${marker}\`` });
+  const t = makeTool(env);
+  await call(t, {});
+  const r = await runScript(specFileOf(t));
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(fs.existsSync(marker), false, 'nothing was run by a shell');
+  const line = fs.readFileSync(path.join(env.root, 'llama.cpp-b12000', 'build', 'bin', 'args.log'), 'utf8').trim();
+  assert.ok(line.includes(`--alias $HOME ; touch ${marker} $(touch ${marker}) \`touch ${marker}\` -ngl 0 -c 512 --port `), line);
+  assert.doesNotMatch(fs.readFileSync(path.join(inst.lib, 'engine-update.js'), 'utf8'), /spawn\('sh', \['-c', `exec/, 'the smoke server is not started through sh');
+  // the argument builder: an array, the entry's own arguments first, then -ngl 0 -c 512, --port, --host
+  const m = env.lm.models.get('sneaky');
+  const args = env.lm.llamaArgsFor(m, lmTool.words, { port: 5555, ngl: 0, ctx: 512 });
+  assert.ok(Array.isArray(args)); assert.deepEqual(args.slice(-6), ['-c', '512', '--port', '5555', '--host', '127.0.0.1']);
+  assert.ok(args.includes('$HOME') && args.includes(';'));
+});
+
+test('the smoke server does not outlive the updater: SIGTERM to the updater (whose smoke model never answers /health) stops the fake server within seconds, and the updater exits non-zero', async () => {
+  for (const sig of ['SIGTERM', 'SIGHUP']) {
+    const env = newEnv({ models: ['stuck'] }); const t = makeTool(env, { healthMs: 120000 });
+    await call(t, {});
+    const log = path.join(env.root, 'llama.cpp-b12000', 'build', 'bin', 'pids.log');
+    const s = startScript(specFileOf(t));
+    const pid = await waitFor(() => { try { return Number(fs.readFileSync(log, 'utf8').trim().split('\n')[0]) || null; } catch { return null; } });
+    assert.ok(pid, `the fake server started\n${s.out()}`);
+    assert.ok(alive(pid));
+    s.child.kill(sig);
+    const end = await Promise.race([s.done, new Promise((r) => setTimeout(() => r(null), 15000))]);
+    assert.ok(end, 'the updater ended');
+    assert.notEqual(end.status, 0);
+    assert.match(s.out(), new RegExp(`stopped \\(${sig}\\)`));
+    assert.equal(await waitFor(() => !alive(pid), 5000), true, `the fake server (pid ${pid}) is gone after ${sig}`);
+    assert.equal(engine.readReady(env.data), null);
+  }
+});
+
+test('a failed apply is not a success: the journal entry is failed, llamaServer is put back, the ready record stays and the note says so; a later engine_update retries the switch; the same for apply problems and for an already stored path', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  const nb = newBinOf(env);
+  // apply cannot write the proxy config (its file is a folder)
+  fs.rmSync(env.lm.files.configFile, { force: true }); fs.mkdirSync(env.lm.files.configFile, { recursive: true });
+  const notes = [], emitted = [];
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: (x) => notes.push(x), emit: (ids) => emitted.push(...ids) });
+  let res = await engine.whenSettled(env.data);
+  assert.equal(res.switched, false); assert.match(res.error, /the proxy config was not rewritten/); assert.match(res.error, /previous engine was put back/);
+  assert.equal(env.lm.state().llamaServer, env.oldBin, 'put back');
+  assert.equal(engineEntries(env).length, 0, 'the failed entry is not listed');
+  assert.deepEqual(emitted, [], 'no change line');
+  assert.equal(engine.readReady(env.data).status, 'ready', 'the ready record is kept for a retry');
+  assert.equal(fs.existsSync(nb), true);
+  assert.equal(notes.length, 1); assert.match(notes[0], /could not be switched: the proxy config was not rewritten/); assert.match(notes[0], /Ask again to retry the switch/);
+  assert.doesNotMatch(notes[0], /Updated the local engine/);
+  // apply reports a problem for a llama.cpp model: the same
+  fs.rmdirSync(env.lm.files.configFile);
+  const realApply = env.lm.apply;
+  env.lm.apply = async () => ({ problems: ['good: llama-server not found'] });
+  const t1 = makeTool(env);
+  let r = await call(t1, {});
+  assert.match(r.out, /^Switching to b12000/);
+  res = await engine.whenSettled(env.data);
+  assert.equal(res.switched, false); assert.match(res.error, /good: llama-server not found/);
+  assert.equal(env.lm.state().llamaServer, env.oldBin); assert.equal(engineEntries(env).length, 0); assert.equal(engine.readReady(env.data).status, 'ready');
+  // the stored path already is the new one (an earlier switch that stopped half way) but the proxy config was not rewritten: not a success either
+  env.lm.update({ llamaServer: nb });
+  env.lm.apply = async () => { throw new Error('disk is read-only'); };
+  r = await engine.waitAndSwitch({ dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: (x) => notes.push(x) });
+  assert.equal(r.switched, false); assert.match(r.error, /disk is read-only/); assert.equal(engineEntries(env).length, 0);
+  assert.equal(engine.readReady(env.data).status, 'ready');
+  // apply works again: the retry (ask again) switches, journals once and reports the update
+  env.lm.update({ llamaServer: env.oldBin });
+  env.lm.apply = realApply;
+  r = await call(makeTool(env), {});
+  assert.match(r.out, /^Switching to b12000/);
+  res = await engine.whenSettled(env.data);
+  assert.equal(res.switched, true, JSON.stringify(res));
+  assert.equal(env.lm.state().llamaServer, nb);
+  assert.equal(engineEntries(env).length, 1);
+  assert.equal(engine.readReady(env.data), null);
+});
+
+test('Undo throws when apply fails: the entry is failed, llamaServer stays as it was, the restore answers that nothing was restored', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: () => {} });
+  assert.equal((await engine.whenSettled(env.data)).switched, true);
+  const nb = newBinOf(env);
+  const e = engineEntries(env)[0];
+  // the adapter's own registry: the journal builds it from the data folder; its config file is made unwritable (a folder)
+  fs.rmSync(env.lm.files.configFile, { force: true }); fs.mkdirSync(env.lm.files.configFile, { recursive: true });
+  const bad = env.journal.restoreFor(e.id, { user: 'owner-1', isAdmin: true, isAdminSession: true });
+  assert.equal(bad.ok, false); assert.equal(bad.status, 500);
+  assert.match(bad.error, /Nothing was restored: the proxy config was not rewritten/);
+  assert.equal(lmMod.createLocalModels({ dataDir: env.data }).state().llamaServer, nb, 'left as it was');
+  assert.equal(engineEntries(env).length, 1, 'no restore entry was made visible');
+  // apply works again: Undo puts the old path back
+  fs.rmdirSync(env.lm.files.configFile);
+  const back = env.journal.restoreFor(e.id, { user: 'owner-1', isAdmin: true, isAdminSession: true });
+  assert.equal(back.ok, true, JSON.stringify(back));
+  assert.equal(lmMod.createLocalModels({ dataDir: env.data }).state().llamaServer, env.oldBin);
+  assert.match(fs.readFileSync(env.lm.files.configFile, 'utf8'), new RegExp(env.oldBin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('replayable finalization: the claim is kept until ready.json is written; a crash between claim and ready.json is recovered by resume(); a job that did not finish, or has no llama-server, is dropped with a log line', async () => {
+  const pendingOf = (env) => engine.pendingFileOf(env.data, 'job1');
+  // (a) ready.json cannot be written: the claim stays, nothing is lost
+  let env = newEnv(); let t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  const readyPath = path.join(env.data, 'engine-update', 'ready.json');
+  fs.mkdirSync(readyPath);   // the rename of the new ready.json onto a folder fails
+  const note = engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: () => {} });
+  assert.match(note, /could not be finished/);
+  assert.equal(fs.existsSync(`${pendingOf(env)}.claimed`), true, 'the claim is not deleted before ready.json is written');
+  fs.rmdirSync(readyPath);
+  const logs = [];
+  const p = engine.resume({ dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: () => {}, log: (x) => logs.push(x), jobOf: (id) => jobRec(id) });
+  assert.ok(p, 'it goes on');
+  assert.equal(fs.existsSync(`${pendingOf(env)}.claimed`), false, 'the claim is used up once ready.json is there');
+  assert.match(logs.join('\n'), /recovered the update to b12000 \(job job1\)/);
+  const res = await p;
+  assert.equal(res.switched, true, JSON.stringify(res));
+  assert.equal(env.lm.state().llamaServer, newBinOf(env)); assert.equal(engine.readReady(env.data), null);
+  assert.deepEqual(fs.readdirSync(path.join(env.data, 'engine-update')).filter((f) => /claimed|\.tmp$|^[0-9a-f]{16}\.json$/.test(f)), [], 'no claim, temp or spec file is left');
+  // (b) the crash simulated: only the .claimed file is left (no ready.json)
+  env = newEnv(); t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  fs.renameSync(pendingOf(env), `${pendingOf(env)}.claimed`);
+  assert.equal(engine.readReady(env.data), null);
+  const logs2 = [];
+  const p2 = engine.resume({ dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: () => {}, log: (x) => logs2.push(x), jobOf: (id) => jobRec(id) });
+  assert.equal((await p2).switched, true);
+  assert.equal(env.lm.state().llamaServer, newBinOf(env)); assert.equal(engineEntries(env).length, 1);
+  // (c) its job did not finish with exit 0: dropped, the log says so, nothing switched
+  env = newEnv(); t = makeTool(env);
+  await call(t, {});
+  fs.renameSync(pendingOf(env), `${pendingOf(env)}.claimed`);
+  const logs3 = [];
+  assert.equal(engine.resume({ dataDir: env.data, lm: env.lm, log: (x) => logs3.push(x), jobOf: (id) => jobRec(id, { status: 'failed', exitCode: 1 }) }), null);
+  assert.equal(fs.existsSync(`${pendingOf(env)}.claimed`), false);
+  assert.match(logs3.join('\n'), /dropped the claimed update record of job job1 \(b12000\): the job did not finish with exit 0 \(failed\); nothing was switched/);
+  assert.equal(engine.readReady(env.data), null); assert.equal(env.lm.state().llamaServer, env.oldBin);
+  // (d) the job finished but its build folder has no llama-server; and a job nobody knows
+  env = newEnv(); t = makeTool(env);
+  await call(t, {});
+  fs.renameSync(pendingOf(env), `${pendingOf(env)}.claimed`);
+  const logs4 = [];
+  assert.equal(engine.resume({ dataDir: env.data, lm: env.lm, log: (x) => logs4.push(x), jobOf: (id) => jobRec(id) }), null);
+  assert.match(logs4.join('\n'), /llama-server is not there; nothing was switched/);
+  env = newEnv(); t = makeTool(env);
+  await call(t, {});
+  fs.renameSync(pendingOf(env), `${pendingOf(env)}.claimed`);
+  const logs5 = [];
+  assert.equal(engine.resume({ dataDir: env.data, lm: env.lm, log: (x) => logs5.push(x), jobOf: () => null }), null);
+  assert.match(logs5.join('\n'), /the job is not known any more/);
+  assert.equal(fs.existsSync(`${pendingOf(env)}.claimed`), false);
 });
