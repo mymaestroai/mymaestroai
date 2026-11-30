@@ -389,3 +389,9 @@ test('the pages carry the same controller (the call block is in sync)', () => {
   assert.strictEqual(blockOf(read('app.js')), blockOf(lib));
   assert.ok(read('app.js').includes('callHoldSecs') && read('mobile.js').includes('callHoldSecs') && read('lib/ui-voice.js').includes('callHoldSecs'));
 });
+
+test('C: the "Keep a call waiting for" row shows only where a call cannot stay up in the background', () => {
+  const js = read('mobile.js');
+  assert.match(js, /'<div class="vs-hold-wrap"' \+ \(voiceCanStayHidden\(\) \? ' hidden' : ''\) \+ '>' \+\n    '<label class="vs-row" for="vs-hold"><span>Keep a call waiting for<\/span><\/label>'/);
+  assert.match(js, /How long a call waits when you leave the app, before it ends\.<\/p>' \+\n    '<\/div>' \+/);
+});

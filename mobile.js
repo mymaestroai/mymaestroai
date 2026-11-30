@@ -15152,9 +15152,12 @@ function voiceSheet() {
     '<label class="vs-row" for="vs-echo"><span>Echo guard after replies</span></label>' +
     '<select id="vs-echo" class="vs-echo vs-btn">' + voiceEchoOptionsHtml() + '</select>' +
     '<p class="vs-hint">' + VOICE_ECHO_HINT + '</p>' +
+    // only where a call cannot stay up while the app is in the background (iPhone, iPad, a browser without Media Session): elsewhere the setting would do nothing
+    '<div class="vs-hold-wrap"' + (voiceCanStayHidden() ? ' hidden' : '') + '>' +
     '<label class="vs-row" for="vs-hold"><span>Keep a call waiting for</span></label>' +
     '<select id="vs-hold" class="vs-hold vs-btn"><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select>' +
-    '<p class="vs-hint">How long a call waits when you leave the app (iPhone and iPad), before it ends.</p>' +
+    '<p class="vs-hint">How long a call waits when you leave the app, before it ends.</p>' +
+    '</div>' +
     '<label class="vs-check"><input type="checkbox" class="vs-keepalive"> <span>Keep Bluetooth awake during calls</span></label>' +
     '<p class="vs-hint">' + VOICE_KEEPALIVE_HINT + '</p>' +
     '<button type="button" class="vs-btn vs-car">Car or Bluetooth check</button>' +
