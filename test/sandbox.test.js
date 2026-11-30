@@ -123,7 +123,7 @@ test('mounts: the agent\'s workspace and owner tree, never the hub tree, the dat
   for (const bad of ['/tmp', os.tmpdir(), path.join(require('../lib/tool-policy').HUB_HOME, 'share'), path.join(require('../lib/tool-policy').HUB_HOME, 'agent-hub-5.1.0')]) assert.ok(!m.includes(bad), `${bad} must not be mounted`);
 });
 
-test('ensure: creates a hardened container (no caps, read-only root, user, pid limit, same-path mounts), network none for gateway agents and bridge for Claude-client agents; reuses a running one', async () => {
+test('ensure: creates a hardened container (no caps, read-only root, user, pid limit, same-path mounts), the internet (bridge) for every agent unless it is set to no network; reuses a running one', async () => {
   const { sb, calls, ws } = rig();
   fs.mkdirSync(ws(member), { recursive: true });
   await sb.ensure(member);
@@ -136,7 +136,10 @@ test('ensure: creates a hardened container (no caps, read-only root, user, pid l
   assert.ok(!calls.some(a => a[0] === 'create'), 'running container reused');
   const g = rig(); fs.mkdirSync(g.ws(gatewayMember), { recursive: true });
   await g.sb.ensure(gatewayMember);
-  assert.ok(g.calls.find(a => a[0] === 'create').join(' ').includes('--network none'), 'gateway agents get no network');
+  assert.ok(g.calls.find(a => a[0] === 'create').join(' ').includes('--network bridge'), 'gateway agents get the internet too');
+  const n = rig(); fs.mkdirSync(n.ws(gatewayMember), { recursive: true });
+  await n.sb.ensure({ ...gatewayMember, boxNetwork: 'none' });
+  assert.ok(n.calls.find(a => a[0] === 'create').join(' ').includes('--network none'), 'an agent set to no network gets none');
 });
 
 test('ensure: a stopped box with the right folders and an init process is started, not made again', async () => {
