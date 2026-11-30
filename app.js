@@ -434,7 +434,8 @@
       const who = simpleTalkInfo(chatId);   // the agent's icon and name above the greeting (small, muted)
       if (box) {
         const w = box.querySelector('.simple-who');
-        if (w && who) { const ic = w.querySelector('.sw-pic'), nm = w.querySelector('.sw-name'); if (ic && ic.textContent !== who.icon) ic.textContent = who.icon; if (nm && nm.textContent !== who.name) nm.textContent = who.name; }   // renamed: only where it differs (this runs on every scan)
+        if (w && who) { const ic = w.querySelector('.sw-pic'), nm = w.querySelector('.sw-name'); if (ic && ic.textContent !== who.icon) ic.textContent = who.icon; if (nm && nm.textContent !== who.name) nm.textContent = who.name; }
+        if (w && who) { try { const ag = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === who.agent); const has = w.querySelector('.refusals-wrap'); const want = !!(ag && ag.refusalsRemoved === true && window.uiRefusals); if (want && !has) { const mk = window.uiRefusals.markNode(ag, document, { inline: true }); if (mk) w.appendChild(mk); } else if (!want && has) has.remove(); } catch { /* the red "!" is optional */ } }   // the red "!" follows the agent's model   // renamed: only where it differs (this runs on every scan)
         return;
       }
       box = document.createElement('div');
@@ -444,6 +445,7 @@
         const ic = document.createElement('span'); ic.className = 'sw-pic'; ic.setAttribute('aria-hidden', 'true'); ic.textContent = who.icon;
         const nm = document.createElement('span'); nm.className = 'sw-name'; nm.textContent = who.name;
         w.append(ic, nm);
+        try { const R = window.uiRefusals; const ag = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === who.agent); const mk = R && ag ? R.markNode(ag, document, { inline: true }) : null; if (mk) w.appendChild(mk); } catch { /* the red "!" is optional */ }
         box.appendChild(w);
       }
       const g = document.createElement('div'); g.className = 'simple-greet';
@@ -10246,7 +10248,7 @@
       if (!line || !line.count || !Array.isArray(line.shown) || !line.shown.length) return '';
       const rest = Array.isArray(line.rest) ? line.rest : [];
       const names = expanded ? line.shown.concat(rest) : line.shown;
-      const btn = (it) => `<button type="button" class="teams-working-name" data-working-agent="${hubEsc(it.name)}">${hubEsc(it.label)}</button>`;
+      const btn = (it) => `<button type="button" class="teams-working-name" data-working-agent="${hubEsc(it.name)}">${hubEsc(it.label)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === it.name), true) : ''}</button>`;
       let more = '';
       if (rest.length > 0) {
         more = expanded
@@ -14944,7 +14946,7 @@
       tab.innerHTML = `
         <span class="status idle"></span>
         <span class="tab-icon">${chat.icon || '🤖'}</span>
-        <span class="name">${chat.display || chat.agent}${agentOwnerSuffix(chat.agent) ? `<small class="tab-owner">${hubEsc(agentOwnerSuffix(chat.agent))}</small>` : ''}</span>
+        <span class="name">${hubEsc(chat.display || chat.agent)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === chat.agent), true) : ''}${agentOwnerSuffix(chat.agent) ? `<small class="tab-owner">${hubEsc(agentOwnerSuffix(chat.agent))}</small>` : ''}</span>
         <span class="close-tab" onclick="closeChat('${chatId}', event)">✕</span>
       `;
       tab.addEventListener('click', () => switchToChat(chatId));
@@ -14954,16 +14956,18 @@
     function renderGroupChatTab(chatId) {
       const chat = chats[chatId];
       const tabs = document.getElementById('chat-tabs');
+      // each name escaped, with the red "!" of a model without refusals beside it (inline: the tab is pressable)
+      const tabName = (a) => hubEsc(a.display || capName(a.name)) + (typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === a.name) || a, true) : '');
       const shortNames = chat.agents.length > 3
-        ? chat.agents.slice(0, 2).map(a => a.display || capName(a.name)).join(', ') + ` +${chat.agents.length - 2}`
-        : chat.agents.map(a => a.display || capName(a.name)).join(', ');
+        ? chat.agents.slice(0, 2).map(tabName).join(', ') + ` +${chat.agents.length - 2}`
+        : chat.agents.map(tabName).join(', ');
       
       const tab = document.createElement('div');
       tab.className = 'chat-tab group';
       tab.id = `tab-${chatId}`;
       tab.innerHTML = `
         <span class="status idle"></span>
-        <span class="name">👥 ${hubEsc(shortNames)}</span>
+        <span class="name">👥 ${shortNames}</span>
         <span class="close-tab" onclick="closeChat('${chatId}', event)">✕</span>
       `;
       tab.addEventListener('click', () => switchToChat(chatId));
@@ -25491,7 +25495,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const isSummarizer = chat.summarizer?.name === a.name;
         const color = AGENT_COLORS[i % AGENT_COLORS.length];
         return `<span class="agent-chip ${isSummarizer ? 'summarizer' : ''}" style="${!isSummarizer ? 'border-left: 3px solid ' + color : ''}">
-          ${isSummarizer ? '📋 ' : ''}${a.name}
+          ${isSummarizer ? '📋 ' : ''}${hubEsc(a.name)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === a.name) || a, true) : ''}
           ${!isSummarizer ? `<span class="remove-agent" onclick="setSummarizerInChat('${chatId}', '${a.name}')" title="Set as summarizer" style="color: var(--blue)">📋</span>` : ''}
           <span class="remove-agent" onclick="removeAgentFromChat('${chatId}', '${a.name}')" title="Remove">✕</span>
         </span>`;
@@ -25510,7 +25514,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         menu.innerHTML = '<div class="agent-option" style="color: var(--text-dim)">All agents added</div>';
       } else {
         menu.innerHTML = available.map(a => 
-          `<div class="agent-option" onclick="addAgentToChat('${chatId}', '${a.name}', '${a.model}')">${a.name}</div>`
+          `<div class="agent-option" onclick="addAgentToChat('${chatId}', '${a.name}', '${a.model}')">${hubEsc(a.name)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}</div>`
         ).join('');
       }
     }

@@ -3052,7 +3052,7 @@ function teamsWorkingLineHtml(line, expanded) {
   if (!line || !line.count) return '';
   const rest = line.rest || [];
   const names = (expanded ? line.shown.concat(rest) : line.shown)
-    .map((x) => `<button type="button" class="tm-working-name" data-working-agent="${esc(x.name)}">${esc(x.label)}</button>`).join(', ');
+    .map((x) => `<button type="button" class="tm-working-name" data-working-agent="${esc(x.name)}">${esc(x.label)}${typeof refusalsMark === 'function' ? refusalsMark(agents.find((g) => g && g.name === x.name), true) : ''}</button>`).join(', ');
   const more = !rest.length ? ''
     : expanded ? ' <button type="button" class="tm-working-more" data-working-more aria-label="Show fewer">less</button>'
     : ` <button type="button" class="tm-working-more" data-working-more aria-label="Show ${rest.length} more working agents">+${rest.length}</button>`;
@@ -18321,7 +18321,7 @@ function renderActivity() {
   let html = '<div class="section-h">Recent</div>';
   if (!activity.length) html += '<div class="empty">Nothing yet. Turns your Maestro starts on its own (consultations, jobs, scheduled tasks) show up here.</div>';
   for (const a of activity) {
-    html += `<button class="act-row" data-agent="${esc(a.agent)}"><div class="act-top"><b>${esc(displayName(a.agent))}</b><span>${esc(timeLabel(a.ts))}</span></div>` +
+    html += `<button class="act-row" data-agent="${esc(a.agent)}"><div class="act-top"><b>${esc(displayName(a.agent))}${typeof refusalsMark === 'function' ? refusalsMark(agents.find((g) => g && g.name === a.agent), true) : ''}</b><span>${esc(timeLabel(a.ts))}</span></div>` +
       `<div class="act-origin">${esc(originLabel(a.origin))}</div>` +
       `<div class="act-text${a.ok ? '' : ' err'}">${esc(plain(a.text).slice(0, 120))}</div></button>`;
   }
@@ -21140,7 +21140,7 @@ function simpleTeamsModel() {
 // What the Teams rows show apart from their status lines and dots (those are repainted in place).
 function simpleTeamsSig() {
   const m = simpleTeamsModel();
-  return JSON.stringify([m.secs.map((s) => [s.key, s.count, s.open, s.rows.map((r) => [r.a.name, r.a.display || '', r.a.icon || '', !!r.a.lead, r.tm.level, r.tm.rank, !!r.build, !!r.tm.pill, !!r.tm.open, r.tm.n, !!r.tm.last, !!r.tm.parentLast])]), teamsOpen]);
+  return JSON.stringify([m.secs.map((s) => [s.key, s.count, s.open, s.rows.map((r) => [r.a.name, r.a.display || '', r.a.icon || '', !!r.a.lead, r.a.refusalsRemoved === true, r.tm.level, r.tm.rank, !!r.build, !!r.tm.pill, !!r.tm.open, r.tm.n, !!r.tm.last, !!r.tm.parentLast])]), teamsOpen]);
 }
 function simpleSwitch(list) {
   const sw = document.createElement('div'); sw.className = 'sa-switch'; sw.setAttribute('role', 'tablist'); sw.setAttribute('data-setting', 'OPT-0128');
@@ -21272,7 +21272,7 @@ function simpleSidePaint() {
   const s = simpleSideEnsure();
   const listEl = s.querySelector('.ssd-list');
   const m = simpleAgentSheetModel(agents, current, simpleMoreGet(), isBusy, bgCountOf);
-  const rowSig = (a) => [a.name, a.display || '', a.icon || ''];
+  const rowSig = (a) => [a.name, a.display || '', a.icon || '', a.refusalsRemoved === true];   // the red "!" rebuilds the rows when it comes or goes
   const sig = JSON.stringify([m.primary.map(rowSig), m.groups.map((g) => [g.key, g.items.map(rowSig)]), m.hasMore, m.open, current, agents.length, teamsView(), teamsView() === 'teams' && window.hubTeams ? simpleTeamsSig() : '']);
   if (listEl.dataset.sig !== sig) {
     const top = listEl.scrollTop;

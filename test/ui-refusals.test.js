@@ -177,6 +177,38 @@ test('mobile.js: the Simple agent sheet and its wide sidebar rows (simpleAgentRo
   assert.match(s.slice(i, i + 2500), /uiRefusals\.markNode\(a, document, \{ inline: true \}\)/);
 });
 
+test('app.js: chat tab names are escaped and carry the mark (solo and group); group chips and the + Add Agent menu escape names and carry it; the Teams Working buttons and the Simple greeting carry it', () => {
+  const s = read('app.js');
+  const solo = s.slice(s.indexOf('function renderSoloChatTab('), s.indexOf('function renderGroupChatTab('));
+  assert.match(solo, /<span class="name">\$\{hubEsc\(chat\.display \|\| chat\.agent\)\}/);
+  assert.match(solo, /refusalsMarkHtml\(/);
+  const group = s.slice(s.indexOf('function renderGroupChatTab('), s.indexOf('function renderSoloChatPanel('));
+  assert.match(group, /hubEsc\(a\.display \|\| capName\(a\.name\)\) \+ \(typeof refusalsMarkHtml/);
+  assert.ok(!/hubEsc\(shortNames\)/.test(group), 'the names are escaped one by one (the marks are HTML)');
+  const chips = s.slice(s.indexOf('function renderAgentChips('), s.indexOf('function renderAddAgentMenu('));
+  assert.match(chips, /\$\{hubEsc\(a\.name\)\}\$\{typeof refusalsMarkHtml/);
+  const menu = s.slice(s.indexOf('function renderAddAgentMenu('), s.indexOf('function renderAddAgentMenu(') + 900);
+  assert.match(menu, /\$\{hubEsc\(a\.name\)\}\$\{typeof refusalsMarkHtml === 'function' \? refusalsMarkHtml\(a, true\)/);
+  const working = s.slice(s.indexOf('function teamsWorkingLineHtml('), s.indexOf('function teamsWorkingLineHtml(') + 700);
+  assert.match(working, /refusalsMarkHtml\(/);
+  assert.match(s, /sw-name'; nm\.textContent = who\.name;\n\s*w\.append\(ic, nm\);\n\s*try \{ const R = window\.uiRefusals;[^\n]*markNode\(ag, document, \{ inline: true \}\)/);
+});
+
+test('the agent card: when the boss model has no refusals, its mark sits beside the boss name in the role line', () => {
+  const s = read('lib/ui-agent-card.js');
+  assert.match(s, /const bossBang = R && boss \? R\.markNode\(boss, doc\) : null;/);
+  assert.match(s, /role\.appendChild\(bossBang\)/);
+});
+
+test('mobile.js: the Teams Working buttons and Activity rows carry the mark; the Simple rows rebuild when refusalsRemoved changes', () => {
+  const s = read('mobile.js');
+  assert.match(s, /class="tm-working-name"[^`]*refusalsMark\(/);
+  assert.match(s, /<div class="act-top"><b>\$\{esc\(displayName\(a\.agent\)\)\}\$\{typeof refusalsMark/);
+  assert.match(s, /const rowSig = \(a\) => \[[^\]]*a\.refusalsRemoved === true\]/);
+  const i = s.indexOf('function simpleTeamsSig(');
+  assert.match(s.slice(i, i + 600), /r\.a\.refusalsRemoved === true/);
+});
+
 test('mobile.js: the agent list, the chat header and the Simple pill use markHtml; one wire; repaint after the agent list loads', () => {
   const s = read('mobile.js');
   assert.match(s, /function refusalsMark[\s\S]{0,160}window\.uiRefusals\.markHtml/);
