@@ -33,8 +33,8 @@ function rig() {
     if (cmd === 'image') return { stdout: args.includes('--format') ? IMG1 + '\n' : '[]', stderr: '' };
     if (cmd === 'network') {
       const sub = args[1];
-      if (sub === 'inspect') { const n = args[args.length - 1]; const x = r.nets.get(n); if (!x) throw noSuch('network', n); return { stdout: `${x.internal} ${JSON.stringify(x.labels)}\n`, stderr: '' }; }
-      if (sub === 'create') { const n = args[args.length - 1]; if (r.nets.has(n)) throw Object.assign(new Error('x'), { stderr: `network with name ${n} already exists` }); r.nets.set(n, { internal: args.includes('--internal'), labels: labelsIn(args) }); return { stdout: 'netid\n', stderr: '' }; }
+      if (sub === 'inspect') { const n = args[args.length - 1]; const x = r.nets.get(n); if (!x) throw noSuch('network', n); return { stdout: `${JSON.stringify(x.labels)}|${JSON.stringify(x.options)}\n`, stderr: '' }; }
+      if (sub === 'create') { const n = args[args.length - 1]; if (r.nets.has(n)) throw Object.assign(new Error('x'), { stderr: `network with name ${n} already exists` }); const options = {}; args.forEach((x, i) => { if (args[i - 1] === '-o') { const j = String(x).indexOf('='); options[x.slice(0, j)] = x.slice(j + 1); } }); r.nets.set(n, { internal: args.includes('--internal'), labels: labelsIn(args), options }); return { stdout: 'netid\n', stderr: '' }; }
       if (sub === 'connect') { const b = r.boxes.get(args[3]); if (b.nets.includes(args[2])) throw Object.assign(new Error('x'), { stderr: 'endpoint with name already exists in network' }); b.nets.push(args[2]); return { stdout: '', stderr: '' }; }
     }
     if (cmd === 'volume') {
@@ -136,23 +136,45 @@ test('mounts: share/<name> is the second folder when it exists', () => {
   void hh;
 });
 
-test('network: an agent kept to itself gets the internet every box has (bridge), on any model; no proxy, no extra network', async () => {
+test('network: an agent kept to itself is on its own network (internet and home network, boxes kept apart), made once and checked; others unchanged', async () => {
   for (const a of [iso, gw]) {
     const r = rig();
+    const net = r.sb.isoNetName();
+    assert.strictEqual(net, `hub-isolated-${r.install}`);
     await r.sb.ensure(a);
     const c = r.cmds('create')[0];
-    assert.deepStrictEqual(flagVals(c, '--network'), ['bridge'], a.name);
-    assert.ok(!('HTTP_PROXY' in envOf(c)) && !('NODE_USE_ENV_PROXY' in envOf(c)), a.name);
-    assert.strictEqual(r.cmds('network').length, 0, 'no network made for it');
-    // the mounts of the box: its two folders only
+    assert.deepStrictEqual(flagVals(c, '--network'), [net], a.name);
+    assert.ok(!('HTTP_PROXY' in envOf(c)), 'no proxy: the internet and the home network stay reachable');
+    const made = r.nets.get(net);
+    assert.ok(made && !made.internal, 'an ordinary bridge (it has a route out), never --internal');
+    assert.strictEqual(made.options['com.docker.network.bridge.enable_icc'], 'false', 'its boxes cannot reach each other');
+    assert.strictEqual(made.labels['agent-hub'], 'isolated-net');
+    assert.strictEqual(made.labels['agent-hub.install'], r.install);
     assert.deepStrictEqual(c.filter((x, i) => c[i - 1] === '-v' && x.startsWith('/')).map(x => x.split(':')[0]), r.sb.mountsFor(a));
   }
   const r3 = rig();
   await r3.sb.ensure(plain);
-  assert.deepStrictEqual(flagVals(r3.cmds('create')[0], '--network'), ['bridge']);
+  assert.deepStrictEqual(flagVals(r3.cmds('create')[0], '--network'), ['bridge'], 'other agents keep the default bridge');
+  assert.strictEqual(r3.nets.size, 0, 'no network made for them');
   const r6 = rig();
   await r6.sb.ensure(gw, { network: 'none' });
   assert.deepStrictEqual(flagVals(r6.cmds('create')[0], '--network'), ['none'], 'an explicit network still wins');
+});
+
+test('the isolated network: one that lets boxes reach each other, or is not this install\'s, is refused and left alone', async () => {
+  const r = rig();
+  const net = r.sb.isoNetName();
+  r.nets.set(net, { internal: false, labels: { 'agent-hub': 'isolated-net', 'agent-hub.install': r.install }, options: {} });
+  await assert.rejects(() => r.sb.ensure(iso), (e) => e.code === 'EISOFOREIGN' && /reach each other/.test(e.message));
+  const r2 = rig();
+  r2.nets.set(r2.sb.isoNetName(), { internal: false, labels: { 'agent-hub': 'isolated-net', 'agent-hub.install': 'f'.repeat(32) }, options: { 'com.docker.network.bridge.enable_icc': 'false' } });
+  await assert.rejects(() => r2.sb.ensure(iso), (e) => e.code === 'EISOFOREIGN');
+  assert.strictEqual(r2.cmds('create').length, 0, 'no box made');
+  const r3 = rig();
+  r3.nets.set(r3.sb.isoNetName(), { internal: false, labels: { 'agent-hub': 'isolated-net', 'agent-hub.install': r3.install }, options: { 'com.docker.network.bridge.enable_icc': 'false' } });
+  await r3.sb.ensure(iso);
+  assert.strictEqual(r3.calls.filter((a) => a[0] === 'network' && a[1] === 'create').length, 0, 'an existing good network is used as it is');
+  assert.strictEqual(r3.cmds('create').length, 1);
 });
 
 test('a running box whose agent turned "keep to itself" on or off is made again at the next turn start (its folders and network change)', async () => {
