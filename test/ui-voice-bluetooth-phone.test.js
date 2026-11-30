@@ -415,8 +415,10 @@ test('car check: the old method is gone from the page; voiceMicOpen is exactly w
 // ── things that must not change ──
 const fnSrc = (text, name) => { const i = text.indexOf('function ' + name + '('); assert.ok(i > 0, name); const j = text.indexOf('\nfunction voiceCallStalled(', i); assert.ok(j > i); return text.slice(i, j); };
 test('Media Session code is unchanged against the base commit', { skip: baseJs === null }, () => {
-  assert.strictEqual(fnSrc(js, 'voiceMediaSession'), fnSrc(baseJs, 'voiceMediaSession'));
-  assert.ok(js.includes("for (const a of ['pause', 'stop']) { try { ms.setActionHandler(a, () => voiceCallHangUp()); }"));
+  // the call log (Copy call details) adds ONE thing to the handlers: it records media.action and says which action hung up; nothing else changed
+  const logged = "ms.setActionHandler(a, () => { typeof voiceLog === 'function' && voiceLog('media.action', { action: a }); voiceCallHangUp('media.' + a); }); }";
+  assert.ok(fnSrc(js, 'voiceMediaSession').includes(logged));
+  assert.strictEqual(fnSrc(js, 'voiceMediaSession').replace(logged, "ms.setActionHandler(a, () => voiceCallHangUp()); }"), fnSrc(baseJs, 'voiceMediaSession'));
 });
 
 test('the call panel has the microphone line and the "Try the microphone again" button, hidden to begin with', () => {

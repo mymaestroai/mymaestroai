@@ -1123,7 +1123,7 @@
   /* Compact call panel (short screen or the keyboard open): only the state line, held items and mic trouble stay. */
   /* never inside the call display's drawer (adopted into a .ucd-section), which has room for the whole panel */
   :not(.ucd-section) > #call-panel.compact #cp-activity, :not(.ucd-section) > #call-panel.compact #cp-heard, :not(.ucd-section) > #call-panel.compact .cp-dnd,
-  :not(.ucd-section) > #call-panel.compact .cp-disp, :not(.ucd-section) > #call-panel.compact .cp-actions, :not(.ucd-section) > #call-panel.compact #cp-help { display: none; }
+  :not(.ucd-section) > #call-panel.compact .cp-disp, :not(.ucd-section) > #call-panel.compact .cp-actions, :not(.ucd-section) > #call-panel.compact #cp-help, :not(.ucd-section) > #call-panel.compact #cp-copy-row { display: none; }
   :not(.ucd-section) > #call-panel.compact #cp-mic:not(.cp-mic-lost) { display: none; }
   .voice-chip { min-height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; }
   .voice-chip.hands { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
@@ -1175,6 +1175,16 @@
   #call-panel .cp-actions .cp-hang svg { width: 22px; height: 22px; }
   #call-panel .cp-actions .cp-levels { min-width: 88px; min-height: 52px; font-size: 14px; }
   #cp-help { margin: 0; font-size: 12px; color: var(--text-dim); }
+  /* Copy call details: a small text link beside its status (own rules: Simple hides #cp-help, never this) */
+  .cd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .cd-row[hidden], .cd-text[hidden], .vs-calllog[hidden] { display: none; }
+  .cd-copy { min-height: 32px; padding: 0 2px; background: none; border: none; color: var(--accent-hover); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .cd-status { font-size: 12px; color: var(--text-dim); }
+  .cd-text { flex-basis: 100%; width: 100%; box-sizing: border-box; font: 11px/1.35 var(--font-mono-sys); color: var(--text); background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px; }
+  .vs-calllog { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
+  #call-ended-bar { flex-wrap: wrap; }
+  #call-ended-bar .cd-row { flex-basis: 100%; }
+  #call-ended-bar .cd-copy { min-height: 44px; padding: 0 6px; background: none; color: var(--accent-hover); font-size: 14px; }
   #call-panel .cp-focus-hint { margin: 0; font-size: 12px; color: var(--text-dim); }
   #call-panel .cp-focus-hint[hidden] { display: none; }
   .vs-seg { display: flex; gap: 8px; }
@@ -1877,7 +1887,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div id="chat-meta"><span class="sub-wrap"><span class="sub" id="chat-model"></span><select id="chat-model-pick" aria-label="Change this agent's model" hidden></select></span><span class="sub-wrap effort-wrap" id="chat-effort-wrap" hidden><span class="sub" id="chat-effort"></span><select id="chat-effort-pick" aria-label="Thinking effort"></select></span><button type="button" class="sub" id="chat-plan" hidden></button><span class="sub" id="chat-ctx" hidden></span><button type="button" class="wk-chip" id="chat-workers-btn" aria-haspopup="dialog" title="Workers: what is working now, and the history of past workers" hidden><span class="wb-dot" aria-hidden="true"></span><span class="wb-label"><span class="wb-noun">Workers</span><span class="wb-counts"></span></span></button></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
     <div class="scroll" id="chat-scroll"><div id="messages"></div></div>
-    <div id="call-ended-bar" role="status" hidden><span class="ceb-text">The call ended when you left the app</span><button type="button" id="call-again" class="ceb-again">Call again</button><button type="button" id="call-ended-x" class="ceb-x" aria-label="Dismiss">&#x2715;</button></div>
+    <div id="call-ended-bar" role="status" hidden><span class="ceb-text">The call ended when you left the app</span><button type="button" id="call-again" class="ceb-again">Call again</button><button type="button" id="call-ended-x" class="ceb-x" aria-label="Dismiss">&#x2715;</button><div id="ceb-copy-row" class="cd-row" hidden><button type="button" id="ceb-copy" class="cd-copy">Copy call details</button><span id="ceb-copy-status" class="cd-status" role="status" aria-live="polite"></span><textarea id="ceb-copy-text" class="cd-text" readonly hidden rows="6" aria-label="Call details"></textarea></div></div>
     <div id="call-panel" role="region" aria-label="Voice call" hidden>
       <div class="cp-top ucd-dup"><span id="cp-state" role="status" aria-live="polite">Starting</span><div id="cp-meter" aria-hidden="true"><i></i></div></div>
       <p id="cp-focus-hint" class="cp-focus-hint" role="status" hidden>Pause music for a clearer call</p>
@@ -1893,6 +1903,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
         <button type="button" id="cp-hangup" class="cp-hang ucd-dup" aria-label="Hang up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 15c2-4 16-4 18 0l-3 2.5-3-1.5v-2c-2-.7-4-.7-6 0v2l-3 1.5z"></path></svg><span>Hang up</span></button>
       </div>
       <p id="cp-help">Hands-free works with the app open and the screen on, also through a car's Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported. Tap to talk: tap the mic, speak, tap again to send (or hold it while you speak and let go).</p>
+      <div id="cp-copy-row" class="cd-row"><button type="button" id="cp-copy" class="cd-copy">Copy call details</button><span id="cp-copy-status" class="cd-status" role="status" aria-live="polite"></span><textarea id="cp-copy-text" class="cd-text" readonly hidden rows="6" aria-label="Call details"></textarea></div>
     </div>
     <div id="composer">
       <div id="team-offer-slot" class="team-offer-slot" hidden></div>

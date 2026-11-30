@@ -19602,6 +19602,62 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         default: return { state: cur, action: 'ignore' };
       }
     }
+    // The call log ("Copy call details"): a ring of the last events of ONE call, timings and states only. add(kind, fields) keeps a kind only when it is a short
+    // token and a field only when its value is a finite number, a boolean or a short token string (states, reasons, rule names, engine names, codes); any other string
+    // (a sentence, a space, over 40 characters, an address) becomes "(text removed)", nested values are dropped, at most 12 fields. So no words of a call can get in,
+    // whatever a caller passes. text(meta) is what the person copies: the sentence below, the device lines, then one line per event "+12.3s kind key=value".
+    const VOICE_LOG_KIND_RE = /^[a-z][a-z0-9_.-]{0,39}$/, VOICE_LOG_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,29}$/, VOICE_LOG_TOKEN_RE = /^[A-Za-z0-9_.:\/-]{1,40}$/;
+    const VOICE_LOG_FIRST_LINE = 'My Maestro call details. Timings and states only: no recording, no words of the call, no keys.';
+    const VOICE_LOG_REMOVED = '(text removed)';
+    function voiceCallLogCreate(o) {
+      const opts = o && typeof o === 'object' ? o : {};
+      const clock = typeof opts.now === 'function' ? opts.now : () => Date.now();
+      const maxN = Number(opts.max);
+      const max = Number.isFinite(maxN) && maxN >= 1 ? Math.floor(maxN) : 400;
+      const stamp = () => { try { const n = Number(clock()); return Number.isFinite(n) ? n : 0; } catch { return 0; } };
+      const t0 = stamp();
+      let events = [], dropped = 0;
+      const clean = (v) => {
+        if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null;
+        if (typeof v === 'boolean') return v;
+        if (typeof v === 'string') return VOICE_LOG_TOKEN_RE.test(v) && !v.includes('://') ? v : VOICE_LOG_REMOVED;
+        return null;   // nested objects, arrays, functions, null, undefined: dropped
+      };
+      function add(kind, fields) {
+        if (typeof kind !== 'string' || !VOICE_LOG_KIND_RE.test(kind)) return false;
+        const kept = [];
+        try {
+          if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+            for (const k of Object.keys(fields)) {
+              if (kept.length >= 12) break;
+              if (!VOICE_LOG_KEY_RE.test(k)) continue;
+              let v; try { v = fields[k]; } catch { continue; }
+              const c = clean(v);
+              if (c !== null) kept.push([k, c]);
+            }
+          }
+        } catch { /* a hostile object: its fields are dropped */ }
+        const sec = Math.max(0, Math.round((stamp() - t0) / 100) / 10);
+        events.push({ t: sec, kind, fields: kept });
+        if (events.length > max) { const over = events.length - max; events = events.slice(over); dropped += over; }
+        return true;
+      }
+      const oneLine = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, n);
+      function text(meta) {
+        const m = meta && typeof meta === 'object' ? meta : {};
+        const lines = [VOICE_LOG_FIRST_LINE];
+        lines.push('device: ' + (oneLine(m.userAgent, 200) || 'unknown'));
+        lines.push('mode: ' + (m.standalone ? 'home-screen app' : 'browser tab'));
+        lines.push('app version: ' + (oneLine(m.version, 60) || 'unknown') + (m.versionSource ? ' (' + oneLine(m.versionSource, 60) + ')' : ''));
+        lines.push('speech-to-text: ' + (oneLine(m.stt, 60) || 'unknown'));
+        lines.push('text-to-speech: ' + (oneLine(m.tts, 60) || 'unknown'));
+        lines.push('origin: ' + (oneLine(m.origin, 100) || 'unknown'));
+        lines.push('events: ' + events.length + (dropped ? ' (the ' + dropped + ' earliest dropped)' : ''));
+        for (const e of events) lines.push('+' + e.t.toFixed(1) + 's ' + e.kind + e.fields.map(f => ' ' + f[0] + '=' + String(f[1])).join(''));
+        return lines.join('\n');
+      }
+      return { add, text, events: () => events.map(e => ({ t: e.t, kind: e.kind, fields: Object.fromEntries(e.fields) })), dropped: () => dropped };
+    }
     function voiceCreateCall(deps) {
       const d = deps || {};
       const ui = Object.assign({ state() {}, heard() {}, held() {}, toast() {}, summary() {}, level() {}, activity() {}, reply() {}, mic() {}, micLost() {} }, d.ui);   // ui.mic(info): the open microphone; ui.micLost(bool): it was lost / is back; ui.thinkingPulse(event) is optional; ui.reply(kind): 'start' | 'end' | 'drop' | 'resume' (a reply's boundaries, for the display's reaction)
@@ -19612,6 +19668,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       let pressing = false, pressShown = false;   // pressing: a press is requested; pressShown: ui.press(true) was said (the press was admitted: the detector reported its start)
       const now = () => d.now();
       const quiet = (fn) => { try { return fn(); } catch { return undefined; } };
+      const log = (kind, fields) => { if (typeof d.log === 'function') quiet(() => d.log(kind, fields)); };   // the call log (voiceCallLogCreate): a no-op when the page gives none
+      const playingNow = () => speaking || !!current || queue.length > 0;
+      let segPlay = false;   // the piece of speech now under way began while a reply was playing (or in its echo hold)
       let state = '', mode = 'announce', ended = false, started = false, endPromise = null;
       let personSpeaking = false, speechEndAt = null, awaitingReply = false, cutSkip = false;
       let lastText = '', spokenCount = 0, noteSpoken = false, doneSeen = false, lastStatusAt = null;
@@ -19795,11 +19854,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function clearQuiet() { if (quietTimer !== null) { quiet(() => d.clearTimer(quietTimer)); quietTimer = null; } }
       function enterStandby() {
         if (ended) return;
+        if (!standby) log('standby', { on: true });
         standby = true; clearQuiet(); stopThinking();
         if (heardShown) { heardShown = false; quiet(() => ui.heard('')); }   // the last message does not stay on screen while waiting
         if (!speaking) setState('standby');
       }
-      function leaveStandby() { standby = false; clearQuiet(); settle(); }
+      function leaveStandby() { if (standby) log('standby', { on: false }); standby = false; clearQuiet(); settle(); }
       // The soft chime (deps.chime, the page's own short tone): the wake phrase heard, and the cue of something that came in for the person.
       function playChime() {
         quiet(() => d.chime && d.chime());
@@ -19810,7 +19870,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function setState(name) {
         const phrase = name === 'standby' ? wakePhrase() : '';
         if (name === state && phrase === statePhrase) return;   // (the phrase of a standby can change with the setting)
-        state = name; statePhrase = phrase; quiet(() => ui.state(name, phrase));
+        state = name; statePhrase = phrase; log('state', { to: name }); quiet(() => ui.state(name, phrase));
       }
       function armQuiet() {
         const w = wake();
@@ -19850,14 +19910,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       // The pre-roll: d.prime() is waited for, VOICE_PRIME_MAX_MS at most (a prime that never answers does not hold the call).
       async function primeOutput() {
-        let timer = null;
+        let timer = null, capped = false;
         await Promise.race([
           // no d.prime (the desktop page): a keep-alive route (Bluetooth, car) still gets the old fixed wait, now before the first line itself
           typeof d.prime === 'function'
             ? new Promise((resolve) => { let p; try { p = d.prime(); } catch { p = null; } Promise.resolve(p).then(resolve, resolve); })
             : new Promise((resolve) => { d.setTimer(resolve, VOICE_CALL_LEAD_IN_MS); }),
-          new Promise((resolve) => { timer = d.setTimer(resolve, VOICE_PRIME_MAX_MS); }),
+          new Promise((resolve) => { timer = d.setTimer(() => { timer = null; capped = true; resolve(); }, VOICE_PRIME_MAX_MS); }),
         ]);
+        if (capped) log('timeout', { what: 'prime' });
         if (timer !== null) quiet(() => d.clearTimer(timer));
       }
       // With d.prime: the first line of the call, after a reconnect (primeDue) and after VOICE_PRIME_IDLE_MS idle. Without it (the desktop page) the
@@ -19920,6 +19981,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             confirmTimer = d.setTimer(() => {
               confirmTimer = null;
               if (ended || my !== gen || current !== line || line.heard || !audible) return;
+              log('timeout', { what: 'line-confirm' });
               audible = false; setState('thinking');
             }, VOICE_LINE_CONFIRM_MS);
           }
@@ -19991,6 +20053,22 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         replyEnded = true;
         quiet(() => ui.reply('end'));
       }
+      // The call log's record of the "details are in the chat" decision for a reply (once, when it is complete): how many sentences are read, how many are
+      // held back for the chat, which rule decided, and whether a note about the rest is spoken. Counts and a token only, never the words.
+      function logReplyRead(r) {
+        if (typeof d.log !== 'function') return;
+        quiet(() => {
+          const text = withToolBreak(lastText);
+          const all = voiceReplySentences(text, true, readWords(), true).sentences.length, read = r.sentences.length;
+          // held = what stays in the chat: the sentences not read, and with a note at least the detail lines after the lead (a table's rows, a list's items, a code block's lines)
+          const sp = voiceSpokenLead(text, true), restLines = sp.cut ? text.replace(/\r\n?/g, '\n').slice(sp.lead.length).split('\n').filter(l => l.trim()).length : 0;
+          let rule;
+          if (readFull) rule = 'read-full';
+          else if (r.note) rule = 'note.' + (r.note === VOICE_NOTE_LIST.trim() ? 'list' : r.note === VOICE_NOTE_TABLE.trim() ? 'table' : r.note === VOICE_NOTE_CODE.trim() ? 'code' : 'details');
+          else rule = sp.cut ? 'short-rest' : 'whole-reply';
+          log('reply.read', { sentences: read, held: r.note ? Math.max(1, all - read, restLines) : Math.max(0, all - read), rule, note: !!r.note, cut: cutSkip });
+        });
+      }
       // Reply text so far (markdown) and whether the turn is over: speaks the complete sentences that are new.
       function onReplyText(full, done) {
         if (ended) return;
@@ -20008,6 +20086,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           else { for (const s of r.sentences.slice(spokenCount)) enqueue(s, 'reply'); spokenCount = r.sentences.length; }
         }
         if (done) {
+          if (!doneSeen) logReplyRead(r);
           if (recorder && !replyRecorded && lastText.trim()) { replyRecorded = true; quiet(() => d.recordReplyText(lastText)); }
           if (!cutSkip && r.note && !noteSpoken) enqueue(readOffer ? r.note : voicePlainNote(r.note), 'reply', null, null, false, true);
           noteSpoken = true; awaitingReply = false; doneSeen = true; toolBreakText = null;
@@ -20059,7 +20138,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (ended || !ask) return;
         const options = Array.from(ask.options || []).map(o => (typeof o === 'string' ? o : (o && (o.label || o.value || o.text)) || '')).filter(Boolean);
         pendingAsk = { id: ask.request_id, options, free: !options.length || ask.allow_free_text === true || ask.allow_other === true, reasked: false, tapped: false };
-        if (standby && wake() && wake().local === true) { standby = false; clearQuiet(); }   // the agent asks: the answer is listened for without the phrase (talk from before the question is still dropped)
+        if (standby && wake() && wake().local === true) { log('standby', { on: false }); standby = false; clearQuiet(); }   // the agent asks: the answer is listened for without the phrase (talk from before the question is still dropped)
         enqueue(String(ask.question || '') + (options.length ? ' Options: ' + voiceJoinOr(options) + '.' : ''), 'ask');
       }
       function onAskDone(id) { if (pendingAsk && (id == null || pendingAsk.id === id)) pendingAsk = null; }
@@ -20167,6 +20246,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // says the microphone is lost, never "Listening" while nothing is heard.
       async function fireWatch(reason) {
         const id = pieceId;
+        log('timeout', { what: reason === 'frames' ? 'mic-frames' : press ? 'press-max' : 'piece-max' });
         quiet(() => ui.toast(reason === 'frames' ? VOICE_FRAMES_LOST_LINE : press ? VOICE_PRESS_LONG_LINE : VOICE_PIECE_LONG_LINE));
         // Tap to talk: the press ends here, as if the person let go (the piece is cut and sent at once by Mute's path); the microphone is opened again after lost frames.
         if (press) {
@@ -20212,7 +20292,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         capWake = { sb: standby, seq: wakeSeq };
         speechAnn = heardAnnouncement();
         segLinkGen = linkLost ? -1 : linkGen;
-        segEcho = echoAtBegin();
+        segEcho = echoAtBegin(); segPlay = segEcho !== null || playingNow();
         clearBegin();
         segmentStarting();
         recBegin();
@@ -20221,7 +20301,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       // Real speech began (the VAD adapter calls this from onSpeechRealStart, so a cough or a click does not cut the reading).
       function onSpeechStart() {
-        if (ended || muted) return;
+        if (ended) return;
+        const wasPlaying = playingNow();
+        if (muted) { if (wasPlaying) log('barge.ignored', { reason: 'muted' }); return; }
+        if (wasPlaying) { segPlay = true; log('speech.start', { playing: true, standby }); if (standby) log('barge.ignored', { reason: 'standby' }); }
         showPress();
         sinceUnmute = true;
         clearBegin();
@@ -20240,6 +20323,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           const cutReply = cancelSpeaking(true);
           const setSkip = cutReply && awaitingReply && !cutSkip;
           if (setSkip) cutSkip = true;
+          if (cutReply) log('barge.cut', { reply: true, note: noteCut });
           if (cutReply) cutRec = { mark: Math.max(0, spokenCount - n), setSkip, noteCut };   // a cut of mic lines only keeps an earlier reply cut to resume
         }
         if (!standby) setState('hearing');   // in standby the person is not addressed until the phrase
@@ -20263,6 +20347,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function dropSpeech() {
         clearBegin(); disarmWatch(); pieceId++; segmentDropped(); recDrop();
         personSpeaking = false; speechAnn = null; capWake = null; segEcho = null;
+        if (segPlay) { segPlay = false; log('barge.ignored', { reason: 'misfire' }); }
         quiet(() => ui.reply('resume'));
         const rec = cutRec; cutRec = null;
         if (rec) {
@@ -20285,7 +20370,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function onSpeechEnd(audio) {
         // Muted: nothing is heard, except the piece Mute ended at the tap (muteEnd), which is sent. Just unmuted: an end with no speech begun since is a stray fragment.
         const atMute = muteEnd === pieceId;
-        if (ended || (!atMute && (muted || !sinceUnmute))) return Promise.resolve();
+        if (ended || (!atMute && (muted || !sinceUnmute))) { if (!ended && playingNow()) log('barge.ignored', { reason: muted ? 'muted' : 'stray-end' }); return Promise.resolve(); }
         if (atMute) muteEnd = -1;
         clearBegin(); disarmWatch(); pieceId++;
         // The recorded audio of this speech (null when it was not recorded: standby, paused, no recorder): its transcript is saved below.
@@ -20294,6 +20379,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         personSpeaking = false; speechEndAt = now();
         // The reply this piece cut (if any) and the text spoken while it began: an echo of the reply, or a transcript with no words, reads the reply on (resumeCut).
         const cut = cutRec, cutTurn = turnAt, echoText = segEcho; cutRec = null; segEcho = null;
+        const wasPlay = segPlay || echoText !== null || !!cut; segPlay = false;
+        if (wasPlay) log('speech.end', { playing: playingNow(), ms: pieceStartAt ? Math.max(0, now() - pieceStartAt) : 0 });
         // sb and seq: was this said in standby (when it began, or now), and how many wakes had there been. Said in standby, it needs the phrase unless a wake came
         // in between (the phrase said alone, then this): so neither a switch-off nor a lost recognizer check can release it.
         const cap = capWake || { sb: standby, seq: wakeSeq }; capWake = null;
@@ -20342,14 +20429,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             // A real stretch of sound (1 s or more) that the recognizer answered with no words at all: say so, nothing is spoken. A filler ('um'), a failed
             // recognizer (it has its own line), standby, and text carried from an earlier piece stay as they were.
             if (!t && !failed && !dropLong && !echoed && !emptyOver && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
-            if (!t && (nonSpeech || echoed || emptyOver)) { resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
-            if (!t) return;
+            if (!t && (nonSpeech || echoed || emptyOver)) { if (wasPlay) log('barge.echo', { reason: echoed ? 'text-match' : nonSpeech ? 'non-speech' : 'empty-cut', resumed: !!cut }); resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
+            if (!t) { if (wasPlay && !mustMatch()) log(failed ? 'barge.ignored' : 'barge.short', failed ? { reason: 'stt-failed' } : { chars: raw.length }); return; }
+            if (wasPlay && !mustMatch()) log('barge.accepted', { chars: t.length });
             if (mustMatch()) {   // only the wake phrase is listened for: anything else is dropped (not shown, not sent, nothing kept)
               const w = wake();
               if (!(w && w.local === true)) return;   // switched off, or the check failed, while this was waiting: what was said in standby stays dropped
               const m = voiceWakeMatch(t, w.phrase);
               if (!m.match) return;
-              standby = false; wakeSeq++;
+              log('standby', { on: false }); standby = false; wakeSeq++;
               playChime();
               if (!m.rest) { settle(); return; }   // the next utterance is the message
               t = m.rest;
@@ -20571,26 +20659,36 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // The microphone (from the VAD adapter): onMicInfo shows which one is open; onMicChange says a reopen after the microphone ended or
       // changed (Bluetooth connected or dropped, a car started) worked or failed. A lost microphone does not end the call: the heartbeat, held
       // items and the reading of replies go on, and a tap (retryMic) tries again. Nothing is retried on its own.
-      function onMicInfo(info) { if (!ended) quiet(() => ui.mic(info)); }
+      let micOpened = false;
+      function onMicInfo(info) {
+        if (ended) return;
+        const i = info && typeof info === 'object' ? info : {};
+        log(micOpened ? 'mic.reopen' : 'mic.open', { echoCancellation: i.echoCancellation, noiseSuppression: i.noiseSuppression, autoGainControl: i.autoGainControl, sampleRate: i.sampleRate, channelCount: i.channelCount, fallback: i.fallback === true, bluetooth: i.bluetooth === true });
+        micOpened = true;
+        quiet(() => ui.mic(info));
+      }
       function onMicChange(ev) {
         if (ended || !ev) return;
         if (ev.ok === false) {
           if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
+          log('mic.lost', { reason: typeof ev.reason === 'string' ? ev.reason : 'unknown' });
           micLost = true; quiet(() => ui.micLost(true));
           if (press && pressing) talk(false);   // Tap to talk: a press with no microphone hears nothing; it ends (what was heard is sent) and the button is let go
           enqueue(VOICE_MIC_LOST_LINE, 'mic');
           return;
         }
         if (micLost) {
+          log('mic.back', { reason: typeof ev.reason === 'string' ? ev.reason : 'unknown' });
           micLost = false; quiet(() => ui.micLost(false));
           queue = queue.filter(q => !(q.kind === 'mic' && q.text === VOICE_MIC_LOST_LINE));   // a lost line still waiting is no longer true
           enqueue('The microphone is back.', 'mic'); return;
         }
-        if (ev.changed) enqueue('I\'ve switched microphones.', 'mic');
+        if (ev.changed) { log('mic.changed', { reason: typeof ev.reason === 'string' ? ev.reason : 'unknown' }); enqueue('I\'ve switched microphones.', 'mic'); }
       }
       // Tries to open the microphone again (the answer arrives through onMicChange); the promise says whether it worked.
       function retryMic() {
         if (ended || typeof vad.reopen !== 'function') return Promise.resolve(false);
+        log('mic.retry', {});
         try { return Promise.resolve(vad.reopen()).then((r) => !!r, () => false); } catch { return Promise.resolve(false); }
       }
 
@@ -20603,7 +20701,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function setMuted(on) {
         const want = !!on;
         if (ended || want === muted) return muted;
-        muted = want;
+        muted = want; log('mute', { on: want });
         quiet(() => { if (typeof vad.setMuted === 'function') vad.setMuted(want); });
         if (want) {
           sinceUnmute = false; disarmWatch(); muteSeq++;
@@ -20712,6 +20810,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         hbTimer = pumpTimer = quietTimer = chimeTimer = null; pendingAnnounce = null; pendingAsk = null; announceQueue = []; clearBegin(); disarmWatch(); clearStill(); stopThinking();
         for (const s of [lastSeg, curCand]) if (s) { if (s.hold) s.hold.resolve(null); if (s.onJoin) { const f = s.onJoin; s.onJoin = null; quiet(f); } }   // a held or waiting transcript is let go with the call
         if (muted) { muted = false; quiet(() => { if (typeof vad.setMuted === 'function') vad.setMuted(false); }); }
+        log('mic.close', {});
         quiet(() => vad.stop()); cancelSpeaking(); setState('ended');
         if (recorder) { recOn = false; quiet(() => recorder.stop()); }
         if (keepAliveOn) { keepAliveOn = false; quiet(() => d.keepAlive.stop()); }
@@ -21292,7 +21391,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         try { s = (tr && typeof tr.getSettings === 'function' && tr.getSettings()) || {}; } catch { s = {}; }
         const label = tr && typeof tr.label === 'string' ? tr.label : '', deviceId = typeof s.deviceId === 'string' ? s.deviceId : '';
         return { label, sampleRate: Number.isFinite(s.sampleRate) ? s.sampleRate : (st.ctx ? st.ctx.sampleRate : undefined),
-          channelCount: s.channelCount, echoCancellation: s.echoCancellation, fallback: !!fallback,
+          channelCount: s.channelCount, echoCancellation: s.echoCancellation, fallback: !!fallback, ...(s.noiseSuppression !== undefined ? { noiseSuppression: s.noiseSuppression } : {}), ...(s.autoGainControl !== undefined ? { autoGainControl: s.autoGainControl } : {}),
           deviceId, bluetooth: voiceIsBluetoothLabel(label) || viaBt === true || (!!deviceId && deviceId === st.btId) };
       }
       // The microphone the person chose (useMic, else opts.micChoice), or null for automatic.

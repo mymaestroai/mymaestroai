@@ -349,8 +349,8 @@ test('page hidden: iOS releases at once (round 2: Android may keep the call); th
 });
 
 test('switching agent or leaving the chat view hangs up', () => {
-  assert.match(sliceBetween('function show(name)', 'function hashFor'), /if \(name !== 'chat' && typeof voiceCall !== 'undefined' && voiceCall\) voiceCallHangUp\(\);/);
-  assert.match(sliceBetween('async function openChat(name)', "localStorage.setItem('hub-mobile-last'"), /if \(!same && voiceCall\) voiceCallHangUp\(\);/);
+  assert.match(sliceBetween('function show(name)', 'function hashFor'), /if \(name !== 'chat' && typeof voiceCall !== 'undefined' && voiceCall\) voiceCallHangUp\('chat\.left'\);/);
+  assert.match(sliceBetween('async function openChat(name)', "localStorage.setItem('hub-mobile-last'"), /if \(!same && voiceCall\) voiceCallHangUp\('chat\.switch'\);/);
 });
 
 test('Voice sheet: Talk mode, Interrupt sensitivity (live), Room check; the old hint is gone', () => {

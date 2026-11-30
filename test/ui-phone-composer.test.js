@@ -115,7 +115,7 @@ test('(c) compact rules hide exactly the listed parts, keep .cp-top, and never a
   for (const s of sels) assert.ok(s.startsWith(':not(.ucd-section) > #call-panel.compact '), s);
   assert.deepEqual(sels.map((s) => s.replace(':not(.ucd-section) > ', '')).sort(), [
     '#call-panel.compact #cp-activity', '#call-panel.compact #cp-heard', '#call-panel.compact .cp-dnd', '#call-panel.compact .cp-disp',
-    '#call-panel.compact .cp-actions', '#call-panel.compact #cp-help', '#call-panel.compact #cp-mic:not(.cp-mic-lost)',
+    '#call-panel.compact .cp-actions', '#call-panel.compact #cp-help', '#call-panel.compact #cp-copy-row', '#call-panel.compact #cp-mic:not(.cp-mic-lost)',
   ].sort());
   assert.ok(!/cp-top|cp-held|cp-retry-mic|cp-state|cp-meter/.test(rules));
   assert.equal((rules.match(/display: none/g) || []).length, 2);

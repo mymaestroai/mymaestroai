@@ -27,6 +27,7 @@ const ALLOWED = [
   /!== 'hub'/g, /\['hub', /g,                          // the sender name 'hub' the server sends (data)
   /\[Scheduled task — started by the hub scheduler/g,  // markers that match the text written for the agent
   /\[Resumed after compression, from the hub\]/g,
+  /'hub\.ended'/g,                                    // a diagnostic token in the call log (Copy call details), never shown as a sentence
   /\[Delivery turn started by the hub/g,
   /\bhub(?=\s*[:,}]|\s*=)/g,                           // object keys / shorthand ({ hub: true })
   /[.\w]hub\b/g, /\bhub[A-Z]\w*/g, /\bHub[A-Z]\w*/g,   // identifiers: o.hub, hubMe, HubLooks
