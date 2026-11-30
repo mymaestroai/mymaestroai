@@ -160,3 +160,18 @@ test('admin two-factor optional: the totp warning becomes an info item; required
     assert.strictEqual(byId(r, 'admin-2fa-optional'), undefined);
   }
 });
+
+test('an agent kept to itself counts as boxed even when it says sandbox off (the same rule as lib/sandbox mode()); the admin default counts too', async () => {
+  const base = {
+    platform: 'linux', hasUsers: () => true, listUsers: () => [{ login: 'a', role: 'admin', totpEnabled: true }],
+    hasSdkCredentials: () => true, sandboxStatus: async () => ({ docker: false, imageReady: false }),
+    fetchStatus: async () => ({ renderer: true, pdftotext: true }), searchChain: () => ['brave', 'duckduckgo'], supervisor: () => 'systemd',
+  };
+  const kept = await createReadiness({ ...base, agents: async () => [{ name: 'k', model: 'openai/gpt-5.6', sandbox: 'off', isolated: true }] }).check();
+  assert.strictEqual(byId(kept, 'docker').level, 'critical', 'Docker missing matters: the kept agent needs its box');
+  assert.match(byId(kept, 'docker').title, /1 agent needs a sandbox/);
+  const plain = await createReadiness({ ...base, agents: async () => [{ name: 'p', model: 'openai/gpt-5.6', sandbox: 'off' }] }).check();
+  assert.strictEqual(byId(plain, 'docker').level, 'info', 'an ordinary agent outside a box: Docker is not needed yet');
+  const adminDefault = await createReadiness({ ...base, getSetting: (k) => (k === 'sandboxDefaults' ? { admin: 'container' } : undefined), agents: async () => [{ name: 'p', model: 'openai/gpt-5.6' }] }).check();
+  assert.strictEqual(byId(adminDefault, 'docker').level, 'critical', 'an admin-side agent boxed by the default needs Docker too');
+});

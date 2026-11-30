@@ -249,3 +249,62 @@ test('no agent flagged lead: an admin-side primary agent is a lead by the fallba
   assert.equal(agentOf('hazel').isolated, undefined);
   reset();
 });
+
+test('an agent with wallet access is never kept to itself: refused before any card (one or a list) and by the setter', async () => {
+  reset();
+  agentsLib.getAgentsSync(true);   // the list as written (a write straight to the file does not clear the short cache)
+  const SETTINGS_FILE = path.join(inst.data, 'settings.json');
+  const before = fs.existsSync(SETTINGS_FILE) ? fs.readFileSync(SETTINGS_FILE, 'utf8') : null;
+  const cur = before ? JSON.parse(before) : {};
+  fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...cur, walletAgents: ['torque'] }, null, 2));
+  try {
+    assert.equal(agentsLib.isWalletAgent('torque'), true);
+    assert.equal(agentsLib.isWalletAgent('hazel'), false);
+    const one = await run({ action: 'set', setting: ID, agent: 'torque', value: true, reason: 'try' });
+    assert.equal(one.cards.length, 0, 'no card');
+    assert.match(one.out, /Torque has wallet access, so it can't be kept to itself\. Remove it from the wallet agents first\./);
+    const many = await run({ action: 'set', setting: ID, agents: ['hazel', 'torque'], value: true, reason: 'try' });
+    assert.equal(many.cards.length, 0, 'no card');
+    assert.match(many.out, /Torque has wallet access/);
+    assert.match(many.out, /Nothing was changed for any of the agents you named/);
+    assert.equal(agentOf('hazel').isolated, undefined);
+    const r = await agentsLib.updateAgentField('torque', { isolated: true });
+    assert.equal(r.success, false);
+    assert.match(r.error, /Torque has wallet access, so it can't be kept to itself/);
+    assert.equal(agentOf('torque').isolated, undefined);
+    // turning it off is never refused, and an agent without wallet access is still kept to itself
+    assert.ok((await agentsLib.updateAgentField('torque', { isolated: false })).success !== false);
+    assert.ok((await agentsLib.updateAgentField('hazel', { isolated: true })).success !== false);
+    assert.equal(agentOf('hazel').isolated, true);
+  } finally {
+    if (before === null) fs.writeFileSync(SETTINGS_FILE, '{}'); else fs.writeFileSync(SETTINGS_FILE, before);
+    reset();
+  }
+});
+
+test('boxNetwork: "none" can be set and is carried on the agent record; empty or "bridge" clears it; anything else is refused; admin only', async () => {
+  reset();
+  agentsLib.getAgentsSync(true);
+  assert.ok(agentsLib.AGENT_PATCH_FIELDS.includes('boxNetwork'));
+  let r = await agentsLib.updateAgentField('hazel', { boxNetwork: 'none' });
+  assert.ok(r.success !== false, JSON.stringify(r));
+  assert.equal(agentOf('hazel').boxNetwork, 'none');
+  assert.equal((await agentsLib.getAgents()).find((a) => a.name === 'hazel').boxNetwork, 'none', 'the normalized record carries it (lib/sandbox netFor reads it)');
+  assert.equal(agentsLib.getAgentsSync().find((a) => a.name === 'hazel').boxNetwork, 'none');
+  r = await agentsLib.updateAgentField('hazel', { boxNetwork: 'host' });
+  assert.equal(r.success, false, 'only none or the usual');
+  assert.equal(agentOf('hazel').boxNetwork, 'none', 'a refused value changes nothing');
+  await agentsLib.updateAgentField('hazel', { boxNetwork: '' });
+  assert.equal('boxNetwork' in agentOf('hazel'), false);
+  assert.equal(agentsLib.getAgentsSync().find((a) => a.name === 'hazel').boxNetwork, undefined);
+  await agentsLib.updateAgentField('hazel', { boxNetwork: 'none' });
+  await agentsLib.updateAgentField('hazel', { boxNetwork: 'bridge' });
+  assert.equal('boxNetwork' in agentOf('hazel'), false);
+  const adm = { id: 'a1', role: 'admin' };
+  assert.equal(apply.agentFieldAllowed({ boxNetwork: 'none' }, { user: adm, isAdmin: true }).ok, true);
+  assert.equal(apply.agentFieldAllowed({ boxNetwork: '' }, { service: true, user: adm, isAdmin: true }).ok, false, 'an agent\'s own tools');
+  assert.equal(apply.agentFieldAllowed({ boxNetwork: '' }, { service: true, leadConfirmed: apply.leadConfirmed() }).ok, false, 'not through the lead\'s card either');
+  assert.equal(apply.agentFieldAllowed({ boxNetwork: '' }, { token: true, user: adm, isAdmin: true }).ok, false);
+  assert.equal(apply.agentFieldAllowed({ boxNetwork: '' }, { user: { id: 'm1', role: 'member' }, isAdmin: false }).ok, false);
+  reset();
+});

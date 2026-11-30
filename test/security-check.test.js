@@ -455,3 +455,16 @@ test('owner-facing words: "the account your Maestro runs as" and "your Maestro",
     for (const k of ['title', 'detail', 'fix']) assert.doesNotMatch(String(i[k] || ''), old, `${i.id}.${k}: ${i[k]}`);
   }
 });
+
+test('host agents: an agent kept to itself is in a box whatever its own sandbox says (lib/sandbox mode()), so it is not listed as on this machine', async () => {
+  const agents = async () => [
+    { name: 'maestro', lead: true, model: 'claude-sdk/claude-x' },
+    { name: 'kept', model: 'openai/gpt-x', sandbox: 'off', isolated: true },
+    { name: 'plain', model: 'openai/gpt-x', sandbox: 'off' },
+  ];
+  const r = await sc.createSecurityCheck({ ...BAD, agents }).check();
+  const item = r.items.find(i => i.id === 'host-agents');
+  assert.ok(item, 'the host-agents item');
+  assert.match(item.detail, /\bplain\b/);
+  assert.doesNotMatch(item.detail, /\bkept\b/);
+});
