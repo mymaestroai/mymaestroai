@@ -825,6 +825,6 @@ test('the tool text, the zod shape, the hub map line and the docs paragraph say 
   const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'HUB-MAP.md'), 'utf8');
   assert.match(doc, /`fetch` downloads model files/); assert.match(doc, /`remove_file`/);
   const recs = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'templates', 'settings-records.json'), 'utf8')).records;
-  for (const id of ['OPT-1106', 'OPT-1107']) { const r = recs.find((x) => x.id === id); assert.ok(r, id); assert.equal(r.who, 'admin'); assert.equal(r.lead, 'screen'); }
+  for (const id of ['OPT-1107', 'OPT-1108']) { const r = recs.find((x) => x.id === id); assert.ok(r, id); assert.equal(r.who, 'admin'); assert.equal(r.lead, 'screen'); }
   assert.deepEqual(execFileSync(process.execPath, ['-e', 'console.log(1)'], { encoding: 'utf8', env: {} }).trim(), '1');
 });
