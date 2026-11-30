@@ -200,6 +200,39 @@ test('Grep (Node fallback): files_with_matches, content with context, count, -i,
   assert.strictEqual(r.text, `${path.join(d, 'src', 'b.js')}:function beta() {}\n${path.join(d, 'src', 'b.js')}:beta();`);
 });
 
+test('Grep (Node fallback): searches text files up to 16 MiB and names files it skips for size', async () => {
+  const d = dir(); const t = tools(d);
+  // A 3 MiB text file (just over the old 2 MiB cutoff): a match inside it is found.
+  const big = path.join(d, 'big.js');
+  fs.writeFileSync(big, `const NEEDLE_3MB = 1;\n` + 'x'.repeat(3 * 1024 * 1024));
+  assert.strictEqual((await t.call('Grep', { pattern: 'NEEDLE_3MB', output_mode: 'files_with_matches', path: d })).text, big);
+  // A 17 MiB text file: over the new limit, so it is not searched but the result says so, naming the file and its size.
+  const huge = path.join(d, 'huge.js');
+  fs.writeFileSync(huge, `const NEEDLE_17MB = 1;\n` + 'y'.repeat(17 * 1024 * 1024 - 28));
+  const r = await t.call('Grep', { pattern: 'NEEDLE_17MB', output_mode: 'files_with_matches', path: d });
+  assert.ok(!r.text.includes(huge + '\nNEEDLE') && !r.text.includes('NEEDLE_17MB = 1'), 'the huge file must not be searched');
+  assert.match(r.text, /skipped .*huge\.js: 17\.0 MiB/, 'the skip line names the file and its size');
+  assert.match(r.text, /not searched/, 'the skip line says the search was not complete');
+  // With no other matches the skip line is the only result.
+  assert.strictEqual((await t.call('Grep', { pattern: 'NEEDLE_17MB', path: huge })).text, `skipped ${huge}: 17.0 MiB (over 16 MiB limit, not searched)`);
+});
+
+test('Grep (Node fallback): folders too deep and a stopped multiline search are said first, never silently dropped', async () => {
+  const d = dir(); const t = tools(d);
+  let deep = d;
+  for (let i = 0; i < 28; i++) deep = path.join(deep, `l${i}`);
+  fs.mkdirSync(deep, { recursive: true });
+  fs.writeFileSync(path.join(deep, 'deep.txt'), 'DEEPNEEDLE\n');
+  const r = await t.call('Grep', { pattern: 'DEEPNEEDLE', output_mode: 'files_with_matches', path: d });
+  assert.match(r.text.split('\n')[0], /^skipped 1 folder more than 25 levels deep \(not searched\)$/);
+  const many = path.join(d, 'many.txt');
+  fs.writeFileSync(many, 'hit\n'.repeat(5001));
+  const m = await t.call('Grep', { pattern: 'hit', multiline: true, output_mode: 'content', path: many, head_limit: 2 });
+  assert.match(m.text.split('\n')[0], /^stopped at 5000 matching lines/);
+  const ok = await t.call('Grep', { pattern: 'hit', output_mode: 'count', path: many });
+  assert.strictEqual(ok.text, `${many}:5001`, 'no note when nothing was left out');
+});
+
 test('Grep (ripgrep) gives the same answers when rg is present', { skip: !has('rg') ? 'rg not installed' : false }, async () => {
   const d = dir(); const t = tools(d, { rg: true });
   assert.deepStrictEqual((await t.call('Grep', { pattern: 'beta' })).text.split('\n').sort(), [path.join(d, 'a.txt'), path.join(d, 'src', 'b.js'), path.join(d, 'src', 'deep', 'c.py')]);
