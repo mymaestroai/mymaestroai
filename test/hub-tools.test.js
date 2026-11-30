@@ -237,6 +237,15 @@ test('Grep (ripgrep) gives the same answers when rg is present', { skip: !has('r
   const d = dir(); const t = tools(d, { rg: true });
   assert.deepStrictEqual((await t.call('Grep', { pattern: 'beta' })).text.split('\n').sort(), [path.join(d, 'a.txt'), path.join(d, 'src', 'b.js'), path.join(d, 'src', 'deep', 'c.py')]);
   assert.match((await t.call('Grep', { pattern: 'beta', output_mode: 'count', path: path.join(d, 'src', 'b.js') })).text, /:2$/);
+  // the same text as the Node fallback in every mode, for a folder and for one file (ripgrep alone would drop the path for one file)
+  const node = tools(d);
+  const sorted = (s) => s.split('\n').sort().join('\n');
+  for (const p of [d, path.join(d, 'src', 'b.js')]) {
+    for (const args of [{ output_mode: 'files_with_matches' }, { output_mode: 'count' }, { output_mode: 'content' }, { output_mode: 'content', '-n': true }]) {
+      const q = { pattern: 'beta', path: p, ...args };
+      assert.strictEqual(sorted((await t.call('Grep', q)).text), sorted((await node.call('Grep', q)).text), JSON.stringify(q));
+    }
+  }
 });
 
 test('Bash: runs in the cwd, reports exit codes and stderr, times out, caps output, background goes to the job hook', async () => {
