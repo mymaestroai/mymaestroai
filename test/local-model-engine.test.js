@@ -92,7 +92,17 @@ const server = http.createServer((req, res) => {
   const json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
   if (API.fail) { res.statusCode = API.fail; return res.end('{}'); }
   const p = '/repos/ggml-org/llama.cpp';
-  if (req.url === `${p}/releases/latest`) return json({ tag_name: API.tag, name: API.tag });
+  // as GitHub answers it: the build releases are prereleases, "latest" is a differently named release, and a draft may carry a higher number
+  if (req.url === `${p}/releases?per_page=30`) {
+    const n = Number(String(API.tag).slice(1));
+    return json([
+      { tag_name: 'v1.1.0', name: 'v1.1.0', prerelease: false, draft: false },
+      { tag_name: Number.isFinite(n) ? `b${n + 5}` : 'b99999', name: 'draft', prerelease: true, draft: true },
+      { tag_name: API.tag, name: API.tag, prerelease: true, draft: false },
+      { tag_name: Number.isFinite(n) ? `b${n - 1}` : 'b1', name: 'older', prerelease: true, draft: false },
+    ].filter((r) => /^b\d+$/.test(String(API.tag)) || r.tag_name === API.tag || r.tag_name === 'v1.1.0'));
+  }
+  if (req.url === `${p}/releases/latest`) return json({ tag_name: 'v1.1.0', name: 'v1.1.0' });
   if (req.url === `${p}/git/ref/tags/${API.tag}`) return json({ object: API.annotated ? { type: 'tag', sha: TAGSHA } : { type: 'commit', sha: API.commit } });
   if (req.url === `${p}/git/tags/${TAGSHA}`) return json({ object: { type: 'commit', sha: API.commit } });
   res.statusCode = 404; res.end('{}');
@@ -166,7 +176,7 @@ test('the card: question, rows (running build, newest release and commit, folder
   assert.equal(t.jobs.length, 0);
   assert.equal(fs.existsSync(path.join(env.data, 'engine-update')), false, 'nothing written without Confirm');
   assert.equal(fs.existsSync(path.join(env.root, 'llama.cpp-b12000')), false);
-  assert.deepEqual(API.seen.map((x) => x.url), ['/repos/ggml-org/llama.cpp/releases/latest', '/repos/ggml-org/llama.cpp/git/ref/tags/b12000']);
+  assert.deepEqual(API.seen.map((x) => x.url), ['/repos/ggml-org/llama.cpp/releases?per_page=30', '/repos/ggml-org/llama.cpp/git/ref/tags/b12000']);   // the newest non-draft build tag of the list, never "latest" (a differently named release there)
   assert.ok(API.seen.every((x) => x.ua === 'engine-update/1.0' && x.auth === null), 'unauthenticated, named User-Agent');
   assert.equal(engine.MIN_FREE_BYTES, 4 * 1024 * 1024 * 1024);
 });
@@ -204,7 +214,7 @@ test('refusals before any card: same build running, a newer build running, too l
   r = await call(t, {}); assert.match(r.out, /^Not started: Could not read the newest llama\.cpp release from GitHub: GitHub answered HTTP 500\.$/); assert.equal(r.cards.length, 0);
   API.fail = 429;
   r = await call(t, {}); assert.match(r.out, /too many requests/); API.fail = 0;
-  API.tag = 'v1.2'; r = await call(t, {}); assert.match(r.out, /not a build tag like b1234/); API.tag = 'b12000';
+  API.tag = 'v1.2'; r = await call(t, {}); assert.match(r.out, /none of the newest releases has a build tag like b1234/); API.tag = 'b12000';
   const none = await t.tool.run({ action: 'engine_update' }, { agentName: 'maestro', turn: { origin: { kind: 'user' } }, stillOffered: () => true, ask: async () => 'Confirm' });
   assert.match(none, /reason/);
   fs.mkdirSync(path.join(env.root, 'llama.cpp-b12000'), { recursive: true });
