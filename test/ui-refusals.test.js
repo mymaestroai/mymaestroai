@@ -162,6 +162,14 @@ test('app.js: the agent list, the chat header (and Simple pill) use markHtml; on
   assert.strictEqual((s.match(/uiRefusals\.wire\(document\)/g) || []).length, 1);
 });
 
+test('app.js: the Teams list rows and the quick switcher rows carry the mark too (inline: the rows are themselves pressable)', () => {
+  const s = read('app.js');
+  const teams = s.slice(s.indexOf('<span class="teams-info">'), s.indexOf('<span class="teams-info">') + 400);
+  assert.match(teams, /refusalsMarkHtml\(a, true\)/);
+  const qs = s.slice(s.indexOf("row.appendChild(span('qs-name', shown));"), s.indexOf("row.appendChild(span('qs-name', shown));") + 300);
+  assert.match(qs, /uiRefusals\.markNode\(a, document, \{ inline: true \}\)/);
+});
+
 test('mobile.js: the agent list, the chat header and the Simple pill use markHtml; one wire; repaint after the agent list loads', () => {
   const s = read('mobile.js');
   assert.match(s, /function refusalsMark[\s\S]{0,160}window\.uiRefusals\.markHtml/);

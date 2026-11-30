@@ -10222,7 +10222,7 @@
       return `<div class="teams-line rank-${rank}${deep ? ' deep' : ''}${kids ? ' has-kids' : ''}${spec ? ' is-spec' : ''}"><div class="teams-row rank-${rank}${deep ? ' deep' : ''}${spec ? ' is-spec' : ''}${l2 ? ' has-l2' : ''}" role="button" tabindex="0" data-agent="${name}" data-model="${hubEsc(a.model || '')}" data-depth="${n.depth}"${rowTip}>
         <span class="teams-dot ${dot}" title="${hubEsc(dotTip)}">${hubEsc(st.text)}</span>
         <span class="agent-icon">${hubEsc(a.icon || '🤖')}</span>
-        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>
+        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>
       </div></div>`;
     }
     // One leader (or worker, or deeper node) = ONE block: its row, then only its own people in a wrapper with the connector line.
@@ -29325,6 +29325,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const ic = span('qs-ic', a.icon || '🤖'); ic.setAttribute('aria-hidden', 'true');
         row.appendChild(ic);
         row.appendChild(span('qs-name', shown));
+        try { if (window.uiRefusals && a.refusalsRemoved === true) row.appendChild(window.uiRefusals.markNode(a, document, { inline: true })); } catch { /* the red "!" is optional */ }   // the same red "!" as the agent rows
         // the short name (id) only when what was typed matched the id and not the display name (a letters-in-order match of
         // the display name does not count against the id when the id matches better); a display-name match, or no query, shows the display name alone
         if (typed && qsScore({ name: a.name }, typed) < qsScore({ name: shown }, typed)) row.appendChild(span('qs-id', a.name));
