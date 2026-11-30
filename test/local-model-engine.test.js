@@ -1,0 +1,536 @@
+'use strict';
+// The lead's local_model action engine_update and what is under it (lib/engine-update, lib/local-inflight, the 'localengine' journal store):
+// the card (running build, newest release and commit, folder, disk space, expected time, what happens) and its refusals, the build script
+// (commit check, build, smoke test with every enabled llama.cpp model), the end hook (wait for idle, journaled switch, Undo, old-build
+// cleanup), the strip line. A stand-in HTTP server plays GitHub's API (latest release; lightweight and annotated tags), a fake llama-server
+// (a script that prints a version and serves /health) plays the engine, and a local git repository with tags plays llama.cpp. Nothing here
+// contacts github.com or api.github.com. Runs against a throwaway install copy (test/helpers/isolated-install.js).
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { execFileSync, spawn } = require('node:child_process');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+
+const inst = makeIsolatedInstall('lmengine-', { copy: ['templates/settings-records.json'] });
+const L = (m) => require(path.join(inst.lib, m));
+const lmTool = L('local-model-tool');
+const lmMod = L('local-models');
+const engine = L('engine-update');
+const sj = L('settings-journal');
+const inflight = L('local-inflight');
+const H = L('ui-settings-help.js');
+
+const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'lmengine-work-'));
+process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ } });
+let seq = 0;
+const fresh = (name) => { const d = path.join(tmp, `${name}-${++seq}`); fs.mkdirSync(d, { recursive: true }); return d; };
+const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const ENV = { PATH: process.env.PATH || '/usr/bin:/bin', HOME: tmp };
+
+// ── the fake llama-server: --version prints "version: <N> (abc1234)" (N from the file "version" beside it); otherwise it serves /health
+// on --port (503 for a model whose file name has "stuck" in it) and logs its arguments to args.log beside it ──────────────────────────────
+const FAKE = path.join(tmp, 'fake-llama-server.js');
+fs.writeFileSync(FAKE, `#!${process.execPath}
+const fs = require('fs'), path = require('path'), http = require('http');
+const a = process.argv.slice(2);
+const ver = fs.readFileSync(path.join(__dirname, 'version'), 'utf8').trim();
+if (a.includes('--version')) { process.stderr.write('version: ' + ver + ' (abc1234)\\nbuilt with fake\\n'); process.exit(0); }
+fs.appendFileSync(path.join(__dirname, 'args.log'), a.join(' ') + '\\n');
+const port = Number(a[a.indexOf('--port') + 1]); const model = a[a.indexOf('-m') + 1] || '';
+process.stdout.write('fake llama-server loading ' + model + '\\n');
+http.createServer((q, r) => { if (q.url === '/health') { if (/stuck/.test(model)) { r.statusCode = 503; return r.end('{"error":"loading"}'); } r.statusCode = 200; return r.end('{"status":"ok"}'); } r.statusCode = 404; r.end(); }).listen(port, '127.0.0.1');
+process.on('SIGTERM', () => process.exit(0));
+`, { mode: 0o755 });
+/** A fake llama-server at file (its folder is made) that reports build `number`. */
+function makeFake(file, number) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.copyFileSync(FAKE, file); fs.chmodSync(file, 0o755);
+  fs.writeFileSync(path.join(path.dirname(file), 'version'), String(number));
+}
+/** The stand-in for the page's build: puts the fake llama-server of that version into <dest>/build/bin (or fails). */
+const buildPart = (number, { fail = false, cuda = false } = {}) => (dest) => ({
+  cuda, env: 'true',
+  steps: fail ? ['echo building', 'exit 3'] : [`mkdir -p ${q(dest)}/build/bin`, `cp ${q(FAKE)} ${q(dest)}/build/bin/llama-server`, `chmod 755 ${q(dest)}/build/bin/llama-server`, `printf '%s' ${number} > ${q(dest)}/build/bin/version`, 'echo built'],
+});
+
+// ── a local git repository playing llama.cpp: tag b12000 (lightweight) and b12001 (annotated) ────────────────────────────────────────────────
+const git = (dir, args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', env: ENV }).trim();
+const repoDir = fresh('repo');
+execFileSync('git', ['init', '-q', repoDir], { env: ENV });
+fs.writeFileSync(path.join(repoDir, 'a.txt'), 'one'); git(repoDir, ['add', '.']); git(repoDir, ['commit', '-q', '-m', 'one']);
+const C1 = git(repoDir, ['rev-parse', 'HEAD']); git(repoDir, ['tag', 'b12000']);
+fs.writeFileSync(path.join(repoDir, 'a.txt'), 'two'); git(repoDir, ['commit', '-q', '-am', 'two']);
+const C2 = git(repoDir, ['rev-parse', 'HEAD']); git(repoDir, ['tag', '-a', 'b12001', '-m', 'release b12001']);
+const REPO_URL = `file://${repoDir}`;
+
+// ── the stand-in for GitHub's API ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+const TAGSHA = 'ab'.repeat(20);
+const API = { tag: 'b12000', commit: C1, annotated: false, fail: 0, seen: [] };
+let apiBase = '';
+const server = http.createServer((req, res) => {
+  API.seen.push({ url: req.url, ua: req.headers['user-agent'] || null, auth: req.headers.authorization || null });
+  const json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+  if (API.fail) { res.statusCode = API.fail; return res.end('{}'); }
+  const p = '/repos/ggml-org/llama.cpp';
+  if (req.url === `${p}/releases/latest`) return json({ tag_name: API.tag, name: API.tag });
+  if (req.url === `${p}/git/ref/tags/${API.tag}`) return json({ object: API.annotated ? { type: 'tag', sha: TAGSHA } : { type: 'commit', sha: API.commit } });
+  if (req.url === `${p}/git/tags/${TAGSHA}`) return json({ object: { type: 'commit', sha: API.commit } });
+  res.statusCode = 404; res.end('{}');
+});
+test.before(async () => { await new Promise((r) => server.listen(0, '127.0.0.1', r)); apiBase = `http://127.0.0.1:${server.address().port}`; });
+test.after(() => server.close());
+test.beforeEach(() => { API.tag = 'b12000'; API.commit = C1; API.annotated = false; API.fail = 0; API.seen.length = 0; inflight.reset(); });
+
+// ── an install: the registry, the old engine (build 11000), the journal of its data folder ────────────────────────────────────────────────────
+function newEnv({ old = 11000, models = ['good'] } = {}) {
+  const dir = fresh('env'); const data = path.join(dir, 'data');
+  const lm = lmMod.createLocalModels({ dataDir: data, hubHome: dir });
+  const oldBin = path.join(dir, 'old', 'llama-server');
+  makeFake(oldBin, old);
+  lm.update({ llamaServer: oldBin });
+  for (const id of models) lm.models.upsert({ id, engine: 'llama.cpp', path: `/models/${id}.gguf`, ctx: 4096, extraArgs: '--no-warmup' });
+  return { dir, data, lm, oldBin, journal: sj.forDir(data), root: lm.files.dir };
+}
+/** The tool with a fake card, a fake job runner (it records the jobs) and a fake disk; over: more deps. */
+function makeTool(env, over = {}) {
+  const jobs = [], rows = [];
+  const jr = { jobs: new Map(), run: async (o) => { jobs.push(o); return { id: `job${jobs.length}` }; }, tasksRows: () => rows };
+  const tool = lmTool.createLocalModelTool({
+    lm: env.lm, dataDir: env.data, journal: env.journal, engineApiBase: apiBase, allowHttp: true, gitUrl: REPO_URL, buildPart: buildPart(12000),
+    freeBytes: () => 1e12, personOf: () => ({ id: 'owner-1', isAdmin: true }), rediscover: () => Promise.resolve(), jobRunner: () => jr,
+    healthMs: 3000, pollMs: 100, idle: { count: () => 0, checkMs: 5, maxMs: 25 }, ...over,
+  });
+  return { tool, jobs, rows, jr };
+}
+async function call(t, args, { answer = 'Confirm', turn = { turnId: 't1', origin: { kind: 'user' } } } = {}) {
+  const cards = [], emitted = [];
+  const ctx = { agentName: 'maestro', turn, stillOffered: () => true, emit: (ids) => emitted.push(...ids), ask: async (c) => { cards.push(c); return typeof answer === 'function' ? answer(c) : answer; } };
+  const out = await t.tool.run({ action: 'engine_update', reason: 'a newer llama.cpp supports the new model', ...args }, ctx);
+  return { out, cards, emitted };
+}
+const row = (card, label) => (card.change.details.find((d) => d.label === label) || {}).value;
+/** Runs the build script as its own process (the stand-in servers live in this one): { status, stdout }. */
+function runScript(specFile) {
+  return new Promise((resolve) => {
+    const c = spawn(process.execPath, [path.join(inst.lib, 'engine-update.js'), specFile], { env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    c.stdout.on('data', (d) => { stdout += d; }); c.stderr.on('data', (d) => { stdout += d; });
+    const t = setTimeout(() => c.kill('SIGKILL'), 90000);
+    c.on('close', (status) => { clearTimeout(t); resolve({ status, stdout }); });
+  });
+}
+const specOf = (t, n = 0) => JSON.parse(fs.readFileSync(/engine-update\.js' '([^']+\.json)'/.exec(t.jobs[n].command)[1], 'utf8'));
+const specFileOf = (t, n = 0) => /engine-update\.js' '([^']+\.json)'/.exec(t.jobs[n].command)[1];
+const jobRec = (id, over = {}) => ({ id, status: 'finished', exitCode: 0, owner: 'maestro', ...over });
+const newBinOf = (env, tag = 'b12000') => path.join(env.root, `llama.cpp-${tag}`, 'build', 'bin', 'llama-server');
+const engineEntries = (env) => env.journal.list({ limit: 200 }).filter((e) => e.store === 'localengine');
+
+// ── the card and its refusals ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('the card: question, rows (running build, newest release and commit, folder, disk space, expected time, what happens); Cancel starts nothing; the API call is unauthenticated with User-Agent engine-update/1.0', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  const r = await call(t, {}, { answer: 'Cancel' });
+  assert.equal(r.cards.length, 1);
+  const c = r.cards[0];
+  assert.equal(c.question, 'Update the local engine to b12000?');
+  assert.deepEqual(c.options, ['Confirm', 'Cancel']);
+  assert.equal(c.kind, 'local_model'); assert.equal(c.adminOnly, true); assert.equal(c.fixed, true); assert.equal(c.forUser, 'owner-1');
+  assert.match(c.reason, /newer llama\.cpp/);
+  assert.deepEqual(c.change.details.map((d) => d.label), ['Running build', 'Newest release', 'Builds into', 'Disk space', 'Expected build time', 'What happens']);
+  assert.equal(row(c, 'Running build'), 'b11000 (commit abc1234)');
+  assert.equal(row(c, 'Newest release'), `b12000 (commit ${C1})`);
+  assert.equal(row(c, 'Builds into'), path.join(env.root, 'llama.cpp-b12000'));
+  assert.match(row(c, 'Disk space'), /^4\.29 GB needed, 1000\.00 GB free in /);
+  assert.equal(row(c, 'Expected build time'), 'about 10 to 20 minutes');
+  assert.equal(row(c, 'What happens'), 'It builds the new engine beside the running one, tests it with every enabled llama.cpp model, then switches. Undo switches back; the previous build is kept until the next update.');
+  assert.match(r.out, /Not started: the person did not confirm/);
+  assert.equal(t.jobs.length, 0);
+  assert.equal(fs.existsSync(path.join(env.data, 'engine-update')), false, 'nothing written without Confirm');
+  assert.equal(fs.existsSync(path.join(env.root, 'llama.cpp-b12000')), false);
+  assert.deepEqual(API.seen.map((x) => x.url), ['/repos/ggml-org/llama.cpp/releases/latest', '/repos/ggml-org/llama.cpp/git/ref/tags/b12000']);
+  assert.ok(API.seen.every((x) => x.ua === 'engine-update/1.0' && x.auth === null), 'unauthenticated, named User-Agent');
+  assert.equal(engine.MIN_FREE_BYTES, 4 * 1024 * 1024 * 1024);
+});
+
+test('the card: an annotated tag is followed to its commit; the expected time is the last finished update job\'s, else by CUDA', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  API.annotated = true; API.commit = C2; API.tag = 'b12001';
+  let r = await call(t, {}, { answer: 'Cancel' });
+  assert.equal(row(r.cards[0], 'Newest release'), `b12001 (commit ${C2})`);
+  assert.ok(API.seen.some((x) => x.url === `/repos/ggml-org/llama.cpp/git/tags/${TAGSHA}`), 'the tag object was followed');
+  // a finished update job of this kind gives the time
+  t.rows.push({ name: 'update local engine b11900', status: 'finished', startedAt: '2026-11-01T10:00:00.000Z', endedAt: '2026-11-01T10:25:00.000Z' });
+  t.rows.push({ name: 'download tiny-GGUF', status: 'finished', startedAt: '2026-11-02T10:00:00.000Z', endedAt: '2026-11-02T10:01:00.000Z' });
+  r = await call(t, {}, { answer: 'Cancel' });
+  assert.equal(row(r.cards[0], 'Expected build time'), 'about 25 minutes (the last engine update took that long)');
+  const cuda = makeTool(env, { buildPart: buildPart(12001, { cuda: true }) });
+  r = await call(cuda, {}, { answer: 'Cancel' });
+  assert.equal(row(r.cards[0], 'Expected build time'), 'about 20 to 40 minutes');
+});
+
+test('refusals before any card: same build running, a newer build running, too little space, an API error, a bad tag, a missing reason, a folder already there, no llama-server', async () => {
+  const env = newEnv({ old: 12000 }); const t = makeTool(env);
+  let r = await call(t, {});
+  assert.equal(r.out, 'The local engine is already the newest release (b12000). Nothing to do.'); assert.equal(r.cards.length, 0);
+  makeFake(env.oldBin, 13000);
+  r = await call(t, {}); assert.match(r.out, /newer than the newest release \(b12000\)\. Nothing to do/); assert.equal(r.cards.length, 0);
+  makeFake(env.oldBin, 11000);
+  const need = engine.MIN_FREE_BYTES;
+  r = await call(makeTool(env, { freeBytes: () => need - 1 }), {});
+  assert.match(r.out, /Not started: not enough room in .*4\.29 GB are needed/); assert.equal(r.cards.length, 0);
+  r = await call(makeTool(env, { freeBytes: () => need }), {}, { answer: 'Cancel' });
+  assert.equal(r.cards.length, 1, 'exactly 4 GB goes on to the card');
+  r = await call(makeTool(env, { freeBytes: () => null }), {}); assert.match(r.out, /could not be read/);
+  API.fail = 500;
+  r = await call(t, {}); assert.match(r.out, /^Not started: Could not read the newest llama\.cpp release from GitHub: GitHub answered HTTP 500\.$/); assert.equal(r.cards.length, 0);
+  API.fail = 429;
+  r = await call(t, {}); assert.match(r.out, /too many requests/); API.fail = 0;
+  API.tag = 'v1.2'; r = await call(t, {}); assert.match(r.out, /not a build tag like b1234/); API.tag = 'b12000';
+  const none = await t.tool.run({ action: 'engine_update' }, { agentName: 'maestro', turn: { origin: { kind: 'user' } }, stillOffered: () => true, ask: async () => 'Confirm' });
+  assert.match(none, /reason/);
+  fs.mkdirSync(path.join(env.root, 'llama.cpp-b12000'), { recursive: true });
+  r = await call(t, {}); assert.match(r.out, /llama\.cpp-b12000 is already there .*not touched/); assert.equal(r.cards.length, 0);
+  // no llama-server at all: the card says "none"
+  const bare = newEnv(); bare.lm.update({ llamaServer: '' });
+  const bt = makeTool(bare, { runVersion: () => '' });
+  const real = bare.lm.detect().llamaServer.path;
+  r = await call(bt, {}, { answer: 'Cancel' });
+  assert.equal(row(r.cards[0], 'Running build'), real ? 'unknown (llama-server did not report a build number)' : 'none');
+});
+
+test('who may ask: a typed turn of an admin, or the lead\'s own hub-started turn (the card is for the owner); never a member, a token, a consultation or a non-admin', async () => {
+  const env = newEnv();
+  const hub = makeTool(env, { ownerPerson: () => ({ id: 'owner-9', isAdmin: true }), personOf: () => null });
+  const r = await call(hub, {}, { answer: 'Cancel', turn: { turnId: 't2', origin: { kind: 'schedule' } } });
+  assert.equal(r.cards.length, 1); assert.equal(r.cards[0].forUser, 'owner-9');
+  const member = await call(hub, {}, { turn: { origin: { kind: 'schedule', member: true } } });
+  assert.equal(member.out, lmTool.NOT_OFFERED); assert.equal(member.cards.length, 0);
+  const consult = await call(hub, {}, { turn: { origin: { kind: 'consultation' } } });
+  assert.equal(consult.cards.length, 0);
+  const token = await call(makeTool(env), {}, { turn: { origin: { kind: 'user' }, viaToken: true } });
+  assert.equal(token.out, lmTool.TOKEN_REFUSED);
+  const plain = makeTool(env, { personOf: () => ({ id: 'sam', isAdmin: false }) });
+  assert.equal((await call(plain, {})).out, lmTool.ADMIN_ONLY);
+  assert.ok(lmTool.PARAMETERS.properties.action.enum.includes('engine_update'));
+  assert.match(lmTool.DESCRIPTION, /engine_update/);
+  // the person is checked again after Confirm: no longer an admin -> nothing starts
+  let calls = 0;
+  const changed = makeTool(env, { personOf: () => (++calls === 1 ? { id: 'owner-1', isAdmin: true } : { id: 'owner-1', isAdmin: false }) });
+  const c = await call(changed, {});
+  assert.equal(c.out, lmTool.ADMIN_ONLY); assert.equal(changed.jobs.length, 0);
+});
+
+// ── Confirm: the job and its pending record ───────────────────────────────────────────────────────────────────────────────────────────────
+test('Confirm starts ONE job (owner the lead, name, 180 minutes, the script with a 0600 spec) bound to the job id; a second update is refused while it is pending', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  const r = await call(t, {});
+  assert.match(r.out, /Started the engine update to b12000 \(job job1\)/);
+  assert.equal(t.jobs.length, 1);
+  const j = t.jobs[0];
+  assert.equal(j.owner, 'maestro'); assert.equal(j.name, 'update local engine b12000'); assert.equal(j.timeoutMinutes, 180); assert.equal(j.cwd, env.root);
+  assert.match(j.command, /lib\/engine-update\.js' '[^']+\.json'$/);
+  const file = specFileOf(t);
+  assert.equal(path.dirname(file), path.join(env.data, 'engine-update'));
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const spec = specOf(t);
+  assert.equal(spec.tag, 'b12000'); assert.equal(spec.number, 12000); assert.equal(spec.commit, C1); assert.equal(spec.dir, path.join(env.root, 'llama.cpp-b12000'));
+  assert.deepEqual([spec.agent, spec.user], ['maestro', 'owner-1']);
+  const bound = JSON.parse(fs.readFileSync(engine.pendingFileOf(env.data, 'job1'), 'utf8'));
+  assert.equal(bound.jobId, 'job1'); assert.equal(bound.tag, 'b12000'); assert.equal(bound.specFile, path.basename(file));
+  assert.equal(engine.pendingUpdate(env.data).state, 'building');
+  const again = await call(t, {});
+  assert.match(again.out, /Not started: an engine update to b12000 is already going on/); assert.equal(again.cards.length, 0); assert.equal(t.jobs.length, 1);
+  // a stale record (older than the job limit) is not a live update
+  assert.equal(engine.pendingUpdate(env.data, Date.now() + 5 * 3600 * 1000), null);
+  // the job ended before the record was bound: the hook runs at once
+  const env2 = newEnv(); const t2 = makeTool(env2);
+  t2.jr.run = async (o) => { t2.jobs.push(o); const rec = jobRec('jobX', { status: 'failed', exitCode: 1, endedAt: new Date().toISOString() }); t2.jr.jobs.set('jobX', rec); return { id: 'jobX' }; };
+  const r2 = await call(t2, {});
+  assert.match(r2.out, /it has already ended\. The engine update to b12000 did not finish/);
+  assert.equal(engine.pendingUpdate(env2.data), null);
+});
+
+// ── the build script ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('the script stops when the fetched commit is not the card\'s: nothing is built, exit non-zero, it says so', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  API.commit = 'f'.repeat(40);   // the API names a commit the tag does not point to
+  await call(t, {});
+  const r = await runScript(specFileOf(t));
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /ETA: \d\d:\d\d/);
+  assert.match(r.stdout, /is not the commit f{40} the card showed for b12000: stopped, nothing was built or switched/);
+  assert.equal(fs.existsSync(path.join(env.root, 'llama.cpp-b12000', 'build')), false, 'no build');
+  assert.deepEqual(engine.readManifest(env.data).map((x) => x.dir), [path.join(env.root, 'llama.cpp-b12000')], 'the folder it made is in the manifest');
+  assert.equal(env.lm.state().llamaServer, env.oldBin);
+});
+
+test('the script refuses a folder that is already there, and a link', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  const spec = specOf(t); const dir = spec.dir;
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const elsewhere = fresh('elsewhere'); fs.symlinkSync(elsewhere, dir);
+  let r = await runScript(specFileOf(t));
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /already there \(a link, a file or a folder\): it is not touched/);
+  assert.deepEqual(fs.readdirSync(elsewhere), [], 'nothing was written through the link');
+  fs.unlinkSync(dir); fs.mkdirSync(dir);
+  r = await runScript(specFileOf(t));
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /already there/);
+});
+
+test('the script: fetch of the tag only, the commit check, the build, the version check and a smoke test per enabled llama.cpp model with -ngl 0 -c 512 and a free port', async () => {
+  const env = newEnv({ models: ['alpha', 'beta'] });
+  env.lm.models.upsert({ id: 'off', engine: 'llama.cpp', path: '/models/off.gguf', enabled: false });
+  env.lm.models.upsert({ id: 'cmd', engine: 'command', cmd: `${process.execPath} --port \${PORT}` });
+  const t = makeTool(env);
+  await call(t, {});
+  const r = await runScript(specFileOf(t));
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /Updating the local engine to b12000/);
+  assert.match(r.stdout, /ETA: \d\d:\d\d/);
+  assert.match(r.stdout, new RegExp(`The commit matches the card \\(${C1.slice(0, 12)}\\)`));
+  assert.match(r.stdout, /The new llama-server reports b12000 \(commit abc1234\)/);
+  assert.match(r.stdout, /Smoke test 1 of 2: alpha/); assert.match(r.stdout, /Smoke test 2 of 2: beta/);
+  assert.doesNotMatch(r.stdout, /Smoke test 3|Testing off|Testing cmd/, 'only enabled llama.cpp entries are tested');
+  const dir = path.join(env.root, 'llama.cpp-b12000');
+  assert.equal(git(dir, ['rev-parse', 'HEAD']), C1);
+  assert.equal(git(dir, ['rev-list', '--count', 'HEAD']), '1', 'a shallow fetch of the one tag');
+  assert.equal(git(dir, ['tag']), '', 'no other tag came along');
+  const lines = fs.readFileSync(path.join(dir, 'build', 'bin', 'args.log'), 'utf8').trim().split('\n');
+  assert.equal(lines.length, 2);
+  for (const [i, id] of ['alpha', 'beta'].entries()) {
+    assert.match(lines[i], new RegExp(`^--host 127\\.0\\.0\\.1 --port \\d+ -m /models/${id}\\.gguf -ngl 99 --jinja -fa on -c 4096 --no-warmup -ngl 0 -c 512$`), 'the entry\'s own arguments, then -ngl 0 -c 512 last');
+  }
+  const ports = lines.map((l) => /--port (\d+)/.exec(l)[1]);
+  assert.notEqual(ports[0], '8080'); assert.ok(ports.every((p) => Number(p) > 1023));
+  assert.equal(engine.readReady(env.data), null, 'the script itself never switches or marks anything ready');
+  assert.equal(env.lm.state().llamaServer, env.oldBin);
+});
+
+test('a failed build, a wrong build number, and a model that never answers /health: the script exits non-zero naming it; no switch, no ready record', async () => {
+  // the build fails
+  let env = newEnv(); let t = makeTool(env, { buildPart: buildPart(12000, { fail: true }) });
+  await call(t, {});
+  let r = await runScript(specFileOf(t));
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /the build failed \(exit 3\)/);
+  // the new server reports another build than the tag's
+  env = newEnv(); t = makeTool(env, { buildPart: buildPart(11999) });
+  await call(t, {});
+  r = await runScript(specFileOf(t));
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /reports b11999 \(commit abc1234\), not b12000/);
+  // the second model never answers /health
+  env = newEnv({ models: ['good', 'stuck'] }); t = makeTool(env, { healthMs: 1200 });
+  await call(t, {});
+  r = await runScript(specFileOf(t));
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /the smoke test failed for the model stuck: \/health did not answer ok within/);
+  assert.match(r.stdout, /Last lines of its output/);
+  assert.match(r.stdout, /Nothing was switched/);
+  assert.match(r.stdout, /Smoke test 1 of 2: good/);
+  assert.equal(env.lm.state().llamaServer, env.oldBin); assert.equal(engine.readReady(env.data), null);
+  // the end hook of a failed job: no switch, it says so, and the record is used up
+  const note = engine.jobFinished(jobRec('job1', { status: 'failed', exitCode: 1 }), { dataDir: env.data, lm: env.lm, journal: env.journal });
+  assert.match(note, /did not finish, so nothing was switched/);
+  assert.equal(engine.jobFinished(jobRec('job1'), { dataDir: env.data }), '', 'once only');
+  assert.equal(engineEntries(env).length, 0);
+});
+
+// ── the end hook: wait for idle, the journaled switch, Undo, the strip line ──────────────────────────────────────────────────────────────────
+test('the end hook: busy then idle -> the switch is one journaled write (store localengine, before / after the path, as the lead for the owner); Undo puts the old path back; the strip line', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  const notes = [], emitted = [];
+  let n = 0; const counts = [2, 1, 0];
+  const note = engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => counts[Math.min(n++, 2)], checkMs: 5, maxMs: 1000, onNote: (x) => notes.push(x), emit: (ids) => emitted.push(...ids) });
+  assert.match(note, /The new engine b12000 is built and tested\. It is switched on when no local model request is running/);
+  assert.equal(engine.pendingUpdate(env.data).state, 'switching');
+  assert.equal(env.lm.state().llamaServer, env.oldBin, 'not switched while busy');
+  const res = await engine.whenSettled(env.data);
+  assert.equal(res.switched, true, JSON.stringify(res)); assert.ok(n >= 3, 'it looked until the count was 0');
+  const nb = newBinOf(env);
+  assert.equal(env.lm.state().llamaServer, nb);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.data, 'local-models.json'), 'utf8')).llamaServer, nb);
+  assert.match(fs.readFileSync(env.lm.files.configFile, 'utf8'), new RegExp(`${nb.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), 'apply() rewrote the proxy config with the new engine');
+  assert.equal(engine.readReady(env.data), null); assert.equal(engine.pendingUpdate(env.data), null);
+  const es = engineEntries(env); assert.equal(es.length, 1);
+  const e = es[0];
+  assert.equal(e.key, 'localengine.llamaServer'); assert.equal(e.before, env.oldBin); assert.equal(e.after, nb);
+  assert.deepEqual([e.who.kind, e.who.agent, e.who.user], ['lead', 'maestro', 'owner-1']);
+  assert.equal(e.restorable, true); assert.deepEqual(emitted, [e.id]);
+  assert.match(notes.join(' '), /The local engine is now b12000\. The chat strip has Undo for it\./);
+  // the strip line
+  const v = sj.viewEntry(e);
+  assert.equal(v.name, 'Local engine'); assert.equal(v.after, 'build b12000');
+  assert.equal(H.changeLine(v), 'Updated the local engine to b12000.');
+  assert.equal(H.changeLine({ store: 'localengine', key: 'localengine.llamaServer', before: 'x', after: 'another llama-server' }), 'Changed the local engine.');
+  // Undo (an admin's own browser session)
+  assert.equal(env.journal.restoreFor(e.id, { user: 'sam', isAdmin: false }).ok, false);
+  assert.equal(env.journal.restoreFor(e.id, { user: 'owner-1', isAdmin: true, isAdminSession: false }).status, 403, 'only an admin\'s own browser session');
+  const back = env.journal.restoreFor(e.id, { user: 'owner-1', isAdmin: true, isAdminSession: true });
+  assert.equal(back.ok, true, JSON.stringify(back));
+  assert.equal(lmMod.createLocalModels({ dataDir: env.data }).state().llamaServer, env.oldBin);
+  assert.equal(env.journal.restoreFor(e.id, { user: 'owner-1', isAdmin: true, isAdminSession: true }).status, 409, 'it changed since: left as it is');
+});
+
+test('Undo with the previous engine gone: left as it is, with a plain reason', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: () => {} });
+  await engine.whenSettled(env.data);
+  fs.rmSync(path.dirname(env.oldBin), { recursive: true, force: true });
+  const e = engineEntries(env)[0];
+  const back = env.journal.restoreFor(e.id, { user: 'owner-1', isAdmin: true, isAdminSession: true });
+  assert.equal(back.ok, false); assert.match(back.error, /previous engine is gone/);
+  assert.equal(lmMod.createLocalModels({ dataDir: env.data }).state().llamaServer, newBinOf(env));
+});
+
+test('busy for the whole wait: not switched, the new build is "ready", the job\'s note says so; a later engine_update for the same tag only switches (no rebuild), behind the same card', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  const notes = [];
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 1, checkMs: 5, maxMs: 30, onNote: (x) => notes.push(x) });
+  const res = await engine.whenSettled(env.data);
+  assert.equal(res.switched, false); assert.equal(res.busy, true);
+  assert.deepEqual(notes, ['The new engine is built and tested; it was not switched because local models stayed busy. Ask again to switch.']);
+  assert.equal(env.lm.state().llamaServer, env.oldBin); assert.equal(engineEntries(env).length, 0);
+  const ready = engine.readReady(env.data);
+  assert.equal(ready.status, 'ready'); assert.equal(ready.tag, 'b12000'); assert.equal(ready.bin, newBinOf(env));
+  assert.equal(engine.pendingUpdate(env.data), null, 'nothing is pending any more');
+  // ask again: the same card question, rows for the switch only, no new job, no new build
+  const t2 = makeTool(env);
+  const r = await call(t2, {}, { answer: 'Confirm' });
+  assert.equal(r.cards[0].question, 'Update the local engine to b12000?');
+  assert.deepEqual(r.cards[0].change.details.map((d) => d.label), ['Running build', 'Newest release', 'Built in', 'What happens']);
+  assert.match(row(r.cards[0], 'What happens'), /already built and tested/);
+  assert.equal(t2.jobs.length, 0, 'no rebuild');
+  assert.match(r.out, /^Switching to b12000/);
+  const res2 = await engine.whenSettled(env.data);
+  assert.equal(res2.switched, true);
+  assert.equal(env.lm.state().llamaServer, newBinOf(env));
+  const es = engineEntries(env); assert.equal(es.length, 1);
+  assert.deepEqual([es[0].before, es[0].after, es[0].who.kind, es[0].who.user], [env.oldBin, newBinOf(env), 'lead', 'owner-1']);
+  // and when the build is no longer running at the old number, the next ask is "nothing to do"
+  assert.equal((await call(makeTool(env), {})).out, 'The local engine is already the newest release (b12000). Nothing to do.');
+});
+
+test('the end hook is for the job id only and runs once; a restart that finds a waiting engine waits again (resume)', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  assert.equal(engine.jobFinished(jobRec('job2'), { dataDir: env.data }), '', 'another job id: nothing');
+  assert.equal(engine.jobFinished(jobRec('../x'), { dataDir: env.data }), '', 'not a plain id: nothing');
+  // the hub stopped while it waited: ready.json says waiting and nothing is running in this process
+  const bin = newBinOf(env);
+  engine.writeReady(env.data, { tag: 'b12000', number: 12000, commit: C1, dir: path.dirname(path.dirname(path.dirname(bin))), bin, status: 'waiting', since: Date.now(), jobId: 'job1', agent: 'maestro', user: 'owner-1' });
+  const p = engine.resume({ dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: () => {} });
+  assert.ok(p, 'it waits again');
+  assert.equal((await p).switched, true);
+  assert.equal(env.lm.state().llamaServer, bin);
+  assert.equal(engine.resume({ dataDir: env.data }), null, 'nothing waits any more');
+});
+
+// ── the old-build cleanup ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('cleanup after a switch: only manifest folders older than the previous build are deleted; the new and the previous build, unlisted folders, links and the Build button\'s own folder stay', async () => {
+  const env = newEnv();
+  const mk = (tag) => { const d = path.join(env.root, `llama.cpp-${tag}`); makeFake(path.join(d, 'build', 'bin', 'llama-server'), Number(tag.slice(1))); return d; };
+  const [b100, b200, b300, b400] = ['b100', 'b200', 'b300', 'b400'].map(mk);
+  const unlisted = mk('b50');                                    // looks like a build folder but this hub did not make it (not in the manifest)
+  const buttonDir = path.join(env.root, 'llama.cpp'); fs.mkdirSync(path.join(buttonDir, 'build', 'bin'), { recursive: true });
+  const other = path.join(env.root, 'other'); fs.mkdirSync(other, { recursive: true });
+  const outside = fresh('outside'); fs.writeFileSync(path.join(outside, 'keep.txt'), 'x');
+  const linked = path.join(env.root, 'llama.cpp-b60'); fs.symlinkSync(outside, linked);   // a link, listed in the manifest
+  for (const d of [b100, b200, b300, b400, linked]) engine.addToManifest(env.data, d);
+  engine.addToManifest(env.data, path.join(env.root, 'llama.cpp-b70'));                  // listed, but gone: only dropped from the manifest
+  env.lm.update({ llamaServer: path.join(b300, 'build', 'bin', 'llama-server') });       // b300 is what runs now (the previous one)
+  engine.writeReady(env.data, { tag: 'b400', number: 400, commit: C1, dir: b400, bin: path.join(b400, 'build', 'bin', 'llama-server'), status: 'waiting', since: Date.now(), jobId: 'job1', agent: 'maestro', user: 'owner-1' });
+  const res = await engine.waitAndSwitch({ dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, onNote: () => {} });
+  assert.equal(res.switched, true);
+  assert.equal(fs.existsSync(b100), false); assert.equal(fs.existsSync(b200), false);
+  for (const keep of [b300, b400, unlisted, buttonDir, other, linked, path.join(outside, 'keep.txt')]) assert.ok(fs.existsSync(keep), `${keep} stays`);
+  assert.ok(fs.lstatSync(linked).isSymbolicLink());
+  assert.deepEqual(engine.readManifest(env.data).map((x) => path.basename(x.dir)).sort(), ['llama.cpp-b300', 'llama.cpp-b400', 'llama.cpp-b60']);
+  assert.equal(env.lm.state().llamaServer, path.join(b400, 'build', 'bin', 'llama-server'));
+  // the entry names the previous path
+  assert.equal(engineEntries(env)[0].before, path.join(b300, 'build', 'bin', 'llama-server'));
+  // never the build in use, even when it is older than the limit
+  const env2 = newEnv(); const m2 = (tag) => { const d = path.join(env2.root, `llama.cpp-${tag}`); makeFake(path.join(d, 'build', 'bin', 'llama-server'), Number(tag.slice(1))); return d; };
+  const [c1, c2, c3] = ['b1', 'b2', 'b3'].map(m2); for (const d of [c1, c2, c3]) engine.addToManifest(env2.data, d);
+  const removed = engine.cleanupOld({ dataDir: env2.data, lm: env2.lm, newDir: c3, previousBin: path.join(c2, 'build', 'bin', 'llama-server') });
+  assert.deepEqual(removed, [c1]); assert.ok(fs.existsSync(c2) && fs.existsSync(c3));
+  env2.lm.update({ llamaServer: path.join(c2, 'build', 'bin', 'llama-server') });
+  assert.deepEqual(engine.cleanupOld({ dataDir: env2.data, lm: env2.lm, newDir: c3, previousBin: path.join(c3, 'build', 'bin', 'llama-server') }), [], 'b2 runs: it stays although it is older than b3');
+});
+
+// ── the pieces ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('in-flight local requests: counted from the send until the answer is over; a request that never ends stops counting after two hours', async () => {
+  assert.equal(inflight.count(), 0);
+  const end = inflight.begin(); const end2 = inflight.begin();
+  assert.equal(inflight.count(), 2);
+  end(); end();   // twice: still one open
+  assert.equal(inflight.count(), 1);
+  end2(); assert.equal(inflight.count(), 0);
+  await assert.rejects(inflight.track(async () => { assert.equal(inflight.count(), 1); throw new Error('boom'); }), /boom/);
+  assert.equal(inflight.count(), 0);
+  const e3 = inflight.begin(); const later = () => Date.now() + inflight.MAX_AGE_MS + 1000;
+  assert.equal(inflight.count(later), 0); e3();
+  // the gateway's stream reader ends the request when the stream is over, also when it was abandoned
+  const gw = L('gateway-client');
+  const mkRes = (body) => { const res = new Response(body); let ended = 0; Object.defineProperty(res, '__hubLocalEnd', { value: () => { ended++; }, enumerable: false }); return { res, ended: () => ended }; };
+  const a = mkRes('data: {"x":1}\n\ndata: [DONE]\n\n');
+  for await (const _ of gw.parseSSEStream(a.res, {})) { /* drain */ }
+  assert.equal(a.ended(), 1);
+  const b = mkRes('data: {"x":1}\n\ndata: {"x":2}\n\n');
+  for await (const _ of gw.parseSSEStream(b.res, {})) break;   // abandoned
+  assert.equal(b.ended(), 1);
+  const src = fs.readFileSync(path.join(inst.lib, 'gateway-client.js'), 'utf8');
+  assert.match(src, /provider === 'local' \? localInflight\.begin\(\)/, 'counted for the local provider');
+  assert.equal((src.match(/provider === 'local' \? localInflight\.begin\(\)/g) || []).length, 2, 'the plain call and the stream');
+});
+
+test('the build command: the button\'s command is built from the same build part the update uses; the llama.cpp argument builder is one function', () => {
+  const env = newEnv({ models: ['alpha'] });
+  const cmd = env.lm.llamaCppBuildCommand();
+  const src = env.lm.files.llamaCppDir;
+  const part = env.lm.llamaCppBuildPart(src);
+  assert.ok(part && Array.isArray(part.steps) && part.steps.length === 4);
+  for (const s of part.steps) assert.ok(cmd.includes(s), `the button runs: ${s}`);
+  assert.ok(cmd.startsWith('set -e\n'));
+  assert.ok(cmd.includes('git clone --depth 1 https://github.com/ggml-org/llama.cpp'));
+  assert.ok(cmd.includes(`git -C ${q(src)} pull --ff-only`) || cmd.includes(`git -C ${src} pull --ff-only`));
+  assert.ok(cmd.indexOf(part.env) < cmd.indexOf('git clone') && cmd.indexOf('git clone') < cmd.indexOf(part.steps[0]), 'the order is the same: PATH, folder, clone or pull, configure, build');
+  const other = env.lm.llamaCppBuildPart(path.join(env.root, 'llama.cpp-b9'));
+  assert.ok(other.steps[0].includes(`${path.join(env.root, 'llama.cpp-b9')}/build`) && !other.steps[0].includes(`${src}/build`));
+  const darwin = lmMod.createLocalModels({ dataDir: fresh('mac'), platform: 'darwin' });
+  assert.equal(darwin.llamaCppBuildPart('/x'), null);
+  const m = env.lm.models.get('alpha');
+  assert.equal(env.lm.cmdFor(m, { llamaServer: { path: env.oldBin } }), env.lm.llamaCmdFor(m, env.oldBin));
+  assert.ok(env.lm.llamaCmdFor(m, env.oldBin).includes('--port ${PORT}'));
+  assert.ok(env.lm.llamaCmdFor(m, env.oldBin, { port: 5555, ngl: 0, ctx: 512 }).endsWith('--no-warmup -ngl 0 -c 512'));
+});
+
+test('the journal store: not a secret, own browser session only, adapter only for its own key and path values', () => {
+  assert.equal(sj.isSecretKey('localengine.llamaServer', null, 'localengine'), false);
+  assert.equal(sj.needsOwnSession('localengine', 'localengine.llamaServer', null), true);
+  const lm = { state: () => ({ llamaServer: '' }) };
+  assert.equal(engine.adapterFor({ key: 'localengine.other', before: '/a', after: '/b' }, {}, lm), null);
+  assert.equal(engine.adapterFor({ key: 'localengine.llamaServer', before: 'rel', after: '/b' }, {}, lm), null);
+  assert.equal(engine.adapterFor({ key: 'localengine.llamaServer', before: '/a', after: 5 }, {}, lm), null);
+  assert.equal(engine.summaryOf('/d/llama.cpp-b42/build/bin/llama-server'), 'build b42');
+  assert.equal(engine.summaryOf('/d/llama.cpp/build/bin/llama-server'), 'the build made by the Build button');
+  assert.equal(engine.summaryOf('/usr/bin/llama-server'), 'another llama-server');
+  assert.equal(engine.summaryOf(''), 'not set');
+});
+
+test('the lead\'s texts name the action: the tool description, the hub map line and the map document', () => {
+  const rd = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  assert.match(rd('lib/hub-map.js'), /engine_update \(a reason is all it needs\)/);
+  assert.match(rd('docs/HUB-MAP.md'), /`engine_update` \(a card, with the same offer and person rules\)/);
+  assert.match(rd('lib/engine-update.js'), /MIN_FREE_BYTES = 4 \* 1024 \* 1024 \* 1024/);
+  assert.match(rd('lib/jobs.js'), /require\('\.\/engine-update'\)\.jobFinished/);
+  assert.match(rd('server.js'), /require\('\.\/lib\/engine-update'\)\.resume\(\)/);
+});

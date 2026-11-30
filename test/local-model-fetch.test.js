@@ -810,7 +810,7 @@ test('add of a model file larger than the free graphics memory, with no extraArg
 
 // ── the descriptions ─────────────────────────────────────────────────────────────────────────────────
 test('the tool text, the zod shape, the hub map line and the docs paragraph say the new actions in plain words', () => {
-  assert.deepEqual(lmTool.PARAMETERS.properties.action.enum.slice(-3), ['fetch', 'files', 'remove_file']);
+  assert.deepEqual(lmTool.PARAMETERS.properties.action.enum.slice(-4), ['fetch', 'files', 'remove_file', 'engine_update']);
   for (const k of ['repo', 'files', 'quant', 'name', 'file']) assert.ok(lmTool.PARAMETERS.properties[k], k);
   assert.match(lmTool.DESCRIPTION, /fetch downloads model files from a public Hugging Face repository/);
   assert.match(lmTool.DESCRIPTION, /files lists the models folder/); assert.match(lmTool.DESCRIPTION, /remove_file/); assert.match(lmTool.DESCRIPTION, /--fit on/);

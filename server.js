@@ -678,8 +678,13 @@ async function handleHttpRequest(req, res) {
         if ((pathname === '/api/local-models/load' || pathname === '/api/local-models/test') && req.method === 'POST') {
           const id = String(b.id || ''); if (!lm.models.get(id)) return jsonResponse(res, 404, { error: 'no such model' });
           const test = pathname.endsWith('/test'); const t0 = Date.now();
-          const r = await fetch(`${lm.baseUrl()}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer local' }, body: JSON.stringify({ model: id, messages: [{ role: 'user', content: test ? String(b.prompt || 'Say hello in one short sentence.') : 'hi' }], max_tokens: test ? 1024 : 1, stream: false }), signal: AbortSignal.timeout((lm.state().healthCheckTimeout + 60) * 1000) });
-          const j = await r.json().catch(() => ({})); const ms = Date.now() - t0;
+          const endLocal = require('./lib/local-inflight').begin();   // a request to a local model: counted until its answer is read (the engine update waits for none)
+          let r, j;
+          try {
+            r = await fetch(`${lm.baseUrl()}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer local' }, body: JSON.stringify({ model: id, messages: [{ role: 'user', content: test ? String(b.prompt || 'Say hello in one short sentence.') : 'hi' }], max_tokens: test ? 1024 : 1, stream: false }), signal: AbortSignal.timeout((lm.state().healthCheckTimeout + 60) * 1000) });
+            j = await r.json().catch(() => ({}));
+          } finally { endLocal(); }
+          const ms = Date.now() - t0;
           if (!r.ok) return jsonResponse(res, 502, { error: `proxy answered HTTP ${r.status}: ${JSON.stringify(j).slice(0, 300)}` });
           const msg = ((j.choices || [])[0] || {}).message || {};   // thinking models may spend the budget before answering: show that, not a blank
           const text = msg.content || ((msg.reasoning_content || msg.reasoning) ? `[thinking only, no final answer within ${test ? 1024 : 1} tokens] ${String(msg.reasoning_content || msg.reasoning).slice(0, 200)}` : ''); const out = (j.usage || {}).completion_tokens;
@@ -4583,6 +4588,9 @@ server.listen(PORT, HOST, () => {
   // Detached jobs: reconcile jobs that ended while the hub was down, announce them, start polling.
   try { const jr = getJobRunner().start(); console.log(`[jobs] runner started (${jr.mode()}; ${jr.list(null).filter(j => j.status === 'running').length} running)`); }
   catch (e) { console.error('[jobs] runner failed to start:', e.message); }
+  // A local engine update that was built and tested but waiting for the local models to be idle when the hub stopped: wait for idle again (lib/engine-update).
+  try { require('./lib/engine-update').resume(); }
+  catch (e) { console.warn(`[engine-update] ${e.message}`); }
 
   // Scheduled tasks: queue anything that came due while the hub was down (fires once, marked late), start polling.
   try { const st = getScheduledTasks().start(); st.prune(30); console.log(`[sched-tasks] started (${st.list(scheduledTasksLib.OWNER).filter(t => t.status === 'active').length} active, ${st.pending.length} due now)`); }

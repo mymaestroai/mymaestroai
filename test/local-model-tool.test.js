@@ -104,13 +104,13 @@ test('local_model is in the lead\'s tool list on both paths in a typed turn, and
   assert.equal(lm.models.get('stale'), null);
 });
 
-test('the tool does not taint the turn; the zod shape and JSON parameters list the nine actions', () => {
+test('the tool does not taint the turn; the zod shape and JSON parameters list the ten actions', () => {
   const t = turn();
   settingsTool.noteTool(t, 'local_model');
   settingsTool.noteTool(t, 'mcp__agent-hub__local_model');
   assert.equal(t.tainted, false);
   assert.ok(settingsTool.UNTAINTED_TOOLS.has('local_model'));
-  assert.deepEqual(lmTool.PARAMETERS.properties.action.enum, ['list', 'add', 'edit', 'enable', 'disable', 'remove', 'fetch', 'files', 'remove_file']);
+  assert.deepEqual(lmTool.PARAMETERS.properties.action.enum, ['list', 'add', 'edit', 'enable', 'disable', 'remove', 'fetch', 'files', 'remove_file', 'engine_update']);
   const z = require(path.join(inst.inst, 'node_modules', 'zod'));
   const shape = z.object(lmTool.zodShape(z));
   assert.equal(shape.safeParse({ action: 'add', id: 'x', model: { engine: 'command', cmd: 'x', env: ['A=1'], ttl: null } }).success, true);
