@@ -170,6 +170,13 @@ test('app.js: the Teams list rows and the quick switcher rows carry the mark too
   assert.match(qs, /uiRefusals\.markNode\(a, document, \{ inline: true \}\)/);
 });
 
+test('mobile.js: the Simple agent sheet and its wide sidebar rows (simpleAgentRow) carry the mark beside the name', () => {
+  const s = read('mobile.js');
+  const i = s.indexOf('function simpleAgentRow(');
+  assert.ok(i > 0);
+  assert.match(s.slice(i, i + 2500), /uiRefusals\.markNode\(a, document, \{ inline: true \}\)/);
+});
+
 test('mobile.js: the agent list, the chat header and the Simple pill use markHtml; one wire; repaint after the agent list loads', () => {
   const s = read('mobile.js');
   assert.match(s, /function refusalsMark[\s\S]{0,160}window\.uiRefusals\.markHtml/);
