@@ -31479,6 +31479,44 @@
         }
       ],
       "facts": "lib/modules/ui.js secure(): x-forwarded-proto https is believed only from a peer in this list (flat key modules.trustedProxies or { modules: { trustedProxies } }); the bulk settings route drops it (lib/settings-apply DROPPED_KEYS) and the journal never restores it."
+    },
+    {
+      "id": "OPT-1106",
+      "kind": "setting",
+      "name": "Keep this agent to itself",
+      "labels": [
+        "Keep this agent to itself",
+        "Kept to itself",
+        "Isolated agent"
+      ],
+      "what": "This agent can use the internet (web search and web pages) and its own files, and nothing else: it cannot ask your other agents anything, cannot read or write the memory your agents share, cannot open the shared folder or other agents' files, and none of your other agents can ask it anything. It always runs in a box, and its box reaches the internet and your home network like every agent's box.",
+      "when": "For an experimental agent, for example one on a model that never refuses, that you want to keep away from your other agents and your files.",
+      "risk": "What it does on the internet still leaves this computer: its web searches, the web pages it opens, the pictures it asks for and anything its model's provider sees. The agent's session starts fresh at its next turn.",
+      "def": "Default: off.",
+      "restart": false,
+      "danger": "dangerous",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "isolate",
+        "isolated",
+        "keep apart",
+        "keep to itself",
+        "experimental",
+        "crazy",
+        "sandbox",
+        "no other agents",
+        "internet only",
+        "uncensored",
+        "never refuses",
+        "quarantine"
+      ],
+      "scope": "per-agent",
+      "home": "Agent card > Access",
+      "storedAs": "agents[].isolated",
+      "anchors": [],
+      "facts": "Stored agents[].isolated (true or absent) lib/agents.js updateAgentField; what it means is in lib/isolation.js. Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). Like the box (OPT-0053), a change rebuilds the agent's box, which ends its current session; the next turn starts fresh.",
+      "leadAgentAccess": true
     }
   ]
 }
