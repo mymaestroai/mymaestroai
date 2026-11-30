@@ -799,3 +799,26 @@ test('an unfinished build of an earlier try is replaced only when this hub made 
   const src = fs.readFileSync(path.join(inst.lib, 'engine-update.js'), 'utf8');
   assert.match(src, /if \(!\(spec\.replace === true && spec\.dataDir && unfinishedBuild\(spec\.dataDir, dir, \{ inUse: spec\.inUse \|\| '' \}\)\)\) throw new Error/);
 });
+
+test('after Undo, asking again switches back to the kept build (a switch-only card, no rebuild): its llama-server reports exactly the release', async () => {
+  const env = newEnv(); const t = makeTool(env);
+  await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, checkMs: 5, maxMs: 1000 });
+  assert.equal((await engine.whenSettled(env.data)).switched, true);
+  const nb = newBinOf(env);
+  const e = engineEntries(env)[0];
+  assert.equal(env.journal.restoreFor(e.id, { user: 'owner-1', isAdmin: true, isAdminSession: true }).ok, true);
+  env.lm = lmMod.createLocalModels({ dataDir: env.data });   // the page's own instance after the restore
+  assert.equal(env.lm.state().llamaServer, env.oldBin);
+  assert.equal(engine.readReady(env.data), null, 'no ready record after Undo');
+  const t2 = makeTool(env);
+  const r = await call(t2, {}, { answer: 'Confirm' });
+  assert.deepEqual(r.cards[0].change.details.map((d) => d.label), ['Running build', 'Newest release', 'Built in', 'What happens']);
+  assert.match(row(r.cards[0], 'What happens'), /already built and tested/);
+  assert.doesNotMatch(row(r.cards[0], 'Built in'), /unfinished/);
+  assert.equal(t2.jobs.length, 0, 'no rebuild');
+  assert.match(r.out, /^Switching to b12000/);
+  assert.equal((await engine.whenSettled(env.data)).switched, true);
+  assert.equal(env.lm.state().llamaServer, nb);
+});
