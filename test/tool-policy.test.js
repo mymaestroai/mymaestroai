@@ -101,19 +101,6 @@ test('classifyCommand: reads, inside writes, outside writes, sends, destroys', (
     assert.strictEqual(c(`cat ${f}`), 'admin', `nor with cat: ${p.join('/')}`);
     assert.strictEqual(tp.classifyTool({ tool: 'Read', input: { file_path: f }, agentName: 'gp', policy: tp.policyFor(head), cwd: cwd(head) }).cls, 'admin', `nor with Read: ${p.join('/')}`);
   }
-  // module homes and connector/module settings are secrets too
-  const modPaths = [['modules', 'remote-computers', 'mesh', 'meshcentral-data', 'agentserver-cert-private.key'], ['modules', 'remote-computers', 'accounts.json'], ['modules'], ['connectors.json'], ['modules.json']];
-  for (const p of modPaths) {
-    const f = path.join(HUB, 'data', ...p);
-    for (const cmd of [`cat ${f}`, `head -c 100 ${f}`, `node -e "require('fs').readFileSync('${f}')"`, `cp ${f} /tmp/x`, `tar czf /tmp/x.tgz ${f}`]) {
-      assert.strictEqual(tp.classifyCommand(cmd, o).cls, 'admin', `${cmd}`);
-    }
-    assert.strictEqual(tp.classifyTool({ tool: 'Read', input: { file_path: f }, agentName: 'gp', policy: tp.policyFor(head), cwd: cwd(head) }).cls, 'admin', `Read ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: worker, tool: 'Read', input: { file_path: f }, cwd: cwd(worker) }).decision, 'deny', `worker ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: worker, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd(worker) }).decision, 'deny', `worker cat ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: head, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd(head) }).decision, 'ask', `head ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: lead, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd(lead) }).decision, 'ask', `the lead keeps access (on approval) ${p.join('/')}`);
-  }
   assert.strictEqual(c('echo hi > notes.txt'), 'write_inside');
   assert.strictEqual(c(`mkdir -p "${PAT}/x" && cp a.pdf "${PAT}/x/"`), 'write_inside');
   assert.strictEqual(c('cp report.md ~/Desktop/report.md'), 'write_outside');
@@ -140,6 +127,35 @@ test('classifyCommand: reads, inside writes, outside writes, sends, destroys', (
   assert.strictEqual(c('ls && rm -rf build'), 'destroy');
 });
 
+
+// module homes and connector/module settings are secrets too. Judged by a tool-policy loaded from a throwaway install: the policy
+// follows links on the paths it is given (inModuleKeys), and this install's own data/ is not the tests' to touch (the data guard).
+test('module homes and connector/module settings are secrets too', () => {
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const keepHome = process.env.HUB_HOME, keepAuth = process.env.HUB_AUTH_DIR;
+  const iso = makeIsolatedInstall('tool-policy-mod-');
+  let tp2;
+  try { tp2 = require(path.join(iso.lib, 'tool-policy')); }
+  finally {   // the rest of this file keeps the environment it started with
+    if (keepHome === undefined) delete process.env.HUB_HOME; else process.env.HUB_HOME = keepHome;
+    if (keepAuth === undefined) delete process.env.HUB_AUTH_DIR; else process.env.HUB_AUTH_DIR = keepAuth;
+  }
+  const HUB2 = tp2.HUB_ROOT;
+  const cwd2 = (a) => path.join(HUB2, 'workspaces', a.name);
+  const o = { cwd: cwd2(head), roots: tp2.policyFor(head).roots, agentName: 'gp' };
+  const modPaths = [['modules', 'remote-computers', 'mesh', 'meshcentral-data', 'agentserver-cert-private.key'], ['modules', 'remote-computers', 'accounts.json'], ['modules'], ['connectors.json'], ['modules.json']];
+  for (const p of modPaths) {
+    const f = path.join(HUB2, 'data', ...p);
+    for (const cmd of [`cat ${f}`, `head -c 100 ${f}`, `node -e "require('fs').readFileSync('${f}')"`, `cp ${f} /tmp/x`, `tar czf /tmp/x.tgz ${f}`]) {
+      assert.strictEqual(tp2.classifyCommand(cmd, o).cls, 'admin', `${cmd}`);
+    }
+    assert.strictEqual(tp2.classifyTool({ tool: 'Read', input: { file_path: f }, agentName: 'gp', policy: tp2.policyFor(head), cwd: cwd2(head) }).cls, 'admin', `Read ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: worker, tool: 'Read', input: { file_path: f }, cwd: cwd2(worker) }).decision, 'deny', `worker ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: worker, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd2(worker) }).decision, 'deny', `worker cat ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: head, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd2(head) }).decision, 'ask', `head ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: lead, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd2(lead) }).decision, 'ask', `the lead keeps access (on approval) ${p.join('/')}`);
+  }
+});
 test('classifyCommand: regex literals, comparisons and quoted text are not writes (the false positives that parked the lead)', () => {
   const roots = tp.policyFor(head).roots;
   const o = { cwd: cwd(head), roots, agentName: 'gp' };
