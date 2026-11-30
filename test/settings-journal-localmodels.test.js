@@ -180,7 +180,9 @@ test('the pages and the chat strip read "Local model <id>" with short summaries,
   const v2 = journal.viewEntry(e2);
   assert.equal(v2.before, 'command, context 8192, on'); assert.equal(v2.after, 'command, default context, off');
   const H = require('../lib/ui-settings-help.js');
-  assert.equal(H.changeLine(v2), 'Changed Local model tiny-view: command, context 8192, on → command, default context, off.');
+  // the strip words it as what Maestro did (the same file serves the desktop and the phone)
+  assert.equal(H.changeLine(v), 'Added the local model tiny-view.');
+  assert.equal(H.changeLine(v2), 'Changed the local model tiny-view.');
 });
 
 test('reconcile: a pending entry with no commit line is committed when local-models.json has its record, failed when it still has the old one', () => {
