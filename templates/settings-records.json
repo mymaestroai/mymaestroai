@@ -31577,6 +31577,41 @@
       "storedAs": "local-models.json removedKeepDays",
       "anchors": [],
       "facts": "default 7, a whole number 1..365 lib/local-models.js update(); an hourly timer deletes files older than this in the removed folder lib/model-files.js expire() (wired in server.js beside the memory-health timer)."
+    },
+    {
+      "id": "OPT-1109",
+      "kind": "setting",
+      "name": "Thinking effort (this model)",
+      "labels": [
+        "Thinking effort"
+      ],
+      "what": "How hard this local model thinks before it answers, used whenever a call does not name its own level (temporary workers and agents alike). An agent's own effort setting, or a level a worker is given, wins over it.",
+      "when": "Set it to Medium or Low for a model that spends its whole answer on thinking and returns nothing.",
+      "risk": "A lower level thinks less and can answer worse on hard questions. Extra high and Max are sent to the model as High.",
+      "def": "Default: blank, so the model's own default applies. We recommend leaving it blank unless the model thinks without ever answering.",
+      "restart": false,
+      "danger": "everyday",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "effort",
+        "thinking",
+        "reasoning",
+        "think less",
+        "empty answer",
+        "local model",
+        "workers"
+      ],
+      "scope": "install",
+      "home": "Settings > Models and money > More",
+      "storedAs": "models[].effort",
+      "anchors": [
+        {
+          "surface": "local-models",
+          "selector": "#f-effort"
+        }
+      ],
+      "facts": "stored lib/local-models.js validateModel (low, medium, high, xhigh, max; blank or default = none); read by effortFor and lib/effort.js forModel, sent as reasoning_effort (low..high) by lib/gateway-client.js applyEffort; precedence: a worker's own effort, the agent's effort, then this."
     }
   ]
 }

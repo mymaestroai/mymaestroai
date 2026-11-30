@@ -95,6 +95,7 @@
         <label class="f-cmd">Command</label><input type="text" id="f-cmd" class="f-cmd mono" placeholder="my-server --port ${PORT} --model …">
         <label>Size of its working memory</label><input type="number" id="f-ctx" min="0" placeholder="in tokens, e.g. 32768; 0 = engine default">
         <label>Max output tokens</label><input type="number" id="f-maxOutput" min="0" placeholder="optional">
+        <label>Thinking effort</label><select id="f-effort"><option value="">Default (the model's own)</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option></select>
         <label>Idle unload (seconds)</label><input type="number" id="f-ttl" min="0" placeholder="blank = global setting; 0 = never">
         <label>Aliases</label><input type="text" id="f-aliases" placeholder="comma separated, optional">
         <label>Extra arguments</label><input type="text" id="f-extraArgs" class="mono" placeholder="appended to the engine command">
@@ -230,7 +231,7 @@
     editing = m.id && (status.models || []).some(x => x.id === m.id) ? m.id : null;
     $('form-title').textContent = editing ? `Edit model: ${editing}` : 'Add a model';
     $('btn-cancel-edit').classList.toggle('hidden', !editing);
-    for (const k of ['id', 'name', 'path', 'mmproj', 'draft', 'draftArgs', 'cmd', 'ctx', 'maxOutput', 'ttl', 'extraArgs', 'notes']) $('f-' + k).value = m[k] == null ? '' : m[k];
+    for (const k of ['id', 'name', 'path', 'mmproj', 'draft', 'draftArgs', 'cmd', 'ctx', 'maxOutput', 'effort', 'ttl', 'extraArgs', 'notes']) $('f-' + k).value = m[k] == null ? '' : m[k];
     $('f-engine').value = m.engine || 'llama.cpp'; $('f-ngl').value = m.ngl == null ? 99 : m.ngl;
     $('f-aliases').value = (m.aliases || []).join(', '); $('f-env').value = (m.env || []).join('\n');
     showEngineFields();
@@ -239,7 +240,7 @@
   $('model-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
-    const body = { id: $('f-id').value.trim(), engine: $('f-engine').value, name: $('f-name').value, path: $('f-path').value, mmproj: $('f-mmproj').value, draft: $('f-draft').value, draftArgs: $('f-draftArgs').value, ngl: $('f-ngl').value, cmd: $('f-cmd').value, ctx: $('f-ctx').value, maxOutput: $('f-maxOutput').value, ttl: $('f-ttl').value, aliases: $('f-aliases').value, extraArgs: $('f-extraArgs').value, env: $('f-env').value, notes: $('f-notes').value };
+    const body = { id: $('f-id').value.trim(), engine: $('f-engine').value, name: $('f-name').value, path: $('f-path').value, mmproj: $('f-mmproj').value, draft: $('f-draft').value, draftArgs: $('f-draftArgs').value, ngl: $('f-ngl').value, cmd: $('f-cmd').value, ctx: $('f-ctx').value, maxOutput: $('f-maxOutput').value, effort: $('f-effort').value, ttl: $('f-ttl').value, aliases: $('f-aliases').value, extraArgs: $('f-extraArgs').value, env: $('f-env').value, notes: $('f-notes').value };
     const out = await act(btn, 'form-msg', () => api('/api/local-models/models', { method: 'POST', body }), (r) => `Saved ${r.model.id}${r.running ? ' (proxy config updated)' : ''}. ${r.problems && r.problems.length ? 'Config problems: ' + r.problems.join('; ') : ''}`);
     if (out) fillForm({});
   });
