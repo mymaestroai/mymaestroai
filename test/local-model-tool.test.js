@@ -72,12 +72,13 @@ const fakeSdk = { tool: (name, description, shape, handler, extra) => ({ name, d
 const gatewayNames = (agent = 'maestro', depth = 0) => sdk.__forOwner.getWorkspaceTools(agent, fakeRes(), depth, false, null).map((t) => t.name);
 const clientNames = async (agent = 'maestro', depth = 0) => (await S.buildHubMcpServer(agent, fakeRes(), fakeSdk, { consultationDepth: depth })).tools.map((t) => t.name);
 
-test('local_model is in the lead\'s tool list on both paths exactly when change_setting is', async () => {
+test('local_model is in the lead\'s tool list on both paths in a typed turn, and never in a consultation, a hand-off to it or a hub task', async () => {
   startTurn('maestro');
   assert.ok(gatewayNames().includes('local_model'), 'gateway path');
   assert.ok(gatewayNames().includes('change_setting'));
   assert.ok((await clientNames()).includes('local_model'), 'Claude client path');
-  for (const kind of ['schedule', 'consultation', 'hand_off', 'job_notice', 'task', 'alert', 'consult_reply']) {
+  // the lead's own scheduled tasks, hand-off reports and job notices offer it too (with the owner's card): test/local-model-full.test.js
+  for (const kind of ['consultation', 'hand_off', 'task', 'alert', 'consult_reply']) {
     startTurn('maestro', { origin: { kind } });
     assert.ok(!gatewayNames().includes('local_model'), `${kind}: gateway`);
     assert.ok(!(await clientNames()).includes('local_model'), `${kind}: client`);
@@ -97,7 +98,7 @@ test('local_model is in the lead\'s tool list on both paths exactly when change_
   // called after the turn changed: refused at call time, nothing written
   startTurn('maestro');
   const stale = sdk.__forOwner.getWorkspaceTools('maestro', fakeRes(), 0, false, null).find((t) => t.name === 'local_model');
-  startTurn('maestro', { origin: { kind: 'schedule' } });
+  startTurn('maestro', { origin: { kind: 'consultation' } });
   const out = await stale.handler({ action: 'add', id: 'stale', model: { engine: 'command', cmd: CMD } });
   assert.match(out, /only be changed in a turn/);
   assert.equal(lm.models.get('stale'), null);
