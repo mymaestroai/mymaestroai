@@ -323,10 +323,10 @@ test('what ended the call: every path records call.end with its by= token before
   const s = mob;
   const fn = (name) => { const i = s.indexOf('function ' + name + '('); assert.ok(i > 0, name); return s.slice(i, i + 900); };
   assert.ok(/voiceCallEndLog\(vc, typeof by === 'string' \? by : 'hangup\.tap'\)/.test(fn('voiceCallHangUp')));
-  assert.ok(/voiceCallEndLog\(vc, reason === 'link' \? 'link\.giveup' : 'release\.'/.test(fn('voiceCallRelease')));
+  assert.ok(/voiceCallEndLog\(vc, reason === 'link' \? 'link\.giveup' : reason === 'hidden\.timeout' \|\| reason === 'resume\.failed' \? reason : 'release\.'/.test(fn('voiceCallRelease')));
   assert.ok(/voiceCallEndLog\(vc, 'teardown\.other'\)/.test(fn('voiceCallTeardown')));
   assert.ok(/voiceCallHangUp\('server\.' \+ r\.status\)/.test(s));
   assert.ok(/voiceCallHangUp\('hub\.ended'\)/.test(s));
   assert.ok(/voiceCallHangUp\('media\.' \+ a\)/.test(s));
-  assert.ok(/voiceCallRelease\('stall'\)/.test(s) && /voiceCallRelease\('hidden'\)/.test(s) && /voiceLeaveApp\('pagehide'\)/.test(s) && /voiceLeaveApp\('freeze'\)/.test(s) && /voiceCallRelease\('link'\)/.test(s));
+  assert.ok(/voiceCallRelease\('stall'\)/.test(s) && /voiceCallRelease\('hidden\.timeout'\)/.test(s) && /voiceCallRelease\('resume\.failed'\)/.test(s) && /voiceLeaveApp\('pagehide'\)/.test(s) && /voiceLeaveApp\('freeze'\)/.test(s) && /voiceCallRelease\('link'\)/.test(s));
 });

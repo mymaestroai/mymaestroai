@@ -170,17 +170,19 @@ test('release: tells the controller the reason, stops the VAD again, tears down,
   t.fns.voiceCallRelease('pagehide'); assert.deepStrictEqual(t.log, ['vad.stop', 'teardown']);
 });
 
-test('hidden: iPhone releases at once; Android with Media Session keeps the call; Android without it releases; the mic tests stop either way', () => {
+// Changed on purpose (piece 2): a hidden page on iPhone / a browser without Media Session no longer releases the call: it waits (voiceCallHide, the hold time), the microphone and the controller stay.
+test('hidden: iPhone keeps the call waiting (no release); Android with Media Session keeps it running; Android without it waits too; the mic tests stop either way', () => {
   const iosNav = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15', platform: 'iPhone', maxTouchPoints: 5, mediaSession: {} };
   const a = leaveEnv({ navigator: iosNav }); a.state.voiceCall = fakeVc(a.log);
   a.doc.hidden = true; a.docL.visibilitychange();
-  assert.deepStrictEqual(a.log.slice(0, 4), ['call.release:hidden', 'vad.stop', 'teardown', 'roomStop']);
+  assert.ok(!a.log.some((l) => l.startsWith('call.release') || l === 'teardown' || l === 'vad.stop'), 'nothing is released');
+  assert.ok(a.state.voiceCall && a.state.voiceCall.hiddenAt, 'the call waits'); assert.ok(a.log.includes('roomStop') && a.log.includes('testStop'));
   const b = leaveEnv(); b.state.voiceCall = fakeVc(b.log);   // the Pixel default
   b.doc.hidden = true; b.docL.visibilitychange();
-  assert.ok(!b.log.some((l) => l.startsWith('call.')), 'Android keeps the call'); assert.ok(b.state.voiceCall); assert.ok(b.log.includes('roomStop') && b.log.includes('testStop'));
+  assert.ok(!b.log.some((l) => l.startsWith('call.')), 'Android keeps the call'); assert.ok(b.state.voiceCall && !b.state.voiceCall.hiddenAt); assert.ok(b.log.includes('roomStop') && b.log.includes('testStop'));
   const c = leaveEnv({ navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)', platform: 'Linux', maxTouchPoints: 5 } }); c.state.voiceCall = fakeVc(c.log);
   c.doc.hidden = true; c.docL.visibilitychange();
-  assert.strictEqual(c.log[0], 'call.release:hidden');
+  assert.ok(c.state.voiceCall && c.state.voiceCall.hiddenAt && !c.log.some((l) => l.startsWith('call.release')));
   const d = leaveEnv(); d.env.voiceRec.state = 'recording'; d.doc.hidden = true; d.docL.visibilitychange(); assert.ok(d.log.includes('micStop'), 'dictation is sent');
   const d2 = leaveEnv(); d2.env.voiceRec.state = 'starting'; d2.doc.hidden = true; d2.docL.visibilitychange(); assert.ok(d2.log.includes('micCancel'));
 });

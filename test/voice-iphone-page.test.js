@@ -247,8 +247,8 @@ test('deps: speak passes opts, speakConfirms is true, prime is given', () => {
 
 test('voiceCallSpeak: opts.onPlaying is called exactly once (hub voice; device voice fallback when the hub voice failed)', async () => {
   const src = between('async function voiceCallSpeak(', "// The recording's consent line");
-  const mk = (o) => new Function('voicePlay', 'voiceOn', 'voiceTtsBlob', 'voicePlayBlob', 'voicePrefsNow', 'voiceDeviceSpeak', 'voiceSpeechText', 'voicePrefetchTake', src + '\nreturn voiceCallSpeak;')(
-    { token: 1 }, () => true, async () => ({ size: 3 }), o.play, () => ({ deviceVoiceFallback: true }), o.device || (async () => true), (t) => t, undefined);
+  const mk = (o) => new Function('voicePlay', 'voiceOn', 'voiceTtsBlob', 'voicePlayBlob', 'voiceCallPadBlob', 'voicePrefsNow', 'voiceDeviceSpeak', 'voiceSpeechText', 'voicePrefetchTake', src + '\nreturn voiceCallSpeak;')(
+    { token: 1 }, () => true, async () => ({ size: 3 }), o.play, async (b) => b, () => ({ deviceVoiceFallback: true }), o.device || (async () => true), (t) => t, undefined);
   let n = 0;
   const f = mk({ play: async (b, my, meta) => { assert.strictEqual(meta.text, 'Hi.'); meta.onPlaying(); meta.onPlaying(); return true; } });
   assert.strictEqual(await f('a', 'Hi.', { onPlaying: () => n++ }), true); assert.strictEqual(n, 1);

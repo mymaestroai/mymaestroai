@@ -18684,6 +18684,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (typeof raw.voiceSpeed === 'number' && Number.isFinite(raw.voiceSpeed)) p.voiceSpeed = voiceCleanSpeed(raw.voiceSpeed);
       if (VOICE_CONTINUE_WAITS.includes(raw.continueWait)) p.continueWait = raw.continueWait;
       if (voiceEchoHoldOk(raw.echoHold)) p.echoHold = raw.echoHold;
+      // callLeadIn: ms of silence put at the start of every call line on iPhone / iPad (0 = off); callHoldSecs: how long a call waits while the app is in the background.
+      if (typeof raw.callLeadIn === 'number' && Number.isFinite(raw.callLeadIn)) p.callLeadIn = Math.round(Math.max(0, Math.min(1000, raw.callLeadIn)));
+      if ([30, 60, 120, 300].includes(raw.callHoldSecs)) p.callHoldSecs = raw.callHoldSecs;
       if (VOICE_DETAILS_READ_WORDS.includes(raw.detailsReadWords)) p.detailsReadWords = raw.detailsReadWords;
       if (VOICE_HUB_CUES.includes(raw.hubCue)) p.hubCue = raw.hubCue;
       if (VOICE_BACKGROUND_CUES.includes(raw.backgroundCue)) p.backgroundCue = raw.backgroundCue;
@@ -19287,6 +19290,46 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // Hands-free call controller: shared with lib/ui-voice-call.js, kept in step by test/ui-voice-call.test.js.
         // ── voice call (begin) ──
     const VOICE_ECHO_HOLD_MS = 600, VOICE_CALL_LEAD_IN_MS = 300, VOICE_KEEPALIVE_DB = -70;
+    // Silence at the start of one line's own WAV (iPhone / iPad: the output route wakes inside the line, not on its first word). bytes: a Uint8Array of a PCM WAV; -> a new
+    // Uint8Array with ms of zero samples after the header (the fmt chunk's channels, bits and rate decide how many; the data chunk is found by walking the chunks; the RIFF and
+    // data sizes are fixed). Anything not understood (not RIFF/WAVE, not PCM format 1, no data chunk, odd sizes) is returned unchanged, and so is ms <= 0.
+    function voiceWavPadStart(bytes, ms) {
+      try {
+        if (!bytes || typeof bytes.length !== 'number' || bytes.length < 12) return bytes;
+        const n = Math.round(Number(ms));
+        if (!Number.isFinite(n) || n <= 0 || n > 10000) return bytes;
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+        if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return bytes;
+        let fmt = null, dataAt = -1, dataLen = 0, o = 12;
+        while (o + 8 <= bytes.length) {
+          const id = tag(o), len = dv.getUint32(o + 4, true);
+          if (id === 'fmt ') {
+            if (len < 16 || o + 8 + 16 > bytes.length) return bytes;
+            fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), align: dv.getUint16(o + 20, true), bits: dv.getUint16(o + 22, true) };
+          } else if (id === 'data') {
+            if (len > bytes.length - (o + 8)) return bytes;   // a size that runs past the end (a streamed file): not understood
+            dataAt = o; dataLen = len;
+            break;
+          }
+          o += 8 + len + (len & 1);   // chunks are padded to an even size
+        }
+        if (!fmt || dataAt < 0 || fmt.format !== 1 || !fmt.channels || !fmt.rate || fmt.bits < 8 || fmt.bits % 8 !== 0) return bytes;
+        if (fmt.align !== fmt.channels * (fmt.bits / 8)) return bytes;
+        const frames = Math.round(n * fmt.rate / 1000), add = frames * fmt.align;
+        if (!add || dataLen % fmt.align !== 0) return bytes;
+        const out = new Uint8Array(bytes.length + add);
+        const head = dataAt + 8;
+        out.set(bytes.subarray(0, head), 0);
+        // 8-bit PCM is unsigned: its silence is 128, not 0
+        if (fmt.bits === 8) out.fill(128, head, head + add);
+        out.set(bytes.subarray(head), head + add);
+        const ov = new DataView(out.buffer);
+        ov.setUint32(4, dv.getUint32(4, true) + add, true);
+        ov.setUint32(dataAt + 4, dv.getUint32(dataAt + 4, true) + add, true);
+        return out;
+      } catch { return bytes; }
+    }
     const VOICE_MIC_LOST_LINE = 'I lost the microphone. Tap the button to try it again.';
     // The frame watchdog: while the person is speaking, the detector sends a frame every 32 ms. No frame for VOICE_FRAME_GAP_MS means the audio no longer reaches it
     // (iOS interrupted it); one piece longer than VOICE_PIECE_MAX_MS is cut and sent. The check runs every VOICE_WATCHDOG_TICK_MS.
@@ -19673,6 +19716,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       let segPlay = false;   // the piece of speech now under way began while a reply was playing (or in its echo hold)
       let state = '', mode = 'announce', ended = false, started = false, endPromise = null;
       let personSpeaking = false, speechEndAt = null, awaitingReply = false, cutSkip = false;
+      let hiddenHold = false, hiddenAt = 0;   // the page is hidden and the call waits (pageHidden / pageBack): nothing is read, no thinking sound
+      let lineStat = null;   // the frames the detector reported while the line now playing played: { peak, over, frames, need } (the listen.peak log, iPhone / iPad)
       let lastText = '', spokenCount = 0, noteSpoken = false, doneSeen = false, lastStatusAt = null;
       let toolBreakText = null, toolBreakAt = [];   // the reply text whose last sentence was last released when a tool started (speakBeforeTool), and the length at each release
       let readFull = false;   // the person asked to hear the details: this reply is read in full (onReadFull); reset where a new reply begins
@@ -19757,7 +19802,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // and the sound's own pulse() is called without an event.
       const thinkVisual = () => typeof (d.ui && d.ui.thinkingPulse) === 'function' && !(typeof d.ui.thinkingWanted === 'function' && !quiet(() => d.ui.thinkingWanted()));
       const thinkAudible = () => !!d.thinking && prefs().thinkingSound !== false;   // the same in every display (None, Orb, Character): do-not-disturb does not mute the sound
-      function thinkQuiet() { return ended || !awaitingReply || sttPending || pendingAsk || speaking || personSpeaking || pendingAnnounce || queue.length; }
+      function thinkQuiet() { return ended || hiddenHold || !awaitingReply || sttPending || pendingAsk || speaking || personSpeaking || pendingAnnounce || queue.length; }
       function muteThinking() {   // the sound only; the clock stays
         if (!thinkingOn) return;
         thinkingOn = false;
@@ -19805,7 +19850,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (thinkTimer === null && !ended) thinkTimer = d.setTimer(thinkTick, Math.max(0, thinkDueAt - perfNow()));
       }
       function armThinking() {
-        if (ended || thinkTimer !== null || thinkStep > 0 || !awaitingReply || sttPending || pendingAsk || (!thinkVisual() && !thinkAudible())) return;
+        if (ended || hiddenHold || thinkTimer !== null || thinkStep > 0 || !awaitingReply || sttPending || pendingAsk || (!thinkVisual() && !thinkAudible())) return;
         thinkT0 = perfNow();
         const sd = Number(d.thinkingPlan && d.thinkingPlan.seed);
         thinkSeed = Number.isFinite(sd) ? sd : Math.floor(Math.random() * 4294967296);
@@ -19830,7 +19875,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       function checkStill() {
         stillTimer = null;
-        if (ended || stillSaid || !awaitingReply) return;
+        if (ended || hiddenHold || stillSaid || !awaitingReply) return;
         if (speaking || personSpeaking || sttPending || pendingAsk || pendingAnnounce || queue.length) return;   // settle() arms it again when it is quiet
         const since = Math.max(lastSpokenAt === null ? -Infinity : lastSpokenAt, turnAt === null ? -Infinity : turnAt);
         if (Number.isFinite(since) && now() - since < VOICE_CALL_STILL_MS) { armStill(); return; }
@@ -19944,6 +19989,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         return t ? t : null;
       }
       async function runQueue() {
+        if (hiddenHold) return;   // the page is hidden: what waits is read when it is back (pageBack)
         const my = gen;
         const confirms = d.speakConfirms === true;
         speaking = true; audible = !confirms; stopThinking(); if (audible) setState('speaking'); quiet(() => vad.setPlaybackActive(true));
@@ -19959,6 +20005,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           current = queue.shift();
           const line = current;
           line.backSeq = backSeq;
+          lineStat = d.echoGuard === true ? { peak: 0, over: 0, frames: 0, need: null } : null;
           if (current.onStart) { const f = current.onStart; current.onStart = null; quiet(f); }   // the line really starts playing
           let ok = true;
           lastSpokenAt = now();
@@ -19993,6 +20040,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           try { ok = await spoken; } catch { ok = false; }
           if (confirmTimer !== null) { const id = confirmTimer; confirmTimer = null; quiet(() => d.clearTimer(id)); }
           if (my !== gen) return;
+          flushPeak();
           const item = current; current = null;
           lastSpokenAt = now();
           echo.open = false; echo.at = now(); lastPlayEndAt = now();
@@ -20015,6 +20063,24 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         maybeReplyEnd();
         settle();
       }
+      // listen.peak: for the line that played (its end or its cut), the highest speech probability the detector reported meanwhile, how many frames were at or above the
+      // positive threshold in force, that threshold and the frames seen. Diagnostics only: nothing changes. iPhone / iPad (deps.echoGuard) only; nothing for a line with no frames.
+      function peakFrame(probs) {
+        const s = lineStat;
+        if (!s || !current || !probs) return;
+        const p = Number(probs.isSpeech);
+        if (!Number.isFinite(p)) return;
+        // the threshold in force comes from the detector; a detector that does not say is computed from the same inputs (the sensitivity, capped while a reply plays)
+        let need = quiet(() => (typeof vad.threshold === 'function' ? vad.threshold() : null));
+        if (!Number.isFinite(need)) need = quiet(() => voiceVadThresholds(Math.min(Number.isFinite(Number(prefs().interruptSensitivity)) ? Number(prefs().interruptSensitivity) : 50, VOICE_STRICT_TALKOVER_SENS), true).positiveSpeechThreshold);
+        s.frames++; if (p > s.peak) s.peak = p;
+        if (Number.isFinite(need)) { s.need = need; if (p >= need) s.over++; }
+      }
+      function flushPeak() {
+        const s = lineStat; lineStat = null;
+        if (!s || !s.frames) return;
+        log('listen.peak', { peak: Math.round(s.peak * 100) / 100, over: s.over, need: s.need === null ? 0 : Math.round(s.need * 100) / 100, frames: s.frames });
+      }
       // Cuts what is being read at once. True when part of a reply was cut (the rest of that reply is then skipped).
       // byPerson: the person's real speech cut it, so the thresholds drop at once (no echo hold-over over their own words), and the
       // microphone lines ('mic': lost / back / switched) are kept: they are about the call, not the reply, and are said when the person
@@ -20027,6 +20093,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (current && keep.includes(current)) current.retried = true;
         if (current && current.echo) { current.echo.open = false; current.echo.at = now(); }
         if (current) lastPlayEndAt = now();
+        flushPeak();
         gen++; queue = keep; current = null;
         if (speaking) { speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false, !!byPerson)); }
         quiet(() => d.cancelSpeech());
@@ -20759,6 +20826,62 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         settle();
         return true;
       }
+      // The Stop button (all devices): the reply being read stops and the rest of this turn's reply is not read, the same as a spoken cut, muted or not.
+      // -> true when something was stopped; false when nothing is playing or waiting.
+      function stopReply() {
+        if (ended || hiddenHold || (!speaking && !queue.length)) return false;
+        quiet(() => ui.reply('drop'));
+        const cutReply = cancelSpeaking(true);
+        if (cutReply && awaitingReply && !cutSkip) cutSkip = true;
+        settle();
+        return true;
+      }
+      // The page was hidden (iPhone / iPad, any page that cannot stay hidden): the call is kept, not ended. The line that plays is stopped cleanly and put back at the front of
+      // the queue (to be read again from its start when the call resumes, as a line stuck on a lost link is), the thinking sound stops, and nothing is read until pageBack.
+      function pageHidden() {
+        if (ended || hiddenHold) return false;
+        hiddenHold = true; hiddenAt = now();
+        stopThinking();
+        flushPeak();
+        if (speaking || current) {
+          const cur = current, rest = queue;
+          if (cur && cur.echo) { cur.echo.open = false; cur.echo.at = now(); }
+          if (cur) lastPlayEndAt = now();
+          gen++; current = null; queue = [];
+          speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false));
+          quiet(() => d.cancelSpeech());
+          if (cur) { cur.prefetched = false; cur.echo = null; cur.heard = false; }
+          queue = (cur ? [cur] : []).concat(rest);
+          setState(standby ? 'standby' : awaitingReply ? 'thinking' : 'listening');
+        }
+        return true;
+      }
+      // The page is visible again (secs hidden). The microphone track is checked (ended or muted for good: opened again by the same path as "Try the microphone again"); then
+      // the output primes again, 'Back.' is said when it was hidden over 2 s, and what was cut is read on. -> Promise of true; false when the microphone could not be opened again.
+      async function pageBack(secs) {
+        if (ended) return false;
+        if (!hiddenHold) return true;
+        try { if (typeof vad.resumeContext === 'function') await vad.resumeContext(1000); } catch { /* the track check below finds a dead microphone */ }   // iOS may have suspended the detector's context while hidden
+        if (ended) return false;
+        let state = quiet(() => (typeof vad.trackState === 'function' ? vad.trackState() : 'live'));
+        if (state === 'muted') {   // a muted source can come back by itself in a moment
+          await new Promise((resolve) => { d.setTimer(resolve, 1000); });
+          if (ended) return false;
+          state = quiet(() => (typeof vad.trackState === 'function' ? vad.trackState() : 'live'));
+        }
+        if (state === 'ended' || state === 'none' || state === 'muted') {
+          log('mic.recover', { was: state });
+          const ok = await retryMic();
+          if (ended) return false;
+          if (!ok) return false;
+        }
+        hiddenHold = false;
+        primeDue = true; backSeq++;
+        if (Number(secs) > 2) queue.unshift({ text: 'Back.', kind: 'mic', note: false });
+        log('resume', { queued: queue.length, back: Number(secs) > 2 });
+        settle();
+        return true;
+      }
       function beat() {
         hbTimer = d.setTimer(() => {
           hbTimer = null;
@@ -20782,7 +20905,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         try {
           vadStarting = Promise.resolve(vad.start({
             onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd,
-            onFrame: (db, probs) => { lastFrameAt = now(); quiet(() => ui.level(db, probs)); },   // the watchdog's sign of life (lastFrameAt)
+            onFrame: (db, probs) => { lastFrameAt = now(); peakFrame(probs); quiet(() => ui.level(db, probs)); },   // the watchdog's sign of life (lastFrameAt)
             onMicInfo, onMicChange,
           })).catch((e) => { vadErr = e || new Error('no microphone'); });
         } catch (e) { vadErr = e || new Error('no microphone'); vadStarting = Promise.resolve(); }
@@ -20859,7 +20982,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       return {
         get pressing() { return pressing; },
-        start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, setPrefs, retryMic, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
+        start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
         get background() { return bgWords.length > 0; },
         get press() { return press; },
         get state() { return state; }, get callId() { return callId; }, get mode() { return mode; }, get held() { return heldList.map(h => Object.assign({}, h)); },
@@ -21370,6 +21493,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         el.src = src; el.onload = () => resolve(); el.onerror = () => reject(new Error('could not load ' + src));
         win().document.head.appendChild(el);
       }));
+      // The positive speech threshold in force now (the same inputs apply() uses): the controller's listen.peak diagnostics compare frames with it.
+      const curPositive = () => {
+        const strict = (o.strictTalkOver || st.noEc) && st.playing;
+        const sens = strict ? Math.min(Number.isFinite(Number(st.sens)) ? Number(st.sens) : 50, VOICE_STRICT_TALKOVER_SENS) : st.sens;
+        return voiceVadThresholds(sens, st.playing).positiveSpeechThreshold;
+      };
       const apply = () => {
         // strictTalkOver (iPhone, iPad: the speaker is loud and close to the microphone): while a reply plays the sensitivity is capped, so only clear speech cuts it,
         // with the normal frames for it. The same cap holds on any device whose detector track does not report echo cancellation on (st.noEc, set at
@@ -21814,6 +21943,16 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         setEchoHold(ms) { st.hold = holdMs(ms); if (st.hold === 0 && st.holdTimer !== null) { clearHold(); st.playing = false; apply(); } },
         // Opens the microphone again (the same path as a lost or changed one, reason 'manual'): a promise of true / false.
         reopen() { return reopen('manual'); },
+        // The positive speech threshold in force now (0..1), and the state of the open microphone track: 'live', 'muted' (the source is silent, may be for a moment), 'ended' or 'none'.
+        threshold() { try { return curPositive(); } catch { return null; } },
+        // Resumes the detector's own audio context when the system suspended it (a page that was hidden): waits at most ms; -> Promise of true when it runs.
+        resumeContext(ms) {
+          const c = st.ctx; if (!c || c.state === 'running') return Promise.resolve(!!c);
+          if (c.state === 'closed' || typeof c.resume !== 'function') return Promise.resolve(false);
+          let t = null;
+          return Promise.race([Promise.resolve(c.resume()).then(() => true, () => false), new Promise((r) => { try { t = setT(() => r(false), Number(ms) > 0 ? Number(ms) : 1000); } catch { r(false); } })]).then((ok) => { if (t !== null) { try { (o.clearTimer || clearTimeout)(t); } catch { /* gone */ } } return ok && c.state === 'running'; });
+        },
+        trackState() { const tr = st.track; if (!tr) return 'none'; if (tr.readyState === 'ended') return 'ended'; return tr.muted === true ? 'muted' : 'live'; },
         // useMic(id): the person's choice of microphone for this call (a device id; null = automatic, Bluetooth first). It overrides opts.micChoice until the next useMic, and
         // opens the microphone again (reason 'choose', the same single flight as every reopen; one already in flight finishes first). -> Promise of true / false.
         useMic(id) {

@@ -293,8 +293,8 @@ test('speak resolves false when cut (the token moves), true when played, falls b
   const run = async ({ on = true, blob = {}, ok = true, cutDuring = false, fallback = true }) => {
     const voicePlay = { token: 3 };
     const dev = [];
-    const f = new Function('voicePlay', 'voiceOn', 'voiceTtsBlob', 'voicePlayBlob', 'voicePrefsNow', 'voiceDeviceSpeak', 'voiceSpeechText', src + '\nreturn voiceCallSpeak;')(
-      voicePlay, () => on, async () => blob, async () => { if (cutDuring) voicePlay.token++; return ok; }, () => ({ deviceVoiceFallback: fallback }), async (s) => { dev.push(s); return true; }, require('../lib/ui-voice').voiceSpeechText);
+    const f = new Function('voicePlay', 'voiceOn', 'voiceTtsBlob', 'voicePlayBlob', 'voiceCallPadBlob', 'voicePrefsNow', 'voiceDeviceSpeak', 'voiceSpeechText', src + '\nreturn voiceCallSpeak;')(
+      voicePlay, () => on, async () => blob, async () => { if (cutDuring) voicePlay.token++; return ok; }, async (b) => b, () => ({ deviceVoiceFallback: fallback }), async (s) => { dev.push(s); return true; }, require('../lib/ui-voice').voiceSpeechText);
     return { r: await f('bob', 'Hi.'), dev };
   };
   assert.deepStrictEqual(await run({}), { r: true, dev: [] });
@@ -325,27 +325,29 @@ test('interjection that finds the turn over is sent as a new voice message; othe
   assert.match(b.toasts[0], /boom/);
 });
 
-test('page hidden: iOS releases at once (round 2: Android may keep the call); the "call ended" bar comes when it returns; the wake lock is asked for again when visible', () => {
+test('page hidden: iOS keeps the call waiting (piece 2: no release); the "call ended" bar comes when it returns; the wake lock is asked for again when visible', () => {
   // changed: anchored on the voice handler itself; the Active list's job poll registers its own visibilitychange listener earlier in the page
   const h = sliceBetween("document.addEventListener('visibilitychange', () => {\n", "window.addEventListener('pagehide'");
-  assert.match(h, /if \(voiceCall && !voiceCanStayHidden\(\)\) voiceCallRelease\('hidden'\)/);
+  assert.match(h, /if \(voiceCall && !voiceCanStayHidden\(\)\) voiceCallHide\(\)/);   // was voiceCallRelease('hidden'): a hidden page no longer ends the call
+  assert.ok(!/voiceCallRelease\('hidden'\)/.test(h));
+  assert.match(h, /if \(voiceCall && voiceCall\.hiddenAt\) voiceCallShow\(\)/);
   assert.match(h, /if \(voiceCallBgNote && !voiceCall\) voiceEndedBar\(true\)/);
-  assert.match(h, /if \(voiceCall\) voiceWakeAcquire\(voiceCall\)/);
+  assert.match(h, /if \(voiceCall && !voiceCall\.hiddenAt\) voiceWakeAcquire\(voiceCall\)/);
   assert.match(h, /voiceMicStop\(\)[\s\S]*voiceMicCancel\(\)/, 'phase-1 dictation behaviour is kept');
   // run it as an iPhone
   const handlers = [];
   const log = [];
   const doc = { hidden: false, addEventListener: (t, fn) => handlers.push(fn) };
   const state = { voiceCall: { x: 1 }, voiceCallBgNote: false };
-  const body = h.replace(/\bvoiceCallBgNote\b/g, 'state.voiceCallBgNote').replace(/\bvoiceCall\b(?!BgNote|Release|Stalled)/g, 'state.voiceCall');
-  new Function('document', 'state', 'voiceCanStayHidden', 'voiceCallRelease', 'voiceCallStalled', 'voiceEndedBar', 'voiceWakeAcquire', 'voiceRoomStop', 'voiceTestStop', 'voiceRec', 'voiceMicStop', 'voiceMicCancel', body)(
-    doc, state, () => false, (r) => { log.push('release:' + r); state.voiceCall = null; state.voiceCallBgNote = true; }, () => false, (on) => log.push('bar:' + on), () => log.push('wake'), () => {}, () => {}, { state: 'idle' }, () => {}, () => {});
+  const body = h.replace(/\bvoiceCallBgNote\b/g, 'state.voiceCallBgNote').replace(/\bvoiceCall\b(?!BgNote|Release|Stalled|Hide|Show)/g, 'state.voiceCall');
+  new Function('document', 'state', 'voiceCanStayHidden', 'voiceCallRelease', 'voiceCallHide', 'voiceCallShow', 'voiceCallStalled', 'voiceEndedBar', 'voiceWakeAcquire', 'voiceRoomStop', 'voiceTestStop', 'voiceRec', 'voiceMicStop', 'voiceMicCancel', body)(
+    doc, state, () => false, (r) => { log.push('release:' + r); state.voiceCall = null; state.voiceCallBgNote = true; }, () => { log.push('hide'); state.voiceCall.hiddenAt = 1; }, () => { log.push('show'); state.voiceCall.hiddenAt = 0; }, () => false, (on) => log.push('bar:' + on), () => log.push('wake'), () => {}, () => {}, { state: 'idle' }, () => {}, () => {});
   doc.hidden = true; handlers[0]();
-  assert.deepStrictEqual(log, ['release:hidden']);
+  assert.deepStrictEqual(log, ['hide']);
   doc.hidden = false; handlers[0]();
-  assert.deepStrictEqual(log, ['release:hidden', 'bar:true']);
-  state.voiceCall = { y: 1 }; state.voiceCallBgNote = false; handlers[0]();
-  assert.strictEqual(log[2], 'wake');
+  assert.deepStrictEqual(log, ['hide', 'show', 'wake']);
+  state.voiceCall = null; state.voiceCallBgNote = true; handlers[0]();   // a call that ended while hidden (hold time): the bar on return
+  assert.strictEqual(log[log.length - 1], 'bar:true');
 });
 
 test('switching agent or leaving the chat view hangs up', () => {

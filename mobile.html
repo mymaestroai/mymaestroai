@@ -1174,6 +1174,8 @@
   #call-panel .cp-actions .cp-hang { flex: 1; background: var(--error-fill); color: var(--on-error); display: flex; align-items: center; justify-content: center; gap: 8px; }
   #call-panel .cp-actions .cp-hang svg { width: 22px; height: 22px; }
   #call-panel .cp-actions .cp-levels { min-width: 88px; min-height: 52px; font-size: 14px; }
+  #call-panel .cp-actions .cp-stop { min-width: 88px; min-height: 52px; font-size: 16px; font-weight: 700; background: var(--accent-fill); color: var(--on-accent); }
+  #call-panel .cp-actions .cp-stop[hidden] { display: none; }
   #cp-help { margin: 0; font-size: 12px; color: var(--text-dim); }
   /* Copy call details: a small text link beside its status (own rules: Simple hides #cp-help, never this) */
   .cd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -1900,6 +1902,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
       <label class="cp-disp ucd-dup" for="cp-display"><span>Call display</span><select id="cp-display"><option value="follow">Follow agent default</option></select></label>
       <div class="cp-actions">
         <button type="button" id="cp-levels" class="cp-levels">Levels</button>
+        <button type="button" id="cp-stop" class="cp-stop" hidden>Stop</button>
         <button type="button" id="cp-hangup" class="cp-hang ucd-dup" aria-label="Hang up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 15c2-4 16-4 18 0l-3 2.5-3-1.5v-2c-2-.7-4-.7-6 0v2l-3 1.5z"></path></svg><span>Hang up</span></button>
       </div>
       <p id="cp-help">Hands-free works with the app open and the screen on, also through a car's Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported. Tap to talk: tap the mic, speak, tap again to send (or hold it while you speak and let go).</p>
