@@ -237,6 +237,18 @@ test('Undo posts the restore and the line reads "Put back."; a 409 shows the ser
   assert.match(lines[1].querySelector('.change-text').textContent, /^Changed Setting 2/, 'the line itself is not rewritten by a refusal');
 });
 
+test('a fresh page: a change the server marks putBack reads "Put back." with no Undo, the same on both pages (the strip is shared)', async () => {
+  const doc = makeDoc(); const host = el(doc, 'div'); doc.body.appendChild(host);
+  const entries = [entry(7, { putBack: true }), entry(8)];   // ids no other test put back in this page
+  const ok = await H.stripLoad(host, { doc, now: () => NOW, storage: store(), fetch: fakeFetch({ 'GET /api/settings-journal': { status: 200, body: { ok: true, entries } } }, []) });
+  assert.strictEqual(ok, true);
+  const lines = host.querySelectorAll('.change-line');
+  assert.strictEqual(lines[0].querySelector('.change-text').textContent, 'Put back.');
+  assert.strictEqual(lines[0].querySelectorAll('.change-undo').length, 0);
+  assert.match(lines[1].querySelector('.change-text').textContent, /^Changed Setting 8/);
+  assert.strictEqual(lines[1].querySelectorAll('.change-undo').length, 1);
+});
+
 test('the strip never shows more than 5 lines (the newest) and says "and N more in Settings, Recent changes"', () => {
   const doc = makeDoc(); const host = el(doc, 'div');
   const entries = []; for (let i = 1; i <= 8; i++) entries.push(entry(i, { id: 'sj-70000000' + String(i).padStart(2, '0') }));
