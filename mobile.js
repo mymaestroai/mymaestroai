@@ -10025,6 +10025,7 @@ async function openChat(name) {
   if (!same && $('files-sheet')?.open) filesRefresh(); // the Files sheet follows the open agent
   $('chat-icon').textContent = a?.icon || '🤖';
   $('chat-name').textContent = a?.display || name;
+  if (typeof refusalsPaint === 'function') refusalsPaint();   // the header's red "!" for the chat just opened (the list load painted the previous one)
   $('chat-model').textContent = modelText(a);
   fillModelPick(); fillEffortPick();
   paintCtx(); refreshCtx(name); paintPlan();

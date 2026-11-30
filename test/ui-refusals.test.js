@@ -209,6 +209,22 @@ test('mobile.js: the Teams Working buttons and Activity rows carry the mark; the
   assert.match(s.slice(i, i + 600), /r\.a\.refusalsRemoved === true/);
 });
 
+test('the mark keeps its own look inside pages whose button rules are broader (the desktop chat header): the wrap rule wins', () => {
+  assert.match(R.CSS, /\.refusals-wrap > \.refusals-mark \{[^}]*border-radius: 50% !important;[^}]*background: #d12d2d !important;/);
+});
+
+test('Simple pill (desktop): the mark sits inside the pill button after the name, drawn inline (a span, never a button in a button)', () => {
+  const s = read('app.js');
+  assert.match(s, /main\.append\(to, pic, nm, bang\);/);
+  assert.match(s, /pill\.append\(main, chev\);/);
+  assert.match(s, /markHtml\(a, \{ inline: !!\(slot\.closest && slot\.closest\('button'\)\) \}\)/);
+});
+
+test('mobile.js: opening a chat repaints the header mark for that agent', () => {
+  const s = read('mobile.js');
+  assert.match(s, /\$\('chat-name'\)\.textContent = a\?\.display \|\| name;\n\s*if \(typeof refusalsPaint === 'function'\) refusalsPaint\(\);/);
+});
+
 test('mobile.js: the agent list, the chat header and the Simple pill use markHtml; one wire; repaint after the agent list loads', () => {
   const s = read('mobile.js');
   assert.match(s, /function refusalsMark[\s\S]{0,160}window\.uiRefusals\.markHtml/);

@@ -131,7 +131,9 @@ test('sidebar, tabs, headers and pickers escape every agent field', () => {
   assert.match(app, /<span class="agent-icon">\$\{hubEsc\(agent\.icon \|\| '🤖'\)\}<\/span>/);
   assert.match(app, /data-agent="\$\{safeName\}" data-model="\$\{safeModel\}"/);
   assert.ok(!app.includes('renderAgentPicker') && !app.includes('updateGroupBuilder'), 'the group builder and its agent picker are retired');
-  assert.match(app, /<span class="name">👥 \$\{hubEsc\(shortNames\)\}<\/span>/, 'group tab');
+  // group tab: each name is escaped on its own (the red "!" beside a name is HTML, so the joined line is not escaped again)
+  assert.match(app, /const tabName = \(a\) => hubEsc\(a\.display \|\| capName\(a\.name\)\)/, 'group tab');
+  assert.match(app, /<span class="name">👥 \$\{shortNames\}<\/span>/, 'group tab');
   assert.match(app, /<span class="agent-name-text">\$\{hubEsc\(chat\.display \|\| capName\(chat\.agent\)\)\}<\/span>/, 'chat header');
   assert.match(app, /const display = hubEsc\(agent\?\.display \|\| capName\(name\)\);/, 'orchestration chips');
   // mobile already uses textContent / esc() for these fields

@@ -580,14 +580,14 @@
         const to = document.createElement('span'); to.className = 'st-to'; to.textContent = 'Talking to:';
         const pic = document.createElement('span'); pic.className = 'st-pic'; pic.setAttribute('aria-hidden', 'true');
         const nm = document.createElement('span'); nm.className = 'st-pname';
-        main.append(to, pic, nm);
+        const bang = document.createElement('span'); bang.className = 'refusals-slot';   // the red "!" of a model without refusals, after the name inside the pill (Simple hides the chat header's own); inline: the pill is a button
+        main.append(to, pic, nm, bang);
         main.addEventListener('click', () => simpleTalkPress('card'));
         const chev = document.createElement('button');
         chev.type = 'button'; chev.className = 'st-chev'; chev.textContent = '⌄';
         chev.setAttribute('aria-label', 'Open the agent list'); chev.title = 'Open the agent list';
         chev.addEventListener('click', () => simpleTalkPress('list'));
-        const bang = document.createElement('span'); bang.className = 'refusals-slot';   // the red "!" of a model without refusals (Simple hides the chat header's own)
-        pill.append(main, bang, chev);
+        pill.append(main, chev);
       }
       if (pill.parentNode !== ctl || ctl.firstChild !== pill) ctl.insertBefore(pill, ctl.firstChild);
       if (pill.hidden !== !who) pill.hidden = !who;
@@ -10004,7 +10004,7 @@
         if (!window.uiRefusals) return;
         document.querySelectorAll('.refusals-slot[data-agent]').forEach((slot) => {
           const a = (typeof AGENTS !== 'undefined' ? AGENTS : []).find((x) => x && x.name === slot.getAttribute('data-agent'));
-          const html = window.uiRefusals.markHtml(a);
+          const html = window.uiRefusals.markHtml(a, { inline: !!(slot.closest && slot.closest('button')) });   // inside a button (the Simple pill): a span, never a button in a button
           if (slot.__refusalsHtml === html) return;   // unchanged: an open panel stays open
           slot.__refusalsHtml = html;
           slot.innerHTML = html;
