@@ -160,3 +160,8 @@ test('WebFetch: an isolated agent gets the same private-address rule as any agen
   process.env.PORT = '38417';
   assert.ok(wf.defaultBlockedPorts().has(38417), "the hub's own port is always refused");
 });
+
+test('the messaging channel tools are never offered to an agent kept to itself', () => {
+  const iso = require('../lib/isolation');
+  for (const t of ['comms_channels', 'comms_send']) { assert.ok(iso.ISOLATED_DENIED_TOOLS.includes(t), t); assert.ok(iso.isDeniedTool('mcp__agent-hub__' + t), t); }
+});

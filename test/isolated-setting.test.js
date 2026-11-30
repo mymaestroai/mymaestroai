@@ -211,3 +211,29 @@ test('the Access row: a toggle after the home-network row; asks before every cha
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'ui-agent-card-more.js'), 'utf8');
   assert.match(src, /DANGEROUS_IDS = \[[^\]]*'OPT-1106'/);
 });
+
+test('the lead is never kept to itself: refused before any card (one or a list) and by the setter; an isolated agent cannot be made lead', async () => {
+  reset();
+  const one = await run({ action: 'set', setting: ID, agent: 'maestro', value: true, reason: 'try' });
+  assert.equal(one.cards.length, 0, 'no card');
+  assert.match(one.out, /Maestro is the lead, and the lead can't be kept to itself/);
+  const many = await run({ action: 'set', setting: ID, agents: ['hazel', 'maestro'], value: true, reason: 'try' });
+  assert.equal(many.cards.length, 0, 'no card');
+  assert.match(many.out, /Nothing was changed for any of the agents you named/);
+  assert.equal(agentOf('hazel').isolated, undefined);
+  const r = await agentsLib.updateAgentField('maestro', { isolated: true });
+  assert.equal(r.success, false);
+  assert.equal(agentOf('maestro').isolated, undefined);
+  await agentsLib.updateAgentField('hazel', { isolated: true });
+  const lead = await agentsLib.updateAgentField('hazel', { lead: true });
+  assert.equal(lead.success, false);
+  assert.match(lead.error, /kept to itself, so it can't be the lead/);
+});
+
+test('its Files folder is always its own share/<name>, never a team or member folder (the folder its box mounts)', () => {
+  const { createFiles } = L('files');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'iso-files-'));
+  const files = createFiles({ hubHome: root, dataDir: root });
+  assert.equal(files.rootForAgent({ name: 'hazel', isolated: true, owner: 'u1' }, { memberOwned: true }), path.join(root, 'share', 'hazel'));
+  assert.equal(files.rootForAgent({ name: 'hazel', owner: 'u1' }, { memberOwned: true }), path.join(root, 'users', 'u1', 'files'));
+});
