@@ -766,3 +766,36 @@ test('replayable finalization: the claim is kept until ready.json is written; a 
   assert.match(logs5.join('\n'), /the job is not known any more/);
   assert.equal(fs.existsSync(`${pendingOf(env)}.claimed`), false);
 });
+
+test('running build: the newer "version: 1.1.0-dev (build 12864, commit 2924a0e2)" form and the older "version: 4567 (abc1234)" form', () => {
+  const fake = path.join(os.tmpdir(), 'kiln-engine-fake-bin');
+  fs.writeFileSync(fake, '');
+  const newer = engine.runningBuild(fake, { run: () => 'version: 1.1.0-dev (build 12864, commit 2924a0e2)\nbuilt with GNU 13' });
+  assert.deepEqual([newer.number, newer.commit, newer.text], [12864, '2924a0e2', 'b12864 (commit 2924a0e2)']);
+  const older = engine.runningBuild(fake, { run: () => 'version: 4567 (abc1234)' });
+  assert.deepEqual([older.number, older.commit], [4567, 'abc1234']);
+  const bare = engine.runningBuild(fake, { run: () => 'version: 1.1.0-dev (build 12864)' });
+  assert.deepEqual([bare.number, bare.commit], [12864, null]);
+});
+
+test('an unfinished build of an earlier try is replaced only when this hub made it: in the manifest, a real folder, not in use, not waiting to be switched', () => {
+  const dd = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-engine-dd-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-engine-root-'));
+  const dir = path.join(root, 'llama.cpp-b12000');
+  fs.mkdirSync(dir);
+  assert.equal(engine.unfinishedBuild(dd, dir), false, 'not in the manifest: never');
+  engine.addToManifest(dd, dir);
+  assert.equal(engine.unfinishedBuild(dd, dir), true);
+  assert.equal(engine.unfinishedBuild(dd, dir, { inUse: path.join(dir, 'build', 'bin', 'llama-server') }), false, 'the build the engine runs');
+  engine.writeReady(dd, { tag: 'b12000', dir, status: 'ready' });
+  assert.equal(engine.unfinishedBuild(dd, dir), false, 'a build waiting to be switched');
+  engine.clearReady(dd);
+  const other = path.join(root, 'llama.cpp-b12001');
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-engine-target-'));
+  fs.symlinkSync(target, other);
+  engine.addToManifest(dd, other);
+  assert.equal(engine.unfinishedBuild(dd, other), false, 'a link: never');
+  // the script removes the folder only for such a build, and only when the confirmed card said so (spec.replace)
+  const src = fs.readFileSync(path.join(inst.lib, 'engine-update.js'), 'utf8');
+  assert.match(src, /if \(!\(spec\.replace === true && spec\.dataDir && unfinishedBuild\(spec\.dataDir, dir, \{ inUse: spec\.inUse \|\| '' \}\)\)\) throw new Error/);
+});
