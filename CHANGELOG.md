@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Voice calls can read a story or an explanation to the end.** On a new install, a call reads a story or an explanation of up to about 300 words in full instead of stopping after a few sentences; lists, tables and code still go to the chat. On an existing install nothing changes by itself: your Maestro's lead offers it to you in chat, and anyone can still pick their own limit in their voice settings, which shows the default in force.
 - **The reasoning view no longer jumps back to the top while an agent thinks.** If you are at the bottom it follows the newest text; if you scrolled up to read, it stays where you are, and a "Newest ↓" button takes you back down. This holds for the reasoning card in a message and the enlarged reasoning view, on the computer and the phone.
 - **A research question nobody answers now really starts a quick run.** When an agent asks whether to research something and you don't answer within the wait (2 minutes unless you changed it), your Maestro starts the quick run itself, and its report says it was done quickly because nobody answered. When today's research limit is already used up, the card says so before the wait, and nothing starts; you can still say yes.
 - **The "Newer model versions available" panel no longer covers the Send button.** It now sits just above the message box on the computer, in Simple and on the phone, and the line it shows after you upgrade or dismiss stays clear of the message box too.

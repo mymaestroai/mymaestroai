@@ -18425,6 +18425,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceSpeedLabel(v) { return voiceCleanSpeed(v).toFixed(2) + 'x'; }
     // Agent-level voice defaults: an admin sets them on an agent; a device follows them for every key the person has not set there.
     const VOICE_AGENT_DEFAULT_KEYS = ['endPause', 'continueWait', 'interruptSensitivity', 'voiceSpeed'];
+    // Keys a person can choose on this device (marked in prefs.chosen): the agent-default keys, and the install-default one.
+    const VOICE_CHOSEN_KEYS = VOICE_AGENT_DEFAULT_KEYS.concat(['detailsReadWords']);
     const VOICE_PRESETS = { patient: { endPause: 4000, continueWait: 8000, interruptSensitivity: 30, voiceSpeed: 0.9 } };
     function voiceCleanAgentDefaults(raw) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -18444,17 +18446,27 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceMarkChosen(prefs, keys) {
       const p = Object.assign({}, prefs);
       const have = Array.isArray(p.chosen) ? p.chosen : [];
-      p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
+      p.chosen = VOICE_CHOSEN_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
       return p;
     }
     // The prefs a call with this agent uses: the agent's default for each key the person has not set on this device.
-    function voiceEffectivePrefs(prefs, agentDefaults) {
+    // The install's defaults (GET /api/voice/status): 'Read short extra parts aloud' is 300 (All plain speech) when the server says so, else 40.
+    function voiceInstallDefaults(status) { return { detailsReadWords: status && status.callDetailsDefault === 300 ? 300 : 40 }; }
+    // Has the person chosen 'Read short extra parts aloud' on this device? Marked chosen, or a valid stored value other than 40
+    // (prefs saved before the mark existed store 40 for everyone, so an unmarked 40 follows the install default).
+    function voiceDetailsChosen(prefs) {
+      const p = prefs || {};
+      if (Array.isArray(p.chosen) && p.chosen.includes('detailsReadWords')) return true;
+      return VOICE_DETAILS_READ_WORDS.includes(p.detailsReadWords) && p.detailsReadWords !== 40;
+    }
+    function voiceEffectivePrefs(prefs, agentDefaults, installDefaults) {
       const p = Object.assign({}, prefs);
       const d = voiceCleanAgentDefaults(agentDefaults);
       const chosen = Array.isArray(p.chosen) ? p.chosen : [];
       for (const k of VOICE_AGENT_DEFAULT_KEYS) {
         if (d[k] !== undefined && !chosen.includes(k) && p[k] === VOICE_DEFAULT_PREFS[k]) p[k] = d[k];
       }
+      if (installDefaults && !voiceDetailsChosen(p) && VOICE_DETAILS_READ_WORDS.includes(installDefaults.detailsReadWords)) p.detailsReadWords = installDefaults.detailsReadWords;
       return p;
     }
     // Android (Chrome's call routing applies): the user-agent data platform, else the user agent. False on errors.
@@ -18713,7 +18725,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         p.micDevice = { id: raw.micDevice.id, label: typeof raw.micDevice.label === 'string' ? raw.micDevice.label.slice(0, 120) : '' };
       }
       // chosen: the agent-default keys the person set on this device (the key exists only when the raw prefs carried an array)
-      if (Array.isArray(raw.chosen)) p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => raw.chosen.includes(k));
+      if (Array.isArray(raw.chosen)) p.chosen = VOICE_CHOSEN_KEYS.filter(k => raw.chosen.includes(k));
       // set: the device-default keys (loudness, echoHold) the person set (the key exists only when the raw prefs carried an array)
       if (Array.isArray(raw.set)) p.set = VOICE_DEVICE_DEFAULT_KEYS.filter(k => raw.set.includes(k));
       return p;
@@ -22634,7 +22646,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // values, except a key the agent gives a default for that the person has not set on this device (voiceEffectivePrefs).
     function voiceAgentRecord(agent) { return (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS : []).find(a => a && a.name === agent) || null; }
     function voiceAgentDefaultsOf(agent) { const a = voiceAgentRecord(agent); return a && a.voiceDefaults && typeof a.voiceDefaults === 'object' ? a.voiceDefaults : null; }
-    function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent)); }
+    function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent), voiceInstallDefaults(voiceStatus)); }
+    // 'Read short extra parts aloud': the line under its control while the person has not chosen it here (the install's default is in force).
+    function voiceDetailsFollowText() { return voiceDetailsChosen(voicePrefsNow()) ? '' : "Following your Maestro's default: " + (voiceInstallDefaults(voiceStatus).detailsReadWords === 300 ? 'All plain speech' : 'Up to 40 words'); }
+    function voiceDetailsFollowPaint() {
+      const el = voiceById('st-voice-details-follow'); if (!el) return;
+      const t = voiceDetailsFollowText(); el.hidden = !t; el.textContent = t;
+      const sel = voiceById('st-voice-details'), eff = voiceEffNow(voiceCallS.agent || '').detailsReadWords;
+      if (sel && document.activeElement !== sel && eff != null) sel.value = String(eff);
+    }
     function voiceCallAgent() { const c = voiceCallS.chatId && chats[voiceCallS.chatId]; return c && c.agent ? c.agent : ''; }
     // Narrate's own rate (1.25-2) holds only for the playback it started: any other playback raises voicePlay.token and ends it.
     let voiceNarrateRate = { token: -1, rate: 0 };
@@ -23239,7 +23259,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       h += `<div class="st-hint">Hands-free: tap the mic to start a call; it hears you whenever you speak. Tap to talk: a voice call where the agent answers aloud; tap the mic, speak, tap again to send (or hold it while you speak and let go). Dictation: tap the mic to turn what you say into text in the message box.</div>`;
       h += row('How easily I can interrupt it', `<input type="range" min="0" max="100" step="1" id="st-voice-sens" value="${voiceSensNow()}" oninput="voiceSettingSensInput(this)" onchange="voiceSettingsSavePrefs('interruptSensitivity')" style="width:180px"> <span id="st-voice-sens-val" style="min-width:2.5em;display:inline-block">${voiceSensNow()}</span>`);
       h += row('Pause before it answers', `${voicePauseSelectHtml('st-voice-pause', 'onchange="voiceSettingsSavePrefs(\'endPause\')"')} <span class="st-hint" style="margin:0 0 0 8px">How long a quiet moment ends your turn: short 0.8 s, normal 1.2 s, long 2 s, very long 4 s.</span>`);
-      h += row('Read short extra parts aloud', `<select id="st-voice-details" onchange="voiceSettingsSavePrefs()" style="padding:4px">${VOICE_DETAILS_READ_WORDS.map(n => `<option value="${n}"${n === (p.detailsReadWords == null ? 40 : p.detailsReadWords) ? ' selected' : ''}>${n === 300 ? 'All plain speech' : n ? 'Up to ' + n + ' words' : 'Off'}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">When a reply has only a little more than what is read on a call, read that too. All plain speech reads a story or an explanation in full, up to 300 words. Longer lists, tables and code stay in the chat.</span>`);
+      h += row('Read short extra parts aloud', `<select id="st-voice-details" onchange="voiceSettingsSavePrefs('detailsReadWords')" style="padding:4px">${VOICE_DETAILS_READ_WORDS.map(n => `<option value="${n}"${n === (voiceEffNow('').detailsReadWords == null ? 40 : voiceEffNow('').detailsReadWords) ? ' selected' : ''}>${n === 300 ? 'All plain speech' : n ? 'Up to ' + n + ' words' : 'Off'}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">When a reply has only a little more than what is read on a call, read that too. All plain speech reads a story or an explanation in full, up to 300 words. Longer lists, tables and code stay in the chat.</span><div class="st-hint" id="st-voice-details-follow" style="margin:4px 0 0"${voiceDetailsFollowText() ? '' : ' hidden'}>${voiceDetailsFollowText()}</div>`);
       h += row('When something comes in during a call', `<select id="st-voice-hubcue" onchange="voiceSettingsSavePrefs()" style="padding:4px">${[['off', 'Off'], ['chime', 'Chime'], ['cue', 'Short cue']].map(([v, l]) => `<option value="${v}"${v === (p.hubCue || 'cue') ? ' selected' : ''}>${l}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">A scheduled task or another agent's request is never read out on a call. When one needs you: nothing, a soft chime, or the chime and “Something came in for you; it's in the chat.”</span>`);
       h += row('While I finish something in the background', `<select id="st-voice-bgcue" onchange="voiceSettingsSavePrefs()" style="padding:4px">${[['off', 'Off'], ['show', 'Show it'], ['say', 'Say it']].map(([v, l]) => `<option value="${v}"${v === (p.backgroundCue || 'say') ? ' selected' : ''}>${l}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">When you speak while the agent is busy with something of its own, your words wait for your turn. Show it: “Working in the background” on the call; Say it: the agent also says so.</span>`);
       h += row('Voice speed', `<input type="range" min="0.75" max="1.5" step="0.05" id="st-voice-speed" value="${voiceSpeedNow()}" oninput="voiceSettingSpeedInput(this)" onchange="voiceSettingsSavePrefs('voiceSpeed')" style="width:180px"> <span id="st-voice-speed-val" style="min-width:3.5em;display:inline-block">${voiceSpeedLabel(voiceSpeedNow())}</span> <span class="st-hint" style="margin:0 0 0 8px">${VOICE_SPEED_HINT}</span>`);
@@ -23260,6 +23280,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voicePaintSettings(st) {
       const status = voiceById('st-voice-status');
       if (!status) return;
+      try { voiceDetailsFollowPaint(); } catch { /* a comfort */ }
       const admin = isHubAdmin();
       status.textContent = st ? voiceSettingsLine(st, admin) : 'Could not read the voice status.';
       const failed = voiceKind(st) === 'failed';
@@ -23361,10 +23382,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         endPause: Number(pause.value), voiceSpeed: voiceCleanSpeed(speed.value), speakActivity: act.checked, echoHold: echoNow, keepAlive: keep ? !!keep.checked : voiceKeepAliveNow(),
         loudness: loud && Object.prototype.hasOwnProperty.call(VOICE_LOUDNESS, loud.value) ? loud.value : voiceLoudnessFor(voicePrefsNow(), 'speaker'),
         loudnessBt: loudBt && Object.prototype.hasOwnProperty.call(VOICE_LOUDNESS, loudBt.value) ? loudBt.value : voiceLoudnessFor(voicePrefsNow(), 'bluetooth') };
-      if (details && details.value !== '' && VOICE_DETAILS_READ_WORDS.includes(Number(details.value))) prefs.detailsReadWords = Number(details.value);   // 'Read short extra parts aloud'
+      if (details && details.value !== '' && VOICE_DETAILS_READ_WORDS.includes(Number(details.value)) && (changed === 'detailsReadWords' || voiceDetailsChosen(prefs))) prefs.detailsReadWords = Number(details.value);   // (an untouched control shows the install default: saving another setting must not store it as the person's choice)   // 'Read short extra parts aloud'
       if (hubCue && ['off', 'chime', 'cue'].includes(hubCue.value)) prefs.hubCue = hubCue.value;   // 'When something comes in during a call'
       if (bgCue && ['off', 'show', 'say'].includes(bgCue.value)) prefs.backgroundCue = bgCue.value;   // 'While I finish something in the background'
-      if (VOICE_AGENT_DEFAULT_KEYS.includes(changed)) prefs = voiceMarkChosen(prefs, [changed]);   // the person set it here: an agent's default no longer applies to it
+      if (VOICE_CHOSEN_KEYS.includes(changed)) prefs = voiceMarkChosen(prefs, [changed]);   // the person set it here: an agent's (or the install's) default no longer applies to it
       prefs = voiceMarkDeviceChanged(prefs, voicePrefsNow());   // an iPhone default the person changed is theirs from now on
       voiceSavePrefs(localStorage, prefs);
       voicePrefsCache = prefs;
@@ -23377,6 +23398,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       saved();
       voicePaint();
       voiceEchoKeepPaint();   // the chat's voice panel follows
+      voiceDetailsFollowPaint();
       voiceModePaint();   // the chat's Talk mode chip follows (during a call it keeps the running call's mode)
       if (prefs.mode !== modeBefore) voiceModeNextCallToast(prefs.mode);
       if (voiceCallS.call && typeof voiceCallS.call.setPrefs === 'function') voiceCallS.call.setPrefs();

@@ -4788,6 +4788,8 @@ function voiceCleanSpeed(v) {
 function voiceSpeedLabel(v) { return voiceCleanSpeed(v).toFixed(2) + 'x'; }
 // Agent-level voice defaults: an admin sets them on an agent; a device follows them for every key the person has not set there.
 const VOICE_AGENT_DEFAULT_KEYS = ['endPause', 'continueWait', 'interruptSensitivity', 'voiceSpeed'];
+// Keys a person can choose on this device (marked in prefs.chosen): the agent-default keys, and the install-default one.
+const VOICE_CHOSEN_KEYS = VOICE_AGENT_DEFAULT_KEYS.concat(['detailsReadWords']);
 const VOICE_PRESETS = { patient: { endPause: 4000, continueWait: 8000, interruptSensitivity: 30, voiceSpeed: 0.9 } };
 function voiceCleanAgentDefaults(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -4807,17 +4809,27 @@ function voiceCleanAgentDefaults(raw) {
 function voiceMarkChosen(prefs, keys) {
   const p = Object.assign({}, prefs);
   const have = Array.isArray(p.chosen) ? p.chosen : [];
-  p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
+  p.chosen = VOICE_CHOSEN_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
   return p;
 }
 // The prefs a call with this agent uses: the agent's default for each key the person has not set on this device.
-function voiceEffectivePrefs(prefs, agentDefaults) {
+// The install's defaults (GET /api/voice/status): 'Read short extra parts aloud' is 300 (All plain speech) when the server says so, else 40.
+function voiceInstallDefaults(status) { return { detailsReadWords: status && status.callDetailsDefault === 300 ? 300 : 40 }; }
+// Has the person chosen 'Read short extra parts aloud' on this device? Marked chosen, or a valid stored value other than 40
+// (prefs saved before the mark existed store 40 for everyone, so an unmarked 40 follows the install default).
+function voiceDetailsChosen(prefs) {
+  const p = prefs || {};
+  if (Array.isArray(p.chosen) && p.chosen.includes('detailsReadWords')) return true;
+  return VOICE_DETAILS_READ_WORDS.includes(p.detailsReadWords) && p.detailsReadWords !== 40;
+}
+function voiceEffectivePrefs(prefs, agentDefaults, installDefaults) {
   const p = Object.assign({}, prefs);
   const d = voiceCleanAgentDefaults(agentDefaults);
   const chosen = Array.isArray(p.chosen) ? p.chosen : [];
   for (const k of VOICE_AGENT_DEFAULT_KEYS) {
     if (d[k] !== undefined && !chosen.includes(k) && p[k] === VOICE_DEFAULT_PREFS[k]) p[k] = d[k];
   }
+  if (installDefaults && !voiceDetailsChosen(p) && VOICE_DETAILS_READ_WORDS.includes(installDefaults.detailsReadWords)) p.detailsReadWords = installDefaults.detailsReadWords;
   return p;
 }
 // Android (Chrome's call routing applies): the user-agent data platform, else the user agent. False on errors.
@@ -5076,7 +5088,7 @@ function voiceCleanPrefs(raw) {
     p.micDevice = { id: raw.micDevice.id, label: typeof raw.micDevice.label === 'string' ? raw.micDevice.label.slice(0, 120) : '' };
   }
   // chosen: the agent-default keys the person set on this device (the key exists only when the raw prefs carried an array)
-  if (Array.isArray(raw.chosen)) p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => raw.chosen.includes(k));
+  if (Array.isArray(raw.chosen)) p.chosen = VOICE_CHOSEN_KEYS.filter(k => raw.chosen.includes(k));
   // set: the device-default keys (loudness, echoHold) the person set (the key exists only when the raw prefs carried an array)
   if (Array.isArray(raw.set)) p.set = VOICE_DEVICE_DEFAULT_KEYS.filter(k => raw.set.includes(k));
   return p;
@@ -12659,6 +12671,7 @@ function voicePrefsSave(patch) {
   const cur = voicePrefsNow();
   let p = { ...cur, ...patch };
   const changed = VOICE_AGENT_DEFAULT_KEYS.filter((k) => k in patch && patch[k] !== cur[k]);
+  if ('detailsReadWords' in patch) changed.push('detailsReadWords');   // the person picked it here (even 40, which may differ from the install default): it is this device's choice now
   if (changed.length) p = voiceMarkChosen(p, changed);
   const devChanged = VOICE_DEVICE_DEFAULT_KEYS.filter((k) => k in patch && patch[k] !== cur[k]);   // a device default the person changed: kept from now on
   if (devChanged.length) p = voiceMarkDeviceSet(p, devChanged);
@@ -12668,7 +12681,9 @@ function voicePrefsSave(patch) {
 // The agent's voice defaults (an admin sets them; they arrive with GET /api/agents) and the prefs a call with that agent uses: this device's own
 // values, except a key the agent gives a default for that the person has not set on this device (voiceEffectivePrefs).
 function voiceAgentDefaultsOf(agent) { const a = typeof agentByName === 'function' ? agentByName(agent) : null; return a && a.voiceDefaults && typeof a.voiceDefaults === 'object' ? a.voiceDefaults : null; }
-function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent)); }
+function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent), voiceInstallDefaults(voiceStatus)); }
+// 'Read short extra parts aloud': the line under its control while the person has not chosen it here (the install's default is in force).
+function voiceDetailsFollowText() { return voiceDetailsChosen(voicePrefsNow()) ? '' : "Following your Maestro's default: " + (voiceInstallDefaults(voiceStatus).detailsReadWords === 300 ? 'All plain speech' : 'Up to 40 words'); }
 // Narrate's own rate (1.25-2) holds only for the playback it started: any other playback raises voicePlay.token and ends it.
 let voiceNarrateRate = { token: -1, rate: 0 };
 function voiceSpeedFor(agent) {
@@ -15185,6 +15200,7 @@ function voiceSheet() {
     '<p class="vs-hint">How long a quiet moment ends your turn: short 0.8 s, normal 1.2 s, long 2 s, very long 4 s. A short pause can cut you off mid-sentence.</p>' +
     '<label class="vs-row" for="vs-details"><span>Read short extra parts aloud</span></label>' +
     '<select id="vs-details" class="vs-details vs-btn"><option value="0">Off</option><option value="20">Up to 20 words</option><option value="40">Up to 40 words</option><option value="80">Up to 80 words</option><option value="300">All plain speech</option></select>' +
+    '<p class="vs-hint vs-follow-details" hidden></p>' +
     '<p class="vs-hint">When a reply has only a little more than what is read on a call, read that too. All plain speech reads a story or an explanation in full, up to 300 words. Longer lists, tables and code stay in the chat.</p>' +
     '<label class="vs-row" for="vs-hubcue"><span>When something comes in during a call</span></label>' +
     '<select id="vs-hubcue" class="vs-hubcue vs-btn"><option value="off">Off</option><option value="chime">Chime</option><option value="cue">Short cue</option></select>' +
@@ -15235,7 +15251,7 @@ function voiceSheet() {
   const pause = sh.querySelector('.vs-pause');
   pause.addEventListener('change', () => { voicePrefsSave({ endPause: Number(pause.value) }); if (voiceCall) voiceCall.vad.setEndPause(Number(pause.value)); });
   const details = sh.querySelector('.vs-details');
-  details.addEventListener('change', () => voicePrefsSave({ detailsReadWords: Number(details.value) }));
+  details.addEventListener('change', () => { voicePrefsSave({ detailsReadWords: Number(details.value) }); paintVoiceSheet(); });
   const hubCue = sh.querySelector('.vs-hubcue'), bgCue = sh.querySelector('.vs-bgcue');
   hubCue.addEventListener('change', () => voicePrefsSave({ hubCue: hubCue.value }));
   bgCue.addEventListener('change', () => voicePrefsSave({ backgroundCue: bgCue.value }));
@@ -15276,7 +15292,10 @@ function paintVoiceSheet() {
   const pauseEl = sh.querySelector('.vs-pause');
   if (document.activeElement !== pauseEl) pauseEl.value = String(voiceEndPauseNow());
   const detailsEl = sh.querySelector('.vs-details');
-  if (document.activeElement !== detailsEl) detailsEl.value = String(p.detailsReadWords == null ? 40 : p.detailsReadWords);
+  const detailsEff = voiceEffNow(current).detailsReadWords;   // the person's choice, else this install's default
+  if (document.activeElement !== detailsEl) detailsEl.value = String(detailsEff == null ? 40 : detailsEff);
+  const detailsFollow = sh.querySelector('.vs-follow-details');
+  if (detailsFollow) { const t = voiceDetailsFollowText(); detailsFollow.hidden = !t; detailsFollow.textContent = t; }
   const hubCueEl = sh.querySelector('.vs-hubcue'), bgCueEl = sh.querySelector('.vs-bgcue');
   if (document.activeElement !== hubCueEl) hubCueEl.value = p.hubCue || 'cue';   // (the saved prefs are already cleaned: voiceCleanPrefs)
   if (document.activeElement !== bgCueEl) bgCueEl.value = p.backgroundCue || 'say';
@@ -15465,7 +15484,10 @@ function voicePanelPaint() {
   set('vp-loudness', voiceLoudnessFor(voicePrefsNow(), 'speaker'));
   set('vp-loudness-bt', voiceLoudnessFor(voicePrefsNow(), 'bluetooth'));
   set('vp-pause', voiceEndPauseNow());
-  set('vp-details', prefs.detailsReadWords == null ? 40 : prefs.detailsReadWords);
+  const detailsEff = voiceEffNow(current).detailsReadWords;   // the person's choice, else this install's default
+  set('vp-details', detailsEff == null ? 40 : detailsEff);
+  const detailsFollow = $('vp-follow-detailsReadWords');
+  if (detailsFollow) { const t = voiceDetailsFollowText(); detailsFollow.hidden = !t; detailsFollow.textContent = t; }
   set('vp-hubcue', prefs.hubCue || 'cue');
   set('vp-bgcue', prefs.backgroundCue || 'say');
   set('vp-wait', voiceContinueWaitNow());
