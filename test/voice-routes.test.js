@@ -92,7 +92,7 @@ test('GET status: engine status with enabled taken from the voice setting', asyn
   assert.strictEqual(r.statusCode, 200);
   const j = r.json();
   assert.strictEqual(j.enabled, true); assert.strictEqual(j.ready, true); assert.strictEqual(j.voices.length, 6);
-  assert.deepStrictEqual(Object.keys(j).sort(), ['adminName', 'cloud', 'enabled', 'error', 'failReason', 'failed', 'installing', 'nextRetryAt', 'platformSupported', 'progress', 'ready', 'step', 'stt', 'tts', 'voices']);   // + adminName, failReason, nextRetryAt (voice entry: Settings tells the truth until ready)
+  assert.deepStrictEqual(Object.keys(j).sort(), ['adminName', 'callDetailsDefault', 'cloud', 'enabled', 'error', 'failReason', 'failed', 'installing', 'nextRetryAt', 'platformSupported', 'progress', 'ready', 'step', 'stt', 'tts', 'voices']);   // + adminName, failReason, nextRetryAt (voice entry: Settings tells the truth until ready)
   const off = setup({ enabled: false });
   assert.strictEqual((await off.call(fakeReq('GET', '/api/voice/status'))).json().enabled, false);
   t.cleanup(); off.cleanup();
