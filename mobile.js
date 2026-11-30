@@ -4771,7 +4771,7 @@ const VOICE_NOTE_DETAILS_CALL = ' The details are in the chat; just say if you\'
 const VOICE_NOTE_LIST = ' I\'ve put the full list in the chat; just say if you\'d like to hear it.';
 const VOICE_NOTE_TABLE = ' I\'ve put the table in the chat; just say if you\'d like to hear it.';
 const VOICE_NOTE_CODE = ' I\'ve put the code in the chat; just say if you\'d like me to walk you through it.';
-const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80];   // 'Read short extra parts aloud': Off / up to 20 / 40 / 80 words (pref detailsReadWords, default 40; 0 = never read the rest)
+const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80, 300];   // 'Read short extra parts aloud': Off / up to 20 / 40 / 80 words / All plain speech (300: a plain-prose rest up to 300 words; pref detailsReadWords, default 40; 0 = never read the rest)
 const VOICE_HUB_CUES = ['off', 'chime', 'cue'];   // 'When something comes in during a call': Off / Chime / Short cue (pref hubCue, default 'cue')
 const VOICE_BACKGROUND_CUES = ['off', 'show', 'say'];   // 'While I finish something in the background': Off / Show it / Say it (pref backgroundCue, default 'say')
 const VOICE_ABBREVIATIONS = new Set(['e.g', 'i.e', 'mr', 'mrs', 'ms', 'dr', 'st', 'prof', 'jr', 'sr', 'vs']);
@@ -5835,6 +5835,8 @@ function voiceVadThresholds(interruptSensitivity, playing) {
 }
 // On a call only the spoken lead of a reply is read aloud: at most this many sentences.
 const VOICE_LEAD_MAX_SENTENCES = 3;
+// The 'All plain speech' choice of 'Read short extra parts aloud' (detailsReadWords 300) and the length below which any speakable rest is read as at 40 words.
+const VOICE_CALL_PROSE_WORDS = 300, VOICE_CALL_SHORT_WORDS = 40;
 // A 'detail' line ends the spoken lead: a table row starting with |, a code fence, a heading, a list item, a rule, or a bold label
 // (bold text ending in a colon: **Details:** or **Details**:). A bold sentence (**Yes, it finished.**) is an answer and is read.
 const VOICE_DETAIL_LINE_RE = /^[ \t]*(?:\||```|~~~|#{1,6}[ \t]|[-*+•◦▪‣][ \t]|\d+[.)][ \t]|([-*_])(?:[ \t]*\1){2,}[ \t]*$|(\*\*|__)[^*_\n]+(?::\2|\2[ \t]*:)[ \t]*$)/;
@@ -5905,7 +5907,13 @@ function voiceRestAnalysis(rest, extra, readWords, openTail, extraRaw) {
   const spoken = voiceSpeechText(rest);
   const sentences = extra.concat(voiceSentences(spoken).filter(Boolean));
   const words = extra.concat(spoken).join(' ').split(/\s+/).filter(Boolean).length;
-  return { substantial: hasCode || hasTable || raw >= 1 || words > readWords, kind, sentences };
+  // readWords VOICE_CALL_PROSE_WORDS ('All plain speech'): a rest of up to VOICE_CALL_SHORT_WORDS is judged as at 40 words; a longer one is read only when it is plain
+  // prose (no list, heading, table, code, raw link or path) of at most VOICE_CALL_PROSE_WORDS words.
+  const heading = lines.some((l, i) => !code[i] && /^[ \t]{0,3}#{1,6}[ \t]/.test(l));
+  const tooLong = readWords === VOICE_CALL_PROSE_WORDS
+    ? words > VOICE_CALL_SHORT_WORDS && (kind !== '' || heading || items > 0 || words > VOICE_CALL_PROSE_WORDS)
+    : words > readWords;
+  return { substantial: hasCode || hasTable || raw >= 1 || tooLong, kind, sentences };
 }
 // voiceReplySentences(markdown, done, readWords = 40) -> { sentences, note }. While the reply streams only the spoken lead counts (at most
 // VOICE_LEAD_MAX_SENTENCES sentences); anything left out is held. At done what the lead left out is judged: short (at most readWords spoken
@@ -15132,8 +15140,8 @@ function voiceSheet() {
     '<select id="vs-pause" class="vs-pause vs-btn">' + VOICE_END_PAUSES.map((ms, i) => '<option value="' + ms + '">' + ['Short', 'Normal', 'Long', 'Very long (4 s)'][i] + '</option>').join('') + '</select>' +
     '<p class="vs-hint">How long a quiet moment ends your turn: short 0.8 s, normal 1.2 s, long 2 s, very long 4 s. A short pause can cut you off mid-sentence.</p>' +
     '<label class="vs-row" for="vs-details"><span>Read short extra parts aloud</span></label>' +
-    '<select id="vs-details" class="vs-details vs-btn"><option value="0">Off</option><option value="20">Up to 20 words</option><option value="40">Up to 40 words</option><option value="80">Up to 80 words</option></select>' +
-    '<p class="vs-hint">When a reply has only a little more than what is read on a call, read that too. Longer lists, tables and code stay in the chat.</p>' +
+    '<select id="vs-details" class="vs-details vs-btn"><option value="0">Off</option><option value="20">Up to 20 words</option><option value="40">Up to 40 words</option><option value="80">Up to 80 words</option><option value="300">All plain speech</option></select>' +
+    '<p class="vs-hint">When a reply has only a little more than what is read on a call, read that too. All plain speech reads a story or an explanation in full, up to 300 words. Longer lists, tables and code stay in the chat.</p>' +
     '<label class="vs-row" for="vs-hubcue"><span>When something comes in during a call</span></label>' +
     '<select id="vs-hubcue" class="vs-hubcue vs-btn"><option value="off">Off</option><option value="chime">Chime</option><option value="cue">Short cue</option></select>' +
     '<p class="vs-hint">A scheduled task or another agent\'s request is never read out on a call. When one needs you: nothing, a soft chime, or the chime and “Something came in for you; it\'s in the chat.”</p>' +
