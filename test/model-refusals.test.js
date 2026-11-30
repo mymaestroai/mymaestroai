@@ -43,12 +43,16 @@ test('localEntryFor: local/<id>, a bare id and an alias; ids from other provider
 });
 
 test('refusalReach: phrases from the permission rules; no tools gives []', () => {
-  const pol = (rules, localNetwork = false) => ({ rules, localNetwork });
+  const pol = (rules) => ({ rules });
+  const CMD = 'run commands that reach the internet and devices on your home network';
+  const OTHERS = 'ask your other agents questions and read the memory they share';
   assert.deepStrictEqual(mr.refusalReach({ name: 'a' }, pol({ web: 'allow', read_outside: 'allow', write_outside: 'deny', send: 'deny', money: 'deny' })),
-    ['use the web', 'read files outside its own folder']);
-  assert.deepStrictEqual(mr.refusalReach({ name: 'a' }, pol({ web: 'allow', read_outside: 'allow', write_outside: 'ask', send: 'ask', money: 'deny' }, true)),
-    ['use the web', 'read files outside its own folder', 'change files outside its own folder after asking you', 'send messages after asking you', 'connect to devices on your home network']);
-  assert.deepStrictEqual(mr.refusalReach({ name: 'a' }, pol({ web: 'deny', money: 'firewall' })), ['use the wallet within its limits']);
+    ['use the web', CMD, 'read files outside its own folder', OTHERS]);
+  assert.deepStrictEqual(mr.refusalReach({ name: 'a' }, pol({ web: 'allow', read_outside: 'allow', write_outside: 'ask', send: 'ask', money: 'deny' })),
+    ['use the web', CMD, 'read files outside its own folder', 'change files outside its own folder after asking you', OTHERS, 'send messages after asking you']);
+  assert.deepStrictEqual(mr.refusalReach({ name: 'a' }, pol({ web: 'deny', money: 'firewall' })), [CMD, OTHERS, 'use the wallet within its limits']);
+  assert.deepStrictEqual(mr.refusalReach({ name: 'a', isolated: true }, pol({ web: 'allow', read_outside: 'allow', write_outside: 'allow' })),
+    ['use the web', CMD, 'only its own files: it is kept to itself and cannot reach your other agents']);
   assert.deepStrictEqual(mr.refusalReach({ name: 'a', noTools: true }, pol({ web: 'allow' })), []);
 });
 
