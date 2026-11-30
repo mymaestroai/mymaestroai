@@ -21099,7 +21099,7 @@ function simpleAgentRow(a, opts) {
     : '<span class="sa-ic"></span><span class="sa-txt"><b></b><small></small></span><span class="sa-tick"></span><span class="sa-dot"></span>';
   b.querySelector('.sa-ic').textContent = a.icon || '🤖';
   b.querySelector('b').textContent = a.display || a.name;
-  try { const nb = b.querySelector('b'); const mk = a.refusalsRemoved === true && window.uiRefusals ? window.uiRefusals.markNode(a, document, { inline: true }) : null; if (mk && nb && nb.parentNode) nb.parentNode.insertBefore(mk, nb.nextSibling); } catch { /* the red "!" is optional */ }   // the same red "!" as the other agent rows
+  try { const nb = b.querySelector('b'); const mk = a.refusalsRemoved === true && window.uiRefusals ? window.uiRefusals.markNode(a, document, { inline: true }) : null; if (mk && nb) nb.appendChild(mk); } catch { /* the red "!" is optional */ }   // the same red "!" as the other agent rows, inside the name so it sits beside it (the name is a block above the blurb)
   b.querySelector('small').textContent = opts.blurb && !tm ? (a.blurb || '') : '';
   if (opts.depth) b.style.setProperty('--d', String(opts.depth));
   if (opts.depth >= 1) b.classList.add('sa-kid');   // the connector line down the left, under the boss's icon
