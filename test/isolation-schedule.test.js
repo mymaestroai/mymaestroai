@@ -12,16 +12,18 @@ const L = (p) => require(path.join(ISO.lib, p));
 const st = L('scheduled-tasks');
 const agentsLib = L('agents');
 
-function mk(kept) {
+function mk(kept, clock = { t: Date.parse('2026-12-01T12:00:00Z') }, woken = []) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-sched-'));
-  return new st.ScheduledTasks({
-    dataDir, now: () => Date.parse('2026-12-01T12:00:00Z'), log: () => {}, retryMs: 1000, pollMs: 60000,
+  const s = new st.ScheduledTasks({
+    dataDir, now: () => clock.t, log: () => {}, retryMs: 1000, pollMs: 60000,
     agentExists: async (n) => ['kept', 'other', 'lead-a'].includes(n),
     isAgentActive: () => false,
     isPrivileged: () => true,   // what an install with no flagged lead says of every admin-side primary agent
     isKept: (n) => kept.includes(n),
-    notify: async () => {},
+    notify: async (agent, message, onReply) => { woken.push(agent); if (onReply) onReply('ok'); },
   });
+  s.clock = clock; s.woken = woken;
+  return s;
 }
 const WHEN = '2026-12-02T09:00:00Z';
 
@@ -69,4 +71,28 @@ test('the setter refuses to keep an implicit lead to itself (no agent flagged le
 test('wiring: sdk-chat tells the scheduler which agents are kept to themselves', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /isPrivileged: isLeadAgent,\n\s+isKept: \(n\) => \{ try \{ return isIsolated\(/);
+});
+
+test('no other agent, a lead included, schedules for a kept agent, or sees or changes its tasks; the owner still can', async () => {
+  const s = mk(['kept']);
+  await assert.rejects(() => s.create({ requester: 'lead-a', agent: 'kept', when: WHEN, prompt: 'reach it' }), /"kept" is kept to itself: no other agent schedules its turns/);
+  const own = await s.create({ requester: 'kept', agent: 'kept', when: WHEN, prompt: 'private reminder' });
+  assert.ok(!s.list('lead-a').some((t) => t.id === own.id), 'the lead does not see it');
+  assert.strictEqual(s._canModify(s.tasks.get(own.id), 'lead-a'), false, 'nor change it');
+  const byOwner = await s.create({ requester: st.OWNER || '@owner', agent: 'kept', when: WHEN, prompt: 'from the owner' });
+  assert.ok(byOwner && byOwner.id, 'the owner schedules for it');
+});
+
+test('a task made between two agents before one was kept to itself never runs: dropped at its time, nobody woken, either way round', async () => {
+  for (const [from, to, keptName] of [['kept', 'other', 'kept'], ['lead-a', 'kept', 'kept']]) {
+    const s = mk([]);
+    const t = await s.create({ requester: from, agent: to, when: '2026-12-01T12:30:00Z', prompt: 'made earlier' });
+    s.isKept = (n) => n === keptName;
+    s.clock.t = Date.parse('2026-12-01T12:31:00Z');
+    await s.tick();
+    assert.deepStrictEqual(s.woken, [], `${from} -> ${to}: nobody woken`);
+    const run = s.tasks.get(t.id).runs[0];
+    assert.strictEqual(run.status, 'missed');
+    assert.match(run.note, /may not reach each other/);
+  }
 });
