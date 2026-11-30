@@ -113,7 +113,7 @@ test('a tap on the name or the status: who, what and how long, in full; nothing 
 });
 
 test('markup: the model picker leads the row under the header; under the name only the status button', () => {
-  assert.ok(html.includes('<div id="chat-title"><b id="chat-name">Chat</b><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>'));
+  assert.ok(html.includes('<div id="chat-title"><b id="chat-name">Chat</b><span class="refusals-slot" id="chat-refusals"></span><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>'));
   assert.ok(html.includes('<div id="chat-meta"><span class="sub-wrap"><span class="sub" id="chat-model"></span><select id="chat-model-pick" aria-label="Change this agent\'s model" hidden></select></span><span class="sub-wrap effort-wrap" id="chat-effort-wrap" hidden>'));
   assert.ok(!/id="chat-title"[^\n]*chat-model/.test(html), 'the model is no longer under the name');
 });

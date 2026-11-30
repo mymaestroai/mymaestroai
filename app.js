@@ -584,11 +584,13 @@
         chev.type = 'button'; chev.className = 'st-chev'; chev.textContent = '⌄';
         chev.setAttribute('aria-label', 'Open the agent list'); chev.title = 'Open the agent list';
         chev.addEventListener('click', () => simpleTalkPress('list'));
-        pill.append(main, chev);
+        const bang = document.createElement('span'); bang.className = 'refusals-slot';   // the red "!" of a model without refusals (Simple hides the chat header's own)
+        pill.append(main, bang, chev);
       }
       if (pill.parentNode !== ctl || ctl.firstChild !== pill) ctl.insertBefore(pill, ctl.firstChild);
       if (pill.hidden !== !who) pill.hidden = !who;
       if (!who) return;
+      { const bang = pill.querySelector('.refusals-slot'); if (bang && bang.getAttribute('data-agent') !== who.agent) bang.setAttribute('data-agent', who.agent); if (typeof refusalsHeaderPaint === 'function') if (typeof refusalsHeaderPaint === 'function') refusalsHeaderPaint(); }
       const main = pill.querySelector('.st-main'), pic = pill.querySelector('.st-pic'), nm = pill.querySelector('.st-pname');
       if (pic.textContent !== who.icon) pic.textContent = who.icon;
       if (nm.textContent !== who.name) nm.textContent = who.name;
@@ -9226,6 +9228,7 @@
           if (a.soul) console.log(`  ${a.name}: ${a.soul.length} chars of SOUL`);
         });
         renderAgents();
+        if (typeof refusalsHeaderPaint === 'function') refusalsHeaderPaint();   // the chat headers' red "!" follows the latest refusalsRemoved
         if (typeof qsRosterChanged === 'function') qsRosterChanged();   // an open ⌘K switcher shows the list now
       } catch (err) {
         console.error('Failed to load agents:', err);
@@ -9356,6 +9359,7 @@
     document.addEventListener('DOMContentLoaded', async () => {
       if (SETTINGS_ONLY) { settingsOnlyStart(); return; }   // the Settings dialog alone: no chats, streams or timers
       paintInstalledApp();
+      try { if (window.uiRefusals) window.uiRefusals.wire(document); } catch { /* the red "!" is optional */ }   // one delegated handler for every red "!" on the page
       hubAwayWatch(true);   // loaded while My Maestro restarts: "Restarting…", then the page loads again by itself
       for (const q of ['(display-mode: standalone)', '(display-mode: minimal-ui)', '(display-mode: window-controls-overlay)']) {
         try { if (typeof window.matchMedia === 'function') window.matchMedia(q).addEventListener('change', paintInstalledApp); } catch { /* an old browser: painted once */ }
@@ -9988,6 +9992,23 @@
         if (typeof teamsRepaintSoon === 'function') teamsRepaintSoon();
       }
     }
+    // The red "!" on an agent whose model has had its refusals removed (lib/ui-refusals.js). Beside the name: the row's model line is not drawn in Simple.
+    function refusalsMarkHtml(agent, inline) {
+      try { return window.uiRefusals ? window.uiRefusals.markHtml(agent, { inline: !!inline }) : ''; } catch { return ''; }
+    }
+    // The chat header's mark: one slot per open chat, refilled from the latest agent data (after every agent list refresh).
+    function refusalsHeaderPaint() {
+      try {
+        if (!window.uiRefusals) return;
+        document.querySelectorAll('.refusals-slot[data-agent]').forEach((slot) => {
+          const a = (typeof AGENTS !== 'undefined' ? AGENTS : []).find((x) => x && x.name === slot.getAttribute('data-agent'));
+          const html = window.uiRefusals.markHtml(a);
+          if (slot.__refusalsHtml === html) return;   // unchanged: an open panel stays open
+          slot.__refusalsHtml = html;
+          slot.innerHTML = html;
+        });
+      } catch { /* cosmetic */ }
+    }
     function agentButton(agent) {
       const shortModel = agent.autoModel ? 'Auto' : agent.model.split('/').pop().substring(0, 24);
       // Every agent-supplied field (display, specialty, blurb, icon, model) is escaped: a stored name must
@@ -10022,7 +10043,7 @@
         <span class="agent-status" id="agent-status-${safeName}"></span>
         <span class="agent-icon">${hubEsc(agent.icon || '🤖')}</span>
         <span class="agent-info">
-          <span class="name"><span class="name-text"${agentRowNameAttrs(agent)}>${displayName}</span>${agent.lead ? '<span class="lead-badge" title="Lead agent: may schedule tasks for other agents and see, edit or cancel their tasks. Change in this agent\'s settings.">👑</span>' : ''}</span>
+          <span class="name"><span class="name-text"${agentRowNameAttrs(agent)}>${displayName}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(agent, true) : ''}${agent.lead ? '<span class="lead-badge" title="Lead agent: may schedule tasks for other agents and see, edit or cancel their tasks. Change in this agent\'s settings.">👑</span>' : ''}</span>
           ${buildLine || `<span class="model">${cyberBadge}${subtitle}${statusBadge || sizeLabel}</span>`}
         </span>
       </button>`;
@@ -14979,7 +15000,7 @@
           <button onclick="pauseRequest('${chatId}')" id="pause-${chatId}" style="display:none;" title="Pause to provide input, then continue">⏸️ Pause</button>
           <button onclick="cancelRequest('${chatId}')" id="cancel-${chatId}" style="display:none;">⏹️ Cancel</button>
 
-          <span class="agent-name"><span class="agent-name-text">${hubEsc(chat.display || capName(chat.agent))}</span> <select class="model-pick" id="model-pick-${chatId}" data-tip="Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn." title="${chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."}" aria-label="Model" onfocus="fillModelPick('${chatId}')" onmousedown="return modelPickDown(event, '${chatId}')" onchange="changeChatModel('${chatId}', this.value)"><option value="${chat.autoModel ? AUTO_PICK : esc(chat.model || '')}" selected>${chat.autoModel ? 'Auto' : esc(billingDisplay(chat.model, true))}</option></select> ${effortPickHtml(chat, chatId)}<button type="button" class="plan-badge" id="plan-badge-${chatId}" hidden></button></span>${cyberHeaderTag(chat.model)}
+          <span class="agent-name"><span class="agent-name-text">${hubEsc(chat.display || capName(chat.agent))}</span> <select class="model-pick" id="model-pick-${chatId}" data-tip="Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn." title="${chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."}" aria-label="Model" onfocus="fillModelPick('${chatId}')" onmousedown="return modelPickDown(event, '${chatId}')" onchange="changeChatModel('${chatId}', this.value)"><option value="${chat.autoModel ? AUTO_PICK : esc(chat.model || '')}" selected>${chat.autoModel ? 'Auto' : esc(billingDisplay(chat.model, true))}</option></select> ${effortPickHtml(chat, chatId)}<button type="button" class="plan-badge" id="plan-badge-${chatId}" hidden></button></span>${cyberHeaderTag(chat.model)}<span class="refusals-slot" id="refusals-slot-${chatId}" data-agent="${hubEsc(chat.agent)}">${refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === chat.agent))}</span>
         </div>
         <div class="compaction-line" id="compaction-line-${chatId}" style="display:none" title="Memory tidying: the agent writes its notes and starts fresh (see the agent's settings page)"></div>
         <div class="messages" id="messages-${chatId}"></div>

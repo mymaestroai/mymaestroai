@@ -1876,7 +1876,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div class="topbar" id="chat-head">
       <button class="iconbtn" id="chat-back" aria-label="Back">&#x2190;</button>
       <span class="agent-icon" id="chat-icon"></span>
-      <div id="chat-title"><b id="chat-name">Chat</b><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>
+      <div id="chat-title"><b id="chat-name">Chat</b><span class="refusals-slot" id="chat-refusals"></span><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>
       <button class="iconbtn" id="chat-resync" aria-label="Reload" title="Reload">&#x21BB;</button>
       <button class="iconbtn notify-chip" id="chat-notify-btn" type="button" aria-haspopup="dialog" aria-label="Notifications for this agent" title="Notifications for this agent"><span class="bicon">&#x1F514;</span><span class="nlabel"> Notify</span></button>
       <button class="iconbtn stop-remote" id="chat-stop-btn" aria-label="Stop this agent" title="Stop this agent's current turn" hidden>&#x25A0;<span class="stop-label"> Stop</span></button>
@@ -2120,6 +2120,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-restart-wait.js"></script>
   <script src="/ui-settings-help.js"></script>
   <script src="/ui-card-header.js"></script>
+  <script src="/ui-refusals.js"></script>
   <script src="/ui-agent-card.js"></script>
   <script src="/ui-agent-card-basics.js"></script>
   <script src="/ui-agent-card-more.js"></script>

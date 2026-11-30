@@ -1233,6 +1233,22 @@ function openAgentCard(name, row) {
     return true;
   } catch { return false; }
 }
+// The red "!" on an agent whose model has had its refusals removed (lib/ui-refusals.js): the agent rows (inline: the row is a button),
+// the open chat's header (the model line is not drawn in Simple, so the mark sits by the name) and Simple's "Talking to" pill.
+function refusalsMark(a, inline) { try { return window.uiRefusals ? window.uiRefusals.markHtml(a, { inline: !!inline }) : ''; } catch { return ''; } }
+function refusalsPaint() {
+  try {
+    const a = current ? agentByName(current) : null;
+    for (const [id, inline] of [['chat-refusals', false], ['simple-refusals', true]]) {
+      const slot = $(id);
+      if (!slot) continue;
+      const html = refusalsMark(a, inline);
+      if (slot.__refusalsHtml === html) continue;   // unchanged: an open panel stays open
+      slot.__refusalsHtml = html;
+      slot.innerHTML = html;
+    }
+  } catch { /* cosmetic */ }
+}
 function modelText(a) { return a && a.autoModel ? 'Auto' : shortModel(a?.model); }
 async function fillModelPick() {
   const sel = $('chat-model-pick'); const wrap = sel && sel.parentElement;
@@ -3113,8 +3129,8 @@ function agentRowHtml(a, opts) {
   // a member that is replying says what it does after its name, on the same line
   const tmLive = tm && !tmMain && working && !viaWorkers ? `<span class="tm-live">· ${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</span>` : '';
   const nameHtml = tm
-    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${tm.pill || ''}${tmLive}</div>`
-    : `<div class="agent-name">${esc(a.display || a.name)}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}</div>`;
+    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${tm.pill || ''}${tmLive}</div>`
+    : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}</div>`;
   const tag = tm && tm.hasPill ? 'div' : 'button';   // the pill is a button: it may not sit inside one
   // A Teams row's title and aria-label carry the full status words when it is replying or has background work (nothing is cut short, even where the words are not drawn); idle rows, and the All Agents / Active rows, are as before.
   const statusWords = done || !tm ? '' : working ? (viaWorkers ? 'working' : busyText(a.name).replace(/^⏳\s*/, '')) : bgN ? `Free · ${bgN === 1 ? '1 thing' : bgN + ' things'} in the background` : '';
@@ -3833,6 +3849,7 @@ document.addEventListener('visibilitychange', activeJobsSync);
 
 function renderAgents() {
   if (typeof simpleSidePaint === 'function') simpleSidePaint();   // Simple, wide screen: the sidebar's agent list follows
+  if (typeof refusalsPaint === 'function') refusalsPaint();   // the chat header's red "!" follows the latest refusalsRemoved (every list load draws the list)
   const list = $('agents-list');
   // While a finger is on the list (switch on), no redraw from any source (status events, the linger ticker): it would
   // replace the touched row before its click. The redraw happens after release (activeRelease).
@@ -20687,6 +20704,7 @@ async function init() {
   if (new URLSearchParams(location.search).get('security') === '1') openSecuritySheet();
   await loadAgents();
   activeJobsSync();
+  try { if (window.uiRefusals) window.uiRefusals.wire(document); } catch { /* the red "!" is optional */ }   // one delegated handler for every red "!" on the page
   const resumed = reloadResume(routeFromHash());   // the ↻ arrows: back in the same chat
   const route = resumed.route;
   if (typeof simpleRoute === 'function') simpleRoute(route);   // Simple: open a chat at start instead of the agent list
@@ -20963,7 +20981,7 @@ function simpleTopEnsure() {
   top = document.createElement('div');
   top.id = 'simple-top';
   top.innerHTML = '<span class="st-mark" aria-hidden="true">M</span>' +
-    '<button type="button" id="simple-pill" class="st-pill" aria-haspopup="dialog"><span class="st-to">Talking to:</span><span class="st-pic"></span><span class="st-pname"></span><span class="st-chev" aria-hidden="true">⌄</span></button>' +
+    '<button type="button" id="simple-pill" class="st-pill" aria-haspopup="dialog"><span class="st-to">Talking to:</span><span class="st-pic"></span><span class="st-pname"></span><span class="refusals-slot" id="simple-refusals"></span><span class="st-chev" aria-hidden="true">⌄</span></button>' +
     '<button type="button" class="mode-toggle" role="switch" aria-checked="true" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button>' +
     '<button type="button" class="simple-theme-btn" hidden><span class="stb-ic" aria-hidden="true"></span><span class="stb-lab"></span></button>' +
     '<button type="button" class="simple-tasks-btn" aria-label="Tasks"><span class="stk-ic" aria-hidden="true">\u2611</span><span class="stk-lab">Tasks</span></button>' +
@@ -20988,6 +21006,7 @@ function simpleTopPaint() {
   const pic = document.querySelector('#simple-pill .st-pic'); const nm = document.querySelector('#simple-pill .st-pname');
   if (pic) pic.textContent = a ? (a.icon || '🤖') : '';
   if (nm) nm.textContent = a ? (a.display || a.name) : 'Choose';
+  if (typeof refusalsPaint === 'function') refusalsPaint();
   $('simple-avatar').textContent = simpleInitial(hubMe);
   simpleToggleSync();
   simpleSidePaint();
