@@ -205,6 +205,7 @@ function routes_setup({ stored, ft, eng, clock, noTimers, adminName }) {
   const baseStatus = eng.status;
   const engine = { ...eng, status: () => ({ stt: { engine: 'local', model: 'tiny.en' }, tts: { engine: 'local', defaultVoice: 'af_heart' }, voices: [], progress: 0, step: '', ...baseStatus() }), install: eng.install };
   const deps = {
+    callDetailsDefault: () => 40,   // the install default for call details, fixed: the real one reads the install's data/ (lib/behaviour-changes)
     jsonResponse: (res, code, data) => { res.writeHead(code); res.end(JSON.stringify(data)); },
     readBody: async () => '', getSetting: (k) => (k === 'voice' ? stored.v : undefined),
     updateSettings: (patch) => { if (patch.voice !== undefined) stored.v = patch.voice; },
