@@ -78,10 +78,10 @@ const privateHome = path.join(sealRoot, 'home');
 fs.mkdirSync(privateHome, { mode: 0o700 });
 // Arguments: options (starting with '-', given as --name=value) go to both batches; anything else names test files,
 // which replace the full list and are sorted into their batch, so a chosen file runs once, with the right HOME.
-// The lockbox tests make their "outside" folder in HOME and expect ~ to be an ordinary folder: not under /tmp (a root every agent
-// has) and not a system folder (/var, /usr ...). The throwaway home suites run with is under /tmp, so these two files get a fresh,
+// The policy tests (homePolicy) make their "outside" folder in HOME and expect ~ to be an ordinary folder: not under /tmp (a root every agent
+// has) and not a system folder (/var, /usr ...). The throwaway home suites run with is under /tmp, so these files get a fresh,
 // empty home of their own inside the operator's home folder (never that folder itself), removed after the run.
-const outsideTmp = new Set(['test/lockbox-wire.test.js', 'test/tool-policy-heredoc.test.js']);
+const outsideTmp = new Set(['test/lockbox-wire.test.js', 'test/tool-policy.test.js', 'test/tool-policy-heredoc.test.js']);
 let varHome = null;
 try {
   const real = os.userInfo().homedir;
