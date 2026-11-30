@@ -237,3 +237,15 @@ test('its Files folder is always its own share/<name>, never a team or member fo
   assert.equal(files.rootForAgent({ name: 'hazel', isolated: true, owner: 'u1' }, { memberOwned: true }), path.join(root, 'share', 'hazel'));
   assert.equal(files.rootForAgent({ name: 'hazel', owner: 'u1' }, { memberOwned: true }), path.join(root, 'users', 'u1', 'files'));
 });
+
+test('no agent flagged lead: an admin-side primary agent is a lead by the fallback, and the card refuses to keep it to itself', async () => {
+  fs.writeFileSync(AGENTS_FILE, JSON.stringify([
+    { name: 'hazel', model: 'openai/gpt-5.6', display: 'Hazel', category: 'primary', owner: admin.id },
+    { name: 'torque', model: 'openai/gpt-5.6', display: 'Torque', category: 'worker', owner: admin.id },
+  ]));
+  const r = await run({ action: 'set', setting: ID, agent: 'hazel', value: true, reason: 'try' });
+  assert.equal(r.cards.length, 0, 'no card');
+  assert.match(r.out, /Hazel is the lead, and the lead can't be kept to itself/);
+  assert.equal(agentOf('hazel').isolated, undefined);
+  reset();
+});
