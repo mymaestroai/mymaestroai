@@ -3,8 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const SETTINGS = require.resolve('/tmp/chisel-step-limit/lib/settings');
-const MOD = require.resolve('/tmp/chisel-step-limit/lib/auto-continue');
+const path = require('node:path');
+const SETTINGS = require.resolve(path.join(__dirname, '..', 'lib', 'settings'));   // this checkout's own files (it named a builder's clone)
+const MOD = require.resolve(path.join(__dirname, '..', 'lib', 'auto-continue'));
 
 function withSetting(getSetting, fn) {
   const had = require.cache[SETTINGS];
