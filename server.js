@@ -4603,6 +4603,8 @@ server.listen(PORT, HOST, () => {
   catch (e) { console.error('[sched-tasks] failed to start:', e.message); }
   // Hand-offs (lib/hand-offs): a hand-off whose turn died with the restart is reported to its caller as interrupted.
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
+  // MyMaestroNet (off unless settings.net.enabled): removal steps of a removed link that failed earlier run again now (lib/net/removal, ruling R17).
+  try { if (require('./lib/net/enabled').isOn()) { require('./lib/net/accounts'); require('./lib/net/removal').retryPending().then(r => { if (r.retried) console.log(`[net] link removal: ${r.retried} step(s) run again, ${r.failed.length} still failing`); }).catch(e => console.error('[net] link removal retry:', e.message)); } } catch (e) { console.error('[net] link removal retry:', e.message); }
   // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
   try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
   // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.

@@ -13,6 +13,20 @@ require.cache[settingsPath] = {
 };
 
 const shares = require('../lib/net/shares.js');
+// D's own removal steps register when lib/net/accounts.js loads; these unit tests use stand-in steps instead (no real accounts read)
+require('../lib/net/accounts.js');
+const removal = require('../lib/net/removal.js');
+const STEP_LOG = [];
+function standInSteps(failing = null) {
+  removal.clearForTests();
+  removal.setLogForTests(() => {});
+  for (const name of ['first', 'link-share', 'last']) removal.onRemove(name, (id) => {
+    if (failing === name) throw new Error(`${name} broke`);
+    if (name === 'link-share') shares.dropShare(id);
+    STEP_LOG.push(`${name}:${id}`);
+  });
+}
+standInSteps();
 const { HUB_HOME } = require('../lib/tool-policy.js');
 
 let AGENTS = [];
@@ -109,7 +123,7 @@ test('a share narrowed between two calls applies on the second', () => {
   assert.ok(shares.shareFor('link-a-0001', 'helper'));
 });
 
-test('unreadable shares.json: nothing shared, setShare throws, file unchanged', () => {
+test('unreadable shares.json: nothing shared, setShare throws, file unchanged', async () => {
   fresh();
   setup();
   const f = path.join(dir, 'shares.json');
@@ -118,7 +132,10 @@ test('unreadable shares.json: nothing shared, setShare throws, file unchanged', 
     assert.strictEqual(shares.sharesOf('link-a-0001'), null);
     assert.strictEqual(shares.shareFor('link-a-0001', 'helper'), null);
     assert.throws(() => shares.setShare('link-a-0001', SHARE));
-    assert.throws(() => shares.removeLink('link-a-0001'));
+    // changed on purpose (ruling R17): removal marks the link removed and the step that drops the share fails, kept for the next start
+    const r = await shares.removeLink('link-a-0001');
+    assert.strictEqual(r.removed, true);
+    assert.ok(r.failed.some((x) => x.step === 'link-share'));
     assert.strictEqual(fs.readFileSync(f, 'utf8'), bad);
   }
 });
@@ -150,7 +167,7 @@ test('setShare refuses an unknown link; getLink and linkForUser find a saved one
   assert.strictEqual(shares.listLinks().length, 1);
 });
 
-test('saveLink validates and replaces by id; removeLink removes link and share', () => {
+test('saveLink validates and replaces by id; removeLink removes link and share', async () => {
   fresh();
   assert.throws(() => shares.saveLink({ ...LINK, id: 'ab' }));
   assert.throws(() => shares.saveLink({ ...LINK, id: 'UPPERCASE1' }));
@@ -162,8 +179,11 @@ test('saveLink validates and replaces by id; removeLink removes link and share',
   assert.strictEqual(shares.listLinks().length, 1);
   assert.strictEqual(shares.getLink('link-a-0001').name, 'Renamed');
   assert.ok(shares.sharesOf('link-a-0001'));
-  assert.strictEqual(shares.removeLink('link-a-0001'), true);
-  assert.strictEqual(shares.getLink('link-a-0001'), null);
+  // changed on purpose (ruling R17): the record stays, state 'removed'; the share leaves through its removal step
+  STEP_LOG.length = 0;
+  assert.deepStrictEqual(await shares.removeLink('link-a-0001'), { removed: true, failed: [] });
+  assert.strictEqual(shares.getLink('link-a-0001').state, 'removed');
+  assert.deepStrictEqual(STEP_LOG, ['first:link-a-0001', 'link-share:link-a-0001', 'last:link-a-0001'], 'steps in registration order');
   assert.strictEqual(shares.sharesOf('link-a-0001'), null);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'shares.json'), 'utf8')), { shares: {} });
 });
@@ -171,13 +191,13 @@ test('saveLink validates and replaces by id; removeLink removes link and share',
 test('validateShare: normalizes a good share', () => {
   const r = shares.validateShare({
     agents: [
-      { agent: ' helper ', level: 'work', knowledge: 'set', knowledgeSet: [' a ', 'a', 'b'], connectors: ['x'], model: 'prov/m-1', onBusy: 'reject', limits: { rpm: 5, junk: 1 }, extra: 1 },
+      { agent: ' helper ', level: 'work', knowledge: 'set', knowledgeSet: [' a ', 'a', 'b'], connectors: ['x'], model: 'prov/m-1', onBusy: 'reject', limits: { rpm: 5 } },   // changed on purpose (R19): unknown keys are refused, see the R19 test
       { agent: 'helper' },
       { agent: 'Bad Name' },
       { agent: 'clerk' },
     ],
-    models: ['prov/m-1'], events: ['e'], actions: ['a'], limits: { rpm: 10, fileMb: 0, nope: 3 }, ownAgentsMax: 3,
-    ownAgentGrants: { web: true }, unknown: 1,
+    models: ['prov/m-1'], events: ['e'], actions: ['a'], limits: { rpm: 10, fileMb: 0 }, ownAgentsMax: 3,
+    ownAgentGrants: { web: true },
   });
   assert.strictEqual(r.ok, true);
   const s = r.share;
@@ -190,9 +210,8 @@ test('validateShare: normalizes a good share', () => {
   assert.deepStrictEqual(s.limits, { rpm: 10, fileMb: 0 });
   assert.deepStrictEqual(s.ownAgentGrants, { web: true, send: false });
   assert.strictEqual(s.ownAgentsMax, 3);
-  assert.strictEqual('unknown' in s, false);
   const d = shares.validateShare({}).share;
-  assert.deepStrictEqual(d, { agents: [], models: [], workers: {}, files: {}, events: [], actions: [], ownAgentsMax: 0, ownAgentGrants: { web: false, send: false }, limits: {} });
+  assert.deepStrictEqual(d, { agents: [], models: [], workers: { allowed: false, models: [], maxAtOnce: 0 }, files: { send: false, receive: false }, events: [], actions: [], ownAgentsMax: 0, ownAgentGrants: { web: false, send: false }, limits: {} });
 });
 
 test('validateShare: each bad case', () => {
@@ -248,7 +267,7 @@ test('R8: a link state outside the six is refused; a new link starts as pairing;
   const { state, ...noState } = LINK; void state;
   assert.strictEqual(shares.saveLink(noState).state, 'pairing');
   shares.setShare(LINK.id, SHARE);
-  for (const s of ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed']) {
+  for (const s of ['pairing', 'paused', 'needs-confirm', 'flagged']) {   // 'removed' stays removed (R17): its own test
     shares.saveLink({ ...LINK, state: s });
     assert.strictEqual(shares.shareFor(LINK.id, 'helper'), null, s);
   }
@@ -335,4 +354,55 @@ test('review r1: sharesOf grants nothing for a link that is not active (own-agen
   shares.saveLink({ ...LINK, state: 'paused' });
   assert.strictEqual(shares.sharesOf(LINK.id), null);
   assert.strictEqual(shares.sharesOf(LINK.id, { anyState: true }).ownAgentsMax, 3);
+});
+
+test('R17: removal ends access first, durably; a failing step is kept and runs again at the next start; never skipped', async () => {
+  fresh();
+  setup();
+  standInSteps('first');
+  STEP_LOG.length = 0;
+  const r = await shares.removeLink(LINK.id);
+  assert.deepStrictEqual(r.failed.map((x) => x.step), ['first']);
+  assert.strictEqual(shares.getLink(LINK.id).state, 'removed');
+  assert.strictEqual(shares.shareFor(LINK.id, 'helper'), null, 'access ended although a step failed');
+  assert.deepStrictEqual(STEP_LOG, ['link-share:' + LINK.id, 'last:' + LINK.id], 'the other steps still ran');
+  const pend = JSON.parse(fs.readFileSync(path.join(dir, 'removal-pending.json'), 'utf8')).pending;
+  assert.deepStrictEqual(pend.map((p) => [p.linkId, p.step]), [[LINK.id, 'first']]);
+  // the next start: the step works now and leaves the list
+  standInSteps();
+  STEP_LOG.length = 0;
+  const again = await removal.retryPending((id) => shares.getLink(id));
+  assert.deepStrictEqual([again.retried, again.failed.length], [1, 0]);
+  assert.deepStrictEqual(STEP_LOG, ['first:' + LINK.id], 'only the step that had failed');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'removal-pending.json'), 'utf8')).pending, []);
+  // a removed link stays removed (pairing again makes a new link), and its share is gone
+  assert.throws(() => shares.saveLink({ ...LINK, state: 'active' }), /stays removed/);
+  assert.strictEqual(shares.sharesOf(LINK.id, { anyState: true }), null);
+  // an unknown link
+  assert.deepStrictEqual(await shares.removeLink('link-none-01'), { removed: false, failed: [] });
+});
+
+test('R19: unknown keys are refused at every level, workers and files included, in plain words', () => {
+  fresh();
+  const bad = (share, re) => { const r = shares.validateShare(share, { checkAgents: false }); assert.strictEqual(r.ok, false, JSON.stringify(share)); assert.match(r.error, re); };
+  bad({ agents: [], admin: true }, /^A share cannot hold "admin"\.$/);
+  bad({ agents: [{ agent: 'helper', tools: ['shell'] }] }, /cannot hold "tools" for helper/);
+  bad({ agents: [{ agent: 'helper', limits: { rpm: 1, burst: 9 } }] }, /cannot hold "burst" in helper limits/);
+  bad({ limits: { rpm: 1, hours: 3 } }, /cannot hold "hours" in limits/);
+  bad({ workers: { allowed: true, shell: true } }, /cannot hold "shell" in workers/);
+  bad({ workers: { maxAtOnce: 9 } }, /maxAtOnce must be a whole number from 0 to 8/);
+  bad({ workers: { allowed: 'yes' } }, /workers.allowed must be true or false/);
+  bad({ files: { send: true, path: '/etc' } }, /cannot hold "path" in files/);
+  bad({ files: { receive: 1 } }, /files.receive must be true or false/);
+  bad({ ownAgentGrants: { web: true, admin: true } }, /cannot hold "admin" in ownAgentGrants/);
+  const ok = shares.validateShare({ workers: { allowed: true, models: ['anthropic/claude-sonnet'], maxAtOnce: 2 }, files: { receive: true } }, { checkAgents: false });
+  assert.strictEqual(ok.ok, true);
+  assert.deepStrictEqual(ok.share.workers, { allowed: true, models: ['anthropic/claude-sonnet'], maxAtOnce: 2 });
+  assert.deepStrictEqual(ok.share.files, { send: false, receive: true });
+  assert.deepStrictEqual(shares.validateShare({}, { checkAgents: false }).share.workers, { allowed: false, models: [], maxAtOnce: 0 });
+  // a stored share with an unknown key shares nothing (fail closed)
+  shares.saveLink(LINK);
+  fs.writeFileSync(path.join(dir, 'shares.json'), JSON.stringify({ shares: { [LINK.id]: { agents: [{ agent: 'helper' }], extra: 1 } } }));
+  assert.strictEqual(shares.sharesOf(LINK.id), null);
+  assert.strictEqual(shares.shareFor(LINK.id, 'helper'), null);
 });
