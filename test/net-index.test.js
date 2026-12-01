@@ -252,3 +252,26 @@ test('removeLinkCore closes the live connection and erases the keys and the pin;
   assert.strictEqual(registerCoreRemoval(w.n, {}), false, 'a registry without onRemove is left alone');
   await w.n.stop();
 });
+
+test('a link port still held (a closing pairing window) is retried: the listener comes up once the port is free', async () => {
+  const dir = freshDir();
+  const keys = createKeys({ dataDir: dir });
+  const pend = await keys.newPending();
+  keys.adoptPending(pend.pairId, 'lk-retry01');
+  keys.setPin('lk-retry01', { peer: 'a'.repeat(64), route: `m${'d'.repeat(32)}` });
+  const links = fakeLinks([{ id: 'lk-retry01', name: 'Retry', kind: 'install', role: 'listener', state: 'active' }]);
+  const holder = net.createServer();
+  await new Promise((r) => holder.listen(0, '127.0.0.1', r));
+  const port = holder.address().port;
+  const n = createNet({ dataDir: dir, getSettings: () => ({ net: { enabled: true, listen: [`127.0.0.1:${port}`] } }), isOn: () => true, links, keys });
+  await n.start();
+  let st = n.status();
+  assert.deepStrictEqual(st.listening, [], 'not up while the port is held');
+  assert.match(st.faults.join(' '), /in use/);
+  await new Promise((r) => holder.close(r));
+  await n.applySettings();
+  st = n.status();
+  assert.deepStrictEqual(st.listening.map((l) => l.port), [port], 'up on the next pass');
+  assert.deepStrictEqual(st.faults, []);
+  await n.stop();
+});

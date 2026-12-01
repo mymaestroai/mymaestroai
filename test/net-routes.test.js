@@ -39,6 +39,7 @@ function world({ on = true, pairingError = null } = {}) {
       status: () => { calls.push(['status']); return { state: 'idle', role: null }; },
     },
     confirmLive: rec('confirmLive', { restored: ['lk-abcdef'] }),
+    status: () => { calls.push(['netStatus']); return { on: true, binding: 'ok', links: [], connections: [] }; },
   };
   const steps = [];
   const accountStepUp = (user, b, ip) => { steps.push({ user, b, ip }); return b && b.password === 'right' ? null : 'That password is not right.'; };
@@ -176,4 +177,19 @@ test('confirm passes the exchange id and fingerprint on (after the step-up); a s
   assert.strictEqual(s.res.code, 409);
   assert.strictEqual(s.res.data.error, 'That pairing is no longer the one on screen. Look at the fingerprint again.');
   assert.strictEqual(s.res.data.code, 'stale');
+});
+
+test('GET /api/net/status answers the core status to an admin session only, and 404 while off', async () => {
+  let w = world();
+  let r = await w.call('GET', '/api/net/status', 'admin');
+  assert.strictEqual(r.res.code, 200);
+  assert.strictEqual(r.res.data.binding, 'ok');
+  assert.deepStrictEqual(r.res.data.connections, []);
+  for (const kind of ['token', 'service', 'member', 'link']) {
+    r = await w.call('GET', '/api/net/status', kind);
+    assert.strictEqual(r.res.code, 403, kind);
+  }
+  w = world({ on: false });
+  r = await w.call('GET', '/api/net/status', 'admin');
+  assert.strictEqual(r.res.code, 404);
 });

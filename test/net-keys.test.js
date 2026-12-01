@@ -106,20 +106,24 @@ test('keys: a wrong .auth-key cannot open the keys; errors hold no path', async 
   assert.throws(() => keys.signWith('lk_bbbbbbbbbbbbbbbb', 'current', Buffer.from('x')), (e) => e.code === 'KEY_SECRET_WRONG');
 });
 
-test('keys: a failing openssl gives a message without paths or secrets and no leftovers', async () => {
+test('keys: made in-process (no child process): encrypted on disk, the certificate verifies, CA false, no expiry', async () => {
   const dir = folder();
-  let seen;
-  const execFile = (exe, args, opts, cb) => { seen = { args, opts }; cb(Object.assign(new Error(`failed ${args.join(' ')}`), { code: 1 })); };
-  const keys = createKeys({ dataDir: dir, execFile });
-  let err;
-  try { await keys.newPending(); } catch (e) { err = e; }
-  assert.strictEqual(err.code, 'OPENSSL_FAILED');
-  assert.ok(!err.message.includes(dir));
-  assert.ok(seen.opts.timeout > 0);
-  assert.ok(!seen.args.join(' ').match(/[0-9a-f]{64}/));      // no passphrase on the command line
-  assert.ok(seen.opts.env.MMNET_KEY_PASSPHRASE);                // only in the child's environment
-  const pend = path.join(dir, 'net', 'keys', 'pending');
-  assert.deepStrictEqual(fs.existsSync(pend) ? fs.readdirSync(pend) : [], []);
+  const cp = require('node:child_process');
+  const saved = { execFile: cp.execFile, spawn: cp.spawn };
+  let started = 0;
+  cp.execFile = () => { started += 1; throw new Error('no child process'); };
+  cp.spawn = () => { started += 1; throw new Error('no child process'); };
+  let p;
+  try { p = await createKeys({ dataDir: dir }).newPending(); } finally { Object.assign(cp, saved); }
+  assert.strictEqual(started, 0);
+  const text = fs.readFileSync(path.join(dir, 'net', 'keys', 'pending', p.pairId, 'pair.pem'), 'utf8');
+  assert.match(text, /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
+  assert.doesNotMatch(text, /BEGIN (EC )?PRIVATE KEY/);
+  const x = new crypto.X509Certificate(text.slice(text.indexOf('-----BEGIN CERTIFICATE-----')));
+  assert.ok(x.verify(x.publicKey));
+  assert.strictEqual(x.ca, false);
+  assert.strictEqual(new Date(x.validTo).getUTCFullYear(), 9999);
+  assert.deepStrictEqual(x.publicKey.export({ type: 'spki', format: 'der' }), p.spki);
 });
 
 test('keys: replace: signWith current/next verify; finishReplace switches; abortReplace keeps the old', async () => {
@@ -321,4 +325,19 @@ test('keys: identity holds a machine hash; the same folder with another machine-
   const old = JSON.parse(fs.readFileSync(path.join(dir, 'net', 'keys', 'binding.json'), 'utf8'));
   fs.writeFileSync(path.join(dir, 'net', 'keys', 'binding.json'), JSON.stringify({ install: old.install, home: old.home }));
   assert.strictEqual(other.bindingState(), 'needs-confirm');
+});
+
+test('a missing hub key file is made through ensureHubKey (the accounts code), never by the key store itself', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-ensure-'));
+  const keyFile = path.join(dir, '.auth-key');
+  let calls = 0;
+  const keys = createKeys({ dataDir: dir, ensureHubKey: () => { calls += 1; fs.writeFileSync(keyFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 }); } });
+  const p = await keys.newPending();
+  assert.strictEqual(calls, 1);
+  assert.ok(p.pairId);
+  assert.ok(fs.existsSync(keyFile));
+  // without ensureHubKey a missing file is still refused and nothing is made
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-ensure-'));
+  await assert.rejects(() => createKeys({ dataDir: dir2 }).newPending(), (e) => e.code === 'NO_HUB_KEY');
+  assert.strictEqual(fs.existsSync(path.join(dir2, '.auth-key')), false);
 });
