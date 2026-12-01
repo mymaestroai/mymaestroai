@@ -682,3 +682,20 @@ test('review: the retry timer callback never throws and a throwing journal read 
   } finally { process.off('unhandledRejection', on); }
   assert.deepStrictEqual(seen, [], 'no unhandled rejection');
 });
+
+test('review (rig): after a restart the answer still names the asked agent: the slug is stored with the calling route', async () => {
+  const { journal, call, delivered, mk } = setup(tmp(), {
+    SendMessage: () => ({ task: task('WORKING') }),
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: 'x', parts: [{ text: 'after the restart' }] }] }),
+  });
+  await call.send({ slug: 'helper-agent', text: 'hi', caller: 'owner-agent', destination: { agent: 'owner-agent' } });
+  assert.strictEqual(journal.getRoute(TID).slug, 'helper-agent');
+  // a new call object on the same journal, as after a restart: nothing of the first one is in memory
+  const again = mk();
+  again.attach(setup(tmp(), { GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: 'x', parts: [{ text: 'after the restart' }] }] }) }).session);
+  await again.recover(true);
+  await settle();
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.slug, 'helper-agent');
+  assert.strictEqual(delivered[0].result.text, 'after the restart');
+});
