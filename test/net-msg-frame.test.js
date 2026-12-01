@@ -218,8 +218,14 @@ test('decodeFrame: type, lane, id, version, keys', () => {
   assert.throws(() => F.decodeFrame(goodFrame({ v: 2 })), codeOf('bad_frame'));
   assert.throws(() => F.decodeFrame(goodFrame({ extra: 1 })), codeOf('bad_frame'));
   assert.throws(() => F.decodeFrame(rec({ v: 1, lane: 0, type: 'rpc', id: ID })), codeOf('bad_frame'));
-  assert.throws(() => F.decodeFrame(goodFrame({ body: b64('{"a":null}') })), codeOf('bad_json'));
-  assert.throws(() => F.decodeFrame(goodFrame({ body: b64('[1]') })), codeOf('bad_json'));
+  // an rpc body the strict parser refuses comes back as bodyError (the session refuses that one message); a control frame's
+  // body still fails hard
+  for (const body of [b64('{"a":null}'), b64('[1]')]) {
+    const d = F.decodeFrame(goodFrame({ body }));
+    assert.strictEqual(d.body, null);
+    assert.ok(typeof d.bodyError === 'string' && d.bodyError.length > 0);
+    assert.throws(() => F.decodeFrame(goodFrame({ type: 'ping', body })), codeOf('bad_json'));
+  }
   assert.throws(() => F.decodeFrame(B('{"v":1,"v":1}')), codeOf('bad_json'));
 });
 
@@ -264,7 +270,10 @@ test('encodeFrame: unstored frame has no epoch/seq; sizes enforced', () => {
   assert.throws(() => F.encodeFrame({ lane: 0, type: 'hello', id: ID, bodyObj: { a: 'x'.repeat(3100) } }),
     codeOf('frame_size'));
   assert.throws(() => F.encodeFrame({ lane: 0, type: 'rpc', id: ID, bodyObj: { body: 'x'.repeat(30000) } }),
-    codeOf('frame_size'));
+    (e) => e && (e.code === 'frame_size' || e.code === 'body_invalid'));   // refused either way: too big for lane 0, or unparseable
+  // an rpc body the other side's strict parser would refuse is refused here (a string over 8192 bytes below the top level)
+  assert.throws(() => F.encodeFrame({ lane: 1, type: 'rpc', id: ID, bodyObj: { result: { t: 'x'.repeat(8193) } } }), codeOf('body_invalid'));
+  assert.doesNotThrow(() => F.encodeFrame({ lane: 1, type: 'rpc', id: ID, bodyObj: { result: { t: 'x'.repeat(8192) } } }));
   assert.doesNotThrow(() => F.encodeFrame({ lane: 3, type: 'chunk', id: ID, bodyObj: { data: 'x'.repeat(20000) } }));
 });
 

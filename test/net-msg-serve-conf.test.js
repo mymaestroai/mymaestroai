@@ -412,20 +412,23 @@ test('case 94: a result that does not fit one frame is result_too_large, never t
   // fits: the whole text, and the encoded reply fits a real frame
   done('x'.repeat(20000));
   const ok = await m.serve.getTask(GET(id, 'bob'));
-  assert.strictEqual(ok.result.artifacts[0].parts[0].text.length, 20000);
+  // sent as parts of at most 8192 bytes (the other side's parser cap), joined back to the whole text
+  assert.ok(ok.result.artifacts[0].parts.every((p) => Buffer.byteLength(p.text) <= 8192));
+  assert.strictEqual(ok.result.artifacts[0].parts.map((p) => p.text).join('').length, 20000);
   assert.doesNotThrow(() => frame.encodeFrame({ lane: 1, type: 'rpc', id: ID32, bodyObj: { jsonrpc: '2.0', id: ID32, result: ok.result }, epoch: ID32, seq: 123456 }));
   // does not fit
   done('x'.repeat(30000));
   assert.deepStrictEqual(await m.serve.getTask(GET(id, 'bob')), { error: 'result_too_large' });
-  assert.throws(() => frame.encodeFrame({ lane: 1, type: 'rpc', id: ID32, bodyObj: { jsonrpc: '2.0', id: ID32, result: { id, contextId: ID32, status: { state: 'TASK_STATE_COMPLETED' }, metadata: {}, artifacts: [{ artifactId: id, parts: [{ text: 'x'.repeat(30000) }] }] } } }), /frame_size|too large/);
+  assert.throws(() => frame.encodeFrame({ lane: 1, type: 'rpc', id: ID32, bodyObj: { jsonrpc: '2.0', id: ID32, result: { id, contextId: ID32, status: { state: 'TASK_STATE_COMPLETED' }, metadata: {}, artifacts: [{ artifactId: id, parts: [{ text: 'x'.repeat(30000) }] }] } } }), /frame_size|too large|would not parse/);
   // the budget counts bytes, not characters: 9000 three-byte characters are 27000 bytes
   done('€'.repeat(9000));
   assert.deepStrictEqual(await m.serve.getTask(GET(id, 'bob')), { error: 'result_too_large' });
   // exact edge: the largest text that fits the body budget (24477 bytes for the whole reply object) is served, one more is not
-  const overhead = Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id: '0'.repeat(32), result: Object.assign({}, ok.result, { artifacts: [{ artifactId: id, parts: [{ text: '' }] }] }) }));
+  // (a text of this size goes as three parts of at most 8192 bytes: three part wrappers in the overhead)
+  const overhead = Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id: '0'.repeat(32), result: Object.assign({}, ok.result, { artifacts: [{ artifactId: id, parts: [{ text: '' }, { text: '' }, { text: '' }] }] }) }));
   const edge = 24477 - overhead;
   done('y'.repeat(edge));
-  assert.strictEqual((await m.serve.getTask(GET(id, 'bob'))).result.artifacts[0].parts[0].text.length, edge);
+  assert.strictEqual((await m.serve.getTask(GET(id, 'bob'))).result.artifacts[0].parts.map((p) => p.text).join('').length, edge);
   done('y'.repeat(edge + 1));
   assert.deepStrictEqual(await m.serve.getTask(GET(id, 'bob')), { error: 'result_too_large' });
   // the wire code

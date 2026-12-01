@@ -111,7 +111,7 @@ test('terminal statusUpdate fetches the task, delivers once; duplicates, lower r
 
   await call.onNotification(statusNote(3, 'COMPLETED'));
   assert.strictEqual(delivered.length, 1);
-  assert.strictEqual(delivered[0].result.text, 'hello\nworld');
+  assert.strictEqual(delivered[0].result.text, 'helloworld');   // the parts of one answer are pieces of one text: joined as they are
   assert.strictEqual(delivered[0].result.state, 'completed');
   assert.strictEqual(delivered[0].result.slug, 'bob');
   assert.strictEqual(delivered[0].result.untrusted, true);
