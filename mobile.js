@@ -19468,14 +19468,31 @@ function settingsSheetLoad() {
   s.el.querySelector('.ssh-stuck').hidden = true;
   clearTimeout(s.timer);
   s.timer = setTimeout(settingsSheetFailed, SETTINGS_SHEET_WAIT_MS);
+  if (settingsNetChangeNext) { s.netChange = settingsNetChangeNext; settingsNetChangeNext = ''; }   // a sharing notice's change: the frame opens Links at it
   // the chat this phone has open: Settings → Notifications → "For an agent" starts on it
   // a door (/mobile#settings-for=OPT-xxxx) goes on to the frame as its hash: Settings opens at that record
-  s.frame.src = SETTINGS_SHEET_URL + (typeof current === 'string' && current ? '&agent=' + encodeURIComponent(current) : '') + (s.door ? '#settings-for=' + s.door : s.group ? '#settings-group=' + s.group : '');
+  s.frame.src = SETTINGS_SHEET_URL + (typeof current === 'string' && current ? '&agent=' + encodeURIComponent(current) : '') + (s.netChange ? '&netchange=' + s.netChange : '') + (s.door ? '#settings-for=' + s.door : s.group ? '#settings-group=' + s.group : '');
+}
+let settingsNetChangeNext = '';   // a sharing notice's change id, for the Settings sheet's next load
+// The change id of a sharing notice's address (/mobile?links=1#<12 hex>), or '' (the same rule as lib/ui-net-links.js changeFromLocation).
+function netChangeFromLocation(search, hash) {
+  let on = false;
+  try { on = new URLSearchParams(search || '').get('links') === '1'; } catch { on = false; }
+  const m = /^#([0-9a-f]{12})$/.exec(String(hash || ''));
+  return on && m ? m[1] : '';
 }
 // /mobile#settings-for=OPT-xxxx: the Settings sheet opens at that record (the frame does the finding); the address goes back to what it was.
 function settingsDoorPhone() {
   const H = window.hubSettingsHelp;
   const run = () => {
+    // a sharing notice (/links#<change id>, sent on as /mobile?links=1#<id>): Settings opens at Links, at that change
+    const netChange = netChangeFromLocation(location.search, location.hash);
+    if (netChange) {
+      try { window.history.replaceState(window.history.state, '', location.pathname); } catch { /* the address stays */ }
+      settingsNetChangeNext = netChange;   // taken by the sheet's next load (settingsSheetLoad)
+      settingsSheetOpen('OPT-1110');
+      return;
+    }
     const d = H && H.parseDoorHash(location.hash, 'settings-for');
     if (!d) return;
     try { window.history.replaceState(window.history.state, '', location.pathname + location.search); } catch { /* the hash stays */ }

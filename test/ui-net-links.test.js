@@ -553,7 +553,8 @@ test('wiring: app.js draws the Links section for admins only and loads it; the g
   const i = app.indexOf('id="st-links-section"');
   assert.ok(i > 0);
   assert.ok(/if \(isHubAdmin\(\)\) \{\s*html \+= `<div class="st-section" id="st-links-section"><h4>Links<\/h4>[\s\S]{0,700}setTimeout\(stLinksLoad, 0\);\s*\}/.test(app));
-  assert.ok(/function stLinksLoad\(\) \{[\s\S]{0,400}window\.hubNetLinks[\s\S]{0,400}\.mount\(host, \{ doc: document, fetch: \(u, o\) => fetch\(u, o\) \}\)/.test(app));
+  // changed on purpose (S2 part 2): a sharing notice's change id rides along (focusChange), used once
+  assert.ok(/function stLinksLoad\(\) \{[\s\S]{0,400}window\.hubNetLinks[\s\S]{0,500}\.mount\(host, \{ doc: document, fetch: \(u, o\) => fetch\(u, o\), \.\.\.\(focusChange \? \{ focusChange \} : \{\}\) \}\)/.test(app));
   const groupSrc = read('lib/ui-settings-groups.js');
   assert.ok(/id: 'tools'[\s\S]{0,400}'st-links-section'/.test(groupSrc));
   assert.ok(/id: 'tools'[^\n]*sub: '[^']*links/.test(groupSrc));
@@ -685,4 +686,116 @@ test('remove: when some clean-up failed, the list says it is tried again at the 
   await press(t.host, 'Remove this link'); await flush();
   assert.ok(t.host.textContent.includes(N.REMOVED_RETRY));
   assert.ok(t.host.textContent.includes('Removed'));
+});
+
+// ---- S2 part 2: recent sharing changes on a link's screen, Undo, and the notice link ---------------------------------------
+const CH = (over = {}) => ({ id: '0a1b2c3d4e5f', at: NOW - 5 * 60000, by: 'lead', byDisplay: 'Maestro', action: 'narrow', link: 'ln-1', words: ['Helper (agent: helper), what it may do: answer questions and look things up (read-only tools) -> answer questions only'], canUndo: true, ...over });
+const linkRoutes = (changes, extra = {}) => ({
+  'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } },
+  'GET /api/net/links/ln-1': detail(),
+  'GET /api/net/share-changes': { status: 200, body: { entries: changes } },
+  ...extra,
+});
+const openLink = async (t) => { await t.mount(); await all(t.host, '.nl-row')[0].click(); await flush(); };
+
+test('changes: the section lists this link\'s changes newest first, in the server\'s words, with when and who; Undo only when canUndo', async () => {
+  const older = CH({ id: '000000000001', at: NOW - 2 * 3600000, words: ['The link was paused.'], action: 'pause', canUndo: false });
+  const other = CH({ id: '000000000002', link: 'ln-9', words: ['Not this link.'] });
+  const t = setup(linkRoutes([older, other, CH()]));
+  await openLink(t);
+  const text = t.host.textContent;
+  assert.ok(text.includes(N.CHANGES_TITLE));
+  const rows = all(t.host, '.nl-change');
+  assert.deepStrictEqual(rows.map((r) => r.getAttribute('data-change')), ['0a1b2c3d4e5f', '000000000001'], 'this link only, newest first');
+  assert.ok(rows[0].textContent.includes('5 min ago · Asked by Maestro'));
+  assert.ok(rows[0].textContent.includes('what it may do: answer questions and look things up (read-only tools) -> answer questions only'));
+  assert.ok(!text.includes('Not this link.'));
+  assert.ok(btnByText(rows[0], 'Undo'));
+  assert.strictEqual(all(rows[1], 'button').length, 0, 'no Undo once it cannot be undone');
+  assert.doesNotMatch(text, /\{|"agents"/, 'no JSON');
+});
+
+test('changes: none yet says so; an owner undo reads "Done by you"', async () => {
+  const t = setup(linkRoutes([]));
+  await openLink(t);
+  assert.ok(t.host.textContent.includes(N.CHANGES_NONE));
+  assert.strictEqual(N.whoWords({ by: 'owner', action: 'undo' }), 'Done by you');
+  assert.strictEqual(N.whoWords({ by: 'lead', byDisplay: 'Maestro' }), 'Asked by Maestro');
+});
+
+test('undo: 200 says what was put back and the link screen reloads', async () => {
+  let undone = false;
+  const t = setup(linkRoutes([CH()], { 'POST /api/net/share-changes/undo': (b) => { undone = b && b.id === '0a1b2c3d4e5f' && !('password' in b); return { status: 200, body: { ok: true, text: 'Undone.' } }; } }));
+  await openLink(t);
+  const before = t.calls.filter((c) => c.url === '/api/net/links/ln-1').length;
+  await press(t.host, 'Undo');
+  assert.ok(undone, 'the change id, no password');
+  assert.ok(t.calls.filter((c) => c.url === '/api/net/links/ln-1').length > before, 'the link screen reloads');
+  assert.ok(t.host.textContent.includes('Undone.'));
+});
+
+test('undo: 409 shows the server\'s sentence and keeps the row', async () => {
+  const t = setup(linkRoutes([CH()], { 'POST /api/net/share-changes/undo': { status: 409, body: { error: 'It changed since, so it was not undone.' } } }));
+  await openLink(t);
+  await press(t.host, 'Undo');
+  const row = all(t.host, '.nl-change')[0];
+  assert.ok(row.querySelector('.nl-err') && row.textContent.includes('It changed since, so it was not undone.'));
+  assert.strictEqual(all(t.host, 'input').length, 0);
+});
+
+test('undo: 403 with stepUp opens the account check in the row; the same Undo resends with the password, which is emptied', async () => {
+  const sent = [];
+  const t = setup(linkRoutes([CH()], { 'POST /api/net/share-changes/undo': (b) => { sent.push(b); return sent.length === 1 ? { status: 403, body: { error: 'Undoing this gives back more than a card allows: enter your password (and two-factor code).', stepUp: true } } : sent.length === 2 ? { status: 403, body: { error: 'That password is not right.', stepUp: true } } : { status: 200, body: { ok: true, text: 'Undone.' } }; } }));
+  await openLink(t);
+  await press(t.host, 'Undo');
+  const row = all(t.host, '.nl-change')[0];
+  const check = row.querySelector('.su-check');
+  assert.ok(check, 'the check opens in the row');
+  assert.ok(check.textContent.includes('First, your Maestro checks it is you. Then it puts this change back.'));
+  const pw = all(check, 'input').find((i) => i.type === 'password' || i.getAttribute('type') === 'password');
+  pw.value = 'wrong';
+  await press(row, 'Undo');
+  assert.deepStrictEqual(sent[1], { id: '0a1b2c3d4e5f', password: 'wrong', code: '' });
+  assert.strictEqual(pw.value, '', 'emptied after sending');
+  assert.ok(row.querySelector('.su-error').textContent === 'That password is not right.');
+  pw.value = 'right';
+  await press(row, 'Undo');
+  assert.deepStrictEqual(sent[2], { id: '0a1b2c3d4e5f', password: 'right', code: '' });
+  assert.ok(t.host.textContent.includes('Undone.'));
+});
+
+test('notice link: changeFromLocation reads /?links=1#<id> only', () => {
+  assert.strictEqual(N.changeFromLocation('?links=1', '#0a1b2c3d4e5f'), '0a1b2c3d4e5f');
+  assert.strictEqual(N.changeFromLocation('?links=1&desktop=once', '#0a1b2c3d4e5f'), '0a1b2c3d4e5f');
+  assert.strictEqual(N.changeFromLocation('', '#0a1b2c3d4e5f'), '');
+  assert.strictEqual(N.changeFromLocation('?links=1', '#settings-for=OPT-1110'), '');
+  assert.strictEqual(N.changeFromLocation('?links=1', '#0A1B'), '');
+});
+
+test('notice link: mount with focusChange opens that change\'s link with the change marked and scrolled to; a gone change says so', async () => {
+  const t = setup(linkRoutes([CH()]), {});
+  t.env.focusChange = '0a1b2c3d4e5f';
+  await N.mount(t.host, t.env); await flush();
+  const row = all(t.host, '.nl-change')[0];
+  assert.ok(row && row.classList.contains('nl-change-focus'));
+  assert.ok(row.scrolled > 0);
+  const t2 = setup(linkRoutes([]));
+  t2.env.focusChange = 'ffffffffffff';
+  await N.mount(t2.host, t2.env); await flush();
+  assert.ok(t2.host.textContent.includes(N.CHANGE_GONE));
+  assert.ok(all(t2.host, '.nl-row').length === 1, 'the list');
+});
+
+test('notice link wiring: /links goes to /?links=1; the desktop and the phone frame hand the change to the Links screen', () => {
+  assert.match(read('server.js'), /pathname === '\/links'\) \{[\s\S]{0,300}res\.writeHead\(302, \{ Location: '\/\?links=1', 'Cache-Control': 'no-store' \}\)/);
+  const app = read('app.js');
+  assert.match(app, /netLinksDoorStart\(\);   \/\/ \/\?links=1#<change id>[^\n]*\n\s+settingsDoorStart\(\);/);
+  assert.match(app, /if \(typeof netLinksDoorStart === 'function'\) netLinksDoorStart\(\);[^\n]*\n\s+if \(isHubAdmin\(\) && typeof settingsDoorStart === 'function'\) settingsDoorStart\(\);/);
+  assert.match(app, /N\.mount\(host, \{ doc: document, fetch: \(u, o\) => fetch\(u, o\), \.\.\.\(focusChange \? \{ focusChange \} : \{\}\) \}\)/);
+  const mob = read('mobile.js');
+  assert.match(mob, /settingsNetChangeNext = netChange;[^\n]*\n\s+settingsSheetOpen\('OPT-1110'\);/);
+  assert.match(mob, /\(s\.netChange \? '&netchange=' \+ s\.netChange : ''\)/);
+  // the phone keeps the same rule as the Links module
+  const fn = new Function(mob.slice(mob.indexOf('function netChangeFromLocation('), mob.indexOf('\n}\n', mob.indexOf('function netChangeFromLocation(')) + 2) + '\nreturn netChangeFromLocation;')();
+  for (const [s, h] of [['?links=1', '#0a1b2c3d4e5f'], ['', '#0a1b2c3d4e5f'], ['?links=1', '#x']]) assert.strictEqual(fn(s, h), N.changeFromLocation(s, h));
 });

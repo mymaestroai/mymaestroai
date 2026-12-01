@@ -4496,7 +4496,21 @@
       const N = window.hubNetLinks, host = document.getElementById('st-links-body');
       if (!N || !host) return;
       host.textContent = '';
-      Promise.resolve(N.mount(host, { doc: document, fetch: (u, o) => fetch(u, o) })).catch(() => {});
+      const focusChange = netLinksChange; netLinksChange = '';   // a notice's change: used once
+      Promise.resolve(N.mount(host, { doc: document, fetch: (u, o) => fetch(u, o), ...(focusChange ? { focusChange } : {}) })).catch(() => {});
+    }
+    // A sharing notice opens /links#<change id>: the server sends it on as /?links=1#<id> (a phone moves to /mobile, whose Settings
+    // frame gets ?netchange=<id>). Settings opens at the Links record and the Links screen opens at that change.
+    let netLinksChange = '';
+    function netLinksDoorStart() {
+      const N = window.hubNetLinks;
+      let id = '';
+      try { const q = new URLSearchParams(location.search); const v = q.get('netchange') || ''; id = /^[0-9a-f]{12}$/.test(v) ? v : ''; } catch { id = ''; }
+      if (!id && N && typeof N.changeFromLocation === 'function') {
+        id = N.changeFromLocation(location.search, location.hash);
+        if (id) { try { history.replaceState(history.state, '', location.pathname + '#settings-for=OPT-1110'); } catch { /* the address stays */ } }
+      }
+      if (id) netLinksChange = id;
     }
     // A door into Settings: /#settings-for=OPT-xxxx opens Settings at that record (its group open, scrolled to, lit for 2 s, its ⓘ focused);
     // a record with no row here opens Settings at the top and says where the setting is. Also in the phone's Settings frame (/mobile passes it on).
@@ -9428,6 +9442,7 @@
       refreshPlanChip();
       showMobileBanner();
       askLeadStart();   // "Ask Maestro about this" from another page: /#ask-lead=<text> fills the lead's box
+      netLinksDoorStart();   // /?links=1#<change id> (a sharing notice): Settings opens at Links, at that change
       settingsDoorStart();   // /#settings-for=OPT-xxxx: Settings opens at that record
       // Check for pending restart action on page load (user may have refreshed)
       setTimeout(() => checkPendingRestartAction(), 1500);
@@ -29030,6 +29045,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       try { await Promise.race([loadAgents(), new Promise((r) => setTimeout(r, 5000))]); } catch { /* the sections that list agents say so */ }
       await openSettings();
       { const gm = /^#settings-group=(review|money)$/.exec(location.hash || ''); if (gm && isHubAdmin()) { try { history.replaceState(history.state, '', location.pathname + location.search); } catch { /* the hash stays */ } stShowGroup(gm[1], false); } }   // the phone's Simple buttons: /mobile opens the frame at this group
+      if (typeof netLinksDoorStart === 'function') netLinksDoorStart();   // a sharing notice's change (?netchange=<id> from the phone): Links opens at it
       if (isHubAdmin() && typeof settingsDoorStart === 'function') settingsDoorStart();   // the phone's /mobile#settings-for=OPT-xxxx arrives here as this frame's hash (admins)
       document.addEventListener('click', settingsOnlyLeaveGuard, true);
       settingsOnlyWatch();

@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **See and undo sharing changes on a link's screen.** Settings, Tools and connections, Links, then a link now lists the sharing changes your Maestro made to it, in plain words, with when and who asked. A narrowing or a pause can be undone there for 24 hours, and the notice about a change opens the link at that change.
 - **Sharing an agent over MyMaestroNet asks for your password first.** When your Maestro proposes sharing an agent with a linked install, pressing Share opens a password box on the card (and a two-factor code box when your account needs one), on the computer, the phone and Simple. A wrong password keeps the card open and says so; the password is never kept.
 - **Programs that use your Maestro's models now count toward your spending.** Calls that programs make through the OpenAI-compatible address (/v1) are recorded with the token that made them, so they show in your spend figures and count toward the monthly spending cap. A `claude-sdk` model asked for there is counted as the API spend it is.
 - **Limit which models an API token may use.** When you create an API token for the OpenAI-compatible address, you can list the models it may use (for example local/name, or openai/* for every OpenAI model). Leave it blank to allow any model, as before.

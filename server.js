@@ -3580,7 +3580,9 @@ async function handleHttpRequest(req, res) {
           try { lines = require('fs').readFileSync(file, 'utf8').split('\n').filter(Boolean); } catch { lines = []; }
           const entries = [];
           for (const l of lines.slice(-50)) { try { entries.push(JSON.parse(l)); } catch { /* a damaged line is skipped */ } }
-          return jsonResponse(res, 200, { entries });
+          // words (the card's words for each change) and canUndo (advice for the page; undo() decides) are added, every field kept
+          const display = (n) => { try { const a = (require('./lib/agents').getAgentsSync() || []).find((x) => x && x.name === n); if (a && a.display) return String(a.display); } catch { /* the plain name */ } return String(n); };
+          return jsonResponse(res, 200, { entries: require('./lib/net/share-tool').createShareTool({ agentLabel: display }).annotate(entries) });
         }
         const tool = require('./lib/net/share-tool').createShareTool({});
         const b = JSON.parse((await readBody(req)) || '{}');
@@ -4385,6 +4387,10 @@ async function handleHttpRequest(req, res) {
       filePath = path.join(__dirname, 'help.html');
     } else if (pathname === '/login' || pathname === '/invite') {
       filePath = path.join(__dirname, 'login.html');
+    } else if (pathname === '/links') {
+      // a sharing notice's link (/links#<change id>): Settings > Links at that change; the browser keeps the #<id> across the move,
+      // and a phone moves on to /mobile (lib/ui-phone-layout.js keeps the query and the hash)
+      res.writeHead(302, { Location: '/?links=1', 'Cache-Control': 'no-store' }); return res.end();
     } else if (pathname === '/users') {
       filePath = path.join(__dirname, 'users.html');
     } else if (pathname === '/changes') {
