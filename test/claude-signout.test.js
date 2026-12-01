@@ -39,7 +39,9 @@ function putToken(home, value = 'stand-in-token') {
 }
 test.afterEach(() => { hubSecrets._resetForTests(); SO.setMarkerForTests(null); });
 test.after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
-const copies = (dir) => fs.readdirSync(dir).filter((n) => SO.COPY_RE.test(n)).sort();
+const copyDir = (dir) => path.join(dir, SO.COPY_DIR);
+const copies = (dir) => (fs.existsSync(copyDir(dir)) ? fs.readdirSync(copyDir(dir)) : []).filter((n) => SO.COPY_RE.test(n)).sort();
+const stampOf = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
 test('1. sign-out copies the sign-in file aside (0600), runs auth logout with a clean env, touches nothing else', async () => {
   const t = fresh();
@@ -52,8 +54,10 @@ test('1. sign-out copies the sign-in file aside (0600), runs auth logout with a 
   assert.strictEqual(r.copied, true);
   const c = copies(t.dir);
   assert.strictEqual(c.length, 1);
-  assert.strictEqual(fs.readFileSync(path.join(t.dir, c[0]), 'utf8'), CRED);
-  assert.strictEqual(fs.statSync(path.join(t.dir, c[0])).mode & 0o777, 0o600);
+  assert.strictEqual(c[0], 'credentials-20261201T120000Z.json');
+  assert.strictEqual(fs.readFileSync(path.join(copyDir(t.dir), c[0]), 'utf8'), CRED);
+  assert.strictEqual(fs.statSync(path.join(copyDir(t.dir), c[0])).mode & 0o777, 0o600);
+  assert.strictEqual(fs.statSync(copyDir(t.dir)).mode & 0o777, 0o700);
   assert.strictEqual(calls.length, 1);
   assert.deepStrictEqual(calls[0].args, ['auth', 'logout']);
   for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) assert.ok(!(k in calls[0].env), k + ' not passed');
@@ -61,7 +65,8 @@ test('1. sign-out copies the sign-in file aside (0600), runs auth logout with a 
   assert.strictEqual(calls[0].env.CLAUDE_CONFIG_DIR, t.dir);
   assert.strictEqual(fs.readFileSync(path.join(t.dir, 'settings.json'), 'utf8'), '{"a":1}');
   assert.strictEqual(fs.readFileSync(path.join(t.dir, '.credentials.json'), 'utf8'), CRED);   // the fake run removes nothing
-  assert.deepStrictEqual(fs.readdirSync(t.dir).sort(), ['.credentials.json', c[0], 'settings.json'].sort());
+  assert.deepStrictEqual(fs.readdirSync(t.dir).sort(), ['.credentials.json', SO.COPY_DIR, 'settings.json'].sort());
+  assert.deepStrictEqual(fs.readdirSync(copyDir(t.dir)), [c[0]]);
   assert.strictEqual(SO.tokenAside(), false);
 });
 
@@ -69,7 +74,9 @@ test('2. four sign-outs keep only the newest KEEP copies; other names are never 
   const t = fresh();
   assert.strictEqual(SO.KEEP, 3);
   fs.writeFileSync(path.join(t.dir, '.credentials.json'), CRED, { mode: 0o600 });
-  fs.writeFileSync(path.join(t.dir, 'credentials-signed-out-old.json'), 'mine');
+  fs.mkdirSync(copyDir(t.dir), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(copyDir(t.dir), 'notes.txt'), 'mine');
+  fs.writeFileSync(path.join(copyDir(t.dir), 'credentials-garbage.json'), 'mine too');
   const stamps = [];
   for (let i = 0; i < 4; i++) {
     const now = Date.UTC(2026, 11, 1, 12, 0, i * 10);
@@ -79,19 +86,26 @@ test('2. four sign-outs keep only the newest KEEP copies; other names are never 
   }
   const c = copies(t.dir);
   assert.strictEqual(c.length, 3);
-  const want = stamps.slice(1).map((ms) => 'credentials-signed-out-' + new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z') + '.json');
+  const want = stamps.slice(1).map((ms) => 'credentials-' + stampOf(ms) + '.json');
   assert.deepStrictEqual(c, want);
-  assert.ok(fs.existsSync(path.join(t.dir, 'credentials-signed-out-old.json')));
+  assert.strictEqual(fs.readFileSync(path.join(copyDir(t.dir), 'notes.txt'), 'utf8'), 'mine');
+  assert.strictEqual(fs.readFileSync(path.join(copyDir(t.dir), 'credentials-garbage.json'), 'utf8'), 'mine too');
 });
 
-test('3. a symlinked .credentials.json is not copied and its target is untouched', async () => {
+test('3. a symlinked .credentials.json stops the sign-out: no logout, no marker, link and target untouched', async () => {
   const t = fresh();
   const target = path.join(t.home, 'elsewhere.json');
   fs.writeFileSync(target, CRED, { mode: 0o640 });
-  fs.symlinkSync(target, path.join(t.dir, '.credentials.json'));
-  const r = await SO.signOut({ env: t.env, bin: 'b', run: fakeRun().run, now: () => 1e12 });
-  assert.strictEqual(r.ok, true);
-  assert.strictEqual(r.copied, false);
+  const link = path.join(t.dir, '.credentials.json');
+  fs.symlinkSync(target, link);
+  const { run, calls } = fakeRun();
+  const r = await SO.signOut({ env: t.env, bin: 'b', run, hasEnvToken: true, now: () => 1e12 });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.error, 'The sign-in file could not be copied aside, so nothing was changed.');
+  assert.strictEqual(calls.length, 0);
+  assert.ok(!fs.existsSync(t.marker));
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.strictEqual(fs.readlinkSync(link), target);
   assert.strictEqual(copies(t.dir).length, 0);
   assert.strictEqual(fs.readFileSync(target, 'utf8'), CRED);
   assert.strictEqual(fs.statSync(target).mode & 0o777, 0o640);
@@ -201,4 +215,80 @@ test('an empty sign-in (left by a cancelled sign-in) is not copied, so it never 
   fs.writeFileSync(path.join(dir, '.credentials.json'), 'not json at all');
   assert.strictEqual(S.copyAside(dir, Date.UTC(2026, 11, 1, 13)), true, 'a file we do not understand is copied as it is');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('8. the marker is written 0600 through a random temp name, none left behind', async () => {
+  const t = fresh();
+  const r = await SO.signOut({ env: t.env, bin: 'b', run: fakeRun().run, hasEnvToken: true, now: () => 1e12 });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.tokenSetAside, true);
+  assert.ok(fs.existsSync(t.marker));
+  assert.strictEqual(fs.statSync(t.marker).mode & 0o777, 0o600);
+  assert.strictEqual(JSON.parse(fs.readFileSync(t.marker, 'utf8')).aside, true);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.marker)).filter((n) => n.includes('.tmp-')), []);
+});
+
+test('9. a marker path that is a link is replaced by the marker; the link target is never written', async () => {
+  const t = fresh();
+  const other = path.join(t.home, 'other.txt');
+  fs.writeFileSync(other, 'keep me', { mode: 0o644 });
+  fs.mkdirSync(path.dirname(t.marker), { recursive: true });
+  fs.symlinkSync(other, t.marker);
+  const r = await SO.signOut({ env: t.env, bin: 'b', run: fakeRun().run, hasEnvToken: true, now: () => 1e12 });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(fs.readFileSync(other, 'utf8'), 'keep me');
+  assert.strictEqual(fs.statSync(other).mode & 0o777, 0o644);
+  assert.ok(!fs.lstatSync(t.marker).isSymbolicLink());
+  assert.strictEqual(JSON.parse(fs.readFileSync(t.marker, 'utf8')).aside, true);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(t.marker)).filter((n) => n.includes('.tmp-')), []);
+});
+
+test('10. a short write stops the copy with an error (copyAside throws, no complete copy is claimed)', () => {
+  const t = fresh();
+  fs.writeFileSync(path.join(t.dir, '.credentials.json'), CRED, { mode: 0o600 });
+  const fsx = { ...fs, writeSync: () => 0, constants: fs.constants };
+  assert.throws(() => SO.copyAside(t.dir, Date.UTC(2026, 11, 1, 12), fsx), /short write/);
+  // the real file system still copies it
+  assert.strictEqual(SO.copyAside(t.dir, Date.UTC(2026, 11, 1, 12, 0, 5)), true);
+});
+
+test('11. a failing write (EIO) also makes copyAside throw', () => {
+  const t = fresh();
+  fs.writeFileSync(path.join(t.dir, '.credentials.json'), CRED, { mode: 0o600 });
+  const fsx = { ...fs, writeSync: () => { throw Object.assign(new Error('disk'), { code: 'EIO' }); }, constants: fs.constants };
+  assert.throws(() => SO.copyAside(t.dir, Date.UTC(2026, 11, 1, 12), fsx), /disk/);
+});
+
+test('12. routes: one account change at a time; a second gets 409 and changes nothing', async () => {
+  R.resetSignedInCache();
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  const calls = { signOut: 0, start: 0 };
+  const call = (pathname, over = {}) => R.handle({
+    method: 'POST', pathname, req: {}, isAdminSession: () => true,
+    readBody: async () => '{}', auth: { admins: () => [] },
+    signIn: () => ({ state: () => ({ state: 'idle' }), start: async () => { calls.start++; return { ok: true }; } }),
+    words: {}, hasSignIn: () => true, onDone: () => {},
+    signOut: async () => { calls.signOut++; await gate; return { ok: true, copied: false, tokenSetAside: false }; },
+    ...over,
+  });
+  const SENTENCE = 'Another sign-in change is under way. Try again in a moment.';
+  const first = call('/api/claude-signin/signout');
+  const second = await call('/api/claude-signin/signout');
+  assert.strictEqual(second.status, 409);
+  assert.strictEqual(second.body.error, SENTENCE);
+  assert.strictEqual(calls.signOut, 1);
+  const tok = await call('/api/claude-signin/use-token');
+  assert.strictEqual(tok.status, 409);
+  assert.strictEqual(tok.body.error, SENTENCE);
+  const st = await call('/api/claude-signin/start');
+  assert.strictEqual(st.status, 409);
+  assert.strictEqual(st.body.error, SENTENCE);
+  assert.strictEqual(calls.start, 0);
+  release();
+  const r1 = await first;
+  assert.strictEqual(r1.status, 200);
+  const third = await call('/api/claude-signin/signout');
+  assert.strictEqual(third.status, 200);
+  assert.strictEqual(calls.signOut, 2);
 });
