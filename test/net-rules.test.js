@@ -597,3 +597,13 @@ test('R23: conversations live in one folder per link; the removal step "conversa
   await removal.runSteps('lnk1', { id: 'lnk1', state: 'removed' }, ['conversations']);   // idempotent
   shares({});
 });
+
+test('link_glob patterns: "**/" is zero or more whole folders, so "**/.*" finds dot-files at any depth and nothing else', () => {
+  const g = (p, s) => rules.globRe(p).test(s);
+  assert.ok(g('**/.*', '.env') && g('**/.*', 'a/b/.hidden'), 'dot-files at the top and deeper');
+  assert.ok(!g('**/.*', 'notes.txt') && !g('**/.*', 'a/b.md'), 'a dot inside a name is not a dot-file');
+  assert.ok(g('**/*.md', 'x.md') && g('**/*.md', 'a/b/x.md') && !g('**/*.md', 'x.mdx'));
+  assert.ok(g('docs/**', 'docs/a/b.txt') && !g('docs/**', 'other/a.txt'));
+  assert.ok(g('docs/**/*.txt', 'docs/a.txt') && g('docs/**/*.txt', 'docs/a/b/c.txt'));
+  assert.ok(g('*.txt', 'a.txt') && !g('*.txt', 'a/b.txt'), 'a single star stays inside one folder');
+});
