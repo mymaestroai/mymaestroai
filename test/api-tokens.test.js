@@ -95,6 +95,7 @@ test('createToken models: needs the openai-api scope, validates entries, dedupes
 
 test('modelAllowedFor: no token or no list allows; exact and provider wildcard; case-insensitive; no prefix confusion', () => {
   const f = A.modelAllowedFor;
+  assert.equal(f({ models: ['local/*'] }, 'local/'), false);   // a wildcard needs a model after the prefix
   assert.strictEqual(typeof f, 'function');
   assert.ok(f(null, 'x/y')); assert.ok(f(undefined, 'x/y')); assert.ok(f({ models: null }, 'anything')); assert.ok(f({}, 'anything'));
   const t = { models: ['local/*', 'openai/gpt-5.4-mini'] };

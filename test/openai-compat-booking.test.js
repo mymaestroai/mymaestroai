@@ -150,7 +150,7 @@ test('without a ledger nothing is booked and nothing breaks', async () => {
 
 
 test('booked under the provider the call really used: claude-sdk ids are API spend here, plan and local ids keep theirs', async () => {
-  gw.reply = { ok: 1 };
+  gw.reply = { ok: 1, usage: { prompt_tokens: 1, completion_tokens: 1 } };   // reported usage: no estimate, so no price list is read
   for (const [asked, booked] of [['claude-sdk/claude-opus-5-5', 'anthropic/claude-opus-5-5'], ['codex-cli/gpt-x', 'codex-cli/gpt-x'],
     ['local/a', 'local/a'], ['ollama/q', 'ollama/q'], ['mystery/x', 'anthropic/mystery/x'], ['openrouter/x-ai/m', 'openrouter/x-ai/m']]) {
     rows.length = 0;
@@ -325,4 +325,68 @@ test('usage that reports only the input side books an estimate for the output, s
   assert.strictEqual(rows.length, 1);
   assert.strictEqual(rows[0].inputTokens, 50);
   assert.strictEqual(rows[0].outputTokens, 30);
+});
+
+test('a provider error before any answer books no tokens (nothing shows it was billed); a stream cut after it began books the estimate', async () => {
+  gw.reply = Object.assign(new Error('Provider 401: bad key'), { status: 401 });
+  const r = await post({ model: 'openai/gpt-5', messages: [{ role: 'user', content: 'x'.repeat(3000) }] });
+  await r.text();
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].ok, false);
+  assert.strictEqual(rows[0].inputTokens, undefined);
+  assert.strictEqual(rows[0].outputTokens, undefined);
+  rows.length = 0;
+  gw.stream = [{ choices: [{ delta: { content: 'y'.repeat(60) } }] }];
+  gw.streamErr = new Error('connection reset');
+  const s = await post({ model: 'openai/gpt-5', messages: msgs, stream: true });
+  await s.text();
+  await settle();
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].outputTokens, 20);
+});
+
+test('an early usage chunk that says 0 output, then a cut: the output is estimated from the text; negative counts are ignored', async () => {
+  gw.stream = [{ choices: [], usage: { prompt_tokens: 10, completion_tokens: 0, total_tokens: 10 } }, { choices: [{ delta: { content: 'z'.repeat(300) } }] }];
+  gw.streamErr = new Error('cut');
+  const r = await post({ model: 'openai/gpt-5', messages: msgs, stream: true });
+  await r.text();
+  await settle();
+  assert.strictEqual(rows[0].inputTokens, 10);
+  assert.strictEqual(rows[0].outputTokens, 100);
+  rows.length = 0; gw.streamErr = null;
+  gw.stream = [{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }, { choices: [], usage: { prompt_tokens: 10, completion_tokens: -100000 } }];
+  const n = await post({ model: 'openai/gpt-5', messages: msgs, stream: true });
+  await n.text();
+  await settle();
+  assert.ok(rows[0].outputTokens >= 1);
+  assert.ok(!(rows[0].costUsd < 0));
+});
+
+test('estimated tokens on a paid model with no known price are booked at the worst price, marked worst-case', async () => {
+  gw.stream = [{ choices: [{ delta: { content: 'w'.repeat(30) } }] }];
+  gw.streamErr = new Error('cut');
+  const r = await post({ model: 'openai/unpriced-model-x', messages: [{ role: 'user', content: 'q'.repeat(30) }], stream: true });
+  await r.text();
+  await settle();
+  const { WORST_PRICE } = require('../lib/ledger');
+  assert.strictEqual(rows[0].costSource, 'worst-case');
+  assert.ok(Math.abs(rows[0].costUsd - (10 * WORST_PRICE[0] + 10 * WORST_PRICE[1]) / 1e6) < 1e-12);
+  rows.length = 0;
+  gw.stream = [{ choices: [{ delta: { content: 'w'.repeat(30) } }] }];
+  const k = await post({ model: 'openai/gpt-5', messages: msgs, stream: true });   // a known price: the ledger prices it, no override
+  await k.text();
+  await settle();
+  assert.strictEqual(rows[0].costUsd, undefined);
+});
+
+test('an empty model id after a provider prefix never passes a models list', async () => {
+  gw.reply = { ok: 1 };
+  for (const models of [['claude-sdk/*'], ['anthropic/*']]) {
+    caller = { kind: 'token', id: 'te', models };
+    gw.calls.length = 0;
+    const r = await post({ model: 'claude-sdk/', messages: msgs });
+    await r.json();
+    assert.strictEqual(r.status, 403, models[0]);
+    assert.strictEqual(gw.calls.length, 0);
+  }
 });

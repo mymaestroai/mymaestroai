@@ -217,17 +217,17 @@ test('settle prices usage on the reserved model when the usage names none; settl
 
 test('GPU and bytes are kept apart from cost and can limit', () => {
   const { b } = make({ getLimits: () => ({ ...BIG, gpuMsPerDay: 1000, bytesPerDay: 5000 }) });
-  const r = b.reserve(req({ estCost: 0.5, paid: true }));
+  const r = b.reserve(req({ estCost: 0.5, paid: true, estGpuMs: 0, estBytes: 0 }));
   b.settle(r.handle, { inputTokens: 10, outputTokens: 10, costUsd: 0.1, gpuMs: 1500, bytes: 10 });
   const u = b.usage('link-a');
   assert.strictEqual(u.cost, 0.1);
   assert.strictEqual(u.gpuMs, 1500);
   assert.strictEqual(u.bytes, 10);
-  assert.strictEqual(b.reserve(req()).code, 'gpu-per-day');
+  assert.strictEqual(b.reserve(req({ estGpuMs: 0, estBytes: 0 })).code, 'gpu-per-day');
   const c = make({ getLimits: () => ({ ...BIG, bytesPerDay: 100 }) });
-  const r2 = c.b.reserve(req());
+  const r2 = c.b.reserve(req({ estBytes: 0 }));
   c.b.settle(r2.handle, { inputTokens: 1, outputTokens: 1, bytes: 100 });
-  assert.strictEqual(c.b.reserve(req()).code, 'bytes-per-day');
+  assert.strictEqual(c.b.reserve(req({ estBytes: 0 })).code, 'bytes-per-day');
 });
 
 test('settle is idempotent and unknown ids return null', () => {
@@ -393,15 +393,21 @@ test('GPU time and bytes are reserved too', () => {
   const { b } = make({ getLimits: () => ({ ...BIG, bytesPerDay: 30 * MB, gpuMsPerDay: 1000 }) });
   const r1 = b.reserve(req({ estBytes: 25 * MB, estGpuMs: 400 }));
   assert.ok(r1.ok);
-  assert.strictEqual(b.reserve(req({ estBytes: 25 * MB })).code, 'bytes-per-day');
-  assert.strictEqual(b.reserve(req({ estGpuMs: 700 })).code, 'gpu-per-day');
+  assert.strictEqual(b.reserve(req({ estBytes: 25 * MB, estGpuMs: 0 })).code, 'bytes-per-day');
+  assert.strictEqual(b.reserve(req({ estGpuMs: 700, estBytes: 0 })).code, 'gpu-per-day');
   assert.ok(b.reserve(req({ estBytes: 5 * MB, estGpuMs: 600 })).ok);
   const s = b.settle(r1.handle, { inputTokens: 1, outputTokens: 1 });   // no gpu/bytes reported: the estimates are booked
   assert.ok(s);
   const u = b.usage('link-a');
-  assert.strictEqual(u.bytes, 25 * MB);
-  assert.strictEqual(u.gpuMs, 400);
-  assert.ok(b.reserve(req({ estBytes: -1, estGpuMs: NaN })).code !== undefined);   // junk estimates count as 0 (refused only because the day is full)
+  assert.strictEqual(u.bytes, 30 * MB);   // the settled 25 MB and the open 5 MB, as the limits see them
+  assert.strictEqual(u.gpuMs, 1000);
+  // Where GPU time or bytes are limited, an unknown estimate is refused; an explicit 0 is an answer.
+  const fresh = make({ getLimits: () => ({ ...BIG, gpuMsPerDay: 1000 }) }).b;
+  assert.strictEqual(fresh.reserve(req()).code, 'bad-estimate');
+  assert.strictEqual(fresh.reserve(req({ estGpuMs: -1 })).code, 'bad-estimate');
+  assert.strictEqual(fresh.reserve(req({ estGpuMs: NaN })).code, 'bad-estimate');
+  assert.ok(fresh.reserve(req({ estGpuMs: 0 })).ok);
+  assert.ok(make().b.reserve(req()).ok);   // no such limit: no estimate needed
 });
 
 test('the owner reserve counts the whole paid month total', () => {
@@ -429,4 +435,60 @@ test('a request for a paid model is paid even with a zero estimate and no paid f
   const r = b.reserve({ linkId: 'link-a', agent: 'agent-a', model: 'openai/gpt-5', estTokens: 100, estCost: 0 });
   assert.strictEqual(r.code, 'install-reserve');
   assert.strictEqual(b.reserve({ linkId: 'link-a', agent: 'agent-a', model: 'local/a', estTokens: 100, estCost: 0 }).ok, true);
+});
+
+test('the owner reserve across a month reset: a request of last month settled now plus an open one count together', () => {
+  const start = Date.parse('2026-06-01T00:00:00'), end = Date.parse('2026-07-01T00:00:00');
+  const clock = { t: start - 5000 };
+  const m = { cap: 100, start, end, total: 0, spentOutsideLinks: 0 };
+  const { b } = make({ now: () => clock.t, getMonthly: () => m, getReservePct: () => 25, getLimits: () => ({ ...BIG }) });   // line $75
+  const old = b.reserve(req({ estCost: 40, paid: true }));   // made before the reset
+  clock.t = start + 5000;
+  b.settle(old.handle, { inputTokens: 1, outputTokens: 1, costUsd: 40 });
+  m.total = 40;   // the ledger row landed in the new month
+  assert.ok(b.reserve(req({ estCost: 30, paid: true })).ok);   // 40 + 30 = 70
+  assert.strictEqual(b.reserve(req({ estCost: 6, paid: true })).code, 'install-reserve');   // 70 + 6 > 75
+});
+
+test('settle: a reported cost with zero tokens keeps the reserved tokens; plan calls book no money; a paid model on an unmarked reservation is paid', () => {
+  const { b } = make();
+  const r1 = b.reserve(req({ estTokens: 900, estCost: 1, paid: true }));
+  assert.deepStrictEqual(b.settle(r1.handle, { costUsd: 0.5, inputTokens: 0, outputTokens: 0 }), { tokens: 900, cost: 0.5, costSource: 'reported' });
+  const r2 = b.reserve(req({ model: 'claude-sdk/claude-opus-5-5', estTokens: 100, estCost: 0 }));
+  assert.strictEqual(r2.handle.paid, false);
+  assert.strictEqual(b.settle(r2.handle, { model: 'claude-sdk/claude-opus-5-5', inputTokens: 10, outputTokens: 10, costUsd: 0.6 }).cost, 0);
+  const r3 = b.reserve({ linkId: 'link-a', agent: 'agent-a', estTokens: 100, estCost: 0 });
+  const s3 = b.settle(r3.handle, { model: 'openai/gpt-5', inputTokens: 1e6, outputTokens: 0 + 1e5 });
+  assert.ok(s3.cost > 2, String(s3.cost));
+});
+
+test('cost per day with a zero estimate: refused once the day is at its limit', () => {
+  const { b } = make({ getLimits: () => ({ ...BIG, costPerDay: 1 }) });
+  const r = b.reserve(req({ estCost: 1, paid: true }));
+  b.settle(r.handle, { inputTokens: 1, outputTokens: 1, costUsd: 1 });
+  assert.strictEqual(b.reserve(req({ model: 'openai/gpt-5', estCost: 0, paid: undefined })).code, 'cost-per-day');
+  assert.ok(b.reserve(req({ model: 'local/a', estCost: 0, paid: undefined })).ok);
+});
+
+test('a second process that died while this one runs never holds a slot: reserve sweeps it (pid and start time)', () => {
+  const alive = { v: true };
+  const { b: a, opts } = make({ pid: 4242, getLimits: () => ({ ...BIG, concurrent: 1 }) });
+  assert.ok(a.reserve(req()).ok);
+  const b = createBudget({ ...opts, pid: process.pid, isAlive: () => alive.v });
+  assert.strictEqual(b.reserve(req()).code, 'concurrent');   // the other process is alive: its slot holds
+  alive.v = false;                                              // it died while this one runs
+  assert.ok(b.reserve(req()).ok);
+  const u = b.usage('link-a');
+  assert.strictEqual(u.requests, 2);
+});
+
+test('closeLink books every open request of the link at its reservation and frees its slots; other links untouched', () => {
+  const { b } = make({ getLimits: () => ({ ...BIG, concurrent: 1 }) });
+  assert.ok(b.reserve(req({ estTokens: 300, estCost: 0.3, paid: true })).ok);
+  assert.ok(b.reserve(req({ linkId: 'link-b', estTokens: 50 })).ok);
+  assert.strictEqual(b.closeLink('link-a'), 1);
+  const u = b.usage('link-a');
+  assert.strictEqual(u.open, 0); assert.strictEqual(u.tokens, 300); assert.strictEqual(u.cost, 0.3);
+  assert.strictEqual(b.usage('link-b').open, 1);
+  assert.strictEqual(make({ isOn: () => false }).b.closeLink('link-a'), 0);
 });
