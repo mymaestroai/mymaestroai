@@ -53,7 +53,7 @@ function fakeLinks() {
 
 let counter = 0;
 const LINK_PORT = 47999;
-function makeSide(name, { limits, onActivate } = {}) {
+function makeSide(name, { limits, onActivate, wrapKeys, connect, getTargets, linkPort = LINK_PORT } = {}) {
   const dir = path.join(root, `${name}-${++counter}`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, '.auth-key'), crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
@@ -62,8 +62,8 @@ function makeSide(name, { limits, onActivate } = {}) {
   const activations = [];
   const side = { name, dir, keys, links, activations };
   side.pairing = createPairing({
-    keys, links, limits, selfName: `${name} hub`,
-    linkPort: () => LINK_PORT,   // the link listener's port, sent sealed in 'linked'; differs from the pairing window's port
+    keys: wrapKeys ? wrapKeys(keys) : keys, links, limits, selfName: `${name} hub`, ...(connect ? { connect } : {}), ...(getTargets ? { getTargets } : {}),
+    linkPort: () => linkPort,   // the link listener's port, sent sealed in 'linked'; differs from the pairing window's port
     onActivate: async (info) => {
       activations.push({ ...info, recordThen: links.get(info.linkId) });
       if (onActivate) await onActivate(info);
@@ -98,6 +98,9 @@ async function toCompare(L, D, extra) {
   await waitFor(() => L.pairing.status().state === 'compare' && D.pairing.status().state === 'compare', 'both sides at compare');
   return { w, inv };
 }
+/** The owner's yes for the exchange and fingerprint that status() shows right now. */
+async function confirmNow(side) { const st = side.pairing.status(); return side.pairing.confirm({ exchangeId: st.exchangeId, fingerprint: st.fingerprint }); }
+const freePort = () => new Promise((resolve) => { const srv = net.createServer(); srv.listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => resolve(p)); }); });
 async function endAll(...sides) { for (const s of sides) await s.pairing.cancel(); }
 
 test('full pairing: same fingerprint, both confirm, both linked with one linkId; pins cross-match; onActivate once per side before the record', async () => {
@@ -126,14 +129,14 @@ test('full pairing: same fingerprint, both confirm, both linked with one linkId;
   assert.strictEqual(L.activations.length + D.activations.length, 0, 'nothing activated before the confirmations');
   nothingWritten(L); nothingWritten(D);
 
-  const afterL = await L.pairing.confirm();
+  const afterL = await confirmNow(L);
   assert.strictEqual(afterL.state, 'waiting-peer');
   assert.match(afterL.fingerprint, FP);
   assert.strictEqual(L.links.list().length, 0, 'the listener waits for the other owner');
-  await assert.rejects(() => L.pairing.confirm(), (e) => e.code === 'not_ready', 'a second confirm is refused');
+  await assert.rejects(() => confirmNow(L), (e) => e.code === 'not_ready', 'a second confirm is refused');
   await waitFor(() => D.pairing.status().peerConfirmed === true, 'the dialer sees the other owner has confirmed');
   assert.strictEqual(D.pairing.status().state, 'compare');
-  await D.pairing.confirm();
+  await confirmNow(D);
   await waitFor(() => L.pairing.status().state === 'linked' && D.pairing.status().state === 'linked', 'linked on both sides');
 
   const lid = L.pairing.status().linkId;
@@ -288,7 +291,7 @@ test('cancel by the dialer after the comparison: nothing is written on either si
 test('cancel by the listener after one side confirmed: nothing is written on either side', async () => {
   const L = makeSide('listener'); const D = makeSide('dialer');
   await toCompare(L, D);
-  await D.pairing.confirm();
+  await confirmNow(D);
   assert.strictEqual(D.pairing.status().state, 'waiting-peer');
   await L.pairing.cancel();
   assert.strictEqual(L.pairing.status().state, 'cancelled');
@@ -301,8 +304,8 @@ test('cancel by the listener after one side confirmed: nothing is written on eit
 test('onActivate throwing on the listener: nothing written on either side, both failed', async () => {
   const L = makeSide('listener', { onActivate: async () => { throw new Error('no room'); } }); const D = makeSide('dialer');
   await toCompare(L, D);
-  await L.pairing.confirm();
-  await D.pairing.confirm();
+  await confirmNow(L);
+  await confirmNow(D);
   await waitFor(() => L.pairing.status().state === 'failed' && D.pairing.status().state === 'failed', 'both failed');
   assert.strictEqual(L.pairing.status().reason, 'activate_failed');
   nothingWritten(L); nothingWritten(D);
@@ -313,8 +316,8 @@ test('onActivate throwing on the listener: nothing written on either side, both 
 test('onActivate throwing on the dialer: the listener takes its link back, nothing is left on either side', async () => {
   const L = makeSide('listener'); const D = makeSide('dialer', { onActivate: async () => { throw new Error('no room'); } });
   await toCompare(L, D);
-  await L.pairing.confirm();
-  await D.pairing.confirm();
+  await confirmNow(L);
+  await confirmNow(D);
   await waitFor(() => D.pairing.status().state === 'failed' && L.pairing.status().state === 'failed', 'both failed');
   assert.strictEqual(D.pairing.status().reason, 'activate_failed');
   nothingWritten(L); nothingWritten(D);
@@ -408,4 +411,139 @@ test('a party in the middle that knows the code gets two different fingerprints'
     await endAll(L, D);
     M.keys.dropPending(pend.pairId);
   }
+});
+
+test('confirm is bound to the exchange and fingerprint on screen: a stale exchange id or another fingerprint is refused and the peer never hears a confirmation', async () => {
+  const L = makeSide('listener'); const D = makeSide('dialer');
+  const { w } = await toCompare(L, D);
+  const a = L.pairing.status();
+  assert.match(a.exchangeId, /^[0-9a-f]{16}$/);
+  assert.match(D.pairing.status().exchangeId, /^[0-9a-f]{16}$/);
+  // exchange A is cancelled by the dialer, exchange B opens on the same window
+  await D.pairing.cancel();
+  await waitFor(() => L.pairing.status().state === 'open', 'back to the window');
+  assert.strictEqual(L.pairing.status().exchangeId, undefined, 'no exchange id outside compare');
+  await D.pairing.redeem({ invite: w.invites[0], name: 'Laptop' });
+  await waitFor(() => L.pairing.status().state === 'compare' && D.pairing.status().state === 'compare', 'exchange B');
+  const b = L.pairing.status();
+  assert.notStrictEqual(b.exchangeId, a.exchangeId);
+  // the stale confirmation for A (its id and its fingerprint)
+  await assert.rejects(() => L.pairing.confirm({ exchangeId: a.exchangeId, fingerprint: a.fingerprint }), (e) => e.code === 'stale' && e.message === 'That pairing is no longer the one on screen. Look at the fingerprint again.');
+  // the right id with another fingerprint, the other fingerprint with the right id, nothing at all
+  await assert.rejects(() => L.pairing.confirm({ exchangeId: b.exchangeId, fingerprint: a.fingerprint }), (e) => e.code === 'stale');
+  await assert.rejects(() => L.pairing.confirm({ exchangeId: a.exchangeId, fingerprint: b.fingerprint }), (e) => e.code === 'stale');
+  await assert.rejects(() => L.pairing.confirm({ exchangeId: b.exchangeId }), (e) => e.code === 'stale');
+  await assert.rejects(() => L.pairing.confirm(), (e) => e.code === 'stale');
+  // the dialer side too
+  const bd = D.pairing.status();
+  await assert.rejects(() => D.pairing.confirm({ exchangeId: a.exchangeId, fingerprint: bd.fingerprint }), (e) => e.code === 'stale');
+  await sleep(200);
+  assert.strictEqual(L.pairing.status().state, 'compare', 'nothing changed on the listener');
+  assert.strictEqual(D.pairing.status().state, 'compare');
+  assert.strictEqual(D.pairing.status().peerConfirmed, undefined, 'the dialer never received a confirmed');
+  assert.strictEqual(L.pairing.status().peerConfirmed, undefined);
+  nothingWritten(L); nothingWritten(D);
+  // the right one still works (the fingerprint may be typed without spaces)
+  const ok = await L.pairing.confirm({ exchangeId: b.exchangeId, fingerprint: b.fingerprint.replace(/ /g, '').toLowerCase() });
+  assert.strictEqual(ok.state, 'waiting-peer');
+  assert.strictEqual(ok.exchangeId, b.exchangeId);
+  await waitFor(() => D.pairing.status().peerConfirmed === true, 'now the dialer hears it');
+  await D.pairing.confirm({ exchangeId: D.pairing.status().exchangeId, fingerprint: D.pairing.status().fingerprint });
+  await waitFor(() => L.pairing.status().state === 'linked' && D.pairing.status().state === 'linked', 'linked');
+});
+
+test('stop() while open() waits for a slow pending key: after it resolves no port listens and no pending key is left', async () => {
+  const P = await freePort();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let asked = false;
+  const L = makeSide('listener', {
+    getTargets: () => [{ host: '127.0.0.1', port: P }],
+    wrapKeys: (k) => ({ ...k, newPending: async () => { asked = true; const p = await k.newPending(); await gate; return p; } }),
+  });
+  const opening = L.pairing.open({ kind: 'device', name: 'Phone', addresses: [] });
+  const outcome = opening.then(() => null, (e) => e);
+  await waitFor(() => asked, 'newPending asked');
+  assert.strictEqual(pendingDirs(L).length, 1, 'the pending key exists while it waits');
+  await L.pairing.stop();            // nothing is published yet
+  release();
+  const e = await outcome;
+  assert.ok(e && e.code === 'cancelled', 'open() ends itself: ' + (e && e.code));
+  assert.strictEqual(await portOpen(P), false, 'no port is listening');
+  assert.deepStrictEqual(pendingDirs(L), [], 'no pending key');
+  assert.strictEqual(L.pairing.status().state === 'open', false);
+  // and the pairing works again afterwards
+  const w = await L.pairing.open({ kind: 'device', name: 'Phone', addresses: [] }).catch((x) => x);
+  assert.ok(w && w.windowId, 'a later open() is not blocked');
+  await L.pairing.cancel();
+});
+
+test('stop() while open() waits for the pairing listener to bind: the listener is closed again', async () => {
+  const P = await freePort();
+  const L = makeSide('listener', { getTargets: async () => { await sleep(150); return [{ host: '127.0.0.1', port: P }]; } });
+  const outcome = L.pairing.open({ kind: 'device', name: 'Phone', addresses: [] }).then(() => null, (e) => e);
+  await sleep(30);
+  await L.pairing.stop();
+  const e = await outcome;
+  assert.ok(e && e.code === 'cancelled');
+  assert.strictEqual(await portOpen(P), false);
+  assert.deepStrictEqual(pendingDirs(L), []);
+});
+
+test('stop() while redeem() waits for the connection: the socket is destroyed, the pending key goes, redeem ends cancelled', async () => {
+  const L = makeSide('listener');
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let sock = null;
+  const D = makeSide('dialer', { connect: async (o) => { await gate; sock = await connectPair(o); return sock; } });
+  const { w } = await openWindow(L);
+  const outcome = D.pairing.redeem({ invite: w.invites[0], name: 'Laptop' }).then(() => null, (e) => e);
+  await sleep(50);
+  assert.strictEqual(pendingDirs(D).length, 1);
+  await D.pairing.stop();
+  release();
+  const e = await outcome;
+  assert.ok(e && e.code === 'cancelled', 'redeem ends itself: ' + (e && e.code));
+  await waitFor(() => sock && sock.destroyed, 'the socket is destroyed');
+  assert.deepStrictEqual(pendingDirs(D), []);
+  assert.notStrictEqual(D.pairing.status().state, 'exchanging');
+  await waitFor(() => L.pairing.status().state === 'open', 'the window is still open and unharmed');
+  nothingWritten(D);
+  await L.pairing.cancel();
+});
+
+test('the dialer stores the address it dialed (even a forwarder) when the window ran on the link port, else the invite host with the link port', async () => {
+  const forwarder = (target) => new Promise((resolve) => {
+    const srv = net.createServer((c) => { const u = net.connect(target, '127.0.0.1'); c.on('error', () => u.destroy()); u.on('error', () => c.destroy()); c.pipe(u); u.pipe(c); });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+  // 1) the window is opened on the link port; the dialer reaches it through a forwarder on another port
+  const linkPort = await freePort();
+  const L1 = makeSide('listener', { linkPort }); const D1 = makeSide('dialer');
+  const w1 = await L1.pairing.open({ ...OPEN, addresses: [`127.0.0.1:${linkPort}`] });
+  assert.strictEqual(addr.parseInvite(w1.invites[0]).port, linkPort, 'the window is on the link port');
+  const fwd1 = await forwarder(linkPort);
+  const dialed1 = fwd1.address().port;
+  assert.notStrictEqual(dialed1, linkPort);
+  try {
+    await D1.pairing.redeem({ invite: addr.formatInvite({ host: '127.0.0.1', port: dialed1, code: w1.code }), name: 'Laptop' });
+    await waitFor(() => L1.pairing.status().state === 'compare' && D1.pairing.status().state === 'compare', 'compare 1');
+    await confirmNow(L1); await confirmNow(D1);
+    await waitFor(() => D1.pairing.status().state === 'linked', 'linked 1');
+    assert.deepStrictEqual(D1.links.get(D1.pairing.status().linkId).addresses, [`127.0.0.1:${dialed1}`], 'exactly the address that was dialed');
+  } finally { fwd1.close(); }
+  // 2) the window is NOT on the link port: the invite host with the link port
+  const L2 = makeSide('listener', { linkPort: 47998 }); const D2 = makeSide('dialer');
+  const w2 = await L2.pairing.open(OPEN);
+  const win2 = addr.parseInvite(w2.invites[0]).port;
+  assert.notStrictEqual(win2, 47998);
+  const fwd2 = await forwarder(win2);
+  const dialed2 = fwd2.address().port;
+  try {
+    await D2.pairing.redeem({ invite: addr.formatInvite({ host: '127.0.0.1', port: dialed2, code: w2.code }), name: 'Laptop' });
+    await waitFor(() => L2.pairing.status().state === 'compare' && D2.pairing.status().state === 'compare', 'compare 2');
+    await confirmNow(L2); await confirmNow(D2);
+    await waitFor(() => D2.pairing.status().state === 'linked', 'linked 2');
+    assert.deepStrictEqual(D2.links.get(D2.pairing.status().linkId).addresses, ['127.0.0.1:47998']);
+  } finally { fwd2.close(); }
 });

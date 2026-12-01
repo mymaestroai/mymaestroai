@@ -79,7 +79,7 @@ const commands = {
   async status() { return wire({ net: net.status(), links: links.list() }); },
   async open(a) { return wire(await net.pairing.open(a.args)); },
   async redeem(a) { return wire(await net.pairing.redeem(a.args)); },
-  async confirm() { return wire(await net.pairing.confirm()); },
+  async confirm() { const st = net.pairing.status(); return wire(await net.pairing.confirm({ exchangeId: st.exchangeId, fingerprint: st.fingerprint })); },
   async cancel() { return wire(await net.pairing.cancel()); },
   async pairStatus() { return wire(net.pairing.status()); },
   async confirmLive() { return wire(await net.confirmLive()); },
@@ -128,7 +128,11 @@ const commands = {
       return wire({ key: t.key, cert: t.cert, passphrase: t.passphrase, spkiHex: spki.toString('hex'), fpHex: keys.fp(a.linkId).toString('hex'), pin: keys.pin(a.linkId) });
     }
     if (a.op === 'writeCert') {
-      fs.writeFileSync(path.join(dataDir, 'net', 'keys', a.linkId, 'cert.pem'), a.cert, { mode: 0o600 });
+      // the pair file holds the key block first, then the certificate: keep the key block, swap the certificate
+      const file = path.join(dataDir, 'net', 'keys', a.linkId, 'pair.pem');
+      const old = fs.readFileSync(file, 'utf8');
+      const keyBlock = /-----BEGIN ENCRYPTED PRIVATE KEY-----[\s\S]*?-----END ENCRYPTED PRIVATE KEY-----\r?\n?/.exec(old)[0];
+      fs.writeFileSync(file, (keyBlock.endsWith('\n') ? keyBlock : `${keyBlock}\n`) + a.cert, { mode: 0o600 });
       return true;
     }
     if (a.op === 'bindingState') return keys.bindingState();

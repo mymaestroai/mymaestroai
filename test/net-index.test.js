@@ -9,7 +9,8 @@ const tls = require('node:tls');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const lib = (n) => require(path.join(__dirname, '..', 'lib', 'net', n));
-const { createNet } = lib('index');
+const { createNet, removeLinkCore, registerCoreRemoval } = lib('index');
+const H = require('./helpers/net-w4-tls');
 const { createKeys } = lib('keys');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-index-'));
@@ -173,4 +174,81 @@ test('the switch turned off later stops the listener and the dialer', async () =
   await n.applySettings();
   assert.strictEqual(n.status().listening.length, 1, 'and comes back with the switch');
   await n.stop();
+});
+
+/** A listener-role net with two active links that each have a connected peer. */
+async function twoConnected(extra = {}) {
+  const dir = freshDir();
+  const keys = createKeys({ dataDir: dir });
+  const ids = ['lk-aaaaaaaa', 'lk-bbbbbbbb'];
+  const links = fakeLinks(ids.map((id, i) => ({ id, name: `L${i}`, kind: 'device', role: 'listener', state: 'active' })));
+  const peers = {};
+  for (const id of ids) {
+    const pend = await keys.newPending();
+    keys.adoptPending(pend.pairId, id);
+    const ident = H.makeIdentity(H.tmpDir('mmnet-idx-'), id);
+    const route = `m${crypto.randomBytes(16).toString('hex')}`;
+    keys.setPin(id, { peer: ident.fp, route });
+    peers[id] = { ident, route };
+  }
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links, keys, ...extra });
+  await n.start();
+  const port = n.status().listening[0].port;
+  for (const id of ids) {
+    peers[id].out = await H.rawClient({ port, servername: peers[id].route, identity: peers[id].ident, keepOpen: true });
+    assert.ok(await H.until(() => n.connections.get(id), 3000), `${id} is live`);
+  }
+  return { dir, keys, links, n, ids, peers };
+}
+
+for (const state of ['paused', 'needs-confirm', 'flagged', 'pairing', 'removed']) {
+  test(`a link that becomes ${state} loses its live connection; the other link's connection stays`, async () => {
+    const w = await twoConnected();
+    const [a, b] = w.ids;
+    assert.deepStrictEqual(w.n.connections.list().map((c) => c.linkId).sort(), [a, b]);
+    w.links.update(a, { state });
+    await w.n.applySettings();
+    assert.ok(await H.until(() => w.peers[a].out.sock.destroyed, 3000), 'the peer of the changed link is disconnected');
+    assert.strictEqual(w.n.connections.get(a), null);
+    assert.deepStrictEqual(w.n.connections.list().map((c) => c.linkId), [b]);
+    assert.strictEqual(w.peers[b].out.sock.destroyed, false, 'the other connection stays');
+    assert.ok(w.n.connections.get(b));
+    assert.strictEqual(w.n.status().listening.length, 1, 'the listener keeps running for the other link');
+    await w.n.stop();
+  });
+}
+
+test('a link record that is gone loses its live connection too', async () => {
+  const w = await twoConnected();
+  const [a, b] = w.ids;
+  w.links.remove(a);
+  await w.n.applySettings();
+  assert.ok(await H.until(() => w.peers[a].out.sock.destroyed, 3000));
+  assert.deepStrictEqual(w.n.connections.list().map((c) => c.linkId), [b]);
+  await w.n.stop();
+});
+
+test('removeLinkCore closes the live connection and erases the keys and the pin; the removal registry gets the step once', async () => {
+  const w = await twoConnected();
+  const [a, b] = w.ids;
+  const keyFile = path.join(w.dir, 'net', 'keys', a, 'pair.pem');
+  assert.ok(fs.existsSync(keyFile));
+  assert.ok(w.keys.pin(a));
+  await removeLinkCore(a, w.n);
+  assert.ok(await H.until(() => w.peers[a].out.sock.destroyed, 3000), 'the connection is closed');
+  assert.strictEqual(w.n.connections.get(a), null);
+  assert.ok(!fs.existsSync(path.dirname(keyFile)), 'the key files are gone');
+  assert.strictEqual(w.keys.pin(a), null, 'the pin is gone');
+  assert.ok(w.n.connections.get(b), 'the other link is untouched');
+  assert.ok(w.keys.pin(b));
+  // the registry step
+  const steps = [];
+  assert.strictEqual(registerCoreRemoval(w.n, { onRemove: (name, fn) => steps.push([name, fn]) }), true);
+  assert.strictEqual(steps.length, 1);
+  assert.strictEqual(steps[0][0], 'connection-and-keys');
+  await steps[0][1](b);
+  assert.ok(await H.until(() => w.peers[b].out.sock.destroyed, 3000));
+  assert.strictEqual(w.keys.pin(b), null);
+  assert.strictEqual(registerCoreRemoval(w.n, {}), false, 'a registry without onRemove is left alone');
+  await w.n.stop();
 });

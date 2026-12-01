@@ -158,3 +158,22 @@ test('pairing errors are answered in plain words with a status', async () => {
   assert.strictEqual(r2.res.code, 500);
   assert.ok(!JSON.stringify(r2.res.data).includes('/secret'), 'an unknown error says nothing about its inside');
 });
+
+test('confirm passes the exchange id and fingerprint on (after the step-up); a stale one is 409 in plain words', async () => {
+  const w = world();
+  const r = await w.call('POST', '/api/net/pair/confirm', 'admin', { password: 'right', code: '123456', exchangeId: 'abc123', fingerprint: 'AAAA BBBB' });
+  assert.strictEqual(r.res.code, 200);
+  assert.deepStrictEqual(w.calls[0], ['confirm', { exchangeId: 'abc123', fingerprint: 'AAAA BBBB' }]);
+  // no step-up: nothing reaches pairing
+  const w2 = world();
+  const no = await w2.call('POST', '/api/net/pair/confirm', 'admin', { password: 'wrong', exchangeId: 'abc123', fingerprint: 'x' });
+  assert.strictEqual(no.res.code, 403);
+  assert.deepStrictEqual(w2.calls, []);
+  // stale
+  const stale = Object.assign(new Error('That pairing is no longer the one on screen. Look at the fingerprint again.'), { code: 'stale' });
+  const w3 = world({ pairingError: stale });
+  const s = await w3.call('POST', '/api/net/pair/confirm', 'admin', { password: 'right', exchangeId: 'old', fingerprint: 'x' });
+  assert.strictEqual(s.res.code, 409);
+  assert.strictEqual(s.res.data.error, 'That pairing is no longer the one on screen. Look at the fingerprint again.');
+  assert.strictEqual(s.res.data.code, 'stale');
+});

@@ -102,7 +102,7 @@ function setup(opts = {}) {
   const links = fakeLinks(opts.link);
   const keys = fakeKeys(opts.keys);
   const notes = [];
-  const mgr = createManager({ links, keys, probeMs: opts.probeMs || 300, notify: (t) => notes.push(t) });
+  const mgr = createManager({ links, keys, probeMs: opts.probeMs || 300, notify: (t) => notes.push(t), quarantineRetryMs: opts.retryMs });
   const events = [];
   mgr.on('connection', (c) => events.push(['connection', c.epoch]));
   mgr.on('flagged', (s) => events.push(['flagged', s]));
@@ -375,4 +375,37 @@ test('manager: a newcomer that dies while the old conn is probed does not replac
   await sleep(100);
   assert.strictEqual(mgr.get('lk_1'), c1);
   assert.strictEqual(c1.closed, false);
+});
+
+test('manager: when saving flagged fails, both conns are closed, the link stays quarantined in memory, and saving is retried until it works', async () => {
+  const { mgr, links, notes } = setup({ retryMs: 40 });
+  let failing = true;
+  const realUpdate = links.update;
+  let tries = 0;
+  links.update = (id, patch) => { tries++; if (failing) throw new Error('disk full'); return realUpdate(id, patch); };
+  const p1 = await peerPair({ remote: '192.0.2.10' });
+  const c1 = mgr.adopt(p1.a, { linkId: 'lk_1', role: 'listener' });
+  await once(mgr, 'connection');
+  const p2 = await peerPair({ remote: '203.0.113.77' });
+  const flagged = once(mgr, 'flagged');
+  const c2 = mgr.adopt(p2.a, { linkId: 'lk_1', role: 'listener' });
+  await flagged;
+  assert.strictEqual(c1.closed, true);
+  assert.strictEqual(c2.closed, true);
+  assert.strictEqual(links.get('lk_1').state, 'active', 'the stored state could not be changed');
+  assert.ok(/could not be saved yet/.test(notes[0]), notes[0]);
+  // a third connection for that link is refused although the stored link is still active
+  const p3 = await peerPair();
+  assert.strictEqual(mgr.adopt(p3.a, { linkId: 'lk_1', role: 'listener' }), null);
+  assert.strictEqual(p3.a.destroyed, true);
+  assert.strictEqual(mgr.get('lk_1'), null);
+  // the retry keeps failing, then works
+  await waitFor(() => tries >= 3);
+  assert.strictEqual(links.get('lk_1').state, 'active');
+  failing = false;
+  await waitFor(() => links.get('lk_1').state === 'flagged');
+  assert.deepStrictEqual(links.get('lk_1').flagged.addresses, ['192.0.2.10', '203.0.113.77']);
+  const done = tries;
+  await sleep(150);
+  assert.strictEqual(tries, done, 'no more retries once it is saved');
 });

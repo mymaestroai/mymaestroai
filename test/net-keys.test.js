@@ -67,7 +67,8 @@ test('keys: pending -> adopt -> tls() works with tls.createSecureContext; cert S
   assert.strictEqual(cert.subject, 'CN=MyMaestroNet link');
   assert.strictEqual(cert.ca, false);
   assert.ok(!fs.existsSync(path.join(dir, 'net', 'keys', 'pending', p.pairId)));
-  for (const f of ['key.pem', 'cert.pem']) assert.strictEqual(fs.statSync(path.join(dir, 'net', 'keys', 'lk_0123456789abcdef', f)).mode & 0o777, 0o600);
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'net', 'keys', 'lk_0123456789abcdef')), ['pair.pem'], 'one file per pair');
+  assert.strictEqual(fs.statSync(path.join(dir, 'net', 'keys', 'lk_0123456789abcdef', 'pair.pem')).mode & 0o777, 0o600);
   assert.strictEqual(fs.statSync(path.join(dir, 'net', 'keys')).mode & 0o777, 0o700);
 });
 
@@ -83,9 +84,10 @@ test('keys: the key on disk is encrypted; an unencrypted replacement is refused'
   const dir = folder();
   const keys = createKeys({ dataDir: dir });
   await makeLink(keys, 'lk_aaaaaaaaaaaaaaaa');
-  const f = path.join(dir, 'net', 'keys', 'lk_aaaaaaaaaaaaaaaa', 'key.pem');
+  const f = path.join(dir, 'net', 'keys', 'lk_aaaaaaaaaaaaaaaa', 'pair.pem');
   const pem = fs.readFileSync(f, 'utf8');
   assert.match(pem, /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
+  assert.match(pem, /-----BEGIN CERTIFICATE-----/, 'the certificate is in the same file');
   const plain = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
   fs.writeFileSync(f, plain);
   assert.throws(() => keys.tls('lk_aaaaaaaaaaaaaaaa'), (e) => e.code === 'KEY_NOT_ENCRYPTED');
@@ -138,7 +140,7 @@ test('keys: replace: signWith current/next verify; finishReplace switches; abort
 
   keys.abortReplace(id);
   assert.deepStrictEqual(keys.spki(id), p.spki);
-  assert.ok(!fs.existsSync(path.join(dir, 'net', 'keys', id, 'next.key.pem')));
+  assert.ok(!fs.existsSync(path.join(dir, 'net', 'keys', id, 'next.pair.pem')));
   assert.throws(() => keys.signWith(id, 'next', data), (e) => e.code === 'NO_KEY');
 
   const again = await keys.beginReplace(id);
@@ -150,7 +152,7 @@ test('keys: replace: signWith current/next verify; finishReplace switches; abort
   assert.deepStrictEqual(keys.spki(id), again.spki);
   assert.ok(tls.createSecureContext(keys.tls(id)));
   assert.ok(crypto.verify('sha256', data, pub(again.spki), keys.signWith(id, 'current', data)));
-  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'net', 'keys', id)).sort(), ['cert.pem', 'key.pem']);
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'net', 'keys', id)).sort(), ['pair.pem']);
 });
 
 test('keys: pins', async () => {
@@ -197,7 +199,7 @@ test('keys: dropLink overwrites the key file with zeros before removing it', asy
   const keys = createKeys({ dataDir: dir });
   const id = 'lk_ffffffffffffffff';
   await makeLink(keys, id);
-  const f = path.join(dir, 'net', 'keys', id, 'key.pem');
+  const f = path.join(dir, 'net', 'keys', id, 'pair.pem');
   const held = fs.openSync(f, 'r');   // keeps the inode readable after the unlink
   keys.dropLink(id);
   const buf = Buffer.alloc(4096);
@@ -224,7 +226,7 @@ test('keys: binding: copy of the folder needs confirm, original stays ok; confir
   const done = await k2.confirmLive();
   assert.deepStrictEqual(done.slice().sort(), ids);
   for (const id of ids) {
-    assert.ok(!fs.existsSync(path.join(copy, 'net', 'keys', id, 'next.key.pem')), 'no beginReplace in confirmLive');
+    assert.ok(!fs.existsSync(path.join(copy, 'net', 'keys', id, 'next.pair.pem')), 'no beginReplace in confirmLive');
     assert.strictEqual(k2.pin(id).rekeyDue, true);
   }
   assert.deepStrictEqual(ids.map((id) => k2.spki(id)), before);
@@ -264,4 +266,59 @@ test('keys: bad ids are refused (no path tricks)', () => {
   const keys = createKeys({ dataDir: folder() });
   assert.throws(() => keys.tls('../x'), (e) => e.code === 'BAD_ID');
   assert.throws(() => keys.dropLink('a/b'), (e) => e.code === 'BAD_ID');
+});
+
+test('keys: the current pair switches atomically: a crash right before finishReplace\'s rename keeps the old pair; after it the new one', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const id = 'lk_7777777777777777';
+  const p = await makeLink(keys, id);
+  const { spki: next } = await keys.beginReplace(id);
+  const linkDirPath = path.join(dir, 'net', 'keys', id);
+  assert.deepStrictEqual(fs.readdirSync(linkDirPath).sort(), ['next.pair.pem', 'pair.pem']);
+  // no file holds a certificate without its key
+  for (const n of ['next.pair.pem', 'pair.pem']) {
+    const t = fs.readFileSync(path.join(linkDirPath, n), 'utf8');
+    assert.match(t, /BEGIN ENCRYPTED PRIVATE KEY/); assert.match(t, /BEGIN CERTIFICATE/);
+  }
+  // the crash: nothing more is called; a new process opens the folder
+  const afterCrash = createKeys({ dataDir: dir });
+  assert.ok(tls.createSecureContext(afterCrash.tls(id)), 'tls() works');
+  assert.deepStrictEqual(afterCrash.spki(id), p.spki, 'with the old key');
+  assert.deepStrictEqual(afterCrash.spki(id), spkiOfCertText(afterCrash.tls(id).cert));
+  // and the replacement can still be finished
+  afterCrash.finishReplace(id);
+  const after = createKeys({ dataDir: dir });
+  assert.deepStrictEqual(after.spki(id), next, 'the new key after finishReplace');
+  assert.ok(tls.createSecureContext(after.tls(id)));
+  assert.deepStrictEqual(fs.readdirSync(linkDirPath), ['pair.pem']);
+});
+
+function spkiOfCertText(cert) { return new crypto.X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' }); }
+
+test('keys: identity holds a machine hash; the same folder with another machine-id file needs confirm; an old binding without machine needs confirm', async () => {
+  const dir = folder();
+  const m1 = path.join(tmp(), 'machine-id'); fs.writeFileSync(m1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n');
+  const m2 = path.join(tmp(), 'machine-id'); fs.writeFileSync(m2, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n');
+  const none = path.join(tmp(), 'missing');
+  const cur = createIdentity({ dataDir: dir, machineIdFiles: [m1] }).current();
+  assert.strictEqual(cur.machine, crypto.createHash('sha256').update('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa').digest('hex'));
+  assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none, m1] }).current().machine, cur.machine, 'the next readable file is used');
+  assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none] }).current().machine, 'none');
+  assert.match(createIdentity({ dataDir: dir }).current().machine, /^([0-9a-f]{64}|none)$/);
+
+  const keys = createKeys({ dataDir: dir, identity: createIdentity({ dataDir: dir, machineIdFiles: [m1] }) });
+  await makeLink(keys, 'lk_8888888888888888');
+  assert.strictEqual(keys.bindingState(), 'ok');
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'net', 'keys', 'binding.json'), 'utf8'))).sort(), ['home', 'install', 'machine']);
+  // the same path, restored on another machine
+  const other = createKeys({ dataDir: dir, identity: createIdentity({ dataDir: dir, machineIdFiles: [m2] }) });
+  assert.strictEqual(other.bindingState(), 'needs-confirm');
+  assert.strictEqual(keys.bindingState(), 'ok');
+  await other.confirmLive();
+  assert.strictEqual(other.bindingState(), 'ok');
+  // an old binding.json without machine
+  const old = JSON.parse(fs.readFileSync(path.join(dir, 'net', 'keys', 'binding.json'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'net', 'keys', 'binding.json'), JSON.stringify({ install: old.install, home: old.home }));
+  assert.strictEqual(other.bindingState(), 'needs-confirm');
 });
