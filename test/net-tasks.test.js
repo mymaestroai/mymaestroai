@@ -12,8 +12,15 @@ const NET = { linkId: 'link-1', userId: 'owner', shareId: 'share-1', caller: 'sa
 function env(over = {}) {
   const dataDir = over.dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'net-tasks-'));
   const s = { clock: 1000000, busy: new Set(), person: new Set(), calls: [], aborts: [], follow: [], turns: [], admit: null, on: true, timers: [], limits: {},
-    states: new Map(), noLink: false, unshared: new Set(), route: null };
+    states: new Map(), noLink: false, unshared: new Set(), route: null, reserves: [], settles: [], budgetRefuse: null };
   const deps = {
+    // the spend budget (package C) is injected: every reservation is granted unless a test sets budgetRefuse
+    budget: {
+      reserve: (a) => { s.reserves.push(a); return s.budgetRefuse ? { ok: false, reason: s.budgetRefuse } : { ok: true, handle: { id: 'h' + s.reserves.length } }; },
+      settle: (h, u) => { s.settles.push([h.id, u]); },
+      estimate: ({ inputTokens, maxOutputTokens }) => ({ estTokens: inputTokens + maxOutputTokens, estCost: 0, paid: false }),
+    },
+    modelOf: () => 'provider/model-a',
     isOn: () => s.on,
     isBusy: (a) => s.busy.has(a),
     personWaiting: (a) => s.person.has(a),
@@ -150,7 +157,7 @@ test('a person waiting: queued task is not dispatched; a new task also queues', 
   await t.tick();
   assert.strictEqual(s.calls.length, 0);
   s.person.clear();
-  await t.tick();
+  await tickAndSettle(t);   // the reservation is awaited before the turn starts
   assert.strictEqual(s.calls.length, 1);
 });
 
@@ -890,4 +897,441 @@ test('r1 get() after the link is paused or the share removed: state and reason, 
   assert.strictEqual(events[0].taskId, r.taskId);
   assert.strictEqual(events[0].state, 'completed');
   assert.strictEqual(events[0].result, null);
+});
+
+test('r1 confirmation: a cancel during admission stands; the admission timeout never overwrites it, and a late turn is still stopped', async () => {
+  const { t, s } = env();
+  let release;
+  s.admit = () => new Promise((r) => { release = r; });   // the turn is not admitted until the test says so
+  const results = [];
+  let taskId = null;
+  t.on('state', (e) => { if (!taskId) taskId = e.taskId; });
+  t.on('result', (e) => results.push(e));
+  const p = t.start(startArgs());
+  await settle();
+  assert.ok(taskId, 'the task was created');
+  assert.deepStrictEqual(t.cancel(taskId, NET), { ok: true, state: 'canceled' });
+  const timer = s.timers.find((h) => h.ms === 30000 && !h.dead);
+  assert.ok(timer, 'the admission timer is armed');
+  timer.fn();                                              // the admission time runs out after the cancel
+  await p;
+  const row = t.get(taskId, NET);
+  assert.strictEqual(row.state, 'canceled');
+  assert.strictEqual(row.reason, 'canceled');
+  assert.strictEqual(results.length, 1, 'exactly one terminal result');
+  release({ ok: true, status: 200, turnId: 'turn-late' });  // a turn admitted afterwards is stopped at once
+  await settle();
+  assert.ok(s.aborts.some(([a, tid]) => a === 'agent-a' && tid === 'turn-late'));
+  assert.strictEqual(t.get(taskId, NET).state, 'canceled');
+});
+
+// ════════ spend budget (package C): reserve before the turn, settle exactly once ═══════════════════════════════════════════
+const BUDGET_FILE = path.join(__dirname, '..', 'lib', 'net', 'budget.js');
+
+test('budget: no budget at all -> failed unavailable, startNetTurn never called', { skip: fs.existsSync(BUDGET_FILE) ? 'lib/net/budget.js exists in this tree: a missing budget cannot be shown here' : false }, async () => {
+  const { t, s, deps } = env();
+  delete deps.budget;
+  const r = await t.start(startArgs());
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'unavailable');
+  assert.strictEqual(t.get(r.taskId, NET).reason, 'unavailable');
+  assert.strictEqual(s.calls.length, 0);
+  assert.deepStrictEqual(s.reserves, []);
+});
+
+test('budget: a budget without a reserve function is as good as none (fail closed)', async () => {
+  const { t, s, deps } = env();
+  deps.budget = { settle() {} };
+  if (fs.existsSync(BUDGET_FILE)) return;   // the real module would answer instead
+  const r = await t.start(startArgs());
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'unavailable');
+  assert.strictEqual(s.calls.length, 0);
+});
+
+test('budget: a refusal fails the task budget_<reason>; startNetTurn never called; nothing to settle', async () => {
+  const { t, s } = env();
+  s.budgetRefuse = 'rate';
+  const r = await t.start(startArgs());
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'budget_rate');
+  assert.strictEqual(t.get(r.taskId, NET).reason, 'budget_rate');
+  assert.strictEqual(s.calls.length, 0);
+  assert.strictEqual(s.reserves.length, 1);
+  assert.deepStrictEqual(s.settles, [], 'a refused reservation holds nothing');
+  // the agent is free again afterwards
+  s.budgetRefuse = null;
+  assert.strictEqual((await t.start(startArgs())).state, 'working');
+});
+
+test('budget: a refusal of a queued task fails it when it is dispatched', async () => {
+  const { t, s } = env();
+  s.busy.add('agent-a');
+  const r = await t.start(startArgs({ onBusy: 'queue' }));
+  s.busy.clear(); s.budgetRefuse = 'daily_cap';
+  await tickAndSettle(t);
+  const g = t.get(r.taskId, NET);
+  assert.strictEqual(g.state, 'failed');
+  assert.strictEqual(g.reason, 'budget_daily_cap');
+  assert.strictEqual(s.calls.length, 0);
+});
+
+test('budget: reserve is called BEFORE startNetTurn with link, agent and model; net.model wins over modelOf; the estimate covers message and context', async () => {
+  const { t, s, deps } = env();
+  const seenAtStart = [];
+  const orig = deps.startNetTurn;
+  deps.startNetTurn = (args) => { seenAtStart.push(s.reserves.length); return orig(args); };
+  const msg = 'm'.repeat(300);
+  const r = await t.start(startArgs({ message: msg }));
+  assert.strictEqual(r.state, 'working');
+  assert.deepStrictEqual(seenAtStart, [1], 'one reservation existed when the turn was started');
+  assert.strictEqual(s.reserves.length, 1);
+  const a = s.reserves[0];
+  assert.strictEqual(a.linkId, 'link-1');
+  assert.strictEqual(a.agent, 'agent-a');
+  assert.strictEqual(a.model, 'provider/model-a', 'modelOf(agent) when the share names no model');
+  assert.ok(a.estTokens >= Math.ceil(msg.length / 3) + 46000, `estTokens ${a.estTokens}`);
+  const r2 = await t.start(startArgs({ agent: 'agent-b', net: { ...NET, model: 'gateway/chosen' } }));
+  assert.strictEqual(r2.state, 'working');
+  assert.strictEqual(s.reserves[1].model, 'gateway/chosen', 'net.model wins over modelOf');
+  assert.strictEqual(s.reserves[1].agent, 'agent-b');
+});
+
+test('budget: settle once with the usage recorded on completion', async () => {
+  const { t, s } = env();
+  const r = await t.start(startArgs());
+  assert.deepStrictEqual(s.settles, [], 'held while the turn runs');
+  s.turns[0].finish({ ok: true, text: 'done', usage: { inputTokens: 5, outputTokens: 7 } });
+  await settle();
+  assert.strictEqual(t.get(r.taskId, NET).state, 'completed');
+  assert.deepStrictEqual(s.settles, [['h1', { inputTokens: 5, outputTokens: 7 }]]);
+  await t.tick(); await settle();
+  assert.strictEqual(s.settles.length, 1, 'never settled twice');
+});
+
+test('budget: a failed turn is settled once too (with its usage when it has one)', async () => {
+  const { t, s } = env();
+  await t.start(startArgs());
+  s.turns[0].finish({ ok: false, text: '', usage: { inputTokens: 2, outputTokens: 0 } });
+  await settle();
+  assert.deepStrictEqual(s.settles, [['h1', { inputTokens: 2, outputTokens: 0 }]]);
+});
+
+test('budget: cancel of a working task settles once; the turn end afterwards does not settle again', async () => {
+  const { t, s } = env();
+  const r = await t.start(startArgs());
+  t.cancel(r.taskId, NET);
+  assert.strictEqual(s.settles.length, 1);
+  assert.strictEqual(s.settles[0][0], 'h1');
+  s.turns[0].finish({ ok: true, text: 'late', usage: { inputTokens: 9, outputTokens: 9 } });
+  await settle();
+  assert.strictEqual(s.settles.length, 1);
+});
+
+test('budget: cancel of a queued task (no reservation yet) settles nothing', async () => {
+  const { t, s } = env();
+  s.busy.add('agent-a');
+  const r = await t.start(startArgs({ onBusy: 'queue' }));
+  t.cancel(r.taskId, NET);
+  assert.deepStrictEqual(s.reserves, []);
+  assert.deepStrictEqual(s.settles, []);
+});
+
+test('budget: a cancel while the reservation is being made: the reservation is released, the turn is never started', async () => {
+  const { t, s, deps } = env();
+  const gate = deferred();
+  deps.modelOf = () => gate.promise;   // the model lookup is awaited before reserve
+  let taskId = null;
+  t.on('state', (e) => { if (!taskId) taskId = e.taskId; });
+  const p = t.start(startArgs());
+  await settle();
+  assert.ok(taskId);
+  assert.deepStrictEqual(t.cancel(taskId, NET), { ok: true, state: 'canceled' });
+  gate.resolve('provider/model-a');
+  await p; await settle();
+  assert.strictEqual(s.reserves.length, 1);
+  assert.strictEqual(s.settles.length, 1, 'released exactly once');
+  assert.deepStrictEqual(s.settles[0][1], { inputTokens: 0, outputTokens: 0, costUsd: 0 }, 'nothing was used');
+  assert.strictEqual(s.calls.length, 0);
+  assert.strictEqual(t.get(taskId, NET).state, 'canceled');
+});
+
+test('budget: run timeout settles once', async () => {
+  const { t, s } = env();
+  await t.start(startArgs({ runTtlMs: 30000 }));
+  liveTimer(s, 30000).fn();
+  assert.strictEqual(s.settles.length, 1);
+  s.turns[0].finish({ ok: true, text: 'late', usage: { inputTokens: 1, outputTokens: 1 } });
+  await settle();
+  assert.strictEqual(s.settles.length, 1);
+});
+
+test('budget: stopLink settles once per task (working and queued); link_removed is the removal reason', async () => {
+  const { t, s } = env();
+  const a = await t.start(startArgs());                                   // working, reserved
+  s.busy.add('agent-b');
+  const b = await t.start(startArgs({ agent: 'agent-b', onBusy: 'queue' })); // queued, no reservation
+  assert.strictEqual(t.stopLink('link-1', 'link_removed'), 2);
+  assert.strictEqual(t.get(a.taskId, NET).state, 'failed');
+  assert.strictEqual(t.get(a.taskId, NET).reason, 'link_removed');
+  assert.strictEqual(t.get(b.taskId, NET).state, 'canceled');
+  assert.strictEqual(t.get(b.taskId, NET).reason, 'link_removed');
+  assert.deepStrictEqual(s.aborts, [['agent-a', 'turn-1']]);
+  assert.strictEqual(s.settles.length, 1, 'only the reserved task settles');
+  s.turns[0].finish({ ok: true, text: 'late' });
+  await settle();
+  assert.strictEqual(s.settles.length, 1);
+});
+
+test('budget: admission timeout settles once', async () => {
+  const { t, s } = env();
+  const late = deferred();
+  s.admit = () => late.promise;
+  const p = t.start(startArgs());
+  await settle();
+  liveTimer(s, 30000).fn();
+  const r = await p;
+  assert.strictEqual(r.reason, 'admission_timeout');
+  assert.strictEqual(s.reserves.length, 1);
+  assert.strictEqual(s.settles.length, 1);
+  late.resolve({ ok: true, status: 200, turnId: 'late-turn' });
+  await settle();
+  assert.strictEqual(s.settles.length, 1);
+});
+
+test('budget: a turn that is not a net turn (admitted without turn id, or error not_a_net_turn) settles once', async () => {
+  const { t, s } = env();
+  s.admit = () => ({ ok: true, status: 200 });
+  assert.strictEqual((await t.start(startArgs())).reason, 'not_a_net_turn');
+  assert.strictEqual(s.settles.length, 1);
+  s.admit = () => ({ ok: false, status: 500, error: 'not_a_net_turn' });
+  assert.strictEqual((await t.start(startArgs({ agent: 'agent-b' }))).reason, 'not_a_net_turn');
+  assert.strictEqual(s.reserves.length, 2);
+  assert.strictEqual(s.settles.length, 2);
+  assert.notStrictEqual(s.settles[0][0], s.settles[1][0], 'each task settles its own reservation');
+});
+
+test('budget: a busy race that requeues releases the reservation; running again makes a new one', async () => {
+  const { t, s } = env();
+  s.admit = () => ({ ok: false, status: 409 });
+  const q = await t.start(startArgs({ onBusy: 'queue' }));
+  assert.strictEqual(q.substate, 'queued');
+  assert.strictEqual(s.reserves.length, 1);
+  assert.deepStrictEqual(s.settles.map((x) => x[0]), ['h1'], 'released when it went back to the queue');
+  s.admit = null;
+  await tickAndSettle(t);
+  assert.strictEqual(s.reserves.length, 2, 'a new reservation for the second run');
+  assert.strictEqual(t.get(q.taskId, NET).state, 'working');
+  assert.strictEqual(s.settles.length, 1, 'the second one is held while it works');
+  s.turns[s.turns.length - 1].finish({ ok: true, text: 'ok', usage: { inputTokens: 1, outputTokens: 2 } });
+  await settle();
+  assert.deepStrictEqual(s.settles.map((x) => x[0]), ['h1', 'h2']);
+  assert.deepStrictEqual(s.settles[1][1], { inputTokens: 1, outputTokens: 2 });
+});
+
+test('budget: a busy race that is rejected (no queue) settles once', async () => {
+  const { t, s } = env();
+  s.admit = () => ({ ok: false, status: 409 });
+  const r = await t.start(startArgs({ onBusy: 'reject' }));
+  assert.strictEqual(r.reason, 'busy');
+  assert.strictEqual(s.settles.length, 1);
+});
+
+// review r2 (openchallenger): a turn that ran, or may have run, never settles as an explicit zero; only no work released at zero
+const ZERO = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+test('budget r2: a completed turn without usage settles with no usage (the budget books the reservation), never an explicit zero', async () => {
+  const { t, s } = env();
+  await t.start(startArgs());
+  s.turns[0].finish({ ok: true, text: 'done' });
+  await settle();
+  assert.strictEqual(s.settles.length, 1);
+  assert.deepStrictEqual(s.settles[0][1], {});
+});
+
+test('budget r2: cancel while working, run timeout, admission timeout and not_a_net_turn book the reservation (no zero)', async () => {
+  const a = env();
+  const r = await a.t.start(startArgs());
+  a.t.cancel(r.taskId, NET);
+  assert.deepStrictEqual(a.s.settles[0][1], {}, 'cancel of a working turn');
+
+  const b = env();
+  await b.t.start(startArgs({ runTtlMs: 30000 }));
+  liveTimer(b.s, 30000).fn();
+  assert.deepStrictEqual(b.s.settles[0][1], {}, 'run timeout');
+
+  const c = env();
+  const late = deferred();
+  c.s.admit = () => late.promise;
+  const p = c.t.start(startArgs());
+  await settle();
+  liveTimer(c.s, 30000).fn();
+  await p;
+  assert.deepStrictEqual(c.s.settles[0][1], {}, 'admission timeout');
+
+  const d = env();
+  d.s.admit = () => ({ ok: true, status: 200 });
+  await d.t.start(startArgs());
+  d.s.admit = () => ({ ok: false, status: 500, error: 'not_a_net_turn' });
+  await d.t.start(startArgs({ agent: 'agent-b' }));
+  assert.deepStrictEqual(d.s.settles.map((x) => x[1]), [{}, {}], 'not_a_net_turn (a turn did start)');
+});
+
+test('budget r2: no work began (admission refused, busy requeue, the start threw) releases at zero', async () => {
+  const a = env();
+  a.s.admit = () => ({ ok: false, status: 503, error: 'unavailable' });
+  assert.strictEqual((await a.t.start(startArgs())).reason, 'unavailable');
+  assert.deepStrictEqual(a.s.settles, [['h1', ZERO]]);
+
+  const b = env();
+  b.s.admit = () => ({ ok: false, status: 409 });
+  await b.t.start(startArgs({ onBusy: 'queue' }));
+  assert.deepStrictEqual(b.s.settles, [['h1', ZERO]]);
+
+  const c = env();
+  c.deps.startNetTurn = () => { throw new Error('boom'); };
+  assert.strictEqual((await c.t.start(startArgs())).reason, 'start_failed');
+  assert.deepStrictEqual(c.s.settles, [['h1', ZERO]]);
+});
+
+test('budget r2: no price, no turn: a missing, throwing or invalid estimate fails budget_unpriced and nothing is reserved', async () => {
+  for (const est of [undefined, () => { throw new Error('no price'); }, () => ({ estTokens: 10, estCost: NaN }), () => ({ estTokens: 0, estCost: 0 }), () => null]) {
+    const { t, s, deps } = env();
+    deps.budget.estimate = est;
+    const r = await t.start(startArgs());
+    assert.strictEqual(r.reason, 'budget_unpriced', String(est));
+    assert.deepStrictEqual(s.reserves, []);
+    assert.strictEqual(s.calls.length, 0);
+  }
+});
+
+test('budget r2: a refusal in the budget module shape ({ ok:false, code }) names its code', async () => {
+  const { t, deps } = env();
+  deps.budget.reserve = () => ({ ok: false, code: 'cost-day', text: 'x' });
+  assert.strictEqual((await t.start(startArgs())).reason, 'budget_cost-day');
+});
+
+test('budget r2: a cancel during the model lookup stands when the budget then refuses: canceled, one result, nothing to settle', async () => {
+  for (const how of ['cancel', 'stopLink']) {
+    const { t, s, deps } = env();
+    const gate = deferred();
+    deps.modelOf = () => gate.promise;
+    s.budgetRefuse = 'cost-day';
+    let taskId = null; const results = [];
+    t.on('state', (e) => { if (!taskId) taskId = e.taskId; });
+    t.on('result', (e) => results.push(e.state));
+    const p = t.start(startArgs());
+    await settle();
+    if (how === 'cancel') t.cancel(taskId, NET); else t.stopLink('link-1', 'link_removed');
+    gate.resolve('provider/model-a');
+    await p; await settle();
+    const row = t.get(taskId, NET);
+    assert.strictEqual(row.state, 'canceled', how);   // not yet working: a removed link cancels it, as for a queued task
+    assert.strictEqual(row.reason, how === 'cancel' ? row.reason : 'link_removed', how);
+    assert.notStrictEqual(row.reason, 'budget_cost-day', how);
+    assert.strictEqual(results.length, 1, `${how}: one result event`);
+    assert.deepStrictEqual(s.settles, [], how);
+    assert.strictEqual(s.calls.length, 0, how);
+  }
+});
+
+test('budget r2: a link removed or a cancel during an in-flight admission: the task ends at once, the reservation waits for the outcome', async () => {
+  const cases = [
+    ['stopLink', { ok: false, status: 409 }, ZERO, 0],                                 // refused: no work began -> released
+    ['cancel', { ok: false, status: 503, error: 'unavailable' }, ZERO, 0],
+    ['stopLink', { ok: true, status: 200, turnId: 'turn-x' }, {}, 1],                  // a turn started: stopped and booked
+    ['cancel', { ok: false, status: 500, error: 'not_a_net_turn' }, {}, 0],           // a turn started and was stopped: booked
+  ];
+  for (const [how, outcome, want, aborts] of cases) {
+    const { t, s } = env();
+    const gate = deferred();
+    s.admit = () => gate.promise;
+    let taskId = null; const results = [];
+    t.on('state', (e) => { if (!taskId) taskId = e.taskId; });
+    t.on('result', (e) => results.push(e.state));
+    const p = t.start(startArgs({ onBusy: 'queue' }));
+    await settle();
+    assert.strictEqual(s.calls.length, 1, 'the turn was started');
+    if (how === 'cancel') t.cancel(taskId, NET); else t.stopLink('link-1', 'link_removed');
+    assert.ok(['canceled', 'failed'].includes(t.get(taskId, NET).state), `${how}: ended at once`);
+    assert.deepStrictEqual(s.settles, [], `${how}: nothing settled while the admission is in flight`);
+    gate.resolve(outcome);
+    await p; await settle();
+    assert.deepStrictEqual(s.settles, [['h1', want]], `${how} ${JSON.stringify(outcome)}`);
+    // stopLink also calls abortTask(agent, null) for an admitted task; without a turn id sdk-chat's netAbortTask stops nothing
+    assert.strictEqual(s.aborts.filter((a) => a[1]).length, aborts, `${how} ${JSON.stringify(outcome)}: aborts of a named turn`);
+    assert.strictEqual(results.length, 1, 'one result');
+    assert.notStrictEqual(t.get(taskId, NET).substate, 'queued', 'never requeued after the cancel');
+  }
+  // canceled during admission, then the admission times out: booked once (outcome unknown)
+  const { t, s } = env();
+  const gate = deferred();
+  s.admit = () => gate.promise;
+  let taskId = null;
+  t.on('state', (e) => { if (!taskId) taskId = e.taskId; });
+  const p = t.start(startArgs());
+  await settle();
+  t.cancel(taskId, NET);
+  liveTimer(s, 30000).fn();
+  await p; await settle();
+  assert.deepStrictEqual(s.settles, [['h1', {}]]);
+  gate.resolve({ ok: true, status: 200, turnId: 'late' });
+  await settle();
+  assert.strictEqual(s.settles.length, 1);
+});
+
+test('budget r2: a listener that cancels (or removes the link) inside the "admitted" event: no turn starts, the reservation is released once', async () => {
+  // nth 1: start()'s own 'admitted' announcement (before any reservation); nth 2: runNow's, after the reservation was made
+  for (const nth of [1, 2]) for (const how of ['cancel', 'stopLink']) {
+    const { t, s } = env();
+    const results = [];
+    const seen = [];
+    let n = 0;
+    t.on('state', (e) => { seen.push(`${e.state}/${e.substate}/${e.reason}`); if (e.substate === 'admitted' && ++n === nth) { if (how === 'cancel') t.cancel(e.taskId, NET); else t.stopLink('link-1', 'link_removed'); } });
+    t.on('result', (e) => results.push(e.state));
+    const r = await t.start(startArgs());
+    await settle();
+    const label = `${how} on admitted event ${nth}: ${seen.join(' ')}`;
+    assert.strictEqual(s.calls.length, 0, `${label}: startNetTurn never called`);
+    assert.strictEqual(t.get(r.taskId, NET).state, 'canceled', label);
+    assert.deepStrictEqual(s.settles, nth === 1 ? [] : [['h1', ZERO]], `${label}: released once (nothing reserved on the first)`);
+    assert.strictEqual(s.reserves.length, nth === 1 ? 0 : 1, label);
+    assert.strictEqual(results.length, 1, `${label}: one result`);
+  }
+});
+
+// ════════ link removal (R17) ═════════════════════════════════════════════════════════════════════════════════════════════
+test('removeLinkTasks is exported; 0 for "*" and for anything that is not a link id string', () => {
+  const lib = require('../lib/net/tasks');
+  assert.strictEqual(typeof lib.removeLinkTasks, 'function');
+  for (const bad of ['*', '', null, undefined, 42, {}, ['link-1']]) assert.strictEqual(lib.removeLinkTasks(bad), 0, JSON.stringify(bad));
+});
+
+test('loading tasks.js registers onRemove("tasks", removeLinkTasks) when lib/net/removal.js exists (isolated copy with a stub)', () => {
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const iso = makeIsolatedInstall('net-tasks-removal-iso-');
+  const netDir = path.join(iso.lib, 'net');
+  assert.strictEqual(fs.existsSync(path.join(netDir, 'removal.js')), fs.existsSync(path.join(__dirname, '..', 'lib', 'net', 'removal.js')), 'the copy has what the tree has');
+  const stub = path.join(netDir, 'removal.js');
+  const hadStub = fs.existsSync(stub);
+  if (!hadStub) fs.writeFileSync(stub, "'use strict';\nconst calls = [];\nmodule.exports = { calls, onRemove: (name, fn) => { calls.push([name, fn]); } };\n");
+  const tasksPath = path.join(netDir, 'tasks.js');
+  delete require.cache[tasksPath];
+  const lib = require(tasksPath);
+  const removal = require(stub);
+  if (hadStub) return;   // a real registry is there: nothing more to look at without knowing its shape
+  assert.strictEqual(removal.calls.length, 1);
+  assert.strictEqual(removal.calls[0][0], 'tasks');
+  assert.strictEqual(removal.calls[0][1], lib.removeLinkTasks);
+  // the registered step on a fresh install with nothing on disk ends nothing, and creates no db
+  assert.strictEqual(removal.calls[0][1]('link-1'), 0);
+});
+
+test('loading tasks.js without lib/net/removal.js does not throw', () => {
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const iso = makeIsolatedInstall('net-tasks-noremoval-iso-');
+  const netDir = path.join(iso.lib, 'net');
+  try { fs.unlinkSync(path.join(netDir, 'removal.js')); } catch { /* none */ }
+  const tasksPath = path.join(netDir, 'tasks.js');
+  delete require.cache[tasksPath];
+  assert.doesNotThrow(() => require(tasksPath));
 });

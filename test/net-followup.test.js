@@ -406,3 +406,10 @@ test('review r1 (control): an ordinary token interjection still logs its first w
   try { queueInterjection('zz_netfollow_ctl', { message: 'ORDINARY words here', ts: new Date().toISOString(), source: 'token' }); } finally { console.log = orig; interjectionQueues.delete('zz_netfollow_ctl'); }
   assert.ok(logged.some(l => l.includes('ORDINARY words here')), logged.join(' | '));
 });
+
+test('r1 confirmation: every log line that prints an interjection\'s words says only the length for a link follow-up', () => {
+  const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
+  const lines = src.split('\n').filter((l) => /console\.log\(/.test(l) && /\bij\.message\.slice\(0, 80\)/.test(l));
+  assert.ok(lines.length >= 4, 'the delivery, steer and leftover log lines are found');
+  for (const l of lines) assert.match(l, /ij\.netTurnId \? '\(' \+ String\(ij\.message \|\| ''\)\.length \+ ' characters from a link\)'/, l.trim().slice(0, 120));
+});
