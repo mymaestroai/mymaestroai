@@ -99,11 +99,15 @@ test('billing.viaKeyEnv: key set, tokens removed, input untouched', () => {
 });
 
 test('sdk-chat pins: the key is added only for a turn the owner allowed, never leaks, books as API spend', () => {
-  assert.ok(sdkChat.includes('const viaKeyOn = !!(options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld) && viaKeyStill);'));   // review rounds 1-2
-  const i = sdkChat.indexOf('if (viaKeyOn) {');
+  // review round 3: decided on the final options, at the last synchronous moment before sdk.query (nothing awaited after it)
+  const i = sdkChat.indexOf('const launchOptions = { ...clientOptionsFor(queryOptions, isolation, moduleArgs), ...cliOptions() };');
   assert.ok(i > 0);
-  const block = sdkChat.slice(i, sdkChat.indexOf('const viaKeyUsed', i));
-  assert.ok(block.includes("require('./billing').viaKeyEnv(queryOptions.env, key)"));
+  const block = sdkChat.slice(i, sdkChat.indexOf('const queryIterator = sdk.query({', i));
+  assert.ok(block.includes('if (options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld)) {'));
+  assert.ok(block.includes("still = planUsage.getPlanUsage().policy().viaKey === true && !customAnthropicEndpoint();"));
+  assert.ok(block.includes("launchOptions.env = { ...require('./billing').viaKeyEnv(launchOptions.env || {}, key), ANTHROPIC_BASE_URL: 'https://api.anthropic.com' };"));
+  assert.ok(!/await /.test(block), 'nothing awaited between the decision and the launch');
+  assert.ok(sdkChat.slice(i, i + 4000).includes('options: launchOptions,'));
   assert.strictEqual(sdkChat.split("require('./billing').viaKeyEnv(").length - 1, 1, 'the key is added in one place only');
   assert.match(sdkChat, /if \(!viaKeyUsed\) try \{ planUsage\.getPlanUsage\(\)\.noteEvent\(/);
   assert.match(sdkChat, /if \(!viaKeyUsed\) try \{ planUsage\.getPlanUsage\(\)\.noteTurnOk\(/);
@@ -176,7 +180,6 @@ test('sdk-chat pins: no key turn to a custom endpoint; eligibility decided befor
   assert.ok(sdkChat.includes('const viaKeyEligible = viaKeyAsk ? await clientToolsOff(agent) : false;'));
   assert.ok(sdkChat.includes('if (!planProbe && (!viaKeyAsk || !viaKeyEligible)) try {'));
   assert.ok(sdkChat.includes('viaKey: viaKeyAsk && (viaKeyEligible || !planFallback) ? { ...viaKeyAsk, ineligible: !viaKeyEligible } : null,'));
-  assert.ok(sdkChat.includes('const viaKeyOn = !!(options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld) && viaKeyStill);'));
   assert.ok(/onKey = [^\n]*!customAnthropicEndpoint\(\)/.test(sdkChat));
   const tools = sdkChat.slice(sdkChat.indexOf('async function clientToolsOff('), sdkChat.indexOf('function viaKeyFor('));
   assert.ok(tools.includes("=== 'hub'") && tools.includes('isSandboxed(agent)'));
@@ -195,7 +198,6 @@ test('round 2: the plan try runs the original model on the plan; the key is re-c
   const fn = sdkChat.slice(sdkChat.indexOf('function viaKeyFor('), sdkChat.indexOf('async function streamViaSdkReply('));
   assert.ok(fn.includes('if (r.probe) return { probe: true };'));
   assert.ok(sdkChat.includes('const viaKeyAsk = planProbe ? null : viaKeyDecided;'));
-  assert.ok(sdkChat.includes("viaKeyStill = planUsage.getPlanUsage().policy().viaKey === true && !customAnthropicEndpoint();"));
   assert.ok(sdkChat.includes(": options.viaKey.ineligible ? planUsage.getPlanUsage().noKeyHandsLine(options.viaKey.resetsAt) : ''"));
   const env = billing.viaKeyEnv({ ANTHROPIC_BASE_URL: 'https://proxy.example', PATH: '/bin' }, 'sk-ant-api03-STANDIN-test-0000');
   assert.ok(!('ANTHROPIC_BASE_URL' in env) && env.PATH === '/bin');
