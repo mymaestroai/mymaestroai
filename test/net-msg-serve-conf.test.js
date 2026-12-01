@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const http = require('http');
 const https = require('https');
 const net = require('net');
+const crypto = require('crypto');
 const rules = require('../lib/net/rules');
 const { createServe, stripMetadata } = require('../lib/net/msg/serve');
 const rpc = require('../lib/net/msg/rpc');
@@ -31,34 +32,47 @@ function make(opts = {}) {
     sharesOf: () => ({ agents: [...st.shared].map((agent) => ({ agent })) }),
   };
   const fakeRules = Object.assign({}, rules, { notShareable: (a) => (st.notShareable.has(a.name) ? 'no' : '') });
+  // Package A stand-in, shaped like lib/net/tasks.js: ids are 'tk_' + 24 hex; start returns { taskId, state } or, for a refusal
+  // before admission, { state:'rejected', reason } with no taskId; cancel returns { ok, state:'canceled' } or { error:'not_found'|'finished' };
+  // get returns { taskId, state, substate, reason, contextId, result, usage, createdAt, updatedAt, queuePos? } or null.
   const tasks = {
     async start(o) {
       st.started.push(o);
       if (st.startImpl) return st.startImpl(o);
-      const taskId = 't' + (++st.seq);
+      const taskId = 'tk_' + crypto.randomBytes(12).toString('hex');
       st.tasks.set(taskId, { state: 'working', caller: o.net.caller });
       return { taskId, state: 'working' };
     },
-    get(id, n) { st.gets.push({ id, net: n }); return st.tasks.get(id) || null; },
+    get(id, n) {
+      st.gets.push({ id, net: n });
+      const t = st.tasks.get(id);
+      if (!t) return null;
+      const out = { taskId: id, state: t.state, substate: t.substate || null, reason: t.reason || null, contextId: (n && n.contextId) || null,
+        result: t.result || null, usage: null, createdAt: 1, updatedAt: 1 };
+      if (t.queuePos) out.queuePos = t.queuePos;
+      return out;
+    },
     cancel(id, n) {
       st.cancels.push({ id, net: n });
       const t = st.tasks.get(id);
       if (!t) return { error: 'not_found' };
-      if (t.state === 'completed' || t.state === 'failed' || t.state === 'rejected') return { error: 'wrong_state', state: t.state };
-      if (t.state !== 'canceled') { st.canceled.push(id); t.state = 'canceled'; }
-      return t;
+      if (t.state === 'completed' || t.state === 'failed' || t.state === 'canceled' || t.state === 'rejected') return { error: 'finished' };
+      st.canceled.push(id); t.state = 'canceled'; t.reason = 'canceled';
+      return { ok: true, state: 'canceled' };
     },
     followUp(id, text, n) { st.followUps.push({ id, text, net: n }); return st.followImpl ? st.followImpl() : { ok: true }; },
   };
   const ctxs = new Set();
   const journal = {
-    putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null }),
+    putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, local_id: r.localId || null, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null }),
     getRoute: (id) => st.routes.get(id) || null,
     putContext: (l, c, x) => ctxs.add(`${l}|${c}|${x}`),
     hasContext: (l, c, x) => ctxs.has(`${l}|${c}|${x}`),
   };
   const getAgent = (name) => Object.assign({ name, displayName: name.toUpperCase(), blurb: 'about ' + name }, st.agents[name] || {});
   const serve = createServe({ linkId: LINK, kind: 'install', shares, rules: fakeRules, tasks, journal, getAgent, bootId: 'boot1', agentState: opts.agentState });
+  st.localOf = (wireId) => (st.routes.get(wireId) || {}).local_id;   // A's own id for a wire id
+  st.rec = (wireId) => st.tasks.get(st.localOf(wireId));              // A's row for a wire id
   return { st, serve };
 }
 const send = (over = {}, md = {}) => ({
@@ -195,28 +209,32 @@ test('case 48: another caller\'s task, a nonexistent id and a foreign context an
 
 test('case 50: a queued task is returned at once with substate and queue position on the wire', async () => {
   const m = make();
+  const q1 = 'tk_' + '1'.repeat(24);
   m.st.startImpl = async (o) => {
-    m.st.tasks.set('q1', { state: 'submitted', substate: 'queued', queuePos: 2 });
-    return { taskId: 'q1', state: 'submitted', substate: 'queued', queuePos: 2 };
+    m.st.tasks.set(q1, { state: 'submitted', substate: 'queued', queuePos: 2 });
+    return { taskId: q1, state: 'submitted', substate: 'queued', queuePos: 2 };
   };
   const h = handlerOf(m);
   const a = h.admitStored(req('i1', 'SendMessage', send({}, { onBusy: 'queue', queueTtlMs: 30000, runTtlMs: 60000 })), ctx());
   const resp = await h.dispatch(a.intent, ctx());
   const wire = JSON.parse(JSON.stringify(resp));
+  const wid = wire.result.task.id;
+  assert.match(wid, /^[0-9a-f]{32}$/, 'the wire id is ours, not the task layer\'s');
+  assert.strictEqual(m.st.localOf(wid), q1);
   assert.strictEqual(wire.result.task.status.state, 'TASK_STATE_SUBMITTED');
   assert.deepStrictEqual(wire.result.task.metadata, { substate: 'queued', queuePos: 2 });
   assert.strictEqual(m.st.started[0].onBusy, 'queue');
   assert.strictEqual(m.st.started[0].queueTtlMs, 30000);
   assert.strictEqual(m.st.started[0].runTtlMs, 60000);
   // GetTask shows where it stands later
-  m.st.tasks.get('q1').queuePos = 1;
-  const g = await m.serve.getTask(GET('q1', 'bob'));
+  m.st.tasks.get(q1).queuePos = 1;
+  const g = await m.serve.getTask(GET(wid, 'bob'));
   assert.deepStrictEqual(g.result.metadata, { substate: 'queued', queuePos: 1 });
   // without onBusy the policy is reject
   await m.serve.sendMessage(send({ messageId: 'b'.repeat(32) }), {});
   assert.strictEqual(m.st.started[1].onBusy, 'reject');
   // a task layer that returns junk position or substate does not put it on the wire
-  m.st.startImpl = async () => ({ taskId: 'q2', state: 'submitted', substate: '<b>x</b>', queuePos: -3 });
+  m.st.startImpl = async () => ({ taskId: 'tk_' + '2'.repeat(24), state: 'submitted', substate: '<b>x</b>', queuePos: -3 });
   const junk = await m.serve.sendMessage(send({ messageId: 'e'.repeat(32) }), {});
   assert.deepStrictEqual(junk.result.task.metadata, {});
 });
@@ -262,11 +280,12 @@ test('case 55: a follow-up from the right caller reaches the task layer with the
   assert.deepStrictEqual(out, { result: { accepted: true } });
   assert.strictEqual(m.st.followUps.length, 1);
   const f = m.st.followUps[0];
-  assert.strictEqual(f.id, id);
+  assert.strictEqual(f.id, m.st.localOf(id), 'the task layer is given its own id');
+  assert.match(f.id, /^tk_[0-9a-f]{24}$/);
   assert.strictEqual(f.text, 'also this');
   assert.strictEqual(f.net.linkId, LINK);
   assert.strictEqual(f.net.caller, 'bob');
-  assert.strictEqual(f.net.taskId, id);
+  assert.strictEqual(f.net.taskId, f.id);
   assert.strictEqual(f.net.contextId, r.result.task.contextId);
   assert.strictEqual(f.net.level, 'answer');
   assert.deepStrictEqual(f.net.connectors, []);
@@ -293,20 +312,24 @@ test('case 57, 124: a second cancel returns the same Task; completed, failed and
   const first = await m.serve.cancelTask(GET(id, 'bob'));
   const second = await m.serve.cancelTask(GET(id, 'bob'));
   assert.strictEqual(first.result.status.state, 'TASK_STATE_CANCELED');
-  assert.deepStrictEqual(second, first);
-  assert.deepStrictEqual(m.st.canceled, [id], 'canceled once');
+  // the very same Task both times: serve answers a cancel with the task as stored
+  assert.deepStrictEqual(second.result, first.result);
+  assert.strictEqual(second.result.id, first.result.id);
+  assert.strictEqual(second.result.contextId, first.result.contextId);
+  assert.deepStrictEqual(second.result.status, first.result.status);
+  assert.deepStrictEqual(m.st.canceled, [m.st.localOf(id)], 'canceled once');
   assert.strictEqual(first.result.artifacts, undefined, 'a cancel reply carries no artifacts');
   // the other terminal states
   for (const state of ['completed', 'failed', 'rejected']) {
     const x = await m.serve.sendMessage(send({ messageId: 'b'.repeat(32) }), {});
-    m.st.tasks.get(x.result.task.id).state = state;
+    m.st.rec(x.result.task.id).state = state;
     assert.deepStrictEqual(await m.serve.cancelTask(GET(x.result.task.id, 'bob')), { error: 'wrong_state' }, state);
     assert.deepStrictEqual(await m.serve.cancelTask(GET(x.result.task.id, 'bob')), { error: 'wrong_state' }, state + ' again');
   }
   // the over-the-wire code
   const h = handlerOf(m);
   const x = await m.serve.sendMessage(send({ messageId: 'b'.repeat(32) }), {});
-  m.st.tasks.get(x.result.task.id).state = 'failed';
+  m.st.rec(x.result.task.id).state = 'failed';
   const wire = await h.dispatch(h.admitStored(req('c1', 'CancelTask', GET(x.result.task.id, 'bob')), ctx()).intent, ctx());
   assert.deepStrictEqual(wire.error, { code: -32005, message: 'wrong_state' });
 });
@@ -315,10 +338,10 @@ test('case 57: a cancel that loses the race to completion is wrong_state and the
   const m = make();
   const r = await m.serve.sendMessage(send(), {});
   const id = r.result.task.id;
-  // the task layer completes first, then the cancel arrives and returns the completed task (not an error object)
-  const t = m.st.tasks.get(id);
+  // the task layer completes first, then the cancel arrives
+  const t = m.st.rec(id);
   t.state = 'completed'; t.result = { text: 'the answer' };
-  m.st.tasks.cancel = (tid) => m.st.tasks.get(tid);
+  // the real tasks.cancel answers { error: 'finished' } for a task that has ended
   assert.deepStrictEqual(await m.serve.cancelTask(GET(id, 'bob')), { error: 'wrong_state' });
   const g = await m.serve.getTask(GET(id, 'bob'));
   assert.strictEqual(g.result.status.state, 'TASK_STATE_COMPLETED');
@@ -383,7 +406,7 @@ test('case 94: a result that does not fit one frame is result_too_large, never t
   const m = make();
   const r = await m.serve.sendMessage(send(), {});
   const id = r.result.task.id;
-  const done = (text) => { const t = m.st.tasks.get(id); t.state = 'completed'; t.result = { text }; };
+  const done = (text) => { const t = m.st.rec(id); t.state = 'completed'; t.result = { text }; };
   // fits: the whole text, and the encoded reply fits a real frame
   done('x'.repeat(20000));
   const ok = await m.serve.getTask(GET(id, 'bob'));
@@ -428,7 +451,15 @@ test('case 129: pre-admission failures are RPC errors with zero task rows', asyn
   m.st.shared.add('alpha'); m.st.level = 'work';
   assert.deepStrictEqual(await m.serve.sendMessage(send(), {}), { error: 'denied' });
   m.st.level = 'answer';
-  // the task layer refuses before admitting: inaccessible model, denied, unsupported route, conflicting step
+  // the task layer refuses before admitting by RETURNING { state:'rejected', reason } with no task id: each reason is an RPC error
+  const refusals = { off: 'unavailable', unavailable: 'unavailable', link_not_active: 'unavailable', bad_request: 'invalid_params', too_large: 'invalid_params',
+    attachments_unsupported: 'invalid_params', not_shared: 'not_found', unsupported_route: 'unsupported_route', something_new: 'unavailable' };
+  for (const [reason, code] of Object.entries(refusals)) {
+    m.st.startImpl = async () => ({ state: 'rejected', reason });
+    assert.deepStrictEqual(await m.serve.sendMessage(send({ messageId: 'b'.repeat(32) }), {}), { error: code }, reason);
+  }
+  assert.strictEqual(m.st.routes.size, 0, 'no route row for a refusal without a task id');
+  // a task layer that signals the same refusals by throwing a coded error is answered the same way
   for (const code of ['not_found', 'denied', 'unsupported_route', 'conflict', 'invalid_params']) {
     m.st.startImpl = async () => { throw Object.assign(new Error('refused'), { code }); };
     assert.deepStrictEqual(await m.serve.sendMessage(send({ messageId: 'b'.repeat(32) }), {}), { error: code }, code);
@@ -442,20 +473,26 @@ test('case 129: pre-admission failures are RPC errors with zero task rows', asyn
 });
 
 test('case 129: after admission, busy or exhausted share or budget is a durable rejected Task with reason busy or quota', async () => {
-  // the task layer admits and records a rejected row
-  for (const reason of ['busy', 'quota']) {
+  // the task layer admits and records a rejected row (its own tk_ id, reason busy or queue_full); the wire carries our id and 'busy'
+  // (quota and budget, which a later phase may return, are 'quota')
+  for (const [reason, wireReason] of [['busy', 'busy'], ['queue_full', 'busy'], ['quota', 'quota'], ['budget', 'quota']]) {
     const m = make();
-    m.st.startImpl = async () => { m.st.tasks.set('rj', { state: 'rejected', reason }); return { taskId: 'rj', state: 'rejected', reason }; };
+    const local = 'tk_' + crypto.randomBytes(12).toString('hex');
+    m.st.startImpl = async () => { m.st.tasks.set(local, { state: 'rejected', reason }); return { taskId: local, state: 'rejected', reason }; };
     const r = await m.serve.sendMessage(send(), { generation: 2 });
     assert.strictEqual(r.error, undefined);
-    assert.strictEqual(r.result.task.id, 'rj');
+    const wid = r.result.task.id;
+    assert.match(wid, /^[0-9a-f]{32}$/);
+    assert.notStrictEqual(wid, local);
     assert.strictEqual(r.result.task.status.state, 'TASK_STATE_REJECTED');
-    assert.deepStrictEqual(r.result.task.metadata, { reason });
-    assert.strictEqual(m.st.routes.get('rj').direction, 'serving');
-    const g = await m.serve.getTask(GET('rj', 'bob'));
+    assert.deepStrictEqual(r.result.task.metadata, { reason: wireReason });
+    assert.strictEqual(m.st.routes.get(wid).direction, 'serving');
+    assert.strictEqual(m.st.localOf(wid), local);
+    const g = await m.serve.getTask(GET(wid, 'bob'));
+    assert.strictEqual(g.result.id, wid);
     assert.strictEqual(g.result.status.state, 'TASK_STATE_REJECTED');
-    assert.strictEqual(g.result.metadata.reason, reason);
-    assert.deepStrictEqual(await m.serve.cancelTask(GET('rj', 'bob')), { error: 'wrong_state' });
+    assert.strictEqual(g.result.metadata.reason, wireReason);
+    assert.deepStrictEqual(await m.serve.cancelTask(GET(wid, 'bob')), { error: 'wrong_state' });
   }
   // the task layer signals the refusal by throwing: still a Task, not an error, and it can be read and not canceled
   for (const reason of ['busy', 'quota']) {
@@ -475,9 +512,10 @@ test('case 129: after admission, busy or exhausted share or budget is a durable 
     assert.deepStrictEqual(await m.serve.cancelTask(GET(task.id, 'bob')), { error: 'wrong_state' });
     assert.deepStrictEqual(m.st.cancels, [], 'the task layer is not asked to cancel a rejected task');
   }
-  // a reason from the task layer that is not a plain identifier is not put on the wire
+  // a reason from the task layer that is not one of the protocol's is not put on the wire (it shows as busy)
   const m = make();
-  m.st.startImpl = async () => ({ taskId: 'rx', state: 'rejected', reason: '<script>x</script>' });
+  m.st.startImpl = async () => ({ taskId: 'tk_' + 'e'.repeat(24), state: 'rejected', reason: '<script>x</script>' });
   const r = await m.serve.sendMessage(send(), {});
-  assert.deepStrictEqual(r.result.task.metadata, {});
+  assert.deepStrictEqual(r.result.task.metadata, { reason: 'busy' });
+  assert.ok(!JSON.stringify(r).includes('script'));
 });

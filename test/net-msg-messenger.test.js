@@ -1,6 +1,6 @@
 'use strict';
 // End to end tests of the message layer: two real messengers (createMessenger) over crossed in-memory streams.
-// A serves (listener), B calls (dialer). Package A (tasks), D (links), B (rules) and E (manager) are stand-ins.
+// A serves (listener), B calls (dialer). Package A (tasks) is the real module; D (links), B (rules) and E (manager) are stand-ins.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -11,6 +11,7 @@ const { EventEmitter } = require('events');
 
 const { createMessenger } = require('../lib/net/msg/index');
 const { createServe } = require('../lib/net/msg/serve');
+const { createTasks } = require('/tmp/lathe-netm/lib/net/tasks');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitUntil(fn, ms = 4000) {
@@ -48,7 +49,47 @@ function crossedPair(linkId, exporter) {
 
 const AGENT = 'helper-agent';
 
-function makeSide(label, linkId, { shared, linkState = 'active' } = {}) {
+// package A: the REAL task module (lib/net/tasks.js) over its own temp data dir. Only what it is handed is stubbed: the net turn
+// (startNetTurn: the test decides when it emits text and when it ends), the budget (always allows), the link layer and the agent hooks.
+// A's own task ids (tk_...) stay inside this side; the wire id is the one the serving messenger issues.
+function realTasks(t, { dataDir, links }) {
+  const turns = [];        // one per net turn started: { req, localId, turnId, delta(text), finish(text, ok) }
+  const followCalls = [];  // deliverFollowUp(agent, turnId, localId, text, linkName)
+  const aborted = [];
+  const gate = { current: null };   // an optional promise the turn's admission waits for
+  const tasks = createTasks({
+    dataDir,
+    deps: {
+      isOn: () => true,
+      getLink: (id) => links.getLink(id),
+      shareFor: (id, a) => links.shareFor(id, a),
+      limitsFor: () => ({}),
+      routeOf: async () => 'gateway',
+      modelOf: async () => 'stub-model',
+      budget: { reserve: () => ({ ok: true, handle: { h: 1 } }), settle: () => {}, estimate: () => ({ estTokens: 1000, estCost: 0, paid: false }) },
+      isBusy: () => false,
+      personWaiting: () => false,
+      startNetTurn: (req) => {
+        const turn = { req, localId: req.net.taskId, turnId: 'turn-' + (turns.length + 1), handlers: [] };
+        const ok = { ok: true, turnId: turn.turnId };
+        const admitted = gate.current ? gate.current.then(() => ok) : Promise.resolve(ok);
+        let end; const done = new Promise((r) => { end = r; });
+        turn.delta = (text) => { for (const fn of turn.handlers) fn(text); };
+        turn.finish = (text, okFlag = true) => end({ ok: okFlag, text });
+        turns.push(turn);
+        return { admitted, done, onDelta: (fn) => { turn.handlers.push(fn); } };
+      },
+      deliverFollowUp: (agent, turnId, localId, text, linkName) => { followCalls.push({ agent, turnId, localId, text, linkName }); return { ok: true }; },
+      abortTask: (agent, turnId) => { aborted.push({ agent, turnId }); },
+    },
+  });
+  t.after(() => tasks.close());
+  Object.assign(tasks, { turns, followCalls, aborted, gate });
+  Object.defineProperty(tasks, 'startCalls', { get: () => turns.map((x) => x.req) });
+  return tasks;
+}
+
+function makeSide(t, label, linkId, { shared, linkState = 'active' } = {}) {
   const dataDir = fs.mkdtempSync(os.tmpdir() + '/mmnet-msgr-');
   const manager = new EventEmitter();
   const linkRow = { id: linkId, kind: 'install', role: label === 'A' ? 'listener' : 'dialer', name: 'neighbour-' + label, userId: 'owner', state: linkState };
@@ -65,32 +106,7 @@ function makeSide(label, linkId, { shared, linkState = 'active' } = {}) {
     normalizeNet: (net) => ({ ok: true, net }),
     checkShare: () => ({ ok: true }),
   };
-  // package A stand-in
-  const tasks = new EventEmitter();
-  tasks.startCalls = [];
-  tasks.updateCalls = [];
-  tasks.store = new Map();
-  tasks.gate = null;                       // optional promise start() waits for
-  tasks.isOn = () => true;
-  tasks.start = async (req) => {
-    tasks.startCalls.push(req);
-    if (tasks.gate) await tasks.gate;
-    const taskId = crypto.randomBytes(16).toString('hex');
-    tasks.store.set(taskId, { taskId, state: 'working', result: null, net: req.net });
-    return { taskId, state: 'working' };
-  };
-  tasks.get = (taskId) => {
-    const t = tasks.store.get(taskId);
-    return t ? { state: t.state, result: t.result } : null;
-  };
-  tasks.cancel = (taskId) => { const t = tasks.store.get(taskId); return t ? { state: 'canceled' } : null; };
-  tasks.followUp = () => ({ ok: true });
-  tasks.finish = (taskId, text) => {
-    const t = tasks.store.get(taskId);
-    t.state = 'completed'; t.result = { text };
-    tasks.emit('result', { taskId, state: 'completed', result: { text } });
-    tasks.emit('state', { taskId, state: 'completed' });
-  };
+  const tasks = realTasks(t, { dataDir, links });
   const delivered = [];
   const deliver = async (arg) => { delivered.push(arg); };
   const msg = createMessenger({
@@ -111,8 +127,8 @@ function makeSide(label, linkId, { shared, linkState = 'active' } = {}) {
 async function setup(t, { sharedA = false } = {}) {
   const linkId = 'link-' + crypto.randomBytes(6).toString('hex');
   const exporter = crypto.randomBytes(32);
-  const A = makeSide('A', linkId, { shared: sharedA });
-  const B = makeSide('B', linkId, { shared: false });
+  const A = makeSide(t, 'A', linkId, { shared: sharedA });
+  const B = makeSide(t, 'B', linkId, { shared: false });
   A.msg.start(); B.msg.start();
   A.msg.activate({ linkId }); B.msg.activate({ linkId });
   t.after(() => { try { A.msg.stop(); } catch (_) { /* ignore */ } try { B.msg.stop(); } catch (_) { /* ignore */ } });
@@ -160,15 +176,18 @@ test('case 50, 60: a shared answer-only agent: one start, live delta, one termin
   assert.strictEqual(A.tasks.startCalls[0].net.caller, 'sam');
   assert.strictEqual(A.tasks.startCalls[0].net.level, 'answer');
   assert.strictEqual(sent.state, 'working');
-  const taskId = sent.taskId;
+  const taskId = sent.taskId;   // the wire id, issued by the serving messenger
   assert.match(taskId, /^[0-9a-f]{32}$/);
+  const turn = A.tasks.turns[0];
+  assert.match(turn.localId, /^tk_[0-9a-f]{24}$/, 'package A keeps its own id');
+  assert.notStrictEqual(turn.localId, taskId);
 
-  A.tasks.emit('state', { taskId, state: 'working', substate: 'thinking' });
-  A.tasks.emit('delta', { taskId, text: 'partial words' });
+  A.tasks.emit('state', { taskId: turn.localId, state: 'working', substate: 'thinking' });   // A's id; the messenger maps it to the wire id
+  turn.delta('partial words');
   await waitUntil(() => B.updates.some((u) => u.delta === 'partial words'));
   assert.strictEqual(B.delivered.length, 0, 'no delivery before a terminal state');
 
-  A.tasks.finish(taskId, 'the final answer');
+  turn.finish('the final answer');
   await waitUntil(() => B.delivered.length >= 1);
   await sleep(100);
   assert.strictEqual(B.delivered.length, 1);
@@ -186,12 +205,12 @@ test('case 20, 21, 58: cut and restore while the request is unanswered: one star
   const ctx = await setup(t, { sharedA: true });
   const { A, B, linkId } = ctx;
   let release;
-  A.tasks.gate = new Promise((r) => { release = r; });   // A has the request but has not answered yet
+  A.tasks.gate.current = new Promise((r) => { release = r; });   // A has the request but has not admitted the turn (so not answered) yet
   const first = ctx.connect();
   await ready(ctx);
   const sendP = B.msg.send({ linkId, slug: AGENT, text: 'long job', caller: 'sam', destination: { agent: 'owner-agent' } });
   sendP.catch(() => {});
-  await waitUntil(() => A.tasks.startCalls.length === 1);
+  await waitUntil(() => A.tasks.startCalls.length === 1);   // the real task layer asked for its one net turn
   // cut both ends
   first.connA.close('test_cut'); first.connB.close('test_cut');
   await waitUntil(() => lastPhase(A) !== 'ready' && lastPhase(B) !== 'ready');
@@ -200,10 +219,9 @@ test('case 20, 21, 58: cut and restore while the request is unanswered: one star
   ctx.connect();
   await waitUntil(() => B.phases.filter((p) => p === 'ready').length > readiesBefore && A.msg.status(linkId).phase === 'ready');
   release();
-  await waitUntil(() => A.tasks.store.size === 1);
-  const taskId = [...A.tasks.store.keys()][0];
+  await waitUntil(() => A.tasks.turns.length === 1 && A.tasks.get(A.tasks.turns[0].localId, A.tasks.turns[0].req.net));
   await sleep(100);
-  A.tasks.finish(taskId, 'done after the cut');
+  A.tasks.turns[0].finish('done after the cut');
   await waitUntil(() => B.delivered.length >= 1, 6000);
   await sleep(200);
   assert.strictEqual(A.tasks.startCalls.length, 1, 'the request ran exactly once');
@@ -212,7 +230,9 @@ test('case 20, 21, 58: cut and restore while the request is unanswered: one star
   const r = B.delivered[0].result;
   assert.strictEqual(r.state, 'completed');
   assert.strictEqual(r.text, 'done after the cut');
-  assert.strictEqual(r.taskId, taskId);
+  const taskId = r.taskId;   // the wire id the serving side issued, not A's own tk_ id
+  assert.match(taskId, /^[0-9a-f]{32}$/);
+  assert.notStrictEqual(taskId, A.tasks.turns[0].localId);
   assert.strictEqual(r.untrusted, true);
   assert.deepStrictEqual(B.delivered[0].destination, { agent: 'owner-agent' });
   assert.ok(taskId);
@@ -225,11 +245,11 @@ test('case 114: a narrowing mints a new generation: no update of the earlier tas
   await ready(ctx);
   const sent = await B.msg.send({ linkId, slug: AGENT, text: 'work', caller: 'sam', destination: { agent: 'owner-agent' } });
   const taskId = sent.taskId;
-  A.tasks.emit('state', { taskId, state: 'working' });
+  A.tasks.emit('state', { taskId: A.tasks.turns[0].localId, state: 'working' });
   await waitUntil(() => B.updates.some((u) => u.taskId === taskId && u.state === 'working'));
   A.msg.onLinkChanged(linkId);    // link still active, default narrowed
   const before = B.updates.length;
-  A.tasks.finish(taskId, 'late text');
+  A.tasks.turns[0].finish('late text');
   await sleep(400);
   assert.ok(!B.updates.slice(before).some((u) => u.taskId === taskId && u.state === 'completed'), 'no completed update after the generation moved');
   assert.strictEqual(B.delivered.length, 0, 'no result bytes pushed under the new generation');
@@ -244,7 +264,7 @@ test('case 114: a change known not to narrow ({narrowed:false}) keeps the genera
   const sent = await B.msg.send({ linkId, slug: AGENT, text: 'work', caller: 'sam', destination: { agent: 'owner-agent' } });
   const taskId = sent.taskId;
   A.msg.onLinkChanged(linkId, { narrowed: false });
-  A.tasks.finish(taskId, 'on time text');
+  A.tasks.turns[0].finish('on time text');
   await waitUntil(() => B.updates.some((u) => u.taskId === taskId && u.state === 'completed'));
   await waitUntil(() => B.delivered.length === 1);
   assert.strictEqual(B.delivered[0].result.text, 'on time text');
@@ -271,7 +291,7 @@ test('case 94: a delta longer than 4096 characters reaches the caller cut to at 
   ctx.connect();
   await ready(ctx);
   const sent = await B.msg.send({ linkId, slug: AGENT, text: 'big', caller: 'sam', destination: { agent: 'owner-agent' } });
-  A.tasks.emit('delta', { taskId: sent.taskId, text: 'x'.repeat(6000) });
+  A.tasks.turns[0].delta('x'.repeat(6000));
   const u = await waitUntil(() => B.updates.find((x) => typeof x.delta === 'string' && x.delta.length > 0));
   assert.ok(u.delta.length <= 4096, 'delta length ' + u.delta.length);
   assert.strictEqual(u.delta.length, 4096);

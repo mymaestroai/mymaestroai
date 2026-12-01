@@ -4,6 +4,7 @@ const assert = require('node:assert');
 const rules = require('../lib/net/rules');
 const { createServe } = require('../lib/net/msg/serve');
 const rpc = require('../lib/net/msg/rpc');
+const crypto = require('crypto');
 
 const LINK = 'link-one';
 const MID = 'a'.repeat(32);
@@ -16,30 +17,37 @@ function make(opts = {}) {
     level: 'answer',
     tasks: new Map(), routes: new Map(), canceled: [], started: [], seq: 0,
   };
+  st.localOf = (wireId) => (st.routes.get(wireId) || {}).local_id;
   const shares = {
     getLink: (id) => (id === LINK ? st.link : null),
     shareFor: (id, a) => (st.shared.has(a) && st.link.state === 'active' ? { agent: a, level: st.level, id: 'sh1' } : null),
     sharesOf: () => ({ agents: [...st.shared].map((agent) => ({ agent })) }),
   };
   const fakeRules = Object.assign({}, rules, { notShareable: (a) => (st.notShareable.has(a.name) ? 'no' : '') });
+  // Package A stand-in, shaped like lib/net/tasks.js: its own ids are 'tk_' + 24 hex; start never throws for a refusal
+  // (it returns { state:'rejected', reason } without a taskId); get/cancel/followUp take A's id and the net (link + caller).
+  const mine = (id, net) => { const t = st.tasks.get(id); return t && net && t.caller === net.caller && t.link === net.linkId ? t : null; };
   const tasks = {
     async start(o) {
       st.started.push(o);
-      const taskId = 't' + (++st.seq);
-      st.tasks.set(taskId, { state: 'working', caller: o.net.caller });
+      const taskId = 'tk_' + crypto.randomBytes(12).toString('hex');
+      st.tasks.set(taskId, { state: 'working', caller: o.net.caller, link: o.net.linkId, contextId: o.net.contextId || null });
       return { taskId, state: 'working' };
     },
-    get: (id) => st.tasks.get(id) || null,
-    cancel(id) {
-      const t = st.tasks.get(id);
-      if (!t) return { error: 'not_found' };
-      if (t.state === 'completed') return { error: 'wrong_state', state: 'completed' };
-      st.canceled.push(id); t.state = 'canceled'; return t;
+    get(id, net) {
+      const t = mine(id, net);
+      return t ? { taskId: id, state: t.state, substate: null, reason: t.state === 'canceled' ? 'canceled' : null, contextId: t.contextId, result: t.result || null, usage: null, createdAt: 1, updatedAt: 1 } : null;
     },
-    followUp: () => ({ ok: true }),
+    cancel(id, net) {
+      const t = mine(id, net);
+      if (!t) return { error: 'not_found' };
+      if (t.state === 'completed' || t.state === 'failed' || t.state === 'canceled' || t.state === 'rejected') return { error: 'finished' };
+      st.canceled.push(id); t.state = 'canceled'; return { ok: true, state: 'canceled' };
+    },
+    followUp: (id, text, net) => (mine(id, net) ? { ok: true } : { error: 'not_found' }),
   };
   const ctxs = new Set();
-  const journal = { putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null }), getRoute: (id) => st.routes.get(id) || null, putContext: (l, c, x) => ctxs.add(`${l}|${c}|${x}`), hasContext: (l, c, x) => ctxs.has(`${l}|${c}|${x}`) };
+  const journal = { putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, local_id: r.localId || null, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null }), getRoute: (id) => st.routes.get(id) || null, putContext: (l, c, x) => ctxs.add(`${l}|${c}|${x}`), hasContext: (l, c, x) => ctxs.has(`${l}|${c}|${x}`) };
   const getAgent = (name) => ({ name, displayName: name.toUpperCase(), blurb: 'about ' + name, model: 'secret', owner: 'x', folders: ['/x'] });
   const serve = createServe({ linkId: LINK, kind: 'install', shares, rules: fakeRules, tasks, journal, getAgent, bootId: 'boot1' });
   return { st, serve };
@@ -107,6 +115,10 @@ test('SendMessage: text and data parts become one text; context issued; route st
   assert.strictEqual(r.result.task.status.state, 'TASK_STATE_WORKING');
   assert.match(r.result.task.contextId, /^[0-9a-f]{32}$/);
   assert.strictEqual(st.routes.get(r.result.task.id).direction, 'serving');
+  assert.match(r.result.task.id, /^[0-9a-f]{32}$/, 'the wire id is 32 hex');
+  const local = st.routes.get(r.result.task.id).local_id;
+  assert.match(local, /^tk_[0-9a-f]{24}$/, 'the task layer\'s own id is kept in the route only');
+  assert.ok(st.tasks.has(local));
   // the same caller may reuse the context it was issued
   const again = await serve.sendMessage(send({ messageId: 'b'.repeat(32), contextId: r.result.task.contextId }), { generation: 3 });
   assert.strictEqual(again.result.task.contextId, r.result.task.contextId);
@@ -138,7 +150,8 @@ test('case 112: CancelTask from another caller -> not_found and the task is not 
   assert.deepStrictEqual(st.canceled, []);
   const mine = await serve.cancelTask({ id, metadata: { caller: 'bob' } });
   assert.strictEqual(mine.result.status.state, 'TASK_STATE_CANCELED');
-  st.tasks.get(id).state = 'completed';
+  assert.deepStrictEqual(st.canceled, [st.localOf(id)], 'the task layer is given its own id');
+  st.tasks.get(st.localOf(id)).state = 'completed';
   assert.deepStrictEqual(await serve.cancelTask({ id, metadata: { caller: 'bob' } }), { error: 'wrong_state' });
 });
 
