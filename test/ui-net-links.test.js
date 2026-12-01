@@ -130,7 +130,7 @@ test('stateWords and stateExplain: the six states, connected or not, and unknown
   assert.strictEqual(N.stateWords('pairing'), 'Waiting to be confirmed');
   assert.strictEqual(N.stateWords('active', true), 'Connected');
   assert.strictEqual(N.stateWords('active', false), 'Not connected');
-  assert.strictEqual(N.stateWords('active'), 'Not connected');
+  assert.strictEqual(N.stateWords('active'), 'Set up', 'connection not known: no claim either way');
   assert.strictEqual(N.stateWords('paused'), 'Paused');
   assert.strictEqual(N.stateWords('needs-confirm'), 'Needs your confirmation');
   assert.strictEqual(N.stateWords('flagged'), 'Stopped for safety');
@@ -629,4 +629,13 @@ test('add: "They match" belongs to the fingerprint it was said of: a new fingerp
   await t.timers.tick();
   assert.ok(!btnByText(t.host, 'Confirm'), 'the account check is gone');
   assert.ok(btnByText(t.host, 'They match') && t.host.textContent.includes('DDDD'), 'the new fingerprint is shown and asked about');
+});
+
+test('an active link whose connection is not known (connected null) never reads "Not connected": it reads "Set up", with no connection line', async () => {
+  assert.strictEqual(N.stateWords('active', null), 'Set up');
+  assert.ok(!/not connected/i.test(N.stateExplain('active', null)));
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ connected: null, connectedSince: null })] } } });
+  await t.mount(); await flush();
+  const row = all(t.host, '.nl-row')[0].textContent;
+  assert.ok(row.includes('Set up') && !/not connected|connected since|last connected/i.test(row), row);
 });
