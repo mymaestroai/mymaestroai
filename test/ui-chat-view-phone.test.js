@@ -30,13 +30,13 @@ function mkEl(box) {
 // ── history load and Load earlier ──
 test('openChat fetches the history of the stored view with chatViewHistoryUrl and remembers next; the reread keeps to the view', () => {
   const oc = cut('async function openChat(name)', 'function attachStreamBubble(');
-  assert.match(oc, /api\(chatViewHistoryUrl\(name, \{ view: viewNow\(\) \}\)\)/);
+  assert.match(oc, /api\(chatViewHistoryUrl\(name, \{ view: viewNow\(\), simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)\)/);
   assert.match(oc, /loadedNext = d && d\.next != null \? d\.next : null;/);
   assert.match(oc, /chatHistory = loadedHist; chatNext = loadedNext;/);
   assert.doesNotMatch(oc, /api\(`\/api\/history\//, 'no bare history call any more');
   assert.match(oc, /openSeq !== chatOpenSeq\) return;/, 'a late answer of an older load is dropped');
   const rr = cut('async function rereadHistory(', 'function reasoningEnd(');
-  assert.match(rr, /chatViewHistoryUrl\(agent, \{ view: viewNow\(\), limit: 50 \}\)/);
+  assert.match(rr, /chatViewHistoryUrl\(agent, \{ view: viewNow\(\), limit: 50, simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);
   assert.match(rr, /chatHistory = older\.length \? chatViewMergeRuns\(chatViewMergeOlder\(older, hist\)\) : hist;[\s\S]*histGen\+\+;\s*return true;/);
   // the re-attach read-back keeps the bare form
   assert.match(cut('async function reattachCheck(', 'const ui = ra.text'), /api\(`\/api\/history\/\$\{encodeURIComponent\(ra\.agent\)\}`/);
@@ -329,7 +329,7 @@ test('busy card: removed at turn_end, in the all view, when the chat closes; the
   assert.match(te, /delete turnOrigins\[ev\.agent\]/);
   assert.match(te, /paintStatus\(\);/);
   assert.match(cut('function paintChatStatus()', '// ── "Notify me when done"'), /setSendMode\(own\);\s*paintBusyCard\(\);/);
-  assert.match(cut('function onTurnStart(ev) {', 'function onTurnDelta('), /noteTurnOrigin\(ev\.agent, ev\.turnId, ev\.origin, ev\.startedAt\);/);
+  assert.match(cut('function onTurnStart(ev) {', 'function onTurnDelta('), /noteTurnOrigin\(ev\.agent, ev\.turnId, ev\.origin, ev\.startedAt(, ev\.by)?\);/);   // changed: the hub's by mark is passed too
 });
 
 test('a hub-started turn this page never followed does not draw its reply into the main chat at turn_end', () => {
@@ -343,12 +343,12 @@ function turnEndHarness({ turnOrigins = {}, hubTurns = {}, streams = new Map(), 
   const calls = { reread: [], render: 0, bubbles: 0 };
   const hist = { cur: [{ ts: 1, role: 'user', content: 'hi' }] };   // what the re-read puts into chatHistory
   const scroll = { scrollHeight: 1000, scrollTop: 100, clientHeight: 300 };
-  const names = ['rrImpl', 'activeTurnEnd', 'openTurns', 'setLive', 'wkSettleAgent', 'notifyArmed', 'refreshCtx', 'pollStatusSoon', 'hubTurns', 'turnOrigins', 'chatViewIsHubOrigin', 'streams', 'recentOwn', 'reattaches', 'reasoningEnd', 'chatOpenFor', 'setReplyText', 'feedEnd', 'promptCardLine', 'autoFirstLine', 'setBubbleTime', 'msgTimeLine', 'scrollChat', 'finishReattach', 'reattachCheck', 'viewNow', 'forOwnerPending', 'addAssistantBubble', 'msgTimeLabel', 'markUnread', 'activity', 'ACTIVITY_MAX', 'saveJson', 'renderActivity', 'paintStatus', 'updateDots', 'renderHistory', 'setTimeout', '$', 'hist', 'repaintNotifyAgentSheet', 'turnSteps', 'chatViewStepsEndTurn', 'repaintAgentStatus'];
+  const names = ['rrImpl', 'activeTurnEnd', 'openTurns', 'setLive', 'wkSettleAgent', 'notifyArmed', 'refreshCtx', 'pollStatusSoon', 'hubTurns', 'turnOrigins', 'chatViewIsHubOrigin', 'streams', 'recentOwn', 'reattaches', 'reasoningEnd', 'chatOpenFor', 'setReplyText', 'feedEnd', 'promptCardLine', 'autoFirstLine', 'setBubbleTime', 'msgTimeLine', 'scrollChat', 'finishReattach', 'reattachCheck', 'viewNow', 'forOwnerPending', 'ownerMarked', 'addAssistantBubble', 'msgTimeLabel', 'markUnread', 'activity', 'ACTIVITY_MAX', 'saveJson', 'renderActivity', 'paintStatus', 'updateDots', 'renderHistory', 'setTimeout', '$', 'hist', 'repaintNotifyAgentSheet', 'turnSteps', 'chatViewStepsEndTurn', 'repaintAgentStatus'];
   const impl = {
     activeTurnEnd: () => !lastTurn, openTurns: {}, setLive: setLive || (() => {}), wkSettleAgent() {}, notifyArmed: {}, refreshCtx() {}, pollStatusSoon() {}, hubTurns, turnOrigins,
     chatViewIsHubOrigin: V.chatViewIsHubOrigin, streams, recentOwn: new Map(), reattaches, reasoningEnd() {}, chatOpenFor: () => open, setReplyText() {}, feedEnd() {},
     promptCardLine() {}, autoFirstLine() {}, setBubbleTime() {}, msgTimeLine() {}, scrollChat() {}, finishReattach() {}, reattachCheck() {}, viewNow: () => view,
-    forOwnerPending: {}, addAssistantBubble: () => { calls.bubbles++; return { el: {} }; }, msgTimeLabel() {}, markUnread() {}, activity: [], ACTIVITY_MAX: 50, saveJson() {},
+    forOwnerPending: {}, ownerMarked: new Set(), addAssistantBubble: () => { calls.bubbles++; return { el: {} }; }, msgTimeLabel() {}, markUnread() {}, activity: [], ACTIVITY_MAX: 50, saveJson() {},
     renderActivity() {}, paintStatus() {}, updateDots() {}, setTimeout() {},
     rrImpl: async (a) => { calls.reread.push(a); if (reread && changes) hist.cur = hist.cur.concat([{ ts: 2, role: 'assistant', content: 'owner reply' }]); return reread; },
     renderHistory: () => { calls.render++; scroll.scrollHeight = 1500; },

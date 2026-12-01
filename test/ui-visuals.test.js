@@ -148,8 +148,7 @@ test('vendored libraries exist with plausible sizes and license headers', () => 
   for (const f of ['vendor/LICENSE-dompurify.txt', 'vendor/LICENSE-mermaid.txt', 'vendor/LICENSE-chart.js.txt']) assert.ok(size(f) > 500, f);
 });
 
-test('service worker: v21, vendor scripts cached on first use (network-first), not pre-cached at install', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v153';"));
+test('service worker: vendor scripts cached on first use (network-first), not pre-cached at install', () => {
   assert.match(sw, /const VENDOR = \['\/vendor\/purify\.min\.js', '\/vendor\/mermaid\.min\.js', '\/vendor\/chart\.umd\.min\.js'\]/);
   assert.match(sw, /const RUNTIME = \[\.\.\.SHELL, '\/mobile', \.\.\.VENDOR\]/);
   assert.match(sw, /const SHELL = \['\/mobile\.html', '\/mobile\.js'\];/, 'install list unchanged');

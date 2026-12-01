@@ -17,10 +17,12 @@ test('run-tests.js points the Claude folder and npm folders at fresh folders und
   assert.match(src, /docker-for-tests\.sock/, 'DOCKER_HOST points at a socket that does not exist');
 });
 
-test('run-tests.js runs the suite with a private HOME, and only the three home-sensitive policy files with the real one', () => {
+test('run-tests.js runs the suite with a private HOME, and only the three home-sensitive policy files with a fresh ordinary home of their own', () => {
   assert.match(src, /const privateHome = path\.join\(sealRoot, 'home'\)/);
   assert.match(src, /\[run\.filter\(file => !homePolicy\.has\(file\)\), privateHome\]/, 'the main batch gets the private HOME');
-  assert.match(src, /\[run\.filter\(file => homePolicy\.has\(file\)\), env\.HOME \|\| os\.homedir\(\)\]/, 'the policy batch gets the real HOME');
+  assert.match(src, /\[run\.filter\(file => homePolicy\.has\(file\)\), policyHome \|\| env\.HOME \|\| os\.homedir\(\)\]/, 'the policy batch gets its fresh home (else the HOME the run was given)');
+  assert.match(src, /policyHome = fs\.mkdtempSync\(path\.join\(real, '\.mm-tests-home-'\)\)/, 'a fresh folder inside the operator\'s home folder, never that folder itself');
+  assert.match(src, /if \(policyHome\) \{ try \{ fs\.rmSync\(policyHome/, 'removed after the run');
   const list = src.match(/const homePolicy = new Set\(\[([^\]]*)\]\)/);
   assert.ok(list, 'the policy files are listed');
   assert.deepStrictEqual([...list[1].matchAll(/'([^']+)'/g)].map(m => m[1]),

@@ -283,6 +283,7 @@ function page({ agents = [A('aide', 'Aide'), A('researcher', 'Researcher'), A('r
     AGENTS: agents, chats: {}, dialogGuard: guard, dialogIsModal: ui.dialogIsModal, capName: (x) => x[0].toUpperCase() + x.slice(1),
     dialogRequestClose: (el, how) => guard.requestClose(el, how || 'close'),
     startSoloChat: (name) => { opened.push(name); return 'chat-2'; }, setTimeout, console: { log() {}, error() {} },
+    rsnSetText: (b, st) => { b.textContent = st.text; }, rsnNewestSync() {}, rsnGoEnd(b) { b.scrollTop = b.scrollHeight; },   // the follow helpers (test/ui-reasoning-follow.test.js runs the real ones)
     reasonState: new Map([['msg-1', { text: 'thinking', live: false, v: 1 }]]), rsnWords: () => 1, rsnShown: (st) => st.text,
     simpleStyleLabel: () => null, toggleWorkersMenu: (on) => { workersClosed.push(on); workers.hidden = true; },
     live: {}, bg: {}, AgentDot: require('../lib/ui-agent-dot'),   // stand-ins for the sidebar's state (agentLiveState's answer, bgCountOf); AgentDot is the real helper
@@ -291,7 +292,8 @@ function page({ agents = [A('aide', 'Aide'), A('researcher', 'Researcher'), A('r
     requestAnimationFrame: (f) => { c.frames.push(f); return c.frames.length; }, flush: () => { const f = c.frames.splice(0); f.forEach(x => x()); },
     ownerView: () => 'mine', agentOwnerCache: new Map(), CYBER_MODELS: new Set(['x']), applyStatusSnapshot() {}, renderAgents() {},
   };
-  vm.runInNewContext('let qsList = [], qsSel = 0, qsLastQ = null, qsWaiting = new Set(); const QS_MAC = true; let simpleLookOff = null, simpleThemeSaving = false; let rsnFullFor = null, rsnFullReturn = null, toolsFullFor = null, toolsFullReturn = null;\n'
+  vm.runInNewContext('let qsList = [], qsSel = 0, qsLastQ = null, qsWaiting = new Set(); const QS_MAC = true; let simpleLookOff = null, simpleThemeSaving = false; let rsnFullFor = null, rsnFullReturn = null, toolsFullFor = null, toolsFullReturn = null;\n' +
+    'function narratePaintAt() {} function narratePaint() {} function narrateFeed() {}   // Narrate: not under test here\n'
     + ['qsRecentStore', 'qsRecent', 'qsNoteOpened', 'qsRecentKeys', 'qsForgetRecents', 'qsScore', 'qsRank', 'qsUnread', 'qsBlocked', 'closeQuickSwitcher',
       'openQuickSwitcher', 'renderQuickSwitcher', 'qsPaintSel', 'qsKey', 'qsOpen', 'qsShortcut',
       'simpleCloseSettings', 'openSimpleSettings', 'openReasoningFull', 'paintReasoningFull', 'closeReasoningFull', 'openToolsFull', 'closeToolsFull', 'loadAgents'].map(fn).join('')

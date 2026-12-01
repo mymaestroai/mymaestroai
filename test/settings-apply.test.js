@@ -113,12 +113,19 @@ test('check(): a normal value is accepted and cleaned exactly as the route\'s cl
     return viaCheck.value;
   };
   assert.equal(same('OPT-0384', 'researchReminderDays', '30'), 30);             // "30" -> 30
+  assert.equal(same('OPT-1104', 'autoContinueLimit', '10'), 10);                 // "10" -> 10
+  assert.equal(same('OPT-1104', 'autoContinueLimit', 0), 0);                     // 0 = off
   assert.equal(same('OPT-0382', 'showReasoning', 'whatever'), true);             // on unless false
   assert.equal(same('OPT-0287', 'sidebarTeams', false), false);
   // refused the way the route refuses it
   const r = apply.check({ record: rec('OPT-0384'), value: 999, user: admin, isAdmin: true });
   assert.equal(r.ok, false);
   assert.equal(r.error, 'researchReminderDays must be a whole number of days from 0 to 365');
+  for (const bad of [51, -1, 'abc', 2.5, '']) {
+    const x = apply.check({ record: rec('OPT-1104'), value: bad, user: admin, isAdmin: true });
+    assert.equal(x.ok, false, String(bad));
+    assert.equal(x.error, 'autoContinueLimit must be a whole number from 0 to 50');
+  }
   // one of the six one-value routes' values: the same limits as POST /api/max_context_messages
   assert.equal(apply.check({ record: rec('OPT-0381'), value: '45', user: admin, isAdmin: true }).value, 45);
   assert.equal(apply.check({ record: rec('OPT-0381'), value: 3, user: admin, isAdmin: true }).error, 'value must be between 5 and 200');

@@ -1,5 +1,5 @@
 {
-  "version": "01fcc97093b51e2fd6ff6d428188b4da04a3a40c",
+  "version": "ec079ccd9483c0233985b8319b7c4a6554e2263e",
   "records": [
     {
       "id": "OPT-0001",
@@ -458,7 +458,7 @@
       "labels": [
         "Effective (table column)"
       ],
-      "what": "Shows, for each kind of action, what will really happen for this agent (allowed, ask first or refused) and where that came from: its role, the family default, a grant for its owner, or a choice made on this agent.",
+      "what": "Shows, for each kind of action, what will really happen for this agent (allowed, ask first or refused) and where that came from: its role, the rule for all agents like it, a grant for its owner, or a choice made on this agent.",
       "when": "Look at it when an agent was refused something or you wonder what it is allowed to do. To change a line, use the matching setting above it.",
       "risk": "None. It only shows information.",
       "def": "Nothing to set; it always shows the current result.",
@@ -1618,8 +1618,8 @@
       ],
       "what": "Runs this agent's commands and file work inside a closed box that holds only its own folders, so it cannot see your Maestro's data, keys or other agents. Without the box it works directly on your computer.",
       "when": "Keep the box on for agents you share or do not fully trust. Turn it off only for an agent that must work directly on your computer.",
-      "risk": "Turning the box off lets the agent run commands on your computer, so a mistake could damage your files. The box needs Docker and its image; without them a boxed agent gets no command line at all.",
-      "def": "Default: follow the family default (in a box for members' agents, no box for the owner's). We recommend a box for anyone you do not fully trust.",
+      "risk": "Turning the box off lets the agent run commands on your computer, so a mistake could damage your files. If boxes can't run on this computer, an agent in a box can't run any commands at all.",
+      "def": "Default: in a box for agents that belong to members, no box for the owner's own agents. We recommend a box for anyone you do not fully trust.",
       "restart": false,
       "danger": "dangerous",
       "who": "admin",
@@ -11505,7 +11505,7 @@
       "labels": [
         "Wait for an answer"
       ],
-      "what": "When an agent asks whether to do deep research and you do not answer, this is how long it waits. After that it starts a quick run on its own and says so in its report.",
+      "what": "When an agent asks whether to do deep research and you do not answer, this is how long it waits. After that a quick run starts by itself, and its report says so. When today's research limit is already used up, the card says beforehand that nothing will start.",
       "when": "Choose Don't wait to have quick research start at once with no question. Choose a longer wait if you often answer late.",
       "risk": "A short wait means more quick runs start without your yes, and they cost plan use or money. They count toward the daily limits.",
       "def": "Default: 2 minutes. We recommend leaving it.",
@@ -12864,7 +12864,7 @@
       ],
       "what": "Decides whether agents that belong to family members or staff run in a closed box. In the box they can reach only their own folders, not your Maestro's data or keys.",
       "when": "Leave it on. Turn it off only if you fully trust the members and need their agents to work directly on this computer.",
-      "risk": "Turning it off lets members' agents run commands on your computer, so a mistake could damage your files. The box needs Docker; without it a boxed agent gets no command line at all.",
+      "risk": "Turning it off lets members' agents run commands on your computer, so a mistake could damage your files. If boxes can't run on this computer, an agent in a box can't run any commands at all.",
       "def": "Default: in a box. We recommend leaving it in a box.",
       "restart": false,
       "danger": "dangerous",
@@ -13223,7 +13223,7 @@
       "labels": [
         "Read outside its folders"
       ],
-      "what": "Sets the family default for whether members' agents may read files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
+      "what": "Sets, for all members' agents, whether they may read files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
       "when": "Allow it only if members' agents must look at shared files on this computer.",
       "risk": "Allowing it lets members' agents read files that may be private. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
       "def": "Default: refused. We recommend leaving it refused.",
@@ -13259,7 +13259,7 @@
       "labels": [
         "Write outside its folders"
       ],
-      "what": "Sets the family default for whether members' agents may create or change files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
+      "what": "Sets, for all members' agents, whether they may create or change files outside their own folders: refused, ask you first, or allowed. An owner can still change one member or one agent.",
       "when": "Leave it refused. Allow it only for a member who needs an agent to change files on a shared part of this computer.",
       "risk": "Allowing it lets members' agents change or overwrite files elsewhere. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
       "def": "Default: refused. We recommend leaving it refused.",
@@ -13295,7 +13295,7 @@
       "labels": [
         "Send off this machine"
       ],
-      "what": "Sets the family default for whether members' agents may send things off this computer, such as emails and messages: refused, ask you first, or allowed. An owner can still change one member or one agent.",
+      "what": "Sets, for all members' agents, whether they may send things off this computer, such as emails and messages: refused, ask you first, or allowed. An owner can still change one member or one agent.",
       "when": "Leave it refused unless a member needs their agent to send on its own. Use ask to approve each one.",
       "risk": "Allowing it lets members' agents send things you cannot take back. \"Ask\" only pauses if \"Ask me before risky actions\" is on; with that off, \"ask\" is treated as allow.",
       "def": "Default: refused. We recommend leaving it refused.",
@@ -31258,6 +31258,360 @@
         }
       ],
       "facts": "No DEFAULT_CAPS entry for local, so DEFAULT_CAPS.default (2) applies lib/provider-pacing.js:19-21; 1..32 (resolveCaps); the provider of a local/... model is local (temporal-workers providerOf)."
+    },
+    {
+      "id": "OPT-1100",
+      "kind": "setting",
+      "name": "Local picture model",
+      "labels": [
+        "imageLocalCommand"
+      ],
+      "what": "A program on this computer that edits pictures. When it is set, your agents can edit a photo with it: the picture never leaves this computer and nothing is paid per picture. Empty means no local picture model.",
+      "when": "Set it after installing a picture-editing program on this computer. It must take a picture, an instruction and an output file, and print the output file's path when it is done. When an agent asks for a seed, Your Maestro passes --seed N to the program, and it reads a \"seed N\" line from the program's error output to tell the agent which seed was used. A stop or restart of Your Maestro stops a picture program that is running.",
+      "risk": "Your Maestro runs this program for every local picture, so only enter a program you installed and trust. A wrong path makes local pictures fail with a plain message.",
+      "def": "Default: empty (off). We recommend leaving it empty unless you installed such a program.",
+      "restart": false,
+      "danger": "dangerous",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "local picture",
+        "local image",
+        "edit photo",
+        "image edit",
+        "picture model",
+        "on this computer",
+        "program",
+        "command",
+        "offline"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageLocalCommand",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageLocalCommand"
+        }
+      ],
+      "facts": "an absolute path or empty (off); never run or looked up when saved, checked when a picture is made; owner-only on the screen, an agent never sets it (lib/settings-tool.js classOf: lead screen); read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1101",
+      "kind": "setting",
+      "name": "Local picture time limit",
+      "labels": [
+        "imageLocalTimeoutSec"
+      ],
+      "what": "How long one local picture may take before it is stopped.",
+      "when": "Raise it if the first picture after a pause fails because the model takes long to load.",
+      "risk": "Too short stops pictures that would have finished; too long keeps others waiting behind a stuck one.",
+      "def": "Default: 300 seconds (5 minutes).",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "local picture",
+        "timeout",
+        "time limit",
+        "seconds",
+        "slow",
+        "model loading",
+        "image edit"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageLocalTimeoutSec",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageLocalTimeoutSec"
+        }
+      ],
+      "facts": "default 300, whole seconds 30 to 3600 (lib/settings-apply.js NUMBER_KEYS); read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1102",
+      "kind": "setting",
+      "name": "Local picture model for members",
+      "labels": [
+        "imageLocalMembers"
+      ],
+      "what": "Lets the agents of other people on this Maestro (members) use the picture model on this computer.",
+      "when": "Turn it on if members should edit photos without paid services.",
+      "risk": "Members' pictures then wait in the same line as yours; one picture is made at a time.",
+      "def": "Default: off.",
+      "restart": false,
+      "danger": "dangerous",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "local picture",
+        "members",
+        "share",
+        "image edit",
+        "photo",
+        "on this computer",
+        "access"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageLocalMembers",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageLocalMembers"
+        }
+      ],
+      "facts": "off unless true; owner-only on the screen, an agent never sets it (access); read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1103",
+      "kind": "setting",
+      "name": "Picture service for editing a photo",
+      "labels": [
+        "imageEditProvider"
+      ],
+      "what": "Which service edits a photo when an agent does not choose one: the same as Picture service, Google, OpenAI, or the picture model on this computer.",
+      "when": "Choose the picture model on this computer to keep photos on this computer by default.",
+      "risk": "If the chosen service is not set up, editing fails with a plain message.",
+      "def": "Default: the same as Picture service.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "edit photo",
+        "image edit",
+        "picture",
+        "photo",
+        "google",
+        "openai",
+        "local",
+        "on this computer"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > More",
+      "storedAs": "settings.imageEditProvider",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-p5c-imageEditProvider"
+        }
+      ],
+      "facts": "google, openai or local; unset means the Picture service setting (OPT-0961); an agent's own choice wins; read per picture, no restart; lib/image-gen.js (provider local)."
+    },
+    {
+      "id": "OPT-1104",
+      "kind": "setting",
+      "name": "Automatic continuations at the step limit",
+      "labels": [
+        "Automatic continuations at the step limit"
+      ],
+      "what": "One reply of an agent may take up to 200 tool steps. When a reply reaches that limit before its work is done, your Maestro carries on with the same work by itself in a new reply. This is how many times in a row that may happen for one piece of work.",
+      "when": "Raise it for long jobs you want finished without pressing Continue. Lower it to keep a closer watch on long jobs. Choose 0 to be asked every time.",
+      "risk": "A higher number lets a stuck agent spend more of the plan before it stops. At 0 a long job stops at 200 steps and waits for someone to press Continue.",
+      "def": "Default: 10 (up to about 2,200 steps for one piece of work). 0 turns it off.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "step limit",
+        "steps",
+        "200 steps",
+        "continue",
+        "carry on",
+        "keep going",
+        "automatic continuation",
+        "auto continue",
+        "long job",
+        "stops"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections",
+      "storedAs": "settings.autoContinueLimit",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "label": "Automatic continuations at the step limit"
+        },
+        {
+          "surface": "desktop",
+          "selector": "#st-auto-continue"
+        }
+      ],
+      "facts": "default 10, whole number 0..50, 0 = off: lib/auto-continue.js; check lib/settings-apply.js; the screen saves at once through /api/settings (app.js saveAutoContinueLimit); read each time a reply stops at the limit, no restart."
+    },
+    {
+      "id": "OPT-1105",
+      "kind": "setting",
+      "name": "Proxies trusted for module pages",
+      "labels": [
+        "modules.trustedProxies"
+      ],
+      "what": "A list of addresses of reverse proxies you run in front of your Maestro. When a module's page arrives from one of them saying it was served over https, Maestro believes it and treats the page as secure.",
+      "when": "Change it only when your Maestro sits behind a reverse proxy that you run yourself and that adds the forwarded-protocol header. Leave it empty otherwise.",
+      "risk": "If you list an address that is not a proxy you control, someone could make an insecure connection look secure. If you leave out your real proxy, module pages behind it may be treated as not secure and refuse to open. It can only be changed in the settings file on this computer, not on the screen and not by Maestro.",
+      "def": "Default: none. We recommend leaving it empty unless you run a reverse proxy.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "proxy",
+        "reverse proxy",
+        "trusted proxy",
+        "https",
+        "forwarded",
+        "X-Forwarded-Proto",
+        "module page",
+        "secure"
+      ],
+      "scope": "install",
+      "home": "Settings > Upkeep > More > Protected settings",
+      "storedAs": "settings.modules.trustedProxies",
+      "anchors": [
+        {
+          "surface": "desktop",
+          "selector": "#st-ro-modules.trustedProxies"
+        }
+      ],
+      "facts": "lib/modules/ui.js secure(): x-forwarded-proto https is believed only from a peer in this list (flat key modules.trustedProxies or { modules: { trustedProxies } }); the bulk settings route drops it (lib/settings-apply DROPPED_KEYS) and the journal never restores it."
+    },
+    {
+      "id": "OPT-1106",
+      "kind": "setting",
+      "name": "Keep this agent to itself",
+      "labels": [
+        "Keep this agent to itself",
+        "Kept to itself",
+        "Isolated agent"
+      ],
+      "what": "This agent can use the internet (web search and web pages) and its own files, and nothing else: it cannot ask your other agents anything, cannot read or write the memory your agents share, cannot open the shared folder or other agents' files, and none of your other agents can ask it anything. It always runs in a box, and its box reaches the internet and your home network like every agent's box.",
+      "when": "For an experimental agent, for example one on a model that never refuses, that you want to keep away from your other agents and your files.",
+      "risk": "What it does on the internet still leaves this computer: its web searches, the web pages it opens, the pictures it asks for and anything its model's provider sees. The agent's session starts fresh at its next turn.",
+      "def": "Default: off.",
+      "restart": false,
+      "danger": "dangerous",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "isolate",
+        "isolated",
+        "keep apart",
+        "keep to itself",
+        "experimental",
+        "crazy",
+        "sandbox",
+        "no other agents",
+        "internet only",
+        "uncensored",
+        "never refuses",
+        "quarantine"
+      ],
+      "scope": "per-agent",
+      "home": "Agent card > Access",
+      "storedAs": "agents[].isolated",
+      "anchors": [],
+      "facts": "Stored agents[].isolated (true or absent) lib/agents.js updateAgentField; what it means is in lib/isolation.js. Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). Like the box (OPT-0053), a change rebuilds the agent's box, which ends its current session; the next turn starts fresh.",
+      "leadAgentAccess": true
+    },
+    {
+      "id": "OPT-1107",
+      "kind": "setting",
+      "name": "Models folder",
+      "labels": [
+        "Models folder"
+      ],
+      "what": "The folder on this computer where model files that Maestro downloads for you are kept (each model repository gets its own folder inside it). Files you remove are moved into a folder called removed that sits next to it.",
+      "when": "Change it when the default folder is on a disk without enough room for big model files.",
+      "risk": "Model files are large (often many gigabytes). Models already added keep pointing at their own files, so changing the folder does not move anything. It must be an absolute path.",
+      "def": "Default: a folder called models in the Maestro home folder. We recommend leaving it unless that disk is short of room.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "models folder",
+        "model files",
+        "download folder",
+        "gguf",
+        "where models are stored",
+        "disk space",
+        "local models"
+      ],
+      "scope": "install",
+      "home": "Settings > Models and money",
+      "storedAs": "local-models.json modelsFolder",
+      "anchors": [],
+      "facts": "default <hub home>/models lib/local-models.js defaultModelsFolder; set through POST /api/local-models/settings (update(): an absolute path, empty = the default); the lead's local_model fetch writes to <folder>/<owner>--<repo>/, files lists it, remove_file moves into the removed folder beside it (lib/model-files.js)."
+    },
+    {
+      "id": "OPT-1108",
+      "kind": "setting",
+      "name": "Days a removed model file is kept",
+      "labels": [
+        "Removed files kept (days)"
+      ],
+      "what": "How many days a model file that was removed is kept in the removed folder before Maestro deletes it for good. Until then it can be put back with Undo.",
+      "when": "Raise it if you want a longer safety net; lower it to free disk space sooner.",
+      "risk": "After the days are over the file is deleted and cannot be brought back. A whole number from 1 to 365.",
+      "def": "Default: 7 days. We recommend leaving it.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "screen",
+      "words": [
+        "removed",
+        "keep",
+        "days",
+        "delete model files",
+        "undo remove",
+        "model files",
+        "local models"
+      ],
+      "scope": "install",
+      "home": "Settings > Models and money",
+      "storedAs": "local-models.json removedKeepDays",
+      "anchors": [],
+      "facts": "default 7, a whole number 1..365 lib/local-models.js update(); an hourly timer deletes files older than this in the removed folder lib/model-files.js expire() (wired in server.js beside the memory-health timer)."
+    },
+    {
+      "id": "OPT-1109",
+      "kind": "setting",
+      "name": "Thinking effort (this model)",
+      "labels": [
+        "Thinking effort"
+      ],
+      "what": "How hard this local model thinks before it answers, used whenever a call does not name its own level (temporary workers and agents alike). An agent's own effort setting, or a level a worker is given, wins over it.",
+      "when": "Set it to Medium or Low for a model that spends its whole answer on thinking and returns nothing.",
+      "risk": "A lower level thinks less and can answer worse on hard questions. Extra high and Max are sent to the model as High.",
+      "def": "Default: blank, so the model's own default applies. We recommend leaving it blank unless the model thinks without ever answering.",
+      "restart": false,
+      "danger": "everyday",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "effort",
+        "thinking",
+        "reasoning",
+        "think less",
+        "empty answer",
+        "local model",
+        "workers"
+      ],
+      "scope": "install",
+      "home": "Settings > Models and money > More",
+      "storedAs": "models[].effort",
+      "anchors": [
+        {
+          "surface": "local-models",
+          "selector": "#f-effort"
+        }
+      ],
+      "facts": "stored lib/local-models.js validateModel (low, medium, high, xhigh, max; blank or default = none); read by effortFor and lib/effort.js forModel, sent as reasoning_effort (low..high) by lib/gateway-client.js applyEffort; precedence: a worker's own effort, the agent's effort, then this."
     }
   ]
 }

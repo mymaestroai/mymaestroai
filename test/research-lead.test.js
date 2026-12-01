@@ -180,7 +180,8 @@ test('parse failure: a retry with the error line succeeds', async () => {
   assert.strictEqual(res.counts.steps, 2);
   const calls = e.calls.filter((c) => /^Lead step/.test(c.label));
   assert.strictEqual(calls.length, 3);
-  assert.strictEqual(calls[1].task, `${calls[0].task}\n\nYour last answer was not valid action JSON: no JSON object found. Answer with the JSON object only.`);
+  // changed on purpose (research-unreadable): the retry is the repair prompt with its strict tail (prose: not cut off)
+  assert.strictEqual(calls[1].task, `${calls[0].task}\n\nYour last answer could not be read: no JSON object found. Answer again with ONE JSON object {"actions":[...]}, at most 3 actions, nothing before or after it. If you were writing the draft, send only its first one or two sections with write_draft (under 12,000 characters); add the rest with append_draft in the next steps.`);
   assert.strictEqual(res.ceiling, '');
 });
 
@@ -188,7 +189,8 @@ test('two parse failures end the run with "unreadable answer" and a document bui
   const e = env({ lead: [{ actions: [{ type: 'open', url: URL_A }, { type: 'read', parts: ['S1'], brief: 'b' }] }, ['garbage', '{"actions": [oops]}']] });
   const res = await L.runLead(e.opts());
   assert.strictEqual(res.ceiling, 'unreadable answer');
-  const ending = "This report stopped early: the lead's answers could not be read twice in a row.";
+  // changed on purpose (research-unreadable): without a salvage draft (the stand-in has no salvage reply) the line says the document holds only notes
+  const ending = "This report stopped early: the lead's answers could not be read twice in a row. The document holds only the readers' notes: no verdict, no claims table, no review.";
   assert.strictEqual(res.summary, ending);
   assert.ok(res.markdown.includes(`**${ending}**`) && !res.markdown.includes('at a ceiling'));
   assert.ok(res.markdown.includes('## Survey A') && res.markdown.includes('END-OF-NOTE-MARKER'));
@@ -207,7 +209,8 @@ test('steps ceiling: CEILING REACHED prompt, other actions refused, the engine e
   });
   const res = await L.runLead(e.opts());
   assert.strictEqual(e.prompts.length, 4);
-  assert.ok(e.prompts[3].includes('\n\nCEILING REACHED: steps. Finish now: write or edit the draft if needed, then finish.') && e.prompts[3].startsWith(PLAYBOOK));
+  // the ceiling note now tells the lead how to send a long report in parts (research-unreadable r1)
+  assert.ok(e.prompts[3].includes('\n\nCEILING REACHED: steps. Finish now. If the report is not written yet, send it with write_draft in this step (under 12,000 characters); you then get up to 3 more steps to add the rest with append_draft, then finish.') && e.prompts[3].startsWith(PLAYBOOK));
   assert.ok(!e.prompts[2].includes('CEILING REACHED'));
   assert.strictEqual(e.searches.length, 0, 'search was refused');
   assert.deepStrictEqual(e.fetches, [URL_A]);
@@ -501,7 +504,7 @@ test('exports and defaults', () => {
   assert.strictEqual(L.LEAD_DEFAULTS.sourcesPerSubMin, 2);
   assert.strictEqual(L.LEAD_DEFAULTS.leadSteps, 60);
   assert.strictEqual(L.LEAD_DEFAULTS.stepPromptMax, 600000);
-  assert.ok(L.ACTION_TYPES.includes('finish') && L.ACTION_TYPES.length === 24 && L.ACTION_TYPES.includes('plan') && L.ACTION_TYPES.includes('unanswerable') && L.ACTION_TYPES.includes('show_sources'));
+  assert.ok(L.ACTION_TYPES.includes('finish') && L.ACTION_TYPES.length === 25 /* append_draft added on purpose (research-unreadable) */ && L.ACTION_TYPES.includes('plan') && L.ACTION_TYPES.includes('unanswerable') && L.ACTION_TYPES.includes('show_sources'));
   for (const t of ['show_index', 'show_notebook', 'show_quickpass', 'rank', 'waive', 'missing', 'show_required']) assert.ok(L.ACTION_TYPES.includes(t), t);
   assert.ok(Array.isArray(L.READER_RULES) && L.READER_RULES.length >= 6);
 });
@@ -1409,7 +1412,8 @@ test('r4 unanswerable: refused before 3 counted searches (with the count), then 
 });
 
 test('r4 gate: off at a ceiling; later drafts are never gated', async () => {
-  const e = env({ reviewers: [], settings: { ...R4, leadSteps: 1 }, lead: [{ actions: [{ type: 'write_draft', markdown: 'Plain.' }] }, { actions: [{ type: 'write_draft', markdown: 'Plain, at a ceiling.' }] }] });
+  // the ceiling step stores a draft part, so the run gets an extra ceiling step (research-unreadable r1): show_draft stores no part and ends it
+  const e = env({ reviewers: [], settings: { ...R4, leadSteps: 1 }, lead: [{ actions: [{ type: 'write_draft', markdown: 'Plain.' }] }, { actions: [{ type: 'write_draft', markdown: 'Plain, at a ceiling.' }] }, { actions: [{ type: 'show_draft' }] }] });
   const res = await L.runLead(e.opts());
   assert.ok(e.prompts[1].includes('CEILING REACHED: steps') && e.prompts[1].includes('refused: the first draft waits for discovery.'));
   assert.strictEqual(res.state.draftVersion, 1);
@@ -1427,7 +1431,9 @@ test('r4 gate: off at a ceiling; later drafts are never gated', async () => {
   assert.strictEqual((await L.runLead(q)).state.draftVersion, 1);
 });
 
-test('r4 cite: a draft citing a never opened and an opened-unread source is refused naming both; an edit adding such a tag too; read sources pass', async () => {
+// research-unreadable r2 (keep a refused draft): a draft that fails only the citation rule is now SAVED but not accepted (it was refused
+// with nothing stored); the assertions below changed on purpose from "refused: the draft cites sources..." to "saved but NOT accepted".
+test('r4 cite: a draft citing a never opened and an opened-unread source is saved but not accepted, naming both; an edit adding such a tag too; read sources pass', async () => {
   const e = env({
     reviewers: [],
     lead: [
@@ -1440,12 +1446,13 @@ test('r4 cite: a draft citing a never opened and an opened-unread source is refu
   });
   const o = e.opts(); o.settings.leadSteps = 4;
   const res = await L.runLead(o);
-  assert.ok(e.prompts[2].includes('refused: the draft cites sources that were never read: S2 (opened, never read), S3 (not opened), S9 (no such source). Read them, or move them to plain mention without a tag; works you have not read belong only in the "Also found" list the run adds.'));
-  assert.ok(e.prompts[3].includes('draft v1 stored'));
-  assert.ok(e.prompts[4].includes('refused: the draft cites sources that were never read: S2 (opened, never read).'));
-  assert.ok(e.prompts[4].includes('draft v2 stored; 1 of 1 replacements applied'));
-  assert.strictEqual(res.state.draftVersion, 2, 'nothing was stored for the refused ones');
-  assert.ok(fs.readFileSync(path.join(e.dir, 'drafts', 'v2.md'), 'utf8').startsWith('The first claim [S1].'));
+  assert.ok(e.prompts[2].includes('draft v1 saved but NOT accepted: it cites sources that were never read: S2 (opened, never read), S3 (not opened), S9 (no such source). Do not send the draft again.'));
+  assert.strictEqual(fs.readFileSync(path.join(e.dir, 'drafts', 'v1.md'), 'utf8'), 'First claim [S1]. Second claim [S2]. Third claim [S3]. Fourth [S9].', 'kept as sent');
+  assert.ok(e.prompts[3].includes('draft v2 stored'));
+  assert.ok(e.prompts[4].includes('draft v3 saved but NOT accepted: it cites sources that were never read: S2 (opened, never read).'));
+  assert.ok(/draft v4 saved but NOT accepted: it cites sources that were never read: S2 \(opened, never read\)\.[^\n]* 1 of 1 replacements applied/.test(e.prompts[4]));
+  assert.strictEqual(res.state.draftVersion, 4, 'every one was stored');
+  assert.ok(fs.readFileSync(path.join(e.dir, 'drafts', 'v4.md'), 'utf8').startsWith('The first claim [S1].'));
 });
 
 test('r4 cite: at a ceiling the bad tags are stripped and the draft is stored, saying which were removed', async () => {
@@ -1455,14 +1462,16 @@ test('r4 cite: at a ceiling the bad tags are stripped and the draft is stored, s
       { actions: [{ type: 'open', url: URL_A }, { type: 'open', url: URL_B }, { type: 'read', parts: ['S1'], brief: 'b' }] },
       { actions: [{ type: 'show_draft' }] },
       { actions: [{ type: 'write_draft', markdown: 'First claim [S1]. Second claim [S2][S1]. Third claim [S4].' }] },
+      // the ceiling step stored a draft part: an extra ceiling step follows (research-unreadable r1); show_draft stores no part and ends it
+      { actions: [{ type: 'show_draft' }] },
     ],
   });
   const res = await L.runLead(e.opts());
   assert.ok(e.calls.length && res.ceiling === 'steps');
   const v1 = fs.readFileSync(path.join(e.dir, 'drafts', 'v1.md'), 'utf8');
   assert.strictEqual(v1, 'First claim [S1]. Second claim [S1]. Third claim.');
-  const log = fs.readFileSync(path.join(e.dir, 'results.md'), 'utf8');
-  assert.ok(log.includes('tags removed because those sources were never read: S2 (opened, never read), S4 (no such source)'));
+  // results.md now holds the extra step's results: the write_draft's result is in the extra step's prompt
+  assert.ok(e.prompts[3].includes('tags removed because those sources were never read: S2 (opened, never read), S4 (no such source)'));
 });
 
 test('r4 check: a figure whose sources are all abstract-only is abstract_only, with the text and the total; a full source beside it still counts', () => {
@@ -1748,10 +1757,12 @@ test('r5 required: a read item cannot be waived; a waived item that is read coun
   const p = e.prompts[3];
   assert.ok(e.prompts[2].includes('F1 | read as S1 |'));
   assert.match(p, /refused: already read: F1 \(read as S1\)/);
-  assert.match(p, /refused: the draft cites sources that were never read: S2 \(waived\)/);
-  assert.ok(p.includes('draft v1 stored; 12 characters') && /refused: the draft cites sources that were never read: S2 \(waived\)[^]*refused: the draft cites sources that were never read: S2 \(waived\)/.test(p), 'the write and the edit are both refused');
-  // F2 is read after its waiver: it counts as read and its tag is allowed
+  // research-unreadable r2: changed on purpose from "refused" (nothing stored) to "saved but NOT accepted" (stored, not accepted)
+  assert.match(p, /draft v1 saved but NOT accepted: it cites sources that were never read: S2 \(waived\)/);
+  assert.ok(p.includes('draft v2 stored; 12 characters') && /draft v3 saved but NOT accepted: it cites sources that were never read: S2 \(waived\)/.test(p), 'the write and the edit are both saved, not accepted');
+  // F2 is read after its waiver: it counts as read and its tag is allowed (the stored draft is accepted now)
   assert.ok(lastPrompt(e).includes('F2 | read as S2 |'));
+  assert.ok(!lastPrompt(e).includes('not accepted: cites'));
   assert.strictEqual(res.state.required[1].waived, 'skip two');
 });
 

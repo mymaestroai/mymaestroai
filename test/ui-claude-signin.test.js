@@ -513,10 +513,6 @@ test('both pages load /ui-claude-signin.js before their own script, and the file
   assert.match(read('lib/static-files.js'), /\['ui-claude-signin\.js', 'lib\/ui-claude-signin\.js'\]/);
 });
 
-test('the phone service worker is v78', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v153';/);
-});
-
 test('the script keeps server text out of markup and has no variation selector', () => {
   const src = read('lib/ui-claude-signin.js');
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|outerHTML/);

@@ -4,7 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createModelOfferSwitch, runTool, TOOL } = require('../lib/model-offer-switch');
+const { createModelOfferSwitch, runTool: runToolRaw, TOOL } = require('../lib/model-offer-switch');
+// updated on purpose (confirm-card context): switch needs the lead's reason now (shown on the card); these tests give one
+// unless they set reason themselves (the refusal is tested in test/confirm-card-context.test.js)
+const runTool = (sw, args, ...rest) => runToolRaw(sw, args && args.action === 'switch' && !('reason' in args) ? { ...args, reason: 'the owner asked for it' } : args, ...rest);
 
 const ROOT = path.join(__dirname, '..');
 const OFFER = { name: 'helper-b', display: 'Helper B', from: 'claude-sdk/claude-opus-5-5', to: 'claude-sdk/claude-opus-6', kind: 'newer', why: 'a newer version of the same model', route: 'Subscription', cost: 'same subscription' };
@@ -129,7 +132,9 @@ test('sdk-chat: model_offer is offered only inside the connectorAccessOffered br
   assert.equal((sdk.match(/modelOfferLib\.TOOL\.name/g) || []).length, 3, 'the gateway list once, the SDK list twice (name and extras)');
   const body = sdk.match(/async function runModelOffer\([\s\S]*?\n\}/)[0];
   assert.match(body, /^async function runModelOffer\(agentName, sseRes, args, consultationDepth, signal\) \{\n  if \(!connectorAccessOffered\(agentName, consultationDepth\)\) return CONNECTOR_ACCESS_NOT_OFFERED;/);
-  assert.match(body, /options: \[yesLabel, 'Leave as is'\], header: 'Model suggestion', adminOnly: true/);
+  // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
+  // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
+  assert.match(body, /options: \['Leave as is', yesLabel\], yesLabel, header: 'Model suggestion', allow_skip: false, choicesOnly: true, adminOnly: true/);
   assert.match(body, /const stillAllowed = \(\) => connectorAccessOffered\(agentName, consultationDepth\) && !\(signal && signal\.aborted\);/);
   assert.match(sdk, /createModelOfferSwitch\(\{ isBusy: \(n\) => isAgentActive\(n\) \}\)/);
   assert.match(sdk, /temporalWorkers\.modelFacts\(available\)/);

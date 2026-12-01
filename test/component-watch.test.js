@@ -14,7 +14,7 @@ function npmDoc(map) { return { time: { created: ago(9999), modified: ago(1), ..
 const CODEX_URL = 'https://registry.npmjs.org/@openai%2fcodex';
 const CLAUDE_URL = 'https://registry.npmjs.org/@anthropic-ai%2fclaude-agent-sdk';
 const SWAP_URL = 'https://api.github.com/repos/mostlygeek/llama-swap/releases/latest';
-const CPP_URL = 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest';
+const CPP_URL = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30';   // the release list: build releases are prereleases, "latest" has another name
 
 // The quiet-hub and Claude client dependencies, injected in every watch built here: a check otherwise reads this install's own
 // data/ (settings.json, agents) and loads the real client staging. 'off' keeps the automatic restart out of these tests.
@@ -200,7 +200,7 @@ test('llama-swap and llama.cpp items only when installed', async () => {
 
   const docs = {
     [CODEX_URL]: npmDoc({ '0.156.1': ago(500) }), [CLAUDE_URL]: npmDoc({ '1.0.0': ago(500) }),
-    [SWAP_URL]: { tag_name: 'v200' }, [CPP_URL]: { tag_name: 'b6200' },
+    [SWAP_URL]: { tag_name: 'v200' }, [CPP_URL]: [{ tag_name: 'v1.1.0', prerelease: false }, { tag_name: 'b6300', draft: true }, { tag_name: 'b6200', prerelease: true }, { tag_name: 'b6199', prerelease: true }],
   };
   const both = make({ docs, local: { llamaSwap: { path: '/x/llama-swap', version: 'v123', pinned: 'v123' }, llamaServer: { path: '/x/llama-server', source: 'hub build', version: 'b6123' } } });
   const i1 = await both.w.check();
@@ -473,4 +473,14 @@ test('r5: Update Codex now needs a check that reached the registry, and waits fo
   assert.equal((await w.updateCodexNow()).ok, true);
   assert.equal(updates, 1);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('llama.cpp: the newest build tag of the release list (drafts and differently named releases skipped); an engine update build counts as the hub build', () => {
+  const { newestBuildTag, hubBuild } = require(path.join(__dirname, '..', 'lib', 'component-watch.js'));
+  assert.equal(newestBuildTag([{ tag_name: 'v1.1.0' }, { tag_name: 'b12900', draft: true }, { tag_name: 'b12864', prerelease: true }, { tag_name: 'b12859', prerelease: true }]), 'b12864');
+  assert.equal(newestBuildTag([{ tag_name: 'v1.1.0' }]), null);
+  assert.equal(newestBuildTag(null), null);
+  assert.equal(hubBuild({ source: 'hub build', path: '/x/llama-server' }), true);
+  assert.equal(hubBuild({ source: 'settings', path: '/srv/local-models/llama.cpp-b12864/build/bin/llama-server' }), true);
+  assert.equal(hubBuild({ source: 'PATH', path: '/usr/bin/llama-server' }), false);
 });

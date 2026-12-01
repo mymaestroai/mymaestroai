@@ -32,7 +32,9 @@ function harness() {
   const calls = [];
   const win = {
     document, calls, groups: [], status: 200,
-    setInterval(fn) { this.poll = fn; },
+    // keeps every callback with its delay; poll stays the 60000 ms refresh so the existing tests work (review r1 added a 500 ms re-place interval)
+    intervals: [],
+    setInterval(fn, ms) { this.intervals.push({ fn, ms }); if (ms === 60000) this.poll = fn; },
     async fetch(url, init) {
       calls.push({ url, init });
       const payload = init.method ? { results: this.results } : { groups: this.groups };
@@ -92,4 +94,109 @@ test('authorization loss on refresh or answer clears offers and names', async ()
     assert.ok(win.document.body.firstChild.hidden);
     assert.equal(win.nodes().some(n => n.textContent.includes('alpha')), false);
   }
+});
+
+function placed(win) {
+  const panel = win.document.body.firstChild;
+  const bottom = /^max\((\d+)px,/.exec(panel.style.bottom);
+  return { panel, bottom: bottom ? Number(bottom[1]) : null, max: parseFloat(panel.style.maxHeight) };
+}
+function withComposer(win, top = 700, innerHeight = 900) {
+  win.innerHeight = innerHeight;
+  const composer = { rect: { top, width: 600, height: 80, bottom: top + 80 }, getBoundingClientRect() { return this.rect; } };
+  const bar = { getBoundingClientRect: () => ({ top: 0, bottom: 60, width: 800, height: 60 }) };
+  win.document.querySelectorAll = sel => sel === '.input-area' ? [composer] : sel === '.main-header' ? [bar] : [];
+  return composer;
+}
+
+test('the panel sits above the message box, also while the Dismiss status shows', async () => {
+  const win = harness();
+  withComposer(win);
+  win.groups = [group];
+  await mountModelOfferGroups(win);
+  let p = placed(win);
+  assert.equal(p.panel.hidden, false);
+  assert.equal(p.bottom, 208);
+  assert.ok(p.max <= 700 - 8 - 60 - 8);
+  win.results = [{ name: 'beta', status: 'dismissed' }];
+  win.groups = [];
+  await win.button('Dismiss offer').click();
+  p = placed(win);
+  assert.equal(p.panel.hidden, false);
+  assert.ok(win.nodes().some(n => n.textContent === 'beta — Offer dismissed'));
+  assert.equal(p.bottom, 208);
+  assert.ok(p.max <= 700 - 8 - 60 - 8);
+});
+
+test('placement follows window resize, visualViewport resize and composer size changes', async () => {
+  const win = harness();
+  const composer = withComposer(win);
+  const listeners = {};
+  win.addEventListener = (type, fn) => { listeners[type] = fn; };
+  let vvFn;
+  win.visualViewport = { addEventListener: (type, fn) => { if (type === 'resize') vvFn = fn; } };
+  let observed;
+  win.ResizeObserver = class { constructor(fn) { this.fn = fn; observed = this; } observe(n) { this.node = n; } unobserve() {} };
+  win.groups = [group];
+  await mountModelOfferGroups(win);
+  assert.equal(placed(win).bottom, 208);
+  assert.equal(observed.node, composer);
+  win.innerHeight = 800;
+  listeners.resize();
+  assert.equal(placed(win).bottom, 108);
+  composer.rect = { top: 600, width: 600, height: 200, bottom: 800 };
+  observed.fn([]);
+  assert.equal(placed(win).bottom, 208);
+  win.innerHeight = 500;
+  composer.rect = { top: 400, width: 600, height: 100, bottom: 500 };
+  vvFn();
+  assert.equal(placed(win).bottom, 108);
+  assert.ok(placed(win).max >= 96);
+});
+
+test('a composer too close to the top keeps the 6rem floor and stays above the composer', async () => {
+  const win = harness();
+  withComposer(win, 120, 900);
+  win.groups = [group];
+  await mountModelOfferGroups(win);
+  const p = placed(win);
+  assert.equal(p.max, 96);
+  assert.equal(p.bottom, 788);
+});
+
+test('without a visible composer the old bottom rule stays', async () => {
+  const win = harness();
+  win.innerHeight = 900;
+  win.document.querySelectorAll = () => [{ getBoundingClientRect: () => ({ top: 0, width: 0, height: 0, bottom: 0 }) }];
+  win.groups = [group];
+  await mountModelOfferGroups(win);
+  const panel = win.document.body.firstChild;
+  assert.equal(panel.hidden, false);
+  assert.match(panel.style.cssText, /bottom:max\(1rem,env\(safe-area-inset-bottom\)\)/);
+  assert.equal(panel.style.bottom, 'max(1rem,env(safe-area-inset-bottom))');
+});
+
+// review r1: a chat opened after the panel appeared fires no resize event; the 500 ms interval re-places the panel
+test('a composer that appears after the panel was shown (no resize event) is picked up by the 500 ms interval', async () => {
+  const win = harness();
+  win.innerHeight = 900;
+  win.document.querySelectorAll = () => [];
+  win.groups = [group];
+  await mountModelOfferGroups(win);
+  const panel = win.document.body.firstChild;
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.style.bottom, 'max(1rem,env(safe-area-inset-bottom))', 'no composer yet: the old bottom rule');
+  const tick = win.intervals.find(i => i.ms === 500);
+  assert.ok(tick, 'a 500 ms interval is registered');
+  assert.ok(win.intervals.indexOf(tick) < win.intervals.findIndex(i => i.ms === 60000), 'registered before the 60 s refresh');
+  withComposer(win);   // the composer shows up: no resize event is fired
+  assert.equal(panel.style.bottom, 'max(1rem,env(safe-area-inset-bottom))', 'nothing moves until the interval runs');
+  tick.fn();
+  assert.equal(placed(win).bottom, 208, 'now above the composer');
+  assert.ok(placed(win).max <= 700 - 8 - 60 - 8);
+  // a hidden panel is left alone
+  panel.hidden = true;
+  panel.style.bottom = 'x';
+  tick.fn();
+  assert.equal(panel.style.bottom, 'x');
 });

@@ -133,7 +133,7 @@ test('desktop: the card opens small: the title, the sentence and three answers; 
   // a repaint (a refresh while the person types) keeps it open
   w.api.searchSetupApply(SHOW());
   assert.ok(slot.innerHTML.includes('data-search-key="brave"'));
-  assert.match(idx, /\.search-card \.question-option\.search-open \{[^}]*background: var\(--accent\)/);
+  assert.match(idx, /\.search-card \.question-option\.search-open \{[^}]*background: var\(--accent-fill\)/);   // filled buttons use the 4.5:1 fill (confirm-card polish 2)
   assert.match(idx, /\.team-offer-card \.question-options \{ flex-direction: row; flex-wrap: wrap;/, 'one row that wraps');
 });
 
@@ -326,7 +326,7 @@ test('desktop: Test and save is plain until its box holds text (typing, Paste), 
   assert.strictEqual(box.value, KEY);
   assert.ok(cls.has('search-test-ready'), 'after Paste: bright');
   assert.match(app, /document\.addEventListener\('input', \(e\) => \{[^\n]*\n[^\n]*\.search-card \[data-search-key\][^\n]*\n\s*if \(box\) searchSetupReady\(box\);/, 'updated on input');
-  assert.match(idx, /\.search-card \.search-btn\.search-test-ready \{[^}]*background: var\(--accent\)/);
+  assert.match(idx, /\.search-card \.search-btn\.search-test-ready \{[^}]*background: var\(--accent-fill\)/);   // filled buttons use the 4.5:1 fill (confirm-card polish 2)
   assert.doesNotMatch(idx, /\.search-card \.search-btn\.search-test \{/, 'no always-bright rule left');
 });
 
@@ -437,7 +437,7 @@ test('phone: the card opens small; in tight mode "Tap to open" opens the SMALL c
   assert.match(phoneBlock, /if \(t\.closest\('\[data-search-open\]'\)\) \{ e\.preventDefault\(\); searchFormShow\(\); return; \}/, 'wired on the slot');
   // one row that wraps; the bright answer
   assert.match(mhtml, /\.search-card \.search-card-actions \{ display: flex; flex-wrap: wrap;/);
-  assert.match(mhtml, /\.search-card \.search-card-actions button\.opt\.search-open \{[^}]*background: var\(--accent\)/);
+  assert.match(mhtml, /\.search-card \.search-card-actions button\.opt\.search-open \{[^}]*background: var\(--accent-fill\)/);   // filled buttons use the 4.5:1 fill (confirm-card polish 2)
 });
 
 test('phone: numbered steps, "<Name> is set up." rows, Test and save bright only with text, the ▸/▾ marker on Other services', async () => {
@@ -467,7 +467,7 @@ test('phone: numbered steps, "<Name> is set up." rows, Test and save bright only
   w.api.searchSetupReady(box);
   assert.ok(!cls.has('search-test-ready'));
   assert.match(phoneBlock, /slot\.addEventListener\('input', \(e\) => \{[^\n]*\n[^\n]*\n\s*if \(box\) searchSetupReady\(box\);/);
-  assert.match(mhtml, /\.search-card \.search-btn\.search-test-ready \{[^}]*background: var\(--accent\)/);
+  assert.match(mhtml, /\.search-card \.search-btn\.search-test-ready \{[^}]*background: var\(--accent-fill\)/);   // filled buttons use the 4.5:1 fill (confirm-card polish 2)
   assert.doesNotMatch(mhtml, /\.search-card \.search-btn\.search-test \{/, 'no always-bright rule left');
   // the marker the flex summary lost
   assert.match(mhtml, /\.search-card \.search-other summary::before \{ content: "\\25B8";/);

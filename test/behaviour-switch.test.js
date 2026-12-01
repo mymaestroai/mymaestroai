@@ -9,7 +9,10 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const bc = require('../lib/behaviour-changes');
-const { createBehaviourSwitch, runTool, OWNER_ONLY, CHANGED, NOT_CONFIRMED, TURN_ENDED } = require('../lib/behaviour-switch');
+const { createBehaviourSwitch, runTool: runToolRaw, OWNER_ONLY, CHANGED, NOT_CONFIRMED, TURN_ENDED } = require('../lib/behaviour-switch');
+// updated on purpose (confirm-card context): on and off need the lead's reason now (shown on the card); these tests give one
+// unless they set reason themselves (the refusal is tested in test/confirm-card-context.test.js)
+const runTool = (sw, args, ...rest) => runToolRaw(sw, args && (args.action === 'on' || args.action === 'off') && !('reason' in args) ? { ...args, reason: 'the owner asked for it' } : args, ...rest);
 
 const ROOT = path.join(__dirname, '..');
 
@@ -218,7 +221,14 @@ test('sdk-chat: behaviour_change is offered only with connector_access (the lead
   assert.match(body, /^async function runBehaviourSwitch\(agentName, sseRes, args, consultationDepth, signal\) \{\n  const review = connectorAccessOffered\(agentName, consultationDepth\) \? null : behaviourReviewTurn\(agentName, consultationDepth\); if \(!review && !connectorAccessOffered\(agentName, consultationDepth\)\) return CONNECTOR_ACCESS_NOT_OFFERED;[^\n]*\n  if \(inTeamSetupTurn\(agentName\)\) return NOT_IN_SETUP_TURN;/);
   // outside the owner's turn only the hub's own review turn gets the tool (list and recommend, no question: it switches nothing)
   assert.match(body, /if \(review\) return behaviourSwitchLib\.runTool\(behaviourSwitchLib\.getBehaviourSwitch\(\), args, agentName, null, null, review\);/);
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[yesLabel, 'Leave as is'\], header: 'Changes to how agents behave', adminOnly: true \}/);
+  // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
+  // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
+  // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \['Leave as is', yesLabel\], yesLabel, header: 'Changes to how agents behave', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'behaviour_change', reason: args && args\.reason, reasonFrom: 'agent', about \}/);
+  // updated on purpose (Easel S4/S5): the card carries what the change is, from the switch's own catalogue (never the agent's input),
+  // and the question names the lead by its display name
+  assert.match(body, /const ab = sw\.aboutOf\(args && args\.id\);/);
+  assert.match(body, /byLabel = cardAgentIdentity\(agentName\)\.agentDisplay \|\| agentName;/);
   assert.match(body, /const stillAllowed = \(\) => connectorAccessOffered\(agentName, consultationDepth\) && !\(signal && signal\.aborted\);/);
 });
 

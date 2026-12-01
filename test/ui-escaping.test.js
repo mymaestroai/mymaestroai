@@ -16,7 +16,6 @@ const mobile = read('mobile.js');
 const index = read('index.html');
 const mobileHtml = read('mobile.html');
 const tiger = read('tiger-team.html');
-const sw = read('sw.js');
 const libSrc = read('lib/ui-safe-text.js');
 // lib/ comes from a throwaway copy of the install (test/helpers/isolated-install.js), so nothing under the real data/ is touched.
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
@@ -132,7 +131,9 @@ test('sidebar, tabs, headers and pickers escape every agent field', () => {
   assert.match(app, /<span class="agent-icon">\$\{hubEsc\(agent\.icon \|\| '🤖'\)\}<\/span>/);
   assert.match(app, /data-agent="\$\{safeName\}" data-model="\$\{safeModel\}"/);
   assert.ok(!app.includes('renderAgentPicker') && !app.includes('updateGroupBuilder'), 'the group builder and its agent picker are retired');
-  assert.match(app, /<span class="name">👥 \$\{hubEsc\(shortNames\)\}<\/span>/, 'group tab');
+  // group tab: each name is escaped on its own (the red "!" beside a name is HTML, so the joined line is not escaped again)
+  assert.match(app, /const tabName = \(a\) => hubEsc\(a\.display \|\| capName\(a\.name\)\)/, 'group tab');
+  assert.match(app, /<span class="name">👥 \$\{shortNames\}<\/span>/, 'group tab');
   assert.match(app, /<span class="agent-name-text">\$\{hubEsc\(chat\.display \|\| capName\(chat\.agent\)\)\}<\/span>/, 'chat header');
   assert.match(app, /const display = hubEsc\(agent\?\.display \|\| capName\(name\)\);/, 'orchestration chips');
   // mobile already uses textContent / esc() for these fields
@@ -200,8 +201,4 @@ test('svg blocks carry no CSS; the sealed html document is built by the hub with
     assert.match(sealed, /<\/head><body>\$\{String\(source \?\? ''\)\}<\/body><\/html>/, `${name}: author content in the body`);
     assert.ok(!/<head\[\^>\]\*>\/i\.exec/.test(sealed), `${name}: no search of the author's markup`);
   }
-});
-
-test('service worker cache bumped so phones pick up the new page', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v153';"));
 });

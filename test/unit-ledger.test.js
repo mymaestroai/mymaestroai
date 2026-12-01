@@ -157,7 +157,10 @@ test('approvals: request returns id + pending promise; list/get/pendingFor expos
   const { id, promise } = a.request(spec({ detail: 'd', role: 'r', origin: 'chat', secret: 'hidden', input: { command: 'rm x' } }));
   assert.match(id, /^ap_[0-9a-z]+_[0-9a-f]{6}$/);
   const v = a.get(id);
-  assert.deepStrictEqual(Object.keys(v).sort(), ['agent', 'allowKey', 'argsHash', 'cls', 'createdAt', 'detail', 'expiresAt', 'id', 'origin', 'role', 'summary', 'tool']);
+  // updated on purpose (confirm-card context): the card's header fields (who asks, the real wait, no answer = denied) are public too
+  assert.deepStrictEqual(Object.keys(v).sort(), ['agent', 'agentDisplay', 'agentIcon', 'allowKey', 'argsHash', 'cls', 'createdAt', 'detail', 'expiresAt', 'id', 'onNoAnswer', 'origin', 'role', 'summary', 'tool', 'waitSeconds']);
+  assert.strictEqual(v.waitSeconds, DEFAULT_TIMEOUT_MS / 1000);
+  assert.strictEqual(v.onNoAnswer, 'denied');
   assert.strictEqual(v.argsHash, hashArgs('Bash', { command: 'rm x' }));
   assert.strictEqual(new Date(v.expiresAt) - new Date(v.createdAt), DEFAULT_TIMEOUT_MS);
   assert.strictEqual(a.list().length, 1); assert.strictEqual(a.pendingFor('a1').length, 1); assert.strictEqual(a.pendingFor('zz').length, 0);

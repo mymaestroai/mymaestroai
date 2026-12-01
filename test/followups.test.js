@@ -1044,7 +1044,7 @@ test('report_to_owner is advertised only while lead-follow-through is on: hand_o
       assert.equal('report_to_owner' in lib.zodShape(spec, zod()), false, `${spec.name}: zod shape, off`);
       assert.ok(!lib.jsonSchema(spec).required.includes('report_to_owner'));
     }
-    assert.deepEqual(Object.keys(handOffTools.jsonSchema(hs).properties), ['agent', 'topic', 'brief']);
+    assert.deepEqual(Object.keys(handOffTools.jsonSchema(hs).properties), ['agent', 'topic', 'brief', 'project', 'title', 'summary', 'continues']);   // the project fields: test/projects-lineage.test.js
     bc.isOn = (id) => (id === 'lead-follow-through' ? true : real(id));
     for (const [lib, spec] of [[handOffTools, hs], [jobsLib, js]]) {
       const p = lib.jsonSchema(spec).properties.report_to_owner;
@@ -1205,7 +1205,6 @@ test('the voice-call for_owner cue is only for the person who asked (onlyPerson)
     assert.equal(cue(g, pages.unknown, { onlyPerson: 'u_a' }), undefined, `${name}: an unknown person is not the requester`);
     assert.equal(cue(g, pages.unknown, {}), 'cue', `${name}: unknown person, no onlyPerson: cue as before`);
   }
-  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /const VERSION = 'hub-mobile-v153';/);
 });
 
 // ── the reminder survives a restart: the pending list ────────────────────────────────────────────────

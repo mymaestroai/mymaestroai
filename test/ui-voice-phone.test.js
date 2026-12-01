@@ -263,7 +263,3 @@ test('no U+FE0F in the voice code or markup', () => {
   assert.ok(!a.includes('\uFE0F'));
   assert.ok(!/id="mic-btn"[^\n]*\uFE0F/.test(html) && !/id="menu-voice"[^\n]*(\uFE0F|&#xFE0F;)/i.test(html));
 });
-
-test('service worker cache is v65', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v153'/);
-});

@@ -281,12 +281,30 @@ const CASES = [
   ['hubBrief', { hubBrief: true }, { hubBrief: 'on' }, /hubBrief must be true or false/],
   ['imageProvider', { imageProvider: 'google' }, { imageProvider: 'bing' }, /imageProvider must be one of: google, openai/],
   ['imageModels', { imageModels: { openai: { fast: 'gpt-image-1', best: 'gpt-image-1' } } }, { imageModels: { bing: { fast: 'x' } } }, /imageModels\.bing is not a picture service/],
+  ['imageEditProvider', { imageEditProvider: 'local' }, { imageEditProvider: 'bing' }, /imageEditProvider must be one of: google, openai, local/],
+  ['imageLocalCommand', { imageLocalCommand: '/opt/pics/edit' }, { imageLocalCommand: 'edit' }, /imageLocalCommand must be the full path of a program/],
+  ['imageLocalTimeoutSec', { imageLocalTimeoutSec: 300 }, { imageLocalTimeoutSec: 10 }, /imageLocalTimeoutSec must be a whole number from 30 to 3600/],
+  ['imageLocalMembers', { imageLocalMembers: true }, { imageLocalMembers: 'yes' }, /imageLocalMembers must be true or false/],
   ['promptCache', { promptCache: { enabled: true, ttl: '5m' } }, { promptCache: { ttl: '2h' } }, /promptCache\.ttl must be "5m" or "1h"/],
   ['jobMemoryLimitGb', { jobMemoryLimitGb: 0 }, { jobMemoryLimitGb: -2 }, /jobMemoryLimitGb must be a number from 0 to 4096/],
   ['ledger.monthlyUsd', { ledger: { monthlyUsd: 50, monthlyResetDay: 1 } }, { ledger: { monthlyUsd: 'abc' } }, /The monthly cap must be a dollar amount/],
   ['ledger.monthlyResetDay', { ledger: { monthlyResetDay: 28 } }, { ledger: { monthlyResetDay: 31 } }, /The month starts on a day from 1 to 28/],
   ['ledger.perAgentDailyUsd', { ledger: { perAgentDailyUsd: 3 } }, { ledger: { perAgentDailyUsd: 'lots' } }, /ledger\.perAgentDailyUsd must be a dollar amount/],
 ];
+test('local picture settings: empty clears, the command is an absolute path with no control characters or edge spaces, at most 1,024 characters, never looked up', () => {
+  for (const k of ['imageLocalCommand', 'imageEditProvider', 'imageLocalTimeoutSec', 'imageLocalMembers']) {
+    for (const empty of (k === 'imageLocalMembers' ? [null] : [null, ''])) { const r = clean({ [k]: empty }); assert.deepEqual(r.errors, [], `${k} ${JSON.stringify(empty)}`); assert.equal(r.patch[k], null, k); }
+  }
+  assert.equal(clean({ imageLocalCommand: '/no/such/program' }).patch.imageLocalCommand, '/no/such/program', 'not required to exist at save time');
+  for (const bad of ['relative/prog', ' /opt/x', '/opt/x ', '/opt/x\n', '/opt/\u0000x', '/' + 'a'.repeat(1024), 7]) {
+    assert.equal(clean({ imageLocalCommand: bad }).errors.length, 1, JSON.stringify(bad));
+  }
+  assert.deepEqual(clean({ imageLocalCommand: '/' + 'a'.repeat(1023) }).errors, [], 'exactly 1,024 characters passes');
+  assert.deepEqual(clean({ imageLocalTimeoutSec: '45' }).patch.imageLocalTimeoutSec, 45);
+  assert.equal(clean({ imageLocalTimeoutSec: 3601 }).errors.length, 1);
+  assert.equal(clean({ imageLocalTimeoutSec: 30.5 }).errors.length, 1);
+});
+
 test('cleanSettingsPatch(): each new cleaner takes its default and refuses one bad value with a plain error', () => {
   for (const [label, good, bad, msg] of CASES) {
     const g = clean(JSON.parse(JSON.stringify(good)));

@@ -200,7 +200,7 @@ function deskHarness({ result, pending = [PNG_URL], text = '', during = null }) 
   const chat = { agent: 'agent_x', pendingImages: pending.slice() };
   const ctx = {
     chats: { c1: chat }, skipInterjectOnce: new Set(),
-    document: { getElementById: (id) => (id === 'input-c1' ? input : { id }) },
+    document: { getElementById: (id) => (id === 'input-c1' ? input : { id, setAttribute() {} }) },   // changed (Simple provenance): the person's bubble gets data-own
     clearPendingImages: (id) => { chat.pendingImages = []; },
     renderImagePreviews: () => { calls.previews++; },
     appendMessageWithImages: (id, role, content, imgs) => { calls.messages.push({ content, images: imgs }); return 'm1'; },
@@ -287,7 +287,7 @@ test('desktop: a message with pictures while the agent is busy goes as an interj
   // history: a user line with images draws them with the existing gallery code
   assert.match(APP, /msg\.role === 'user' && Array\.isArray\(msg\.images\) && msg\.images\.length[\s\S]{0,260}imageGalleryHtml\(savedImageUrls\(msg\.images\)/);
   // the live turn's interjection block
-  assert.match(APP, /images: savedImageUrls\(item\.images\) \}, done: true/);
+  assert.match(APP, /images: savedImageUrls\(item\.images\), source: item\.source, from: item\.from \}, done: true/);   // the hub's source / sender kept for Simple (ui-simple-traffic-desktop)
   assert.match(APP, /\$\{imageGalleryHtml\(ij\.images, 'max-height:200px;'\)\}<\/div>`;/);
   const t = { items: new Map() };
   const { api } = load(APP, ['savedImageUrls', 'turnActivityApply'], { turnWorkerUpsert() {} });

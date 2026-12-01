@@ -187,9 +187,10 @@ test('desktop page: the panel survives message rewrites, follows turns from anyw
     assert.match(body(fn), /setMessageHtml\(el, /, fn);
     assert.doesNotMatch(body(fn), /\bel\.innerHTML = /, fn);
   }
-  assert.match(body('setMessageHtml'), /const box = el\.querySelector\(':scope > \.reason-stream'\);\s*el\.innerHTML = html;\s*if \(box\) placeReasoningPanel\(el, box\);/);
+  assert.match(body('setMessageHtml'), /const box = el\.querySelector\(':scope > \.reason-stream'\);[\s\S]*el\.innerHTML = html;\s*if \(box\) placeReasoningPanel\(el, box\);/);
   // text only
-  assert.match(body('paintReasoning'), /body\.textContent = /);
+  assert.match(body('rsnSetText'), /b\.textContent = shown;/);   // the one place the text is written
+  assert.match(body('paintReasoning'), /rsnSetText\(body, st, st\.live\);/);
   assert.doesNotMatch(body('paintReasoning'), /\.innerHTML = [^'`]*st\.text/);
   // own streams (single chat, rounds, group), turns followed through hub events, catch-up, saved replies, re-attach
   assert.strictEqual((app.match(/appendReasoning\(msgId, chatId, oc\d?\)/g) || []).length, 3);
@@ -224,7 +225,8 @@ test('phone: the panel sits outside the reply body, follows every holder and sho
   assert.match(m, /case 'reasoning': reasoningAdd\(rec, g\.text\); break;/);
   assert.match(m, /on\('turn_reasoning', onTurnReasoning\);/);
   assert.match(m, /el\.insertBefore\(box, el\.querySelector\(':scope > \.tsn'\) \|\| \(holder\.bubble\.body && holder\.bubble\.body\.parentNode === el \? holder\.bubble\.body : el\.firstChild\)\);/, 'above the tool panel, outside the reply body');
-  assert.match(m, /body\.textContent = rsnText\(r\);/);
+  assert.match(m, /b\.textContent = shown;/);   // rsnSetText, the one place the text is written
+  assert.match(m, /rsnSetText\(body, r, r\.live\);/);
   assert.match(m, /ra\.rsn = rec\.rsn;/, 'a lost stream\'s reasoning carries over to the re-attach');
   assert.match(m, /if \(rec\.rsn\) paintReasoning\(rec\);/, 'a reopened chat repaints its stream\'s panel');
   assert.match(m, /if \(r\.rsn\) paintReasoning\(r\);/, 'and its re-attach\'s');

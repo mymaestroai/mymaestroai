@@ -82,7 +82,7 @@ function buildTools({ tigerTeam = false } = {}) {
   const ctx = {
     require, console: { log() {}, warn() {}, error() {} }, path, fs, __dirname: path.join(__dirname, '../lib'), JSON, Object, Map, Array,
     BUILTIN_TOOLS: require('../lib/provider-tools').BUILTIN_TOOLS,
-    getWorkspaceTools: () => [], temporalWorkers: { getVirtual: () => null },
+    getWorkspaceTools: () => [], temporalWorkers: { getVirtual: () => null }, isIsolatedTurn: () => false,   // isolated agents (lib/isolation) add a kept check
     hubToolsLib: { TOOL_NAMES: [], READ_ONLY_HELPER_BASH: '' }, handsForTurn: async () => { throw new Error('no hands in this test'); },
     connectorsLib: { getConnectors: () => ({ toolSpecsFor: async () => [], wrappedSkillIds: () => [] }) },
     getSkillTools: async () => ({ openaiTools: [], handlers: new Map() }), handOffOfTurn: () => false, wrapToolHandlersForSettings() {},

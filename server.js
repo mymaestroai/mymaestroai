@@ -193,12 +193,17 @@ process.on('unhandledRejection', (reason) => {
 // Graceful shutdown — flush in-flight responses so they survive restarts
 function gracefulShutdown(signal, code = 0) {
   console.log(`[shutdown] ${signal} received, flushing active responses...${code ? ` (exit ${code}: restart requested)` : ''}`);
+  // a running local picture program is told to stop first (SIGTERM, returns at once), so it winds down while the flush
+  // steps below run; just before the exit the hub waits for it, KILLs what is left, and waits again: 3 s + 1 s because
+  // scripts/restart.sh force-stops the hub 5 s after its own stop signal (anything still alive is handled at the next start)
+  try { require('./lib/image-gen').stopLocalJobs({ termOnly: true, log: console.log }); } catch {}
   try { flushActiveResponses(); } catch (e) { console.error('[shutdown] flush error:', e.message); }
   try { shutdownSkills(); } catch {}
   try { require('./lib/connectors').getConnectors().shutdown(); } catch {}
   try { stopTaskQueue(); } catch {}
   try { getCompaction().flush(); } catch {}   // context readings waiting to be written (lib/memory-health reads them)
   try { require('./lib/sdk-chat').flushFollowUps(); } catch {}   // a given follow-up reminder whose save failed is written before the exit
+  try { require('./lib/image-gen').stopLocalJobs({ killAfterMs: 3000, finalWaitMs: 1000, log: console.log }); } catch {}
   process.exit(code);
 }
 
@@ -481,6 +486,21 @@ function receivers() {
   }
   return _receivers;
 }
+// A module's admin page and actions (manifest.ui): /modules/<id>/ui/ and POST /api/modules/<id>/action/<name> (lib/modules/ui).
+let _uiRoutes = null;
+function uiRoutes() {
+  if (!_uiRoutes) {
+    _uiRoutes = require('./lib/modules/ui').createUiRoutes({
+      uiOf: (id) => require('./lib/modules').getModules().uiOf(id),
+      request: (...a) => require('./lib/connectors').getConnectors().request(...a),
+      getSetting: hubSettings.getSetting,
+      port: PORT,
+      isAdmin: (u) => access.isAdmin(u),
+      log: (m) => console.log(m),
+    });
+  }
+  return _uiRoutes;
+}
 // Passkey (Face ID / fingerprint) unlock of the wallet keystore (lib/wallet/passkey-routes).
 let _pkRoutes = null;
 const passkeyRoutes = () => _pkRoutes || (_pkRoutes = require('./lib/wallet/passkey-routes').createPasskeyRoutes({ svc: require('./lib/wallet/service').getWalletService(), getSetting: (k) => hubSettings.getSetting(k), notify: (p) => require('./lib/push').getPush().notifyEach(p, { adminsOnly: true, urgency: 'high', kind: 'security' }) }));   // passkey added/removed: a security notice
@@ -658,8 +678,13 @@ async function handleHttpRequest(req, res) {
         if ((pathname === '/api/local-models/load' || pathname === '/api/local-models/test') && req.method === 'POST') {
           const id = String(b.id || ''); if (!lm.models.get(id)) return jsonResponse(res, 404, { error: 'no such model' });
           const test = pathname.endsWith('/test'); const t0 = Date.now();
-          const r = await fetch(`${lm.baseUrl()}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer local' }, body: JSON.stringify({ model: id, messages: [{ role: 'user', content: test ? String(b.prompt || 'Say hello in one short sentence.') : 'hi' }], max_tokens: test ? 1024 : 1, stream: false }), signal: AbortSignal.timeout((lm.state().healthCheckTimeout + 60) * 1000) });
-          const j = await r.json().catch(() => ({})); const ms = Date.now() - t0;
+          const endLocal = require('./lib/local-inflight').begin();   // a request to a local model: counted until its answer is read (the engine update waits for none)
+          let r, j;
+          try {
+            r = await fetch(`${lm.baseUrl()}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer local' }, body: JSON.stringify({ model: id, messages: [{ role: 'user', content: test ? String(b.prompt || 'Say hello in one short sentence.') : 'hi' }], max_tokens: test ? 1024 : 1, stream: false }), signal: AbortSignal.timeout((lm.state().healthCheckTimeout + 60) * 1000) });
+            j = await r.json().catch(() => ({}));
+          } finally { endLocal(); }
+          const ms = Date.now() - t0;
           if (!r.ok) return jsonResponse(res, 502, { error: `proxy answered HTTP ${r.status}: ${JSON.stringify(j).slice(0, 300)}` });
           const msg = ((j.choices || [])[0] || {}).message || {};   // thinking models may spend the budget before answering: show that, not a blank
           const text = msg.content || ((msg.reasoning_content || msg.reasoning) ? `[thinking only, no final answer within ${test ? 1024 : 1} tokens] ${String(msg.reasoning_content || msg.reasoning).slice(0, 200)}` : ''); const out = (j.usage || {}).completion_tokens;
@@ -882,7 +907,7 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/auth/invite' && req.method === 'GET') {
       const token = new URL(req.url, 'http://x').searchParams.get('token') || '';
       const inv = hubAuth.getInvite(token);
-      return inv ? jsonResponse(res, 200, { ok: true, invite: inv }) : jsonResponse(res, 404, { ok: false, error: 'This invite link is invalid or has expired' });
+      return inv ? jsonResponse(res, 200, { ok: true, invite: inv }) : jsonResponse(res, 404, { ok: false, used: hubAuth.inviteUsedUp(token), error: 'This invite link is invalid or has expired' });   // used: no record is left (accepting removes it); an expired invite is not "used"
     }
     if (pathname === '/api/auth/invite/accept' && req.method === 'POST') {
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
@@ -903,6 +928,23 @@ async function handleHttpRequest(req, res) {
       const r = hubAuth.totpConfirm(req.hubUser.id, b.code);
       if (r.ok) { const cookies = hubAuth.parseCookies(req); const sess = hubAuth.getSession(cookies[hubAuth.SESSION_COOKIE]); if (sess) hubAuth.markTotpOk(sess.id); }
       return jsonResponse(res, r.ok ? 200 : 400, r);
+    }
+    // New recovery codes while two-factor stays on: the password AND a current authenticator code (a recovery code is not accepted), the same lock as disable.
+    if (pathname === '/api/auth/totp/recovery-codes' && req.method === 'POST') {
+      const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
+      // the browser session is checked again after the body arrived: a session signed out or revoked meanwhile changes nothing
+      if (req.hubIdentKind !== 'user' || !req.hubUser || req.hubPendingTotp || req.hubToken || req.hubService
+        || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'Sign in again.' });
+      const u = hubAuth.getUser(req.hubUser.id);
+      if (!u) return jsonResponse(res, 401, { error: 'password check failed' });
+      if (!u.totp || !u.totp.enabled) return jsonResponse(res, 409, { error: 'Two-factor is not on for this account.' });
+      if (!hubAuth.login(u.login, b.password).ok) return jsonResponse(res, 401, { error: 'password check failed' });
+      const code = String(b.code || '').replace(/\s+/g, '');
+      if (/^[0-9a-fA-F]{4}-[0-9a-fA-F]{4}$/.test(code)) return jsonResponse(res, 403, { error: 'Enter a code from your authenticator app, not a recovery code.' });
+      const t = hubAuth.totpCheck(u.id, code);
+      if (!t || !t.ok) return jsonResponse(res, (t && t.locked) ? 429 : 403, { error: (t && t.locked) ? t.error : 'That two-factor code is not right.' });
+      const r = hubAuth.totpNewRecoveryCodes(u.id);
+      return jsonResponse(res, r.ok ? 200 : 409, r);
     }
     if (pathname === '/api/auth/totp/disable' && req.method === 'POST') {
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
@@ -1084,6 +1126,8 @@ async function handleHttpRequest(req, res) {
         {
           const ident = { kind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, service: req.hubService };
           turn = access.questionForPerson(turn, (key) => require('./lib/push').requestIsPerson(key, ident, !hubAuth.hasUsers()));
+          // forOwner (the agent marked this reply for the person) is kept only for the person the mark was made for (none named = everyone)
+          turn = access.forOwnerForPerson(turn, (key) => require('./lib/push').requestIsPerson(key, ident, !hubAuth.hasUsers()));
         }
         return jsonResponse(res, 200, { ok: true, agent: agentName, active: !!(turn && turn.active), turn });
       }
@@ -2453,7 +2497,7 @@ async function handleHttpRequest(req, res) {
         let nm; try { nm = decodeURIComponent(mh[1]); } catch { nm = mh[1]; }
         const a = (await getAgents()).find(x => x.name === nm);
         if (!a) return jsonResponse(res, 404, { error: 'unknown agent' });
-        const r = await sb.moveHomeNow(a, { busy: () => temporalWorkersLib.listVirtual().some(v => v && v.parent === a.name) });
+        const r = await sb.moveHomeNow(a, { busy: () => temporalWorkersLib.listVirtual({ includeModuleTurns: true }).some(v => v && v.parent === a.name) });   // a module turn running for the agent also waits for its home to stay put
         return jsonResponse(res, r.ok ? 200 : 409, r);
       }
       const m = pathname.match(/^\/api\/sandbox\/agents\/([^/]+)\/(reset|stop)$/);
@@ -2664,8 +2708,11 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 404, { error: 'unknown websearch route' });
     }
     // ── Data connectors (lib/connectors): admin-only (every /api route not listed in lib/access is admin). ──
+    // ── A module's admin page (manifest.ui): static files for a signed-in admin's browser session only (lib/modules/ui checks it) ──
+    { const uiHit = uiRoutes().matchPage(pathname); if (uiHit) return uiRoutes().handlePage(req, res, uiHit); }
     // ── Modules: optional capabilities with a guided setup (lib/modules, modules/<id>/) ──
     if (pathname === '/api/modules' || pathname.startsWith('/api/modules/')) {
+      { const am = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/action\/([a-z][a-z0-9_]{0,40})$/); if (am) return uiRoutes().handleAction(req, res, { id: am[1], name: am[2] }); }
       const mods = require('./lib/modules').getModules();
       const bodyJson = async () => { try { return JSON.parse((await readBody(req)) || '{}'); } catch { return {}; } };
       const userHasTotp = () => !!(req.hubUser && ((req.hubUser.totp && req.hubUser.totp.enabled) || req.hubUser.totpEnabled));
@@ -2899,10 +2946,43 @@ async function handleHttpRequest(req, res) {
         const tvAgents = await getAgents();
         const tvAdmin = !!req.hubService || access.isAdmin(req.hubUser);
         const tvKey = hubAuth.hasUsers() ? (req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : '') : 'owner';
+        const tvOwner = !!req.hubUser && !req.hubService && hubAuth.isOwner(req.hubUser);
         const tasksLib = require('./lib/tasks-view');
         const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(req.hubUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
-        return jsonResponse(res, 200, tasksLib.buildTasks({ viewer: { key: tvKey, isAdmin: tvAdmin }, deps }));
+        // version 3 (projects; contract-v3.md): the work grouped into the projects people asked for, plus housekeeping (admins only)
+        return jsonResponse(res, 200, tasksLib.buildProjects({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps }));
       } catch (e) { return jsonResponse(res, 500, { error: 'could not list tasks' }); }
+    }
+    // Stop what is open in one project (lib/tasks-view stopProject): signed in; the project is worked out again for this viewer, an
+    // admin may stop any, a member their own; each open piece stops through its own existing cancel path. { id } -> { ok, stopped, failed }.
+    if (pathname === '/api/tasks/stop' && req.method === 'POST') {
+      if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+      let body = {};
+      try { body = JSON.parse(await readBody(req) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
+      let tvAgents;
+      try { tvAgents = await getAgents(); } catch { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
+      // The body and the agent list were awaited (nothing is awaited after this): the sign-in and the account are read again now (as stillAdmin does), so a session signed out or
+      // revoked, or an account demoted or disabled meanwhile, stops nothing. The account is read fresh, never req.hubUser.
+      let tvUser = req.hubUser;
+      if (req.hubUser && !req.hubService && hubAuth.hasUsers()) {
+        let fresh = null;
+        try {
+          if (req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) fresh = hubAuth.getUser(req.hubUser.id);
+        } catch { fresh = null; }
+        if (!fresh || fresh.disabled) return jsonResponse(res, 403, { error: 'Sign in first.' });
+        tvUser = fresh;
+      }
+      const tvAdmin = !!req.hubService || access.isAdmin(tvUser);
+      if (!tvAdmin && !tvUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+      try {
+        const tvKey = hubAuth.hasUsers() ? (tvUser && tvUser.id != null ? String(tvUser.id) : '') : 'owner';
+        const tvOwner = !!tvUser && !req.hubService && hubAuth.isOwner(tvUser);
+        const tasksLib = require('./lib/tasks-view');
+        const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(tvUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+        const out = tasksLib.stopProject({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps, id: typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '' });
+        if (out.status === 200) tasksLib.poke('stop');
+        return jsonResponse(res, out.status, out.body);
+      } catch (e) { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
     }
 
     // Background work of one agent (lib/background-work): hand-offs it gave, its jobs (named for admins only), its temporary
@@ -2978,7 +3058,7 @@ async function handleHttpRequest(req, res) {
             const run = require('./lib/chat-history').runPage({
               logEntries: loadConversationLog(name, 0),
               archive: { rowsBefore: (o) => trR.rowsBefore(name, o), forOwnerTurns: (ids) => trR.forOwnerTurns(name, ids), lastMarkTs: (tool) => trR.lastMarkTs(name, tool) },
-              from: hq.get('from'), to: hq.get('to'), rank: hq.get('rank'), turn: hq.has('turn') ? hq.get('turn') : null,
+              from: hq.get('from'), to: hq.get('to'), rank: hq.get('rank'), turn: hq.has('turn') ? hq.get('turn') : null, simple: hq.get('simple') === '1',
               inProgressMark: (entries) => hubEvR.markInProgress(entries, hubEvR.events.turnFor(name)),
             });
             return jsonResponse(res, 200, run.incomplete ? { history: [], more: false, incomplete: true } : { history: run.history, more: run.more, ...(run.partial ? { partial: true } : {}) });
@@ -2996,7 +3076,7 @@ async function handleHttpRequest(req, res) {
         const page = require('./lib/chat-history').historyPage({
           logEntries: loadConversationLog(name, 0),
           archive: { rowsBefore: (o) => tr.rowsBefore(name, o), forOwnerTurns: (ids) => tr.forOwnerTurns(name, ids), lastMarkTs: (tool) => tr.lastMarkTs(name, tool) },
-          view, before, limit: hq.get('limit'),
+          view, before, limit: hq.get('limit'), simple: hq.get('simple') === '1',
           inProgressMark: (entries) => hubEv.markInProgress(entries, hubEv.events.turnFor(name)),
         });
         return jsonResponse(res, 200, { history: page.history, next: page.next, view });
@@ -3706,7 +3786,9 @@ async function handleHttpRequest(req, res) {
         try { const found = (await getAgents()).find(a => a.name === target); if (found && found.display) display = found.display; } catch {}
         addressee = display;
       }
-      for (const agent of live) { const r = ttInterject({ agent, message: `[Interjection from the war room, addressed to ${addressee}]: ${message}` }); if (r.success) delivered.push({ agent, how: 'live' }); }
+      // Who sent it, as /api/chat/interject decides: a person at a page, or a program (an agent's token, the hub service) that interjectionSender files as 'agent'
+      const ttSender = { person: !req.hubToken && !req.hubService };
+      for (const agent of live) { const r = ttInterject({ agent, message: `[Interjection from the war room, addressed to ${addressee}]: ${message}` }, ttSender); if (r.success) delivered.push({ agent, how: 'live' }); }
       try { ttStore.append(ttId, state, { type: 'tt_interjection', message, target, delivered, at: new Date().toISOString() }); } catch {}
       console.log(`[tiger-team] interjection for ${ttId} (${target}): ${delivered.map(d => `${d.agent}:${d.how}`).join(', ') || 'nobody'}`);
       // Every page on this team sees the interjection (and a page that replays later draws it too).
@@ -4356,6 +4438,8 @@ server.listen(PORT, HOST, () => {
   // Only now: this process holds the port, so no older hub on it is still writing; and first, before any turn can
   // write (lib/transcript splitCombined; the old file is kept as transcript.db.pre-split).
   try { require('./lib/transcript').getTranscript().migrate(); } catch (e) { console.error('[transcript] split not run:', e.message); }
+  // A local picture program an earlier run of this install left behind (proven by its job record) is stopped and its work folder removed.
+  try { require('./lib/image-gen').cleanupLocalLeftovers({ log: console.log }).then(s => { if (s && (s.folders || s.skipped)) console.log(`[image] start-up clean-up: ${s.folders} leftover picture folder(s) removed, ${s.stopped} program group(s) stopped, ${s.notOurs} not proven ours, ${s.skipped || 0} left to another running hub`); }).catch(() => {}); } catch {}
   // Once a minute: a stamp watch of the protected files that have no per-key change journal (accounts, connectors, modules, local models,
   // research / voice / push preferences, behaviour reviews, wallet files). A change the hub did not make is journaled as an outside edit
   // (file level, no values) and told to the admins in the batched notice (lib/settings-journal startWatch). The hub's own writes stay quiet.
@@ -4459,6 +4543,10 @@ server.listen(PORT, HOST, () => {
   // the nightly check off (Check now still works).
   try { if (process.env.HUB_MEMORY_HEALTH !== 'off') require('./lib/memory-health').getMemoryHealth().schedule(); }
   catch (e) { console.warn(`[memory-health] ${e.message}`); }
+  // Removed model files (lib/model-files): an hourly look; a file the lead's remove_file moved into the 'removed' folder beside the
+  // models folder is deleted once it has been there removedKeepDays days (Local models settings, default 7). Nothing else is ever deleted.
+  try { require('./lib/model-files').schedule(); }
+  catch (e) { console.warn(`[model-files] ${e.message}`); }
   // Health check (lib/system-health): the computer itself (disk, memory, databases, backups, sign-ins...) a minute after
   // each start and each night; it only reports. The backup facts come from this server's backup service and scheduler.
   try {
@@ -4500,6 +4588,9 @@ server.listen(PORT, HOST, () => {
   // Detached jobs: reconcile jobs that ended while the hub was down, announce them, start polling.
   try { const jr = getJobRunner().start(); console.log(`[jobs] runner started (${jr.mode()}; ${jr.list(null).filter(j => j.status === 'running').length} running)`); }
   catch (e) { console.error('[jobs] runner failed to start:', e.message); }
+  // A local engine update that was built and tested but waiting for the local models to be idle when the hub stopped: wait for idle again (lib/engine-update).
+  try { require('./lib/engine-update').resume(); }
+  catch (e) { console.warn(`[engine-update] ${e.message}`); }
 
   // Scheduled tasks: queue anything that came due while the hub was down (fires once, marked late), start polling.
   try { const st = getScheduledTasks().start(); st.prune(30); console.log(`[sched-tasks] started (${st.list(scheduledTasksLib.OWNER).filter(t => t.status === 'active').length} active, ${st.pending.length} due now)`); }

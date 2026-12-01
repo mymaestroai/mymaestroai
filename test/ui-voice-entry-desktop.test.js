@@ -25,8 +25,8 @@ function src(name) {
 }
 const NAMES = ['voiceMicState', 'voiceKind', 'voiceMbText', 'voicePctText', 'voiceSettingsLine', 'voiceAdminName', 'voiceAgentName', 'voiceOffText', 'voicePollWanted',
   'voiceWaitSchedule', 'voiceSummaryPaint', 'voicePaintSettings', 'voiceRetryNow', 'voicePaint', 'voiceMicIdleTitle', 'voiceHintKey', 'voiceHintSeen', 'voiceHintMark', 'voiceHintTarget', 'voiceHintBlocked',
-  'voiceHintOk', 'voiceHintHide', 'voiceHintDismiss', 'voiceHintPlace', 'voiceHintShow', 'voiceHintTick', 'voiceReady', 'openVoiceSettings'];
-const CONSTS = ['VOICE_HINT_TEXT', 'VOICE_HINT_DELAY_MS', 'VOICE_POLL_MS'];
+  'voiceHintOk', 'voiceHintHide', 'voiceHintDismiss', 'voiceHintPlace', 'voiceHintText', 'voiceHintShow', 'voiceHintTick', 'voiceReady', 'openVoiceSettings'];
+const CONSTS = ['VOICE_HINT_TEXT', 'VOICE_HINT_TEXT_SIMPLE', 'VOICE_HINT_DELAY_MS', 'VOICE_POLL_MS'];
 
 function btn(id) {
   const attrs = {}, cls = new Set();
@@ -72,7 +72,7 @@ function makeEnv(o = {}) {
     stSum: (g, k, t) => calls.sum.push([g, k, t]),
     voicePrefsNow: () => ({ mode: o.mode || 'handsfree' }),
     voiceCallS: { call: null, active: false, starting: false, press: false }, voiceRec: { chatId: null },
-    voiceDeviceFallback: () => false, voiceModeChipPaint() {}, voiceCallPaintBtn() {}, simpleOn: () => false,
+    voiceDeviceFallback: () => false, voiceModeChipPaint() {}, voiceCallPaintBtn() {}, simpleOn: () => !!o.simple,
     questionOverlays: {},
     setTimeout: (f, ms) => { calls.timers.push({ f, ms }); return calls.timers.length; }, clearTimeout: () => { calls.cleared++; },
     Date: { now: () => 0 },
@@ -330,6 +330,17 @@ test('hint: shown once about 1.5 s after the conditions hold, the key set the mo
   const again = makeEnv(); Object.assign(again.store, e.store);
   tickAll(again, 1000); tickAll(again, 9000);
   assert.strictEqual(again.appended.length, 0);
+});
+
+test('hint: in Simple it points at the round sound button (no microphone there); Advanced keeps "Tap the microphone."', () => {
+  const s = makeEnv({ simple: true });
+  tickAll(s, 1000); tickAll(s, 2600);
+  assert.strictEqual(s.appended.length, 1);
+  assert.match(s.appended[0].innerHTML, /<span class="voice-hint-text">New: talk to your agents\. Press the round sound button\.<\/span>/);
+  assert.ok(!/microphone/.test(s.appended[0].innerHTML));
+  const a = makeEnv({ simple: false });
+  tickAll(a, 1000); tickAll(a, 2600);
+  assert.match(a.appended[0].innerHTML, /<span class="voice-hint-text">New: talk to your agents\. Tap the microphone\.<\/span>/);
 });
 
 test('hint: the key is the signed-in user id, anon without one', () => {

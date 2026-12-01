@@ -99,7 +99,7 @@ test('jobEta: two runs are not enough; late when the median has passed', () => {
   assert.strictEqual(tv.jobEta({ job: old, jobs: three, now: NOW }).late, true);
 });
 
-// ---- buildTasks -------------------------------------------------------------------------------------------------
+// ---- buildTasks (version 2: one list of rows) -------------------------------------------------------------------
 const NAMES = { sam: 'Sam', owner: 'Owner Person' };
 function world(over = {}) {
   const ho = (id, o) => ({ id, caller: 'lead', target: 'helper', topic: `topic ${id}`, folder: `/f/${id}`, state: 'running', createdAt: NOW - HOUR, startedAt: NOW - HOUR, endedAt: null, ...o });
@@ -109,7 +109,7 @@ function world(over = {}) {
     ho('ho-00000003', { topic: 'Owner errand', createdAt: NOW - 2 * HOUR, originPerson: { key: 'owner', name: null, text: 'owner secret words', at: NOW - 2 * HOUR } }),
     ho('ho-00000004', { topic: 'Old unlinked', target: 'scout' }),
     ho('ho-00000005', { topic: 'Just done', state: 'done', endedAt: NOW - 30 * MIN, originPerson: { key: 'sam', name: 'Sam', text: 'wrap up the notes', at: NOW - 3 * HOUR } }),
-    ho('ho-00000006', { topic: 'Long gone', state: 'done', endedAt: NOW - 3 * HOUR, originPerson: { key: 'sam', name: 'Sam', text: 'ancient', at: NOW - 5 * HOUR } }),
+    ho('ho-00000006', { topic: 'Long gone', state: 'done', endedAt: NOW - 8 * 24 * HOUR, originPerson: { key: 'sam', name: 'Sam', text: 'ancient', at: NOW - 9 * 24 * HOUR } }),
     ho('ho-00000007', { topic: 'Private target', target: 'vault', reportToOwner: true, ownerPersonKey: 'sam' }),
     ho('ho-00000008', { topic: 'Reported to owner', reportToOwner: true, ownerPersonKey: 'owner' }),
   ];
@@ -143,95 +143,103 @@ function world(over = {}) {
   return deps;
 }
 const find = (list, id) => list.find((t) => t.id === id);
+const ROW_KEYS = ['id', 'kind', 'agent', 'title', 'state', 'mine', 'source', 'askedAt', 'startedAt', 'endedAt', 'eta', 'statusLine', 'statusFrom', 'statusAt', 'question', 'answerTarget', 'reason', 'queuedBehind', 'words', 'asker', 'links', 'helping', 'children'].sort();
+const everyRow = (rows, out = []) => { for (const r of rows) { out.push(r); everyRow(r.children, out); } return out; };
 
-test('buildTasks (admin): every linked hand-off with the asker and words, nesting, other work', () => {
+test('buildTasks (admin): the v2 shape, every linked hand-off with the asker and words, nesting, other work as rows', () => {
   const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: world() });
   assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.v, 2);
   assert.strictEqual(r.now, NOW);
-  const yours = r.yours.map((t) => t.id);
-  assert.deepStrictEqual(yours.sort(), ['ho-00000001', 'ho-00000003', 'ho-00000005', 'ho-00000007', 'ho-00000008'].sort());
-  assert.ok(!yours.includes('ho-00000002'), 'a sub-hand-off sits under its parent');
-  assert.ok(!yours.includes('ho-00000006'), 'ended over 2 hours ago');
-  const t1 = find(r.yours, 'ho-00000001');
+  assert.strictEqual(r.dayStart, Date.parse('2026-11-28T00:00:00Z'));
+  for (const row of everyRow(r.rows)) assert.deepStrictEqual(Object.keys(row).sort(), ROW_KEYS, `row ${row.id} has exactly the contract's fields`);
+  const ids = r.rows.map((t) => t.id);
+  assert.deepStrictEqual(ids.slice().sort(), ['dr-1', 'ho-00000001', 'ho-00000003', 'ho-00000004', 'ho-00000005', 'ho-00000007', 'ho-00000008', 'j2', 'j3', 'j4', 'j5', 'j6', 'w2'].sort());
+  assert.ok(!ids.includes('ho-00000002'), 'a sub-hand-off sits under its parent');
+  assert.ok(!ids.includes('ho-00000006'), 'ended over 7 days ago');
+  const t1 = find(r.rows, 'ho-00000001');
   assert.strictEqual(t1.kind, 'hand_off');
   assert.strictEqual(t1.title, 'Weekly report');
   assert.strictEqual(t1.words, 'please do the weekly report');
   assert.deepStrictEqual(t1.asker, { key: 'sam', name: 'Sam' });
-  assert.deepStrictEqual(t1.agent, { name: 'helper', display: 'Helper' });
-  assert.strictEqual(t1.state, 'running');
-  assert.strictEqual(t1.step, 'collect the numbers');
+  assert.deepStrictEqual(t1.agent, { name: 'helper', display: 'Helper', icon: null });
+  assert.strictEqual(t1.state, 'working');
+  assert.strictEqual(t1.mine, true);
+  assert.strictEqual(t1.source, 'Sam asked');
+  assert.strictEqual(t1.statusLine, 'collect the numbers');
+  assert.strictEqual(t1.statusAt, NOW - 10 * MIN);
+  assert.deepStrictEqual(t1.links, { status: true, report: false });
   assert.strictEqual(t1.askedAt, NOW - HOUR - MIN);
   assert.strictEqual(t1.endedAt, null);
-  assert.deepStrictEqual(t1.eta, { at: Date.parse('2026-11-28T16:00:00Z'), late: false, source: 'status' });
-  const kinds = t1.children.map((c) => `${c.kind}:${c.id}`).sort();
-  assert.deepStrictEqual(kinds, ['hand_off:ho-00000002', 'job:j1', 'scheduled:s1', 'worker:w1']);
+  assert.deepStrictEqual(t1.eta, { at: Date.parse('2026-11-28T16:00:00Z'), late: false });
+  assert.deepStrictEqual(t1.children.map((c) => `${c.kind}:${c.id}`).sort(), ['hand_off:ho-00000002', 'job:j1', 'worker:w1']);
+  assert.strictEqual(t1.helping, 3);
   const jc = find(t1.children, 'j1');
   assert.strictEqual(jc.title, 'cn suite 4');
-  assert.strictEqual(jc.withheld, false);
-  assert.strictEqual(jc.eta.source, 'jobs');
+  assert.strictEqual(jc.state, 'working');
+  assert.deepStrictEqual(jc.eta, { at: jc.startedAt + 10 * MIN, late: false });
   assert.deepStrictEqual(jc.children, []);
   assert.strictEqual(find(t1.children, 'ho-00000002').agent.name, 'scout');
+  assert.strictEqual(find(t1.children, 'ho-00000002').source, 'started by Helper');
   // the owner's hand-off: key owner, no name from the record, the accounts module gives it
-  assert.deepStrictEqual(find(r.yours, 'ho-00000003').asker, { key: 'owner', name: 'Owner Person' });
+  assert.deepStrictEqual(find(r.rows, 'ho-00000003').asker, { key: 'owner', name: 'Owner Person' });
+  assert.strictEqual(find(r.rows, 'ho-00000003').source, 'You asked');
   // reportToOwner + ownerPersonKey without originPerson is linked, with no words
-  const t8 = find(r.yours, 'ho-00000008');
+  const t8 = find(r.rows, 'ho-00000008');
   assert.strictEqual(t8.words, null);
   assert.strictEqual(t8.asker.key, 'owner');
-  // newest asked first
-  const asked = r.yours.map((t) => t.askedAt);
-  assert.deepStrictEqual(asked, asked.slice().sort((a, b) => b - a));
+  // rows somebody asked for come first
+  const firstOther = r.rows.findIndex((x) => !x.mine);
+  assert.ok(r.rows.slice(firstOther).every((x) => !x.mine));
   // done within the window
-  const t5 = find(r.yours, 'ho-00000005');
+  const t5 = find(r.rows, 'ho-00000005');
   assert.strictEqual(t5.state, 'done');
   assert.strictEqual(t5.endedAt, NOW - 30 * MIN);
-  assert.strictEqual(t5.eta.late, false);
-  // other work
-  const other = r.other.map((i) => `${i.kind}:${i.id}`).sort();
-  assert.deepStrictEqual(other, ['hand_off:ho-00000004', 'job:j2', 'job:j3', 'research:dr-1', 'scheduled:s3', 'worker:w2'].sort());
-  assert.ok(!other.includes('scheduled:s2'), 'due in 48 hours is not shown');
-  for (const i of r.other) { assert.ok('withheld' in i && Array.isArray(i.children) && i.eta); }
+  assert.strictEqual(t5.eta, null);
+  // work nobody asked for
+  const ho4 = find(r.rows, 'ho-00000004');
+  assert.strictEqual(ho4.mine, false);
+  assert.strictEqual(ho4.source, 'started by Lead');
+  assert.strictEqual(find(r.rows, 'j4').state, 'done');
+  assert.strictEqual(find(r.rows, 'dr-1').kind, 'research');
+  // scheduled runs: only in comingUp, within 24 h
+  assert.deepStrictEqual(r.comingUp.map((u) => u.id), ['s1', 's3']);
+  assert.deepStrictEqual(r.comingUp[0], { id: 's1', agent: { name: 'helper', display: 'Helper', icon: null }, title: 'check the figures', dueAt: NOW + HOUR, source: 'scheduled' });
 });
 
 test('buildTasks (member sam): only own tasks, other agents absent, names withheld, no asker, no one else\'s words', () => {
   const deps = world({ isAdmin: false, canAccessAgent: (n) => n !== 'vault' });
   const r = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps });
-  assert.deepStrictEqual(r.yours.map((t) => t.id).sort(), ['ho-00000001', 'ho-00000005', 'ho-00000007']);
-  const t1 = find(r.yours, 'ho-00000001');
+  assert.deepStrictEqual(r.rows.filter((t) => t.mine).map((t) => t.id).sort(), ['ho-00000001', 'ho-00000005', 'ho-00000007']);
+  const t1 = find(r.rows, 'ho-00000001');
   assert.strictEqual(t1.asker, null);
+  assert.strictEqual(t1.source, 'You asked');
   assert.strictEqual(t1.words, 'please do the weekly report');
   const job1 = find(t1.children, 'j1');
-  assert.strictEqual(job1.withheld, true);
-  assert.notStrictEqual(job1.title, 'cn suite 4');
-  const s1 = find(t1.children, 's1');
-  assert.strictEqual(s1.withheld, true);
-  assert.ok(!/check the figures/.test(s1.title));
+  assert.strictEqual(job1.title, 'A background job');
   const w1 = find(t1.children, 'w1');
-  assert.strictEqual(w1.withheld, true);
-  assert.ok(!/fetch pages/.test(w1.title));
-  // a task of their own aimed at an agent they may not see: listed, no step, no children
-  const t7 = find(r.yours, 'ho-00000007');
-  assert.strictEqual(t7.step, null);
+  assert.strictEqual(w1.title, 'A temporary worker');
+  // a task of their own aimed at an agent they may not see: listed, no line, no children
+  const t7 = find(r.rows, 'ho-00000007');
+  assert.strictEqual(t7.statusLine, null);
   assert.deepStrictEqual(t7.children, []);
-  // other: only agents they may see; none of another person's hand-offs
-  const otherIds = r.other.map((i) => i.id).sort();
-  assert.deepStrictEqual(otherIds, ['dr-1', 'ho-00000004', 'j2', 's3', 'w2'].sort());
-  // a hand-off with no recorded person: a member sees neither its topic nor its step
-  assert.strictEqual(find(r.other, 'ho-00000004').withheld, true);
-  assert.strictEqual(find(r.other, 'ho-00000004').title, 'A task');
-  const j2 = find(r.other, 'j2');
-  assert.strictEqual(j2.withheld, true);
-  assert.notStrictEqual(j2.title, 'nightly sync');
+  // work nobody asked for: only agents they may see; none of another person's hand-offs
+  assert.deepStrictEqual(r.rows.filter((t) => !t.mine).map((i) => i.id).sort(), ['dr-1', 'ho-00000004', 'j2', 'j4', 'j5', 'j6', 'w2'].sort());
+  // a hand-off with no recorded person: a member sees neither its topic nor its line
+  assert.strictEqual(find(r.rows, 'ho-00000004').title, 'A task');
+  assert.strictEqual(find(r.rows, 'j2').title, 'A background job');
+  assert.deepStrictEqual(r.comingUp.map((u) => [u.id, u.title]), [['s1', 'A scheduled task'], ['s3', 'A scheduled task']]);
   const dump = JSON.stringify(r);
   for (const bad of ['owner secret words', 'secret vault job', 'nightly sync', 'what is the market', 'fetch pages', 'check the figures', 'soon check', 'Owner errand', 'Owner Person']) {
     assert.ok(!dump.includes(bad), `leaked: ${bad}`);
   }
 });
 
-test('buildTasks (member): a hand-off whose person is not them is not theirs, and never in other', () => {
+test('buildTasks (member): a hand-off whose person is not them is not theirs, and never listed', () => {
   const deps = world({ isAdmin: false });
   const r = tv.buildTasks({ viewer: { key: 'someone-else', isAdmin: false }, deps });
-  assert.deepStrictEqual(r.yours, []);
-  assert.deepStrictEqual(r.other.map((i) => i.id).filter((id) => id.startsWith('ho-')), ['ho-00000004']);
+  assert.deepStrictEqual(r.rows.filter((x) => x.mine), []);
+  assert.deepStrictEqual(r.rows.map((i) => i.id).filter((id) => id.startsWith('ho-')), ['ho-00000004']);
   assert.ok(!JSON.stringify(r).includes('please do the weekly report'));
 });
 
@@ -239,13 +247,13 @@ test('buildTasks (member): a hand-off whose person is not them is not theirs, an
 test('member: an agent they may not access is never named (name null, "Another agent"), anywhere in the answer', () => {
   const deps = world({ isAdmin: false, canAccessAgent: (n) => n !== 'vault' });
   const r = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps });
-  const t7 = find(r.yours, 'ho-00000007');
-  assert.deepStrictEqual(t7.agent, { name: null, display: 'Another agent' });
+  const t7 = find(r.rows, 'ho-00000007');
+  assert.deepStrictEqual(t7.agent, { name: null, display: 'Another agent', icon: null });
   assert.strictEqual(t7.topic, undefined);
   assert.ok(!/vault/i.test(JSON.stringify(r)), 'the name or display name of the private agent leaked');
   // an admin still sees it
   const a = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: world() });
-  assert.deepStrictEqual(find(a.yours, 'ho-00000007').agent, { name: 'vault', display: 'Vault' });
+  assert.deepStrictEqual(find(a.rows, 'ho-00000007').agent, { name: 'vault', display: 'Vault', icon: null });
 });
 
 test('member: a nested hand-off aimed at an agent they may not access is not listed at all', () => {
@@ -256,27 +264,27 @@ test('member: a nested hand-off aimed at an agent they may not access is not lis
   assert.ok(!JSON.stringify(r).includes('ho-00000009') && !/vault/i.test(JSON.stringify(r)));
 });
 
-test('member: a hand-off with no recorded person shows no topic and no step, in other and nested; admins see it all', () => {
+test('member: a hand-off with no recorded person shows no topic and no line, top-level and nested; admins see it all', () => {
   const statuses = { '/f/ho-00000004': { text: '# S\n- secret step here\nETA: 16:00\n', mtimeMs: NOW - MIN }, '/f/ho-00000010': { text: '# S\n- nested secret step\n', mtimeMs: NOW - MIN } };
   const base = world();
   const nested = { id: 'ho-00000010', caller: 'helper', target: 'scout', topic: 'Nested no person', folder: '/f/ho-00000010', state: 'running', createdAt: NOW - HOUR, startedAt: NOW - HOUR, endedAt: null, parentHandOff: 'ho-00000001' };
   const hos = base.handOffs().concat([nested]);
   const deps = (over) => world({ handOffs: () => hos, readStatus: (f) => statuses[f] || null, ...over });
   const m = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps: deps({ isAdmin: false }) });
-  const o = find(m.other, 'ho-00000004');
+  const o = find(m.rows, 'ho-00000004');
   assert.strictEqual(o.title, 'A task');
-  assert.strictEqual(o.withheld, true);
-  assert.strictEqual(o.step, undefined);
-  const n = find(find(m.yours, 'ho-00000001').children, 'ho-00000010');
+  assert.strictEqual(o.statusLine, null);
+  assert.strictEqual(o.eta, null);
+  assert.deepStrictEqual(o.links, { status: false, report: false });
+  const n = find(find(m.rows, 'ho-00000001').children, 'ho-00000010');
   assert.strictEqual(n.title, 'A task');
-  assert.strictEqual(n.withheld, true);
-  assert.strictEqual(n.step, undefined);
+  assert.strictEqual(n.statusLine, null);
   const dump = JSON.stringify(m);
   for (const bad of ['Old unlinked', 'Nested no person', 'secret step', 'nested secret']) assert.ok(!dump.includes(bad), `leaked: ${bad}`);
   const a = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: deps({}) });
-  assert.strictEqual(find(a.other, 'ho-00000004').title, 'Old unlinked');
-  assert.strictEqual(find(a.other, 'ho-00000004').step, 'secret step here');
-  assert.strictEqual(find(find(a.yours, 'ho-00000001').children, 'ho-00000010').title, 'Nested no person');
+  assert.strictEqual(find(a.rows, 'ho-00000004').title, 'Old unlinked');
+  assert.strictEqual(find(a.rows, 'ho-00000004').statusLine, 'secret step here');
+  assert.strictEqual(find(find(a.rows, 'ho-00000001').children, 'ho-00000010').title, 'Nested no person');
 });
 
 // ---- direct work: a running person-typed turn ---------------------------------------------------------------------
@@ -293,41 +301,44 @@ function turnWorld(over = {}) {
   ];
   return world({ handOffs: () => hos, jobs: () => [], scheduled: () => [], research: () => [], workers: () => workers, turns: () => [turnRec(), turnRec({ turnId: 't-2', agent: 'vault', personKey: 'owner', text: 'owner words' }), turnRec({ turnId: 't-3', agent: 'lead', personKey: 'someone', text: 'someone words' })], ...over });
 }
-test('buildTasks: a running person-typed turn is a "turn" task under yours, with its hand-offs and workers under it', () => {
+test('buildTasks: a running person-typed turn is a "turn" row, with its hand-offs and workers under it', () => {
   const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: turnWorld() });
-  const t = find(r.yours, 'turn-t-1');
+  const t = find(r.rows, 'turn-t-1');
   assert.strictEqual(t.kind, 'turn');
-  assert.strictEqual(t.state, 'running');
+  assert.strictEqual(t.state, 'working');
+  assert.strictEqual(t.mine, true);
+  assert.strictEqual(t.source, 'Sam asked');
   assert.strictEqual(t.title.length, 80);
   assert.ok(t.title.startsWith('Please plan the trip.'));
   assert.strictEqual(t.words.length, 200);
-  assert.deepStrictEqual(t.agent, { name: 'lead', display: 'Lead' });
+  assert.deepStrictEqual(t.agent, { name: 'lead', display: 'Lead', icon: null });
   assert.deepStrictEqual(t.asker, { key: 'sam', name: 'Sam' });
   assert.strictEqual(t.askedAt, TURN_AT);
   assert.strictEqual(t.endedAt, null);
-  assert.deepStrictEqual(t.eta, { at: null, late: false, source: null });
-  assert.strictEqual(t.step, null);
+  assert.strictEqual(t.eta, null);
+  assert.strictEqual(t.statusLine, null);
   assert.deepStrictEqual(t.children.map((c) => `${c.kind}:${c.id}`).sort(), ['hand_off:ho-00000021', 'worker:wt1']);
   const ho = find(t.children, 'ho-00000021');
   assert.deepStrictEqual(ho.children.map((c) => c.id), ['wh1']);
   // the hand-off made in the turn is not also listed at top level; the earlier one is
-  assert.ok(!r.yours.some((x) => x.id === 'ho-00000021'));
-  assert.ok(r.yours.some((x) => x.id === 'ho-00000022'));
-  assert.ok(find(r.yours, 'turn-t-2') && find(r.yours, 'turn-t-3'), 'an admin sees every person\'s turn');
-  assert.strictEqual(r.other.length, 0);
+  assert.ok(!r.rows.some((x) => x.id === 'ho-00000021'));
+  assert.ok(r.rows.some((x) => x.id === 'ho-00000022'));
+  assert.ok(find(r.rows, 'turn-t-2') && find(r.rows, 'turn-t-3'), 'an admin sees every person\'s turn');
+  assert.deepStrictEqual(r.rows.map((x) => x.id).sort(), ['ho-00000022', 'turn-t-1', 'turn-t-2', 'turn-t-3']);
 });
 test('buildTasks (member): only their own turns, and only on agents they may access', () => {
   const deps = turnWorld({ isAdmin: false, canAccessAgent: (n) => n !== 'vault' });
   const r = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps });
-  assert.deepStrictEqual(r.yours.filter((x) => x.kind === 'turn').map((x) => x.id), ['turn-t-1']);
-  assert.strictEqual(find(r.yours, 'turn-t-1').asker, null);
+  assert.deepStrictEqual(r.rows.filter((x) => x.kind === 'turn').map((x) => x.id), ['turn-t-1']);
+  assert.strictEqual(find(r.rows, 'turn-t-1').asker, null);
+  assert.strictEqual(find(r.rows, 'turn-t-1').source, 'You asked');
   assert.ok(!/owner words|someone words/.test(JSON.stringify(r)));
   const none = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps: turnWorld({ isAdmin: false, canAccessAgent: (n) => n !== 'lead' }) });
-  assert.strictEqual(none.yours.filter((x) => x.kind === 'turn').length, 0);
+  assert.strictEqual(none.rows.filter((x) => x.kind === 'turn').length, 0);
 });
 test('buildTasks: with no turns source nothing changes (a source that throws gives no turns)', () => {
   const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: turnWorld({ turns: () => { throw new Error('x'); } }) });
-  assert.ok(r.yours.some((x) => x.id === 'ho-00000021'));
+  assert.ok(r.rows.some((x) => x.id === 'ho-00000021'));
 });
 
 // ---- workers: nested only by the worker's own record ---------------------------------------------------------------
@@ -342,9 +353,11 @@ test('buildTasks: a worker nests under a hand-off only when its handOff is that 
     { id: 'wc', label: 'three', model: 'm', parent: 'helper', createdAt: NOW, handOff: 'ho-99999999' },   // a hand-off that is not shown
   ];
   const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: world({ handOffs: () => hos, workers: () => workers, jobs: () => [], scheduled: () => [], research: () => [] }) });
-  assert.deepStrictEqual(find(r.yours, 'ho-00000031').children.map((c) => c.id), ['wa']);
-  assert.deepStrictEqual(find(r.yours, 'ho-00000032').children, []);
-  assert.deepStrictEqual(r.other.map((i) => i.id).sort(), ['wb', 'wc']);
+  assert.deepStrictEqual(find(r.rows, 'ho-00000031').children.map((c) => c.id), ['wa']);
+  assert.deepStrictEqual(find(r.rows, 'ho-00000032').children, []);
+  const unlinked = r.rows.filter((i) => i.kind === 'worker');
+  assert.deepStrictEqual(unlinked.map((i) => i.id).sort(), ['wb', 'wc']);
+  assert.ok(unlinked.every((w) => w.source === 'started by Helper' && w.state === 'working'));
 });
 
 test('temporal-workers: createVirtual keeps the hand-off and turn a worker was started in; runWorkers passes them on', async () => {
@@ -363,16 +376,10 @@ test('temporal-workers: createVirtual keeps the hand-off and turn a worker was s
   assert.deepStrictEqual(seen, [{ handOff: 'ho-00000040', turnId: 't-40' }]);
 });
 
-test('buildTasks: the 2-hour done window (a task ended 119 minutes ago stays, 121 goes)', () => {
-  const mk = (min) => world({ handOffs: () => [{ id: 'ho-0000000a', caller: 'lead', target: 'helper', topic: 'T', folder: '/f/x', state: 'done', createdAt: NOW - 5 * HOUR, endedAt: NOW - min * MIN, originPerson: { key: 'sam', name: 'Sam', text: 'w', at: NOW - 5 * HOUR } }], jobs: () => [], scheduled: () => [], workers: () => [], research: () => [] });
-  assert.strictEqual(tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: mk(119) }).yours.length, 1);
-  assert.strictEqual(tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: mk(121) }).yours.length, 0);
-});
-
 test('buildTasks: a source that throws gives nothing for that kind, never an error', () => {
-  const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: world({ jobs: () => { throw new Error('x'); }, research: () => { throw new Error('y'); } }) });
+  const r = tv.buildTasks({ viewer: { key: 'owner', isAdmin: true }, deps: world({ jobs: () => { throw new Error('x'); }, research: () => { throw new Error('y'); }, questions: () => { throw new Error('z'); }, consults: () => { throw new Error('z'); }, ownerWaiters: () => { throw new Error('z'); }, activity: () => { throw new Error('z'); } }) });
   assert.strictEqual(r.ok, true);
-  assert.ok(r.yours.length > 0);
+  assert.ok(r.rows.length > 0);
 });
 
 // ---- who asked: recorded at creation ----------------------------------------------------------------------------
@@ -468,15 +475,15 @@ test('notifier: publishes only when the picture changed, at most once a second, 
   assert.deepStrictEqual(Object.keys(out[1].data), ['reason']);
 });
 
-test('buildTasks (member): a hand-off made in their running turn still shows under it after access to its agent is withdrawn (no agent name, no step, no work)', () => {
+test('buildTasks (member): a hand-off made in their running turn still shows under it after access to its agent is withdrawn (no agent name, no line, no work)', () => {
   const deps = turnWorld({ isAdmin: false, canAccessAgent: (n) => n !== 'helper' && n !== 'vault' });
   const r = tv.buildTasks({ viewer: { key: 'sam', isAdmin: false }, deps });
-  const t = find(r.yours, 'turn-t-1');
+  const t = find(r.rows, 'turn-t-1');
   const ho = find(t.children, 'ho-00000021');
   assert.ok(ho, 'the hand-off is listed under the turn');
   assert.strictEqual(ho.title, 'From the turn');
-  assert.deepStrictEqual(ho.agent, { name: null, display: 'Another agent' });
-  assert.strictEqual(ho.step, undefined);
+  assert.deepStrictEqual(ho.agent, { name: null, display: 'Another agent', icon: null });
+  assert.strictEqual(ho.statusLine, null);
   assert.deepStrictEqual(ho.children, []);
   assert.ok(!/"helper"|"Helper"/.test(JSON.stringify(r)), 'the unseen agent is never named');
 });

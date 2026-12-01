@@ -131,20 +131,24 @@ test('the real lead lookup: the first admin-side lead; a member\'s flagged agent
 
 // Seven entries' full text passed 8,000 characters: the hub's own tasks may hold 24,000 (scheduled-tasks HUB_MAX_PROMPT).
 test('reviewPrompt: under 24000 characters with huge facts, entry text is never cut; the instructions say the lead switches nothing in this turn', () => {
-  const entries = bc.manifest(MANIFEST);   // all five
+  const entries = bc.manifest(MANIFEST);   // all of them waiting at once: more than one review prompt can hold, so they are reviewed in groups
   const agentLines = Array.from({ length: 400 }, (_, i) => `- agent_${i}: worker, model provider/some-long-model-name-${i}, owned by a member: no`);
   const facts = { agentLines, head: ['People: 1 admin(s), 3 member(s).', `Models members may choose for their agents: ${'m'.repeat(300)}.`], count: 400, usage: 'u'.repeat(3000) };
-  const p = review.reviewPrompt({ entries, facts });
-  assert.ok(p.length <= 24000, String(p.length));
-  for (const e of entries) for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(p.includes(e[k]), `${e.id}.${k}`);
+  const groups = review.reviewGroups(entries);
+  assert.deepStrictEqual(groups.flat().map((e) => e.id), entries.map((e) => e.id), 'every waiting change in exactly one group, in order');
+  for (const g of groups) {
+    const pg = review.reviewPrompt({ entries: g, facts });
+    assert.ok(pg.length <= 24000, String(pg.length));
+    for (const e of g) for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(pg.includes(e[k]), `${e.id}.${k}`);
+    assert.ok(review.reviewPrompt({ entries: g, facts: 'x'.repeat(40000) }).length <= 24000, 'a plain string of facts is cut to fit too');
+  }
+  const p = review.reviewPrompt({ entries: groups[0], facts });
   assert.match(p, /and \d+ more/);
   assert.match(p, /Switch nothing in this turn/);
-  for (const e of entries) assert.ok(p.includes(`(id: ${e.id})`));
+  for (const e of groups[0]) assert.ok(p.includes(`(id: ${e.id})`));
   assert.match(p, /action "recommend"/);
   assert.match(p, /the card in this chat/);
   assert.doesNotMatch(p, /\[Decide\]|\/changes/);
-  // a plain string of facts is cut to fit too
-  assert.ok(review.reviewPrompt({ entries, facts: 'x'.repeat(40000) }).length <= 24000);
   // one entry, no worker-proposals line
   const one = review.reviewPrompt({ entries: entries.slice(0, 1), facts: '' });
   assert.match(one, /brought 1 change to how agents behave/);
@@ -243,4 +247,21 @@ test('scheduleReview: a removed change still pending in an old state file (prote
   const task = t.live().find((x) => x.id === r.taskId);
   assert.ok(task && /\(id: deep-research\)/.test(task.prompt));
   assert.ok(!/protect-own-code|Protect your Maestro's own code/.test(task.prompt));
+});
+
+test('scheduleReview: every change waiting at once is reviewed in groups that the scheduler accepts, each marked once with its own task', async () => {
+  const all = bc.manifest(MANIFEST);
+  const entries = {}; for (const e of all) entries[e.id] = ent('pending');
+  const t = mk(entries);
+  const r = await review.scheduleReview(t.deps);
+  const groups = review.reviewGroups(all);
+  assert.ok(groups.length >= 2, 'more than one review prompt is needed for all of them');
+  assert.deepStrictEqual(r.ids, all.map((e) => e.id));
+  assert.strictEqual(r.taskIds.length, groups.length);
+  const tasks = t.live();
+  assert.strictEqual(tasks.length, groups.length, 'one task per group, none refused');
+  for (const task of tasks) assert.ok(String(task.prompt).length <= 24000);
+  const st = t.state();
+  groups.forEach((g, i) => { for (const e of g) assert.strictEqual(st[e.id].reviewTask, r.taskIds[i], e.id); });
+  assert.deepStrictEqual(await review.scheduleReview(t.deps), { none: 'nothing to review' }, 'never twice for an entry');
 });

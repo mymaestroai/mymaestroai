@@ -46,7 +46,7 @@ test('an all-hidden log is one summary entry with counts and from-names and no k
   assert.strictEqual(r.last_ts, log[log.length - 1].ts);
   assert.strictEqual(r.turns, 7);
   assert.deepStrictEqual(r.kinds, [
-    { kind: 'consultation', from: 'beacon', n: 2 }, { kind: 'consultation', from: 'maestro', n: 1 }, { kind: 'schedule', from: null, n: 1 },
+    { kind: 'consultation', from: 'beacon', n: 2 }, { kind: 'consultation', from: 'maestro', n: 1 }, { kind: 'schedule', from: null, n: 1, titles: ['nightly'], keys: ['t:nightly'] },   // keys: the distinct task keys a group now carries (the title, no hand-off id)
     { kind: 'job_notice', from: null, n: 1 }, { kind: 'hand_off', from: 'scout', n: 1 }, { kind: 'other', from: null, n: 1 }]);
   assert.strictEqual(p.next, null);
 });

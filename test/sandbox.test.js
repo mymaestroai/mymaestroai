@@ -6,6 +6,16 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+// The hub home these tests see: HUB_HOME already in the environment, otherwise a throwaway folder under the temp dir, set
+// before any lib/ is required, so what the sandbox mounts never depends on where the checkout sits (an install at its real
+// path has the hub's share/common beside it, and a box made there would mount it). The throwaway home has share/common in
+// it, like the real hub home, so the boxes made here mount what the real ones mount.
+if (!process.env.HUB_HOME) {
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-hub-home-'));
+  fs.mkdirSync(path.join(hubHome, 'share', 'common'), { recursive: true });
+  process.env.HUB_HOME = hubHome;
+  test.after(() => { fs.rmSync(hubHome, { recursive: true, force: true }); });
+}
 const { createSandbox } = require('../lib/sandbox');
 
 // What a Docker stand-in must answer since boxes carry labels (whose box it is): the image's id, and a box's labels.
@@ -93,7 +103,7 @@ function rig(o = {}) {
     docker, dataDir: dataDirOf(), uid: 1000, gid: 1000, image: 'agent-hub-sandbox:test', log: o.log || (() => {}),
     getSetting: (k) => (o.settings || {})[k],
     isMemberOwned: (a) => !!(a && a.owner && a.owner !== 'admin1'),
-    rootsFor: o.rootsFor || ((a) => [os.tmpdir(), '/tmp', path.join(require('../lib/tool-policy').HUB_HOME, 'share'), ws(a), path.join(dir, 'users', String(a.owner || 'x')), path.join(require('../lib/tool-policy').HUB_HOME, 'agent-hub-5.1.0')]),
+    rootsFor: o.rootsFor || ((a) => [os.tmpdir(), '/tmp', path.join(require('../lib/tool-policy').HUB_HOME, 'share'), ws(a), path.join(dir, 'users', String(a.owner || 'x')), path.join(__dirname, '..')]),
     workspaceFor: ws,
   });
   fs.mkdirSync(path.join(dir, 'users', 'member1'), { recursive: true });
@@ -120,10 +130,10 @@ test('mounts: the agent\'s workspace and owner tree, never the hub tree, the dat
   const m = sb.mountsFor(member);
   assert.ok(m.includes(ws(member)));
   assert.ok(m.includes(path.join(dir, 'users', 'member1')));
-  for (const bad of ['/tmp', os.tmpdir(), path.join(require('../lib/tool-policy').HUB_HOME, 'share'), path.join(require('../lib/tool-policy').HUB_HOME, 'agent-hub-5.1.0')]) assert.ok(!m.includes(bad), `${bad} must not be mounted`);
+  for (const bad of ['/tmp', os.tmpdir(), path.join(require('../lib/tool-policy').HUB_HOME, 'share'), path.join(__dirname, '..')]) assert.ok(!m.includes(bad), `${bad} must not be mounted`);
 });
 
-test('ensure: creates a hardened container (no caps, read-only root, user, pid limit, same-path mounts), network none for gateway agents and bridge for Claude-client agents; reuses a running one', async () => {
+test('ensure: creates a hardened container (no caps, read-only root, user, pid limit, same-path mounts), the internet (bridge) for every agent unless it is set to no network; reuses a running one', async () => {
   const { sb, calls, ws } = rig();
   fs.mkdirSync(ws(member), { recursive: true });
   await sb.ensure(member);
@@ -136,7 +146,10 @@ test('ensure: creates a hardened container (no caps, read-only root, user, pid l
   assert.ok(!calls.some(a => a[0] === 'create'), 'running container reused');
   const g = rig(); fs.mkdirSync(g.ws(gatewayMember), { recursive: true });
   await g.sb.ensure(gatewayMember);
-  assert.ok(g.calls.find(a => a[0] === 'create').join(' ').includes('--network none'), 'gateway agents get no network');
+  assert.ok(g.calls.find(a => a[0] === 'create').join(' ').includes('--network bridge'), 'gateway agents get the internet too');
+  const n = rig(); fs.mkdirSync(n.ws(gatewayMember), { recursive: true });
+  await n.sb.ensure({ ...gatewayMember, boxNetwork: 'none' });
+  assert.ok(n.calls.find(a => a[0] === 'create').join(' ').includes('--network none'), 'an agent set to no network gets none');
 });
 
 test('ensure: a stopped box with the right folders and an init process is started, not made again', async () => {
@@ -431,7 +444,7 @@ test('mounts: share/common is mounted for admin-side agents when it exists, neve
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   // (the after-change steps live in lib/settings-apply afterAgentChange, which the PATCH route, the lead's tool and Restore all run)
   const applySrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'settings-apply.js'), 'utf8');
-  assert.ok(server.includes('settingsApply.afterAgentChange(name, body') && applySrc.includes("['policy', 'sandbox', 'tools'].some(k => keys.includes(k))") && applySrc.includes("require('./sandbox').getSandbox().remove(rec)"));
+  assert.ok(server.includes('settingsApply.afterAgentChange(name, body') && applySrc.includes("['policy', 'sandbox', 'tools', 'isolated', 'boxNetwork'].some(k => keys.includes(k))") && applySrc.includes("require('./sandbox').getSandbox().remove(rec)"));
   const sdk = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.ok(sdk.includes('boxFor: async (owner) => {') && sdk.includes('return { name, mounts: sb.mountsFor(agent) };'), 'jobs run inside the box');
 });
@@ -581,7 +594,7 @@ test('a stopped box made for other folders is made again instead of started (a r
   // a stopped box of this agent made for other folders (its Files folder appeared, or a removal failed)
   boxes['hub-agent-newname-eeeeeeeeeeee'] = { status: 'exited', binds: [path.join(dir, 'workspaces', 'oldname')] };
   assert.strictEqual(await sb.ensure(agent), 'hub-agent-newname-eeeeeeeeeeee');
-  assert.deepStrictEqual(boxes['hub-agent-newname-eeeeeeeeeeee'], { status: 'running', binds: [ws(agent)], init: true }, 'made again with the new folders');
+  assert.deepStrictEqual(boxes['hub-agent-newname-eeeeeeeeeeee'], { status: 'running', binds: sb.mountsFor(agent), init: true }, 'made again with the new folders');
   assert.ok(calls.includes('rm hub-agent-newname-eeeeeeeeeeee'));
   // stopped with the right folders: simply started again, nothing made
   boxes['hub-agent-newname-eeeeeeeeeeee'].status = 'exited';
@@ -589,12 +602,12 @@ test('a stopped box made for other folders is made again instead of started (a r
   await sb.ensure(agent);
   assert.deepStrictEqual(calls.slice(before).filter(c => /^(rm|create|start) /.test(c)), ['start hub-agent-newname-eeeeeeeeeeee']);
   // stopped with the right folders but made without an init process: made again
-  boxes['hub-agent-newname-eeeeeeeeeeee'] = { status: 'exited', binds: [ws(agent)], init: false };
+  boxes['hub-agent-newname-eeeeeeeeeeee'] = { status: 'exited', binds: sb.mountsFor(agent), init: false };
   const b2 = calls.length;
   await sb.ensure(agent);
   const after = calls.slice(b2).filter(c => /^(rm|create|start) /.test(c)).map(c => c.split(' ').slice(0, 2).join(' '));
   assert.deepStrictEqual(after, ['rm hub-agent-newname-eeeeeeeeeeee', 'create --name', 'start hub-agent-newname-eeeeeeeeeeee']);
-  assert.deepStrictEqual(boxes['hub-agent-newname-eeeeeeeeeeee'], { status: 'running', binds: [ws(agent)], init: true });
+  assert.deepStrictEqual(boxes['hub-agent-newname-eeeeeeeeeeee'], { status: 'running', binds: sb.mountsFor(agent), init: true });
   // a running box is never made again under a turn's feet
   boxes['hub-agent-newname-eeeeeeeeeeee'] = { status: 'running', binds: ['/somewhere/else'] };
   const n = calls.length;

@@ -213,7 +213,7 @@ function sheet(status, me = { user: { id: 'u' }, isAdmin: true }) {
   const other = el();
   const sh = { classList: { contains: () => true }, querySelector: (s) => els[s] || other, querySelectorAll: () => [] };
   const f = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'hubMe', 'VOICE_CALL_HELP', 'voiceLoudnessFor', 'api', 'toast', 'voiceStatusRefresh', 'setTimeout', 'clearTimeout', 'status',
-    'let voiceStatus = status;\n' + paintSrc + '\nreturn { paintVoiceSheet };');
+    'let voiceStatus = status;\nconst voiceEffNow = () => ({ detailsReadWords: 40, ...voicePrefsNow() }); const current = "agent-a"; const voiceDetailsFollowText = () => "";   // paintVoiceSheet reads the effective prefs of the open agent (not what this test is about)\n' + paintSrc + '\nreturn { paintVoiceSheet };');
   const t = f((id) => (id === 'voice-sheet' ? sh : null), () => ({ micLevel: 50, interruptSensitivity: 50, mode: 'tap', echoHold: 600 }), () => 1200, () => 1, () => '1x', { activeElement: null }, undefined,
     () => !!(status.enabled && status.ready), me, '', () => 'louder', async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }), () => {}, async () => {}, () => 1, () => {}, status);
   return { els, ...t };

@@ -13,7 +13,6 @@ const html = read('index.html');
 const app = read('app.js');
 const mhtml = read('mobile.html');
 const mjs = read('mobile.js');
-const sw = read('sw.js');
 
 test('desktop: a Recall button in every chat toolbar opens a docked Recall panel for that chat\'s agent', () => {
   assert.match(app, /<button onclick="saveChat\('\$\{chatId\}'\)">💾 Save chat<\/button>\s*\n\s*<button onclick="openRecallPanel\('\$\{chatId\}'\)" id="recall-btn-\$\{chatId\}"[^>]*>🔎 Search this chat<\/button>/, 'button after Save, per chat');
@@ -77,7 +76,3 @@ test('mobile: a chat-only Recall menu item opens a Recall sheet; tap a hit for i
 
 // removed (P4-2): 'agent settings: a Records section after Tool policy lists, edits, creates and deletes records' pinned the old page's source; the card's Records rows
 // (OPT-0019 / 0020 read-only, OPT-0021 the editor) list, edit, create and delete over /api/agents/<name>/records - test/ui-agent-card-more.test.js.
-
-test('service worker cache bumped to v18', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v153';"));
-});

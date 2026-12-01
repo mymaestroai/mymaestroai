@@ -296,6 +296,11 @@ html[data-look="quiet"]:not(.mm-simple) {
   /* accents and status */
   --accent: #3F6B4D;
   --accent-hover: #2F5A3E;
+  /* filled buttons: the same colours as the accent and error here (white text 6.14, 7.92, 6.54, 8.13) */
+  --accent-fill: #3F6B4D;
+  --accent-fill-hover: #2F5A3E;
+  --error-fill: #B3261E;
+  --error-fill-hover: #9A1F18;
   --success: #2A724A;
   --warning: #8F5E00;
   --error: #B3261E;
@@ -674,6 +679,11 @@ html[data-look="quiet"].mm-dark:not(.mm-simple) {
   /* accents and status */
   --accent: #8FBC93;
   --accent-hover: #A6CDA9;
+  /* filled buttons: the same colours as the accent and error here (dark ink on them, 6.69 to 10.04) */
+  --accent-fill: #8FBC93;
+  --accent-fill-hover: #A6CDA9;
+  --error-fill: #EF7F72;
+  --error-fill-hover: #F59A8F;
   --success: #56BA80;
   --warning: #E2AC55;
   --error: #EF7F72;
@@ -1061,6 +1071,8 @@ html[data-look="quiet"].mm-simple.mm-light {
   color-scheme: light;
   --bg-dark: #FAF7F0; --bg-card: #FFFDF6; --bg-input: #F6F1E6; --bg-tertiary: #FFFDF6;
   --accent: #3F6B4D; --accent-hover: #2F5A3E; --purple: #6B4FA8;
+  --accent-fill: #3F6B4D; --accent-fill-hover: #2F5A3E; --error-fill: #B3261E; --error-fill-hover: #9A1F18;   /* filled buttons, as the Advanced light block */
+  --on-color-text: #ffffff; --on-accent: #ffffff; --on-error: #ffffff; --approval-actions-approve-text: #ffffff;   /* the Advanced light block's on-colours (Approve white on #2A724A = 5.83; without these it fell through to #090b0f = 3.38) */
   --voice-listening: #2A724A; --on-voice-listening: #FFFFFF;   /* the look's own green in Simple mode too */
   --voice-ready: #2A2620; --on-voice-ready: #FAF7F0;   /* Tap to talk idle: the look's ink on paper, not the accent green */
   --text: #2A2620; --text-primary: #2A2620; --text-dim: #6E6558; --text-secondary: #6E6558; --text-tertiary: #756A5A;
@@ -1094,6 +1106,7 @@ html[data-look="quiet"].mm-simple.mm-dark {
   --bg-tertiary: #24201A;
   --accent: #8FBC93;
   --accent-hover: #A6CDA9;
+  --accent-fill: #8FBC93; --accent-fill-hover: #A6CDA9; --error-fill: #EF7F72; --error-fill-hover: #F59A8F;   /* filled buttons, as the Advanced dark block */
   --purple: #AC97EA;
   --voice-listening: #56BA80;
   --on-voice-listening: #1B1814;

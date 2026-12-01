@@ -195,13 +195,14 @@ test('a grant for one class never opens another the command also needs (review r
 
 test("wiring: a member's agent without the hub's hands fetches pages with the hub's WebFetch, not the client's own (review round 3)", () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  const m = src.match(/if \(memberOwned && !scopedWorker && \(!hubHands \|\| sandboxWithheld\)\) \{([\s\S]{0,600}?)\n    \}/);
+  // isolated agents (lib/isolation) add: `(memberOwned || keptTurn)` and a longer block (the kept agent's WebSearch is the hub's too)
+  const m = src.match(/if \(\(memberOwned \|\| keptTurn\) && !scopedWorker && \(!hubHands \|\| sandboxWithheld\)\) \{([\s\S]{0,1200}?)\n    \}/);
   assert.ok(m, 'the member block is there');
   assert.match(m[1], /extraHands\.push\('WebFetch'\)/);
   assert.match(m[1], /disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), 'WebFetch'\]\)\]/);
   // a boxed agent whose box is withheld has no client built-ins: it searches with the hub's WebSearch, unless the client's own was kept (member-web-2)
   assert.match(m[1], /if \(sandboxWithheld && !clientSearch && !extraHands\.includes\('WebSearch'\)\) extraHands\.push\('WebSearch'\);/);
-  assert.ok(src.indexOf("if (memberOwned && !scopedWorker && (!hubHands || sandboxWithheld))") < src.indexOf('withSearchBoth(queryOptions, extraHands.length > 0'), 'set before the hub tools are added');
+  assert.ok(src.indexOf("if ((memberOwned || keptTurn) && !scopedWorker && (!hubHands || sandboxWithheld))") < src.indexOf('withSearchBoth(queryOptions, extraHands.length > 0'), 'set before the hub tools are added');
   // review round 4: a worker without tools and a check agent keep exactly their tool scope
   assert.match(src, /const scopedWorker = !!\(twVirtual && \(twVirtual\.toolScope === 'none' \|\| twVirtual\.selfCheck === true\)\);/);
 });
@@ -245,7 +246,8 @@ test("member-web-2: a boxed client's allow-list holds WebSearch only when asked,
 
 test("member-web-2 wiring: the client's WebSearch is kept for a boxed member's agent whose web is allowed, and the hub's WebSearch is left out", () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  assert.match(src, /const clientSearch = !!\(memberOwned && !scopedWorker && \(hands\.sandboxed \|\| sandboxWithheld\) && !blockedTools\.includes\('WebSearch'\) && !memberWebRefused\(agentName\)\);/);
+  // isolated agents (lib/isolation) add: `!isIsolatedTurn(agentName)` (a kept agent's search is the hub's)
+  assert.match(src, /const clientSearch = !!\(memberOwned && !isIsolatedTurn\(agentName\) && !scopedWorker && \(hands\.sandboxed \|\| sandboxWithheld\) && !blockedTools\.includes\('WebSearch'\) && !memberWebRefused\(agentName\)\);/);
   // review r1 (GPT-6): boxed only; hubHands alone (the hub's tools without a box) keeps the hub's search
   assert.ok(!/const clientSearch = [^\n]*hubHands/.test(src), 'not keyed on hubHands');
   assert.match(src, /if \(clientSearch\) \{\n      queryOptions\.disallowedTools = \(queryOptions\.disallowedTools \|\| \[\]\)\.filter\(\(t\) => t !== 'WebSearch'\);\n      queryOptions\.allowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.allowedTools \|\| \[\]\), 'WebSearch'\]\)\];/);

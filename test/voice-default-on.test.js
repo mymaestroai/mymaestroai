@@ -39,6 +39,7 @@ function setup(stored, { ready = true, installing = false, platformSupported = t
   };
   const client = { stt: async () => ({ text: 'hi', ms: 1 }), tts: async () => ({ wav: Buffer.alloc(4), sampleRate: 24000, ms: 1 }), stop() {}, resume() {} };
   const deps = {
+    callDetailsDefault: () => 40,   // the install default for call details, fixed: the real one reads the install's data/ (lib/behaviour-changes)
     jsonResponse: (res, code, data) => { res.writeHead(code); res.end(JSON.stringify(data)); },
     readBody: async () => '', getSetting: (k) => (k === 'voice' ? stored : undefined), updateSettings: () => {},
     getAgents: async () => [{ name: 'maestro' }], getVoice: () => ({ engine, client }), cloud: { keys: () => ({}) },

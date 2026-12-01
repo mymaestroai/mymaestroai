@@ -49,7 +49,9 @@ async function run(args, { t = turn(), answer = 'Confirm', stillOffered = () => 
     agentName: 'maestro', turn: t, stillOffered, emit: (ids) => emitted.push(...ids),
     ask: async (a) => { cards.push(a); return typeof answer === 'function' ? answer(a) : answer; },
   };
-  const out = await tool.run(args, ctx);
+  // updated on purpose (confirm-card context): every change needs the agent's reason now; a test of the refusal passes reason: null
+  const withReason = args && typeof args === 'object' && args.action !== 'list' && !('reason' in args) ? { ...args, reason: 'the owner asked for it' } : args;
+  const out = await tool.run(withReason, ctx);
   return { out, cards, emitted, t };
 }
 const entryOf = (id) => journal.list({ limit: 500 }).find((e) => e.store === 'localmodels' && e.key === `localmodels.${id}`);
@@ -70,12 +72,13 @@ const fakeSdk = { tool: (name, description, shape, handler, extra) => ({ name, d
 const gatewayNames = (agent = 'maestro', depth = 0) => sdk.__forOwner.getWorkspaceTools(agent, fakeRes(), depth, false, null).map((t) => t.name);
 const clientNames = async (agent = 'maestro', depth = 0) => (await S.buildHubMcpServer(agent, fakeRes(), fakeSdk, { consultationDepth: depth })).tools.map((t) => t.name);
 
-test('local_model is in the lead\'s tool list on both paths exactly when change_setting is', async () => {
+test('local_model is in the lead\'s tool list on both paths in a typed turn, and never in a consultation, a hand-off to it or a hub task', async () => {
   startTurn('maestro');
   assert.ok(gatewayNames().includes('local_model'), 'gateway path');
   assert.ok(gatewayNames().includes('change_setting'));
   assert.ok((await clientNames()).includes('local_model'), 'Claude client path');
-  for (const kind of ['schedule', 'consultation', 'hand_off', 'job_notice', 'task', 'alert', 'consult_reply']) {
+  // the lead's own scheduled tasks, hand-off reports and job notices offer it too (with the owner's card): test/local-model-full.test.js
+  for (const kind of ['consultation', 'hand_off', 'task', 'alert', 'consult_reply']) {
     startTurn('maestro', { origin: { kind } });
     assert.ok(!gatewayNames().includes('local_model'), `${kind}: gateway`);
     assert.ok(!(await clientNames()).includes('local_model'), `${kind}: client`);
@@ -95,19 +98,19 @@ test('local_model is in the lead\'s tool list on both paths exactly when change_
   // called after the turn changed: refused at call time, nothing written
   startTurn('maestro');
   const stale = sdk.__forOwner.getWorkspaceTools('maestro', fakeRes(), 0, false, null).find((t) => t.name === 'local_model');
-  startTurn('maestro', { origin: { kind: 'schedule' } });
+  startTurn('maestro', { origin: { kind: 'consultation' } });
   const out = await stale.handler({ action: 'add', id: 'stale', model: { engine: 'command', cmd: CMD } });
   assert.match(out, /only be changed in a turn/);
   assert.equal(lm.models.get('stale'), null);
 });
 
-test('the tool does not taint the turn; the zod shape and JSON parameters list the six actions', () => {
+test('the tool does not taint the turn; the zod shape and JSON parameters list the ten actions', () => {
   const t = turn();
   settingsTool.noteTool(t, 'local_model');
   settingsTool.noteTool(t, 'mcp__agent-hub__local_model');
   assert.equal(t.tainted, false);
   assert.ok(settingsTool.UNTAINTED_TOOLS.has('local_model'));
-  assert.deepEqual(lmTool.PARAMETERS.properties.action.enum, ['list', 'add', 'edit', 'enable', 'disable', 'remove']);
+  assert.deepEqual(lmTool.PARAMETERS.properties.action.enum, ['list', 'add', 'edit', 'enable', 'disable', 'remove', 'fetch', 'files', 'remove_file', 'engine_update']);
   const z = require(path.join(inst.inst, 'node_modules', 'zod'));
   const shape = z.object(lmTool.zodShape(z));
   assert.equal(shape.safeParse({ action: 'add', id: 'x', model: { engine: 'command', cmd: 'x', env: ['A=1'], ttl: null } }).success, true);
@@ -138,6 +141,9 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   assert.deepEqual(c.options, ['Confirm', 'Cancel']);
   assert.equal(c.fixed, true); assert.equal(c.allow_skip, false); assert.equal(c.adminOnly, true); assert.equal(c.forUser, String(admin.id));
   assert.equal(c.change.name, 'Local model tm1');
+  // confirm-card polish S2: the words on the two buttons; the answers stay Confirm / Cancel (the options above)
+  assert.equal(c.change.yesLabel, 'Yes, do it');
+  assert.equal(c.change.noLabel, 'No, leave it');
   assert.equal(c.change.before, 'not there');
   assert.match(c.change.after, /^command /);
   assert.equal(c.change.meaning, 'Adds a local model agents can use as local/tm1. The command runs on this computer when a request needs the model.');
@@ -172,7 +178,7 @@ test('add with a model file (llama.cpp): the card shows the model file and the p
   try {
     const tool = lmTool.createLocalModelTool();   // the hub's own rediscover
     const cards = [];
-    const out = await tool.run({ action: 'add', id: 'gg1', model: { engine: 'llama.cpp', path: GGUF } }, { agentName: 'maestro', turn: turn(), stillOffered: () => true, emit: () => {}, ask: async (a) => { cards.push(a); return 'Confirm'; } });
+    const out = await tool.run({ action: 'add', id: 'gg1', model: { engine: 'llama.cpp', path: GGUF }, reason: 'the owner asked for it' }, { agentName: 'maestro', turn: turn(), stillOffered: () => true, emit: () => {}, ask: async (a) => { cards.push(a); return 'Confirm'; } });
     assert.match(out, /^Local model gg1 added\./, out);
     assert.equal(label(cards[0], 'Model file'), GGUF);
     assert.equal(label(cards[0], 'When idle / enabled'), 'unloads after the proxy default; enabled');
@@ -337,7 +343,8 @@ test('a tainted turn and a voice turn get the same card (never at once, never re
 test('through sdk-chat: the card goes out on the chat stream with the details rows kept by cleanChange; Cancel writes nothing', async () => {
   startTurn('maestro');
   const res = fakeRes();
-  const p = S.runLocalModel('maestro', res, { action: 'add', id: 'sse1', model: { engine: 'command', cmd: CMD, env: ['X=1'] } }, 0, null);
+  // reason added on purpose (confirm-card context): a change without it is refused before any card
+  const p = S.runLocalModel('maestro', res, { action: 'add', id: 'sse1', model: { engine: 'command', cmd: CMD, env: ['X=1'] }, reason: 'the owner asked for it' }, 0, null);
   const findDeep = (o, pred, d = 0) => { if (!o || typeof o !== 'object' || d > 6) return null; if (pred(o)) return o; for (const v of Object.values(o)) { const r = findDeep(v, pred, d + 1); if (r) return r; } return null; };
   let card = null;
   for (let i = 0; i < 500 && !card; i++) { card = res.events().map((e) => findDeep(e, (x) => x.type === 'ask_user_question')).find(Boolean); if (!card) await new Promise((r) => setTimeout(r, 10)); }

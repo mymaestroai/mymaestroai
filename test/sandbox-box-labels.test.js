@@ -201,9 +201,10 @@ test('4. the args label follows sandboxMemory, the image id and the network; equ
   assert.notStrictEqual(img, mem);
   r.imageId = IMG1; r.t += 61000;
   assert.strictEqual(await args(), base, 'image back');
-  const none = await args({ ...alpha, model: 'other-provider/some-model' });
-  assert.notStrictEqual(none, base, 'network none vs bridge');
-  assert.strictEqual(await args({ ...alpha, model: 'claude-sdk/other-model' }), base, 'another bridge model: equal');
+  assert.strictEqual(await args({ ...alpha, model: 'other-provider/some-model' }), base, 'any model gets the same (bridge) network');
+  assert.strictEqual(await args({ ...alpha, model: 'claude-sdk/other-model' }), base, 'another model: equal');
+  const none = await args({ ...alpha, boxNetwork: 'none' });
+  assert.notStrictEqual(none, base, 'an agent set to no network gets a different box');
 });
 
 test('5. the image id is cached for 60 s by now(), then asked again', async () => {

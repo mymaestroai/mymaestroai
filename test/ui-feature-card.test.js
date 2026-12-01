@@ -347,7 +347,7 @@ test('the style: page variables only (no raw colours), primary on the accent, 36
   assert.doesNotMatch(css, /\b(rgba?|hsla?)\(/i, 'no rgb/hsl colours');
   assert.doesNotMatch(css, /:\s*(white|black|red|green|blue|gray|grey)\b/i, 'no colour names');
   for (const v of ['--bg-card', '--border', '--text', '--text-dim', '--accent', '--on-accent']) assert.ok(css.includes(v), v);
-  assert.match(css, /fc-go[^}]*background: var\(--accent\)[^}]*color: var\(--on-accent\)/);
+  assert.match(css, /fc-go[^}]*background: var\(--accent-fill\)[^}]*color: var\(--on-accent\)/);
   assert.match(css, /min-height: 36px/);
   const list = p.mkList();
   p.FC.chatShown('harbor', list); await p.settle();

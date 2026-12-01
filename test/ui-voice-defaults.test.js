@@ -153,7 +153,7 @@ test('desktop: every place the person changes one of the four settings marks it 
 });
 
 test('desktop: a call, the push-to-talk and VAD paths and the speech use the agent\'s effective prefs', () => {
-  assert.match(app, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\)\); \}/);
+  assert.match(app, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\), voiceInstallDefaults\(voiceStatus\)\); \}/);
   assert.match(app, /prefs: \(\) => voiceEffNow\(agent\),/, 'the call controller\'s prefs() dependency');
   assert.match(app, /const eff = voiceEffNow\(chat\.agent\);[^\n]*\n\s*(?:const press = [^\n]*\n\s*)?const vad = voiceCreateVad\(\{[^}]*interruptSensitivity: eff\.interruptSensitivity, endPause: eff\.endPause/, 'the VAD options');
   assert.match(app, /const body = \{ agent, text, speed: voiceSpeedFor\(agent\) \};/, 'the speed sent with /api/voice/tts');
@@ -167,7 +167,7 @@ test('desktop: a call, the push-to-talk and VAD paths and the speech use the age
 
 test('phone: the person\'s changes are marked chosen, and a call, its VAD and its speech use the agent\'s effective prefs', () => {
   assert.match(mob, /function voicePrefsSave\(patch\) \{[\s\S]*?voiceMarkChosen\(p, changed\)[\s\S]*?voiceSavePrefs\(localStorage, p\)/);
-  assert.match(mob, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\)\); \}/);
+  assert.match(mob, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\), voiceInstallDefaults\(voiceStatus\)\); \}/);
   assert.match(mob, /prefs: \(\) => voiceEffNow\(agent\),/, 'the call controller\'s prefs() dependency');
   assert.match(mob, /const prefs = voiceEffNow\(agent\);[^\n]*\n\s*voiceEndedBar\(false\)/, 'the call start');
   assert.match(mob, /interruptSensitivity: prefs\.interruptSensitivity, endPause: prefs\.endPause/, 'the VAD options');

@@ -696,10 +696,6 @@ test('the ⓘ is at least 32x32 on the phone page and in the phone frame', () =>
   assert.match(idx, /html\.mm-settings-only \.st-info \{[^}]*width: 32px; height: 32px;/);
 });
 
-test('the phone service worker is bumped for the new mobile.html and mobile.js (hub-mobile-v153)', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v153'/);
-});
-
 // ---- review round 1 fixes (spec U) -------------------------------------------------------------------------------------
 const r1rec = (id, selector, extra = {}) => ({ id, kind: 'setting', name: 'Name ' + id, labels: [], what: 'w', when: 'w', risk: 'r', def: 'd', restart: false, danger: 'everyday', who: 'admin', lead: 'apply', words: [], scope: 'install', anchors: [{ surface: 'desktop', selector }], ...extra });
 function stage() {

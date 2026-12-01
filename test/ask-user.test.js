@@ -38,8 +38,10 @@ test('ask_user is in the SDK tool list, always loaded, with the right parameters
   const tool = server.tools.find(t => t.name === 'ask_user');
   assert.ok(tool, 'ask_user registered');
   assert.deepStrictEqual(tool.opts, { alwaysLoad: true });
-  assert.deepStrictEqual(Object.keys(tool.shape).sort(), ['allow_skip', 'choose_model', 'descriptions', 'header', 'options', 'question']);
+  // updated on purpose (confirm-card context): ask_user now has a required reason, shown to the person on the card
+  assert.deepStrictEqual(Object.keys(tool.shape).sort(), ['allow_skip', 'choose_model', 'descriptions', 'header', 'options', 'question', 'reason']);
   assert.ok(!tool.shape.question.isOptional(), 'question is required');
+  assert.ok(!tool.shape.reason.isOptional(), 'reason is required');
   assert.ok(tool.shape.options.isOptional() && tool.shape.header.isOptional() && tool.shape.allow_skip.isOptional());
   assert.match(tool.description, /ONE question/);
 
@@ -287,7 +289,9 @@ test('an adminOnly question is answered only by an admin; other questions are un
 
 test('the data connector access question is asked adminOnly', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  assert.match(src, /header: 'Data connector access', adminOnly: true \}/);
+  // updated on purpose (confirm-card context): the card now also carries its kind and the agent's reason after adminOnly
+  // changed on purpose (confirm-card polish): the buttons are the whole answer (no Skip: allow_skip false, choicesOnly) before adminOnly
+  assert.match(src, /header: 'Data connector access', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'connector_access'/);
 });
 
 test('ask_user_done: a stopped turn says stopped and no waitedSeconds; an admin-only question\'s completion is admin-only and a member never gets it', async () => {

@@ -122,7 +122,8 @@ test('the pages listen for hub_update on their existing event stream', () => {
   assert.match(read('welcome.html'), /source\.addEventListener\('hub_update'/);
   assert.match(read('welcome.html'), /new EventSource\('\/api\/events'/);
   // nothing here reloads the page for an update; only the existing hello flow does
-  for (const f of Object.keys(PAGES)) assert.doesNotMatch(PAGES[f](read(f)), /location\.reload/);
+  // changed on purpose (restart pick-up): the one reload left is hubAwayWatch's, for a page that LOADED while My Maestro was away (its first loads failed); a hub_update never reloads
+  for (const f of Object.keys(PAGES)) assert.doesNotMatch(PAGES[f](read(f)).replace(/function hubAwayWatch[\s\S]*?\n\s*\}\n/, ''), /location\.reload/);
 });
 
 test('CSS: the bar is at the top, uses the theme variables, in every page', () => {

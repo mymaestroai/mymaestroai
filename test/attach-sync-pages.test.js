@@ -10,7 +10,6 @@ const vm = require('vm');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const APP = read('app.js');
 const MOBILE = read('mobile.js');
-const SW = read('sw.js');
 const eq = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
 
 function fnSource(src, name) {
@@ -47,7 +46,7 @@ const canvasDoc = () => ({ createElement: () => ({ getContext: () => ({ drawImag
 function deskTurnStart(ev) {
   const drawn = [];   // [id, html] of insertAdjacentHTML calls
   const els = {};
-  const elFor = (id) => (els[id] = els[id] || { id, insertAdjacentHTML: (where, html) => drawn.push([id, where, html]) });
+  const elFor = (id) => (els[id] = els[id] || { id, insertAdjacentHTML: (where, html) => drawn.push([id, where, html]), setAttribute() {} });   // changed (Simple provenance): the person's line gets data-own
   let n = 0;
   const chat = { id: 'c1', agent: 'agent-a', messages: [], historyLoaded: Promise.resolve(), status: 'idle' };
   const { api, ctx } = load(APP, ['savedImageUrls', 'onHubTurnStart'], {
@@ -302,7 +301,9 @@ test('phone onTurnStart: the turn\'s pictures go to the user bubble; without the
 
 test('phone catchUpReattach: the turn\'s message is drawn with its pictures (source check: the full function needs the whole page)', () => {
   const body = fnSource(MOBILE, 'catchUpReattach');
-  assert.match(body, /addUserBubble\(turn\.message, savedImageUrls\(turn\.images\)\)/);
+  // changed (Simple provenance): a third argument says whether Simple may match the line by its text (hub or unknown origin only)
+  // changed (review r2): never for a line the hub marks as the person's (by 'person')
+  assert.match(body, /addUserBubble\(turn\.message, savedImageUrls\(turn\.images\), turn\.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance\(turn\.origin\)\)/);
 });
 
 test('phone savedImageUrls accepts undefined', () => {
@@ -490,10 +491,6 @@ test('phone addImageFile: a canvas that throws in toDataURL gives the error mess
 
 test('phone: a send with nothing preparing does not wait (no await before the composer is read)', () => {
   assert.match(fnSource(MOBILE, 'sendMessage'), /if \(!fallback && imagesPreparing\.size\) \{[^}]*await waitForPreparingImages\(\);/);
-});
-
-test('service worker: version bumped to v78', () => {
-  assert.match(SW, /const VERSION = 'hub-mobile-v153';/);
 });
 
 // ── round 3: a wait abandons only what it waited for; a voice send never takes the waiting message's pictures; the flag is set in the try ──

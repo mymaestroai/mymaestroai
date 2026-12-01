@@ -9,7 +9,7 @@
     (function installSessionGuard() {
       const nativeFetch = window.fetch.bind(window);
       window.hubPlainFetch = nativeFetch;   // the restart's kept messages (hubSendKept): a 401 there keeps the message and must not leave the page
-      const keepsOwn401 = (p) => p === '/api/auth/totp/disable' || p === '/api/auth/password' || p === '/api/auth/login' || p.startsWith('/api/wallet/');   // wallet owner checks answer 401 for a wrong keystore passphrase
+      const keepsOwn401 = (p) => p === '/api/auth/totp/disable' || p === '/api/auth/totp/recovery-codes' || p === '/api/auth/password' || p === '/api/auth/login' || p.startsWith('/api/wallet/');   // wallet owner checks answer 401 for a wrong keystore passphrase
       let redirecting = false;
       window.fetch = async function (input, init) {
         const res = await nativeFetch(input, init);
@@ -102,14 +102,22 @@
       if (input) input.placeholder = 'Add something while it works…';
       if (cancelBtn) cancelBtn.textContent = 'Stop';
     }
-    // The composer's voice button is the voice call only in Simple (no dictation): the sound-wave icon and "Voice call";
-    // during a call it stays the red Hang up (voiceCallPaintBtn).
+    // The composer's voice button is the voice call only in Simple (no dictation): the phone's five-bar sound wave (not the
+    // sliders of Voice settings) and "Talk to <agent>"; during a call it stays the red Hang up (voiceCallPaintBtn), named
+    // "End the call". A Tap to talk call's press button (data-press) keeps its own Talk name and microphone.
+    const SIMPLE_CALL_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
     function simpleCallLook(b, on) {
       if (!simpleOn() || !b) return;
       b.classList.toggle('simple-call', true);
-      if (on) return;
-      if (typeof VOICE_LEVELS_SVG === 'string') b.innerHTML = VOICE_LEVELS_SVG;
-      b.setAttribute('aria-label', 'Voice call'); b.title = 'Start a voice call';
+      if (on) {
+        if (typeof b.hasAttribute === 'function' && b.hasAttribute('data-press')) return;
+        b.setAttribute('aria-label', 'End the call'); b.title = 'End the call';
+        return;
+      }
+      b.innerHTML = SIMPLE_CALL_SVG;
+      const id = String(b.id || '').replace(/^mic-/, '');
+      const name = typeof voiceAgentName === 'function' ? voiceAgentName(id || undefined) : 'your agent';
+      b.setAttribute('aria-label', `Talk to ${name}`); b.title = `Start a voice call with ${name}`;
     }
     // A saved question and its answer, in plain words (hubSimple.askText).
     function simpleAskText(role, content) {
@@ -141,13 +149,116 @@
     }
     // 'Switch to Simple' needs a real account (the legacy single-password login has none to save the preference on).
     function simpleAccountOk(me) { return !!(me && me.user && me.user.id && String(me.user.id) !== 'legacy'); }
+    // An interjection another agent sent (a note on a hand-off), not one the person typed: Simple never shows it.
+    // x: a history entry ({ content, interjection: { source, from } }), a live turn item ({ message, source }) or the page's own
+    // ij ({ text, source }). Without a source (an older hub), the text tells: '[Note from agent ' after an optional operator prefix.
+    // Only a trusted agent note is hidden: source 'agent' WITH a sender (a hand-off note). Source 'agent' without one is an API
+    // token (the person's own script): shown as a plain bubble.
+    function simpleIjFromAgent(x) {
+      if (!x || typeof x !== 'object') return false;
+      const ij = x.interjection && typeof x.interjection === 'object' ? x.interjection : x;
+      if (ij.source === 'agent') return !!(ij.from || x.from);
+      if (ij.source) return false;   // 'person' (or anything else the hub names): never hidden by its text
+      const raw = typeof x.content === 'string' ? x.content : typeof x.message === 'string' ? x.message : typeof x.text === 'string' ? x.text : '';
+      return /^\[Note from agent /.test(raw.trimStart().replace(/^\[OPERATOR INTERJECTION\]: ?/, ''));
+    }
+    // The busy card's and the re-attach line's words in Simple: what the agent does and for how long, plus only whom it waits
+    // on (chatViewWaiting's words); never a tool name or its input. ('Working on a task from Maestro · 36 min')
+    function simpleBusyLine(words, sinceMs, nowMs, waiting) {
+      const w = typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '';
+      return [words || 'Working', chatViewElapsed(sinceMs, nowMs).replace(/ /g, '\xa0'), w].filter(Boolean).join(' · ');   // '15 s', '36 min': a no-break space keeps the number with its unit when the line wraps
+    }
+    // The task a working line names, for Tasks to open at: a hand-off id the turn's origin carries, else a scheduled task's id, or null.
+    function simpleTaskIdOf(origin) {
+      const o = origin && typeof origin === 'object' ? origin : null;
+      const v = o ? o.handOffId || o.handOff || (o.kind === 'schedule' ? o.taskId : null) : null;
+      return typeof v === 'string' && v ? v : null;
+    }
+    // Simple's busy card: the words (pressing them opens Tasks at the task) and a red Stop at the line's end.
+    function simpleBusyCardFill(el, chat, text, origin) {
+      let words = el.querySelector(':scope > .simple-busy-words');
+      if (!words) { el.textContent = ''; words = document.createElement('span'); words.className = 'simple-busy-words'; el.appendChild(words); }
+      if (words.textContent !== text) words.textContent = text;
+      el._taskOrigin = origin || null;
+      if (!el._simplePress) {
+        el._simplePress = true;
+        el.classList.add('simple-task-press');
+        const go = () => { if (typeof openTasksPanel === 'function') openTasksPanel(simpleTaskIdOf(el._taskOrigin)); };
+        words.tabIndex = 0; words.setAttribute('role', 'button'); words.title = 'See this work in Tasks';
+        el.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.simple-stop')) go(); });
+        words.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+      }
+      if (!el.querySelector(':scope > .simple-stop')) el.appendChild(simpleStopButton(chat.id));
+    }
+    function simpleStopButton(chatId) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'simple-stop'; b.textContent = 'Stop';
+      b.addEventListener('click', (e) => { e.stopPropagation(); simpleStopPress(chatId); });
+      return b;
+    }
+    // The separate Stop at the top of the chat steps aside while a working line carries its own.
+    function simpleStopSync(chatId) {
+      if (!simpleOn()) return;
+      const btn = document.getElementById(`cancel-${chatId}`);
+      if (!btn) return;
+      const root = document.getElementById(`messages-${chatId}`);
+      btn.classList.toggle('simple-stop-moved', !!(root && root.querySelector('.chat-busy-card .simple-stop, .simple-think .simple-stop')));
+    }
+    // A hub turn (hand-off, consultation, schedule, job notice: the page is not streaming it and it is not the person's own) is
+    // stopped only after the question; the person's own turn (this page's stream, or busyRun own) stops at once. Anything not positively
+    // theirs asks, an unknown turn too. Both are cancelRequest: POST /api/chat/stop { agent }. The question's title is chatViewTaskTitle,
+    // the title the working line shows (the same rule as the phone's).
+    function simpleStopTurn(chat) {
+      if (!chat || !chat.agent || chat.controller) return null;
+      const run = busyRun[chat.agent];
+      if (run && run.own) return null;
+      const t = run && !run.prog ? chatViewTaskTitle(run.origin) : '';
+      return { title: t || '' };
+    }
+    async function simpleStopPress(chatId) {
+      const chat = chats[chatId];
+      if (!chat) return;
+      const asked = simpleStopTurn(chat);
+      if (asked) {
+        const yes = await simpleStopAsk(asked.title ? `Stop “${asked.title}”?` : 'Stop this task?');
+        if (!yes || !chats[chatId]) return;   // Keep working, Escape, or the chat closed meanwhile
+      }
+      cancelRequest(chatId);
+    }
+    // In-page question (no window.confirm): "Keep working" first (focused, Escape), then a red "Stop". Resolves true for Stop.
+    function simpleStopAsk(words) {
+      return new Promise((resolve) => {
+        const ov = document.createElement('div');
+        ov.className = 'simple-stop-ask';
+        const box = document.createElement('div');
+        box.className = 'ssa-box'; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
+        const q = document.createElement('p');
+        q.className = 'ssa-q'; q.id = 'simple-stop-ask-q'; q.textContent = words;
+        box.setAttribute('aria-labelledby', q.id);
+        const row = document.createElement('div');
+        row.className = 'ssa-actions';
+        const keep = document.createElement('button'); keep.type = 'button'; keep.className = 'ssa-keep'; keep.textContent = 'Keep working';
+        const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'ssa-stop'; stop.textContent = 'Stop';
+        row.append(keep, stop); box.append(q, row); ov.appendChild(box); document.body.appendChild(ov);
+        let over = false;
+        const done = (yes) => { if (over) return; over = true; dialogGuard.closed(ov); ov.remove(); resolve(yes); };
+        // the page's dialog guard: Escape (= Keep working), Tab kept inside, and the focus back where it was when it closes
+        dialogGuard.open(ov, { close: () => done(false) });
+        keep.addEventListener('click', () => done(false));
+        stop.addEventListener('click', () => done(true));
+        ov.addEventListener('click', (e) => { if (e.target === ov) done(false); });
+        keep.focus();
+      });
+    }
 
-    // The reasoning box: "Thinking…" and the last lines, above the reply; one per chat. Two separate states feed it:
-    // the reasoning lines (only before the first reply text of that reply, never again for it) and the active consults
-    // (a map keyed by worker_id; the box may show with only the consult line while one runs). All of it clears at turn end, error and stop.
-    const simpleReplied = new Set();   // reply bubbles whose first text has arrived: their reasoning never shows again
-    const simpleLines = new Map();     // chatId -> the reasoning text shown now
+    // The working box: "Working…" (with how long, once a minute) above the reply, never the agent's raw reasoning; one per chat.
+    // Two separate states feed it: the turn's reasoning (only before the first reply text of that reply, never again for it; it
+    // only keeps the box up, its text is never shown) and the active consults (a map keyed by worker_id; the box may show with
+    // only the consult line while one runs). All of it clears at turn end, error and stop.
+    const simpleReplied = new Set();   // reply bubbles whose first text has arrived: their reasoning never keeps the box up again
+    const simpleLines = new Map();     // chatId -> when the turn's reasoning began (ms): the box is up, "Working… N min"
     const simpleConsults = new Map();  // chatId -> Map(worker_id -> "Asking <Name>…")
+    let simpleThinkTimer = null;       // repaints the elapsed time once a minute while a box is up
     function simpleThinkRoot(el) { return el ? (el.closest('.messages') || el.parentElement) : null; }
     function simpleThinkBox(root, before, create) {
       if (!root) return null;
@@ -155,27 +266,54 @@
       if (!box && create) {
         box = document.createElement('div');
         box.className = 'simple-think';
-        box.innerHTML = '<div class="st-head"><span class="st-dot"></span><span>Thinking…</span></div><div class="st-body"></div><div class="st-consult"></div>';
+        box.innerHTML = '<div class="st-head"><span class="st-dot"></span><span class="st-word">Working…</span></div><div class="st-body"></div><div class="st-consult"></div>';
+        const hd = box.querySelector ? box.querySelector('.st-head') : null;
+        if (hd) hd.appendChild(simpleStopButton(String(root.id || '').replace(/^messages-/, '')));   // the working line's own Stop (the person's turn: at once)
         if (before && before.parentNode) before.parentNode.insertBefore(box, before); else root.appendChild(box);
       }
       return box;
     }
-    function simpleThinkDrop(root) { if (root) root.querySelectorAll('.simple-think').forEach(b => b.remove()); }
+    // The head's words: "Working…", then "Working… 36 min" from the first full minute (chatViewElapsed's words).
+    function simpleWorkingText(sinceMs, nowMs) {
+      const s = Number(sinceMs);
+      if (!Number.isFinite(s) || !(nowMs - s >= 60000)) return 'Working…';
+      return `Working… ${chatViewElapsed(s, nowMs).replace(/ /g, '\xa0')}`;
+    }
+    function simpleThinkDrop(root) {
+      if (!root) return;
+      root.querySelectorAll('.simple-think').forEach(b => b.remove());
+      simpleStopSync(String(root.id || '').replace(/^messages-/, ''));   // its Stop goes with it: the top Stop is back unless the busy card has one
+    }
     function simpleConsultText(chatId) {   // the most recent active consult; "… and N more" when several run
       const m = simpleConsults.get(chatId);
       if (!m || !m.size) return '';
       const lines = [...m.values()];
       return lines.length > 1 ? `${lines[lines.length - 1]} and ${lines.length - 1} more` : lines[0];
     }
-    function simpleThinkSync(chatId, before) {   // the box shows while there are reasoning lines OR an active consult
+    function simpleThinkSync(chatId, before, tick) {   // the box shows while the turn reasons (before its reply text) OR a consult runs
       const root = document.getElementById(`messages-${chatId}`);
       if (!root) return;
-      const text = simpleLines.get(chatId) || '';
+      const since = simpleLines.get(chatId);
       const consult = simpleConsultText(chatId);
-      if (!text && !consult) { simpleThinkDrop(root); return; }
-      const box = simpleThinkBox(root, before, true);
-      box.querySelector('.st-body').textContent = text;
+      if (since === undefined && !consult) { simpleThinkDrop(root); return; }
+      const box = simpleThinkBox(root, before, !tick);   // the minute tick only updates a box that is up, never makes one
+      if (!box) return;
+      const body = box.querySelector('.st-body');
+      if (body && body.textContent !== '') body.textContent = '';   // the raw reasoning is never shown in Simple
+      const word = box.querySelector('.st-word');
+      const head = simpleWorkingText(since, Date.now());
+      if (word && word.textContent !== head) word.textContent = head;
       box.querySelector('.st-consult').textContent = consult;
+      simpleStopSync(chatId);
+      if (since !== undefined && !simpleThinkTimer && typeof setInterval === 'function') simpleThinkTimer = setInterval(simpleThinkTick, 60000);
+    }
+    function simpleThinkTick() {   // once a minute: the head's elapsed time; the timer stops when no box is up
+      if (!simpleLines.size) { clearInterval(simpleThinkTimer); simpleThinkTimer = null; return; }
+      for (const id of [...simpleLines.keys()]) {
+        if (!document.getElementById(`messages-${id}`)) { simpleLines.delete(id); simpleConsults.delete(id); continue; }   // the chat closed: its entry goes (the timer stops once none is left)
+        try { simpleThinkSync(id, null, true); } catch { /* cosmetic */ }
+      }
+      if (!simpleLines.size) { clearInterval(simpleThinkTimer); simpleThinkTimer = null; }
     }
     function simpleThinkClear(chatId) {
       if (!simpleOn()) return;
@@ -194,9 +332,14 @@
       const root = simpleThinkRoot(host);
       if (!host || !root) return;
       const chatId = String(root.id || '').replace(/^messages-/, '');
-      if (!st.live) simpleLines.delete(chatId);   // reasoning of a history reload is never shown
-      else if (!simpleReplied.has(msgId)) simpleLines.set(chatId, simpleTailText(window.hubSimple, st.text, 5));
+      if (!st.live) simpleLines.delete(chatId);   // reasoning of a history reload never puts the box up
+      else if (!simpleReplied.has(msgId) && !simpleLines.has(chatId)) {   // the turn's start: a followed turn's own start time when the page has it
+        const ra = typeof chats !== 'undefined' && chats[chatId] ? chats[chatId].reattach : null;
+        const since = ra ? (Date.parse(ra.since) || ra.startedAt) : NaN;
+        simpleLines.set(chatId, Number.isFinite(since) ? since : Date.now());
+      }
       simpleThinkSync(chatId, host);
+      if (st.live && !simpleReplied.has(msgId) && typeof narratePaintAt === 'function') { const sb = root.querySelector('.simple-think .st-head'); if (sb) narratePaintAt(msgId, sb, null); }   // Narrate in Simple's box
     }
     function simpleConsultNote(chatId, oc) {   // a consult: one line "Asking <Name>…" in the same box, kept per worker_id
       if (!simpleOn() || !oc) return;
@@ -260,7 +403,11 @@
       simpleAgentsSync(); simpleTopSync();
       const panels = document.getElementById('chat-panels');
       if (!panels) return;
-      panels.querySelectorAll('.message.user:not([data-sn])').forEach(el => {
+      // Prefix matching (autoNote) only for a line the hub says it started (data-hub: drawn from an entry or a live turn with a hub
+      // origin). Every other user line is shown verbatim, whatever it starts with: the person's own (data-own), and a line with no
+      // origin (an old one: in the main view the server already left hub prompts out by their text)
+      panels.querySelectorAll('.message.user[data-hub="1"]:not([data-sn]):not([data-own])').forEach(el => {
+        if (el.getAttribute && (el.getAttribute('data-own') === '1' || el.getAttribute('data-hub') !== '1')) return;
         const txt = (el.textContent || '').trim();
         if (!txt) return;
         const st = simpleNoteState(window.hubSimple, txt);
@@ -284,9 +431,23 @@
       const empty = !!chat.simpleLoaded && !chat.isWorker && ![...msgs.children].some(n => !n.classList.contains('simple-empty') && !n.classList.contains('simple-think'));
       let box = msgs.querySelector(':scope > .simple-empty');
       if (!empty) { if (box) box.remove(); return; }
-      if (box) return;
+      const who = simpleTalkInfo(chatId);   // the agent's icon and name above the greeting (small, muted)
+      if (box) {
+        const w = box.querySelector('.simple-who');
+        if (w && who) { const ic = w.querySelector('.sw-pic'), nm = w.querySelector('.sw-name'); if (ic && ic.textContent !== who.icon) ic.textContent = who.icon; if (nm && nm.textContent !== who.name) nm.textContent = who.name; }
+        if (w && who) { try { const ag = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === who.agent); const has = w.querySelector('.refusals-wrap'); const want = !!(ag && ag.refusalsRemoved === true && window.uiRefusals); if (want && !has) { const mk = window.uiRefusals.markNode(ag, document, { inline: true }); if (mk) w.appendChild(mk); } else if (!want && has) has.remove(); } catch { /* the red "!" is optional */ } }   // the red "!" follows the agent's model   // renamed: only where it differs (this runs on every scan)
+        return;
+      }
       box = document.createElement('div');
       box.className = 'simple-empty';
+      if (who) {
+        const w = document.createElement('div'); w.className = 'simple-who';
+        const ic = document.createElement('span'); ic.className = 'sw-pic'; ic.setAttribute('aria-hidden', 'true'); ic.textContent = who.icon;
+        const nm = document.createElement('span'); nm.className = 'sw-name'; nm.textContent = who.name;
+        w.append(ic, nm);
+        try { const R = window.uiRefusals; const ag = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === who.agent); const mk = R && ag ? R.markNode(ag, document, { inline: true }) : null; if (mk) w.appendChild(mk); } catch { /* the red "!" is optional */ }
+        box.appendChild(w);
+      }
       const g = document.createElement('div'); g.className = 'simple-greet';
       g.textContent = window.hubSimple.greeting(window.hubMe && window.hubMe.user ? window.hubMe.user.name : '');
       const list = document.createElement('div'); list.className = 'simple-starters';
@@ -338,6 +499,13 @@
       const cont = document.querySelector('#chat-panels .chat-container.active');
       const cid = cont ? String(cont.id || '').replace(/^panel-/, '') : '';
       const current = (chats[cid] && chats[cid].agent) || '';
+      // The open chat's row: a tint and a bold name (simple-sel; the page never marks a row .active). Only where it differs.
+      const selName = chats[cid] && !chats[cid].isGroup && !chats[cid].isWorker ? current : '';
+      list.querySelectorAll('.agent-btn').forEach(b => {
+        const on = !!selName && b.dataset.agent === selName;
+        if (b.classList.contains('simple-sel') !== on) b.classList.toggle('simple-sel', on);
+        if (on ? b.getAttribute('aria-current') !== 'true' : b.hasAttribute('aria-current')) { if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }
+      });
       const st = simpleMoreState(hs.agentGroups(AGENTS), current, busy, open);
       const prim = list.querySelector(':scope > .agent-group[data-category="primary"]');
       const setHide = (el, hide) => { if (el && el.classList.contains('simple-more-hide') !== hide) el.classList.toggle('simple-more-hide', hide); };
@@ -376,6 +544,71 @@
     }
     let simpleAgentsRaf = 0;
     function simpleAgentsSoon() { if (simpleAgentsRaf) return; simpleAgentsRaf = requestAnimationFrame(() => { simpleAgentsRaf = 0; try { simpleAgentsSync(); } catch { /* cosmetic */ } }); }
+
+    // "Talking to: <icon> <agent>" (the phone's top-bar pill, mobile.js simpleTopEnsure/simpleTopPaint): who the open chat is with.
+    // The icon and the name come from the agent list (AGENTS: icon, display), as the sidebar rows and the phone draw them.
+    // chatId: that chat, else the open one. null for no chat, a group or a worker chat (the pill is hidden then).
+    function simpleTalkInfo(chatId) {
+      if (!chatId) { const cont = document.querySelector('#chat-panels .chat-container.active'); chatId = cont ? String(cont.id || '').replace(/^panel-/, '') : ''; }
+      const chat = chatId ? chats[chatId] : null;
+      if (!chat || !chat.agent || chat.isGroup || chat.isWorker) return null;
+      const a = (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS : []).find(x => x && x.name === chat.agent);
+      return { agent: chat.agent, icon: (a && a.icon) || '🤖', name: (a && a.display) || chat.display || capName(chat.agent) };
+    }
+    // The sidebar is folded behind the ☰ (#sidebar-toggle) at the page's own width (isMobile: MOBILE_BP, the CSS max-width: 1024px).
+    function simpleSideFolded() { return typeof isMobile === 'function' ? !!isMobile() : false; }
+    // The pill's two buttons: "Talking to: <icon> <name>" opens the agent's card; the ⌄ (shown only while the sidebar is folded)
+    // opens the sidebar drawer, as the ☰ does. Two real buttons, so a keyboard reaches both. Never a press that does nothing.
+    function simpleTalkPress(kind) {
+      const folded = simpleSideFolded();
+      if (kind === 'list') { toggleSidebar(); return; }
+      const who = simpleTalkInfo();
+      if (who && openAgentCard(who.agent)) return;
+      if (folded) toggleSidebar(); else hubToast('This agent\'s card could not open.');
+    }
+    // Paints the pill inside #simple-top-ctl (first, before Tasks); only where something differs (it runs on every scan).
+    function simpleTalkPaint() {
+      const ctl = document.getElementById('simple-top-ctl');
+      let pill = document.getElementById('simple-talk');
+      if (!simpleOn() || !ctl) { if (pill) pill.remove(); return; }
+      const who = simpleTalkInfo();
+      if (!pill) {
+        pill = document.createElement('span');
+        pill.id = 'simple-talk'; pill.className = 'st-pill'; pill.setAttribute('role', 'group');
+        const main = document.createElement('button');
+        main.type = 'button'; main.className = 'st-main';
+        const to = document.createElement('span'); to.className = 'st-to'; to.textContent = 'Talking to:';
+        const pic = document.createElement('span'); pic.className = 'st-pic'; pic.setAttribute('aria-hidden', 'true');
+        const nm = document.createElement('span'); nm.className = 'st-pname';
+        const bang = document.createElement('span'); bang.className = 'refusals-slot';   // the red "!" of a model without refusals, after the name inside the pill (Simple hides the chat header's own); inline: the pill is a button
+        main.append(to, pic, nm, bang);
+        main.addEventListener('click', () => simpleTalkPress('card'));
+        const chev = document.createElement('button');
+        chev.type = 'button'; chev.className = 'st-chev'; chev.textContent = '⌄';
+        chev.setAttribute('aria-label', 'Open the agent list'); chev.title = 'Open the agent list';
+        chev.addEventListener('click', () => simpleTalkPress('list'));
+        pill.append(main, chev);
+      }
+      if (pill.parentNode !== ctl || ctl.firstChild !== pill) ctl.insertBefore(pill, ctl.firstChild);
+      if (pill.hidden !== !who) pill.hidden = !who;
+      if (!who) return;
+      { const bang = pill.querySelector('.refusals-slot'); if (bang && bang.getAttribute('data-agent') !== who.agent) bang.setAttribute('data-agent', who.agent); if (typeof refusalsHeaderPaint === 'function') if (typeof refusalsHeaderPaint === 'function') refusalsHeaderPaint(); }
+      const main = pill.querySelector('.st-main'), pic = pill.querySelector('.st-pic'), nm = pill.querySelector('.st-pname');
+      if (pic.textContent !== who.icon) pic.textContent = who.icon;
+      if (nm.textContent !== who.name) nm.textContent = who.name;
+      const label = `Talking to ${who.name}. Open its card.`;
+      if (main.getAttribute('aria-label') !== label) main.setAttribute('aria-label', label);
+      const tip = `Talking to ${who.name}`;
+      if (main.title !== tip) main.title = tip;
+      if (pill.getAttribute('aria-label') !== tip) pill.setAttribute('aria-label', tip);
+      // the idle call button names the same agent (a rename): its labels only, never its icon (no DOM change in the chat panels)
+      const cont = document.querySelector('#chat-panels .chat-container.active');
+      const mic = cont ? document.getElementById(`mic-${String(cont.id || '').replace(/^panel-/, '')}`) : null;
+      if (mic && mic.classList.contains('simple-call') && !mic.classList.contains('call') && !mic.hasAttribute('data-press')) {
+        const ml = `Talk to ${who.name}`;
+        if (mic.getAttribute('aria-label') !== ml) { mic.setAttribute('aria-label', ml); mic.title = `Start a voice call with ${who.name}`; }
+      }
+    }
 
     // The mode switch (Advanced header, and top right in Simple) and, in Simple, the theme button next to it.
     function simpleThemeBtnPaint(btn, me) {
@@ -423,6 +656,7 @@
         simpleThemeBtnPaint(theme, me);
         if (theme.parentNode !== ctl) ctl.appendChild(theme);
         if (tog.parentNode !== ctl) ctl.appendChild(tog);
+        if (typeof simpleTalkPaint === 'function') simpleTalkPaint();   // "Talking to: <icon> <agent>" at the left of the same bar
         simpleLookListen(); simpleThemeBtnVisible();
       } else {
         if (theme) theme.remove();
@@ -610,12 +844,17 @@
       document.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.simple-lvl')) document.querySelectorAll('.simple-lvl-menu').forEach(m => { m.hidden = true; }); });
       const panels = document.getElementById('chat-panels');
       if (panels && typeof MutationObserver === 'function') new MutationObserver(simpleScanSoon).observe(panels, { childList: true, subtree: true });
-      // Simple shows hub-started turns as short ordinary messages: the chat view is 'all' here, and nothing is written to localStorage (Advanced keeps the person's own choice).
-      if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'all' : viewWas(storage); }; }
+      // Simple shows the main view: hub-started turns stay out of the chat (the hub's filter, one quiet run line, the busy card), and
+      // nothing is written to localStorage (Advanced keeps the person's own choice; the Agent work toggle stays hidden here).
+      if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'main' : viewWas(storage); }; }
       // The reasoning-level button follows the model and the agent: refreshed when the page refreshes its own effort picker (chat open, model pick change, model list), and when the agent list reloads.
       if (typeof refreshEffortPick === 'function') { const pickWas = refreshEffortPick; refreshEffortPick = function (chat) { const r = pickWas.apply(this, arguments); if (chat && chat.id) simpleLvlRefresh(chat.id); return r; }; }
-      if (typeof switchToChat === 'function') { const switchWas = switchToChat; switchToChat = function (chatId) { const r = switchWas.apply(this, arguments); simpleLvlRefresh(chatId); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); return r; }; }
-      if (typeof loadAgents === 'function') { const loadWas = loadAgents; loadAgents = async function () { const r = await loadWas.apply(this, arguments); for (const id of Object.keys(chats)) simpleLvlRefresh(id); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); return r; }; }
+      if (typeof switchToChat === 'function') { const switchWas = switchToChat; switchToChat = function (chatId) { const r = switchWas.apply(this, arguments); simpleLvlRefresh(chatId); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); try { simpleTalkPaint(); } catch { /* cosmetic */ } return r; }; }   // the "Talking to" pill follows the open chat
+      if (typeof loadAgents === 'function') { const loadWas = loadAgents; loadAgents = async function () { const r = await loadWas.apply(this, arguments); for (const id of Object.keys(chats)) simpleLvlRefresh(id); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); try { simpleTalkPaint(); } catch { /* cosmetic */ } return r; }; }   // and a renamed agent or a new icon
+      // A rename or a new icon from the card (agent_updated / agent_renamed): the pill and the empty chat's name follow, once the list has it.
+      if (typeof agentCardSubscribe === 'function') for (const ev of ['agent_updated', 'agent_renamed']) agentCardSubscribe(ev, () => { setTimeout(() => { try { simpleTalkPaint(); simpleScanSoon(); } catch { /* cosmetic */ } }, 800); });
+      // The sidebar folds and unfolds with the window width: the pill's ⌄ (CSS) and its spoken name follow.
+      try { const mq = window.matchMedia(`(max-width: ${MOBILE_BP}px)`); const onMq = () => { try { simpleTalkPaint(); } catch { /* cosmetic */ } }; if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq); } catch { /* no matchMedia: painted on the next scan */ }
       // Open the first agent so there is always a chat (greeting + starters) to look at.
       let tries = 0;
       const t = setInterval(() => {
@@ -879,6 +1118,10 @@
           <input type="password" data-eye id="sec-2fa-password" placeholder="Password (to turn it off)" autocomplete="current-password">
           ${adminFree ? '<input type="text" id="sec-2fa-disable-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456 or a recovery code">' : ''}
           <div class="sec-actions"><button class="sec-btn danger" onclick="disableTwoFactor()">${adminFree ? 'Remove two-factor' : 'Disable 2FA'}</button></div>`}
+          <div class="sec-hint">Lost your recovery codes? Make new ones: enter your password and a code from your app. The old codes stop working.</div>
+          <input type="password" data-eye id="sec-2fa-nc-password" placeholder="Password" autocomplete="current-password">
+          <input type="text" id="sec-2fa-nc-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+          <div class="sec-actions"><button class="sec-btn" id="sec-2fa-newcodes" onclick="makeNewRecoveryCodes()">Make new recovery codes</button></div>
           <div class="sec-msg" id="sec-2fa-msg"></div>`;
       } else {
         box.innerHTML = `
@@ -1009,9 +1252,12 @@
         window.hubMe.twoFactorReminder = false;
         try { paintTwoFactorReminder(); } catch { /* the bar is optional */ }
         renderUserChip();
-        const codes = d.recoveryCodes || [];
-        const box = document.getElementById('sec-2fa');
-        box.innerHTML = `
+        paintRecoveryCodes(d.recoveryCodes || []);
+      } catch (e) { secMsg('sec-2fa-msg', e.message); }
+    }
+    function paintRecoveryCodes(codes) {
+      const box = document.getElementById('sec-2fa');
+      box.innerHTML = `
           <div class="sec-title">Two-factor is on. Save your recovery codes</div>
           <div class="sec-hint">Each code works once if you lose your phone. They are shown only now.</div>
           <pre class="sec-codes" id="sec-recovery">${hubEsc(codes.join('\n'))}</pre>
@@ -1019,7 +1265,22 @@
             <button class="sec-btn" onclick="copyRecoveryCodes(this)">Copy</button>
             <button class="sec-btn" onclick="paintTwoFactor()">Done</button>
           </div>`;
+    }
+    let secNewCodesBusy = false;   // one request at a time
+    async function makeNewRecoveryCodes() {
+      if (secNewCodesBusy) return;
+      const pwEl = document.getElementById('sec-2fa-nc-password');
+      const codeEl = document.getElementById('sec-2fa-nc-code');
+      const password = pwEl.value;
+      const code = (codeEl.value || '').trim();
+      if (!password || !code) return secMsg('sec-2fa-msg', 'Enter your password and a code from your app.');
+      pwEl.value = ''; codeEl.value = '';   // the password goes in this one request and stays nowhere else
+      secNewCodesBusy = true;
+      try {
+        const d = await authPost('/api/auth/totp/recovery-codes', { password, code });
+        paintRecoveryCodes(d.recoveryCodes || []);
       } catch (e) { secMsg('sec-2fa-msg', e.message); }
+      finally { secNewCodesBusy = false; }
     }
     function copyRecoveryCodes(btn) {
       const text = document.getElementById('sec-recovery')?.textContent || '';
@@ -1581,7 +1842,7 @@
     }
     // ── Restart Hub Button ──
     async function restartHub() {
-      if (!confirm('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output')) return;
+      if (!confirm('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output\n• Work your agents are doing right now is interrupted')) return;
       const btn = document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep
       btn.classList.add('restarting');
       btn.title = 'Restarting...';
@@ -2742,16 +3003,42 @@
       window.addEventListener('resize', size);   // a narrower window or a wider sidebar: dock or lie over again
       tasksDockWatch = { mo, ro, size };
     }
-    function openTasksPanel() {
+    // focus: a hand-off id (Simple's run line and working line): the panel opens at that task, or moves to it when it is already open.
+    function openTasksPanel(focus) {
       if (typeof TasksView === 'undefined') return;
+      const focusId = typeof focus === 'string' && focus ? focus : null;
+      const openNow = document.getElementById('tasks-panel');
+      if (focusId && openNow && openNow.isConnected && typeof TasksView.focus === 'function') { TasksView.focus(focusId); return; }
       const overlay = gsModal('<div id="tasks-panel"></div>', { dock: true, title: 'Tasks' });
       const box = overlay.querySelector('#tasks-panel');
-      // the panel bar already says Tasks: the view leaves its own heading out; the signed-in person's id (or 'owner' with no accounts) makes their rows read "You asked"
+      // the panel bar already says Tasks: the view leaves its own heading out; the signed-in person's id (or 'owner' with no accounts) keys which sections they keep open on this device
       const viewer = () => { const u = window.hubMe && window.hubMe.user; return u && u.id && String(u.id) !== 'legacy' ? String(u.id) : 'owner'; };
-      if (box) TasksView.open(box, { heading: false, viewerKey: viewer });
+      // "Answer →", "Open chat →" and "Open chat with …" open that agent's chat beside the panel; "All scheduled tasks →" opens the scheduler
+      const openChat = (name) => { const a = AGENTS.find((x) => x.name === name); if (a) startSoloChat(name, a.model || ''); };
+      if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel(), restart: () => restartHub(), isAdmin: () => isHubAdmin(), ...(focusId ? { focus: focusId } : {}) });
       tasksDock(overlay);
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
       overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
+    }
+    // The sidebar's Tasks link carries the Tasks panel's own numbers ("Tasks: 2 waiting for you · 5 working →"), read from the same /api/tasks answer:
+    // while the panel is open it gets each answer from the panel (TasksView.onData); otherwise a fetch now, on tasks_changed (after a moment) and every minute.
+    let tasksLinkTimer = null;
+    async function paintTasksLink(data) {
+      const b = document.getElementById('agents-tasks');
+      if (!b || typeof TasksView === 'undefined') return;
+      if (!data || typeof data !== 'object' || typeof data.type === 'string') data = await TasksView.load();
+      if (!data) return;
+      b.textContent = TasksView.linkWords(data);
+      b.classList.add('counted');
+    }
+    function tasksLinkSoon() {
+      if (tasksLinkTimer || typeof TasksView === 'undefined' || (TasksView._state && TasksView._state.box)) return;   // the open panel already feeds the link
+      tasksLinkTimer = setTimeout(() => { tasksLinkTimer = null; paintTasksLink(); }, 1200);
+    }
+    if (typeof TasksView !== 'undefined') {
+      TasksView.onData(paintTasksLink);
+      setTimeout(paintTasksLink, 2500);
+      setInterval(() => { if (!document.hidden && !(TasksView._state && TasksView._state.box)) paintTasksLink(); }, 60000);
     }
     async function openSchedulePanel(flash) {
       const dock = { dock: true, title: '📅 Task scheduler' };
@@ -4537,6 +4824,14 @@
         </div>
         <div class="st-hint">How often someone who chose Never for deep research is reminded, at the end of a reply, that it is off.</div>`;
         })() : ''}
+        ${isHubAdmin() ? (() => {
+          const ac = Number.isInteger(data.autoContinueLimit) && data.autoContinueLimit >= 0 && data.autoContinueLimit <= 50 ? data.autoContinueLimit : 10;
+          return `<div class="st-row">
+          <label for="st-auto-continue">Automatic continuations at the step limit</label>
+          <input type="number" id="st-auto-continue" min="0" max="50" step="1" value="${ac}" data-saved="${ac}" style="max-width:90px" onchange="saveAutoContinueLimit(this)">
+        </div>
+        <div class="st-hint">One reply stops after 200 tool steps. This is how many times in a row your Maestro may carry on the same work by itself. 0 turns it off: the work stops and waits for you to press Continue.</div>`;
+        })() : ''}
         ${isHubAdmin() ? researchOwnWorkBlockHtml(data) : ''}
         ${isHubAdmin() ? researchThoroughBlockHtml(data) : ''}
       </div>`;
@@ -6294,6 +6589,22 @@
       }
     }
 
+    // Automatic continuations at the 200-step limit (settings.autoContinueLimit, 0..50, 0 = off): saved at once; a failure puts the old number back.
+    async function saveAutoContinueLimit(el) {
+      const saved = el.dataset.saved;
+      const value = Number(el.value);
+      if (el.value === '' || !Number.isInteger(value) || value < 0 || value > 50) { el.value = saved; hubToast('Enter a whole number from 0 to 50.'); return; }
+      try {
+        const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ autoContinueLimit: value }) });
+        if (!r.ok) { let m = 'HTTP ' + r.status; try { const j = await r.json(); if (j && j.error) m = j.error; } catch {} throw new Error(m); }
+        el.dataset.saved = String(value);
+        hubToast(value === 0 ? 'Automatic continuations: off.' : `Automatic continuations: up to ${value} in a row.`);
+      } catch (e) {
+        el.value = saved;
+        hubToast('Could not save: ' + e.message);
+      }
+    }
+
     // ── Expert values (phase 5c, admins only): one row for each settings.json key that only a file edit changed ──
     // The table is STG.P5C (lib/ui-settings-groups.js: name, OPT id, kind, limits, default words, home). Each row is drawn in the Expert values
     // section and moved to its group by stPlaceRows. Each box saves on its own through POST /api/settings; a failure shows the hub's words and puts
@@ -6531,7 +6842,7 @@
           <label for="st-ro-wait">Wait for an answer</label>
           <select id="st-ro-wait" data-saved="${wait}" onchange="saveResearchOwnWork('researchOfferWaitSeconds', this)">${waits.map(([v, l]) => `<option value="${v}"${v === wait ? ' selected' : ''}>${l}</option>`).join('')}</select>
         </div>
-        <div class="st-hint">How long a research question waits for you. After that the agent starts a quick run and says so in its report.</div>
+        <div class="st-hint">How long a research question waits for you. After that a quick run starts by itself, and its report says so.</div>
         <div class="st-row">
           <label for="st-ro-per-agent">Per agent, per day</label>
           <input type="number" id="st-ro-per-agent" min="0" max="100" step="1" value="${perAgent}" data-saved="${perAgent}" style="max-width:90px" onchange="saveResearchOwnWork('perAgent', this)">
@@ -8395,7 +8706,11 @@
     // page shows outstanding cards. Cards stack top-right, newest first, and never block the page:
     // the agent's turn keeps streaming underneath while the owner decides. Answers go to
     // POST /api/approvals/<id>; a 404 means someone else (or the timeout) answered first.
-    const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: "change your Maestro's data / another agent", destroy: 'destructive action', money: 'move money' };
+    // The kinds' words (title label and one-hour button) are one table for both pages: lib/ui-card-header.js approvalKind
+    function approvalKindOf(cls) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      return CH && typeof CH.approvalKind === 'function' ? CH.approvalKind(cls) : { label: String(cls || 'do something that needs approval'), button: 'Approve this kind for 1 hour' };
+    }
     const APPROVAL_DETAIL_LABELS = { command: 'Command', path: 'Path', paths: 'Paths', to: 'To', channel: 'Channel', text: 'Text', reason: 'Why flagged', tool: 'Tool', input: 'Arguments', name: 'Name', model: 'Model', module: 'Module' };
     const approvals = new Map();   // id -> { data, card }
     let approvalsTimer = null;
@@ -8404,15 +8719,30 @@
       return AGENTS.find(a => a.name === name)?.display || capName(String(name || 'An agent'));
     }
     function approvalWants(ev) {
-      if (ev.cls === 'module') return `${agentDisplayName(ev.agent)} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
-      const label = APPROVAL_CLASS_LABELS[ev.cls] || String(ev.cls || 'do something that needs approval');
-      return `${agentDisplayName(ev.agent)} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+      const who = ev.agentDisplay || agentDisplayName(ev.agent);   // the hub's display name when it sends one
+      if (ev.cls === 'module') return `${who} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
+      return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${approvalKindOf(ev.cls).label}`;
+    }
+    // The card's header (lib/ui-card-header.js, as on the question cards): the agent's icon and "<Name> wants to ...", then the
+    // summary, "Why this needs you: ...", the wait line and "What is this?" (Show where I was asked opens the agent's chat). Without the
+    // shared file the card keeps its own head.
+    function approvalHeaderMount(card, ev) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      if (!CH || !card) return null;
+      const remodel = () => CH.headerModel(ev, { approval: true, askingLine: approvalWants(ev), lookupAgent: cardHeaderLookup });
+      const parts = CH.build(remodel(), { doc: card.ownerDocument || document, onShowWhere: () => questionShowWhere(null, ev.agent, null) });
+      if (!parts) return null;
+      const head = card.querySelector('.approval-head');
+      if (head) head.replaceWith(parts.top); else card.insertBefore(parts.top, card.firstChild);
+      const summary = card.querySelector('.approval-summary');
+      if (summary) summary.after(parts.bottom); else card.appendChild(parts.bottom);
+      if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, { ...cardHeaderTimers(), tickMs: 1000 });   // the time left, redrawn each second (written only when the words change) while the card is up
+      return parts;
     }
     function approvalCountdown(expiresAt) {
       const ms = expiresAt ? Date.parse(expiresAt) - Date.now() : NaN;
-      if (!(ms > 0)) return Number.isNaN(ms) ? '' : 'expired: not done';
-      const s = Math.ceil(ms / 1000);
-      return `expires in ${s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`}`;
+      // only the expired state is shown here: the time left is the wait line's, by the minute (changed on purpose, confirm-card polish 2)
+      return ms > 0 || Number.isNaN(ms) ? '' : 'expired: not done';
     }
     // detail is { command, path, paths, to, channel, text, reason, tool, input, ... }: readable rows, not raw JSON.
     function approvalDetailRows(ev) {
@@ -8460,13 +8790,19 @@
         <div class="approval-meta"><span class="approval-countdown">${esc(approvalCountdown(ev.expiresAt))}</span><span class="approval-note"></span></div>
         <div class="approval-actions">
           <button class="deny" type="button">Deny</button>
-          ${ev.cls === 'module' ? '' : '<button class="allow-1h" type="button" title="Also allow this kind of action for this agent for the next hour (for sending: this recipient or host only)">Approve this kind for 1 hour</button>'}
+          ${ev.cls === 'module' ? '' : `<button class="allow-1h" type="button" title="Also allow this kind of action for this agent for the next hour (for sending: this recipient or host only)">${esc(approvalKindOf(ev.cls).button)}</button>`}
           <button class="approve" type="button">Approve</button>
-        </div>`;
+        </div>
+        <div class="approval-later-row"><button class="approval-later" type="button">Decide later</button></div>
+        <div class="approval-folded"><span>${esc(ev.agentDisplay || agentDisplayName(ev.agent))} needs your approval</span><button class="approval-open" type="button">Open</button></div>`;
+      if (typeof approvalHeaderMount === 'function') approvalHeaderMount(card, ev);   // who is asking and why (lib/ui-card-header.js)
       card.querySelector('.approve').onclick = () => answerApproval(ev.id, 'allow', null);
       const always = card.querySelector('.allow-1h');   // a module's question is asked once: no "remember" choice
       if (always) always.onclick = () => answerApproval(ev.id, 'allow', '1h');
       card.querySelector('.deny').onclick = () => answerApproval(ev.id, 'deny', null);
+      // "Decide later" never answers: it folds the card to one line; Open brings it back. The wait line and the expiry keep running.
+      card.querySelector('.approval-later').onclick = () => { card.classList.add('folded'); const o = card.querySelector('.approval-open'); if (o && o.focus) o.focus(); };
+      card.querySelector('.approval-open').onclick = () => { card.classList.remove('folded'); const a = card.querySelector('.deny'); if (a && a.focus) a.focus(); };
       const stack = approvalStack();
       stack.insertBefore(card, stack.firstChild);   // newest on top
       approvals.set(ev.id, { data: ev, card });
@@ -8894,6 +9230,7 @@
           if (a.soul) console.log(`  ${a.name}: ${a.soul.length} chars of SOUL`);
         });
         renderAgents();
+        if (typeof refusalsHeaderPaint === 'function') refusalsHeaderPaint();   // the chat headers' red "!" follows the latest refusalsRemoved
         if (typeof qsRosterChanged === 'function') qsRosterChanged();   // an open ⌘K switcher shows the list now
       } catch (err) {
         console.error('Failed to load agents:', err);
@@ -9024,6 +9361,8 @@
     document.addEventListener('DOMContentLoaded', async () => {
       if (SETTINGS_ONLY) { settingsOnlyStart(); return; }   // the Settings dialog alone: no chats, streams or timers
       paintInstalledApp();
+      try { if (window.uiRefusals) window.uiRefusals.wire(document); } catch { /* the red "!" is optional */ }   // one delegated handler for every red "!" on the page
+      hubAwayWatch(true);   // loaded while My Maestro restarts: "Restarting…", then the page loads again by itself
       for (const q of ['(display-mode: standalone)', '(display-mode: minimal-ui)', '(display-mode: window-controls-overlay)']) {
         try { if (typeof window.matchMedia === 'function') window.matchMedia(q).addEventListener('change', paintInstalledApp); } catch { /* an old browser: painted once */ }
       }
@@ -9655,6 +9994,23 @@
         if (typeof teamsRepaintSoon === 'function') teamsRepaintSoon();
       }
     }
+    // The red "!" on an agent whose model has had its refusals removed (lib/ui-refusals.js). Beside the name: the row's model line is not drawn in Simple.
+    function refusalsMarkHtml(agent, inline) {
+      try { return window.uiRefusals ? window.uiRefusals.markHtml(agent, { inline: !!inline }) : ''; } catch { return ''; }
+    }
+    // The chat header's mark: one slot per open chat, refilled from the latest agent data (after every agent list refresh).
+    function refusalsHeaderPaint() {
+      try {
+        if (!window.uiRefusals) return;
+        document.querySelectorAll('.refusals-slot[data-agent]').forEach((slot) => {
+          const a = (typeof AGENTS !== 'undefined' ? AGENTS : []).find((x) => x && x.name === slot.getAttribute('data-agent'));
+          const html = window.uiRefusals.markHtml(a, { inline: !!(slot.closest && slot.closest('button')) });   // inside a button (the Simple pill): a span, never a button in a button
+          if (slot.__refusalsHtml === html) return;   // unchanged: an open panel stays open
+          slot.__refusalsHtml = html;
+          slot.innerHTML = html;
+        });
+      } catch { /* cosmetic */ }
+    }
     function agentButton(agent) {
       const shortModel = agent.autoModel ? 'Auto' : agent.model.split('/').pop().substring(0, 24);
       // Every agent-supplied field (display, specialty, blurb, icon, model) is escaped: a stored name must
@@ -9689,7 +10045,7 @@
         <span class="agent-status" id="agent-status-${safeName}"></span>
         <span class="agent-icon">${hubEsc(agent.icon || '🤖')}</span>
         <span class="agent-info">
-          <span class="name"><span class="name-text"${agentRowNameAttrs(agent)}>${displayName}</span>${agent.lead ? '<span class="lead-badge" title="Lead agent: may schedule tasks for other agents and see, edit or cancel their tasks. Change in this agent\'s settings.">👑</span>' : ''}</span>
+          <span class="name"><span class="name-text"${agentRowNameAttrs(agent)}>${displayName}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(agent, true) : ''}${agent.lead ? '<span class="lead-badge" title="Lead agent: may schedule tasks for other agents and see, edit or cancel their tasks. Change in this agent\'s settings.">👑</span>' : ''}</span>
           ${buildLine || `<span class="model">${cyberBadge}${subtitle}${statusBadge || sizeLabel}</span>`}
         </span>
       </button>`;
@@ -9868,7 +10224,7 @@
       return `<div class="teams-line rank-${rank}${deep ? ' deep' : ''}${kids ? ' has-kids' : ''}${spec ? ' is-spec' : ''}"><div class="teams-row rank-${rank}${deep ? ' deep' : ''}${spec ? ' is-spec' : ''}${l2 ? ' has-l2' : ''}" role="button" tabindex="0" data-agent="${name}" data-model="${hubEsc(a.model || '')}" data-depth="${n.depth}"${rowTip}>
         <span class="teams-dot ${dot}" title="${hubEsc(dotTip)}">${hubEsc(st.text)}</span>
         <span class="agent-icon">${hubEsc(a.icon || '🤖')}</span>
-        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>
+        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>
       </div></div>`;
     }
     // One leader (or worker, or deeper node) = ONE block: its row, then only its own people in a wrapper with the connector line.
@@ -9892,7 +10248,7 @@
       if (!line || !line.count || !Array.isArray(line.shown) || !line.shown.length) return '';
       const rest = Array.isArray(line.rest) ? line.rest : [];
       const names = expanded ? line.shown.concat(rest) : line.shown;
-      const btn = (it) => `<button type="button" class="teams-working-name" data-working-agent="${hubEsc(it.name)}">${hubEsc(it.label)}</button>`;
+      const btn = (it) => `<button type="button" class="teams-working-name" data-working-agent="${hubEsc(it.name)}">${hubEsc(it.label)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === it.name), true) : ''}</button>`;
       let more = '';
       if (rest.length > 0) {
         more = expanded
@@ -11345,7 +11701,7 @@
     // ── Main chat view: the person's own conversation (the hub-started turns are the "Agent work" view) ──
     // The newest page of the chat's history in the chosen view; the cursor of the page before it is kept for "Load earlier".
     async function soloHistoryFetch(agentName, view, before) {
-      const r = await fetch(chatViewHistoryUrl(agentName, { view, before }), { credentials: 'include' });
+      const r = await fetch(chatViewHistoryUrl(agentName, { view, before, simple: typeof simpleOn === 'function' && simpleOn() }), { credentials: 'include' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       return { history: Array.isArray(d && d.history) ? d.history : [], next: d && d.next != null ? d.next : null };
@@ -11450,6 +11806,9 @@
               const msg = history[i];
               if (msg.role === 'hidden_run') { soloRunLine(chatId, msg, into); return null; }   // one quiet line, not a message
               if (notice) { if (msg.role === 'user' && msg.origin?.kind) appendSystemNotice(chatId, hubTurnNotice(msg.origin, msg.ts)); }
+              // Simple: another agent's interjection (a note on a hand-off) is never drawn; it stays in chat.messages as before
+              const simpleDraw = typeof simpleOn === 'function' && simpleOn();
+              if (simpleDraw && msg.role === 'user' && msg.interjection && simpleIjFromAgent(msg)) { if (push) chats[chatId].messages.push({ role: msg.role, content: msg.content }); return null; }
               const heldView = interjectionHeld(msg);   // an outside message held while the agent tidied its memory: a plain user message under a small label, no "[Interjection]"
               if (heldView && notice) appendSystemNotice(chatId, heldInterjectionNotice(heldView, msg.ts));
               if (heldView && msg.interjection.id) (chats[chatId].heldDrawn || (chats[chatId].heldDrawn = new Set())).add(String(msg.interjection.id));   // the live draw at the end of a tidying does not repeat it
@@ -11458,7 +11817,13 @@
               // Build Team, Set up teams, Optimize team: the hub's own prompt ("Follow TEAM-PLAYBOOK.md…") is never the person's bubble in the main view
               if (view === 'main' && msg.role === 'user' && autoOwnOrigin(msg.origin)) return null;
               const ijView = interjectionView(msg);   // an interjection: the person's bubble with the interjection marker
-              const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? interjectionBubbleText(ijView) : msg.content, into);
+              const hid = appendMessage(chatId, msg.role, heldView ? heldView.text : ijView ? (simpleDraw ? ijView.text : interjectionBubbleText(ijView)) : msg.content, into);   // Simple: the person's interjection is a plain bubble
+              // The person's own line (origin 'user'/'comms', or an interjection the hub names as theirs): Simple's prefix matching
+              // (simpleScan) never hides or relabels it, whatever it starts with
+              // by: 'person' is the hub's own mark on a line the person typed (history entries carry no origin)
+              if (msg.role === 'user' && (msg.by === 'person' || (msg.origin && (msg.origin.kind === 'user' || msg.origin.kind === 'comms')) || (msg.interjection && msg.interjection.source && !simpleIjFromAgent(msg)))) document.getElementById(hid)?.setAttribute('data-own', '1');
+              // A hub-started prompt (its origin says so): the only user line Simple's prefix matching may hide or relabel
+              else if (msg.role === 'user' && !msg.interjection && chatViewIsHubOrigin(msg.origin)) document.getElementById(hid)?.setAttribute('data-hub', '1');
               if (msg.role === 'user' && Array.isArray(msg.images) && msg.images.length) {   // the pictures this line was sent with (an interjection's or a normal message's)
                 const picEl = document.getElementById(hid);
                 if (picEl) picEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(msg.images), 'max-height:200px;'));
@@ -11473,6 +11838,9 @@
                   for (let k = i - 1; k >= 0; k--) { const u = history[k]; if (u && u.role === 'user' && !u.ask && !u.interjection) { again = typeof u.content === 'string' ? u.content : null; break; } }
                 }
                 paintClaudeSigninNotice(chatId, document.getElementById(hid), msg.claudeSigninDetail, again);
+              }
+              if (msg.role === 'assistant' && Number.isInteger(msg.autoContinueStopped) && msg.autoContinueStopped >= 0) {   // stopped after too many automatic continuations: "Continue" only on the chat's newest reply
+                paintAutoContinueButton(chatId, document.getElementById(hid), history.findLastIndex(m => m && m.role === 'assistant' && !m.ask && !m.inProgress) === i);
               }
               if (msg.role === 'assistant') attachFileCards(document.getElementById(hid));   // a saved reply's download cards
               // An archived entry is text only (the hub saved no tool calls or reasoning for it) and says where it comes from.
@@ -11497,7 +11865,7 @@
                 chats[chatId].lastAutoCard = k === undefined ? null : { card: built, prompt: history[k].content, label: c.label, ts: history[k].ts || null };
               };
               // Automatic turns (consultations, scheduled tasks, hub notices) fold into closed cards; three or more in a row into a stack.
-              for (const item of autoGroupHistory(history)) {
+              for (const item of autoGroupHistory(history, 0, { simple: typeof simpleOn === 'function' && simpleOn() })) {
                 if (item.type === 'entry') draw(item.index);
                 else if (item.type === 'card') foldRenderHistoryCard(draw, item, panelEl, remember);
                 else if (item.type === 'tidy') foldRenderHistoryTidy(draw, item, panelEl);
@@ -11506,7 +11874,7 @@
             } else {
               for (let i = 0; i < history.length; i++) {
                 if (history[i].inProgress) continue;
-                const tidy = autoTidyRun(history, i);   // a finished memory tidying is one quiet line here too, not its prompt and reply
+                const tidy = autoTidyRun(history, i, { simple: typeof simpleOn === 'function' && simpleOn() });   // a finished memory tidying is one quiet line here too, not its prompt and reply
                 if (tidy) { foldRenderHistoryTidy(draw, tidy, panelEl); for (const h of tidy.held) draw(h); i = tidy.end - 1; continue; }
                 draw(i);
               }
@@ -11546,15 +11914,39 @@
       }
       const wrap = document.createElement('div');
       wrap.className = 'run-wrap'; wrap._run = run;
+      // Simple: the same words, but the line never unfolds the turns here; pressing it opens the Tasks panel, where the work is listed
+      // (the full detail stays in Advanced's Agent work view). Simple can only change with a page reload, so it is read once.
+      const simple = typeof simpleOn === 'function' && simpleOn();
       const head = document.createElement('button');
-      head.type = 'button'; head.className = 'run-line'; head.setAttribute('aria-expanded', 'false');
-      const chev = foldPart('span', 'run-chev', '▸'), kindsEl = foldPart('span', 'run-kinds', ''), whenEl = foldPart('span', 'run-when', '');
+      head.type = 'button'; head.className = 'run-line';
+      if (!simple) head.setAttribute('aria-expanded', 'false');
+      const chev = foldPart('span', 'run-chev', simple ? '›' : '▸'), kindsEl = foldPart('span', 'run-kinds', ''), whenEl = foldPart('span', 'run-when', '');
       head.append(chev, kindsEl, whenEl);   // the time range never shrinks; only the kinds part is cut with an ellipsis
       const body = document.createElement('div');
       body.className = 'run-body'; body.hidden = true;
       wrap.append(head, body);
       host.appendChild(wrap);
-      const words = () => { const p = chatViewRunParts(wrap._run, soloRunTime); kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : ''; head.title = chatViewRunText(wrap._run, soloRunTime); };
+      const words = () => {
+        const p = chatViewRunParts(wrap._run, soloRunTime);
+        if (simple) {
+          // Simple names the task: '“Weekly household plan” for Beacon · 11:58–11:59 AM' (chatViewTaskRunText); nothing to name: no line
+          const named = chatViewTaskRunText(wrap._run, agentDisplayName, '');
+          wrap.hidden = named == null;
+          kindsEl.textContent = named || ''; whenEl.textContent = named && p.when ? ` · ${p.when}` : '';
+          const all = chatViewTaskRunText(wrap._run, agentDisplayName, p.when) || '';
+          head.title = 'See this work in Tasks'; head.setAttribute('aria-label', `${all}. See this work in Tasks`);
+          return;
+        }
+        kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : '';
+        head.title = chatViewRunText(wrap._run, soloRunTime);
+      };
+      if (simple) {   // no fetch, no inline turns: the line counts the work and opens Tasks
+        st.open = false; st.ui = { words, setOpen: () => {}, fill: () => {} };
+        words();
+        wrap._runReset = () => { st.gen = (st.gen || 0) + 1; st.entries = null; st.more = false; st.partial = false; words(); };
+        head.addEventListener('click', () => { if (typeof openTasksPanel === 'function') openTasksPanel(chatViewRunTarget(wrap._run)); });   // at the run's first hand-off, when it has one
+        return wrap;
+      }
       const setOpen = (on) => { st.open = on; head.setAttribute('aria-expanded', on ? 'true' : 'false'); body.hidden = !on; chev.textContent = on ? '▾' : '▸'; };
       // the fetched turns, each as its own folded card (never a stack: opening the line shows the cards at once); never pushed into chat.messages
       const fill = () => {
@@ -11564,12 +11956,12 @@
         if (draw) {
           if (typeof simpleOn === 'function' && simpleOn()) {
             for (let i = 0; i < list.length; i++) {
-              const tidy = autoTidyRun(list, i);
+              const tidy = autoTidyRun(list, i, { simple: true });
               if (tidy) { foldRenderHistoryTidy(draw, tidy, body); for (const h of tidy.held) draw(h, { into: body, notice: false }); i = tidy.end - 1; continue; }
               draw(i, { into: body, notice: false });
             }
           }
-          else for (const item of autoGroupHistory(list)) {
+          else for (const item of autoGroupHistory(list, 0, { simple: false })) {
             if (item.type === 'entry') draw(item.index, { into: body, notice: false });
             else if (item.type === 'tidy') foldRenderHistoryTidy(draw, item, body);
             else if (item.type === 'card') foldRenderHistoryCard(draw, item, body, null, soloRunTime);
@@ -11605,7 +11997,7 @@
           const gen = st.gen || 0;
           try {
             // a live line is named by its first turn's id and sends the hub's times it counted (never this device's clock)
-            const res = await fetch(chatViewRunUrl(chat.agent, wrap._run), { credentials: 'include' });
+            const res = await fetch(chatViewRunUrl(chat.agent, wrap._run, { simple: typeof simpleOn === 'function' && simpleOn() }), { credentials: 'include' });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const d = await res.json();
             if ((st.gen || 0) !== gen) { st.loading = false; head.removeAttribute('aria-busy'); words(); return; }   // the run grew meanwhile: this answer is for the old one
@@ -11628,22 +12020,24 @@
     }
     // A hub-started turn begins while the chat is open in the main view: its card stays hidden as ever, and the run line
     // at the end of the chat counts it (a new line, or the last line grown by one turn).
-    function soloRunLive(chat, origin, startedAt, turnId) {
+    function soloRunLive(chat, origin, startedAt, turnId, endedAt) {
       const panel = document.getElementById(`messages-${chat.id}`);
       if (!panel) return null;
       const ts = Number.isFinite(Date.parse(startedAt)) ? new Date(startedAt).toISOString() : new Date().toISOString();
       const k = chatViewRunKindOf(origin);
+      const widen = (r) => { const e = Date.parse(endedAt); if (Number.isFinite(e) && (!r.last_ts || e > Date.parse(r.last_ts))) r.last_ts = new Date(e).toISOString(); return r; };   // Simple draws at the turn's end
       let last = panel.lastElementChild;
       while (last && (last.classList.contains('chat-view-hidden') || last.classList.contains('chat-busy-card'))) last = last.previousElementSibling;
       if (last && last.classList.contains('run-wrap') && last._run) {
-        const grown = { ...last._run, live: true, kinds: last._run.kinds.map(x => ({ ...x })) };   // the page's saved list keeps its own copy
-        chatViewRunAdd(grown, k.kind, k.from, ts, turnId);   // the line keeps its FIRST turn id
-        last._run = grown;
+        const grown = { ...last._run, live: true, kinds: last._run.kinds.map(x => ({ ...x, ...(x.titles ? { titles: [...x.titles] } : {}), ...(x.handOffs ? { handOffs: [...x.handOffs] } : {}) })) };   // the page's saved list keeps its own copy
+        chatViewRunAdd(grown, k.kind, k.from, ts, turnId, k);   // the line keeps its FIRST turn id; k carries the title and hand-off id (Simple names the task)
+        last._run = widen(grown);
         last._runReset();   // the turns fetched before no longer match: closed, fetched again when opened
         return last;
       }
       const run = { role: 'hidden_run', ts, last_ts: ts, turns: 0, kinds: [], content: '', live: true };
-      chatViewRunAdd(run, k.kind, k.from, ts, turnId);
+      chatViewRunAdd(run, k.kind, k.from, ts, turnId, k);
+      widen(run);
       if (chat.runs) delete chat.runs[chatViewRunKey(run)];
       return soloRunLine(chat.id, run, panel);
     }
@@ -11749,9 +12143,11 @@
       let words;
       if (question) words = 'Waiting for your answer';
       else if (!run && localBusy.has(name)) words = 'Replying to your message';
+      else if (run && run.prog) words = chatViewBusyText(null, null, agentDisplayName);   // a folded program turn: plain words, not "Replying to your message"
       else words = chatViewBusyText(run ? run.origin : null, st.activity, agentDisplayName);
-      const detail = question ? '' : (chatViewWaiting(name, agentStatus, Date.now(), agentDisplayName) || chatViewStep(chatViewStepsNewest(agentSteps[name])));
-      return { words, detail, question };
+      const waiting = question ? '' : chatViewWaiting(name, agentStatus, Date.now(), agentDisplayName);
+      const detail = question ? '' : (waiting || chatViewStep(chatViewStepsNewest(agentSteps[name])));
+      return { words, detail, question, waiting };   // waiting: only whom it waits on (Simple's plain line never shows the step)
     }
     function busyCardState(chat) {
       if (!chat || chat.isGroup || chat.isWorker || chat.isHistory || !chat.agent) return null;
@@ -11760,12 +12156,13 @@
       let run = busyRun[chat.agent];
       const stNow = agentStatus[chat.agent];
       if (run && !(stNow && stNow.busy)) { delete busyRun[chat.agent]; run = null; }   // a turn_end was missed: the card must not stay
-      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.origin, null, agentDisplayName), detail: d.detail, since: run.since }; }
+      if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.prog ? null : run.origin, null, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: run.since, origin: run.prog ? null : run.origin }; }
       const st = agentStatus[chat.agent];   // the page opened mid-turn: the status feed's words
       if (!st || !st.busy || st.pendingQuestion || localBusy.has(chat.agent)) return null;
       if (st.activity === 'replying to you') return null;
       busyOriginFetch(chat.agent);   // who called is not in the feed: ask the hub once
-      return { text: chatViewBusyText(null, st.activity, agentDisplayName), detail: agentDoingNow(chat.agent).detail, since: Date.parse(st.busySince) || Date.now() };
+      const d = agentDoingNow(chat.agent);
+      return { text: chatViewBusyText(null, st.activity, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: Date.parse(st.busySince) || Date.now() };
     }
     // The page opened mid-turn: no turn_start was seen, so busyRun is empty. Ask the hub once per turn who started it.
     const busyOriginMemo = new Set();     // `${agent}|${busySince}` already asked
@@ -11786,7 +12183,8 @@
           if (!t || !now || !now.busy || now.busySince !== since0) return;   // the turn ended or a new one began while asking
           if (Array.isArray(t.activity) && chatViewStepsSnapshot(agentSteps[agent] ||= chatViewStepsNew(), t.turnId, t.activity)) turnStepRepaint(agent);
           if (!t.origin || typeof t.origin !== 'object' || busyRun[agent]) return;
-          busyRun[agent] = { turnId: t.turnId, origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) };
+          busyRun[agent] = { turnId: t.turnId, origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin)) };   // a turn answering the person's held messages counts as theirs
+          if (t.origin.kind === 'user' && t.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin))) { busyRun[agent].own = false; busyRun[agent].prog = true; }   // Simple: a program's origin-less turn is folded like a hub turn (the busy card, no live bubble)
           const solo = findSoloChat(agent);
           if (solo) busyCardRefresh(solo);
         } catch { /* the status words still show */ } finally { busyOriginFlight.delete(agent); }
@@ -11845,14 +12243,20 @@
       if (!panel) return header;
       let el = panel.querySelector(':scope > .chat-busy-card');
       const st = busyCardState(chat);
-      if (!st) { if (el) el.remove(); return header; }
-      const text = `⏳ ${st.text} · ${chatViewElapsed(st.since, Date.now())}${st.detail ? ' · ' + st.detail : ''}`;
+      if (!st) { if (el) el.remove(); if (typeof simpleOn === 'function' && simpleOn()) simpleStopSync(chat.id); return header; }
+      // Simple: one plain line, the words, how long and whom it waits on; never the step's tool name or input
+      const simple = typeof simpleOn === 'function' && simpleOn();
+      // Simple names the task when the turn has a title: 'Working on “Weekly household plan” for Beacon · 12 min' (else today's words)
+      const text = simple ? simpleBusyLine(chatViewTaskBusyText(st.origin, agentDisplayName) || st.text, st.since, Date.now(), st.waiting)
+        : `⏳ ${st.text} · ${chatViewElapsed(st.since, Date.now())}${st.detail ? ' · ' + st.detail : ''}`;
       const fresh = !el;
       if (!el) { el = document.createElement('div'); el.className = 'chat-busy-card'; el.setAttribute('role', 'status'); }
-      if (el.textContent !== text) el.textContent = text;
+      if (simple) simpleBusyCardFill(el, chat, text, st.origin);
+      else if (el.textContent !== text) el.textContent = text;
       if (typeof qomDecorate === 'function') qomDecorate(el, chat.agent);   // Answer me now while one of the person's messages waits for this agent
       if (panel.lastElementChild !== el) panel.appendChild(el);
       if (fresh) autoScroll(panel);
+      if (simple) simpleStopSync(chat.id);
       return keep(true);
     }
     function busyCardRefreshAll() {
@@ -12555,7 +12959,10 @@
       if (question) line = `❓ ${agentStateWords('question')}${elapsedShort ? ` · ${elapsedShort}` : ''}`;
       else if (busy && named) {
         const d = agentDoingNow(name);
-        const det = d.detail ? ` · ${d.detail}` : '';
+        // Simple: only whom it waits on (the busy card's '^waiting on' words), never the step (chatViewStep can name a tool and its input)
+        const simpleTip = typeof simpleOn === 'function' && simpleOn();
+        const shown = simpleTip ? (typeof d.waiting === 'string' && /^waiting on /.test(d.waiting) ? d.waiting : '') : d.detail;
+        const det = shown ? ` · ${shown}` : '';
         line = `⏳ ${agentStateWords('busy', { words: d.words })}${elapsedShort ? ` · ${elapsedShort}` : ''}${det}`;
         lineTitle = `${d.words}${elapsed ? ` · ${elapsed}` : ''}${det}`;
         tip = lineTitle;
@@ -12712,11 +13119,17 @@
       const o = opts || {};
       const q = [`view=${o.view === 'all' ? 'all' : 'main'}`, `limit=${Math.max(1, Math.min(200, Number(o.limit) || CHAT_VIEW_PAGE))}`];
       if (o.before != null && o.before !== '') q.push(`before=${encodeURIComponent(String(o.before))}`);
+      if (o.simple === true) q.push('simple=1');   // Simple mode: a line with no origin.kind and no `by` is never a hub turn (the server's filter)
       return `/api/history/${encodeURIComponent(agent)}?${q.join('&')}`;
     }
     function chatViewIsHubOrigin(origin) {
       const k = origin && typeof origin === 'object' ? origin.kind : '';
       return !!k && typeof k === 'string' && k !== 'user' && k !== 'comms';
+    }
+    // A hub turn that answers the person (the hub's mark on the delivery of their messages held during a restart): the main view
+    // shows its reply and their interjections, not its prompt.
+    function chatViewAnswersPerson(origin) {
+      return !!(origin && typeof origin === 'object' && origin.answersPerson === true);
     }
     function chatViewBusyText(origin, activity, nameOf) {
       const o = origin && typeof origin === 'object' ? origin : null;
@@ -12894,16 +13307,35 @@
       const k = raw === 'hand_off_report' ? 'hand_off' : raw === 'job_report' ? 'job_notice' : raw;   // counted as the server counts them
       const kind = CHAT_VIEW_RUN_WORDS[k] && k !== 'other' ? k : 'other';
       const from = kind === 'consultation' || kind === 'hand_off' ? (origin.from && typeof origin.from === 'string' ? origin.from : null) : null;
-      return { kind, from };
+      const out = { kind, from };
+      // the task's title and hand-off id, by the server's own rules (lib/chat-history.js runKindOf), so a live run reads as a reloaded one
+      let title = '';
+      if (raw === 'hand_off' && typeof origin.label === 'string' && /^Hand-off from [^:\n]*:/.test(origin.label)) title = origin.label.replace(/^Hand-off from [^:\n]*:\s*/, '');
+      else if (kind === 'schedule' && typeof origin.from === 'string' && origin.by !== 'TASKS.md') title = origin.from;
+      title = title.replace(/\s+/g, ' ').trim();
+      if (title.length > 80) title = title.slice(0, 79).trimEnd() + '…';
+      if (title) out.title = title;
+      const ho = kind !== 'other' && origin && typeof origin === 'object' ? origin.handOff || origin.handOffId || origin.handOffReport : null;
+      if (typeof ho === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(ho)) out.handOff = ho;
+      if (kind === 'schedule' && origin && typeof origin.taskId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(origin.taskId)) out.taskId = origin.taskId;   // a scheduled task's own id
+      return out;
     }
-    // Count one more turn (kind, from) into a run, widening its time range; returns the run.
-    function chatViewRunAdd(run, kind, from, ts, turn) {
+    // Count one more turn (kind, from) into a run, widening its time range; returns the run. more: { title, handOff, taskId } from chatViewRunKindOf.
+    function chatViewRunAdd(run, kind, from, ts, turn, more) {
       const k = CHAT_VIEW_RUN_WORDS[kind] ? kind : 'other';
       const f = from || null;
       if (!Array.isArray(run.kinds)) run.kinds = [];
       if (turn && !(Number(run.turns) > 0) && !run.turn) run.turn = String(turn);   // the run is named by its FIRST turn
       const hit = run.kinds.find((x) => x.kind === k && (x.from || null) === f);
-      if (hit) hit.n += 1; else run.kinds.push({ kind: k, from: f, n: 1 });
+      const grp = hit || { kind: k, from: f, n: 0 };
+      if (!hit) run.kinds.push(grp);
+      grp.n += 1;
+      const m = more && typeof more === 'object' ? more : {};
+      if (typeof m.title === 'string' && m.title) { if (!grp.titles) grp.titles = []; if (grp.titles.length < 3 && !grp.titles.includes(m.title)) grp.titles.push(m.title); }
+      if (typeof m.handOff === 'string' && m.handOff) { if (!grp.handOffs) grp.handOffs = []; if (grp.handOffs.length < 3 && !grp.handOffs.includes(m.handOff)) grp.handOffs.push(m.handOff); }
+      if (typeof m.taskId === 'string' && m.taskId) { if (!grp.taskIds) grp.taskIds = []; if (grp.taskIds.length < 3 && !grp.taskIds.includes(m.taskId)) grp.taskIds.push(m.taskId); }
+      const tk = typeof m.handOff === 'string' && m.handOff ? m.handOff : typeof m.taskId === 'string' && m.taskId ? `s:${m.taskId}` : typeof m.title === 'string' && m.title ? `t:${m.title}` : '';   // the task's key: its hand-off id, else its scheduled task's id, else its title
+      if (tk) { if (!grp.keys) grp.keys = []; if (grp.keys.length < 100 && !grp.keys.includes(tk)) grp.keys.push(tk); }
       run.turns = (Number(run.turns) || 0) + 1;
       if (ts && (!run.ts || Date.parse(ts) < Date.parse(run.ts))) run.ts = ts;
       if (ts && (!run.last_ts || Date.parse(ts) > Date.parse(run.last_ts))) run.last_ts = ts;
@@ -12941,6 +13373,84 @@
       const p = chatViewRunParts(run, timeFmt);
       return p.when ? `${p.kinds} \u00b7 ${p.when}` : p.kinds;
     }
+    // Simple mode's words that NAME the task. The busy line: 'Working on “Weekly household plan” for Beacon' (from known), 'Working on
+    // “Weekly household plan”' (no sender); null when the origin carries no title (the caller then uses chatViewBusyText). A hand-off's
+    // label is "Hand-off from <caller>: <topic>" (the topic is the title); a hub-internal turn (kind 'task') and a hand-off report name no task here.
+    function chatViewTaskTitle(origin) {
+      const o = origin && typeof origin === 'object' ? origin : null;
+      if (!o) return '';
+      const k = typeof o.kind === 'string' ? o.kind : '';
+      if (k === 'task' || k === 'hand_off_report') return '';
+      let label = typeof o.label === 'string' ? o.label : '';
+      if (k === 'hand_off') {
+        if (/^Hand-off \S+:/.test(label) && !/^Hand-off from /.test(label)) return '';   // "Hand-off done: <topic>": a report, not the work
+        label = label.replace(/^Hand-off from [^:\n]*:\s*/, '');
+      }
+      if (!label && k === 'schedule' && typeof o.from === 'string' && o.by !== 'TASKS.md') label = o.from;   // a scheduled task's label is its `from` (a TASKS.md run's `from` is only an id)
+      label = label.replace(/\s+/g, ' ').trim();
+      if (label.length > 80) label = label.slice(0, 79).trimEnd() + '…';
+      return label;
+    }
+    function chatViewTaskBusyText(origin, nameOf) {
+      const o = origin && typeof origin === 'object' ? origin : null;
+      if (!o) return null;
+      const k = typeof o.kind === 'string' ? o.kind : '';
+      const label = chatViewTaskTitle(o);
+      if (!label) return null;
+      const from = k !== 'schedule' && typeof o.from === 'string' && o.from ? o.from : '';
+      let name = from;
+      if (from) { try { const d = typeof nameOf === 'function' ? nameOf(from) : ''; if (d && typeof d === 'string') name = d; } catch (e) { /* the plain name */ } }
+      return `Working on “${label}”${name ? ` for ${name}` : ''}`;
+    }
+    // A hidden_run's Simple line: '“Weekly household plan” for Beacon · 11:58–11:59 AM'; two tasks '“A” and “B”'; more '“A”, “B” and 2 more';
+    // a run of only background updates 'Background work'; null when the run has nothing. The kind 'other' (updates) is never named.
+    function chatViewTaskRunText(run, nameOf, timeText) {
+      const kinds = (run && Array.isArray(run.kinds) ? run.kinds : []).filter((x) => x && x.n > 0);
+      if (!kinds.length) return null;
+      const who = (n) => {
+        if (!n) return '';
+        try { const d = typeof nameOf === 'function' ? nameOf(String(n)) : ''; if (d && typeof d === 'string') return d; } catch (e) { /* the plain name */ }
+        return String(n);
+      };
+      const titled = [], counts = [];
+      let other = false;
+      for (const x of kinds) {
+        if (x.kind === 'other' || !CHAT_VIEW_RUN_WORDS[x.kind]) { other = true; continue; }
+        const ts = (Array.isArray(x.titles) ? x.titles : []).filter((t) => typeof t === 'string' && t);
+        if (ts.length) { for (const t of ts) if (!titled.some((y) => y.t === t)) titled.push({ t, from: x.from || null, g: x }); continue; }
+        const w = CHAT_VIEW_RUN_WORDS[x.kind];
+        const nm = w[2] && x.from ? ` from ${who(x.from)}` : '';
+        counts.push(`${x.n} ${x.n === 1 ? w[0] : w[1]}${nm}`);
+      }
+      const q = (t) => `“${t}”`;
+      const parts = [];
+      // named tasks: each titled group counts its distinct task keys (the older entry with no keys: its titles), so 4 hand-offs
+      // with 3 kept titles read '“A”, “B” and 2 more' and a title repeated by two hand-offs is still two tasks
+      const named = Math.max(titled.length, kinds.reduce((s, x) => s + (x.kind !== 'other' && CHAT_VIEW_RUN_WORDS[x.kind] && Array.isArray(x.titles) && x.titles.some((t) => typeof t === 'string' && t) ? ((Array.isArray(x.keys) && x.keys.length) || x.titles.length) : 0), 0));
+      const groups = new Set(titled.map((y) => y.g)).size;
+      if (named === 1) parts.push(`${q(titled[0].t)}${groups === 1 && titled[0].from ? ` for ${who(titled[0].from)}` : ''}`);
+      else if (named === 2 && titled.length === 2) parts.push(`${q(titled[0].t)} and ${q(titled[1].t)}`);
+      else if (titled.length >= 2) parts.push(`${q(titled[0].t)}, ${q(titled[1].t)} and ${named - 2} more`);
+      else if (titled.length === 1) parts.push(`${q(titled[0].t)} and ${named - 1} more`);
+      parts.push(...counts);
+      const what = parts.length ? parts.join(', ') : other ? 'Background work' : '';
+      if (!what) return null;
+      const when = typeof timeText === 'string' ? timeText : '';
+      return when ? `${what} · ${when}` : what;
+    }
+    // The first hand-off id a run carries, else the first scheduled task's id (to open Tasks at that task), or null.
+    function chatViewRunTarget(run) {
+      const kinds = run && Array.isArray(run.kinds) ? run.kinds : [];
+      for (const x of kinds) {
+        const h = x && Array.isArray(x.handOffs) ? x.handOffs.find((v) => typeof v === 'string' && v) : null;
+        if (h) return h;
+      }
+      for (const x of kinds) {
+        const s = x && Array.isArray(x.taskIds) ? x.taskIds.find((v) => typeof v === 'string' && v) : null;
+        if (s) return s;
+      }
+      return null;
+    }
     // The list with adjacent hidden_run entries merged into one (turns and kinds added, widest time range).
     function chatViewMergeRuns(history) {
       const out = [];
@@ -12949,8 +13459,12 @@
         if (e && e.role === 'hidden_run' && last && last.role === 'hidden_run') {
           const m = { ...last, kinds: last.kinds.map((x) => ({ ...x })), turns: (Number(last.turns) || 0) + (Number(e.turns) || 0) };
           for (const x of e.kinds || []) {
-            const hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
-            if (hit) hit.n += x.n; else m.kinds.push({ kind: x.kind, from: x.from || null, n: x.n });
+            let hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
+            if (hit) hit.n += x.n; else { hit = { kind: x.kind, from: x.from || null, n: x.n }; m.kinds.push(hit); }
+            for (const f of ['titles', 'handOffs', 'taskIds', 'keys']) {   // the task names, hand-off ids and scheduled task ids ride along (at most 3 each), the distinct task keys (at most 100)
+              if (!Array.isArray(x[f]) || !x[f].length) continue;
+              hit[f] = [...new Set([...(hit[f] || []), ...x[f]])].slice(0, f === 'keys' ? 100 : 3);
+            }
           }
           if (Date.parse(e.ts) < Date.parse(m.ts)) { m.ts = e.ts; m.rank = e.rank || 0; if (e.turn) m.turn = e.turn; else delete m.turn; }
           if (Date.parse(e.last_ts) > Date.parse(m.last_ts)) m.last_ts = e.last_ts;
@@ -12968,10 +13482,11 @@
     // Fetch one run's turns: GET /api/history/<agent>?view=run&from=<ts>&to=<last_ts>&turn=<id> (the run is named by the turn id of
     // its first prompt); a run without one (an old entry) sends rank: how many hub-started prompts saved at exactly ts come before it.
     const CHAT_VIEW_TURN_RE = /^[A-Za-z0-9_-]{1,100}$/;
-    function chatViewRunUrl(agent, run) {
+    function chatViewRunUrl(agent, run, opts) {
       const turn = run && typeof run.turn === 'string' && CHAT_VIEW_TURN_RE.test(run.turn) ? run.turn : '';
       const rank = !turn && run ? Math.floor(Number(run.rank)) || 0 : 0;
-      return `/api/history/${encodeURIComponent(agent)}?view=run&from=${encodeURIComponent(String(run && run.ts))}&to=${encodeURIComponent(String((run && run.last_ts) || (run && run.ts)))}${turn ? `&turn=${turn}` : rank > 0 ? `&rank=${rank}` : ''}`;
+      const simple = opts && opts.simple === true ? '&simple=1' : '';   // Simple mode (like chatViewHistoryUrl): a line with no origin.kind and no `by` is never a hub turn
+      return `/api/history/${encodeURIComponent(agent)}?view=run&from=${encodeURIComponent(String(run && run.ts))}&to=${encodeURIComponent(String((run && run.last_ts) || (run && run.ts)))}${turn ? `&turn=${turn}` : rank > 0 ? `&rank=${rank}` : ''}${simple}`;
     }
     // A run's key for the page's open state and fetched turns: its turn id, else its first time and rank (two runs can start in the same ms).
     function chatViewRunKey(run) {
@@ -13012,6 +13527,8 @@
     }
     function autoInfoOf(entry) {
       if (!entry || entry.role !== 'user' || entry.ask === true || entry.interjection) return null;
+      // a line the person typed (the hub marks it by: 'person') is never a hub turn, whatever its first words
+      if (entry.by === 'person') return null;
       const o = entry.origin;
       if (o && typeof o === 'object' && o.kind) {
         const kind = autoKindOfOrigin(o);
@@ -13078,12 +13595,23 @@
     }
     function autoFirstLine(text, max = 140) {
       if (typeof text !== 'string') return '';
+      text = text.replace(/^\s+/, '').replace(/^_Still working: picked up again after [\d,]+ steps\._\s*/, '');   // a continued piece's quiet first line is not the summary
       for (const raw of text.split(/\r?\n/)) {
         let s = raw.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)+/, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
         if (!s || /^[-*_=\s]*$/.test(s)) continue;
         return s.length > max ? s.slice(0, Math.max(0, max - 1)).trimEnd() + '…' : s;
       }
       return '';
+    }
+    // In Simple mode (opts.simple, passed by the page) an entry with no origin.kind and no `by` (a line saved before the hub marked a person's
+    // typed lines) is never a hub turn, whatever its first words; a tiger-team line (tiger_team === true) is never ambiguous. Advanced keeps
+    // the text-prefix fallback of autoInfoOf. A line the hub or a program wrote (by: 'program') with no origin and words no hub prefix
+    // matches is still a hub turn in Simple (a generic notice), never the person's.
+    function autoPageInfoOf(entry, { simple = false } = {}) {
+      if (simple && entry && entry.role === 'user' && !(entry.origin && entry.origin.kind) && entry.by == null && entry.tiger_team !== true && !entry.interjection) return null;
+      const info = autoInfoOf(entry);
+      if (!info && simple && entry && entry.role === 'user' && entry.by === 'program' && !(entry.origin && entry.origin.kind) && !entry.interjection && entry.ask !== true) return { kind: 'notice', from: null, label: 'Message from a program' };
+      return info;
     }
     function autoCardKind(kind) {
       return kind === 'consultation' ? 'consult' : kind === 'schedule' ? 'schedule' : 'notice';
@@ -13131,10 +13659,10 @@
     // ONE quiet line, "✓ Memory tidied" ("…, fresh session started" when the resume prompt follows), as the live banner reads at its end.
     // null while the run is still going (no reply yet, or a reply in progress): the live banner covers that.
     // → { indexes, held (indexes of held outside messages saved inside the run), end (the index after the run), reset, text }
-    function autoTidyRun(history, i) {
+    function autoTidyRun(history, i, { simple = false } = {}) {
       const n = Array.isArray(history) ? history.length : 0;
       const first = history && history[i];
-      const fi = first ? autoInfoOf(first) : null;
+      const fi = first ? autoPageInfoOf(first, { simple }) : null;
       if (!fi || fi.tidy !== true) return null;
       const indexes = [i], held = [];
       let j = i + 1, replied = false, running = false;
@@ -13145,7 +13673,7 @@
         // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
         if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
         if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
-        if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoInfoOf(x); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
+        if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
         break;
       }
       if (running || !replied) return null;
@@ -13153,17 +13681,17 @@
       const reset = !!next && next.role === 'user' && typeof next.content === 'string' && next.content.trimStart().startsWith('[Resumed after compression, from the hub]');
       return { indexes, held, end: j, reset, text: reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied' };
     }
-    function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {}) {
+    function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN, simple = false } = {}) {
       const items = [];
       const n = Array.isArray(history) ? history.length : 0;
       let i = Math.max(0, from | 0);
       while (i < n) {
         const e = history[i];
         if (!e || e.inProgress) { i++; continue; }
-        const info = autoInfoOf(e);
+        const info = autoPageInfoOf(e, { simple });
         if (!info) { items.push({ type: 'entry', index: i }); i++; continue; }
         if (info.tidy === true) {
-          const t = autoTidyRun(history, i);
+          const t = autoTidyRun(history, i, { simple });
           if (t) { items.push({ type: 'tidy', indexes: t.indexes, text: t.text, reset: t.reset, ts: e.ts }); for (const h of t.held) items.push({ type: 'entry', index: h }); i = t.end; continue; }
         }
         let last = info, lastWork = autoWorkOf(e), firstTs = e.ts, hasAsst = false;
@@ -13176,7 +13704,7 @@
           if (x.ask === true || x.interjection) break;
           if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
           if (x.role !== 'user' || hasAsst) break;
-          const xi = autoInfoOf(x);
+          const xi = autoPageInfoOf(x, { simple });
           if (!xi || autoOwnOrigin(e.origin) || autoOwnOrigin(x.origin)) break;
           last = xi; lastWork = autoWorkOf(x); indexes.push(j);
         }
@@ -13311,6 +13839,7 @@
     // the same "✓ Memory tidied" the live banner turns into (settleCompactionNotice).
     function foldRenderHistoryTidy(draw, t, parent) {
       for (const k of t.indexes) draw(k, { notice: false, show: false });
+      if (typeof simpleOn === 'function' && simpleOn()) return null;   // Simple: no "✓ Memory tidied" line (the "Tidying its memory" state shows only while it runs)
       const line = document.createElement('div');
       line.className = 'system-notice notice-complete';
       line.textContent = t.text;
@@ -13329,6 +13858,7 @@
     const hubTurns = {};   // turnId -> { chatId, msgId }
     const hubTurnCards = {};   // turnId -> { chatId, msgId, wrap, label, setLine }: live cards, kept so a later for_owner can open the reply
     const hubForOwnerPending = {};   // turnId -> { reason, at }: a for_owner that came before its live card existed
+    const hubOwnerMarked = new Set();   // turn ids the agent marked for the owner (for_owner), kept until the turn ends: a later catch-up never folds that turn again
 
     function hubOriginLabel(origin) {
       // an agent's display name when the page knows the agent, else the id as it came
@@ -13381,7 +13911,12 @@
 
     async function onHubTurnStart(ev) {
       if (ev && ev.agent) activeTurnStart(openTurns, ev.agent, ev.turnId);
-      if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !chatViewIsHubOrigin(ev.origin) };
+      // Simple: a turn a program's token (or the hub's service) sent with no origin is announced as origin 'user' but carries the hub's by: 'program'
+      // (turn_start, the turn view). It is folded like a hub turn (no prompt bubble, its reply hidden until marked for the owner), as a reload
+      // shows it; a by: 'person' turn from another device keeps its bubble. Not the restart delivery (answersPerson).
+      const progTurn = !!ev.origin && ev.origin.kind === 'user' && ev.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin));
+      // own: the person's own reply (no busy card, streams live); a turn answering the person's held messages counts as theirs; a program turn (prog) is not, the busy card shows it in plain words
+      if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !progTurn && (!chatViewIsHubOrigin(ev.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin))), ...(progTurn ? { prog: true } : {}) };
       if (ev.turnId && hubTurns[ev.turnId]) return;   // replayed after a reconnect (?since=): the turn is already followed
       setAgentLive(ev.agent, { busy: true, busySince: ev.startedAt || null, activity: ev.activity || hubOriginLabel(ev.origin),
         ...(ev.buildingTeamFor || (ev.origin && ev.origin.kind === 'build_team' && ev.origin.for) ? { buildingTeamFor: ev.buildingTeamFor || ev.origin.for } : {}),
@@ -13401,13 +13936,18 @@
       const dup = typeof ev.message === 'string' && !!last && last.role === 'user' && foldSamePrompt(last.content, ev.message);
       // An automatic turn (consultation, scheduled task, hub notice) draws into a closed card that updates as it runs.
       let card = null;
+      let runLater = null;   // Simple: the run line waits for the turn's end (the working line is the one line while it runs)
       let retiredReattach = false;   // a re-attach of this turn was followed before turn_start came; its bubble gave way to the card
       // Main view: a hub-started turn is still followed (its card), but hidden unless its reply is marked for the owner.
       // (Build Team, Set up teams and Optimize team are the exception: the person pressed them, so their card and reply stay in view.)
+      // The turn that answers the person's messages held during a restart (answersPerson): drawn like the person's own turn's
+      // reply (no card, no run line, no notice) in both modes; its hub prompt is never drawn as their bubble.
+      // (no card: autoKind is null for it, so hubMain never hides it or counts it into a run line)
+      const answersPerson = typeof chatViewAnswersPerson === 'function' ? chatViewAnswersPerson(ev.origin) : !!(ev.origin && ev.origin.answersPerson === true);
       const hubMain = chatViewGet(localStorage) === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team';
-      const autoKind = foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : foldIsTidyOrigin(ev.origin) ? autoKindOfOrigin(ev.origin) : null;   // a memory tidying is always a (hidden) card, whatever the fold setting
+      const autoKind = progTurn ? 'notice' : answersPerson ? null : foldAutoOn() || hubMain ? autoKindOfOrigin(ev.origin) : foldIsTidyOrigin(ev.origin) ? autoKindOfOrigin(ev.origin) : null;   // a memory tidying is always a (hidden) card, whatever the fold setting
       if (autoKind) {
-        const info = autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' });
+        const info = progTurn ? { kind: 'notice', from: null, label: 'Message from a program' } : autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' });
         if (info) {
           const panel = document.getElementById(`messages-${chat.id}`);
           // Opened while this turn runs: history already drew a card with its prompt (the reply, still in progress, is
@@ -13423,11 +13963,15 @@
             const reportBits = info.noFrom ? { noFrom: true, note: info.note || '' } : null;   // a research report: its row says it once, no "from" line
             card = foldBuildCard(panel, { kind: info.kind, label: info.label, ts: Date.now(), firstLine: 'working…', ...reportBits });
             if (hubMain) { card.wrap.classList.add('chat-view-hidden'); card.hiddenMsgs = []; }
+            else if (progTurn) { card.wrap.classList.add('chat-view-hidden'); card.hiddenMsgs = []; }   // Simple: a program's origin-less turn is a hidden 'Message from a program' card, as history draws it
           }
           // A memory tidying reads as the start banner, then "✓ Memory tidied" (as after a reload): its prompt and reply stay out of sight.
           foldHideTidy(card, info);
           chat.lastAutoCard = null;
-          if (hubMain && !dup) soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId);   // the quiet line at the end of the chat counts it
+          // Simple: the memory tidying / context compression turn is never saved as a history row, so it is not counted either (a live run reads as after a reload)
+          const simpleNow = typeof simpleOn === 'function' && simpleOn();
+          if (hubMain && !dup && !(simpleNow && foldIsTidyOrigin(ev.origin))) { if (simpleNow) runLater = [ev.origin, ev.startedAt, ev.turnId]; else soloRunLive(chat, ev.origin, ev.startedAt, ev.turnId); }   // the quiet line at the end of the chat counts it
+          else if (progTurn && !dup) runLater = [ev.origin, ev.startedAt, ev.turnId];   // progTurn is Simple only
           // The card now shows this turn live: the waiting bubble of a re-attach would be a second copy of the reply.
           if (raSame) {
             const ra = chat.reattach;
@@ -13441,23 +13985,29 @@
           autoScroll(panel);
         }
       }
+      // The delivery prompt and its notice are left out only in the main view or Simple; the Agent work view ('all') draws them as before
+      const answersHide = answersPerson && ((typeof simpleOn === 'function' && simpleOn()) || chatViewGet(localStorage) === 'main');
       if (typeof ev.message === 'string' && !dup) {   // history may already hold the notice
         const um = { role: 'user', content: ev.message };
         if (card && card.hiddenMsgs) { um.hidden = true; card.hiddenMsgs.push(um); }   // not shown: not saved either (saveChat)
+        if (answersHide) um.hidden = true;   // the hub's prompt for held messages: not shown, not saved
         chat.messages.push(um);
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
-        const umId = chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
+        const umId = answersHide || chatViewGet(localStorage) === 'main' && autoOwnOrigin(ev.origin) ? null : appendMessage(chat.id, 'user', ev.message, card && card.body);
         if (umId) setMessageTime(document.getElementById(umId), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));
+        if (umId && ev.origin && ev.origin.kind && !chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-own', '1');   // sent by the person (another device): never hidden by its text
+        else if (umId && chatViewIsHubOrigin(ev.origin)) document.getElementById(umId)?.setAttribute('data-hub', '1');   // the hub's prompt: Simple may hide or relabel it by its text
+        if (umId && progTurn) { const pe = document.getElementById(umId); if (pe) { pe.removeAttribute('data-own'); pe.setAttribute('data-hub', '1'); } }   // a program's prompt (inside its hidden card): the hub's, not the person's
         // The pictures the line was sent with (another device): drawn under it as the history redraw does.
         if (Array.isArray(ev.images) && ev.images.length) {
           const umEl = document.getElementById(umId);
           if (umEl) umEl.insertAdjacentHTML('beforeend', imageGalleryHtml(savedImageUrls(ev.images), 'max-height:200px;'));
         }
       }
-      if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
+      if (answersHide) { /* the person's own turn's reply: no hub notice */ } else if (!card) appendSystemNotice(chat.id, hubTurnNotice(ev.origin));
       const msgId = appendMessage(chat.id, 'assistant', '…', card && card.body);
       try { window.FeatureCard && FeatureCard.messageArrived(document.getElementById(`messages-${chat.id}`)); } catch { /* cosmetic */ }   // a live hub-started turn's reply bubble just landed
-      hubTurns[ev.turnId] = { chatId: chat.id, msgId, text: '', startedAt: Date.parse(ev.startedAt), card, prompt: ev.message };
+      hubTurns[ev.turnId] = { chatId: chat.id, msgId, text: '', startedAt: Date.parse(ev.startedAt), card, prompt: ev.message, runLater };
       if (card) {
         card.msgId = msgId;
         hubTurnCards[ev.turnId] = card;
@@ -13543,6 +14093,12 @@
 
     function reattachLine(chat, ra) {
       const live = agentStatus[chat.agent];
+      if (typeof simpleOn === 'function' && simpleOn()) {   // Simple: the busy card's plain words and how long; never the running tool or its input
+        const run = busyRun[chat.agent];
+        const words = live && live.pendingQuestion ? 'Waiting for your answer' : chatViewBusyText(run ? run.origin : null, live ? live.activity : '', agentDisplayName);
+        const sinceMs = Date.parse(ra.since || (live && live.busySince) || '') || ra.startedAt || Date.now();
+        return simpleBusyLine(words, sinceMs, Date.now(), chatViewWaiting(chat.agent, agentStatus, Date.now(), agentDisplayName));
+      }
       const what = turnStatusText(ra) || chatViewActivityWord(live?.activity) || 'still working';
       const since = ra.since || live?.busySince || new Date(ra.startedAt).toISOString();
       return `⏳ ${chat.display || chat.agent}: ${what} on the server (${elapsedLabel(since, true) || 'just now'}). This window will show the reply when it lands.`;
@@ -13639,7 +14195,7 @@
         return 'tool';
       }
       if (item.kind === 'interjection') {   // a message the person sent into the running turn (journaled by the hub when it was sent)
-        if (!t.items.has(item.id)) t.items.set(item.id, { ij: { text: String(item.message || ''), emergency: item.priority === 'emergency', images: savedImageUrls(item.images) }, done: true, at: Number.isFinite(item.at) ? item.at : 0, ts: item.ts });
+        if (!t.items.has(item.id)) t.items.set(item.id, { ij: { text: String(item.message || ''), emergency: item.priority === 'emergency', images: savedImageUrls(item.images), source: item.source, from: item.from }, done: true, at: Number.isFinite(item.at) ? item.at : 0, ts: item.ts });
         return 'interjection';
       }
       if (item.kind === 'worker') { turnWorkerUpsert(chatId, t, item); return 'worker'; }
@@ -13733,6 +14289,14 @@
         if (!turnMatchesReattach(ra, turn)) return;
         ra.turnId = turn.turnId || ra.turnId;
         if (!ra.since && turn.startedAt) ra.since = turn.startedAt;
+        // Simple: a program's origin-less turn (the turn view's by: 'program') is folded like a hub turn: the waiting reply stays out of
+        // sight (a for_owner brings it back); the finished exchange is read back from history.
+        // A turn marked for the owner (the snapshot's forOwner, or this page's own mark kept from the for_owner event) is never folded, and one folded before the mark came is shown.
+        if (!ra.content && turn.origin && turn.origin.kind === 'user' && turn.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(turn.origin))) {
+          const marked = !!turn.forOwner || hubOwnerMarked.has(turn.turnId) || !!hubForOwnerPending[turn.turnId];
+          if (marked && ra.progHidden) { ra.progHidden = false; document.getElementById(ra.msgId)?.classList.remove('chat-view-hidden'); }
+          else if (!ra.progHidden && !marked) { ra.progHidden = true; document.getElementById(ra.msgId)?.classList.add('chat-view-hidden'); }
+        }
         t = turnTrack(ra);
       } else if (entry) {
         if (entry[0] !== turn.turnId) return;
@@ -13843,6 +14407,8 @@
     }
     function onHubForOwner(ev) {
       if (!ev || !ev.turnId) return;
+      hubOwnerMarked.add(ev.turnId);
+      if (hubOwnerMarked.size > 50) hubOwnerMarked.delete(hubOwnerMarked.values().next().value);
       // Nothing opens a chat by itself: an agent marked this reply for the owner, so a small notice tells the person
       // (Open · ✕) unless that agent's chat is open and on screen (the reply shows there).
       if (ev.agent) {
@@ -13853,6 +14419,8 @@
       const card = hubTurnCards[ev.turnId];
       if (card) { hubMoveReplyOut(card); return; }
       if (hubTurns[ev.turnId]) return;   // followed without a card (folding off): nothing to move
+      { const hc = ev.agent && findSoloChat(ev.agent), hra = hc && hc.reattach;   // a re-attached program turn (Simple) kept out of sight: marked for the owner, its reply shows
+        if (hra && hra.progHidden && hra.turnId === ev.turnId) { hra.progHidden = false; document.getElementById(hra.msgId)?.classList.remove('chat-view-hidden'); return; } }
       // The card is not there yet (onHubTurnStart waits for the history): keep the mark for when it is.
       hubForOwnerPending[ev.turnId] = { reason: typeof ev.reason === 'string' ? ev.reason : '', at: Date.now() };
       const ids = Object.keys(hubForOwnerPending);
@@ -13861,6 +14429,7 @@
 
     function onHubTurnEnd(ev) {
       const endedRun = busyRun[ev.agent];
+      if (ev.turnId) hubOwnerMarked.delete(ev.turnId);
       if (!activeTurnEnd(openTurns, ev.agent, ev.turnId)) setAgentLive(ev.agent, { busy: false });
       if (ev.agent && notifyArmed[ev.agent]) { notifyArmed[ev.agent] = null; paintNotifyBtns(ev.agent); }
       { const c = findSoloChat(ev.agent); if (c) { c.inProgress = null; setTimeout(() => compactionRefresh(c.id), 3500); } }   // context % moved (the hub records it 2.5 s after the turn)
@@ -13885,6 +14454,10 @@
       }
       if (!chats[t.chatId]) return;
       const chat = chats[t.chatId];
+      // Simple: the turn is over, so its run line is drawn now, its time range running to the turn's end (as a reload shows it)
+      if (t.runLater && typeof simpleOn === 'function' && simpleOn() && chatViewGet(localStorage) === 'main') {
+        try { soloRunLive(chat, t.runLater[0], t.runLater[1], t.runLater[2], ev.endedAt || new Date().toISOString()); } catch { /* the reload draws it */ }
+      }
       const reply = ev.reply || (ev.ok ? '(no reply)' : `⚠ turn failed: ${ev.error || 'unknown error'}`);
       const el = document.getElementById(t.msgId);
       clearLiveActivity(t.msgId);
@@ -13976,6 +14549,12 @@
       if (!chat) return;
       if (ev.busy) settleCompactionNotice(chat, `⏸ memory tidying postponed: ${ev.error || 'the agent stayed busy'}`, 'working');   // not a failure: it runs again after a later turn
       else if (ev.ok === false || ev.error) settleCompactionNotice(chat, `⚠ memory tidying failed: ${ev.error || 'unknown error'}`, 'failed');
+      else if (typeof simpleOn === 'function' && simpleOn()) {   // Simple: the start banner goes and no "✓ Memory tidied" takes its place
+        const box = document.getElementById(`messages-${chat.id}`);
+        if (box) for (const el of Array.from(box.querySelectorAll('[data-compaction="run"]'))) el.remove();
+        if (chat.compactionNotice && chat.compactionNotice.isConnected) chat.compactionNotice.remove();
+        chat.compactionNotice = null; chat.compactionDone = null;
+      }
       else settleCompactionNotice(chat, ev.reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied', 'complete');
       if (!ev.busy && ev.ok !== false && !ev.error) compactionDrawHeld(chat);
       compactionRefresh(chat.id);
@@ -13997,6 +14576,7 @@
       for (const m of list) {
         const held = interjectionHeld(m);
         const id = held && m.interjection.id ? String(m.interjection.id) : '';
+        if (id && typeof simpleOn === 'function' && simpleOn() && simpleIjFromAgent(m)) continue;   // Simple: another agent's note is never drawn
         if (!id || (Number.isFinite(hubStart) && Date.parse(m.ts) < hubStart - 2000)) continue;
         if (!chats[chat.id]) return;   // closed meanwhile
         const seen = chat.heldDrawn || (chat.heldDrawn = new Set());
@@ -14008,6 +14588,7 @@
         const bubble = document.getElementById(hid);
         setMessageTime(bubble, (Number.isFinite(Date.parse(m.ts)) ? msgTimeLabel(Date.parse(m.ts)) : ''));
         if (bubble) bubble.classList.add('message-outside');   // an outside message is not drawn as the person's own
+        if (bubble && (m.by === 'person' || m.interjection.source === 'person')) bubble.setAttribute('data-own', '1');   // the person's own words (hub-set mark): Simple's prefix matching never hides them; a program's message stays unmarked
         if (at) for (const el of [note, bubble]) if (el) { at.after(el); at = el; }   // the line is not in the chat (closed and reopened): the end of the chat, as before
       }
       chat.compactionDone = null;
@@ -14144,6 +14725,24 @@
       else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
       else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
     }
+    // The page loaded (or its event stream broke) while My Maestro is away: the same bar says "Restarting… this takes a few seconds."
+    // and GET /api/health is asked again (1 s, 2 s, 4 s ... at most 10 s apart, no limit) until it answers (lib/ui-restart-wait.js).
+    // reloadWhenBack: the page's first loads may have failed, so it loads again by itself (no manual reload).
+    // changed on purpose (restart pick-up review): only the page-start check (reloadWhenBack) that FOUND My Maestro away reloads; a later stream break never does
+    // (a healthy, fully loaded page keeps its unsaved Settings edits and its running turn; the hello/boot-id reload handles a real restart). Same busy test as that reload.
+    let hubAwayWatcher = null;
+    function hubAwayBusy() { return Object.values(chats).some(c => c && c.controller) || dialogGuard.hasChanges() || hubDraftExists(); }
+    function hubAwayWatch(reloadWhenBack) {
+      const RW = window.HubRestartWait;
+      if (!RW) return;
+      if (!hubAwayWatcher) hubAwayWatcher = RW.awayWatcher({ show: hubUpdateShow, hide: () => { hubUpdateHide(); hubResendKept(); } });
+      hubAwayWatcher.check().then((wasAway) => {
+        if (!wasAway || !reloadWhenBack) return;
+        // the page loaded while away: it loads again by itself once back, but never while a reply streams, a dialog holds changes or a draft exists
+        const go = () => { if (window.__hubReloading) return; if (hubAwayBusy()) { setTimeout(go, 2000); return; } window.__hubReloading = true; location.reload(); };
+        go();
+      }, () => {});
+    }
     // A draft in any message box: the page is not reloaded under it.
     function hubDraftExists() { return hubKept.length > 0 || Array.from(document.querySelectorAll('textarea[id^="input-"]')).some(t => String(t.value || '').trim()); }   // (a kept message counts too: a reload would lose it)
 
@@ -14185,7 +14784,7 @@
       source.addEventListener('provider_ramp', e => { const ev = parse(e); if (ev) upsertPacing(ev, 'ramping'); });
       source.addEventListener('provider_recovered', e => { const ev = parse(e); if (ev && ev.provider) clearPacing(ev.provider); });
       source.addEventListener('background', e => { const ev = parse(e); if (ev) onHubBackground(ev); });
-      source.addEventListener('tasks_changed', e => { parse(e); if (typeof TasksView !== 'undefined') TasksView.onChanged(); });   // the Tasks panel looks again (about a second later)
+      source.addEventListener('tasks_changed', e => { parse(e); if (typeof TasksView !== 'undefined') TasksView.onChanged(); tasksLinkSoon(); });   // the Tasks panel looks again (about a second later); the sidebar link too
       source.addEventListener('turn_start', e => { const ev = parse(e); if (ev) onHubTurnStart(ev).catch(err => console.error('[hub-events]', err)); });
       source.addEventListener('turn_delta', e => { const ev = parse(e); if (ev) onHubTurnDelta(ev); });
       source.addEventListener('turn_activity', e => { const ev = parse(e); if (ev) { try { if (ev.agent && chatViewStepsOn(agentSteps[ev.agent] ||= chatViewStepsNew(), ev.turnId, ev.item)) turnStepRepaint(ev.agent); } catch {} onHubTurnActivity(ev); if (ev.item && ev.item.kind === 'worker') scheduleWorkerStatusPoll(); } });
@@ -14210,7 +14809,7 @@
         if (ev.request_id && Array.isArray(ev.questions)) {
           const chat = findSoloChat(ev.agent);
           const chatId = chat ? Object.keys(chats).find(k => chats[k] === chat) : null;
-          showQuestionModal({ request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}) }, chatId || null).catch(() => {});
+          showQuestionModal({ request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}), ...(typeof cardHeaderFields === 'function' ? cardHeaderFields(ev) : {}) }, chatId || null).catch(() => {});   // who is asking and why (lib/ui-card-header.js)
         }
       });
       // A Do it on a set-up card wrote reporting lines: the lead's chat shows "Undo this team" at once; the Teams tab and list follow.
@@ -14256,6 +14855,7 @@
       // (Re)connected: what happened to followed turns meanwhile comes from the hub's turn view.
       source.onopen = () => { hubLastEventAt = Date.now(); reattachCheckAll(); catchUpAll(); };
       source.onerror = () => {
+        hubAwayWatch(false);   // the stream broke: if My Maestro is away the bar says so and waits for it (the hello event then reloads on a new boot id)
         // EventSource reconnects on its own (Last-Event-ID replays what was missed) unless it is
         // CLOSED for good, e.g. after an auth or 5xx answer; then start over in a few seconds.
         if (source.readyState === EventSource.CLOSED && hubEventSource === source) setTimeout(() => { if (hubEventSource === source) startHubEventMonitor(); }, 3000);
@@ -14346,7 +14946,7 @@
       tab.innerHTML = `
         <span class="status idle"></span>
         <span class="tab-icon">${chat.icon || '🤖'}</span>
-        <span class="name">${chat.display || chat.agent}${agentOwnerSuffix(chat.agent) ? `<small class="tab-owner">${hubEsc(agentOwnerSuffix(chat.agent))}</small>` : ''}</span>
+        <span class="name">${hubEsc(chat.display || chat.agent)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === chat.agent), true) : ''}${agentOwnerSuffix(chat.agent) ? `<small class="tab-owner">${hubEsc(agentOwnerSuffix(chat.agent))}</small>` : ''}</span>
         <span class="close-tab" onclick="closeChat('${chatId}', event)">✕</span>
       `;
       tab.addEventListener('click', () => switchToChat(chatId));
@@ -14356,16 +14956,18 @@
     function renderGroupChatTab(chatId) {
       const chat = chats[chatId];
       const tabs = document.getElementById('chat-tabs');
+      // each name escaped, with the red "!" of a model without refusals beside it (inline: the tab is pressable)
+      const tabName = (a) => hubEsc(a.display || capName(a.name)) + (typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === a.name) || a, true) : '');
       const shortNames = chat.agents.length > 3
-        ? chat.agents.slice(0, 2).map(a => a.display || capName(a.name)).join(', ') + ` +${chat.agents.length - 2}`
-        : chat.agents.map(a => a.display || capName(a.name)).join(', ');
+        ? chat.agents.slice(0, 2).map(tabName).join(', ') + ` +${chat.agents.length - 2}`
+        : chat.agents.map(tabName).join(', ');
       
       const tab = document.createElement('div');
       tab.className = 'chat-tab group';
       tab.id = `tab-${chatId}`;
       tab.innerHTML = `
         <span class="status idle"></span>
-        <span class="name">👥 ${hubEsc(shortNames)}</span>
+        <span class="name">👥 ${shortNames}</span>
         <span class="close-tab" onclick="closeChat('${chatId}', event)">✕</span>
       `;
       tab.addEventListener('click', () => switchToChat(chatId));
@@ -14402,7 +15004,7 @@
           <button onclick="pauseRequest('${chatId}')" id="pause-${chatId}" style="display:none;" title="Pause to provide input, then continue">⏸️ Pause</button>
           <button onclick="cancelRequest('${chatId}')" id="cancel-${chatId}" style="display:none;">⏹️ Cancel</button>
 
-          <span class="agent-name"><span class="agent-name-text">${hubEsc(chat.display || capName(chat.agent))}</span> <select class="model-pick" id="model-pick-${chatId}" data-tip="Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn." title="${chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."}" aria-label="Model" onfocus="fillModelPick('${chatId}')" onmousedown="return modelPickDown(event, '${chatId}')" onchange="changeChatModel('${chatId}', this.value)"><option value="${chat.autoModel ? AUTO_PICK : esc(chat.model || '')}" selected>${chat.autoModel ? 'Auto' : esc(billingDisplay(chat.model, true))}</option></select> ${effortPickHtml(chat, chatId)}<button type="button" class="plan-badge" id="plan-badge-${chatId}" hidden></button></span>${cyberHeaderTag(chat.model)}
+          <span class="agent-name"><span class="agent-name-text">${hubEsc(chat.display || capName(chat.agent))}</span> <select class="model-pick" id="model-pick-${chatId}" data-tip="Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn." title="${chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."}" aria-label="Model" onfocus="fillModelPick('${chatId}')" onmousedown="return modelPickDown(event, '${chatId}')" onchange="changeChatModel('${chatId}', this.value)"><option value="${chat.autoModel ? AUTO_PICK : esc(chat.model || '')}" selected>${chat.autoModel ? 'Auto' : esc(billingDisplay(chat.model, true))}</option></select> ${effortPickHtml(chat, chatId)}<button type="button" class="plan-badge" id="plan-badge-${chatId}" hidden></button></span>${cyberHeaderTag(chat.model)}<span class="refusals-slot" id="refusals-slot-${chatId}" data-agent="${hubEsc(chat.agent)}">${refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === chat.agent))}</span>
         </div>
         <div class="compaction-line" id="compaction-line-${chatId}" style="display:none" title="Memory tidying: the agent writes its notes and starts fresh (see the agent's settings page)"></div>
         <div class="messages" id="messages-${chatId}"></div>
@@ -15927,8 +16529,9 @@
     function qomRestore(e) {
       const chat = findSoloChat(e.agent);
       if (!chat || !document.getElementById(`messages-${chat.id}`)) return null;
-      appendMessageWithImages(chat.id, 'user', e.message, []);
-      const userEl = document.getElementById(`messages-${chat.id}`).lastElementChild || null;
+      const rid = appendMessageWithImages(chat.id, 'user', e.message, []);
+      const userEl = (rid && document.getElementById(rid)) || document.getElementById(`messages-${chat.id}`).lastElementChild || null;
+      if (userEl && userEl.setAttribute) userEl.setAttribute('data-own', '1');   // the person's own waiting line: Simple's prefix matching never hides it
       setMessageTime(userEl, msgTimeLabel(e.ts));
       return { chatId: chat.id, agent: e.agent, message: e.message, images: [], userEl, ts: e.ts, client_id: e.client_id, user: String(e.user || ''), position: 1, runId: 0, drawn: true, behindName: qomName(e.agent), fromName: qomName((qomHubTurn(e.agent) || {}).from || (agentStatus[e.agent] || {}).consultedBy) || 'another agent', kind: (qomHubTurn(e.agent) || {}).kind || 'consultation', pausable: ((qomHubTurn(e.agent) || {}).kind || 'consultation') === 'consultation' };
     }
@@ -16022,7 +16625,7 @@
       const ts = Date.now();
       if (!userEl) {
         chat.messages.push({ role: 'user', content, images: images.length > 0 ? [...images] : undefined });
-        appendMessageWithImages(chatId, 'user', content, images);
+        document.getElementById(appendMessageWithImages(chatId, 'user', content, images))?.setAttribute('data-own', '1');   // the person's own line
         userEl = document.getElementById(`messages-${chatId}`)?.lastElementChild || null;
         setMessageTime(userEl, msgTimeLabel(ts));
       }
@@ -16074,7 +16677,8 @@
       }
 
       // Show the interjection in the chat as a user message with a distinct style (with its pictures)
-      const ijBubbleId = appendMessageWithImages(chatId, 'user', `⚡ [Interjection] ${content}`.trim(), imagesToSend);
+      const ijBubbleId = appendMessageWithImages(chatId, 'user', (typeof simpleOn === 'function' && simpleOn() ? content : `⚡ [Interjection] ${content}`).trim(), imagesToSend);   // Simple: a plain bubble, just the words
+      document.getElementById(ijBubbleId)?.setAttribute('data-own', '1');   // the person's own line: Simple's prefix matching never hides it
       setMessageTime(document.getElementById(ijBubbleId), msgTimeLabel(Date.now()));
 
       // Show a transient "sent" notice that will be updated when the agent picks it up
@@ -16215,7 +16819,7 @@
 
         // Store images with message for history
         chat.messages.push({ role: 'user', content, images: pendingImages.length > 0 ? [...pendingImages] : undefined });
-        appendMessageWithImages(chatId, 'user', content, pendingImages);
+        document.getElementById(appendMessageWithImages(chatId, 'user', content, pendingImages))?.setAttribute('data-own', '1');   // the person's own line: Simple's prefix matching never hides it
         userMsgEl = document.getElementById(`messages-${chatId}`)?.lastElementChild || null;
         chat.sentAtMs = Date.now();   // the reply's "how long it took" counts from here
         setMessageTime(userMsgEl, msgTimeLabel(chat.sentAtMs));
@@ -16472,7 +17076,7 @@
         input.value = '';
         input.style.height = 'auto';
         chat.messages.push({ role: 'user', content, images: pendingImages.length > 0 ? [...pendingImages] : undefined });
-        appendMessageWithImages(chatId, 'user', content, pendingImages);
+        document.getElementById(appendMessageWithImages(chatId, 'user', content, pendingImages))?.setAttribute('data-own', '1');   // the person's own line
         setMessageTime(document.getElementById(`messages-${chatId}`)?.lastElementChild, msgTimeLabel(Date.now()));
         clearPendingImages(chatId);
       }
@@ -16874,6 +17478,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
       const m = /^(.+?) asks: research this\? “([\s\S]*?)”(?= This looks like a research question\.)/.exec(t);
       if (m) return `${m[1]} asked whether to research “${m[2]}”. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
+      // the research card's question now: `Research this in depth? “{Q}”` (confirm-card polish 2)
+      const m2 = /^Research this in depth\? “([\s\S]*?)”$/.exec(t);
+      if (m2) return `The question whether to research “${m2[1]}” was not answered. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
       const first = (/^[\s\S]*?[.!?](?=\s|$)/.exec(t) || [t + '.'])[0];
       return first + ' Nobody answered in time.';
     }
@@ -16913,7 +17520,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (shownQuestions.has(request_id)) return resolve();
         shownQuestions.add(request_id);
         const esc = escapeHtmlSafe;
-        if (chatId) questionNotices.set(request_id, questions.map(q => { const n = appendSystemNotice(chatId, '❓ ' + q.question); if (n) n.dataset.question = String(q.question == null ? '' : q.question); return n; }).filter(Boolean));
+        // each ❓ line carries its request id: "Show where I was asked" on the card finds it (lib/ui-card-header.js)
+        if (chatId) questionNotices.set(request_id, questions.map(q => { const n = appendSystemNotice(chatId, '❓ ' + q.question); if (n) { n.dataset.question = String(q.question == null ? '' : q.question); n.dataset.requestId = String(request_id); } return n; }).filter(Boolean));
 
         const overlay = document.createElement('div');
         overlay.className = 'question-overlay';
@@ -16932,12 +17540,16 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         // Nothing to pick (no choices but Skip, no model list): the question is answered in words, the text box leads.
         const textOnly = questions.every(q => !shownOptions(q).length && !(Array.isArray(q.models) && q.models.length));
 
-        let html = '<div class="question-modal">';
-        html += '<h3>Agent needs your input</h3>';
+        // The generic heading is gone: the header (who is asking and why, lib/ui-card-header.js) goes in first, below.
+        // The card never grows past the window: everything but the answer buttons scrolls in .question-scroll, and the
+        // buttons (.question-actions) stay at the card's foot, also when "What is this?" is open.
+        const cardHead = typeof window !== 'undefined' ? window.hubCardHeader : null;
+        let html = '<div class="question-modal question-ask"><div class="question-scroll">';
 
         for (let i = 0; i < questions.length; i++) {
           const q = questions[i];
-          if (q.header) {
+          // A card whose kind is known keeps its kind label in the What is this? panel (lib/ui-card-header.js); an old record without a kind keeps it here
+          if (q.header && !(i === 0 && cardHead && cardHead.kindLabelOf(data))) {
             html += `<div class="question-header">${esc(q.header)}</div>`;
           }
           html += `<p class="question-text">${esc(q.question)}</p>`;
@@ -16961,6 +17573,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         // lines, then scrolls) and its corner drags to any size. Return makes a new line; ⌘Return / Ctrl+Enter sends.
         if (!checklist) html += `<textarea rows="3" placeholder="${textOnly ? 'Type your answer…' : 'Type your own answer…'}" id="question-custom-input"></textarea>`;
         if (!checklist) html += '</div>';
+        html += '</div>';   // .question-scroll ends: the answer buttons below stay in view
         html += '<div class="question-actions"><span class="question-hint" id="question-hint">Pick an answer, then press Submit.</span>'
           + '<span class="question-buttons">' + (canSkip ? '<button id="question-skip" type="button">Skip</button>' : '') + '<button id="question-submit" disabled>Submit</button></span></div>';
         html += '</div>';
@@ -16970,18 +17583,41 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const fixed = !!(fixedHelp && fixedHelp.isFixedCard(data));
         if (fixed) {
           const fixedBtn = (label) => ((questions[0].options || []).find(o => o && String(o.label) === label) || { label }).label;
-          html = '<div class="question-modal question-fixed"><h3>Confirm a change</h3>'
+          const fixedWords = cardHead && cardHead.changeLabels ? cardHead.changeLabels(data.change) : { yes: 'Yes, change it', no: 'No, leave it' };
+          // (no generic heading: the header says who is asking; the restart row says what restarts)
+          html = '<div class="question-modal question-ask question-fixed"><div class="question-scroll">'
             + `<p class="question-text">${esc(questions[0].question)}</p>`
-            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
-            + '<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">Cancel</button><button id="question-submit" type="button">Confirm</button></span></div></div>';
+            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data, chatId) : '' }).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
+            + '</div>'   // .question-scroll ends: Cancel and Confirm stay in view
+            + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;
+          if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
           overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));
           overlay.querySelector('#question-cancel').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Cancel') }));
           document.body.appendChild(overlay);
-          setTimeout(() => { const b = overlay.querySelector('#question-submit'); if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
+          // focus starts on the safe answer ("No, leave it"), so a stray Enter changes nothing
+          setTimeout(() => { const b = overlay.querySelector('#question-cancel'); if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
+          return;
+        }
+        // A hub confirm card that is only a choice (data.choicesOnly, or a hub confirm kind without the mark): the options are buttons, and one
+        // tap answers at once. No Skip, no typed box, no divider, no "Pick an answer" hint, no Submit step. The buttons are real <button>s.
+        if (cardHead && typeof cardHead.choicesOnly === 'function' && cardHead.choicesOnly(data)) {
+          const choices = (questions[0].options || []).filter(o => o && String(o.label || '').trim() && !isSkip(o));
+          html = '<div class="question-modal question-ask question-choices"><div class="question-scroll">'
+            + `<p class="question-text">${esc(questions[0].question)}</p>`
+            + '<div class="question-options">' + choices.map((opt) => `<button type="button" class="question-option" data-qi="0" data-label="${esc(opt.label).replace(/"/g, '&quot;')}"><strong>${esc(opt.label)}</strong>${opt.description ? `<span>${esc(opt.description)}</span>` : ''}</button>`).join('') + '</div>'
+            + '</div></div>';
+          overlay.innerHTML = html;
+          if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);
+          overlay.querySelectorAll('.question-option').forEach((btn) => btn.addEventListener('click', () => submitAnswers({ '0': btn.dataset.label })));
+          document.body.appendChild(overlay);
+          // focus starts on the safe answer ("leave it": the first choice, now listed first; a card with no yesLabel is an older one
+          // with the safe answer last), so a stray Enter changes nothing
+          setTimeout(() => { const all = overlay.querySelectorAll('.question-option'); const b = data && data.yesLabel ? all[0] : all[all.length - 1]; if (b && b.focus) b.focus({ preventScroll: true }); }, 100);
           return;
         }
         overlay.innerHTML = html;
+        if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
 
         function submitAnswers(answers) {
           fetch('/api/ask_response', {
@@ -16996,6 +17632,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             .catch(err => console.error('Failed to submit question answer:', err));
           overlay.remove();
           delete questionOverlays[request_id];
+          // keyboard users land back in the chat's message box (unless another card is still open)
+          if (!Object.keys(questionOverlays).length) {
+            const box = chatId ? document.getElementById('input-' + chatId) : null;
+            if (box && box.focus && !box.disabled) { try { box.focus({ preventScroll: true }); } catch { /* cosmetic */ } }
+          }
           resolve();
         }
 
@@ -17075,10 +17716,84 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         document.body.appendChild(overlay);
         // The card opens at its top (the question visible): focus never scrolls, and the card's scroll container is set to its top after it is shown
         const modalBox = overlay.querySelector('.question-modal');
-        const toTop = () => { if (modalBox) modalBox.scrollTop = 0; overlay.scrollTop = 0; };
+        const scrollBox = overlay.querySelector('.question-scroll');
+        const toTop = () => { if (modalBox) modalBox.scrollTop = 0; if (scrollBox) scrollBox.scrollTop = 0; overlay.scrollTop = 0; };
         toTop();
         setTimeout(() => { const f = checklist ? overlay.querySelector('.question-option') : customInput; if (f && f.focus) f.focus({ preventScroll: true }); toTop(); }, 100);
       });
+    }
+
+    // ── Who is asking and why (lib/ui-card-header.js), on every question card and approval card ──
+    // The hub sends agentDisplay / agentIcon / reason / waitSeconds...; an older hub or a catch-up record without them falls back to
+    // this page's own agent list (and the open chat's agent), and the card reads as it did, with the asking line on top.
+    function cardHeaderLookup(name) {
+      if (!name) return null;
+      const a = (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS)) ? AGENTS.find(x => x && x.name === name) : null;
+      const c = typeof findSoloChat === 'function' ? findSoloChat(name) : null;
+      if (!a && !c) return null;
+      return { display: (a && a.display) || (c && c.display) || '', icon: (a && a.icon) || (c && c.icon) || '' };
+    }
+    // The header's fields of an ask_user event (the rest of the event is not the card's).
+    function cardHeaderFields(ev) {
+      const out = {};
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      return out;
+    }
+    // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
+    function cardHeaderTimers() {
+      return { setInterval: typeof setInterval === 'function' ? setInterval : null, clearInterval: typeof clearInterval === 'function' ? clearInterval : null };
+    }
+    function questionAgentOf(data, chatId) {
+      return String((data && data.agent) || (chatId && chats[chatId] && !chats[chatId].isGroup && chats[chatId].agent) || '');
+    }
+    // The name in a change card's restart row: the changed agent's display name (the session that restarts is that agent's).
+    function questionRestartName(data, chatId) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      if (!CH) return '';
+      const agent = questionAgentOf(data, chatId);
+      return CH.headerModel(agent && !data.agent ? { ...data, agent } : data, { lookupAgent: cardHeaderLookup }).restartName || '';
+    }
+    // The header on the question card: icon and "<Name> is asking" first, then the card's title (its first question, in bold), then
+    // the Why line, the wait line and "What is this?". "What is this?" opens its panel in place: it never answers and never closes the
+    // card. The header goes in the card's scrolling part (.question-scroll); the answer buttons stay below it.
+    function questionHeaderMount(modal, data, chatId) {
+      const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+      if (!CH || !modal || !data) return null;
+      const agent = questionAgentOf(data, chatId);
+      const card = agent && !data.agent ? { ...data, agent } : data;
+      const H = window.hubSettingsHelp;
+      if (H && data.change && data.change.recordId && typeof H.load === 'function') H.load().catch(() => {});   // the setting's help for the panel
+      const remodel = () => CH.headerModel(card, { lookupAgent: cardHeaderLookup });
+      const parts = CH.build(remodel(), { doc: modal.ownerDocument || document, remodel, onShowWhere: () => questionShowWhere(data.request_id, agent, modal.closest('.question-overlay')) });
+      if (!parts) return null;
+      const host = modal.querySelector('.question-scroll') || modal;
+      host.insertBefore(parts.top, host.firstChild);
+      const title = modal.querySelector('.question-text');
+      if (title && title.classList) title.classList.add('cch-question');   // the question right under "<Name> is asking", in bold
+      if (title && title.parentNode) title.parentNode.insertBefore(parts.bottom, title.nextSibling); else host.appendChild(parts.bottom);
+      if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, cardHeaderTimers());   // the time left, once a minute while the card is open
+      return parts;
+    }
+    // "Show where I was asked": the chat with the question's ❓ line comes forward (the agent's chat is opened when it is not open),
+    // the line scrolls into view and flashes, and the card fades for a moment so the line can be seen. Nothing is answered.
+    // An approval (no ❓ line) or a question that arrived while its chat was closed: the agent's chat at its newest message.
+    function questionShowWhere(requestId, agent, overlay) {
+      const find = () => (requestId ? Array.from(document.querySelectorAll('.system-notice[data-request-id]')).find(n => n.dataset.requestId === String(requestId)) : null) || null;
+      let n = find();
+      let chatId = null;
+      if (n) { const box = n.closest('[id^="messages-"]'); chatId = box ? box.id.slice('messages-'.length) : null; }
+      else if (agent) { if (!findSoloChat(agent)) bgOpenChat(agent); const c = findSoloChat(agent); chatId = c ? c.id : null; }   // opened as a click on the agent would (its own model)
+      if (chatId && chats[chatId]) switchToChat(chatId);
+      n = n || find();
+      if (overlay) { overlay.classList.add('cch-peek'); setTimeout(() => overlay.classList.remove('cch-peek'), 2500); }
+      if (n) {
+        if (n.scrollIntoView) n.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        n.classList.add('cch-flash');
+        setTimeout(() => n.classList.remove('cch-flash'), 2400);
+      } else if (chatId) {
+        const box = document.getElementById(`messages-${chatId}`);
+        if (box) box.scrollTop = box.scrollHeight;
+      }
     }
 
     // A question asked during a reply: show the card, but keep reading the reply. The hub holds the
@@ -17155,6 +17870,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc.type === 'context_exhausted') { showContextExhausted(chatId, oc); continue; }
               if (oc.type === 'session_interrupted') { showSessionInterrupted(chatId, oc); continue; }
               if (oc.type === 'claude_signin') { showClaudeSignin(chatId, oc, false); continue; }
+              if (oc.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc, false); continue; }   // a group's turn: no Continue (it sends to one agent)
               if (oc.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc.type === 'approval_request' || oc.type === 'approval_resolved') {
                 onApprovalEvent(oc);
@@ -17375,6 +18091,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               // Context exhausted — session died
               if (oc2.type === 'session_interrupted') { showSessionInterrupted(chatId, oc2); continue; }
               if (oc2.type === 'claude_signin') { showClaudeSignin(chatId, oc2, true); continue; }
+              if (oc2.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc2, true); continue; }
               if (oc2.type === 'context_exhausted') {
                 showContextExhausted(chatId, oc2);
                 continue;
@@ -17618,6 +18335,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc3.type === 'context_exhausted') { showContextExhausted(chatId, oc3); continue; }
               if (oc3.type === 'session_interrupted') { showSessionInterrupted(chatId, oc3); continue; }
               if (oc3.type === 'claude_signin') { showClaudeSignin(chatId, oc3, false); continue; }
+              if (oc3.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc3, false); continue; }   // a group's turn: no Continue (it sends to one agent)
               if (oc3.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc3.type === 'approval_request' || oc3.type === 'approval_resolved') {
                 onApprovalEvent(oc3);
@@ -17715,7 +18433,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const VOICE_NOTE_LIST = ' I\'ve put the full list in the chat; just say if you\'d like to hear it.';
     const VOICE_NOTE_TABLE = ' I\'ve put the table in the chat; just say if you\'d like to hear it.';
     const VOICE_NOTE_CODE = ' I\'ve put the code in the chat; just say if you\'d like me to walk you through it.';
-    const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80];   // 'Read short extra parts aloud': Off / up to 20 / 40 / 80 words (pref detailsReadWords, default 40; 0 = never read the rest)
+    const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80, 300];   // 'Read short extra parts aloud': Off / up to 20 / 40 / 80 words / All plain speech (300: a plain-prose rest up to 300 words; pref detailsReadWords, default 40; 0 = never read the rest)
     const VOICE_HUB_CUES = ['off', 'chime', 'cue'];   // 'When something comes in during a call': Off / Chime / Short cue (pref hubCue, default 'cue')
     const VOICE_BACKGROUND_CUES = ['off', 'show', 'say'];   // 'While I finish something in the background': Off / Show it / Say it (pref backgroundCue, default 'say')
     const VOICE_ABBREVIATIONS = new Set(['e.g', 'i.e', 'mr', 'mrs', 'ms', 'dr', 'st', 'prof', 'jr', 'sr', 'vs']);
@@ -17732,6 +18450,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceSpeedLabel(v) { return voiceCleanSpeed(v).toFixed(2) + 'x'; }
     // Agent-level voice defaults: an admin sets them on an agent; a device follows them for every key the person has not set there.
     const VOICE_AGENT_DEFAULT_KEYS = ['endPause', 'continueWait', 'interruptSensitivity', 'voiceSpeed'];
+    // Keys a person can choose on this device (marked in prefs.chosen): the agent-default keys, and the install-default one.
+    const VOICE_CHOSEN_KEYS = VOICE_AGENT_DEFAULT_KEYS.concat(['detailsReadWords']);
     const VOICE_PRESETS = { patient: { endPause: 4000, continueWait: 8000, interruptSensitivity: 30, voiceSpeed: 0.9 } };
     function voiceCleanAgentDefaults(raw) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -17751,17 +18471,27 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceMarkChosen(prefs, keys) {
       const p = Object.assign({}, prefs);
       const have = Array.isArray(p.chosen) ? p.chosen : [];
-      p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
+      p.chosen = VOICE_CHOSEN_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
       return p;
     }
     // The prefs a call with this agent uses: the agent's default for each key the person has not set on this device.
-    function voiceEffectivePrefs(prefs, agentDefaults) {
+    // The install's defaults (GET /api/voice/status): 'Read short extra parts aloud' is 300 (All plain speech) when the server says so, else 40.
+    function voiceInstallDefaults(status) { return { detailsReadWords: status && status.callDetailsDefault === 300 ? 300 : 40 }; }
+    // Has the person chosen 'Read short extra parts aloud' on this device? Marked chosen, or a valid stored value other than 40
+    // (prefs saved before the mark existed store 40 for everyone, so an unmarked 40 follows the install default).
+    function voiceDetailsChosen(prefs) {
+      const p = prefs || {};
+      if (Array.isArray(p.chosen) && p.chosen.includes('detailsReadWords')) return true;
+      return VOICE_DETAILS_READ_WORDS.includes(p.detailsReadWords) && p.detailsReadWords !== 40;
+    }
+    function voiceEffectivePrefs(prefs, agentDefaults, installDefaults) {
       const p = Object.assign({}, prefs);
       const d = voiceCleanAgentDefaults(agentDefaults);
       const chosen = Array.isArray(p.chosen) ? p.chosen : [];
       for (const k of VOICE_AGENT_DEFAULT_KEYS) {
         if (d[k] !== undefined && !chosen.includes(k) && p[k] === VOICE_DEFAULT_PREFS[k]) p[k] = d[k];
       }
+      if (installDefaults && !voiceDetailsChosen(p) && VOICE_DETAILS_READ_WORDS.includes(installDefaults.detailsReadWords)) p.detailsReadWords = installDefaults.detailsReadWords;
       return p;
     }
     // Android (Chrome's call routing applies): the user-agent data platform, else the user agent. False on errors.
@@ -17991,6 +18721,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (typeof raw.voiceSpeed === 'number' && Number.isFinite(raw.voiceSpeed)) p.voiceSpeed = voiceCleanSpeed(raw.voiceSpeed);
       if (VOICE_CONTINUE_WAITS.includes(raw.continueWait)) p.continueWait = raw.continueWait;
       if (voiceEchoHoldOk(raw.echoHold)) p.echoHold = raw.echoHold;
+      // callLeadIn: ms of silence put at the start of every call line on iPhone / iPad (0 = off); callHoldSecs: how long a call waits while the app is in the background.
+      if (typeof raw.callLeadIn === 'number' && Number.isFinite(raw.callLeadIn)) p.callLeadIn = Math.round(Math.max(0, Math.min(1000, raw.callLeadIn)));
+      if ([30, 60, 120, 300].includes(raw.callHoldSecs)) p.callHoldSecs = raw.callHoldSecs;
       if (VOICE_DETAILS_READ_WORDS.includes(raw.detailsReadWords)) p.detailsReadWords = raw.detailsReadWords;
       if (VOICE_HUB_CUES.includes(raw.hubCue)) p.hubCue = raw.hubCue;
       if (VOICE_BACKGROUND_CUES.includes(raw.backgroundCue)) p.backgroundCue = raw.backgroundCue;
@@ -18017,7 +18750,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         p.micDevice = { id: raw.micDevice.id, label: typeof raw.micDevice.label === 'string' ? raw.micDevice.label.slice(0, 120) : '' };
       }
       // chosen: the agent-default keys the person set on this device (the key exists only when the raw prefs carried an array)
-      if (Array.isArray(raw.chosen)) p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => raw.chosen.includes(k));
+      if (Array.isArray(raw.chosen)) p.chosen = VOICE_CHOSEN_KEYS.filter(k => raw.chosen.includes(k));
       // set: the device-default keys (loudness, echoHold) the person set (the key exists only when the raw prefs carried an array)
       if (Array.isArray(raw.set)) p.set = VOICE_DEVICE_DEFAULT_KEYS.filter(k => raw.set.includes(k));
       return p;
@@ -18594,6 +19327,46 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // Hands-free call controller: shared with lib/ui-voice-call.js, kept in step by test/ui-voice-call.test.js.
         // ── voice call (begin) ──
     const VOICE_ECHO_HOLD_MS = 600, VOICE_CALL_LEAD_IN_MS = 300, VOICE_KEEPALIVE_DB = -70;
+    // Silence at the start of one line's own WAV (iPhone / iPad: the output route wakes inside the line, not on its first word). bytes: a Uint8Array of a PCM WAV; -> a new
+    // Uint8Array with ms of zero samples after the header (the fmt chunk's channels, bits and rate decide how many; the data chunk is found by walking the chunks; the RIFF and
+    // data sizes are fixed). Anything not understood (not RIFF/WAVE, not PCM format 1, no data chunk, odd sizes) is returned unchanged, and so is ms <= 0.
+    function voiceWavPadStart(bytes, ms) {
+      try {
+        if (!bytes || typeof bytes.length !== 'number' || bytes.length < 12) return bytes;
+        const n = Math.round(Number(ms));
+        if (!Number.isFinite(n) || n <= 0 || n > 10000) return bytes;
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+        if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return bytes;
+        let fmt = null, dataAt = -1, dataLen = 0, o = 12;
+        while (o + 8 <= bytes.length) {
+          const id = tag(o), len = dv.getUint32(o + 4, true);
+          if (id === 'fmt ') {
+            if (len < 16 || o + 8 + 16 > bytes.length) return bytes;
+            fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), align: dv.getUint16(o + 20, true), bits: dv.getUint16(o + 22, true) };
+          } else if (id === 'data') {
+            if (len > bytes.length - (o + 8)) return bytes;   // a size that runs past the end (a streamed file): not understood
+            dataAt = o; dataLen = len;
+            break;
+          }
+          o += 8 + len + (len & 1);   // chunks are padded to an even size
+        }
+        if (!fmt || dataAt < 0 || fmt.format !== 1 || !fmt.channels || !fmt.rate || fmt.bits < 8 || fmt.bits % 8 !== 0) return bytes;
+        if (fmt.align !== fmt.channels * (fmt.bits / 8)) return bytes;
+        const frames = Math.round(n * fmt.rate / 1000), add = frames * fmt.align;
+        if (!add || dataLen % fmt.align !== 0) return bytes;
+        const out = new Uint8Array(bytes.length + add);
+        const head = dataAt + 8;
+        out.set(bytes.subarray(0, head), 0);
+        // 8-bit PCM is unsigned: its silence is 128, not 0
+        if (fmt.bits === 8) out.fill(128, head, head + add);
+        out.set(bytes.subarray(head), head + add);
+        const ov = new DataView(out.buffer);
+        ov.setUint32(4, dv.getUint32(4, true) + add, true);
+        ov.setUint32(dataAt + 4, dv.getUint32(dataAt + 4, true) + add, true);
+        return out;
+      } catch { return bytes; }
+    }
     const VOICE_MIC_LOST_LINE = 'I lost the microphone. Tap the button to try it again.';
     // The frame watchdog: while the person is speaking, the detector sends a frame every 32 ms. No frame for VOICE_FRAME_GAP_MS means the audio no longer reaches it
     // (iOS interrupted it); one piece longer than VOICE_PIECE_MAX_MS is cut and sent. The check runs every VOICE_WATCHDOG_TICK_MS.
@@ -18736,6 +19509,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     }
     // On a call only the spoken lead of a reply is read aloud: at most this many sentences.
     const VOICE_LEAD_MAX_SENTENCES = 3;
+    // The 'All plain speech' choice of 'Read short extra parts aloud' (detailsReadWords 300) and the length below which any speakable rest is read as at 40 words.
+    const VOICE_CALL_PROSE_WORDS = 300, VOICE_CALL_SHORT_WORDS = 40;
     // A 'detail' line ends the spoken lead: a table row starting with |, a code fence, a heading, a list item, a rule, or a bold label
     // (bold text ending in a colon: **Details:** or **Details**:). A bold sentence (**Yes, it finished.**) is an answer and is read.
     const VOICE_DETAIL_LINE_RE = /^[ \t]*(?:\||```|~~~|#{1,6}[ \t]|[-*+•◦▪‣][ \t]|\d+[.)][ \t]|([-*_])(?:[ \t]*\1){2,}[ \t]*$|(\*\*|__)[^*_\n]+(?::\2|\2[ \t]*:)[ \t]*$)/;
@@ -18806,7 +19581,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const spoken = voiceSpeechText(rest);
       const sentences = extra.concat(voiceSentences(spoken).filter(Boolean));
       const words = extra.concat(spoken).join(' ').split(/\s+/).filter(Boolean).length;
-      return { substantial: hasCode || hasTable || raw >= 1 || words > readWords, kind, sentences };
+      // readWords VOICE_CALL_PROSE_WORDS ('All plain speech'): a rest of up to VOICE_CALL_SHORT_WORDS is judged as at 40 words; a longer one is read only when it is plain
+      // prose (no list, heading, table, code, raw link or path) of at most VOICE_CALL_PROSE_WORDS words.
+      const heading = lines.some((l, i) => !code[i] && /^[ \t]{0,3}#{1,6}[ \t]/.test(l));
+      const tooLong = readWords === VOICE_CALL_PROSE_WORDS
+        ? words > VOICE_CALL_SHORT_WORDS && (kind !== '' || heading || items > 0 || words > VOICE_CALL_PROSE_WORDS)
+        : words > readWords;
+      return { substantial: hasCode || hasTable || raw >= 1 || tooLong, kind, sentences };
     }
     // voiceReplySentences(markdown, done, readWords = 40) -> { sentences, note }. While the reply streams only the spoken lead counts (at most
     // VOICE_LEAD_MAX_SENTENCES sentences); anything left out is held. At done what the lead left out is judged: short (at most readWords spoken
@@ -18909,6 +19690,75 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         default: return { state: cur, action: 'ignore' };
       }
     }
+    // The call log ("Copy call details"): a ring of the last events of ONE call, timings and states only. add(kind, fields) keeps a kind only when it is a short
+    // token and a field only when its value is a finite number, a boolean or a short token string (states, reasons, rule names, engine names, codes); any other string
+    // (a sentence, a space, over 40 characters, an address) becomes "(text removed)", nested values are dropped, at most 12 fields. So no words of a call can get in,
+    // whatever a caller passes. text(meta) is what the person copies: the sentence below, the device lines, then one line per event "+12.3s kind key=value".
+    const VOICE_LOG_KIND_RE = /^[a-z][a-z0-9_.-]{0,39}$/, VOICE_LOG_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,29}$/, VOICE_LOG_TOKEN_RE = /^[A-Za-z0-9_.:-]{1,40}$/;   // no slash: no caller needs one, and a path never fits
+    const VOICE_LOG_FIRST_LINE = 'My Maestro call details. Timings and states only: no recording, no words of the call, no keys.';
+    const VOICE_LOG_SECOND_LINE = 'It also includes the type of browser and the web address of this Maestro.';
+    const VOICE_LOG_REMOVED = '(text removed)';
+    // The device lines are cleaned inside text() too (only the browser's own userAgent is printed as it is): an engine or model name, the release number and the
+    // commit are short tokens (letters, digits, . _ : -; no slash, backslash or space inside one, at most 40 characters), anything else "(text removed)"; a value with
+    // a slash or backslash anywhere (a file path) is removed whole, never in parts; the origin is a scheme, a host and a port only.
+    const VOICE_LOG_META_RE = /^[A-Za-z0-9_.:-]{1,40}$/, VOICE_LOG_VERSION_RE = /^v?[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}(?:-[A-Za-z0-9.]{1,20})?$/, VOICE_LOG_COMMIT_RE = /^[0-9a-f]{4,40}$/i;
+    const VOICE_LOG_ORIGIN_RE = /^https?:\/\/(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$/;
+    // The reasons the microphone reports (voiceCreateVad: openOnce / reopen); any other value is logged as "other", so a device label can never get in.
+    const VOICE_MIC_REASONS = ['ended', 'devicechange', 'bluetooth', 'manual', 'choose'];
+    function voiceMicReason(r) { return typeof r === 'string' && VOICE_MIC_REASONS.includes(r) ? r : 'other'; }
+    function voiceCallLogCreate(o) {
+      const opts = o && typeof o === 'object' ? o : {};
+      const clock = typeof opts.now === 'function' ? opts.now : () => Date.now();
+      const maxN = Number(opts.max);
+      const max = Number.isFinite(maxN) && maxN >= 1 ? Math.floor(maxN) : 400;
+      const stamp = () => { try { const n = Number(clock()); return Number.isFinite(n) ? n : 0; } catch { return 0; } };
+      const t0 = stamp();
+      let events = [], dropped = 0;
+      const clean = (v) => {
+        if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null;
+        if (typeof v === 'boolean') return v;
+        if (typeof v === 'string') return VOICE_LOG_TOKEN_RE.test(v) && !v.includes('://') ? v : VOICE_LOG_REMOVED;
+        return null;   // nested objects, arrays, functions, null, undefined: dropped
+      };
+      function add(kind, fields) {
+        if (typeof kind !== 'string' || !VOICE_LOG_KIND_RE.test(kind)) return false;
+        const kept = [];
+        try {
+          if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+            for (const k of Object.keys(fields)) {
+              if (kept.length >= 12) break;
+              if (!VOICE_LOG_KEY_RE.test(k)) continue;
+              let v; try { v = fields[k]; } catch { continue; }
+              const c = clean(v);
+              if (c !== null) kept.push([k, c]);
+            }
+          }
+        } catch { /* a hostile object: its fields are dropped */ }
+        const sec = Math.max(0, Math.round((stamp() - t0) / 100) / 10);
+        events.push({ t: sec, kind, fields: kept });
+        if (events.length > max) { const over = events.length - max; events = events.slice(over); dropped += over; }
+        return true;
+      }
+      const oneLine = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, n);
+      function text(meta) {
+        const m = meta && typeof meta === 'object' ? meta : {};
+        const lines = [VOICE_LOG_FIRST_LINE, VOICE_LOG_SECOND_LINE];
+        lines.push('device: ' + (oneLine(m.userAgent, 200) || 'unknown'));
+        lines.push('mode: ' + (m.standalone ? 'home-screen app' : 'browser tab'));
+        const has = (v) => v != null && String(v).trim() !== '';
+        const only = (v, re) => { const x = String(v).trim(); return re.test(x) && !x.includes('://') ? x : VOICE_LOG_REMOVED; };
+        const names = (v) => { const x = String(v).trim(); return /[\\/]/.test(x) || x.includes('://') ? VOICE_LOG_REMOVED : x.split(/\s+/).map(p => only(p, VOICE_LOG_META_RE)).join(' '); };   // a path: removed whole
+        const commit = has(m.commit) ? only(m.commit, VOICE_LOG_COMMIT_RE) : '';
+        lines.push('app version: ' + (has(m.version) ? only(m.version, VOICE_LOG_VERSION_RE) : 'unknown') + (commit ? ' (commit ' + (commit === VOICE_LOG_REMOVED ? commit : commit.slice(0, 12)) + ')' : ''));
+        lines.push('speech-to-text: ' + (has(m.stt) ? names(m.stt) : 'unknown'));
+        lines.push('text-to-speech: ' + (has(m.tts) ? names(m.tts) : 'unknown'));
+        lines.push('origin: ' + (has(m.origin) ? (VOICE_LOG_ORIGIN_RE.test(String(m.origin).trim()) ? String(m.origin).trim() : VOICE_LOG_REMOVED) : 'unknown'));
+        lines.push('events: ' + events.length + (dropped ? ' (the ' + dropped + ' earliest dropped)' : ''));
+        for (const e of events) lines.push('+' + e.t.toFixed(1) + 's ' + e.kind + e.fields.map(f => ' ' + f[0] + '=' + String(f[1])).join(''));
+        return lines.join('\n');
+      }
+      return { add, text, events: () => events.map(e => ({ t: e.t, kind: e.kind, fields: Object.fromEntries(e.fields) })), dropped: () => dropped };
+    }
     function voiceCreateCall(deps) {
       const d = deps || {};
       const ui = Object.assign({ state() {}, heard() {}, held() {}, toast() {}, summary() {}, level() {}, activity() {}, reply() {}, mic() {}, micLost() {} }, d.ui);   // ui.mic(info): the open microphone; ui.micLost(bool): it was lost / is back; ui.thinkingPulse(event) is optional; ui.reply(kind): 'start' | 'end' | 'drop' | 'resume' (a reply's boundaries, for the display's reaction)
@@ -18919,8 +19769,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       let pressing = false, pressShown = false;   // pressing: a press is requested; pressShown: ui.press(true) was said (the press was admitted: the detector reported its start)
       const now = () => d.now();
       const quiet = (fn) => { try { return fn(); } catch { return undefined; } };
+      const log = (kind, fields) => { if (typeof d.log === 'function') quiet(() => d.log(kind, fields)); };   // the call log (voiceCallLogCreate): a no-op when the page gives none
+      const playingNow = () => speaking || !!current || queue.length > 0;
+      let segPlay = false;   // the piece of speech now under way began while a reply was playing (or in its echo hold)
       let state = '', mode = 'announce', ended = false, started = false, endPromise = null;
       let personSpeaking = false, speechEndAt = null, awaitingReply = false, cutSkip = false;
+      let hiddenHold = false, hiddenAt = 0;   // the page is hidden and the call waits (pageHidden / pageBack): nothing is read, no thinking sound
+      let lineStat = null;   // the frames the detector reported while the line now playing played: { peak, over, frames, need } (the listen.peak log, iPhone / iPad)
       let lastText = '', spokenCount = 0, noteSpoken = false, doneSeen = false, lastStatusAt = null;
       let toolBreakText = null, toolBreakAt = [];   // the reply text whose last sentence was last released when a tool started (speakBeforeTool), and the length at each release
       let readFull = false;   // the person asked to hear the details: this reply is read in full (onReadFull); reset where a new reply begins
@@ -19005,7 +19860,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // and the sound's own pulse() is called without an event.
       const thinkVisual = () => typeof (d.ui && d.ui.thinkingPulse) === 'function' && !(typeof d.ui.thinkingWanted === 'function' && !quiet(() => d.ui.thinkingWanted()));
       const thinkAudible = () => !!d.thinking && prefs().thinkingSound !== false;   // the same in every display (None, Orb, Character): do-not-disturb does not mute the sound
-      function thinkQuiet() { return ended || !awaitingReply || sttPending || pendingAsk || speaking || personSpeaking || pendingAnnounce || queue.length; }
+      function thinkQuiet() { return ended || hiddenHold || !awaitingReply || sttPending || pendingAsk || speaking || personSpeaking || pendingAnnounce || queue.length; }
       function muteThinking() {   // the sound only; the clock stays
         if (!thinkingOn) return;
         thinkingOn = false;
@@ -19053,7 +19908,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (thinkTimer === null && !ended) thinkTimer = d.setTimer(thinkTick, Math.max(0, thinkDueAt - perfNow()));
       }
       function armThinking() {
-        if (ended || thinkTimer !== null || thinkStep > 0 || !awaitingReply || sttPending || pendingAsk || (!thinkVisual() && !thinkAudible())) return;
+        if (ended || hiddenHold || thinkTimer !== null || thinkStep > 0 || !awaitingReply || sttPending || pendingAsk || (!thinkVisual() && !thinkAudible())) return;
         thinkT0 = perfNow();
         const sd = Number(d.thinkingPlan && d.thinkingPlan.seed);
         thinkSeed = Number.isFinite(sd) ? sd : Math.floor(Math.random() * 4294967296);
@@ -19078,7 +19933,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       function checkStill() {
         stillTimer = null;
-        if (ended || stillSaid || !awaitingReply) return;
+        if (ended || hiddenHold || stillSaid || !awaitingReply) return;
         if (speaking || personSpeaking || sttPending || pendingAsk || pendingAnnounce || queue.length) return;   // settle() arms it again when it is quiet
         const since = Math.max(lastSpokenAt === null ? -Infinity : lastSpokenAt, turnAt === null ? -Infinity : turnAt);
         if (Number.isFinite(since) && now() - since < VOICE_CALL_STILL_MS) { armStill(); return; }
@@ -19102,11 +19957,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function clearQuiet() { if (quietTimer !== null) { quiet(() => d.clearTimer(quietTimer)); quietTimer = null; } }
       function enterStandby() {
         if (ended) return;
+        if (!standby) log('standby', { on: true });
         standby = true; clearQuiet(); stopThinking();
         if (heardShown) { heardShown = false; quiet(() => ui.heard('')); }   // the last message does not stay on screen while waiting
         if (!speaking) setState('standby');
       }
-      function leaveStandby() { standby = false; clearQuiet(); settle(); }
+      function leaveStandby() { if (standby) log('standby', { on: false }); standby = false; clearQuiet(); settle(); }
       // The soft chime (deps.chime, the page's own short tone): the wake phrase heard, and the cue of something that came in for the person.
       function playChime() {
         quiet(() => d.chime && d.chime());
@@ -19117,7 +19973,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function setState(name) {
         const phrase = name === 'standby' ? wakePhrase() : '';
         if (name === state && phrase === statePhrase) return;   // (the phrase of a standby can change with the setting)
-        state = name; statePhrase = phrase; quiet(() => ui.state(name, phrase));
+        state = name; statePhrase = phrase; log('state', { to: name }); quiet(() => ui.state(name, phrase));
       }
       function armQuiet() {
         const w = wake();
@@ -19157,14 +20013,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       // The pre-roll: d.prime() is waited for, VOICE_PRIME_MAX_MS at most (a prime that never answers does not hold the call).
       async function primeOutput() {
-        let timer = null;
+        let timer = null, capped = false;
         await Promise.race([
           // no d.prime (the desktop page): a keep-alive route (Bluetooth, car) still gets the old fixed wait, now before the first line itself
           typeof d.prime === 'function'
             ? new Promise((resolve) => { let p; try { p = d.prime(); } catch { p = null; } Promise.resolve(p).then(resolve, resolve); })
             : new Promise((resolve) => { d.setTimer(resolve, VOICE_CALL_LEAD_IN_MS); }),
-          new Promise((resolve) => { timer = d.setTimer(resolve, VOICE_PRIME_MAX_MS); }),
+          new Promise((resolve) => { timer = d.setTimer(() => { timer = null; capped = true; resolve(); }, VOICE_PRIME_MAX_MS); }),
         ]);
+        if (capped) log('timeout', { what: 'prime' });
         if (timer !== null) quiet(() => d.clearTimer(timer));
       }
       // With d.prime: the first line of the call, after a reconnect (primeDue) and after VOICE_PRIME_IDLE_MS idle. Without it (the desktop page) the
@@ -19190,6 +20047,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         return t ? t : null;
       }
       async function runQueue() {
+        if (hiddenHold) return;   // the page is hidden: what waits is read when it is back (pageBack)
         const my = gen;
         const confirms = d.speakConfirms === true;
         speaking = true; audible = !confirms; stopThinking(); if (audible) setState('speaking'); quiet(() => vad.setPlaybackActive(true));
@@ -19205,6 +20063,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           current = queue.shift();
           const line = current;
           line.backSeq = backSeq;
+          lineStat = d.echoGuard === true ? { peak: 0, over: 0, frames: 0, need: null } : null;
           if (current.onStart) { const f = current.onStart; current.onStart = null; quiet(f); }   // the line really starts playing
           let ok = true;
           lastSpokenAt = now();
@@ -19227,6 +20086,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             confirmTimer = d.setTimer(() => {
               confirmTimer = null;
               if (ended || my !== gen || current !== line || line.heard || !audible) return;
+              log('timeout', { what: 'line-confirm' });
               audible = false; setState('thinking');
             }, VOICE_LINE_CONFIRM_MS);
           }
@@ -19238,6 +20098,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           try { ok = await spoken; } catch { ok = false; }
           if (confirmTimer !== null) { const id = confirmTimer; confirmTimer = null; quiet(() => d.clearTimer(id)); }
           if (my !== gen) return;
+          flushPeak();
           const item = current; current = null;
           lastSpokenAt = now();
           echo.open = false; echo.at = now(); lastPlayEndAt = now();
@@ -19260,6 +20121,24 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         maybeReplyEnd();
         settle();
       }
+      // listen.peak: for the line that played (its end or its cut), the highest speech probability the detector reported meanwhile, how many frames were at or above the
+      // positive threshold in force, that threshold and the frames seen. Diagnostics only: nothing changes. iPhone / iPad (deps.echoGuard) only; nothing for a line with no frames.
+      function peakFrame(probs) {
+        const s = lineStat;
+        if (!s || !current || !probs) return;
+        const p = Number(probs.isSpeech);
+        if (!Number.isFinite(p)) return;
+        // the threshold in force comes from the detector; a detector that does not say is computed from the same inputs (the sensitivity, capped while a reply plays)
+        let need = quiet(() => (typeof vad.threshold === 'function' ? vad.threshold() : null));
+        if (!Number.isFinite(need)) need = quiet(() => voiceVadThresholds(Math.min(Number.isFinite(Number(prefs().interruptSensitivity)) ? Number(prefs().interruptSensitivity) : 50, VOICE_STRICT_TALKOVER_SENS), true).positiveSpeechThreshold);
+        s.frames++; if (p > s.peak) s.peak = p;
+        if (Number.isFinite(need)) { s.need = need; if (p >= need) s.over++; }
+      }
+      function flushPeak() {
+        const s = lineStat; lineStat = null;
+        if (!s || !s.frames) return;
+        log('listen.peak', { peak: Math.round(s.peak * 100) / 100, over: s.over, need: s.need === null ? 0 : Math.round(s.need * 100) / 100, frames: s.frames });
+      }
       // Cuts what is being read at once. True when part of a reply was cut (the rest of that reply is then skipped).
       // byPerson: the person's real speech cut it, so the thresholds drop at once (no echo hold-over over their own words), and the
       // microphone lines ('mic': lost / back / switched) are kept: they are about the call, not the reply, and are said when the person
@@ -19272,6 +20151,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (current && keep.includes(current)) current.retried = true;
         if (current && current.echo) { current.echo.open = false; current.echo.at = now(); }
         if (current) lastPlayEndAt = now();
+        flushPeak();
         gen++; queue = keep; current = null;
         if (speaking) { speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false, !!byPerson)); }
         quiet(() => d.cancelSpeech());
@@ -19298,6 +20178,22 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         replyEnded = true;
         quiet(() => ui.reply('end'));
       }
+      // The call log's record of the "details are in the chat" decision for a reply (once, when it is complete): how many sentences are read, how many are
+      // held back for the chat, which rule decided, and whether a note about the rest is spoken. Counts and a token only, never the words.
+      function logReplyRead(r) {
+        if (typeof d.log !== 'function') return;
+        quiet(() => {
+          const text = withToolBreak(lastText);
+          const all = voiceReplySentences(text, true, readWords(), true).sentences.length, read = r.sentences.length;
+          // held = what stays in the chat: the sentences not read, and with a note at least the detail lines after the lead (a table's rows, a list's items, a code block's lines)
+          const sp = voiceSpokenLead(text, true), restLines = sp.cut ? text.replace(/\r\n?/g, '\n').slice(sp.lead.length).split('\n').filter(l => l.trim()).length : 0;
+          let rule;
+          if (readFull) rule = 'read-full';
+          else if (r.note) rule = 'note.' + (r.note === VOICE_NOTE_LIST.trim() ? 'list' : r.note === VOICE_NOTE_TABLE.trim() ? 'table' : r.note === VOICE_NOTE_CODE.trim() ? 'code' : 'details');
+          else rule = sp.cut ? 'short-rest' : 'whole-reply';
+          log('reply.read', { sentences: read, held: r.note ? Math.max(1, all - read, restLines) : Math.max(0, all - read), rule, note: !!r.note, cut: cutSkip });
+        });
+      }
       // Reply text so far (markdown) and whether the turn is over: speaks the complete sentences that are new.
       function onReplyText(full, done) {
         if (ended) return;
@@ -19315,6 +20211,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           else { for (const s of r.sentences.slice(spokenCount)) enqueue(s, 'reply'); spokenCount = r.sentences.length; }
         }
         if (done) {
+          if (!doneSeen) logReplyRead(r);
           if (recorder && !replyRecorded && lastText.trim()) { replyRecorded = true; quiet(() => d.recordReplyText(lastText)); }
           if (!cutSkip && r.note && !noteSpoken) enqueue(readOffer ? r.note : voicePlainNote(r.note), 'reply', null, null, false, true);
           noteSpoken = true; awaitingReply = false; doneSeen = true; toolBreakText = null;
@@ -19366,7 +20263,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (ended || !ask) return;
         const options = Array.from(ask.options || []).map(o => (typeof o === 'string' ? o : (o && (o.label || o.value || o.text)) || '')).filter(Boolean);
         pendingAsk = { id: ask.request_id, options, free: !options.length || ask.allow_free_text === true || ask.allow_other === true, reasked: false, tapped: false };
-        if (standby && wake() && wake().local === true) { standby = false; clearQuiet(); }   // the agent asks: the answer is listened for without the phrase (talk from before the question is still dropped)
+        if (standby && wake() && wake().local === true) { log('standby', { on: false }); standby = false; clearQuiet(); }   // the agent asks: the answer is listened for without the phrase (talk from before the question is still dropped)
         enqueue(String(ask.question || '') + (options.length ? ' Options: ' + voiceJoinOr(options) + '.' : ''), 'ask');
       }
       function onAskDone(id) { if (pendingAsk && (id == null || pendingAsk.id === id)) pendingAsk = null; }
@@ -19474,6 +20371,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // says the microphone is lost, never "Listening" while nothing is heard.
       async function fireWatch(reason) {
         const id = pieceId;
+        log('timeout', { what: reason === 'frames' ? 'mic-frames' : press ? 'press-max' : 'piece-max' });
         quiet(() => ui.toast(reason === 'frames' ? VOICE_FRAMES_LOST_LINE : press ? VOICE_PRESS_LONG_LINE : VOICE_PIECE_LONG_LINE));
         // Tap to talk: the press ends here, as if the person let go (the piece is cut and sent at once by Mute's path); the microphone is opened again after lost frames.
         if (press) {
@@ -19519,7 +20417,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         capWake = { sb: standby, seq: wakeSeq };
         speechAnn = heardAnnouncement();
         segLinkGen = linkLost ? -1 : linkGen;
-        segEcho = echoAtBegin();
+        segEcho = echoAtBegin(); segPlay = segEcho !== null || playingNow();
         clearBegin();
         segmentStarting();
         recBegin();
@@ -19528,7 +20426,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       // Real speech began (the VAD adapter calls this from onSpeechRealStart, so a cough or a click does not cut the reading).
       function onSpeechStart() {
-        if (ended || muted) return;
+        if (ended) return;
+        const wasPlaying = playingNow();
+        if (muted) { if (wasPlaying) log('barge.ignored', { reason: 'muted' }); return; }
+        if (wasPlaying) { segPlay = true; log('speech.start', { playing: true, standby }); if (standby) log('barge.ignored', { reason: 'standby' }); }
         showPress();
         sinceUnmute = true;
         clearBegin();
@@ -19547,6 +20448,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           const cutReply = cancelSpeaking(true);
           const setSkip = cutReply && awaitingReply && !cutSkip;
           if (setSkip) cutSkip = true;
+          if (cutReply) log('barge.cut', { reply: true, note: noteCut });
           if (cutReply) cutRec = { mark: Math.max(0, spokenCount - n), setSkip, noteCut };   // a cut of mic lines only keeps an earlier reply cut to resume
         }
         if (!standby) setState('hearing');   // in standby the person is not addressed until the phrase
@@ -19570,6 +20472,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function dropSpeech() {
         clearBegin(); disarmWatch(); pieceId++; segmentDropped(); recDrop();
         personSpeaking = false; speechAnn = null; capWake = null; segEcho = null;
+        if (segPlay) { segPlay = false; log('barge.ignored', { reason: 'misfire' }); }
         quiet(() => ui.reply('resume'));
         const rec = cutRec; cutRec = null;
         if (rec) {
@@ -19592,7 +20495,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function onSpeechEnd(audio) {
         // Muted: nothing is heard, except the piece Mute ended at the tap (muteEnd), which is sent. Just unmuted: an end with no speech begun since is a stray fragment.
         const atMute = muteEnd === pieceId;
-        if (ended || (!atMute && (muted || !sinceUnmute))) return Promise.resolve();
+        if (ended || (!atMute && (muted || !sinceUnmute))) { if (!ended && playingNow()) log('barge.ignored', { reason: muted ? 'muted' : 'stray-end' }); return Promise.resolve(); }
         if (atMute) muteEnd = -1;
         clearBegin(); disarmWatch(); pieceId++;
         // The recorded audio of this speech (null when it was not recorded: standby, paused, no recorder): its transcript is saved below.
@@ -19601,6 +20504,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         personSpeaking = false; speechEndAt = now();
         // The reply this piece cut (if any) and the text spoken while it began: an echo of the reply, or a transcript with no words, reads the reply on (resumeCut).
         const cut = cutRec, cutTurn = turnAt, echoText = segEcho; cutRec = null; segEcho = null;
+        const wasPlay = segPlay || echoText !== null || !!cut; segPlay = false;
+        if (wasPlay) log('speech.end', { playing: playingNow(), ms: pieceStartAt ? Math.max(0, now() - pieceStartAt) : 0 });
         // sb and seq: was this said in standby (when it began, or now), and how many wakes had there been. Said in standby, it needs the phrase unless a wake came
         // in between (the phrase said alone, then this): so neither a switch-off nor a lost recognizer check can release it.
         const cap = capWake || { sb: standby, seq: wakeSeq }; capWake = null;
@@ -19649,14 +20554,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             // A real stretch of sound (1 s or more) that the recognizer answered with no words at all: say so, nothing is spoken. A filler ('um'), a failed
             // recognizer (it has its own line), standby, and text carried from an earlier piece stay as they were.
             if (!t && !failed && !dropLong && !echoed && !emptyOver && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
-            if (!t && (nonSpeech || echoed || emptyOver)) { resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
-            if (!t) return;
+            if (!t && (nonSpeech || echoed || emptyOver)) { if (wasPlay) log('barge.echo', { reason: echoed ? 'text-match' : nonSpeech ? 'non-speech' : 'empty-cut', resumed: !!cut }); resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
+            if (!t) { if (wasPlay && !mustMatch()) log(failed ? 'barge.ignored' : 'barge.short', failed ? { reason: 'stt-failed' } : { chars: raw.length }); return; }
+            if (wasPlay && !mustMatch()) log('barge.accepted', { chars: t.length });
             if (mustMatch()) {   // only the wake phrase is listened for: anything else is dropped (not shown, not sent, nothing kept)
               const w = wake();
               if (!(w && w.local === true)) return;   // switched off, or the check failed, while this was waiting: what was said in standby stays dropped
               const m = voiceWakeMatch(t, w.phrase);
               if (!m.match) return;
-              standby = false; wakeSeq++;
+              log('standby', { on: false }); standby = false; wakeSeq++;
               playChime();
               if (!m.rest) { settle(); return; }   // the next utterance is the message
               t = m.rest;
@@ -19878,26 +20784,36 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // The microphone (from the VAD adapter): onMicInfo shows which one is open; onMicChange says a reopen after the microphone ended or
       // changed (Bluetooth connected or dropped, a car started) worked or failed. A lost microphone does not end the call: the heartbeat, held
       // items and the reading of replies go on, and a tap (retryMic) tries again. Nothing is retried on its own.
-      function onMicInfo(info) { if (!ended) quiet(() => ui.mic(info)); }
+      let micOpened = false;
+      function onMicInfo(info) {
+        if (ended) return;
+        const i = info && typeof info === 'object' ? info : {};
+        log(micOpened ? 'mic.reopen' : 'mic.open', { echoCancellation: i.echoCancellation, noiseSuppression: i.noiseSuppression, autoGainControl: i.autoGainControl, sampleRate: i.sampleRate, channelCount: i.channelCount, fallback: i.fallback === true, bluetooth: i.bluetooth === true });
+        micOpened = true;
+        quiet(() => ui.mic(info));
+      }
       function onMicChange(ev) {
         if (ended || !ev) return;
         if (ev.ok === false) {
           if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
+          log('mic.lost', { reason: voiceMicReason(ev.reason) });
           micLost = true; quiet(() => ui.micLost(true));
           if (press && pressing) talk(false);   // Tap to talk: a press with no microphone hears nothing; it ends (what was heard is sent) and the button is let go
           enqueue(VOICE_MIC_LOST_LINE, 'mic');
           return;
         }
         if (micLost) {
+          log('mic.back', { reason: voiceMicReason(ev.reason) });
           micLost = false; quiet(() => ui.micLost(false));
           queue = queue.filter(q => !(q.kind === 'mic' && q.text === VOICE_MIC_LOST_LINE));   // a lost line still waiting is no longer true
           enqueue('The microphone is back.', 'mic'); return;
         }
-        if (ev.changed) enqueue('I\'ve switched microphones.', 'mic');
+        if (ev.changed) { log('mic.changed', { reason: voiceMicReason(ev.reason) }); enqueue('I\'ve switched microphones.', 'mic'); }
       }
       // Tries to open the microphone again (the answer arrives through onMicChange); the promise says whether it worked.
       function retryMic() {
         if (ended || typeof vad.reopen !== 'function') return Promise.resolve(false);
+        log('mic.retry', {});
         try { return Promise.resolve(vad.reopen()).then((r) => !!r, () => false); } catch { return Promise.resolve(false); }
       }
 
@@ -19910,7 +20826,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       function setMuted(on) {
         const want = !!on;
         if (ended || want === muted) return muted;
-        muted = want;
+        muted = want; log('mute', { on: want });
         quiet(() => { if (typeof vad.setMuted === 'function') vad.setMuted(want); });
         if (want) {
           sinceUnmute = false; disarmWatch(); muteSeq++;
@@ -19968,6 +20884,62 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         settle();
         return true;
       }
+      // The Stop button (all devices): the reply being read stops and the rest of this turn's reply is not read, the same as a spoken cut, muted or not.
+      // -> true when something was stopped; false when nothing is playing or waiting.
+      function stopReply() {
+        if (ended || hiddenHold || (!speaking && !queue.length)) return false;
+        quiet(() => ui.reply('drop'));
+        const cutReply = cancelSpeaking(true);
+        if (cutReply && awaitingReply && !cutSkip) cutSkip = true;
+        settle();
+        return true;
+      }
+      // The page was hidden (iPhone / iPad, any page that cannot stay hidden): the call is kept, not ended. The line that plays is stopped cleanly and put back at the front of
+      // the queue (to be read again from its start when the call resumes, as a line stuck on a lost link is), the thinking sound stops, and nothing is read until pageBack.
+      function pageHidden() {
+        if (ended || hiddenHold) return false;
+        hiddenHold = true; hiddenAt = now();
+        stopThinking();
+        flushPeak();
+        if (speaking || current) {
+          const cur = current, rest = queue;
+          if (cur && cur.echo) { cur.echo.open = false; cur.echo.at = now(); }
+          if (cur) lastPlayEndAt = now();
+          gen++; current = null; queue = [];
+          speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false));
+          quiet(() => d.cancelSpeech());
+          if (cur) { cur.prefetched = false; cur.echo = null; cur.heard = false; }
+          queue = (cur ? [cur] : []).concat(rest);
+          setState(standby ? 'standby' : awaitingReply ? 'thinking' : 'listening');
+        }
+        return true;
+      }
+      // The page is visible again (secs hidden). The microphone track is checked (ended or muted for good: opened again by the same path as "Try the microphone again"); then
+      // the output primes again, 'Back.' is said when it was hidden over 2 s, and what was cut is read on. -> Promise of true; false when the microphone could not be opened again.
+      async function pageBack(secs) {
+        if (ended) return false;
+        if (!hiddenHold) return true;
+        try { if (typeof vad.resumeContext === 'function') await vad.resumeContext(1000); } catch { /* the track check below finds a dead microphone */ }   // iOS may have suspended the detector's context while hidden
+        if (ended) return false;
+        let state = quiet(() => (typeof vad.trackState === 'function' ? vad.trackState() : 'live'));
+        if (state === 'muted') {   // a muted source can come back by itself in a moment
+          await new Promise((resolve) => { d.setTimer(resolve, 1000); });
+          if (ended) return false;
+          state = quiet(() => (typeof vad.trackState === 'function' ? vad.trackState() : 'live'));
+        }
+        if (state === 'ended' || state === 'none' || state === 'muted') {
+          log('mic.recover', { was: state });
+          const ok = await retryMic();
+          if (ended) return false;
+          if (!ok) return false;
+        }
+        hiddenHold = false;
+        primeDue = true; backSeq++;
+        if (Number(secs) > 2) queue.unshift({ text: 'Back.', kind: 'mic', note: false });
+        log('resume', { queued: queue.length, back: Number(secs) > 2 });
+        settle();
+        return true;
+      }
       function beat() {
         hbTimer = d.setTimer(() => {
           hbTimer = null;
@@ -19991,7 +20963,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         try {
           vadStarting = Promise.resolve(vad.start({
             onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd,
-            onFrame: (db, probs) => { lastFrameAt = now(); quiet(() => ui.level(db, probs)); },   // the watchdog's sign of life (lastFrameAt)
+            onFrame: (db, probs) => { lastFrameAt = now(); peakFrame(probs); quiet(() => ui.level(db, probs)); },   // the watchdog's sign of life (lastFrameAt)
             onMicInfo, onMicChange,
           })).catch((e) => { vadErr = e || new Error('no microphone'); });
         } catch (e) { vadErr = e || new Error('no microphone'); vadStarting = Promise.resolve(); }
@@ -20019,6 +20991,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         hbTimer = pumpTimer = quietTimer = chimeTimer = null; pendingAnnounce = null; pendingAsk = null; announceQueue = []; clearBegin(); disarmWatch(); clearStill(); stopThinking();
         for (const s of [lastSeg, curCand]) if (s) { if (s.hold) s.hold.resolve(null); if (s.onJoin) { const f = s.onJoin; s.onJoin = null; quiet(f); } }   // a held or waiting transcript is let go with the call
         if (muted) { muted = false; quiet(() => { if (typeof vad.setMuted === 'function') vad.setMuted(false); }); }
+        log('mic.close', {});
         quiet(() => vad.stop()); cancelSpeaking(); setState('ended');
         if (recorder) { recOn = false; quiet(() => recorder.stop()); }
         if (keepAliveOn) { keepAliveOn = false; quiet(() => d.keepAlive.stop()); }
@@ -20067,7 +21040,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       return {
         get pressing() { return pressing; },
-        start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, setPrefs, retryMic, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
+        start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
         get background() { return bgWords.length > 0; },
         get press() { return press; },
         get state() { return state; }, get callId() { return callId; }, get mode() { return mode; }, get held() { return heldList.map(h => Object.assign({}, h)); },
@@ -20578,6 +21551,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         el.src = src; el.onload = () => resolve(); el.onerror = () => reject(new Error('could not load ' + src));
         win().document.head.appendChild(el);
       }));
+      // The positive speech threshold in force now (the same inputs apply() uses): the controller's listen.peak diagnostics compare frames with it.
+      const curPositive = () => {
+        const strict = (o.strictTalkOver || st.noEc) && st.playing;
+        const sens = strict ? Math.min(Number.isFinite(Number(st.sens)) ? Number(st.sens) : 50, VOICE_STRICT_TALKOVER_SENS) : st.sens;
+        return voiceVadThresholds(sens, st.playing).positiveSpeechThreshold;
+      };
       const apply = () => {
         // strictTalkOver (iPhone, iPad: the speaker is loud and close to the microphone): while a reply plays the sensitivity is capped, so only clear speech cuts it,
         // with the normal frames for it. The same cap holds on any device whose detector track does not report echo cancellation on (st.noEc, set at
@@ -20599,7 +21578,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         try { s = (tr && typeof tr.getSettings === 'function' && tr.getSettings()) || {}; } catch { s = {}; }
         const label = tr && typeof tr.label === 'string' ? tr.label : '', deviceId = typeof s.deviceId === 'string' ? s.deviceId : '';
         return { label, sampleRate: Number.isFinite(s.sampleRate) ? s.sampleRate : (st.ctx ? st.ctx.sampleRate : undefined),
-          channelCount: s.channelCount, echoCancellation: s.echoCancellation, fallback: !!fallback,
+          channelCount: s.channelCount, echoCancellation: s.echoCancellation, fallback: !!fallback, ...(s.noiseSuppression !== undefined ? { noiseSuppression: s.noiseSuppression } : {}), ...(s.autoGainControl !== undefined ? { autoGainControl: s.autoGainControl } : {}),
           deviceId, bluetooth: voiceIsBluetoothLabel(label) || viaBt === true || (!!deviceId && deviceId === st.btId) };
       }
       // The microphone the person chose (useMic, else opts.micChoice), or null for automatic.
@@ -21022,6 +22001,16 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         setEchoHold(ms) { st.hold = holdMs(ms); if (st.hold === 0 && st.holdTimer !== null) { clearHold(); st.playing = false; apply(); } },
         // Opens the microphone again (the same path as a lost or changed one, reason 'manual'): a promise of true / false.
         reopen() { return reopen('manual'); },
+        // The positive speech threshold in force now (0..1), and the state of the open microphone track: 'live', 'muted' (the source is silent, may be for a moment), 'ended' or 'none'.
+        threshold() { try { return curPositive(); } catch { return null; } },
+        // Resumes the detector's own audio context when the system suspended it (a page that was hidden): waits at most ms; -> Promise of true when it runs.
+        resumeContext(ms) {
+          const c = st.ctx; if (!c || c.state === 'running') return Promise.resolve(!!c);
+          if (c.state === 'closed' || typeof c.resume !== 'function') return Promise.resolve(false);
+          let t = null;
+          return Promise.race([Promise.resolve(c.resume()).then(() => true, () => false), new Promise((r) => { try { t = setT(() => r(false), Number(ms) > 0 ? Number(ms) : 1000); } catch { r(false); } })]).then((ok) => { if (t !== null) { try { (o.clearTimer || clearTimeout)(t); } catch { /* gone */ } } return ok && c.state === 'running'; });
+        },
+        trackState() { const tr = st.track; if (!tr) return 'none'; if (tr.readyState === 'ended') return 'ended'; return tr.muted === true ? 'muted' : 'live'; },
         // useMic(id): the person's choice of microphone for this call (a device id; null = automatic, Bluetooth first). It overrides opts.micChoice until the next useMic, and
         // opens the microphone again (reason 'choose', the same single flight as every reopen; one already in flight finishes first). -> Promise of true / false.
         useMic(id) {
@@ -21682,9 +22671,22 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // values, except a key the agent gives a default for that the person has not set on this device (voiceEffectivePrefs).
     function voiceAgentRecord(agent) { return (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS : []).find(a => a && a.name === agent) || null; }
     function voiceAgentDefaultsOf(agent) { const a = voiceAgentRecord(agent); return a && a.voiceDefaults && typeof a.voiceDefaults === 'object' ? a.voiceDefaults : null; }
-    function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent)); }
+    function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent), voiceInstallDefaults(voiceStatus)); }
+    // 'Read short extra parts aloud': the line under its control while the person has not chosen it here (the install's default is in force).
+    function voiceDetailsFollowText() { return voiceDetailsChosen(voicePrefsNow()) ? '' : "Following your Maestro's default: " + (voiceInstallDefaults(voiceStatus).detailsReadWords === 300 ? 'All plain speech' : 'Up to 40 words'); }
+    function voiceDetailsFollowPaint() {
+      const el = voiceById('st-voice-details-follow'); if (!el) return;
+      const t = voiceDetailsFollowText(); el.hidden = !t; el.textContent = t;
+      const sel = voiceById('st-voice-details'), eff = voiceEffNow(voiceCallS.agent || '').detailsReadWords;
+      if (sel && document.activeElement !== sel && eff != null) sel.value = String(eff);
+    }
     function voiceCallAgent() { const c = voiceCallS.chatId && chats[voiceCallS.chatId]; return c && c.agent ? c.agent : ''; }
-    function voiceSpeedFor(agent) { const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v); }
+    // Narrate's own rate (1.25-2) holds only for the playback it started: any other playback raises voicePlay.token and ends it.
+    let voiceNarrateRate = { token: -1, rate: 0 };
+    function voiceSpeedFor(agent) {
+      try { if (voiceNarrateRate.rate && voicePlay.token === voiceNarrateRate.token) return voiceNarrateRate.rate; } catch { /* voicePlay not set up yet */ }
+      const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v);
+    }
     // "Following <agent>'s default: <value>" under a control while the agent's default is the one in force for that key.
     function voiceFollowLine(agent, key) {
       const d = voiceAgentDefaultsOf(agent);
@@ -21789,6 +22791,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // after a chat is open, the microphone is shown and ready, no call is starting or running and no question is up. Gone on close, a tap on the
     // microphone, a chat switch, a call start or a question. voiceHintTick runs every 0.4 s (and after each status paint) and does all of it.
     const VOICE_HINT_TEXT = 'New: talk to your agents. Tap the microphone.';
+    const VOICE_HINT_TEXT_SIMPLE = 'New: talk to your agents. Press the round sound button.';   // Simple: the button is the round sound-wave call button, not a microphone
+    function voiceHintText() { return typeof simpleOn === 'function' && simpleOn() ? VOICE_HINT_TEXT_SIMPLE : VOICE_HINT_TEXT; }
     const VOICE_HINT_DELAY_MS = 1500;
     const voiceHint = { el: null, chatId: null, due: 0 };
     function voiceHintKey() { const me = window.hubMe; return 'mm-voice-hint:' + ((me && me.user && me.user.id) || 'anon'); }
@@ -21825,7 +22829,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceHintMark();   // the moment it is shown
       const el = document.createElement('div');
       el.className = 'voice-hint'; el.id = 'voice-hint'; el.setAttribute('role', 'status');
-      el.innerHTML = `<span class="voice-hint-text">${VOICE_HINT_TEXT}</span><button type="button" class="voice-hint-close" aria-label="Close">×</button>`;
+      el.innerHTML = `<span class="voice-hint-text">${voiceHintText()}</span><button type="button" class="voice-hint-close" aria-label="Close">×</button>`;
       el.querySelector('.voice-hint-close').addEventListener('click', () => voiceHintDismiss());
       document.body.appendChild(el);
       voiceHint.el = el; voiceHint.chatId = activeChat; voiceHint.due = 0;
@@ -22124,6 +23128,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     async function voiceSpeakText(agent, md, btn, opts = {}) {
       voiceStopPlayback();
       const my = voicePlay.token;
+      if (opts.speed) voiceNarrateRate = { token: my, rate: opts.speed };   // Narrate's own speed, for this playback only (voiceSpeedFor): set before any request or utterance is made
       // Every spoken string goes through the cleaner (voiceSpeechText): replies, call lines, the sample.
       const sentences = opts.sentences ? opts.sentences.map(s => voiceSpeechText(s)).filter(Boolean) : voiceSentences(voiceSpeechText(md));
       if (!sentences || !sentences.length) return;
@@ -22172,6 +23177,89 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceSpeakText(chat.agent, text, el ? el.querySelector(':scope > .msg-speak') : null);
     }
 
+    // Narrate: the reasoning card's button reads the reasoning aloud while it streams (lib/ui-reason-narrate.js decides what
+    // to say and when, and draws the button and its speed row; speech goes through voiceSpeakText above, so the agent's own
+    // voice engine setting applies). narrateFeed is called on every reasoning change (rsnSchedule); narratePaintAt by the
+    // card (paintReasoning), the enlarged view (paintReasoningFull) and Simple's box (simpleThinkPaint).
+    let narrator = null;
+    function narrateChatOf(msgId) {
+      const el = msgId && document.getElementById(msgId);
+      const holder = el && el.closest('[id^="messages-"]');
+      return holder ? holder.id.slice('messages-'.length) : null;
+    }
+    function narrateNotReady() {
+      if (voiceReady() || voiceDeviceFallback()) return null;
+      const admin = isHubAdmin(), k = voiceKind();
+      if (k === 'off' || k === '') return admin ? 'Voice is off, so the reasoning cannot be read aloud.' : `Voice is off on this Maestro, so the reasoning cannot be read aloud. Ask ${voiceAdminName()} to turn it on.`;
+      return voiceSettingsLine(voiceStatus, admin) || 'Voice is not ready yet, so the reasoning cannot be read aloud.';
+    }
+    // The fastest the agent's voice really reads: its cloud engine's limit, the local engine's, or the device voice's.
+    function narrateMaxSpeed(agent) {
+      if (!voiceReady()) return ReasonNarrate.maxSpeedFor('device');
+      const a = voiceAgentRecord(agent);
+      return ReasonNarrate.maxSpeedFor((a && a.voice && a.voice.tts) || 'local');
+    }
+    function narrateGet() {
+      if (narrator || typeof ReasonNarrate === 'undefined') return narrator;
+      const me = window.hubMe && window.hubMe.user;
+      let tab = null;
+      try { tab = window.sessionStorage; } catch { tab = null; }
+      narrator = ReasonNarrate.createNarrator({
+        speak: (agent, text, { speed, pre } = {}) => {
+          const out = {};
+          return voiceSpeakText(agent, null, null, { sentences: [text], pre, out, speed }).then(() => out.played === true, () => false);   // speed: every request and utterance of this playback (set inside before the first request)
+        },
+        prefetch: (agent, text, speed) => {   // the next sentence's sound, made at the speed it will be played at (never the person's ordinary speed)
+          if (!voiceReady()) return null;
+          const keep = voiceNarrateRate;
+          voiceNarrateRate = { token: voicePlay.token, rate: speed || 0 };   // voiceFetchTts builds its request at once
+          try { return voiceFetchTts(agent, voiceSpeechText(text), undefined); } finally { voiceNarrateRate = keep; }
+        },
+        stopPlayback: () => voiceStopPlayback(),
+        clean: (raw) => voiceSpeechText(raw),
+        notReady: narrateNotReady,
+        inCall: () => !!voiceCallS.call,
+        isWatched: (msgId, chatId) => !!chatId && chatId === activeChat && !!document.getElementById(msgId),
+        agentOf: (chatId) => (chats[chatId] && chats[chatId].agent) || '',
+        maxSpeed: narrateMaxSpeed,
+        storage: localStorage, tabStorage: tab, who: (me && me.id) || 'me',
+        onChange: () => document.querySelectorAll('.rs-narrate').forEach((b) => narratePaintAt(b.dataset.msg, b.parentElement, null)),
+        log: (e) => { try { (window.__narrateLog = window.__narrateLog || []).push(Object.assign({ t: Date.now() }, e)); if (window.__narrateLog.length > 2000) window.__narrateLog.shift(); } catch {} },
+      });
+      return narrator;
+    }
+    function narrateFeed(msgId, st) {
+      try {
+        const n = narrateGet();
+        if (n) n.feed(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
+      } catch { /* narration never breaks the reasoning card */ }
+    }
+    // The button in a header (before `before`, e.g. ⤢ or ✕) and, while it narrates this message, the speed row under the header.
+    function narratePaintAt(msgId, head, before) {
+      try {
+        if (!msgId || !head || typeof ReasonNarrate === 'undefined') return;
+        const n = narrateGet(), chatId = narrateChatOf(msgId);
+        const b = ReasonNarrate.paintControl({ head, before, msgId, narrator: n, max: narrateMaxSpeed((chats[chatId] && chats[chatId].agent) || '') });
+        if (b) b.dataset.msg = msgId;
+      } catch { /* the card works without it */ }
+    }
+    function narratePaint(msgId, box) { if (box) narratePaintAt(msgId, box.querySelector('.rs-head'), box.querySelector('.rs-head .rs-full')); }
+    // A header holds the button (the card's header also opens and closes it): its clicks and keys are taken first, here.
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('.rs-narrate');
+      if (!b || !b.dataset.msg) return;
+      e.preventDefault(); e.stopPropagation();
+      const msgId = b.dataset.msg, n = narrateGet();
+      if (!n) return;
+      const st = reasonState.get(msgId) || { text: '', total: 0, live: false };
+      const r = n.toggle(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
+      if (r && r.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: r.blocked, action: isHubAdmin() ? { label: 'Open Voice settings', run: () => openSettingsAt('st-voice-section') } : null });
+      narratePaintAt(msgId, b.parentElement, null);
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('.rs-narrate, .rs-narrate-rate, .rs-narrate-go')) e.stopPropagation();   // the button's own click, not the header's toggle
+    }, true);
+
     // Settings, Voices.
     function voiceSettingsHtml(data) {
       const admin = isHubAdmin();
@@ -22196,7 +23284,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       h += `<div class="st-hint">Hands-free: tap the mic to start a call; it hears you whenever you speak. Tap to talk: a voice call where the agent answers aloud; tap the mic, speak, tap again to send (or hold it while you speak and let go). Dictation: tap the mic to turn what you say into text in the message box.</div>`;
       h += row('How easily I can interrupt it', `<input type="range" min="0" max="100" step="1" id="st-voice-sens" value="${voiceSensNow()}" oninput="voiceSettingSensInput(this)" onchange="voiceSettingsSavePrefs('interruptSensitivity')" style="width:180px"> <span id="st-voice-sens-val" style="min-width:2.5em;display:inline-block">${voiceSensNow()}</span>`);
       h += row('Pause before it answers', `${voicePauseSelectHtml('st-voice-pause', 'onchange="voiceSettingsSavePrefs(\'endPause\')"')} <span class="st-hint" style="margin:0 0 0 8px">How long a quiet moment ends your turn: short 0.8 s, normal 1.2 s, long 2 s, very long 4 s.</span>`);
-      h += row('Read short extra parts aloud', `<select id="st-voice-details" onchange="voiceSettingsSavePrefs()" style="padding:4px">${VOICE_DETAILS_READ_WORDS.map(n => `<option value="${n}"${n === (p.detailsReadWords == null ? 40 : p.detailsReadWords) ? ' selected' : ''}>${n ? 'Up to ' + n + ' words' : 'Off'}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">When a reply has only a little more than what is read on a call, read that too. Longer lists, tables and code stay in the chat.</span>`);
+      h += row('Read short extra parts aloud', `<select id="st-voice-details" onchange="voiceSettingsSavePrefs('detailsReadWords')" style="padding:4px">${VOICE_DETAILS_READ_WORDS.map(n => `<option value="${n}"${n === (voiceEffNow('').detailsReadWords == null ? 40 : voiceEffNow('').detailsReadWords) ? ' selected' : ''}>${n === 300 ? 'All plain speech' : n ? 'Up to ' + n + ' words' : 'Off'}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">When a reply has only a little more than what is read on a call, read that too. All plain speech reads a story or an explanation in full, up to 300 words. Longer lists, tables and code stay in the chat.</span><div class="st-hint" id="st-voice-details-follow" style="margin:4px 0 0"${voiceDetailsFollowText() ? '' : ' hidden'}>${voiceDetailsFollowText()}</div>`);
       h += row('When something comes in during a call', `<select id="st-voice-hubcue" onchange="voiceSettingsSavePrefs()" style="padding:4px">${[['off', 'Off'], ['chime', 'Chime'], ['cue', 'Short cue']].map(([v, l]) => `<option value="${v}"${v === (p.hubCue || 'cue') ? ' selected' : ''}>${l}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">A scheduled task or another agent's request is never read out on a call. When one needs you: nothing, a soft chime, or the chime and “Something came in for you; it's in the chat.”</span>`);
       h += row('While I finish something in the background', `<select id="st-voice-bgcue" onchange="voiceSettingsSavePrefs()" style="padding:4px">${[['off', 'Off'], ['show', 'Show it'], ['say', 'Say it']].map(([v, l]) => `<option value="${v}"${v === (p.backgroundCue || 'say') ? ' selected' : ''}>${l}</option>`).join('')}</select> <span class="st-hint" style="margin:0 0 0 8px">When you speak while the agent is busy with something of its own, your words wait for your turn. Show it: “Working in the background” on the call; Say it: the agent also says so.</span>`);
       h += row('Voice speed', `<input type="range" min="0.75" max="1.5" step="0.05" id="st-voice-speed" value="${voiceSpeedNow()}" oninput="voiceSettingSpeedInput(this)" onchange="voiceSettingsSavePrefs('voiceSpeed')" style="width:180px"> <span id="st-voice-speed-val" style="min-width:3.5em;display:inline-block">${voiceSpeedLabel(voiceSpeedNow())}</span> <span class="st-hint" style="margin:0 0 0 8px">${VOICE_SPEED_HINT}</span>`);
@@ -22217,6 +23305,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voicePaintSettings(st) {
       const status = voiceById('st-voice-status');
       if (!status) return;
+      try { voiceDetailsFollowPaint(); } catch { /* a comfort */ }
       const admin = isHubAdmin();
       status.textContent = st ? voiceSettingsLine(st, admin) : 'Could not read the voice status.';
       const failed = voiceKind(st) === 'failed';
@@ -22318,10 +23407,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         endPause: Number(pause.value), voiceSpeed: voiceCleanSpeed(speed.value), speakActivity: act.checked, echoHold: echoNow, keepAlive: keep ? !!keep.checked : voiceKeepAliveNow(),
         loudness: loud && Object.prototype.hasOwnProperty.call(VOICE_LOUDNESS, loud.value) ? loud.value : voiceLoudnessFor(voicePrefsNow(), 'speaker'),
         loudnessBt: loudBt && Object.prototype.hasOwnProperty.call(VOICE_LOUDNESS, loudBt.value) ? loudBt.value : voiceLoudnessFor(voicePrefsNow(), 'bluetooth') };
-      if (details && details.value !== '' && VOICE_DETAILS_READ_WORDS.includes(Number(details.value))) prefs.detailsReadWords = Number(details.value);   // 'Read short extra parts aloud'
+      if (details && details.value !== '' && VOICE_DETAILS_READ_WORDS.includes(Number(details.value)) && (changed === 'detailsReadWords' || voiceDetailsChosen(prefs))) prefs.detailsReadWords = Number(details.value);   // (an untouched control shows the install default: saving another setting must not store it as the person's choice)   // 'Read short extra parts aloud'
       if (hubCue && ['off', 'chime', 'cue'].includes(hubCue.value)) prefs.hubCue = hubCue.value;   // 'When something comes in during a call'
       if (bgCue && ['off', 'show', 'say'].includes(bgCue.value)) prefs.backgroundCue = bgCue.value;   // 'While I finish something in the background'
-      if (VOICE_AGENT_DEFAULT_KEYS.includes(changed)) prefs = voiceMarkChosen(prefs, [changed]);   // the person set it here: an agent's default no longer applies to it
+      if (VOICE_CHOSEN_KEYS.includes(changed)) prefs = voiceMarkChosen(prefs, [changed]);   // the person set it here: an agent's (or the install's) default no longer applies to it
       prefs = voiceMarkDeviceChanged(prefs, voicePrefsNow());   // an iPhone default the person changed is theirs from now on
       voiceSavePrefs(localStorage, prefs);
       voicePrefsCache = prefs;
@@ -22334,6 +23423,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       saved();
       voicePaint();
       voiceEchoKeepPaint();   // the chat's voice panel follows
+      voiceDetailsFollowPaint();
       voiceModePaint();   // the chat's Talk mode chip follows (during a call it keeps the running call's mode)
       if (prefs.mode !== modeBefore) voiceModeNextCallToast(prefs.mode);
       if (voiceCallS.call && typeof voiceCallS.call.setPrefs === 'function') voiceCallS.call.setPrefs();
@@ -22714,7 +23804,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     async function voiceCallInterject(chatId, text) {
       const chat = chats[chatId];
       if (!chat) throw new Error('chat closed');
-      appendMessage(chatId, 'user', `⚡ [Interjection] ${text}`);
+      document.getElementById(appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`))?.setAttribute('data-own', '1');   // Simple: a plain bubble, just the words (the person's own line)
       try { await voiceCallApi('/api/chat/interject', { agent: chat.agent, message: text }); }
       catch (e) {
         if (/not currently processing/i.test(String(e.message))) { voiceCallSend(chatId, text); return; }   // the turn had just ended
@@ -23955,7 +25045,16 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         sp.className = 'msg-speak'; sp.type = 'button'; sp.title = 'Read aloud (tap again to stop)'; sp.textContent = '\u25B6';
         el.appendChild(sp);
       }
+      simpleMarkStill(el);
       paintMessageTime(el);
+    }
+    // A continued piece starts with the quiet line "_Still working: picked up again after N steps._": tagged here (any view), hidden by the
+    // Simple CSS only (html.mm-simple .simple-still), so a Simple reply made of several pieces shows no such line; the normal view is unchanged.
+    function simpleMarkStill(el) {
+      for (const p of el.querySelectorAll('p')) {
+        const em = p.firstElementChild;
+        if (em && (em.tagName === 'EM' || em.tagName === 'I') && em === p.lastElementChild && /^Still working: picked up again after [\d,]+ steps\.$/.test((p.textContent || '').trim())) p.classList.add('simple-still');
+      }
     }
     // The line under a message (msgTimeLabel / msgTimeLine), in the gap below it. Kept per element, so a repaint of
     // the message (streaming, tool steps) puts it back with the copy button; '' removes it.
@@ -24133,6 +25232,25 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         for (let k = msgs.length - 1; k >= 0; k--) if (msgs[k] && msgs[k].role === 'user') { again = typeof msgs[k].content === 'string' ? msgs[k].content : null; break; }
       }
       paintClaudeSigninNotice(chatId, bubble, data && data.detail, again);
+    }
+
+    // A reply stopped after too many automatic continuations ({ type: 'auto_continue_stopped', count }; saved as autoContinueStopped):
+    // a "Continue" button right under the reply, once per bubble. Pressing it sends "continue" to this chat like a typed message.
+    function paintAutoContinueButton(chatId, bubble, active) {
+      if (!window.ClaudeSignin || !bubble || !bubble.parentNode || bubble.dataset.autoContinue) return;
+      bubble.dataset.autoContinue = '1';
+      if (!active || !chats[chatId] || chats[chatId].isGroup) return;
+      const wrap = document.createElement('div');
+      bubble.after(wrap);
+      ClaudeSignin.actionButton(wrap, 'Continue', () => { wrap.remove(); sendSoloMessage(chatId, 0, { fallback: { text: 'continue' } }); });
+      const container = document.getElementById(`messages-${chatId}`);
+      if (container) autoScroll(container);
+    }
+    function showAutoContinueStopped(chatId, data, canSend) {
+      const container = document.getElementById(`messages-${chatId}`);
+      if (!container || !canSend) return;
+      const bubbles = container.querySelectorAll(':scope > .message.assistant');
+      paintAutoContinueButton(chatId, bubbles[bubbles.length - 1], true);
     }
 
     // A crash, not a full window: the session resumes on the next message, so say so, calmly.
@@ -24377,7 +25495,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const isSummarizer = chat.summarizer?.name === a.name;
         const color = AGENT_COLORS[i % AGENT_COLORS.length];
         return `<span class="agent-chip ${isSummarizer ? 'summarizer' : ''}" style="${!isSummarizer ? 'border-left: 3px solid ' + color : ''}">
-          ${isSummarizer ? '📋 ' : ''}${a.name}
+          ${isSummarizer ? '📋 ' : ''}${hubEsc(a.name)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === a.name) || a, true) : ''}
           ${!isSummarizer ? `<span class="remove-agent" onclick="setSummarizerInChat('${chatId}', '${a.name}')" title="Set as summarizer" style="color: var(--blue)">📋</span>` : ''}
           <span class="remove-agent" onclick="removeAgentFromChat('${chatId}', '${a.name}')" title="Remove">✕</span>
         </span>`;
@@ -24396,7 +25514,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         menu.innerHTML = '<div class="agent-option" style="color: var(--text-dim)">All agents added</div>';
       } else {
         menu.innerHTML = available.map(a => 
-          `<div class="agent-option" onclick="addAgentToChat('${chatId}', '${a.name}', '${a.model}')">${a.name}</div>`
+          `<div class="agent-option" onclick="addAgentToChat('${chatId}', '${a.name}', '${a.model}')">${hubEsc(a.name)}${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}</div>`
         ).join('');
       }
     }
@@ -24859,6 +25977,65 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // Shown as plain text: a summary's **headings** (Codex writes them) lose their asterisks; a cut start is marked.
     const rsnShown = (st) => (st.total > st.text.length ? '… (the start is not kept)\n\n' : '') + st.text.replace(/\*\*([^*\n]+)\*\*/g, '$1');
 
+    // ── reasoning follow (begin) ──
+    // A scrolling reasoning body (the panel's .rs-body, the enlarged view's .rsn-full-body) follows its text while the
+    // reader is at the bottom. The reader decides: scrolling up stops following, reaching the bottom again (or "Newest ↓")
+    // resumes. The state sits on the element (dataset.follow '1' / '0', default following); our own scrollTop writes
+    // (rsnPut) never flip it. Taking a node out of the document resets its scroll position, so message rewrites put it back.
+    const RSN_NEAR = 40;
+    const rsnAtEnd = (b) => b.scrollHeight - b.scrollTop - b.clientHeight < RSN_NEAR;
+    const rsnFollowing = (b) => b.dataset.follow !== '0';
+    function rsnPut(b, top) {   // our own scroll: remembered, so its scroll event is not taken for the reader's
+      b._rsnOwn = top;
+      b.scrollTop = top;
+      b._rsnOwn = b._rsnLast = b.scrollTop;
+    }
+    function rsnNewestSync(b) {   // "Newest ↓": reasoning live, reader not following, text below the view
+      const full = b.classList.contains('rsn-full-body');
+      const top = b.closest(full ? '.rsn-full-overlay' : '.reason-stream');
+      const btn = top && top.querySelector(full ? '.rsn-full-newest' : '.rs-newest');
+      if (btn) btn.hidden = !(top.classList.contains('live') && !rsnFollowing(b) && !rsnAtEnd(b));
+    }
+    function rsnGoEnd(b) {
+      const btn = document.activeElement;   // the Newest button hides itself: keep focus in the view (on the text)
+      b.dataset.follow = '1'; rsnPut(b, b.scrollHeight); rsnNewestSync(b);
+      if (btn && btn.hidden && typeof b.focus === 'function') b.focus({ preventScroll: true });
+    }
+    function rsnOnScroll(e) {
+      const b = e && e.target;
+      if (!b || !b.classList || !(b.classList.contains('rs-body') || b.classList.contains('rsn-full-body'))) return;
+      const own = b._rsnOwn != null && Math.abs(b.scrollTop - b._rsnOwn) < 1;
+      b._rsnOwn = null;
+      if (!own) {
+        const pinned = b.scrollTop >= b.scrollHeight - b.clientHeight - 1;   // at the very end: a clamp (a taller body) or a bounce, not the reader
+        const up = !pinned && b._rsnLast != null && b.scrollTop < b._rsnLast - 0.5;
+        if (up) b.dataset.follow = '0';          // the reader scrolled up
+        else if (rsnAtEnd(b)) b.dataset.follow = '1';   // and back to the bottom
+        else if (b._rsnLast == null) b.dataset.follow = '0';
+      }
+      b._rsnLast = b.scrollTop;
+      rsnNewestSync(b);
+    }
+    document.addEventListener('scroll', rsnOnScroll, true);
+    // Show new text in a body: following -> the bottom (when `toEnd`); not following -> where the reader is. When the start
+    // was cut since the last paint (st.total - st.text.length grew by `removed` chars), the reader's place moves up by the
+    // height those chars took (their share of the old text's height), never below 0; nothing else moves.
+    function rsnSetText(b, st, toEnd) {
+      const shown = rsnShown(st), cut = st.total - st.text.length;
+      const follow = rsnFollowing(b), keep = b.scrollTop, hBefore = b.scrollHeight;
+      const oldLen = Number(b.dataset.len) || 0, removed = Math.max(0, cut - (Number(b.dataset.cut) || 0));
+      b.textContent = shown;
+      b.dataset.len = String(shown.length); b.dataset.cut = String(cut);
+      if (follow) { if (toEnd) rsnPut(b, b.scrollHeight); }
+      else {
+        const gone = removed > 0 && oldLen > 0 ? Math.round(hBefore * Math.min(1, removed / oldLen)) : 0;
+        const top = Math.max(0, keep - gone);
+        if (b.scrollTop !== top) rsnPut(b, top);
+      }
+      rsnNewestSync(b);
+    }
+    // ── reasoning follow (end) ──
+
     function rsnState(msgId) {
       let st = reasonState.get(msgId);
       if (!st) { rsnSweep(); st = { text: '', total: 0, live: false, v: 0, raf: 0, chatId: null }; reasonState.set(msgId, st); }
@@ -24875,6 +26052,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     }
     function rsnSchedule(msgId) {
       const st = reasonState.get(msgId);
+      if (st) narrateFeed(msgId, st);   // Narrate hears every change (lib/ui-reason-narrate.js)
       if (st && !st.raf) st.raf = requestAnimationFrame(() => paintReasoning(msgId));
     }
 
@@ -24934,9 +26112,17 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const kept = [tools, el.querySelector(':scope > .reason-stream')].find(n => n && n.contains(document.activeElement));
       const focused = kept ? document.activeElement : null;   // a reader on a panel's header or row stays there
       const box = el.querySelector(':scope > .reason-stream');
+      // Taking a node out of the document resets its scroll position: note where each kept scrolling body was
+      // (a following reasoning body, and a body at its end, go back to the end) and put it back after.
+      const rb = box && box.querySelector('.rs-body'), tb = tools && tools.querySelector('.ts-body');
+      const saved = [rb, tb].filter(Boolean).map(b => ({
+        b, top: b.scrollTop,
+        end: b.scrollHeight > b.clientHeight && (rsnAtEnd(b) || (b === rb && rsnFollowing(b) && box.classList.contains('live'))),
+      }));
       el.innerHTML = html;
       if (box) placeReasoningPanel(el, box);
       if (tools) placeToolPanel(el, tools);
+      for (const s of saved) { const top = s.end ? s.b.scrollHeight : s.top; if (s.b.scrollTop !== top) rsnPut(s.b, top); }
       if (focused && focused.isConnected) focused.focus({ preventScroll: true });
     }
 
@@ -24958,6 +26144,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             '<span class="rs-toggle"></span>' +
           '</div>' +
           '<div class="rs-body"></div>' +
+          '<button type="button" class="rs-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>' +
           '<div class="rs-grip" title="Drag to resize"></div>';
         box.querySelector('.rs-body').style.height = `${rsnHeightPref()}px`;
         box.classList.add('collapsed');   // minimized until the reader opens it
@@ -24968,15 +26155,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       box.querySelector('.rs-head').setAttribute('aria-expanded', String(open));
       box.querySelector('.rs-toggle').textContent = open ? 'hide' : 'show';
       box.querySelector('.rs-status').textContent = st.live ? 'thinking…' : '';
+      narratePaint(msgId, box);   // the Narrate button
       const words = rsnWords(st.text);
       box.querySelector('.rs-count').textContent = `· ${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
       const body = box.querySelector('.rs-body');
       if (body.dataset.v !== String(st.v)) {
-        const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-        body.textContent = rsnShown(st);
         body.dataset.v = String(st.v);
-        if (atEnd && st.live) body.scrollTop = body.scrollHeight;
-      }
+        rsnSetText(body, st, st.live);   // following: the end; not following: exactly where the reader is
+      } else rsnNewestSync(body);
       if (st.live && st.chatId) updateToolActivity(st.chatId, `Reasoning · ${words.toLocaleString()} words`, true);
       if (st.live && host.parentElement) autoScroll(host.parentElement);   // keep a growing live panel in view (unless scrolled up)
       if (rsnFullFor === msgId) paintReasoningFull();
@@ -24998,8 +26184,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             '<div class="rsn-full-head"><span class="rs-dot"></span><span class="rsn-full-title"></span>' +
             '<span class="rsn-full-count"></span><button type="button" class="rsn-full-close" title="Close (Esc)">✕</button></div>' +
             '<div class="rsn-full-body" tabindex="0"></div>' +
+            '<button type="button" class="rsn-full-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>' +
           '</div>';
-        ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('.rsn-full-close')) closeReasoningFull(); });
+        ov.addEventListener('click', (e) => {
+          if (e.target.closest('.rsn-full-newest')) { rsnGoEnd(ov.querySelector('.rsn-full-body')); return; }
+          if (e.target === ov || e.target.closest('.rsn-full-close')) closeReasoningFull();
+        });
         // Esc closes it here, before the chat box's Esc (which pauses a running reply) could see it; Tab stays inside
         // (the text, then ✕). A question or approval dialog that opens above it keeps its own focus, and the chat box's
         // Esc closes this view first (handleKeyDown).
@@ -25007,8 +26197,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeReasoningFull(); return; }
           if (e.key !== 'Tab') return;
           e.preventDefault();
-          const body = ov.querySelector('.rsn-full-body'), close = ov.querySelector('.rsn-full-close');
-          (document.activeElement === close ? body : close).focus();
+          const ring = [ov.querySelector('.rsn-full-body'), ov.querySelector('.rsn-full-newest'), ov.querySelector('.rsn-full-close')].filter(n => n && !n.hidden);
+          const at = ring.indexOf(document.activeElement);
+          ring[(at + (e.shiftKey ? ring.length - 1 : 1)) % ring.length].focus();
         });
         document.body.appendChild(ov);
       }
@@ -25018,11 +26209,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const chatId = host && host.parentElement && host.parentElement.id.startsWith('messages-') ? host.parentElement.id.slice(9) : null;
       const who = chatId && chats[chatId] ? (chats[chatId].display || chats[chatId].agent || '') : '';
       ov.querySelector('.rsn-full-title').textContent = who ? `Reasoning · ${who}` : 'Reasoning';
-      ov.querySelector('.rsn-full-body').dataset.v = '';
+      const b = ov.querySelector('.rsn-full-body');
+      b.dataset.v = ''; b.dataset.follow = '1'; b.dataset.len = ''; b.dataset.cut = '';   // opens following, at the bottom
       ov.classList.add('open');
       paintReasoningFull();
-      const b = ov.querySelector('.rsn-full-body');
-      b.scrollTop = b.scrollHeight;
+      rsnGoEnd(b);
       ov.querySelector('.rsn-full-body').focus({ preventScroll: true });
     }
     function paintReasoningFull() {
@@ -25032,13 +26223,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       ov.classList.toggle('live', st.live);
       const words = rsnWords(st.text);
       ov.querySelector('.rsn-full-count').textContent = `${words.toLocaleString()} word${words === 1 ? '' : 's'}${st.live ? ' · thinking…' : ''}`;
+      narratePaintAt(rsnFullFor, ov.querySelector('.rsn-full-head'), ov.querySelector('.rsn-full-close'));   // the Narrate button
       const body = ov.querySelector('.rsn-full-body');
       if (body.dataset.v !== String(st.v)) {
-        const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-        body.textContent = rsnShown(st);
         body.dataset.v = String(st.v);
-        if (atEnd) body.scrollTop = body.scrollHeight;
-      }
+        rsnSetText(body, st, true);
+      } else rsnNewestSync(body);
     }
     function closeReasoningFull() {
       const ov = document.getElementById('rsn-full');
@@ -25053,12 +26243,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       box.classList.toggle('collapsed', !open);
       box.querySelector('.rs-head').setAttribute('aria-expanded', String(open));
       box.querySelector('.rs-toggle').textContent = open ? 'hide' : 'show';
-      if (open && box.classList.contains('live')) { const body = box.querySelector('.rs-body'); body.scrollTop = body.scrollHeight; }
+      if (open && box.classList.contains('live')) rsnGoEnd(box.querySelector('.rs-body'));
     }
     document.addEventListener('click', (e) => {
       const box = e.target.closest && e.target.closest('.reason-stream');
       if (!box) return;
       const host = box.parentElement;
+      if (e.target.closest('.rs-newest')) { e.preventDefault(); rsnGoEnd(box.querySelector('.rs-body')); return; }
       if (e.target.closest('.rs-full')) { e.preventDefault(); if (host && host.id) openReasoningFull(host.id); return; }
       if (e.target.closest('.rs-head')) { e.preventDefault(); toggleReasoningPanel(box); }
     });
@@ -25378,6 +26569,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
 
       // The text the agent writes stays in the reply, in order; every tool call goes into the reply's tool panel.
       let html = '';
+      const simpleStep = typeof simpleOn === 'function' && simpleOn();
 
       for (let si = 0; si < steps.length; si++) {
         const step = steps[si];
@@ -25392,7 +26584,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           html += `<div class="${cls}">${formatContent(step.text.replace(/^\s*\n/, ''))}</div>`;   // the paragraph break after a tool call is the layout's job
         }
         // The person's interjections, where they came in the reply (the same marker as the bubble sendInterjection draws).
-        for (const ij of step.ijs || []) html += `<div class="step-interjection" style="margin:6px 0;padding:6px 10px;border-left:3px solid ${ij.emergency ? 'var(--interject-emergency)' : 'var(--interject-normal)'};background:var(--interject-bg);border-radius:4px">${esc(interjectionBubbleText(ij))}${imageGalleryHtml(ij.images, 'max-height:200px;')}</div>`;
+        // Simple: just the person's words; another agent's note is never shown.
+        for (const ij of (step.ijs || []).filter(x => !(simpleStep && simpleIjFromAgent(x)))) html += `<div class="step-interjection" style="margin:6px 0;padding:6px 10px;border-left:3px solid ${ij.emergency ? 'var(--interject-emergency)' : 'var(--interject-normal)'};background:var(--interject-bg);border-radius:4px">${esc(simpleStep ? ij.text : interjectionBubbleText(ij))}${imageGalleryHtml(ij.images, 'max-height:200px;')}</div>`;
       }
 
       // Append images (escaped; click handled by the delegated listener)
@@ -28136,6 +29329,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const ic = span('qs-ic', a.icon || '🤖'); ic.setAttribute('aria-hidden', 'true');
         row.appendChild(ic);
         row.appendChild(span('qs-name', shown));
+        try { if (window.uiRefusals && a.refusalsRemoved === true) row.appendChild(window.uiRefusals.markNode(a, document, { inline: true })); } catch { /* the red "!" is optional */ }   // the same red "!" as the agent rows
         // the short name (id) only when what was typed matched the id and not the display name (a letters-in-order match of
         // the display name does not count against the id when the id matches better); a display-name match, or no query, shows the display name alone
         if (typed && qsScore({ name: a.name }, typed) < qsScore({ name: shown }, typed)) row.appendChild(span('qs-id', a.name));

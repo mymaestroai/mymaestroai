@@ -8,7 +8,10 @@ const path = require('path');
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
 const ISO = makeIsolatedInstall('connector-access-iso-');
 const L = (p) => require(path.join(ISO.lib, p));
-const { createConnectorAccess, runTool, OWNER_ONLY } = L('connector-access');
+const { createConnectorAccess, runTool: runToolRaw, OWNER_ONLY } = L('connector-access');
+// updated on purpose (confirm-card context): grant and revoke need the lead's reason now (shown on the card); these tests give one
+// unless they set reason themselves (the refusal is tested in test/confirm-card-context.test.js)
+const runTool = (access, args, ...rest) => runToolRaw(access, args && (args.action === 'grant' || args.action === 'revoke') && !('reason' in args) ? { ...args, reason: 'the owner asked for it' } : args, ...rest);
 
 const YES = async () => true;
 // A stand-in for agents.agentStamp over a test roster: the box id, else the whole record (as the real one digests it).
@@ -214,7 +217,10 @@ test('the handlers re-check the offer and ask the owner through ask_user', () =>
   assert.match(body, /if \(!connectorAccessOffered\(agentName, consultationDepth\)\) return CONNECTOR_ACCESS_NOT_OFFERED;/);
   assert.match(sdk, /const CONNECTOR_ACCESS_NOT_OFFERED = 'This can only be done in a turn the owner started\.';/);
   assert.match(body, /const confirm = async \(question, yesLabel\) =>/);
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[yesLabel, other\], header: 'Data connector access', adminOnly: true \}, \{ consultationDepth, signal \}\)/);
+  // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
+  // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
+  // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[other, yesLabel\], yesLabel, header: 'Data connector access', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'connector_access', reason: args && args\.reason, reasonFrom: 'agent' \}, \{ consultationDepth, signal \}\)/);
   assert.match(body, /yesLabel === 'Allow' \? "Don't allow" : 'Keep access'/);
   assert.match(body, /answer === yesLabel/);
   assert.match(body, /const stillAllowed = \(\) => connectorAccessOffered\(agentName, consultationDepth\) && !\(signal && signal\.aborted\);/);

@@ -61,9 +61,11 @@ test('up to 430px the theme button moves out of the bar (the settings sheet keep
   assert.match(js, /<div class="ss-title">Light or dark<\/div>/);
 });
 
-test('wide Simple (the sidebar layout) is unchanged: pill, mark and avatar hidden from 700px', () => {
-  const w = R.find((r) => r.media === '@media (min-width: 700px)' && /#simple-top \.st-pill/.test(r.sel));
-  assert.ok(w && hides(w));
+test('wide Simple (the sidebar layout): mark and avatar hidden from 700px; the "Talking to" pill stays (row 2, as under 700px)', () => {
+  const w = R.find((r) => r.media === '@media (min-width: 700px)' && /#simple-top \.st-mark/.test(r.sel));
+  assert.ok(w && hides(w) && /\.st-avatar/.test(w.sel) && !/\.st-pill/.test(w.sel));
+  assert.ok(!R.some((r) => r.media === '@media (min-width: 700px)' && /\.st-pill/.test(r.sel) && hides(r)), 'nothing hides the pill');
+  assert.ok(R.some((r) => r.media === '@media (min-width: 700px)' && /#simple-top \.st-pill$/.test(r.sel) && /order:\s*6/.test(r.body) && /flex:\s*1 1 100%/.test(r.body)));
   assert.ok(R.some((r) => r.media === '@media (min-width: 700px)' && r.sel === 'html.mm-simple #simple-top' && /justify-content:\s*flex-end/.test(r.body)));
 });
 

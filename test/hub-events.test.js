@@ -152,13 +152,13 @@ test('wiring: chat handler taps hub-initiated turns and every hub caller tags it
   const chat = read('lib/sdk-chat.js');
   assert.match(chat, /const hubEvents = require\('\.\/hub-events'\)/);
   assert.match(chat, /consulted_by, origin, turn_link(, owner_turn)?(, voice)? \} = body;/);
-  assert.match(chat, /hubEvents\.events\.tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt, images: uploadedPaths \}\)/);
+  assert.match(chat, /hubEvents\.events\.tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt, images: uploadedPaths, by: liveBy \}\)/);   // changed: the hub's own by mark rides on the live turn (test/simple-program-turn.test.js)
   assert.match(chat, /tap\.finish\(!turnError && !stopped, turnError \? turnError\.message : stopped \? 'stopped' : null\)/);
   // member origin (test/member-origin.test.js): what a member's turn starts carries member
   assert.match(chat, /origin: \{ kind: opts\.temporal \? 'task' : 'consultation', from: coordinatorName \|\| null, \.\.\.\(consultMember \? \{ member: true \} : \{\}\) \}/);
   assert.match(chat, /function wakeAgent\(agentName, message, onReply, meta = null\)/);
   // hand-offs (lib/hand-offs): a wake-up in a hand-off runs at consult depth; the hand-off's own turns add body fields
-  assert.match(chat, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, ownerReport \? \{ ownerReport \} : undefined\)/);
+  assert.match(chat, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
   // startHubTurn also hands on an optional trusted context (Build Team: ctx.buildTeam, set only by lib/sdk-chat startBuildTeam; test/build-team-turn.test.js)
   assert.match(chat, /handleChatStream\(\{ agent: agentName, message, origin, \.\.\.\(extraBody \|\| \{\}\) \}, sink, ctx\)/);
   const jobs = read('lib/jobs.js');

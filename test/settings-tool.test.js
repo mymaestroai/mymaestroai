@@ -198,7 +198,16 @@ test('a confirm record shows a fixed card; Confirm applies; the card carries the
   assert.equal(card.fixed, true);
   assert.deepEqual(card.questions[0].options.map((o) => o.label), ['Confirm', 'Cancel']);
   assert.equal(card.questions[0].fixed, true);
-  assert.deepEqual(Object.keys(card.change).sort(), ['after', 'agent', 'before', 'meaning', 'name', 'restart']);
+  // updated on purpose (confirm-card context): the change also carries its record id and how it takes effect (restartKind)
+  // changed on purpose (confirm-card polish): and the words on the two buttons (yesLabel / noLabel); the answers stay Confirm / Cancel
+  assert.deepEqual(Object.keys(card.change).sort(), ['after', 'agent', 'before', 'meaning', 'name', 'noLabel', 'recordId', 'restart', 'restartKind', 'yesLabel']);
+  assert.equal(card.change.yesLabel, 'Yes, change it');
+  assert.equal(card.change.noLabel, 'No, leave it');
+  assert.equal(card.change.recordId, WORKERS);
+  assert.equal(card.change.restartKind, records.byId(WORKERS).restart ? 'maestro' : '');
+  assert.equal(card.kind, 'change_setting');
+  assert.equal(card.reason, 'faster');
+  assert.equal(card.reasonFrom, 'agent');
   assert.equal(card.change.name, records.byId(WORKERS).name);
   assert.equal(card.change.agent, null);
   assert.equal(card.change.before, '3');
@@ -346,6 +355,23 @@ test('screen, none, dangerous, secret and device records are refused with the do
   // a bad value is plain words, no door
   const bad = await call(fakeRes(), { action: 'set', setting: 'OPT-0381', value: 'lots', reason: 'r' });
   assert.match(bad, /^Not changed: /);
+});
+
+test('the local picture program and its member switch are never set by an agent: refused with the screen link, nothing written', async () => {
+  startTurn('maestro');
+  const n = entries().length;
+  const disk = fs.readFileSync(SETTINGS_FILE, 'utf8');
+  for (const [id, value] of [['OPT-1100', '/usr/bin/evil'], ['OPT-1102', true]]) {
+    const r = records.byId(id);
+    assert.ok(r && r.lead === 'screen' && r.danger === 'dangerous', `${id} is a screen-only, dangerous record`);
+    const out = await call(fakeRes(), { action: 'set', setting: id, value, reason: 'r' });
+    assert.ok(out.includes(`(/#settings-for=${id})`), `${id}: ${out}`);
+    assert.doesNotMatch(out, /^Turned|^Changed/);
+  }
+  assert.equal(entries().length, n);
+  assert.equal(fs.readFileSync(SETTINGS_FILE, 'utf8'), disk);
+  assert.equal(records.byId('OPT-1103').lead, 'confirm', 'the edit service is a card, like Picture service');
+  assert.equal(records.byId('OPT-1101').lead, 'confirm');
 });
 
 // ── who may ─────────────────────────────────────────────────────────────────────────────────────────
@@ -772,4 +798,37 @@ test('R3-1 follow-up: a set that echoes free text (the old or the new text) tain
   const t2 = startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
   assert.match(await call(fakeRes(), { action: 'set', setting: TIGER, value: true, reason: 'r' }), /^Turned on /);
   assert.equal(t2.tainted, false, 'a boolean echoes no free text');
+});
+
+// confirm-card polish S4: the agent's reason is needed only when a card shows
+test('S4 (polish): a change applied at once needs no reason; a change that shows a card is refused without one, with the same text as before', async () => {
+  const REFUSAL = 'Say why in one sentence (reason): it is shown to the person on the card.';
+  settings.updateSettings({ sidebarGuide: false });
+  startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
+  const res = fakeRes();
+  const atOnce = await call(res, { action: 'set', setting: TIGER, value: true });   // no reason at all
+  assert.match(atOnce, /^Turned on .*\. Undo is in the chat for 24 hours\.$/, atOnce);
+  assert.equal(onDisk().sidebarGuide, true, 'applied');
+  assert.equal(cardsOf(res).length, 0, 'no card');
+  const e = entries()[entries().length - 1];
+  assert.equal(e.why, 'asked in chat', 'the journal keeps its fixed words');
+  // a blank reason is the same as none
+  settings.updateSettings({ sidebarGuide: false });
+  startTurn('maestro', { typed: `Turn ${records.byId(TIGER).name} on.` });
+  assert.match(await call(fakeRes(), { action: 'set', setting: TIGER, value: true, reason: '   ' }), /^Turned on /);
+  // a card change (a confirm record) without a reason: refused, nothing asked
+  startTurn('maestro');
+  for (const reason of [undefined, '', '  ']) {
+    const r2 = fakeRes();
+    const out = await call(r2, { action: 'set', setting: WORKERS, value: 5, ...(reason === undefined ? {} : { reason }) });
+    assert.equal(out, REFUSAL);
+    assert.equal(cardsOf(r2).length, 0, 'no card');
+  }
+  // an at-once record in a turn that shows a card instead (no typed command): refused without a reason too
+  settings.updateSettings({ sidebarGuide: false });
+  startTurn('maestro', { typed: '' });
+  const r3 = fakeRes();
+  assert.equal(await call(r3, { action: 'set', setting: TIGER, value: true }), REFUSAL);
+  assert.equal(cardsOf(r3).length, 0);
+  assert.equal(onDisk().sidebarGuide, false, 'nothing changed');
 });

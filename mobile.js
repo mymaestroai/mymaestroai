@@ -42,6 +42,7 @@ let activity = loadJson('hub-mobile-activity', []);
 let actUnseen = 0;
 const hubTurns = {};           // turnId -> { agent, el, body }
 const forOwnerPending = {};    // turnId -> { reason, at }: a for_owner that came before its live card existed
+const ownerMarked = new Set();   // turn ids the agent marked for the owner (for_owner), kept until the turn ends: a later catch-up never folds that turn again
 let lastHistoryCard = null;    // { wrap, body, line, label, prompt, agent }: the last card renderHistory drew
 let collapsed = loadJson('hub-mobile-collapsed', { experimental: true });
 
@@ -55,7 +56,7 @@ function saveJson(key, value) {
 }
 
 // The password-check endpoints answer 401 for a wrong password; every other 401 means the login session is gone.
-const OWN_401 = ['/api/auth/totp/disable', '/api/auth/password'];
+const OWN_401 = ['/api/auth/totp/disable', '/api/auth/totp/recovery-codes', '/api/auth/password'];
 let redirectingToLogin = false;
 async function api(path, opts = {}) {
   const res = await fetch(path, { credentials: 'include', ...opts });
@@ -1231,6 +1232,22 @@ function openAgentCard(name, row) {
     if (p && typeof p.then === 'function') p.then(ok => { if (ok === 'superseded') return; /* a later open or a close took over: nothing to do */ if (ok === false) toast('This agent\'s settings are not open to you.'); }, () => {});
     return true;
   } catch { return false; }
+}
+// The red "!" on an agent whose model has had its refusals removed (lib/ui-refusals.js): the agent rows (inline: the row is a button),
+// the open chat's header (the model line is not drawn in Simple, so the mark sits by the name) and Simple's "Talking to" pill.
+function refusalsMark(a, inline) { try { return window.uiRefusals ? window.uiRefusals.markHtml(a, { inline: !!inline }) : ''; } catch { return ''; } }
+function refusalsPaint() {
+  try {
+    const a = current ? agentByName(current) : null;
+    for (const [id, inline] of [['chat-refusals', false], ['simple-refusals', true]]) {
+      const slot = $(id);
+      if (!slot) continue;
+      const html = refusalsMark(a, inline);
+      if (slot.__refusalsHtml === html) continue;   // unchanged: an open panel stays open
+      slot.__refusalsHtml = html;
+      slot.innerHTML = html;
+    }
+  } catch { /* cosmetic */ }
 }
 function modelText(a) { return a && a.autoModel ? 'Auto' : shortModel(a?.model); }
 async function fillModelPick() {
@@ -2702,6 +2719,75 @@ async function stopRemoteTurn() {
   paintStatus();
   paintChatStatus();
 }
+// The stop itself (POST /api/chat/stop { agent } through stopTurn), after any question was answered.
+async function stopRemoteRun() {
+  if (!current) return;
+  const r = await stopTurn(current);
+  toast(r && r.ok ? `${displayName(current)} stopped` : `${displayName(current)} was not running`);
+  setLive(current, { busy: false });
+  paintStatus();
+  paintChatStatus();
+}
+// Simple: the working line's Stop. The person's own turn stops at once; anything else (a hub turn, a program's folded turn, an origin
+// not known yet) first asks in an in-page dialog. The same stop as the header's Stop (stopOwnTurn / stopRemoteRun).
+// The question's title is chatViewTaskTitle (the title the working line shows, the same words as the computer's), '' for none.
+function stopTaskWords(title) { return title ? `Stop “${title}”?` : 'Stop this task?'; }
+let stopTaskAskOpen = false;
+function stopTaskAskDialog() {
+  if (typeof document === 'undefined' || !document.getElementById) return null;
+  let d = document.getElementById('stop-task-ask');
+  if (d) return d;
+  if (!document.createElement || !document.body) return null;
+  d = document.createElement('dialog');
+  if (typeof d.showModal !== 'function') return null;
+  d.id = 'stop-task-ask';
+  d.setAttribute('aria-labelledby', 'stop-task-ask-text');
+  d.innerHTML = '<p id="stop-task-ask-text"></p><div class="btns"><button type="button" id="stop-task-ask-keep">Keep working</button><button type="button" id="stop-task-ask-yes" class="go">Stop</button></div>';
+  d.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('#stop-task-ask-keep, #stop-task-ask-yes') : null;
+    if (b) { if (d._stAnswer) d._stAnswer(b.id === 'stop-task-ask-yes'); return; }
+    if (e.target !== d || !d.getBoundingClientRect) return;
+    const r = d.getBoundingClientRect();   // a tap on the backdrop targets the dialog itself, outside its box
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { if (d._stAnswer) d._stAnswer(false); }
+  });
+  d.addEventListener('cancel', (e) => { if (e.preventDefault) e.preventDefault(); if (d._stAnswer) d._stAnswer(false); });   // Escape = Keep working
+  d.addEventListener('close', () => { if (d._stAnswer) d._stAnswer(false); });
+  document.body.appendChild(d);
+  return d;
+}
+function stopTaskAsk(title, back) {
+  if (stopTaskAskOpen) return Promise.resolve(false);
+  const d = stopTaskAskDialog();
+  if (!d) return Promise.resolve(false);   // no dialog on this page: no stop without the question
+  if (!back) back = document.activeElement;
+  stopTaskAskOpen = true;
+  const text = d.querySelector('#stop-task-ask-text');
+  if (text) text.textContent = stopTaskWords(title);
+  return new Promise((resolve) => {
+    d._stAnswer = (yes) => {
+      d._stAnswer = null; stopTaskAskOpen = false;
+      dialogGuard.closed(d);
+      if (d.open) d.close();
+      if (!yes && back && typeof back.focus === 'function' && back.isConnected !== false) { try { back.focus(); } catch { /* gone */ } }
+      resolve(!!yes);
+    };
+    try { if (!d.open) d.showModal(); } catch { d._stAnswer(false); return; }
+    dialogGuard.open(d, { close: () => { if (d._stAnswer) d._stAnswer(false); else if (d.open) d.close(); } });   // Back closes it as Keep working
+    const keep = d.querySelector('#stop-task-ask-keep');
+    if (keep && keep.focus) keep.focus();   // default focus: Keep working
+  });
+}
+async function busyStopPress(btn) {
+  const agent = current;
+  if (!agent) return;
+  if (ownTurnFor(agent)) { stopOwnTurn(agent); return; }
+  const o = currentTurnOrigin(agent);
+  if (!o || o.hub || o.prog) {   // not positively the person's own (an unknown origin too): ask first
+    if (!(await stopTaskAsk(o && o.origin ? chatViewTaskTitle(o.origin) : '', btn))) return;
+    if (current !== agent || !isBusy(agent)) return;   // it ended, or the chat moved on, while the question was open
+  }
+  return stopRemoteRun();
+}
 
 // ── Provider pacing: slim amber bar under the header of every screen while a provider runs
 // one call at a time (rate limit / outage) or ramps back up. status_snapshot gives the whole
@@ -2966,7 +3052,7 @@ function teamsWorkingLineHtml(line, expanded) {
   if (!line || !line.count) return '';
   const rest = line.rest || [];
   const names = (expanded ? line.shown.concat(rest) : line.shown)
-    .map((x) => `<button type="button" class="tm-working-name" data-working-agent="${esc(x.name)}">${esc(x.label)}</button>`).join(', ');
+    .map((x) => `<button type="button" class="tm-working-name" data-working-agent="${esc(x.name)}">${esc(x.label)}${typeof refusalsMark === 'function' ? refusalsMark(agents.find((g) => g && g.name === x.name), true) : ''}</button>`).join(', ');
   const more = !rest.length ? ''
     : expanded ? ' <button type="button" class="tm-working-more" data-working-more aria-label="Show fewer">less</button>'
     : ` <button type="button" class="tm-working-more" data-working-more aria-label="Show ${rest.length} more working agents">+${rest.length}</button>`;
@@ -3043,8 +3129,8 @@ function agentRowHtml(a, opts) {
   // a member that is replying says what it does after its name, on the same line
   const tmLive = tm && !tmMain && working && !viaWorkers ? `<span class="tm-live">· ${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</span>` : '';
   const nameHtml = tm
-    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${tm.pill || ''}${tmLive}</div>`
-    : `<div class="agent-name">${esc(a.display || a.name)}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}</div>`;
+    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${tm.pill || ''}${tmLive}</div>`
+    : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}</div>`;
   const tag = tm && tm.hasPill ? 'div' : 'button';   // the pill is a button: it may not sit inside one
   // A Teams row's title and aria-label carry the full status words when it is replying or has background work (nothing is cut short, even where the words are not drawn); idle rows, and the All Agents / Active rows, are as before.
   const statusWords = done || !tm ? '' : working ? (viaWorkers ? 'working' : busyText(a.name).replace(/^⏳\s*/, '')) : bgN ? `Free · ${bgN === 1 ? '1 thing' : bgN + ' things'} in the background` : '';
@@ -3220,7 +3306,7 @@ let searchFormOpen = false;
 function searchCardHtml() {
   if (!searchCardShows()) return '';
   const lead = esc(teamSetupLeadDisplay());
-  if (composerTight && !teamOfferOpen) {
+  if ((composerTight || (typeof questionFold !== 'undefined' && questionFold)) && !teamOfferOpen) {   // tight mode, or a question card waiting in the chat
     return `<div class="question team-offer-card team-offer-collapsed search-card" role="group" aria-label="${lead} has a suggestion"><button type="button" class="team-offer-expand" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button></div>`;
   }
   const note = searchSetup.note;
@@ -3428,12 +3514,13 @@ function teamSetupEmptyHtml() {
 }
 function teamSetupOfferHtml() {
   const lead = esc(teamSetupLeadDisplay());
-  if (composerTight && !teamOfferOpen) {
+  const folds = composerTight || (typeof questionFold !== 'undefined' && questionFold);   // tight mode, or a question card waiting in the chat
+  if (folds && !teamOfferOpen) {
     return `<div class="question team-offer-card team-offer-collapsed" role="group" aria-label="${lead} has a suggestion"><button type="button" class="team-offer-expand" data-team-offer-expand aria-expanded="false"><b>${lead} has a suggestion</b><span class="team-offer-more">Tap to open</span></button></div>`;
   }
   const btn = (choice, label) => `<button type="button" class="opt" data-team-offer="${choice}"><strong>${label}</strong></button>`;
   // Tight mode, opened from its one line: the title is the control that folds it again, and it says the card is open (aria-expanded="true")
-  const head = composerTight ? `<button type="button" class="team-offer-head" data-team-offer-expand aria-expanded="true"><b>${lead} has a suggestion</b></button>` : `<b>${lead} has a suggestion</b>`;
+  const head = folds ? `<button type="button" class="team-offer-head" data-team-offer-expand aria-expanded="true"><b>${lead} has a suggestion</b></button>` : `<b>${lead} has a suggestion</b>`;
   return `<div class="question team-offer-card" role="group" aria-label="${lead} has a suggestion"><div class="qh">${head}</div>` +
     `<div class="qt">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</div>` +
     `${btn('show', 'Show me the proposal')}${btn('not_now', 'Not now')}${btn('never', "Don't ask again")}</div>`;
@@ -3450,6 +3537,11 @@ let teamSetupListOpen = false;
 // line until tapped (teamOfferOpen), the Undo line stays one line and its list stays closed. composerTightPaint (below) flips teamSetupTight.
 let composerTight = false;
 let teamOfferOpen = false;
+// An agent's question card waiting in the open chat (questionCardWaiting, below showQuestion) folds the card to its one line too, so the
+// question's answers are in view; it unfolds when the question is answered or gone (unless tight mode keeps it folded). A tap still opens it.
+// teamSetupSlotPaint follows it on every paint; questionCardFoldSync paints when a question box comes, is answered or goes.
+// (The card builders read it as `typeof questionFold !== 'undefined' && questionFold`: the tests run them on their own.)
+let questionFold = false;
 function teamSetupTight(on) {
   on = !!on;
   if (composerTight === on) return;
@@ -3493,6 +3585,8 @@ function teamSetupSlotPaint() {
   if (!slot) return;
   const lead = teamSetup.lead && teamSetup.lead.name;
   let html = '';
+  // A question card waiting in the open chat folds the card (it starts folded when the question comes, unfolds when it goes)
+  if (typeof questionCardWaiting === 'function') { const qf = questionCardWaiting(); if (qf !== questionFold) { questionFold = qf; teamOfferOpen = false; } }
   if (isAdmin() && lead && current === lead && screen === 'chat') {
     if (teamSetup.offer === 'pending') html += teamSetupOfferHtml();
     else if (typeof searchCardHtml === 'function') html += searchCardHtml();   // ONE card in the slot: the team offer first, else the web search card
@@ -3755,6 +3849,7 @@ document.addEventListener('visibilitychange', activeJobsSync);
 
 function renderAgents() {
   if (typeof simpleSidePaint === 'function') simpleSidePaint();   // Simple, wide screen: the sidebar's agent list follows
+  if (typeof refusalsPaint === 'function') refusalsPaint();   // the chat header's red "!" follows the latest refusalsRemoved (every list load draws the list)
   const list = $('agents-list');
   // While a finger is on the list (switch on), no redraw from any source (status events, the linger ticker): it would
   // replace the touched row before its click. The redraw happens after release (activeRelease).
@@ -3831,9 +3926,19 @@ function updateDots() {
 
 // ── Navigation ───────────────────────────────────────────────────────────────
 
+// Simple: a run line or the working line opens Tasks AT one task: the hand-off id waits here until show('tasks') hands it to TasksView.
+let tasksFocusNext = null;
+function openTasksAt(id) {
+  tasksFocusNext = typeof id === 'string' && id ? id : null;   // no id: Tasks opens as today
+  navigate('tasks');
+  tasksFocusNext = null;
+}
 function show(name) {
-  if (name !== 'chat' && typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp();   // leaving the chat view ends a hands-free call
+  if (name !== 'chat' && typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp('chat.left');   // leaving the chat view ends a hands-free call
+  const tasksWasOpen = screen === 'tasks';
+  const tasksFocus = name === 'tasks' ? tasksFocusNext : null;
   screen = name;
+  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.classList.toggle('on-tasks', name === 'tasks');   // Simple: the 'Talking to' pill is hidden while the Tasks screen shows (CSS)
   if (typeof voiceHintSync === 'function') voiceHintSync();
   for (const s of ['agents', 'chat', 'activity', 'tasks']) {
     $(`screen-${s}`).classList.toggle('active', s === name);
@@ -3842,7 +3947,7 @@ function show(name) {
   $('menu').classList.remove('open');
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
-  if (typeof TasksView !== 'undefined') { if (name === 'tasks') TasksView.open($('tasks-body'), { phone: true, heading: false, viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner') }); else TasksView.close(); }   // Tasks: live only while its screen shows
+  if (typeof TasksView !== 'undefined') { if (name === 'tasks') { TasksView.open($('tasks-body'), { phone: true, heading: false, ...(tasksFocus ? { focus: tasksFocus } : {}), viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner'), openChat: (agent) => { if (agent && agentByName(agent)) navigate('chat', agent); }, restart: () => confirmRestart(), isAdmin: () => !!hubMe && isAdmin() }); if (tasksFocus && tasksWasOpen && typeof TasksView.focus === 'function') TasksView.focus(tasksFocus); } else TasksView.close(); }   // Tasks: live only while its screen shows; "Answer →" and "Open chat" open that agent's chat
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
 }
@@ -4062,11 +4167,17 @@ function chatViewHistoryUrl(agent, opts) {
   const o = opts || {};
   const q = [`view=${o.view === 'all' ? 'all' : 'main'}`, `limit=${Math.max(1, Math.min(200, Number(o.limit) || CHAT_VIEW_PAGE))}`];
   if (o.before != null && o.before !== '') q.push(`before=${encodeURIComponent(String(o.before))}`);
+  if (o.simple === true) q.push('simple=1');   // Simple mode: a line with no origin.kind and no `by` is never a hub turn (the server's filter)
   return `/api/history/${encodeURIComponent(agent)}?${q.join('&')}`;
 }
 function chatViewIsHubOrigin(origin) {
   const k = origin && typeof origin === 'object' ? origin.kind : '';
   return !!k && typeof k === 'string' && k !== 'user' && k !== 'comms';
+}
+// A hub turn that answers the person (the hub's mark on the delivery of their messages held during a restart): the main view
+// shows its reply and their interjections, not its prompt.
+function chatViewAnswersPerson(origin) {
+  return !!(origin && typeof origin === 'object' && origin.answersPerson === true);
 }
 function chatViewBusyText(origin, activity, nameOf) {
   const o = origin && typeof origin === 'object' ? origin : null;
@@ -4244,16 +4355,35 @@ function chatViewRunKindOf(origin) {
   const k = raw === 'hand_off_report' ? 'hand_off' : raw === 'job_report' ? 'job_notice' : raw;   // counted as the server counts them
   const kind = CHAT_VIEW_RUN_WORDS[k] && k !== 'other' ? k : 'other';
   const from = kind === 'consultation' || kind === 'hand_off' ? (origin.from && typeof origin.from === 'string' ? origin.from : null) : null;
-  return { kind, from };
+  const out = { kind, from };
+  // the task's title and hand-off id, by the server's own rules (lib/chat-history.js runKindOf), so a live run reads as a reloaded one
+  let title = '';
+  if (raw === 'hand_off' && typeof origin.label === 'string' && /^Hand-off from [^:\n]*:/.test(origin.label)) title = origin.label.replace(/^Hand-off from [^:\n]*:\s*/, '');
+  else if (kind === 'schedule' && typeof origin.from === 'string' && origin.by !== 'TASKS.md') title = origin.from;
+  title = title.replace(/\s+/g, ' ').trim();
+  if (title.length > 80) title = title.slice(0, 79).trimEnd() + '…';
+  if (title) out.title = title;
+  const ho = kind !== 'other' && origin && typeof origin === 'object' ? origin.handOff || origin.handOffId || origin.handOffReport : null;
+  if (typeof ho === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(ho)) out.handOff = ho;
+  if (kind === 'schedule' && origin && typeof origin.taskId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(origin.taskId)) out.taskId = origin.taskId;   // a scheduled task's own id
+  return out;
 }
-// Count one more turn (kind, from) into a run, widening its time range; returns the run.
-function chatViewRunAdd(run, kind, from, ts, turn) {
+// Count one more turn (kind, from) into a run, widening its time range; returns the run. more: { title, handOff, taskId } from chatViewRunKindOf.
+function chatViewRunAdd(run, kind, from, ts, turn, more) {
   const k = CHAT_VIEW_RUN_WORDS[kind] ? kind : 'other';
   const f = from || null;
   if (!Array.isArray(run.kinds)) run.kinds = [];
   if (turn && !(Number(run.turns) > 0) && !run.turn) run.turn = String(turn);   // the run is named by its FIRST turn
   const hit = run.kinds.find((x) => x.kind === k && (x.from || null) === f);
-  if (hit) hit.n += 1; else run.kinds.push({ kind: k, from: f, n: 1 });
+  const grp = hit || { kind: k, from: f, n: 0 };
+  if (!hit) run.kinds.push(grp);
+  grp.n += 1;
+  const m = more && typeof more === 'object' ? more : {};
+  if (typeof m.title === 'string' && m.title) { if (!grp.titles) grp.titles = []; if (grp.titles.length < 3 && !grp.titles.includes(m.title)) grp.titles.push(m.title); }
+  if (typeof m.handOff === 'string' && m.handOff) { if (!grp.handOffs) grp.handOffs = []; if (grp.handOffs.length < 3 && !grp.handOffs.includes(m.handOff)) grp.handOffs.push(m.handOff); }
+  if (typeof m.taskId === 'string' && m.taskId) { if (!grp.taskIds) grp.taskIds = []; if (grp.taskIds.length < 3 && !grp.taskIds.includes(m.taskId)) grp.taskIds.push(m.taskId); }
+  const tk = typeof m.handOff === 'string' && m.handOff ? m.handOff : typeof m.taskId === 'string' && m.taskId ? `s:${m.taskId}` : typeof m.title === 'string' && m.title ? `t:${m.title}` : '';   // the task's key: its hand-off id, else its scheduled task's id, else its title
+  if (tk) { if (!grp.keys) grp.keys = []; if (grp.keys.length < 100 && !grp.keys.includes(tk)) grp.keys.push(tk); }
   run.turns = (Number(run.turns) || 0) + 1;
   if (ts && (!run.ts || Date.parse(ts) < Date.parse(run.ts))) run.ts = ts;
   if (ts && (!run.last_ts || Date.parse(ts) > Date.parse(run.last_ts))) run.last_ts = ts;
@@ -4291,6 +4421,84 @@ function chatViewRunText(run, timeFmt) {
   const p = chatViewRunParts(run, timeFmt);
   return p.when ? `${p.kinds} \u00b7 ${p.when}` : p.kinds;
 }
+// Simple mode's words that NAME the task. The busy line: 'Working on “Weekly household plan” for Beacon' (from known), 'Working on
+// “Weekly household plan”' (no sender); null when the origin carries no title (the caller then uses chatViewBusyText). A hand-off's
+// label is "Hand-off from <caller>: <topic>" (the topic is the title); a hub-internal turn (kind 'task') and a hand-off report name no task here.
+function chatViewTaskTitle(origin) {
+  const o = origin && typeof origin === 'object' ? origin : null;
+  if (!o) return '';
+  const k = typeof o.kind === 'string' ? o.kind : '';
+  if (k === 'task' || k === 'hand_off_report') return '';
+  let label = typeof o.label === 'string' ? o.label : '';
+  if (k === 'hand_off') {
+    if (/^Hand-off \S+:/.test(label) && !/^Hand-off from /.test(label)) return '';   // "Hand-off done: <topic>": a report, not the work
+    label = label.replace(/^Hand-off from [^:\n]*:\s*/, '');
+  }
+  if (!label && k === 'schedule' && typeof o.from === 'string' && o.by !== 'TASKS.md') label = o.from;   // a scheduled task's label is its `from` (a TASKS.md run's `from` is only an id)
+  label = label.replace(/\s+/g, ' ').trim();
+  if (label.length > 80) label = label.slice(0, 79).trimEnd() + '…';
+  return label;
+}
+function chatViewTaskBusyText(origin, nameOf) {
+  const o = origin && typeof origin === 'object' ? origin : null;
+  if (!o) return null;
+  const k = typeof o.kind === 'string' ? o.kind : '';
+  const label = chatViewTaskTitle(o);
+  if (!label) return null;
+  const from = k !== 'schedule' && typeof o.from === 'string' && o.from ? o.from : '';
+  let name = from;
+  if (from) { try { const d = typeof nameOf === 'function' ? nameOf(from) : ''; if (d && typeof d === 'string') name = d; } catch (e) { /* the plain name */ } }
+  return `Working on “${label}”${name ? ` for ${name}` : ''}`;
+}
+// A hidden_run's Simple line: '“Weekly household plan” for Beacon · 11:58–11:59 AM'; two tasks '“A” and “B”'; more '“A”, “B” and 2 more';
+// a run of only background updates 'Background work'; null when the run has nothing. The kind 'other' (updates) is never named.
+function chatViewTaskRunText(run, nameOf, timeText) {
+  const kinds = (run && Array.isArray(run.kinds) ? run.kinds : []).filter((x) => x && x.n > 0);
+  if (!kinds.length) return null;
+  const who = (n) => {
+    if (!n) return '';
+    try { const d = typeof nameOf === 'function' ? nameOf(String(n)) : ''; if (d && typeof d === 'string') return d; } catch (e) { /* the plain name */ }
+    return String(n);
+  };
+  const titled = [], counts = [];
+  let other = false;
+  for (const x of kinds) {
+    if (x.kind === 'other' || !CHAT_VIEW_RUN_WORDS[x.kind]) { other = true; continue; }
+    const ts = (Array.isArray(x.titles) ? x.titles : []).filter((t) => typeof t === 'string' && t);
+    if (ts.length) { for (const t of ts) if (!titled.some((y) => y.t === t)) titled.push({ t, from: x.from || null, g: x }); continue; }
+    const w = CHAT_VIEW_RUN_WORDS[x.kind];
+    const nm = w[2] && x.from ? ` from ${who(x.from)}` : '';
+    counts.push(`${x.n} ${x.n === 1 ? w[0] : w[1]}${nm}`);
+  }
+  const q = (t) => `“${t}”`;
+  const parts = [];
+  // named tasks: each titled group counts its distinct task keys (the older entry with no keys: its titles), so 4 hand-offs
+  // with 3 kept titles read '“A”, “B” and 2 more' and a title repeated by two hand-offs is still two tasks
+  const named = Math.max(titled.length, kinds.reduce((s, x) => s + (x.kind !== 'other' && CHAT_VIEW_RUN_WORDS[x.kind] && Array.isArray(x.titles) && x.titles.some((t) => typeof t === 'string' && t) ? ((Array.isArray(x.keys) && x.keys.length) || x.titles.length) : 0), 0));
+  const groups = new Set(titled.map((y) => y.g)).size;
+  if (named === 1) parts.push(`${q(titled[0].t)}${groups === 1 && titled[0].from ? ` for ${who(titled[0].from)}` : ''}`);
+  else if (named === 2 && titled.length === 2) parts.push(`${q(titled[0].t)} and ${q(titled[1].t)}`);
+  else if (titled.length >= 2) parts.push(`${q(titled[0].t)}, ${q(titled[1].t)} and ${named - 2} more`);
+  else if (titled.length === 1) parts.push(`${q(titled[0].t)} and ${named - 1} more`);
+  parts.push(...counts);
+  const what = parts.length ? parts.join(', ') : other ? 'Background work' : '';
+  if (!what) return null;
+  const when = typeof timeText === 'string' ? timeText : '';
+  return when ? `${what} · ${when}` : what;
+}
+// The first hand-off id a run carries, else the first scheduled task's id (to open Tasks at that task), or null.
+function chatViewRunTarget(run) {
+  const kinds = run && Array.isArray(run.kinds) ? run.kinds : [];
+  for (const x of kinds) {
+    const h = x && Array.isArray(x.handOffs) ? x.handOffs.find((v) => typeof v === 'string' && v) : null;
+    if (h) return h;
+  }
+  for (const x of kinds) {
+    const s = x && Array.isArray(x.taskIds) ? x.taskIds.find((v) => typeof v === 'string' && v) : null;
+    if (s) return s;
+  }
+  return null;
+}
 // The list with adjacent hidden_run entries merged into one (turns and kinds added, widest time range).
 function chatViewMergeRuns(history) {
   const out = [];
@@ -4299,8 +4507,12 @@ function chatViewMergeRuns(history) {
     if (e && e.role === 'hidden_run' && last && last.role === 'hidden_run') {
       const m = { ...last, kinds: last.kinds.map((x) => ({ ...x })), turns: (Number(last.turns) || 0) + (Number(e.turns) || 0) };
       for (const x of e.kinds || []) {
-        const hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
-        if (hit) hit.n += x.n; else m.kinds.push({ kind: x.kind, from: x.from || null, n: x.n });
+        let hit = m.kinds.find((y) => y.kind === x.kind && (y.from || null) === (x.from || null));
+        if (hit) hit.n += x.n; else { hit = { kind: x.kind, from: x.from || null, n: x.n }; m.kinds.push(hit); }
+        for (const f of ['titles', 'handOffs', 'taskIds', 'keys']) {   // the task names, hand-off ids and scheduled task ids ride along (at most 3 each), the distinct task keys (at most 100)
+          if (!Array.isArray(x[f]) || !x[f].length) continue;
+          hit[f] = [...new Set([...(hit[f] || []), ...x[f]])].slice(0, f === 'keys' ? 100 : 3);
+        }
       }
       if (Date.parse(e.ts) < Date.parse(m.ts)) { m.ts = e.ts; m.rank = e.rank || 0; if (e.turn) m.turn = e.turn; else delete m.turn; }
       if (Date.parse(e.last_ts) > Date.parse(m.last_ts)) m.last_ts = e.last_ts;
@@ -4318,10 +4530,11 @@ function chatViewMergeRuns(history) {
 // Fetch one run's turns: GET /api/history/<agent>?view=run&from=<ts>&to=<last_ts>&turn=<id> (the run is named by the turn id of
 // its first prompt); a run without one (an old entry) sends rank: how many hub-started prompts saved at exactly ts come before it.
 const CHAT_VIEW_TURN_RE = /^[A-Za-z0-9_-]{1,100}$/;
-function chatViewRunUrl(agent, run) {
+function chatViewRunUrl(agent, run, opts) {
   const turn = run && typeof run.turn === 'string' && CHAT_VIEW_TURN_RE.test(run.turn) ? run.turn : '';
   const rank = !turn && run ? Math.floor(Number(run.rank)) || 0 : 0;
-  return `/api/history/${encodeURIComponent(agent)}?view=run&from=${encodeURIComponent(String(run && run.ts))}&to=${encodeURIComponent(String((run && run.last_ts) || (run && run.ts)))}${turn ? `&turn=${turn}` : rank > 0 ? `&rank=${rank}` : ''}`;
+  const simple = opts && opts.simple === true ? '&simple=1' : '';   // Simple mode (like chatViewHistoryUrl): a line with no origin.kind and no `by` is never a hub turn
+  return `/api/history/${encodeURIComponent(agent)}?view=run&from=${encodeURIComponent(String(run && run.ts))}&to=${encodeURIComponent(String((run && run.last_ts) || (run && run.ts)))}${turn ? `&turn=${turn}` : rank > 0 ? `&rank=${rank}` : ''}${simple}`;
 }
 // A run's key for the page's open state and fetched turns: its turn id, else its first time and rank (two runs can start in the same ms).
 function chatViewRunKey(run) {
@@ -4362,6 +4575,8 @@ function autoIsTidyText(text) {
 }
 function autoInfoOf(entry) {
   if (!entry || entry.role !== 'user' || entry.ask === true || entry.interjection) return null;
+  // a line the person typed (the hub marks it by: 'person') is never a hub turn, whatever its first words
+  if (entry.by === 'person') return null;
   const o = entry.origin;
   if (o && typeof o === 'object' && o.kind) {
     const kind = autoKindOfOrigin(o);
@@ -4428,12 +4643,23 @@ function autoInfoOf(entry) {
 }
 function autoFirstLine(text, max = 140) {
   if (typeof text !== 'string') return '';
+  text = text.replace(/^\s+/, '').replace(/^_Still working: picked up again after [\d,]+ steps\._\s*/, '');   // a continued piece's quiet first line is not the summary
   for (const raw of text.split(/\r?\n/)) {
     let s = raw.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)+/, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
     if (!s || /^[-*_=\s]*$/.test(s)) continue;
     return s.length > max ? s.slice(0, Math.max(0, max - 1)).trimEnd() + '…' : s;
   }
   return '';
+}
+// In Simple mode (opts.simple, passed by the page) an entry with no origin.kind and no `by` (a line saved before the hub marked a person's
+// typed lines) is never a hub turn, whatever its first words; a tiger-team line (tiger_team === true) is never ambiguous. Advanced keeps
+// the text-prefix fallback of autoInfoOf. A line the hub or a program wrote (by: 'program') with no origin and words no hub prefix
+// matches is still a hub turn in Simple (a generic notice), never the person's.
+function autoPageInfoOf(entry, { simple = false } = {}) {
+  if (simple && entry && entry.role === 'user' && !(entry.origin && entry.origin.kind) && entry.by == null && entry.tiger_team !== true && !entry.interjection) return null;
+  const info = autoInfoOf(entry);
+  if (!info && simple && entry && entry.role === 'user' && entry.by === 'program' && !(entry.origin && entry.origin.kind) && !entry.interjection && entry.ask !== true) return { kind: 'notice', from: null, label: 'Message from a program' };
+  return info;
 }
 function autoCardKind(kind) {
   return kind === 'consultation' ? 'consult' : kind === 'schedule' ? 'schedule' : 'notice';
@@ -4481,10 +4707,10 @@ function autoCardLine(history, indexes, kindsInfoLabel) {
 // ONE quiet line, "✓ Memory tidied" ("…, fresh session started" when the resume prompt follows), as the live banner reads at its end.
 // null while the run is still going (no reply yet, or a reply in progress): the live banner covers that.
 // → { indexes, held (indexes of held outside messages saved inside the run), end (the index after the run), reset, text }
-function autoTidyRun(history, i) {
+function autoTidyRun(history, i, { simple = false } = {}) {
   const n = Array.isArray(history) ? history.length : 0;
   const first = history && history[i];
-  const fi = first ? autoInfoOf(first) : null;
+  const fi = first ? autoPageInfoOf(first, { simple }) : null;
   if (!fi || fi.tidy !== true) return null;
   const indexes = [i], held = [];
   let j = i + 1, replied = false, running = false;
@@ -4495,7 +4721,7 @@ function autoTidyRun(history, i) {
     // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
     if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
     if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
-    if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoInfoOf(x); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
+    if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
     break;
   }
   if (running || !replied) return null;
@@ -4503,17 +4729,17 @@ function autoTidyRun(history, i) {
   const reset = !!next && next.role === 'user' && typeof next.content === 'string' && next.content.trimStart().startsWith('[Resumed after compression, from the hub]');
   return { indexes, held, end: j, reset, text: reset ? '✓ Memory tidied, fresh session started' : '✓ Memory tidied' };
 }
-function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {}) {
+function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN, simple = false } = {}) {
   const items = [];
   const n = Array.isArray(history) ? history.length : 0;
   let i = Math.max(0, from | 0);
   while (i < n) {
     const e = history[i];
     if (!e || e.inProgress) { i++; continue; }
-    const info = autoInfoOf(e);
+    const info = autoPageInfoOf(e, { simple });
     if (!info) { items.push({ type: 'entry', index: i }); i++; continue; }
     if (info.tidy === true) {
-      const t = autoTidyRun(history, i);
+      const t = autoTidyRun(history, i, { simple });
       if (t) { items.push({ type: 'tidy', indexes: t.indexes, text: t.text, reset: t.reset, ts: e.ts }); for (const h of t.held) items.push({ type: 'entry', index: h }); i = t.end; continue; }
     }
     let last = info, lastWork = autoWorkOf(e), firstTs = e.ts, hasAsst = false;
@@ -4526,7 +4752,7 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN } = {})
       if (x.ask === true || x.interjection) break;
       if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
       if (x.role !== 'user' || hasAsst) break;
-      const xi = autoInfoOf(x);
+      const xi = autoPageInfoOf(x, { simple });
       if (!xi || autoOwnOrigin(e.origin) || autoOwnOrigin(x.origin)) break;
       last = xi; lastWork = autoWorkOf(x); indexes.push(j);
     }
@@ -4562,7 +4788,7 @@ const VOICE_NOTE_DETAILS_CALL = ' The details are in the chat; just say if you\'
 const VOICE_NOTE_LIST = ' I\'ve put the full list in the chat; just say if you\'d like to hear it.';
 const VOICE_NOTE_TABLE = ' I\'ve put the table in the chat; just say if you\'d like to hear it.';
 const VOICE_NOTE_CODE = ' I\'ve put the code in the chat; just say if you\'d like me to walk you through it.';
-const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80];   // 'Read short extra parts aloud': Off / up to 20 / 40 / 80 words (pref detailsReadWords, default 40; 0 = never read the rest)
+const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80, 300];   // 'Read short extra parts aloud': Off / up to 20 / 40 / 80 words / All plain speech (300: a plain-prose rest up to 300 words; pref detailsReadWords, default 40; 0 = never read the rest)
 const VOICE_HUB_CUES = ['off', 'chime', 'cue'];   // 'When something comes in during a call': Off / Chime / Short cue (pref hubCue, default 'cue')
 const VOICE_BACKGROUND_CUES = ['off', 'show', 'say'];   // 'While I finish something in the background': Off / Show it / Say it (pref backgroundCue, default 'say')
 const VOICE_ABBREVIATIONS = new Set(['e.g', 'i.e', 'mr', 'mrs', 'ms', 'dr', 'st', 'prof', 'jr', 'sr', 'vs']);
@@ -4579,6 +4805,8 @@ function voiceCleanSpeed(v) {
 function voiceSpeedLabel(v) { return voiceCleanSpeed(v).toFixed(2) + 'x'; }
 // Agent-level voice defaults: an admin sets them on an agent; a device follows them for every key the person has not set there.
 const VOICE_AGENT_DEFAULT_KEYS = ['endPause', 'continueWait', 'interruptSensitivity', 'voiceSpeed'];
+// Keys a person can choose on this device (marked in prefs.chosen): the agent-default keys, and the install-default one.
+const VOICE_CHOSEN_KEYS = VOICE_AGENT_DEFAULT_KEYS.concat(['detailsReadWords']);
 const VOICE_PRESETS = { patient: { endPause: 4000, continueWait: 8000, interruptSensitivity: 30, voiceSpeed: 0.9 } };
 function voiceCleanAgentDefaults(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -4598,17 +4826,27 @@ function voiceCleanAgentDefaults(raw) {
 function voiceMarkChosen(prefs, keys) {
   const p = Object.assign({}, prefs);
   const have = Array.isArray(p.chosen) ? p.chosen : [];
-  p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
+  p.chosen = VOICE_CHOSEN_KEYS.filter(k => have.includes(k) || (Array.isArray(keys) && keys.includes(k)));
   return p;
 }
 // The prefs a call with this agent uses: the agent's default for each key the person has not set on this device.
-function voiceEffectivePrefs(prefs, agentDefaults) {
+// The install's defaults (GET /api/voice/status): 'Read short extra parts aloud' is 300 (All plain speech) when the server says so, else 40.
+function voiceInstallDefaults(status) { return { detailsReadWords: status && status.callDetailsDefault === 300 ? 300 : 40 }; }
+// Has the person chosen 'Read short extra parts aloud' on this device? Marked chosen, or a valid stored value other than 40
+// (prefs saved before the mark existed store 40 for everyone, so an unmarked 40 follows the install default).
+function voiceDetailsChosen(prefs) {
+  const p = prefs || {};
+  if (Array.isArray(p.chosen) && p.chosen.includes('detailsReadWords')) return true;
+  return VOICE_DETAILS_READ_WORDS.includes(p.detailsReadWords) && p.detailsReadWords !== 40;
+}
+function voiceEffectivePrefs(prefs, agentDefaults, installDefaults) {
   const p = Object.assign({}, prefs);
   const d = voiceCleanAgentDefaults(agentDefaults);
   const chosen = Array.isArray(p.chosen) ? p.chosen : [];
   for (const k of VOICE_AGENT_DEFAULT_KEYS) {
     if (d[k] !== undefined && !chosen.includes(k) && p[k] === VOICE_DEFAULT_PREFS[k]) p[k] = d[k];
   }
+  if (installDefaults && !voiceDetailsChosen(p) && VOICE_DETAILS_READ_WORDS.includes(installDefaults.detailsReadWords)) p.detailsReadWords = installDefaults.detailsReadWords;
   return p;
 }
 // Android (Chrome's call routing applies): the user-agent data platform, else the user agent. False on errors.
@@ -4838,6 +5076,9 @@ function voiceCleanPrefs(raw) {
   if (typeof raw.voiceSpeed === 'number' && Number.isFinite(raw.voiceSpeed)) p.voiceSpeed = voiceCleanSpeed(raw.voiceSpeed);
   if (VOICE_CONTINUE_WAITS.includes(raw.continueWait)) p.continueWait = raw.continueWait;
   if (voiceEchoHoldOk(raw.echoHold)) p.echoHold = raw.echoHold;
+  // callLeadIn: ms of silence put at the start of every call line on iPhone / iPad (0 = off); callHoldSecs: how long a call waits while the app is in the background.
+  if (typeof raw.callLeadIn === 'number' && Number.isFinite(raw.callLeadIn)) p.callLeadIn = Math.round(Math.max(0, Math.min(1000, raw.callLeadIn)));
+  if ([30, 60, 120, 300].includes(raw.callHoldSecs)) p.callHoldSecs = raw.callHoldSecs;
   if (VOICE_DETAILS_READ_WORDS.includes(raw.detailsReadWords)) p.detailsReadWords = raw.detailsReadWords;
   if (VOICE_HUB_CUES.includes(raw.hubCue)) p.hubCue = raw.hubCue;
   if (VOICE_BACKGROUND_CUES.includes(raw.backgroundCue)) p.backgroundCue = raw.backgroundCue;
@@ -4864,7 +5105,7 @@ function voiceCleanPrefs(raw) {
     p.micDevice = { id: raw.micDevice.id, label: typeof raw.micDevice.label === 'string' ? raw.micDevice.label.slice(0, 120) : '' };
   }
   // chosen: the agent-default keys the person set on this device (the key exists only when the raw prefs carried an array)
-  if (Array.isArray(raw.chosen)) p.chosen = VOICE_AGENT_DEFAULT_KEYS.filter(k => raw.chosen.includes(k));
+  if (Array.isArray(raw.chosen)) p.chosen = VOICE_CHOSEN_KEYS.filter(k => raw.chosen.includes(k));
   // set: the device-default keys (loudness, echoHold) the person set (the key exists only when the raw prefs carried an array)
   if (Array.isArray(raw.set)) p.set = VOICE_DEVICE_DEFAULT_KEYS.filter(k => raw.set.includes(k));
   return p;
@@ -5441,6 +5682,46 @@ function voicePressButton(el, getCall, opts) {
 // Hands-free call controller: shared with lib/ui-voice-call.js, kept in step by test/ui-voice-call.test.js.
 // ── voice call (begin) ──
 const VOICE_ECHO_HOLD_MS = 600, VOICE_CALL_LEAD_IN_MS = 300, VOICE_KEEPALIVE_DB = -70;
+// Silence at the start of one line's own WAV (iPhone / iPad: the output route wakes inside the line, not on its first word). bytes: a Uint8Array of a PCM WAV; -> a new
+// Uint8Array with ms of zero samples after the header (the fmt chunk's channels, bits and rate decide how many; the data chunk is found by walking the chunks; the RIFF and
+// data sizes are fixed). Anything not understood (not RIFF/WAVE, not PCM format 1, no data chunk, odd sizes) is returned unchanged, and so is ms <= 0.
+function voiceWavPadStart(bytes, ms) {
+  try {
+    if (!bytes || typeof bytes.length !== 'number' || bytes.length < 12) return bytes;
+    const n = Math.round(Number(ms));
+    if (!Number.isFinite(n) || n <= 0 || n > 10000) return bytes;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+    if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return bytes;
+    let fmt = null, dataAt = -1, dataLen = 0, o = 12;
+    while (o + 8 <= bytes.length) {
+      const id = tag(o), len = dv.getUint32(o + 4, true);
+      if (id === 'fmt ') {
+        if (len < 16 || o + 8 + 16 > bytes.length) return bytes;
+        fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), align: dv.getUint16(o + 20, true), bits: dv.getUint16(o + 22, true) };
+      } else if (id === 'data') {
+        if (len > bytes.length - (o + 8)) return bytes;   // a size that runs past the end (a streamed file): not understood
+        dataAt = o; dataLen = len;
+        break;
+      }
+      o += 8 + len + (len & 1);   // chunks are padded to an even size
+    }
+    if (!fmt || dataAt < 0 || fmt.format !== 1 || !fmt.channels || !fmt.rate || fmt.bits < 8 || fmt.bits % 8 !== 0) return bytes;
+    if (fmt.align !== fmt.channels * (fmt.bits / 8)) return bytes;
+    const frames = Math.round(n * fmt.rate / 1000), add = frames * fmt.align;
+    if (!add || dataLen % fmt.align !== 0) return bytes;
+    const out = new Uint8Array(bytes.length + add);
+    const head = dataAt + 8;
+    out.set(bytes.subarray(0, head), 0);
+    // 8-bit PCM is unsigned: its silence is 128, not 0
+    if (fmt.bits === 8) out.fill(128, head, head + add);
+    out.set(bytes.subarray(head), head + add);
+    const ov = new DataView(out.buffer);
+    ov.setUint32(4, dv.getUint32(4, true) + add, true);
+    ov.setUint32(dataAt + 4, dv.getUint32(dataAt + 4, true) + add, true);
+    return out;
+  } catch { return bytes; }
+}
 const VOICE_MIC_LOST_LINE = 'I lost the microphone. Tap the button to try it again.';
 // The frame watchdog: while the person is speaking, the detector sends a frame every 32 ms. No frame for VOICE_FRAME_GAP_MS means the audio no longer reaches it
 // (iOS interrupted it); one piece longer than VOICE_PIECE_MAX_MS is cut and sent. The check runs every VOICE_WATCHDOG_TICK_MS.
@@ -5583,6 +5864,8 @@ function voiceVadThresholds(interruptSensitivity, playing) {
 }
 // On a call only the spoken lead of a reply is read aloud: at most this many sentences.
 const VOICE_LEAD_MAX_SENTENCES = 3;
+// The 'All plain speech' choice of 'Read short extra parts aloud' (detailsReadWords 300) and the length below which any speakable rest is read as at 40 words.
+const VOICE_CALL_PROSE_WORDS = 300, VOICE_CALL_SHORT_WORDS = 40;
 // A 'detail' line ends the spoken lead: a table row starting with |, a code fence, a heading, a list item, a rule, or a bold label
 // (bold text ending in a colon: **Details:** or **Details**:). A bold sentence (**Yes, it finished.**) is an answer and is read.
 const VOICE_DETAIL_LINE_RE = /^[ \t]*(?:\||```|~~~|#{1,6}[ \t]|[-*+•◦▪‣][ \t]|\d+[.)][ \t]|([-*_])(?:[ \t]*\1){2,}[ \t]*$|(\*\*|__)[^*_\n]+(?::\2|\2[ \t]*:)[ \t]*$)/;
@@ -5653,7 +5936,13 @@ function voiceRestAnalysis(rest, extra, readWords, openTail, extraRaw) {
   const spoken = voiceSpeechText(rest);
   const sentences = extra.concat(voiceSentences(spoken).filter(Boolean));
   const words = extra.concat(spoken).join(' ').split(/\s+/).filter(Boolean).length;
-  return { substantial: hasCode || hasTable || raw >= 1 || words > readWords, kind, sentences };
+  // readWords VOICE_CALL_PROSE_WORDS ('All plain speech'): a rest of up to VOICE_CALL_SHORT_WORDS is judged as at 40 words; a longer one is read only when it is plain
+  // prose (no list, heading, table, code, raw link or path) of at most VOICE_CALL_PROSE_WORDS words.
+  const heading = lines.some((l, i) => !code[i] && /^[ \t]{0,3}#{1,6}[ \t]/.test(l));
+  const tooLong = readWords === VOICE_CALL_PROSE_WORDS
+    ? words > VOICE_CALL_SHORT_WORDS && (kind !== '' || heading || items > 0 || words > VOICE_CALL_PROSE_WORDS)
+    : words > readWords;
+  return { substantial: hasCode || hasTable || raw >= 1 || tooLong, kind, sentences };
 }
 // voiceReplySentences(markdown, done, readWords = 40) -> { sentences, note }. While the reply streams only the spoken lead counts (at most
 // VOICE_LEAD_MAX_SENTENCES sentences); anything left out is held. At done what the lead left out is judged: short (at most readWords spoken
@@ -5756,6 +6045,75 @@ function voiceReadFullGate(state, ev) {
     default: return { state: cur, action: 'ignore' };
   }
 }
+// The call log ("Copy call details"): a ring of the last events of ONE call, timings and states only. add(kind, fields) keeps a kind only when it is a short
+// token and a field only when its value is a finite number, a boolean or a short token string (states, reasons, rule names, engine names, codes); any other string
+// (a sentence, a space, over 40 characters, an address) becomes "(text removed)", nested values are dropped, at most 12 fields. So no words of a call can get in,
+// whatever a caller passes. text(meta) is what the person copies: the sentence below, the device lines, then one line per event "+12.3s kind key=value".
+const VOICE_LOG_KIND_RE = /^[a-z][a-z0-9_.-]{0,39}$/, VOICE_LOG_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,29}$/, VOICE_LOG_TOKEN_RE = /^[A-Za-z0-9_.:-]{1,40}$/;   // no slash: no caller needs one, and a path never fits
+const VOICE_LOG_FIRST_LINE = 'My Maestro call details. Timings and states only: no recording, no words of the call, no keys.';
+const VOICE_LOG_SECOND_LINE = 'It also includes the type of browser and the web address of this Maestro.';
+const VOICE_LOG_REMOVED = '(text removed)';
+// The device lines are cleaned inside text() too (only the browser's own userAgent is printed as it is): an engine or model name, the release number and the
+// commit are short tokens (letters, digits, . _ : -; no slash, backslash or space inside one, at most 40 characters), anything else "(text removed)"; a value with
+// a slash or backslash anywhere (a file path) is removed whole, never in parts; the origin is a scheme, a host and a port only.
+const VOICE_LOG_META_RE = /^[A-Za-z0-9_.:-]{1,40}$/, VOICE_LOG_VERSION_RE = /^v?[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}(?:-[A-Za-z0-9.]{1,20})?$/, VOICE_LOG_COMMIT_RE = /^[0-9a-f]{4,40}$/i;
+const VOICE_LOG_ORIGIN_RE = /^https?:\/\/(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$/;
+// The reasons the microphone reports (voiceCreateVad: openOnce / reopen); any other value is logged as "other", so a device label can never get in.
+const VOICE_MIC_REASONS = ['ended', 'devicechange', 'bluetooth', 'manual', 'choose'];
+function voiceMicReason(r) { return typeof r === 'string' && VOICE_MIC_REASONS.includes(r) ? r : 'other'; }
+function voiceCallLogCreate(o) {
+  const opts = o && typeof o === 'object' ? o : {};
+  const clock = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const maxN = Number(opts.max);
+  const max = Number.isFinite(maxN) && maxN >= 1 ? Math.floor(maxN) : 400;
+  const stamp = () => { try { const n = Number(clock()); return Number.isFinite(n) ? n : 0; } catch { return 0; } };
+  const t0 = stamp();
+  let events = [], dropped = 0;
+  const clean = (v) => {
+    if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null;
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'string') return VOICE_LOG_TOKEN_RE.test(v) && !v.includes('://') ? v : VOICE_LOG_REMOVED;
+    return null;   // nested objects, arrays, functions, null, undefined: dropped
+  };
+  function add(kind, fields) {
+    if (typeof kind !== 'string' || !VOICE_LOG_KIND_RE.test(kind)) return false;
+    const kept = [];
+    try {
+      if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+        for (const k of Object.keys(fields)) {
+          if (kept.length >= 12) break;
+          if (!VOICE_LOG_KEY_RE.test(k)) continue;
+          let v; try { v = fields[k]; } catch { continue; }
+          const c = clean(v);
+          if (c !== null) kept.push([k, c]);
+        }
+      }
+    } catch { /* a hostile object: its fields are dropped */ }
+    const sec = Math.max(0, Math.round((stamp() - t0) / 100) / 10);
+    events.push({ t: sec, kind, fields: kept });
+    if (events.length > max) { const over = events.length - max; events = events.slice(over); dropped += over; }
+    return true;
+  }
+  const oneLine = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, n);
+  function text(meta) {
+    const m = meta && typeof meta === 'object' ? meta : {};
+    const lines = [VOICE_LOG_FIRST_LINE, VOICE_LOG_SECOND_LINE];
+    lines.push('device: ' + (oneLine(m.userAgent, 200) || 'unknown'));
+    lines.push('mode: ' + (m.standalone ? 'home-screen app' : 'browser tab'));
+    const has = (v) => v != null && String(v).trim() !== '';
+    const only = (v, re) => { const x = String(v).trim(); return re.test(x) && !x.includes('://') ? x : VOICE_LOG_REMOVED; };
+    const names = (v) => { const x = String(v).trim(); return /[\\/]/.test(x) || x.includes('://') ? VOICE_LOG_REMOVED : x.split(/\s+/).map(p => only(p, VOICE_LOG_META_RE)).join(' '); };   // a path: removed whole
+    const commit = has(m.commit) ? only(m.commit, VOICE_LOG_COMMIT_RE) : '';
+    lines.push('app version: ' + (has(m.version) ? only(m.version, VOICE_LOG_VERSION_RE) : 'unknown') + (commit ? ' (commit ' + (commit === VOICE_LOG_REMOVED ? commit : commit.slice(0, 12)) + ')' : ''));
+    lines.push('speech-to-text: ' + (has(m.stt) ? names(m.stt) : 'unknown'));
+    lines.push('text-to-speech: ' + (has(m.tts) ? names(m.tts) : 'unknown'));
+    lines.push('origin: ' + (has(m.origin) ? (VOICE_LOG_ORIGIN_RE.test(String(m.origin).trim()) ? String(m.origin).trim() : VOICE_LOG_REMOVED) : 'unknown'));
+    lines.push('events: ' + events.length + (dropped ? ' (the ' + dropped + ' earliest dropped)' : ''));
+    for (const e of events) lines.push('+' + e.t.toFixed(1) + 's ' + e.kind + e.fields.map(f => ' ' + f[0] + '=' + String(f[1])).join(''));
+    return lines.join('\n');
+  }
+  return { add, text, events: () => events.map(e => ({ t: e.t, kind: e.kind, fields: Object.fromEntries(e.fields) })), dropped: () => dropped };
+}
 function voiceCreateCall(deps) {
   const d = deps || {};
   const ui = Object.assign({ state() {}, heard() {}, held() {}, toast() {}, summary() {}, level() {}, activity() {}, reply() {}, mic() {}, micLost() {} }, d.ui);   // ui.mic(info): the open microphone; ui.micLost(bool): it was lost / is back; ui.thinkingPulse(event) is optional; ui.reply(kind): 'start' | 'end' | 'drop' | 'resume' (a reply's boundaries, for the display's reaction)
@@ -5766,8 +6124,13 @@ function voiceCreateCall(deps) {
   let pressing = false, pressShown = false;   // pressing: a press is requested; pressShown: ui.press(true) was said (the press was admitted: the detector reported its start)
   const now = () => d.now();
   const quiet = (fn) => { try { return fn(); } catch { return undefined; } };
+  const log = (kind, fields) => { if (typeof d.log === 'function') quiet(() => d.log(kind, fields)); };   // the call log (voiceCallLogCreate): a no-op when the page gives none
+  const playingNow = () => speaking || !!current || queue.length > 0;
+  let segPlay = false;   // the piece of speech now under way began while a reply was playing (or in its echo hold)
   let state = '', mode = 'announce', ended = false, started = false, endPromise = null;
   let personSpeaking = false, speechEndAt = null, awaitingReply = false, cutSkip = false;
+  let hiddenHold = false, hiddenAt = 0;   // the page is hidden and the call waits (pageHidden / pageBack): nothing is read, no thinking sound
+  let lineStat = null;   // the frames the detector reported while the line now playing played: { peak, over, frames, need } (the listen.peak log, iPhone / iPad)
   let lastText = '', spokenCount = 0, noteSpoken = false, doneSeen = false, lastStatusAt = null;
   let toolBreakText = null, toolBreakAt = [];   // the reply text whose last sentence was last released when a tool started (speakBeforeTool), and the length at each release
   let readFull = false;   // the person asked to hear the details: this reply is read in full (onReadFull); reset where a new reply begins
@@ -5852,7 +6215,7 @@ function voiceCreateCall(deps) {
   // and the sound's own pulse() is called without an event.
   const thinkVisual = () => typeof (d.ui && d.ui.thinkingPulse) === 'function' && !(typeof d.ui.thinkingWanted === 'function' && !quiet(() => d.ui.thinkingWanted()));
   const thinkAudible = () => !!d.thinking && prefs().thinkingSound !== false;   // the same in every display (None, Orb, Character): do-not-disturb does not mute the sound
-  function thinkQuiet() { return ended || !awaitingReply || sttPending || pendingAsk || speaking || personSpeaking || pendingAnnounce || queue.length; }
+  function thinkQuiet() { return ended || hiddenHold || !awaitingReply || sttPending || pendingAsk || speaking || personSpeaking || pendingAnnounce || queue.length; }
   function muteThinking() {   // the sound only; the clock stays
     if (!thinkingOn) return;
     thinkingOn = false;
@@ -5900,7 +6263,7 @@ function voiceCreateCall(deps) {
     if (thinkTimer === null && !ended) thinkTimer = d.setTimer(thinkTick, Math.max(0, thinkDueAt - perfNow()));
   }
   function armThinking() {
-    if (ended || thinkTimer !== null || thinkStep > 0 || !awaitingReply || sttPending || pendingAsk || (!thinkVisual() && !thinkAudible())) return;
+    if (ended || hiddenHold || thinkTimer !== null || thinkStep > 0 || !awaitingReply || sttPending || pendingAsk || (!thinkVisual() && !thinkAudible())) return;
     thinkT0 = perfNow();
     const sd = Number(d.thinkingPlan && d.thinkingPlan.seed);
     thinkSeed = Number.isFinite(sd) ? sd : Math.floor(Math.random() * 4294967296);
@@ -5925,7 +6288,7 @@ function voiceCreateCall(deps) {
   }
   function checkStill() {
     stillTimer = null;
-    if (ended || stillSaid || !awaitingReply) return;
+    if (ended || hiddenHold || stillSaid || !awaitingReply) return;
     if (speaking || personSpeaking || sttPending || pendingAsk || pendingAnnounce || queue.length) return;   // settle() arms it again when it is quiet
     const since = Math.max(lastSpokenAt === null ? -Infinity : lastSpokenAt, turnAt === null ? -Infinity : turnAt);
     if (Number.isFinite(since) && now() - since < VOICE_CALL_STILL_MS) { armStill(); return; }
@@ -5949,11 +6312,12 @@ function voiceCreateCall(deps) {
   function clearQuiet() { if (quietTimer !== null) { quiet(() => d.clearTimer(quietTimer)); quietTimer = null; } }
   function enterStandby() {
     if (ended) return;
+    if (!standby) log('standby', { on: true });
     standby = true; clearQuiet(); stopThinking();
     if (heardShown) { heardShown = false; quiet(() => ui.heard('')); }   // the last message does not stay on screen while waiting
     if (!speaking) setState('standby');
   }
-  function leaveStandby() { standby = false; clearQuiet(); settle(); }
+  function leaveStandby() { if (standby) log('standby', { on: false }); standby = false; clearQuiet(); settle(); }
   // The soft chime (deps.chime, the page's own short tone): the wake phrase heard, and the cue of something that came in for the person.
   function playChime() {
     quiet(() => d.chime && d.chime());
@@ -5964,7 +6328,7 @@ function voiceCreateCall(deps) {
   function setState(name) {
     const phrase = name === 'standby' ? wakePhrase() : '';
     if (name === state && phrase === statePhrase) return;   // (the phrase of a standby can change with the setting)
-    state = name; statePhrase = phrase; quiet(() => ui.state(name, phrase));
+    state = name; statePhrase = phrase; log('state', { to: name }); quiet(() => ui.state(name, phrase));
   }
   function armQuiet() {
     const w = wake();
@@ -6004,14 +6368,15 @@ function voiceCreateCall(deps) {
   }
   // The pre-roll: d.prime() is waited for, VOICE_PRIME_MAX_MS at most (a prime that never answers does not hold the call).
   async function primeOutput() {
-    let timer = null;
+    let timer = null, capped = false;
     await Promise.race([
       // no d.prime (the desktop page): a keep-alive route (Bluetooth, car) still gets the old fixed wait, now before the first line itself
       typeof d.prime === 'function'
         ? new Promise((resolve) => { let p; try { p = d.prime(); } catch { p = null; } Promise.resolve(p).then(resolve, resolve); })
         : new Promise((resolve) => { d.setTimer(resolve, VOICE_CALL_LEAD_IN_MS); }),
-      new Promise((resolve) => { timer = d.setTimer(resolve, VOICE_PRIME_MAX_MS); }),
+      new Promise((resolve) => { timer = d.setTimer(() => { timer = null; capped = true; resolve(); }, VOICE_PRIME_MAX_MS); }),
     ]);
+    if (capped) log('timeout', { what: 'prime' });
     if (timer !== null) quiet(() => d.clearTimer(timer));
   }
   // With d.prime: the first line of the call, after a reconnect (primeDue) and after VOICE_PRIME_IDLE_MS idle. Without it (the desktop page) the
@@ -6037,6 +6402,7 @@ function voiceCreateCall(deps) {
     return t ? t : null;
   }
   async function runQueue() {
+    if (hiddenHold) return;   // the page is hidden: what waits is read when it is back (pageBack)
     const my = gen;
     const confirms = d.speakConfirms === true;
     speaking = true; audible = !confirms; stopThinking(); if (audible) setState('speaking'); quiet(() => vad.setPlaybackActive(true));
@@ -6052,6 +6418,7 @@ function voiceCreateCall(deps) {
       current = queue.shift();
       const line = current;
       line.backSeq = backSeq;
+      lineStat = d.echoGuard === true ? { peak: 0, over: 0, frames: 0, need: null } : null;
       if (current.onStart) { const f = current.onStart; current.onStart = null; quiet(f); }   // the line really starts playing
       let ok = true;
       lastSpokenAt = now();
@@ -6074,6 +6441,7 @@ function voiceCreateCall(deps) {
         confirmTimer = d.setTimer(() => {
           confirmTimer = null;
           if (ended || my !== gen || current !== line || line.heard || !audible) return;
+          log('timeout', { what: 'line-confirm' });
           audible = false; setState('thinking');
         }, VOICE_LINE_CONFIRM_MS);
       }
@@ -6085,6 +6453,7 @@ function voiceCreateCall(deps) {
       try { ok = await spoken; } catch { ok = false; }
       if (confirmTimer !== null) { const id = confirmTimer; confirmTimer = null; quiet(() => d.clearTimer(id)); }
       if (my !== gen) return;
+      flushPeak();
       const item = current; current = null;
       lastSpokenAt = now();
       echo.open = false; echo.at = now(); lastPlayEndAt = now();
@@ -6107,6 +6476,24 @@ function voiceCreateCall(deps) {
     maybeReplyEnd();
     settle();
   }
+  // listen.peak: for the line that played (its end or its cut), the highest speech probability the detector reported meanwhile, how many frames were at or above the
+  // positive threshold in force, that threshold and the frames seen. Diagnostics only: nothing changes. iPhone / iPad (deps.echoGuard) only; nothing for a line with no frames.
+  function peakFrame(probs) {
+    const s = lineStat;
+    if (!s || !current || !probs) return;
+    const p = Number(probs.isSpeech);
+    if (!Number.isFinite(p)) return;
+    // the threshold in force comes from the detector; a detector that does not say is computed from the same inputs (the sensitivity, capped while a reply plays)
+    let need = quiet(() => (typeof vad.threshold === 'function' ? vad.threshold() : null));
+    if (!Number.isFinite(need)) need = quiet(() => voiceVadThresholds(Math.min(Number.isFinite(Number(prefs().interruptSensitivity)) ? Number(prefs().interruptSensitivity) : 50, VOICE_STRICT_TALKOVER_SENS), true).positiveSpeechThreshold);
+    s.frames++; if (p > s.peak) s.peak = p;
+    if (Number.isFinite(need)) { s.need = need; if (p >= need) s.over++; }
+  }
+  function flushPeak() {
+    const s = lineStat; lineStat = null;
+    if (!s || !s.frames) return;
+    log('listen.peak', { peak: Math.round(s.peak * 100) / 100, over: s.over, need: s.need === null ? 0 : Math.round(s.need * 100) / 100, frames: s.frames });
+  }
   // Cuts what is being read at once. True when part of a reply was cut (the rest of that reply is then skipped).
   // byPerson: the person's real speech cut it, so the thresholds drop at once (no echo hold-over over their own words), and the
   // microphone lines ('mic': lost / back / switched) are kept: they are about the call, not the reply, and are said when the person
@@ -6119,6 +6506,7 @@ function voiceCreateCall(deps) {
     if (current && keep.includes(current)) current.retried = true;
     if (current && current.echo) { current.echo.open = false; current.echo.at = now(); }
     if (current) lastPlayEndAt = now();
+    flushPeak();
     gen++; queue = keep; current = null;
     if (speaking) { speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false, !!byPerson)); }
     quiet(() => d.cancelSpeech());
@@ -6145,6 +6533,22 @@ function voiceCreateCall(deps) {
     replyEnded = true;
     quiet(() => ui.reply('end'));
   }
+  // The call log's record of the "details are in the chat" decision for a reply (once, when it is complete): how many sentences are read, how many are
+  // held back for the chat, which rule decided, and whether a note about the rest is spoken. Counts and a token only, never the words.
+  function logReplyRead(r) {
+    if (typeof d.log !== 'function') return;
+    quiet(() => {
+      const text = withToolBreak(lastText);
+      const all = voiceReplySentences(text, true, readWords(), true).sentences.length, read = r.sentences.length;
+      // held = what stays in the chat: the sentences not read, and with a note at least the detail lines after the lead (a table's rows, a list's items, a code block's lines)
+      const sp = voiceSpokenLead(text, true), restLines = sp.cut ? text.replace(/\r\n?/g, '\n').slice(sp.lead.length).split('\n').filter(l => l.trim()).length : 0;
+      let rule;
+      if (readFull) rule = 'read-full';
+      else if (r.note) rule = 'note.' + (r.note === VOICE_NOTE_LIST.trim() ? 'list' : r.note === VOICE_NOTE_TABLE.trim() ? 'table' : r.note === VOICE_NOTE_CODE.trim() ? 'code' : 'details');
+      else rule = sp.cut ? 'short-rest' : 'whole-reply';
+      log('reply.read', { sentences: read, held: r.note ? Math.max(1, all - read, restLines) : Math.max(0, all - read), rule, note: !!r.note, cut: cutSkip });
+    });
+  }
   // Reply text so far (markdown) and whether the turn is over: speaks the complete sentences that are new.
   function onReplyText(full, done) {
     if (ended) return;
@@ -6162,6 +6566,7 @@ function voiceCreateCall(deps) {
       else { for (const s of r.sentences.slice(spokenCount)) enqueue(s, 'reply'); spokenCount = r.sentences.length; }
     }
     if (done) {
+      if (!doneSeen) logReplyRead(r);
       if (recorder && !replyRecorded && lastText.trim()) { replyRecorded = true; quiet(() => d.recordReplyText(lastText)); }
       if (!cutSkip && r.note && !noteSpoken) enqueue(readOffer ? r.note : voicePlainNote(r.note), 'reply', null, null, false, true);
       noteSpoken = true; awaitingReply = false; doneSeen = true; toolBreakText = null;
@@ -6213,7 +6618,7 @@ function voiceCreateCall(deps) {
     if (ended || !ask) return;
     const options = Array.from(ask.options || []).map(o => (typeof o === 'string' ? o : (o && (o.label || o.value || o.text)) || '')).filter(Boolean);
     pendingAsk = { id: ask.request_id, options, free: !options.length || ask.allow_free_text === true || ask.allow_other === true, reasked: false, tapped: false };
-    if (standby && wake() && wake().local === true) { standby = false; clearQuiet(); }   // the agent asks: the answer is listened for without the phrase (talk from before the question is still dropped)
+    if (standby && wake() && wake().local === true) { log('standby', { on: false }); standby = false; clearQuiet(); }   // the agent asks: the answer is listened for without the phrase (talk from before the question is still dropped)
     enqueue(String(ask.question || '') + (options.length ? ' Options: ' + voiceJoinOr(options) + '.' : ''), 'ask');
   }
   function onAskDone(id) { if (pendingAsk && (id == null || pendingAsk.id === id)) pendingAsk = null; }
@@ -6321,6 +6726,7 @@ function voiceCreateCall(deps) {
   // says the microphone is lost, never "Listening" while nothing is heard.
   async function fireWatch(reason) {
     const id = pieceId;
+    log('timeout', { what: reason === 'frames' ? 'mic-frames' : press ? 'press-max' : 'piece-max' });
     quiet(() => ui.toast(reason === 'frames' ? VOICE_FRAMES_LOST_LINE : press ? VOICE_PRESS_LONG_LINE : VOICE_PIECE_LONG_LINE));
     // Tap to talk: the press ends here, as if the person let go (the piece is cut and sent at once by Mute's path); the microphone is opened again after lost frames.
     if (press) {
@@ -6366,7 +6772,7 @@ function voiceCreateCall(deps) {
     capWake = { sb: standby, seq: wakeSeq };
     speechAnn = heardAnnouncement();
     segLinkGen = linkLost ? -1 : linkGen;
-    segEcho = echoAtBegin();
+    segEcho = echoAtBegin(); segPlay = segEcho !== null || playingNow();
     clearBegin();
     segmentStarting();
     recBegin();
@@ -6375,7 +6781,10 @@ function voiceCreateCall(deps) {
   }
   // Real speech began (the VAD adapter calls this from onSpeechRealStart, so a cough or a click does not cut the reading).
   function onSpeechStart() {
-    if (ended || muted) return;
+    if (ended) return;
+    const wasPlaying = playingNow();
+    if (muted) { if (wasPlaying) log('barge.ignored', { reason: 'muted' }); return; }
+    if (wasPlaying) { segPlay = true; log('speech.start', { playing: true, standby }); if (standby) log('barge.ignored', { reason: 'standby' }); }
     showPress();
     sinceUnmute = true;
     clearBegin();
@@ -6394,6 +6803,7 @@ function voiceCreateCall(deps) {
       const cutReply = cancelSpeaking(true);
       const setSkip = cutReply && awaitingReply && !cutSkip;
       if (setSkip) cutSkip = true;
+      if (cutReply) log('barge.cut', { reply: true, note: noteCut });
       if (cutReply) cutRec = { mark: Math.max(0, spokenCount - n), setSkip, noteCut };   // a cut of mic lines only keeps an earlier reply cut to resume
     }
     if (!standby) setState('hearing');   // in standby the person is not addressed until the phrase
@@ -6417,6 +6827,7 @@ function voiceCreateCall(deps) {
   function dropSpeech() {
     clearBegin(); disarmWatch(); pieceId++; segmentDropped(); recDrop();
     personSpeaking = false; speechAnn = null; capWake = null; segEcho = null;
+    if (segPlay) { segPlay = false; log('barge.ignored', { reason: 'misfire' }); }
     quiet(() => ui.reply('resume'));
     const rec = cutRec; cutRec = null;
     if (rec) {
@@ -6439,7 +6850,7 @@ function voiceCreateCall(deps) {
   function onSpeechEnd(audio) {
     // Muted: nothing is heard, except the piece Mute ended at the tap (muteEnd), which is sent. Just unmuted: an end with no speech begun since is a stray fragment.
     const atMute = muteEnd === pieceId;
-    if (ended || (!atMute && (muted || !sinceUnmute))) return Promise.resolve();
+    if (ended || (!atMute && (muted || !sinceUnmute))) { if (!ended && playingNow()) log('barge.ignored', { reason: muted ? 'muted' : 'stray-end' }); return Promise.resolve(); }
     if (atMute) muteEnd = -1;
     clearBegin(); disarmWatch(); pieceId++;
     // The recorded audio of this speech (null when it was not recorded: standby, paused, no recorder): its transcript is saved below.
@@ -6448,6 +6859,8 @@ function voiceCreateCall(deps) {
     personSpeaking = false; speechEndAt = now();
     // The reply this piece cut (if any) and the text spoken while it began: an echo of the reply, or a transcript with no words, reads the reply on (resumeCut).
     const cut = cutRec, cutTurn = turnAt, echoText = segEcho; cutRec = null; segEcho = null;
+    const wasPlay = segPlay || echoText !== null || !!cut; segPlay = false;
+    if (wasPlay) log('speech.end', { playing: playingNow(), ms: pieceStartAt ? Math.max(0, now() - pieceStartAt) : 0 });
     // sb and seq: was this said in standby (when it began, or now), and how many wakes had there been. Said in standby, it needs the phrase unless a wake came
     // in between (the phrase said alone, then this): so neither a switch-off nor a lost recognizer check can release it.
     const cap = capWake || { sb: standby, seq: wakeSeq }; capWake = null;
@@ -6496,14 +6909,15 @@ function voiceCreateCall(deps) {
         // A real stretch of sound (1 s or more) that the recognizer answered with no words at all: say so, nothing is spoken. A filler ('um'), a failed
         // recognizer (it has its own line), standby, and text carried from an earlier piece stay as they were.
         if (!t && !failed && !dropLong && !echoed && !emptyOver && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
-        if (!t && (nonSpeech || echoed || emptyOver)) { resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
-        if (!t) return;
+        if (!t && (nonSpeech || echoed || emptyOver)) { if (wasPlay) log('barge.echo', { reason: echoed ? 'text-match' : nonSpeech ? 'non-speech' : 'empty-cut', resumed: !!cut }); resumeCut(cut, cutTurn); return; }   // the reply it cut is read on, as after a misfire
+        if (!t) { if (wasPlay && !mustMatch()) log(failed ? 'barge.ignored' : 'barge.short', failed ? { reason: 'stt-failed' } : { chars: raw.length }); return; }
+        if (wasPlay && !mustMatch()) log('barge.accepted', { chars: t.length });
         if (mustMatch()) {   // only the wake phrase is listened for: anything else is dropped (not shown, not sent, nothing kept)
           const w = wake();
           if (!(w && w.local === true)) return;   // switched off, or the check failed, while this was waiting: what was said in standby stays dropped
           const m = voiceWakeMatch(t, w.phrase);
           if (!m.match) return;
-          standby = false; wakeSeq++;
+          log('standby', { on: false }); standby = false; wakeSeq++;
           playChime();
           if (!m.rest) { settle(); return; }   // the next utterance is the message
           t = m.rest;
@@ -6725,26 +7139,36 @@ function voiceCreateCall(deps) {
   // The microphone (from the VAD adapter): onMicInfo shows which one is open; onMicChange says a reopen after the microphone ended or
   // changed (Bluetooth connected or dropped, a car started) worked or failed. A lost microphone does not end the call: the heartbeat, held
   // items and the reading of replies go on, and a tap (retryMic) tries again. Nothing is retried on its own.
-  function onMicInfo(info) { if (!ended) quiet(() => ui.mic(info)); }
+  let micOpened = false;
+  function onMicInfo(info) {
+    if (ended) return;
+    const i = info && typeof info === 'object' ? info : {};
+    log(micOpened ? 'mic.reopen' : 'mic.open', { echoCancellation: i.echoCancellation, noiseSuppression: i.noiseSuppression, autoGainControl: i.autoGainControl, sampleRate: i.sampleRate, channelCount: i.channelCount, fallback: i.fallback === true, bluetooth: i.bluetooth === true });
+    micOpened = true;
+    quiet(() => ui.mic(info));
+  }
   function onMicChange(ev) {
     if (ended || !ev) return;
     if (ev.ok === false) {
       if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
+      log('mic.lost', { reason: voiceMicReason(ev.reason) });
       micLost = true; quiet(() => ui.micLost(true));
       if (press && pressing) talk(false);   // Tap to talk: a press with no microphone hears nothing; it ends (what was heard is sent) and the button is let go
       enqueue(VOICE_MIC_LOST_LINE, 'mic');
       return;
     }
     if (micLost) {
+      log('mic.back', { reason: voiceMicReason(ev.reason) });
       micLost = false; quiet(() => ui.micLost(false));
       queue = queue.filter(q => !(q.kind === 'mic' && q.text === VOICE_MIC_LOST_LINE));   // a lost line still waiting is no longer true
       enqueue('The microphone is back.', 'mic'); return;
     }
-    if (ev.changed) enqueue('I\'ve switched microphones.', 'mic');
+    if (ev.changed) { log('mic.changed', { reason: voiceMicReason(ev.reason) }); enqueue('I\'ve switched microphones.', 'mic'); }
   }
   // Tries to open the microphone again (the answer arrives through onMicChange); the promise says whether it worked.
   function retryMic() {
     if (ended || typeof vad.reopen !== 'function') return Promise.resolve(false);
+    log('mic.retry', {});
     try { return Promise.resolve(vad.reopen()).then((r) => !!r, () => false); } catch { return Promise.resolve(false); }
   }
 
@@ -6757,7 +7181,7 @@ function voiceCreateCall(deps) {
   function setMuted(on) {
     const want = !!on;
     if (ended || want === muted) return muted;
-    muted = want;
+    muted = want; log('mute', { on: want });
     quiet(() => { if (typeof vad.setMuted === 'function') vad.setMuted(want); });
     if (want) {
       sinceUnmute = false; disarmWatch(); muteSeq++;
@@ -6815,6 +7239,62 @@ function voiceCreateCall(deps) {
     settle();
     return true;
   }
+  // The Stop button (all devices): the reply being read stops and the rest of this turn's reply is not read, the same as a spoken cut, muted or not.
+  // -> true when something was stopped; false when nothing is playing or waiting.
+  function stopReply() {
+    if (ended || hiddenHold || (!speaking && !queue.length)) return false;
+    quiet(() => ui.reply('drop'));
+    const cutReply = cancelSpeaking(true);
+    if (cutReply && awaitingReply && !cutSkip) cutSkip = true;
+    settle();
+    return true;
+  }
+  // The page was hidden (iPhone / iPad, any page that cannot stay hidden): the call is kept, not ended. The line that plays is stopped cleanly and put back at the front of
+  // the queue (to be read again from its start when the call resumes, as a line stuck on a lost link is), the thinking sound stops, and nothing is read until pageBack.
+  function pageHidden() {
+    if (ended || hiddenHold) return false;
+    hiddenHold = true; hiddenAt = now();
+    stopThinking();
+    flushPeak();
+    if (speaking || current) {
+      const cur = current, rest = queue;
+      if (cur && cur.echo) { cur.echo.open = false; cur.echo.at = now(); }
+      if (cur) lastPlayEndAt = now();
+      gen++; current = null; queue = [];
+      speaking = false; audible = false; quiet(() => vad.setPlaybackActive(false));
+      quiet(() => d.cancelSpeech());
+      if (cur) { cur.prefetched = false; cur.echo = null; cur.heard = false; }
+      queue = (cur ? [cur] : []).concat(rest);
+      setState(standby ? 'standby' : awaitingReply ? 'thinking' : 'listening');
+    }
+    return true;
+  }
+  // The page is visible again (secs hidden). The microphone track is checked (ended or muted for good: opened again by the same path as "Try the microphone again"); then
+  // the output primes again, 'Back.' is said when it was hidden over 2 s, and what was cut is read on. -> Promise of true; false when the microphone could not be opened again.
+  async function pageBack(secs) {
+    if (ended) return false;
+    if (!hiddenHold) return true;
+    try { if (typeof vad.resumeContext === 'function') await vad.resumeContext(1000); } catch { /* the track check below finds a dead microphone */ }   // iOS may have suspended the detector's context while hidden
+    if (ended) return false;
+    let state = quiet(() => (typeof vad.trackState === 'function' ? vad.trackState() : 'live'));
+    if (state === 'muted') {   // a muted source can come back by itself in a moment
+      await new Promise((resolve) => { d.setTimer(resolve, 1000); });
+      if (ended) return false;
+      state = quiet(() => (typeof vad.trackState === 'function' ? vad.trackState() : 'live'));
+    }
+    if (state === 'ended' || state === 'none' || state === 'muted') {
+      log('mic.recover', { was: state });
+      const ok = await retryMic();
+      if (ended) return false;
+      if (!ok) return false;
+    }
+    hiddenHold = false;
+    primeDue = true; backSeq++;
+    if (Number(secs) > 2) queue.unshift({ text: 'Back.', kind: 'mic', note: false });
+    log('resume', { queued: queue.length, back: Number(secs) > 2 });
+    settle();
+    return true;
+  }
   function beat() {
     hbTimer = d.setTimer(() => {
       hbTimer = null;
@@ -6838,7 +7318,7 @@ function voiceCreateCall(deps) {
     try {
       vadStarting = Promise.resolve(vad.start({
         onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd,
-        onFrame: (db, probs) => { lastFrameAt = now(); quiet(() => ui.level(db, probs)); },   // the watchdog's sign of life (lastFrameAt)
+        onFrame: (db, probs) => { lastFrameAt = now(); peakFrame(probs); quiet(() => ui.level(db, probs)); },   // the watchdog's sign of life (lastFrameAt)
         onMicInfo, onMicChange,
       })).catch((e) => { vadErr = e || new Error('no microphone'); });
     } catch (e) { vadErr = e || new Error('no microphone'); vadStarting = Promise.resolve(); }
@@ -6866,6 +7346,7 @@ function voiceCreateCall(deps) {
     hbTimer = pumpTimer = quietTimer = chimeTimer = null; pendingAnnounce = null; pendingAsk = null; announceQueue = []; clearBegin(); disarmWatch(); clearStill(); stopThinking();
     for (const s of [lastSeg, curCand]) if (s) { if (s.hold) s.hold.resolve(null); if (s.onJoin) { const f = s.onJoin; s.onJoin = null; quiet(f); } }   // a held or waiting transcript is let go with the call
     if (muted) { muted = false; quiet(() => { if (typeof vad.setMuted === 'function') vad.setMuted(false); }); }
+    log('mic.close', {});
     quiet(() => vad.stop()); cancelSpeaking(); setState('ended');
     if (recorder) { recOn = false; quiet(() => recorder.stop()); }
     if (keepAliveOn) { keepAliveOn = false; quiet(() => d.keepAlive.stop()); }
@@ -6914,7 +7395,7 @@ function voiceCreateCall(deps) {
   }
   return {
     get pressing() { return pressing; },
-    start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, setPrefs, retryMic, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
+    start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
     get background() { return bgWords.length > 0; },
     get press() { return press; },
     get state() { return state; }, get callId() { return callId; }, get mode() { return mode; }, get held() { return heldList.map(h => Object.assign({}, h)); },
@@ -7425,6 +7906,12 @@ function voiceCreateVad(opts) {
     el.src = src; el.onload = () => resolve(); el.onerror = () => reject(new Error('could not load ' + src));
     win().document.head.appendChild(el);
   }));
+  // The positive speech threshold in force now (the same inputs apply() uses): the controller's listen.peak diagnostics compare frames with it.
+  const curPositive = () => {
+    const strict = (o.strictTalkOver || st.noEc) && st.playing;
+    const sens = strict ? Math.min(Number.isFinite(Number(st.sens)) ? Number(st.sens) : 50, VOICE_STRICT_TALKOVER_SENS) : st.sens;
+    return voiceVadThresholds(sens, st.playing).positiveSpeechThreshold;
+  };
   const apply = () => {
     // strictTalkOver (iPhone, iPad: the speaker is loud and close to the microphone): while a reply plays the sensitivity is capped, so only clear speech cuts it,
     // with the normal frames for it. The same cap holds on any device whose detector track does not report echo cancellation on (st.noEc, set at
@@ -7446,7 +7933,7 @@ function voiceCreateVad(opts) {
     try { s = (tr && typeof tr.getSettings === 'function' && tr.getSettings()) || {}; } catch { s = {}; }
     const label = tr && typeof tr.label === 'string' ? tr.label : '', deviceId = typeof s.deviceId === 'string' ? s.deviceId : '';
     return { label, sampleRate: Number.isFinite(s.sampleRate) ? s.sampleRate : (st.ctx ? st.ctx.sampleRate : undefined),
-      channelCount: s.channelCount, echoCancellation: s.echoCancellation, fallback: !!fallback,
+      channelCount: s.channelCount, echoCancellation: s.echoCancellation, fallback: !!fallback, ...(s.noiseSuppression !== undefined ? { noiseSuppression: s.noiseSuppression } : {}), ...(s.autoGainControl !== undefined ? { autoGainControl: s.autoGainControl } : {}),
       deviceId, bluetooth: voiceIsBluetoothLabel(label) || viaBt === true || (!!deviceId && deviceId === st.btId) };
   }
   // The microphone the person chose (useMic, else opts.micChoice), or null for automatic.
@@ -7869,6 +8356,16 @@ function voiceCreateVad(opts) {
     setEchoHold(ms) { st.hold = holdMs(ms); if (st.hold === 0 && st.holdTimer !== null) { clearHold(); st.playing = false; apply(); } },
     // Opens the microphone again (the same path as a lost or changed one, reason 'manual'): a promise of true / false.
     reopen() { return reopen('manual'); },
+    // The positive speech threshold in force now (0..1), and the state of the open microphone track: 'live', 'muted' (the source is silent, may be for a moment), 'ended' or 'none'.
+    threshold() { try { return curPositive(); } catch { return null; } },
+    // Resumes the detector's own audio context when the system suspended it (a page that was hidden): waits at most ms; -> Promise of true when it runs.
+    resumeContext(ms) {
+      const c = st.ctx; if (!c || c.state === 'running') return Promise.resolve(!!c);
+      if (c.state === 'closed' || typeof c.resume !== 'function') return Promise.resolve(false);
+      let t = null;
+      return Promise.race([Promise.resolve(c.resume()).then(() => true, () => false), new Promise((r) => { try { t = setT(() => r(false), Number(ms) > 0 ? Number(ms) : 1000); } catch { r(false); } })]).then((ok) => { if (t !== null) { try { (o.clearTimer || clearTimeout)(t); } catch { /* gone */ } } return ok && c.state === 'running'; });
+    },
+    trackState() { const tr = st.track; if (!tr) return 'none'; if (tr.readyState === 'ended') return 'ended'; return tr.muted === true ? 'muted' : 'live'; },
     // useMic(id): the person's choice of microphone for this call (a device id; null = automatic, Bluetooth first). It overrides opts.micChoice until the next useMic, and
     // opens the microphone again (reason 'choose', the same single flight as every reopen; one already in flight finishes first). -> Promise of true / false.
     useMic(id) {
@@ -8634,7 +9131,8 @@ function savedImageUrls(paths) {
   return out;
 }
 
-function addUserBubble(text, images) {
+// auto: true only for a line of unknown or hub provenance (Simple may show it as a muted line); the person's own lines leave it out.
+function addUserBubble(text, images, auto) {
   if (typeof simpleAskText === 'function') text = simpleAskText('user', text);   // Simple: a saved answer in plain words
   const d = document.createElement('div');
   d.className = 'msg user';
@@ -8648,7 +9146,7 @@ function addUserBubble(text, images) {
   setRaw(d, text);
   addCopyButton(d);
   bubbleHost().appendChild(d);
-  if (typeof simpleUserBubbleHook === 'function') simpleUserBubbleHook(d, text);   // Simple: a hub-started prompt shows as a small muted line
+  if (typeof simpleUserBubbleHook === 'function') simpleUserBubbleHook(d, text, auto === true);   // Simple: a hub-started prompt shows as a small muted line (never the person's own)
   return d;
 }
 
@@ -8751,7 +9249,7 @@ async function rereadHistory(agent, attempt = 0) {
   const gen = histGen;
   let hist = null, nextCursor = null;
   try {
-    const r = await api(chatViewHistoryUrl(agent, { view: viewNow(), limit: 50 }));   // the part of the chat that is shown
+    const r = await api(chatViewHistoryUrl(agent, { view: viewNow(), limit: 50, simple: typeof simpleOn === 'function' && simpleOn() }));   // the part of the chat that is shown
     if (r.ok) { const d = await r.json(); if (Array.isArray(d.history)) { hist = d.history; nextCursor = d.next != null ? d.next : null; } }
   } catch { /* tried again below */ }
   if (seq !== histReadSeq || gen !== histGen || current !== agent || streams.has(agent) || reattaches.has(agent)) return;   // dropped: resolves undefined (falsy: nothing replaced)
@@ -8777,6 +9275,7 @@ function reasoningEnd(holder) {
 }
 function reasoningSchedule(holder) {
   const r = holder.rsn;
+  if (r && typeof narrateFeed === 'function') narrateFeed(holder, r);   // Narrate hears every change (lib/ui-reason-narrate.js)
   if (r && !r.raf) r.raf = requestAnimationFrame(() => { r.raf = 0; paintReasoning(holder); });
 }
 // Shown as plain text: a summary's **headings** (Codex writes them) lose their asterisks; a cut start is marked.
@@ -8787,6 +9286,65 @@ function rsnCount(r) {
   const n = rsnWords(r.text);
   return `${n.toLocaleString()} word${n === 1 ? '' : 's'}`;
 }
+
+// ── reasoning follow (begin) ──
+// A scrolling reasoning body (the panel's .rsn-body, the full-screen sheet's .rsn-sheet-body) follows its text while the
+// reader is at the bottom. The reader decides: scrolling up stops following, reaching the bottom again (or "Newest ↓")
+// resumes. The state sits on the element (dataset.follow '1' / '0', default following); our own scrollTop writes
+// (rsnPut) never flip it. Same rule as the desktop page.
+const RSN_NEAR = 40;
+const rsnAtEnd = (b) => b.scrollHeight - b.scrollTop - b.clientHeight < RSN_NEAR;
+const rsnFollowing = (b) => b.dataset.follow !== '0';
+function rsnPut(b, top) {   // our own scroll: remembered, so its scroll event is not taken for the reader's
+  b._rsnOwn = top;
+  b.scrollTop = top;
+  b._rsnOwn = b._rsnLast = b.scrollTop;
+}
+function rsnNewestSync(b) {   // "Newest ↓": reasoning live, reader not following, text below the view
+  const sheet = b.classList.contains('rsn-sheet-body');
+  const top = b.closest(sheet ? '#rsn-sheet' : '.rsn');
+  const btn = top && top.querySelector(sheet ? '.rsn-sheet-newest' : '.rsn-newest');
+  if (btn) btn.hidden = !(top.classList.contains('live') && !rsnFollowing(b) && !rsnAtEnd(b));
+}
+function rsnGoEnd(b) {
+  const btn = document.activeElement;   // the Newest button hides itself: keep focus in the view (on the text)
+  b.dataset.follow = '1'; rsnPut(b, b.scrollHeight); rsnNewestSync(b);
+  if (btn && btn.hidden && typeof b.focus === 'function') b.focus({ preventScroll: true });
+}
+function rsnOnScroll(e) {
+  const b = e && e.target;
+  if (!b || !b.classList || !(b.classList.contains('rsn-body') || (b.classList.contains('rsn-sheet-body') && b.closest('#rsn-sheet')))) return;
+  const own = b._rsnOwn != null && Math.abs(b.scrollTop - b._rsnOwn) < 1;
+  b._rsnOwn = null;
+  if (!own) {
+    const pinned = b.scrollTop >= b.scrollHeight - b.clientHeight - 1;   // at the very end: a clamp (a taller body) or a bounce, not the reader
+    const up = !pinned && b._rsnLast != null && b.scrollTop < b._rsnLast - 0.5;
+    if (up) b.dataset.follow = '0';          // the reader scrolled up
+    else if (rsnAtEnd(b)) b.dataset.follow = '1';   // and back to the bottom
+    else if (b._rsnLast == null) b.dataset.follow = '0';
+  }
+  b._rsnLast = b.scrollTop;
+  rsnNewestSync(b);
+}
+document.addEventListener('scroll', rsnOnScroll, true);
+// Show new text in a body: following -> the bottom (when `toEnd`); not following -> exactly where the reader is. When the
+// start was cut since the last paint (r.total - r.text.length grew by `removed` chars), the reader's place moves up by the
+// height those chars took (their share of the old text's height), never below 0; nothing else moves.
+function rsnSetText(b, r, toEnd) {
+  const shown = rsnText(r), cut = r.total - r.text.length;
+  const follow = rsnFollowing(b), keep = b.scrollTop, hBefore = b.scrollHeight;
+  const oldLen = Number(b.dataset.len) || 0, removed = Math.max(0, cut - (Number(b.dataset.cut) || 0));
+  b.textContent = shown;
+  b.dataset.len = String(shown.length); b.dataset.cut = String(cut);
+  if (follow) { if (toEnd) rsnPut(b, b.scrollHeight); }
+  else {
+    const gone = removed > 0 && oldLen > 0 ? Math.round(hBefore * Math.min(1, removed / oldLen)) : 0;
+    const top = Math.max(0, keep - gone);
+    if (b.scrollTop !== top) rsnPut(b, top);
+  }
+  rsnNewestSync(b);
+}
+// ── reasoning follow (end) ──
 
 function paintReasoning(holder) {
   const r = holder && holder.rsn;
@@ -8803,6 +9361,7 @@ function paintReasoning(holder) {
         '<button type="button" class="rsn-full" aria-label="Show reasoning full screen">⤢</button><span class="rsn-chev"></span>' +
       '</div>' +
       '<div class="rsn-body"></div>' +
+      '<button type="button" class="rsn-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>' +
       '<div class="rsn-grip" aria-hidden="true"></div>';
     box.querySelector('.rsn-body').style.height = `${rsnHeightPref()}px`;
     box.classList.add('closed');   // closed until the reader opens it
@@ -8813,15 +9372,14 @@ function paintReasoning(holder) {
   const open = !box.classList.contains('closed');
   box.querySelector('.rsn-head').setAttribute('aria-expanded', String(open));
   box.querySelector('.rsn-chev').textContent = open ? '▾' : '▸';
-  box.querySelector('.rsn-count').textContent = `· ${rsnCount(r)}${r.live ? ' · thinking…' : ''}`;
+  box.querySelector('.rsn-count').textContent = `\u200b·\u00a0${rsnCount(r).replace(/ /g, '\u00a0')}${r.live ? '\u200b ·\u00a0thinking…' : ''}`;   // each part whole or not at all (.rsn-count in mobile.html)
   const body = box.querySelector('.rsn-body');
   if (body.dataset.v !== String(r.v)) {
-    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    body.textContent = rsnText(r);
     body.dataset.v = String(r.v);
-    if (atEnd && r.live) body.scrollTop = body.scrollHeight;
-  }
+    rsnSetText(body, r, r.live);   // following: the end; not following: exactly where the reader is
+  } else rsnNewestSync(body);
   if (r.live && current === holder.agent) scrollChat();   // keep a growing live panel in view (unless scrolled up)
+  if (typeof narratePaintAt === 'function') narratePaintAt(holder, box.querySelector('.rsn-head'), box.querySelector('.rsn-head .rsn-full'));   // the Narrate button
   if (rsnSheetFor === holder) paintReasoningSheet();
 }
 
@@ -8830,7 +9388,7 @@ function toggleReasoning(box) {
   box.classList.toggle('closed', !open);
   box.querySelector('.rsn-head').setAttribute('aria-expanded', String(open));
   box.querySelector('.rsn-chev').textContent = open ? '▾' : '▸';
-  if (open && box.classList.contains('live')) { const body = box.querySelector('.rsn-body'); body.scrollTop = body.scrollHeight; }
+  if (open && box.classList.contains('live')) rsnGoEnd(box.querySelector('.rsn-body'));
 }
 
 // ⤢: the whole screen, live while the turn runs.
@@ -8847,20 +9405,22 @@ function openReasoningSheet(holder) {
     sh.innerHTML =
       '<div class="rsn-sheet-head"><span class="rsn-dot"></span><span class="rsn-sheet-title"></span><span class="rsn-sheet-count"></span>' +
       '<button type="button" class="rsn-sheet-close" aria-label="Close">✕</button></div>' +
-      '<div class="rsn-sheet-body" tabindex="-1"></div>';
+      '<div class="rsn-sheet-body" tabindex="-1"></div>' +
+      '<button type="button" class="rsn-sheet-newest" aria-label="Go to the newest reasoning" hidden>Newest ↓</button>';
     sh.querySelector('.rsn-sheet-close').addEventListener('click', closeReasoningSheet);
+    sh.querySelector('.rsn-sheet-newest').addEventListener('click', () => rsnGoEnd(sh.querySelector('.rsn-sheet-body')));
     sh.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeReasoningSheet(); } });
     document.body.appendChild(sh);
   }
   rsnSheetFor = holder;
   const who = holder.agent ? displayName(holder.agent) : '';
   sh.querySelector('.rsn-sheet-title').textContent = who ? `Reasoning · ${who}` : 'Reasoning';
-  sh.querySelector('.rsn-sheet-body').dataset.v = '';
+  const body = sh.querySelector('.rsn-sheet-body');
+  body.dataset.v = ''; body.dataset.follow = '1'; body.dataset.len = ''; body.dataset.cut = '';   // opens following, at the bottom
   sh.classList.add('open');
   dialogGuard.open(sh, { close: closeReasoningSheet });   // Back and Esc close it first
   paintReasoningSheet();
-  const body = sh.querySelector('.rsn-sheet-body');
-  body.scrollTop = body.scrollHeight;
+  rsnGoEnd(body);
   body.focus({ preventScroll: true });
 }
 function paintReasoningSheet() {
@@ -8869,13 +9429,12 @@ function paintReasoningSheet() {
   if (!sh || !r) return;
   sh.classList.toggle('live', r.live);
   sh.querySelector('.rsn-sheet-count').textContent = `${rsnCount(r)}${r.live ? ' · thinking…' : ''}`;
+  if (typeof narratePaintAt === 'function') narratePaintAt(rsnSheetFor, sh.querySelector('.rsn-sheet-head'), sh.querySelector('.rsn-sheet-close'));   // the Narrate button
   const body = sh.querySelector('.rsn-sheet-body');
   if (body.dataset.v !== String(r.v)) {
-    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    body.textContent = rsnText(r);
     body.dataset.v = String(r.v);
-    if (atEnd) body.scrollTop = body.scrollHeight;
-  }
+    rsnSetText(body, r, true);
+  } else rsnNewestSync(body);
 }
 function closeReasoningSheet() {
   const sh = $('rsn-sheet');
@@ -8888,6 +9447,7 @@ function closeReasoningSheet() {
 function onReasoningClick(e) {
   const box = e.target.closest('.rsn');
   if (!box) return false;
+  if (e.target.closest('.rsn-newest')) { e.stopPropagation(); rsnGoEnd(box.querySelector('.rsn-body')); return true; }
   if (e.target.closest('.rsn-full')) { e.stopPropagation(); openReasoningSheet(rsnHolders.get(box)); return true; }
   if (e.target.closest('.rsn-head')) { e.stopPropagation(); toggleReasoning(box); return true; }
   return true;   // a tap inside the text: nothing (and not a feed row)
@@ -8981,7 +9541,31 @@ function renderEntry(m, time = '') {
       }
       paintClaudeSigninNotice(b.el, m.claudeSigninDetail, again);
     }
+    if (Number.isInteger(m.autoContinueStopped) && m.autoContinueStopped >= 0) {   // stopped after too many automatic continuations: "Continue" only on the chat's newest reply
+      const at = chatHistory.indexOf(m);
+      paintAutoContinueButton(b.el, at >= 0 && chatHistory.findLastIndex(x => x && x.role === 'assistant' && !x.ask && !x.inProgress) === at);
+    }
   }
+}
+
+// A reply stopped after too many automatic continuations ({ type: 'auto_continue_stopped', count }; saved as autoContinueStopped):
+// a "Continue" button right under the reply, once per bubble. Pressing it sends "continue" to the same agent like a typed message.
+function paintAutoContinueButton(bubbleEl, active) {
+  if (!window.ClaudeSignin || !bubbleEl || !bubbleEl.parentNode || bubbleEl.dataset.autoContinue) return;
+  bubbleEl.dataset.autoContinue = '1';
+  const agent = current;
+  if (!active || !agent) return;
+  const wrap = document.createElement('div');
+  bubbleEl.after(wrap);
+  ClaudeSignin.actionButton(wrap, 'Continue', () => {
+    if (current !== agent) { toast('Open that chat to continue'); return; }
+    wrap.remove();
+    stick = true;
+    const userEl = addUserBubble('continue', []);
+    setBubbleTime(userEl, msgTimeLabel(Date.now()));
+    sendMessage({ agent, text: 'continue', userEl });
+  });
+  scrollChat();
 }
 
 // "Claude is signed out" (lib/ui-claude-signin.js): the notice goes right under the reply bubble, once per bubble.
@@ -9039,7 +9623,7 @@ function renderArchived(m, time) {
   let el = null;
   if (m.role === 'user') {
     if (m.origin?.kind) addNote(`⚡ ${originLabel(m.origin)} — ${timeLabel(m.ts)}`);
-    el = addUserBubble(m.content, null);
+    el = addUserBubble(m.content, null, m.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(m.origin) && !(m.interjection && m.interjection.source));   // Simple matches only a hub-origin line by its text (never an origin-less one, never one the hub marks as the person's: by 'person')
   } else if (m.role === 'assistant') {
     const b = addAssistantBubble(m.content);
     el = b.el;
@@ -9092,16 +9676,16 @@ function renderHistory() {
   const times = msgTimeLines(chatHistory);   // the date and time under each message
   lastHistoryCard = null;
   if (foldAutoOn()) {
-    for (const it of autoGroupHistory(chatHistory, start)) {
+    for (const it of autoGroupHistory(chatHistory, start, { simple: typeof simpleOn === 'function' && simpleOn() })) {
       if (it.type === 'entry') renderEntry(chatHistory[it.index], times[it.index]);
       else if (it.type === 'card') renderAutoCard(it, times);
-      else if (it.type === 'tidy') addNote(it.text);   // a finished memory tidying: one quiet line, as the live note ends as
+      else if (it.type === 'tidy') { if (!(typeof simpleOn === 'function' && simpleOn())) addNote(it.text); }   // a finished memory tidying: one quiet line, as the live note ends as
       else if (it.type === 'stack') renderAutoStack(it, times);
     }
   } else {
     for (let i = start; i < chatHistory.length; i++) {
-      const tidy = autoTidyRun(chatHistory, i);   // a finished memory tidying is one quiet line here too (Simple draws this way), not its prompt and reply
-      if (tidy) { addNote(tidy.text); for (const h of tidy.held) renderEntry(chatHistory[h], times[h]); i = tidy.end - 1; continue; }
+      const tidy = autoTidyRun(chatHistory, i, { simple: typeof simpleOn === 'function' && simpleOn() });   // a finished memory tidying is one quiet line here too (Simple draws this way), not its prompt and reply
+      if (tidy) { if (!(typeof simpleOn === 'function' && simpleOn())) addNote(tidy.text); for (const h of tidy.held) renderEntry(chatHistory[h], times[h]); i = tidy.end - 1; continue; }
       renderEntry(chatHistory[i], times[i]);
     }
   }
@@ -9254,12 +9838,28 @@ function renderRunLine(run, host = bubbleHost()) {
   const kindsEl = document.createElement('span'); kindsEl.className = 'run-kinds';
   const whenEl = document.createElement('span'); whenEl.className = 'run-when';
   head.append(chev, kindsEl, whenEl);   // the time range never shrinks; only the kinds part is cut with an ellipsis
+  // Simple: the same words, but the line never unfolds the raw turns: pressing it opens Tasks
+  const simple = typeof simpleOn === 'function' && simpleOn();
+  if (simple) { head.removeAttribute('aria-expanded'); head.setAttribute('aria-label', 'See this work in Tasks'); head.classList.add('run-line-tasks'); chev.textContent = '›'; chev.setAttribute('aria-hidden', 'true'); }   // the desktop's '›' sign
   const body = document.createElement('div');
   body.className = 'run-body'; body.hidden = true;
   wrap.append(head, body);
   host.appendChild(wrap);
-  const words = () => { const p = chatViewRunParts(wrap._run, runTime); kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : ''; head.title = chatViewRunText(wrap._run, runTime); };
-  const setOpen = (on) => { st.open = on; head.setAttribute('aria-expanded', on ? 'true' : 'false'); body.hidden = !on; chev.textContent = on ? '▾' : '▸'; };
+  const words = () => {
+    const p = chatViewRunParts(wrap._run, runTime);
+    if (simple) {
+      // Simple: the words that name the task (chatViewTaskRunText), the same as the desktop's for the same run; null = no line
+      const text = chatViewTaskRunText(wrap._run, displayName, p.when);
+      const suffix = p.when ? ' · ' + p.when : '';
+      const split = text != null && suffix !== '' && text.endsWith(suffix);
+      wrap.hidden = text == null;
+      kindsEl.textContent = text == null ? '' : split ? text.slice(0, -suffix.length) : text;   // the time range never shrinks: it stays its own part
+      whenEl.textContent = split ? suffix : '';
+      head.title = text || '';
+      return;
+    }
+    kindsEl.textContent = p.kinds; whenEl.textContent = p.when ? ` \u00b7 ${p.when}` : ''; head.title = chatViewRunText(wrap._run, runTime); };
+  const setOpen = (on) => { st.open = on; if (!simple) head.setAttribute('aria-expanded', on ? 'true' : 'false'); body.hidden = !on; chev.textContent = simple ? '›' : on ? '▾' : '▸'; };
   const fill = () => {
     body.textContent = '';
     const list = (st.entries || []).filter(e => e && !e.inProgress);
@@ -9267,13 +9867,13 @@ function renderRunLine(run, host = bubbleHost()) {
     withRenderTarget(body, () => {
       if (typeof simpleOn === 'function' && simpleOn()) {
         for (let i = 0; i < list.length; i++) {
-          const tidy = autoTidyRun(list, i);
-          if (tidy) { addNote(tidy.text); for (const h of tidy.held) renderEntry(list[h], times[h]); i = tidy.end - 1; continue; }
+          const tidy = autoTidyRun(list, i, { simple: true });
+          if (tidy) { for (const h of tidy.held) renderEntry(list[h], times[h]); i = tidy.end - 1; continue; }   // Simple: no "✓ Memory tidied" line
           renderEntry(list[i], times[i]);
         }
         return;
       }
-      for (const it of autoGroupHistory(list, 0)) {
+      for (const it of autoGroupHistory(list, 0, { simple: false })) {
         if (it.type === 'entry') renderEntry(list[it.index], times[it.index]);
         else if (it.type === 'tidy') addNote(it.text);
         else if (it.type === 'card') renderAutoCard(it, times, body, list, runTime);
@@ -9297,6 +9897,7 @@ function renderRunLine(run, host = bubbleHost()) {
   wrap._runReset = () => { st.gen = (st.gen || 0) + 1; st.entries = null; st.more = false; st.partial = false; setOpen(false); body.textContent = ''; words(); };
   const clearErr = () => wrap.querySelectorAll(':scope > .run-error').forEach(n => n.remove());
   head.addEventListener('click', async () => {
+    if (simple) { openTasksAt(chatViewRunTarget(wrap._run)); return; }   // Tasks at this run's first task (no id: Tasks as today)
     if (st.loading) return;
     clearErr();
     if (st.open) { setOpen(false); return; }
@@ -9306,7 +9907,7 @@ function renderRunLine(run, host = bubbleHost()) {
       const showErr = (msg) => { const err = document.createElement('div'); err.className = 'run-error'; err.setAttribute('role', 'status'); err.textContent = msg; wrap.appendChild(err); };
       try {
         // a live line is named by its first turn's id and sends the hub's times it counted (never this device's clock)
-        const res = await api(chatViewRunUrl(agent, wrap._run));
+        const res = await api(chatViewRunUrl(agent, wrap._run, { simple: typeof simpleOn === 'function' && simpleOn() }));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
         if ((st.gen || 0) !== gen) { st.loading = false; head.removeAttribute('aria-busy'); words(); return; }   // the run grew meanwhile: this answer is for the old one
@@ -9323,27 +9924,36 @@ function renderRunLine(run, host = bubbleHost()) {
     const ui = st.ui || { words, setOpen, fill };   // the line may have been drawn again meanwhile: the newest one shows the turns
     ui.fill(); ui.setOpen(true); ui.words();
   });
+  if (simple) return wrap;   // never opened here
   if (st.open && st.entries) { fill(); setOpen(true); }
   else if (reopen) head.click();
   return wrap;
 }
+// Simple draws a live run line only when its turn has ended: the time range then runs to the turn's end (as a reload shows it).
+function runLiveEnd(run, endedAt) {
+  const t = Date.parse(endedAt);
+  if (Number.isFinite(t) && (!run.last_ts || t > Date.parse(run.last_ts))) run.last_ts = new Date(t).toISOString();
+}
 // A hub-started turn begins while this chat is open in the main view: it stays out of sight as ever, and the run line at
 // the end of the chat counts it (a new line, or the last line grown by one turn).
-function runLive(ev) {
+function runLive(ev, endedAt) {
+  if (endedAt === undefined && typeof simpleOn === 'function' && simpleOn()) return null;   // Simple: the working line is the one line while the turn runs (onTurnEnd draws the run line)
   const box = chatEl();
   const ts = Number.isFinite(Date.parse(ev.startedAt)) ? new Date(ev.startedAt).toISOString() : new Date().toISOString();
   const k = chatViewRunKindOf(ev.origin);
   let last = box.lastElementChild;
   while (last && (last.classList.contains('chat-view-hidden') || last === busyCardEl)) last = last.previousElementSibling;
   if (last && last.classList.contains('run-wrap') && last._run) {
-    const grown = { ...last._run, live: true, kinds: last._run.kinds.map(x => ({ ...x })) };
-    chatViewRunAdd(grown, k.kind, k.from, ts, ev.turnId);   // the line keeps its FIRST turn id
+    const grown = { ...last._run, live: true, kinds: last._run.kinds.map(x => ({ ...x, ...(x.titles ? { titles: [...x.titles] } : {}), ...(x.handOffs ? { handOffs: [...x.handOffs] } : {}) })) };   // its own copies: the saved list keeps its arrays
+    chatViewRunAdd(grown, k.kind, k.from, ts, ev.turnId, k);   // the line keeps its FIRST turn id; k carries the title and hand-off id
+    runLiveEnd(grown, endedAt);
     last._run = grown;
     last._runReset();   // the turns fetched before no longer match: closed, fetched again when opened
     return last;
   }
   const run = { role: 'hidden_run', ts, last_ts: ts, turns: 0, kinds: [], content: '', live: true };
-  chatViewRunAdd(run, k.kind, k.from, ts, ev.turnId);
+  chatViewRunAdd(run, k.kind, k.from, ts, ev.turnId, k);
+  runLiveEnd(run, endedAt);
   delete chatRuns[chatViewRunKey(run)];
   return renderRunLine(run, box);
 }
@@ -9361,7 +9971,7 @@ async function loadEarlier() {
   try {
     let cursor = chatNext, older = [], next = cursor;
     for (let tries = 0; tries < 5; tries++) {
-      const r = await api(chatViewHistoryUrl(agent, { view, before: cursor }));
+      const r = await api(chatViewHistoryUrl(agent, { view, before: cursor, simple: typeof simpleOn === 'function' && simpleOn() }));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       older = Array.isArray(d.history) ? d.history : [];
@@ -9400,7 +10010,7 @@ async function openChat(name) {
   const a = agentByName(name);
   const same = current === name;
   if (typeof plusSheetShow === 'function') plusSheetShow(false);   // opening a chat closes the + sheet
-  if (!same && voiceCall) voiceCallHangUp();   // switching to another agent's chat ends a hands-free call
+  if (!same && voiceCall) voiceCallHangUp('chat.switch');   // switching to another agent's chat ends a hands-free call
   if (!same && tsnSheetFor) closeToolsSheet();   // the full screen of another chat's calls
   current = name; if (typeof voiceHintSync === 'function') voiceHintSync();   // a chat switch takes the hint down
   try { if (window.HandOffCard && typeof HandOffCard.follow === 'function') HandOffCard.follow(); } catch { /* the timer tick follows */ }   // the "Working on" panel follows the chat at once
@@ -9415,6 +10025,7 @@ async function openChat(name) {
   if (!same && $('files-sheet')?.open) filesRefresh(); // the Files sheet follows the open agent
   $('chat-icon').textContent = a?.icon || '🤖';
   $('chat-name').textContent = a?.display || name;
+  if (typeof refusalsPaint === 'function') refusalsPaint();   // the header's red "!" for the chat just opened (the list load painted the previous one)
   $('chat-model').textContent = modelText(a);
   fillModelPick(); fillEffortPick();
   paintCtx(); refreshCtx(name); paintPlan();
@@ -9433,13 +10044,14 @@ async function openChat(name) {
   if (!same) restoreDraft(name);   // each chat keeps its own draft; the box no longer carries text from another agent
   chatEl().innerHTML = '';
   addNote('Loading…');
+  if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the last chat's question boxes left the page: the suggestion card and the bar follow
   stick = true;
   if (!same) chatRuns = {};   // another chat: its run lines start closed
   const openSeq = ++chatOpenSeq;
   chatNext = null;
   let loadedHist = [], loadedNext = null;
   try {
-    const r = await api(chatViewHistoryUrl(name, { view: viewNow() }));
+    const r = await api(chatViewHistoryUrl(name, { view: viewNow(), simple: typeof simpleOn === 'function' && simpleOn() }));
     const d = r.ok ? await r.json() : null;
     loadedHist = (d && d.history) || [];
     loadedNext = d && d.next != null ? d.next : null;
@@ -9506,6 +10118,7 @@ function attachStreamBubble(rec) {
   if (!rec.gotAny) { b.body.innerHTML = '<span style="opacity:.6">⏳ Thinking…</span>'; return; }
   paintReply(rec, rec.full);   // text and activity rows in the order they happened
   if (rec.claudeSignin) paintClaudeSigninNotice(b.el, rec.claudeSignin.detail, rec.text);   // the signed-out notice, on this new bubble (once per bubble)
+  if (Number.isInteger(rec.autoContinueStopped)) paintAutoContinueButton(b.el, true);   // the Continue button, on this new bubble (once per bubble)
   if (rec.question) showQuestion(rec.question, () => { rec.question = null; });
   const pq = pendingQuestionsByAgent.get(rec.agent);
   if (pq) { pendingQuestionsByAgent.delete(rec.agent); showQuestion(pq); }
@@ -9701,6 +10314,7 @@ function feedUpsert(holder, item) {
   const feed = holderFeed(holder);
   let it = null;
   if (item.kind === 'interjection') {   // the person's message sent into the running turn: drawn in its place in the reply (replyBlocks), not a row
+    if (typeof simpleIjHidden === 'function' && simpleIjHidden(item)) return null;   // Simple: another agent's note is never drawn (it would look like the person's own words)
     if (!feed.ijs) feed.ijs = new Map();
     if (!feed.ijs.has(item.id)) {
       feed.ijs.set(item.id, { kind: 'ij', id: item.id, text: String(item.message || ''), emergency: item.priority === 'emergency', images: savedImageUrls(item.images), at: placeOf(holder, feed, item), ijId: item.ijId || null });
@@ -10428,7 +11042,9 @@ function forYouWatchSizes() {
 }
 let forYouWatch = null;
 function forYouPaint() {
-  const list = forYouGet();
+  // A question whose card waits in the chat on screen is not repeated in the bar (its answers are right there); the entry is kept, so
+  // the bar shows it again in another chat or the list (questionCardOnScreen, by the showQuestion code).
+  const list = forYouGet().filter((e) => !(e && e.kind === 'question' && typeof questionCardOnScreen === 'function' && questionCardOnScreen(e.agent, e.turnId)));
   // The All/Teams list redraws itself (renderAgents rewrites its children): the dot follows each redraw.
   const al = document.getElementById('agents-list');
   if (!forYouWatch && al && typeof MutationObserver === 'function') { forYouWatch = new MutationObserver(() => forYouRowsMark(al)); forYouWatch.observe(al, { childList: true }); }
@@ -11136,13 +11752,25 @@ async function catchUpReattach(ra) {
   applyTurnNotify(ra.agent, turn);
   ra.turnId = turn.turnId || ra.turnId;
   if (!ra.since && turn.startedAt) ra.since = turn.startedAt;
-  if (!ra.text && !ra.msgShown && typeof turn.message === 'string' && turn.message && bubbleLive(ra)) {
+  // Simple: a program's origin-less turn (the turn view's by: 'program', set by the hub) is folded like a hub turn: no note, no prompt
+  // bubble, and the waiting reply stays out of sight (a for_owner brings it back); the finished exchange is read back from history.
+  const programTurn = !ra.text && turn.origin && turn.origin.kind === 'user' && turn.by === 'program' && typeof simpleOn === 'function' && simpleOn();
+  // A turn marked for the owner (the snapshot's forOwner, or this page's own mark kept from the for_owner event) is never folded, and one folded before the mark came is shown.
+  if (programTurn) {
+    const ownerMark = !!turn.forOwner || ownerMarked.has(turn.turnId) || !!forOwnerPending[turn.turnId];
+    if (ownerMark && ra.progHidden) { ra.progHidden = false; if (ra.bubble && ra.bubble.el) ra.bubble.el.classList.remove('chat-view-hidden'); }
+    else if (!ra.progHidden && !ownerMark && bubbleLive(ra)) { ra.progHidden = true; ra.bubble.el.classList.add('chat-view-hidden'); }
+  }
+  if (!ra.text && !ra.msgShown && !programTurn && typeof turn.message === 'string' && turn.message && bubbleLive(ra)) {
     // The message that started the turn (another device, a consultation, a job...) above the bubble.
     ra.msgShown = true;
     const last = chatHistory[chatHistory.length - 1];
-    if (!(last && last.role === 'user' && last.content === turn.message)) {
+    // The restart-delivery prompt ("Messages for you arrived while your Maestro restarted…", origin answersPerson) is the hub's
+    // wrapper, never a bubble: onTurnStart leaves it out of the main view and Simple, so the re-attach does too (the reply below still shows)
+    const answersHidden = typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(turn.origin) && ((typeof simpleOn === 'function' && simpleOn()) || typeof viewNow !== 'function' || viewNow() === 'main');
+    if (!answersHidden && !(last && last.role === 'user' && last.content === turn.message)) {
       const note = addNote(`⚡ ${turn.origin?.kind === 'user' ? 'sent from another device' : originLabel(turn.origin)} — ${timeLabel(turn.startedAt)}`);
-      const u = addUserBubble(turn.message, savedImageUrls(turn.images));   // with the pictures it was sent with
+      const u = addUserBubble(turn.message, savedImageUrls(turn.images), turn.by !== 'person' && typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(turn.origin));   // with the pictures it was sent with (Simple matches only a hub-origin line by its text)
       setBubbleTime(u, msgTimeLabel(turn.startedAt));
       ra.bubble.el.before(note, u);
     }
@@ -11201,7 +11829,7 @@ async function probeTurn(agent) {
   const d = await fetchTurn(agent);
   if (!d || !d.turn || d.turn.ended || !chatOpenFor(agent) || streams.has(agent) || reattaches.has(agent)) return;
   setLive(agent, { busy: true, busySince: d.turn.startedAt || null, activity: d.turn.activityLabel || originLabel(d.turn.origin) });
-  noteTurnOrigin(agent, d.turn.turnId, d.turn.origin, d.turn.startedAt);
+  noteTurnOrigin(agent, d.turn.turnId, d.turn.origin, d.turn.startedAt, d.turn.by);
   paintStatus();
   reattachIfIdle(agent);
 }
@@ -12038,8 +12666,11 @@ let voiceDictatedFor = null;   // the agent whose message was dictated with the 
 let voiceAutoReadGen = 0;   // raised when a call starts or ends: a dictated reply still on its way is then never read aloud (not over the call, not after Hang up)
 let voiceCall = null;          // the hands-free call that is up (see "Voice call (phone)" below), or null
 let voiceCallBgNote = false;   // a call was ended by the page going to the background: say so when it returns
+let voiceCallBgText = '';      // what the "call ended" bar says for that (empty: VOICE_ENDED_TEXT)
 const VOICE_MIC_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v3"></path></svg>';
 const VOICE_HANGUP_SVG = '<svg class="hang" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 15c2-4 16-4 18 0l-3 2.5-3-1.5v-2c-2-.7-4-.7-6 0v2l-3 1.5z"></path></svg>';
+// The Simple call button's sound wave (the computer's Simple call button draws the same, app.js SIMPLE_CALL_SVG).
+const SIMPLE_CALL_WAVE_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
 const voiceRec = { state: 'idle', handle: null, chunks: [], t0: 0, tick: null, agent: null, guard: voiceMicGuard() };
 const voicePlay = { token: 0, audio: null, url: null, el: null, cancel: null, told: false };
 const voiceErr = (e) => (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'The microphone is blocked: allow it for this site in the browser settings'
@@ -12058,6 +12689,7 @@ function voicePrefsSave(patch) {
   const cur = voicePrefsNow();
   let p = { ...cur, ...patch };
   const changed = VOICE_AGENT_DEFAULT_KEYS.filter((k) => k in patch && patch[k] !== cur[k]);
+  if ('detailsReadWords' in patch) changed.push('detailsReadWords');   // the person picked it here (even 40, which may differ from the install default): it is this device's choice now
   if (changed.length) p = voiceMarkChosen(p, changed);
   const devChanged = VOICE_DEVICE_DEFAULT_KEYS.filter((k) => k in patch && patch[k] !== cur[k]);   // a device default the person changed: kept from now on
   if (devChanged.length) p = voiceMarkDeviceSet(p, devChanged);
@@ -12067,8 +12699,15 @@ function voicePrefsSave(patch) {
 // The agent's voice defaults (an admin sets them; they arrive with GET /api/agents) and the prefs a call with that agent uses: this device's own
 // values, except a key the agent gives a default for that the person has not set on this device (voiceEffectivePrefs).
 function voiceAgentDefaultsOf(agent) { const a = typeof agentByName === 'function' ? agentByName(agent) : null; return a && a.voiceDefaults && typeof a.voiceDefaults === 'object' ? a.voiceDefaults : null; }
-function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent)); }
-function voiceSpeedFor(agent) { const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v); }
+function voiceEffNow(agent) { return voiceEffectivePrefs(voicePrefsNow(), voiceAgentDefaultsOf(agent), voiceInstallDefaults(voiceStatus)); }
+// 'Read short extra parts aloud': the line under its control while the person has not chosen it here (the install's default is in force).
+function voiceDetailsFollowText() { return voiceDetailsChosen(voicePrefsNow()) ? '' : "Following your Maestro's default: " + (voiceInstallDefaults(voiceStatus).detailsReadWords === 300 ? 'All plain speech' : 'Up to 40 words'); }
+// Narrate's own rate (1.25-2) holds only for the playback it started: any other playback raises voicePlay.token and ends it.
+let voiceNarrateRate = { token: -1, rate: 0 };
+function voiceSpeedFor(agent) {
+  try { if (voiceNarrateRate.rate && voicePlay.token === voiceNarrateRate.token) return voiceNarrateRate.rate; } catch { /* voicePlay not set up yet */ }
+  const v = voiceEffNow(agent).voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v);
+}
 function voiceEndPauseFor(agent) { const v = Number(voiceEffNow(agent).endPause); return VOICE_END_PAUSES.includes(v) ? v : 1200; }
 function voiceTakeDictated(agent) { const d = voiceDictatedFor === agent; voiceDictatedFor = null; return d; }
 function voiceOn() { return !!(voiceStatus && voiceStatus.enabled && voiceStatus.ready); }
@@ -12131,7 +12770,8 @@ function voiceHintShow() {
   try { localStorage.setItem(voiceHintKey(), '1'); } catch { /* storage blocked */ }   // set the moment it is shown: never twice
   const h = document.createElement('div');
   h.id = 'voice-hint'; h.className = 'voice-hint'; h.setAttribute('role', 'status'); h.dataset.agent = current;
-  const txt = document.createElement('span'); txt.textContent = 'New: talk to your agents. Tap the microphone.';
+  const txt = document.createElement('span');
+  txt.textContent = typeof simpleOn === 'function' && simpleOn() ? 'New: talk to your agents. Press the round sound button.' : 'New: talk to your agents. Tap the microphone.';   // Simple: the round sound-wave call button; Advanced: a real microphone
   const x = document.createElement('button');
   x.type = 'button'; x.className = 'voice-hint-x'; x.setAttribute('aria-label', 'Close'); x.textContent = '×';
   x.addEventListener('click', (e) => { e.stopPropagation(); voiceHintDone(); });
@@ -12194,7 +12834,7 @@ async function voiceStatusRefresh() {
   } catch { /* offline: keep what was known */ }
   const b = $('mic-btn');
   if (b) { b.hidden = !voiceOn(); if (!voiceOn() && voiceRec.state === 'recording') voiceMicCancel(); }
-  if (!voiceOn() && voiceCall) { toast('Voice was turned off, the call ended'); voiceCallHangUp(); }
+  if (!voiceOn() && voiceCall) { toast('Voice was turned off, the call ended'); voiceCallHangUp('voice.off'); }
   voiceMicPaint();
   if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
   voiceLocalProbe();
@@ -12421,7 +13061,7 @@ async function voiceTtsBlob(agent, text) {   // null when the hub cannot say it 
   // server longer to say), 30 s at most; voiceStopPlayback aborts the ones in flight.
   let ctl = null, ttsTimer = null;
   const ttsMs = Math.min(30000, 10000 + 60 * String(text == null ? '' : text).length);
-  try { if (typeof AbortController === 'function') { ctl = new AbortController(); ttsTimer = setTimeout(() => { try { ctl.abort(); } catch { /* done */ } }, ttsMs); (voicePlay.ttsAborts || (voicePlay.ttsAborts = new Set())).add(ctl); } } catch { ctl = null; }
+  try { if (typeof AbortController === 'function') { ctl = new AbortController(); ttsTimer = setTimeout(() => { if (linkOwner && voiceCall === linkOwner) voiceLogTo(linkOwner, 'timeout', { what: 'tts-fetch' }); try { ctl.abort(); } catch { /* done */ } }, ttsMs); (voicePlay.ttsAborts || (voicePlay.ttsAborts = new Set())).add(ctl); } } catch { ctl = null; }
   const apiOut = api;
   const ttsDone = () => { if (ttsTimer !== null) { clearTimeout(ttsTimer); ttsTimer = null; } try { if (ctl && voicePlay.ttsAborts) voicePlay.ttsAborts.delete(ctl); } catch { /* gone */ } };
   try {
@@ -12456,13 +13096,14 @@ function voicePlayBlob(blob, my, meta) {
     voicePlay.url = url;
     // Runs once; the shared <audio> element's handlers are cleared only while they are still this playback's (a late
     // rejection of an older play() must not take the handlers of the playback that replaced it).
+    const lg = (k, f) => { if (meta && meta.n != null && meta.vc) typeof voiceLogTo === 'function' && voiceLogTo(meta.vc, k, { n: meta.n, ...f }); };   // the call log (only a call's own lines carry n)
     let settled = false;
     // Watchdog (iPhone: an element can "play" into a dead route, or never start): no audible start within 2500 ms, or no progress (the position not
     // advancing) for 2000 ms while not ended, whether the element says paused or not -> the same failure an error gives, so the call moves on and never
     // shows Speaking over silence. No fixed end deadline: a piece longer than its reported duration (a wrong estimate) that keeps advancing plays to its end.
     let started = false, confirmed = false, wdStart = null, wdTick = null, wdRescue = null, lastPos = null, lastMove = 0;
     const wdClear = () => { if (wdRescue !== null) { clearTimeout(wdRescue); wdRescue = null; } if (wdStart !== null) { clearTimeout(wdStart); wdStart = null; } if (wdTick !== null) { clearInterval(wdTick); wdTick = null; } };
-    const wdFail = () => { if (settled) return; try { a.pause(); } catch { /* not playing */ } done(false); };
+    const wdFail = (why) => { if (settled) return; lg('tts.fail', { reason: why }); typeof voiceLogTo === 'function' && voiceLogTo(meta && meta.vc, 'timeout', { what: why === 'stalled' ? 'tts-stall' : 'tts-start' }); try { a.pause(); } catch { /* not playing */ } done(false); };
     const done = (ok) => {
       if (settled) return;
       settled = true;
@@ -12474,12 +13115,13 @@ function voicePlayBlob(blob, my, meta) {
       try { URL.revokeObjectURL(url); } catch { /* gone */ }
       if (voicePlay.url === url) voicePlay.url = null;
       if (voicePlay.cancel === cancel) voicePlay.cancel = null;
+      lg('tts.end', { ok: !!ok, ms: Math.round((Number(a.currentTime) || 0) * 1000), played: started });
       resolve(ok);
     };
     const cancel = () => done(false);   // voiceStopPlayback: the promise settles as "not played to the end"
     voicePlay.cancel = cancel;
     const onEnded = () => done(true);
-    const onError = () => done(false);
+    const onError = () => { lg('tts.fail', { reason: 'element-error' }); done(false); };
     // meta.onPlaying (the call's speak opts): once, when the element plays AND the context that captured it runs (an unrouted element: when it plays).
     const confirm = () => {
       if (confirmed || settled || !started) return;
@@ -12495,12 +13137,12 @@ function voicePlayBlob(blob, my, meta) {
       const pos = Number(a.currentTime), now = Date.now();
       if (a.ended === true) { done(true); return; }   // reached its end though 'ended' never came (an iOS quirk): the piece is over
       if (pos !== lastPos) { lastPos = pos; lastMove = now; }
-      else if (now - lastMove >= (a.paused ? 8000 : 2000)) wdFail();   // paused by the system (a call alert, Siri): 8 s before the line is given up
+      else if (now - lastMove >= (a.paused ? 8000 : 2000)) wdFail('stalled');   // paused by the system (a call alert, Siri): 8 s before the line is given up
     };
     // The reply audio really started (not when it was fetched): the display's analyser and caption begin here.
     const onPlaying = () => {
       if (settled) return;
-      if (!started) { started = true; lastPos = Number(a.currentTime); lastMove = Date.now(); wdTick = setInterval(tick, 250); tick(); }
+      if (!started) { started = true; lg('tts.start', {}); lastPos = Number(a.currentTime); lastMove = Date.now(); wdTick = setInterval(tick, 250); tick(); }
       confirm();
       if (typeof voiceDisplayHook !== 'function') return; voiceDisplayHook('audioStart'); if (meta && meta.text) voiceDisplayHook('caption', meta.text);
     };
@@ -12522,16 +13164,17 @@ function voicePlayBlob(blob, my, meta) {
         if (!t || !t.rec || typeof voiceCall === 'undefined' || !voiceCall || voiceCall !== t.call || voiceCall.rec !== t.rec) return;
         blob.__voiceRec = null;   // once
         const rec = t.rec;
-        Promise.resolve(blob.arrayBuffer()).then((ab) => { try { rec.replyAudio(ab); } catch { /* not kept */ } }, () => {});
+        Promise.resolve((blob.__voiceOrig || blob).arrayBuffer()).then((ab) => { try { rec.replyAudio(ab); } catch { /* not kept */ } }, () => {});
       } catch { /* not kept */ }
     };
-    wdStart = setTimeout(wdFail, 2500);   // the watchdog's first limit: heard within 2500 ms of play()
+    wdStart = setTimeout(() => wdFail('no-start'), 2500);   // the watchdog's first limit: heard within 2500 ms of play()
     // A captured element behind a context that is not running (a display up: routeElement resumes it and the piece starts at once): when it still does not
     // run 1000 ms later, this piece starts again on a fresh, unrouted element (audible); the captured one is left behind.
     let ctx0 = null; try { ctx0 = typeof voiceReplyCtx === 'function' ? voiceReplyCtx(a) : null; } catch { ctx0 = null; }
     if (ctx0 && ctx0.state !== 'running' && ctx0.state !== 'closed') wdRescue = setTimeout(() => {
       wdRescue = null;
       if (settled || confirmed || my !== voicePlay.token || voicePlay.audio !== a || ctx0.state === 'running') return;
+      lg('tts.fail', { reason: 'ctx-not-running' }); typeof voiceLogTo === 'function' && voiceLogTo(meta && meta.vc, 'timeout', { what: 'tts-rescue' });
       settled = true; wdClear();
       if (a.onended === onEnded) a.onended = null;
       if (a.onerror === onError) a.onerror = null;
@@ -12544,8 +13187,9 @@ function voicePlayBlob(blob, my, meta) {
       if (typeof voiceDispRoutesLost === 'function') voiceDispRoutesLost(); else voicePlay.audio = null;
       begin();
     }, 1000);
+    lg('tts.sched', {});
     const p = a.play();
-    if (p && typeof p.then === 'function') p.then(() => { applyNorm(); recordCopy(); }, () => done(false));
+    if (p && typeof p.then === 'function') p.then(() => { applyNorm(); recordCopy(); }, () => { lg('tts.fail', { reason: 'play-rejected' }); done(false); });
     else { applyNorm(); recordCopy(); }   // old browsers: play() is not a promise
     };
     // Before every piece the output is made ready: the context that captured the element is resumed (iOS: also from 'interrupted'), at most 1000 ms;
@@ -12651,6 +13295,99 @@ function voiceAutoRead(rec) {   // a reply to a message dictated here is read wh
   if (!rec || !rec.dictated || !rec.full || !voicePrefsNow().readAloud || current !== rec.agent) return;
   voiceSpeak(rec.full, rec.agent, rec.bubble && rec.bubble.el);
 }
+// ── Narrate (phone): the reasoning panel's button reads the reasoning aloud while it streams ──
+// lib/ui-reason-narrate.js decides what to say and when, and draws the button and its speed row; speech goes through voiceSpeak
+// above (the phone's own read-aloud, so the agent's voice engine and the device fallback apply). narrateFeed is called from
+// reasoningSchedule (every change of a holder's reasoning); narratePaintAt by the panel (paintReasoning), the full-screen sheet
+// (paintReasoningSheet) and Simple's Thinking box (simpleThinkPaint). The same words and behaviour as the computer's button.
+let narrator = null, narrateSeq = 0;
+const narrateHolders = new Map();   // narration id -> the reasoning holder (the narrator knows ids, the page knows holders)
+function narrateIdOf(holder) {
+  if (!holder.narrId) {
+    holder.narrId = 'narr-' + (++narrateSeq);
+    if (narrateHolders.size > 60) for (const [k, h] of narrateHolders) if (!(h.bubble && h.bubble.el && h.bubble.el.isConnected)) narrateHolders.delete(k);
+  }
+  narrateHolders.set(holder.narrId, holder);
+  return holder.narrId;
+}
+function narrateDeviceVoice() {
+  try { return !!(voicePrefsNow().deviceVoiceFallback && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined'); } catch { return false; }
+}
+function narrateNotReady() {
+  if (voiceOn() || narrateDeviceVoice()) return null;
+  const admin = !!(hubMe && hubMe.isAdmin === true), st = voiceStatus || {};
+  if (st.enabled === false || !st.enabled) return admin ? 'Voice is off, so the reasoning cannot be read aloud.' : `Voice is off on this Maestro, so the reasoning cannot be read aloud. Ask ${voiceAdminLabel()} to turn it on.`;
+  return 'Voice is not ready yet, so the reasoning cannot be read aloud.';
+}
+// The fastest the agent's voice really reads: its cloud engine's limit, the local engine's, or the device voice's.
+function narrateMaxSpeed(agent) {
+  if (!voiceOn()) return ReasonNarrate.maxSpeedFor('device');
+  const a = typeof agentByName === 'function' ? agentByName(agent) : null;
+  return ReasonNarrate.maxSpeedFor((a && a.voice && a.voice.tts) || 'local');
+}
+// voiceSpeak gives no report: it ended well when its own last step ran (the token moved on by one), the hub voice's last sentence
+// really played (the element ended on a sentence that is new) or, on the device voice alone, nothing else took over.
+function narratePlayedToEnd(my, a0, s0) {
+  if (voicePlay.token !== my + 1 || voicePlay.el) return false;
+  if (voiceOn()) { const a = voicePlay.audio; return !!(a && a.ended === true && (a !== a0 || a.src !== s0)); }
+  return narrateDeviceVoice();
+}
+function narrateGet() {
+  if (narrator || typeof ReasonNarrate === 'undefined') return narrator;
+  const me = hubMe && hubMe.user;
+  let tab = null;
+  try { tab = window.sessionStorage; } catch { tab = null; }
+  narrator = ReasonNarrate.createNarrator({
+    speak: (agent, text, { speed } = {}) => {
+      voiceNarrateRate = { token: voicePlay.token + 1, rate: speed || 0 };   // voiceSpeak's first step (voiceStopPlayback) raises the token to exactly this: every request and utterance of this playback uses Narrate's rate (voiceSpeedFor)
+      const a0 = voicePlay.audio, s0 = a0 && a0.src;
+      const p = voiceSpeak(text, agent, null);
+      const my = voicePlay.token;
+      return Promise.resolve(p).then(() => narratePlayedToEnd(my, a0, s0), () => false);
+    },
+    stopPlayback: () => voiceStopPlayback(),
+    clean: (raw) => voiceSpeechText(raw),
+    notReady: narrateNotReady,
+    inCall: () => !!voiceCall,
+    isWatched: (msgId) => { const h = narrateHolders.get(msgId); return !!h && screen === 'chat' && h.agent === current && !!(h.bubble && h.bubble.el && h.bubble.el.isConnected); },
+    agentOf: (chatId) => chatId || '',
+    maxSpeed: narrateMaxSpeed,
+    storage: localStorage, tabStorage: tab, who: (me && me.id) || 'me',
+    onChange: () => document.querySelectorAll('.rs-narrate').forEach((b) => { const h = narrateHolders.get(b.dataset.msg); if (h) narratePaintAt(h, b.parentElement, null); }),
+  });
+  return narrator;
+}
+function narrateFeed(holder, r) {
+  try {
+    const n = narrateGet();
+    if (n && holder && r) n.feed(narrateIdOf(holder), { text: r.text, total: r.total, live: r.live, chatId: holder.agent });
+  } catch { /* narration never breaks the reasoning panel */ }
+}
+// The button in a header (before `before`, e.g. ⤢ or ✕) and, while it narrates this message, the speed row under the header.
+function narratePaintAt(holder, head, before) {
+  try {
+    if (!holder || !head || typeof ReasonNarrate === 'undefined') return;
+    const id = narrateIdOf(holder);
+    const b = ReasonNarrate.paintControl({ head, before, msgId: id, narrator: narrateGet(), max: narrateMaxSpeed(holder.agent) });
+    if (b) b.dataset.msg = id;
+  } catch { /* the panel works without it */ }
+}
+// A header holds the button (the panel's header also opens and closes it): its taps and keys are taken first, here.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.rs-narrate');
+  if (!b || !b.dataset.msg) return;
+  e.preventDefault(); e.stopPropagation();
+  const holder = narrateHolders.get(b.dataset.msg), n = narrateGet();
+  if (!holder || !n) return;
+  if (typeof voiceUnlockAudio === 'function') { try { voiceUnlockAudio(); } catch { /* the first sentence decides */ } }   // inside the tap: the phone's audio may start
+  const r = holder.rsn || { text: '', total: 0, live: false };
+  const res = n.toggle(b.dataset.msg, { text: r.text, total: r.total, live: r.live, chatId: holder.agent });
+  if (res && res.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: res.blocked, action: hubMe && hubMe.isAdmin === true ? { label: 'Open Voice settings', run: () => openVoiceSheet() } : null });
+  narratePaintAt(holder, b.parentElement, null);
+}, true);
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('.rs-narrate, .rs-narrate-rate, .rs-narrate-go')) e.stopPropagation();   // the button's own click, not the header's toggle
+}, true);
 function addSpeakButton(el) {
   const b = document.createElement('button');
   b.className = 'speak';
@@ -12975,6 +13712,7 @@ function voiceCallPaintState(name, phrase) {
   const lostNow = typeof voiceCall !== 'undefined' && voiceCall && voiceCall.linkLostOn;   // while the connection is lost the line keeps saying so
   const s = $('cp-state'); if (s) { s.textContent = lostNow ? VOICE_LINK_LOST_TEXT : (voiceCallPressText(typeof voiceCall !== 'undefined' ? voiceCall : null, name) || voiceCallStateText(name, phrase)); s.dataset.state = name; s.dataset.phrase = phrase || ''; }
   const p = $('call-panel'); if (p) p.dataset.state = name;
+  const stop = $('cp-stop'); if (stop) stop.hidden = name !== 'speaking';   // the Stop button: only while a reply is being read
 }
 function voiceCallPaintMeter(db) {
   const i = document.querySelector('#cp-meter i'); if (!i) return;
@@ -13022,9 +13760,99 @@ async function voiceWakeAcquire(vc) {   // the screen stays on during a call; as
     vc.wake = lock;
   } catch { /* not allowed (low battery, no support): the call still works */ }
 }
+// ── Copy call details (the diagnostic log of a call: timings and states only, never words, audio or keys) ──
+// vc.log (lib: voiceCallLogCreate) is filled while the call is up; the last call's log stays in memory (never stored or sent) so it can be copied after the call.
+let voiceLastCallLog = null;
+function voiceLogTo(vc, kind, fields) { try { if (vc && vc.log) vc.log.add(kind, fields); } catch { /* a log must never break a call */ } }
+function voiceLog(kind, fields) { const vc = typeof voiceCall !== 'undefined' ? voiceCall : null; if (vc) voiceLogTo(vc, kind, fields); }   // the call that is up, if any
+function voiceCallLogCurrent() { return (typeof voiceCall !== 'undefined' && voiceCall && voiceCall.log) || voiceLastCallLog; }
+function voiceCallLogMeta() {
+  const st = typeof voiceStatus !== 'undefined' && voiceStatus ? voiceStatus : {}, hv = typeof hubVersion !== 'undefined' && hubVersion ? hubVersion : null;
+  const eng = (e) => (e && e.engine ? String(e.engine) + (e.model ? ' ' + e.model : '') : '');
+  let standalone = false;
+  try { standalone = (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch { standalone = false; }
+  let origin = ''; try { origin = location.origin; } catch { origin = ''; }
+  return { userAgent: (() => { try { return navigator.userAgent; } catch { return ''; } })(), standalone, version: hv && hv.version ? hv.version : '', commit: hv && hv.commit ? String(hv.commit) : '', stt: eng(st.stt), tts: eng(st.tts), origin };
+}
+function voiceCallLogText() { const l = voiceCallLogCurrent(); return l ? l.text(voiceCallLogMeta()) : ''; }
+// The three copy places (call screen, "call ended" bar, Voice sheet). A new call clears them all (voiceCallLogReset), so one call's details are never shown
+// beside another's; a clipboard answer that arrives after a newer call began changes nothing on screen.
+const voiceCallLogBoxes = []; let voiceCallLogGen = 0;
+function voiceCallLogReset() {
+  voiceCallLogGen++;
+  for (const b of voiceCallLogBoxes) {
+    try {
+      if (b.statusEl) { if (b.statusEl.__cdTimer) { clearTimeout(b.statusEl.__cdTimer); b.statusEl.__cdTimer = null; } b.statusEl.textContent = ''; }
+      if (b.areaEl) { b.areaEl.value = ''; b.areaEl.hidden = true; }
+    } catch { /* a box that left the page */ }
+  }
+}
+// The copy button: Copied for 3 s, or (the clipboard refused) the text in a read-only box to select by hand.
+async function voiceCallLogCopy(statusEl, areaEl) {
+  const text = voiceCallLogText(); if (!text) return false;
+  const gen = voiceCallLogGen;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = false; }
+  if (gen !== voiceCallLogGen) return ok;   // a newer call began meanwhile: its boxes stay as they are
+  if (statusEl) {
+    if (statusEl.__cdTimer) { clearTimeout(statusEl.__cdTimer); statusEl.__cdTimer = null; }
+    if (ok) { statusEl.textContent = 'Copied'; statusEl.__cdTimer = setTimeout(() => { statusEl.textContent = ''; statusEl.__cdTimer = null; }, 3000); }
+    else statusEl.textContent = 'Could not copy: select the text below';
+  }
+  if (areaEl) {
+    if (ok) { areaEl.hidden = true; areaEl.value = ''; }
+    else { areaEl.value = text; areaEl.hidden = false; try { areaEl.focus(); areaEl.select(); } catch { /* the person selects it */ } }
+  }
+  return ok;
+}
+function voiceCallLogWire(btn, statusEl, areaEl) { voiceCallLogBoxes.push({ statusEl, areaEl }); if (btn) btn.addEventListener('click', () => { voiceCallLogCopy(statusEl, areaEl); }); }
+function voiceCallLogPaint() {   // the sheet's and the "call ended" bar's buttons show only when a call's log exists
+  const has = !!voiceCallLogCurrent();
+  const sh = $('voice-sheet'); const sb = sh && sh.querySelector ? sh.querySelector('.vs-calllog') : null; if (sb) sb.hidden = !has;
+  const eb = $('ceb-copy-row'); if (eb) eb.hidden = !has;
+}
+function voiceCallEndLog(vc, by) {   // what ended the call, recorded once and before anything is torn down
+  if (!vc || vc.endLogged) return;
+  vc.endLogged = true;
+  voiceLogTo(vc, 'call.end', { by: typeof by === 'string' && by ? by : 'teardown.other', secs: Math.round((Date.now() - (vc.startedAt || Date.now())) / 100) / 10 });
+}
+// Every AudioContext the call uses gets a small number and its state changes are logged (found by the one-second beat, so a context made anywhere is seen).
+// Watching is per call: each call logs the starting state of every context it uses and its changes (a context shared with an earlier call too), and its
+// listeners are removed at its teardown (voiceCtxUnwatch), so an ended call is never kept alive by a context.
+const voiceCtxIds = new WeakMap(); let voiceCtxSeq = 0;
+function voiceCtxWatch(vc, ctx) {
+  try {
+    if (!ctx || !vc || !vc.log) return;
+    if (!vc.ctxWatch) vc.ctxWatch = new Map();
+    if (vc.ctxWatch.has(ctx)) return;
+    let id = voiceCtxIds.get(ctx);
+    if (!id) { id = ++voiceCtxSeq; voiceCtxIds.set(ctx, id); }
+    const fn = () => { if (voiceCall === vc) voiceLogTo(vc, 'ctx.state', { id, to: ctx.state }); };
+    vc.ctxWatch.set(ctx, fn);
+    voiceLogTo(vc, 'ctx.state', { id, to: ctx.state, initial: true, sampleRate: ctx.sampleRate });
+    if (typeof ctx.addEventListener === 'function') ctx.addEventListener('statechange', fn);
+  } catch { /* the log only */ }
+}
+function voiceCtxUnwatch(vc) {
+  try {
+    if (!vc || !vc.ctxWatch) return;
+    for (const [ctx, fn] of vc.ctxWatch) { try { if (typeof ctx.removeEventListener === 'function') ctx.removeEventListener('statechange', fn); } catch { /* gone */ } }
+    vc.ctxWatch.clear();
+  } catch { /* the log only */ }
+}
+function voiceCtxScan(vc) {
+  try {
+    const sh = typeof voiceDisp !== 'undefined' && voiceDisp.shared ? voiceDisp.shared.ctx : null;
+    let rc = null; try { rc = typeof voiceReplyCtx === 'function' ? voiceReplyCtx() : null; } catch { rc = null; }
+    for (const c of [vc && vc.thinkCtx, sh, rc]) voiceCtxWatch(vc, c);
+  } catch { /* the log only */ }
+}
 function voiceCallTeardown(vc) {
   if (voiceCall !== vc) return;
+  typeof voiceCallEndLog === 'function' && voiceCallEndLog(vc, 'teardown.other');   // (a path that named itself has already said how)
+  if (vc.log) voiceLastCallLog = vc.log;   // the log is kept after the call (memory only) so it can still be copied
   voiceCall = null;
+  if (typeof voiceCtxUnwatch === 'function') voiceCtxUnwatch(vc);   // this call's context listeners go
   if (typeof voiceRouteDone === 'function') voiceRouteDone(vc);   // a sentence waiting for the first route goes on
   if (typeof voicePrefetchClear === 'function') voicePrefetchClear();
   if (vc.rec) { try { vc.rec.stop(); } catch { /* already stopped */ } }   // a recorded call: the recorder lets go of its tap (uploads in flight finish)
@@ -13033,6 +13861,7 @@ function voiceCallTeardown(vc) {
   const lock = vc.wake; vc.wake = null;
   try { if (lock) Promise.resolve(lock.release()).catch(() => {}); } catch { /* already released */ }
   clearInterval(vc.beatTimer); vc.beatTimer = null;
+  if (vc.holdTimer) { clearTimeout(vc.holdTimer); vc.holdTimer = null; }
   if (vc.routeTrail) { clearTimeout(vc.routeTrail); vc.routeTrail = null; }
   if (vc.link) { try { vc.link.stop(); } catch { /* gone */ } vc.link = null; }
   try { if (vc.vad && typeof vc.vad.stop === 'function') Promise.resolve(vc.vad.stop()).catch(() => {}); } catch { /* the mic is never left held: stop() is safe to repeat */ }
@@ -13044,11 +13873,14 @@ function voiceCallTeardown(vc) {
   voiceCallPressDetach(vc);   // the press buttons (a Tap to talk call) are let go
   voiceCallPanel(false);
   voiceMicPaint();
+  typeof voiceCallLogPaint === 'function' && voiceCallLogPaint();
 }
 // Hangs up the call that is up (the controller tells the hub and shows what came in; nothing is spoken after Hang up); the page lets go at once.
-function voiceCallHangUp() {
+function voiceCallHangUp() {   // arguments[0] = by: what ended the call (media.pause, server.409, hub.ended, chat.left, ...); no token = the person's own hang-up (a tap on the hang-up button or the mic / call button): hangup.tap
   const vc = voiceCall;
   if (!vc) return Promise.resolve([]);
+  const by = arguments[0];
+  typeof voiceCallEndLog === 'function' && voiceCallEndLog(vc, typeof by === 'string' ? by : 'hangup.tap');
   vc.hangingUp = true;   // the controller reports 'ended' synchronously inside hangUp(): the page teardown must wait for the goodbye to start (below)
   let p; try { p = vc.call.hangUp(); } catch { p = Promise.resolve([]); }
   if (typeof voiceDispEnd === 'function') voiceDispEnd(true);   // the microphone and the hub are already being let go; the character says goodbye for a moment
@@ -13080,7 +13912,7 @@ function voiceCallServer(agent, getVc) {
       let r;
       try { r = await voiceCallPost(url, { agent, action: 'heartbeat', callId }); } catch (e) { if (typeof voiceLinkNetFail === 'function') voiceLinkNetFail(e, getVc()); throw e; }   // a network failure marks the link lost
       if (r.status < 500 && typeof voiceLinkAlive === 'function') voiceLinkAlive(getVc());
-      if (r.status === 409 || r.status === 403) { const vc = getVc(); if (vc && voiceCall === vc) { toast('The call ended.'); voiceCallHangUp(); } return null; }
+      if (r.status === 409 || r.status === 403) { const vc = getVc(); if (vc && voiceCall === vc) { toast('The call ended.'); voiceCallHangUp('server.' + r.status); } return null; }
       const j = await voiceCallJson(r);
       return { callId: j.call && j.call.callId, held: (j.call && Array.isArray(j.call.held)) ? j.call.held : [] };
     },
@@ -13108,6 +13940,27 @@ async function voiceCallStt(agent, f32) {
   const j = await voiceCallJson(r);
   return String(j.text || '');
 }
+// iPhone / iPad only: silence at the very start of a call line's own WAV (the device preference callLeadIn, ms, default 300, 0 = off), so the output route wakes inside the
+// line and not on its first word. Only a WAV is changed (voiceWavPadStart returns anything else as it was); the blob's flags travel with the new one. Never throws: the
+// original blob is played when anything is wrong.
+const VOICE_CALL_LEAD_IN_DEFAULT_MS = 300;
+function voiceCallLeadInMs() { try { const raw = voicePrefsNow().callLeadIn; const v = raw == null ? NaN : Number(raw); return Number.isFinite(v) && v >= 0 ? v : VOICE_CALL_LEAD_IN_DEFAULT_MS; } catch { return VOICE_CALL_LEAD_IN_DEFAULT_MS; } }
+async function voiceCallPadBlob(blob, n, vc) {
+  try {
+    if (!blob || !voiceIsIOS() || typeof voiceWavPadStart !== 'function' || typeof blob.arrayBuffer !== 'function') return blob;
+    if (!/wav/i.test(String(blob.type || ''))) return blob;
+    const ms = voiceCallLeadInMs();
+    if (!(ms > 0)) return blob;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const out = voiceWavPadStart(bytes, ms);
+    if (out === bytes) return blob;
+    const nb = new Blob([out], { type: blob.type });
+    try { nb.__voiceNorm = blob.__voiceNorm; } catch { /* the level flag only */ }
+    try { Object.defineProperty(nb, '__voiceRec', { value: blob.__voiceRec, enumerable: false, writable: true, configurable: true }); Object.defineProperty(nb, '__voiceOrig', { value: blob, enumerable: false, writable: true, configurable: true }); } catch { /* not kept */ }
+    typeof voiceLogTo === 'function' && voiceLogTo(vc, 'tts.pad', { n, ms });
+    return nb;
+  } catch { return blob; }
+}
 // One sentence, resolved false when it was cut (cancelSpeech = voiceStopPlayback raises the token): the hub voice, else the offline device voice.
 // opts.onPlaying (the controller, deps.speakConfirms): called once, when the reply is really heard (the element plays and its context runs; the device voice: it starts).
 async function voiceCallSpeak(agent, rawText) {
@@ -13115,20 +13968,26 @@ async function voiceCallSpeak(agent, rawText) {
   const opts = arguments.length > 2 ? arguments[2] : undefined;   // the controller's speak opts (the call shape stays (agent, rawText) for the other callers)
   if (!text) return true;
   const my = voicePlay.token;
+  const vcL = typeof voiceCall !== 'undefined' ? voiceCall : null, n = vcL ? (vcL.lineN = (vcL.lineN || 0) + 1) : null, tReq = Date.now();   // the call log: this line's number in the call
   let heard = false;
   const onPlaying = () => { if (heard) return; heard = true; if (opts && typeof opts.onPlaying === 'function') { try { opts.onPlaying(); } catch { /* the call's own fault */ } } };
   if (voiceOn()) {
     const pre = typeof voicePrefetchTake === 'function' ? voicePrefetchTake(agent, text, my) : null;   // fetched while the line before played
+    typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.req', { n, chars: text.length, ahead: !!pre });
     let blob = pre ? await pre : null;
     if (!blob && (!pre || my === voicePlay.token)) blob = await voiceTtsBlob(agent, text);   // no (or a failed) prefetch: fetched now
-    if (my !== voicePlay.token) return false;
+    if (my !== voicePlay.token) { typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.end', { n, ok: false, ms: 0, cut: true }); return false; }
     if (blob) {
-      const ok = await voicePlayBlob(blob, my, { text, onPlaying });
+      typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.recv', { n, bytes: blob.size, ms: Date.now() - tReq });
+      if (typeof voiceCallPadBlob === 'function') blob = await voiceCallPadBlob(blob, n, vcL);   // iPhone / iPad: the lead-in silence (also for a prefetched blob)
+      if (my !== voicePlay.token) { typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.end', { n, ok: false, ms: 0, cut: true }); return false; }
+      const ok = await voicePlayBlob(blob, my, { text, onPlaying, n, vc: vcL });
       if (my !== voicePlay.token) return false;
       if (ok) return true;
-    }
+    } else typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.fail', { n, reason: 'no-audio' });
   }
   if (voicePrefsNow().deviceVoiceFallback) {
+    typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.device', { n });
     await voiceDeviceSpeak([text], my, agent, undefined, onPlaying);
     return my === voicePlay.token;
   }
@@ -13140,14 +13999,19 @@ async function voiceCallSpeakLine(agent, rawText) {
   const text = voiceSpeechText(String(rawText || ''));
   if (!text) return false;
   const my = voicePlay.token;
+  const vcL = typeof voiceCall !== 'undefined' ? voiceCall : null, n = vcL ? (vcL.lineN = (vcL.lineN || 0) + 1) : null, tReq = Date.now();
   if (voiceOn()) {
-    const blob = await voiceTtsBlob(agent, text);
-    if (my !== voicePlay.token) return false;
+    typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.req', { n, chars: text.length, line: true });
+    let blob = await voiceTtsBlob(agent, text);
+    if (my !== voicePlay.token) { typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.end', { n, ok: false, ms: 0, cut: true }); return false; }
     if (blob) {
-      const ok = await voicePlayBlob(blob, my, { text });
+      typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.recv', { n, bytes: blob.size, ms: Date.now() - tReq });
+      if (typeof voiceCallPadBlob === 'function') blob = await voiceCallPadBlob(blob, n, vcL);
+      if (my !== voicePlay.token) { typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.end', { n, ok: false, ms: 0, cut: true }); return false; }
+      const ok = await voicePlayBlob(blob, my, { text, n, vc: vcL });
       if (my !== voicePlay.token) return false;
       if (ok) return true;
-    }
+    } else typeof voiceLogTo === 'function' && voiceLogTo(vcL, 'tts.fail', { n, reason: 'no-audio' });
   }
   if (voicePrefsNow().deviceVoiceFallback) {
     const rep = {};
@@ -13278,10 +14142,13 @@ function voiceCallWakeOutputs(vc) {
 function voiceCallPrime(vc) {
   return new Promise((res) => {
     let over = false, t = null, cleanup = null;
-    const fin = () => { if (over) return; over = true; if (t !== null) { clearTimeout(t); t = null; } if (cleanup) { try { cleanup(); } catch { /* gone */ } } res(); };
-    t = setTimeout(fin, 600);
+    const tP0 = Date.now(); let pStarted = false;
+    typeof voiceLogTo === 'function' && voiceLogTo(vc, 'preroll.req', {});
+    const fin = () => { if (over) return; over = true; typeof voiceLogTo === 'function' && voiceLogTo(vc, 'preroll.end', { ms: Date.now() - tP0, started: pStarted }); if (t !== null) { clearTimeout(t); t = null; } if (cleanup) { try { cleanup(); } catch { /* gone */ } } res(); };
+    t = setTimeout(() => { typeof voiceLogTo === 'function' && voiceLogTo(vc, 'timeout', { what: 'preroll' }); fin(); }, 600);
     try {
       if (!vc || voiceCall !== vc) { fin(); return; }
+      typeof voiceCtxScan === 'function' && voiceCtxScan(vc);
       const shared = voiceDisp.shared && voiceDisp.shared.ctx;
       let ctx = voiceReplyCtx() || (voiceDisp.cur && shared ? shared : null) || vc.thinkCtx || null;
       if (ctx && ctx.state === 'closed') ctx = null;
@@ -13294,6 +14161,7 @@ function voiceCallPrime(vc) {
             src.buffer = ctx.createBuffer(1, Math.max(1, Math.round(rate * 0.3)), rate);
             src.connect(ctx.destination);
             src.onended = fin;
+            pStarted = true; typeof voiceLogTo === 'function' && voiceLogTo(vc, 'preroll.start', { via: 'ctx', ctxState: ctx.state });
             cleanup = () => { src.onended = null; try { src.disconnect(); } catch { /* gone */ } };
             src.start();
           } catch { fin(); }
@@ -13309,6 +14177,7 @@ function voiceCallPrime(vc) {
       cleanup = () => { if (a.onended === onEnd) a.onended = null; if (a.onerror === onEnd) a.onerror = null; setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* gone */ } }, 0); };
       a.onended = onEnd; a.onerror = onEnd;
       a.src = url;
+      pStarted = true; typeof voiceLogTo === 'function' && voiceLogTo(vc, 'preroll.start', { via: 'element' });
       const p = a.play(); if (p && p.then) p.then(null, fin);
     } catch { fin(); }
   });
@@ -13418,7 +14287,7 @@ async function voiceCallOutputsRenew(vc) {
         old.push(shared.ctx); shared.ctx = null; shared.routed = 0; shared.routes = new WeakMap();
         try { voiceDispRoutesLost(); } catch { /* nothing playing */ }
       }
-      vc.outputsRenewed = (vc.outputsRenewed || 0) + 1;
+      vc.outputsRenewed = (vc.outputsRenewed || 0) + 1; typeof voiceLogTo === 'function' && voiceLogTo(vc, 'outputs.renew', { n: vc.outputsRenewed });
       vc.renewPending = false;   // a trigger that came during this renewal is answered by it
       voiceCloseCtxLater(old.filter((c) => c && c !== fresh && c !== freshD).concat(toClose), 300);
       if (vc.routeFirstSent) voiceRouteReport(vc);   // a later renewal that moved the outputs (the first one is reported when the route settles)
@@ -13429,6 +14298,7 @@ async function voiceCallOutputsRenew(vc) {
 function voiceCallOnRoute(vc, r) {   // handlers.onRoute: after every open and reopen of the microphone
   if (!vc || voiceCall !== vc || !r) return;
   const prevDev = vc.route ? vc.route.deviceId : undefined;
+  typeof voiceLogTo === 'function' && voiceLogTo(vc, 'mic.route', { bluetooth: r.bluetooth === true, listed: r.bluetoothListed === true, chosen: r.chosen === true, fellBack: r.fellBack === true, moved: !!r.deviceId && r.deviceId !== prevDev });
   vc.route = r;
   try { const m = $('cp-mic'); if (m && !vc.micLostOn && vc.micInfo) m.textContent = voiceMicLine(vc.micInfo, r); } catch { /* the line is a courtesy */ }
   if (r.bluetoothListed && !r.bluetooth && !r.chosen && !vc.routeToasted) { vc.routeToasted = true; try { toast(VOICE_ROUTE_TOAST, 5000); } catch { /* no toast */ } }
@@ -13594,6 +14464,7 @@ function voiceCallDeps(vc) {
     ...(vc.press === true ? { press: true } : {}),   // Tap to talk: the microphone is heard only while the person presses (call.talk)
     ...(vc.rec ? { recorder: vc.rec.recorder, recordTranscript: (seq, text) => vc.rec.recordTranscript(seq, text), recordReplyText: (text) => vc.rec.recordReplyText(text) } : {}),   // a recorded call only
     now: () => Date.now(),
+    log: (kind, fields) => typeof voiceLogTo === 'function' && voiceLogTo(vc, kind, fields),   // the call log (Copy call details)
     perfNow: () => performance.now(),
     setTimer: (f, ms) => setTimeout(f, ms),
     clearTimer: (t) => clearTimeout(t),
@@ -13670,7 +14541,9 @@ function voiceLinkAlive(vc, agent) {
 // while one of our own transfers was in flight (unknown). Limit: 4 s, or 2.5 s for the confirming probe (opts.confirm). The timer resolves FIRST and aborts after,
 // so its own abort can never be read as a network error ('down').
 function voiceLinkProbe(opts) {
-  return new Promise((resolve) => {
+  const vcP = typeof voiceCall !== 'undefined' ? voiceCall : null;   // the call that asked: a late answer is written to it only while it is still up, never to a newer call
+  return new Promise((resolve0) => {
+    const resolve = (r) => { if (vcP && voiceCall === vcP && typeof voiceLogTo === 'function') voiceLogTo(vcP, 'link.probe', { result: r === true ? 'ok' : r === 'down' ? 'failed' : r === false ? 'timeout' : 'unknown', confirm: !!(opts && opts.confirm) }); resolve0(r); };   // the call log
     let ac = null;
     try { ac = typeof AbortController === 'function' ? new AbortController() : null; } catch { ac = null; }
     const seq0 = voiceUp.seq;
@@ -13688,7 +14561,8 @@ function voiceLinkNetFail(e, vc, agent) {
   const v = vc;
   if (!v || !v.link || (agent && v.agent !== agent)) return;
   if (typeof voiceCall !== 'undefined' && voiceCall !== v) return;
-  try { v.link.report(); } catch { /* gone */ }
+  v.linkWhy = 'net-error';
+  try { v.link.report(); } catch { /* gone */ } finally { v.linkWhy = null; }
 }
 function voiceLinkPaint(vc, on) {
   if (voiceCall !== vc) return;
@@ -13696,9 +14570,12 @@ function voiceLinkPaint(vc, on) {
   const s = $('cp-state');
   if (s) { if (on) s.textContent = VOICE_LINK_LOST_TEXT; else s.textContent = voiceCallPressText(voiceCall, s.dataset.state || 'listening') || voiceCallStateText(s.dataset.state || 'listening', s.dataset.phrase || ''); }   // back: the call's own line, standby's "Waiting for ..." included
   if (typeof voiceDisplayHook === 'function') voiceDisplayHook('connLost', !!on);
+  if (on) vc.linkLostAt = Date.now();   // the call log: when the link was lost, why, and how long until it was back
+  typeof voiceLogTo === 'function' && voiceLogTo(vc, on ? 'link.lost' : 'link.back', on ? { reason: vc.linkWhy || 'probe' } : { secs: vc.linkLostAt ? Math.round((Date.now() - vc.linkLostAt) / 100) / 10 : 0 });
 }
 function voiceCallLinkGiveUp(vc) {
   if (voiceCall !== vc) return;
+  typeof voiceLogTo === 'function' && voiceLogTo(vc, 'link.giveup', { secs: vc.linkLostAt ? Math.round((Date.now() - vc.linkLostAt) / 100) / 10 : 0 });
   voiceCallRelease('link');   // the immediate path: microphone released, the hub told in the background, the display ended with no goodbye
   voiceEndedBar(true, VOICE_LINK_ENDED_TEXT);
 }
@@ -13707,7 +14584,8 @@ function voiceLinkMake(vc) {
   const tone = (up) => { if (typeof voiceLinkTone === 'function') voiceLinkTone(vc.thinkCtx, up); };
   const setLost = (on) => { if (vc.call && typeof vc.call.setLinkLost === 'function') vc.call.setLinkLost(on); };
   vc.link = voiceCreateLinkWatch({
-    probe: (o) => voiceLinkProbe(o), everyMs: 2500,   // every 2.5 s: a silent outage is found within 2.5 + 4 + 2.5 = 9 s (the confirming probe has a 2.5 s limit)
+    probe: (o) => voiceLinkProbe(o), everyMs: 2500,
+    ...(voiceCanStayHidden() ? {} : { giveUpMs: voiceCallHoldMs() }),   // a page that cannot stay hidden waits as long as the hold time (callHoldSecs) for the link, not the fixed 10 s   // every 2.5 s: a silent outage is found within 2.5 + 4 + 2.5 = 9 s (the confirming probe has a 2.5 s limit)
     setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t),
     onLost: () => { if (voiceCall !== vc) return; setLost(true); tone(false); voiceLinkPaint(vc, true); },
     onBack: () => { if (voiceCall !== vc) return; voiceCallWakeOutputs(vc); voiceLinkPaint(vc, false); tone(true); setLost(false); voiceCallSeedHub(vc); },   // the outputs are woken first (iOS may have interrupted them while the link was down)
@@ -13749,8 +14627,12 @@ function voiceCallStart() {
   const recCfg = typeof voiceRecSettings === 'function' ? voiceRecSettings(typeof agentByName === 'function' ? agentByName(agent) : null) : { keep: false, mic: 'processed' };
   if (recCfg.keep && typeof voiceRecMake === 'function') vc.rec = voiceRecMake(vc, recCfg, true);
   if (typeof voiceRecResendPending === 'function') voiceRecResendPending((u, i) => fetch(u, { credentials: 'include', ...i }), { userId: hubMe && hubMe.user ? hubMe.user.id : '' }).catch(() => {});   // pieces left from an earlier call or page are sent while this one starts
+  if (typeof voiceCallLogReset === 'function') voiceCallLogReset();   // the previous call's details leave every copy box
+  vc.log = typeof voiceCallLogCreate === 'function' ? voiceCallLogCreate({ now: () => Date.now() }) : null;
   vc.call = voiceCreateCall(voiceCallDeps(vc));
   voiceCall = vc;
+  typeof voiceLogTo === 'function' && voiceLogTo(vc, 'call.start', { mode: press ? 'press' : 'handsfree', ios: voiceIsIOS(), hidden: !!document.hidden, online: navigator.onLine !== false });
+  typeof voiceCtxScan === 'function' && voiceCtxScan(vc); typeof voiceCallLogPaint === 'function' && voiceCallLogPaint();
   if (typeof voiceCallSeedHub === 'function') voiceCallSeedHub(vc);   // a hub-started turn that already runs is not interjected into
   if (typeof voiceLinkMake === 'function') voiceLinkMake(vc);   // is the server still there? a lost connection ends the call
   try { window.__voiceBt = { keepAliveRunning: () => !!(vc.keepAlive && vc.keepAlive.running), micInfo: () => vc.micInfo || null, micLost: () => !!vc.micLostOn, echoHold: () => voicePrefsNow().echoHold, outputsRenewed: () => vc.outputsRenewed || 0 }; } catch { /* a test hook only */ }
@@ -13759,7 +14641,7 @@ function voiceCallStart() {
   if (vc.link) vc.link.start();
   voiceCallPanel(true); voiceCallPaintState('starting'); voiceMicPaint(); if (typeof voiceDispPaintPanel === 'function') voiceDispPaintPanel();   // the Display select is filled at call start
   if (typeof voiceDispBegin === 'function') voiceDispBegin(vc);   // synchronous, still inside the tap
-  const bail = () => { if (voiceCall === vc) voiceCallTeardown(vc); };
+  const bail = () => { if (voiceCall === vc) { typeof voiceLogTo === 'function' && voiceLogTo(vc, 'call.startfail', {}); voiceCallTeardown(vc); } };
   Promise.resolve(vc.call.start()).then((ok) => { if (!ok) bail(); else if (press && voiceCall === vc && !vc.idle) { try { vc.call.talk(true); } catch { /* the press button starts it */ } } }, bail);   // Tap to talk: the first tap both starts the call and starts listening (vc.idle: the idle mic was held and let go before the call existed, voiceMicTap: it comes up idle)
   voiceWakeAcquire(vc);
 }
@@ -13771,6 +14653,11 @@ function voiceCallRetryMicTap() {
 function voiceCallWire() {   // the panel's own buttons
   $('cp-hangup')?.addEventListener('click', () => voiceCallHangUp());
   $('cp-levels')?.addEventListener('click', () => openVoiceSheet());
+  $('cp-stop')?.addEventListener('click', () => { const vc = voiceCall; typeof voiceLog === 'function' && voiceLog('stop.tap', {}); if (vc && vc.call && typeof vc.call.stopReply === 'function') { try { vc.call.stopReply(); } catch { /* the call is gone */ } } });   // one tap stops the reply being read (all devices)
+  if (typeof voiceCallLogWire === 'function') {   // Copy call details
+    voiceCallLogWire($('cp-copy'), $('cp-copy-status'), $('cp-copy-text'));
+    voiceCallLogWire($('ceb-copy'), $('ceb-copy-status'), $('ceb-copy-text'));
+  }
   $('cp-retry-mic')?.addEventListener('click', () => { const vc = voiceCall; if (vc && vc.call && typeof vc.call.retryMic === 'function') Promise.resolve(vc.call.retryMic()).then((ok) => { if (!ok && voiceCall === vc) toast('Still no microphone.'); }, () => { if (voiceCall === vc) toast('Still no microphone.'); }); });   // the call is not ended: the microphone is asked for again (same as voiceCallRetryMicTap; kept inline because the page tests cut this function out on its own)
   $('cp-display')?.addEventListener('change', (e) => voiceDispSetChoice(e.target.value));
   $('cp-display')?.addEventListener('blur', () => voiceDispPaintPanel());   // a list skipped while it had focus is put in now
@@ -13896,7 +14783,7 @@ function voiceCallHeld(ev) { const vc = voiceCall; if (vc && ev && ev.agent === 
 function voiceCallHeldDone(ev) { const vc = voiceCall; if (vc && ev && ev.agent === vc.agent && ev.callId === vc.call.callId) vc.call.onHeldDone(ev.id, ev.choice); }
 function voiceCallState(ev) {   // the hub says this call is off (it expired, or it ended elsewhere)
   const vc = voiceCall; if (!vc || !ev || ev.agent !== vc.agent || ev.state !== 'off' || ev.callId !== vc.call.callId) return;
-  toast('The call ended.'); voiceCallHangUp();
+  toast('The call ended.'); voiceCallHangUp('hub.ended');
 }
 
 // ── Room check (5 s): say a sentence for 2.5 s, then stay quiet for 2.5 s; sets Mic level and Interrupt sensitivity ──
@@ -14168,6 +15055,12 @@ function voiceRouteWire(root) {
 // Every release stops the VAD, the raw and the processed mic tracks and the audio contexts: never a stopped call with a held mic.
 const VOICE_STALL_MS = 10000;
 const VOICE_ENDED_TEXT = 'The call ended when you left the app';
+const VOICE_HOLD_TIMEOUT_TEXT = 'The call ended while the app was in the background';
+// How long a call waits while the app is hidden (iPhone / iPad and any page that cannot stay hidden): the device preference callHoldSecs (30, 60, 120 or 300 seconds; default 60).
+// The link watch's give-up wait is the same time on those pages.
+const VOICE_CALL_HOLD_CHOICES = [30, 60, 120, 300];
+function voiceCallHoldSecs() { try { const v = Number(voicePrefsNow().callHoldSecs); return VOICE_CALL_HOLD_CHOICES.includes(v) ? v : 60; } catch { return 60; } }
+function voiceCallHoldMs() { return voiceCallHoldSecs() * 1000; }
 function voiceIsIOS() {
   try { return voiceIsIOSNav(navigator); } catch { return false; }   // one rule, in the shared helpers
 }
@@ -14178,7 +15071,7 @@ function voiceMediaSession(vc, on) {
     if (on) {
       if (typeof MediaMetadata !== 'undefined') ms.metadata = new MediaMetadata({ title: 'Voice call', artist: vc && vc.agent ? String(vc.agent) : 'Voice call', album: 'My Maestro' });
       ms.playbackState = 'playing';
-      for (const a of ['pause', 'stop']) { try { ms.setActionHandler(a, () => voiceCallHangUp()); } catch { /* action not supported */ } }
+      for (const a of ['pause', 'stop']) { try { ms.setActionHandler(a, () => { typeof voiceLog === 'function' && voiceLog('media.action', { action: a }); voiceCallHangUp('media.' + a); }); } catch { /* action not supported */ } }
     } else {
       ms.playbackState = 'none'; ms.metadata = null;
       for (const a of ['pause', 'stop']) { try { ms.setActionHandler(a, null); } catch { /* action not supported */ } }
@@ -14190,8 +15083,10 @@ function voiceCallBeat() {   // once a second while a call is up: a gap of 10 s 
   const vc = voiceCall; if (!vc) return;
   const now = Date.now();
   const gap = now - (vc.lastTick || now);
+  if (vc.hiddenAt) { vc.lastTick = now; return; }   // the app is hidden and the call waits (voiceCallHide): a gap now is not a stall; the return recovers it (voiceCallShow)
   if (gap > VOICE_STALL_MS && voiceCallStalled({ lastFrame: vc.lastFrame, lastTick: 0 }, now)) { voiceCallRelease('stall'); if (!document.hidden) voiceEndedBar(true); return; }
   vc.lastTick = now;
+  typeof voiceCtxScan === 'function' && voiceCtxScan(vc);
   if (vc.renewPending) voiceCallOutputsRenew(vc);   // the outputs are made again as soon as no sentence plays
   if (vc.routeSeen) voiceRouteSettle(vc);
   if (vc.routeSeen && vc.routeDone && !vc.routeFirstSent && now - (vc.startedAt || now) <= 30000) voiceRouteReportFirst(vc);   // the route settled before the call had its id
@@ -14199,17 +15094,47 @@ function voiceCallBeat() {   // once a second while a call is up: a gap of 10 s 
 // Immediate hang-up without waiting for the hub: everything is let go and the person is told when they are back.
 function voiceCallRelease(reason) {
   const vc = voiceCall; if (!vc) return;
-  voiceCallBgNote = true;
+  typeof voiceCallEndLog === 'function' && voiceCallEndLog(vc, reason === 'link' ? 'link.giveup' : reason === 'hidden.timeout' || reason === 'resume.failed' ? reason : 'release.' + String(reason || 'other'));   // before anything is let go
+  voiceCallBgNote = true; voiceCallBgText = reason === 'hidden.timeout' ? VOICE_HOLD_TIMEOUT_TEXT : '';
   try { if (typeof vc.call.release === 'function') vc.call.release(reason); else vc.call.hangUp(); } catch { /* the controller is gone */ }
   try { Promise.resolve(vc.vad.stop()).catch(() => {}); } catch { /* already stopped */ }   // belt and braces: stop() is safe to repeat
   voiceCallTeardown(vc);
 }
 function voiceEndedBar(show, text) {
   const b = $('call-ended-bar');
-  if (!b) { if (show) toast(text || VOICE_ENDED_TEXT, 5000); voiceCallBgNote = false; return; }
-  if (show) { const t = b.querySelector && b.querySelector('.ceb-text'); if (t) t.textContent = text || VOICE_ENDED_TEXT; }
+  const msg = text || voiceCallBgText || VOICE_ENDED_TEXT;
+  if (!b) { if (show) toast(msg, 5000); voiceCallBgNote = false; voiceCallBgText = ''; return; }
+  if (show) { const t = b.querySelector && b.querySelector('.ceb-text'); if (t) t.textContent = msg; typeof voiceCallLogPaint === 'function' && voiceCallLogPaint(); }
   b.hidden = !show;
-  if (show) voiceCallBgNote = false;
+  if (show) { voiceCallBgNote = false; voiceCallBgText = ''; }
+}
+// The page is hidden on a page that cannot stay hidden (iPhone / iPad): the call waits instead of ending. The line that plays is stopped and put back, the thinking sound
+// stops, the microphone and the controller stay. After the hold time (callHoldSecs) the call ends (by hidden.timeout) if the page still runs; else on the return.
+function voiceCallHide() {
+  const vc = voiceCall; if (!vc || vc.hiddenAt) return;
+  vc.hiddenAt = Date.now();
+  typeof voiceLogTo === 'function' && voiceLogTo(vc, 'call.hidden', { hold: voiceCallHoldSecs() });
+  try { if (vc.call && typeof vc.call.pageHidden === 'function') vc.call.pageHidden(); } catch { /* the controller is gone */ }
+  if (vc.holdTimer) clearTimeout(vc.holdTimer);
+  vc.holdTimer = setTimeout(() => { vc.holdTimer = null; if (voiceCall === vc && vc.hiddenAt && document.hidden) voiceCallRelease('hidden.timeout'); }, voiceCallHoldMs());
+}
+// The page is visible again: within the hold time the call goes on (every audio context the call owns is resumed, the microphone track checked by the controller, the link watch
+// probes at once, "Back." if it was hidden over 2 s); a microphone that cannot open again ends the call (resume.failed); over the hold time the call ends (hidden.timeout).
+function voiceCallShow() {
+  const vc = voiceCall; if (!vc || !vc.hiddenAt) return;
+  const hiddenMs = Date.now() - vc.hiddenAt;
+  if (vc.holdTimer) { clearTimeout(vc.holdTimer); vc.holdTimer = null; }
+  if (hiddenMs > voiceCallHoldMs()) { voiceCallRelease('hidden.timeout'); voiceEndedBar(true); return; }
+  vc.hiddenAt = 0; vc.lastTick = vc.lastFrame = Date.now();
+  const secs = Math.round(hiddenMs / 100) / 10;
+  typeof voiceLogTo === 'function' && voiceLogTo(vc, 'call.resume', { secs });
+  const ctxs = [];
+  try { ctxs.push(vc.thinkCtx); if (typeof voiceDisp !== 'undefined' && voiceDisp.shared) ctxs.push(voiceDisp.shared.ctx); if (typeof voiceReplyCtx === 'function') ctxs.push(voiceReplyCtx()); } catch { /* the ones found */ }
+  const waits = [];
+  for (const c of ctxs) { try { if (c && c.state !== 'running' && c.state !== 'closed') waits.push(voiceResumeCapped(c, 1000)); } catch { /* not resumable */ } }
+  try { if (vc.link) vc.link.online(); } catch { /* gone */ }   // the probe is restarted at once
+  const failed = () => { if (voiceCall === vc) { voiceCallRelease('resume.failed'); voiceEndedBar(true); } };
+  Promise.all(waits).catch(() => {}).then(() => (vc.call && typeof vc.call.pageBack === 'function' ? vc.call.pageBack(secs) : true)).then((ok) => { if (!ok) failed(); }, failed);
 }
 function voiceLeaveApp(reason) {   // pagehide / freeze
   voiceRecFlushOpen();
@@ -14222,26 +15147,31 @@ function voiceLeaveApp(reason) {   // pagehide / freeze
 // A recorded call in progress: when the page is hidden or closed, the open segment is sent (stored in IndexedDB first), so a close or a reload keeps it. A hidden page does not end the call here.
 function voiceRecFlushOpen() { try { if (voiceCall && voiceCall.rec) voiceCall.rec.flushOpen(); } catch { /* nothing open */ } }
 document.addEventListener('visibilitychange', () => {
+  typeof voiceLog === 'function' && voiceLog('page.visibility', { to: document.hidden ? 'hidden' : 'visible' });
   if (!document.hidden) {
-    if (voiceCall && voiceCallStalled(voiceCall, Date.now())) voiceCallRelease('stall');
+    if (voiceCall && voiceCall.hiddenAt) voiceCallShow();   // hidden by this page's own hold: recovered, not a stall
+    else if (voiceCall && voiceCallStalled(voiceCall, Date.now())) voiceCallRelease('stall');
     if (voiceCallBgNote && !voiceCall) voiceEndedBar(true);
-    if (voiceCall) voiceWakeAcquire(voiceCall);   // the screen lock is dropped while hidden: asked for again
+    if (voiceCall && !voiceCall.hiddenAt) voiceWakeAcquire(voiceCall);   // the screen lock is dropped while hidden: asked for again
     return;
   }
   try { voiceRecFlushOpen(); } catch { /* not a recorded call */ }   // a recorded call: the open segment is sent (stored first), whether or not the call stays up
-  // iOS (and a browser without Media Session) cannot keep the call while hidden: release it now, say so when it returns.
-  if (voiceCall && !voiceCanStayHidden()) voiceCallRelease('hidden');
+  // iOS (and a browser without Media Session) cannot keep the call running while hidden: it waits (voiceCallHide), for the hold time, and goes on when the app is back.
+  if (voiceCall && !voiceCanStayHidden()) voiceCallHide();
   voiceRoomStop();
   voiceTestStop();
   // A hidden page does not keep the microphone: what was already said is sent, a microphone still being asked for is dropped.
   if (voiceRec.state === 'recording') voiceMicStop();
   else if (voiceRec.state === 'starting') voiceMicCancel();
 });
-window.addEventListener('pagehide', () => voiceLeaveApp('pagehide'));
-window.addEventListener('offline', () => { const vc = typeof voiceCall !== 'undefined' ? voiceCall : null; if (vc && vc.link) vc.link.offline(); });   // the link watch of the active call
-window.addEventListener('online', () => { const vc = typeof voiceCall !== 'undefined' ? voiceCall : null; if (vc && vc.link) vc.link.online(); });
-document.addEventListener('freeze', () => voiceLeaveApp('freeze'));
-window.addEventListener('pageshow', () => { if (!document.hidden && voiceCallBgNote && !voiceCall) voiceEndedBar(true); });
+window.addEventListener('pagehide', (e) => { typeof voiceLog === 'function' && voiceLog('page.pagehide', { persisted: !!(e && e.persisted) }); voiceLeaveApp('pagehide'); });
+window.addEventListener('blur', () => typeof voiceLog === 'function' && voiceLog('page.blur', {}));   // for the call log only
+window.addEventListener('focus', () => typeof voiceLog === 'function' && voiceLog('page.focus', {}));
+document.addEventListener('resume', () => typeof voiceLog === 'function' && voiceLog('page.resume', {}));
+window.addEventListener('offline', () => { const vc = typeof voiceCall !== 'undefined' ? voiceCall : null; typeof voiceLog === 'function' && voiceLog('net.offline', {}); if (vc && vc.link) { vc.linkWhy = 'offline'; try { vc.link.offline(); } finally { vc.linkWhy = null; } } });   // the link watch of the active call
+window.addEventListener('online', () => { const vc = typeof voiceCall !== 'undefined' ? voiceCall : null; typeof voiceLog === 'function' && voiceLog('net.online', {}); if (vc && vc.link) vc.link.online(); });
+document.addEventListener('freeze', () => { typeof voiceLog === 'function' && voiceLog('page.freeze', {}); voiceLeaveApp('freeze'); });
+window.addEventListener('pageshow', (e) => { typeof voiceLog === 'function' && voiceLog('page.pageshow', { persisted: !!(e && e.persisted) }); if (!document.hidden && voiceCallBgNote && !voiceCall) voiceEndedBar(true); });
 // Loudness for the speaker and for Bluetooth / car: one save for #voice-panel and the Voice sheet. kind is 'loudness' (speaker) or 'loudnessBt'.
 const VOICE_LOUDNESS_OPTIONS = '<option value="normal">Normal</option><option value="louder">Louder</option><option value="loudest">Loudest</option>';
 function voiceLoudnessSave(kind, value) {
@@ -14287,8 +15217,9 @@ function voiceSheet() {
     '<select id="vs-pause" class="vs-pause vs-btn">' + VOICE_END_PAUSES.map((ms, i) => '<option value="' + ms + '">' + ['Short', 'Normal', 'Long', 'Very long (4 s)'][i] + '</option>').join('') + '</select>' +
     '<p class="vs-hint">How long a quiet moment ends your turn: short 0.8 s, normal 1.2 s, long 2 s, very long 4 s. A short pause can cut you off mid-sentence.</p>' +
     '<label class="vs-row" for="vs-details"><span>Read short extra parts aloud</span></label>' +
-    '<select id="vs-details" class="vs-details vs-btn"><option value="0">Off</option><option value="20">Up to 20 words</option><option value="40">Up to 40 words</option><option value="80">Up to 80 words</option></select>' +
-    '<p class="vs-hint">When a reply has only a little more than what is read on a call, read that too. Longer lists, tables and code stay in the chat.</p>' +
+    '<select id="vs-details" class="vs-details vs-btn"><option value="0">Off</option><option value="20">Up to 20 words</option><option value="40">Up to 40 words</option><option value="80">Up to 80 words</option><option value="300">All plain speech</option></select>' +
+    '<p class="vs-hint vs-follow-details" hidden></p>' +
+    '<p class="vs-hint">When a reply has only a little more than what is read on a call, read that too. All plain speech reads a story or an explanation in full, up to 300 words. Longer lists, tables and code stay in the chat.</p>' +
     '<label class="vs-row" for="vs-hubcue"><span>When something comes in during a call</span></label>' +
     '<select id="vs-hubcue" class="vs-hubcue vs-btn"><option value="off">Off</option><option value="chime">Chime</option><option value="cue">Short cue</option></select>' +
     '<p class="vs-hint">A scheduled task or another agent\'s request is never read out on a call. When one needs you: nothing, a soft chime, or the chime and “Something came in for you; it\'s in the chat.”</p>' +
@@ -14307,6 +15238,12 @@ function voiceSheet() {
     '<label class="vs-row" for="vs-echo"><span>Echo guard after replies</span></label>' +
     '<select id="vs-echo" class="vs-echo vs-btn">' + voiceEchoOptionsHtml() + '</select>' +
     '<p class="vs-hint">' + VOICE_ECHO_HINT + '</p>' +
+    // only where a call cannot stay up while the app is in the background (iPhone, iPad, a browser without Media Session): elsewhere the setting would do nothing
+    '<div class="vs-hold-wrap"' + (voiceCanStayHidden() ? ' hidden' : '') + '>' +
+    '<label class="vs-row" for="vs-hold"><span>Keep a call waiting for</span></label>' +
+    '<select id="vs-hold" class="vs-hold vs-btn"><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select>' +
+    '<p class="vs-hint">How long a call waits when you leave the app, before it ends.</p>' +
+    '</div>' +
     '<label class="vs-check"><input type="checkbox" class="vs-keepalive"> <span>Keep Bluetooth awake during calls</span></label>' +
     '<p class="vs-hint">' + VOICE_KEEPALIVE_HINT + '</p>' +
     '<button type="button" class="vs-btn vs-car">Car or Bluetooth check</button>' +
@@ -14317,6 +15254,7 @@ function voiceSheet() {
     '<label class="vs-check"><input type="checkbox" class="vs-activity"> <span>Say what the agent is doing</span></label>' +
     '<label class="vs-check"><input type="checkbox" class="vs-fallback"> <span>Use this device&#39;s own offline voice when your Maestro&#39;s voice is unavailable</span></label>' +
     '<button type="button" class="vs-btn vs-sample">Play sample</button></div>';
+  { const vb = sh.querySelector('.vs-body'); if (vb) vb.insertAdjacentHTML('beforeend', '<div class="vs-calllog" hidden><button type="button" class="vs-btn vs-copy-log">Copy call details</button><span class="cd-status" role="status" aria-live="polite"></span><textarea class="cd-text" readonly hidden rows="6" aria-label="Call details"></textarea></div>'); }   // Copy call details: shown only when a call's log exists
   const close = () => { voiceTestStop(); voiceStopPlayback(); voiceRoomStop(); voiceSheetPollStop(); sh.classList.remove('open'); dialogGuard.closed(sh); };
   sh.querySelector('.vs-enable-btn').addEventListener('click', voiceSheetEnable);
   sh.querySelector('.rsn-sheet-close').addEventListener('click', close);
@@ -14331,7 +15269,7 @@ function voiceSheet() {
   const pause = sh.querySelector('.vs-pause');
   pause.addEventListener('change', () => { voicePrefsSave({ endPause: Number(pause.value) }); if (voiceCall) voiceCall.vad.setEndPause(Number(pause.value)); });
   const details = sh.querySelector('.vs-details');
-  details.addEventListener('change', () => voicePrefsSave({ detailsReadWords: Number(details.value) }));
+  details.addEventListener('change', () => { voicePrefsSave({ detailsReadWords: Number(details.value) }); paintVoiceSheet(); });
   const hubCue = sh.querySelector('.vs-hubcue'), bgCue = sh.querySelector('.vs-bgcue');
   hubCue.addEventListener('change', () => voicePrefsSave({ hubCue: hubCue.value }));
   bgCue.addEventListener('change', () => voicePrefsSave({ backgroundCue: bgCue.value }));
@@ -14342,12 +15280,15 @@ function voiceSheet() {
   sh.querySelector('#vs-loudness-bt').addEventListener('change', (e) => voiceLoudnessSave('loudnessBt', e.target.value));
   sh.querySelector('.vs-activity').addEventListener('change', (e) => voicePrefsSave({ speakActivity: !!e.target.checked }));
   sh.querySelector('#vs-interrupt').addEventListener('change', (e) => voiceDispSetInterrupt(!!e.target.checked));
+  voiceCallLogWire(sh.querySelector('.vs-copy-log'), sh.querySelector('.vs-calllog .cd-status'), sh.querySelector('.vs-calllog .cd-text'));
   for (const r of sh.querySelectorAll('input[name="vs-mode"]')) r.addEventListener('change', (e) => { if (e.target.checked) { const prev = voicePrefsNow().mode; voicePrefsSave({ mode: e.target.value }); voiceMicPaint(); paintVoiceSheet(); voiceModeNextCallToast(prev, e.target.value); } });
   sh.querySelector('.vs-room').addEventListener('click', voiceRoomRun);
   sh.querySelector('.vs-car').addEventListener('click', voiceCarRun);
   voiceRouteWire(sh);
   const echo = sh.querySelector('.vs-echo');
   echo.addEventListener('change', () => { voicePrefsSave({ echoHold: Number(echo.value) }); voiceCallApplyPrefs(); voicePanelPaint(); });   // a call that is up takes it at once
+  const holdSel = sh.querySelector('.vs-hold');
+  holdSel.addEventListener('change', () => voicePrefsSave({ callHoldSecs: Number(holdSel.value) }));
   sh.querySelector('.vs-keepalive').addEventListener('change', (e) => { voicePrefsSave({ keepAlive: !!e.target.checked }); voiceCallApplyPrefs(); voicePanelPaint(); });
   sh.querySelector('.vs-read').addEventListener('change', (e) => voicePrefsSave({ readAloud: !!e.target.checked }));
   sh.querySelector('.vs-fallback').addEventListener('change', (e) => { voicePrefsSave({ deviceVoiceFallback: !!e.target.checked }); voiceSpeakPaint(); });
@@ -14360,6 +15301,7 @@ function voiceSheet() {
 function paintVoiceSheet() {
   const sh = $('voice-sheet');
   if (!sh || !sh.classList.contains('open')) return;
+  typeof voiceCallLogPaint === 'function' && voiceCallLogPaint();
   const p = voicePrefsNow();
   const level = sh.querySelector('.vs-level');
   if (document.activeElement !== level) { level.value = String(p.micLevel); sh.querySelector('.vs-val').textContent = String(p.micLevel); }
@@ -14368,7 +15310,10 @@ function paintVoiceSheet() {
   const pauseEl = sh.querySelector('.vs-pause');
   if (document.activeElement !== pauseEl) pauseEl.value = String(voiceEndPauseNow());
   const detailsEl = sh.querySelector('.vs-details');
-  if (document.activeElement !== detailsEl) detailsEl.value = String(p.detailsReadWords == null ? 40 : p.detailsReadWords);
+  const detailsEff = voiceEffNow(current).detailsReadWords;   // the person's choice, else this install's default
+  if (document.activeElement !== detailsEl) detailsEl.value = String(detailsEff == null ? 40 : detailsEff);
+  const detailsFollow = sh.querySelector('.vs-follow-details');
+  if (detailsFollow) { const t = voiceDetailsFollowText(); detailsFollow.hidden = !t; detailsFollow.textContent = t; }
   const hubCueEl = sh.querySelector('.vs-hubcue'), bgCueEl = sh.querySelector('.vs-bgcue');
   if (document.activeElement !== hubCueEl) hubCueEl.value = p.hubCue || 'cue';   // (the saved prefs are already cleaned: voiceCleanPrefs)
   if (document.activeElement !== bgCueEl) bgCueEl.value = p.backgroundCue || 'say';
@@ -14383,6 +15328,8 @@ function paintVoiceSheet() {
   if (intrEl) intrEl.checked = typeof CallDisplay !== 'undefined' && CallDisplay.loadDisplayPrefs(localStorage).interrupt === true;
   const echoEl = sh.querySelector('.vs-echo');
   if (document.activeElement !== echoEl) echoEl.value = String(p.echoHold);
+  const holdEl = sh.querySelector('.vs-hold');
+  if (holdEl && document.activeElement !== holdEl) holdEl.value = String(typeof voiceCallHoldSecs === 'function' ? voiceCallHoldSecs() : 60);
   sh.querySelector('.vs-keepalive').checked = p.keepAlive !== false;
   for (const r of sh.querySelectorAll('input[name="vs-mode"]')) r.checked = r.value === p.mode;
   sh.querySelector('.vs-help').textContent = (p.mode === 'tap' ? 'Dictation: tap the mic to turn what you say into text in the message box. ' : p.mode === 'press' ? 'Tap to talk: a voice call where the agent answers aloud; tap the mic, speak, tap again to send (or hold it while you speak and let go). ' : 'Hands-free: tap the mic to start a call; it hears you whenever you speak. ') + VOICE_CALL_HELP;
@@ -14555,7 +15502,10 @@ function voicePanelPaint() {
   set('vp-loudness', voiceLoudnessFor(voicePrefsNow(), 'speaker'));
   set('vp-loudness-bt', voiceLoudnessFor(voicePrefsNow(), 'bluetooth'));
   set('vp-pause', voiceEndPauseNow());
-  set('vp-details', prefs.detailsReadWords == null ? 40 : prefs.detailsReadWords);
+  const detailsEff = voiceEffNow(current).detailsReadWords;   // the person's choice, else this install's default
+  set('vp-details', detailsEff == null ? 40 : detailsEff);
+  const detailsFollow = $('vp-follow-detailsReadWords');
+  if (detailsFollow) { const t = voiceDetailsFollowText(); detailsFollow.hidden = !t; detailsFollow.textContent = t; }
   set('vp-hubcue', prefs.hubCue || 'cue');
   set('vp-bgcue', prefs.backgroundCue || 'say');
   set('vp-wait', voiceContinueWaitNow());
@@ -15208,6 +16158,10 @@ async function readStream(response, rec) {
         rec.claudeSignin = { detail: g.detail };
         if (visible()) paintClaudeSigninNotice(rec.bubble.el, g.detail, rec.text);
         break;
+      case 'auto_continue_stopped':   // stopped after too many automatic continuations: a Continue button under this reply (kept on the record for a redraw)
+        rec.autoContinueStopped = Math.max(0, Number(g.count) || 0);
+        if (visible()) paintAutoContinueButton(rec.bubble.el, true);
+        break;
       case 'context_exhausted': if (visible()) addNote('⚠ Context is full; use Clear chat / new session'); break;
       default: break;   // session_id, context_health, token_usage, expression_change, auto_model, progress, ...
     }
@@ -15281,6 +16235,9 @@ function questionNoAnswerLine(text, waitedSeconds) {
   const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   const m = /^(.+?) asks: research this\? “([\s\S]*?)”(?= This looks like a research question\.)/.exec(t);
   if (m) return `${m[1]} asked whether to research “${m[2]}”. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
+  // the research card's question now: `Research this in depth? “{Q}”` (confirm-card polish 2)
+  const m2 = /^Research this in depth\? “([\s\S]*?)”$/.exec(t);
+  if (m2) return `The question whether to research “${m2[1]}” was not answered. ` + (Number(waitedSeconds) > 0 ? `Nobody answered within ${researchWaitWords(waitedSeconds)}.` : 'Nobody answered in time.');
   const first = (/^[\s\S]*?[.!?](?=\s|$)/.exec(t) || [t + '.'])[0];
   return first + ' Nobody answered in time.';
 }
@@ -15299,6 +16256,7 @@ function closeQuestion(requestId, how, waitedSeconds, stopped) {
   if (how !== 'answered' || !box.querySelector('.done')) box.innerHTML = `<div class="done">${how === 'no_answer' ? (stopped === true ? 'Question closed when the turn stopped' : 'No answer in time; the agent carried on') : how === 'skipped' ? 'Skipped' : 'Answered elsewhere'}</div>`;
   questionBoxes.delete(requestId);
   retireSoon(box);
+  if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // gone: the suggestion card unfolds
 }
 function showQuestion(data, onAnswered) {
   const { request_id, questions } = data;
@@ -15306,7 +16264,7 @@ function showQuestion(data, onAnswered) {
   if (shownQuestions.has(request_id)) {
     // Shown before and still unanswered, but the chat was redrawn since (closed and reopened): put the same box back.
     const old = questionBoxes.get(request_id);
-    if (old && !old.isConnected) { chatEl().appendChild(old); scrollChat(); }
+    if (old && !old.isConnected) { chatEl().appendChild(old); scrollChat(); if (typeof questionCardFoldSync === 'function') questionCardFoldSync(); }
     return;
   }
   shownQuestions.add(request_id);
@@ -15326,10 +16284,12 @@ function showQuestion(data, onAnswered) {
     }).then(r => { if (r.ok) { questionBoxes.delete(request_id); retireSoon(box); } })   // the hub has the answer: the box can go
       .catch(err => toast(`Could not send answer: ${err.message}`));
     box.innerHTML = `<div class="done">Answered: ${esc(label)}</div>`;   // kept in questionBoxes until the hub confirms or closes it
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // answered: the suggestion card unfolds, the bar comes back for other questions
   };
   // A card the hub built for a change (fixed: true, lib/settings-tool): the change as rows, Confirm and Cancel; no text box.
   // The answer is exactly one of the two choices.
   const FH = typeof window !== 'undefined' ? window.hubSettingsHelp : null;
+  const cardHead = typeof window !== 'undefined' ? window.hubCardHeader : null;
   if (FH && FH.isFixedCard(data) && questions[0]) {
     const pick = (label) => ((questions[0].options || []).find((o) => o && String(o.label) === label) || { label }).label;
     box.classList.add('question-fixed');
@@ -15339,7 +16299,7 @@ function showQuestion(data, onAnswered) {
     box.appendChild(t);
     const rows = document.createElement('dl');
     rows.className = 'qrows';
-    for (const [k, v, kind] of FH.fixedRows(data.change)) {
+    for (const [k, v, kind] of FH.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data) : '' })) {
       if (k) { const dt = document.createElement('dt'); dt.textContent = k; rows.appendChild(dt); }
       const dd = document.createElement('dd');
       if (!k) dd.className = 'qrow-note';
@@ -15353,21 +16313,56 @@ function showQuestion(data, onAnswered) {
     const grp = document.createElement('span');
     grp.className = 'qbuttons';
     const cancel = document.createElement('button');
-    cancel.type = 'button'; cancel.className = 'qcancel'; cancel.textContent = 'Cancel';
-    cancel.addEventListener('click', () => submit({ '0': pick('Cancel') }, 'Cancel'));
+    // The buttons say the hub's words (change.noLabel / yesLabel); the answer sent stays Cancel / Confirm
+    const words = cardHead && cardHead.changeLabels ? cardHead.changeLabels(data.change) : { yes: 'Yes, change it', no: 'No, leave it' };
+    cancel.type = 'button'; cancel.className = 'qcancel'; cancel.textContent = words.no;
+    cancel.addEventListener('click', () => submit({ '0': pick('Cancel') }, words.no));
     const confirm = document.createElement('button');
-    confirm.type = 'button'; confirm.className = 'qsubmit'; confirm.textContent = 'Confirm';
-    confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, 'Confirm'));
+    confirm.type = 'button'; confirm.className = 'qsubmit'; confirm.textContent = words.yes;
+    if (data.change && data.change.yesDanger === true) confirm.classList.add('qdanger');   // Stop all's yes is red
+    confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
     grp.appendChild(cancel); grp.appendChild(confirm);
     acts.appendChild(grp);
     box.appendChild(acts);
+    if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);   // who is asking and why, the wait line, What is this? (lib/ui-card-header.js)
     chatEl().appendChild(box);
     scrollChat();
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the suggestion card folds, the bar leaves this question out
+    if (typeof questionBoxTopInView === 'function') questionBoxTopInView(box);   // who is asking stays in view
     return;
   }
   // The hub's "Skip" choice (ask_user allow_skip) is a Skip button beside Submit that answers at once; with several
   // questions each keeps its own Skip choice and the button skips them all (as on the desktop page).
   const isSkip = (o) => o && String(o.label || '').trim().toLowerCase() === 'skip';
+  // A hub confirm card that is only a choice (data.choicesOnly, or a hub confirm kind without the mark): the options are buttons and one
+  // tap answers at once. No Skip, no typed box, no hint, no Submit step. Real <button>s in tab order.
+  if (cardHead && typeof cardHead.choicesOnly === 'function' && cardHead.choicesOnly(data)) {
+    box.classList.add('question-choices');
+    const t = document.createElement('div');
+    t.className = 'qt';
+    t.textContent = questions[0].question || '';
+    box.appendChild(t);
+    // the option buttons sit in one container that sticks to the bottom of the chat's visible area (two options side by side)
+    const optsBox = document.createElement('div');
+    optsBox.className = 'qopts';
+    const shownChoices = (questions[0].options || []).filter((o) => o && String(o.label || '').trim() && !isSkip(o));
+    if (shownChoices.length === 2) optsBox.classList.add('qopts-two');
+    for (const opt of shownChoices) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      b.innerHTML = `<strong>${esc(opt.label)}</strong>${opt.description ? `<small>${esc(opt.description)}</small>` : ''}`;
+      b.addEventListener('click', () => submit({ '0': opt.label }, opt.label));
+      optsBox.appendChild(b);
+    }
+    box.appendChild(optsBox);
+    if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);
+    chatEl().appendChild(box);
+    scrollChat();
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();
+    if (typeof questionBoxTopInView === 'function') questionBoxTopInView(box);
+    return;
+  }
   // A plan card (hub-built q.checklist on the first question): checkbox rows, all ticked; the answer carries the ids still
   // ticked (checked) with the chosen option. Such a card has no Skip and no typed answer.
   const checklist = Array.isArray(questions[0] && questions[0].checklist) ? questions[0].checklist.filter(c => c && c.id != null) : null;
@@ -15381,7 +16376,8 @@ function showQuestion(data, onAnswered) {
   const groups = {};
   const picks = {};
   questions.forEach((q, i) => {
-    if (q.header) { const h = document.createElement('div'); h.className = 'qh'; h.textContent = q.header; box.appendChild(h); }
+    // A card whose kind is known keeps its kind label in the What is this? panel (lib/ui-card-header.js); an old record without a kind keeps it here
+    if (q.header && !(i === 0 && cardHead && cardHead.kindLabelOf(data))) { const h = document.createElement('div'); h.className = 'qh'; h.textContent = q.header; box.appendChild(h); }
     const t = document.createElement('div');
     t.className = 'qt';
     t.textContent = q.question || '';
@@ -15478,15 +16474,110 @@ function showQuestion(data, onAnswered) {
   if (!hasChecklist) box.appendChild(custom);
   box.appendChild(actions);
   refresh();
+  if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);   // who is asking and why, the wait line, What is this? (lib/ui-card-header.js)
   chatEl().appendChild(box);
   scrollChat();
-  // A box taller than the chat's visible area would have scrolled past its question: it opens with its top at the top of that area instead,
-  // and the chat stops following new text (stick), so a later delta does not scroll past it again (review r8: the viewport is #chat-scroll)
+  if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the suggestion card folds, the bar leaves this question out
+  if (typeof questionBoxTopInView === 'function') questionBoxTopInView(box);   // who is asking stays in view
+}
+
+// A box whose top (who is asking) would sit above the chat's visible area opens with its top at the top of that area instead: a box
+// taller than the area, or one that fits but has chat content after it (a notice card) that the scroll to the end brought into view.
+// The chat then stops following new text (stick), so a later delta does not scroll past it again (review r8: the viewport is #chat-scroll).
+// Checked again on the next frame: the new-features card (lib/ui-feature-card.js) moves itself after the box and scrolls a chat found
+// near its bottom back to the bottom, which would hide the box's top again.
+function questionBoxTopInView(box) {
   const view = typeof $ === 'function' ? $('chat-scroll') : null;
-  if (view && box.offsetHeight > view.clientHeight && box.getBoundingClientRect && view.getBoundingClientRect) {
-    view.scrollTop += box.getBoundingClientRect().top - view.getBoundingClientRect().top;
-    stick = false;
-  }
+  if (!view || !box || !box.getBoundingClientRect || !view.getBoundingClientRect) return;
+  const apply = () => {
+    if (box.isConnected === false) return;
+    const above = box.getBoundingClientRect().top - view.getBoundingClientRect().top;
+    if (box.offsetHeight > view.clientHeight || above < 0) {
+      view.scrollTop += above;
+      stick = false;
+    }
+  };
+  apply();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+}
+
+// ── Who is asking and why (lib/ui-card-header.js), on every question box and on the approval sheet (the desktop page has the same) ──
+// The hub sends agentDisplay / agentIcon / reason / waitSeconds...; an older hub or a catch-up record without them falls back to
+// this page's own agent list (and the open chat's agent), and the box reads as it did, with the asking line on top.
+function cardHeaderLookup(name) {
+  const a = name && typeof agentByName === 'function' ? agentByName(name) : null;
+  return a ? { display: a.display || '', icon: a.icon || '' } : null;
+}
+// The header's fields of an ask_user event (the rest of the event is not the card's).
+function cardHeaderFields(ev) {
+  const out = {};
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  return out;
+}
+function questionCardOf(data) {
+  const agent = String((data && data.agent) || (typeof current === 'string' && current) || '');
+  return agent && !data.agent ? { ...data, agent } : data;
+}
+// The name in a change card's restart row: the changed agent's display name (the session that restarts is that agent's).
+function questionRestartName(data) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  return CH ? CH.headerModel(questionCardOf(data), { lookupAgent: cardHeaderLookup }).restartName || '' : '';
+}
+// The header in the box: icon and "<Name> is asking" first, then the box's title (its first question, in bold), then the Why line,
+// the wait line and "What is this?". "What is this?" opens its panel in place: it never answers and never closes the box.
+function questionHeaderMount(box, data) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  if (!CH || !box || !data) return null;
+  const card = questionCardOf(data);
+  const H = window.hubSettingsHelp;
+  if (H && data.change && data.change.recordId && typeof H.load === 'function') H.load().catch(() => {});   // the setting's help for the panel
+  const remodel = () => CH.headerModel(card, { lookupAgent: cardHeaderLookup });
+  const parts = CH.build(remodel(), { doc: box.ownerDocument || document, remodel, onShowWhere: () => questionShowWhere(box, card.agent) });
+  if (!parts) return null;
+  box.insertBefore(parts.top, box.firstChild);
+  const title = box.querySelector('.qt');
+  if (title && title.classList) title.classList.add('cch-question');   // the question right under "<Name> is asking", in bold
+  if (title && title.parentNode) title.parentNode.insertBefore(parts.bottom, title.nextSibling); else box.appendChild(parts.bottom);
+  if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, cardHeaderTimers());   // the time left, once a minute while the box is open
+  return parts;
+}
+// The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
+function cardHeaderTimers() {
+  return { setInterval: typeof setInterval === 'function' ? setInterval : null, clearInterval: typeof clearInterval === 'function' ? clearInterval : null };
+}
+// "Show where I was asked": the box is in the chat itself, so it scrolls into view and flashes (the agent's chat is opened first
+// when another screen is showing). The approval sheet (no box): the agent's chat at its newest message. Nothing is answered.
+async function questionShowWhere(box, agent) {
+  if (agent && !chatOpenFor(agent)) { navigate('chat', agent); await new Promise((r) => setTimeout(r, 350)); }   // as a tap on the agent would (back returns)
+  if (box && !box.isConnected && chatOpenFor(agent)) chatEl().appendChild(box);
+  if (box && box.isConnected) {
+    if (box.scrollIntoView) box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    box.classList.add('cch-flash');
+    setTimeout(() => box.classList.remove('cch-flash'), 2400);
+  } else if (agent && chatOpenFor(agent)) scrollChat(true);
+}
+// A question box still waiting for its answer in the chat on screen (in the page, in the open chat, not answered or closed yet: those show
+// a .done line). While one waits, the "<Lead> has a suggestion" card above the message box folds to its one line (teamSetupSlotPaint) and the
+// "<Name> needs your answer" bar leaves out that question (forYouPaint), so the answers are in view when the card arrives.
+function questionBoxWaiting(box) {
+  const host = typeof chatEl === 'function' ? chatEl() : null;
+  return !!(box && box.isConnected && (!host || !host.contains || host.contains(box)) && !(box.querySelector && box.querySelector('.done')));
+}
+function questionCardWaiting() {
+  if (typeof screen !== 'undefined' && screen !== 'chat') return false;
+  for (const box of questionBoxes.values()) if (questionBoxWaiting(box)) return true;
+  return false;
+}
+// The question of a "for you" entry is on screen: its agent's chat is open and the box (by request id; without one, any box) waits there.
+function questionCardOnScreen(agent, requestId) {
+  if (!agent || typeof chatOpenFor !== 'function' || !chatOpenFor(agent)) return false;
+  if (requestId) return questionBoxWaiting(questionBoxes.get(String(requestId)));
+  return questionCardWaiting();
+}
+// A question box came, was answered or went: the suggestion card and the "for you" bar follow.
+function questionCardFoldSync() {
+  if (typeof teamSetupSlotPaint === 'function') teamSetupSlotPaint();
+  if (typeof forYouPaint === 'function') forYouPaint();
 }
 
 // ── Action approvals: tool calls the agent's policy marks "ask" ─────────────
@@ -15498,19 +16589,43 @@ function showQuestion(data, onAnswered) {
 const approvals = new Map();   // id -> card data, in arrival order
 let approvalsTimer = null;
 let approvalsHidden = false;
-const APPROVAL_CLASS_LABELS = { write_outside: 'write outside its folders', send: 'send off this machine', admin: "change your Maestro's data / another agent", destroy: 'destructive action', money: 'move money' };
+// The kinds' words (title label and one-hour button) are one table for both pages: lib/ui-card-header.js approvalKind
+function approvalKindOf(cls) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  return CH && typeof CH.approvalKind === 'function' ? CH.approvalKind(cls) : { label: String(cls || 'do something that needs approval'), button: 'Approve this kind for 1 hour' };
+}
 const APPROVAL_DETAIL_LABELS = { command: 'Command', path: 'Path', paths: 'Paths', to: 'To', channel: 'Channel', text: 'Text', reason: 'Why flagged', tool: 'Tool', input: 'Arguments', name: 'Name', model: 'Model', module: 'Module' };
 
 function approvalWants(ev) {
-  if (ev.cls === 'module') return `${displayName(ev.agent)} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
-  const label = APPROVAL_CLASS_LABELS[ev.cls] || String(ev.cls || 'do something that needs approval');
-  return `${displayName(ev.agent)} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${label}`;
+  const who = ev.agentDisplay || displayName(ev.agent);   // the hub's display name when it sends one
+  if (ev.cls === 'module') return `${who} needs your OK${ev.detail && ev.detail.module ? ` (${ev.detail.module})` : ''}`;   // asked by a module (hub/approve)
+  return `${who} wants to ${ev.cls === 'destroy' ? 'take a ' : ''}${approvalKindOf(ev.cls).label}`;
+}
+// The sheet's header (lib/ui-card-header.js, as on the question boxes): the agent's icon and "<Name> wants to ...", then the summary,
+// "Why this needs you: ...", the wait line and "What is this?" (Show where I was asked opens the agent's chat). Without the shared
+// file the sheet keeps its own head.
+function approvalHeaderMount(sheet, ev) {
+  const CH = typeof window !== 'undefined' ? window.hubCardHeader : null;
+  if (!CH || !sheet) return null;
+  const remodel = () => CH.headerModel(ev, { approval: true, askingLine: approvalWants(ev), lookupAgent: cardHeaderLookup });
+  const parts = CH.build(remodel(), { doc: sheet.ownerDocument || document, onShowWhere: () => questionShowWhere(null, ev.agent) });
+  if (!parts) return null;
+  const head = sheet.querySelector('.ah b');
+  if (head) head.replaceWith(parts.top);   // in the head row, beside "+N more"
+  else sheet.insertBefore(parts.top, sheet.firstChild);
+  const ic = sheet.querySelector('.ah > span:first-child');
+  if (ic && !ic.classList.contains('acount')) ic.remove();   // the agent's icon is in the header now
+  const summary = sheet.querySelector('.as');
+  if (summary) summary.after(parts.bottom); else sheet.appendChild(parts.bottom);
+  // the time left, once a minute while this card is the one on the sheet (the sheet stays in the page: the card goes when it
+  // is answered, gone, or another card is drawn)
+  if (typeof CH.keepWaitFresh === 'function') CH.keepWaitFresh(parts, remodel, { ...cardHeaderTimers(), tickMs: 1000, alive: () => parts.bottom.isConnected !== false && sheet.dataset.id === ev.id && approvals.has(ev.id) });
+  return parts;
 }
 function approvalCountdown(expiresAt) {
   const ms = expiresAt ? Date.parse(expiresAt) - Date.now() : NaN;
-  if (!(ms > 0)) return Number.isNaN(ms) ? '' : 'expired: not done';
-  const s = Math.ceil(ms / 1000);
-  return `expires in ${s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`}`;
+  // only the expired state is shown here: the time left is the wait line's, by the minute (changed on purpose, confirm-card polish 2)
+  return ms > 0 || Number.isNaN(ms) ? '' : 'expired: not done';
 }
 function approvalDetailRows(ev) {
   const d = ev.detail && typeof ev.detail === 'object' ? ev.detail : {};
@@ -15592,11 +16707,13 @@ function renderApprovalSheet(sheet, ev, more) {
     (rows.length ? `<details><summary>Details</summary><div class="kv">${rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('')}</div></details>` : '') +
     `<div class="ameta"><span class="acountdown">${esc(approvalCountdown(ev.expiresAt))}</span><span class="anote"></span></div>` +
     '<div class="abtns">' +
-    '<button class="ok" data-decision="allow">Approve</button>' +
-    (ev.cls === 'module' ? '' : '<button class="ok1h" data-decision="allow" data-remember="1h">Approve this kind for 1 hour</button>') +   // a module's question is asked once: no "remember" choice
+    // One order on both pages: Deny (the safe answer) first, then Approve this kind for 1 hour, then Approve; "Decide later" is not an answer
     '<button class="deny" data-decision="deny">Deny</button>' +
-    '<button class="later">Later</button>' +
+    (ev.cls === 'module' ? '' : '<button class="ok1h" data-decision="allow" data-remember="1h">' + esc(approvalKindOf(ev.cls).button) + '</button>') +   // a module's question is asked once: no "remember" choice
+    '<button class="ok" data-decision="allow">Approve</button>' +
+    '<button class="later" type="button">Decide later</button>' +
     '</div>';
+  if (typeof approvalHeaderMount === 'function') approvalHeaderMount(sheet, ev);   // who is asking and why (lib/ui-card-header.js)
   for (const b of sheet.querySelectorAll('button[data-decision]')) b.addEventListener('click', () => answerApproval(ev.id, b.dataset.decision, b.dataset.remember || null));
   sheet.querySelector('.later').addEventListener('click', () => { approvalsHidden = true; paintApprovals(); });
 }
@@ -16050,7 +17167,7 @@ async function walletLockedNotice(box) {
 function confirmRestart() {
   $('menu').classList.remove('open');
   const busy = agents.map(a => a.name).filter(n => isBusy(n));
-  let text = 'Restart My Maestro AI? Saved chats, memory and notes are kept. Your Maestro is unavailable for about 15 seconds.';
+  let text = 'Restart My Maestro AI? Saved chats, memory and notes are kept. Your Maestro is unavailable for about 15 seconds. Work your agents are doing right now is interrupted.';
   if (busy.length) text = `${busy.length} agent${busy.length > 1 ? 's are' : ' is'} still working (${busy.map(displayName).join(', ')}). Restarting now cuts ${busy.length > 1 ? 'those turns' : 'that turn'} short. ` + text;
   $('restart-text').textContent = text;
   $('restart-confirm').showModal();
@@ -16252,6 +17369,25 @@ function hubUpdateOnEvent(ev) {
   else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
   else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
 }
+// The page loaded (or its event stream broke) while My Maestro is away: the same bar says "Restarting… this takes a few seconds."
+// and GET /api/health is asked again (1 s, 2 s, 4 s ... at most 10 s apart, no limit) until it answers (lib/ui-restart-wait.js).
+// reloadWhenBack: the page's first loads may have failed, so it loads again by itself (no manual reload). Identical on the desktop page.
+// changed on purpose (restart pick-up review): only the page-start check (reloadWhenBack) that FOUND My Maestro away reloads; a later stream break never does
+// (a healthy, fully loaded page keeps its unsaved edits and its running reply; the hello/boot-id reload handles a real restart). Same busy test as that reload.
+let hubAwayWatcher = null;
+function hubAwayBusy(since) { return streams.size || reattaches.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists(); }
+function hubAwayWatch(reloadWhenBack) {
+  const RW = window.HubRestartWait;
+  if (!RW) return;
+  if (!hubAwayWatcher) hubAwayWatcher = RW.awayWatcher({ show: hubUpdateShow, hide: () => { hubUpdateHide(); hubResendKept(); } });
+  hubAwayWatcher.check().then((wasAway) => {
+    if (!wasAway || !reloadWhenBack) return;
+    // the page loaded while away: it loads again by itself once back, but never while a reply streams, the box is in use or a draft exists
+    const since = Date.now();
+    const go = () => { if (window.__hubReloading) return; if (hubAwayBusy(since)) { setTimeout(go, 2000); return; } window.__hubReloading = true; location.reload(); };
+    go();
+  }, () => {});
+}
 // A draft in the message box: the page is not reloaded under it (however long it has been there).
 function hubDraftExists() { if (hubKept.length > 0) return true; const i = document.getElementById('msg-input'); return !!i && !!String(i.value || '').trim(); }   // (a kept message counts too: a reload would lose it)
 
@@ -16290,7 +17426,7 @@ function connectEvents() {
   on('provider_recovered', (ev) => { if (ev && ev.provider) clearPacing(ev.provider); });
   on('turn_start', onTurnStart);
   on('background', onBackgroundEvent);
-  on('tasks_changed', () => { if (typeof TasksView !== 'undefined') TasksView.onChanged(); });   // the Tasks screen looks again (about a second later)
+  on('tasks_changed', () => { if (typeof TasksView !== 'undefined') { TasksView.onChanged(); if (typeof window.tasksLinkSoon === 'function') window.tasksLinkSoon(); } });   // the Tasks screen looks again (about a second later)
   on('turn_delta', onTurnDelta);
   on('turn_reasoning', onTurnReasoning);
   on('turn_activity', onTurnActivity);
@@ -16308,7 +17444,7 @@ function connectEvents() {
     setLive(ev.agent, { busy: true, pendingQuestion: true }); paintStatus();
     // The question itself: shown now if that chat is open, else kept until it is (dedup by request id in showQuestion).
     if (ev.request_id && Array.isArray(ev.questions)) {
-      const q = { request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}) };
+      const q = { request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}), ...(typeof cardHeaderFields === 'function' ? cardHeaderFields(ev) : {}) };   // who is asking and why (lib/ui-card-header.js)
       if (chatOpenFor(ev.agent)) showQuestion(q);
       else {
         pendingQuestionsByAgent.set(ev.agent, q);
@@ -16366,7 +17502,7 @@ function connectEvents() {
   // (Re)connected: whatever happened to the open chat's turn meanwhile comes from the hub's turn view.
   source.onopen = () => { esLastEventAt = Date.now(); reattachCheckAll(); catchUpOpenAgent(); };
   // A dead session closes the stream with no status code: probe an API call, which redirects to /login on 401.
-  source.onerror = () => { if (source.readyState === EventSource.CLOSED && es === source) { api('/api/me').catch(() => {}); setTimeout(() => { if (es === source) connectEvents(); }, 3000); } };
+  source.onerror = () => { hubAwayWatch(false); if (source.readyState === EventSource.CLOSED && es === source) { api('/api/me').catch(() => {}); setTimeout(() => { if (es === source) connectEvents(); }, 3000); } };
 }
 
 // Dead-connection watchdog. After the phone or laptop sleeps the EventSource often still reports
@@ -16685,9 +17821,12 @@ function onCompactionProgress(ev) {
 // The end of a run takes the place of its start banner: the note the page still holds is rewritten in place, and any other
 // start banner left in the chat (one the page lost track of, e.g. after a redraw) is removed.
 function settleCompactionNote(agent, text) {
+  if (typeof simpleOn === 'function' && simpleOn() && /^✓ Memory tidied/.test(text)) text = null;   // Simple: a finished tidying leaves no "✓ Memory tidied" line
   const mine = compactionNote && compactionNote.isConnected && compactionNote.dataset.agent === agent ? compactionNote : null;
   for (const el of Array.from(bubbleHost().querySelectorAll('[data-compaction="run"]'))) if (el !== mine && el.dataset.agent === agent) el.remove();
   compactionNote = null;
+  if (text === null && mine) mine.remove();
+  if (text === null) return;   // Simple: a finished tidying leaves no "✓ Memory tidied" line (the "is tidying its memory" banner above is gone)
   if (!mine) { compactionDone.set(agent, addNote(text)); return; }
   mine.textContent = text;
   delete mine.dataset.compaction;
@@ -16748,9 +17887,11 @@ function toggleAgentWork() {
 
 // Per agent: the origin of its running turn, from turn_start ({ turnId, origin, hub, since }); gone at turn_end.
 const turnOrigins = {};
-function noteTurnOrigin(agent, turnId, origin, startedAt) {
+function noteTurnOrigin(agent, turnId, origin, startedAt, by) {
   if (!agent || !origin || typeof origin !== 'object') return;
-  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin), since: Date.parse(startedAt) || Date.now() };
+  // a turn that answers the person's held messages (answersPerson) counts as their own: no busy card, re-attached like theirs
+  // prog: an origin-less turn a program sent (the hub's by: 'program'): Simple folds it like a hub turn (its reply stays out of the chat)
+  turnOrigins[agent] = { turnId: turnId || null, origin, hub: chatViewIsHubOrigin(origin) && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), prog: origin.kind === 'user' && by === 'program' && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(origin)), since: Date.parse(startedAt) || Date.now() };
 }
 // What the busy card says for this agent, or null: only in the main view, only while the agent works on a hub-started turn
 // (never the person's own: that reply streams live).
@@ -16760,7 +17901,14 @@ function busyCardInfo(agent) {
   if (!s || !s.busy) return null;
   const o = currentTurnOrigin(agent);
   if (o) {
-    return o.hub ? { text: chatViewBusyText(o.origin, s.activity, displayName), since: o.since } : null;
+    if (o.hub) {
+      // Simple: the working line names the task ('Working on “<title>” for <Agent>'); no title -> today's words
+      const named = typeof simpleOn === 'function' && simpleOn() ? chatViewTaskBusyText(o.origin, displayName) : null;
+      return { text: named || chatViewBusyText(o.origin, s.activity, displayName), since: o.since, origin: o.origin };
+    }
+    // Simple: a folded program turn (no bubble in the chat) gets the card too, in plain words: no origin, no activity ("Working on a Maestro task"), not "Replying to your message"
+    if (o.prog && typeof simpleOn === 'function' && simpleOn()) return { text: chatViewBusyText(null, null, displayName), since: o.since };
+    return null;
   }
   // No turn_start seen (the page opened mid-turn): the status feed's words.
   if (s.pendingQuestion || s.activity === 'replying to you') return null;
@@ -16777,6 +17925,7 @@ function chatBusyWords(name) {
   const s = live[name] || {};
   if (s.pendingQuestion) return 'Waiting for your answer';
   const o = currentTurnOrigin(name);
+  if (o && o.prog && typeof simpleOn === 'function' && simpleOn()) return chatViewBusyText(null, null, displayName);   // a folded program turn: plain words
   return chatViewBusyText(o ? o.origin : null, s.activity, displayName);
 }
 // A page opened mid-turn got no turn_start: ask the hub once per turn who started it, so the text can name the caller.
@@ -16800,7 +17949,7 @@ async function turnOriginFetch(agent) {
     if (!now || !now.busy || now.busySince !== since0) return;   // the answer is about a turn that is over
     const stepsChanged = chatViewStepsSnapshot(turnSteps[agent] ||= chatViewStepsNew(), t.turnId, t.activity);
     const noteOrigin = !!t.origin && typeof t.origin === 'object' && !currentTurnOrigin(agent);
-    if (noteOrigin) noteTurnOrigin(agent, t.turnId, t.origin, t.startedAt);
+    if (noteOrigin) noteTurnOrigin(agent, t.turnId, t.origin, t.startedAt, t.by);
     if (noteOrigin && agent === current) { paintChatStatus(); paintBusyCard(); }
     else if (noteOrigin || stepsChanged) repaintAgentStatus(agent);   // the agents list (the open chat was just painted)
   } catch (e) { /* leave it: the status feed's words stay */ }
@@ -16855,8 +18004,24 @@ function paintBusyCard() {
     busyCardEl.className = 'chat-busy-card';
     busyCardEl.setAttribute('role', 'status');
   }
-  const detail = chatBusyDetail(current);
-  busyCardEl.textContent = `\u23F3 ${info.text} \u00B7 ${chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
+  const simple = typeof simpleOn === 'function' && simpleOn();   // Simple: a quiet plain line, only who it waits on, never a tool's name or input
+  const waiting = simple ? chatViewWaiting(current, live, Date.now(), displayName) : '';
+  const detail = simple ? (typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '') : chatBusyDetail(current);   // the desktop's '^waiting on' filter
+  const busyWords = `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${simple ? chatViewElapsed(info.since, Date.now()).replace(/ /g, '\xa0') : chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
+  if (!simple) busyCardEl.textContent = busyWords;
+  else {
+    // Simple: the words are a button that opens Tasks at the task, and "Stop" (red, 44 px) ends the line; built once, so a repaint keeps the focus
+    if (!busyCardEl._simpleParts || busyCardEl._simpleParts.parentNode !== busyCardEl) {
+      busyCardEl.textContent = '';
+      const words = document.createElement('button'); words.type = 'button'; words.className = 'chat-busy-words';
+      words.addEventListener('click', () => { const o = currentTurnOrigin(current); openTasksAt(o && o.origin ? (o.origin.handOffId || o.origin.handOff || (o.origin.kind === 'schedule' && o.origin.taskId) || null) : null); });   // Tasks at this task: its hand-off id, else a scheduled task's id (no id: Tasks as today)
+      const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'chat-busy-stop'; stop.textContent = 'Stop';
+      stop.addEventListener('click', () => busyStopPress(stop));
+      busyCardEl.append(words, stop);
+      busyCardEl._simpleParts = words;
+    }
+    busyCardEl._simpleParts.textContent = busyWords;
+  }
   if (typeof qomDecorate === 'function') qomDecorate(busyCardEl, current);   // Answer me now while one of the person's messages waits for this agent
   if (box.lastElementChild !== busyCardEl) box.appendChild(busyCardEl);
   if (fresh) scrollChat();
@@ -16878,7 +18043,7 @@ function onTurnStart(ev) {
   if (ev && ev.agent) activeTurnStart(openTurns, ev.agent, ev.turnId);
   if (ev.turnId && hubTurns[ev.turnId]) return;   // replayed after a reconnect (?since=): the turn is already followed
   setLive(ev.agent, { busy: true, busySince: ev.startedAt || null, activity: ev.activity || originLabel(ev.origin), ...(ev.reviewingTeamFor || (ev.origin && ev.origin.kind === 'optimize_team' && ev.origin.for) ? { reviewingTeamFor: ev.reviewingTeamFor || ev.origin.for } : {}), ...(ev.settingUpTeams || (ev.origin && ev.origin.kind === 'team_setup') ? { settingUpTeams: true } : {}) });
-  noteTurnOrigin(ev.agent, ev.turnId, ev.origin, ev.startedAt);
+  noteTurnOrigin(ev.agent, ev.turnId, ev.origin, ev.startedAt, ev.by);
   const own = ev.origin?.kind === 'user' && (ownTurnFor(ev.agent) || (typeof qomOwnsTurn === 'function' && qomOwnsTurn(ev.agent, ev.origin)));   // a waiting message of this phone's: its own stream draws it
   if (chatOpenFor(ev.agent) && !streams.has(ev.agent) && !own) {
     // The last saved entry: renderHistory leaves out a running turn's inProgress entry, so does this.
@@ -16887,7 +18052,13 @@ function onTurnStart(ev) {
     const dup = typeof ev.message === 'string' && !!last && last.role === 'user' && samePrompt(last.content, ev.message);
     // A turn the hub started by itself draws straight into a closed card (tap it to watch the turn live).
     const tidyOrigin = !!ev.origin && ev.origin.kind === 'task' && ev.origin.label === 'context compression';   // a memory tidying: always a (hidden) card, whatever the fold setting
-    const info = (foldAutoOn() || tidyOrigin) && autoKindOfOrigin(ev.origin) ? autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' }) : null;
+    // The turn that answers the person's messages held during a restart (answersPerson): drawn like the person's own turn's reply
+    // (no card, no run line, not hidden from the main view, no note) in both modes; its hub prompt is never drawn as their bubble.
+    const answersPerson = typeof chatViewAnswersPerson === 'function' ? chatViewAnswersPerson(ev.origin) : !!(ev.origin && ev.origin.answersPerson === true);
+    const info = !answersPerson && (foldAutoOn() || tidyOrigin) && autoKindOfOrigin(ev.origin) ? autoInfoOf({ role: 'user', origin: ev.origin, content: ev.message || '' }) : null;
+    // Simple: a turn a program's token (or the hub's service) sent with no origin is announced as origin 'user' but carries the hub's
+    // by: 'program'. It is folded like a hub turn (no prompt bubble, no note, its reply hidden until marked for the owner), as a reload shows it.
+    const programTurn = !answersPerson && typeof simpleOn === 'function' && simpleOn() && !!ev.origin && ev.origin.kind === 'user' && ev.by === 'program';
     let card = null;
     let retired = false;   // a re-attach of this turn gave way to the card
     if (info) {
@@ -16909,12 +18080,16 @@ function onTurnStart(ev) {
       // The card now shows this turn live: the waiting bubble of a re-attach would be a second copy of the reply.
       if (raEl) { reasoningEnd(ra); raEl.remove(); reattaches.delete(ev.agent); paintChatStatus(); retired = true; }
     }
+    // Its prompt and notice are left out only in the main view or Simple; the Agent work view ('all') draws them as before
+    const answersHide = answersPerson && ((typeof simpleOn === 'function' && simpleOn()) || typeof viewNow !== 'function' || viewNow() === 'main');
     const paint = () => {
-      if (typeof ev.message === 'string' && !dup) {
-        if (!card) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);
+      if (typeof ev.message === 'string' && !dup && !answersHide) {
+        if (!card && !programTurn) addNote(`⚡ ${ev.origin?.kind === 'user' ? 'sent from another device' : originLabel(ev.origin)} — ${timeLabel()}`);   // a program's turn was not sent from a device: no note
         // Build Team, Set up teams, Optimize team: the hub's own prompt is never the person's bubble in the main view (as after a reload)
         const ownMain = typeof viewNow === 'function' && viewNow() === 'main' && !!ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team');
-        if (!ownMain) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with
+        // Simple: a prompt the hub started (a hand-off brief, a consultation, a note) is never the person's bubble, not even once its reply is marked for the owner
+        const simpleHub = typeof simpleOn === 'function' && simpleOn() && (chatViewIsHubOrigin(ev.origin) || programTurn);
+        if (!ownMain && !simpleHub) setBubbleTime(addUserBubble(ev.message, savedImageUrls(ev.images), typeof simpleAutoProvenance === 'function' && simpleAutoProvenance(ev.origin)), msgTimeLabel(Date.parse(ev.startedAt) || Date.now()));   // the pictures the line was sent with (Simple matches only a hub-origin line by its text)
       }
       try { window.FeatureCard && FeatureCard.messageArrived($('messages')); } catch { /* cosmetic */ }   // a live hub-started turn: its reply bubble is about to land
       return addAssistantBubble('…');
@@ -16925,7 +18100,7 @@ function onTurnStart(ev) {
     // Main view: a hub-started turn is followed as ever but not shown (until its reply is marked for the owner).
     let hiddenEls = null;
     let hiddenFromMain = false;
-    if (viewNow() === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team') {   // Build Team, Set up teams and Optimize team: the person pressed it, so it stays in view
+    if (!answersPerson && (programTurn || (viewNow() === 'main' && chatViewIsHubOrigin(ev.origin) && ev.origin.kind !== 'build_team' && ev.origin.kind !== 'team_setup' && ev.origin.kind !== 'optimize_team'))) {   // Build Team, Set up teams and Optimize team: the person pressed it, so it stays in view
       hiddenFromMain = true;
       if (card) card.wrap.classList.add('chat-view-hidden');
       else {
@@ -16938,10 +18113,13 @@ function onTurnStart(ev) {
     }
     // A memory tidying reads as its note, then "✓ Memory tidied" (as after a reload): its prompt and reply stay out of sight.
     if (info && info.tidy === true && card) card.wrap.classList.add('chat-view-hidden');
-    if (hiddenFromMain && !dup) runLive(ev);   // the quiet line at the end of the chat counts the turn
+    // Simple: the working line is the ONE line while the turn runs; its run line is drawn when the turn ends (onTurnEnd). The memory tidying
+    // turn is never saved as a history row, so Simple never counts it (a live run then reads as it does after a reload).
+    const runEv = hiddenFromMain && !dup && !tidyOrigin && typeof simpleOn === 'function' && simpleOn() ? ev : null;
+    if (hiddenFromMain && !dup) runLive(ev);   // the quiet line at the end of the chat counts the turn (Simple: runLive draws nothing until the turn has ended)
     // Build Team and Set up teams are the person's own: the reply leaves the card at once, as if marked for the owner.
     if (card && ev.origin && (ev.origin.kind === 'build_team' || ev.origin.kind === 'team_setup' || ev.origin.kind === 'optimize_team')) forOwnerPending[ev.turnId] = { reason: '', at: Date.now() };
-    const t = { turnId: ev.turnId, agent: ev.agent, bubble: b, el: b.el, body: b.body, feed: null, startedAt: ev.startedAt || null, prompt: ev.message, card: card ? { ...card, label: info.label } : null, hiddenEls };
+    const t = { turnId: ev.turnId, agent: ev.agent, bubble: b, el: b.el, body: b.body, feed: null, startedAt: ev.startedAt || null, prompt: ev.message, card: card ? { ...card, label: info.label } : null, hiddenEls, runEv };
     if (t.card && info.noFrom) { t.card.noFrom = true; t.card.note = info.note || ''; }   // no "from …" line, and the row keeps the question
     hubTurns[ev.turnId] = t;
     // A for_owner that arrived before this card existed: apply it now.
@@ -17050,8 +18228,12 @@ function moveReplyOut(t) {
 }
 function onForOwner(ev) {
   if (!ev || !ev.turnId) return;
+  ownerMarked.add(ev.turnId);
+  if (ownerMarked.size > 50) ownerMarked.delete(ownerMarked.values().next().value);
   const t = hubTurns[ev.turnId];
   if (t) { moveReplyOut(t); return; }
+  const hra = ev.agent && reattaches.get(ev.agent);   // a re-attached program turn (Simple) kept out of sight: marked for the owner, its reply shows
+  if (hra && hra.progHidden && hra.turnId === ev.turnId) { hra.progHidden = false; if (hra.bubble && hra.bubble.el) hra.bubble.el.classList.remove('chat-view-hidden'); return; }
   // The live card is not there yet (a replayed turn_start, or the turn not drawn yet): keep the mark for when it is.
   forOwnerPending[ev.turnId] = { reason: typeof ev.reason === 'string' ? ev.reason : '', at: Date.now() };
   const ids = Object.keys(forOwnerPending);
@@ -17064,6 +18246,7 @@ function onTurnEnd(ev) {
   if (ev.agent) wkSettleAgent(ev.agent, ev.turnId || null);
   if (ev.agent && notifyArmed[ev.agent]) { notifyArmed[ev.agent] = null; if (ev.agent === current) paintNotifyBtn(); }
   if (ev.agent && ev.agent === current) setTimeout(() => refreshCtx(ev.agent), 3500);   // the hub records the size 2.5 s after the turn
+  if (ev.turnId) ownerMarked.delete(ev.turnId);
   if (ev && ev.agent && chatViewStepsEndTurn(turnSteps[ev.agent], ev.turnId)) repaintAgentStatus(ev.agent);   // only this turn's calls: another open turn keeps its own
   if (ev.agent) pollStatusSoon();   // re-read the status once: a reply can run without a turn of its own
   const reply = ev.reply || (ev.ok ? '(no reply)' : `⚠ turn failed: ${ev.error || 'unknown error'}`);
@@ -17071,13 +18254,19 @@ function onTurnEnd(ev) {
   delete hubTurns[ev.turnId];
   if (to && (!ev.turnId || !to.turnId || to.turnId === ev.turnId) && turnOrigins[ev.agent] === to) delete turnOrigins[ev.agent];   // `to` was read first: setLive drops the origin when the agent goes idle   // the busy card goes with paintStatus below
   if (ev.agent) repaintNotifyAgentSheet(ev.agent);   // an open agent sheet drops its "Notify me" item when the reply ends
-  const ownTurn = ev.origin?.kind === 'user';
+  // Simple: a program's origin-less turn (turn_start's by: 'program') is folded like a hub turn, not the person's own
+  const progEnd = typeof simpleOn === 'function' && simpleOn() && !!(to && to.prog && (!ev.turnId || !to.turnId || to.turnId === ev.turnId));
+  const ownTurn = ev.origin?.kind === 'user' && !progEnd;
   // Hub-started: by the turn_start this page saw (read before it was cleared above) or by the end event's origin.
-  const hubStarted = chatViewIsHubOrigin(ev.origin) || !!(to && to.hub && (!ev.turnId || !to.turnId || to.turnId === ev.turnId));
+  const hubStarted = chatViewIsHubOrigin(ev.origin) || !!(to && to.hub && (!ev.turnId || !to.turnId || to.turnId === ev.turnId)) || progEnd;
   // A turn this device streamed itself: sendMessage paints and flags it; the hub's event is a duplicate.
   const ownStream = streams.has(ev.agent) || (Date.now() - (recentOwn.get(ev.agent) || 0) < 15000);
   const ra = reattaches.get(ev.agent);
   if (t) reasoningEnd(t);
+  // Simple: the turn is over, so its run line (the finished time range) is drawn now, in the open chat's main view
+  if (t && t.runEv && typeof simpleOn === 'function' && simpleOn() && chatOpenFor(t.agent) && viewNow() === 'main') {
+    try { runLive(t.runEv, ev.endedAt || new Date().toISOString()); } catch { /* the reload draws it */ }
+  }
   if (t && chatOpenFor(t.agent) && t.el.isConnected) {
     setReplyText(t, reply);
     feedEnd(t);
@@ -17133,7 +18322,7 @@ function renderActivity() {
   let html = '<div class="section-h">Recent</div>';
   if (!activity.length) html += '<div class="empty">Nothing yet. Turns your Maestro starts on its own (consultations, jobs, scheduled tasks) show up here.</div>';
   for (const a of activity) {
-    html += `<button class="act-row" data-agent="${esc(a.agent)}"><div class="act-top"><b>${esc(displayName(a.agent))}</b><span>${esc(timeLabel(a.ts))}</span></div>` +
+    html += `<button class="act-row" data-agent="${esc(a.agent)}"><div class="act-top"><b>${esc(displayName(a.agent))}${typeof refusalsMark === 'function' ? refusalsMark(agents.find((g) => g && g.name === a.agent), true) : ''}</b><span>${esc(timeLabel(a.ts))}</span></div>` +
       `<div class="act-origin">${esc(originLabel(a.origin))}</div>` +
       `<div class="act-text${a.ok ? '' : ' err'}">${esc(plain(a.text).slice(0, 120))}</div></button>`;
   }
@@ -17424,6 +18613,26 @@ function wire() {
   $('push-banner-on').addEventListener('click', enablePush);
   $('push-banner-later').addEventListener('click', () => { saveJson(PUSH_PREF, 'later'); paintPush(); });
   $('chip-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
+  // the link carries the Tasks screen's own numbers ("Tasks: 2 waiting for you · 5 working →") from the same /api/tasks answer: a fetch now, on tasks_changed and every minute; the open screen feeds it too
+  let tasksLinkTimer = null;
+  const paintTasksLink = async (data) => {
+    const b = $('chip-tasks');
+    if (!b || typeof TasksView === 'undefined') return;
+    if (!data || typeof data !== 'object' || typeof data.type === 'string') data = await TasksView.load();
+    if (!data) return;
+    b.textContent = TasksView.linkWords(data);
+    b.classList.add('counted');
+  };
+  const tasksLinkSoon = () => {
+    if (tasksLinkTimer || typeof TasksView === 'undefined' || (TasksView._state && TasksView._state.box)) return;
+    tasksLinkTimer = setTimeout(() => { tasksLinkTimer = null; paintTasksLink(); }, 1200);
+  };
+  window.tasksLinkSoon = tasksLinkSoon;
+  if (typeof TasksView !== 'undefined') {
+    TasksView.onData(paintTasksLink);
+    setTimeout(paintTasksLink, 2500);
+    setInterval(() => { if (!document.hidden && !(TasksView._state && TasksView._state.box)) paintTasksLink(); }, 60000);
+  }
   $('working-chip').addEventListener('click', () => { workingFilter = !workingFilter; renderAgents(); });
   $('confirm-no').addEventListener('click', () => $('confirm').close());
   $('confirm-yes').addEventListener('click', clearSession);
@@ -19259,8 +20468,13 @@ function paintTwoFactor() {
       <input type="password" data-eye id="sec-2fa-password" placeholder="Password (to turn it off)" autocomplete="current-password">
       ${adminFree ? '<input type="text" id="sec-2fa-disable-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456 or a recovery code">' : ''}
       <div class="sec-actions"><button id="sec-2fa-disable" class="danger">${adminFree ? 'Remove two-factor' : 'Disable 2FA'}</button></div>`}
+      <div class="sec-hint">Lost your recovery codes? Make new ones: enter your password and a code from your app. The old codes stop working.</div>
+      <input type="password" data-eye id="sec-2fa-nc-password" placeholder="Password" autocomplete="current-password">
+      <input type="text" id="sec-2fa-nc-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+      <div class="sec-actions"><button id="sec-2fa-newcodes">Make new recovery codes</button></div>
       <div class="sec-msg" id="sec-2fa-msg"></div>`;
     if (!adminLocked) $('sec-2fa-disable').addEventListener('click', disableTwoFactor);
+    $('sec-2fa-newcodes').addEventListener('click', makeNewRecoveryCodes);
   } else {
     box.innerHTML = `
       <div class="sec-title">Two-factor sign-in: off</div>
@@ -19383,14 +20597,33 @@ async function confirmTwoFactor() {
     hubMe.twoFactorReminder = false;
     paintTwoFactorReminder();
     applyMultiUserNote();
-    $('sec-2fa').innerHTML = `
+    paintRecoveryCodes(d.recoveryCodes || []);
+  } catch (e) { secMsg('sec-2fa-msg', e.message); }
+}
+function paintRecoveryCodes(codes) {
+  $('sec-2fa').innerHTML = `
       <div class="sec-title">Two-factor is on. Save your recovery codes</div>
       <div class="sec-hint">Each code works once if you lose your phone. They are shown only now.</div>
-      <pre class="sec-codes" id="sec-recovery">${esc((d.recoveryCodes || []).join('\n'))}</pre>
+      <pre class="sec-codes" id="sec-recovery">${esc(codes.join('\n'))}</pre>
       <div class="sec-actions"><button id="sec-copy">Copy</button><button id="sec-2fa-done" class="go">Done</button></div>`;
-    $('sec-copy').addEventListener('click', copyRecoveryCodes);
-    $('sec-2fa-done').addEventListener('click', paintTwoFactor);
+  $('sec-copy').addEventListener('click', copyRecoveryCodes);
+  $('sec-2fa-done').addEventListener('click', paintTwoFactor);
+}
+let secNewCodesBusy = false;   // one request at a time
+async function makeNewRecoveryCodes() {
+  if (secNewCodesBusy) return;
+  const pwEl = $('sec-2fa-nc-password');
+  const codeEl = $('sec-2fa-nc-code');
+  const password = pwEl.value;
+  const code = (codeEl.value || '').trim();
+  if (!password || !code) return secMsg('sec-2fa-msg', 'Enter your password and a code from your app.');
+  pwEl.value = ''; codeEl.value = '';   // the password goes in this one request and stays nowhere else
+  secNewCodesBusy = true;
+  try {
+    const d = await authPost('/api/auth/totp/recovery-codes', { password, code });
+    paintRecoveryCodes(d.recoveryCodes || []);
   } catch (e) { secMsg('sec-2fa-msg', e.message); }
+  finally { secNewCodesBusy = false; }
 }
 
 function applyMultiUserNote() {
@@ -19447,6 +20680,7 @@ async function signOutEverywhere() {
 
 async function init() {
   wire();
+  hubAwayWatch(true);   // loaded while My Maestro restarts: "Restarting…", then the page loads again by itself
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js', { scope: '/mobile', updateViaCache: 'none' }).catch(() => {});
   // A new build's service worker takes control (skipWaiting + clients.claim) while this page
   // still runs the old JavaScript; the installed app would keep the stale code until someone
@@ -19471,6 +20705,7 @@ async function init() {
   if (new URLSearchParams(location.search).get('security') === '1') openSecuritySheet();
   await loadAgents();
   activeJobsSync();
+  try { if (window.uiRefusals) window.uiRefusals.wire(document); } catch { /* the red "!" is optional */ }   // one delegated handler for every red "!" on the page
   const resumed = reloadResume(routeFromHash());   // the ↻ arrows: back in the same chat
   const route = resumed.route;
   if (typeof simpleRoute === 'function') simpleRoute(route);   // Simple: open a chat at start instead of the agent list
@@ -19546,12 +20781,12 @@ function simpleSendLook(b, input, interject) {
 function simpleAskText(role, content) {
   return simpleOn() && typeof window.hubSimple.askText === 'function' ? window.hubSimple.askText(role, content) : content;
 }
-const SIMPLE_THINK_LINES = 5;
-// What the Thinking box shows: the last lines of the reasoning (a summary's **headings** lose their asterisks) and the consult line.
-function simpleThinkModel(text, consult) {
-  const H = window.hubSimple;
-  const t = String(text || '').replace(/\*\*([^*\n]+)\*\*/g, '$1');
-  return { lines: H && H.reasoningTail ? H.reasoningTail(t, SIMPLE_THINK_LINES) : [], consult: consult || null };
+// What the working box shows: "Working…" (from the first minute on with the time, in whole minutes) and the consult line.
+// Never the agent's raw reasoning: that stays in Advanced.
+function simpleThinkModel(sinceMs, nowMs, consult) {
+  const m = Math.floor(Math.max(0, (Number(nowMs) || 0) - (Number(sinceMs) || 0)) / 60000);
+  const t = !sinceMs || m < 1 ? '' : m < 60 ? `${m} min` : (m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 60)} h`);
+  return { head: t ? `Working… ${t.replace(/ /g, '\xa0')}` : 'Working…', consult: consult || null };   // the desktop's words ('Working… 5 min'), the number kept with its unit by a no-break space
 }
 // A hub-started prompt: { label } to show as a muted line, { hide: true } to show nothing, null for an ordinary message.
 function simpleAutoOf(text) {
@@ -19588,7 +20823,7 @@ function simplePrefsPost(body) {
     .then(r => r.ok, () => false);
 }
 
-// The Thinking box (above the reply, inside the assistant bubble): "Thinking…", the last reasoning lines, and while a consult runs one line.
+// The working box (above the reply, inside the assistant bubble): "Working…" with the time, and while a consult runs one line.
 function simpleThinkPaint(holder) {
   if (!simpleOn() || !holder || holder.simpleThinkDone) return;
   const el = holder.bubble && holder.bubble.el;
@@ -19604,19 +20839,18 @@ function simpleThinkPaint(holder) {
     box = document.createElement('div');
     box.className = 'simple-think';
     box.setAttribute('role', 'status');
-    box.innerHTML = '<div class="st-lab"><span class="st-dot"></span>Thinking…</div><div class="st-lines"></div><div class="st-consult" hidden></div>';
+    box.innerHTML = '<div class="st-lab"><span class="st-dot"></span><span class="st-head">Working…</span></div><div class="st-consult" hidden></div>';
     el.insertBefore(box, el.firstChild);
   }
-  const m = simpleThinkModel(r && reasoning ? r.text : '', consult);
-  const ln = box.querySelector('.st-lines');
-  const sig = m.lines.join('\n');
-  if (ln.dataset.sig !== sig) {
-    ln.dataset.sig = sig; ln.textContent = '';
-    for (const t of m.lines) { const d = document.createElement('div'); d.textContent = t; ln.appendChild(d); }
-    ln.hidden = !m.lines.length;
-  }
+  if (!holder.simpleThinkSince) holder.simpleThinkSince = Date.parse(holder.startedAt) || (Number(holder.startedAt) > 0 ? Number(holder.startedAt) : 0) || Date.now();
+  const m = simpleThinkModel(holder.simpleThinkSince, Date.now(), consult);
+  const hd = box.querySelector('.st-head');
+  if (hd && hd.textContent !== m.head) hd.textContent = m.head;
   const c = box.querySelector('.st-consult');
   c.textContent = m.consult || ''; c.hidden = !m.consult;
+  if (reasoning && r && r.live && typeof narratePaintAt === 'function') narratePaintAt(holder, box.querySelector('.st-lab'), null);   // Narrate in Simple's box
+  // the time moves on by itself, at most once a minute (a paint on a box that is gone does nothing and stops)
+  if (!holder.simpleThinkTimer && typeof setTimeout === 'function') holder.simpleThinkTimer = setTimeout(() => { holder.simpleThinkTimer = null; simpleThinkPaint(holder); }, 60000);
   if (current === holder.agent) scrollChat();
 }
 function simpleThinkStart(rec) {
@@ -19671,10 +20905,33 @@ function simpleActivityHook(h, item) {
   simpleConsultSet(h, l, item.workerId != null ? item.workerId : item.id);
 }
 
+// An interjection another agent sent into a turn (a note on a hand-off, a message from another agent) is not the person's: Simple
+// never shows it. The hub says who sent it (source 'agent' | 'person'); an older entry without that is known by its text.
+// Only a trusted agent note is hidden: source 'agent' WITH a sender (a hand-off note). Source 'agent' without one is an API token
+// (the person's own script): shown as a plain bubble.
+function simpleIjFromAgent(source, text, from) {
+  if (source === 'agent') return !!from;
+  if (source) return false;   // 'person' (or anything else the hub names): never hidden by its text
+  return String(text || '').replace(/^\[OPERATOR INTERJECTION\]: /, '').startsWith('[Note from agent ');
+}
+// A live interjection item ({ kind: 'interjection', message, source, from }): true when Simple leaves it out.
+function simpleIjHidden(item) {
+  if (!simpleOn() || !item || item.kind !== 'interjection') return false;
+  return simpleIjFromAgent(item.source, item.message, item.from);
+}
+// A line the hub says it started (a hub origin): only such a line is matched by its text (autoNote). A line with no origin is
+// shown verbatim, whatever it starts with (an old one: in the main view the server already left hub prompts out by their text),
+// and so is the person's own (origin 'user'/'comms', an interjection the hub names, a bubble sent from this phone).
+function simpleAutoProvenance(origin) {
+  return chatViewIsHubOrigin(origin);
+}
+
 // Hub-started prompts: a small muted line instead of the prompt (nothing for a hidden one). Also clears the greeting once a message is added.
-function simpleUserBubbleHook(d, text) {
+// auto: true only for a line of hub provenance (simpleAutoProvenance); every other bubble is never hidden or relabeled.
+function simpleUserBubbleHook(d, text, auto) {
   if (!simpleOn()) return;
   const c = chatEl(); const e = c && c.querySelector(':scope > .simple-empty'); if (e) e.remove();
+  if (auto !== true) return;
   const n = simpleAutoOf(text);
   if (!n) return;
   d.classList.add('simple-auto');
@@ -19683,6 +20940,11 @@ function simpleUserBubbleHook(d, text) {
 }
 function simpleHubEntry(m, time) {
   if (!simpleOn()) return false;
+  const ij = m && m.interjection && typeof m.interjection === 'object' ? m.interjection : null;
+  if (ij && simpleIjFromAgent(ij.source, m.content, ij.from)) return true;   // another agent's note: never shown here
+  if (ij && ij.source) return false;   // an interjection the hub names (the person's, an API token's): their words, whatever they start with
+  if (m && m.by === 'person') return false;   // the hub's mark on a line the person typed (history entries carry no origin): never matched by its text
+  if (!simpleAutoProvenance(m && m.origin)) return false;   // only a hub-origin prompt is matched by its text: the person's own (origin 'user'/'comms') and an origin-less line are shown verbatim
   const n = simpleAutoOf(m.content);
   if (!n) return false;
   if (!n.hide) addNote(n.label).classList.add('simple-auto-line');
@@ -19720,7 +20982,7 @@ function simpleTopEnsure() {
   top = document.createElement('div');
   top.id = 'simple-top';
   top.innerHTML = '<span class="st-mark" aria-hidden="true">M</span>' +
-    '<button type="button" id="simple-pill" class="st-pill" aria-haspopup="dialog"><span class="st-to">Talking to:</span><span class="st-pic"></span><span class="st-pname"></span><span class="st-chev" aria-hidden="true">⌄</span></button>' +
+    '<button type="button" id="simple-pill" class="st-pill" aria-haspopup="dialog"><span class="st-to">Talking to:</span><span class="st-pic"></span><span class="st-pname"></span><span class="refusals-slot" id="simple-refusals"></span><span class="st-chev" aria-hidden="true">⌄</span></button>' +
     '<button type="button" class="mode-toggle" role="switch" aria-checked="true" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button>' +
     '<button type="button" class="simple-theme-btn" hidden><span class="stb-ic" aria-hidden="true"></span><span class="stb-lab"></span></button>' +
     '<button type="button" class="simple-tasks-btn" aria-label="Tasks"><span class="stk-ic" aria-hidden="true">\u2611</span><span class="stk-lab">Tasks</span></button>' +
@@ -19745,6 +21007,7 @@ function simpleTopPaint() {
   const pic = document.querySelector('#simple-pill .st-pic'); const nm = document.querySelector('#simple-pill .st-pname');
   if (pic) pic.textContent = a ? (a.icon || '🤖') : '';
   if (nm) nm.textContent = a ? (a.display || a.name) : 'Choose';
+  if (typeof refusalsPaint === 'function') refusalsPaint();
   $('simple-avatar').textContent = simpleInitial(hubMe);
   simpleToggleSync();
   simpleSidePaint();
@@ -19837,6 +21100,7 @@ function simpleAgentRow(a, opts) {
     : '<span class="sa-ic"></span><span class="sa-txt"><b></b><small></small></span><span class="sa-tick"></span><span class="sa-dot"></span>';
   b.querySelector('.sa-ic').textContent = a.icon || '🤖';
   b.querySelector('b').textContent = a.display || a.name;
+  try { const nb = b.querySelector('b'); const mk = a.refusalsRemoved === true && window.uiRefusals ? window.uiRefusals.markNode(a, document, { inline: true }) : null; if (mk && nb) nb.appendChild(mk); } catch { /* the red "!" is optional */ }   // the same red "!" as the other agent rows, inside the name so it sits beside it (the name is a block above the blurb)
   b.querySelector('small').textContent = opts.blurb && !tm ? (a.blurb || '') : '';
   if (opts.depth) b.style.setProperty('--d', String(opts.depth));
   if (opts.depth >= 1) b.classList.add('sa-kid');   // the connector line down the left, under the boss's icon
@@ -19877,7 +21141,7 @@ function simpleTeamsModel() {
 // What the Teams rows show apart from their status lines and dots (those are repainted in place).
 function simpleTeamsSig() {
   const m = simpleTeamsModel();
-  return JSON.stringify([m.secs.map((s) => [s.key, s.count, s.open, s.rows.map((r) => [r.a.name, r.a.display || '', r.a.icon || '', !!r.a.lead, r.tm.level, r.tm.rank, !!r.build, !!r.tm.pill, !!r.tm.open, r.tm.n, !!r.tm.last, !!r.tm.parentLast])]), teamsOpen]);
+  return JSON.stringify([m.secs.map((s) => [s.key, s.count, s.open, s.rows.map((r) => [r.a.name, r.a.display || '', r.a.icon || '', !!r.a.lead, r.a.refusalsRemoved === true, r.tm.level, r.tm.rank, !!r.build, !!r.tm.pill, !!r.tm.open, r.tm.n, !!r.tm.last, !!r.tm.parentLast])]), teamsOpen]);
 }
 function simpleSwitch(list) {
   const sw = document.createElement('div'); sw.className = 'sa-switch'; sw.setAttribute('role', 'tablist'); sw.setAttribute('data-setting', 'OPT-0128');
@@ -20009,7 +21273,7 @@ function simpleSidePaint() {
   const s = simpleSideEnsure();
   const listEl = s.querySelector('.ssd-list');
   const m = simpleAgentSheetModel(agents, current, simpleMoreGet(), isBusy, bgCountOf);
-  const rowSig = (a) => [a.name, a.display || '', a.icon || ''];
+  const rowSig = (a) => [a.name, a.display || '', a.icon || '', a.refusalsRemoved === true];   // the red "!" rebuilds the rows when it comes or goes
   const sig = JSON.stringify([m.primary.map(rowSig), m.groups.map((g) => [g.key, g.items.map(rowSig)]), m.hasMore, m.open, current, agents.length, teamsView(), teamsView() === 'teams' && window.hubTeams ? simpleTeamsSig() : '']);
   if (listEl.dataset.sig !== sig) {
     const top = listEl.scrollTop;
@@ -20186,7 +21450,7 @@ function simpleComposerEnsure() {
   eb.innerHTML = '<span class="lvl-label"></span><span class="st-chev" aria-hidden="true">⌄</span>';
   const cb = document.createElement('button');
   cb.type = 'button'; cb.id = 'simple-call-btn'; cb.setAttribute('aria-label', 'Voice call'); cb.title = 'Start a voice call';
-  cb.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
+  cb.innerHTML = SIMPLE_CALL_WAVE_SVG; cb.dataset.icon = 'wave';
   row.append(eb, cb);
   const sheet = document.createElement('div');
   sheet.id = 'simple-effort-sheet'; sheet.setAttribute('role', 'menu'); sheet.setAttribute('aria-label', 'Reasoning level'); sheet.hidden = true;
@@ -20233,12 +21497,17 @@ function simpleEffortLabelOf(a) {
   return lv ? H.labelFor(lv) : H.labelForAgentEffort ? H.labelForAgentEffort(a && a.effort) : 'Balanced';
 }
 // #simple-call-btn shows a call that is up (class in-call), the way the page knows it: voiceCall is set.
+// The same words and signs as the computer's Simple call button: idle the sound wave and "Talk to <agent>"; in a call the
+// hang-up sign and "End the call".
 function simpleCallPaint() {
   const cb = document.getElementById('simple-call-btn'); if (!cb) return;
   const up = typeof voiceCall !== 'undefined' && !!voiceCall;
   cb.classList.toggle('in-call', up);
   cb.setAttribute('aria-pressed', String(up));
-  cb.setAttribute('aria-label', up ? 'Hang up' : 'Voice call');
+  const icon = up ? 'end' : 'wave';
+  if (cb.dataset.icon !== icon) { cb.innerHTML = up ? VOICE_HANGUP_SVG : SIMPLE_CALL_WAVE_SVG; cb.dataset.icon = icon; }
+  const a = typeof agentByName === 'function' ? agentByName(current) : null;
+  cb.setAttribute('aria-label', up ? 'End the call' : `Talk to ${a ? (a.display || a.name) : 'your agent'}`);
   cb.title = up ? 'End the voice call' : typeof voiceReadyTitle === 'function' ? voiceReadyTitle(voicePrefsNow().mode === 'press' ? 'press' : 'hands') : 'Start a voice call';   // names the agent; the button itself follows #mic-btn[hidden] (CSS), so it exists only when voice is ready
 }
 function simpleRoute(route) {
@@ -20247,8 +21516,9 @@ function simpleRoute(route) {
   if (route.screen === 'agents') { const a = simpleStartAgent(agents, localStorage.getItem('hub-mobile-last')); if (a) { route.screen = 'chat'; route.agent = a; } }
   simpleTopPaint();
 }
-// Simple shows hub-started turns as short ordinary messages: the chat view is 'all' here, and nothing is written to localStorage.
-if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'all' : viewWas(storage); }; }
+// Simple uses the main view: the turns the hub starts (hand-off briefs, consultations, notes) stay out of the chat as quiet run
+// lines and the busy card. Nothing is written to localStorage (the Agent work toggle is hidden here), so Advanced keeps its choice.
+if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'main' : viewWas(storage); }; }
 // A live hub-started turn: the page's "⚡ Scheduled task …" note is skipped (hidden), only Simple's muted label shows.
 if (typeof addNote === 'function') {
   const noteWas = addNote;

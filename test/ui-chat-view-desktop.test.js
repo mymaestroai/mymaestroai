@@ -169,7 +169,8 @@ test('a hub-started live turn in the main view: its card wrapper gets chat-view-
   assert.match(start, /const hubMain = chatViewGet\(localStorage\) === 'main' && chatViewIsHubOrigin\(ev\.origin\) && ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team';/);
   assert.match(start, /card = foldBuildCard\(panel, \{[^}]*\}\);\s*if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\); card\.hiddenMsgs = \[\]; \}/);
   assert.match(start, /foldAutoOn\(\) \|\| hubMain \? autoKindOfOrigin\(ev\.origin\)/, 'the card is built even with folding off: it is how the turn stays hideable');
-  assert.ok(!/chat-view-hidden/.test(start.replace(/if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '')), 'only the hubMain branch hides');
+  // changed: Simple's program turn (turn_start by: 'program', test/ui-simple-program-turn.test.js) is the one other branch that hides its card
+  assert.ok(!/chat-view-hidden/.test(start.replace(/if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '').replace(/else if \(progTurn\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '')), 'only the hubMain branch (and Simple\'s program turn) hides');
   assert.match(html, /\.chat-view-hidden \{ display: none !important; \}/);
 });
 
@@ -268,7 +269,7 @@ test('busy card: never for an own turn (turn_start origin user), removed when th
 
 test('busy card: wired to turn_start (origin kept per agent), turn_end (cleared), the status feed, and the list\'s appenders', () => {
   const start = src.slice(src.indexOf('async function onHubTurnStart('), src.indexOf('function onHubTurnDelta('));
-  assert.match(start, /busyRun\[ev\.agent\] = \{ turnId: ev\.turnId, origin: ev\.origin, since: Date\.parse\(ev\.startedAt\) \|\| Date\.now\(\), own: !chatViewIsHubOrigin\(ev\.origin\) \};/);
+  assert.match(start, /busyRun\[ev\.agent\] = \{ turnId: ev\.turnId, origin: ev\.origin, since: Date\.parse\(ev\.startedAt\) \|\| Date\.now\(\), own: !progTurn && \(!chatViewIsHubOrigin\(ev\.origin\) \|\| \(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson\(ev\.origin\)\)\), \.\.\.\(progTurn \? \{ prog: true \} : \{\}\) \};/);   // changed (review r2): a turn answering the person's held messages is theirs; (r8) a Simple program turn is not (own false, prog true: one assignment)
   assert.match(start, /busyCardKeepLast\([^)]*\)\);\s*busyCardRefresh\(chat\);/);
   // tidy-followups: the page's auto-turn helpers now carry the words "Context compression" earlier in the file (the tidying prompt's marker), so the end is the section heading
   const end = src.slice(src.indexOf('function onHubTurnEnd('), src.indexOf('Context compression (agent-authored'));
@@ -472,8 +473,8 @@ function turnEndPage({ view = null, run = null, followed = false, chat = {}, ori
   const busyRun = run ? { forge: run } : {};
   const hubTurns = followed ? { t1: { chatId: 'c-none' } } : {};
   const body = `const agentSteps = {}, chatViewStepsEndTurn = () => false, turnStepRepaintNow = () => {};\n${extract('onHubTurnEnd')}\nreturn onHubTurnEnd;`;
-  const fn = new Function('activeTurnEnd', 'openTurns', 'setAgentLive', 'notifyArmed', 'paintNotifyBtns', 'findSoloChat', 'setTimeout', 'compactionRefresh', 'busyRun', 'busyCardRefresh', 'scheduleWorkerStatusPoll', 'hubTurns', 'chatViewIsHubOrigin', 'chatViewGet', 'localStorage', 'soloHistoryRefresh', 'finishReattach', 'reattachCheck', 'chats', body)(
-    () => true, {}, () => {}, {}, () => {}, () => chats.c1, () => {}, () => {}, busyRun, () => {}, () => {}, hubTurns, V.chatViewIsHubOrigin, V.chatViewGet, storage(view), (id) => { loads.push(id); return Promise.resolve(); }, () => {}, () => {}, chats);
+  const fn = new Function('activeTurnEnd', 'openTurns', 'setAgentLive', 'notifyArmed', 'paintNotifyBtns', 'findSoloChat', 'setTimeout', 'compactionRefresh', 'busyRun', 'busyCardRefresh', 'scheduleWorkerStatusPoll', 'hubTurns', 'chatViewIsHubOrigin', 'chatViewGet', 'localStorage', 'soloHistoryRefresh', 'finishReattach', 'reattachCheck', 'chats', 'hubOwnerMarked', body)(
+    () => true, {}, () => {}, {}, () => {}, () => chats.c1, () => {}, () => {}, busyRun, () => {}, () => {}, hubTurns, V.chatViewIsHubOrigin, V.chatViewGet, storage(view), (id) => { loads.push(id); return Promise.resolve(); }, () => {}, () => {}, chats, new Set());
   return { end: (ev) => fn(Object.assign({ turnId: 't1', agent: 'forge', ok: true, reply: 'r', origin }, ev)), loads, chats };
 }
 

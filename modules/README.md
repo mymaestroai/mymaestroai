@@ -27,7 +27,7 @@ as for any connector. A module's connector can only be changed by the module (th
 | `risk` | `read`, `write`, `send` or `money`. Any `money` tool requires `risk: "money"`. |
 | `requires` | e.g. `{ "node": ">=22" }`; checked before installing. |
 | `server` | `{ "type": "mcp-stdio", "npm": { "package", "version", "bin" }, "args", "env", "dataEnv" }` or `{ "type": "mcp-stdio", "script": "server.js" }` (a file inside the folder). `version` must be exact: updates are deliberate. `dataEnv` names an environment variable that receives the module's private data folder (also its `HOME`). |
-| `secrets` | `[{ "name": "UPPER_CASE", "label", "help", "multiline", "optional" }]`; passed to the server as environment variables. |
+| `secrets` | `[{ "name": "UPPER_CASE", "label", "help", "multiline", "optional", "generate" }]`; passed to the server as environment variables. `"generate": true` makes the hub fill the secret itself when the module is installed (where its connector is first created): 32 random bytes as hex, kept in the connector vault like any secret, never shown on the page and never logged. Only a secret that has no value is filled, so a value is never replaced. A generated secret cannot be a field of a `secrets` setup step (or of its `keyFile`) and cannot be `multiline`. |
 | `settings` | `[{ "key", "type": "boolean" \| "number" \| "string" \| "list" \| "choice", "label", "help", "default", "min", "max", "pattern", "options", "multiple" }]`. Every setting needs a default, and the default must be the safe choice: an invalid stored value falls back to it. |
 | `tools` | Tool name → `read` \| `write` \| `send` \| `money` \| `off` \| `hub`. **Unlisted tools are hidden**, so a new package version cannot add a tool nobody classified. |
 | `docs` | `{ "homepage", "revoke" }`; `revoke` says how to cut access at the provider. |
@@ -35,6 +35,11 @@ as for any connector. A module's connector can only be changed by the module (th
 | `health` | Optional: `{ "check": "<name of a check exported by index.js>" }`. Switched-on modules with a health check are checked every night (see Health check below). |
 | `backup` | Optional boolean. `true` makes the module a place the hub can keep backups (see Backup modules). |
 | `oauth` | Needed by a `signin` step. `flow: "device"`: `{ "flow": "device", "deviceUrl", "tokenUrl", "scopes": [...], "clientIdSecret", "clientSecretSecret", "refreshTokenSecret" }`. `flow: "code"` (the service sends the browser back to the hub): `{ "flow": "code", "authorizeUrl", "tokenUrl", "scopes", the three secret names, "pkce"?: true, "rotatesRefreshToken"?: false }`. Every URL must be `https`; the three secret names must be declared in `secrets`; `scopes` is a non-empty list. |
+| `ui` | Optional: `{ "page": "ui/index.html", "actions": ["name", ...] }`. `page` is a path inside the module folder ending in `.html`; `actions` are 1 to 32 different names matching `^[a-z][a-z0-9_]{0,40}$`. The hub serves the folder of `page` at `/modules/<id>/ui/` (see Admin page and actions). |
+| `agentTurns` | Optional: `{ "tools": ["tool", ...], "maxConcurrent": 2, "perMinute": 30 }`. The module may ask the hub for one restricted agent turn (`hub/agent_turn`). `tools`: 0 to 16 of the module's own tools (keys of `tools`), each with class `hub` (a tool no agent can reach in any other way: a turn's tools are never tools an ordinary agent could call); `maxConcurrent` a whole number 1 to 4 and `perMinute` 1 to 60 (both optional; a bigger number makes the module broken). |
+| `voice` | Optional boolean. `true` lets the module use the hub's local speech engine (`hub/voice`: transcribe and speak). |
+
+Invalid `ui`, `agentTurns` or `voice` values make the module "broken", with a plain problem text on the Modules page.
 
 The API and the lists show `catalog` (or null), `health` (true when a check is declared), `hasGuide` (true when the
 folder has `guide.md`) and `lastCheck`.
@@ -52,10 +57,44 @@ hub calls `connectors.callTool(id, tool, args, { hub: true })`, which adds an `_
 `hub` tool unless `__hub` matches, and removes `__hub` from every call before it reaches the module's server or the
 audit. Agents' calls never carry it, so an agent cannot reach a `hub` tool even by name.
 
+**Module turns and `__turn`.** The only tools a module turn (`hub/agent_turn`) may offer are `hub`-class tools named in
+`agentTurns.tools`. For a call made inside a module turn the hub adds `__turn` = the module's own turn id (the `turn`
+param of `hub/agent_turn`) next to `__hub`, from its own record, never from the model: any `__turn`, `__hub` or
+`__agent` the model wrote is removed first, and the guard forwards `__turn` to the module's server only on a call that
+carries the valid `__hub`. A call outside a module turn never carries `__turn`. The module's tool uses it to know
+which of its own turns is calling.
+
 **`minTools`.** The MCP client waits for a server to list more than one tool (a bridge may start with a placeholder).
 For a module connector the hub passes `minTools` = the number of agent-visible tools in the manifest (classes other
 than `off` and `hub`), so a module that shows agents nothing, such as a backup-only one, answers at once instead of
 waiting about 7.5 s per call.
+
+## Add-on folders
+
+Besides the built-in `modules/`, the hub reads `<HUB_HOME>/addons/<id>/` (a missing folder is fine). An add-on has the
+same files and the same manifest rules as a built-in module; the API lists and details show `source: "builtin" | "addon"`.
+Install, setup steps, guard, connector and grants work as for a built-in module; the installer copies from the add-on's own
+folder. An add-on is **broken** (and its code never runs) when its id equals a built-in module's id ("an add-on cannot
+replace a built-in module"), or when its folder is a symbolic link or holds one anywhere inside ("add-on folders may not
+contain symbolic links").
+
+## Admin page and actions
+
+A module with `ui` gets a page at `GET /modules/<id>/ui/` (and `/modules/<id>/ui/<file>`) for a signed-in admin's browser
+session only (never the hub service, an API token or a member). Files come from the folder of `ui.page` only (a page in the
+module's root folder serves that one file), extensions `.html .js .css .svg .png .json` only, no links, no hidden names. The
+module must be installed and switched on, else 404. Headers: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'`,
+`X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and the `Content-Type` of the extension. The Modules page shows
+an "Open" link for such a module.
+
+`POST /api/modules/<id>/action/<name>` (same admin browser session only; JSON body of at most 64 KiB, `{ "args": {...} }`;
+`<name>` must be in `ui.actions`; 409 when the module is not installed and switched on) sends the module the JSON-RPC request
+`hub/action` with `{ name, args, user: { id, name }, secure }` (15 s limit) and answers `{ ok: true, result }`, or `{ error }`
+with status 400 (the module refused), 409 or 502. Core never logs `args`. `secure` is true only when the request came over TLS
+at the hub's own listener; or from the hub's own computer (loopback peer, `Host` of `127.0.0.1:<port>`, `localhost:<port>` or
+`[::1]:<port>`, `Origin` exactly `http://<that host>`, `Sec-Fetch-Site` absent or `same-origin`, none of `forwarded`,
+`x-forwarded-for`, `x-forwarded-proto`, `x-forwarded-host`, `x-real-ip`, `via`); or from an address listed in the setting
+`modules.trustedProxies` (a list in data/settings.json, default empty) with `x-forwarded-proto: https`. The module decides what needs `secure`.
 
 ## Per-agent levels
 

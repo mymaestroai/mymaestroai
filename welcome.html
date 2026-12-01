@@ -73,6 +73,7 @@
   .so-hand { margin-top: 14px; font-size: 13px; color: var(--text-dim); } .so-hand summary { cursor: pointer; }
   .so-term { margin-top: 10px; } .so-term[hidden], .so-termline[hidden] { display: none; } .so-termline { margin-top: 6px; }
   .so-flow [hidden] { display: none; }
+  section > [hidden] { display: none !important; }   /* showSignInOnly: the step keeps only its heading, the sentence and Sign in */
   .body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }
   ol.so-steps { margin: 8px 0 8px 22px; padding: 0; font-size: 15px; } ol.so-steps li { margin: 8px 0; }
   .so-big { display: block; width: 100%; padding: 16px 18px; font-size: 18px; margin: 10px 0; }
@@ -254,6 +255,21 @@
     <div class="row"><button class="secondary" id="codes-copy">Copy</button><button class="secondary" id="codes-save">Download as a file</button></div>
     <label class="check"><input type="checkbox" id="codes-ok"> I saved these codes somewhere safe.</label>
     <button class="primary" id="codes-go" disabled>Continue</button>
+  </section>
+
+  <!-- Step 1c, lost answer: two-factor is on but the recovery codes were never shown -->
+  <section id="s-recovery-lost">
+    <h2>Two-factor is on</h2>
+    <p class="sub" id="recovery-lost-text">Two-factor is on, but your Maestro restarted before your recovery codes were shown. Make new ones now: enter your password and a code from your app.</p>
+    <form id="f-recovery-new" autocomplete="off">
+      <label for="rn-password">Your password</label>
+      <input type="password" data-eye id="rn-password" autocomplete="current-password" required>
+      <label for="rn-code">The six-digit code from the app</label>
+      <input type="text" id="rn-code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" required>
+      <button class="primary" type="submit" id="rn-go">Make new recovery codes</button>
+    </form>
+    <div class="msg" id="rn-msg"></div>
+    <button class="secondary" id="recovery-lost-go">Continue</button>
   </section>
 
   <!-- Step 2: one AI -->
@@ -521,6 +537,7 @@
   <div class="foot">My Maestro AI · setup</div>
 </div>
 
+<script src="/ui-restart-wait.js"></script>
 <script src="/password-eye.js"></script>
 <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
 <script>
@@ -536,20 +553,88 @@
   let state = null;
   let chosenModel = '';
 
-  async function api(method, url, body) {
+  // once: a one-time request (the first account, a two-factor code): never sent again after a network error or a 502 / 504; the result has netError: true
+  // and the caller asks /api/welcome/state where things stand (settleOnce). A GET reads its JSON inside the retry: a body cut after the headers is retried.
+  async function api(method, url, body, once) {
     const init = { method, credentials: 'include', headers: url.startsWith('/api/welcome/restore/') ? { 'X-Setup-Token': setupCode } : {} };
     if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
-    let r; try { r = await fetch(url, init); } catch (e) {
-      // The server went away on a setup call: most likely it is restarting for an update (before an account exists there is no event stream).
-      if (RESTART_URLS.test(url)) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(true); }
-      return { status: 0, body: { error: 'Could not reach My Maestro AI. Is it still running?' } };
+    // While My Maestro is away (restarting for an update: no answer, or 503 { restarting }) the request is NOT lost: the page says
+    // "Restarting… this takes a few seconds.", the pressed button says "Restarting…, one moment", and the same request goes again
+    // (1 s, 2 s, 4 s ... at most 10 s apart, no limit) until it answers. A chat message (it may have been received) is not sent
+    // again after a no-answer failure. The page is not re-drawn, so the step and what was typed stay (lib/ui-restart-wait.js).
+    let r;
+    try { r = await retryFetchHub(url, init, { noResend: url === '/api/chat' || !!once, parseJson: method === 'GET' }); } catch (e) {
+      return { status: 0, netError: !!once, body: { error: 'Could not reach My Maestro AI. Is it still running?' } };
     }
-    let j = {}; try { j = await r.json(); } catch { /* not JSON */ }
-    // 503 { restarting: true, error }: the server refuses new work while it restarts. The caller shows j.error and keeps what the person typed.
-    if (r.status === 503 && j && j.restarting === true) { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
-    return { status: r.status, body: j };
+    let j = {};
+    if (r.hubJson !== undefined) j = r.hubJson;   // a GET: already read inside the retry
+    else { try { j = await r.json(); } catch { if (once && r.ok) return { status: 0, netError: true, body: { error: 'Could not reach My Maestro AI. Is it still running?' } }; /* not JSON */ } }
+    return { status: r.status, body: j, resent: r.hubResent === true };   // resent: an away spell happened, the request went more than once
   }
-  const RESTART_URLS = /^\/api\/(welcome|claude-signin|codex-signin)(\/|\?|$)/;
+  const RW = window.HubRestartWait || null;
+  // A call that must not run twice (the first account, finishing setup) was re-sent after My Maestro was away and got the
+  // "already done" refusal: the first send went through. No error: ask where setup stands and carry on (routes as at page start).
+  // Account there but this browser not signed in: one plain sentence and the sign-in link (never a password, no second account).
+  async function settledAfterResend(res, method, url, msgId) {
+    if (!RW || !res || !res.resent || !RW.isAlreadyDone(method, url, res.status, res.body)) return false;
+    const out = await RW.settleAfterResend((u) => api('GET', u));
+    if (out.kind !== 'route' && out.kind !== 'signin') return false;   // no account after all, or no answer: the refusal is shown as before
+    try { sessionStorage.removeItem('mm-setup-code'); } catch { /* nothing kept */ }
+    setupCode = '';
+    if (out.kind === 'route') { if (msgId) clear(msgId); await route(); return true; }
+    if (!msgId) { await route(); return true; }   // route() sends a signed-out browser to the sign-in page
+    showSignInOnly(msgId);
+    return true;
+  }
+  // The account exists but this browser is not signed in (the answer was lost in a restart): the step's form is of no use any
+  // more, so only the one sentence and one Sign in button are left in the step (no second "Create account" to press).
+  function showSignInOnly(msgId) {
+    const el = $(msgId);
+    const sec = el.closest('section');
+    if (sec) {
+      for (const c of sec.children) if (c !== el && c.tagName !== 'H2') c.hidden = true;
+      const h = sec.querySelector('h2'); if (h && sec.id === 's-account') h.textContent = 'Your account is ready';
+    }
+    el.className = 'msg on warn';
+    el.textContent = RW.SIGNIN_SENTENCE;
+    if ($('signin-only-go')) return;   // shown once
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'primary'; b.id = 'signin-only-go'; b.textContent = 'Sign in';
+    b.addEventListener('click', () => { location.href = '/login?next=' + encodeURIComponent('/welcome'); });
+    el.after(b);
+  }
+  let awayButton = null, awayButtonText = '', awayLoadingText = null, lastPressed = null;
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button'); if (b) { lastPressed = b; setTimeout(() => { if (lastPressed === b) lastPressed = null; }, 5000); } }, true);
+  // Non-secret typed values (name, email) survive a reload of this tab, in sessionStorage only. A password or key is never stored: it stays in the page.
+  const DRAFT_KEY = 'mm-setup-draft', DRAFT_IDS = ['a-name', 'a-email'];
+  try {
+    const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || '{}') || {};
+    for (const id of DRAFT_IDS) if (typeof d[id] === 'string' && $(id) && !$(id).value) $(id).value = d[id];
+    document.addEventListener('input', (e) => { if (DRAFT_IDS.includes(e.target && e.target.id)) { try { const o = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || '{}') || {}; o[e.target.id] = e.target.value; sessionStorage.setItem(DRAFT_KEY, JSON.stringify(o)); } catch { /* not kept */ } } });
+  } catch { /* storage off: the page keeps them in memory */ }
+  function awayPaint() {
+    hubUpdateShow(HUB_UPDATE_WORDS.restarting);
+    const l = $('loading');
+    if (l && !l.hidden && awayLoadingText === null) { awayLoadingText = l.textContent; l.textContent = HUB_UPDATE_WORDS.restarting; }
+    const b = lastPressed;   // (a button that disables itself loses the focus: the last pressed one is remembered)
+    if (!awayButton && b && b.isConnected && b.textContent !== 'Restarting…, one moment') { awayButton = b; awayButtonText = b.textContent; b.textContent = 'Restarting…, one moment'; }
+  }
+  function awayBack() {
+    hubUpdateHide();
+    const l = $('loading');
+    if (l && awayLoadingText !== null) { if (!l.hidden) l.textContent = awayLoadingText; awayLoadingText = null; }
+    if (awayButton) { if (awayButton.textContent === 'Restarting…, one moment') awayButton.textContent = awayButtonText; awayButton = null; }
+  }
+  function retryFetchHub(url, init, o = {}) {
+    if (!RW) return fetch(url, init);
+    return RW.retryFetch(url, init, { noResend: !!o.noResend, parseJson: !!o.parseJson, onAway: awayPaint, onBack: awayBack });
+  }
+  // A one-time request (account, two-factor code) ended without a usable answer: the server may have done it. Wait until My Maestro answers
+  // (the state read is retried with the Restarting bar), then ask where things stand. Never sends the request again.
+  async function stateAfterNetworkError() {
+    const st = await api('GET', '/api/welcome/state');
+    awayBack();   // (the one-time call may have failed in the middle of an away spell: the bar and the pressed button are put back)
+    return st && st.status === 200 && st.body && typeof st.body === 'object' ? st.body : null;
+  }
   // ── The update bar (same words as the other pages): the hub updates a client by itself ("hub_update") ──
   // This page never reloads for it, so nothing typed here is lost: after "restarting" the bar waits (GET /api/health every
   // 3 s) for a NEW boot id and then goes. Before an account exists the event stream may refuse this page; it is tried again later.
@@ -591,6 +676,16 @@
     else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
     else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }
   }
+  // The event stream broke (My Maestro is restarting or gone): the shared away watcher shows "Restarting… this takes a few seconds."
+  // while it is away and hides it when it answers again (no reload: the step and what was typed stay). The state route may be
+  // called before sign-in. Without a working stream, a check every 10 s while the tab is visible does the same.
+  let welcomeWatcher = null;
+  function welcomeAwayCheck() {
+    if (!RW || !RW.awayWatcher) return;
+    if (!welcomeWatcher) welcomeWatcher = RW.awayWatcher({ url: '/api/welcome/state', show: hubUpdateShow, hide: hubUpdateHide });
+    welcomeWatcher.check();
+  }
+  setInterval(() => { if (document.visibilityState === 'visible') welcomeAwayCheck(); }, 10000);
   let hubUpdateTries = 0;
   function hubUpdateListen() {
     if (typeof EventSource === 'undefined') return;
@@ -598,7 +693,7 @@
     const read = (e) => { try { return JSON.parse(e.data); } catch { return null; } };
     source.addEventListener('hello', (e) => { const ev = read(e); if (ev && ev.boot) hubBoot = ev.boot; });
     source.addEventListener('hub_update', (e) => hubUpdateOnEvent(read(e)));
-    source.onerror = () => { if (source.readyState === EventSource.CLOSED && ++hubUpdateTries < 10) setTimeout(hubUpdateListen, 30000); };   // refused (no sign-in yet): later again; an open stream reconnects by itself
+    source.onerror = () => { welcomeAwayCheck(); if (source.readyState === EventSource.CLOSED && ++hubUpdateTries < 10) setTimeout(hubUpdateListen, 30000); };   // refused (no sign-in yet): later again; an open stream reconnects by itself
   }
   hubUpdateListen();
   function show(id, step) {
@@ -664,10 +759,16 @@
   // ── Getting back here: the address, and the steps already done ──
   document.querySelectorAll('.origin').forEach(el => { el.textContent = location.origin; });
   $('origin') && ($('origin').textContent = location.origin);
-  async function finishSetup(how) { await api('POST', '/api/welcome/finish', { how }); }
+  // true = open the main page. A 200 always opens it, also after a re-send (the request went again across a restart); only an
+  // "already done" refusal after a re-send is settled by asking where setup stands (settledAfterResend re-routes: no navigation here).
+  async function finishSetup(how) {
+    const res = await api('POST', '/api/welcome/finish', { how });
+    if (res && res.status === 200) return true;
+    return !(await settledAfterResend(res, 'POST', '/api/welcome/finish'));
+  }
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-skip]'); if (!b) return;
-    b.disabled = true; await finishSetup('skip'); location.href = '/';
+    b.disabled = true; if (await finishSetup('skip')) location.href = '/';
   });
   // Back from the page where a restored tab left off (Back button after Claude's sign-in replaced this page): ask the
   // hub where setup stands instead of showing what this tab last drew.
@@ -783,8 +884,22 @@
     const name = $('a-name').value.trim(), login = $('a-email').value.trim(), password = $('a-pass').value;
     if (password !== $('a-pass2').value) return say('account-msg', 'The two passwords do not match.');
     const btn = e.submitter || $('f-account').querySelector('button'); btn.disabled = true;
-    const res = await api('POST', '/api/auth/setup', { name, login, password, setupToken: setupCode });
+    const res = await api('POST', '/api/auth/setup', { name, login, password, setupToken: setupCode }, true);   // never sent twice: after a network error ask the state
+    if (res.netError) {
+      const s = await stateAfterNetworkError();
+      btn.disabled = false;   // only now: the settle above can wait a long time
+      if (s && s.accounts) {   // the account was created before the answer was lost
+        try { sessionStorage.removeItem('mm-setup-code'); } catch { /* nothing kept */ }
+        setupCode = '';
+        if (s.signedIn) { await route(); return; }
+        showSignInOnly('account-msg');
+        return;
+      }
+      return say('account-msg', 'Your Maestro restarted while the account was being created. Please try again.');   // no account: the form stays, nothing was typed away
+    }
+    const settledAccount = await settledAfterResend(res, 'POST', '/api/auth/setup', 'account-msg');
     btn.disabled = false;
+    if (settledAccount) return;
     if (res.status !== 200 || !res.body.ok) return say('account-msg', errText(res, 'Could not create the account.'));
     try { sessionStorage.removeItem('mm-setup-code'); } catch { /* nothing kept */ }   // the account exists: the setup code is spent
     history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params.toString() : ''));
@@ -814,12 +929,37 @@
   }
   $('f-totp').addEventListener('submit', async (e) => {
     e.preventDefault(); clear('totp-msg');
-    const res = await api('POST', '/api/auth/totp/confirm', { code: $('t-code').value.trim() });
+    const btn = e.submitter || $('f-totp').querySelector('button'); btn.disabled = true;   // stays off until the settle below returns
+    const res = await api('POST', '/api/auth/totp/confirm', { code: $('t-code').value.trim() }, true);   // never sent twice: after a network error ask the state
+    if (res.netError) {
+      const s = await stateAfterNetworkError();
+      if (s && s.signedIn && s.totp) { state = s; show('s-recovery-lost', 1); btn.disabled = false; return; }   // two-factor is on but its recovery codes were never shown: say so, then carry on
+      btn.disabled = false;
+      return say('totp-msg', 'Your Maestro restarted before the code was checked. Please enter a new code.');
+    }
+    btn.disabled = false;
     if (res.status !== 200 || !res.body.ok) return say('totp-msg', errText(res, 'That code did not match. Wait for the next code and try again.'));
-    const codes = res.body.recoveryCodes || [];
+    showRecoveryCodes(res.body.recoveryCodes || []);
+  });
+  function showRecoveryCodes(codes) {
     $('codes').replaceChildren(...codes.map(c => { const d = document.createElement('div'); d.textContent = c; return d; }));
     $('codes').dataset.text = codes.join('\n');
+    $('codes-ok').checked = false; $('codes-go').disabled = true; $('codes-copy').textContent = 'Copy';
     show('s-recovery', 1);
+  }
+  // The lost-answer step: new recovery codes while two-factor stays on (password + a current code; nothing is stored, the password field is cleared once sent).
+  $('f-recovery-new').addEventListener('submit', async (e) => {
+    e.preventDefault(); clear('rn-msg');
+    const btn = $('rn-go'); btn.disabled = true;
+    const body = { password: $('rn-password').value, code: $('rn-code').value.trim() };
+    $('rn-password').value = '';
+    // sent once: a lost answer may already have replaced the codes (and spent the code), so it is never sent again by itself
+    const res = await api('POST', '/api/auth/totp/recovery-codes', body, true);
+    btn.disabled = false;
+    if (res.netError) return say('rn-msg', 'Your Maestro restarted while making the codes, so your old recovery codes may already have been replaced. Wait for the next code in your app, then make a new set.');
+    if (res.status !== 200 || !res.body.ok) return say('rn-msg', errText(res, 'Could not make new recovery codes. Check your password and the code, then try again.'));
+    $('rn-code').value = '';
+    showRecoveryCodes(res.body.recoveryCodes || []);
   });
   $('codes-copy').addEventListener('click', () => navigator.clipboard.writeText($('codes').dataset.text || '').then(() => { $('codes-copy').textContent = 'Copied'; }));
   $('codes-save').addEventListener('click', () => {
@@ -852,6 +992,7 @@
     show('s-totp-skip', 1);
     box.focusFirst();
   });
+  $('recovery-lost-go').addEventListener('click', () => startAi());
   $('codes-go').addEventListener('click', async () => {
     const res = await api('GET', '/api/welcome/state'); state = res.body || state;
     startAi();

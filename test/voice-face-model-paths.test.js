@@ -207,7 +207,8 @@ test('faceMoodFor: a raw client flag or prompt is never the decision: other fiel
 test('the three provider calls get the checked boolean, not the request\'s own value', () => {
   const h = SRC.slice(SRC.indexOf('async function handleChatStreamReserved('), SRC.indexOf('async function handleChat('));
   assert.match(h, /const faceMood = faceMoodFor\(body, \{ agent, turnOrigin, ephemeral: !!ephemeral, tigerTeam: !!tiger_team, consultedBy: consulted_by, userId: trustedUserId, service: trustedService, accounts: trustedAccounts \}\);/);
-  for (const fn of ['streamViaCodex', 'streamViaSdk', 'streamViaGateway']) {
+  // the Claude client's turn goes through streamViaSdkReply (it runs streamViaSdk once per leg: automatic continuation)
+  for (const fn of ['streamViaCodex', 'streamViaSdkReply', 'streamViaGateway']) {
     const call = h.slice(h.indexOf(`await ${fn}(`));
     assert.match(call.slice(0, call.indexOf('});')), /voice: !!voice,\n\s+faceMood,\n/, `${fn} is passed the validated faceMood`);
   }
@@ -242,7 +243,7 @@ function gatewayRun({ calls, options, abortAfterFirstCall, model, extra }) {
     modelTelemetry: { recordRequest() {}, recordToolCall() {} },
     executeToolCallsBatched: L('tool-concurrency').executeToolCallsBatched, isReadOnlyTool: () => false,
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
-    temporalWorkers: { isVirtual: () => false, getVirtual: () => null }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
+    temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false, getVirtual: () => null }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '', localTimeTag: () => '[time]' },
     accumulateToolCallDelta: L('tool-call-deltas').accumulateToolCallDelta,
     activityMeta: (agent, text, extra) => extra, history: [], interjectionQueues: new Map(), drainInterjections: () => [],
@@ -560,7 +561,7 @@ function sdkRun({ messages, options, throwAfter, abortAt }) {
     require: (m) => (m === './claude-auth' ? L('claude-auth') : stub()),   // anything else the slice requires inline (billing, ...) does nothing
     peerAgents: async () => [], visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '',
     ownerOfAgent: async () => null, adminIdSet: () => new Set(),
-    temporalWorkers: { isVirtual: () => false, getVirtual: () => null, sdkDisallowedFor: () => [] },
+    temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false, getVirtual: () => null, sdkDisallowedFor: () => [] },
     records: { maxBytesFor: () => 262144 },
     contextRefresh: { getContextRefresh: () => ({ plan: () => ({ block: '', summary: '', commit() {} }), forget() {} }) },
     promptCounts: new Map(), sdkInterjectChannels: new Map(),
@@ -776,7 +777,7 @@ function codexRun({ transport, items, options, throwAfter, abortAt, status, laun
     codexTurns: new Set(), codexSteerChannels: new Map(), buildHubMcpServer: async () => ({ tools: [] }),
     workerPolicy: { buildRoster: () => [], platformPolicyText: () => '', disallowedToolsFor: () => [], getMode: () => 'off', policyText: () => '' },
     peerAgents: async () => [], visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '',
-    temporalWorkers: { isVirtual: () => false, getVirtual: () => null, gatewayExcludesFor: () => [], sdkDisallowedFor: () => [] },
+    temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false, getVirtual: () => null, gatewayExcludesFor: () => [], sdkDisallowedFor: () => [] },
     jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '', localTimeTag: () => '[time]' },
     handsForTurn: async () => ({ mode: 'client', withheld: false, agent: null }),
@@ -1068,7 +1069,7 @@ test('handleChatStream takes the account id only from the route\'s own argument,
 test('the three provider calls also get the checked moodStrip boolean; the mood prompt still follows faceMood alone', () => {
   const h = SRC.slice(SRC.indexOf('async function handleChatStreamReserved('), SRC.indexOf('async function handleChat('));
   assert.match(h, /const moodStrip = faceMood \|\| voiceStripFor\(body, \{ agent, turnOrigin, ephemeral: !!ephemeral, tigerTeam: !!tiger_team, consultedBy: consulted_by, userId: trustedUserId, service: trustedService, accounts: trustedAccounts \}\);/);
-  for (const fn of ['streamViaCodex', 'streamViaSdk', 'streamViaGateway']) {
+  for (const fn of ['streamViaCodex', 'streamViaSdkReply', 'streamViaGateway']) {
     const call = h.slice(h.indexOf(`await ${fn}(`));
     assert.match(call.slice(0, call.indexOf('});')), /faceMood,\n\s+moodStrip,\n/, `${fn} is passed moodStrip`);
   }
@@ -1172,4 +1173,81 @@ test('sdk: prompt: the mood note rides the per-turn voice note only when faceMoo
     assert.equal(textOf(off.run.events), '[proud] Hi', label);
     assert.deepEqual(moodsOf(off.run.events), [], label);
   }
+});
+
+// ── gateway: automatic continuation at the step limit (MAX_TOOL_TURNS; setting autoContinueLimit) ──
+function stepLimitRun(limit, toolCalls) {
+  const saved = [];
+  const calls = [];
+  for (let i = 0; i < toolCalls; i++) calls.push([toolCall(`c${i}`, 'Echo')]);
+  calls.push(chunksOf(['All done.']));
+  const g = gatewayRun({
+    calls,
+    extra: {
+      MAX_TOOL_TURNS: 3,
+      autoContinueLib: { limit: () => limit },
+      autoContinueLine: (n) => `_Still working: picked up again after ${n} steps._\n\n`,
+      autoContinueStoppedText: (n) => `\n\n**Stopped after ${n} automatic continuations.** press Continue to carry on.`,
+      autoContinueTellOwner() {},
+      buildAllTools: async () => ({ openaiTools: [echoTool], handlers: new Map([['Echo', async () => 'echoed']]) }),
+      appendConversationLog: (agent, role, text, overwrite, meta) => { saved.push({ role, text, meta }); return true; },
+      withDeliveredHeld: (m) => m,
+    },
+  });
+  return { g, saved };
+}
+const stepText = (run) => run.events.map(e => (e && typeof e.content === 'string' ? e.content : (e && e.choices && e.choices[0] && e.choices[0].delta && e.choices[0].delta.content) || '')).join('');
+const stepEvents = (run) => JSON.stringify(run.events);
+
+test('gateway step limit: carried on by itself with the quiet line, then finished; no "Hit turn limit"', async () => {
+  const { g, saved } = stepLimitRun(10, 7);   // 7 tool steps at 3 per leg: two joins, then the answer
+  await g.exec();
+  assert.equal(g.requests.length, 8, 'every call ran: 7 tool calls and the answer');
+  const all = stepText(g.run) + saved.map(s => s.text).join('');
+  assert.match(all, /Still working: picked up again after 3 steps/);
+  assert.match(all, /Still working: picked up again after 6 steps/);
+  assert.match(all, /All done\./);
+  assert.doesNotMatch(all + stepEvents(g.run), /Hit turn limit|Send another message/);
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
+});
+
+test('gateway step limit: the guard stops after N continuations, says so, sends the event and saves the count', async () => {
+  const { g, saved } = stepLimitRun(2, 20);
+  await g.exec();
+  assert.equal(g.requests.length, 9, '3 legs of 3 steps, then stopped');
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /Stopped after 2 automatic continuations/);
+  assert.equal(last.meta && last.meta.autoContinueStopped, 2);
+  assert.match(stepEvents(g.run), /"type":"auto_continue_stopped","count":2/);
+});
+
+test('gateway step limit: with the setting at 0 it stops at the limit with Continue (count 0), not the old warning', async () => {
+  const { g, saved } = stepLimitRun(0, 20);
+  await g.exec();
+  assert.equal(g.requests.length, 3);
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /Stopped at the step limit\.\*\* .*press Continue to carry on\./);
+  assert.equal(last.meta && last.meta.autoContinueStopped, 0);
+  assert.doesNotMatch(last.text, /Hit turn limit/);
+});
+
+test('gateway step limit: a reply that ends by itself on exactly the last step gets no stop words and no Continue', async () => {
+  const { g, saved } = stepLimitRun(0, 2);   // MAX_TOOL_TURNS 3 here: two tool calls, then the answer on call 3
+  await g.exec();
+  assert.equal(g.requests.length, 3);
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /All done\./);
+  assert.doesNotMatch(last.text, /Stopped at the step limit|Stopped after/);
+  assert.ok(!(last.meta && 'autoContinueStopped' in last.meta));
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
+});
+
+test('gateway step limit: a reply that needs one more call than the limit carries on as before', async () => {
+  const { g, saved } = stepLimitRun(10, 3);   // three tool calls fill the 3 steps; the answer comes on call 4
+  await g.exec();
+  assert.equal(g.requests.length, 4);
+  const all = stepText(g.run) + saved.map(s => s.text).join('');
+  assert.match(all, /Still working: picked up again after 3 steps/);
+  assert.match(all, /All done\./);
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
 });

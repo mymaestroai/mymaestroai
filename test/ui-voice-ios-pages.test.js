@@ -29,7 +29,7 @@ function make({ status, me = { user: { id: 'u' }, isAdmin: true }, apiFn } = {})
   const api = apiFn ? (p, o) => { log.posts.push([p, o]); return apiFn(p, o); } : async () => ({ status: 200, ok: true, json: async () => ({ ok: true }) });
   const factory = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'getStatus', 'setStatus', 'hubMeGet',
     'VOICE_CALL_HELP', 'voiceLoudnessFor', 'api', 'toast', 'voiceStatusRefresh', 'setTimeout', 'clearTimeout',
-    'let voiceStatus = getStatus(); const hubMe = hubMeGet();\n' + paintSrc.replace(/voiceStatus = \{ \.\.\.voiceStatus, platformSupported: false \};/, 'voiceStatus = { ...voiceStatus, platformSupported: false }; setStatus(voiceStatus);') +
+    'let voiceStatus = getStatus(); const hubMe = hubMeGet();\nconst voiceEffNow = () => ({ detailsReadWords: 40, ...voicePrefsNow() }); const current = "agent-a"; const voiceDetailsFollowText = () => "";   // paintVoiceSheet reads the effective prefs of the open agent (not what this test is about)\n' + paintSrc.replace(/voiceStatus = \{ \.\.\.voiceStatus, platformSupported: false \};/, 'voiceStatus = { ...voiceStatus, platformSupported: false }; setStatus(voiceStatus);') +
     '\nreturn { paintVoiceSheet, voiceSheetEnable, voiceSheetPollStop, setLocal: (s) => { voiceStatus = s; } };');
   const api2 = factory((id) => (id === 'voice-sheet' ? sh : null), () => ({ micLevel: 50, interruptSensitivity: 50, mode: 'tap', echoHold: 600 }), () => 1200, () => 1, () => '1x', { activeElement: null }, undefined,
     () => !!(state.status && state.status.enabled && state.status.ready), () => state.status, (s) => { state.status = s; }, () => me, '', () => 'louder', api,

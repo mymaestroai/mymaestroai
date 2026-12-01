@@ -28,12 +28,13 @@ function wideCss() {
   return css.slice(at, i + 1);
 }
 
-test('CSS: the wide block shows the sidebar, offsets the chat by 260px, hides the pill, mark and avatar', () => {
+test('CSS: the wide block shows the sidebar, offsets the chat by 260px, hides the mark and avatar (the pill stays)', () => {
   const w = wideCss();
   assert.match(w, /html\.mm-simple #simple-side \{ display: flex;/);
   assert.match(w, /width: calc\(260px \+ var\(--sal\)\)/);
   assert.match(w, /html\.mm-simple body \{ padding-left: calc\(260px \+ var\(--sal\)\); \}/);
-  assert.match(w, /html\.mm-simple #simple-top \.st-pill, html\.mm-simple #simple-top \.st-mark, html\.mm-simple #simple-top \.st-avatar \{ display: none; \}/);
+  assert.match(w, /html\.mm-simple #simple-top \.st-mark, html\.mm-simple #simple-top \.st-avatar \{ display: none; \}/);
+  assert.doesNotMatch(w, /\.st-pill[^{]*\{[^}]*display: none/, 'the "Talking to" pill stays on the wide layout too');
   assert.doesNotMatch(w, /html\.mm-simple #messages \{[^}]*max-width/, 'the messages fill the chat column (full width, as on the desktop)');
   assert.doesNotMatch(w, /html\.mm-simple #composer \.row \{[^}]*max-width/, 'so does the composer');
   // every rule inside the block is scoped under html.mm-simple

@@ -33,6 +33,7 @@ function load({ on = true, virtual = false, handOff = null, agents = [], hasUser
     './agents': { getAgentsSync: () => agents },
     './tool-policy': require(path.join(ISO.inst, 'lib', 'tool-policy.js')),
     './research-thorough': require(path.join(ISO.inst, 'lib', 'research-thorough.js')),
+    './tasks-view': require(path.join(ISO.inst, 'lib', 'tasks-view.js')),   // the research line's plain words (researchProgressWords)
     ...extraMods,
   };
   const ctx = vm.createContext({
@@ -82,7 +83,9 @@ test('offer: the person who typed the turn is asked with the card; Always yes is
   const out = await L.ctx.run('sam-agent', L.live, { action: 'offer', question: 'Which judge is best?' });
   assert.equal(L.asked.length, 1);
   assert.deepEqual(L.asked[0].options, ['Yes, quick', 'Yes, thorough', 'No', 'Always yes', 'Never']);
-  assert.match(L.asked[0].question, /Claude sign-in plan allowance/);
+  assert.equal(L.asked[0].question, 'Research this in depth? “Which judge is best?”');   // changed on purpose (confirm-card polish 2): the cost line sits in the options
+  assert.match(L.asked[0].descriptions[0], /Claude sign-in plan allowance/);
+  assert.equal(L.asked[0].allow_skip, false);
   assert.match(out, /^The person wants a quick deep research run \(and from now on without being asked\)/);
   assert.equal(L.prefs.choiceOf('u_sam'), 'always');
   // the next research question runs without a card
@@ -464,8 +467,9 @@ test('levels: a tool call with always_level changes nothing, on any turn; only t
   assert.equal(L.prefs.choiceOf('u_sam'), 'always');
 });
 
+// changed on purpose (commit 85dff56d): the guidance now tells the agent to pass sub_questions with offer
 test('levels: the guidance mentions the recommendation; the route has GET alwaysLevel and POST alwaysLevel', () => {
-  assert.match(load().ctx.guidance('sam-agent', 0), /you may recommend quick or thorough; the person chooses\. Start the level they chose\./);
+  assert.match(load().ctx.guidance('sam-agent', 0), /you may recommend quick or thorough; the person chooses\. When you offer, also pass sub_questions, your plan of 2 to 8: if nobody answers the card in time, the hub starts a quick run itself with them \(and tells you\)\. Start the level they chose\./);
   const server = fs.readFileSync(path.join(REAL, 'server.js'), 'utf8');
   assert.match(server, /alwaysLevel: prefs\.alwaysLevelOf\(key\)/);
   assert.match(server, /prefs\.setAlwaysLevel\(key, body\.alwaysLevel\)/);
@@ -509,7 +513,7 @@ test('the runner is wired for Thorough runs: page fetch (no private addresses), 
   assert.match(SRC, /teamFolderOf\(rec\)/);
   assert.match(SRC, /keptOnBox: researchKeptOnBox,/);
   // changed: the event also carries startedBy, reason, waitSeconds, costLine, active and upgradable (...researchWhoFields(run))
-  assert.match(SRC, /hubEvents\.events\.publish\('research_progress', \{ agent: run\.agent, id: run\.id, level: run\.level, stage: run\.stage \|\| '', label: run\.stageLabel \|\| '', done: run\.stageDone \|\| 0, total: run\.stageTotal \|\| 0, state: run\.state, startedAt: run\.startedAt, seq: run\.seq \|\| 0, \.\.\.researchWhoFields\(run\) \}\)/);
+  assert.match(SRC, /hubEvents\.events\.publish\('research_progress', \{ agent: run\.agent, id: run\.id, level: run\.level, stage: run\.stage \|\| '', label: researchWords\(run\), done: run\.stageDone \|\| 0, total: run\.stageTotal \|\| 0, state: run\.state, startedAt: run\.startedAt, seq: run\.seq \|\| 0, \.\.\.researchWhoFields\(run\) \}\)/);
   assert.match(SRC, /module\.exports = \{\n  researchStatusFor,/);
 });
 
@@ -522,10 +526,10 @@ test('researchStatusFor: only the agent\'s active runs, in the contract shape; r
   const st = JSON.parse(JSON.stringify(L.ctx.statusFor('sam-agent')));
   assert.deepEqual(st.map((x) => x.id), ['dr-1', 'dr-2']);
   // changed: each run also says who decided it and what the notice may offer (a run with no startedBy is the person's)
-  assert.deepEqual(st[0], { id: 'dr-1', level: 'thorough', stage: 'read', label: 'reading sources in full (1 of 3)', done: 1, total: 3, startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false });
+  assert.deepEqual(st[0], { id: 'dr-1', level: 'thorough', stage: 'read', label: 'Reading sources: 1 of 3.', done: 1, total: 3, startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false });
   assert.equal(L.ctx.statusFor('nobody').length, 0);
   L.ctx.onProgress(runs[0]);
-  assert.deepEqual(JSON.parse(JSON.stringify(published)), [{ t: 'research_progress', p: { agent: 'sam-agent', id: 'dr-1', level: 'thorough', stage: 'read', label: 'reading sources in full (1 of 3)', done: 1, total: 3, state: 'running', startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(published)), [{ t: 'research_progress', p: { agent: 'sam-agent', id: 'dr-1', level: 'thorough', stage: 'read', label: 'Reading sources: 1 of 3.', done: 1, total: 3, state: 'running', startedAt: 111, seq: 0, question: '', startedBy: 'person', reason: '', waitSeconds: null, costLine: '', active: true, upgradable: false } }]);
   const broken = load({ globals: { hubEvents: { events: { publish: () => { throw new Error('bus down'); } } } } });
   broken.ctx.onProgress(runs[0]);
   const noBus = load();

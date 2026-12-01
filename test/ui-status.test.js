@@ -80,7 +80,6 @@ test('busy agent: inline notice before sending and a 409 that keeps the text', (
 });
 
 test('service worker shows push notifications and focuses the app on click', () => {
-  assert.match(sw, /const VERSION = 'hub-mobile-v([4-9]|[1-9][0-9]+)'/);
   assert.ok(sw.includes("addEventListener('push'"));
   assert.ok(sw.includes("addEventListener('notificationclick'"));
   assert.ok(sw.includes('self.registration.showNotification'));

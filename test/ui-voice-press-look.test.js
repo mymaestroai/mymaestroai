@@ -245,7 +245,7 @@ for (const simple of [true, false]) {
   test(`ready 7 desktop (${simple ? 'Simple' : 'Advanced'}): a Tap to talk call marks the mic button data-press and keeps its Talk name; a hang-up paint takes the mark off`, () => {
     const b = fakeBtn();
     const ctx = {
-      voiceById: () => b, VOICE_MIC_SVG: '<svg id="mic"></svg>', VOICE_HANGUP_SVG: '<svg id="hang"></svg>', VOICE_LEVELS_SVG: '<svg id="levels"></svg>',
+      voiceById: () => b, VOICE_MIC_SVG: '<svg id="mic"></svg>', VOICE_HANGUP_SVG: '<svg id="hang"></svg>', VOICE_LEVELS_SVG: '<svg id="levels"></svg>', SIMPLE_CALL_SVG: '<svg id="wave"></svg>',
       voiceCallS: { press: true }, simpleOn: () => simple,
       voiceCallPressAttach: (el) => { el.setAttribute('aria-label', 'Talk'); el.title = 'Talk'; el.setAttribute('aria-pressed', 'false'); },   // what voicePressButton does
       voiceCallPressDetach() {}, voiceMicIdleLabel: () => 'Tap to talk', voiceMicIdleTitle: () => 'Tap to talk: a voice call you press to speak in',
@@ -263,7 +263,7 @@ for (const simple of [true, false]) {
     assert.notStrictEqual(b.getAttribute('aria-label'), 'Talk');
     ctx.voiceCallS.press = true; ctx.paint('c1', true); ctx.voiceCallS.press = false; ctx.paint('c1', true);
     assert.ok(!b.hasAttribute('data-press'), 'a hands-free call: no mark');
-    assert.strictEqual(b.getAttribute('aria-label'), 'Hang up');
+    assert.strictEqual(b.getAttribute('aria-label'), simple ? 'End the call' : 'Hang up', 'Simple names the hang-up "End the call"; Advanced keeps Hang up');
   });
 }
 test('ready 7 phone: #mic-btn is marked data-press while a Tap to talk call is up and loses it on every other path', () => {

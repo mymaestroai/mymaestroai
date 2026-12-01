@@ -157,6 +157,15 @@ test('hint: never during a call or with a question box; a chat switch, a call st
   assert.strictEqual(p.ctx.voiceHintTarget(), p.call);
 });
 
+test('hint words: Simple points at the round sound button; Advanced keeps "Tap the microphone."', async () => {
+  const s = page({ simple: true }); s.call.hidden = false; await s.set(READY);
+  assert.strictEqual(s.live(1500).length, 1, 'Simple: the hint is due');
+  s.fire(s.live(1500)[0]);
+  assert.strictEqual(s.composer.last.children[0].textContent, 'New: talk to your agents. Press the round sound button.');
+  const a = page(); await a.set(READY); a.fire(a.live(1500)[0]);
+  assert.strictEqual(a.composer.last.children[0].textContent, 'New: talk to your agents. Tap the microphone.');
+});
+
 test('hint: a callout above the composer row, never over the message box or Send, inside 390 px', () => {
   const css = html.match(/\.voice-hint \{[^}]*\}/)[0];
   assert.match(css, /position: absolute/); assert.match(css, /right: 8px/); assert.match(css, /width: min\(250px, calc\(100vw - 16px\)\)/);
@@ -201,7 +210,7 @@ function sheet(status, me = { user: { id: 'u' }, isAdmin: true }, apiFn) {
   const sh = { classList: { contains: () => true }, querySelector: (s) => els[s] || other, querySelectorAll: () => [] };
   const posts = [];
   const f = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'hubMe', 'VOICE_CALL_HELP', 'voiceLoudnessFor', 'api', 'toast', 'voiceStatusRefresh', 'setTimeout', 'clearTimeout', 'status',
-    'let voiceStatus = status;\n' + paintSrc + '\nreturn { paintVoiceSheet, voiceSheetEnable };');
+    'let voiceStatus = status;\nconst voiceEffNow = () => ({ detailsReadWords: 40, ...voicePrefsNow() }); const current = "agent-a"; const voiceDetailsFollowText = () => "";   // paintVoiceSheet reads the effective prefs of the open agent (not what this test is about)\n' + paintSrc + '\nreturn { paintVoiceSheet, voiceSheetEnable };');
   const t = f((id) => (id === 'voice-sheet' ? sh : null), () => ({ micLevel: 50, interruptSensitivity: 50, mode: 'tap', echoHold: 600 }), () => 1200, () => 1, () => '1x', { activeElement: null }, undefined,
     () => !!(status.enabled && status.ready), me, '', () => 'louder', async (p, o) => { posts.push(p); return apiFn ? apiFn() : { ok: true, status: 200, json: async () => ({ ok: true }) }; }, () => {}, async () => {}, () => 1, () => {}, status);
   return { els, posts, ...t };

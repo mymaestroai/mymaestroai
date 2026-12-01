@@ -152,6 +152,7 @@
   <div class="foot"><a href="/help#trouble" style="color:var(--accent);text-decoration:none">Trouble signing in? Help</a></div>
 </div>
 
+<script src="/ui-restart-wait.js"></script>
 <script src="/password-eye.js"></script>
 <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
 <script>
@@ -187,17 +188,81 @@
     el.className = 'error' + (msg ? ' on' : '') + (kind ? ' ' + kind : '');
   }
 
+  // While My Maestro is away (restarting: no answer, or 503 { restarting }) every request here waits and goes again (1 s, 2 s, 4 s ...
+  // at most 10 s apart, no limit): the page says "Restarting… this takes a few seconds.", the pressed button says "Restarting…, one moment",
+  // and nothing typed is lost (lib/ui-restart-wait.js).
+  const RW = window.HubRestartWait || null;
+  const bar = RW ? RW.makeBar(document) : null;
+  let awayBtn = null, awayBtnText = '', awayLoadingText = null;
+  function awayClear() {
+    if (bar) bar.hide();
+    const l = $('loading');
+    if (l && awayLoadingText !== null) { l.textContent = awayLoadingText; awayLoadingText = null; }
+    if (awayBtn) { if (awayBtn.textContent === RW.WORDS.retrying) awayBtn.textContent = awayBtnText; awayBtn = null; }
+  }
+  // o.noResend: a one-time request (sign-in, two-factor code, invite): after a network error (or a 502 / 504 from a proxy) it is NEVER sent again,
+  // the server may have done it and only the answer was lost (afterNetworkError asks where things stand). A 503 { restarting } (not received) is still waited out and sent again.
+  function hubFetch(url, init, o) {
+    if (!RW) return fetch(url, init);
+    return RW.retryFetch(url, init, {
+      noResend: !!(o && o.noResend),
+      onAway() {
+        bar.show(RW.WORDS.restarting);
+        const l = $('loading');
+        if (l && l.style.display !== 'none' && awayLoadingText === null) { awayLoadingText = l.textContent; l.textContent = RW.WORDS.restarting; }
+        const b = document.querySelector('form.on button.primary');
+        if (b && !awayBtn && b.disabled) { awayBtn = b; awayBtnText = b.textContent; b.textContent = RW.WORDS.retrying; }
+      },
+      onBack: awayClear,
+    });
+  }
+
   // POST JSON; resolves to { status, body }. Network errors become a readable message.
-  async function post(url, body) {
+  // once: a one-time request, never sent again after a network error; the result then has netError: true (the caller runs afterNetworkError).
+  async function post(url, body, once) {
     let r;
     try {
-      r = await fetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      r = await hubFetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { noResend: !!once });
     } catch (e) {
-      return { status: 0, body: { error: 'Could not reach your Maestro. Check your connection and try again.' } };
+      return { status: 0, netError: !!once, body: { error: 'Could not reach your Maestro. Check your connection and try again.' } };
     }
     let data = {};
-    try { data = await r.json(); } catch { data = {}; }
+    try { data = await r.json(); } catch { if (once) return { status: 0, netError: true, body: { error: 'Could not reach your Maestro. Check your connection and try again.' } }; data = {}; }   // a one-time answer cut in the middle is as ambiguous as no answer
     return { status: r.status, body: data };
+  }
+
+  // A one-time request ended without a usable answer: the server may or may not have done it. Wait until My Maestro answers again
+  // (the "Restarting…" bar stays), ask where things stand, and never send it twice. kind: 'login' | 'totp' | 'invite'.
+  const RESTARTED_SENTENCE = 'Your Maestro restarted while you were signing in. Please try again.';
+  const NO_RECORD_SENTENCE = 'Your Maestro restarted while you were signing in. If your account was created, sign in below; if not, ask for a new invitation.';
+  async function afterNetworkError(kind) {
+    let st = null;
+    try { const r = await hubFetch('/api/auth/status', { credentials: 'include', cache: 'no-store' }); if (r.ok) st = await r.json(); } catch { st = null; }
+    let inviteUsed = false;   // only an answer that clearly says "used up" (404 with used: true) counts; any other answer or failure is "cannot tell"
+    if (kind === 'invite' && !(st && st.signedIn && !st.pendingTotp)) {
+      try { const r = await hubFetch(`/api/auth/invite?token=${encodeURIComponent(token)}`, { credentials: 'include' }); let d = null; try { d = await r.json(); } catch { d = null; } inviteUsed = !!(r.status === 404 && d && d.used === true); } catch { inviteUsed = false; }
+    }
+    awayClear();
+    const signedIn = !!(st && st.signedIn);
+    if (signedIn && !st.pendingTotp) {
+      // The lost invite answer carried the two-factor offer: an admin without two-factor is still offered it before carrying on.
+      // Whether two-factor is still required for admins is read from /api/me (admin2faRequired, the field the other pages use); when it cannot be read it counts as required,
+      // so the skip button makes the same skip call as after a successful invitation (needsTotpEnrol there), never a bare redirect.
+      if (kind === 'invite' && st.user && st.user.role === 'admin' && !st.user.totpEnabled) {
+        let required = true;
+        try { const r = await hubFetch('/api/me', { credentials: 'include', cache: 'no-store' }); if (r.ok) { const me = await r.json(); required = !(me && me.admin2faRequired === false); } } catch { required = true; }
+        tfAlreadyOptional = !required; showTwoFactorOffer(); return;
+      }
+      location.href = destination(); return;   // it went through: carry on as after a successful sign-in
+    }
+    if (kind === 'login' && signedIn && st.pendingTotp) { show('f-totp'); return; }
+    if (kind === 'invite') {
+      if (inviteUsed && st) { show('f-login'); setError('login-error', NO_RECORD_SENTENCE, 'warn'); return; }   // no record is left: accepted OR revoked, so the words do not claim the account exists
+      setError('invite-error', RESTARTED_SENTENCE); return;
+    }
+    if (kind === 'totp' && st && !signedIn) { show('f-login'); setError('login-error', RESTARTED_SENTENCE); return; }
+    setError(kind === 'totp' ? 'totp-error' : 'login-error', RESTARTED_SENTENCE);
+    if (kind === 'totp') $('totp-code').select();
   }
 
   function errorText(res, fallback) {
@@ -226,7 +291,8 @@
   onSubmit('f-login', 'login-error', async () => {
     const login = $('login-email').value.trim(), password = $('login-password').value;
     if (!login || !password) { setError('login-error', 'Enter your email and password.'); return; }
-    const res = await post('/api/auth/login', { login, password });
+    const res = await post('/api/auth/login', { login, password }, true);
+    if (res.netError) { await afterNetworkError('login'); return; }
     if (res.status !== 200 || !res.body.ok) { setError('login-error', errorText(res)); return; }
     if (res.body.needsTotp) { show('f-totp'); return; }
     location.href = destination();
@@ -236,7 +302,8 @@
   onSubmit('f-totp', 'totp-error', async () => {
     const code = $('totp-code').value.trim();
     if (!code) { setError('totp-error', 'Enter the code.'); return; }
-    const res = await post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked });
+    const res = await post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked }, true);   // a code (or recovery code) works once: never sent again after a network error
+    if (res.netError) { await afterNetworkError('totp'); return; }
     if (res.status === 401 && res.body && /sign in first/i.test(res.body.error || '')) { show('f-login'); setError('login-error', 'Your session expired. Sign in again.'); return; }
     if (res.status !== 200 || !res.body.ok) { setError('totp-error', errorText(res, 'That code was not accepted.')); $('totp-code').select(); return; }
     if (res.body.recovery) {
@@ -262,7 +329,8 @@
     const name = $('invite-name').value.trim();
     const password = $('invite-password').value, again = $('invite-password2').value;
     if (password !== again) { setError('invite-error', 'The two passwords do not match.'); $('invite-password2').focus(); return; }
-    const res = await post('/api/auth/invite/accept', { token, password, name });
+    const res = await post('/api/auth/invite/accept', { token, password, name }, true);   // the invite is used up by it: never sent again after a network error
+    if (res.netError) { await afterNetworkError('invite'); return; }
     if (res.status !== 200 || !res.body.ok) { setError('invite-error', errorText(res, 'Could not accept the invitation.')); return; }
     // Admin invitees are offered a second factor (recommended); "Set it up" opens the hub's security dialog, skipping asks first.
     // Every new admin without two-factor is offered it (offerTotpEnrol), also once it is optional for admins (needsTotpEnrol false).
@@ -306,7 +374,7 @@
 
   async function loadInvite() {
     let r, data = {};
-    try { r = await fetch(`/api/auth/invite?token=${encodeURIComponent(token)}`, { credentials: 'include' }); }
+    try { r = await hubFetch(`/api/auth/invite?token=${encodeURIComponent(token)}`, { credentials: 'include' }); }
     catch { show('f-invite-bad'); $('invite-bad-error').textContent = 'Could not reach your Maestro. Check your connection and reload.'; return; }
     try { data = await r.json(); } catch { data = {}; }
     if (!r.ok || !data.ok || !data.invite) { show('f-invite-bad'); $('invite-bad-error').textContent = data.error || 'This invite link is invalid or has expired'; return; }
@@ -321,7 +389,7 @@
     if (token) return loadInvite();
     if (location.pathname === '/invite') { show('f-invite-bad'); $('invite-bad-error').textContent = 'This invite link is missing its token. Open the full link you were sent.'; return; }
     let status = null;
-    try { const r = await fetch('/api/auth/status', { credentials: 'include' }); if (r.ok) status = await r.json(); } catch {}
+    try { const r = await hubFetch('/api/auth/status', { credentials: 'include' }); if (r.ok) status = await r.json(); } catch {}
     if (!status) { show('f-login'); setError('login-error', 'Could not reach your Maestro. Check your connection and reload.'); return; }
     if (status.setupNeeded) { location.replace('/welcome' + location.search); return; }   // first account: the Welcome page
     if (status.signedIn && status.pendingTotp) return show('f-totp');

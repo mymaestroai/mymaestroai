@@ -129,6 +129,11 @@ html[data-look="broadsheet"]:not(.mm-simple) {
   /* accents and status */
   --accent: #9B2928;
   --accent-hover: #7F1F1E;
+  /* filled buttons: the same colours as the accent and error here (white text 7.66, 9.92, 7.35, 9.03) */
+  --accent-fill: #9B2928;
+  --accent-fill-hover: #7F1F1E;
+  --error-fill: #A32620;
+  --error-fill-hover: #8C1F1A;
   --success: #1F6B45;
   --warning: #8A5A00;
   --error: #A32620;
@@ -547,6 +552,8 @@ html[data-look="broadsheet"].mm-simple.mm-light {
   color-scheme: light;
   --bg-dark: #F6F1E7; --bg-card: #ECE4D5; --bg-input: #FBF9F4; --bg-tertiary: #ECE4D5;
   --accent: #9B2928; --accent-hover: #7F1F1E; --purple: #6A4C9C;
+  --accent-fill: #9B2928; --accent-fill-hover: #7F1F1E; --error-fill: #A32620; --error-fill-hover: #8C1F1A;   /* filled buttons, as the Advanced block */
+  --on-color-text: #FFFFFF; --on-accent: #FFFFFF; --on-error: #FFFFFF; --approval-actions-approve-text: #FFFFFF;   /* the Advanced block's on-colours (Approve white on #1F6B45 = 6.47; without these it fell through to #090b0f = 3.05) */
   --voice-listening: #1F6B45; --on-voice-listening: #FFFFFF;   /* the look's own green in Simple mode too */
   --voice-ready: #1C1B18; --on-voice-ready: #F6F1E7;   /* Tap to talk idle: the look's ink on paper, not the accent red */
   --text: #1C1B18; --text-primary: #1C1B18; --text-dim: #575248; --text-secondary: #575248; --text-tertiary: #665F52;

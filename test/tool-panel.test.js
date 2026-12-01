@@ -100,7 +100,7 @@ test('desktop: the reply text stays in the message, the calls go to one panel ke
   const rs = extract(app, 'renderSteps');
   assert.ok(!rs.includes('tool-calls-container'), 'no tool lines between the text any more');
   assert.match(rs, /setMessageHtml\(el, html\);\s*paintToolPanel\(el, msgId, steps, isStreaming\);/);
-  assert.match(extract(app, 'setMessageHtml'), /const tools = el\.querySelector\(':scope > \.tool-stream'\);[\s\S]*if \(tools\) placeToolPanel\(el, tools\);\s*if \(focused && focused\.isConnected\) focused\.focus\(\{ preventScroll: true \}\);/, 'a reader keyboard focus on a panel survives rewrites');
+  assert.match(extract(app, 'setMessageHtml'), /const tools = el\.querySelector\(':scope > \.tool-stream'\);[\s\S]*if \(tools\) placeToolPanel\(el, tools\);[\s\S]*if \(focused && focused\.isConnected\) focused\.focus\(\{ preventScroll: true \}\);/, 'a reader keyboard focus on a panel survives rewrites');
   assert.match(extract(app, 'paintToolPanel'), /const fKey = [\s\S]*body\.querySelector\(`\.ts-row\[data-i="\$\{j\}"\]`\)\?\.focus/, '...and row rebuilds');
   assert.match(extract(app, 'paintToolsFull'), /if \(!ov \|\| !box \|\| !box\._model\) \{ if \(ov && toolsFullFor\) closeToolsFull\(\); return; \}/, 'the full view closes when its reply is gone');
   assert.match(extract(app, 'paintToolPanel'), /box\.className = 'tool-stream collapsed';/);

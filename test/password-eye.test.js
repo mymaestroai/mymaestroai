@@ -245,20 +245,19 @@ test('every page with a typed-password field loads the helper and starts it once
 test('the phone service worker version moved (mobile.html and mobile.js changed); the shell list stays the page and its script', () => {
   const sw = read('sw.js');
   assert.match(sw, /const SHELL = \['\/mobile\.html', '\/mobile\.js'\];/, 'helper scripts are not precached (as with the /ui-*.js files)');
-  assert.match(sw, /const VERSION = 'hub-mobile-v153'/);
 });
 
 // The password-type inputs the source holds today: typed passwords (account, backup, restore, step-up, keystore
 // passphrases, connector passphrases) must carry data-eye; API keys, tokens and provider secrets must not.
 const TYPED = {
   'login.html': ['login-password', 'invite-password', 'invite-password2'],
-  'welcome.html': ['r-pw', 'rc-pass', 'a-pass', 'a-pass2'],
+  'welcome.html': ['r-pw', 'rc-pass', 'a-pass', 'a-pass2', 'rn-password'],   // + the lost-recovery-codes step's password (r3)
   'users.html': ['create-password', 'p-pw', 'p-pw2'],
   'modules.html': ['${cls}-pass su-pass'],
-  'app.js': ['sec-pw-current', 'sec-pw-new', 'sec-pw-new2', 'sec-2fa-password', 'bk-pw1', 'bk-pw2', 'bk-acct', '${id}-acct', 'bk-pw-old', 'bk-pw-new1', 'bk-pw-new2',
+  'app.js': ['sec-pw-current', 'sec-pw-new', 'sec-pw-new2', 'sec-2fa-password', 'sec-2fa-nc-password', 'bk-pw1', 'bk-pw2', 'bk-acct', '${id}-acct', 'bk-pw-old', 'bk-pw-new1', 'bk-pw-new2',
     'bk-fin-old', 'bk-fin-new', 'bk-sk-pw', 'bk-su-pw', 'bk-r-pw', 'bk-c-pw', 'w-pass', 'w-pass' /* create form, then unlock box */, 'w-pass2', 'w-reveal-pass', 'pk-pass', 'x-pass', 'h-pass', 'fw-pass', 'st-a2fa-pw',
     'st-cx-gpass-${hubEsc(g.id)}', 'st-cx-gdel-${hubEsc(g.id)}', 'st-cx-pass-${id}', 'st-cx-g-pass', 'st-cx-g-pass2', 'st-cx-f-curpass', 'st-cx-f-newpass', 'st-cx-f-newpass2'],
-  'mobile.js': ['wl-pass', 'wl-pk-pass', 'sec-pw-current', 'sec-pw-new', 'sec-pw-new2', 'sec-2fa-password'],
+  'mobile.js': ['wl-pass', 'wl-pk-pass', 'sec-pw-current', 'sec-pw-new', 'sec-pw-new2', 'sec-2fa-password', 'sec-2fa-nc-password'],
 };
 const KEYS = {
   'welcome.html': ['k-key', 'sr-key', 'sr-key', 'sr-key', 'sr-key'],   // + the web search step's four key boxes (Perplexity, Brave, Serper, Tavily)

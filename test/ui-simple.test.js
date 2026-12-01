@@ -181,6 +181,22 @@ test('autoNote: each hub-started prefix and ordinary text', () => {
   assert.strictEqual(S.autoNote(undefined), null);
 });
 
+test('autoNote: the fallbacks for entries the main-view filter does not catch (archive rows, old data)', () => {
+  const hide = { label: null, hide: true };
+  assert.deepStrictEqual(S.autoNote('[Hand-off from agent "maestro" — started by the hub, NOT a message typed by the owner] "t" (id ho-1). Brief: do it'), hide);
+  assert.deepStrictEqual(S.autoNote('[Hand-off finished: "t" (id ho-1)] the report'), { label: 'Update' });
+  assert.deepStrictEqual(S.autoNote('[Hand-off interrupted: "t"] x'), { label: 'Update' });
+  assert.deepStrictEqual(S.autoNote('[Hand-off ended: "t"] x'), { label: 'Update' });
+  assert.deepStrictEqual(S.autoNote('[Hand-off failed: "t"] x'), { label: 'Update' });
+  assert.deepStrictEqual(S.autoNote('[Queued consultation reply from agent "beacon"] the answer'), { label: 'Update' });
+  assert.deepStrictEqual(S.autoNote('[OPERATOR INTERJECTION]: [Note from agent "maestro" on hand-off ho-1 — not a message from the owner] x'), hide);
+  assert.deepStrictEqual(S.autoNote('⚡ [Interjection] [Note from agent "maestro" on hand-off ho-1] x'), hide);
+  assert.deepStrictEqual(S.autoNote('[Note from agent "maestro"] x'), hide);
+  assert.strictEqual(S.autoNote('⚡ [Interjection] hurry up'), null, 'the person\'s own interjection stays');
+  assert.strictEqual(S.autoNote('[Hand-off] what is that?'), null);
+  assert.strictEqual(S.autoNote('a note from agent maestro said so'), null);
+});
+
 test('greeting: first name only, plain without a name', () => {
   assert.strictEqual(S.greeting('Sam Owner'), 'How can I help, Sam?');
   assert.strictEqual(S.greeting('  robin '), 'How can I help, robin?');

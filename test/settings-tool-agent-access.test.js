@@ -34,9 +34,9 @@ const SHARED_PATH = '/tmp/acc-shared';
 let n = 0;
 function turn(over = {}) { return { turnId: `acc-t${++n}`, origin: { kind: 'user' }, personKey: admin.id, tainted: false, typed: '', voice: false, ...over }; }
 /** Runs one change_setting call; the fake card answers with `answer` (a function of the card args is allowed). Returns { out, cards }. */
-async function run(args, { t = turn(), answer = 'Confirm', t2 = null } = {}) {
+async function run(args, { t = turn(), answer = 'Confirm', t2 = null, deps = {} } = {}) {
   const cards = [];
-  const st = tool.createSettingsTool({ folders: () => [{ path: SHARED_PATH }] });
+  const st = tool.createSettingsTool({ folders: () => [{ path: SHARED_PATH }], ...deps });
   const ctx = {
     agentName: 'maestro', turn: t, stillOffered: () => true, emit: () => {}, onAgentChanged: null,
     ask: async (a) => { cards.push(a); if (typeof answer === 'function') return answer(a); return answer; },
@@ -75,14 +75,16 @@ test('class: confirm for an admin person and an admin-owned agent; screen for a 
 
 test('box: unbox shows a fixed card with the looser and the session sentences; Confirm applies; journaled as the lead; Restore puts it back', async () => {
   reset();
-  const { out, cards } = await run({ action: 'set', setting: BOX, agent: 'hazel', value: 'off', reason: 'x' });
+  // changed on purpose (confirm-card polish, Easel): the default must box Hazel, else going outside a box is the same in practice and the card has no restart line
+  const { out, cards } = await run({ action: 'set', setting: BOX, agent: 'hazel', value: 'off', reason: 'x' }, { deps: { boxed: () => true } });
   assert.match(out, /^Changed /, out);
   assert.equal(cards.length, 1);
   assert.equal(cards[0].fixed, true);
   assert.deepEqual(cards[0].options, ['Confirm', 'Cancel']);
   assert.equal(cards[0].allow_skip, false);
   assert.match(cards[0].change.meaning, /Hazel's commands and file work would run directly on this computer, outside its box\./);
-  assert.match(cards[0].change.meaning, /This restarts Hazel's current session\./);
+  assert.doesNotMatch(cards[0].change.meaning, /restart/i, 'the restart is said once, in the card\'s restart line');
+  assert.equal(cards[0].change.restartKind, 'agent-session');
   assert.equal(cards[0].change.restart, true);
   assert.equal(agentOf('hazel').sandbox, 'off');
   const e = lastEntry(BOX);
@@ -96,7 +98,7 @@ test('box: boxing an agent that runs outside a box says so; Cancel writes nothin
   const entriesBefore = journal.list({ limit: 500 }).filter((e) => e.who && e.who.kind === 'lead').length;
   const cancelled = await run({ action: 'set', setting: BOX, agent: 'hazel', value: 'container', reason: 'x' }, { answer: 'Cancel' });
   assert.match(cancelled.out, /^Not changed/);
-  assert.match(cancelled.cards[0].change.meaning, /^Hazel runs outside a box now; boxing it restarts its session\./);
+  assert.match(cancelled.cards[0].change.meaning, /^Hazel runs outside a box now; it would run in a box\.$/);
   assert.equal(agentOf('hazel').sandbox, undefined);
   assert.equal(journal.list({ limit: 500 }).filter((e) => e.who && e.who.kind === 'lead').length, entriesBefore, 'nothing journaled by the lead');
   const ok = await run({ action: 'set', setting: BOX, agent: 'hazel', value: 'in a box', reason: 'x' });
@@ -197,7 +199,8 @@ test('folders: add and remove one path keep the other roots and the overrides; t
   const add = await run({ action: 'set', setting: OTHER, agent: 'hazel', value: { add: '/tmp/acc-new' }, reason: 'x' });
   assert.match(add.out, /^Changed /, add.out);
   assert.match(add.cards[0].change.meaning, /^Hazel could change files in \/tmp\/acc-new without asking\./);
-  assert.match(add.cards[0].change.meaning, /This restarts Hazel's current session\./);
+  assert.doesNotMatch(add.cards[0].change.meaning, /restart/i, 'the restart is said once, in the card\'s restart line');
+  assert.equal(add.cards[0].change.restartKind, 'agent-session');
   assert.deepEqual(agentOf('hazel').policy, { overrides: { web: 'allow' }, roots: ['/tmp/acc-keep', '/tmp/acc-new'] });
   const e = lastPolicyEntry();
   assert.equal(e.who.kind, 'lead');

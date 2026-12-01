@@ -78,10 +78,20 @@ const privateHome = path.join(sealRoot, 'home');
 fs.mkdirSync(privateHome, { mode: 0o700 });
 // Arguments: options (starting with '-', given as --name=value) go to both batches; anything else names test files,
 // which replace the full list and are sorted into their batch, so a chosen file runs once, with the right HOME.
+// The policy tests (homePolicy) make their "outside" folder in HOME and expect ~ to be an ordinary folder: not under /tmp (a root
+// every agent has) and not a system folder (/var, /usr ...). The throwaway home suites run with is under /tmp, so these files get a
+// fresh, empty home of their own inside the operator's home folder (never that folder itself), removed after the run; where there
+// is no such folder they keep the HOME the run was given.
+let policyHome = null;
+try {
+  const real = os.userInfo().homedir;
+  const ordinary = (p) => !!p && p !== '/' && !/^\/(tmp|etc|usr|bin|sbin|lib|lib64|boot|dev|proc|sys|var|root)(\/|$)/.test(p);
+  if (ordinary(real) && fs.existsSync(real)) policyHome = fs.mkdtempSync(path.join(real, '.mm-tests-home-'));
+} catch { policyHome = null; }
 let r = { status: 0 };
 for (const [selected, home] of [
   [run.filter(file => !homePolicy.has(file)), privateHome],
-  [run.filter(file => homePolicy.has(file)), env.HOME || os.homedir()]
+  [run.filter(file => homePolicy.has(file)), policyHome || env.HOME || os.homedir()]
 ]) {
   if (!selected.length) continue;
   const result = spawnSync(process.execPath, ['--test', ...options, ...selected],
@@ -115,6 +125,7 @@ if (survivors > 0) {
 } else {
   try { fs.rmSync(reportDir, { recursive: true, force: true }); } catch { /* best effort */ }
   try { fs.rmSync(sealRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+  if (policyHome) { try { fs.rmSync(policyHome, { recursive: true, force: true }); } catch { /* best effort */ } }
 }
 if (refused.length) {
   const seen = new Set();

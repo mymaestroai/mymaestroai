@@ -49,6 +49,7 @@ function setup({ enabled = true, ready = true, voices, defaultVoice = 'af_heart'
     resume: () => { calls.resume++; },
   };
   const deps = {
+    callDetailsDefault: () => 40,   // the install default for call details, fixed: the real one reads the install's data/ (lib/behaviour-changes)
     jsonResponse: (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); },
     readBody: (req) => new Promise((resolve) => { let s = ''; req.on('data', c => { s += c; }); req.on('end', () => resolve(s)); }),
     getSetting: (k, d) => (settings[k] !== undefined ? settings[k] : d),
@@ -92,7 +93,7 @@ test('GET status: engine status with enabled taken from the voice setting', asyn
   assert.strictEqual(r.statusCode, 200);
   const j = r.json();
   assert.strictEqual(j.enabled, true); assert.strictEqual(j.ready, true); assert.strictEqual(j.voices.length, 6);
-  assert.deepStrictEqual(Object.keys(j).sort(), ['adminName', 'cloud', 'enabled', 'error', 'failReason', 'failed', 'installing', 'nextRetryAt', 'platformSupported', 'progress', 'ready', 'step', 'stt', 'tts', 'voices']);   // + adminName, failReason, nextRetryAt (voice entry: Settings tells the truth until ready)
+  assert.deepStrictEqual(Object.keys(j).sort(), ['adminName', 'callDetailsDefault', 'cloud', 'enabled', 'error', 'failReason', 'failed', 'installing', 'nextRetryAt', 'platformSupported', 'progress', 'ready', 'step', 'stt', 'tts', 'voices']);   // + adminName, failReason, nextRetryAt (voice entry: Settings tells the truth until ready)
   const off = setup({ enabled: false });
   assert.strictEqual((await off.call(fakeReq('GET', '/api/voice/status'))).json().enabled, false);
   t.cleanup(); off.cleanup();
@@ -499,7 +500,7 @@ test('the routes hand the client a cancellation check that turns true when the c
 
 // ── resume an interrupted install ──
 test('resumeIfNeeded: installs when enabled and not ready; does nothing when disabled, ready or already installing; never throws', async () => {
-  const mk = (settingsVoice, st) => { const calls = []; const logs = []; return { calls, logs, deps: { getSetting: () => settingsVoice, getVoice: () => ({ engine: { status: () => st, install: (o) => { calls.push(o); return Promise.resolve(); } } }), log: (m) => logs.push(m) } }; };
+  const mk = (settingsVoice, st) => { const calls = []; const logs = []; return { calls, logs, deps: { callDetailsDefault: () => 40, getSetting: () => settingsVoice, getVoice: () => ({ engine: { status: () => st, install: (o) => { calls.push(o); return Promise.resolve(); } } }), log: (m) => logs.push(m) } }; };
   let x = mk({ enabled: true, sttModel: 'small.en' }, { ready: false, installing: false });
   assert.strictEqual(routes.resumeIfNeeded(x.deps), true); assert.deepStrictEqual(x.calls, [{ sttModel: 'small.en' }]);
   x = mk({ enabled: true }, { ready: false, installing: false }); routes.resumeIfNeeded(x.deps); assert.deepStrictEqual(x.calls, [{ sttModel: undefined }]);

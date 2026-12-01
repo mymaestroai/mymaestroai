@@ -32,10 +32,10 @@ const setup = () => {
 const put = (f, doc) => fs.writeFileSync(f, typeof doc === 'string' ? doc : JSON.stringify(doc));
 const ent = (state, by = 'owner') => ({ state, by, at: '2026-01-01T00:00:00.000Z' });
 
-test('manifest: the shipped file has the thirteen entries with every field; invalid ids are dropped', () => {
+test('manifest: the shipped file has the fifteen entries with every field; invalid ids are dropped', () => {
   const real = bc.manifest(path.join(REAL, 'templates', 'behaviour-changes.json'));
   // Owner, 06:09: work-check-ins and work-suggestions joined the five. deep-research (lib/research) joined the ten. research-own-work joined the eleven (agents' own quick research; leadMay false: it spends). parallel-work joined the twelve (primary agents split complex work; leadMay true: guidance like work-check-ins, not a limit).
-  assert.deepStrictEqual(real.map((e) => e.id), ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'parallel-work', 'own-code-guidance', 'deep-research', 'research-own-work', 'lead-follow-through']);   // protect-own-code was removed (its stored decision is ignored: test/behaviour-retired.test.js)
+  assert.deepStrictEqual(real.map((e) => e.id), ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'parallel-work', 'own-code-guidance', 'deep-research', 'research-own-work', 'lead-follow-through', 'project-titles', 'calls-read-plain-speech']);   // project-titles (the lead's words for the Tasks view's projects) joined last   // protect-own-code was removed (its stored decision is ignored: test/behaviour-retired.test.js)
   assert.equal(real.find((e) => e.id === 'research-own-work').leadMay, false);
   for (const e of real) for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(e[k], `${e.id}.${k}`);
   assert.deepStrictEqual(bc.manifest(setup().manifestFile).map((e) => e.id), ['alpha', 'beta-two']);
@@ -189,7 +189,8 @@ const grab = (head) => {
 };
 
 test('gate team-guidance: teamGuidanceTextFor is empty for every agent, the lead included, unless the entry is on', async () => {
-  assert.match(grab('async function teamGuidanceTextFor('), /^async function teamGuidanceTextFor\(agentName\) \{\n\s+try \{\n[^\n]*\n\s+if \(!require\('\.\/behaviour-changes'\)\.isOn\('team-guidance'\)\) return '';/);
+  // isolated agents (lib/isolation) add: an early `if (isIsolatedTurn(agentName)) return '';` before the try
+  assert.match(grab('async function teamGuidanceTextFor('), /^async function teamGuidanceTextFor\(agentName\) \{\n\s+if \(isIsolatedTurn\(agentName\)\) return '';[^\n]*\n\s+try \{\n[^\n]*\n\s+if \(!require\('\.\/behaviour-changes'\)\.isOn\('team-guidance'\)\) return '';/);
   let on = false;
   const ctx = {
     require: (p) => {
@@ -198,6 +199,7 @@ test('gate team-guidance: teamGuidanceTextFor is empty for every agent, the lead
       throw new Error('unexpected ' + p);
     },
     temporalWorkers: { isVirtual: () => false },
+    isIsolatedTurn: () => false,   // isolated agents (lib/isolation): none of these test agents is kept to itself
     getAgents: async () => [{ name: 'maestro', lead: true }, { name: 'sam' }],
     adminIdSet: () => new Set(), isLeadAgent: (n) => n === 'maestro',
   };

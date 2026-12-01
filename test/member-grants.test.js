@@ -84,7 +84,7 @@ test('wiring: member edits limited, grants sanitised and audited, consult widene
   assert.match(read('lib/auth.js'), /audit\(by \|\| id, 'user\.grants'/);
   const sdk = read('lib/sdk-chat.js');
   assert.match(sdk, /return \(await consultGrantsOf\(coordinatorName\)\)\.includes\(String\(target\)\.toLowerCase\(\)\);/);
-  assert.match(sdk, /return peers\.concat\(agents\.filter\(a => extra\.has\(a\.name\) && !have\.has\(a\.name\)\)\);/);
+  assert.match(sdk, /return peers\.concat\(agents\.filter\(a => extra\.has\(a\.name\) && !have\.has\(a\.name\) && !isIsolated\(a\)\)\);/);   // isolated agents (lib/isolation) add: an agent kept to itself is never granted
   const users = read('users.html');
   assert.match(users, /data-act="grants"/);
   assert.match(users, /body: \{ grants: \{ policy, consult \} \}/);
