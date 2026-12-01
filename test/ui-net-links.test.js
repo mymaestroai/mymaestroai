@@ -815,3 +815,10 @@ test('notice link: a change older than the newest ten of its link is still shown
   assert.ok(t2.host.textContent.includes('Something went wrong.'));
   assert.ok(!t2.host.textContent.includes(N.CHANGE_GONE));
 });
+
+test('changes: a damaged line whose "by" is not a string still draws, as "Asked by an agent"', async () => {
+  assert.strictEqual(N.whoWords({ by: { toString: null }, byDisplay: '' }), 'Asked by an agent');
+  const t = setup(linkRoutes([CH({ by: { toString: null }, byDisplay: '' })]));
+  await openLink(t);
+  assert.ok(all(t.host, '.nl-change')[0].textContent.includes('Asked by an agent'));
+});
