@@ -381,8 +381,27 @@ test('long answer: an answer over the whole-body limit (30000 bytes) fails once 
 const settled = (p) => p.then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }));
 const BAD_RESPONSES = [
   ['a nested string of 9000 bytes', (id) => Buffer.from(`{"jsonrpc":"2.0","id":"${id}","result":{"t":"${'a'.repeat(9000)}"}}`)],
-  ['a duplicate key', (id) => Buffer.from(`{"jsonrpc":"2.0","id":"${id}","result":{"a":1,"a":2}}`)],
 ];
+// A structural fault (protocol case 15) in an unstored response: its request fails once, and the session closes.
+const BROKEN_RESPONSES = [
+  ['a duplicate key', (id) => Buffer.from(`{"jsonrpc":"2.0","id":"${id}","result":{"a":1,"a":2}}`)],
+  ['a nested string of 9000 bytes followed by a duplicate key', (id) => Buffer.from(`{"jsonrpc":"2.0","id":"${id}","result":{"t":"${'a'.repeat(9000)}","t":1}}`)],
+];
+for (const [name, mk] of BROKEN_RESPONSES) {
+  test(`long answer (review 2): an unstored response with ${name} fails that one request with integrity and closes the session (bad_frame)`, async () => {
+    const r = rawPeer();
+    await r.toReady();
+    const out1 = settled(r.session.request('Read', { q: 1 }, { lane: 1 }));
+    const req1 = await r.waitFor('rpc', (f) => f.body.method === 'Read' && f.body.params.q === 1);
+    r.sendBytes(rawRecord({ lane: 1, type: 'rpc', id: rid(), bodyBytes: mk(req1.body.id) }));
+    const res1 = await Promise.race([out1, sleep(2500).then(() => ({ timeout: true }))]);
+    assert.ok(!res1.timeout, 'the request ended');
+    assert.strictEqual(res1.ok, false);
+    assert.ok(['integrity', 'unavailable'].includes(res1.e && res1.e.code), 'code ' + (res1.e && res1.e.code));
+    await sleep(50);
+    assert.strictEqual(r.conn.closed, 'bad_frame', 'the session closes');
+  });
+}
 for (const [name, mk] of BAD_RESPONSES) {
   test(`long answer: an unstored response with ${name} fails that one request (result_too_large or integrity); the session stays ready and the next request is answered`, async () => {
     const r = rawPeer();

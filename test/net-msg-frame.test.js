@@ -285,3 +285,14 @@ test('exports', () => {
   assert.strictEqual(F.CONTROL_TYPES.length, 15);
   assert.deepStrictEqual(F.KNOWN_TYPES.slice(-2), ['rpc', 'chunk']);
 });
+
+test('parseStrict: Part.text (a text member of an item of a parts array) may be 16384 bytes; nothing else may pass as one', () => {
+  const B = (o) => Buffer.from(JSON.stringify(o));
+  assert.doesNotThrow(() => F.parseStrict(B({ result: { artifacts: [{ parts: [{ text: 'x'.repeat(16384) }] }] } })));
+  assert.doesNotThrow(() => F.parseStrict(B({ params: { message: { parts: [{ text: 'x'.repeat(9000) }] } } })));
+  assert.throws(() => F.parseStrict(B({ result: { artifacts: [{ parts: [{ text: 'x'.repeat(16385) }] }] } })), codeOf('bad_json'));
+  // a wire key that looks like the parser's own marker gets no exemption (review round 2)
+  assert.throws(() => F.parseStrict(B({ a: { 'parts[]': { text: 'x'.repeat(9000) } } })), codeOf('bad_json'));
+  assert.throws(() => F.parseStrict(B({ parts: { text: 'x'.repeat(9000) } })), codeOf('bad_json'));   // parts must be an array
+  assert.throws(() => F.parseStrict(B({ result: { text: 'x'.repeat(8193) } })), codeOf('bad_json'));
+});
