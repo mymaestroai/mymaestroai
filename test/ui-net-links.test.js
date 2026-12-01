@@ -798,9 +798,11 @@ test('notice link wiring: /links goes to /?links=1; the desktop and the phone fr
   const mob = read('mobile.js');
   assert.match(mob, /settingsNetChangeNext = netChange;[^\n]*\n\s+settingsSheetOpen\('OPT-1110'\);/);
   // caught when the script loads: the start-up routing reads the hash as a route before the Settings door runs
-  assert.match(mob, /let netChangeAtLoad = \(typeof location !== 'undefined'\) \? \(netChangeFromLocation\(location\.search, location\.hash\) \|\| netChangeKept\(\)\) : '';/);
+  assert.match(mob, /let netChangeLoadUrl = \(typeof location !== 'undefined'\) \? netChangeFromLocation\(location\.search, location\.hash\) : '';/);
+  assert.match(mob, /let netChangeAtLoad = netChangeLoadUrl \|\| \(\(typeof location !== 'undefined'\) \? netChangeKept\(\) : ''\);/);
+  // only an id from the address is kept; a kept id that was used is not kept again (review r3)
+  assert.match(mob, /if \(fromUrl\) \{ try \{ sessionStorage\.setItem\(NET_CHANGE_KEY, JSON\.stringify\(\{ id: fromUrl, at: Date\.now\(\) \}\)\);/);
   // kept for a minute across the one reload a new service worker causes; this tab only; cleared when read
-  assert.match(mob, /sessionStorage\.setItem\(NET_CHANGE_KEY, JSON\.stringify\(\{ id: netChange, at: Date\.now\(\) \}\)\)/);
   const kept = new Function('sessionStorage', 'Date', mob.slice(mob.indexOf("const NET_CHANGE_KEY"), mob.indexOf('\n}\n', mob.indexOf('function netChangeKept(')) + 2) + '\nreturn netChangeKept;');
   const store = (v) => { const m = new Map(v === undefined ? [] : [['mm-net-change', v]]); return { getItem: (k) => (m.has(k) ? m.get(k) : null), removeItem: (k) => m.delete(k), m }; };
   const at = (t) => ({ now: () => t });
@@ -810,7 +812,7 @@ test('notice link wiring: /links goes to /?links=1; the desktop and the phone fr
   assert.strictEqual(kept(store(JSON.stringify({ id: '0a1b2c3d4e5f', at: 1000 })), at(70000))(), '', 'older than a minute: dropped');
   assert.strictEqual(kept(store(JSON.stringify({ id: 'x"><img', at: 1000 })), at(2000))(), '', 'not 12 hex: dropped');
   assert.strictEqual(kept(store(), at(2000))(), '');
-  assert.match(mob, /const netChange = netChangeFromLocation\(location\.search, location\.hash\) \|\| netChangeAtLoad;/);
+  assert.match(mob, /const fromUrl = netChangeFromLocation\(location\.search, location\.hash\) \|\| netChangeLoadUrl;[^\n]*\n\s+const netChange = fromUrl \|\| netChangeAtLoad;/);
   assert.match(mob, /if \(s\.netChange\) s\.frame\.src = s\.frame\.src\.replace\('\?', '\?netchange=' \+ s\.netChange \+ '&'\);/);
   // the phone keeps the same rule as the Links module
   const fn = new Function(mob.slice(mob.indexOf('function netChangeFromLocation('), mob.indexOf('\n}\n', mob.indexOf('function netChangeFromLocation(')) + 2) + '\nreturn netChangeFromLocation;')();
@@ -872,4 +874,31 @@ test('undo success: "Undone." is shown on the row that was pressed', async () =>
   assert.strictEqual(n, 1);
   const row = all(t.host, '.nl-change').find((r) => r.getAttribute('data-change') === '0a1b2c3d4e5f');
   assert.ok(row && row.textContent.includes('Undone.'));
+});
+
+test('undo in flight: Cancel cannot close the check until the answer is back (review r3)', async () => {
+  let release; const gate = new Promise((r) => { release = r; });
+  let calls = 0;
+  const t = setup(linkRoutes([CH({ undoWords: ['The link is active again.'] })]));
+  const f0 = t.env.fetch;
+  const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  t.env.fetch = async (u, o) => {
+    if (String(u) === '/api/net/share-changes/undo') {
+      calls++;
+      if (calls === 1) return json(403, { error: 'Enter your password.', stepUp: true });
+      await gate;
+      return json(409, { error: 'It changed since, so it was not undone.' });
+    }
+    return f0(u, o);
+  };
+  await openLink(t);
+  await press(t.host, 'Undo');
+  const row = all(t.host, '.nl-change')[0];
+  assert.ok(btnByText(row, 'Cancel'), 'the check is open with Cancel');
+  const pending = btnByText(row, 'Undo').click();
+  await flush();
+  assert.strictEqual(btnByText(row, 'Cancel').disabled, true, 'Cancel is off while the undo is on its way');
+  release(); await pending; await flush();
+  assert.strictEqual(btnByText(row, 'Cancel').disabled, false, 'back on once the answer came and the check stays');
+  assert.ok(row.textContent.includes('It changed since, so it was not undone.'));
 });

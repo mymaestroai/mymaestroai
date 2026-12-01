@@ -19486,7 +19486,8 @@ function netChangeKept() {
     return j && /^[0-9a-f]{12}$/.test(String(j.id)) && Number.isFinite(j.at) && Date.now() - j.at >= 0 && Date.now() - j.at < 60000 ? String(j.id) : '';
   } catch { return ''; }
 }
-let netChangeAtLoad = (typeof location !== 'undefined') ? (netChangeFromLocation(location.search, location.hash) || netChangeKept()) : '';
+let netChangeLoadUrl = (typeof location !== 'undefined') ? netChangeFromLocation(location.search, location.hash) : '';   // from the address at load
+let netChangeAtLoad = netChangeLoadUrl || ((typeof location !== 'undefined') ? netChangeKept() : '');
 // The change id of a sharing notice's address (/mobile?links=1#<12 hex>), or '' (the same rule as lib/ui-net-links.js changeFromLocation).
 function netChangeFromLocation(search, hash) {
   let on = false;
@@ -19499,11 +19500,12 @@ function settingsDoorPhone() {
   const H = window.hubSettingsHelp;
   const run = () => {
     // a sharing notice (/links#<change id>, sent on as /mobile?links=1#<id>): Settings opens at Links, at that change
-    const netChange = netChangeFromLocation(location.search, location.hash) || netChangeAtLoad;
-    netChangeAtLoad = '';   // used once
+    const fromUrl = netChangeFromLocation(location.search, location.hash) || netChangeLoadUrl;   // a kept id (after the reload) is not kept again
+    const netChange = fromUrl || netChangeAtLoad;
+    netChangeAtLoad = ''; netChangeLoadUrl = '';   // used once
     if (netChange) {
       try { window.history.replaceState(window.history.state, '', location.pathname); } catch { /* the address stays */ }
-      try { sessionStorage.setItem(NET_CHANGE_KEY, JSON.stringify({ id: netChange, at: Date.now() })); } catch { /* no storage: a reload loses it */ }
+      if (fromUrl) { try { sessionStorage.setItem(NET_CHANGE_KEY, JSON.stringify({ id: fromUrl, at: Date.now() })); } catch { /* no storage: a reload loses it */ } }
       settingsNetChangeNext = netChange;   // taken by the sheet's next load (settingsSheetLoad)
       settingsSheetOpen('OPT-1110');
       return;
