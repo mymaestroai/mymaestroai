@@ -1,0 +1,406 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const settingsPath = require.resolve('../lib/settings.js');
+require.cache[settingsPath] = {
+  id: settingsPath, filename: settingsPath, loaded: true,
+  exports: { getSetting: (k, d) => d },
+};
+
+const shares = require('../lib/net/shares.js');
+require('../lib/net/accounts.js');
+const removal = require('../lib/net/removal.js');
+const st = require('../lib/net/share-tool.js');
+const { classify, cardFor, finalClass, LIMIT_BOUND, createShareTool, describeLink } = st;
+
+shares.setAgentsLoaderForTests(() => [{ name: 'helper' }, { name: 'scout' }, { name: 'clerk' }]);
+const LABELS = { helper: 'Helper', scout: 'Scout', clerk: 'Clerk' };
+const label = (n) => LABELS[n] || n;
+
+let dir; let now = 1000000;
+function fresh() {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'net-share-tool-'));
+  shares.setDirForTests(dir);
+  st.setLogDirForTests(null);
+  now = 1000000;
+  removal.clearForTests();
+  removal.setLogForTests(() => {});
+}
+const LINK = { id: 'lake-house-01', name: 'Lake house', kind: 'install', userId: 'sam', role: 'dialer', state: 'active' };
+function setup(share = {}, link = LINK) { shares.saveLink(link); shares.setShare(link.id, share); }
+const norm = (raw) => { const v = shares.validateShare(raw, { checkAgents: false }); assert.ok(v.ok, v.error); v.share.limits = { ...shares.DEFAULT_LIMITS, ...v.share.limits }; return v.share; };
+const NONE = norm({});
+const H = { agent: 'helper' };
+
+function makeTool(extra = {}) {
+  const notes = [];
+  const tool = createShareTool({ now: () => now, notify: (t, id) => notes.push({ t, id }), agentLabel: label, ...extra });
+  return { tool, notes };
+}
+function ctxWith(answer, over = {}) {
+  const asked = [];
+  const ctx = {
+    agentName: 'lead', personKey: 'owner-1', stillOffered: () => true,
+    ask: async (a) => { asked.push(a); return typeof answer === 'function' ? answer(a) : answer; },
+    ...over,
+  };
+  return { ctx, asked };
+}
+const logLines = () => { try { return fs.readFileSync(path.join(dir, 'share-changes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+const storedShare = () => shares.sharesOf(LINK.id, { anyState: true });
+
+// ---- classify ---------------------------------------------------------------------------------------------------
+
+const withEntry = (e, rest = {}) => norm({ agents: [{ agent: 'helper', ...e }], ...rest });
+const BASE = withEntry({});
+const CLASS_TABLE = [
+  ['identical', BASE, BASE, {}, 'same'],
+  ['first share', NONE, BASE, { firstShare: true }, 'stepup'],
+  ['new agent on a sharing link', BASE, norm({ agents: [H, { agent: 'scout' }] }), {}, 'confirm'],
+  ['work level new', BASE, withEntry({ level: 'work' }), {}, 'refused'],
+  ['new agent at work', BASE, norm({ agents: [H, { agent: 'scout', level: 'work' }] }), {}, 'refused'],
+  ['answer -> look', BASE, withEntry({ level: 'look' }), {}, 'stepup'],
+  ['look -> answer', withEntry({ level: 'look' }), BASE, {}, 'narrow'],
+  ['new agent at look', BASE, norm({ agents: [H, { agent: 'scout', level: 'look' }] }), {}, 'stepup'],
+  ['persona -> set', BASE, withEntry({ knowledge: 'set' }), {}, 'stepup'],
+  ['persona -> full', BASE, withEntry({ knowledge: 'full' }), {}, 'stepup'],
+  ['full -> set', withEntry({ knowledge: 'full' }), withEntry({ knowledge: 'set' }), {}, 'narrow'],
+  ['set -> persona', withEntry({ knowledge: 'set' }), BASE, {}, 'narrow'],
+  ['knowledgeSet item added', withEntry({ knowledge: 'set', knowledgeSet: ['a'] }), withEntry({ knowledge: 'set', knowledgeSet: ['a', 'b'] }), {}, 'stepup'],
+  ['knowledgeSet item removed', withEntry({ knowledge: 'set', knowledgeSet: ['a', 'b'] }), withEntry({ knowledge: 'set', knowledgeSet: ['a'] }), {}, 'narrow'],
+  ['connector added', BASE, withEntry({ connectors: ['calendar'] }), {}, 'stepup'],
+  ['connector removed', withEntry({ connectors: ['calendar'] }), BASE, {}, 'narrow'],
+  ['agent removed', norm({ agents: [H, { agent: 'scout' }] }), BASE, {}, 'narrow'],
+  ['link limit lowered', BASE, norm({ agents: [H], limits: { rpm: 3 } }), {}, 'narrow'],
+  ['link limit raised to its bound', BASE, norm({ agents: [H], limits: { rpm: 60 } }), {}, 'confirm'],
+  ['link limit raised beyond its bound', BASE, norm({ agents: [H], limits: { rpm: 61 } }), {}, 'stepup'],
+  ['entry limit unset -> set below link-wide', BASE, withEntry({ limits: { rpm: 2 } }), {}, 'narrow'],
+  ['entry limit unset -> set above link-wide', BASE, withEntry({ limits: { rpm: 12 } }), {}, 'confirm'],
+  ['entry limit unset -> set far above', BASE, withEntry({ limits: { rpm: 100 } }), {}, 'stepup'],
+  ['entry limit lowered', withEntry({ limits: { rpm: 12 } }), withEntry({ limits: { rpm: 8 } }), {}, 'narrow'],
+  ['cost bound', BASE, norm({ agents: [H], limits: { costPerDay: 10 } }), {}, 'confirm'],
+  ['cost beyond bound', BASE, norm({ agents: [H], limits: { costPerDay: 10.5 } }), {}, 'stepup'],
+  ['ownAgentsMax raised', BASE, norm({ agents: [H], ownAgentsMax: 2 }), {}, 'stepup'],
+  ['ownAgentsMax lowered', norm({ agents: [H], ownAgentsMax: 3 }), norm({ agents: [H], ownAgentsMax: 1 }), {}, 'narrow'],
+  ['grant turned on', BASE, norm({ agents: [H], ownAgentGrants: { web: true } }), {}, 'stepup'],
+  ['grant turned off', norm({ agents: [H], ownAgentGrants: { send: true } }), BASE, {}, 'narrow'],
+  ['model change', BASE, withEntry({ model: 'anthropic/claude-x' }), {}, 'confirm'],
+  ['onBusy change', BASE, withEntry({ onBusy: 'reject' }), {}, 'confirm'],
+  ['mixed narrow + stepup', withEntry({ connectors: ['mail'] }), withEntry({ connectors: ['calendar'] }), {}, 'stepup'],
+  ['mixed narrow + confirm', withEntry({ level: 'look' }), withEntry({ level: 'answer', model: 'anthropic/claude-x' }), {}, 'confirm'],
+  ['mixed stepup + refused', BASE, withEntry({ level: 'work', connectors: ['calendar'] }), {}, 'refused'],
+];
+test('classify: class table', () => {
+  assert.ok(CLASS_TABLE.length >= 16);
+  for (const [name, b, a, o, want] of CLASS_TABLE) assert.strictEqual(classify(b, a, o).cls, want, name);
+});
+test('classify: reasons in plain words', () => {
+  assert.deepStrictEqual(classify(NONE, BASE, { firstShare: true }).why, ['first agent shared with this link', 'new agent: helper']);
+  assert.ok(classify(BASE, withEntry({ level: 'look' })).why.includes('level look (it may look things up)'));
+  assert.ok(classify(BASE, withEntry({ knowledge: 'full' })).why.includes('knowledge: everything it knows'));
+  assert.ok(classify(BASE, withEntry({ connectors: ['calendar'] })).why.includes('connector added: calendar'));
+  assert.ok(classify(BASE, norm({ agents: [H], limits: { rpm: 100 } })).why.includes('limit raised beyond 10 times the default: requests a minute 100'));
+  assert.deepStrictEqual(classify(BASE, withEntry({ level: 'work' })).why, ['Work level is not offered over a link yet.']);
+});
+test('LIMIT_BOUND is ten times the defaults and frozen; CARD_ONLY switch', () => {
+  for (const k of Object.keys(shares.DEFAULT_LIMITS)) assert.strictEqual(LIMIT_BOUND[k], shares.DEFAULT_LIMITS[k] * 10, k);
+  assert.ok(Object.isFrozen(LIMIT_BOUND));
+  assert.strictEqual(st.CARD_ONLY, false);
+  for (const c of ['same', 'narrow', 'confirm', 'stepup', 'refused']) assert.strictEqual(finalClass(c), c);
+});
+
+// ---- card text --------------------------------------------------------------------------------------------------
+
+const LIMITS_LINE = 'Limits: 6 requests a minute, 1 at a time, 200,000 tokens a day, $1 a day, a queue of 5, 25 MB per file';
+const WNG = 'It cannot change your agents or settings, see your other agents, reach your files, ask you anything or act on this computer outside its own box. It never gets wallet agents, agents kept to themselves or agents whose data stays on this computer.';
+const NOTE = 'Anything the shared agent can read may appear in its answers to the other side.';
+
+test('card: first agent on a link', () => {
+  const after = norm({ agents: [H] });
+  const c = classify(NONE, after, { firstShare: true });
+  assert.deepStrictEqual(cardFor({ link: LINK, before: NONE, after, cls: c.cls, reason: 'The owner wants Helper to plan trips with the Lake house people. More text here.', agentLabel: label }), {
+    header: 'Sharing over MyMaestroNet',
+    question: 'Share Helper with "Lake house"?',
+    details: [
+      { label: 'Link', value: 'Lake house (another install)' },
+      { label: 'May use: Helper', value: ['What it may do: answer questions only', 'What it knows: its personality only (no Records, no memory)', 'Connectors: none', 'Model: its own model', 'When busy: waits in a queue', LIMITS_LINE].join('\n') },
+      { label: 'Will not get', value: WNG },
+      { label: 'Note', value: NOTE },
+      { label: 'Asked by', value: '"The owner wants Helper to plan trips with the Lake house people." (the lead\'s own words)' },
+    ],
+    yesLabel: 'Share',
+    stepUp: true,
+  });
+});
+test('card: existing share, Helper answer -> look with calendar', () => {
+  const before = norm({ agents: [H] });
+  const after = norm({ agents: [{ agent: 'helper', level: 'look', connectors: ['calendar'] }] });
+  const c = classify(before, after, {});
+  assert.deepStrictEqual(cardFor({ link: LINK, before, after, cls: c.cls, reason: '', agentLabel: label }), {
+    header: 'Sharing over MyMaestroNet',
+    question: 'Change what "Lake house" may use?',
+    details: [
+      { label: 'Link', value: 'Lake house (another install)' },
+      { label: 'May use: Helper', value: ['What it may do: answer questions only -> answer questions and look things up (read-only tools)', 'What it knows: its personality only (no Records, no memory)', 'Connectors: none -> calendar', 'Model: its own model', 'When busy: waits in a queue', LIMITS_LINE].join('\n') },
+      { label: 'Will not get', value: WNG },
+      { label: 'Note', value: NOTE },
+      { label: 'Asked by', value: 'no reason given' },
+    ],
+    yesLabel: 'Share',
+    stepUp: true,
+  });
+});
+test('card: a second agent with entry limit rpm 12', () => {
+  const before = norm({ agents: [H] });
+  const after = norm({ agents: [H, { agent: 'scout', limits: { rpm: 12 } }] });
+  const c = classify(before, after, {});
+  assert.strictEqual(c.cls, 'confirm');
+  assert.deepStrictEqual(cardFor({ link: { ...LINK, kind: 'device' }, before, after, cls: c.cls, reason: 'Scout covers the evening questions', agentLabel: label }), {
+    header: 'Sharing over MyMaestroNet',
+    question: 'Share Scout with "Lake house"?',
+    details: [
+      { label: 'Link', value: 'Lake house (a device)' },
+      { label: 'May use: Scout', value: ['What it may do: answer questions only', 'What it knows: its personality only (no Records, no memory)', 'Connectors: none', 'Model: its own model', 'When busy: waits in a queue', 'Limits: 12 requests a minute, 1 at a time, 200,000 tokens a day, $1 a day, a queue of 5, 25 MB per file'].join('\n') },
+      { label: 'Will not get', value: WNG },
+      { label: 'Note', value: NOTE },
+      { label: 'Asked by', value: '"Scout covers the evening questions" (the lead\'s own words)' },
+    ],
+    yesLabel: 'Share',
+    stepUp: false,
+  });
+});
+test('card: cost format and long reason cut', () => {
+  const after = norm({ agents: [{ agent: 'helper', limits: { costPerDay: 2.5 } }] });
+  const card = cardFor({ link: LINK, before: NONE, after, cls: 'confirm', reason: 'x'.repeat(500), agentLabel: label });
+  assert.ok(card.details[1].value.includes('$2.50 a day'));
+  assert.ok(card.details.at(-1).value.length <= 200 + '"" (the lead\'s own words)'.length);
+});
+test('describeLink', () => {
+  const sh = norm({ agents: [H] });
+  assert.strictEqual(describeLink(LINK, sh, label), 'Lake house (another install, active): Helper (answer questions only; its personality only (no Records, no memory); 6 requests a minute, 1 at a time, 200,000 tokens a day, $1 a day, a queue of 5, 25 MB per file). Its own agents: none.');
+  assert.strictEqual(describeLink(LINK, null, label), 'Lake house (another install, active): shares nothing.');
+});
+
+// ---- list -------------------------------------------------------------------------------------------------------
+
+test('list: links, not removed ones; no card', async () => {
+  fresh(); setup({ agents: [H] });
+  shares.saveLink({ ...LINK, id: 'gone-link-01', name: 'Gone', state: 'removed' });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('x');
+  const out = await tool.run({ action: 'list' }, ctx);
+  assert.ok(out.includes('Lake house (another install, active): Helper'));
+  assert.ok(out.includes('lake-house-01'));
+  assert.ok(!out.includes('Gone'));
+  assert.strictEqual(asked.length, 0);
+});
+
+// ---- propose ----------------------------------------------------------------------------------------------------
+
+test('propose: card shape, yes applies, log and notify', async () => {
+  fresh(); setup({});
+  const { tool, notes } = makeTool(); const { ctx, asked } = ctxWith('Share');
+  const out = await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', reason: 'The owner asked for it.' }, ctx);
+  assert.strictEqual(asked.length, 1);
+  const a = asked[0];
+  assert.strictEqual(a.forUser, 'owner-1'); assert.strictEqual(a.adminOnly, true); assert.strictEqual(a.choicesOnly, true);
+  assert.strictEqual(a.stepUp, true); assert.strictEqual(a.kind, 'net_share'); assert.strictEqual(a.reasonFrom, 'agent');
+  assert.strictEqual(a.allow_skip, false); assert.deepStrictEqual(a.options, ['Leave as is', 'Share']); assert.strictEqual(a.yesLabel, 'Share');
+  assert.strictEqual(a.question, 'Share Helper with "Lake house"?');
+  assert.ok(out.startsWith('Applied: Helper: added (answer questions only'), out);
+  assert.ok(out.endsWith('The owner was notified.'));
+  assert.deepStrictEqual(storedShare().agents.map((e) => e.agent), ['helper']);
+  assert.deepStrictEqual(notes.map((n) => n.t), ['Helper now shared with "Lake house" (answer questions only)']);
+  const [l] = logLines();
+  assert.strictEqual(l.action, 'propose'); assert.strictEqual(l.by, 'lead'); assert.strictEqual(l.person, 'owner-1'); assert.strictEqual(l.at, now);
+  assert.strictEqual(l.link, LINK.id); assert.strictEqual(l.before.agents.length, 0); assert.strictEqual(l.after.agents[0].agent, 'helper');
+  assert.strictEqual(l.undoUntil, undefined); assert.match(l.id, /^[0-9a-f]{12}$/); assert.strictEqual(notes[0].id, l.id);
+});
+test('propose: decline, no answer, and stillOffered false change nothing', async () => {
+  fresh(); setup({});
+  const { tool } = makeTool();
+  assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctxWith('Leave as is').ctx), 'The owner did not confirm, so nothing changed.');
+  assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctxWith('NO_ANSWER').ctx), 'Nobody answered, so nothing changed.');
+  assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctxWith('Share', { stillOffered: () => false }).ctx), 'Nothing changed: this turn can no longer change shares.');
+  assert.deepStrictEqual(storedShare().agents, []);
+  assert.deepStrictEqual(logLines(), []);
+});
+test('propose: stale guard', async () => {
+  fresh(); setup({});
+  const { tool } = makeTool();
+  const { ctx } = ctxWith(() => { shares.setShare(LINK.id, { agents: [{ agent: 'clerk' }] }); return 'Share'; });
+  const out = await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctx);
+  assert.strictEqual(out, 'The share changed while the card was open, so nothing was applied. Propose it again.');
+  assert.deepStrictEqual(storedShare().agents.map((e) => e.agent), ['clerk']);
+  assert.deepStrictEqual(logLines(), []);
+});
+test('propose: refusals without a card', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Share');
+  assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'nobody' }, ctx), /nobody cannot be shared/);
+  assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work' }, ctx), /Work level is not offered over a link yet\./);
+  assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'bogus' }, ctx), /Bad level/);
+  assert.match(await tool.run({ action: 'propose', link: LINK.id, ownAgentsMax: 99 }, ctx), /ownAgentsMax/);
+  assert.match(await tool.run({ action: 'propose', link: LINK.id, level: 'look' }, ctx), /Say which agent/);
+  assert.match(await tool.run({ action: 'propose', link: 'nope' }, ctx), /No such link/);
+  assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctx), 'Nothing to change.');
+  assert.strictEqual(asked.length, 0);
+  assert.deepStrictEqual(storedShare().agents.map((e) => [e.agent, e.level]), [['helper', 'answer']]);
+});
+test('propose: a narrowing goes through the narrow path (no card)', async () => {
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'look' }] });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Share');
+  const out = await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'answer' }, ctx);
+  assert.strictEqual(asked.length, 0);
+  assert.match(out, /^Applied at once: /);
+  assert.strictEqual(storedShare().agents[0].level, 'answer');
+});
+test('propose: a second agent at defaults is a plain card (no step-up)', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Share');
+  await tool.run({ action: 'propose', link: LINK.id, agent: 'scout', limits: { rpm: 12 } }, ctx);
+  assert.strictEqual(asked[0].stepUp, false);
+  assert.strictEqual(storedShare().agents.find((e) => e.agent === 'scout').limits.rpm, 12);
+});
+
+// ---- narrow and undo --------------------------------------------------------------------------------------------
+
+test('narrow: applied at once, undo restores', async () => {
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'look', connectors: ['calendar'] }, { agent: 'scout' }] });
+  const { tool, notes } = makeTool(); const { ctx, asked } = ctxWith('x');
+  const out = await tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer', connectors: [] }, ctx);
+  assert.strictEqual(asked.length, 0);
+  assert.match(out, /^Applied at once: .*The owner can undo it for 24 hours\.$/);
+  const s = storedShare().agents.find((e) => e.agent === 'helper');
+  assert.strictEqual(s.level, 'answer'); assert.deepStrictEqual(s.connectors, []);
+  assert.ok(notes[0].t.includes('Undo it on the Links screen.'));
+  const [l] = logLines(); assert.strictEqual(l.undoUntil, now + 24 * 3600 * 1000);
+  const u = await tool.undo(l.id, { person: 'owner-1' });
+  assert.strictEqual(u.ok, true, u.text);
+  const back = storedShare().agents.find((e) => e.agent === 'helper');
+  assert.strictEqual(back.level, 'look'); assert.deepStrictEqual(back.connectors, ['calendar']);
+  assert.strictEqual(logLines().at(-1).action, 'undo');
+  assert.strictEqual((await tool.undo(l.id, { person: 'owner-1' })).ok, false);
+});
+test('narrow: dropAgent takes the agent out', async () => {
+  fresh(); setup({ agents: [H, { agent: 'scout' }] });
+  const { tool } = makeTool();
+  await tool.run({ action: 'narrow', link: LINK.id, agent: 'scout', dropAgent: true }, ctxWith('x').ctx);
+  assert.deepStrictEqual(storedShare().agents.map((e) => e.agent), ['helper']);
+  assert.match(await tool.run({ action: 'narrow', link: LINK.id, agent: 'clerk', dropAgent: true }, ctxWith('x').ctx), /not shared/);
+});
+test('narrow that widens is refused', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool();
+  assert.strictEqual(await tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'look' }, ctxWith('x').ctx), 'That is not only narrower. Use propose.');
+  assert.strictEqual(await tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', model: 'anthropic/claude-x' }, ctxWith('x').ctx), 'That is not only narrower. Use propose.');
+  assert.strictEqual(storedShare().agents[0].level, 'answer');
+});
+test('undo refused after a later change and after 24 hours', async () => {
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'look' }] });
+  const { tool } = makeTool();
+  await tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctxWith('x').ctx);
+  const id = logLines()[0].id;
+  shares.setShare(LINK.id, { agents: [{ agent: 'helper' }, { agent: 'scout' }] });
+  assert.deepStrictEqual(await tool.undo(id, { person: 'p' }), { ok: false, text: 'It changed since, so it was not undone.' });
+  shares.setShare(LINK.id, { agents: [{ agent: 'helper' }] });
+  now += 24 * 3600 * 1000 + 1;
+  assert.strictEqual((await tool.undo(id, { person: 'p' })).ok, false);
+  assert.strictEqual(storedShare().agents[0].level, 'answer');
+  assert.strictEqual((await tool.undo('ffffffffffff', {})).ok, false);
+});
+test('undo does not bring back an agent that has become unshareable since', async () => {
+  fresh(); setup({ agents: [H, { agent: 'scout' }] });
+  const { tool } = makeTool();
+  await tool.run({ action: 'narrow', link: LINK.id, agent: 'scout', dropAgent: true }, ctxWith('x').ctx);
+  const id = logLines()[0].id;
+  shares.setAgentsLoaderForTests(() => [{ name: 'helper' }, { name: 'clerk' }]);   // scout is gone
+  try {
+    const u = await tool.undo(id, { person: 'p' });
+    assert.strictEqual(u.ok, false); assert.match(u.text, /^It cannot be undone: scout cannot be shared/);
+    assert.deepStrictEqual(storedShare().agents.map((e) => e.agent), ['helper']);
+  } finally { shares.setAgentsLoaderForTests(() => [{ name: 'helper' }, { name: 'scout' }, { name: 'clerk' }]); }
+});
+
+// ---- pause, resume, remove --------------------------------------------------------------------------------------
+
+test('pause at once, undo resumes; pause of a non-active link refused', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool, notes } = makeTool();
+  const out = await tool.run({ action: 'pause', link: LINK.id }, ctxWith('x').ctx);
+  assert.match(out, /^Paused "Lake house"/);
+  assert.strictEqual(shares.getLink(LINK.id).state, 'paused');
+  assert.strictEqual(shares.sharesOf(LINK.id), null);
+  assert.ok(notes.length === 1);
+  assert.strictEqual(await tool.run({ action: 'pause', link: LINK.id }, ctxWith('x').ctx), 'Only an active link can be paused.');
+  const u = await tool.undo(logLines()[0].id, { person: 'p' });
+  assert.strictEqual(u.ok, true);
+  assert.strictEqual(shares.getLink(LINK.id).state, 'active');
+});
+test('resume: card, yes resumes; only from paused', async () => {
+  fresh(); setup({ agents: [H] }, { ...LINK, state: 'paused' });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Resume');
+  assert.strictEqual(await tool.run({ action: 'resume', link: LINK.id }, ctxWith('Leave as is').ctx), 'The owner did not confirm, so nothing changed.');
+  assert.strictEqual(shares.getLink(LINK.id).state, 'paused');
+  const out = await tool.run({ action: 'resume', link: LINK.id }, ctx);
+  assert.strictEqual(asked[0].question, 'Resume "Lake house"?'); assert.strictEqual(asked[0].yesLabel, 'Resume'); assert.strictEqual(asked[0].stepUp, false);
+  assert.deepStrictEqual(asked[0].details.map((d) => d.label), ['Link', 'Shares', 'Will not get', 'Note']);
+  assert.match(out, /^Resumed/);
+  assert.strictEqual(shares.getLink(LINK.id).state, 'active');
+  assert.strictEqual(await tool.run({ action: 'resume', link: LINK.id }, ctx), 'Only a paused link can be resumed.');
+  // state changed while the card was open
+  shares.saveLink({ ...LINK, state: 'paused' });
+  const { ctx: c2 } = ctxWith(() => { shares.saveLink({ ...LINK, state: 'flagged' }); return 'Resume'; });
+  assert.strictEqual(await tool.run({ action: 'resume', link: LINK.id }, c2), 'Nothing changed: the link is no longer paused.');
+});
+test('remove: card, decline, yes removes (real removeLink)', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Remove link');
+  assert.strictEqual(await tool.run({ action: 'remove', link: LINK.id }, ctxWith('Leave as is').ctx), 'The owner did not confirm, so nothing changed.');
+  assert.strictEqual(shares.getLink(LINK.id).state, 'active');
+  assert.strictEqual(await tool.run({ action: 'remove', link: LINK.id, reason: 'The trip is over.' }, ctxWith('Remove link', { stillOffered: () => false }).ctx), 'Nothing changed: this turn can no longer change shares.');
+  const out = await tool.run({ action: 'remove', link: LINK.id, reason: 'The trip is over.' }, ctx);
+  assert.strictEqual(asked[0].question, 'Remove the link "Lake house"?'); assert.strictEqual(asked[0].yesLabel, 'Remove link');
+  assert.deepStrictEqual(asked[0].details.map((d) => d.label), ['Link', 'What removal does', 'Asked by']);
+  assert.strictEqual(asked[0].details[2].value, '"The trip is over." (the lead\'s own words)');
+  assert.strictEqual(out, 'Removed: Lake house.');
+  assert.strictEqual(shares.getLink(LINK.id).state, 'removed');
+  assert.strictEqual(logLines().at(-1).action, 'remove');
+});
+test('remove: failed clean-up steps are mentioned (stub removeLink)', async () => {
+  fresh(); setup({ agents: [H] });
+  const stub = { ...shares, removeLink: async () => ({ removed: true, failed: ['x'] }) };
+  const { tool } = makeTool({ shares: stub });
+  assert.strictEqual(await tool.run({ action: 'remove', link: LINK.id }, ctxWith('Remove link').ctx), 'Removed: Lake house. Some clean-up steps will run again at the next start.');
+});
+
+// ---- log --------------------------------------------------------------------------------------------------------
+
+test('log: a failed write does not undo the change but is said', async () => {
+  fresh(); setup({});
+  fs.mkdirSync(path.join(dir, 'share-changes.jsonl'));   // a folder where the file should be
+  const { tool } = makeTool();
+  const out = await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctxWith('Share').ctx);
+  assert.ok(out.includes('(the change log could not be written)'), out);
+  assert.strictEqual(storedShare().agents.length, 1);
+});
+test('log: setLogDirForTests moves the log; notify errors are swallowed; unknown action', async () => {
+  fresh(); setup({});
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'net-share-log-'));
+  st.setLogDirForTests(other);
+  const tool = createShareTool({ now: () => now, notify: () => { throw new Error('boom'); }, agentLabel: label });
+  const out = await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctxWith('Share').ctx);
+  assert.match(out, /^Applied: /);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(other, 'share-changes.jsonl'), 'utf8').trim()).action, 'propose');
+  assert.match(await tool.run({ action: 'dance' }, ctxWith('x').ctx), /Unknown action/);
+  st.setLogDirForTests(null);
+});
+test('TOOL: name, required action, enum', () => {
+  assert.strictEqual(st.TOOL.name, 'net_share');
+  assert.deepStrictEqual(st.TOOL.parameters.required, ['action']);
+  assert.deepStrictEqual(st.TOOL.parameters.properties.action.enum, ['list', 'propose', 'narrow', 'pause', 'resume', 'remove']);
+  assert.strictEqual(shares.netDir(), dir);
+});

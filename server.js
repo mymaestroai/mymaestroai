@@ -2072,6 +2072,9 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/ask_response' && req.method === 'POST') {
       if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
       const body = JSON.parse(await readBody(req));
+      // a card that needs the password (and two-factor code) for its yes button (net_share): checked here, body.stepUp never goes further
+      const gate = require('./lib/sdk-chat').askStepUpGate(body, (b) => accountStepUp(req.hubUser, b, req.socket && req.socket.remoteAddress));
+      if (!gate.ok) return jsonResponse(res, 403, { success: false, error: gate.error, stepUp: true });
       // personKey: the account answering (as lib/sdk-chat records the person of a turn), for cards only one person may answer
       const personKey = !hubAuth.hasUsers() ? 'owner' : (req.hubUser && req.hubIdentKind === 'user' && !req.hubPendingTotp && req.hubUser.id != null ? String(req.hubUser.id).slice(0, 64) : null);
       const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser), personKey });   // a link account was refused above
@@ -3560,6 +3563,26 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/update-check' && req.method === 'GET') {
       try { return jsonResponse(res, 200, await require('./lib/update-check').getUpdateCheck().status(req.hubUser)); }
       catch (e) { return jsonResponse(res, 500, { error: e.message }); }
+    }
+
+    // ── Sharing changes made by the lead (lib/net/share-tool): admin only (classifyRoute: an /api path not listed is admin-only), net on ──
+    if ((pathname === '/api/net/share-changes' && req.method === 'GET') || (pathname === '/api/net/share-changes/undo' && req.method === 'POST')) {
+      if (!access.isAdmin(req.hubUser) || req.hubPendingTotp || req.hubService || req.hubToken) return jsonResponse(res, 403, { error: 'admin_only' });
+      if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+      try {
+        if (req.method === 'GET') {   // the last 50 lines of <net folder>/share-changes.jsonl, newest last
+          const file = require('path').join(require('./lib/net/shares').netDir(), 'share-changes.jsonl');
+          let lines = [];
+          try { lines = require('fs').readFileSync(file, 'utf8').split('\n').filter(Boolean); } catch { lines = []; }
+          const entries = [];
+          for (const l of lines.slice(-50)) { try { entries.push(JSON.parse(l)); } catch { /* a damaged line is skipped */ } }
+          return jsonResponse(res, 200, { entries });
+        }
+        const tool = require('./lib/net/share-tool').createShareTool({});
+        const b = JSON.parse((await readBody(req)) || '{}');
+        const r = await tool.undo(String(b && b.id || ''), { person: String(req.hubUser.id) });
+        return r && r.ok ? jsonResponse(res, 200, { ok: true, text: r.text }) : jsonResponse(res, 409, { error: (r && r.text) || 'could not undo' });
+      } catch (e) { return jsonResponse(res, 500, { error: e.message }); }
     }
 
     // ── Backups (lib/backup): admin only. Restoring, undoing and downloading ask for the password and two-factor code
