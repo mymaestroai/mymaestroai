@@ -19319,7 +19319,7 @@ function subsClaudeAccount(sh) {
   const body = sh && sh.querySelector('.subs-body');
   if (!body || typeof ClaudeAccount === 'undefined') return;
   let host = sh.querySelector('.subs-claude-account');
-  if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; body.parentNode.insertBefore(host, body); }
+  if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; host.style.padding = '12px 14px 4px'; body.parentNode.insertBefore(host, body); }
   ClaudeAccount.mount(host, { doc: document });
 }
 function paintSubsSheet(msg) {
