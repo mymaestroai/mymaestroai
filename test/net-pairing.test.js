@@ -576,3 +576,10 @@ test('names: opening a window or redeeming an invite with a hidden character in 
   assert.strictEqual(D.pairing.status().state, 'idle');
   await endAll(L, D);
 });
+
+test('names: the owner-name check gives the same answer every time (no regex state between calls)', () => {
+  for (let i = 0; i < 6; i++) {
+    assert.throws(() => cleanName('abcdefgh\u202e'), (e) => e.code === 'bad_name', `call ${i}`);
+    assert.throws(() => cleanName('\u202eMom'), (e) => e.code === 'bad_name', `call ${i}`);
+  }
+});

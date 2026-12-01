@@ -352,26 +352,26 @@ const P = '../lib/net/pairing';
     assert.equal(fp.spkiFingerprint(fp.pemToSpkiDer(CERT_PEM)).length, 32);
   });
 
-  test('fingerprint: linkFingerprint is SHA-256(label || listener || dialer), order-sensitive', () => {
+  test('fingerprint: linkFingerprint is SHA-256(label || listener || dialer || exporter), order-sensitive, one per session', () => {
     const a = fp.spkiFingerprint(SPKI);
     const other = Buffer.from(SPKI);
     other[other.length - 1] ^= 1;
     const b = fp.spkiFingerprint(other);
-    const lf = fp.linkFingerprint(a, b);
+    const x1 = crypto.randomBytes(32);
+    const x2 = crypto.randomBytes(32);
+    const lf = fp.linkFingerprint(a, b, x1);
     assert.ok(Buffer.isBuffer(lf));
     assert.equal(lf.length, 32);
     assert.equal(fp.LINK_FP_LABEL, 'mymaestronet-link-fp-v1');
-    const ref = crypto.createHash('sha256').update(Buffer.concat([Buffer.from('mymaestronet-link-fp-v1', 'ascii'), a, b])).digest();
+    const ref = crypto.createHash('sha256').update(Buffer.concat([Buffer.from('mymaestronet-link-fp-v1', 'ascii'), a, b, x1])).digest();
     assert.equal(lf.toString('hex'), ref.toString('hex'));
-    assert.notEqual(lf.toString('hex'), fp.linkFingerprint(b, a).toString('hex'), 'listener first');
-    assert.notEqual(lf.toString('hex'), fp.linkFingerprint(a, a).toString('hex'), 'a different dialer key');
-    assert.notEqual(lf.toString('hex'), fp.linkFingerprint(b, b).toString('hex'), 'a different listener key');
-    assert.equal(fp.linkFingerprint(Uint8Array.from(a), Uint8Array.from(b)).toString('hex'), lf.toString('hex'));
-    assert.notEqual(fp.displayFingerprint(lf), fp.displayFingerprint(fp.linkFingerprint(b, a)));
-    assert.throws(() => fp.linkFingerprint(a.subarray(0, 31), b), TypeError);
-    assert.throws(() => fp.linkFingerprint(a, Buffer.alloc(33)), TypeError);
-    assert.throws(() => fp.linkFingerprint('x', b), TypeError);
-    assert.throws(() => fp.linkFingerprint(a), TypeError);
+    assert.notEqual(lf.toString('hex'), fp.linkFingerprint(b, a, x1).toString('hex'), 'listener first');
+    assert.notEqual(lf.toString('hex'), fp.linkFingerprint(a, a, x1).toString('hex'), 'a different dialer key');
+    assert.notEqual(lf.toString('hex'), fp.linkFingerprint(b, b, x1).toString('hex'), 'a different listener key');
+    assert.notEqual(lf.toString('hex'), fp.linkFingerprint(a, b, x2).toString('hex'), 'the same keys in another session (a reconnect) show another value');
+    assert.equal(fp.linkFingerprint(Uint8Array.from(a), Uint8Array.from(b), Uint8Array.from(x1)).toString('hex'), lf.toString('hex'));
+    assert.throws(() => fp.linkFingerprint(a, b), TypeError, 'the exporter is required');
+    assert.throws(() => fp.linkFingerprint(a, b, Buffer.alloc(16)), TypeError);
   });
 
   const CERT_PEM = `-----BEGIN CERTIFICATE-----
@@ -705,11 +705,12 @@ MlsPlE3Z06OH
       assert.equal(run(d, l).dialerError, 'confirm_failed', key);
     }
     // what each owner compares: the link fingerprint over the keys that end saw
-    const seenByDialer = fp.linkFingerprint(legA.listenerFp, legA.dialerFp);
-    const seenByListener = fp.linkFingerprint(legB.listenerFp, legB.dialerFp);
+    const seenByDialer = fp.linkFingerprint(legA.listenerFp, legA.dialerFp, legA.exporter);
+    const seenByListener = fp.linkFingerprint(legB.listenerFp, legB.dialerFp, legB.exporter);
     assert.notEqual(fp.displayFingerprint(seenByDialer), fp.displayFingerprint(seenByListener));
-    const same = fp.linkFingerprint(listenerKey, dialerKey);
-    assert.equal(fp.displayFingerprint(same), fp.displayFingerprint(fp.linkFingerprint(listenerKey, dialerKey)));
+    const x = crypto.randomBytes(32);
+    const same = fp.linkFingerprint(listenerKey, dialerKey, x);
+    assert.equal(fp.displayFingerprint(same), fp.displayFingerprint(fp.linkFingerprint(listenerKey, dialerKey, x)));
   });
 
   test('session: without the code a party in the middle cannot pass (wrong secret)', () => {

@@ -377,3 +377,15 @@ test('keys: when no machine id can be had at all (machine none) bindingState is 
   assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: null }).current().machine, 'none');
   assert.strictEqual(keys.bindingState(), 'needs-confirm');
 });
+
+test('identity: a placeholder machine id (uninitialized, all zero, short) does not count: the fallback outside the data folder is used', async () => {
+  const dir = folder();
+  const home = path.join(tmp(), 'cfg', 'machine-id');
+  for (const text of ['uninitialized\n', '00000000000000000000000000000000\n', 'abc\n']) {
+    const f = path.join(tmp(), 'machine-id'); fs.writeFileSync(f, text);
+    const m = createIdentity({ dataDir: dir, machineIdFiles: [f], homeMachineFile: home }).current().machine;
+    assert.strictEqual(m, crypto.createHash('sha256').update(fs.readFileSync(home, 'utf8').trim()).digest('hex'), JSON.stringify(text));
+  }
+  const nohome = path.join(tmp(), 'machine-id'); fs.writeFileSync(nohome, 'uninitialized\n');
+  assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [nohome], homeMachineFile: null }).current().machine, 'none');
+});

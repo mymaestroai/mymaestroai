@@ -539,3 +539,26 @@ test('conn: a second REKEY inside the window closes with rekey_flood; one after 
   assert.strictEqual(B2.conn.closed, false);
   B2.conn.close('x');
 });
+
+test('a slow but reading peer keeps the link through a multi-MiB APP transfer with pings every 200 ms (only control bytes count)', async () => {
+  const { a, b } = await pair();
+  const A = mk(a, idA);
+  const B = mk(b, idB);
+  // B reads slowly: 64 KiB every 20 ms
+  B.conn.stream.pause();
+  const slow = setInterval(() => { let c; let n = 0; while (n < 65536 && (c = B.conn.stream.read()) !== null) n += c.length; }, 20);
+  let received = 0;
+  B.conn.stream.on('data', () => {});
+  const total = 6 * 1024 * 1024;
+  const done = new Promise((resolve) => { const t = setInterval(() => { if (received >= total || A.conn.closed) { clearInterval(t); resolve(); } }, 50); });
+  const origRead = B.conn.stream.read.bind(B.conn.stream);
+  B.conn.stream.read = (...x) => { const c = origRead(...x); if (c) received += c.length; return c; };
+  const pings = setInterval(() => { A.conn.ping(5000); B.conn.ping(5000); }, 200);
+  A.conn.stream.write(crypto.randomBytes(total));
+  await done;
+  clearInterval(pings); clearInterval(slow);
+  assert.strictEqual(A.conn.closed, false, `A closed: ${A.conn.closeReason}`);
+  assert.strictEqual(B.conn.closed, false, `B closed: ${B.conn.closeReason}`);
+  assert.ok(received >= total, `received ${received}`);
+  A.conn.close('done'); B.conn.close('done');
+});

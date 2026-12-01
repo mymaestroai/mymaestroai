@@ -502,7 +502,7 @@ test('7. a third party in the middle that knows the code: A and B are shown diff
   const pc = codeLib.parseCode(inv.code);
   const pendL = await keysM.newPending();   // the key M shows to B
   const pendD = await keysM.newPending();   // the key M shows to A
-  const seen = { spkiA: null, spkiB: null };
+  const seen = { spkiA: null, spkiB: null, exporterA: null, exporterB: null };
   let relayDone;
   const relayFinished = new Promise((r) => { relayDone = r; });
   let relayError = null;
@@ -514,6 +514,7 @@ test('7. a third party in the middle that knows the code: A and B are shown diff
     try {
       const exporterB = sockB.exportKeyingMaterial(32, sessionLib.EXPORTER_LABEL);
       seen.spkiB = spkiOfSock(sockB);
+      seen.exporterB = exporterB;
       const sessL = sessionLib.listenerSide({ listenerFp: pendL.fp, dialerFp: sha256(seen.spkiB), exporter: exporterB, secret: pc.secret });
       const startB = await rb.next();
       info.release();
@@ -523,6 +524,7 @@ test('7. a third party in the middle that knows the code: A and B are shown diff
       sockets.push(sockA);
       const ra = lineReader(sockA);
       seen.spkiA = spkiOfSock(sockA);
+      seen.exporterA = sockA.exportKeyingMaterial(32, sessionLib.EXPORTER_LABEL);
       const sessD = sessionLib.dialerSide({ listenerFp: sha256(seen.spkiA), dialerFp: pendD.fp, exporter: sockA.exportKeyingMaterial(32, sessionLib.EXPORTER_LABEL), secret: pc.secret });
       const first = sessD.start();
       sendLine(sockA, { t: 'pair_start', n: pc.pairingNumber, Ya: first.Ya });
@@ -557,8 +559,8 @@ test('7. a third party in the middle that knows the code: A and B are shown diff
     const sb = await waitFor('B compare', async () => { const s = await B.cmd('pairStatus'); return s.state === 'compare' ? s : null; });
     assert.notStrictEqual(sa.fingerprint, sb.fingerprint, 'the two owners are shown different fingerprints');
     // and exactly the values the design gives: each leg is (listener key, dialer key) of THAT leg
-    assert.strictEqual(sa.fingerprint, fpLib.displayFingerprint(fpLib.linkFingerprint(sha256(seen.spkiA), pendD.fp)));
-    assert.strictEqual(sb.fingerprint, fpLib.displayFingerprint(fpLib.linkFingerprint(pendL.fp, sha256(seen.spkiB))));
+    assert.strictEqual(sa.fingerprint, fpLib.displayFingerprint(fpLib.linkFingerprint(sha256(seen.spkiA), pendD.fp, seen.exporterA)));
+    assert.strictEqual(sb.fingerprint, fpLib.displayFingerprint(fpLib.linkFingerprint(pendL.fp, sha256(seen.spkiB), seen.exporterB)));
     // nothing is linked; both cancel and nothing remains
     await A.cmd('cancel'); await B.cmd('cancel');
     assert.deepStrictEqual((await A.cmd('status')).links, []);
