@@ -607,6 +607,47 @@ test('review: a route that failed once is stored by one recover(), GetTask is as
   assert.deepStrictEqual(journal.callsFor(LINK), []);
 });
 
+test('review: when the route write AND the reply write fail (a full disk), the reply is held in memory; once the disk is back one recover() delivers it once, SendMessage is never resent', async () => {
+  const { journal, call, session, delivered } = setup(tmp(), {
+    SendMessage: () => ({ task: task('COMPLETED') }),
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: 'x', parts: [{ text: 'after the outage' }] }] }),
+  });
+  const realRoute = journal.routeFromCall, realReply = journal.setCallReply;
+  journal.routeFromCall = () => { throw new Error('disk full'); };
+  journal.setCallReply = () => { throw new Error('disk full'); };
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } }), (e) => e.code === 'outcome_unknown');
+  const held = journal.callsFor(LINK);
+  assert.strictEqual(held.length, 1);
+  assert.strictEqual(held[0].meta.reply, undefined, 'nothing reached the disk');
+  await call.recover(true);   // still failing: nothing changes, nothing is lost
+  await settle();
+  assert.strictEqual(journal.getRoute(TID), null);
+  assert.strictEqual(delivered.length, 0);
+  journal.routeFromCall = realRoute; journal.setCallReply = realReply;
+  await call.recover(true);
+  await settle();
+  assert.ok(journal.getRoute(TID), 'the route is stored once the disk is back');
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.text, 'after the outage');
+  assert.strictEqual(session.calls.filter((c) => c.method === 'SendMessage').length, 1, 'never sent again');
+  assert.deepStrictEqual(journal.callsFor(LINK), []);
+});
+
+test('review: a reset settles a held reply as failed once and never converts it afterwards', async () => {
+  const { journal, call, delivered } = setup(tmp(), { SendMessage: () => ({ task: task('COMPLETED') }), GetTask: () => task('COMPLETED') });
+  const realRoute = journal.routeFromCall;
+  journal.routeFromCall = () => { throw new Error('disk full'); };
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } }), (e) => e.code === 'outcome_unknown');
+  journal.routeFromCall = realRoute;
+  await call.onReset();
+  await call.recover(true);
+  await settle();
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.state, 'failed');
+  assert.strictEqual(delivered[0].result.reason, 'resync');
+  assert.strictEqual(journal.getRoute(TID), null, 'never converted after the reset');
+});
+
 test('review: a second request answered with a task id already held is rejected integrity; the first route and the new call record stay', async () => {
   const { journal, call } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING') }) });
   await call.send({ slug: 'bob', text: 'one', caller: 'alice', destination: { agent: 'first' } });
