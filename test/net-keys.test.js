@@ -389,3 +389,10 @@ test('identity: a placeholder machine id (uninitialized, all zero, short) does n
   const nohome = path.join(tmp(), 'machine-id'); fs.writeFileSync(nohome, 'uninitialized\n');
   assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [nohome], homeMachineFile: null }).current().machine, 'none');
 });
+
+test('identity: an upper-case machine id counts and is hashed as written (bindings made before keep their value)', () => {
+  const dir = folder();
+  const f = path.join(tmp(), 'machine-id'); fs.writeFileSync(f, 'ABCDEF0123456789ABCDEF0123456789\n');
+  const m = createIdentity({ dataDir: dir, machineIdFiles: [f], homeMachineFile: null }).current().machine;
+  assert.strictEqual(m, crypto.createHash('sha256').update('ABCDEF0123456789ABCDEF0123456789').digest('hex'));
+});
