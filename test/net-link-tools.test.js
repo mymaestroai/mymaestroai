@@ -445,3 +445,18 @@ test('source: both tool routes register the tools behind offeredFor, and the not
   const mod = fs.readFileSync(path.join(__dirname, '..', 'lib', 'net', 'link-tools.js'), 'utf8');
   assert.doesNotMatch(mod, /require\([^)]*msg\//, 'requires nothing under lib/net/msg');
 });
+
+test('a refusal by the other install\'s limits reads in plain words, never as a code', () => {
+  const line = (reason) => tools.buildMessage({ linkName: 'Peer', slug: 'guide', state: 'failed', reason, text: '' });
+  assert.match(line('budget_rate'), /Reason: the other install has had too many requests over this link in the last minute; try again shortly$/);
+  assert.match(line('budget_concurrent'), /Reason: the other install is already running as many requests over this link as it allows$/);
+  for (const k of ['tokens-per-day', 'cost-per-day', 'gpu-per-day', 'bytes-per-day']) assert.match(line('budget_' + k), /Reason: the daily limit of the other install for this link is used up$/);
+  assert.match(line('budget_install-reserve'), /until its month resets$/);
+  assert.match(line('budget_unpriced'), /Reason: the other install could not check its limits, so it refused$/);
+  assert.match(line('queue_full'), /Reason: the other install has too many requests waiting$/);
+  assert.match(line('run_timeout'), /Reason: it took longer than its time limit$/);
+  for (const r of ['budget_rate', 'budget_concurrent', 'budget_tokens-per-day', 'budget_unpriced', 'budget_refused', 'queue_full', 'queue_expired', 'start_failed', 'too_large']) {
+    assert.doesNotMatch(line(r), /refused \(|budget_/, r);
+  }
+  assert.match(line('some_new_code'), /Reason: refused \(some_new_code\)$/);   // an unknown code still shows, short and labelled
+});
