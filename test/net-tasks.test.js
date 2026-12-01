@@ -43,6 +43,9 @@ function env(over = {}) {
   return { t, s, dataDir, deps };
 }
 const flush = () => new Promise((r) => setImmediate(r));
+// the dispatcher starts a turn without waiting for its admission (one slow turn never holds up other agents): let it settle
+const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
+const tickAndSettle = async (t) => { await t.tick(); await settle(); };
 const startArgs = (over = {}) => ({ agent: 'agent-a', net: { ...NET }, message: 'hello', ...over });
 
 test('off: start refused, no db file, no timer', async () => {
@@ -124,7 +127,7 @@ test('busy + queue: queued with a position, dispatched when free', async () => {
   await t.tick();
   assert.strictEqual(s.calls.length, 0, 'still busy');
   s.busy.delete('agent-a');
-  await t.tick();
+  await tickAndSettle(t);
   assert.strictEqual(s.calls.length, 1);
   assert.strictEqual(s.calls[0].net.taskId, r1.taskId, 'oldest first');
   assert.strictEqual(t.get(r1.taskId, NET).state, 'working');
@@ -134,7 +137,7 @@ test('busy + queue: queued with a position, dispatched when free', async () => {
   await flush();
   assert.strictEqual(s.calls.length, 1, 'next one waits while the agent is busy');
   s.busy.delete('agent-a');
-  await t.tick();
+  await tickAndSettle(t);
   assert.strictEqual(s.calls.length, 2);
   assert.strictEqual(s.calls[1].net.taskId, r2.taskId);
 });
@@ -200,7 +203,7 @@ test('queue ttl is capped at one hour', async () => {
 test('working past runTtl: the timer aborts the turn, failed run_timeout', async () => {
   const { t, s } = env();
   const r = await t.start(startArgs({ runTtlMs: 30000 }));
-  const timer = s.timers.find((h) => h.ms === 30000);
+  const timer = s.timers.find((h) => h.ms === 30000 && !h.dead);   // (the admission timer, also 30 s, is cancelled once admitted)
   assert.ok(timer, 'run deadline timer');
   timer.fn();
   assert.deepStrictEqual(s.aborts, [['agent-a', 'turn-1']]);
@@ -232,7 +235,7 @@ test('restart: working becomes failed callee_restarted, completed stays readable
   assert.strictEqual(b.t.get(queued.taskId, NET).substate, 'queued');
   assert.ok(b.s.timers.some((h) => h.ms === 2000), 'dispatcher restarted for the queued row');
   b.s.busy.clear();
-  await b.t.tick();
+  await tickAndSettle(b.t);
   assert.strictEqual(b.s.calls.length, 1, 'the kept queued task runs');
   assert.strictEqual(b.t.get(queued.taskId, NET).state, 'working');
 });
@@ -301,7 +304,7 @@ test('admitted refusal (busy race): back to queued; with reject it is rejected',
   assert.strictEqual(rj.state, 'rejected');
   assert.strictEqual(rj.reason, 'busy');
   s.admit = null;
-  await t.tick();
+  await tickAndSettle(t);
   assert.strictEqual(t.get(q.taskId, NET).state, 'working');
 });
 
@@ -581,4 +584,310 @@ test('a failed turn is stored as failed', async () => {
   s.turns[0].finish({ ok: false, text: 'oops' });
   await flush();
   assert.strictEqual(t.get(r.taskId, NET).state, 'failed');
+});
+
+// ════════ review round 1 fixes ════════════════════════════════════════════════════════════════════════════════════════
+const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+const liveTimer = (s, ms) => s.timers.find((h) => h.ms === ms && !h.dead);
+
+test('r1 admitted ok without a turn id: failed not_a_net_turn, never working', async () => {
+  const { t, s } = env();
+  s.admit = () => ({ ok: true, status: 200 });
+  const r = await t.start(startArgs());
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'not_a_net_turn');
+  assert.strictEqual(t.get(r.taskId, NET).state, 'failed');
+  assert.strictEqual(liveTimer(s, 15 * 60 * 1000), undefined, 'no run deadline timer for it');
+  s.admit = () => ({ ok: true, status: 200, turnId: null });
+  const r2 = await t.start(startArgs({ agent: 'agent-b' }));
+  assert.strictEqual(r2.reason, 'not_a_net_turn');
+  assert.strictEqual(t.followUp(r.taskId, 'x', NET).error, 'finished');
+});
+
+test('r1 admitted error not_a_net_turn / unavailable: failed with that reason', async () => {
+  const { t, s } = env();
+  s.admit = () => ({ ok: false, status: 500, error: 'not_a_net_turn' });
+  assert.strictEqual((await t.start(startArgs())).reason, 'not_a_net_turn');
+  s.admit = () => ({ ok: false, status: 503, error: 'unavailable' });
+  const r = await t.start(startArgs({ agent: 'agent-b' }));
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'unavailable');
+  assert.strictEqual(t.get(r.taskId, NET).reason, 'unavailable');
+});
+
+test('r1 admission is bounded: never admitted -> failed admission_timeout after ADMIT_MS; a late turn is aborted', async () => {
+  const { t, s } = env();
+  const late = deferred();
+  s.admit = () => late.promise;
+  const p = t.start(startArgs());
+  await settle();
+  const timer = liveTimer(s, 30000);
+  assert.ok(timer, 'the 30 s admission timer is armed');
+  timer.fn();
+  const r = await p;
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'admission_timeout');
+  assert.strictEqual(t.get(r.taskId, NET).reason, 'admission_timeout');
+  assert.deepStrictEqual(s.aborts, [], 'nothing to abort yet');
+  late.resolve({ ok: true, status: 200, turnId: 'late-turn-9' });
+  await settle();
+  assert.deepStrictEqual(s.aborts, [['agent-a', 'late-turn-9']], 'the turn admitted after the timeout is stopped');
+  assert.strictEqual(t.get(r.taskId, NET).state, 'failed', 'and the task stays failed');
+  // a late refusal aborts nothing
+  const { t: t2, s: s2 } = env();
+  const late2 = deferred();
+  s2.admit = () => late2.promise;
+  const p2 = t2.start(startArgs());
+  await settle(); liveTimer(s2, 30000).fn(); await p2;
+  late2.resolve({ ok: false, status: 409 });
+  await settle();
+  assert.deepStrictEqual(s2.aborts, []);
+});
+
+test('r1 an admission that never resolves does not block the dispatcher: another agent dispatches and a past-deadline task expires', async () => {
+  const { t, s } = env();
+  const stuck = deferred();
+  s.admit = (args) => (args.agent === 'agent-a' ? stuck.promise : { ok: true, status: 200, turnId: `turn-${args.agent}` });
+  const pa = t.start(startArgs({ agent: 'agent-a' }));   // stuck in admission
+  await settle();
+  s.busy.add('agent-b'); s.busy.add('agent-c');
+  const b = await t.start(startArgs({ agent: 'agent-b', onBusy: 'queue' }));
+  const c = await t.start(startArgs({ agent: 'agent-c', onBusy: 'queue', queueTtlMs: 5000 }));
+  assert.strictEqual(b.substate, 'queued');
+  assert.strictEqual(c.substate, 'queued');
+  s.clock += 6000;
+  s.busy.delete('agent-b');
+  await Promise.race([t.tick(), new Promise((_, rej) => setTimeout(() => rej(new Error('tick blocked by a pending admission')), 1000))]);
+  await settle();
+  assert.strictEqual(t.get(b.taskId, NET).state, 'working', "another agent's queued task dispatched");
+  assert.strictEqual(t.get(c.taskId, NET).reason, 'queue_expired', 'the past-deadline task expired on this tick');
+  // tidy: let the stuck one time out
+  liveTimer(s, 30000).fn();
+  assert.strictEqual((await pa).reason, 'admission_timeout');
+});
+
+test('r1 requeue after a busy race keeps the deadline fixed at submission: no fresh TTL', async () => {
+  const { t, s } = env();
+  s.admit = () => ({ ok: false, status: 409 });
+  const q = await t.start(startArgs({ onBusy: 'queue', queueTtlMs: 5000 }));
+  assert.strictEqual(q.substate, 'queued');
+  s.clock += 4000;
+  await tickAndSettle(t);                        // dispatched again, loses the race again, requeued
+  assert.strictEqual(s.calls.length, 2);
+  assert.strictEqual(t.get(q.taskId, NET).substate, 'queued');
+  s.clock += 2000;                               // 6 s after submission: past the ORIGINAL 5 s, inside a fresh 5 s
+  await tickAndSettle(t);
+  const g = t.get(q.taskId, NET);
+  assert.strictEqual(g.state, 'failed');
+  assert.strictEqual(g.reason, 'queue_expired');
+  assert.strictEqual(s.calls.length, 2, 'not started a third time');
+});
+
+test('r1 a busy race that ends after the original deadline: failed queue_expired at once, not requeued', async () => {
+  const { t, s } = env();
+  s.admit = () => { s.clock += 6000; return { ok: false, status: 409 }; };
+  const r = await t.start(startArgs({ onBusy: 'queue', queueTtlMs: 5000 }));
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'queue_expired');
+});
+
+test('r1 requeue respects the caps: queueMax 0 -> failed queue_full', async () => {
+  const { t, s } = env();
+  s.limits = { queueMax: 0 };
+  s.admit = () => ({ ok: false, status: 409 });
+  const r = await t.start(startArgs({ onBusy: 'queue' }));
+  assert.strictEqual(r.state, 'failed');
+  assert.strictEqual(r.reason, 'queue_full');
+  // the per-link cap: fill the queue behind a busy agent, then lose a race on a free one
+  const e = env();
+  e.s.busy.add('agent-b');
+  for (let i = 0; i < 5; i++) await e.t.start(startArgs({ agent: 'agent-b', onBusy: 'queue' }));
+  e.s.admit = () => ({ ok: false, status: 409 });
+  const x = await e.t.start(startArgs({ agent: 'agent-a', onBusy: 'queue' }));
+  assert.strictEqual(x.reason, 'queue_full');
+});
+
+test('r1 a link id or caller label over 80 characters or with control characters is bad_request, never cut', async () => {
+  const bad = [
+    { linkId: 'l'.repeat(81) }, { caller: 'c'.repeat(81) }, { caller: 'sam\nalex' }, { caller: 'sam\u0000' }, { linkId: 'link\u001f1' },
+    { caller: 'sam\u007f' }, { caller: '' }, { linkId: '' }, { caller: 42 },
+  ];
+  for (const over of bad) {
+    const { t, s, dataDir } = env();
+    const r = await t.start(startArgs({ net: { ...NET, ...over } }));
+    assert.strictEqual(r.state, 'rejected', JSON.stringify(over));
+    assert.strictEqual(r.reason, 'bad_request', JSON.stringify(over));
+    assert.strictEqual(s.calls.length, 0);
+    assert.strictEqual(fs.existsSync(path.join(dataDir, 'net', 'tasks.db')), false);
+  }
+  // exactly 80 is fine, and kept whole
+  const { t, s } = env();
+  const L80 = 'l'.repeat(80); const C80 = 'c'.repeat(80);
+  const r = await t.start(startArgs({ net: { ...NET, linkId: L80, caller: C80 } }));
+  assert.strictEqual(r.state, 'working');
+  assert.strictEqual(s.calls[0].net.linkId, L80);
+  assert.strictEqual(s.calls[0].net.caller, C80);
+});
+
+test('r1 a caller whose label is the 80-character prefix of another cannot read, follow up or cancel that task', async () => {
+  const { t, s } = env();
+  const P = 'p'.repeat(80);
+  const owner = { ...NET, caller: P };
+  const r = await t.start(startArgs({ net: owner }));
+  assert.strictEqual(r.state, 'working');
+  const longer = { ...NET, caller: P + 'xyz' };
+  assert.strictEqual(t.get(r.taskId, longer), null);
+  assert.ok(t.followUp(r.taskId, 'more', longer).error);
+  assert.ok(t.cancel(r.taskId, longer).error);
+  // and the long label cannot even start a task of its own that would be cut to the prefix
+  assert.strictEqual((await t.start(startArgs({ agent: 'agent-b', net: longer }))).reason, 'bad_request');
+  // the same for a link id
+  const ownerL = { ...NET, linkId: 'k'.repeat(80) };
+  const r2 = await t.start(startArgs({ agent: 'agent-b', net: ownerL }));
+  assert.strictEqual(r2.state, 'working');
+  assert.strictEqual(t.get(r2.taskId, { ...ownerL, linkId: 'k'.repeat(90) }), null);
+  assert.deepStrictEqual(s.follow, []);
+  assert.deepStrictEqual(s.aborts, []);
+  assert.strictEqual(t.get(r.taskId, owner).state, 'working');
+  assert.strictEqual(t.cancel(r.taskId, owner).state, 'canceled');
+});
+
+test('r1 attachments: any non-empty attachments are rejected attachments_unsupported; [] and undefined are accepted', async () => {
+  for (const att of [[{ name: 'a.txt', data: 'x' }], ['x'], [null], 'file', {}, { length: 1 }, 5, null]) {
+    const { t, s, dataDir } = env();
+    const r = await t.start(startArgs({ attachments: att }));
+    assert.strictEqual(r.state, 'rejected', JSON.stringify(att));
+    assert.strictEqual(r.reason, 'attachments_unsupported', JSON.stringify(att));
+    assert.strictEqual(s.calls.length, 0);
+    assert.strictEqual(fs.existsSync(path.join(dataDir, 'net', 'tasks.db')), false);
+  }
+  const { t } = env();
+  assert.strictEqual((await t.start(startArgs({ attachments: [] }))).state, 'working');
+  assert.strictEqual((await t.start(startArgs({ agent: 'agent-b', attachments: undefined }))).state, 'working');
+});
+
+test('r1 a message over 64 KiB is rejected too_large; exactly 64 KiB is accepted', async () => {
+  const { t, s, dataDir } = env();
+  const r = await t.start(startArgs({ message: 'm'.repeat(64 * 1024 + 1) }));
+  assert.strictEqual(r.state, 'rejected');
+  assert.strictEqual(r.reason, 'too_large');
+  assert.strictEqual(s.calls.length, 0);
+  assert.strictEqual(fs.existsSync(path.join(dataDir, 'net', 'tasks.db')), false);
+  const ok = await t.start(startArgs({ message: 'm'.repeat(64 * 1024) }));
+  assert.strictEqual(ok.state, 'working');
+  assert.strictEqual(s.calls[0].message.length, 64 * 1024);
+});
+
+test('r1 delta gating: a late delta after cancel, run timeout or stopLink is not emitted', async () => {
+  const { t, s } = env();
+  const got = [];
+  t.on('delta', (e) => got.push(e));
+  const a = await t.start(startArgs({ agent: 'agent-a', runTtlMs: 30000 }));
+  s.turns[0].delta('live');
+  assert.deepStrictEqual(got.map((e) => e.text), ['live'], 'control: a delta while working is emitted');
+  t.cancel(a.taskId, NET);
+  s.turns[0].delta('after-cancel');
+  const b = await t.start(startArgs({ agent: 'agent-b', runTtlMs: 30000 }));
+  liveTimer(s, 30000).fn();
+  s.turns[1].delta('after-timeout');
+  const c = await t.start(startArgs({ agent: 'agent-c' }));
+  t.stopLink('link-1');
+  s.turns[2].delta('after-stop');
+  await flush();
+  assert.deepStrictEqual(got.map((e) => e.text), ['live']);
+  assert.strictEqual(t.get(a.taskId, NET).state, 'canceled');
+  assert.strictEqual(t.get(b.taskId, NET).reason, 'run_timeout');
+  assert.strictEqual(t.get(c.taskId, NET).reason, 'link_stopped');
+});
+
+test('r1 delta gating: a delta while the task\'s turn id is another turn is not emitted', async () => {
+  const { t, s, dataDir } = env();
+  const got = [];
+  t.on('delta', (e) => got.push(e));
+  const r = await t.start(startArgs());
+  const Database = require('better-sqlite3');
+  const db = new Database(path.join(dataDir, 'net', 'tasks.db'));
+  try { db.prepare('UPDATE tasks SET turn_id = ? WHERE task_id = ?').run('some-other-turn', r.taskId); } finally { db.close(); }
+  s.turns[0].delta('from the wrong turn');
+  assert.deepStrictEqual(got, []);
+});
+
+test('r1 live checks: a working task whose link is no longer active fails link_not_active on the tick, and its turn is aborted', async () => {
+  const { t, s } = env();
+  const r = await t.start(startArgs());
+  assert.strictEqual(t.get(r.taskId, NET).state, 'working');
+  await t.tick();
+  assert.strictEqual(t.get(r.taskId, NET).state, 'working', 'control: nothing changed, nothing happens');
+  s.states.set('link-1', 'paused');
+  await t.tick();
+  const g = t.get(r.taskId, NET);
+  assert.strictEqual(g.state, 'failed');
+  assert.strictEqual(g.reason, 'link_not_active');
+  assert.deepStrictEqual(s.aborts, [['agent-a', 'turn-1']]);
+  s.turns[0].finish({ ok: true, text: 'late' });
+  await flush();
+  assert.strictEqual(t.get(r.taskId, NET).state, 'failed');
+});
+
+test('r1 live checks: a working task whose share was removed fails not_shared on the tick and is aborted; another agent keeps working', async () => {
+  const { t, s } = env();
+  const a = await t.start(startArgs({ agent: 'agent-a' }));
+  const b = await t.start(startArgs({ agent: 'agent-b' }));
+  s.unshared.add('agent-a');
+  await t.tick();
+  assert.strictEqual(t.get(a.taskId, NET).reason, 'not_shared');
+  assert.strictEqual(t.get(b.taskId, NET).state, 'working');
+  assert.deepStrictEqual(s.aborts, [['agent-a', 'turn-1']]);
+});
+
+test('r1 live checks: with the network switched off a working task fails off on the tick and is aborted', async () => {
+  const { t, s } = env();
+  const r = await t.start(startArgs());
+  s.on = false;
+  await t.tick();
+  const g = t.get(r.taskId, NET);
+  assert.strictEqual(g.state, 'failed');
+  assert.strictEqual(g.reason, 'off');
+  assert.deepStrictEqual(s.aborts, [['agent-a', 'turn-1']]);
+});
+
+// TODO (product): runNow() (lib/net/tasks.js) sets a task 'working' without calling ensureTicker(), so with no queued task nothing arms the
+// 2 s tick and the live checks above never run for a task that started on a free agent (fixed: runNow arms the ticker).
+test('r1 the live checks run by themselves: a working task alone arms the dispatcher tick', async () => {
+  const { t, s } = env();
+  await t.start(startArgs());
+  assert.ok(liveTimer(s, 2000), 'a 2 s tick is armed while a task is working, so a paused link is noticed without any queued work');
+});
+
+test('r1 get() after the link is paused or the share removed: state and reason, result and usage null; the result event carries null', async () => {
+  for (const how of ['paused', 'unshared']) {
+    const { t, s } = env();
+    const events = [];
+    t.on('result', (e) => events.push(e));
+    const r = await t.start(startArgs());
+    s.turns[0].finish({ ok: true, text: 'SECRET ANSWER', usage: { in: 1 } });
+    await flush();
+    let g = t.get(r.taskId, NET);
+    assert.deepStrictEqual(g.result, { text: 'SECRET ANSWER' }, 'control: readable while allowed');
+    assert.deepStrictEqual(g.usage, { in: 1 });
+    assert.deepStrictEqual(events[0].result, { text: 'SECRET ANSWER' });
+    if (how === 'paused') s.states.set('link-1', 'paused'); else s.unshared.add('agent-a');
+    g = t.get(r.taskId, NET);
+    assert.strictEqual(g.state, 'completed', how);
+    assert.strictEqual(g.result, null, how);
+    assert.strictEqual(g.usage, null, how);
+    assert.ok(!JSON.stringify(g).includes('SECRET'), how);
+  }
+  // the 'result' event of a task that finishes while the link is paused
+  const { t, s } = env();
+  const events = [];
+  t.on('result', (e) => events.push(e));
+  const r = await t.start(startArgs());
+  s.states.set('link-1', 'paused');
+  s.turns[0].finish({ ok: true, text: 'WORDS FOR A PAUSED LINK' });
+  await flush();
+  assert.strictEqual(events.length, 1);
+  assert.strictEqual(events[0].taskId, r.taskId);
+  assert.strictEqual(events[0].state, 'completed');
+  assert.strictEqual(events[0].result, null);
 });

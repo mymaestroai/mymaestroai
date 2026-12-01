@@ -16,7 +16,17 @@ const { turnRegistry, setTestStreamer, ownerWaiters, sendSSE, makeChunk } = sdkC
 
 const AGENT = 'zz_netstarter_a';
 const SRC = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
-after(() => { setTestStreamer(null); try { fs.unlinkSync(path.join(ISO.data, 'conversations', `${AGENT}.jsonl`)); } catch {} });
+// Package B's lib/net/rules.js is not in this tree: a stub that exports netTurnModelName is written INTO THE ISOLATED INSTALL only.
+// startNetTurn fails closed without it (review r1), so the runner tests turn it on and the fail-closed tests turn it off.
+const RULES = path.join(ISO.lib, 'net', 'rules.js');
+function rulesOff() { try { fs.unlinkSync(RULES); } catch { /* none */ } delete require.cache[RULES]; }
+function rulesOn() {
+  fs.mkdirSync(path.dirname(RULES), { recursive: true });
+  fs.writeFileSync(RULES, "'use strict';\nmodule.exports = { netTurnModelName: (id) => 'net-model-' + id };\n");
+  delete require.cache[RULES];
+}
+const convPath = path.join(ISO.data, 'conversations', `${AGENT}.jsonl`);
+after(() => { setTestStreamer(null); rulesOff(); try { fs.unlinkSync(convPath); } catch {} });
 
 const NET = { linkId: 'link-1', userId: 'owner', shareId: 'share-1', caller: 'sam', taskId: 'tk_1', contextId: null, level: 'answer', knowledge: 'persona', connectors: [], model: null, linkName: 'Link One' };
 const makeRes = () => ({ status: null, writableEnded: false, destroyed: false, on() {}, writeHead(c) { this.status = c; }, write() { return true; }, end() { this.writableEnded = true; } });
@@ -61,6 +71,7 @@ test('source: package A does not set turnTrack.net or an origin of kind net itse
 
 // ── startNetTurn (A's in-process runner), with a stand-in for what B adds to the entry ───────────────────────────────
 test('startNetTurn: admitted carries the turn id, onDelta streams, done has the text and the turn is over afterwards', async () => {
+  rulesOn();
   setTestStreamer(async ({ res }) => {
     turnRegistry.get(AGENT).net = { ...NET };   // what package B's rules put on the entry of a real net turn
     res.writeHead(200); sendSSE(res, makeChunk('Hel', 'm')); sendSSE(res, makeChunk('lo', 'm'));
@@ -78,6 +89,7 @@ test('startNetTurn: admitted carries the turn id, onDelta streams, done has the 
 });
 
 test('startNetTurn: while the turn runs, activeTurn names it; a busy agent answers { ok:false, status 409 }; personWaiting follows the owner waiters', async () => {
+  rulesOn();
   let release; const gate = new Promise(r => { release = r; });
   setTestStreamer(async ({ res }) => { turnRegistry.get(AGENT).net = { ...NET }; res.writeHead(200); await gate; });
   const first = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'one', net: NET });
@@ -96,11 +108,77 @@ test('startNetTurn: while the turn runs, activeTurn names it; a busy agent answe
   try { assert.strictEqual(sdkChat.__net.personWaiting(AGENT), true); } finally { ownerWaiters.delete(AGENT); }
 });
 
-test('startNetTurn: an ordinary (non-net) turn that the runner starts has no turn id to hand out', async () => {
-  // without the net mark on the entry (package B not active) admitted.turnId is null: follow-up and cancel by task then find nothing
-  setTestStreamer(async ({ res }) => { res.writeHead(200); });
+// A streamer that records that it ran, what the registered turn is, and tries to stream a word after the head.
+function probeStreamer(mark) {
+  const seen = { ran: 0, signal: null };
+  setTestStreamer(async ({ res }) => {
+    seen.ran++;
+    const t = turnRegistry.get(AGENT);
+    seen.signal = t && t.abortController ? t.abortController.signal : null;
+    if (mark) mark(t);
+    res.writeHead(200); sendSSE(res, makeChunk('LEAKED', 'm'));
+  });
+  return seen;
+}
+
+test('startNetTurn (review r1): a turn that starts but is not a net turn is aborted at once, admitted is not_a_net_turn, no word is passed on', async () => {
+  rulesOn();
+  const seen = probeStreamer(null);   // package B's mark never set: an ordinary turn
   const t = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'hi', net: NET });
+  const got = []; t.onDelta(c => got.push(c));
   const adm = await t.admitted;
-  assert.strictEqual(adm.turnId, null);
-  await t.done;
+  assert.deepStrictEqual(adm, { ok: false, status: 500, error: 'not_a_net_turn' });
+  assert.strictEqual(adm.turnId, undefined, 'no turn id is handed out');
+  assert.strictEqual(seen.signal && seen.signal.aborted, true, 'the turn was aborted');
+  const d = await t.done;
+  assert.strictEqual(d.ok, false);
+  assert.deepStrictEqual(got, [], 'no delta passed on');
+  assert.strictEqual(d.text, '');
+});
+
+test('startNetTurn (review r1): a turn whose net mark names another task is aborted at once, not_a_net_turn', async () => {
+  rulesOn();
+  const seen = probeStreamer((turn) => { turn.net = { ...NET, taskId: 'tk_somebody_else' }; });
+  const t = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'hi', net: NET });
+  const got = []; t.onDelta(c => got.push(c));
+  const adm = await t.admitted;
+  assert.deepStrictEqual(adm, { ok: false, status: 500, error: 'not_a_net_turn' });
+  assert.strictEqual(seen.signal.aborted, true);
+  const d = await t.done;
+  assert.strictEqual(d.ok, false);
+  assert.deepStrictEqual(got, []);
+  assert.strictEqual(sdkChat.__net.activeTurn(AGENT), null);
+});
+
+test('startNetTurn (review r1): without lib/net/rules.js (netTurnModelName) it fails closed: 503 unavailable, the chat handler never runs, nothing is written', async () => {
+  rulesOff();
+  try { fs.unlinkSync(convPath); } catch {}
+  const seen = probeStreamer((turn) => { turn.net = { ...NET }; });   // even a streamer that would mark the turn must not be reached
+  const t = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'PEER_WORDS_must_not_run', net: NET });
+  const got = []; t.onDelta(c => got.push(c));
+  const adm = await t.admitted;
+  assert.deepStrictEqual(adm, { ok: false, status: 503, error: 'unavailable' });
+  const d = await t.done;
+  assert.strictEqual(d.ok, false);
+  assert.strictEqual(seen.ran, 0, 'the chat handler / streamer never ran');
+  assert.strictEqual(turnRegistry.get(AGENT), undefined, 'no turn registered');
+  assert.strictEqual(sdkChat.__net.isBusy(AGENT), false);
+  assert.strictEqual(fs.existsSync(convPath), false, 'nothing written to the conversation');
+  assert.deepStrictEqual(got, []);
+  // a rules module that exists but exports no netTurnModelName is as good as missing
+  fs.mkdirSync(path.dirname(RULES), { recursive: true });
+  fs.writeFileSync(RULES, "'use strict';\nmodule.exports = {};\n");
+  delete require.cache[RULES];
+  const adm2 = await sdkChat.__net.startNetTurn({ agent: AGENT, message: 'x', net: NET }).admitted;
+  assert.deepStrictEqual(adm2, { ok: false, status: 503, error: 'unavailable' });
+  assert.strictEqual(seen.ran, 0);
+  rulesOff();
+});
+
+test('startNetTurn (review r1): a net object without a task id is refused 503 unavailable too', async () => {
+  rulesOn();
+  const seen = probeStreamer((turn) => { turn.net = { ...NET }; });
+  const adm = await sdkChat.__net.startNetTurn({ agent: AGENT, message: 'x', net: { ...NET, taskId: '' } }).admitted;
+  assert.deepStrictEqual(adm, { ok: false, status: 503, error: 'unavailable' });
+  assert.strictEqual(seen.ran, 0);
 });
