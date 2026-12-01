@@ -996,6 +996,11 @@ if (window.MutationObserver && document.body) {
 }
 
 function formatContent(content) {
+  // An answer from a linked Maestro (lib/net/link-tools.js buildMessage, fixed heading) holds text from another install: it is
+  // drawn as plain escaped text, never as markdown, thinking, links or visuals. A look-alike line is only drawn plainer.
+  if (typeof content === 'string' && content.startsWith('[Hub notice] From the linked Maestro ')) {
+    return `<pre class="link-answer" style="white-space:pre-wrap;word-break:break-word;font-family:inherit;margin:0">${content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</pre>`;
+  }
   const { thinking, response } = parseThinking(content);
   const thinkHtml = thinking ? `<div class="thinking">${esc(thinking)}</div>` : '';
   if (!response) return thinkHtml || '<span style="opacity:.5">...</span>';
@@ -4720,6 +4725,7 @@ function autoTidyRun(history, i, { simple = false } = {}) {
     if (x.inProgress) { running = true; continue; }
     // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
     if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
+    if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line after the run
     if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
     if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
     break;
@@ -4750,6 +4756,7 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN, simple
       if (!x) break;
       if (x.inProgress) continue;
       if (x.ask === true || x.interjection) break;
+      if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line, never inside a run
       if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
       if (x.role !== 'user' || hasAsst) break;
       const xi = autoPageInfoOf(x, { simple });

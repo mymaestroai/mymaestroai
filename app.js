@@ -13702,6 +13702,7 @@
         if (x.inProgress) { running = true; continue; }
         // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
         if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
+        if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line after the run
         if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
         if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
         break;
@@ -13732,6 +13733,7 @@
           if (!x) break;
           if (x.inProgress) continue;
           if (x.ask === true || x.interjection) break;
+          if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line, never inside a run
           if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
           if (x.role !== 'user' || hasAsst) break;
           const xi = autoPageInfoOf(x, { simple });
@@ -29565,6 +29567,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     window.formatContentForSheets = formatContent;   // the hand-off Status sheet renders its Markdown like a chat message
     function formatContent(content) {
       if (!content) return '<span style="opacity:0.5">...</span>';
+      // An answer from a linked Maestro (lib/net/link-tools.js buildMessage, fixed heading) holds text from another install: it is
+      // drawn as plain escaped text, never as markdown, thinking, links or visuals. A look-alike line is only drawn plainer.
+      if (typeof content === 'string' && content.startsWith('[Hub notice] From the linked Maestro ')) {
+        return `<pre class="link-answer" style="white-space:pre-wrap;word-break:break-word;font-family:inherit;margin:0">${content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</pre>`;
+      }
 
       // Parse thinking — render inline as collapsible purple block
       const { thinking, response, stillThinking } = parseThinking(content);
