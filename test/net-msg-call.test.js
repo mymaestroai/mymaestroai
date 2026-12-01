@@ -292,11 +292,16 @@ function messengerSetup(on, linkState) {
   return { dir, manager, links, sessions, msg };
 }
 
-test('createMessenger with isOn false creates no journal file and no listener', () => {
+test('case 1: createMessenger with isOn false creates no journal file, no listener, no route and no roster', async () => {
   const { dir, manager, msg } = messengerSetup(false);
   msg.start();
   assert.strictEqual(manager.listenerCount('connection'), 0);
   assert.strictEqual(fs.existsSync(path.join(dir, 'net')), false);
+  await assert.rejects(msg.listRemote(LINK), (e) => e && e.code === 'unavailable');
+  await assert.rejects(msg.send({ linkId: LINK, slug: 'helper', text: 'hi', caller: 'sam', destination: {} }), (e) => e && e.code === 'unavailable');
+  assert.deepStrictEqual(msg.remoteRoster(LINK), []);
+  assert.deepStrictEqual(msg.statusAll(), {});
+  assert.throws(() => msg.activate({ linkId: LINK, kind: 'install', role: 'dialer' }), (e) => e && e.code === 'unavailable');
   msg.stop();
 });
 

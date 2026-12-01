@@ -201,7 +201,7 @@ test('case 50, 60: a shared answer-only agent: one start, live delta, one termin
   assert.strictEqual(A.tasks.startCalls.length, 1);
 });
 
-test('case 20, 21, 58: cut and restore while the request is unanswered: one start, one delivery', async (t) => {
+test('case 20, 21, 58, 74: cut and restore while the request is unanswered: the send ends outcome_unknown and is never sent again; one start, one delivery', async (t) => {
   const ctx = await setup(t, { sharedA: true });
   const { A, B, linkId } = ctx;
   let release;
@@ -226,6 +226,7 @@ test('case 20, 21, 58: cut and restore while the request is unanswered: one star
   await sleep(200);
   assert.strictEqual(A.tasks.startCalls.length, 1, 'the request ran exactly once');
   assert.strictEqual(B.delivered.length, 1, 'the result was delivered exactly once');
+  await assert.rejects(sendP, (e) => e && e.code === 'outcome_unknown', 'a lost reply is unknown to the caller, not retried');
   // The dispatch was still running when the link was cut: its reply goes out on the new session and the answer arrives.
   const r = B.delivered[0].result;
   assert.strictEqual(r.state, 'completed');

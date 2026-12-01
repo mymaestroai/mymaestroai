@@ -528,7 +528,7 @@ test('case 37: saturated lanes and a writer blocked on drain: STOP is asserted a
 });
 
 // ---- cases 74, 75, 76: STOP is independent of window, rate and storage -----------------------------------------
-test('case 74: STOP with a full send window is answered at once and never takes a sequence', async () => {
+test('case 75: STOP with a full send window is answered at once and never takes a sequence', async () => {
   const ft = fakeTimers();
   let stops = 0;
   const r = rawOf({ sessOpts: { setTimer: ft.setTimer, clearTimer: ft.clearTimer, onStop: () => { stops++; } } });
