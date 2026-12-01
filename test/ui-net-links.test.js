@@ -923,3 +923,22 @@ test('the marked row is found in a browser-like collection (an HTMLCollection ha
   const rows = t.host.querySelectorAll('.nl-change');
   assert.ok(rows.length === 1 && rows[0].classList.contains('nl-change-focus'), 'marked without Array methods on the collection');
 });
+
+test('a new step brings its heading into view (nearest); the first paint and a repaint of the same step do not scroll', async () => {
+  const t = setup({ ...listRoute, 'POST /api/net/pair/open': OPEN, 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'open', role: 'listener', expiresAt: NOW + 9 * 60000 } } });
+  const scrolled = [];
+  const make = t.doc.createElement;
+  t.doc.createElement = (tag) => { const e = make(tag); e.scrollIntoView = (o) => { scrolled.push([e.textContent, o && o.block]); }; return e; };
+  await t.mount();
+  assert.deepStrictEqual(scrolled, [], 'opening Settings never jumps to the Links section');
+  await press(t.host, 'Add a link');
+  assert.deepStrictEqual(scrolled, [['What do you want to link?', 'nearest']]);
+  await press(t.host, 'Another Maestro');
+  await press(t.host, 'This Maestro waits for the other side');
+  await press(t.host, 'Show the code');
+  const n = scrolled.length;
+  assert.ok(n >= 3);
+  await t.timers.tick();
+  await t.timers.tick();
+  assert.strictEqual(scrolled.length, n, 'polling repaints the same step without scrolling');
+});
