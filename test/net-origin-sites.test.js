@@ -49,7 +49,9 @@ function countSites() {
   return out;
 }
 
-// lib/sdk-chat.js: 85 at f35a01ca, 89 now. The four added sites are all package A's starter lines (they only record who started the
+// lib/sdk-chat.js: 85 at f35a01ca, 90 now. The fifth added site is netShareOffered (package S): net_share is offered only in a turn a
+// person typed (origin kind 'user' or none), so a net turn (kind 'net') never gets it.
+// lib/sdk-chat.js: 85 at f35a01ca, 89 before package S. The four added sites are all package A's starter lines (they only record who started the
 // turn, never decide anything about a person): `let starter = starterOf({ ctx, personLine, ... })`, `function starterOf({ ctx, personLine, ... })`,
 // `if (personLine) return { kind: 'person', ... }` and `const kind = o && ... o.kind ... : 'user'` inside starterOf. lib/sdk-interject.js has none.
 // With packages B and D and ruling R21: lib/access.js +2 (redactTurnForViewer and redactNetTurn: a net turn shows no caller, task
@@ -57,7 +59,7 @@ function countSites() {
 // lib/push.js +1 (no push notice for a net turn). All three decide in favour of hiding a link's request.
 const PINNED = {
   'app.js': 51, 'lib/access.js': 6, 'lib/behaviour-switch.js': 1, 'lib/chat-history.js': 8, 'lib/hub-events.js': 9,
-  'lib/local-model-tool.js': 3, 'lib/push.js': 2, 'lib/sdk-chat.js': 89, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
+  'lib/local-model-tool.js': 3, 'lib/push.js': 2, 'lib/sdk-chat.js': 90, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
   'lib/transcript.js': 1, 'lib/ui-auto-turns.js': 20, 'lib/ui-chat-view.js': 4, 'lib/voice-person-prefs.js': 1,
   'lib/voice/call.js': 2, 'mobile.js': 54,
 };

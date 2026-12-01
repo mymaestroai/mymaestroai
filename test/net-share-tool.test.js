@@ -107,7 +107,9 @@ test('classify: reasons in plain words', () => {
   assert.deepStrictEqual(classify(BASE, withEntry({ level: 'work' })).why, ['Work level is not offered over a link yet.']);
 });
 test('LIMIT_BOUND is ten times the defaults and frozen; CARD_ONLY switch', () => {
-  for (const k of Object.keys(shares.DEFAULT_LIMITS)) assert.strictEqual(LIMIT_BOUND[k], shares.DEFAULT_LIMITS[k] * 10, k);
+  // every limit the tool can set (the run time, runTtlMs, is a share limit the tool does not set: refused in propose and narrow)
+  for (const k of Object.keys(LIMIT_BOUND)) assert.strictEqual(LIMIT_BOUND[k], shares.DEFAULT_LIMITS[k] * 10, k);
+  assert.deepStrictEqual(Object.keys(shares.DEFAULT_LIMITS).filter((k) => !(k in LIMIT_BOUND)), ['runTtlMs']);
   assert.ok(Object.isFrozen(LIMIT_BOUND));
   assert.strictEqual(st.CARD_ONLY, false);
   for (const c of ['same', 'narrow', 'confirm', 'stepup', 'refused']) assert.strictEqual(finalClass(c), c);
@@ -244,6 +246,9 @@ test('propose: refusals without a card', async () => {
   assert.match(await tool.run({ action: 'propose', link: LINK.id, ownAgentsMax: 99 }, ctx), /ownAgentsMax/);
   assert.match(await tool.run({ action: 'propose', link: LINK.id, level: 'look' }, ctx), /Say which agent/);
   assert.match(await tool.run({ action: 'propose', link: 'nope' }, ctx), /No such link/);
+  // a share limit the card does not show (the run time) cannot ride along unseen, in propose or beside a narrowing
+  assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', limits: { runTtlMs: 7200000 } }, ctx), /limits can set only .*\(not runTtlMs\)/);
+  assert.match(await tool.run({ action: 'narrow', link: LINK.id, linkLimits: { rpm: 1, runTtlMs: 7200000 } }, ctx), /linkLimits can set only .*\(not runTtlMs\)/);
   assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctx), 'Nothing to change.');
   assert.strictEqual(asked.length, 0);
   assert.deepStrictEqual(storedShare().agents.map((e) => [e.agent, e.level]), [['helper', 'answer']]);
