@@ -590,6 +590,9 @@ async function handleHttpRequest(req, res) {
     sj.enterActor(req.hubUser && !req.hubPendingTotp ? { kind: 'person', user: req.hubUser.id } : req.hubToken ? { kind: 'person', user: `token:${req.hubToken.id || req.hubToken.name || ''}` } : { kind: 'hub' });
     sj.bindRequest(req);
   }
+  // A link account (another install or device on the key-authenticated channel) never reaches this port as a person: identify() gives
+  // no user for it. Defense in depth: if one is here anyway, every route but the public ones is refused.
+  if (req.hubUser && access.isLinkUser(req.hubUser) && route.kind !== 'public') return jsonResponse(res, 403, { error: 'link_account' });
   if (ident && ident.kind === 'bad-token' && route.kind !== 'public') return jsonResponse(res, 401, { error: 'unauthorized', detail: ident.reason });
   if (route.kind === 'api') {
     // OpenAI-compatible endpoints (/v1/*): an API token with the openai-api scope, a signed-in admin, or the hub itself.
@@ -1457,7 +1460,8 @@ async function handleHttpRequest(req, res) {
       const id = decodeURIComponent(pathname.slice('/api/approvals/'.length));
       let body = {};
       try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'invalid JSON' }); }
-      const r = getApprovals().resolve(id, body.decision, { remember: ['1h', 'session'].includes(body.remember) ? body.remember : null });
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
+      const r = getApprovals().resolve(id, body.decision, { remember: ['1h', 'session'].includes(body.remember) ? body.remember : null, user: req.hubUser || null });
       return jsonResponse(res, r.ok ? 200 : 404, r);
     }
     if (pathname === '/api/approvals/allowances' && req.method === 'DELETE') {
@@ -2063,10 +2067,11 @@ async function handleHttpRequest(req, res) {
     }
 
     if (pathname === '/api/ask_response' && req.method === 'POST') {
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
       const body = JSON.parse(await readBody(req));
       // personKey: the account answering (as lib/sdk-chat records the person of a turn), for cards only one person may answer
       const personKey = !hubAuth.hasUsers() ? 'owner' : (req.hubUser && req.hubIdentKind === 'user' && !req.hubPendingTotp && req.hubUser.id != null ? String(req.hubUser.id).slice(0, 64) : null);
-      const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser), personKey });
+      const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser), personKey });   // a link account was refused above
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
@@ -2405,7 +2410,8 @@ async function handleHttpRequest(req, res) {
       if (!request_id) {
         return jsonResponse(res, 400, { error: 'Missing request_id' });
       }
-      resolveToolConfirm(request_id, !!approved);
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
+      resolveToolConfirm(request_id, !!approved, { user: req.hubUser || null });
       return jsonResponse(res, 200, { success: true });
     }
 
