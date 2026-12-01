@@ -19476,7 +19476,17 @@ function settingsSheetLoad() {
 }
 let settingsNetChangeNext = '';   // a sharing notice's change id, for the Settings sheet's next load
 // read when the script loads: the start-up routing reads the hash as a route before the Settings door runs
-let netChangeAtLoad = (typeof location !== 'undefined') ? netChangeFromLocation(location.search, location.hash) : '';
+// kept for a minute across one reload (the page reloads once when a new build's service worker takes over, after the address was
+// already tidied): sessionStorage, this tab only, cleared when used
+const NET_CHANGE_KEY = 'mm-net-change';
+function netChangeKept() {
+  try {
+    const j = JSON.parse(sessionStorage.getItem(NET_CHANGE_KEY) || 'null');
+    sessionStorage.removeItem(NET_CHANGE_KEY);
+    return j && /^[0-9a-f]{12}$/.test(String(j.id)) && Number.isFinite(j.at) && Date.now() - j.at >= 0 && Date.now() - j.at < 60000 ? String(j.id) : '';
+  } catch { return ''; }
+}
+let netChangeAtLoad = (typeof location !== 'undefined') ? (netChangeFromLocation(location.search, location.hash) || netChangeKept()) : '';
 // The change id of a sharing notice's address (/mobile?links=1#<12 hex>), or '' (the same rule as lib/ui-net-links.js changeFromLocation).
 function netChangeFromLocation(search, hash) {
   let on = false;
@@ -19493,6 +19503,7 @@ function settingsDoorPhone() {
     netChangeAtLoad = '';   // used once
     if (netChange) {
       try { window.history.replaceState(window.history.state, '', location.pathname); } catch { /* the address stays */ }
+      try { sessionStorage.setItem(NET_CHANGE_KEY, JSON.stringify({ id: netChange, at: Date.now() })); } catch { /* no storage: a reload loses it */ }
       settingsNetChangeNext = netChange;   // taken by the sheet's next load (settingsSheetLoad)
       settingsSheetOpen('OPT-1110');
       return;

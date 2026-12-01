@@ -795,7 +795,18 @@ test('notice link wiring: /links goes to /?links=1; the desktop and the phone fr
   const mob = read('mobile.js');
   assert.match(mob, /settingsNetChangeNext = netChange;[^\n]*\n\s+settingsSheetOpen\('OPT-1110'\);/);
   // caught when the script loads: the start-up routing reads the hash as a route before the Settings door runs
-  assert.match(mob, /let netChangeAtLoad = \(typeof location !== 'undefined'\) \? netChangeFromLocation\(location\.search, location\.hash\) : '';/);
+  assert.match(mob, /let netChangeAtLoad = \(typeof location !== 'undefined'\) \? \(netChangeFromLocation\(location\.search, location\.hash\) \|\| netChangeKept\(\)\) : '';/);
+  // kept for a minute across the one reload a new service worker causes; this tab only; cleared when read
+  assert.match(mob, /sessionStorage\.setItem\(NET_CHANGE_KEY, JSON\.stringify\(\{ id: netChange, at: Date\.now\(\) \}\)\)/);
+  const kept = new Function('sessionStorage', 'Date', mob.slice(mob.indexOf("const NET_CHANGE_KEY"), mob.indexOf('\n}\n', mob.indexOf('function netChangeKept(')) + 2) + '\nreturn netChangeKept;');
+  const store = (v) => { const m = new Map(v === undefined ? [] : [['mm-net-change', v]]); return { getItem: (k) => (m.has(k) ? m.get(k) : null), removeItem: (k) => m.delete(k), m }; };
+  const at = (t) => ({ now: () => t });
+  const s1 = store(JSON.stringify({ id: '0a1b2c3d4e5f', at: 1000 }));
+  assert.strictEqual(kept(s1, at(30000))(), '0a1b2c3d4e5f');
+  assert.strictEqual(s1.m.size, 0, 'cleared when read');
+  assert.strictEqual(kept(store(JSON.stringify({ id: '0a1b2c3d4e5f', at: 1000 })), at(70000))(), '', 'older than a minute: dropped');
+  assert.strictEqual(kept(store(JSON.stringify({ id: 'x"><img', at: 1000 })), at(2000))(), '', 'not 12 hex: dropped');
+  assert.strictEqual(kept(store(), at(2000))(), '');
   assert.match(mob, /const netChange = netChangeFromLocation\(location\.search, location\.hash\) \|\| netChangeAtLoad;/);
   assert.match(mob, /if \(s\.netChange\) s\.frame\.src = s\.frame\.src\.replace\('\?', '\?netchange=' \+ s\.netChange \+ '&'\);/);
   // the phone keeps the same rule as the Links module
