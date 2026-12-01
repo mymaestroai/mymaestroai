@@ -176,9 +176,9 @@ test('stepFor: every pairing state has its words and buttons', () => {
   const c = s({ state: 'compare', fingerprint: 'AAAA' });
   assert.strictEqual(c.text, 'Check that the other screen shows exactly the same letters and numbers.');
   assert.deepStrictEqual(c.buttons, ['match', 'nomatch', 'cancel']);
-  assert.strictEqual(s({ state: 'waiting-peer' }).text, 'Waiting for the other side to confirm.');
-  assert.strictEqual(s({ state: 'linked' }).text, 'Linked. Nothing is shared yet. Ask Maestro to share an agent with this link.');
-  assert.deepStrictEqual(s({ state: 'linked' }).buttons, ['back']);
+  assert.strictEqual(s({ state: 'waiting-peer' }).title, 'Waiting for the other side to confirm');
+  assert.strictEqual(s({ state: 'linked' }).text, 'Nothing is shared yet. To let the other side use one of your agents, ask Maestro to share it.');
+  assert.deepStrictEqual(s({ state: 'linked' }).buttons, ['share', 'back']);
   assert.strictEqual(s({ state: 'failed', error: 'The code is not right.' }).text, 'The code is not right.');
   assert.strictEqual(s({ state: 'failed' }).text, 'The pairing ended.');
   assert.strictEqual(s({ state: 'cancelled' }).text, 'The pairing ended.');
@@ -232,8 +232,8 @@ test('mount: 404 on the list is the off paragraph and nothing else', async () =>
   const ps = all(t.host, 'p');
   assert.strictEqual(ps.length, 1);
   assert.strictEqual(ps[0].textContent, N.OFF_TEXT);
-  for (const w of ['secure way', 'other Maestros', 'robots', 'Nothing is shared until you choose it', 'off', 'To turn it on, ask Maestro: "Turn on MyMaestroNet."']) assert.ok(ps[0].textContent.includes(w), w);
-  assert.strictEqual(all(t.host, 'button').length, 0);
+  for (const w of ['Links (MyMaestroNet)', 'other Maestros', 'robots', 'Nothing is shared until you choose it', 'Links are off now', 'ask Maestro: "Turn on links."']) assert.ok(ps[0].textContent.includes(w), w);
+  assert.deepStrictEqual(all(t.host, 'button').map((b) => b.textContent), ['Ask Maestro to turn on links'], 'one button: it asks Maestro');
   assert.deepStrictEqual(t.calls.map((c) => c.method + ' ' + c.url), ['GET /api/net/links']);
 });
 
@@ -314,11 +314,11 @@ test('add: step 1 asks what to link; step 2 the two choices; open posts {kind, n
   const text = t.host.textContent;
   assert.ok(text.includes('K7QX-92MD') && text.includes('mmnet://192.0.2.20:7443/K7QX92MD'));
   assert.ok(text.includes('About 9 minutes left.'));
-  assert.ok(text.includes('On the other side, open Settings, Links, Add a link, and paste this invite.'));
-  await press(t.host, 'Copy code');
+  assert.ok(text.includes('On the other side, open Settings, Tools and connections, Links, Add a link'));
+  assert.ok(!btnByText(t.host, 'Copy code'), 'one thing to hand over: the invite (the code is only a typed-by-hand fallback)');
   await press(t.host, 'Copy invite');
-  assert.deepStrictEqual(t.copied, ['K7QX-92MD', 'mmnet://192.0.2.20:7443/K7QX92MD']);
-  assert.strictEqual(all(t.host, '.nl-copy').filter((b) => b.textContent.includes('Copied')).length, 2);
+  assert.deepStrictEqual(t.copied, ['mmnet://192.0.2.20:7443/K7QX92MD']);
+  assert.strictEqual(all(t.host, '.nl-copy').filter((b) => b.textContent.includes('Copied')).length, 1);
   assert.ok(btnByText(t.host, 'Cancel'));
   assert.strictEqual(t.timers.pending().length, 1, 'it polls');
   assert.strictEqual(t.timers.pending()[0].ms, 1500);
@@ -392,11 +392,11 @@ test('add: polling shows the fingerprint and the two buttons; They match asks fo
   inputs[0].value = 'right';
   await press(t.host, 'Confirm');
   assert.deepStrictEqual(conf.length && t.calls.filter((c) => c.url === '/api/net/pair/confirm')[1].body, { password: 'right', code: '123456', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' });
-  assert.ok(t.host.textContent.includes('Waiting for the other side to confirm.'));
+  assert.ok(t.host.textContent.includes('Waiting for the other side to confirm'));
   assert.strictEqual(all(t.host, 'input').length, 0);
   pair = { ok: true, state: 'linked', role: 'dialer', linkId: 'ln-9' };
   await t.timers.tick();
-  assert.ok(t.host.textContent.includes('Linked. Nothing is shared yet. Ask Maestro to share an agent with this link.'));
+  assert.ok(t.host.textContent.includes('Nothing is shared yet. To let the other side use one of your agents, ask Maestro to share it.') && btnByText(t.host, 'Ask Maestro to share an agent'));
   assert.strictEqual(t.timers.pending().length, 0, 'polling stopped');
   const before = t.calls.filter((c) => c.url === '/api/net/links').length;
   await press(t.host, 'Back to links');
@@ -584,7 +584,7 @@ test('list: a pairing still going on is offered again (Go back to it / Cancel it
   assert.ok(!t2.host.textContent.includes(N.ONGOING_TEXT), 'nothing going on: nothing offered');
 });
 
-test('link view: a link stopped for safety offers Resume; a copied or restored one offers "This is the live Maestro" with the account check (confirm-live)', async () => {
+test('link view: a link stopped for safety offers Resume; a copied or restored one shows the account check under the red box with one button "Confirm this is the live Maestro" (confirm-live)', async () => {
   const t = setup({
     'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'flagged' })] } },
     'GET /api/net/links/ln-1': detail({ state: 'flagged' }),
@@ -601,11 +601,11 @@ test('link view: a link stopped for safety offers Resume; a copied or restored o
   await t2.mount();
   await all(t2.host, '.nl-row')[0].click(); await flush();
   assert.ok(!btnByText(t2.host, 'Resume'));
-  await press(t2.host, 'This is the live Maestro');
+  assert.ok(!btnByText(t2.host, 'This is the live Maestro'), 'no second bright button: the check is open under the red box');
   assert.ok(t2.host.textContent.includes(N.LIVE_TEXT));
   const inputs = all(t2.host, 'input');
   inputs[0].value = 'pw-1'; inputs[1].value = '123456';
-  await press(t2.host, 'Confirm');
+  await press(t2.host, 'Confirm this is the live Maestro');
   assert.deepStrictEqual(posted, { password: 'pw-1', code: '123456' });
   assert.ok(t2.host.textContent.includes('The password is not right.'));
   assert.strictEqual(all(t2.host, 'input')[0].value, 'pw-1', 'the fields keep what was typed');
@@ -638,4 +638,18 @@ test('an active link whose connection is not known (connected null) never reads 
   await t.mount(); await flush();
   const row = all(t.host, '.nl-row')[0].textContent;
   assert.ok(row.includes('Set up') && !/not connected|connected since|last connected/i.test(row), row);
+});
+
+test('Easel round 1: the account check says nothing is shared; the remove question puts Keep it first; They do not match is not red; each way to link says when to pick it; the Ask buttons ask Maestro', async () => {
+  const asked = [];
+  const t = setup({ ...listRoute, 'GET /api/net/links': { status: 404, body: { error: 'not_found' } } }, { askLead: (x) => { asked.push(x); return true; } });
+  await t.mount();
+  await press(t.host, 'Ask Maestro to turn on links');
+  assert.deepStrictEqual(asked, ['Turn on links.']);
+  const src = read('lib/ui-net-links.js');
+  assert.ok(src.includes("'This links the other side to your Maestro. Nothing is shared until you choose it. First, your Maestro checks it is you.'"));
+  assert.ok(!src.includes('This gives the other side access'));
+  assert.ok(src.indexOf("btn('Keep it'") < src.indexOf("btn('Remove this link'"), 'Keep it comes first');
+  assert.ok(/btn\('They do not match', ''/.test(src), 'a plain outline: red is for stop or delete');
+  assert.ok(src.includes('Start here if nobody has made an invite yet.') && src.includes('Choose this if the other side sent you an invite.'));
 });
