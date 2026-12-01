@@ -204,3 +204,29 @@ test('round 2: the plan try runs the original model on the plan; the key is re-c
   const env = billing.viaKeyEnv({ ANTHROPIC_BASE_URL: 'https://proxy.example', PATH: '/bin' }, 'sk-ant-api03-STANDIN-test-0000');
   assert.ok(!('ANTHROPIC_BASE_URL' in env) && env.PATH === '/bin');
 });
+
+// ---- Maestro: a custom endpoint is refused at the launch step itself (behaviour, on the real function's source)
+test('keyedLaunch: a custom endpoint, the fallback off, or no key -> no key in the launch; otherwise key in and Anthropic pinned', () => {
+  const src = sdkChat.slice(sdkChat.indexOf('function keyedLaunch('), sdkChat.indexOf('async function clientToolsOff('));
+  const make = ({ viaKey = true, custom = false, key = 'sk-ant-api03-STANDIN-test-0000' } = {}) => {
+    const planUsage = { getPlanUsage: () => ({ policy: () => ({ viaKey }) }) };
+    const req = (m) => (m === './settings' ? { getProviderKey: () => key } : m === './billing' ? billing : require(m));
+    // eslint-disable-next-line no-new-func
+    return new Function('planUsage', 'customAnthropicEndpoint', 'require', src + '\nreturn keyedLaunch;')(planUsage, () => custom, req);
+  };
+  const env0 = { PATH: '/bin', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9973', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-STANDIN' };
+  // a stand-in endpoint set: nothing changes, no key
+  let o = { env: { ...env0 } };
+  assert.strictEqual(make({ custom: true })(o, true), '');
+  assert.deepStrictEqual(o.env, env0);
+  // switched off meanwhile, no key saved, or not allowed: nothing either
+  o = { env: { ...env0 } }; assert.strictEqual(make({ viaKey: false })(o, true), ''); assert.deepStrictEqual(o.env, env0);
+  o = { env: { ...env0 } }; assert.strictEqual(make({ key: '' })(o, true), ''); assert.deepStrictEqual(o.env, env0);
+  o = { env: { ...env0 } }; assert.strictEqual(make()(o, false), ''); assert.deepStrictEqual(o.env, env0);
+  // allowed: the key in, the sign-in token out, Anthropic's own endpoint pinned
+  o = { env: { ...env0 } };
+  assert.strictEqual(make()(o, true), 'sk-ant-api03-STANDIN-test-0000');
+  assert.strictEqual(o.env.ANTHROPIC_API_KEY, 'sk-ant-api03-STANDIN-test-0000');
+  assert.strictEqual(o.env.ANTHROPIC_BASE_URL, 'https://api.anthropic.com');
+  assert.ok(!('CLAUDE_CODE_OAUTH_TOKEN' in o.env) && o.env.PATH === '/bin');
+});
