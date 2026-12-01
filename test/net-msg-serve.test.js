@@ -84,7 +84,7 @@ test('a link that is not active answers unavailable everywhere', async () => {
   ]) assert.deepStrictEqual(r, { error: 'unavailable' });
 });
 
-test('SendMessage strict params: extra key, raw part, role AGENT, 4097 bytes, 81-char caller, message.taskId', () => {
+test('SendMessage strict params: extra key, raw part, role AGENT, 4097 bytes, 81-char caller, message.taskId; unknown metadata key stripped', () => {
   const { serve } = make();
   const v = serve.validate.sendMessage;
   assert.strictEqual(v(send()), '');
@@ -96,7 +96,7 @@ test('SendMessage strict params: extra key, raw part, role AGENT, 4097 bytes, 81
   assert.strictEqual(v(send({}, { caller: 'c'.repeat(81) })), 'invalid_params');
   assert.strictEqual(v(send({ taskId: 'abc' })), 'invalid_params');
   assert.strictEqual(v(send({ parts: [{ text: 'a', data: {} }] })), 'invalid_params');
-  assert.strictEqual(v(send({}, { stray: 1 })), 'invalid_params');
+  assert.strictEqual(v(send({}, { stray: 1 })), '', 'an unknown metadata key is stripped, not refused (case 47)');
 });
 
 test('SendMessage: text and data parts become one text; context issued; route stored', async () => {
@@ -204,8 +204,8 @@ test('handler: a throw inside serve -> internal_error; hooks forward', async () 
   const h = rpc.createHandler({ linkId: LINK, kind: 'install', serve, call: { onReady: () => seen.push('call'), onNotification: (r) => seen.push(r.method) } });
   const r = await h.handleUnstored({ id: 1, method: 'x_maestro/agents.list', params: {} }, ctx());
   assert.deepStrictEqual(r, { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'internal_error' } });
-  h.onReady(ctx()); h.onNotification({ method: 'x_maestro/status.patch' }, ctx());
-  assert.deepStrictEqual(seen, ['ready', 'call', 'x_maestro/status.patch']);
+  h.onReady(ctx()); h.onNotification({ method: 'x_maestro/tasks.update' }, ctx());
+  assert.deepStrictEqual(seen, ['ready', 'call', 'x_maestro/tasks.update']);
 });
 
 test('rpc: error codes and every spec method has a table entry', () => {
