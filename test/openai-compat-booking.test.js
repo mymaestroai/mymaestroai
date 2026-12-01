@@ -150,7 +150,7 @@ test('without a ledger nothing is booked and nothing breaks', async () => {
 
 
 test('booked under the provider the call really used: claude-sdk ids are API spend here, plan and local ids keep theirs', async () => {
-  gw.reply = { ok: 1, usage: { prompt_tokens: 1, completion_tokens: 1 } };   // reported usage: no estimate, so no price list is read
+  gw.reply = { ok: 1, usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.001 } };   // a reported cost: no price list is read
   for (const [asked, booked] of [['claude-sdk/claude-opus-5-5', 'anthropic/claude-opus-5-5'], ['codex-cli/gpt-x', 'codex-cli/gpt-x'],
     ['local/a', 'local/a'], ['ollama/q', 'ollama/q'], ['mystery/x', 'anthropic/mystery/x'], ['openrouter/x-ai/m', 'openrouter/x-ai/m']]) {
     rows.length = 0;
@@ -231,7 +231,7 @@ test('usage is read like the agents path: thinking tokens, cache fields, a repor
   assert.strictEqual(rows[0].cacheRead, 40); assert.strictEqual(rows[0].cacheWrite, 5); assert.strictEqual(rows[0].costUsd, 0.0123);
   rows.length = 0;
   gw.reply = { ok: 1, usage: { prompt_tokens: 100, completion_tokens: 10, cache_read_input_tokens: 7 } };
-  const r2 = await post({ model: 'openrouter/x-ai/m', messages: msgs }); await r2.json();
+  const r2 = await post({ model: 'openai/gpt-5', messages: msgs }); await r2.json();   // a priced model: the ledger prices it
   assert.strictEqual(rows[0].outputTokens, 10); assert.strictEqual(rows[0].cacheRead, 7); assert.ok(!('costUsd' in rows[0]));
 });
 
@@ -389,4 +389,17 @@ test('an empty model id after a provider prefix never passes a models list', asy
     assert.strictEqual(r.status, 403, models[0]);
     assert.strictEqual(gw.calls.length, 0);
   }
+});
+
+test('reported tokens on a paid model with no known price and no reported cost are booked at the worst price', async () => {
+  const { WORST_PRICE } = require('../lib/ledger');
+  gw.reply = { ok: 1, usage: { prompt_tokens: 1000, completion_tokens: 500 } };
+  const r = await post({ model: 'openai/unpriced-model-y', messages: msgs });
+  await r.json();
+  assert.strictEqual(rows[0].costSource, 'worst-case');
+  assert.ok(Math.abs(rows[0].costUsd - (1000 * WORST_PRICE[0] + 500 * WORST_PRICE[1]) / 1e6) < 1e-12);
+  rows.length = 0;
+  const k = await post({ model: 'local/a', messages: msgs });   // local: never priced
+  await k.json();
+  assert.strictEqual(rows[0].costUsd, undefined);
 });

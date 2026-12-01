@@ -492,3 +492,39 @@ test('closeLink books every open request of the link at its reservation and free
   assert.strictEqual(b.usage('link-b').open, 1);
   assert.strictEqual(make({ isOn: () => false }).b.closeLink('link-a'), 0);
 });
+
+test('release books nothing for a request that never started and leaves the rate alone; settle with zeros still books the reservation', () => {
+  const { b } = make({ getLimits: () => ({ ...BIG, rpm: 2, tokensPerDay: 1000 }) });
+  const r1 = b.reserve(req({ estTokens: 600, estCost: 0.5, paid: true, estGpuMs: 5, estBytes: 7 }));
+  assert.deepStrictEqual(b.release(r1.handle), { tokens: 0, cost: 0, costSource: 'released' });
+  assert.deepStrictEqual(b.release(r1.handle), { tokens: 0, cost: 0, costSource: 'released' });   // once only
+  assert.deepStrictEqual(b.settle(r1.handle, { inputTokens: 9, outputTokens: 9 }), { tokens: 0, cost: 0, costSource: 'released' });
+  const u = b.usage('link-a');
+  assert.strictEqual(u.tokens, 0); assert.strictEqual(u.cost, 0); assert.strictEqual(u.gpuMs, 0); assert.strictEqual(u.bytes, 0); assert.strictEqual(u.requests, 0);
+  const r2 = b.reserve(req({ estTokens: 600 }));
+  assert.ok(r2.ok);   // a released request is not a request for the rate (rpm 2)
+  assert.deepStrictEqual(b.settle(r2.handle, { inputTokens: 0, outputTokens: 0, costUsd: 0 }), { tokens: 600, cost: 0, costSource: 'estimated' });   // an unpaid reservation: the reserved tokens, no money
+  assert.ok(b.reserve(req({ estTokens: 300 })).ok);
+  assert.strictEqual(b.reserve(req({ estTokens: 1 })).code, 'rate');
+  assert.strictEqual(b.release('nope'), null);
+});
+
+test('zero input tokens are no report of the input side: the reservation is booked', () => {
+  const { b } = make();
+  const r = b.reserve(req({ estTokens: 116000, estCost: 2, paid: true }));
+  assert.deepStrictEqual(b.settle(r.handle, { model: 'openai/gpt-5', inputTokens: 0, outputTokens: 20 }), { tokens: 116000, cost: 2, costSource: 'reserved' });
+});
+
+test('closeLink still closes open requests after links were switched off; with links off and no file it creates nothing', () => {
+  const on = { v: true };
+  const { b, file } = make({ isOn: () => on.v });
+  assert.ok(b.reserve(req({ estTokens: 10 })).ok);
+  on.v = false;
+  assert.strictEqual(b.closeLink('link-a'), 1);
+  on.v = true;
+  assert.strictEqual(b.usage('link-a').open, 0);
+  const off = make({ isOn: () => false });
+  assert.strictEqual(off.b.closeLink('link-a'), 0);
+  assert.strictEqual(fs.existsSync(off.file), false);
+  assert.ok(fs.existsSync(file));
+});
