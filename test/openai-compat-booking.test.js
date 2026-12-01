@@ -60,12 +60,12 @@ test('non-stream call by a token is booked once with its caller, usage and the p
   assert.strictEqual(typeof row.durationMs, 'number');
 });
 
-test('a model that already has a provider prefix is booked as given; no usage -> no token fields', async () => {
+test('a model that already has a provider prefix is booked as given; no usage -> estimated tokens (never nothing)', async () => {
   gw.reply = { ok: 1 };
-  const r = await post({ model: 'local/a', messages: msgs }); await r.json();
+  const r = await post({ model: 'local/a', messages: [{ role: 'user', content: 'x'.repeat(30) }] }); await r.json();
   assert.strictEqual(rows.length, 1);
   assert.strictEqual(rows[0].model, 'local/a');
-  assert.ok(!('inputTokens' in rows[0]) && !('outputTokens' in rows[0]));
+  assert.strictEqual(rows[0].inputTokens, 10); assert.strictEqual(rows[0].outputTokens, 1);
   assert.deepStrictEqual([rows[0].callerKind, rows[0].callerId], ['person', 'u1']);
 });
 
@@ -224,6 +224,78 @@ test('the monthly cap now counts /v1 calls: a booked call shows in the month and
   } finally { compat._setLedgerForTests(fakeLedger); }
 });
 
+test('usage is read like the agents path: thinking tokens, cache fields, a reported cost', async () => {
+  gw.reply = { ok: 1, usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 150, prompt_tokens_details: { cached_tokens: 40 }, cache_creation_input_tokens: 5, cost: 0.0123 } };
+  const r = await post({ model: 'openrouter/x-ai/m', messages: msgs }); await r.json();
+  assert.strictEqual(rows[0].inputTokens, 100); assert.strictEqual(rows[0].outputTokens, 50);
+  assert.strictEqual(rows[0].cacheRead, 40); assert.strictEqual(rows[0].cacheWrite, 5); assert.strictEqual(rows[0].costUsd, 0.0123);
+  rows.length = 0;
+  gw.reply = { ok: 1, usage: { prompt_tokens: 100, completion_tokens: 10, cache_read_input_tokens: 7 } };
+  const r2 = await post({ model: 'openrouter/x-ai/m', messages: msgs }); await r2.json();
+  assert.strictEqual(rows[0].outputTokens, 10); assert.strictEqual(rows[0].cacheRead, 7); assert.ok(!('costUsd' in rows[0]));
+});
+
+test('a non-stream result without usage books tokens estimated from the text (chars / 3, at least 1)', async () => {
+  gw.reply = { id: 'r', choices: [{ message: { role: 'assistant', content: 'y'.repeat(31) } }] };
+  const r = await post({ model: 'openai/gpt-5', messages: [{ role: 'system', content: 'a'.repeat(15) }, { role: 'user', content: 'b'.repeat(15) }] });
+  await r.json();
+  assert.strictEqual(rows[0].inputTokens, 10); assert.strictEqual(rows[0].outputTokens, 11);
+});
+
+test('a paid stream dropped before its usage chunk books estimated tokens and the month rises above 0', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { createLedger } = require('../lib/ledger');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v1-drop-'));
+  const led = createLedger({ file: path.join(dir, 'ledger.db'), stateFile: null, getZone: () => 'UTC', getAgents: () => [] });
+  const seen = [];
+  compat._setLedgerForTests({ record: (r) => { seen.push(r); return led.record(r); } });
+  try {
+    assert.strictEqual(led.monthlySpend().total, 0);
+    let release; const gate = new Promise(r2 => { release = r2; });
+    gw.stream = [{ choices: [{ delta: { content: 'abcdef' } }] }, () => gate, { choices: [{ delta: { content: 'zz' } }] }];
+    const ac = new AbortController();
+    await post({ model: 'openai/gpt-5', stream: true, messages: [{ role: 'user', content: 'q'.repeat(300) }] }, { signal: ac.signal })
+      .then(async (resp) => { await resp.body.getReader().read(); ac.abort(); }).catch(() => {});
+    await settle(); release(); await settle();
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(seen[0].ok, false);
+    assert.strictEqual(seen[0].inputTokens, 100); assert.ok(seen[0].outputTokens >= 2);
+    assert.ok(led.monthlySpend().total > 0, String(led.monthlySpend().total));
+  } finally { compat._setLedgerForTests(fakeLedger); }
+});
+
+test('a client that closes right after finish_reason is booked ok true', async () => {
+  let release; const gate = new Promise(r2 => { release = r2; });
+  gw.stream = [{ choices: [{ delta: { content: 'done' }, finish_reason: 'stop' }] }, () => gate];
+  const ac = new AbortController();
+  await post({ model: 'local/a', stream: true, messages: msgs }, { signal: ac.signal }).then(async (resp) => {
+    const rd = resp.body.getReader(); let txt = '';
+    while (!txt.includes('finish_reason":"stop')) { const { value, done } = await rd.read(); if (done) break; txt += Buffer.from(value).toString(); }
+    ac.abort();
+  }).catch(() => {});
+  await settle(); release(); await settle();
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].ok, true);
+});
+
+test('the models list is checked as asked and as routed: claude-sdk/* does not cover the API key, an unconfigured prefix is refused', async () => {
+  gw.reply = { ok: 1 };
+  const tryModel = async (models, model) => { caller = { kind: 'token', id: 'tb5', models }; gw.calls.length = 0; rows.length = 0; const r = await post({ model, messages: msgs }); await r.json(); return r.status; };
+  assert.strictEqual(await tryModel(['claude-sdk/*'], 'claude-sdk/claude-opus-5-5'), 403);
+  assert.strictEqual(gw.calls.length, 0); assert.strictEqual(rows.length, 0);
+  assert.strictEqual(await tryModel(['mylocal/*'], 'mylocal/x'), 403);
+  assert.strictEqual(await tryModel(['local/*'], 'local/a'), 200);
+  assert.strictEqual(await tryModel(['anthropic/*'], 'claude-sdk/claude-opus-5-5'), 200);
+  assert.strictEqual(await tryModel(['anthropic/claude-sonnet-4-6'], 'claude-sonnet-4-6'), 200);   // a bare id is judged by where it goes
+  assert.strictEqual(await tryModel(['openai/*'], 'claude-sonnet-4-6'), 403);
+  gw.models = ['local/a', 'claude-sdk/claude-opus-5-5', 'mylocal/x', 'openai/gpt-5'];
+  try {
+    caller = { kind: 'token', id: 'tb5', models: ['claude-sdk/*', 'mylocal/*', 'local/*'] };
+    const m = await fetch(`${base}/v1/models`);
+    assert.deepStrictEqual((await m.json()).data.map(x => x.id), ['local/a']);
+  } finally { gw.models = ['local/a', 'local/b', 'openai/gpt-5', 'bare-model']; }
+});
+
 test('booking adds no byte to the answer: the same call with and without a ledger answers the same bytes', async () => {
   const realNow = Date.now;
   Date.now = () => 1767225600000;
@@ -243,4 +315,14 @@ test('booking adds no byte to the answer: the same call with and without a ledge
       assert.strictEqual(rows.length, 1);
     }
   } finally { Date.now = realNow; compat._setLedgerForTests(fakeLedger); }
+});
+
+test('usage that reports only the input side books an estimate for the output, so the call is never booked as less', async () => {
+  gw.stream = [{ choices: [{ delta: { content: 'x'.repeat(90) }, finish_reason: 'stop' }] }, { choices: [], usage: { prompt_tokens: 50 } }];
+  const r = await post({ model: 'openai/gpt-5', messages: msgs, stream: true });
+  await r.text();
+  await settle();
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].inputTokens, 50);
+  assert.strictEqual(rows[0].outputTokens, 30);
 });

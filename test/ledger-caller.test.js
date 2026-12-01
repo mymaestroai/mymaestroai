@@ -111,7 +111,8 @@ test('ledgerCallerOf reads the link from turn.net and the caller from turn.start
   const s = src.indexOf('function ledgerCallerOf(');
   const body = src.slice(s, src.indexOf('\n}\n', s) + 2);
   const turnRegistry = new Map();
-  const ctx = { turnRegistry };
+  const virtuals = new Map([['tw-agent-a-1', { parent: 'agent-a' }], ['tw-tw-2', { parent: 'tw-agent-a-1' }], ['tw-orphan', { parent: 'nobody-here' }], ['tw-loop', { parent: 'tw-loop' }]]);
+  const ctx = { turnRegistry, temporalWorkers: { getVirtual: (n) => virtuals.get(n) } };
   vm.createContext(ctx);
   vm.runInContext(body, ctx);
   const f = ctx.ledgerCallerOf;
@@ -124,4 +125,18 @@ test('ledgerCallerOf reads the link from turn.net and the caller from turn.start
   assert.deepEqual({ ...f('agent-c') }, { link: undefined, callerKind: 'hub', callerId: undefined });
   turnRegistry.set('agent-d', { net: { linkId: 7 } });
   assert.equal(f('agent-d').link, undefined);
+  // A temporary worker's turn counts for its registered root, however deep.
+  assert.deepEqual({ ...f('tw-agent-a-1') }, { link: 'link-a', callerKind: 'net', callerId: 'link-a' });
+  assert.deepEqual({ ...f('tw-tw-2') }, { link: 'link-a', callerKind: 'net', callerId: 'link-a' });
+  assert.deepEqual({ ...f('tw-orphan') }, {});
+  assert.deepEqual({ ...f('tw-loop') }, {});
+});
+
+test('ledger.available() is true for a database that opened and false for a path that is a folder', () => {
+  const { l } = mk();
+  assert.equal(l.available(), true);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lcaller-')); dirs.push(dir);
+  const bad = createLedger({ file: dir, stateFile: null, getCaps: () => ({}), getZone: () => 'UTC', getAgents: () => [], now: () => T0 });
+  const realErr = console.error; console.error = () => {};
+  try { assert.equal(bad.available(), false); } finally { console.error = realErr; }
 });
