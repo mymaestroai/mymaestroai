@@ -49,6 +49,11 @@ gateway.chatCompletionStream = async (messages, options) => {
   const next = script.shift() || say('ok');
   return typeof next === 'function' ? next(options) : next;
 };
+// the non-streaming call too (memory distillation uses it): no test ever reaches a real model server
+gateway.chatCompletion = async (messages, options) => {
+  modelCalls.push({ messages: JSON.parse(JSON.stringify(messages)), system: options && options.system, tools: options && options.tools, model: options && options.model, plain: true });
+  return { choices: [{ message: { content: 'distilled: an earlier day of work' } }] };
+};
 const PORT = 41000 + Math.floor(Math.random() * 18000);
 process.env.PORT = String(PORT);
 
@@ -503,4 +508,65 @@ test('review 9: search is plain text (a hostile pattern is just text) and reads 
   assert.strictEqual(await grep.handler({ text: '(a+)+$' }), '(no matches)');
   assert.ok(Date.now() - t0 < 2000, 'no runaway pattern');
   assert.match(await read.handler({ file_path: path.join(lf, 'big.txt') }), /only the first 262144 bytes are shown/);
+});
+
+// ── follow-up: R2 proven by running the summarisers, and R21 (only admins see a net turn's text) ──
+
+test('R2 functional: a marker in a net conversation never reaches a session note, a distillation, a compression turn, any prompt or any saved file', async () => {
+  const MARK = 'NETSTORE-MARK-7731';
+  shares({ 'lnk1|kim': { level: 'answer', knowledge: 'persona' } });
+  modelCalls.length = 0;
+  script = [say(`Noted: ${MARK}. This answer is long enough to be worth a session note if it were the owner's.`)];
+  await runNet('kim', `Please keep ${MARK} in mind`, NET({ contextId: 'r2f' }));
+  assert.ok(fs.readdirSync(rules.storeDir(ISO.data)).some(f => fs.readFileSync(path.join(rules.storeDir(ISO.data), f), 'utf8').includes(MARK)), 'the marker is in the net store');
+  // a finished day's notes for the agent, so its next own turn distils them
+  memoryDb.getDb().prepare('INSERT INTO session_notes (agent, date, time, category, content) VALUES (?, ?, ?, ?, ?)').run('kim', '2026-01-02', '10:00 EST', 'Chat', 'an earlier day of work '.repeat(20));
+  modelCalls.length = 0;
+  script = [say('distilled: an earlier day of work'), say('An ordinary answer from the agent to its owner, long enough to become a session note.')];
+  await sdkChat.handleChatStream({ agent: 'kim', message: 'an owner turn' }, fakeRes(), { service: true });
+  for (let i = 0; i < 100 && memoryDb.getUndistilledDates('kim').length; i++) await new Promise(r => setTimeout(r, 20));
+  assert.deepStrictEqual(memoryDb.getUndistilledDates('kim'), [], 'the distillation ran');
+  // a real compression run (it posts the agent's compression turn through the hub)
+  script = [say('Brief written.')];
+  await Promise.race([L('compaction').getCompaction().run('kim', 'owner').catch(() => null), new Promise(r => setTimeout(r, 8000))]);
+  assert.ok(modelCalls.length >= 2, 'the owner turn and the summarisers called the model');
+  assert.ok(!JSON.stringify(modelCalls).includes(MARK), 'no prompt of the owner turn, the distillation or the compression carried the marker');
+  // and no file the install keeps, outside the net stores, holds it (the memory database and the transcript archive included)
+  const hits = [];
+  const walk = (d) => { for (const n of fs.readdirSync(d)) { const p = path.join(d, n); const st = fs.lstatSync(p); if (st.isDirectory()) { if (p !== path.join(ISO.data, 'net')) walk(p); } else if (st.isFile() && st.size < 64 * 1024 * 1024 && fs.readFileSync(p).includes(MARK)) hits.push(p); } };
+  walk(ISO.data);
+  assert.deepStrictEqual(hits, []);
+  shares({});
+});
+
+test('R21: a viewer who is not an admin gets no text of a net turn (events live and replayed, the turn snapshot); nothing is pushed', async () => {
+  const access = L('access');
+  const { createHubEvents } = L('hub-events');
+  const ev = createHubEvents({ log: () => {} });
+  const seen = []; ev.onPublish((e) => seen.push(e));
+  const res = fakeRes();
+  const tap = ev.tapTurn(res, { agent: 'kim', origin: { kind: 'net', linkId: 'lnk1' }, message: 'SECRET-REQUEST', turnId: 'kim-t-1' });
+  sdkChat.__turn.sendSSE(res, sdkChat.__turn.makeChunk('SECRET-REPLY', 'net'));
+  tap.finish(true, null);
+  assert.ok(seen.length >= 2 && seen.every(e => e.netTurn === true), 'every event of the turn is stamped');
+  const member = seen.map(e => access.redactTeamTurn(e)).filter(Boolean);
+  assert.deepStrictEqual(member.map(e => e.type), ['turn_start', 'turn_end'], 'a member gets only a bare start and end');
+  assert.ok(!JSON.stringify(member).includes('SECRET'), JSON.stringify(member));
+  assert.strictEqual(member[0].activity, 'answering a request from a link');
+  assert.deepStrictEqual(member[0].origin, { kind: 'net', linkId: 'lnk1' });
+  const snap = access.redactTurnForViewer(ev.turnFor('kim'), () => true);
+  assert.ok(!JSON.stringify(snap).includes('SECRET')); assert.strictEqual(snap.activityLabel, 'answering a request from a link');
+  assert.ok(JSON.stringify(ev.turnFor('kim')).includes('SECRET-REQUEST'), 'an admin still sees it (no redactor for admins)');
+  // an ordinary turn's events are untouched
+  assert.strictEqual(access.redactTeamTurn({ type: 'turn_delta', agent: 'kim', turnId: 'x', text: 'hello' }).text, 'hello');
+  // push: a net turn's end sends nothing, even to someone who asked to be told
+  const { createPush } = L('push');
+  const sent = [];
+  const push = createPush({ dir: fs.mkdtempSync(path.join(ISO.root, 'push-')), questionDelayMs: () => 0, webpush: { generateVAPIDKeys: () => ({ publicKey: 'P', privateKey: 'Q' }) }, sender: async (s, body) => { sent.push(JSON.parse(body)); } });
+  push.subscribe({ endpoint: 'https://push.example.test/a', keys: { p256dh: 'BPk1', auth: 'a1' } }, null, { id: 'u_admin', role: 'admin' });
+  push.onEvent({ type: 'turn_end', agent: 'kim', turnId: 'n1', ok: true, netTurn: true, origin: { kind: 'net' }, reply: 'SECRET-REPLY', notify: [{ id: 'u_admin', role: 'admin' }] });
+  push.onEvent({ type: 'turn_end', agent: 'kim', turnId: 'o1', ok: true, reply: 'ordinary', notify: [{ id: 'u_admin', role: 'admin' }] });
+  await new Promise(r => setTimeout(r, 30));
+  assert.strictEqual(sent.length, 1, 'only the ordinary turn pushed');
+  assert.ok(!JSON.stringify(sent).includes('SECRET'));
 });
