@@ -1587,7 +1587,7 @@ async function handleHttpRequest(req, res) {
       if (!access.isAdminSession(req)) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { ok: false, error: 'invalid JSON' });
       // the account as it is NOW (not as the request began): an enabled admin, never a link account
-      const liveAdmin = () => { const u = req.hubUser && hubAuth.getUser(req.hubUser.id); return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req); };
+      const liveAdmin = () => { const u = req.hubUser && hubAuth.getUser(req.hubUser.id); return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req) && !!req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id); };
       if (!liveAdmin()) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });
       const on = b.on === true;
       if (on) {
