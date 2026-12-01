@@ -502,6 +502,68 @@ test('a new live connection records lastConnectedAt on its link (a number); a fa
   await n.stop();
 });
 
+test('a live connection that closes records lastConnectedAt again (the last moment the link was connected): once per live connection, never for one that never went live, the other side\'s removal, or a link that is gone, removed or ended; a failing write is only logged', async () => {
+  let clock = 1000;
+  const lines = [];
+  const links = fakeLinks([
+    { id: 'lk-closeaaaa', name: 'A', kind: 'install', role: 'listener', state: 'active' },
+    { id: 'lk-closebbbb', name: 'B', kind: 'install', role: 'listener', state: 'active' },
+  ]);
+  const writes = [];
+  const realUpdate = links.update;
+  links.update = (id, p) => { writes.push([id, p.lastConnectedAt]); return realUpdate(id, p); };
+  const n = createNet({ dataDir: freshDir(), getSettings: () => LISTEN, isOn: () => true, links, now: () => clock, log: (m) => lines.push(String(m)) });
+  const M = n.connections;
+  const c1 = { linkId: 'lk-closeaaaa', peerName: '' };
+  M.emit('connection', c1);
+  assert.strictEqual(links.get('lk-closeaaaa').lastConnectedAt, 1000);
+  clock = 5000;
+  M.emit('closed', c1, 'idle');
+  assert.strictEqual(links.get('lk-closeaaaa').lastConnectedAt, 5000, 'the close is the last connected moment');
+  writes.length = 0;
+  clock = 6000;
+  M.emit('closed', c1, 'idle');
+  assert.deepStrictEqual(writes, [], 'once per connection');
+  M.emit('closed', { linkId: 'lk-closeaaaa' }, 'internal');
+  assert.deepStrictEqual(writes, [], 'a connection that never went live writes nothing');
+  // a replaced connection: each live one is stamped once when it closes
+  const r1 = { linkId: 'lk-closeaaaa', peerName: '' }; const r2 = { linkId: 'lk-closeaaaa', peerName: '' };
+  M.emit('connection', r1); M.emit('connection', r2);
+  writes.length = 0;
+  clock = 7000; M.emit('closed', r1, 'replaced');
+  clock = 8000; M.emit('closed', r2, 'idle');
+  assert.deepStrictEqual(writes, [['lk-closeaaaa', 7000], ['lk-closeaaaa', 8000]]);
+  // the other side's removal: no write (that link turns ended-by-peer)
+  const p = { linkId: 'lk-closebbbb', peerName: '' };
+  M.emit('connection', p); writes.length = 0;
+  M.emit('closed', p, 'removed');
+  assert.deepStrictEqual(writes, []);
+  // a link removed here, or ended by the other side, or gone: nothing is written or brought back
+  for (const state of ['removed', 'ended-by-peer']) {
+    const c = { linkId: 'lk-closebbbb', peerName: '' };
+    M.emit('connection', c);
+    realUpdate('lk-closebbbb', { state });
+    writes.length = 0;
+    M.emit('closed', c, 'link_state');
+    assert.deepStrictEqual(writes, [], state);
+    assert.strictEqual(links.get('lk-closebbbb').state, state);
+    realUpdate('lk-closebbbb', { state: 'active' });
+  }
+  const g = { linkId: 'lk-closebbbb', peerName: '' };
+  M.emit('connection', g);
+  links.remove('lk-closebbbb'); writes.length = 0;
+  M.emit('closed', g, 'link_state');
+  assert.deepStrictEqual(writes, []);
+  assert.strictEqual(links.get('lk-closebbbb'), null, 'not brought back');
+  // a throwing write is only logged
+  const t = { linkId: 'lk-closeaaaa', peerName: '' };
+  M.emit('connection', t);
+  links.update = () => { throw new Error('nope'); };
+  assert.doesNotThrow(() => M.emit('closed', t, 'idle'));
+  assert.ok(lines.some((l) => /lastConnectedAt not saved at close/.test(l)));
+  await n.stop();
+});
+
 test('decision 41, the real order: the record turns removed and the change reaches the message layer first, which closes its session (link_state); the peer still reads CLOSE "removed", and the removal step waits for that write before the keys go', async () => {
   // Protects: on the real removal path (shares.removeLink announces the change before the removal steps run) the message layer closes
   // its session, and with it the core connection, with 'link_state'. Breaks if the core does not close with 'removed' first.
