@@ -219,3 +219,76 @@ test('routes: when the session is no longer an admin\'s after the body was read 
   const get = world({ stillAdmin: () => false });
   assert.strictEqual((await get.call('GET', '/api/net/status')).res.code, 200);
 });
+
+// ── a 500 is logged once on the server, never silent; the browser answer is unchanged ──
+const routeLog = require(path.join(__dirname, '..', 'lib', 'net', 'route-log'));
+async function capturing(fn) {
+  const lines = [];
+  const orig = console.error;
+  console.error = (...a) => { lines.push(a.map(String).join(' ')); };
+  try { await fn(); } finally { console.error = orig; }
+  return lines;
+}
+
+test('routes: an internal error answers the same 500 body and writes one [mmnet] line with the path, code and message', async () => {
+  routeLog._reset();
+  const err = Object.assign(new Error('listener not allowed by the rig'), { code: 'EACCES' });
+  const w = world({ pairingError: err });
+  let r;
+  const lines = await capturing(async () => { r = await w.call('POST', '/api/net/pair/open', 'admin', { minutes: 5 }); });
+  assert.strictEqual(r.res.code, 500);
+  assert.deepStrictEqual(r.res.data, { error: 'That did not work.', code: 'EACCES' });
+  assert.strictEqual(lines.length, 1, lines.join('\n'));
+  assert.match(lines[0], /^\[mmnet\] internal error on \/api\/net\/pair\/open:/);
+  assert.match(lines[0], /code=EACCES/);
+  assert.match(lines[0], /listener not allowed by the rig/);
+  assert.match(lines[0], / at /, 'first stack frames are included');
+});
+
+test('routes: a known refusal (a code in STATUS, NO_HUB_KEY, a step-up refusal, 403/404/405/413) logs nothing', async () => {
+  routeLog._reset();
+  const lines = await capturing(async () => {
+    await world({ pairingError: Object.assign(new Error('busy'), { code: 'busy' }) }).call('POST', '/api/net/pair/open', 'admin', {});
+    await world({ pairingError: Object.assign(new Error('no key'), { code: 'NO_HUB_KEY' }) }).call('POST', '/api/net/pair/redeem', 'admin', {});
+    await world().call('POST', '/api/net/pair/confirm', 'admin', { password: 'wrong' });
+    await world().call('POST', '/api/net/pair/open', 'member', {});
+    await world().call('GET', '/api/net/nothing', 'admin');
+    await world().call('GET', '/api/net/pair/open', 'admin');
+    await world().call('POST', '/api/net/pair/open', 'admin', 'x'.repeat(routes.MAX_BODY + 1));
+  });
+  assert.deepStrictEqual(lines, []);
+});
+
+test('routes: the logged line never carries an invite, a pairing code, a long hex or base32 run, nor the request body; it is capped at 600', async () => {
+  routeLog._reset();
+  const secretHex = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const secretB32 = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+  const err = new Error(`could not open mmnet://192.0.2.7:47414/ABCD-EFGH-JKMN for WXYZ-2345-QRST key ${secretHex} seed ${secretB32} ${'x'.repeat(900)}`);
+  const w = world({ pairingError: err });
+  const lines = await capturing(async () => { await w.call('POST', '/api/net/pair/redeem', 'admin', { invite: 'mmnet://198.51.100.3:1/BODY-ONLY-TEXT', name: 'body-name-marker', password: 'pw-marker' }); });
+  assert.strictEqual(lines.length, 1);
+  const l = lines[0];
+  for (const bad of ['192.0.2.7:47414', 'ABCD-EFGH-JKMN', 'WXYZ-2345-QRST', secretHex, secretB32, 'BODY-ONLY-TEXT', 'body-name-marker', 'pw-marker']) assert.ok(!l.includes(bad), `line carries ${bad}: ${l}`);
+  assert.match(l, /mmnet:\/\/\[cut\]/);
+  assert.match(l, /\[code cut\]/);
+  assert.ok(l.length <= routeLog.MAX_LINE, `length ${l.length}`);
+});
+
+test('routes: at most one line per route per 10 s, the next one counts the skipped; another route is not held back', async () => {
+  routeLog._reset();
+  let t = 1000000;
+  const logged = [];
+  const log = (s) => logged.push(s);
+  const e = new Error('loop');
+  assert.strictEqual(routeLog.logInternal('/api/net/pair/open', e, { now: t, log }), true);
+  for (let i = 0; i < 5; i++) assert.strictEqual(routeLog.logInternal('/api/net/pair/open', e, { now: t + 1000 + i, log }), false);
+  assert.strictEqual(routeLog.logInternal('/api/net/pair/redeem', e, { now: t + 2000, log }), true);
+  assert.strictEqual(routeLog.logInternal('/api/net/pair/open', e, { now: t + routeLog.WINDOW_MS, log }), true);
+  assert.strictEqual(logged.length, 3);
+  assert.match(logged[2], /\(5 more on this route in the last 10 s not logged\)/);
+  // through the route itself: two quick failures, one line
+  routeLog._reset();
+  const w = world({ pairingError: new Error('again') });
+  const lines = await capturing(async () => { await w.call('POST', '/api/net/pair/cancel', 'admin', {}); await w.call('POST', '/api/net/pair/cancel', 'admin', {}); });
+  assert.strictEqual(lines.length, 1);
+});
