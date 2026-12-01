@@ -126,7 +126,7 @@ test('desktop: the bar wires change -> voiceDispSetChoice, paints at call start,
   assert.ok(/t\.dataset\.vcb === 'display'\) voiceDispSetChoice\(chatId, t\.value\)/.test(show), 'change handler');
   assert.ok(/insertBefore\(bar, area\);[\s\S]*voiceDispPaintPanel\(chatId\)/.test(show), 'the bar is painted after it is inserted');
   assert.ok(/t\.dataset\.vcb === 'retry'\) voiceCallRetryMicTap\(\)/.test(show), 'the click uses the factored retry');
-  assert.ok(/function voiceCallRetryMicTap\(\) \{[\s\S]*retryMic\(\)[\s\S]*Still no microphone\./.test(app));
+  assert.ok(/function voiceCallRetryMicTap\(\) \{[\s\S]*?'Still no microphone\.'[\s\S]*?retryMic\(\)\)\.then\(\(ok\) => \{ if \(!ok\) again\(\); \}, again\)/.test(app));
   assert.ok(/createCallDisplay\(\{[^]*onRetryMic: voiceCallRetryMicTap[,\s]/.test(app), 'onRetryMic goes to the display');
   assert.ok(/micLost: \(on\) => \{[^]*?voiceDisplayHook\('micLost', !!on\);\s*\},/.test(app), 'ui.micLost tells the display');
 });
@@ -189,7 +189,7 @@ test('phone: #cp-display change is wired to voiceDispSetChoice; the panel is pai
   assert.ok(/\$\('cp-display'\)\?\.addEventListener\('change', \(e\) => voiceDispSetChoice\(e\.target\.value\)\)/.test(mob));
   assert.ok(/voiceCallPanel\(true\); voiceCallPaintState\('starting'\); voiceMicPaint\(\); if \(typeof voiceDispPaintPanel === 'function'\) voiceDispPaintPanel\(\)/.test(mob));
   assert.ok(/\$\('cp-retry-mic'\)\?\.addEventListener\('click', \(\) => \{ const vc = voiceCall;/.test(mob), 'the panel button keeps its own retry (same behaviour as voiceCallRetryMicTap)');
-  assert.ok(/function voiceCallRetryMicTap\(\) \{[\s\S]*retryMic\(\)[\s\S]*Still no microphone\./.test(mob));
+  assert.ok(/function voiceCallRetryMicTap\(\) \{[\s\S]*?'Still no microphone\.'[\s\S]*?retryMic\(\)\)\.then\(\(ok\) => \{ if \(!ok\) again\(\); \}, again\)/.test(mob));
   assert.ok(/createCallDisplay\(\{[^]*onRetryMic: voiceCallRetryMicTap[,\s]/.test(mob), 'onRetryMic goes to the display');
   const ml = between(mob, '      micLost: (on) => {', '      state: (name');
   assert.ok(ml.indexOf('if (voiceCall !== vc) return;') >= 0 && /if \(typeof voiceDisplayHook === 'function'\) voiceDisplayHook\('micLost', !!on\);/.test(ml), 'guarded by the same call check');

@@ -173,6 +173,37 @@ test('voiceReplySentences and voiceJoinOr', () => {
 
 // ---- the controller ----
 
+test('a microphone that will not start: the call shows the plain guidance, asked to stay long (not the browser\'s raw words)', async () => {
+  const denied = Object.assign(new Error('The request is not allowed by the user agent or the platform in the current context.'), { name: 'NotAllowedError' });
+  const h = harness({ vad: { start: async () => { throw denied; }, stop() {}, setPlaybackActive() {} } });
+  const args = []; h.deps.ui.toast = (m, o) => { args.push([m, o]); h.toasts.push(m); };
+  const warn = console.warn; const warned = []; console.warn = (...a) => warned.push(a.join(' '));
+  try { assert.strictEqual(await voiceCreateCall(h.deps).start(), false); } finally { console.warn = warn; }
+  assert.strictEqual(args.length, 1);
+  assert.strictEqual(args[0][0], voiceMicTroubleText(denied));
+  assert.doesNotMatch(args[0][0], /not allowed by the user agent/, 'the raw text is not shown');
+  assert.deepStrictEqual(args[0][1], { long: true }, 'a microphone failure asks for the long toast, whatever its length');
+  assert.ok(warned.some(w => /NotAllowedError: The request is not allowed/.test(w)), 'the error itself goes to the console for support');
+});
+
+test('the microphone lost and tried again: the call keeps the reason (micError) until the microphone is back', async () => {
+  const h = harness();
+  h.vad.reopen = async () => false;
+  const c = voiceCreateCall(h.deps);
+  await c.start();
+  const busy = Object.assign(new Error('Could not start audio source'), { name: 'NotReadableError' });
+  h.vadHandlers.onMicChange({ ok: false, reason: 'frames', error: busy });
+  assert.strictEqual(c.micError(), busy);
+  assert.strictEqual(await c.retryMic(), false);
+  assert.strictEqual(c.micError(), busy, 'still the reason after a retry that failed');
+  const denied = Object.assign(new Error('denied'), { name: 'NotAllowedError' });
+  h.vadHandlers.onMicChange({ ok: false, reason: 'retry', error: denied });
+  assert.strictEqual(c.micError(), denied, 'the latest reason, also while it is already lost');
+  h.vadHandlers.onMicChange({ ok: true, reason: 'retry' });
+  assert.strictEqual(c.micError(), null, 'back: no reason left');
+  await c.hangUp();
+});
+
 test('start: states, server start, heartbeat every 15 s, failures', async () => {
   const h = harness();
   const p = h.call.start();
@@ -188,7 +219,7 @@ test('start: states, server start, heartbeat every 15 s, failures', async () => 
 
   const bad = harness({ vad: { start: async () => { throw new Error('denied'); }, stop() {}, setPlaybackActive() {} } });
   assert.strictEqual(await bad.call.start(), false);
-  assert.ok(/microphone: denied/.test(bad.toasts[0]));
+  assert.strictEqual(bad.toasts[0], voiceMicTroubleText(new Error('denied')), 'the plain guidance of lib/ui-voice.js, as tap to talk, not the browser\'s raw message');
   assert.strictEqual(bad.last(), 'ended');
   const badServer = harness(); badServer.deps.server.start = async () => { throw new Error('no hub'); };
   const c2 = voiceCreateCall(badServer.deps);

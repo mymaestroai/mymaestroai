@@ -447,5 +447,5 @@ test('voiceCallDeps(vc): deps.vad passes setPlaybackActive(on, now) with both ar
 test('round 2: the phone check passes the Mic level to the recorder; a failed Tap to talk says so', () => {
   const mob = read('mobile.js');
   assert.ok(/voiceCarRecord\(\{[^}]*micLevel: voicePrefsNow\(\)\.micLevel/.test(mob), 'Mic level passed');
-  assert.ok(mob.includes("vc.call.retryMic()).then((ok) => { if (!ok && voiceCall === vc) toast('Still no microphone.'); }"), 'failed retry toasts');
+  assert.ok(mob.includes("toast(err ? voiceErr(err) : 'Still no microphone.', 10000); }; Promise.resolve(vc.call.retryMic()).then((ok) => { if (!ok) again(); }, again);"), 'a failed retry toasts, with the reason when it is known');
 });
