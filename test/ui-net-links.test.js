@@ -354,11 +354,12 @@ test('add: the other way, with an invite: redeem posts {invite, name}; an empty 
 test('add: polling shows the fingerprint and the two buttons; They match asks for the account check; a 403 stepUp keeps the fields and shows its error; Confirm posts {password, code}; linked goes back to the list', async () => {
   let pair = { ok: true, state: 'exchanging', role: 'dialer' };
   let confirmStatus = 403;
+  let refusal = 'That password is not right.';
   const t = setup({
     ...listRoute,
     'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging', role: 'dialer' } },
     'GET /api/net/pair': () => ({ status: 200, body: pair }),
-    'POST /api/net/pair/confirm': () => (confirmStatus === 403 ? { status: 403, body: { error: 'The password is not right.', stepUp: true } } : { status: 200, body: { ok: true, state: 'waiting-peer', role: 'dialer', fingerprint: 'K7QX 92MD 4HZT 0ABC 11PQ RSTV WX2Y' } }),
+    'POST /api/net/pair/confirm': () => (confirmStatus === 403 ? { status: 403, body: { error: refusal, stepUp: true } } : { status: 200, body: { ok: true, state: 'waiting-peer', role: 'dialer', fingerprint: 'K7QX 92MD 4HZT 0ABC 11PQ RSTV WX2Y' } }),
   });
   await t.mount();
   await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
@@ -373,26 +374,39 @@ test('add: polling shows the fingerprint and the two buttons; They match asks fo
   assert.ok(btnByText(t.host, 'They match') && btnByText(t.host, 'They do not match') && btnByText(t.host, 'Cancel'));
   assert.strictEqual(all(t.host, 'input').length, 0, 'no password asked before They match');
   await press(t.host, 'They match');
+  // the shared account check (as on the share card): the password only, under the step 'Confirm it is you'
+  assert.strictEqual(all(t.host, 'h5')[0].textContent, 'Confirm it is you');
+  assert.ok(t.host.textContent.includes('This links the other side to your Maestro. Nothing is shared until you choose it.') && t.host.textContent.includes('First, your Maestro checks it is you.'));
+  assert.strictEqual(all(t.host, '.su-check').length, 1);
   const inputs = all(t.host, 'input');
-  assert.strictEqual(inputs.length, 2);
-  assert.strictEqual(inputs[0].getAttribute('type'), 'password');
-  assert.ok(t.host.textContent.includes('Password') && t.host.textContent.includes('Two-factor code (if you use one)'));
-  assert.ok(all(t.host, 'label').some((l) => l.textContent.includes('Two-factor code (if you use one)')));
-  inputs[0].value = 'wrong'; inputs[1].value = '123456';
-  await t.timers.tick();   // a poll with the same status must not wipe the fields
+  assert.strictEqual(inputs.length, 1, 'no two-factor box for an account without it');
+  assert.strictEqual(inputs[0].type, 'password');
+  assert.ok(!t.host.textContent.includes('Two-factor'));
+  inputs[0].value = 'wrong';
+  await t.timers.tick();   // a poll with the same status must not wipe the field
   assert.strictEqual(all(t.host, 'input')[0], inputs[0]);
   assert.strictEqual(inputs[0].value, 'wrong');
   await press(t.host, 'Confirm');
-  const conf = t.calls.filter((c) => c.url === '/api/net/pair/confirm');
-  assert.deepStrictEqual(conf[0].body, { password: 'wrong', code: '123456', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' });
-  assert.ok(t.host.textContent.includes('The password is not right.'));
-  assert.strictEqual(all(t.host, 'input')[0], inputs[0], 'same fields');
-  assert.strictEqual(inputs[0].value, 'wrong'); assert.strictEqual(inputs[1].value, '123456');
+  const conf = () => t.calls.filter((c) => c.url === '/api/net/pair/confirm');
+  assert.deepStrictEqual(conf()[0].body, { password: 'wrong', code: '', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' });
+  const err = all(t.host, '.su-error')[0];
+  assert.strictEqual(err.textContent, 'That password is not right.');
+  const kids = all(t.host, '.su-check')[0].children;
+  assert.strictEqual(kids[Array.prototype.indexOf.call(kids, all(t.host, '.su-field')[0]) + 1], err, 'the sentence sits under the password box');
+  assert.strictEqual(all(t.host, 'input')[0], inputs[0], 'same field');
+  assert.strictEqual(inputs[0].value, '', 'the password is emptied after every send');
   assert.ok(t.host.textContent.includes('K7QX 92MD'), 'the fingerprint stays');
-  confirmStatus = 200;
+  // a refusal about the code adds the code box, with the sentence under it
+  refusal = 'Enter the code from your two-factor app.';
   inputs[0].value = 'right';
   await press(t.host, 'Confirm');
-  assert.deepStrictEqual(conf.length && t.calls.filter((c) => c.url === '/api/net/pair/confirm')[1].body, { password: 'right', code: '123456', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' });
+  const both = all(t.host, 'input');
+  assert.strictEqual(both.length, 2);
+  assert.ok(t.host.textContent.includes('Two-factor code'));
+  confirmStatus = 200;
+  both[0].value = 'right'; both[1].value = ' 123456 ';
+  await press(t.host, 'Confirm');
+  assert.deepStrictEqual(conf()[2].body, { password: 'right', code: '123456', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' });
   assert.ok(t.host.textContent.includes('Waiting for the other side to confirm'));
   assert.strictEqual(all(t.host, 'input').length, 0);
   pair = { ok: true, state: 'linked', role: 'dialer', linkId: 'ln-9' };
@@ -941,4 +955,37 @@ test('a new step brings its heading into view (nearest); the first paint and a r
   await t.timers.tick();
   await t.timers.tick();
   assert.strictEqual(scrolled.length, n, 'polling repaints the same step without scrolling');
+});
+
+test('a reload of the same link (Pause, its Loading paint between) does not scroll; the account check of a pairing brings Confirm into view', async () => {
+  let state = 'active';
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } },
+    'GET /api/net/links/ln-1': () => detail({ state }),
+    'POST /api/net/links/ln-1/pause': () => { state = 'paused'; return { status: 200, body: { ok: true } }; },
+  });
+  const scrolled = [];
+  const make = t.doc.createElement;
+  t.doc.createElement = (tag) => { const e = make(tag); e.scrollIntoView = (o) => { scrolled.push([e.tagName || tag, e.textContent, o && o.block]); }; return e; };
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  const n = scrolled.length;
+  await press(t.host, 'Pause');
+  assert.ok(t.calls.some((c) => c.url === '/api/net/links/ln-1/pause'));
+  assert.strictEqual(scrolled.length, n, 'the same link screen again: no scroll');
+});
+
+test('pairing: They match puts the cursor in the password box and brings Confirm to the middle of the screen', async () => {
+  const t = setup({ ...listRoute, 'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'compare', role: 'dialer', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' } }, 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'compare', role: 'dialer', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' } } });
+  const scrolled = [];
+  const make = t.doc.createElement;
+  t.doc.createElement = (tag) => { const e = make(tag); e.scrollIntoView = (o) => { scrolled.push([e.textContent, o && o.block]); }; return e; };
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
+  all(t.host, 'input')[0].value = 'mmnet://x/AB';
+  await press(t.host, 'Connect');
+  await t.timers.tick();
+  scrolled.length = 0;
+  await press(t.host, 'They match');
+  assert.deepStrictEqual(scrolled[scrolled.length - 1], ['Confirm', 'center']);
 });
