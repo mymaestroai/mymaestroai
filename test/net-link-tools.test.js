@@ -16,11 +16,14 @@ let started;   // notices written: { agent, message, opts }
 let notified;  // phone notices: [agent, linkName]
 let logs;
 let dir;
+// the asking agent's identity per agent name (the stub of lib/agents identity; the real lib/agents is never read)
+const identities = {};
 function setup({ messenger, dataDir } = {}) {
   on = true; started = []; notified = []; logs = [];
+  identities.main = 'box:main-1';   // the default caller ('main') has a valid identity, so existing ask tests send
   dir = dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'link-tools-'));
   tools.unbind();
-  tools.configure({ isOn: () => on, listLinks: () => LINKS.map((l) => ({ ...l })), log: (...a) => logs.push(a.join(' ')), notify: (...a) => notified.push(a), dataDir: dir });
+  tools.configure({ isOn: () => on, listLinks: () => LINKS.map((l) => ({ ...l })), log: (...a) => logs.push(a.join(' ')), notify: (...a) => notified.push(a), identityOf: (a) => identities[a] ?? null, dataDir: dir });
   tools.setNoticeWriter(async (agent, message, opts) => { started.push({ agent, message, opts }); return true; });
   if (messenger !== undefined) tools.bind(messenger);
   return dir;
@@ -88,7 +91,8 @@ test('ask: request id at once, by id or exact name, destination {agent}, caller 
   assert.equal(m.sent[0].linkId, 'l1');
   assert.equal(m.sent[0].destination.agent, 'main');
   assert.match(m.sent[0].destination.ask, /^[0-9a-f]{24}$/, 'each ask carries its own receipt id');
-  assert.deepEqual(Object.keys(m.sent[0].destination).sort(), ['agent', 'ask']);
+  assert.deepEqual(Object.keys(m.sent[0].destination).sort(), ['agent', 'ask', 'id']);
+  assert.equal(m.sent[0].destination.id, 'box:main-1', 'the destination carries the caller identity');
   assert.equal(m.sent[0].contextId, undefined);
   await tools.handle('ask_linked_agent', { link: 'Home Lab', agent: 'bob', text: 'again', onBusy: 'reject' }, H);
   assert.equal(m.sent[1].linkId, 'l1');
@@ -102,11 +106,81 @@ test('ask: contextId is reused for the same link, caller and slug only', async (
   await tools.handle('ask_linked_agent', a, H);
   await tools.handle('ask_linked_agent', { ...a, text: 'two' }, H);
   await tools.handle('ask_linked_agent', { ...a, agent: 'bob' }, H);
+  identities['second'] = 'box:second-1';
   await tools.handle('ask_linked_agent', a, { agentName: 'second' });
   assert.equal(m.sent[0].contextId, undefined);
   assert.equal(m.sent[1].contextId, 'a'.repeat(32));
   assert.equal(m.sent[2].contextId, undefined, 'other slug');
   assert.equal(m.sent[3].contextId, undefined, 'other caller');
+});
+
+test('ask: a re-created agent under the same name never continues the old conversation', async () => {
+  const m = stub({
+    async send(a) { this.sent.push(a); return { requestId: 'r1', taskId: 't1', contextId: 'ctx-1', state: 'submitted' }; },
+  });
+  setup({ messenger: m });
+  const a = { link: 'l1', agent: 'ada', text: 'one' };
+  await tools.handle('ask_linked_agent', a, H);
+  await tools.handle('ask_linked_agent', { ...a, text: 'two' }, H);
+  assert.equal(m.sent[0].contextId, undefined, 'the first ask of the conversation carries none');
+  assert.equal(m.sent[1].contextId, 'ctx-1', 'same link, slug and identity continues the conversation');
+  identities.main = 'box:main-2';
+  await tools.handle('ask_linked_agent', { ...a, text: 'three' }, H);
+  assert.equal(m.sent[2].contextId, undefined, 'an agent re-created under the same name starts a new conversation');
+});
+
+const REFUSED_IDENTITY = 'The asking agent could not be checked right now; nothing was sent.';
+test('ask: the destination carries the caller identity only when identityOf gives a short string', async () => {
+  // no identity: the ask is refused and nothing is sent
+  let m = stub(); setup({ messenger: m });
+  identities['main'] = null;
+  assert.equal(await tools.handle('ask_linked_agent', { link: 'l1', agent: 'ada', text: 'x' }, H), REFUSED_IDENTITY, 'identity null');
+  assert.equal(m.sent.length, 0, 'nothing sent without an identity');
+  // identityOf throwing: same refusal, nothing sent
+  m = stub(); setup({ messenger: m });
+  identities['main'] = 'box:b1';
+  tools.configure({ identityOf: () => { throw new Error('unreadable'); } });
+  assert.equal(await tools.handle('ask_linked_agent', { link: 'l1', agent: 'ada', text: 'y' }, H), REFUSED_IDENTITY, 'identityOf throws');
+  assert.equal(m.sent.length, 0, 'nothing sent when the identity cannot be read');
+  // an identity over 200 characters: refused
+  m = stub(); setup({ messenger: m });
+  identities['main'] = 'box:' + 'x'.repeat(201);
+  assert.equal(await tools.handle('ask_linked_agent', { link: 'l1', agent: 'ada', text: 'z' }, H), REFUSED_IDENTITY, 'over the length limit');
+  assert.equal(m.sent.length, 0);
+  // an identity of another shape: refused
+  m = stub(); setup({ messenger: m });
+  identities['main'] = 'other:abc';
+  assert.equal(await tools.handle('ask_linked_agent', { link: 'l1', agent: 'ada', text: 'w' }, H), REFUSED_IDENTITY, 'other: prefix is not a valid identity');
+  assert.equal(m.sent.length, 0);
+  // a name identity: sent with the id
+  m = stub(); setup({ messenger: m });
+  identities['main'] = 'name:main';
+  const r = await tools.handle('ask_linked_agent', { link: 'l1', agent: 'ada', text: 'v' }, H);
+  assert.match(r, /^Sent to ada/);
+  assert.equal(m.sent[0].destination.id, 'name:main');
+  // a box identity: destination is { agent, ask, id }
+  m = stub(); setup({ messenger: m });
+  identities['main'] = 'box:b1';
+  const s = await tools.handle('ask_linked_agent', { link: 'l1', agent: 'ada', text: 'u' }, H);
+  assert.match(s, /^Sent to ada/);
+  assert.equal(m.sent[0].destination.agent, 'main');
+  assert.match(m.sent[0].destination.ask, /^[0-9a-f]{24}$/, '24 hex ask id');
+  assert.equal(m.sent[0].destination.id, 'box:b1');
+  assert.deepEqual(Object.keys(m.sent[0].destination).sort(), ['agent', 'ask', 'id']);
+});
+
+test('deliver: passes the ask id as the writer taskId and the destination identity', async () => {
+  setup();
+  const ask = 'ab'.repeat(12);   // 24 hex
+  await tools.deliver({ destination: { agent: 'main', id: 'box:b1', ask }, result: { taskId: 'ignored', linkName: 'Home Lab', slug: 'ada', state: 'completed', text: 'ok' } });
+  assert.equal(started.length, 1);
+  assert.deepEqual(started[0].opts, { taskId: `ask:${ask}`, identity: 'box:b1' }, 'identity and ask-keyed taskId');
+  // a destination without an id: the writer gets { taskId } only (no identity key)
+  setup();
+  await tools.deliver({ destination: { agent: 'main', ask: 'cd'.repeat(12) }, result: { taskId: 'ignored', linkName: 'Home Lab', slug: 'ada', state: 'completed', text: 'ok' } });
+  assert.equal(started.length, 1);
+  assert.deepEqual(started[0].opts, { taskId: `ask:${'cd'.repeat(12)}` }, 'no identity key when the destination has no id');
+  assert.ok(!('identity' in started[0].opts));
 });
 
 test('ask: text over 4096 bytes, empty text and a bad slug are refused without send', async () => {

@@ -8,8 +8,16 @@ const path = require('node:path');
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
 
 const ISO = makeIsolatedInstall('linked-tools-wiring-iso-');
-// the agents the writer may write for (an answer for any other name is 'gone': never written into another chat)
-fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(['zz_link_two', 'zz_link_busy', 'zz_link_lead'].map((name) => ({ name, model: 'claude-sdk/default', category: 'primary' }))));
+// the agents the writer may write for (an answer for any other name is 'gone': never written into another chat); each has a
+// distinct box id, so the writer can check the asking agent's identity (box:<id>) as well as its name
+const AGENT_DEFS = [
+  { name: 'zz_link_two', model: 'claude-sdk/default', category: 'primary', box: 'bx-two' },
+  { name: 'zz_link_busy', model: 'claude-sdk/default', category: 'primary', box: 'bx-busy' },
+  { name: 'zz_link_lead', model: 'claude-sdk/default', category: 'primary', box: 'bx-lead' },
+  { name: 'zz_link_same', model: 'claude-sdk/default', category: 'primary', box: 'bx-same-1' },
+];
+function writeAgents(list) { fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(list)); }
+writeAgents(AGENT_DEFS);
 const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
 
 /** The text of a top-level function in sdk-chat.js, from its header to the next line that is a bare closing brace. */
@@ -158,4 +166,55 @@ test('an answer for an agent that no longer exists (deleted or renamed): no chat
   assert.equal(notified.length, before, 'no phone notice');
   const recorded = JSON.parse(fs.readFileSync(path.join(ISO.data, 'net', 'delivered-results.json'), 'utf8'));
   assert.ok(recorded.includes('task-gone'), 'recorded, so the messenger does not retry');
+});
+
+// ── appendLinkAnswer with an identity (the ask stamped the asking agent's box id) ────────────────────
+// agentIdentityStrict (lib/agents) reads agents.json directly each call, so rewriting the file is enough for the identity path.
+test('appendLinkAnswer with an identity: a matching box id writes; a re-created agent under the same name is gone', async () => {
+  // (i) the agent with this name still has the box id the ask stored: written
+  assert.equal(await writer('zz_link_same', 'x', { taskId: 'id-ok', identity: 'box:bx-same-1' }), true);
+  assert.equal(readLines('zz_link_same').length, 1);
+  // (ii) the same name now belongs to a different agent (deleted and made again: a new box id): gone, no second line
+  const before = fs.readFileSync(convFile('zz_link_same'), 'utf8');
+  writeAgents(AGENT_DEFS.map((a) => a.name === 'zz_link_same' ? { ...a, box: 'bx-same-2' } : a));
+  assert.equal(await writer('zz_link_same', 'y', { taskId: 'id-new', identity: 'box:bx-same-1' }), 'gone');
+  assert.equal(fs.readFileSync(convFile('zz_link_same'), 'utf8'), before, 'no second line');
+  assert.equal(readLines('zz_link_same').length, 1);
+  // (iii) a name that no longer exists (the asker was renamed away): gone
+  writeAgents(AGENT_DEFS);   // zz_link_old is not in the list
+  assert.equal(await writer('zz_link_old', 'z', { taskId: 'id-ren', identity: 'box:bx-old' }), 'gone');
+  assert.ok(!fs.existsSync(convFile('zz_link_old')));
+});
+
+test('appendLinkAnswer: a written line publishes one chat_line event naming only the agent and a kind; a duplicate or gone publishes nothing', async () => {
+  const he = require(path.join(ISO.lib, 'hub-events'));
+  const seen = [];
+  const off = he.events.onPublish((ev) => { if (ev.type === 'chat_line') seen.push(ev); });
+  try {
+    // a new task id writes the line and publishes exactly one chat_line
+    assert.equal(await writer('zz_link_two', 'ev-one', { taskId: 'ev-task-1' }), true);
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0].agent, 'zz_link_two');
+    assert.equal(seen[0].kind, 'link_answer');
+    const payload = { ...seen[0] };
+    assert.equal(payload.type, 'chat_line');
+    assert.doesNotMatch(JSON.stringify(payload), /content|linkName|text|ev-one/, 'no text fields (no content, no link name, no text)');
+    delete payload.seq; delete payload.id; delete payload.ts;
+    assert.deepEqual(Object.keys(payload).sort(), ['agent', 'kind', 'type'], 'agent and kind (plus the event type), nothing else');
+    // the same task id again returns false and publishes nothing
+    seen.length = 0;
+    assert.equal(await writer('zz_link_two', 'ev-dup', { taskId: 'ev-task-1' }), false);
+    assert.equal(seen.length, 0, 'a duplicate publishes nothing');
+    // a gone result publishes nothing
+    seen.length = 0;
+    assert.equal(await writer('zz_link_old', 'ev-gone', { taskId: 'ev-task-2', identity: 'box:bx-old' }), 'gone');
+    assert.equal(seen.length, 0, 'gone publishes nothing');
+  } finally { off(); }
+});
+
+test('source: app.js and mobile.js listen for the chat_line event and reload that agent history', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const mobile = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
+  assert.match(app, /addEventListener\('chat_line'[^\n]*soloHistoryRefresh/);
+  assert.match(mobile, /on\('chat_line'[^\n]*rereadHistory/);
 });

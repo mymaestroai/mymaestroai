@@ -14846,6 +14846,9 @@
       source.addEventListener('compaction_start', e => { const ev = parse(e); if (ev) onCompactionStart(ev); });
       source.addEventListener('compaction_progress', e => { const ev = parse(e); if (ev) onCompactionProgress(ev); });
       source.addEventListener('compaction_end', e => { const ev = parse(e); if (ev) onCompactionEnd(ev); });
+      // a line saved outside a turn (an answer from a linked Maestro): an open chat of that agent reads its history again (the event
+      // carries only the agent and a kind; the line comes through the normal history route)
+      source.addEventListener('chat_line', e => { const ev = parse(e); const chat = ev && ev.agent ? findSoloChat(ev.agent) : null; if (chat) soloHistoryRefresh(chat.id); });
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) onAgentUpdated(ev); });
       // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) agentCardEmit('agent_updated', ev); });

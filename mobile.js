@@ -17506,6 +17506,8 @@ function connectEvents() {
   on('compaction_start', onCompactionStart);
   on('compaction_progress', onCompactionProgress);
   on('compaction_end', onCompactionEnd);
+  // a line saved outside a turn (an answer from a linked Maestro): the open chat of that agent reads its history again
+  on('chat_line', (ev) => { if (ev && ev.agent && current === ev.agent) rereadHistory(ev.agent); });
   on('agent_updated', onAgentUpdated);
   // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
