@@ -2545,7 +2545,8 @@ async function handleHttpRequest(req, res) {
     }
     // ── MyMaestroNet links screen (lib/net/links-routes): answers /api/net/links[/...] itself; any other path falls through. ──
     if (require('./lib/net/links-routes').handle(req, res, {
-      pathname, readBody, jsonResponse, net: null,
+      pathname, readBody, jsonResponse,
+      net: (() => { try { return require('./lib/net').getNet(); } catch { return null; } })(),   // the connection core: live state on the list, pause closes the open connection
       isAdminSession: (q) => require('./lib/access').isAdminSession(q),
       accountStepUp,   // resuming a link stopped for safety asks for the account check
     })) return;
@@ -2726,7 +2727,8 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 404, { error: 'unknown websearch route' });
     }
     // ── MyMaestroNet (lib/net): pairing and live confirmation; admin session only, 404 while the network switch is off ──
-    if (pathname.startsWith('/api/net/') && await require('./lib/net/routes').handle(req, res, { pathname, isAdminSession: (q) => require('./lib/access').isAdminSession(q), stillAdmin: (q) => !!(q.hubSessionId && q.hubUser && hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id) && (() => { const u = hubAuth.getUser(q.hubUser.id); return !!u && u.role === 'admin' && !u.disabled; })()), accountStepUp, readBody, jsonResponse, net: require('./lib/net').getNet() })) return;
+    // (the sharing-changes routes further below are not the core's: without this line the core would answer them 404)
+    if (pathname.startsWith('/api/net/') && !pathname.startsWith('/api/net/share-changes') && await require('./lib/net/routes').handle(req, res, { pathname, isAdminSession: (q) => require('./lib/access').isAdminSession(q), stillAdmin: (q) => !!(q.hubSessionId && q.hubUser && hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id) && (() => { const u = hubAuth.getUser(q.hubUser.id); return !!u && u.role === 'admin' && !u.disabled; })()), accountStepUp, readBody, jsonResponse, net: require('./lib/net').getNet() })) return;
     // ── Data connectors (lib/connectors): admin-only (every /api route not listed in lib/access is admin). ──
     // ── A module's admin page (manifest.ui): static files for a signed-in admin's browser session only (lib/modules/ui checks it) ──
     { const uiHit = uiRoutes().matchPage(pathname); if (uiHit) return uiRoutes().handlePage(req, res, uiHit); }

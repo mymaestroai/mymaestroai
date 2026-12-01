@@ -355,3 +355,13 @@ test('server.js: the undo route checks the session is still valid after the body
   assert.ok(body > 0 && check > body && undo > check, 'body read, then the session check, then tool.undo');
   assert.ok(block.indexOf('fresh = hubAuth.getUser') < check, 'after the fresh account read');
 });
+
+test('server.js: the connection core does not swallow the sharing-changes routes, and the Links routes get the core', () => {
+  const s = read('server.js');
+  const core = s.indexOf("require('./lib/net/routes').handle(");
+  const line = s.slice(s.lastIndexOf('\n', core) + 1, core);
+  assert.ok(core > 0 && /!pathname\.startsWith\('\/api\/net\/share-changes'\)/.test(line), 'the core (which answers 404 for every /api/net/ path it does not know) is not asked for /api/net/share-changes');
+  const links = s.indexOf("require('./lib/net/links-routes').handle(");
+  const block = s.slice(links, links + 600);
+  assert.match(block, /net: \(\(\) => \{ try \{ return require\('\.\/lib\/net'\)\.getNet\(\); \} catch \{ return null; \} \}\)\(\)/, 'the Links routes are handed the connection core (never net: null)');
+});

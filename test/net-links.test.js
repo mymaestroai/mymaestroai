@@ -29,7 +29,7 @@ test('links: create, get, list merge the store record with the extras', () => {
   assert.notStrictEqual(l.id, r.id);
   assert.strictEqual(links.list().length, 2);
   // the store holds only the five fields; the extras are in links-extra.json
-  assert.deepStrictEqual(Object.keys(shares.getLink(r.id)).sort(), ['created', 'id', 'kind', 'name', 'role', 'state', 'userId']);
+  assert.deepStrictEqual(Object.keys(shares.getLink(r.id)).sort(), ['created', 'id', 'kind', 'name', 'rev', 'role', 'state', 'userId']   /* rev: the share store's link revision (package S) */);
   const extra = JSON.parse(fs.readFileSync(path.join(dir, 'net', 'keys', 'links-extra.json'), 'utf8'));
   assert.strictEqual(extra.version, 1);
   assert.deepStrictEqual(extra.links[r.id], { peerName: 'Other', addresses: ['10.0.0.2:47414'], flagged: null });

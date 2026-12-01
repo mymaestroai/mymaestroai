@@ -354,3 +354,8 @@ test('pause closes the live connection and tells the connection core; resume tel
   const list = call('GET', '/api/net/links', { net: null }).body.links;
   assert.strictEqual(list[0].connected, null);
 });
+
+test('pause and resume with the real core shape: applySettings returns a promise, and a rejected one is never left unhandled', async () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'net', 'links-routes.js'), 'utf8');
+  assert.match(src, /const p = net\.applySettings\(\); if \(p && typeof p\.catch === 'function'\) p\.catch\(\(\) => \{\}\);/);
+});
