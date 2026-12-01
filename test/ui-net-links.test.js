@@ -794,7 +794,7 @@ test('notice link wiring: /links goes to /?links=1; the desktop and the phone fr
   assert.match(app, /N\.mount\(host, \{ doc: document, fetch: \(u, o\) => fetch\(u, o\), \.\.\.\(focusChange \? \{ focusChange \} : \{\}\) \}\)/);
   const mob = read('mobile.js');
   assert.match(mob, /settingsNetChangeNext = netChange;[^\n]*\n\s+settingsSheetOpen\('OPT-1110'\);/);
-  assert.match(mob, /\(s\.netChange \? '&netchange=' \+ s\.netChange : ''\)/);
+  assert.match(mob, /if \(s\.netChange\) s\.frame\.src = s\.frame\.src\.replace\('\?', '\?netchange=' \+ s\.netChange \+ '&'\);/);
   // the phone keeps the same rule as the Links module
   const fn = new Function(mob.slice(mob.indexOf('function netChangeFromLocation('), mob.indexOf('\n}\n', mob.indexOf('function netChangeFromLocation(')) + 2) + '\nreturn netChangeFromLocation;')();
   for (const [s, h] of [['?links=1', '#0a1b2c3d4e5f'], ['', '#0a1b2c3d4e5f'], ['?links=1', '#x']]) assert.strictEqual(fn(s, h), N.changeFromLocation(s, h));
