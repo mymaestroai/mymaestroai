@@ -824,7 +824,7 @@ test('P5: What is this? starts with the card\'s own "about" (heading "What it is
   d2.doc.querySelector('.cch-more-btn').click();
   assert.strictEqual(d2.doc.querySelector('.cch-more').children[0].className, 'cch-line');
   // the stream event's about reaches the card on both pages
-  for (const src of [app, mob]) assert.match(fnFrom(src, 'cardHeaderFields'), /'onNoAnswer', 'about', 'choicesOnly', 'yesLabel'\]/);   // changed on purpose (confirm-card polish P1: choicesOnly travels too; confirm-card polish 2: yesLabel too)
+  for (const src of [app, mob]) assert.match(fnFrom(src, 'cardHeaderFields'), /'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp'\]/);   // changed on purpose (confirm-card polish P1: choicesOnly travels too; confirm-card polish 2: yesLabel too; MyMaestroNet S2: stepUp too, so a share card rebuilt from a hub event still asks for the password)
 });
 
 test('phone: a question box whose top would sit above the chat opens with "<Name> is asking" in view (it fits, but a notice card follows it)', () => {

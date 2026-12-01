@@ -30,6 +30,13 @@ test('mayChangeAgent: an admin and the owning member may change; a member it is 
   assert.strictEqual(access.memberMayUse(sam, ownedShared), true);
 });
 
+test('mayChangeAgent: a link account (MyMaestroNet) never changes an agent, not even one it owns or as an admin-shaped record', () => {
+  const agent = { name: 'linked', owner: 'link-1' };
+  assert.strictEqual(access.mayChangeAgent({ id: 'link-1', kind: 'link', role: 'member' }, agent), false);
+  assert.strictEqual(access.mayChangeAgent({ id: 'link-1', kind: 'link', role: 'admin' }, agent), false);
+  assert.strictEqual(access.mayChangeAgent({ id: 'link-1', role: 'member' }, agent), true);
+});
+
 test('the refusal sentence is one plain sentence', () => {
   assert.strictEqual(access.OWNER_ONLY_CHANGE, "Only this agent's owner or an admin can change it.");
 });

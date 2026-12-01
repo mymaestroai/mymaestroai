@@ -603,6 +603,9 @@ async function handleHttpRequest(req, res) {
     sj.enterActor(req.hubUser && !req.hubPendingTotp ? { kind: 'person', user: req.hubUser.id } : req.hubToken ? { kind: 'person', user: `token:${req.hubToken.id || req.hubToken.name || ''}` } : { kind: 'hub' });
     sj.bindRequest(req);
   }
+  // A link account (another install or device on the key-authenticated channel) never reaches this port as a person: identify() gives
+  // no user for it. Defense in depth: if one is here anyway, every route but the public ones is refused.
+  if (req.hubUser && access.isLinkUser(req.hubUser) && route.kind !== 'public') return jsonResponse(res, 403, { error: 'link_account' });
   if (ident && ident.kind === 'bad-token' && route.kind !== 'public') return jsonResponse(res, 401, { error: 'unauthorized', detail: ident.reason });
   if (route.kind === 'api') {
     // OpenAI-compatible endpoints (/v1/*): an API token with the openai-api scope, a signed-in admin, or the hub itself.
@@ -645,11 +648,14 @@ async function handleHttpRequest(req, res) {
       if (await shareLinkRoutes().handle(req, res, pathname)) return;
     }
     // ── OpenAI-Compatible Routes ────────────────────────────────────
+    // Who is calling /v1 (booked with every call; a token's models list limits the models it may use).
+    const v1Caller = () => req.hubToken ? { kind: 'token', id: req.hubToken.id, models: req.hubToken.models || null }
+      : req.hubService ? { kind: 'service', id: 'hub' } : { kind: 'person', id: req.hubUser ? req.hubUser.id : null };
     if (pathname === '/v1/chat/completions' && req.method === 'POST') {
-      return openaiCompat.handleChatCompletion(req, res);
+      return openaiCompat.handleChatCompletion(req, res, { caller: v1Caller() });
     }
     if (pathname === '/v1/models' && req.method === 'GET') {
-      return openaiCompat.handleModels(req, res);
+      return openaiCompat.handleModels(req, res, { caller: v1Caller() });
     }
     if (pathname === '/health') {
       return openaiCompat.handleHealth(req, res);
@@ -1472,7 +1478,8 @@ async function handleHttpRequest(req, res) {
       const id = decodeURIComponent(pathname.slice('/api/approvals/'.length));
       let body = {};
       try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'invalid JSON' }); }
-      const r = getApprovals().resolve(id, body.decision, { remember: ['1h', 'session'].includes(body.remember) ? body.remember : null });
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
+      const r = getApprovals().resolve(id, body.decision, { remember: ['1h', 'session'].includes(body.remember) ? body.remember : null, user: req.hubUser || null });
       return jsonResponse(res, r.ok ? 200 : 404, r);
     }
     if (pathname === '/api/approvals/allowances' && req.method === 'DELETE') {
@@ -2056,7 +2063,7 @@ async function handleHttpRequest(req, res) {
       const memberTurnNow = () => { const u = freshUser(); return sessionIsUser && !!u && !u.disabled && !access.isAdmin(u); };
       // At release the whole context is rebuilt from the account as it is then (an admin demoted meanwhile runs as a member).
       const refresh = () => (askedUserId ? { userId: askedUserId, accounts: hubAuth.hasUsers(), admin: access.isAdmin(freshUser()) } : {});
-      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, token: !!req.hubToken && !req.hubService, browser: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
+      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, token: !!req.hubToken && !req.hubService, tokenId: req.hubToken && !req.hubService && req.hubToken.id != null ? String(req.hubToken.id).slice(0, 80) : null, browser: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
     }
 
     // Owner takeover: the person's message is waiting behind another agent's consultation of this agent; pause that consultation now.
@@ -2073,7 +2080,7 @@ async function handleHttpRequest(req, res) {
       // A member's own typed message (lead-follow-through: report_to_owner): the same test with a member in place of the admin.
       if (body && typeof body === 'object') body.member_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && !!req.hubUser && !access.isAdmin(req.hubUser);
       // Same trusted identity as the stream route (never from the body), so the voice call match works here too.
-      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), token: !!req.hubToken && !req.hubService, browser: !req.hubToken && !req.hubService });   // browser: no API token, not the hub service (an install without accounts: the owner's own turn, report_to_owner only); token: a program's API token (its message is held during an update restart)
+      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), token: !!req.hubToken && !req.hubService, tokenId: req.hubToken && !req.hubService && req.hubToken.id != null ? String(req.hubToken.id).slice(0, 80) : null, browser: !req.hubToken && !req.hubService });   // browser: no API token, not the hub service (an install without accounts: the owner's own turn, report_to_owner only); token: a program's API token (its message is held during an update restart)
     }
 
     // Stop button: a browser disconnect no longer ends a turn, so stopping is explicit.
@@ -2084,10 +2091,14 @@ async function handleHttpRequest(req, res) {
     }
 
     if (pathname === '/api/ask_response' && req.method === 'POST') {
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
       const body = JSON.parse(await readBody(req));
+      // a card that needs the password (and two-factor code) for its yes button (net_share): checked here, body.stepUp never goes further
+      const gate = require('./lib/sdk-chat').askStepUpGate(body, (b) => accountStepUp(req.hubUser, b, req.socket && req.socket.remoteAddress));
+      if (!gate.ok) return jsonResponse(res, 403, { success: false, error: gate.error, stepUp: true });
       // personKey: the account answering (as lib/sdk-chat records the person of a turn), for cards only one person may answer
       const personKey = !hubAuth.hasUsers() ? 'owner' : (req.hubUser && req.hubIdentKind === 'user' && !req.hubPendingTotp && req.hubUser.id != null ? String(req.hubUser.id).slice(0, 64) : null);
-      const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser), personKey });
+      const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser), personKey });   // a link account was refused above
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
@@ -2426,7 +2437,8 @@ async function handleHttpRequest(req, res) {
       if (!request_id) {
         return jsonResponse(res, 400, { error: 'Missing request_id' });
       }
-      resolveToolConfirm(request_id, !!approved);
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
+      resolveToolConfirm(request_id, !!approved, { user: req.hubUser || null });
       return jsonResponse(res, 200, { success: true });
     }
 
@@ -2552,6 +2564,13 @@ async function handleHttpRequest(req, res) {
       const r = await securityCheck().latest({ maxAgeMs: 60 * 60 * 1000 });
       return jsonResponse(res, 200, { ok: true, ...r });
     }
+    // ── MyMaestroNet links screen (lib/net/links-routes): answers /api/net/links[/...] itself; any other path falls through. ──
+    if (require('./lib/net/links-routes').handle(req, res, {
+      pathname, readBody, jsonResponse,
+      net: (() => { try { return require('./lib/net').getNet(); } catch { return null; } })(),   // the connection core: live state on the list, pause closes the open connection
+      isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+      accountStepUp,   // resuming a link stopped for safety asks for the account check
+    })) return;
     // ── Claude sign-in (lib/claude-signin-routes): GET is for any signed-in person (members only learn who to ask); the three
     // POSTs are admin routes and refuse anything but an admin's own browser session first (no token, service identity, half-signed-in 2FA). ──
     if (pathname === '/api/claude-signin' || pathname.startsWith('/api/claude-signin/')) {
@@ -2728,6 +2747,9 @@ async function handleHttpRequest(req, res) {
       }
       return jsonResponse(res, 404, { error: 'unknown websearch route' });
     }
+    // ── MyMaestroNet (lib/net): pairing and live confirmation; admin session only, 404 while the network switch is off ──
+    // (the sharing-changes routes further below are not the core's: without this line the core would answer them 404)
+    if (pathname.startsWith('/api/net/') && !pathname.startsWith('/api/net/share-changes') && await require('./lib/net/routes').handle(req, res, { pathname, isAdminSession: (q) => require('./lib/access').isAdminSession(q), stillAdmin: (q) => !!(q.hubSessionId && q.hubUser && hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id) && (() => { const u = hubAuth.getUser(q.hubUser.id); return !!u && u.role === 'admin' && !u.disabled; })()), accountStepUp, readBody, jsonResponse, net: require('./lib/net').getNet() })) return;
     // ── Data connectors (lib/connectors): admin-only (every /api route not listed in lib/access is admin). ──
     // ── A module's admin page (manifest.ui): static files for a signed-in admin's browser session only (lib/modules/ui checks it) ──
     { const uiHit = uiRoutes().matchPage(pathname); if (uiHit) return uiRoutes().handlePage(req, res, uiHit); }
@@ -3568,6 +3590,42 @@ async function handleHttpRequest(req, res) {
       catch (e) { return jsonResponse(res, 500, { error: e.message }); }
     }
 
+    // ── Sharing changes made by the lead (lib/net/share-tool): admin only (classifyRoute: an /api path not listed is admin-only), net on ──
+    if ((pathname === '/api/net/share-changes' && req.method === 'GET') || (pathname === '/api/net/share-changes/undo' && req.method === 'POST')) {
+      if (!access.isAdmin(req.hubUser) || req.hubPendingTotp || req.hubService || req.hubToken) return jsonResponse(res, 403, { error: 'admin_only' });
+      if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+      try {
+        if (req.method === 'GET') {   // the last 50 lines of <net folder>/share-changes.jsonl, newest last
+          const file = require('path').join(require('./lib/net/shares').netDir(), 'share-changes.jsonl');
+          let lines = [];
+          try { lines = require('fs').readFileSync(file, 'utf8').split('\n').filter(Boolean); } catch { lines = []; }
+          const entries = [];
+          for (const l of lines.slice(-50)) { try { entries.push(JSON.parse(l)); } catch { /* a damaged line is skipped */ } }
+          // words (the card's words for each change) and canUndo (advice for the page; undo() decides) are added, every field kept
+          const display = (n) => { try { const a = (require('./lib/agents').getAgentsSync() || []).find((x) => x && x.name === n); if (a && a.display) return String(a.display); } catch { /* the plain name */ } return String(n); };
+          return jsonResponse(res, 200, { entries: require('./lib/net/share-tool').createShareTool({ agentLabel: display }).annotate(entries) });
+        }
+        const tool = require('./lib/net/share-tool').createShareTool({});
+        const b = JSON.parse((await readBody(req)) || '{}');
+        const stepGiven = b && typeof b.password === 'string' ? { password: b.password, code: b.code } : null;   // the account step-up for an undo that widens a lot
+        if (b && typeof b === 'object') { delete b.password; delete b.code; }
+        // the body was awaited: the session may have changed meanwhile, so check again
+        if (!access.isAdmin(req.hubUser) || req.hubPendingTotp || req.hubService || req.hubToken) return jsonResponse(res, 403, { error: 'admin_only' });
+        { let fresh = null; try { fresh = hubAuth.getUser(req.hubUser.id); } catch { fresh = null; } if (!fresh || fresh.disabled || !access.isAdmin(fresh)) return jsonResponse(res, 403, { error: 'admin_only' }); }   // the account as it is now, not as the request began
+        if (!req.hubSessionId || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'Sign in again.' });
+        if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+        let steppedUp = false;
+        if (stepGiven) {
+          const no = accountStepUp(req.hubUser, stepGiven, req.socket && req.socket.remoteAddress);
+          if (no) return jsonResponse(res, 403, { error: no, stepUp: true });
+          steppedUp = true;
+        }
+        const r = await tool.undo(String(b && b.id || ''), { person: String(req.hubUser.id), steppedUp });
+        if (r && r.needsStepUp) return jsonResponse(res, 403, { error: r.text, stepUp: true });
+        return r && r.ok ? jsonResponse(res, 200, { ok: true, text: r.text }) : jsonResponse(res, 409, { error: (r && r.text) || 'could not undo' });
+      } catch (e) { return jsonResponse(res, 500, { error: e.message }); }
+    }
+
     // ── Backups (lib/backup): admin only. Restoring, undoing and downloading ask for the password and two-factor code
     // again (stepUp). The Welcome-page restore further below is for a fresh install with no account yet. ──
     if (pathname === '/api/backups' || pathname.startsWith('/api/backups/')) {
@@ -4350,6 +4408,10 @@ async function handleHttpRequest(req, res) {
       filePath = path.join(__dirname, 'help.html');
     } else if (pathname === '/login' || pathname === '/invite') {
       filePath = path.join(__dirname, 'login.html');
+    } else if (pathname === '/links') {
+      // a sharing notice's link (/links#<change id>): Settings > Links at that change; the browser keeps the #<id> across the move,
+      // and a phone moves on to /mobile (lib/ui-phone-layout.js keeps the query and the hash)
+      res.writeHead(302, { Location: '/?links=1', 'Cache-Control': 'no-store' }); return res.end();
     } else if (pathname === '/users') {
       filePath = path.join(__dirname, 'users.html');
     } else if (pathname === '/changes') {
@@ -4461,6 +4523,8 @@ server.listen(PORT, HOST, () => {
   try { require('./lib/transcript').getTranscript().migrate(); } catch (e) { console.error('[transcript] split not run:', e.message); }
   // A local picture program an earlier run of this install left behind (proven by its job record) is stopped and its work folder removed.
   try { require('./lib/image-gen').cleanupLocalLeftovers({ log: console.log }).then(s => { if (s && (s.folders || s.skipped)) console.log(`[image] start-up clean-up: ${s.folders} leftover picture folder(s) removed, ${s.stopped} program group(s) stopped, ${s.notOurs} not proven ours, ${s.skipped || 0} left to another running hub`); }).catch(() => {}); } catch {}
+  // MyMaestroNet task store: opened only while the network is turned on (settings.net.enabled); off means no file, no timer.
+  try { if (require('./lib/net/enabled').isOn()) { require('./lib/net/tasks').getTasks().init(); console.log('[net] task store opened'); } } catch (e) { console.error('[net] task store not opened:', e.message); }
   // Once a minute: a stamp watch of the protected files that have no per-key change journal (accounts, connectors, modules, local models,
   // research / voice / push preferences, behaviour reviews, wallet files). A change the hub did not make is journaled as an outside edit
   // (file level, no values) and told to the admins in the batched notice (lib/settings-journal startWatch). The hub's own writes stay quiet.
@@ -4477,6 +4541,8 @@ server.listen(PORT, HOST, () => {
   // A change whose file was written but whose commit line was not (a crash, a full disk) is still pending in the journal: it gets its commit
   // line when the live value is the entry's "after", else a failed line (lib/settings-journal reconcile).
   try { require('./lib/settings-journal').reconcile(); } catch (e) { console.error('[settings-journal] pending entries not reconciled:', e.message); }
+  // MyMaestroNet (lib/net): does nothing while the network switch is off
+  try { require('./lib/net').getNet().start().catch((e) => console.error('[mmnet] not started:', e.message)); } catch (e) { console.error('[mmnet] not started:', e.message); }
   // A hub restart during the voice download leaves the setting on and nothing installing: pick the install up again.
   setTimeout(() => { try { if (process.env.NODE_TEST_CONTEXT || process.env.MM_TEST_NO_REAL_CLAUDE === '1' || process.env.MM_VOICE_NO_AUTO_INSTALL === '1') return; require('./lib/voice/routes').resumeIfNeeded({ getSetting: hubSettings.getSetting, log: (m) => console.log(m) }); } catch (e) { console.error('[voice] resume:', e.message); } }, 10000).unref();
   // Voice is on by default: about 20 s after the start, fetch the speech engines when they are missing (never under tests; never when voice was turned off).
@@ -4618,6 +4684,8 @@ server.listen(PORT, HOST, () => {
   catch (e) { console.error('[sched-tasks] failed to start:', e.message); }
   // Hand-offs (lib/hand-offs): a hand-off whose turn died with the restart is reported to its caller as interrupted.
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
+  // MyMaestroNet (off unless settings.net.enabled): removal steps of a removed link that failed earlier run again now (lib/net/removal, ruling R17).
+  try { if (require('./lib/net/enabled').isOn()) { require('./lib/net/accounts'); require('./lib/net/removal').retryPending().then(r => { if (r.retried) console.log(`[net] link removal: ${r.retried} step(s) run again, ${r.failed.length} still failing`); }).catch(e => console.error('[net] link removal retry:', e.message)); } } catch (e) { console.error('[net] link removal retry:', e.message); }
   // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
   try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
   // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.

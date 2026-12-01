@@ -1010,6 +1010,11 @@ if (window.MutationObserver && document.body) {
 }
 
 function formatContent(content) {
+  // An answer from a linked Maestro (lib/net/link-tools.js buildMessage, fixed heading) holds text from another install: it is
+  // drawn as plain escaped text, never as markdown, thinking, links or visuals. A look-alike line is only drawn plainer.
+  if (typeof content === 'string' && content.startsWith('[Hub notice] From the linked Maestro ')) {
+    return `<pre class="link-answer" style="white-space:pre-wrap;word-break:break-word;font-family:inherit;margin:0">${content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</pre>`;
+  }
   const { thinking, response } = parseThinking(content);
   const thinkHtml = thinking ? `<div class="thinking">${esc(thinking)}</div>` : '';
   if (!response) return thinkHtml || '<span style="opacity:.5">...</span>';
@@ -4736,6 +4741,7 @@ function autoTidyRun(history, i, { simple = false } = {}) {
     if (x.inProgress) { running = true; continue; }
     // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
     if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
+    if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line after the run
     if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
     if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
     break;
@@ -4766,6 +4772,7 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN, simple
       if (!x) break;
       if (x.inProgress) continue;
       if (x.ask === true || x.interjection) break;
+      if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line, never inside a run
       if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
       if (x.role !== 'user' || hasAsst) break;
       const xi = autoPageInfoOf(x, { simple });
@@ -14097,7 +14104,7 @@ async function voiceCallAnswerAsk(vc, requestId, answer) {
   const question = vc.asks.get(requestId) || '';
   try {
     const r = await voiceCallPost('/api/ask_response', { agent: vc.agent, request_id: requestId, answers: { [question]: answer } });
-    if (!r.ok) toast('Could not send the answer');
+    if (!r.ok) { let j = {}; try { j = await r.json(); } catch { /* no body */ } toast(r.status === 403 && j && typeof j.error === 'string' && j.error ? j.error : 'Could not send the answer'); }   // refused (a card that needs the password): the hub's sentence
   } catch { toast('Could not send the answer'); }
 }
 
@@ -14785,6 +14792,7 @@ function voiceCallTurnReadFull(ev) {   // turn_read_full { agent, turnId }: only
 function voiceCallAsk(ev) {
   const vc = voiceCall; if (!vc || !ev || ev.agent !== vc.agent || !ev.request_id) return;
   if (Array.isArray(ev.questions) && ev.questions.length > 1) { toast('Answer these questions on screen'); return; }   // several questions: no voice answer, no partial answer
+  if (typeof window !== 'undefined' && window.hubStepUpCard && !window.hubStepUpCard.offerByVoice(ev)) { toast(window.hubStepUpCard.VOICE_TEXT); return; }   // a card that needs the password is answered on screen only
   const q0 = Array.isArray(ev.questions) && ev.questions[0] ? ev.questions[0] : {};
   const question = String(ev.question || q0.question || '');
   vc.asks.set(ev.request_id, question);
@@ -16274,6 +16282,35 @@ function closeQuestion(requestId, how, waitedSeconds, stopped) {
   retireSoon(box);
   if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // gone: the suggestion card unfolds
 }
+// A card whose yes button needs the account check (stepUp, lib/ui-step-up-card.js): the first press opens the password (and
+// two-factor code) in place above the buttons; the next press sends the answer with them. A refused check keeps the box, the fields
+// and the hub's sentence; the password is emptied after every send and never kept. The box says it was answered only once the hub took it.
+function questionStepUpWire(box, acts, confirm, data, yesWords, yesAnswer, suLib, onAnswered) {
+  const request_id = data.request_id;
+  let check = null, busy = false;
+  const sendNow = async () => {
+    if (busy || !check) return;
+    const given = check.read();
+    check.clear();
+    busy = true; confirm.disabled = true; check.showError('');
+    const agent = data.agent || (typeof current === 'string' && current) || '';
+    const r = await suLib.send(api, suLib.withStepUp({ request_id, answers: { '0': yesAnswer }, ...(agent ? { agent } : {}) }, given));
+    busy = false; confirm.disabled = false;
+    if (!r.ok) { if (box.isConnected) check.failed(r); return; }   // the box stays open (a 403 with stepUp: the fields stay)
+    if (onAnswered) onAnswered();
+    box.innerHTML = `<div class="done">Answered: ${esc(yesWords)}</div>`;
+    questionBoxes.delete(request_id);
+    retireSoon(box);
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();
+  };
+  confirm.addEventListener('click', () => {
+    if (check) return sendNow();
+    suLib.ensureStyle(document);
+    check = suLib.mount(document, box, { totp: suLib.totpOn(hubMe), then: suLib.thenLine(data), onSubmit: sendNow });
+    box.insertBefore(check.el, acts);   // above the buttons
+    check.focus();
+  });
+}
 function showQuestion(data, onAnswered) {
   const { request_id, questions } = data;
   if (!request_id || !Array.isArray(questions)) return;
@@ -16336,7 +16373,9 @@ function showQuestion(data, onAnswered) {
     const confirm = document.createElement('button');
     confirm.type = 'button'; confirm.className = 'qsubmit'; confirm.textContent = words.yes;
     if (data.change && data.change.yesDanger === true) confirm.classList.add('qdanger');   // Stop all's yes is red
-    confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
+    const suLib = typeof window !== 'undefined' ? window.hubStepUpCard : null;
+    if (suLib && suLib.needsCheck(data, pick('Confirm'))) questionStepUpWire(box, acts, confirm, data, words.yes, pick('Confirm'), suLib, onAnswered);   // the yes button gives access (a share): the account check first (lib/ui-step-up-card.js)
+    else confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
     grp.appendChild(cancel); grp.appendChild(confirm);
     acts.appendChild(grp);
     box.appendChild(acts);
@@ -16527,7 +16566,7 @@ function cardHeaderLookup(name) {
 // The header's fields of an ask_user event (the rest of the event is not the card's).
 function cardHeaderFields(ev) {
   const out = {};
-  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
   return out;
 }
 function questionCardOf(data) {
@@ -17490,6 +17529,20 @@ function connectEvents() {
   on('compaction_start', onCompactionStart);
   on('compaction_progress', onCompactionProgress);
   on('compaction_end', onCompactionEnd);
+  // a line saved outside a turn (an answer from a linked Maestro): the open chat of that agent reads its history again
+  on('chat_line', (ev) => {
+    if (!ev || !ev.agent || current !== ev.agent || streams.has(ev.agent) || reattaches.has(ev.agent)) return;
+    const hg = histGen;
+    const key = (e) => `${e && e.ts}|${e && e.role}|${e && e.content}|${e && e.last_ts}|${e && e.turns}`;
+    const before = chatHistory.map(key).join('\n');
+    rereadHistory(ev.agent).then(replaced => {   // read back, then redraw only when something new came (as for a marked reply)
+      if (replaced && hg !== histGen && chatHistory.map(key).join('\n') !== before && chatOpenFor(ev.agent) && !streams.has(ev.agent) && !reattaches.has(ev.agent)) {
+        const s = $('chat-scroll'), atBottom = !s || s.scrollHeight - s.scrollTop - s.clientHeight < 40, top = s ? s.scrollTop : 0;
+        renderHistory();
+        if (s && !atBottom) s.scrollTop = top; else scrollChat();
+      }
+    });
+  });
   on('agent_updated', onAgentUpdated);
   // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
@@ -19460,14 +19513,48 @@ function settingsSheetLoad() {
   s.el.querySelector('.ssh-stuck').hidden = true;
   clearTimeout(s.timer);
   s.timer = setTimeout(settingsSheetFailed, SETTINGS_SHEET_WAIT_MS);
+  if (settingsNetChangeNext) { s.netChange = settingsNetChangeNext; settingsNetChangeNext = ''; }   // a sharing notice's change: the frame opens Links at it
   // the chat this phone has open: Settings → Notifications → "For an agent" starts on it
   // a door (/mobile#settings-for=OPT-xxxx) goes on to the frame as its hash: Settings opens at that record
   s.frame.src = SETTINGS_SHEET_URL + (typeof current === 'string' && current ? '&agent=' + encodeURIComponent(current) : '') + (s.door ? '#settings-for=' + s.door : s.group ? '#settings-group=' + s.group : '');
+  if (s.netChange) s.frame.src = s.frame.src.replace('?', '?netchange=' + s.netChange + '&');   // a sharing notice's change (12 hex): Links opens at it (set in the same task: one load)
+}
+let settingsNetChangeNext = '';   // a sharing notice's change id, for the Settings sheet's next load
+// read when the script loads: the start-up routing reads the hash as a route before the Settings door runs
+// kept for a minute across one reload (the page reloads once when a new build's service worker takes over, after the address was
+// already tidied): sessionStorage, this tab only, cleared when used
+const NET_CHANGE_KEY = 'mm-net-change';
+function netChangeKept() {
+  try {
+    const j = JSON.parse(sessionStorage.getItem(NET_CHANGE_KEY) || 'null');
+    sessionStorage.removeItem(NET_CHANGE_KEY);
+    return j && /^[0-9a-f]{12}$/.test(String(j.id)) && Number.isFinite(j.at) && Date.now() - j.at >= 0 && Date.now() - j.at < 60000 ? String(j.id) : '';
+  } catch { return ''; }
+}
+let netChangeLoadUrl = (typeof location !== 'undefined') ? netChangeFromLocation(location.search, location.hash) : '';   // from the address at load
+let netChangeAtLoad = netChangeLoadUrl || ((typeof location !== 'undefined') ? netChangeKept() : '');
+// The change id of a sharing notice's address (/mobile?links=1#<12 hex>), or '' (the same rule as lib/ui-net-links.js changeFromLocation).
+function netChangeFromLocation(search, hash) {
+  let on = false;
+  try { on = new URLSearchParams(search || '').get('links') === '1'; } catch { on = false; }
+  const m = /^#([0-9a-f]{12})$/.exec(String(hash || ''));
+  return on && m ? m[1] : '';
 }
 // /mobile#settings-for=OPT-xxxx: the Settings sheet opens at that record (the frame does the finding); the address goes back to what it was.
 function settingsDoorPhone() {
   const H = window.hubSettingsHelp;
   const run = () => {
+    // a sharing notice (/links#<change id>, sent on as /mobile?links=1#<id>): Settings opens at Links, at that change
+    const fromUrl = netChangeFromLocation(location.search, location.hash) || netChangeLoadUrl;   // a kept id (after the reload) is not kept again
+    const netChange = fromUrl || netChangeAtLoad;
+    netChangeAtLoad = ''; netChangeLoadUrl = '';   // used once
+    if (netChange) {
+      try { window.history.replaceState(window.history.state, '', location.pathname); } catch { /* the address stays */ }
+      if (fromUrl) { try { sessionStorage.setItem(NET_CHANGE_KEY, JSON.stringify({ id: fromUrl, at: Date.now() })); } catch { /* no storage: a reload loses it */ } }
+      settingsNetChangeNext = netChange;   // taken by the sheet's next load (settingsSheetLoad)
+      settingsSheetOpen('OPT-1110');
+      return;
+    }
     const d = H && H.parseDoorHash(location.hash, 'settings-for');
     if (!d) return;
     try { window.history.replaceState(window.history.state, '', location.pathname + location.search); } catch { /* the hash stays */ }

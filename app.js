@@ -4507,6 +4507,27 @@
         recordName: (id) => { const r = H.resolve(id); return (r && r.name) || ''; },
       }).catch(() => {});
     }
+    // Settings → Tools and connections → Links (lib/ui-net-links.js): the list of links, adding one, one link's own screen.
+    function stLinksLoad() {
+      const N = window.hubNetLinks, host = document.getElementById('st-links-body');
+      if (!N || !host) return;
+      host.textContent = '';
+      const focusChange = netLinksChange; netLinksChange = '';   // a notice's change: used once
+      Promise.resolve(N.mount(host, { doc: document, fetch: (u, o) => fetch(u, o), ...(focusChange ? { focusChange } : {}) })).catch(() => {});
+    }
+    // A sharing notice opens /links#<change id>: the server sends it on as /?links=1#<id> (a phone moves to /mobile, whose Settings
+    // frame gets ?netchange=<id>). Settings opens at the Links record and the Links screen opens at that change.
+    let netLinksChange = '';
+    function netLinksDoorStart() {
+      const N = window.hubNetLinks;
+      let id = '';
+      try { const q = new URLSearchParams(location.search); const v = q.get('netchange') || ''; id = /^[0-9a-f]{12}$/.test(v) ? v : ''; } catch { id = ''; }
+      if (!id && N && typeof N.changeFromLocation === 'function') {
+        id = N.changeFromLocation(location.search, location.hash);
+        if (id) { try { history.replaceState(history.state, '', location.pathname + '#settings-for=OPT-1110'); } catch { /* the address stays */ } }
+      }
+      if (id) netLinksChange = id;
+    }
     // A door into Settings: /#settings-for=OPT-xxxx opens Settings at that record (its group open, scrolled to, lit for 2 s, its ⓘ focused);
     // a record with no row here opens Settings at the top and says where the setting is. Also in the phone's Settings frame (/mobile passes it on).
     let stDoorBusy = false;
@@ -4757,6 +4778,14 @@
         ${stDoorHtml('remote', 'Remote computers', "Open another computer's desktop from here (shown while the connector is on).", "location.href='/modules#remote-computers'", { hidden: remoteComputersOk !== true })}
         ${stDoorHtml('wallets', 'Wallets', 'Trading wallets on-chain: balances, sending and keys for your agents.', 'openWalletPanel()')}
       </div>`;
+      // Links (lib/ui-net-links.js): MyMaestroNet links to other Maestros and devices; admins only. Off: one paragraph says what it is.
+      if (isHubAdmin()) {
+        html += `<div class="st-section" id="st-links-section"><h4>Links</h4>
+        <div class="st-hint">Secure links between your agents and agents on other Maestros, or devices such as robots. Nothing is shared until you choose it.</div>
+        <div id="st-links-body" style="margin-left:0">Loading…</div>
+      </div>`;
+        setTimeout(stLinksLoad, 0);
+      }
       setTimeout(loadReadiness, 0);
 
       // Local models (lib/local-models): one proxy (llama-swap) for every local engine, configured on its own page.
@@ -9430,6 +9459,7 @@
       refreshPlanChip();
       showMobileBanner();
       askLeadStart();   // "Ask Maestro about this" from another page: /#ask-lead=<text> fills the lead's box
+      netLinksDoorStart();   // /?links=1#<change id> (a sharing notice): Settings opens at Links, at that change
       settingsDoorStart();   // /#settings-for=OPT-xxxx: Settings opens at that record
       // Check for pending restart action on page load (user may have refreshed)
       setTimeout(() => checkPendingRestartAction(), 1500);
@@ -13705,6 +13735,7 @@
         if (x.inProgress) { running = true; continue; }
         // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
         if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
+        if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line after the run
         if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
         if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
         break;
@@ -13735,6 +13766,7 @@
           if (!x) break;
           if (x.inProgress) continue;
           if (x.ask === true || x.interjection) break;
+          if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line, never inside a run
           if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
           if (x.role !== 'user' || hasAsst) break;
           const xi = autoPageInfoOf(x, { simple });
@@ -14864,6 +14896,9 @@
       source.addEventListener('compaction_start', e => { const ev = parse(e); if (ev) onCompactionStart(ev); });
       source.addEventListener('compaction_progress', e => { const ev = parse(e); if (ev) onCompactionProgress(ev); });
       source.addEventListener('compaction_end', e => { const ev = parse(e); if (ev) onCompactionEnd(ev); });
+      // a line saved outside a turn (an answer from a linked Maestro): an open chat of that agent reads its history again (the event
+      // carries only the agent and a kind; the line comes through the normal history route)
+      source.addEventListener('chat_line', e => { const ev = parse(e); const chat = ev && ev.agent ? findSoloChat(ev.agent) : null; if (chat) soloHistoryRefresh(chat.id); });
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) onAgentUpdated(ev); });
       // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) agentCardEmit('agent_updated', ev); });
@@ -17548,6 +17583,35 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function askResponseBody(request_id, answers, agent, checked) {
       return JSON.stringify({ request_id, answers, ...(agent ? { agent } : {}), ...(Array.isArray(checked) ? { checked } : {}) });
     }
+    // A card whose yes button needs the account check (stepUp, lib/ui-step-up-card.js): the first press opens the password (and
+    // two-factor code) in place; the next press sends the answer with them. A wrong password keeps the card, the fields and the
+    // hub's sentence; the password is emptied after every send and never kept.
+    function questionStepUpWire(overlay, data, chatId, yesAnswer, suLib, done) {
+      const btn = overlay.querySelector('#question-submit');
+      const hint = overlay.querySelector('.question-hint');
+      let check = null, busy = false;
+      const sendNow = async () => {
+        if (busy || !check) return;
+        const given = check.read();
+        check.clear();
+        busy = true; btn.disabled = true; check.showError('');
+        const agent = (data && data.agent) || (chatId && chats[chatId] && !chats[chatId].isGroup && chats[chatId].agent) || '';
+        const r = await suLib.send(fetch, suLib.withStepUp(JSON.parse(askResponseBody(data.request_id, { '0': yesAnswer }, agent ? String(agent) : '', null)), given));
+        busy = false; btn.disabled = false;
+        if (!r.ok) { if (overlay.isConnected) { check.failed(r); } return; }   // the card stays open (a 403 with stepUp: the fields stay)
+        retireQuestionNotices(data.request_id);
+        overlay.remove();
+        delete questionOverlays[data.request_id];
+        done();
+      };
+      btn.addEventListener('click', () => {
+        if (check) return sendNow();
+        suLib.ensureStyle(document);
+        check = suLib.mount(document, overlay.querySelector('.question-scroll'), { totp: suLib.totpOn(window.hubMe), then: suLib.thenLine(data), onSubmit: sendNow });
+        if (hint) hint.textContent = '';
+        check.focus();
+      });
+    }
     function showQuestionModal(data, chatId) {
       return new Promise((resolve) => {
         const { request_id, questions } = data;
@@ -17627,7 +17691,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
-          overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));
+          const suLib = typeof window !== 'undefined' ? window.hubStepUpCard : null;
+          if (suLib && suLib.needsCheck(data, fixedBtn('Confirm'))) {
+            // the yes button gives access (a share): the account check opens in place first, then the same button sends with it (lib/ui-step-up-card.js)
+            questionStepUpWire(overlay, data, chatId, fixedBtn('Confirm'), suLib, resolve);
+          } else overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));
           overlay.querySelector('#question-cancel').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Cancel') }));
           document.body.appendChild(overlay);
           // focus starts on the safe answer ("No, leave it"), so a stray Enter changes nothing
@@ -17771,7 +17839,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The header's fields of an ask_user event (the rest of the event is not the card's).
     function cardHeaderFields(ev) {
       const out = {};
-      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
       return out;
     }
     // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
@@ -23851,7 +23919,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceCallS.asks.delete(requestId);
       if (!q) return;
       try { await voiceCallApi('/api/ask_response', { agent, request_id: requestId, answers: { [q]: answer } }); closeQuestion(requestId); }
-      catch { hubToast('Could not send that answer.'); }
+      catch (e) { hubToast(e && e.status === 403 && e.message ? e.message : 'Could not send that answer.'); }   // refused (a card that needs the password): the hub's sentence, never a false done
     }
     // The thinking sound of the call: a soft pulse (voiceCreateThinkingSound, Web Audio only) on an AudioContext of its own,
     // made on first use. While it pulses the VAD is told playback is active, so the pulse cannot start a barge-in.
@@ -24687,6 +24755,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         case 'ask_user': {
           const qs = Array.isArray(ev.questions) ? ev.questions : [];
           if (qs.length > 1) { hubToast('The agent asked several questions: answer them on screen.'); return; }
+          if (typeof window !== 'undefined' && window.hubStepUpCard && !window.hubStepUpCard.offerByVoice(ev)) { hubToast(window.hubStepUpCard.VOICE_TEXT); return; }   // a card that needs the password is answered on screen only
           const q = qs[0] || { question: ev.question, options: ev.options };
           if (!ev.request_id || !q.question) return;
           S.asks.set(ev.request_id, q.question);
@@ -29013,6 +29082,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       try { await Promise.race([loadAgents(), new Promise((r) => setTimeout(r, 5000))]); } catch { /* the sections that list agents say so */ }
       await openSettings();
       { const gm = /^#settings-group=(review|money)$/.exec(location.hash || ''); if (gm && isHubAdmin()) { try { history.replaceState(history.state, '', location.pathname + location.search); } catch { /* the hash stays */ } stShowGroup(gm[1], false); } }   // the phone's Simple buttons: /mobile opens the frame at this group
+      if (typeof netLinksDoorStart === 'function') netLinksDoorStart();   // a sharing notice's change (?netchange=<id> from the phone): Links opens at it
       if (isHubAdmin() && typeof settingsDoorStart === 'function') settingsDoorStart();   // the phone's /mobile#settings-for=OPT-xxxx arrives here as this frame's hash (admins)
       document.addEventListener('click', settingsOnlyLeaveGuard, true);
       settingsOnlyWatch();
@@ -29532,6 +29602,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     window.formatContentForSheets = formatContent;   // the hand-off Status sheet renders its Markdown like a chat message
     function formatContent(content) {
       if (!content) return '<span style="opacity:0.5">...</span>';
+      // An answer from a linked Maestro (lib/net/link-tools.js buildMessage, fixed heading) holds text from another install: it is
+      // drawn as plain escaped text, never as markdown, thinking, links or visuals. A look-alike line is only drawn plainer.
+      if (typeof content === 'string' && content.startsWith('[Hub notice] From the linked Maestro ')) {
+        return `<pre class="link-answer" style="white-space:pre-wrap;word-break:break-word;font-family:inherit;margin:0">${content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</pre>`;
+      }
 
       // Parse thinking — render inline as collapsible purple block
       const { thinking, response, stillThinking } = parseThinking(content);

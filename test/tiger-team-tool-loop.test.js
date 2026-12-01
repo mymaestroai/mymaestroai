@@ -26,7 +26,7 @@ function harness(respond, toolHandlers = {}) {
     makeProgressTicker: () => 1, sendSSEHeartbeat() {},
     contextBudget: require('../lib/context-budget'), effectiveOutputTokens: require('../lib/output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 }, compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },   // elastic context + compression are no-ops here
     trimConversation: x => x, annotateForContext: x => x, capOutputTokens: () => 500,
-    gate: { check: async () => ({ allowed: true }) }, ledger: { record() {} },   // tool policy + ledger are no-ops in this sandbox
+    gate: { check: async () => ({ allowed: true }) }, ledger: { record() {} }, ledgerCallerOf: () => ({}),   // tool policy + ledger are no-ops in this sandbox
     sendSSE: (res, event) => events.push(event), makeChunk: (content, model, gateway) => ({ content, model, gateway }),
     MAX_TOOL_TURNS: 12, MAX_TRUNCATION_RESUMES: 3, MAX_LENGTH_CONTINUATIONS: 3, REASON_FLUSH_MS: 250,
     autoContinueLib: { limit: () => 0 }, autoContinueLine: (n) => `_Still working: picked up again after ${n} steps._\n\n`, autoContinueStoppedText: (n) => `\n\n**Stopped after ${n} automatic continuations.**`, autoContinueTellOwner() {},   // automatic continuation at the step limit: off in this sandbox
@@ -38,6 +38,7 @@ function harness(respond, toolHandlers = {}) {
     errorHelp: require('../lib/error-help'),   // ...and the error in plain words for the reply text
     modelHealth: { record() {} },   // model health marks are a no-op in this sandbox
     tierLib: require('../lib/tier'),   // speed/price tier: pure
+    callUsageFallback: require('../lib/call-usage').callUsageFallback,   // usage of a call the provider reported none for: pure
     chatCompletionStream: async (messages, opts) => {
       requests.push(structuredClone(messages));
       assert.equal(opts.noRetries, true);
