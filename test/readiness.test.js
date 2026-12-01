@@ -52,7 +52,7 @@ test('a Mac with a member and no Docker: critical, with the consequence spelled 
   assert.strictEqual(byId(r, 'supervisor').level, 'ok');
 });
 
-test('Docker present but no image: a one-click build action; sign-in missing for Claude agents is critical with the login command', async () => {
+test('Docker present but no image: a one-click build action; sign-in missing for Claude agents is critical with the button sentence and no command', async () => {
   const r = await createReadiness({
     platform: 'linux', hasUsers: () => true, listUsers: () => [{ login: 'a', role: 'admin', totpEnabled: false }],
     agents: async () => [{ name: 'w', model: 'claude-sdk/claude-sonnet-5-5', sandbox: 'container' }], hasSdkCredentials: () => false,
@@ -61,7 +61,8 @@ test('Docker present but no image: a one-click build action; sign-in missing for
   assert.strictEqual(byId(r, 'sandbox-image').level, 'critical');
   assert.deepStrictEqual(byId(r, 'sandbox-image').action, { label: 'Build the sandbox image', api: '/api/sandbox/build', method: 'POST' });
   assert.strictEqual(byId(r, 'claude-signin').level, 'critical');
-  assert.match(byId(r, 'claude-signin').fix, /`mymaestro connect claude`/);
+  assert.match(byId(r, 'claude-signin').fix, /Press Sign in again in Settings → Status and follow the steps on the page\. No restart is needed\./);
+  assert.doesNotMatch(byId(r, 'claude-signin').fix, /mymaestro connect|terminal/i);
   assert.strictEqual(byId(r, 'totp').level, 'warn');
   assert.match(byId(r, 'supervisor').title, /Supervised by systemd/);
   assert.strictEqual(r.critical, 2);

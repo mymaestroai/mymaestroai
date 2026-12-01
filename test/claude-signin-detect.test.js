@@ -77,7 +77,8 @@ test('isSignInFailure: the SDK mark counts, so does the text, ordinary text does
 
 test('the help words: plain, no token or /exit instructions', () => {
   assert.match(auth.SIGN_IN_HELP, /Claude is signed out on the computer that runs your Maestro/);
-  assert.match(auth.SIGN_IN_HELP, /mymaestro connect claude/);
+  assert.doesNotMatch(auth.SIGN_IN_HELP, /mymaestro connect claude|terminal/);
+  assert.match(auth.SIGN_IN_HELP, /Sign in again/);
   assert.doesNotMatch(auth.SIGN_IN_HELP, /CLAUDE_CODE_OAUTH_TOKEN|setup-token|\/exit|type `claude`/);
 });
 

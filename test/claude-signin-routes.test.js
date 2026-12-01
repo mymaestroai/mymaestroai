@@ -81,7 +81,7 @@ test('every POST refuses with 403 for no session, a member, a token, the service
       const r = await t.call(who, 'POST', p, { code: 'ABCDEFGH12345' });
       assert.strictEqual(r.status, 403, `${who} ${p}`);
       assert.strictEqual(r.body.ok, false);
-      assert.strictEqual(r.body.error, 'Sign in with an admin account in your browser to do this. On the computer that runs your Maestro you can also type `mymaestro connect claude` in a terminal.');
+      assert.strictEqual(r.body.error, 'Sign in with an admin account in your browser to do this.');
       assert.strictEqual(t.si.state().state, 'idle', `${who} ${p} changed nothing`);
       assert.strictEqual(t.kids.length, 0, `${who} ${p} started no client`);
       assert.strictEqual(t.readBodies.length, 0, `${who} ${p}: the body is not even read`);
@@ -317,7 +317,8 @@ test('health: a sign-in failure in the self-check is the signed-out item with th
   assert.strictEqual(it.level, 'critical');
   assert.strictEqual(it.title, "Claude is signed out on this computer: agents on Claude can't answer");
   assert.ok(it.detail.startsWith('Failed to authenticate') && it.detail.length <= 200);
-  assert.match(it.fix, /Sign in again.*`mymaestro connect claude`.*No restart is needed\./);
+  assert.match(it.fix, /Sign in again.*follow the steps on the page\. No restart is needed\./);
+  assert.ok(!/mymaestro connect|terminal/i.test(it.fix));
   assert.ok(!b.some(i => /Agents couldn't run in the self-check/.test(i.title)));
   assert.ok(h.readinessItems().some(i => i.id === 'health-claude-signedout' && i.action === 'claude-signin'));
   assert.strictEqual(h.view().items.find(i => i.id === 'health-claude-signedout').action, 'claude-signin');
@@ -418,7 +419,7 @@ test('health: the sign-in probe saying Claude is signed out also puts the banner
 });
 
 // ── readiness and the lead's help ──
-test('readiness: the claude-signin fix names the button and `mymaestro connect claude`, and does not say to restart', async () => {
+test('readiness: the claude-signin fix names the button and never a terminal command, and does not say to restart', async () => {
   for (const platform of ['darwin', 'linux']) {
     const r = await createReadiness({
       platform, hasUsers: () => true, setupNeeded: () => false, hasSdkCredentials: () => false,
@@ -430,9 +431,10 @@ test('readiness: the claude-signin fix names the button and `mymaestro connect c
     assert.ok(it, platform);
     assert.ok(!/restart the hub/i.test(it.fix), platform);
     assert.match(it.fix, /Sign in again in Settings → Status/);
-    assert.match(it.fix, /`mymaestro connect claude`/);
+    assert.ok(!/mymaestro connect/i.test(it.fix), platform);
+    assert.ok(!/terminal/i.test(it.fix), platform);
+    assert.match(it.fix, /follow the steps on the page\./);
     assert.match(it.fix, /No restart is needed\./);
-    assert.match(it.fix, platform === 'darwin' ? /in Terminal on this Mac/ : /as the user that runs your Maestro/);
   }
 });
 
@@ -440,7 +442,9 @@ test('the lead\'s setup help tells how to sign Claude in again', () => {
   const t = read('templates/workspaces/maestro/SETUP-INTERVIEW.md');
   assert.match(t, /Claude is signed out/);
   assert.match(t, /Sign in again/);
-  assert.match(t, /`mymaestro connect claude`/);
+  assert.doesNotMatch(t, /mymaestro connect claude/);
+  assert.match(t, /Never tell anyone to open a terminal or type a command to sign in: the page does it\./);
+  assert.match(t, /Sign in with a different account/);
   assert.match(t, /Members ask an admin/);
   assert.match(t, /No restart is needed/);
 });

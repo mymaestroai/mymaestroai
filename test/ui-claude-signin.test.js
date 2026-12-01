@@ -132,12 +132,12 @@ async function noticeFor(opts) {
 }
 
 // ---- the notice ----
-test('admin notice: the sentence, a Sign in again button and the terminal line', async () => {
+test('admin notice: the sentence and a Sign in again button, no terminal line', async () => {
   const { card } = await noticeFor({ detail: 'Not logged in' });
   assert.match(card.className, /cs-notice/);
   assert.match(card.textContent, /Claude is signed out on the computer that runs your Maestro\./);
   assert.ok(byLabel('Sign in again'));
-  assert.match(card.textContent, /Or on that computer, in a terminal: mymaestro connect claude/);
+  assert.doesNotMatch(card.textContent, /terminal|mymaestro connect claude/i);
 });
 
 test('member notice: names the admin, no button', async () => {

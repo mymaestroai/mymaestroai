@@ -2580,6 +2580,17 @@ async function handleHttpRequest(req, res) {
         isAdminSession: (q) => require('./lib/access').isAdminSession(q),
         readBody, auth: hubAuth, signIn: () => csi.getSignIn(), words: csi.WORDS,
         hasSignIn: () => require('./lib/claude-auth').hasSignIn(),
+        // Sign out (lib/claude-signout): the client's own logout with the agent turns' HOME and config folder, the sign-in file
+        // copied aside first, a settings-file token set aside (never deleted); Claude agents stop until someone signs in again.
+        signOut: async () => {
+          const c = csi.findClient({ env: process.env });
+          return require('./lib/claude-signout').signOut({
+            env: require('./lib/billing').clientEnvWithoutApiKey(process.env), bin: c && c.bin,
+            run: (bin, args, env) => csi.runClient({ bin, args, env }),
+            hasEnvToken: (() => { try { return require('./lib/hub-secrets').has('CLAUDE_CODE_OAUTH_TOKEN') || !!process.env.CLAUDE_CODE_OAUTH_TOKEN; } catch { return false; } })(),
+          });
+        },
+        tokenInfo: () => ({ held: (() => { try { return require('./lib/hub-secrets').has('CLAUDE_CODE_OAUTH_TOKEN') || !!process.env.CLAUDE_CODE_OAUTH_TOKEN; } catch { return false; } })(), aside: require('./lib/claude-signout').tokenAside() }),
         // after a sign-in, the hub's own health view catches up now (claude-auth's token cache is cleared by the engine)
         onDone: () => {
           const sh = require('./lib/system-health/wire').getSystemHealth();

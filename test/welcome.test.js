@@ -119,7 +119,8 @@ test('a failed Claude turn caused by the sign-in gets the fix in plain words; ot
   for (const t of ['Invalid API key · Please run /login', 'Failed to authenticate: OAuth session expired and could not be refreshed', 'Login expired · Please run /login', 'Not logged in · Please run /login']) {
     const fix = claudeAuth.signInFixText(t);
     assert.match(fix, /Claude is signed out on the computer that runs your Maestro/, t);
-    assert.match(fix, /mymaestro connect claude/, t);
+    assert.doesNotMatch(fix, /mymaestro connect|terminal/i, t);
+    assert.match(fix, /An admin can press \*\*Sign in again\*\* \(under this message, in the banner at the top, or in Settings → Status\) and follow the steps on the page\./, t);
     assert.match(fix, /No restart is needed/, t);
     assert.doesNotMatch(fix, /CLAUDE_CODE_OAUTH_TOKEN|setup-token|`\/exit`|type `claude`/, t);
     assert.strictEqual(fix, claudeAuth.SIGN_IN_HELP, 'one text for every caller');

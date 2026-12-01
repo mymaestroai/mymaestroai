@@ -4993,12 +4993,14 @@
       // Subscriptions: how much of the Claude and ChatGPT plans' allowances is used (read for free, no turns spent).
       subsOnFlag = data.subscriptionUsage !== false;
       html += `<div class="st-section" id="st-subs-section"><h4>Subscriptions</h4>
+        <div id="st-claude-account"></div>
         <div class="st-row"><label style="flex-basis:150px">Subscription usage</label><label class="toggle-switch"><input type="checkbox" id="st-subs-on" ${subsOnFlag ? 'checked' : ''} onchange="saveSubsOn(this.checked)"><span class="toggle-slider"></span></label><span id="st-subs-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div class="st-hint">Shows how much of each subscription's allowance is used, in Settings, the chat header and your lead's notes. Free: no turns are spent to read it.</div>
         <div id="st-subs-body"></div>
       </div>`;
       loadSubsBox.asked = false;   // one automatic read each time the section opens
       setTimeout(loadSubsBox, 0);
+      setTimeout(() => { const h = document.getElementById('st-claude-account'); if (h && typeof ClaudeAccount !== 'undefined') ClaudeAccount.mount(h, { doc: document }); }, 0);   // Claude: Sign out / a different account (admins)
       // Claude plan (lib/plan-usage): the subscription's usage windows, warning levels, and every Claude agent's model.
       html += `<div class="st-section" id="st-plan-section"><h4>Claude plan</h4>
         <div class="st-hint">Your Maestro reads your Claude subscription's usage every 10 minutes. When a weekly allowance passes a warning level you get a notice in the sidebar, a toast, a push to your phone and one line in each affected agent's next reply; then you choose each agent's model, here or in its chat header.</div>

@@ -203,36 +203,29 @@ async function noticeIn(env, me) {
   return { CS, card };
 }
 
-test('the Claude notice: the terminal line comes with the button, hidden without the attribute', async () => {
-  for (const me of [{ canSignIn: true }, null]) {
-    const env = makeEnv();
-    const { card } = await noticeIn(env, me);
-    assert.match(card.textContent, /in a terminal: mymaestro connect claude/);
-    const boxes = card.querySelectorAll('.mos-term');
-    assert.equal(boxes.length, 1, 'one button in the notice (' + JSON.stringify(me) + ')');
-    assert.equal(shown(boxes[0]), false);
-    allow(env);
-    assert.equal(shown(boxes[0]), true);
+test('the Claude notice: never shows the terminal line or button, with or without the attribute', async () => {
+  for (const me of [{ canSignIn: true }, null, { canSignIn: false, adminName: 'sam' }]) {
+    for (const attr of [false, true]) {
+      const env = makeEnv();
+      if (attr) allow(env);
+      const { card } = await noticeIn(env, me);
+      assert.doesNotMatch(card.textContent, /terminal|mymaestro connect/i, JSON.stringify(me));
+      assert.equal(card.querySelectorAll('.mos-term').length, 0, 'no button in the notice (' + JSON.stringify(me) + ', attribute ' + attr + ')');
+    }
   }
-  const env = makeEnv();
-  const { card } = await noticeIn(env, { canSignIn: false, adminName: 'sam' });
-  assert.equal(card.querySelectorAll('.mos-term').length, 0, 'not for someone who is told to ask an admin');
 });
 
-test('the Claude notice: pressing it dispatches the event once and shows the line; only the notice\'s own GET was made', async () => {
+test('the Claude notice: with the attribute present nothing dispatches the terminal event; only the notice\'s own GET was made', async () => {
   const env = makeEnv();
   allow(env);
   const { card } = await noticeIn(env, { canSignIn: true });
-  const before = env.requests.length;
-  const box = card.querySelectorAll('.mos-term')[0];
-  termBtn(box).click();
-  assert.deepEqual(env.events, ['maestroos-open-terminal']);
-  assert.equal(termLine(box).hidden, false);
-  assert.equal(env.requests.length, before, 'the button made no request');
+  assert.equal(card.querySelectorAll('.mos-term').length, 0);
+  assert.deepEqual(env.events, []);
+  assert.ok(env.requests.every((r) => r[2] === 'GET'), 'only GETs');
 });
 
-test('the Claude panel: when the refusal names the terminal way, the button is there too (and only then)', async () => {
-  for (const [error, expect] of [['Sign in with an admin account in your browser to do this. On the computer that runs your Maestro you can also type `mymaestro connect claude` in a terminal.', 1], ['Sign in with an admin account in your browser to do this.', 0]]) {
+test('the Claude panel: the refusal never names the terminal way, so there is no button', async () => {
+  for (const [error, expect] of [['Sign in with an admin account in your browser to do this.', 0]]) {
     const env = makeEnv();
     allow(env);
     const CS = loadCS(env);

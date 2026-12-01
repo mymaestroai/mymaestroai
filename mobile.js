@@ -19304,6 +19304,7 @@ function openSubsSheet() {
   $('menu').classList.remove('open');
   const sh = subsSheet();
   if (!sh.classList.contains('open')) { sh.classList.add('open'); dialogGuard.open(sh, { close: sh.closeSheet }); }
+  subsClaudeAccount(sh);
   paintSubsSheet();
   (async () => {
     if (!planUsageLast) { try { const r = await api('/api/plan-usage'); if (r.ok) planUsageLast = await r.json(); } catch { /* shown as no reading */ } }
@@ -19312,6 +19313,14 @@ function openSubsSheet() {
     const t = codexUsageLast && codexUsageLast.readAt ? Date.parse(codexUsageLast.readAt) : NaN;
     if (subsOnFlag && (!Number.isFinite(t) || Date.now() - t > 30 * 60000)) subsReadNow('codex');   // the hub allows one read a minute
   })();
+}
+// Claude signed in or out on this computer, with Sign out and Sign in with a different account (lib/ui-claude-account.js; admins only)
+function subsClaudeAccount(sh) {
+  const body = sh && sh.querySelector('.subs-body');
+  if (!body || typeof ClaudeAccount === 'undefined') return;
+  let host = sh.querySelector('.subs-claude-account');
+  if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; body.parentNode.insertBefore(host, body); }
+  ClaudeAccount.mount(host, { doc: document });
 }
 function paintSubsSheet(msg) {
   const sh = $('subs-sheet');

@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Sign Claude out, or in with a different account, from Settings.** Settings, Subscriptions now says whether Claude is signed in on the computer that runs your Maestro, with Sign out and Sign in with a different account (one confirm, the current sign-in kept as a copy), on the computer and the phone. Every place that used to tell you to type a command in a terminal to sign in now points to the Sign in again button instead.
 - **An agent shared with someone stays as its owner set it.** A person an agent is shared with can use it and read what they could before, but only the agent's owner or an admin can change its instructions, name, picture, model, settings or Records, start its memory tidying, or delete it.
 - **See and undo sharing changes on a link's screen.** Settings, Tools and connections, Links, then a link now lists the sharing changes your Maestro made to it, in plain words, with when and who asked. A narrowing or a pause can be undone there for 24 hours, and the notice about a change opens the link at that change.
 - **Sharing an agent over MyMaestroNet asks for your password first.** When your Maestro proposes sharing an agent with a linked install, pressing Share opens a password box on the card (and a two-factor code box when your account needs one), on the computer, the phone and Simple. A wrong password keeps the card open and says so; the password is never kept.

@@ -98,7 +98,8 @@ test('Help: the ? button opens it beside the chat; phone menu and sign-in page l
 test('Help covers the common tasks, the phone app, and what to do when the hub or the Claude sign-in fails', () => {
   for (const id of ['agents', 'models', 'work', 'family', 'phone', 'trouble', 'terminal']) assert.ok(help.includes(`id="${id}"`), id);
   assert.match(help, /The quickest way: ask Maestro\./);
-  assert.match(help, /type <code>claude<\/code> and press Enter, sign in, then type <code>\/exit<\/code>/);
+  assert.match(help, /An admin presses <b>Sign in again<\/b> \(under the message, in the banner at the top, or in Settings → Status\) and follows the steps on the page\. To use a different Claude account, open Settings → Subscriptions and press <b>Sign in with a different account<\/b>\. Send your message again\. No restart is needed\./);
+  assert.doesNotMatch(help, /mymaestro connect claude|type <code>claude<\/code> and press Enter/);
   assert.match(help, /<code>mymaestro status<\/code>, then <code>mymaestro restart<\/code>/);
   assert.match(help, /bash scripts\/tailscale-setup\.sh/);
   assert.match(help, /mymaestro reset-2fa you@example\.com/);
