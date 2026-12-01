@@ -259,7 +259,7 @@ test('mount: the list shows each link with kind, state, last connected and the s
   const rows = all(t.host, '.nl-row');
   assert.strictEqual(rows.length, 5);
   const text = (i) => rows[i].textContent;
-  assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected') && text(0).includes('Connected since 2 h ago') && text(0).includes('1 agent, answer questions only'));
+  assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected · since 2 h ago') && !text(0).includes('Connected since') && text(0).includes('1 agent, answer questions only'));
   assert.ok(text(1).includes('Workshop robot') && text(1).includes('A device') && text(1).includes('Needs your confirmation') && text(1).includes('Not connected right now') && text(1).includes('Nothing shared yet'));
   assert.ok(text(2).includes('Stopped for safety') && text(2).includes('Last connected 10 min ago') && text(2).includes('2 agents, answer questions and look things up (read-only tools)'));
   assert.ok(text(3).includes('Removed'));
@@ -988,4 +988,60 @@ test('pairing: They match puts the cursor in the password box and brings Confirm
   scrolled.length = 0;
   await press(t.host, 'They match');
   assert.deepStrictEqual(scrolled[scrolled.length - 1], ['Confirm', 'center']);
+});
+
+// ---- S3: ended-by-peer and the stale hint ------------------------------------------------------------------------------
+test('ended-by-peer: the words and the explanation, with the peer named or unnamed', () => {
+  assert.strictEqual(N.stateWords('ended-by-peer'), 'Ended by the other side');
+  assert.strictEqual(N.stateExplain('ended-by-peer', false, 'Office Maestro'), 'Office Maestro removed this link on their Maestro, so nothing can pass over it any more. Your share and the link\'s records are still here until you remove it.');
+  assert.ok(N.stateExplain('ended-by-peer', false, '').startsWith('The other side removed this link'));
+  assert.ok(N.stateExplain('ended-by-peer', false, undefined).startsWith('The other side removed this link'));
+});
+
+test('staleHint: the hint for an active, disconnected link not reached for over a day', () => {
+  const l = (over) => ({ state: 'active', connected: false, ...over });
+  assert.strictEqual(N.staleHint(l({ lastConnected: NOW - 25 * 3600000 }), NOW), N.STALE_TEXT);
+  assert.strictEqual(N.STALE_TEXT, 'If the other side removed this link, you can remove it here too.');
+  assert.strictEqual(N.staleHint(l({ lastConnected: NOW - 23 * 3600000 }), NOW), '');
+  assert.strictEqual(N.staleHint(l({ connected: true, lastConnected: NOW - 25 * 3600000 }), NOW), '');
+  assert.strictEqual(N.staleHint(l({ connected: null, lastConnected: NOW - 25 * 3600000 }), NOW), '');
+  assert.strictEqual(N.staleHint({ state: 'paused', connected: false, lastConnected: NOW - 25 * 3600000 }, NOW), '');
+  assert.strictEqual(N.staleHint({ state: 'ended-by-peer', connected: false, lastConnected: NOW - 25 * 3600000 }, NOW), '');
+  // never connected: the creation time decides
+  assert.strictEqual(N.staleHint(l({ created: NOW - 2 * 86400000 }), NOW), N.STALE_TEXT);
+  assert.strictEqual(N.staleHint(l({ created: NOW - 3600000 }), NOW), '');
+});
+
+test('mount: the list says what ended the link and marks the stale ones', async () => {
+  const links = [
+    link({ id: 'e', name: 'Office Maestro', state: 'ended-by-peer', connected: false, peerName: 'Office Maestro' }),
+    link({ id: 's', name: 'Cabin', state: 'active', connected: false, lastConnected: NOW - 2 * 86400000 }),
+    link({ id: 'f', name: 'Fresh', state: 'active', connected: false, lastConnected: NOW - 600000 }),
+  ];
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links } } });
+  await t.mount();
+  const rows = all(t.host, '.nl-row');
+  assert.strictEqual(rows.length, 3);
+  assert.ok(rows[0].textContent.includes('Ended by the other side'), rows[0].textContent);
+  assert.ok(rows[1].textContent.includes(N.STALE_TEXT), rows[1].textContent);
+  assert.ok(!rows[2].textContent.includes(N.STALE_TEXT), rows[2].textContent);
+});
+
+test('link view: an ended-by-peer link says at once what happened, with only Remove link left', async () => {
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'ended-by-peer', connected: false, name: 'Office Maestro', peerName: 'Office Maestro' })] } },
+    'GET /api/net/links/ln-1': detail({ state: 'ended-by-peer', connected: false, name: 'Office Maestro', peerName: 'Office Maestro' }),
+    'POST /api/net/links/ln-1/remove': { status: 200, body: { ok: true, removed: true } },
+  });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  const expl = all(t.host, '.nl-expl')[0];
+  assert.strictEqual(expl.hidden, false, 'the explanation is open at once');
+  assert.ok(expl.textContent.includes('removed this link on their Maestro'), expl.textContent);
+  assert.ok(btnByText(t.host, 'Remove link'));
+  for (const b of ['Pause', 'Resume', 'Resume…', 'Remove', 'Ask Maestro to share an agent']) assert.ok(!btnByText(t.host, b), 'no ' + b);
+  await press(t.host, 'Remove link');
+  const box = all(t.host, '.nl-confirm')[0];
+  assert.strictEqual(box.hidden, false);
+  assert.ok(btnByText(t.host, 'Keep it') && btnByText(t.host, 'Remove this link'));
 });

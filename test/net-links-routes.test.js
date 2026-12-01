@@ -111,11 +111,11 @@ test('list: shape, newest first, removed links included, connection from net', (
   assert.deepStrictEqual(r.body.links.map((l) => l.name), ['Office Maestro', 'Kitchen hub', 'Old link']);
   assert.deepStrictEqual(r.body.links[1], {
     id: KITCHEN.id, name: 'Kitchen hub', kind: 'device', role: 'dialer', state: 'active', created: 1000,
-    connected: true, connectedSince: 5000, peerName: 'Kitchen box', share: { agents: [] },
+    connected: true, connectedSince: 5000, peerName: 'Kitchen box', lastConnected: null, share: { agents: [] },
   });
   assert.deepStrictEqual(r.body.links[0], {
     id: OFFICE.id, name: 'Office Maestro', kind: 'install', role: 'listener', state: 'paused', created: 2000,
-    connected: false, connectedSince: null, peerName: '', share: { agents: [] },
+    connected: false, connectedSince: null, peerName: '', lastConnected: null, share: { agents: [] },
   });
   assert.strictEqual(r.body.links[2].state, 'removed');
   assert.ok(!('userId' in r.body.links[0]));
@@ -358,4 +358,31 @@ test('pause closes the live connection and tells the connection core; resume tel
 test('pause and resume with the real core shape: applySettings returns a promise, and a rejected one is never left unhandled', async () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'net', 'links-routes.js'), 'utf8');
   assert.match(src, /const p = net\.applySettings\(\); if \(p && typeof p\.catch === 'function'\) p\.catch\(\(\) => \{\}\);/);
+});
+
+test('list and one link: the name the other side gave at pairing and when it last connected, from the links file beside the store', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'net-links-routes-x-'));
+  const nd = path.join(base, 'net');
+  fs.mkdirSync(nd);
+  shares.setDirForTests(nd); removal.setDirForTests(nd); ON = true; ADMIN = true;
+  try {
+    const L = require('../lib/net/links').createLinks({ dataDir: base, store: shares });
+    const a = L.create({ name: 'Office Maestro', kind: 'install', role: 'listener', peerName: 'Office Maestro', state: 'active' });
+    L.update(a.id, { lastConnectedAt: 4000 });
+    const net = { connections: new Map() };
+    const row = call('GET', '/api/net/links', { net }).body.links.find((l) => l.id === a.id);
+    assert.strictEqual(row.peerName, 'Office Maestro');
+    assert.strictEqual(row.lastConnected, 4000);
+    assert.strictEqual(row.connected, false);
+    const one = call('GET', '/api/net/links/' + a.id, { net }).body.link;
+    assert.strictEqual(one.peerName, 'Office Maestro');
+    assert.strictEqual(one.lastConnected, 4000);
+    // a live connection's own name wins
+    const live = { connections: new Map([[a.id, { openedAt: 5000, peerName: 'Office box' }]]) };
+    assert.strictEqual(call('GET', '/api/net/links', { net: live }).body.links.find((l) => l.id === a.id).peerName, 'Office box');
+    // an unreadable links file: the plain record, nothing lost
+    fs.writeFileSync(path.join(nd, 'keys', 'links-extra.json'), '{not json');
+    const plain = call('GET', '/api/net/links', { net }).body.links.find((l) => l.id === a.id);
+    assert.strictEqual(plain.peerName, ''); assert.strictEqual(plain.lastConnected, null);
+  } finally { fresh(); fs.rmSync(base, { recursive: true, force: true }); }
 });
