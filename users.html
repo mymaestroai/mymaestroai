@@ -185,6 +185,7 @@
       <div class="row">
         <input type="text" id="token-name" placeholder="name (e.g. trading-bots)" autocomplete="off" required maxlength="60">
         <input type="text" id="token-agents" placeholder="agents it may talk to (comma separated)" autocomplete="off">
+        <input type="text" id="token-models" placeholder="models it may use through /v1 (blank = any)" autocomplete="off">
         <input type="text" id="token-expires" placeholder="expires in days (blank = never)" autocomplete="off" inputmode="numeric" style="flex:0 1 220px">
       </div>
       <div class="row" id="token-scopes" style="margin-top:8px;"></div>
@@ -194,7 +195,7 @@
         <button class="primary" type="submit">Create token</button>
       </div>
     </form>
-    <div class="hint">The token is shown once. A program sends it as <span class="mono">Authorization: Bearer hub_…</span>. It can call only the routes its scopes list, and chat / interject only for its agents. Revoke it here when the program is retired. The same from the terminal: <span class="mono">node scripts/hub-token.js</span>.</div>
+    <div class="hint">The token is shown once. A program sends it as <span class="mono">Authorization: Bearer hub_…</span>. It can call only the routes its scopes list, and chat / interject only for its agents. With a models list, an openai-api token may use only those models (provider/* allows every model of a provider). Revoke it here when the program is retired. The same from the terminal: <span class="mono">node scripts/hub-token.js</span>.</div>
     <div id="token-msg" class="msg"></div>
     <div id="token-result" style="display:none;">
       <div class="linkbox"><input type="text" id="token-secret" readonly><button id="token-copy">Copy</button></div>
@@ -580,7 +581,7 @@
     if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">No tokens. A bot, dashboard or other program needs one to call your Maestro.</td></tr>'; return; }
     tb.innerHTML = rows.map(t => `<tr data-id="${esc(t.id)}">
       <td><b>${esc(t.name)}</b><div class="mono dim">${esc(t.id)}${t.loopbackOnly ? ' · this machine only' : ' · any host'}</div></td>
-      <td class="mono">${esc((t.scopes || []).join(', '))}</td><td class="mono">${t.agents ? esc(t.agents.join(', ')) : '—'}</td>
+      <td class="mono">${esc((t.scopes || []).join(', '))}</td><td class="mono">${t.agents ? esc(t.agents.join(', ')) : '—'}${t.models ? `<div class="dim">models: ${esc(t.models.join(', '))}</div>` : ''}</td>
       <td class="opt dim">${when(t.createdAt)}</td><td class="dim">${t.lastUsed ? ago(t.lastUsed) : 'never'}</td>
       <td class="dim">${t.expiresAt ? (Date.parse(t.expiresAt) < Date.now() ? 'expired ' : '') + when(t.expiresAt) : 'never'}</td>
       <td><button class="danger" data-act="revoke">Revoke</button></td></tr>`).join('');
@@ -600,7 +601,7 @@
     const btn = e.target.querySelector('button[type=submit]');
     $('token-result').style.display = 'none';
     const scopes = [...document.querySelectorAll('#token-scopes input[name=scope]:checked')].map(i => i.value);
-    const body = { name: $('token-name').value.trim(), scopes, agents: $('token-agents').value.trim() || null, loopbackOnly: $('token-local').checked, expiresDays: $('token-expires').value.trim() || null };
+    const body = { name: $('token-name').value.trim(), scopes, agents: $('token-agents').value.trim() || null, models: $('token-models').value.trim() || null, loopbackOnly: $('token-local').checked, expiresDays: $('token-expires').value.trim() || null };
     btn.disabled = true; setMsg('token-msg', '');
     let out = null;
     try { out = await api('/api/tokens', { method: 'POST', body }); }
@@ -609,9 +610,9 @@
     if (!out) return;
     $('token-secret').value = out.token || '';
     const t = out.record || {};
-    $('token-made').textContent = `Token "${t.name}" (${t.id}): scopes ${(t.scopes || []).join(', ')}${t.agents ? `; agents ${t.agents.join(', ')}` : ''}; ${t.loopbackOnly ? 'this machine only' : 'any host'}; expires ${t.expiresAt ? when(t.expiresAt) : 'never'}. Copy it now: it is not shown again.`;
+    $('token-made').textContent = `Token "${t.name}" (${t.id}): scopes ${(t.scopes || []).join(', ')}${t.agents ? `; agents ${t.agents.join(', ')}` : ''}${t.models ? `; models ${t.models.join(', ')}` : ''}; ${t.loopbackOnly ? 'this machine only' : 'any host'}; expires ${t.expiresAt ? when(t.expiresAt) : 'never'}. Copy it now: it is not shown again.`;
     $('token-result').style.display = 'block';
-    $('token-name').value = ''; $('token-agents').value = ''; $('token-expires').value = '';
+    $('token-name').value = ''; $('token-agents').value = ''; $('token-models').value = ''; $('token-expires').value = '';
     document.querySelectorAll('#token-scopes input[name=scope]').forEach(i => { i.checked = false; });
     $('token-secret').focus(); $('token-secret').select();
     await loadTokens(); loadAudit();

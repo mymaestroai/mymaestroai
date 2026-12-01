@@ -43,21 +43,21 @@ const auth = createAuth({ log: () => {}, dataDir });
 const cmd = process.argv[2];
 try {
   if (cmd === 'create') {
-    const r = auth.createToken({ name: arg('name'), scopes: arg('scopes', ''), agents: arg('agents'), loopbackOnly: !flag('any-host'), expiresDays: arg('expires-days'), by: 'cli' });
+    const r = auth.createToken({ name: arg('name'), scopes: arg('scopes', ''), agents: arg('agents'), models: arg('models'), loopbackOnly: !flag('any-host'), expiresDays: arg('expires-days'), by: 'cli' });
     const t = r.record;
-    console.log(`Token "${t.name}" (${t.id}): scopes ${t.scopes.join(', ')}; agents ${t.agents ? t.agents.join(', ') : 'none'}; ${t.loopbackOnly ? 'this machine only' : 'any host'}; expires ${t.expiresAt || 'never'}.`);
+    console.log(`Token "${t.name}" (${t.id}): scopes ${t.scopes.join(', ')}; agents ${t.agents ? t.agents.join(', ') : 'none'};${t.models ? ` models ${t.models.join(', ')};` : ''} ${t.loopbackOnly ? 'this machine only' : 'any host'}; expires ${t.expiresAt || 'never'}.`);
     const out = arg('out');
     if (out) { fs.writeFileSync(out, r.token + '\n', { mode: 0o600 }); fs.chmodSync(out, 0o600); console.log(`Written to ${out} (mode 600); it is not shown again.`); }
     else { console.log('Copy it now; it is not shown again:\n'); console.log(r.token); }
   } else if (cmd === 'list') {
     const list = auth.listTokens();
     if (!list.length) console.log('No tokens.');
-    for (const t of list) console.log(`${t.id}  ${t.name.padEnd(20)}  ${t.scopes.join(',').padEnd(40)}  agents=${t.agents ? t.agents.join(',') : '-'}  ${t.loopbackOnly ? 'local' : 'any-host'}  last used ${t.lastUsed || 'never'}${t.revokedAt ? '  REVOKED' : ''}${t.expiresAt ? `  expires ${t.expiresAt}` : ''}`);
+    for (const t of list) console.log(`${t.id}  ${t.name.padEnd(20)}  ${t.scopes.join(',').padEnd(40)}  agents=${t.agents ? t.agents.join(',') : '-'}${t.models ? `  models=${t.models.join(',')}` : ''}  ${t.loopbackOnly ? 'local' : 'any-host'}  last used ${t.lastUsed || 'never'}${t.revokedAt ? '  REVOKED' : ''}${t.expiresAt ? `  expires ${t.expiresAt}` : ''}`);
   } else if (cmd === 'revoke') {
     const t = auth.revokeToken(process.argv[3], { by: 'cli' });
     console.log(`Revoked ${t.id} "${t.name}".`);
   } else {
-    console.log('Usage: hub-token.js create --name <n> --scopes a,b[,c] [--agents x,y] [--any-host] [--expires-days N] [--out <file>] | list | revoke <id>   [--data-dir <dir>]');
+    console.log('Usage: hub-token.js create --name <n> --scopes a,b[,c] [--agents x,y] [--models local/a,openai/*] [--any-host] [--expires-days N] [--out <file>] | list | revoke <id>   [--data-dir <dir>]');
     console.log('Scopes:'); for (const [k, v] of Object.entries(TOKEN_SCOPES)) console.log(`  ${k.padEnd(16)} ${v}`);
     process.exit(cmd ? 1 : 0);
   }

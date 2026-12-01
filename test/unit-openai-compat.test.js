@@ -177,6 +177,31 @@ test('oversized body (MAX_BODY_SIZE env) is refused with 413 or a dropped connec
   assert.strictEqual(gw.calls.length, 0);
 });
 
+test('handleModels with a caller whose token has a models list returns only the allowed ids; without a list, today\'s output', async () => {
+  gw.models = ['local/a', 'openai/gpt-5', 'localx/y'];
+  const call = async (opts) => {
+    const res = { writeHead(s) { this.status = s; }, end(b) { this.body = JSON.parse(b); } };
+    await compat.handleModels({}, res, opts); return res;
+  };
+  assert.deepStrictEqual((await call({ caller: { kind: 'token', id: 't', models: ['local/*'] } })).body.data.map(d => d.id), ['local/a']);
+  assert.deepStrictEqual((await call({ caller: { kind: 'token', id: 't', models: null } })).body.data.map(d => d.id), gw.models);
+  assert.deepStrictEqual((await call(undefined)).body.data.map(d => d.id), gw.models);
+  gw.models = ['claude-sdk/x', 'gpt-5'];
+});
+
+test('a token with a models list is refused before the gateway when the model is missing or not listed', async () => {
+  const run = async (model) => {
+    const res = { status: 0, writeHead(s) { this.status = s; this.headersSent = true; }, end(b) { this.body = JSON.parse(b); }, on() {} };
+    const { Readable } = require('stream');
+    const rq = Readable.from([Buffer.from(JSON.stringify({ ...(model ? { model } : {}), messages: [{ role: 'user', content: 'x' }] }))]);
+    await compat.handleChatCompletion(rq, res, { caller: { kind: 'token', id: 't', models: ['local/*'] } });
+    return res;
+  };
+  const a = await run('openai/gpt-5'); assert.strictEqual(a.status, 403); assert.strictEqual(a.body.error.message, 'This token may not use the model "openai/gpt-5".');
+  const b = await run(null); assert.strictEqual(b.status, 403); assert.strictEqual(b.body.error.message, 'This token must name a model.');
+  assert.strictEqual(gw.calls.length, 0);
+});
+
 test('handleModels shape and failure; handleHealth', async () => {
   const r = await fetch(`${base}/v1/models`);
   assert.deepStrictEqual(await r.json(), { object: 'list', data: [

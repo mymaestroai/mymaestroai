@@ -635,11 +635,14 @@ async function handleHttpRequest(req, res) {
       if (await shareLinkRoutes().handle(req, res, pathname)) return;
     }
     // ── OpenAI-Compatible Routes ────────────────────────────────────
+    // Who is calling /v1 (booked with every call; a token's models list limits the models it may use).
+    const v1Caller = () => req.hubToken ? { kind: 'token', id: req.hubToken.id, models: req.hubToken.models || null }
+      : req.hubService ? { kind: 'service', id: 'hub' } : { kind: 'person', id: req.hubUser ? req.hubUser.id : null };
     if (pathname === '/v1/chat/completions' && req.method === 'POST') {
-      return openaiCompat.handleChatCompletion(req, res);
+      return openaiCompat.handleChatCompletion(req, res, { caller: v1Caller() });
     }
     if (pathname === '/v1/models' && req.method === 'GET') {
-      return openaiCompat.handleModels(req, res);
+      return openaiCompat.handleModels(req, res, { caller: v1Caller() });
     }
     if (pathname === '/health') {
       return openaiCompat.handleHealth(req, res);

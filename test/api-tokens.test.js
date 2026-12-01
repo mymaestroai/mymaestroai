@@ -63,6 +63,46 @@ test('createToken: secret shown once and never stored, validation, listing witho
   assert.ok(!row.detail.includes(random), 'audit never carries the secret');
 });
 
+test('createToken models: needs the openai-api scope, validates entries, dedupes, shows in publicToken and the audit line; old tables gain the column', () => {
+  const { auth, dir } = fresh();
+  assert.throws(() => auth.createToken({ name: 'x', scopes: 'status', models: 'local/a' }), /the models list applies to the openai-api scope/);
+  for (const bad of ['gpt-5', 'local/', '/a', 'local/a b', 'a*/b', 'local/a*', `local/${'x'.repeat(200)}`, 'local/*/x']) {
+    assert.throws(() => auth.createToken({ name: 'x', scopes: 'openai-api', models: bad }), /models: model ids such as local\/name, or provider\/\* for every model of a provider, comma separated/, bad);
+  }
+  assert.strictEqual(auth.listTokens().length, 0, 'refused creations leave nothing behind');
+  const r = auth.createToken({ name: 'api-client', scopes: 'openai-api', models: ' local/a, openai/*, local/a ,' });
+  assert.deepStrictEqual(r.record.models, ['local/a', 'openai/*']);
+  assert.deepStrictEqual(auth.getToken(r.record.id).models, ['local/a', 'openai/*']);
+  assert.deepStrictEqual(auth.createToken({ name: 'b', scopes: 'openai-api', models: ['local/*'] }).record.models, ['local/*']);
+  for (const blank of [null, '', '  ', [], undefined]) assert.strictEqual(auth.createToken({ name: 'c', scopes: 'openai-api', models: blank }).record.models, null);
+  assert.strictEqual(auth.createToken({ name: 'd', scopes: 'status' }).record.models, null);
+  const rows = auth.auditRecent(20).filter(x => x.action === 'token.create');
+  assert.ok(rows.some(x => / models=local\/a\+openai\/\* /.test(x.detail)), 'audit names the list');
+  assert.ok(rows.filter(x => !/api-client|"b"/.test(x.detail)).every(x => !/models=/.test(x.detail)), 'no models= without a list');
+  assert.strictEqual(auth.identify(bearer(r.token)).token.models.length, 2);
+
+  // an old tokens table (made before the column) gains it and its tokens read models null
+  const Database = require('better-sqlite3');
+  const old = fs.mkdtempSync(path.join(TMP, 'old-'));
+  const d = new Database(path.join(old, 'auth.db'));
+  d.exec(`CREATE TABLE tokens (id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, scopes TEXT NOT NULL, agents TEXT, loopback_only INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, expires_at TEXT, last_used TEXT, revoked_at TEXT);
+    INSERT INTO tokens (id, name, hash, scopes) VALUES ('abc', 'older', 'h1', '["openai-api"]');`);
+  d.close();
+  const a2 = A.createAuth({ dataDir: old, now: () => T0, log: () => {} });
+  assert.strictEqual(a2.getToken('abc').models, null);
+  assert.deepStrictEqual(a2.createToken({ name: 'newer', scopes: 'openai-api', models: 'local/a' }).record.models, ['local/a']);
+});
+
+test('modelAllowedFor: no token or no list allows; exact and provider wildcard; case-insensitive; no prefix confusion', () => {
+  const f = A.modelAllowedFor;
+  assert.strictEqual(typeof f, 'function');
+  assert.ok(f(null, 'x/y')); assert.ok(f(undefined, 'x/y')); assert.ok(f({ models: null }, 'anything')); assert.ok(f({}, 'anything'));
+  const t = { models: ['local/*', 'openai/gpt-5.4-mini'] };
+  assert.ok(f(t, 'local/x')); assert.ok(f(t, 'openai/gpt-5.4-mini'));
+  assert.ok(!f(t, 'localx/y')); assert.ok(!f(t, 'local')); assert.ok(!f(t, 'openai/gpt-5')); assert.ok(!f(t, ''));  assert.ok(!f(t, undefined));
+  assert.ok(f(t, 'LOCAL/Qwen')); assert.ok(f(t, 'OpenAI/GPT-5.4-MINI')); assert.ok(f({ models: ['Local/*'] }, 'local/a'));
+});
+
 test('identify: valid token, unknown / one-char-off / foreign bearer, loopback-only vs network and proxies, last used, expiry, revoke, any-host', () => {
   const { auth, clock } = fresh();
   const { token, record } = auth.createToken({ name: 'bots', scopes: 'status' });
@@ -188,7 +228,7 @@ test('readiness: warns about the old password login once accounts exist, not bef
 test('users.html: API tokens section (list, create with scope boxes and agents, show once with Copy, revoke)', () => {
   const html = read('users.html');
   for (const s of ['id="tokens-section"', "api('/api/tokens')", "api('/api/tokens', { method: 'POST', body })", "api(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' })",
-    'id="token-secret"', 'id="token-copy"', 'name="scope"', 'id="token-local"', 'id="token-agents"', 'await loadTokens();', 'Copy it now: it is not shown again']) assert.ok(html.includes(s), s);
+    'id="token-secret"', 'id="token-copy"', 'name="scope"', 'id="token-local"', 'id="token-agents"', 'id="token-models"', "$('token-models').value = ''", 'models it may use through /v1 (blank = any)', 'provider/* allows every model of a provider', 'await loadTokens();', 'Copy it now: it is not shown again']) assert.ok(html.includes(s), s);
   assert.ok(html.indexOf('id="tokens-section"') < html.indexOf('id="audit-section"'), 'above the audit log');
 });
 
@@ -208,6 +248,10 @@ test('scripts/hub-token.js: creates (to a 600 file), lists and revokes against a
   const printed = run('create', '--name', 'shown', '--scopes', 'status', '--any-host', '--expires-days', '2');
   assert.match(printed, /Copy it now; it is not shown again:\n\nhub_[a-f0-9]{12}_/);
   assert.match(printed, /any host; expires 20/);
+  const withModels = run('create', '--name', 'api-client', '--scopes', 'openai-api', '--models', 'local/a,openai/*', '--out', path.join(dir, 'tok2'));
+  assert.match(withModels, /models local\/a, openai\/\*;/);
+  assert.match(run('list'), /api-client\s+openai-api\s+agents=-  models=local\/a,openai\/\*  local/);
+  assert.throws(() => run('create', '--name', 'x', '--scopes', 'status', '--models', 'local/a'), /the models list applies to the openai-api scope/);
   assert.throws(() => run('create', '--name', 'x', '--scopes', 'nope'), /unknown scope "nope"/);
   // the hub's own auth module sees the CLI's token
   const auth = A.createAuth({ dataDir: dir, log: () => {} });
