@@ -315,13 +315,13 @@ test('desktop and Simple: the card and account buttons use the product button lo
   assert.match(html, /button\.pf-btn, button\.ca-btn \{ min-height: 36px;[^}]*background: var\(--bg-input\)/);
 });
 
-test('the Anthropic key row says how to get a key, in three numbered steps', () => {
+test('the Anthropic key row says how to get a key, in four numbered steps', () => {
   const fs = require('node:fs'); const path = require('node:path');
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const line = app.split('\n').find((l) => l.includes('st-key-steps-anthropic'));
   assert.ok(line && line.includes("if (p.id === 'anthropic')"));
   assert.ok(line.includes('href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>'));
-  assert.ok(line.includes('<li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li>'));
+  assert.ok(line.includes('<li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li><li>Then, in each Claude agent\'s chat, open the model list beside its name and choose a Claude model marked API $.</li>'));
 });
 
 test('a member is not told to do what only an admin can', async () => {
