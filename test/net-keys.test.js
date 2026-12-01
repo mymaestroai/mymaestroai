@@ -1,0 +1,267 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const tls = require('node:tls');
+const crypto = require('node:crypto');
+const { createIdentity } = require('../lib/net/identity');
+const { createKeys } = require('../lib/net/keys');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-keys-'));
+function folder(withKey = true) {
+  const dir = tmp();
+  if (withKey) fs.writeFileSync(path.join(dir, '.auth-key'), crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+  return dir;
+}
+const sha = (b) => crypto.createHash('sha256').update(b).digest();
+const route = () => `m${crypto.randomBytes(16).toString('hex')}`;
+async function makeLink(keys, linkId) {
+  const p = await keys.newPending();
+  keys.adoptPending(p.pairId, linkId);
+  return p;
+}
+
+test('identity: id made once with 0600, home is the hash of the real path', () => {
+  const dir = tmp();
+  const id = createIdentity({ dataDir: dir });
+  const a = id.current();
+  assert.match(a.install, /^[0-9a-f]{32}$/);
+  assert.strictEqual(a.home, crypto.createHash('sha256').update(fs.realpathSync(dir)).digest('hex'));
+  assert.deepStrictEqual(createIdentity({ dataDir: dir }).current(), a);
+  assert.strictEqual(fs.statSync(path.join(dir, 'install-id')).mode & 0o777, 0o600);
+});
+
+test('identity: a damaged install-id throws EINSTALLID and is not overwritten', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'install-id'), 'junk');
+  assert.throws(() => createIdentity({ dataDir: dir }).current(), (e) => e.code === 'EINSTALLID');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'install-id'), 'utf8'), 'junk');
+});
+
+test('keys: missing .auth-key gives NO_HUB_KEY and creates nothing', async () => {
+  const dir = folder(false);
+  const keys = createKeys({ dataDir: dir });
+  await assert.rejects(() => keys.newPending(), (e) => e.code === 'NO_HUB_KEY');
+  assert.deepStrictEqual(fs.readdirSync(dir), []);
+  assert.strictEqual(keys.bindingState(), 'none');
+});
+
+test('keys: pending -> adopt -> tls() works with tls.createSecureContext; cert SPKI equals spki()', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const p = await keys.newPending();
+  assert.ok(Buffer.isBuffer(p.spki));
+  assert.deepStrictEqual(p.fp, sha(p.spki));
+  assert.strictEqual(keys.bindingState(), 'none');   // not on newPending
+  assert.ok(tls.createSecureContext(keys.pendingTls(p.pairId)));
+  keys.adoptPending(p.pairId, 'lk_0123456789abcdef');
+  assert.strictEqual(keys.bindingState(), 'ok');
+  const t = keys.tls('lk_0123456789abcdef');
+  assert.ok(tls.createSecureContext(t));
+  const cert = new crypto.X509Certificate(t.cert);
+  assert.deepStrictEqual(cert.publicKey.export({ type: 'spki', format: 'der' }), keys.spki('lk_0123456789abcdef'));
+  assert.deepStrictEqual(keys.spki('lk_0123456789abcdef'), p.spki);
+  assert.deepStrictEqual(keys.fp('lk_0123456789abcdef'), p.fp);
+  assert.strictEqual(cert.subject, 'CN=MyMaestroNet link');
+  assert.strictEqual(cert.ca, false);
+  assert.ok(!fs.existsSync(path.join(dir, 'net', 'keys', 'pending', p.pairId)));
+  for (const f of ['key.pem', 'cert.pem']) assert.strictEqual(fs.statSync(path.join(dir, 'net', 'keys', 'lk_0123456789abcdef', f)).mode & 0o777, 0o600);
+  assert.strictEqual(fs.statSync(path.join(dir, 'net', 'keys')).mode & 0o777, 0o700);
+});
+
+test('keys: dropPending removes the pending files', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const p = await keys.newPending();
+  keys.dropPending(p.pairId);
+  assert.throws(() => keys.pendingTls(p.pairId), (e) => e.code === 'NO_KEY');
+});
+
+test('keys: the key on disk is encrypted; an unencrypted replacement is refused', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  await makeLink(keys, 'lk_aaaaaaaaaaaaaaaa');
+  const f = path.join(dir, 'net', 'keys', 'lk_aaaaaaaaaaaaaaaa', 'key.pem');
+  const pem = fs.readFileSync(f, 'utf8');
+  assert.match(pem, /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
+  const plain = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+  fs.writeFileSync(f, plain);
+  assert.throws(() => keys.tls('lk_aaaaaaaaaaaaaaaa'), (e) => e.code === 'KEY_NOT_ENCRYPTED');
+  assert.throws(() => keys.signWith('lk_aaaaaaaaaaaaaaaa', 'current', Buffer.from('x')), (e) => e.code === 'KEY_NOT_ENCRYPTED');
+});
+
+test('keys: a wrong .auth-key cannot open the keys; errors hold no path', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  await makeLink(keys, 'lk_bbbbbbbbbbbbbbbb');
+  fs.writeFileSync(path.join(dir, '.auth-key'), crypto.randomBytes(32).toString('hex'));
+  let err;
+  try { keys.tls('lk_bbbbbbbbbbbbbbbb'); } catch (e) { err = e; }
+  assert.strictEqual(err.code, 'KEY_SECRET_WRONG');
+  assert.ok(!err.message.includes(dir));
+  assert.throws(() => keys.signWith('lk_bbbbbbbbbbbbbbbb', 'current', Buffer.from('x')), (e) => e.code === 'KEY_SECRET_WRONG');
+});
+
+test('keys: a failing openssl gives a message without paths or secrets and no leftovers', async () => {
+  const dir = folder();
+  let seen;
+  const execFile = (exe, args, opts, cb) => { seen = { args, opts }; cb(Object.assign(new Error(`failed ${args.join(' ')}`), { code: 1 })); };
+  const keys = createKeys({ dataDir: dir, execFile });
+  let err;
+  try { await keys.newPending(); } catch (e) { err = e; }
+  assert.strictEqual(err.code, 'OPENSSL_FAILED');
+  assert.ok(!err.message.includes(dir));
+  assert.ok(seen.opts.timeout > 0);
+  assert.ok(!seen.args.join(' ').match(/[0-9a-f]{64}/));      // no passphrase on the command line
+  assert.ok(seen.opts.env.MMNET_KEY_PASSPHRASE);                // only in the child's environment
+  const pend = path.join(dir, 'net', 'keys', 'pending');
+  assert.deepStrictEqual(fs.existsSync(pend) ? fs.readdirSync(pend) : [], []);
+});
+
+test('keys: replace: signWith current/next verify; finishReplace switches; abortReplace keeps the old', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const id = 'lk_cccccccccccccccc';
+  const p = await makeLink(keys, id);
+  const data = Buffer.from('hello');
+  const { spki: next } = await keys.beginReplace(id);
+  assert.notDeepStrictEqual(next, p.spki);
+  const pub = (s) => crypto.createPublicKey({ key: s, format: 'der', type: 'spki' });
+  const sigOld = keys.signWith(id, 'current', data);
+  const sigNew = keys.signWith(id, 'next', data);
+  assert.ok(crypto.verify('sha256', data, pub(p.spki), sigOld));
+  assert.ok(crypto.verify('sha256', data, pub(next), sigNew));
+  assert.ok(!crypto.verify('sha256', data, pub(next), sigOld));
+  assert.deepStrictEqual(keys.spki(id), p.spki);
+
+  keys.abortReplace(id);
+  assert.deepStrictEqual(keys.spki(id), p.spki);
+  assert.ok(!fs.existsSync(path.join(dir, 'net', 'keys', id, 'next.key.pem')));
+  assert.throws(() => keys.signWith(id, 'next', data), (e) => e.code === 'NO_KEY');
+
+  const again = await keys.beginReplace(id);
+  keys.setPin(id, { peer: sha(Buffer.from(id)).toString('hex'), route: route() });
+  await keys.confirmLive();
+  assert.strictEqual(keys.pin(id).rekeyDue, true);
+  keys.finishReplace(id);
+  assert.strictEqual(keys.pin(id).rekeyDue, false, 'finishReplace clears rekeyDue');
+  assert.deepStrictEqual(keys.spki(id), again.spki);
+  assert.ok(tls.createSecureContext(keys.tls(id)));
+  assert.ok(crypto.verify('sha256', data, pub(again.spki), keys.signWith(id, 'current', data)));
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'net', 'keys', id)).sort(), ['cert.pem', 'key.pem']);
+});
+
+test('keys: pins', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const id = 'lk_dddddddddddddddd';
+  const peer = sha(Buffer.from('peer')).toString('hex');
+  const next = sha(Buffer.from('peer2')).toString('hex');
+  const r = route();
+  assert.strictEqual(keys.pin(id), null);
+  keys.setPin(id, { peer, route: r });
+  assert.deepStrictEqual(keys.pin(id), { peer, peerNext: null, route: r, rekeyDue: false });
+  assert.strictEqual(keys.linkForRoute(r), id);
+  assert.strictEqual(keys.linkForRoute(route()), null);
+  assert.strictEqual(keys.linkForRoute('nonsense'), null);
+  keys.offerPeerNext(id, next);
+  assert.strictEqual(keys.pin(id).peerNext, next);
+  assert.strictEqual(keys.promotePeerNext(id), true);
+  assert.deepStrictEqual(keys.pin(id), { peer: next, peerNext: null, route: r, rekeyDue: false });
+  assert.strictEqual(keys.promotePeerNext(id), false);
+  assert.throws(() => keys.setPin(id, { peer: 'zz', route: r }), (e) => e.code === 'BAD_PIN');
+  assert.throws(() => keys.setPin(id, { peer, route: 'x' }), (e) => e.code === 'BAD_PIN');
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'net', 'keys', 'pins.json'), 'utf8'));
+  assert.strictEqual(file.version, 1);
+  // another instance sees it
+  assert.strictEqual(createKeys({ dataDir: dir }).linkForRoute(r), id);
+});
+
+test('keys: dropLink removes files and pin', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const id = 'lk_eeeeeeeeeeeeeeee';
+  await makeLink(keys, id);
+  keys.setPin(id, { peer: sha(Buffer.from('a')).toString('hex'), route: route() });
+  await keys.beginReplace(id);
+  keys.dropLink(id);
+  assert.ok(!fs.existsSync(path.join(dir, 'net', 'keys', id)));
+  assert.strictEqual(keys.pin(id), null);
+  assert.throws(() => keys.tls(id), (e) => e.code === 'NO_KEY');
+});
+
+test('keys: dropLink overwrites the key file with zeros before removing it', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const id = 'lk_ffffffffffffffff';
+  await makeLink(keys, id);
+  const f = path.join(dir, 'net', 'keys', id, 'key.pem');
+  const held = fs.openSync(f, 'r');   // keeps the inode readable after the unlink
+  keys.dropLink(id);
+  const buf = Buffer.alloc(4096);
+  const n = fs.readSync(held, buf, 0, 4096, 0);
+  fs.closeSync(held);
+  assert.ok(n > 0);
+  assert.ok(buf.subarray(0, n).every((b) => b === 0));
+});
+
+test('keys: binding: copy of the folder needs confirm, original stays ok; confirmLive on the copy', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  const ids = ['lk_1111111111111111', 'lk_2222222222222222'];
+  for (const id of ids) { await makeLink(keys, id); keys.setPin(id, { peer: sha(Buffer.from(id)).toString('hex'), route: route() }); }
+  assert.strictEqual(keys.bindingState(), 'ok');
+
+  const copy = path.join(tmp(), 'copy');
+  fs.cpSync(dir, copy, { recursive: true });
+  const k2 = createKeys({ dataDir: copy });
+  assert.strictEqual(k2.bindingState(), 'needs-confirm');
+  assert.strictEqual(keys.bindingState(), 'ok');
+
+  const before = ids.map((id) => k2.spki(id));
+  const done = await k2.confirmLive();
+  assert.deepStrictEqual(done.slice().sort(), ids);
+  for (const id of ids) {
+    assert.ok(!fs.existsSync(path.join(copy, 'net', 'keys', id, 'next.key.pem')), 'no beginReplace in confirmLive');
+    assert.strictEqual(k2.pin(id).rekeyDue, true);
+  }
+  assert.deepStrictEqual(ids.map((id) => k2.spki(id)), before);
+  assert.strictEqual(k2.bindingState(), 'ok');
+  assert.strictEqual(keys.bindingState(), 'ok');
+  assert.strictEqual(keys.pin(ids[0]).rekeyDue, false);
+});
+
+test('keys: a changed install-id gives needs-confirm', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  await makeLink(keys, 'lk_3333333333333333');
+  assert.strictEqual(keys.bindingState(), 'ok');
+  fs.writeFileSync(path.join(dir, 'install-id'), `${crypto.randomBytes(16).toString('hex')}\n`);
+  assert.strictEqual(keys.bindingState(), 'needs-confirm');
+  await keys.confirmLive();
+  assert.strictEqual(keys.bindingState(), 'ok');
+});
+
+test('keys: an identity that throws gives needs-confirm', async () => {
+  const dir = folder();
+  const keys = createKeys({ dataDir: dir });
+  await makeLink(keys, 'lk_4444444444444444');
+  const bad = createKeys({ dataDir: dir, identity: { current() { throw Object.assign(new Error('x'), { code: 'EINSTALLID' }); } } });
+  assert.strictEqual(bad.bindingState(), 'needs-confirm');
+});
+
+test('keys: two instances on two folders do not see each other', async () => {
+  const a = createKeys({ dataDir: folder() });
+  const b = createKeys({ dataDir: folder() });
+  await makeLink(a, 'lk_5555555555555555');
+  assert.throws(() => b.tls('lk_5555555555555555'), (e) => e.code === 'NO_KEY');
+  assert.strictEqual(b.bindingState(), 'none');
+});
+
+test('keys: bad ids are refused (no path tricks)', () => {
+  const keys = createKeys({ dataDir: folder() });
+  assert.throws(() => keys.tls('../x'), (e) => e.code === 'BAD_ID');
+  assert.throws(() => keys.dropLink('a/b'), (e) => e.code === 'BAD_ID');
+});

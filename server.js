@@ -2725,6 +2725,8 @@ async function handleHttpRequest(req, res) {
       }
       return jsonResponse(res, 404, { error: 'unknown websearch route' });
     }
+    // ── MyMaestroNet (lib/net): pairing and live confirmation; admin session only, 404 while the network switch is off ──
+    if (pathname.startsWith('/api/net/') && await require('./lib/net/routes').handle(req, res, { pathname, isAdminSession: (q) => require('./lib/access').isAdminSession(q), accountStepUp, readBody, jsonResponse, net: require('./lib/net').getNet() })) return;
     // ── Data connectors (lib/connectors): admin-only (every /api route not listed in lib/access is admin). ──
     // ── A module's admin page (manifest.ui): static files for a signed-in admin's browser session only (lib/modules/ui checks it) ──
     { const uiHit = uiRoutes().matchPage(pathname); if (uiHit) return uiRoutes().handlePage(req, res, uiHit); }
@@ -4486,6 +4488,7 @@ try { fs.chmodSync(path.join(__dirname, 'data'), 0o700); } catch {}
 try { require('./lib/push').getPush().start(require('./lib/hub-events').events); } catch (e) { console.error('[push] not started:', e.message); }
 
 server.listen(PORT, HOST, () => {
+  try { require('./lib/net').getNet().start().catch((e) => console.error('[mmnet] not started:', e.message)); } catch (e) { console.error('[mmnet] not started:', e.message); }
   // The conversation archive of earlier versions (one file for every agent) is split into one file per agent, once.
   // Only now: this process holds the port, so no older hub on it is still writing; and first, before any turn can
   // write (lib/transcript splitCombined; the old file is kept as transcript.db.pre-split).

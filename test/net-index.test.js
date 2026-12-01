@@ -1,0 +1,176 @@
+'use strict';
+// lib/net/index.js: nothing listens or dials unless the switch is on and there is a reason; copied keys wait for the owner.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const net = require('node:net');
+const tls = require('node:tls');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const lib = (n) => require(path.join(__dirname, '..', 'lib', 'net', n));
+const { createNet } = lib('index');
+const { createKeys } = lib('keys');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-index-'));
+test.after(() => { fs.rmSync(root, { recursive: true, force: true }); });
+
+let counter = 0;
+function freshDir() {
+  const dir = path.join(root, `d${++counter}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '.auth-key'), crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+  return dir;
+}
+
+function fakeLinks(initial = []) {
+  const m = new Map(initial.map((r) => [r.id, { userId: null, created: 1, peerName: '', addresses: [], ...r }]));
+  return {
+    create(o) { const rec = { userId: null, created: 1, peerName: '', addresses: [], ...o, id: o.id || `lk-${crypto.randomBytes(8).toString('hex')}`, state: o.state || 'active' }; m.set(rec.id, rec); return { ...rec }; },
+    get: (id) => (m.has(id) ? { ...m.get(id) } : null),
+    list: () => [...m.values()].map((r) => ({ ...r })),
+    update(id, p) { const r = m.get(id); if (!r) return null; Object.assign(r, p); return { ...r }; },
+    remove(id) { return m.delete(id); },
+    on() {}, off() {},
+  };
+}
+
+/** Counts every server that starts listening and every TLS connection that is opened, while fn runs. */
+async function spying(fn) {
+  const seen = { listen: 0, connect: 0 };
+  const origListen = net.Server.prototype.listen;
+  const origConnect = tls.connect;
+  net.Server.prototype.listen = function (...a) { seen.listen++; return origListen.apply(this, a); };
+  tls.connect = function (...a) { seen.connect++; return origConnect.apply(this, a); };
+  try { return await fn(seen); } finally { net.Server.prototype.listen = origListen; tls.connect = origConnect; }
+}
+
+const LISTEN = { net: { enabled: true, listen: ['127.0.0.1:0'] } };
+const listing = (dir) => fs.readdirSync(dir).sort();
+
+test('switch off: start() opens no port, dials nothing and creates no file under dataDir/net', async () => {
+  const dir = freshDir();
+  const before = listing(dir);
+  const links = fakeLinks([{ id: 'lk-aaaaaa', name: 'A', kind: 'device', role: 'listener', state: 'active' }, { id: 'lk-bbbbbb', name: 'B', kind: 'device', role: 'dialer', state: 'active', addresses: ['127.0.0.1:9'] }]);
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => false, links });
+  await spying(async (seen) => {
+    await n.start();
+    await n.applySettings();
+    assert.strictEqual(seen.listen, 0);
+    assert.strictEqual(seen.connect, 0);
+  });
+  assert.deepStrictEqual(n.status(), { on: false });
+  assert.deepStrictEqual(listing(dir), before, 'nothing was added to the data folder');
+  assert.ok(!fs.existsSync(path.join(dir, 'net')));
+  await assert.rejects(() => n.pairing.open({ kind: 'device', name: 'x', addresses: ['127.0.0.1:0'] }), (e) => e.code === 'off');
+  await assert.rejects(() => n.pairing.redeem({ invite: 'mmnet://192.0.2.7:47414/ABCD-EFGH-JKMN' }), (e) => e.code === 'off');
+  await assert.rejects(() => n.confirmLive(), (e) => e.code === 'off');
+  assert.strictEqual(n.pairing.status().state, 'idle');
+  await n.stop();
+  assert.ok(!fs.existsSync(path.join(dir, 'net')));
+  assert.deepStrictEqual(listing(dir), before);
+});
+
+test('switch on, no links and no window: no port, no dial', async () => {
+  const dir = freshDir();
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links: fakeLinks() });
+  await spying(async (seen) => {
+    await n.start();
+    assert.strictEqual(seen.listen, 0);
+    assert.strictEqual(seen.connect, 0);
+  });
+  const st = n.status();
+  assert.strictEqual(st.on, true);
+  assert.strictEqual(st.binding, 'none');
+  assert.deepStrictEqual(st.listening, []);
+  assert.deepStrictEqual(st.connections, []);
+  assert.strictEqual(st.pairing.state, 'idle');
+  await n.stop();
+});
+
+test('a window opens the pairing listener only; the link listener stays off', async () => {
+  const dir = freshDir();
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links: fakeLinks() });
+  await n.start();
+  await spying(async (seen) => {
+    const w = await n.pairing.open({ kind: 'device', name: 'Phone' });
+    assert.strictEqual(seen.listen, 1, 'one listener: the pairing one');
+    assert.match(w.invites[0], /^mmnet:\/\/127\.0\.0\.1:\d+\//);
+    assert.deepStrictEqual(n.status().listening, [], 'no link listener');
+    await n.pairing.cancel();
+  });
+  await n.stop();
+});
+
+test('binding needs-confirm: active links become needs-confirm, nothing listens or dials, pairing is refused; confirmLive restores the ones with keys', async () => {
+  const dir = freshDir();
+  const keys = createKeys({ dataDir: dir });
+  // a link with a key (made here, bound to this install), then the binding is made to belong to another install: a copied folder
+  const pend = await keys.newPending();
+  keys.adoptPending(pend.pairId, 'lk-keyed1');
+  keys.setPin('lk-keyed1', { peer: 'a'.repeat(64), route: `m${'b'.repeat(32)}` });
+  assert.strictEqual(keys.bindingState(), 'ok');
+  fs.writeFileSync(path.join(dir, 'net', 'keys', 'binding.json'), JSON.stringify({ install: 'f'.repeat(32), home: 'e'.repeat(64) }));
+  assert.strictEqual(keys.bindingState(), 'needs-confirm');
+
+  const links = fakeLinks([
+    { id: 'lk-keyed1', name: 'Keyed', kind: 'device', role: 'listener', state: 'active' },
+    { id: 'lk-nokeys', name: 'No keys', kind: 'device', role: 'listener', state: 'active' },
+    { id: 'lk-dialer', name: 'Dialer', kind: 'install', role: 'dialer', state: 'active', addresses: ['127.0.0.1:9'] },
+    { id: 'lk-paused', name: 'Paused', kind: 'device', role: 'listener', state: 'paused' },
+  ]);
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links, keys });
+  await spying(async (seen) => {
+    await n.start();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(seen.listen, 0, 'nothing accepts');
+    assert.strictEqual(seen.connect, 0, 'nothing dials');
+    for (const id of ['lk-keyed1', 'lk-nokeys', 'lk-dialer']) assert.strictEqual(links.get(id).state, 'needs-confirm', id);
+    assert.strictEqual(links.get('lk-paused').state, 'paused', 'a link in another state is left alone');
+    assert.strictEqual(n.status().binding, 'needs-confirm');
+    assert.deepStrictEqual(n.status().listening, []);
+    await assert.rejects(() => n.pairing.open({ kind: 'device', name: 'x', addresses: ['127.0.0.1:0'] }), (e) => e.code === 'needs-confirm');
+    await assert.rejects(() => n.pairing.redeem({ invite: 'mmnet://192.0.2.7:47414/ABCD-EFGH-JKMN' }), (e) => e.code === 'needs-confirm');
+    await n.applySettings();
+    assert.strictEqual(seen.listen, 0);
+    assert.strictEqual(seen.connect, 0);
+  });
+
+  const r = await n.confirmLive();
+  assert.deepStrictEqual(r.restored, ['lk-keyed1']);
+  assert.strictEqual(keys.bindingState(), 'ok');
+  assert.strictEqual(links.get('lk-keyed1').state, 'active');
+  assert.strictEqual(links.get('lk-nokeys').state, 'needs-confirm', 'no keys: it stays waiting');
+  assert.strictEqual(links.get('lk-dialer').state, 'needs-confirm');
+  assert.strictEqual(links.get('lk-paused').state, 'paused');
+  assert.strictEqual(keys.pin('lk-keyed1').rekeyDue, true, 'the keys are replaced on the next connection');
+  // the active listener link has a reason now: the link listener runs on the chosen address
+  const st = n.status();
+  assert.strictEqual(st.listening.length, 1);
+  assert.strictEqual(st.listening[0].address, '127.0.0.1');
+  await n.stop();
+  assert.deepStrictEqual(n.status().listening, []);
+});
+
+test('the switch turned off later stops the listener and the dialer', async () => {
+  const dir = freshDir();
+  const keys = createKeys({ dataDir: dir });
+  const pend = await keys.newPending();
+  keys.adoptPending(pend.pairId, 'lk-keyed2');
+  keys.setPin('lk-keyed2', { peer: 'a'.repeat(64), route: `m${'c'.repeat(32)}` });
+  const links = fakeLinks([{ id: 'lk-keyed2', name: 'Keyed', kind: 'device', role: 'listener', state: 'active' }]);
+  let on = true;
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => on, links, keys });
+  await n.start();
+  assert.strictEqual(n.status().listening.length, 1);
+  const port = n.status().listening[0].port;
+  on = false;
+  await n.applySettings();
+  assert.deepStrictEqual(n.status(), { on: false });
+  const open = await new Promise((resolve) => { const s = net.connect({ host: '127.0.0.1', port }); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
+  assert.strictEqual(open, false, 'the port is closed');
+  on = true;
+  await n.applySettings();
+  assert.strictEqual(n.status().listening.length, 1, 'and comes back with the switch');
+  await n.stop();
+});
