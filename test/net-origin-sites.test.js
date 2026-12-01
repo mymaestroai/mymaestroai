@@ -57,9 +57,10 @@ function countSites() {
 // With packages B and D and ruling R21: lib/access.js +2 (redactTurnForViewer and redactNetTurn: a net turn shows no caller, task
 // id or message to anyone but an admin), lib/hub-events.js +1 (a net turn's own events are stamped for that redaction),
 // lib/push.js +1 (no push notice for a net turn). All three decide in favour of hiding a link's request.
+// Package M2: lib/net/link-tools.js +1 (offeredFor: the linked-agent tools are never offered in a net turn or a consultation).
 const PINNED = {
   'app.js': 51, 'lib/access.js': 6, 'lib/behaviour-switch.js': 1, 'lib/chat-history.js': 8, 'lib/hub-events.js': 9,
-  'lib/local-model-tool.js': 3, 'lib/push.js': 2, 'lib/sdk-chat.js': 90, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
+  'lib/local-model-tool.js': 3, 'lib/net/link-tools.js': 1, 'lib/push.js': 2, 'lib/sdk-chat.js': 90, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
   'lib/transcript.js': 1, 'lib/ui-auto-turns.js': 20, 'lib/ui-chat-view.js': 4, 'lib/voice-person-prefs.js': 1,
   'lib/voice/call.js': 2, 'mobile.js': 54,
 };
