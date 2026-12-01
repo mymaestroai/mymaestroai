@@ -124,8 +124,9 @@ test('(d2) a 500 naming stream_options is not retried (only 400/422 are)', async
 
 test('(e) openai/google still ask; the Responses API is still excluded (source)', () => {
   const src = require('node:fs').readFileSync(path.join(__dirname, '..', 'lib', 'gateway-client.js'), 'utf8');
-  assert.match(src, /transport\.api !== 'responses' && !streamUsageRefusedNow\(usageKey\)/);
-  assert.doesNotMatch(src, /STREAM_USAGE_PROVIDERS/);
+  assert.match(src, /transport\.api !== 'responses' && STREAM_USAGE_PROVIDERS\.has\(provider\) && !streamUsageRefusedNow\(usageKey\)/);
+  // openai and google as before, plus servers on this computer; other hosted providers are not asked (decision 43)
+  assert.match(src, /const STREAM_USAGE_PROVIDERS = new Set\(\['openai', 'google', 'lmstudio', 'ollama', 'omlx', 'ninfer', 'local'\]\);/);
 });
 
 test('(e2) an openai provider pointed at the stand-in still gets the option', async (t) => {
