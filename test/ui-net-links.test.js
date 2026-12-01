@@ -799,3 +799,19 @@ test('notice link wiring: /links goes to /?links=1; the desktop and the phone fr
   const fn = new Function(mob.slice(mob.indexOf('function netChangeFromLocation('), mob.indexOf('\n}\n', mob.indexOf('function netChangeFromLocation(')) + 2) + '\nreturn netChangeFromLocation;')();
   for (const [s, h] of [['?links=1', '#0a1b2c3d4e5f'], ['', '#0a1b2c3d4e5f'], ['?links=1', '#x']]) assert.strictEqual(fn(s, h), N.changeFromLocation(s, h));
 });
+
+test('notice link: a change older than the newest ten of its link is still shown and marked; a failed read says so', async () => {
+  const many = [];
+  for (let i = 0; i < 12; i++) many.push(CH({ id: 'aaaaaaaaaa' + String(i).padStart(2, '0'), at: NOW - (20 - i) * 60000, canUndo: false }));
+  const t = setup(linkRoutes(many));
+  t.env.focusChange = 'aaaaaaaaaa00';   // the oldest: outside the newest ten
+  await N.mount(t.host, t.env); await flush();
+  const rows = all(t.host, '.nl-change');
+  assert.strictEqual(rows.length, 11);
+  assert.ok(rows[10].getAttribute('data-change') === 'aaaaaaaaaa00' && rows[10].classList.contains('nl-change-focus'));
+  const t2 = setup({ ...linkRoutes([]), 'GET /api/net/share-changes': { status: 500, body: { error: 'Something went wrong.' } } });
+  t2.env.focusChange = 'aaaaaaaaaa00';
+  await N.mount(t2.host, t2.env); await flush();
+  assert.ok(t2.host.textContent.includes('Something went wrong.'));
+  assert.ok(!t2.host.textContent.includes(N.CHANGE_GONE));
+});

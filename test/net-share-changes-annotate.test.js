@@ -136,3 +136,21 @@ test('the list route adds words and canUndo through annotate, with display names
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(src, /return jsonResponse\(res, 200, \{ entries: require\('\.\/lib\/net\/share-tool'\)\.createShareTool\(\{ agentLabel: display \}\)\.annotate\(entries\) \}\);/);
 });
+
+test('a change id that is not unique in the log is refused by undo() and never offered (a damaged or copied log)', async () => {
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'look' }, { agent: 'scout' }] });
+  const t = tool();
+  await t.run({ action: 'narrow', link: LINK.id, agent: 'scout', dropAgent: true }, ctx());
+  const [first] = logLines();
+  fs.appendFileSync(path.join(dir, 'share-changes.jsonl'), JSON.stringify({ ...first, link: 'other-link-02' }) + '\n');
+  assert.ok(annotated(t).every((x) => x.canUndo === false));
+  assert.deepStrictEqual(await t.undo(first.id, { person: 'p', steppedUp: true }), { ok: false, text: 'No such change.' });
+});
+
+test('annotate survives a line whose "by" is not a string', () => {
+  fresh(); setup({ agents: [] });
+  const t = tool();
+  const out = t.annotate([{ id: 'x1', by: { toString: null }, action: 'narrow', link: LINK.id }, { id: 'x2', by: 'helper', action: 'pause', link: LINK.id }]);
+  assert.strictEqual(out[0].byDisplay, '');
+  assert.strictEqual(out[1].byDisplay, 'Helper');
+});
