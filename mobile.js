@@ -9593,6 +9593,16 @@ function paintAutoContinueButton(bubbleEl, active) {
 
 // "Claude is signed out" (lib/ui-claude-signin.js): the notice goes right under the reply bubble, once per bubble.
 // again: the text of the message this reply answered; "Send my message again" sends it as a new message to the same agent.
+// The Claude plan is used up (lib/ui-plan-fix.js): a card under the reply with three choices: sign in with a different Claude
+// account, use an API key instead (the phone's Settings at the Anthropic key), or wait for the reset. Once per bubble.
+function paintPlanFix(bubbleEl) {
+  if (typeof PlanFix === 'undefined' || !bubbleEl || !bubbleEl.parentNode || bubbleEl.dataset.planFix) return;
+  bubbleEl.dataset.planFix = '1';
+  const wrap = document.createElement('div');
+  wrap.className = 'plan-fix-wrap';
+  bubbleEl.after(wrap);
+  PlanFix.mount(wrap, { doc: document, openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => wrap.remove() });
+}
 function paintClaudeSigninNotice(bubbleEl, detail, again) {
   if (!window.ClaudeSignin || !bubbleEl || !bubbleEl.parentNode || bubbleEl.dataset.claudeSignin) return;
   bubbleEl.dataset.claudeSignin = '1';
@@ -10141,6 +10151,7 @@ function attachStreamBubble(rec) {
   if (!rec.gotAny) { b.body.innerHTML = '<span style="opacity:.6">⏳ Thinking…</span>'; return; }
   paintReply(rec, rec.full);   // text and activity rows in the order they happened
   if (rec.claudeSignin) paintClaudeSigninNotice(b.el, rec.claudeSignin.detail, rec.text);   // the signed-out notice, on this new bubble (once per bubble)
+  if (rec.planRefused) paintPlanFix(b.el);   // the plan-used-up card, on this new bubble
   if (Number.isInteger(rec.autoContinueStopped)) paintAutoContinueButton(b.el, true);   // the Continue button, on this new bubble (once per bubble)
   if (rec.question) showQuestion(rec.question, () => { rec.question = null; });
   const pq = pendingQuestionsByAgent.get(rec.agent);
@@ -16178,6 +16189,10 @@ async function readStream(response, rec) {
       case 'interjection_deferred': interjectionDeferredNotes(rec, g); break;   // the turn could not take it in: its note says when it will reach the agent
       case 'reasoning': reasoningAdd(rec, g.text); break;   // the panel above the reply (painted only while the chat is open)
       case 'session_interrupted': if (visible()) addNote('⚠ Session interrupted'); break;
+      case 'plan_refused':   // the Claude plan is used up: the card with the three choices under this reply (kept on the record for a redraw)
+        rec.planRefused = true;
+        if (visible()) paintPlanFix(rec.bubble.el);
+        break;
       case 'claude_signin':   // Claude is signed out on the computer: the notice under this reply (kept on the record for a redraw after a chat switch)
         rec.claudeSignin = { detail: g.detail };
         if (visible()) paintClaudeSigninNotice(rec.bubble.el, g.detail, rec.text);
@@ -19321,6 +19336,12 @@ function subsClaudeAccount(sh) {
   let host = sh.querySelector('.subs-claude-account');
   if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; host.style.padding = '12px 14px 4px'; body.parentNode.insertBefore(host, body); }
   ClaudeAccount.mount(host, { doc: document });
+  // the plan used up: the card with the three choices at the top of the sheet too (draws nothing otherwise)
+  if (typeof PlanFix !== 'undefined') {
+    let pf = sh.querySelector('.subs-plan-fix');
+    if (!pf) { pf = document.createElement('div'); pf.className = 'subs-plan-fix'; pf.style.padding = '0 14px'; host.parentNode.insertBefore(pf, host); }
+    PlanFix.mount(pf, { doc: document, openKey: () => { sh.closeSheet && sh.closeSheet(); location.hash = '#settings-for=OPT-0340'; }, onClose: () => { pf.textContent = ''; } });
+  }
 }
 function paintSubsSheet(msg) {
   const sh = $('subs-sheet');
@@ -19549,10 +19570,26 @@ function netChangeFromLocation(search, hash) {
   const m = /^#([0-9a-f]{12})$/.exec(String(hash || ''));
   return on && m ? m[1] : '';
 }
+// /mobile?planfix=1 (the plan-used-up push notice): the Subscriptions sheet opens with the card and the Claude account line.
+// Read when the script loads and kept for a minute, so the page's one reload when its service worker takes over keeps it.
+const PLAN_FIX_KEY = 'mm-planfix';
+let planFixAtLoad = (() => {
+  try {
+    if (new URLSearchParams(location.search).get('planfix') === '1') { sessionStorage.setItem(PLAN_FIX_KEY, String(Date.now())); return true; }
+    const at = Number(sessionStorage.getItem(PLAN_FIX_KEY));
+    return Number.isFinite(at) && Date.now() - at < 60000;
+  } catch { return false; }
+})();
 // /mobile#settings-for=OPT-xxxx: the Settings sheet opens at that record (the frame does the finding); the address goes back to what it was.
 function settingsDoorPhone() {
   const H = window.hubSettingsHelp;
   const run = () => {
+    if (planFixAtLoad) {
+      planFixAtLoad = false;
+      // the marker is not cleared: the page's one reload when its service worker takes over must open the sheet again; it lapses a minute after the tap
+      try { window.history.replaceState(window.history.state, '', location.pathname + location.hash); } catch { /* the address stays */ }
+      if (typeof openSubsSheet === 'function') { openSubsSheet(); return; }
+    }
     // a sharing notice (/links#<change id>, sent on as /mobile?links=1#<id>): Settings opens at Links, at that change
     const fromUrl = netChangeFromLocation(location.search, location.hash) || netChangeLoadUrl;   // a kept id (after the reload) is not kept again
     const netChange = fromUrl || netChangeAtLoad;

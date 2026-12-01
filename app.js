@@ -4993,6 +4993,7 @@
       // Subscriptions: how much of the Claude and ChatGPT plans' allowances is used (read for free, no turns spent).
       subsOnFlag = data.subscriptionUsage !== false;
       html += `<div class="st-section" id="st-subs-section"><h4>Subscriptions</h4>
+        <div id="st-plan-fix"></div>
         <div id="st-claude-account"></div>
         <div class="st-row"><label style="flex-basis:150px">Subscription usage</label><label class="toggle-switch"><input type="checkbox" id="st-subs-on" ${subsOnFlag ? 'checked' : ''} onchange="saveSubsOn(this.checked)"><span class="toggle-slider"></span></label><span id="st-subs-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div class="st-hint">Shows how much of each subscription's allowance is used, in Settings, the chat header and your lead's notes. Free: no turns are spent to read it.</div>
@@ -5001,6 +5002,7 @@
       loadSubsBox.asked = false;   // one automatic read each time the section opens
       setTimeout(loadSubsBox, 0);
       setTimeout(() => { const h = document.getElementById('st-claude-account'); if (h && typeof ClaudeAccount !== 'undefined') ClaudeAccount.mount(h, { doc: document }); }, 0);   // Claude: Sign out / a different account (admins)
+      setTimeout(() => { const h = document.getElementById('st-plan-fix'); if (h && typeof PlanFix !== 'undefined') PlanFix.mount(h, { doc: document, openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => { h.textContent = ''; } }); }, 0);   // the plan used up: the card with the three choices
       // Claude plan (lib/plan-usage): the subscription's usage windows, warning levels, and every Claude agent's model.
       html += `<div class="st-section" id="st-plan-section"><h4>Claude plan</h4>
         <div class="st-hint">Your Maestro reads your Claude subscription's usage every 10 minutes. When a weekly allowance passes a warning level you get a notice in the sidebar, a toast, a push to your phone and one line in each affected agent's next reply; then you choose each agent's model, here or in its chat header.</div>
@@ -7629,6 +7631,8 @@
       const top = planTopWarning(planLast);
       const ctop = codexTopWarning();
       el.onclick = () => openPlanSettings();
+      // used up: the chip opens the card with the three choices in the open chat (lib/ui-plan-fix.js)
+      if (top && (top.rejected === true || Number(top.utilization) >= 100) && window.__activeChatId && typeof showPlanFix === 'function') el.onclick = () => showPlanFix(window.__activeChatId);
       if (ctop && !(top && Number(top.utilization) >= ctop.pct)) {
         el.classList.add('on');
         el.textContent = `⚠ ChatGPT ${ctop.pct}%`;
@@ -9463,6 +9467,8 @@
       askLeadStart();   // "Ask Maestro about this" from another page: /#ask-lead=<text> fills the lead's box
       netLinksDoorStart();   // /?links=1#<change id> (a sharing notice): Settings opens at Links, at that change
       settingsDoorStart();   // /#settings-for=OPT-xxxx: Settings opens at that record
+      // /?planfix=1 (the plan-used-up push notice): the card with the three choices in the open chat, once it is drawn
+      try { if (new URLSearchParams(location.search).get('planfix') === '1') { history.replaceState(history.state, '', location.pathname + location.hash); setTimeout(() => { const id = window.__activeChatId; if (id && document.getElementById(`messages-${id}`)) showPlanFix(id); else location.hash = '#settings-for=OPT-0358'; /* no chat open: Settings at Subscriptions, where the card sits too */ }, 1500); } } catch { /* the address stays */ }
       // Check for pending restart action on page load (user may have refreshed)
       setTimeout(() => checkPendingRestartAction(), 1500);
       // Check if this page load is after a manual restart
@@ -17974,6 +17980,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc.type === 'context_health') { updateContextHealth(chatId, oc); continue; }
               if (oc.type === 'context_exhausted') { showContextExhausted(chatId, oc); continue; }
               if (oc.type === 'session_interrupted') { showSessionInterrupted(chatId, oc); continue; }
+              if (oc.type === 'plan_refused') { showPlanFix(chatId); continue; }   // the plan is used up: the card with the three choices
               if (oc.type === 'claude_signin') { showClaudeSignin(chatId, oc, false); continue; }
               if (oc.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc, false); continue; }   // a group's turn: no Continue (it sends to one agent)
               if (oc.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
@@ -18195,6 +18202,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               }
               // Context exhausted — session died
               if (oc2.type === 'session_interrupted') { showSessionInterrupted(chatId, oc2); continue; }
+              if (oc2.type === 'plan_refused') { showPlanFix(chatId); continue; }   // the plan is used up: the card with the three choices
               if (oc2.type === 'claude_signin') { showClaudeSignin(chatId, oc2, true); continue; }
               if (oc2.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc2, true); continue; }
               if (oc2.type === 'context_exhausted') {
@@ -18439,6 +18447,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (oc3.type === 'context_health') { updateContextHealth(chatId, oc3); continue; }
               if (oc3.type === 'context_exhausted') { showContextExhausted(chatId, oc3); continue; }
               if (oc3.type === 'session_interrupted') { showSessionInterrupted(chatId, oc3); continue; }
+              if (oc3.type === 'plan_refused') { showPlanFix(chatId); continue; }   // the plan is used up: the card with the three choices
               if (oc3.type === 'claude_signin') { showClaudeSignin(chatId, oc3, false); continue; }
               if (oc3.type === 'auto_continue_stopped') { showAutoContinueStopped(chatId, oc3, false); continue; }   // a group's turn: no Continue (it sends to one agent)
               if (oc3.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
@@ -25340,6 +25349,22 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       paintClaudeSigninNotice(chatId, bubble, data && data.detail, again);
     }
 
+    // The Claude plan is used up ({ type: 'plan_refused' }, lib/ui-plan-fix.js): a card under this chat's newest reply with three
+    // choices: sign in with a different Claude account, use an API key instead, or wait for the reset. One card per chat.
+    function showPlanFix(chatId) {
+      if (typeof PlanFix === 'undefined') return;
+      const container = document.getElementById(`messages-${chatId}`);
+      if (!container) return;
+      const old = container.querySelector(':scope > .plan-fix-wrap');
+      if (old) old.remove();
+      const bubbles = container.querySelectorAll(':scope > .message.assistant');
+      const wrap = document.createElement('div');
+      wrap.className = 'plan-fix-wrap';
+      const bubble = bubbles[bubbles.length - 1];
+      if (bubble) bubble.after(wrap); else container.appendChild(wrap);
+      PlanFix.mount(wrap, { doc: document, openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => wrap.remove() });
+      autoScroll(container);
+    }
     // A reply stopped after too many automatic continuations ({ type: 'auto_continue_stopped', count }; saved as autoContinueStopped):
     // a "Continue" button right under the reply, once per bubble. Pressing it sends "continue" to this chat like a typed message.
     function paintAutoContinueButton(chatId, bubble, active) {
