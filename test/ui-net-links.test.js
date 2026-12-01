@@ -1204,3 +1204,65 @@ test('ended-by-peer: the sentence names the peer only when it is a real, differe
   await openLink(t);
   assert.strictEqual(all(t.host, '.nl-expl')[0].textContent, 'The other side removed this link on their Maestro, so nothing can pass over it any more. Your share and the link\'s records are still here until you remove it.');
 });
+
+// ---- S4 review round 1 ----
+test('refresh: the pairing offer is read again with the list; a stale offer cancels nothing and the list is read again', async () => {
+  let pair = { ok: true, state: 'open', role: 'listener', windowId: 'w1', expiresAt: NOW + 60000 };
+  const t = setup({ ...listRoute, 'GET /api/net/pair': () => ({ status: 200, body: pair }), 'POST /api/net/pair/cancel': { status: 200, body: { ok: true } } });
+  await t.mount();
+  assert.strictEqual(all(t.host, '.nl-ongoing').length, 1);
+  pair = { ok: true, state: 'idle' };
+  await t.timers.tick();
+  assert.strictEqual(all(t.host, '.nl-ongoing').length, 0, 'a finished pairing loses its offer');
+  pair = { ok: true, state: 'open', role: 'listener', windowId: 'w2', expiresAt: NOW + 90000 };
+  await t.timers.tick();
+  assert.strictEqual(all(t.host, '.nl-ongoing').length, 1, 'one offer, for the pairing as it is now');
+  // the offer shows w2; a newer pairing w3 starts elsewhere before Cancel is pressed
+  pair = { ok: true, state: 'open', role: 'listener', windowId: 'w3', expiresAt: NOW + 120000 };
+  await press(t.host, 'Cancel it'); await flush();
+  assert.ok(!t.calls.some((c) => c.method === 'POST' && c.url === '/api/net/pair/cancel'), 'nothing cancelled');
+  // pressed on the offer that is current: it cancels
+  await press(t.host, 'Cancel it'); await flush();
+  assert.ok(t.calls.some((c) => c.method === 'POST' && c.url === '/api/net/pair/cancel'));
+});
+
+test('refresh: links switched off meanwhile (404) shows the off state; refused (403) shows the refusal; neither re-arms the timer', async () => {
+  let st = 200;
+  const t = setup({ 'GET /api/net/links': () => (st === 200 ? { status: 200, body: { ok: true, links: [link()] } } : st === 404 ? { status: 404, body: { error: 'off' } } : { status: 403, body: { error: 'Only an admin can see links.' } }) });
+  await t.mount();
+  st = 404;
+  await t.timers.tick();
+  assert.ok(t.host.textContent.includes(N.OFF_TEXT.slice(0, 30)), t.host.textContent);
+  assert.strictEqual(all(t.host, '.nl-row').length, 0);
+  assert.strictEqual(t.timers.pending().length, 0);
+  st = 200;
+  const t2 = setup({ 'GET /api/net/links': () => (st === 200 ? { status: 200, body: { ok: true, links: [link()] } } : { status: 403, body: { error: 'Only an admin can see links.' } }) });
+  await t2.mount();
+  st = 403;
+  await t2.timers.tick();
+  assert.ok(t2.host.textContent.includes('Only an admin can see links.'));
+  assert.strictEqual(all(t2.host, '.nl-row').length, 0);
+  assert.strictEqual(t2.timers.pending().length, 0);
+});
+
+test('refresh: words that change with time alone are redrawn though the data is the same (the over-a-day hint appears)', async () => {
+  let clock = NOW;
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ connected: false, lastConnected: NOW - 23 * 3600000 })] } } }, { now: () => clock });
+  await t.mount();
+  assert.ok(!t.host.textContent.includes(N.STALE_TEXT));
+  clock = NOW + 2 * 3600000;
+  await t.timers.tick();
+  assert.ok(t.host.textContent.includes(N.STALE_TEXT));
+});
+
+test('refresh: an opened explanation stays with its link when the list order changes', async () => {
+  let links = [link({ id: 'a', name: 'A link' }), link({ id: 'b', name: 'B link' })];
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links } }) });
+  await t.mount();
+  const rowB = all(t.host, '.nl-row').find((r) => r.getAttribute('data-id') === 'b');
+  await rowB.querySelector('.nl-state').click(); await flush();
+  links = [link({ id: 'c', name: 'C link' }), ...links];
+  await t.timers.tick();
+  const open = all(t.host, '.nl-row').map((r) => [r.getAttribute('data-id'), r.querySelector('.nl-expl').hidden === false]);
+  assert.deepStrictEqual(open, [['c', false], ['a', false], ['b', true]]);
+});
