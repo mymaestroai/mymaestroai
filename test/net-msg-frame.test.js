@@ -296,3 +296,10 @@ test('parseStrict: Part.text (a text member of an item of a parts array) may be 
   assert.throws(() => F.parseStrict(B({ parts: { text: 'x'.repeat(9000) } })), codeOf('bad_json'));   // parts must be an array
   assert.throws(() => F.parseStrict(B({ result: { text: 'x'.repeat(8193) } })), codeOf('bad_json'));
 });
+
+test('parseStrict: a parts array inside a Part (its data) holds no protocol Parts: its text keeps the 8192-byte cap (review round 3)', () => {
+  const B = (o) => Buffer.from(JSON.stringify(o));
+  assert.throws(() => F.parseStrict(B({ result: { artifacts: [{ parts: [{ data: { parts: [{ text: 'x'.repeat(9000) }] } }] }] } })), codeOf('bad_json'));
+  assert.doesNotThrow(() => F.parseStrict(B({ result: { artifacts: [{ parts: [{ data: { parts: [{ text: 'x'.repeat(8192) }] } }] }] } })));
+  assert.doesNotThrow(() => F.parseStrict(B({ result: { artifacts: [{ parts: [{ text: 'x'.repeat(16384) }, { data: { a: 1 } }] }] } })));
+});
