@@ -2,7 +2,7 @@
 // MyMaestroNet package B: the rule set for a turn started over a link (lib/net/rules, plan section 7 rules 1 to 8).
 // A throwaway install; the model is a stand-in for the gateway call; lib/net/shares.js is a stand-in that answers from a table
 // the tests fill (the real one is another package's). Nothing touches the real data folder, the network or a model.
-const { test, after } = require('node:test');
+const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
@@ -54,15 +54,9 @@ gateway.chatCompletion = async (messages, options) => {
   modelCalls.push({ messages: JSON.parse(JSON.stringify(messages)), system: options && options.system, tools: options && options.tools, model: options && options.model, plain: true });
   return { choices: [{ message: { content: 'distilled: an earlier day of work' } }] };
 };
-const PORT = 41000 + Math.floor(Math.random() * 18000);
-process.env.PORT = String(PORT);
-
-const rules = L('net/rules');
-const tw = L('temporal-workers');
-const sdkChat = L('sdk-chat');
-const toolPolicy = L('tool-policy');
-const policyGate = L('policy-gate');
-const memoryDb = L('memory-db');
+// The loopback below listens on a port the system assigns; the modules that read PORT when they load are loaded once it is
+// known (a fixed or random port collided when several suites ran at once).
+let rules, tw, sdkChat, toolPolicy, policyGate, memoryDb;
 
 const fakeRes = () => { const r = { status: 0, headers: null, chunks: [], writableEnded: false, destroyed: false, writeHead(s, h) { r.status = s; r.headers = h; }, write(c) { r.chunks.push(String(c)); return true; }, end(c) { if (c) r.chunks.push(String(c)); r.writableEnded = true; }, on() {}, once() {}, removeListener() {} }; return r; };
 const text = (r) => r.chunks.join('');
@@ -77,7 +71,16 @@ const loopback = http.createServer((req, res) => {
   req.on('data', d => { raw += d; });
   req.on('end', () => { sdkChat.handleChatStream(JSON.parse(raw), res, { service: svc === L('auth').SERVICE_TOKEN }).catch(() => { try { res.end(); } catch { /* gone */ } }); });
 });
-const listening = new Promise((resolve) => loopback.listen(PORT, '127.0.0.1', resolve));
+const listening = new Promise((resolve) => loopback.listen(0, '127.0.0.1', resolve)).then(() => {
+  process.env.PORT = String(loopback.address().port);
+  rules = L('net/rules');
+  tw = L('temporal-workers');
+  sdkChat = L('sdk-chat');
+  toolPolicy = L('tool-policy');
+  policyGate = L('policy-gate');
+  memoryDb = L('memory-db');
+});
+before(() => listening);
 after(() => { loopback.close(); loopback.closeAllConnections(); sdkChat.__turn.setTestStreamer(null); });
 
 // ── the mark (ctx.net) ──
