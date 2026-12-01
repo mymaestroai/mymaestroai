@@ -409,3 +409,48 @@ test('manager: when saving flagged fails, both conns are closed, the link stays 
   await sleep(150);
   assert.strictEqual(tries, done, 'no more retries once it is saved');
 });
+
+test('manager: the stored state changes to needs-confirm while saving flagged keeps failing: the retry still saves flagged and the link stays refused meanwhile', async () => {
+  const { mgr, links } = setup({ retryMs: 40 });
+  let failing = true;
+  const realUpdate = links.update;
+  links.update = (id, patch) => { if (failing) throw new Error('disk full'); return realUpdate(id, patch); };
+  const p1 = await peerPair({ remote: '192.0.2.10' });
+  mgr.adopt(p1.a, { linkId: 'lk_1', role: 'listener' });
+  await once(mgr, 'connection');
+  const p2 = await peerPair({ remote: '203.0.113.77' });
+  const flagged = once(mgr, 'flagged');
+  mgr.adopt(p2.a, { linkId: 'lk_1', role: 'listener' });
+  await flagged;
+  // another part of the hub (copied data) moves the stored state while our save is still failing
+  realUpdate('lk_1', { state: 'needs-confirm' });
+  await sleep(150);   // several retries, all failing
+  const p3 = await peerPair();
+  assert.strictEqual(mgr.adopt(p3.a, { linkId: 'lk_1', role: 'listener' }), null, 'still refused');
+  failing = false;
+  await waitFor(() => links.get('lk_1').state === 'flagged');
+  assert.deepStrictEqual(links.get('lk_1').flagged.addresses, ['192.0.2.10', '203.0.113.77']);
+  const p4 = await peerPair();
+  assert.strictEqual(mgr.adopt(p4.a, { linkId: 'lk_1', role: 'listener' }), null, 'refused after, too (state flagged)');
+});
+
+test('manager: a link removed while the flag could not be saved drops the quarantine and the retry', async () => {
+  const { mgr, links } = setup({ retryMs: 30 });
+  let failing = true;
+  const realUpdate = links.update;
+  let tries = 0;
+  links.update = (id, patch) => { tries++; if (failing) throw new Error('disk full'); return realUpdate(id, patch); };
+  const p1 = await peerPair({ remote: '192.0.2.10' });
+  mgr.adopt(p1.a, { linkId: 'lk_1', role: 'listener' });
+  await once(mgr, 'connection');
+  const p2 = await peerPair({ remote: '203.0.113.77' });
+  const flagged = once(mgr, 'flagged');
+  mgr.adopt(p2.a, { linkId: 'lk_1', role: 'listener' });
+  await flagged;
+  realUpdate('lk_1', { state: 'removed' });
+  await sleep(150);
+  const done = tries;
+  await sleep(120);
+  assert.strictEqual(tries, done, 'no more retries');
+  assert.strictEqual(links.get('lk_1').state, 'removed', 'never overwritten');
+});

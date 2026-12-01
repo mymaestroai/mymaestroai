@@ -308,7 +308,7 @@ test('keys: identity holds a machine hash; the same folder with another machine-
   const cur = createIdentity({ dataDir: dir, machineIdFiles: [m1] }).current();
   assert.strictEqual(cur.machine, crypto.createHash('sha256').update('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa').digest('hex'));
   assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none, m1] }).current().machine, cur.machine, 'the next readable file is used');
-  assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none] }).current().machine, 'none');
+  assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: null }).current().machine, 'none');
   assert.match(createIdentity({ dataDir: dir }).current().machine, /^([0-9a-f]{64}|none)$/);
 
   const keys = createKeys({ dataDir: dir, identity: createIdentity({ dataDir: dir, machineIdFiles: [m1] }) });
@@ -340,4 +340,40 @@ test('a missing hub key file is made through ensureHubKey (the accounts code), n
   const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-ensure-'));
   await assert.rejects(() => createKeys({ dataDir: dir2 }).newPending(), (e) => e.code === 'NO_HUB_KEY');
   assert.strictEqual(fs.existsSync(path.join(dir2, '.auth-key')), false);
+});
+
+test('identity: without system machine files a random id is made once OUTSIDE the data folder (0600 in a 0700 folder); another home file is another machine', async () => {
+  const dir = folder();
+  const none = path.join(tmp(), 'missing');
+  const home1 = path.join(tmp(), 'home1', '.config', 'mymaestro', 'machine-id');
+  const home2 = path.join(tmp(), 'home2', '.config', 'mymaestro', 'machine-id');
+  const a = createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: home1 }).current();
+  assert.match(fs.readFileSync(home1, 'utf8').trim(), /^[0-9a-f]{32}$/);
+  assert.strictEqual(fs.statSync(home1).mode & 0o777, 0o600);
+  assert.strictEqual(fs.statSync(path.dirname(home1)).mode & 0o777, 0o700);
+  assert.strictEqual(a.machine, crypto.createHash('sha256').update(fs.readFileSync(home1, 'utf8').trim()).digest('hex'));
+  assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: home1 }).current().machine, a.machine, 'made once, then read');
+  assert.ok(!home1.startsWith(dir), 'not inside the data folder');
+  // a system file still wins over the home file
+  const sys = path.join(tmp(), 'machine-id'); fs.writeFileSync(sys, 'cccccccccccccccccccccccccccccccc\n');
+  assert.notStrictEqual(createIdentity({ dataDir: dir, machineIdFiles: [sys], homeMachineFile: home1 }).current().machine, a.machine);
+
+  const keys = createKeys({ dataDir: dir, identity: createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: home1 }) });
+  await makeLink(keys, 'lk_9999999999999999');
+  assert.strictEqual(keys.bindingState(), 'ok');
+  // the same data folder path (restored or copied) on a machine with another home file
+  const copy = createKeys({ dataDir: dir, identity: createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: home2 }) });
+  assert.notStrictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: home2 }).current().machine, a.machine);
+  assert.strictEqual(copy.bindingState(), 'needs-confirm');
+  assert.strictEqual(keys.bindingState(), 'ok');
+});
+
+test('keys: when no machine id can be had at all (machine none) bindingState is needs-confirm, even for a binding made the same way', async () => {
+  const dir = folder();
+  const none = path.join(tmp(), 'missing');
+  const keys = createKeys({ dataDir: dir, identity: createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: null }) });
+  assert.strictEqual(keys.bindingState(), 'none');
+  await makeLink(keys, 'lk_aaaaaaaaaaaaaaaa');
+  assert.strictEqual(createIdentity({ dataDir: dir, machineIdFiles: [none], homeMachineFile: null }).current().machine, 'none');
+  assert.strictEqual(keys.bindingState(), 'needs-confirm');
 });

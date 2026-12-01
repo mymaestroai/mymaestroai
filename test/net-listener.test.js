@@ -478,3 +478,45 @@ test('pair listener: limits apply too (9th socket from one address closed)', asy
     await pl.stop();
   }
 });
+
+test('retry: one target held by another server, one free: the good one listens and accepts TLS at once; after the port frees retry binds it and the first server is never restarted', async () => {
+  const w = world();
+  const blocker = net.createServer();
+  await new Promise((r) => blocker.listen(0, '127.0.0.2', r));
+  const heldPort = blocker.address().port;
+  const listener = createLinkListener({
+    keys: w.keys, links: w.links, manager: w.manager,
+    getTargets: () => [{ host: '127.0.0.1', port: 0 }, { host: '127.0.0.2', port: heldPort }],
+    timeouts: { handshakeMs: 600, requestMs: 600 },
+  });
+  let blockerOpen = true;
+  try {
+    await listener.start();
+    assert.deepStrictEqual(listener.ports().map((p) => p.address), ['127.0.0.1'], 'the good target listens');
+    assert.strictEqual(listener.faults().length, 1);
+    assert.match(listener.faults()[0], /in use/);
+    const goodPort = listener.ports()[0].port;
+    const c = await H.rawClient({ port: goodPort, servername: R.a, identity: ID.cliA, keepOpen: true });
+    assert.ok(c.connected, 'the good one accepts a TLS connection');
+    assert.ok(await H.until(() => w.manager.adopted.length === 1));
+
+    await listener.retry();   // still held: it keeps failing, nothing else changes
+    assert.strictEqual(listener.ports().length, 1);
+    assert.strictEqual(listener.faults().length, 1, 'one fault, not two');
+
+    await new Promise((r) => blocker.close(r)); blockerOpen = false;
+    await listener.retry();
+    assert.deepStrictEqual(listener.ports().map((p) => [p.address, p.port]), [['127.0.0.1', goodPort], ['127.0.0.2', heldPort]]);
+    assert.deepStrictEqual(listener.faults(), []);
+    assert.strictEqual(c.sock.destroyed, false, 'the first server was not restarted: its live connection is still open');
+    const d = await H.rawClient({ port: heldPort, host: '127.0.0.2', servername: R.a, identity: ID.cliA, keepOpen: true });
+    assert.ok(d.connected, 'the late one accepts TLS too');
+    await listener.retry();   // nothing missing: a no-op
+    assert.strictEqual(listener.ports().length, 2);
+    d.sock.destroy(); c.sock.destroy();
+  } finally {
+    for (const a of w.manager.adopted) a.socket.destroy();
+    await listener.stop();
+    if (blockerOpen) await new Promise((r) => blocker.close(r));
+  }
+});

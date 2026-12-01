@@ -27,7 +27,7 @@ const who = {
   nobody: {},
 };
 
-function world({ on = true, pairingError = null } = {}) {
+function world({ on = true, pairingError = null, stillAdmin } = {}) {
   const calls = [];
   const rec = (name, v) => async (...a) => { calls.push([name, ...a]); if (pairingError) throw pairingError; return v; };
   const net = {
@@ -45,7 +45,7 @@ function world({ on = true, pairingError = null } = {}) {
   const accountStepUp = (user, b, ip) => { steps.push({ user, b, ip }); return b && b.password === 'right' ? null : 'That password is not right.'; };
   let bodyReads = 0;
   const ctx = (req) => ({
-    pathname: req.url, isAdminSession, accountStepUp, net, isOn: () => on,
+    pathname: req.url, isAdminSession, accountStepUp, net, isOn: () => on, ...(stillAdmin ? { stillAdmin } : {}),
     readBody: async () => { bodyReads++; return req.bodyText === undefined ? '' : req.bodyText; },
     jsonResponse: (res, code, data) => { res.code = code; res.data = data; },
   });
@@ -192,4 +192,30 @@ test('GET /api/net/status answers the core status to an admin session only, and 
   w = world({ on: false });
   r = await w.call('GET', '/api/net/status', 'admin');
   assert.strictEqual(r.res.code, 404);
+});
+
+test('routes: when the session is no longer an admin\'s after the body was read (stillAdmin false) every POST answers 403 Sign in again and nothing happens', async () => {
+  const posts = [
+    ['/api/net/pair/open', { minutes: 5 }], ['/api/net/pair/redeem', { invite: 'x' }], ['/api/net/pair/confirm', { password: 'right', exchangeId: 'e', fingerprint: 'f' }],
+    ['/api/net/pair/cancel', {}], ['/api/net/confirm-live', { password: 'right' }],
+  ];
+  for (const [url, body] of posts) {
+    const seen = [];
+    const w = world({ stillAdmin: (q) => { seen.push(q); return false; } });
+    const r = await w.call('POST', url, 'admin', body);
+    assert.strictEqual(r.res.code, 403, url);
+    assert.deepStrictEqual(r.res.data, { error: 'Sign in again.' }, url);
+    assert.strictEqual(w.calls.length, 0, `${url}: the net was never called`);
+    assert.strictEqual(w.steps.length, 0, `${url}: no password check either`);
+    assert.strictEqual(seen.length, 1, url);
+    assert.strictEqual(w.bodyReads(), 1, `${url}: asked after the body was read`);
+  }
+  // true: the same call goes through; a throwing check counts as false; GET is not asked
+  const ok = world({ stillAdmin: () => true });
+  assert.strictEqual((await ok.call('POST', '/api/net/pair/cancel', 'admin', {})).res.code, 200);
+  const bad = world({ stillAdmin: () => { throw new Error('x'); } });
+  assert.strictEqual((await bad.call('POST', '/api/net/pair/cancel', 'admin', {})).res.code, 403);
+  assert.strictEqual(bad.calls.length, 0);
+  const get = world({ stillAdmin: () => false });
+  assert.strictEqual((await get.call('GET', '/api/net/status')).res.code, 200);
 });

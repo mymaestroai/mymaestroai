@@ -336,8 +336,8 @@ test('conn: PONG mac is checked; unknown nonce ignored; right mac accepted', asy
 
 test('conn: rekey success path records finishReplace and offerPeerNext(sha256 of the new spki)', async () => {
   const { a, b } = await pair();
-  const A = mk(a, idA);
-  const B = mk(b, idB);
+  const A = mk(a, idA, { rekeyIntervalMs: 0 }); // a second rekey on one conn inside the default 60 s is a flood
+  const B = mk(b, idB, { rekeyIntervalMs: 0 });
   assert.strictEqual(await A.conn.rekey(), true);
   assert.strictEqual(A.ops.rec.began, 1);
   assert.strictEqual(A.ops.rec.finished, 1);
@@ -470,4 +470,72 @@ test('conn: close is idempotent and emits close once', async () => {
   await sleep(50);
   assert.strictEqual(n, 1);
   assert.strictEqual(A.closeReason, 'one');
+});
+
+// ---------------- floods ----------------
+
+test('conn: a peer that pauses its socket and sends PINGs never makes our write queue grow past the bound; closed backpressure', async () => {
+  const { a, b } = await pair();
+  const BOUND = 16 * 1024;
+  const A = mk(a, idA, { controlBufferMax: BOUND, pingLimit: 1e9 }); // the ping limit is out of the way here
+  b.on('error', () => {});
+  b.pause(); // the peer never reads
+  let max = 0;
+  const w = a.write.bind(a);
+  a.write = (...args) => { const r = w(...args); if (a.writableLength > max) max = a.writableLength; return r; };
+  const f = frame.encode(T.PING, { n: crypto.randomBytes(16).toString('base64url') });
+  const batch = Buffer.concat(new Array(200).fill(f));
+  const deadline = Date.now() + 25000;
+  while (!A.conn.closed && Date.now() < deadline) {
+    if (b.destroyed || !b.writable) break;
+    if (!b.write(batch)) await new Promise((r) => b.once('drain', r).once('close', r));
+    else await new Promise((r) => setImmediate(r));
+  }
+  assert.strictEqual(A.conn.closeReason, 'backpressure');
+  assert.ok(max <= BOUND + 256, `queue grew to ${max}`);
+  assert.ok(max > 0);
+});
+
+test('conn: 11 PINGs inside a second close with ping_flood; 10 are fine', async () => {
+  const p1 = await pair();
+  const ok = mk(p1.b, idB);
+  const peer1 = raw(p1.a);
+  const ping = () => frame.encode(T.PING, { n: crypto.randomBytes(16).toString('base64url') });
+  p1.a.write(Buffer.concat(new Array(10).fill(0).map(ping)));
+  for (let i = 0; i < 10; i++) await peer1.next(T.PONG);
+  assert.strictEqual(ok.conn.closed, false);
+  ok.conn.close('x');
+
+  const { a, b } = await pair();
+  const B = mk(b, idB);
+  raw(a);
+  a.write(Buffer.concat(new Array(11).fill(0).map(ping)));
+  assert.strictEqual(await Promise.race([closed(B.conn), sleep(3000).then(() => 'still open')]), 'ping_flood');
+});
+
+test('conn: a second REKEY inside the window closes with rekey_flood; one after the window is accepted', async () => {
+  const { a, b } = await pair();
+  const peer = raw(a);
+  const B = mk(b, idB, { rekeyIntervalMs: 60000 });
+  const exporter = a.exportKeyingMaterial(32, LABEL, Buffer.alloc(0));
+  const k1 = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  a.write(forgedRekey(a, { oldKey: idA.privateKey, newKey: k1, exporter }));
+  await peer.next(T.REKEY_ACK);
+  const k2 = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  a.write(forgedRekey(a, { oldKey: idA.privateKey, newKey: k2, exporter }));
+  assert.strictEqual(await Promise.race([closed(B.conn), sleep(3000).then(() => 'still open')]), 'rekey_flood');
+  assert.strictEqual(B.ops.rec.offered.length, 1);
+
+  // with a tiny window, a second one later is fine
+  const p2 = await pair();
+  const peer2 = raw(p2.a);
+  const B2 = mk(p2.b, idB, { rekeyIntervalMs: 30 });
+  const ex2 = p2.a.exportKeyingMaterial(32, LABEL, Buffer.alloc(0));
+  p2.a.write(forgedRekey(p2.a, { oldKey: idA.privateKey, newKey: k1, exporter: ex2 }));
+  await peer2.next(T.REKEY_ACK);
+  await sleep(60);
+  p2.a.write(forgedRekey(p2.a, { oldKey: idA.privateKey, newKey: k2, exporter: ex2 }));
+  await peer2.next(T.REKEY_ACK);
+  assert.strictEqual(B2.conn.closed, false);
+  B2.conn.close('x');
 });

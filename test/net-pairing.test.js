@@ -8,7 +8,7 @@ const net = require('node:net');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const lib = (n) => require(path.join(__dirname, '..', 'lib', 'net', n));
-const { createPairing } = lib('pairing');
+const { createPairing, cleanName } = lib('pairing');
 const { createKeys } = lib('keys');
 const { createPairListener } = lib('listener');
 const { connectPair } = lib('dialer');
@@ -434,6 +434,9 @@ test('confirm is bound to the exchange and fingerprint on screen: a stale exchan
   await assert.rejects(() => L.pairing.confirm({ exchangeId: a.exchangeId, fingerprint: b.fingerprint }), (e) => e.code === 'stale');
   await assert.rejects(() => L.pairing.confirm({ exchangeId: b.exchangeId }), (e) => e.code === 'stale');
   await assert.rejects(() => L.pairing.confirm(), (e) => e.code === 'stale');
+  // the page's shape (fingerprint only): the fingerprint of the older exchange never confirms the new one
+  assert.notStrictEqual(a.fingerprint, b.fingerprint, 'a new exchange has a new fingerprint');
+  await assert.rejects(() => L.pairing.confirm({ fingerprint: a.fingerprint }), (e) => e.code === 'stale');
   // the dialer side too
   const bd = D.pairing.status();
   await assert.rejects(() => D.pairing.confirm({ exchangeId: a.exchangeId, fingerprint: bd.fingerprint }), (e) => e.code === 'stale');
@@ -444,7 +447,8 @@ test('confirm is bound to the exchange and fingerprint on screen: a stale exchan
   assert.strictEqual(L.pairing.status().peerConfirmed, undefined);
   nothingWritten(L); nothingWritten(D);
   // the right one still works (the fingerprint may be typed without spaces)
-  const ok = await L.pairing.confirm({ exchangeId: b.exchangeId, fingerprint: b.fingerprint.replace(/ /g, '').toLowerCase() });
+  // fingerprint only (the Links page sends just that): accepted for the current exchange
+  const ok = await L.pairing.confirm({ fingerprint: b.fingerprint.replace(/ /g, '').toLowerCase() });
   assert.strictEqual(ok.state, 'waiting-peer');
   assert.strictEqual(ok.exchangeId, b.exchangeId);
   await waitFor(() => D.pairing.status().peerConfirmed === true, 'now the dialer hears it');
@@ -546,4 +550,29 @@ test('the dialer stores the address it dialed (even a forwarder) when the window
     await waitFor(() => D2.pairing.status().state === 'linked', 'linked 2');
     assert.deepStrictEqual(D2.links.get(D2.pairing.status().linkId).addresses, ['127.0.0.1:47998']);
   } finally { fwd2.close(); }
+});
+
+const HIDDEN = ['\u0085', '\u009f', '\u061c', '\u200e', '\u200f', '\u202a', '\u202e', '\u2066', '\u2069', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff'];
+
+test('names: C1, bidi and zero-width characters are refused when our own owner types them and stripped from a name the peer sends', () => {
+  for (const ch of HIDDEN) {
+    const bad = `Lap${ch}top`;
+    assert.throws(() => cleanName(bad), (e) => e.code === 'bad_name', `own name with U+${ch.codePointAt(0).toString(16)}`);
+    assert.strictEqual(cleanName(bad, { strip: true }), 'Laptop', `peer name with U+${ch.codePointAt(0).toString(16)}`);
+  }
+  assert.strictEqual(cleanName('Laptop \u00e9'), 'Laptop \u00e9', 'ordinary text is kept');
+  assert.strictEqual(cleanName('\u200b\u200b', { strip: true }), '', 'only hidden characters: empty after stripping');
+  assert.throws(() => cleanName('\u200b', { required: true }) , (e) => e.code === 'bad_name');
+  assert.throws(() => cleanName('a\u0007b', { strip: true }), (e) => e.code === 'bad_name', 'ASCII controls are still refused');
+  assert.throws(() => cleanName('x'.repeat(81), { strip: true }), (e) => e.code === 'bad_name');
+});
+
+test('names: opening a window or redeeming an invite with a hidden character in the name is refused', async () => {
+  const L = makeSide('listener'); const D = makeSide('dialer');
+  await assert.rejects(() => L.pairing.open({ kind: 'device', name: 'Pho\u202ene', addresses: [] }), (e) => e.code === 'bad_name');
+  assert.strictEqual(L.pairing.status().state, 'idle');
+  const w = await L.pairing.open({ ...OPEN });
+  await assert.rejects(() => D.pairing.redeem({ invite: w.invites[0], name: 'Lap\u200btop' }), (e) => e.code === 'bad_name');
+  assert.strictEqual(D.pairing.status().state, 'idle');
+  await endAll(L, D);
 });

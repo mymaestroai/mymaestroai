@@ -245,7 +245,7 @@ test('removeLinkCore closes the live connection and erases the keys and the pin;
   const steps = [];
   assert.strictEqual(registerCoreRemoval(w.n, { onRemove: (name, fn) => steps.push([name, fn]) }), true);
   assert.strictEqual(steps.length, 1);
-  assert.strictEqual(steps[0][0], 'connection-and-keys');
+  assert.strictEqual(steps[0][0], 'connection');
   await steps[0][1](b);
   assert.ok(await H.until(() => w.peers[b].out.sock.destroyed, 3000));
   assert.strictEqual(w.keys.pin(b), null);
@@ -273,5 +273,64 @@ test('a link port still held (a closing pairing window) is retried: the listener
   st = n.status();
   assert.deepStrictEqual(st.listening.map((l) => l.port), [port], 'up on the next pass');
   assert.deepStrictEqual(st.faults, []);
+  await n.stop();
+});
+
+test('two listen targets, one held by another server: the good one stays up and is never restarted while the held one is retried on every pass', async () => {
+  const dir = freshDir();
+  const keys = createKeys({ dataDir: dir });
+  const pend = await keys.newPending();
+  keys.adoptPending(pend.pairId, 'lk-retry02');
+  keys.setPin('lk-retry02', { peer: 'a'.repeat(64), route: `m${'e'.repeat(32)}` });
+  const links = fakeLinks([{ id: 'lk-retry02', name: 'Retry2', kind: 'install', role: 'listener', state: 'active' }]);
+  const free = net.createServer();
+  await new Promise((r) => free.listen(0, '127.0.0.1', r));
+  const goodPort = free.address().port;
+  await new Promise((r) => free.close(r));
+  const holder = net.createServer();
+  await new Promise((r) => holder.listen(0, '127.0.0.2', r));
+  const heldPort = holder.address().port;
+  const lines = [];
+  const n = createNet({ dataDir: dir, getSettings: () => ({ net: { enabled: true, listen: [`127.0.0.1:${goodPort}`, `127.0.0.2:${heldPort}`] } }), isOn: () => true, links, keys, log: (m) => lines.push(String(m)) });
+  let holderOpen = true;
+  try {
+    await n.start();
+    let st = n.status();
+    assert.deepStrictEqual(st.listening.map((l) => l.port), [goodPort], 'the good one is up');
+    assert.match(st.faults.join(' '), /in use/);
+    // it accepts a TLS handshake
+    const c = await H.rawClient({ port: goodPort, servername: `m${'e'.repeat(32)}`, identity: H.makeIdentity(root, 'idx-cli'), keepOpen: true });
+    assert.ok(c.connected);
+    c.sock.destroy();
+    await n.applySettings();
+    await n.applySettings();
+    st = n.status();
+    assert.deepStrictEqual(st.listening.map((l) => l.port), [goodPort], 'still only the good one, still faulted');
+    assert.strictEqual(st.faults.length, 1);
+    await new Promise((r) => holder.close(r)); holderOpen = false;
+    await n.applySettings();
+    st = n.status();
+    assert.deepStrictEqual(st.listening.map((l) => l.port).sort(), [goodPort, heldPort].sort(), 'the held one is bound on the next pass');
+    assert.deepStrictEqual(st.faults, []);
+    assert.strictEqual(lines.filter((l) => l.includes(`listening on 127.0.0.1:${goodPort}`)).length, 1, 'the first server was started once and never again');
+  } finally {
+    await n.stop();
+    if (holderOpen) await new Promise((r) => holder.close(r));
+  }
+});
+
+test('connections.get(linkId) gives the Links page openedAt, peerName and close(); applySettings closes a paused link and brings nothing back for it', async () => {
+  const { links, n, ids, peers } = await twoConnected();
+  links.update(ids[0], { peerName: 'Far side' });
+  const c = n.connections.get(ids[0]);
+  assert.strictEqual(typeof c.openedAt, 'number');
+  assert.strictEqual(c.peerName, 'Far side');
+  assert.strictEqual(typeof c.close, 'function');
+  assert.strictEqual(n.connections.get('lk-nothere'), null);
+  links.update(ids[0], { state: 'paused' });
+  await n.applySettings();
+  assert.ok(await H.until(() => n.connections.get(ids[0]) === null, 3000), 'the paused link has no connection');
+  assert.ok(n.connections.get(ids[1]), 'the other link keeps its connection');
+  for (const id of ids) { try { peers[id].out.sock.destroy(); } catch { /* gone */ } }
   await n.stop();
 });
