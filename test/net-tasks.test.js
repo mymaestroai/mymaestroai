@@ -350,7 +350,7 @@ test('share removed at dispatch: failed not_shared', async () => {
 });
 
 test('start: a link that is not active is rejected link_not_active, no db file', async () => {
-  for (const state of ['paused', 'needs-confirm', 'flagged', 'pairing', 'removed', 'something-new', undefined]) {
+  for (const state of ['paused', 'needs-confirm', 'flagged', 'pairing', 'removed', 'ended-by-peer', 'something-new', undefined]) {
     const { t, s, dataDir } = env();
     s.states.set('link-1', state);
     const r = await t.start(startArgs());

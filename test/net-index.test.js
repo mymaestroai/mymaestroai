@@ -177,11 +177,18 @@ test('the switch turned off later stops the listener and the dialer', async () =
 });
 
 /** A listener-role net with two active links that each have a connected peer. */
-async function twoConnected(extra = {}) {
+async function twoConnected(extra = {}, { evented = false } = {}) {
   const dir = freshDir();
   const keys = createKeys({ dataDir: dir });
   const ids = ['lk-aaaaaaaa', 'lk-bbbbbbbb'];
   const links = fakeLinks(ids.map((id, i) => ({ id, name: `L${i}`, kind: 'device', role: 'listener', state: 'active' })));
+  if (evented) {   // a link store that announces its changes, as lib/net/links.js does
+    const ee = new (require('node:events').EventEmitter)();
+    links.on = (e, f) => ee.on(e, f);
+    links.off = (e, f) => ee.off(e, f);
+    links.removeListener = (e, f) => ee.removeListener(e, f);
+    links.emit = (e, v) => ee.emit(e, v);
+  }
   const peers = {};
   for (const id of ids) {
     const pend = await keys.newPending();
@@ -201,7 +208,7 @@ async function twoConnected(extra = {}) {
   return { dir, keys, links, n, ids, peers };
 }
 
-for (const state of ['paused', 'needs-confirm', 'flagged', 'pairing', 'removed']) {
+for (const state of ['paused', 'needs-confirm', 'flagged', 'pairing', 'removed', 'ended-by-peer']) {
   test(`a link that becomes ${state} loses its live connection; the other link's connection stays`, async () => {
     const w = await twoConnected();
     const [a, b] = w.ids;
@@ -333,4 +340,256 @@ test('connections.get(linkId) gives the Links page openedAt, peerName and close(
   assert.ok(n.connections.get(ids[1]), 'the other link keeps its connection');
   for (const id of ids) { try { peers[id].out.sock.destroy(); } catch { /* gone */ } }
   await n.stop();
+});
+
+// ---------------- the peer removed the link while connected ----------------
+
+const frameLib = lib('frame');
+function msgFakes() {
+  const calls = { stop: [], changed: [], roster: [] };
+  const tasks = { init() {}, stopLink(id, why) { calls.stop.push([id, why]); return 0; } };
+  const messenger = { start() {}, stop() {}, activate() {}, onLinkChanged(id, o) { calls.changed.push([id, o]); }, refreshRoster(id) { calls.roster.push(id); } };
+  const linkTools = { configure() {}, bind() {}, unbind() {}, deliver: async () => ({}) };
+  return { calls, extra: { tasks, createMessenger: () => messenger, linkTools, shares: {} } };
+}
+
+test('a peer CLOSE "removed" on a live link: it becomes ended-by-peer, pending work stops, the messenger is told, nothing is deleted', async () => {
+  const f = msgFakes();
+  const w = await twoConnected(f.extra);
+  const [a, b] = w.ids;
+  w.peers[a].out.sock.write(frameLib.encode(frameLib.T.CLOSE, { reason: 'removed' }));
+  assert.ok(await H.until(() => w.links.get(a).state === 'ended-by-peer', 3000), 'ended-by-peer');
+  assert.deepStrictEqual(f.calls.stop, [[a, 'link_removed']]);
+  assert.ok(f.calls.changed.some(([id]) => id === a), 'the messenger was told');
+  assert.ok(await H.until(() => w.n.connections.get(a) === null, 3000));
+  assert.strictEqual(w.links.get(b).state, 'active', 'the other link is untouched');
+  assert.ok(w.n.connections.get(b));
+  assert.ok(w.keys.pin(a), 'the pin stays');
+  assert.ok(fs.existsSync(path.join(w.dir, 'net', 'keys', a)), 'the keys stay');
+  assert.ok(w.links.get(a), 'the link record stays');
+  await w.n.stop();
+});
+
+test('after peerRemoved on every link nothing listens any more', async () => {
+  const f = msgFakes();
+  const w = await twoConnected(f.extra);
+  for (const id of w.ids) w.n.connections.emit('peerRemoved', id, null);
+  assert.ok(await H.until(() => w.n.status().listening.length === 0, 3000), 'the listener is stopped');
+  for (const id of w.ids) assert.strictEqual(w.links.get(id).state, 'ended-by-peer');
+  await w.n.stop();
+});
+
+for (const state of ['paused', 'needs-confirm', 'flagged', 'removed', 'ended-by-peer', 'pairing']) {
+  test(`peerRemoved on a link that is ${state} changes nothing`, async () => {
+    const f = msgFakes();
+    const dir = freshDir();
+    const links = fakeLinks([{ id: 'lk-statelnk', name: 'S', kind: 'device', role: 'listener', state }]);
+    const updates = [];
+    const upd = links.update;
+    links.update = (id, p) => { updates.push([id, p]); return upd(id, p); };
+    const lines = [];
+    const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links, log: (m) => lines.push(String(m)), ...f.extra });
+    n.connections.emit('peerRemoved', 'lk-statelnk', null);
+    n.connections.emit('peerRemoved', 'lk-unknown1', null);
+    assert.strictEqual(links.get('lk-statelnk').state, state);
+    assert.deepStrictEqual(updates, []);
+    assert.deepStrictEqual(f.calls.stop, []);
+    assert.deepStrictEqual(f.calls.changed, []);
+    assert.ok(lines.filter((l) => /removed by the peer/.test(l)).length >= 1, 'one line is logged');
+    await n.stop();
+  });
+}
+
+test('a second peerRemoved for the same link is a no-op', async () => {
+  const f = msgFakes();
+  const dir = freshDir();
+  const links = fakeLinks([{ id: 'lk-dupelink', name: 'D', kind: 'device', role: 'listener', state: 'active' }]);
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links, ...f.extra });
+  n.connections.emit('peerRemoved', 'lk-dupelink', null);
+  n.connections.emit('peerRemoved', 'lk-dupelink', null);
+  assert.strictEqual(links.get('lk-dupelink').state, 'ended-by-peer');
+  assert.deepStrictEqual(f.calls.stop, [['lk-dupelink', 'link_removed']], 'stopLink once only');
+  await n.stop();
+});
+
+test('peerRemoved: stopLink is called once even when the event comes twice', async () => {
+  const f = msgFakes();
+  const w = await twoConnected(f.extra);
+  const [a] = w.ids;
+  w.n.connections.emit('peerRemoved', a, null);
+  w.n.connections.emit('peerRemoved', a, null);
+  assert.deepStrictEqual(f.calls.stop, [[a, 'link_removed']]);
+  assert.strictEqual(f.calls.changed.filter(([id]) => id === a).length, 1);
+  await w.n.stop();
+});
+
+test('peerRemoved with a link store that cannot be written (a full disk): work stops and nothing is admitted at once; the state is saved by the retry', async () => {
+  // Protects: the remover destroys its keys right after the notice, so it never comes again. Breaks if a failed write leaves the link
+  // active with its work running, or if the write is never tried again.
+  const f = msgFakes();
+  const dir = freshDir();
+  const links = fakeLinks([{ id: 'lk-throwlnk', name: 'T', kind: 'device', role: 'listener', state: 'active' }]);
+  const realUpdate = links.update;
+  let failing = 2;
+  links.update = (id, p) => { if (p && p.state && failing > 0) { failing--; throw Object.assign(new Error('disk'), { code: 'ENOSPC' }); } return realUpdate(id, p); };
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links, endedRetryMs: 50, ...f.extra });
+  let held = null;
+  const origHold = n.connections.hold;
+  n.connections.hold = (id) => { held = id; return origHold(id); };
+  n.connections.emit('peerRemoved', 'lk-throwlnk', null);
+  assert.deepStrictEqual(f.calls.stop, [['lk-throwlnk', 'link_removed']], 'work stops before the state is saved');
+  assert.strictEqual(held, 'lk-throwlnk', 'nothing is admitted for the link while its state is not saved');
+  assert.strictEqual(links.get('lk-throwlnk').state, 'active', 'first write failed');
+  n.connections.emit('peerRemoved', 'lk-throwlnk', null);   // a duplicate while retrying changes nothing
+  assert.strictEqual(f.calls.stop.length, 1);
+  assert.ok(await H.until(() => links.get('lk-throwlnk').state === 'ended-by-peer', 3000), 'the retry saves ended-by-peer');
+  await n.stop();
+});
+
+function liveFake(order, flushed) {
+  return {
+    linkId: 'lk-aaaaaaaa',
+    closeFlushed: async (reason, ms) => { order.push(['closeFlushed', reason, ms]); if (flushed instanceof Error) throw flushed; return flushed; },
+    close: (reason) => order.push(['close', reason]),
+  };
+}
+
+for (const [name, flushed] of [['written', true], ['not written (false)', false], ['throws', new Error('boom')]]) {
+  test(`removeLinkCore with a live conn: closeFlushed('removed', 2000) runs before keys.dropLink (${name}), and the keys are dropped`, async () => {
+    const w = await twoConnected();
+    const [a] = w.ids;
+    const order = [];
+    const realDrop = w.keys.dropLink.bind(w.keys);
+    w.keys.dropLink = (id) => { order.push(['dropLink', id]); return realDrop(id); };
+    const fake = liveFake(order, flushed);
+    const realGet = w.n.connections.get;
+    w.n.connections.get = (id) => (id === a ? fake : realGet(id));
+    assert.strictEqual(await w.n.removeLinkCore(a), true);
+    assert.deepStrictEqual(order[0], ['closeFlushed', 'removed', 2000]);
+    assert.deepStrictEqual(order[order.length - 1], ['dropLink', a]);
+    assert.strictEqual(w.keys.pin(a), null, 'the pin is gone');
+    assert.ok(!fs.existsSync(path.join(w.dir, 'net', 'keys', a)));
+    w.n.connections.get = realGet;
+    await w.n.stop();
+  });
+}
+
+test('removeLinkCore with no live conn sends nothing and drops the keys', async () => {
+  const w = await twoConnected();
+  const [a] = w.ids;
+  w.n.connections.get = () => null;
+  assert.strictEqual(await w.n.removeLinkCore(a), true);
+  assert.strictEqual(w.keys.pin(a), null);
+  await w.n.stop();
+});
+
+test('a new live connection records lastConnectedAt on its link (a number); a failing update is only logged', async () => {
+  const before = Date.now();
+  const w = await twoConnected();
+  for (const id of w.ids) {
+    const t = w.links.get(id).lastConnectedAt;
+    assert.ok(Number.isFinite(t) && t >= before - 5, `lastConnectedAt ${t}`);
+  }
+  await w.n.stop();
+  // a throwing update does not break the connection
+  const lines = [];
+  const dir = freshDir();
+  const links = fakeLinks([{ id: 'lk-lastlink', name: 'L', kind: 'device', role: 'listener', state: 'active' }]);
+  links.update = () => { throw new Error('nope'); };
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links, log: (m) => lines.push(String(m)) });
+  assert.doesNotThrow(() => n.connections.emit('connection', { linkId: 'lk-lastlink', peerName: '' }));
+  assert.ok(lines.some((l) => /lastConnectedAt not saved/.test(l)));
+  await n.stop();
+});
+
+test('decision 41, the real order: the record turns removed and the change reaches the message layer first, which closes its session (link_state); the peer still reads CLOSE "removed", and the removal step waits for that write before the keys go', async () => {
+  // Protects: on the real removal path (shares.removeLink announces the change before the removal steps run) the message layer closes
+  // its session, and with it the core connection, with 'link_state'. Breaks if the core does not close with 'removed' first.
+  const box = {};
+  const messenger = {
+    start() {}, stop() {}, activate() {}, refreshRoster() {},
+    // as lib/net/msg/session.js close(): the session's own close reason goes to conn.close
+    onLinkChanged(id) { const c = box.n && box.n.connections.get(id); if (c) c.close('link_state'); },
+  };
+  const tasks = { init() {}, stopLink() { return 0; } };
+  const w = await twoConnected({ createMessenger: () => messenger, tasks, linkTools: { configure() {}, bind() {}, unbind() {}, deliver: async () => ({}) } }, { evented: true });
+  box.n = w.n;
+  try { await raceBody(w); } finally { await w.n.stop(); for (const id of w.ids) { try { w.peers[id].out.sock.destroy(); } catch { /* gone */ } } }
+});
+async function raceBody(w) {
+  const [a, b] = w.ids;
+  const got = [];
+  const dec = frameLib.createDecoder((f) => { if (f.type === frameLib.T.CLOSE) got.push(f.json && f.json.reason); }, () => {});
+  w.peers[a].out.sock.on('data', (d) => { try { dec.push(d); } catch { /* ignore */ } });
+  w.links.update(a, { state: 'removed' });
+  w.links.emit('changed', { type: 'update', id: a });
+  assert.ok(await H.until(() => got.length > 0, 3000), 'the peer received a CLOSE frame');
+  assert.deepStrictEqual(got, ['removed'], 'the first and only CLOSE the peer reads says removed');
+  assert.strictEqual(await w.n.removeLinkCore(a), true);
+  assert.strictEqual(w.keys.pin(a), null, 'the keys and pin go after the write');
+  assert.ok(w.n.connections.get(b), 'the other link stays connected');
+}
+
+test('peerRemoved, every part retried until done: a work stop that fails once, a pause while the save is pending, and a stop/start of the core in between; the link still ends as ended-by-peer and stays held until then', async () => {
+  // Protects: the notice never comes again (the remover's keys are gone). Breaks if a failed work stop is not retried, if a pause meanwhile
+  // undoes the removal (it could then be resumed), or if a stop drops the pending removal.
+  const calls = { stop: [] };
+  let stopFails = 1;
+  const tasks = { init() {}, stopLink(id, why) { if (stopFails > 0) { stopFails--; throw Object.assign(new Error('locked'), { code: 'SQLITE_BUSY' }); } calls.stop.push([id, why]); return 0; } };
+  const messenger = { start() {}, stop() {}, activate() {}, onLinkChanged() {}, refreshRoster() {} };
+  const dir = freshDir();
+  const links = fakeLinks([{ id: 'lk-retrylnk', name: 'R', kind: 'device', role: 'listener', state: 'active' }]);
+  const realUpdate = links.update;
+  let writeFails = 1;
+  links.update = (id, p) => { if (p && p.state === 'ended-by-peer' && writeFails > 0) { writeFails--; throw Object.assign(new Error('disk'), { code: 'ENOSPC' }); } return realUpdate(id, p); };
+  const n = createNet({ dataDir: dir, getSettings: () => LISTEN, isOn: () => true, links, tasks, createMessenger: () => messenger, linkTools: { configure() {}, bind() {}, unbind() {}, deliver: async () => ({}) }, endedRetryMs: 40 });
+  const released = [];
+  const origRelease = n.connections.release;
+  n.connections.release = (id) => { released.push(id); return origRelease(id); };
+  n.connections.emit('peerRemoved', 'lk-retrylnk', null);
+  assert.deepStrictEqual(calls.stop, [], 'the first work stop failed');
+  assert.strictEqual(links.get('lk-retrylnk').state, 'active', 'the first write failed');
+  realUpdate('lk-retrylnk', { state: 'paused' });   // the owner pauses it meanwhile
+  await n.stop();
+  await new Promise((r) => setTimeout(r, 150));
+  assert.strictEqual(links.get('lk-retrylnk').state, 'paused', 'nothing runs while the core is stopped');
+  assert.deepStrictEqual(released, [], 'the link stays held while its removal is pending');
+  await n.start();
+  assert.ok(await H.until(() => links.get('lk-retrylnk').state === 'ended-by-peer', 3000), 'the pause did not undo it; the retry after start saved it');
+  assert.deepStrictEqual(calls.stop, [['lk-retrylnk', 'link_removed']], 'the work stop was retried and ran once');
+  assert.deepStrictEqual(released, ['lk-retrylnk'], 'released only when done');
+  await n.stop();
+});
+
+test('peerRemoved with the real link store: a links file that cannot be parsed when the notice arrives (and on the first retry) is not read as "link gone"; once readable, ended-by-peer is saved', async () => {
+  // Protects: shares.getLink reads an unreadable links.json as "no such link"; a removal decision taken on that would drop the notice
+  // or release the hold, and the link would come back active after the remover destroyed its keys. Breaks if index.js uses a non-strict read.
+  const sharesMod = lib('shares');
+  const { createLinks } = lib('links');
+  const dir = freshDir();
+  const netDir = path.join(dir, 'net');
+  fs.mkdirSync(netDir, { recursive: true });
+  sharesMod.setDirForTests(netDir);
+  try {
+    const links = createLinks({ dataDir: dir });
+    const rec = links.create({ name: 'S', kind: 'install', role: 'listener', state: 'active' });
+    const file = path.join(netDir, 'links.json');
+    const good = fs.readFileSync(file, 'utf8');
+    const calls = { stop: [] };
+    const tasks = { init() {}, stopLink(id, why) { calls.stop.push([id, why]); return 0; } };
+    const messenger = { start() {}, stop() {}, activate() {}, onLinkChanged() {}, refreshRoster() {} };
+    const n = createNet({ dataDir: dir, getSettings: () => ({ net: { enabled: false } }), isOn: () => false, links, tasks, createMessenger: () => messenger, endedRetryMs: 60 });
+    const released = [];
+    const origRelease = n.connections.release;
+    n.connections.release = (id) => { released.push(id); return origRelease(id); };
+    fs.writeFileSync(file, '{ not json');
+    n.connections.emit('peerRemoved', rec.id, null);
+    assert.deepStrictEqual(calls.stop, [[rec.id, 'link_removed']], 'acted on, not dropped as "unknown link"');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.deepStrictEqual(released, [], 'still held while the file cannot be read');
+    fs.writeFileSync(file, good);
+    assert.ok(await H.until(() => { try { return links.getStrict(rec.id).state === 'ended-by-peer'; } catch { return false; } }, 3000), 'saved once readable');
+    assert.deepStrictEqual(released, [rec.id]);
+    await n.stop();
+  } finally { sharesMod.setDirForTests(null); }
 });

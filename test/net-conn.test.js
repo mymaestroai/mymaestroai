@@ -562,3 +562,95 @@ test('a slow but reading peer keeps the link through a multi-MiB APP transfer wi
   assert.ok(received >= total, `received ${received}`);
   A.conn.close('done'); B.conn.close('done');
 });
+
+// ---------------- conn: closed by the peer, closeFlushed ----------------
+
+test('conn: close emits fromPeer true only when the peer sent CLOSE; local close, socket end are false', async () => {
+  // peer sends CLOSE 'removed'
+  {
+    const { a, b } = await pair();
+    const A = mk(a, idA).conn;
+    const B = mk(b, idB).conn;
+    const got = new Promise((resolve) => A.once('close', (reason, info) => resolve({ reason, info })));
+    B.close('removed');
+    const r = await got;
+    assert.strictEqual(r.reason, 'removed');
+    assert.strictEqual(r.info.fromPeer, true);
+    assert.strictEqual(A.closedByPeer, true);
+    assert.strictEqual(B.closedByPeer, false);
+  }
+  // local close
+  {
+    const { a, b } = await pair();
+    const A = mk(a, idA).conn;
+    mk(b, idB);
+    const got = new Promise((resolve) => A.once('close', (reason, info) => resolve({ reason, info })));
+    A.close('removed');
+    const r = await got;
+    assert.strictEqual(r.info.fromPeer, false);
+    assert.strictEqual(A.closedByPeer, false);
+  }
+  // the socket just goes away (no CLOSE frame)
+  {
+    const { a, b } = await pair();
+    const A = mk(a, idA).conn;
+    const got = new Promise((resolve) => A.once('close', (reason, info) => resolve({ reason, info })));
+    b.destroy();
+    const r = await got;
+    assert.strictEqual(r.info.fromPeer, false);
+    assert.strictEqual(A.closedByPeer, false);
+  }
+});
+
+test('conn: closeFlushed resolves true when the CLOSE frame is written, and the peer sees it', async () => {
+  const { a, b } = await pair();
+  const A = mk(a, idA).conn;
+  const B = mk(b, idB).conn;
+  const gotB = new Promise((resolve) => B.once('close', (reason, info) => resolve({ reason, info })));
+  assert.strictEqual(await A.closeFlushed('removed', 2000), true);
+  assert.strictEqual(A.closed, true);
+  assert.strictEqual(A.closeReason, 'removed');
+  const r = await gotB;
+  assert.strictEqual(r.reason, 'removed');
+  assert.strictEqual(r.info.fromPeer, true);
+});
+
+test('conn: closeFlushed is false when already closed', async () => {
+  const { a, b } = await pair();
+  const A = mk(a, idA).conn;
+  mk(b, idB);
+  A.close('first');
+  assert.strictEqual(await A.closeFlushed('removed', 2000), false);
+  assert.strictEqual(A.closeReason, 'first');
+});
+
+test('conn: closeFlushed is false and closes when the socket is not writable', async () => {
+  const { a, b } = await pair();
+  const A = mk(a, idA).conn;
+  mk(b, idB);
+  a.destroy();
+  // the conn may already have seen the socket close; either way the answer is false and it is closed
+  assert.strictEqual(await A.closeFlushed('removed', 2000), false);
+  assert.strictEqual(A.closed, true);
+});
+
+test('conn: closeFlushed gives up after timeoutMs when the socket never finishes, and still closes', async () => {
+  const { EventEmitter } = require('node:events');
+  const fake = new EventEmitter();
+  Object.assign(fake, { writable: true, destroyed: false, remoteAddress: '127.0.0.1', ended: 0 });
+  fake.write = () => true;
+  fake.end = () => { fake.ended++; };   // never emits 'finish'
+  fake.destroy = () => { if (fake.destroyed) return; fake.destroyed = true; fake.writable = false; };
+  fake.pause = () => {}; fake.resume = () => {};
+  const conn = createConn({ socket: fake, linkId: 'lk_test', role: 'dialer', epoch: 1, exporter: Buffer.alloc(32), keyOps: {} });
+  const t0 = Date.now();
+  const res = await conn.closeFlushed('removed', 150);
+  const took = Date.now() - t0;
+  assert.strictEqual(res, false);
+  assert.ok(took >= 100 && took < 1000, `took ${took} ms`);
+  assert.strictEqual(conn.closed, true);
+  assert.strictEqual(conn.closeReason, 'removed');
+  assert.strictEqual(fake.ended, 1);
+  await sleep(700);   // close() destroys the socket after its own 500 ms guard
+  assert.strictEqual(fake.destroyed, true);
+});

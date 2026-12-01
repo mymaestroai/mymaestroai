@@ -159,7 +159,7 @@ test('effectiveLimits: link limits (with defaults) and agent limits (only what t
 });
 
 test('only an active link may reserve; an unknown or unreadable state is refused', () => {
-  for (const st of ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed', 'something-new', null, undefined]) {
+  for (const st of ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed', 'ended-by-peer', 'something-new', null, undefined]) {
     const { b, file } = make({ getLinkState: () => st });
     const r = b.reserve(req());
     assert.strictEqual(r.code, 'not-active', String(st));

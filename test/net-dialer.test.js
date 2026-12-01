@@ -43,7 +43,7 @@ const dialerWorld = (records, { binding = 'ok', pinPeer = ID.srv.fp } = {}) => {
 };
 
 test('R15: a link in any state but active is never dialed', async () => {
-  const states = ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed'];
+  const states = ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed', 'ended-by-peer'];
   const servers = {};
   for (const st of [...states, 'active']) servers[st] = await holdServer();
   const w = dialerWorld([...states, 'active'].map((st) => ({ id: `lk_${st.replace('-', '_')}`, role: 'dialer', state: st, addresses: [`127.0.0.1:${servers[st].port}`] })));

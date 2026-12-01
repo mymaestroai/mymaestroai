@@ -224,7 +224,7 @@ test('manager: live old conn on another host -> both closed, link flagged, notif
 });
 
 test('manager: adopt on a link that is not active (or unknown) closes the socket at once', async () => {
-  for (const state of ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed']) {
+  for (const state of ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed', 'ended-by-peer']) {
     const { mgr, events } = setup({ link: { state } });
     const p = await peerPair();
     mgr.adopt(p.a, { linkId: 'lk_1', role: 'listener' });
@@ -453,4 +453,51 @@ test('manager: a link removed while the flag could not be saved drops the quaran
   await sleep(120);
   assert.strictEqual(tries, done, 'no more retries');
   assert.strictEqual(links.get('lk_1').state, 'removed', 'never overwritten');
+});
+
+test('manager: peerRemoved is emitted for a peer CLOSE "removed" (once, with the link id and conn)', async () => {
+  const { mgr } = setup();
+  const seen = [];
+  mgr.on('peerRemoved', (linkId, conn) => seen.push([linkId, conn]));
+  const p = await peerPair();
+  const c = mgr.adopt(p.a, { linkId: 'lk_1', role: 'listener' });
+  await once(mgr, 'connection');
+  p.peer.close('removed');
+  await waitFor(() => c.closed);
+  await sleep(30);
+  assert.strictEqual(seen.length, 1);
+  assert.strictEqual(seen[0][0], 'lk_1');
+  assert.strictEqual(seen[0][1], c);
+  assert.strictEqual(mgr.get('lk_1'), null);
+});
+
+test('manager: peerRemoved is not emitted for a peer CLOSE with another reason, nor when the socket just ends', async () => {
+  const { mgr } = setup();
+  const seen = [];
+  mgr.on('peerRemoved', (linkId) => seen.push(linkId));
+  const p = await peerPair();
+  const c = mgr.adopt(p.a, { linkId: 'lk_1', role: 'listener' });
+  await once(mgr, 'connection');
+  p.peer.close('shutdown');
+  await waitFor(() => c.closed);
+  const p2 = await peerPair();
+  const c2 = mgr.adopt(p2.a, { linkId: 'lk_1', role: 'listener' });
+  await once(mgr, 'connection');
+  p2.b.destroy();
+  await waitFor(() => c2.closed);
+  await sleep(30);
+  assert.deepStrictEqual(seen, []);
+});
+
+test('manager: peerRemoved is not emitted for a local close("removed")', async () => {
+  const { mgr } = setup();
+  const seen = [];
+  mgr.on('peerRemoved', (linkId) => seen.push(linkId));
+  const p = await peerPair();
+  const c = mgr.adopt(p.a, { linkId: 'lk_1', role: 'listener' });
+  await once(mgr, 'connection');
+  c.close('removed');
+  await waitFor(() => c.closed);
+  await sleep(100);
+  assert.deepStrictEqual(seen, []);
 });

@@ -810,3 +810,62 @@ test('12. off means off: with the switch off in both processes nothing listens a
   await A2.cmd('applySettings', { settings: A2.settings(false) });
   assert.strictEqual(await tcpRefused(A.port), true, 'switching off closes it again');
 });
+
+// ───────────── the peer removes a link ─────────────
+
+test('removal while connected: B learns it from the CLOSE frame, its link ends as ended-by-peer, nothing of B is deleted and B does not reconnect', async () => {
+  // Protects: the other side of a removed link stops dialing/listening for it at once and keeps its records. Breaks if: no CLOSE 'removed' is
+  // written before the keys go, the manager does not report it, or the state is not durable.
+  const A = await startedNode('a13');
+  const B = await startedNode('b13');
+  const p = await pair(A, B);
+  await waitLive(A, p.linkId);
+  await waitLive(B, p.linkId);
+  const lastA = (await A.link(p.linkId)).lastConnectedAt;
+  assert.ok(Number.isFinite(lastA) && lastA > 0, 'lastConnectedAt is recorded on connection');
+  const filesB = (await B.cmd('ls')).map((f) => f.path);
+  assert.ok(filesB.some((f) => f.startsWith(`keys/${p.linkId}`)), 'B holds keys for the link');
+  assert.ok(await B.cmd('pins', { linkId: p.linkId }), 'B has a pin');
+
+  // the real removal path: the record turns 'removed' and the change is announced first (the message layer, where there is one,
+  // closes its session on that same change), then the removal steps run; B must still receive 'removed', not another close reason
+  await A.cmd('removeLink', { linkId: p.linkId });
+  { const la = await A.link(p.linkId); assert.ok(!la || la.state === 'removed', `A's link is removed (${la && la.state})`); }
+  assert.strictEqual(await A.cmd('pins', { linkId: p.linkId }), null, "A's pin is gone");
+  assert.ok(!(await A.cmd('ls')).some((f) => f.path.startsWith(`keys/${p.linkId}`)), "A's key files are gone");
+
+  await waitFor('B link ended-by-peer', async () => { const l = await B.link(p.linkId); return l && l.state === 'ended-by-peer'; }, 8000);
+  assert.strictEqual(await liveOf(B, p.linkId), null, 'B has no live connection');
+  await sleep(3000);   // a dialer or listener that still wanted the link would be back by now
+  assert.strictEqual((await B.link(p.linkId)).state, 'ended-by-peer');
+  assert.strictEqual(await liveOf(B, p.linkId), null, 'B did not reconnect');
+  assert.strictEqual(await liveOf(A, p.linkId), null);
+  const afterB = (await B.cmd('ls')).map((f) => f.path);
+  for (const f of filesB.filter((x) => x.startsWith(`keys/${p.linkId}`) || /links|shares/.test(x))) assert.ok(afterB.includes(f), `B still has ${f}`);
+  assert.ok(await B.cmd('pins', { linkId: p.linkId }), "B's pin stays");
+  assert.ok(await B.link(p.linkId), "B's link record stays");
+  await A.stop(); await B.stop();
+});
+
+test('removal while NOT connected: nothing is sent, A drops its keys and pin at once, B stays active and simply cannot connect', async () => {
+  // Protects: no CLOSE frame is invented for a link with no live connection. Breaks if removal dials the peer or marks it ended.
+  const A = await startedNode('a14');
+  const B = await startedNode('b14');
+  const p = await pair(A, B);
+  await waitLive(A, p.linkId);
+  await waitLive(B, p.linkId);
+  await B.cmd('stop');   // B's connection and network are gone
+  await waitFor('A has no connection', async () => !(await liveOf(A, p.linkId)), 8000);
+  const t0 = Date.now();
+  await A.cmd('removeLink', { linkId: p.linkId });
+  assert.ok(Date.now() - t0 < 1500, 'removal does not wait for anybody');
+  assert.strictEqual(await A.cmd('pins', { linkId: p.linkId }), null, "A's pin is gone at once");
+  assert.ok(!(await A.cmd('ls')).some((f) => f.path.startsWith(`keys/${p.linkId}`)), "A's key files are gone");
+  assert.strictEqual((await B.link(p.linkId)).state, 'active', 'B was told nothing');
+  await B.start(true);   // B comes back and dials A, which no longer knows the link
+  await sleep(3000);
+  assert.strictEqual((await B.link(p.linkId)).state, 'active', 'B stays active');
+  assert.strictEqual(await liveOf(B, p.linkId), null, 'B cannot connect');
+  assert.strictEqual(await liveOf(A, p.linkId), null);
+  await A.stop(); await B.stop();
+});

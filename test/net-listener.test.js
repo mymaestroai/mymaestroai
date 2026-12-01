@@ -201,7 +201,7 @@ test('R14: two active links; the key picks the link, the route alone does not', 
 });
 
 test('R15: a link in any state but active is refused by the listener', async () => {
-  for (const state of ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed']) {
+  for (const state of ['pairing', 'paused', 'needs-confirm', 'flagged', 'removed', 'ended-by-peer']) {
     await withWorld(async (w) => {
       w.links.records.find((r) => r.id === 'lk_a').state = state;
       const out = await H.rawClient({ port: w.port, servername: R.a, identity: ID.cliA });

@@ -116,6 +116,16 @@ const commands = {
     }
     return false;
   },
+  // the core's part of removing a link (net.removeLinkCore): the live connection is told 'removed', then the keys and the pin go
+  async removeCore(a) { return wire(await net.removeLinkCore(a.linkId)); },
+  // the whole removal as the Links page runs it: shares.removeLink (the record turns 'removed' and the change is announced), then the
+  // removal steps in their fixed order, with the core's 'connection' step registered on this node's instance
+  async removeLink(a) {
+    const removal = require(path.join(LIB, 'removal'));
+    removal.setDirForTests(path.join(dataDir, 'net'));
+    require(path.join(LIB, 'index')).registerCoreRemoval(net, removal);
+    return wire(await require(path.join(LIB, 'shares')).removeLink(a.linkId));
+  },
   async closeConn(a) { const c = net.connections.get(a.linkId); if (c) c.close('test'); return !!c; },
   async ls() { return wire(listFiles(path.join(dataDir, 'net'))); },
   async lsData() { return wire(listFiles(dataDir)); },
