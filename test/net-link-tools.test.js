@@ -460,3 +460,12 @@ test('a refusal by the other install\'s limits reads in plain words, never as a 
   }
   assert.match(line('some_new_code'), /Reason: refused \(some_new_code\)$/);   // an unknown code still shows, short and labelled
 });
+
+test('an answer longer than the line may hold says that it was cut', () => {
+  const long = tools.buildMessage({ linkName: 'Peer', slug: 'guide', state: 'completed', text: 'a'.repeat(tools.MAX_TEXT + 600) });
+  assert.match(long, /\nState: answered\nCut: only the first 16,384 characters of the answer are shown\.$/);
+  assert.equal((long.match(/a/g) || []).length >= tools.MAX_TEXT, true);
+  const exact = tools.buildMessage({ linkName: 'Peer', slug: 'guide', state: 'completed', text: 'b'.repeat(tools.MAX_TEXT) });
+  assert.doesNotMatch(exact, /Cut:/);
+  assert.doesNotMatch(tools.buildMessage({ linkName: 'Peer', slug: 'guide', state: 'completed', text: 'short' }), /Cut:/);
+});
