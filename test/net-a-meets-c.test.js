@@ -51,7 +51,8 @@ const sayNoUsage = (text) => sse({ choices: [{ delta: { content: text } }] }, { 
 const sayPartialUsage = (text) => sse({ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }, { choices: [], usage: { prompt_tokens: 5 } }, '[DONE]');
 gateway.chatCompletionStream = async () => { seen++; const next = script.shift() || sayWithUsage('ok'); return typeof next === 'function' ? next() : next; };
 gateway.chatCompletion = async () => { seen++; return { choices: [{ message: { content: 'x' } }] }; };
-const PORT = 41000 + Math.floor(Math.random() * 18000);
+// A port the system says is free (sdk-chat reads PORT when it loads, so it is chosen before that, in a short child process).
+const PORT = Number(require('child_process').execFileSync(process.execPath, ['-e', "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{process.stdout.write(String(s.address().port));s.close();})"], { encoding: 'utf8' }));
 process.env.PORT = String(PORT);
 
 const sdkChat = L('sdk-chat');

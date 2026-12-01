@@ -503,7 +503,7 @@ test('release books nothing for a request that never started and leaves the rate
   assert.strictEqual(u.tokens, 0); assert.strictEqual(u.cost, 0); assert.strictEqual(u.gpuMs, 0); assert.strictEqual(u.bytes, 0); assert.strictEqual(u.requests, 0);
   const r2 = b.reserve(req({ estTokens: 600 }));
   assert.ok(r2.ok);   // a released request is not a request for the rate (rpm 2)
-  assert.deepStrictEqual(b.settle(r2.handle, { inputTokens: 0, outputTokens: 0, costUsd: 0 }), { tokens: 600, cost: 0, costSource: 'estimated' });   // an unpaid reservation: the reserved tokens, no money
+  assert.deepStrictEqual(b.settle(r2.handle, { inputTokens: 0, outputTokens: 0, costUsd: 0 }), { tokens: 600, cost: 0, costSource: 'reserved' });   // zeros are no report: the reservation
   assert.ok(b.reserve(req({ estTokens: 300 })).ok);
   assert.strictEqual(b.reserve(req({ estTokens: 1 })).code, 'rate');
   assert.strictEqual(b.release('nope'), null);
@@ -527,4 +527,12 @@ test('closeLink still closes open requests after links were switched off; with l
   assert.strictEqual(off.b.closeLink('link-a'), 0);
   assert.strictEqual(fs.existsSync(off.file), false);
   assert.ok(fs.existsSync(file));
+});
+
+test('a reported cost of 0 with zero tokens on a paid reservation books the reservation, money included', () => {
+  const { b } = make();
+  const r = b.reserve(req({ estTokens: 600, estCost: 0.5, paid: true }));
+  assert.deepStrictEqual(b.settle(r.handle, { inputTokens: 0, outputTokens: 0, costUsd: 0 }), { tokens: 600, cost: 0.5, costSource: 'reserved' });
+  const r2 = b.reserve(req({ estTokens: 600, estCost: 0.5, paid: true }));
+  assert.deepStrictEqual(b.settle(r2.handle, { inputTokens: 100, outputTokens: 20, costUsd: 0 }), { tokens: 120, cost: 0, costSource: 'reported' });   // tokens with a free price: believed
 });
