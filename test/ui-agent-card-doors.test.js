@@ -219,6 +219,7 @@ test('desktop: the effort picker keeps its levels (admins) and gets a last line 
   d.sandbox.refreshEffortPick = (c) => refreshed.push(c.id);
   d.sandbox.agentEffortOf = () => 'medium';
   d.sandbox.alert = () => {};
+  d.sandbox.canChangeAgent = () => true; d.sandbox.OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change it."; d.sandbox.hubWhyRefused = (b, st) => (b && (b.error || b.detail)) || `HTTP ${st}`;   // the page's helpers (this test slices one function)
   vm.runInContext(fnText(app, 'async function changeChatEffort(') + '\nthis.__ce = changeChatEffort;', d.sandbox);
   await d.sandbox.__ce('chat-1', '__card__');
   assert.deepStrictEqual(d.card.calls.open.at(-1), { name: 'sam', where: { row: 'OPT-0057' } });

@@ -74,6 +74,20 @@ async function api(path, opts = {}) {
 const OWNER_VIEW_KEY = 'hub-owner-view';
 let hubMe = null;
 function isAdmin() { return !hubMe || hubMe.isAdmin !== false; }
+// May this person change this agent (its files, Records, name, icon, model, settings, compression) or delete it? The hub's own rule
+// (lib/access.js mayChangeAgent): an admin, or the member who owns it; a member it is only shared with may not (the hub answers 403).
+// Takes the agent record or its name. A page that does not know who is signed in, a hub without accounts, or an agent the page has not
+// listed yet gets everything drawn: the hub decides. EVERY control that sends one of those requests asks this (and shows OWNER_ONLY_TEXT).
+const OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change it.";
+function canChangeAgent(agent) {
+  if (!hubMe || hubMe.accounts === false || hubMe.isAdmin === true) return true;
+  const rec = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
+  if (!rec) return true;
+  const id = hubMe.user && hubMe.user.id != null ? String(hubMe.user.id) : '';
+  return !!id && rec.owner != null && rec.owner !== '' && String(rec.owner) === id;
+}
+// A refused change shows the hub's own sentence (body.error, else body.detail), not a bare status.
+function hubWhyRefused(body, status) { return (body && (body.error || body.detail || body.message)) || `HTTP ${status}`; }
 function ownerView() { return localStorage.getItem(OWNER_VIEW_KEY) || 'mine'; }
 
 function esc(s) {
@@ -1254,7 +1268,7 @@ async function fillModelPick() {
   const sel = $('chat-model-pick'); const wrap = sel && sel.parentElement;
   if (!sel) return;
   const a = agentByName(current);
-  if (!a || !isAdmin()) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }
+  if (!a || !isAdmin() || !canChangeAgent(a)) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }   // the model picker: an admin, or the agent's owner (canChangeAgent)
   try {
     const models = await mpModelList();
     if (agentByName(current) !== a) return;   // the user moved on while the list loaded
@@ -1313,19 +1327,20 @@ function fillEffortPick() {
   const cardLine = window.hubAgentCard && isAdmin();   // the last line opens the card at its Thinking effort row (P3-8)
   const wantOptions = (ultraOk ? 7 : 6) + (cardLine ? 1 : 0);
   if (sel.options.length !== wantOptions) sel.innerHTML = Object.entries(EFFORT_LABEL).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('') + (ultraOk ? `<option value="ultra">${esc(EFFORT_ULTRA_OPTION)}</option>` : '') + (cardLine ? `<option value="${CARD_PICK}">${esc(agentCardLastLine(a.name))}</option>` : '');
-  sel.value = level; sel.dataset.agent = a.name; sel.disabled = !isAdmin();
+  sel.value = level; sel.dataset.agent = a.name; sel.disabled = !isAdmin() || !canChangeAgent(a); if (sel.disabled && !canChangeAgent(a)) sel.title = OWNER_ONLY_TEXT;
   txt.textContent = level === 'ultra' ? 'Ultra effort' : (EFFORT_LABEL[level] || level);
-  wrap.classList.toggle('pickable', isAdmin());
+  wrap.classList.toggle('pickable', isAdmin() && canChangeAgent(a));
   wrap.hidden = false;
 }
 async function changeEffortFromPick() {
   const sel = $('chat-effort-pick'); const name = sel.dataset.agent; const a = agentByName(name); const level = sel.value;
   if (level === '__card__') { if (a) { sel.value = a.effort === 'ultra' && a.effortUltra !== true ? 'max' : (a.effort || 'default'); openAgentCard(name, 'OPT-0057'); } return; }
   if (!a || level === (a.effort || 'default')) return;
+  if (!canChangeAgent(a)) { sel.value = a.effort || 'default'; toast(OWNER_ONLY_TEXT); return; }
   try {
     const r = await api(`/api/agents/${encodeURIComponent(name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effort: level }) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok || d.success === false) { sel.value = a.effort || 'default'; toast(`Could not change the effort: ${d.error || r.status}`); return; }
+    if (!r.ok || d.success === false) { sel.value = a.effort || 'default'; toast(`Could not change the effort: ${hubWhyRefused(d, r.status)}`); return; }
     a.effort = level; fillEffortPick();
     toast(`${a.display || name}: ${EFFORT_LABEL[level] || 'Ultra effort'}${isBusy(name) || streams.has(name) ? ' from the next reply' : ''}`);
   } catch (e) { sel.value = a.effort || 'default'; toast(`Could not change the effort: ${e.message}`); }
@@ -1874,7 +1889,7 @@ if (typeof window !== 'undefined') window.hubHoldModelChange = (name, target, op
 async function setAgentAuto(name, on) {   // the agent's Auto setting, as the agent settings page sets it (admins only)
   const r = await api(`/api/agents/${encodeURIComponent(name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoModel: on }) });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || d.success === false) throw new Error(d.error || `HTTP ${r.status}`);
+  if (!r.ok || d.success === false) throw new Error(hubWhyRefused(d, r.status));
 }
 async function applyModelChange(name, choice, opts, stale) {
   const a = agentByName(name);
@@ -1882,6 +1897,7 @@ async function applyModelChange(name, choice, opts, stale) {
   const label = a.display || name;
   const say = opts.say || toast;
   try {
+    if (!canChangeAgent(a)) { say(OWNER_ONLY_TEXT); return false; }   // a stale or scripted pick: the hub would refuse it (403) anyway
     if (stale()) return false;   // a newer choice came while this one waited: it sends nothing
     if (choice === AUTO_PICK) {
       if (a.autoModel || !isAdmin()) return false;
@@ -1898,7 +1914,7 @@ async function applyModelChange(name, choice, opts, stale) {
       try {
         const r = await api(`/api/agents/${encodeURIComponent(name)}/model`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok || !d.success) { say(`Could not change the model: ${d.error || r.status}`); return false; }
+        if (!r.ok || !d.success) { say(`Could not change the model: ${hubWhyRefused(d, r.status)}`); return false; }
       } catch (e) { say(`Could not change the model: ${e.message}`); return false; }
       switched = true;
     }
@@ -17842,6 +17858,7 @@ function onCompactionEnd(ev) {
 }
 async function compressNow() {
   if (!current) { toast('Open an agent\'s chat first'); return; }
+  if (!canChangeAgent(current)) { $('menu').classList.remove('open'); toast(OWNER_ONLY_TEXT); return; }
   $('menu').classList.remove('open');
   const agent = current;
   let mode = 'off';
@@ -17860,7 +17877,7 @@ async function compressNow() {
   try { r = await api(`/api/agents/${encodeURIComponent(agent)}/compaction/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
   catch (e) { toast(`Could not start: ${e.message}`); return; }
   try { d = await r.json(); } catch {}
-  if (!r.ok || !d || d.ok === false) { toast(`Could not start: ${(d && d.error) || `HTTP ${r.status}`}`); return; }
+  if (!r.ok || !d || d.ok === false) { toast(`Could not start: ${hubWhyRefused(d, r.status)}`); return; }
   toast(`Memory tidying started (${compactionModeLabel(d.mode || mode)})`);
 }
 
@@ -19027,6 +19044,14 @@ function reloadArrowClick() {
 }
 
 
+// "Tidy memory now" changes the agent: for a member it is only shared with, it is disabled and ONE line says why.
+function menuCompactPaint() {
+  const b = $('menu-compact'); const note = $('menu-compact-note');
+  const locked = !!current && !canChangeAgent(current);
+  if (b) { b.disabled = locked; b.title = locked ? OWNER_ONLY_TEXT : ''; }
+  if (note) { note.hidden = !locked; note.textContent = locked ? OWNER_ONLY_TEXT : ''; }
+  if (typeof menuGroupsSync === 'function') menuGroupsSync();
+}
 function toggleMenu(e) {
   e.stopPropagation();
   const menu = $('menu');
@@ -19034,6 +19059,7 @@ function toggleMenu(e) {
   menu.classList.toggle('open');
   if (menu.classList.contains('open')) paintMenuCredit();
   if (menu.classList.contains('open')) paintVersionLabel();
+  if (menu.classList.contains('open')) menuCompactPaint();
   if (menu.classList.contains('open')) refreshMemoryHealth();
   if (menu.classList.contains('open') && typeof menuOnOpen === 'function') menuOnOpen();
 }

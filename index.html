@@ -3439,6 +3439,8 @@
     /* Context compression line under a chat's toolbar (see compactionRefresh in app.js) */
     .compaction-line { padding: 3px 20px; font-size: 0.72rem; color: var(--text-dim); border-bottom: 1px solid var(--border); background: var(--compaction-line-bg); }
     .compaction-line.hot { color: var(--warning); }
+    .owner-only-line { padding: 3px 20px; font-size: 0.72rem; color: var(--text-dim); border-bottom: 1px solid var(--border); }
+    .owner-only-line[hidden] { display: none; }
     /* Recall panel (docked transcript search, see openRecallPanel in app.js) */
     #recall-panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
     #recall-panel .recall-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
@@ -3667,6 +3669,7 @@
     html.mm-simple .agent-btn .lead-badge, html.mm-simple .agent-btn .agent-busy-line, html.mm-simple .agent-btn .agent-job-line, html.mm-simple .agent-btn .agent-bg-line,
     html.mm-simple .chat-container .status-bar, html.mm-simple .chat-container .thinking-panel,
     html.mm-simple .chat-container .compaction-line,
+    html.mm-simple .chat-container .owner-only-line,
     html.mm-simple .chat-actions > :not([id^="cancel-"]):not(.agent-name),
     html.mm-simple .chat-actions .agent-name > :not(.agent-name-text),
     html.mm-simple .message .tool-stream, html.mm-simple .message .reason-stream, html.mm-simple #rsn-full,

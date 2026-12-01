@@ -46,6 +46,21 @@
       if (!me) return window.hubNoAccounts === true;
       return me.isAdmin !== false || me.accounts === false;
     }
+    // May this person change this agent (its files, Records, name, icon, model, settings, compression) or delete it? The hub's own rule
+    // (lib/access.js mayChangeAgent): an admin, or the member who owns it; a member it is only shared with may not (the hub answers 403).
+    // Takes the agent record or its name. A page that does not know who is signed in, a hub without accounts, or an agent the page has not
+    // listed yet gets everything drawn: the hub decides. EVERY control that sends one of those requests asks this (and shows OWNER_ONLY_TEXT).
+    const OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change it.";
+    function canChangeAgent(agent) {
+      const me = window.hubMe;
+      if (!me || me.accounts === false || me.isAdmin === true) return true;
+      const rec = typeof agent === 'string' ? (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === agent) : agent;
+      if (!rec) return true;
+      const id = me.user && me.user.id != null ? String(me.user.id) : '';
+      return !!id && rec.owner != null && rec.owner !== '' && String(rec.owner) === id;
+    }
+    // A refused change shows the hub's own sentence (body.error, else body.detail), not a bare status.
+    function hubWhyRefused(body, status) { return (body && (body.error || body.detail || body.message)) || `HTTP ${status}`; }
     // Real singular / plural words for a count: plural(1, 'agent', 'agents') -> '1 agent', plural(3, 'agent', 'agents') -> '3 agents'.
     function plural(n, one, many) { return `${n} ${Number(n) === 1 ? one : (many === undefined ? one + 's' : many)}`; }
     const agentOwnerCache = new Map();   // agent name -> owner id, kept across owner-view switches so open tabs keep their suffix
@@ -70,6 +85,7 @@
           try { themeNoticeShow(); } catch { /* the one-time line is optional */ }
           try { paintTwoFactorReminder(); } catch { /* the reminder bar is optional */ }
           // Signed in: recorded-call pieces the hub never acknowledged (a closed tab, a reload, a dead network) are sent now, one at a time (lib/ui-voice-call.js).
+          try { ownerOnlyPaintAll(); } catch { /* the chat headers are not up yet */ }   // who this is decides which headers are read-only (canChangeAgent)
           if (window.hubMe && window.hubMe.user) setTimeout(() => { try { voiceRecResendPending((u, i) => fetch(u, i), { userId: window.hubMe.user.id }); } catch { /* the call page's code is not up yet */ } }, 0);
         }
         else if (r.status === 401) {
@@ -7994,7 +8010,7 @@
       try {
         const r = await fetch(`/api/agents/${encodeURIComponent(agent)}/model`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ model }) });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok || !d.success) { sel.value = prev; alert(`Could not change the model: ${d.error || r.status}`); return; }
+        if (!r.ok || !d.success) { sel.value = prev; alert(`Could not change the model: ${hubWhyRefused(d, r.status)}`); return; }
         sel.dataset.model = model;
         const a = (AGENTS || []).find(x => x.name === agent); if (a) a.model = model;
         hubToast(`${agentDisplayName(agent)} now runs on ${model.split('/').pop()} from its next turn`);
@@ -9214,6 +9230,7 @@
         const response = await fetch('/api/agents' + ownerQuery, { credentials: 'include' });
         const data = await response.json();
         AGENTS = data.agents || [];
+        if (typeof ownerOnlyPaintAll === 'function') ownerOnlyPaintAll();   // who owns which agent may have changed (a share, a new owner)
         window.__qsRoster = response.ok && data && Array.isArray(data.agents) ? 'ready' : 'failed';   // ⌘K switcher: "No agents yet." only for a real empty list
         if (typeof voiceWakeRecheck === 'function') voiceWakeRecheck();   // an agent's recognizer can have changed
         { const ri = document.getElementById('st-door-recordings'); if (ri) ri.style.display = recordingsDoorShown() ? '' : 'none'; }   // Settings → Voice and calls: the Recordings door only for a person on at least one agent's download list
@@ -11245,7 +11262,20 @@
       if (opt) opt.textContent = autoPickLabel(chat);
       if (chat.autoModel) { sel.value = AUTO_PICK; sel.title = AUTO_TIP; }
       else { if (chat.model) sel.value = chat.model; sel.title = sel.dataset.tip || sel.title; }
+      ownerOnlyPaint(chatId);
     }
+    // A member this agent is only shared with changes nothing about it: the header's model and effort pickers are disabled and ONE line says why.
+    function ownerOnlyPaint(chatId) {
+      const chat = chats[chatId]; if (!chat) return;
+      const locked = !canChangeAgent(chat.agent);
+      const line = document.getElementById(`owner-only-line-${chatId}`);
+      if (line) { line.hidden = !locked; line.textContent = locked ? OWNER_ONLY_TEXT : ''; }
+      const m = document.getElementById(`model-pick-${chatId}`);
+      if (m) { m.disabled = locked; if (locked) m.title = OWNER_ONLY_TEXT; }
+      const e = document.getElementById(`effort-pick-${chatId}`);
+      if (e && locked) { e.disabled = true; e.title = OWNER_ONLY_TEXT; }
+    }
+    function ownerOnlyPaintAll() { try { for (const id of Object.keys(chats)) ownerOnlyPaint(id); } catch { /* chats are not up yet: each paints when it is made */ } }
     function noteAutoModel(chatId, modelShort) {
       const chat = chats[chatId];
       if (!chat || !modelShort) return;
@@ -11286,7 +11316,7 @@
     async function setChatAuto(chat, on) {
       const r = await fetch(`/api/agents/${encodeURIComponent(chat.agent)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ autoModel: on }) });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok || d.success === false) throw new Error(d.error || `HTTP ${r.status}`);
+      if (!r.ok || d.success === false) throw new Error(hubWhyRefused(d, r.status));
       chat.autoModel = on;
     }
     // What the hub has now for an agent: { model, autoModel }, or null when it can't be read.
@@ -11385,6 +11415,7 @@
       const admin = isHubAdmin();
       const say = (t) => alert(t);
       try {
+        if (!canChangeAgent(chat.agent)) { say(OWNER_ONLY_TEXT); return false; }   // a stale or scripted pick: the hub would refuse it (403) anyway
         if (stale()) return false;   // a newer choice came while this one waited: it sends nothing
         if (choice === AUTO_PICK) {
           if (chat.autoModel || !admin) return false;
@@ -11401,7 +11432,7 @@
           try {
             const r = await fetch(`/api/agents/${encodeURIComponent(chat.agent)}/model`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ model }) });
             const d = await r.json().catch(() => ({}));
-            if (!r.ok || !d.success) { say(`Could not change the model: ${d.error || r.status}`); return false; }
+            if (!r.ok || !d.success) { say(`Could not change the model: ${hubWhyRefused(d, r.status)}`); return false; }
           } catch (e) { say(`Could not change the model: ${e.message}`); return false; }
           chat.model = model; switched = true;
         }
@@ -11631,23 +11662,25 @@
     function effortPickHtml(chat, chatId) {
       const show = effortSupported(chatModelOf(chat)) && !chat.autoModel;
       const opts = effortOptionsHtml(chat);
-      return `<select class="model-pick effort-pick" id="effort-pick-${chatId}" aria-label="Thinking effort" title="${isHubAdmin() ? 'How hard this agent thinks before answering. Higher = slower and uses more of the plan or API budget. Applies from the next turn.' : 'Thinking effort, set by an admin.'}"${isHubAdmin() ? '' : ' disabled'}${show ? '' : ' hidden'} onchange="changeChatEffort('${chatId}', this.value)">${opts}</select>`;
+      return `<select class="model-pick effort-pick" id="effort-pick-${chatId}" aria-label="Thinking effort" title="${isHubAdmin() ? 'How hard this agent thinks before answering. Higher = slower and uses more of the plan or API budget. Applies from the next turn.' : 'Thinking effort, set by an admin.'}"${isHubAdmin() && canChangeAgent(chat.agent) ? '' : ' disabled'}${show ? '' : ' hidden'} onchange="changeChatEffort('${chatId}', this.value)">${opts}</select>`;
     }
     function refreshEffortPick(chat) {
       const sel = document.getElementById(`effort-pick-${chat.id}`); if (!sel) return;
       sel.innerHTML = effortOptionsHtml(chat);
       sel.value = effortLevelShown(chat);
       sel.hidden = !effortSupported(chatModelOf(chat)) || !!chat.autoModel;
+      ownerOnlyPaint(chat.id);
     }
     async function changeChatEffort(chatId, level) {
       const chat = chats[chatId]; const sel = document.getElementById(`effort-pick-${chatId}`);
       if (!chat) return;
       if (level === CARD_PICK) { refreshEffortPick(chat); openAgentCard(chat.agent, 'OPT-0057'); return; }
+      if (!canChangeAgent(chat.agent)) { if (sel) sel.value = effortLevelShown(chat); alert(OWNER_ONLY_TEXT); return; }
       const before = chat.effort || agentEffortOf(chat.agent);
       try {
         const r = await fetch(`/api/agents/${encodeURIComponent(chat.agent)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ effort: level }) });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok || d.success === false) { if (sel) sel.value = before; alert(`Could not change the effort: ${d.error || r.status}`); return; }
+        if (!r.ok || d.success === false) { if (sel) sel.value = before; alert(`Could not change the effort: ${hubWhyRefused(d, r.status)}`); return; }
         chat.effort = level;
         const a = (AGENTS || []).find(x => x.name === chat.agent); if (a) a.effort = level;
       } catch (e) { if (sel) sel.value = before; alert(`Could not change the effort: ${e.message}`); }
@@ -15006,6 +15039,7 @@
 
           <span class="agent-name"><span class="agent-name-text">${hubEsc(chat.display || capName(chat.agent))}</span> <select class="model-pick" id="model-pick-${chatId}" data-tip="Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn." title="${chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."}" aria-label="Model" onfocus="fillModelPick('${chatId}')" onmousedown="return modelPickDown(event, '${chatId}')" onchange="changeChatModel('${chatId}', this.value)"><option value="${chat.autoModel ? AUTO_PICK : esc(chat.model || '')}" selected>${chat.autoModel ? 'Auto' : esc(billingDisplay(chat.model, true))}</option></select> ${effortPickHtml(chat, chatId)}<button type="button" class="plan-badge" id="plan-badge-${chatId}" hidden></button></span>${cyberHeaderTag(chat.model)}<span class="refusals-slot" id="refusals-slot-${chatId}" data-agent="${hubEsc(chat.agent)}">${refusalsMarkHtml((typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === chat.agent))}</span>
         </div>
+        <div class="owner-only-line" id="owner-only-line-${chatId}" hidden></div>
         <div class="compaction-line" id="compaction-line-${chatId}" style="display:none" title="Memory tidying: the agent writes its notes and starts fresh (see the agent's settings page)"></div>
         <div class="messages" id="messages-${chatId}"></div>
         <div class="team-offer-slot" id="team-offer-slot-${chatId}" hidden></div>
@@ -15027,6 +15061,7 @@
       panels.appendChild(panel);
       // Fill the model picker now, so its list is complete before the first click (modelPickDown).
       setTimeout(() => fillModelPick(chatId), 0);
+      ownerOnlyPaint(chatId);
       if (typeof simpleComposerInit === 'function') simpleComposerInit(chatId);   // Simple: the reasoning level button in the composer (inert in Advanced)
       setTimeout(() => { if (voiceStatus) voicePaint(); else voiceRefreshStatus(); }, 0);
       

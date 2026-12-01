@@ -68,11 +68,11 @@ test('wired: Claude client query option, gateway option, Codex; agent field vali
 test('pickers: desktop header next to the model (disabled for members), phone header (the agent card has the Thinking effort row)', () => {
   const app = read('app.js'), idx = read('index.html'), mob = read('mobile.js'), mh = read('mobile.html');
   assert.match(app, /esc\(billingDisplay\(chat\.model, true\)\)\}<\/option><\/select> \$\{effortPickHtml\(chat, chatId\)\}<button type="button" class="plan-badge"/, 'effort picker right after the model (then the plan usage badge)');
-  assert.match(app, /\$\{isHubAdmin\(\) \? '' : ' disabled'\}/);
+  assert.match(app, /\$\{isHubAdmin\(\) && canChangeAgent\(chat\.agent\) \? '' : ' disabled'\}/);
   assert.match(app, /method: 'PATCH', headers: \{ 'Content-Type': 'application\/json' \}, credentials: 'include', body: JSON\.stringify\(\{ effort: level \}\)/);
   assert.match(idx, /\.chat-actions \.effort-pick \{ max-width: 150px;/);
   assert.match(mh, /<select id="chat-effort-pick" aria-label="Thinking effort"><\/select>/);
-  assert.match(mob, /sel\.disabled = !isAdmin\(\);/);
+  assert.match(mob, /sel\.disabled = !isAdmin\(\) \|\| !canChangeAgent\(a\);/);
   assert.match(mob, /\$\('chat-effort-pick'\)\?\.addEventListener\('change', changeEffortFromPick\);/);
 });
 
