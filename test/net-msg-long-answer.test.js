@@ -260,7 +260,10 @@ function makeSide(t, label, linkId, { shared }) {
   const msg = createMessenger({
     dataDir, manager, links, rules, tasks, isOn: () => true, deliver: async (arg) => { delivered.push(arg); },
     deps: {
-      createServe: (o) => createServe(Object.assign({}, o, { getAgent: (n) => (n === AGENT ? { name: AGENT, displayName: 'Helper' } : null) })),
+      createServe: (o) => {
+        const sv = createServe(Object.assign({}, o, { getAgent: (n) => (n === AGENT ? { name: AGENT, displayName: 'Helper' } : null) }));
+        return makeSide.wrapServe ? makeSide.wrapServe(sv) : sv;   // a test hook: stand in for a peer that behaves differently
+      },
       getAgent: (n) => (typeof n === 'string' && n ? { name: n } : null),
     },
   });
@@ -565,4 +568,140 @@ test('long answer: messenger.send with a 9000-byte question rejects with invalid
   // a normal question afterwards works
   await ask(ctx, 'ok');
   assert.strictEqual(ctx.A.tasks.startCalls.length, 1);
+});
+
+// ---- 8: review round 1 -------------------------------------------------------------------------------------------
+const { createCall } = require('../lib/net/msg/call');
+
+// a serving peer that does NOT split: GetTask answers with one part holding the whole text
+function unsplitServe(sv) {
+  const getTask = sv.getTask.bind(sv);
+  return Object.assign({}, sv, {
+    getTask: async (...a) => {
+      const res = await getTask(...a);
+      const task = res && res.result;
+      if (task && Array.isArray(task.artifacts)) {
+        for (const art of task.artifacts) art.parts = [{ text: art.parts.map((p) => p.text).join('') }];
+      }
+      return res;
+    },
+  });
+}
+async function withUnsplit(fn) {
+  makeSide.wrapServe = unsplitServe;
+  try { return await fn(); } finally { makeSide.wrapServe = null; }
+}
+
+test('long answer (review): a peer that does not split sends one part of 9000 bytes and one of exactly 16384 bytes: both arrive whole', async (t) => {
+  await withUnsplit(async () => {
+    const ctx = await setup(t);
+    ctx.connect();
+    await ctx.ready();
+    let n = 0;
+    for (const size of [9000, 16384]) {
+      const text = letters(size);
+      await ask(ctx, 'q' + size);
+      ctx.A.tasks.turns[n].finish(text);
+      n++;
+      await waitUntil(() => ctx.B.delivered.length >= n, 6000);
+      await sleep(150);
+      assert.strictEqual(ctx.B.delivered.length, n, 'delivered once for ' + size);
+      const r = ctx.B.delivered[n - 1].result;
+      assert.strictEqual(r.state, 'completed', 'state for ' + size);
+      assert.strictEqual(bytesOf(r.text), size);
+      assert.strictEqual(r.text, text);
+      assert.strictEqual(r.reason, undefined);
+    }
+    assertUp(ctx, 'after the unsplit answers');
+  });
+});
+
+test('long answer (review): a single part text of 16385 bytes from a peer that does not split ends once as failed result_too_large; the session stays ready', async (t) => {
+  await withUnsplit(async () => {
+    const ctx = await setup(t);
+    ctx.connect();
+    await ctx.ready();
+    // first an answer that still fits (16384): the limit is the part cap, not a refusal of unsplit answers
+    await ask(ctx, 'fits');
+    ctx.A.tasks.turns[0].finish(letters(16384));
+    await waitUntil(() => ctx.B.delivered.length >= 1, 6000);
+    assert.strictEqual(ctx.B.delivered[0].result.state, 'completed');
+    assert.strictEqual(bytesOf(ctx.B.delivered[0].result.text), 16384);
+    await ask(ctx, 'too big');
+    ctx.A.tasks.turns[1].finish(letters(16385));
+    await waitUntil(() => ctx.B.delivered.length >= 2, 6000);
+    await sleep(300);
+    assert.strictEqual(ctx.B.delivered.length, 2, 'the refused answer ended exactly once');
+    const r = ctx.B.delivered[1].result;
+    assert.strictEqual(r.state, 'failed');
+    assert.strictEqual(r.reason, 'result_too_large');
+    assert.strictEqual(r.text, '');
+    assertUp(ctx, 'after the 16385-byte part');
+  });
+});
+
+test('long answer (review): a stored response with a 9000-byte ordinary string FOLLOWED by a duplicate key closes the session (bad_frame) and admits nothing', async () => {
+  const r = rawPeer();
+  await r.toReady();
+  const out1 = settled(r.session.request('Echo', { q: 1 }, { lane: 1, stored: true }));
+  const req1 = await r.waitFor('rpc', (f) => f.frame.epoch !== undefined && f.body.params.q === 1);
+  const body = Buffer.from(`{"jsonrpc":"2.0","id":"${req1.body.id}","result":{"t":"${'a'.repeat(9000)}","a":1,"a":2}}`);
+  r.sendBytes(rawRecord({ lane: 1, type: 'rpc', id: rid(), bodyBytes: body, epoch: r.tx, seq: 1 }));
+  await waitUntil(() => r.session.phase === 'closed', 2500);
+  assert.notStrictEqual(r.conn.closed, null, 'the connection was closed');
+  assert.strictEqual(r.conn.closed, 'bad_frame');
+  assert.strictEqual(sql(dirOf.get(r.journal), 'SELECT COUNT(*) AS c FROM inbox WHERE seq = 1')[0].c, 0, 'nothing admitted for that seq');
+  await out1;   // the request itself ended (it is not left waiting)
+});
+
+// the caller's process stops between admission and settlement: a new call object on the same journal settles from the table
+async function admitThenRestart({ respond, expectReason }) {
+  const r = rawPeer();
+  await r.toReady();
+  const rpcId = rid();
+  const meta = { messageId: rid(), slug: AGENT, caller: 'sam', destination: DEST };
+  r.journal.putCall(r.linkId, rpcId, 'SendMessage', meta);
+  const out = settled(r.session.request('SendMessage', { message: { messageId: meta.messageId, role: 'ROLE_USER', parts: [{ text: 'hi' }] },
+    metadata: { agent: AGENT, caller: 'sam' } }, { lane: 1, stored: true, id: rpcId }));
+  await r.waitFor('rpc', (f) => f.frame.epoch !== undefined && f.body.id === rpcId);
+  respond(r, rpcId);
+  const res = await Promise.race([out, sleep(2500).then(() => ({ timeout: true }))]);
+  assert.ok(!res.timeout, 'the request ended');
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(r.session.phase, 'ready');
+  // admitted (the row is there, so acknowledged and never sent again) and its call still on the table, nothing settled yet
+  assert.strictEqual(sql(dirOf.get(r.journal), 'SELECT COUNT(*) AS c FROM inbox WHERE seq = 1')[0].c, 1, 'admitted');
+  const calls = r.journal.callsFor(r.linkId);
+  assert.strictEqual(calls.length, 1, 'the call is kept for recovery');
+  assert.strictEqual(calls[0].rpc_id, rpcId);
+  assert.strictEqual(calls[0].meta.error, expectReason, 'the outcome is kept with the call');
+  // restart: a new call object on the same journal
+  const delivered = [];
+  const call = createCall({ linkId: r.linkId, journal: r.journal, deliver: async (arg) => { delivered.push(arg); }, retryMs: 0 });
+  call.attach({ phase: 'ready', request: async () => { throw new Error('no network in this test'); } });
+  await call.recover(true);
+  assert.strictEqual(delivered.length, 1, 'settled exactly once');
+  assert.deepStrictEqual(delivered[0].destination, DEST);
+  assert.strictEqual(delivered[0].result.state, 'failed');
+  assert.strictEqual(delivered[0].result.reason, expectReason);
+  assert.strictEqual(delivered[0].result.text, '');
+  assert.strictEqual(r.journal.callsFor(r.linkId).length, 0, 'the calls table is empty afterwards');
+  await call.recover(true);
+  assert.strictEqual(delivered.length, 1, 'a second recover settles nothing more');
+}
+
+test('long answer (review): restart after a stored SendMessage reply refused only for its size (9000-byte non-Part string): recover settles it once as failed result_too_large', async () => {
+  await admitThenRestart({
+    expectReason: 'result_too_large',
+    respond: (r, rpcId) => r.sendBytes(rawRecord({ lane: 1, type: 'rpc', id: rid(), epoch: r.tx, seq: 1,
+      bodyBytes: Buffer.from(`{"jsonrpc":"2.0","id":"${rpcId}","result":{"t":"${'a'.repeat(9000)}"}}`) })),
+  });
+});
+
+test('long answer (review): restart after an ordinary stored error reply (busy) to a SendMessage: recover settles it once as failed with reason busy', async () => {
+  await admitThenRestart({
+    expectReason: 'busy',
+    respond: (r, rpcId) => r.send({ lane: 1, type: 'rpc', id: rid(), epoch: r.tx, seq: 1,
+      bodyObj: { jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'busy' } } }),
+  });
 });
