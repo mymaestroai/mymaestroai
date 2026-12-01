@@ -2,7 +2,7 @@
 // Where package A (the task runner, lib/net/tasks.js, and sdk-chat's startNetTurn) meets package B (handleNetTurn, the
 // restricted net turn): the real handler runs, with a stand-in model. Admission carries B's turn id, the reply streams,
 // one turn per agent stays (409), and the turn's real usage reaches the spend settle (ruling R24).
-const { test, after } = require('node:test');
+const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
@@ -34,11 +34,9 @@ const sayWithUsage = (text) => sse({ choices: [{ delta: { content: text } }] }, 
   { choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, cost: 0.0042 } }, '[DONE]');
 gateway.chatCompletionStream = async () => { const next = script.shift() || sayWithUsage('ok'); return typeof next === 'function' ? next() : next; };
 gateway.chatCompletion = async () => ({ choices: [{ message: { content: 'x' } }] });
-const PORT = 41000 + Math.floor(Math.random() * 18000);
-process.env.PORT = String(PORT);
-
-const sdkChat = L('sdk-chat');
-const { createTasks } = L('net/tasks');
+// The loopback below listens on a port the system assigns; the modules that read PORT when they load are loaded once it is
+// known (a fixed or random port collided when several suites ran at once).
+let sdkChat, createTasks;
 const http = require('http');
 const loopback = http.createServer((req, res) => {
   const svc = req.headers[L('auth').SERVICE_HEADER];
@@ -46,7 +44,12 @@ const loopback = http.createServer((req, res) => {
   req.on('data', d => { raw += d; });
   req.on('end', () => { sdkChat.handleChatStream(JSON.parse(raw), res, { service: svc === L('auth').SERVICE_TOKEN }).catch(() => { try { res.end(); } catch { /* gone */ } }); });
 });
-const listening = new Promise((resolve) => loopback.listen(PORT, '127.0.0.1', resolve));
+const listening = new Promise((resolve) => loopback.listen(0, '127.0.0.1', resolve)).then(() => {
+  process.env.PORT = String(loopback.address().port);
+  sdkChat = L('sdk-chat');
+  createTasks = L('net/tasks').createTasks;
+});
+before(() => listening);
 after(() => { loopback.close(); loopback.closeAllConnections(); });
 
 const NET = (over = {}) => ({ linkId: 'lnk1', userId: 'u-link1', shareId: 's1', caller: 'robot at the shop', taskId: 't1', contextId: 'c1', level: 'answer', knowledge: 'persona', connectors: [], model: null, ...over });

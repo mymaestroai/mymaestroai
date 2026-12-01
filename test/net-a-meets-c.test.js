@@ -2,7 +2,7 @@
 // Where package A (the task runner, lib/net/tasks.js) meets package C (the budget, lib/net/budget.js) and the real net turn
 // (package B, through sdk-chat's startNetTurn): the real runner, the real budget on a temp file, the real handler, a stand-in model.
 // Every case reads the budget's rows: a task books exactly one reservation, settled exactly once, with the right source.
-const { test, after } = require('node:test');
+const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
@@ -57,13 +57,9 @@ const realStream = gateway.chatCompletionStream;
 let useReal = false;   // the local-model cases go through the real gateway to the stand-in server (so its request body is the real one)
 gateway.chatCompletionStream = async (...args) => { if (useReal) { seen++; return realStream(...args); } seen++; const next = script.shift() || sayWithUsage('ok'); return typeof next === 'function' ? next() : next; };
 gateway.chatCompletion = async () => { seen++; return { choices: [{ message: { content: 'x' } }] }; };
-// A port the system says is free (sdk-chat reads PORT when it loads, so it is chosen before that, in a short child process).
-const PORT = Number(require('child_process').execFileSync(process.execPath, ['-e', "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{process.stdout.write(String(s.address().port));s.close();})"], { encoding: 'utf8' }));
-process.env.PORT = String(PORT);
-
-const sdkChat = L('sdk-chat');
-const { createTasks } = L('net/tasks');
-const B = L('net/budget');
+// The loopback below listens on a port the system assigns; the modules that read PORT when they load are loaded once it is
+// known (a fixed or random port collided when several suites ran at once).
+let sdkChat, createTasks, B;
 const http = require('http');
 const Database = require('better-sqlite3');
 const loopback = http.createServer((req, res) => {
@@ -72,7 +68,13 @@ const loopback = http.createServer((req, res) => {
   req.on('data', d => { raw += d; });
   req.on('end', () => { sdkChat.handleChatStream(JSON.parse(raw), res, { service: svc === L('auth').SERVICE_TOKEN }).catch(() => { try { res.end(); } catch { /* gone */ } }); });
 });
-const listening = new Promise((resolve) => loopback.listen(PORT, '127.0.0.1', resolve));
+const listening = new Promise((resolve) => loopback.listen(0, '127.0.0.1', resolve)).then(() => {
+  process.env.PORT = String(loopback.address().port);
+  sdkChat = L('sdk-chat');
+  createTasks = L('net/tasks').createTasks;
+  B = L('net/budget');
+});
+before(() => listening);
 
 const closers = [];
 const gates = [];
