@@ -244,6 +244,8 @@ test('an answer-level turn: persona only, no tools, its own conversation; nothin
   assert.ok(!modelCalls[0].tools || modelCalls[0].tools.length === 0, 'no tools at all');
   // during the turn: registered on the real agent as a net turn; the model ran under the exported name
   assert.ok(midTurn && midTurn.busy && midTurn.busy.net && midTurn.busy.net.linkId === 'lnk1' && midTurn.busy.origin.kind === 'net');
+  assert.deepStrictEqual(midTurn.busy.starter, { kind: 'net', id: 'lnk1' }, 'the starter is the link (R1/R10: ledger and events)');
+  assert.strictEqual(midTurn.busy.net.taskId, 't1', 'the task id stays on turn.net (package A admits by it)');
   assert.match(String(midTurn.name), /^mt-kim-/);
   assert.strictEqual(sdkChat.__turn.turnRegistry.has('kim'), false, 'free again');
   // its own store, nothing under the agent's name
