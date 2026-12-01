@@ -9601,7 +9601,7 @@ function paintPlanFix(bubbleEl) {
   const wrap = document.createElement('div');
   wrap.className = 'plan-fix-wrap';
   bubbleEl.after(wrap);
-  PlanFix.mount(wrap, { doc: document, openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => wrap.remove() });
+  PlanFix.mount(wrap, { doc: document, totp: () => !!(hubMe && hubMe.user && hubMe.user.totpEnabled === true), openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => wrap.remove() });   // hubMe is this script's own
 }
 function paintClaudeSigninNotice(bubbleEl, detail, again) {
   if (!window.ClaudeSignin || !bubbleEl || !bubbleEl.parentNode || bubbleEl.dataset.claudeSignin) return;
@@ -19340,7 +19340,7 @@ function subsClaudeAccount(sh) {
   if (typeof PlanFix !== 'undefined') {
     let pf = sh.querySelector('.subs-plan-fix');
     if (!pf) { pf = document.createElement('div'); pf.className = 'subs-plan-fix'; pf.style.padding = '0 14px'; host.parentNode.insertBefore(pf, host); }
-    PlanFix.mount(pf, { doc: document, openKey: () => { sh.closeSheet && sh.closeSheet(); location.hash = '#settings-for=OPT-0340'; }, onClose: () => { pf.textContent = ''; } });
+    PlanFix.mount(pf, { doc: document, openKey: () => { sh.closeSheet && sh.closeSheet(); location.hash = '#settings-for=OPT-0340'; }, onClose: () => { pf.textContent = ''; }, subscriptions: true, totp: () => !!(hubMe && hubMe.user && hubMe.user.totpEnabled === true), onShown: (on) => { sh.classList.toggle('pf-shown', !!on); } });
   }
 }
 function paintSubsSheet(msg) {

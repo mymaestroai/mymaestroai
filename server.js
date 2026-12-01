@@ -1576,7 +1576,29 @@ async function handleHttpRequest(req, res) {
       if (req.method === 'POST') await pu.refresh();
       // Every agent on the Claude client, with its model family, so the Settings box can offer a picker per agent.
       const agentsOnPlan = (await getAgents()).filter(a => /^claude-sdk\//.test(String(a.model || ''))).map(a => ({ name: a.name, display: a.display || null, icon: a.icon || null, model: a.model, family: pu.familyOf(a.model) }));
-      return jsonResponse(res, 200, { ok: true, ...pu.snapshot(), agents: agentsOnPlan });
+      // the API-key fallback: on or off, and whether a key is saved (never the key itself)
+      let keySaved = false; try { keySaved = !!hubSettings.getProviderKey('anthropic'); } catch { /* none */ }
+      return jsonResponse(res, 200, { ok: true, ...pu.snapshot(), agents: agentsOnPlan, viaKey: pu.policy().viaKey, keySaved });
+    }
+    // Claude agents keep working on the saved Anthropic API key while the plan is used up (planFallback.viaKey; lib/sdk-chat
+    // viaKeyFor). On costs money: an admin in their own browser, a key saved, and the account check (password, and the
+    // code with two-factor). Off needs neither the key nor the check. Body { on, password?, code? }.
+    if (pathname === '/api/plan-usage/via-key' && req.method === 'POST') {
+      if (!access.isAdminSession(req)) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });
+      const b = await authJson(); if (!b) return jsonResponse(res, 400, { ok: false, error: 'invalid JSON' });
+      const on = b.on === true;
+      if (on) {
+        let keySaved = false; try { keySaved = !!hubSettings.getProviderKey('anthropic'); } catch { /* none */ }
+        if (!keySaved) return jsonResponse(res, 409, { ok: false, error: 'Save an Anthropic API key first.', noKey: true });
+        const no = accountStepUp(req.hubUser, b, req.socket.remoteAddress);
+        if (no) return jsonResponse(res, 403, { ok: false, error: no, stepUp: true });
+        if (!access.isAdminSession(req)) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });   // still an admin after the check
+      }
+      const pu = require('./lib/plan-usage');
+      const next = pu.cleanPolicy({ viaKey: on }, hubSettings.getSetting('planFallback'));
+      hubSettings.updateSettings({ planFallback: Object.keys(next).length ? next : null });
+      console.log(`[plan-usage] API-key fallback turned ${on ? 'on' : 'off'} by ${req.hubUser && req.hubUser.login ? 'an admin' : 'the page'}`);
+      return jsonResponse(res, 200, { ok: true, viaKey: pu.getPlanUsage().policy().viaKey });
     }
 
     // The ChatGPT plan's usage as Codex reports it (lib/codex-usage; admins). POST .../refresh asks Codex now (no turn,

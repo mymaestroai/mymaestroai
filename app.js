@@ -4809,7 +4809,7 @@
             ${p.hasTest === false ? '' : `<button class="st-test-btn" onclick="testProvider('${p.id}')">Test</button>`}
           </div>`;
           // the Anthropic key: how to get one, in three steps (the plan-used-up card's "Use an API key instead" lands here)
-          if (p.id === 'anthropic') html += `<ol class="st-hint st-key-steps" id="st-key-steps-anthropic" style="margin:2px 0 8px 158px;padding-left:18px"><li>Press <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>. Anthropic's page opens.</li><li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li><li>Then, in each Claude agent's chat, open the model list beside its name and choose a Claude model marked API $.</li></ol>`;
+          if (p.id === 'anthropic') html += `<ol class="st-hint st-key-steps" id="st-key-steps-anthropic" style="margin:2px 0 8px 158px;padding-left:18px"><li>Press <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>. Anthropic's page opens.</li><li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li><li>Then go back to the plan card and press Use an API key instead: it asks once, then Claude agents keep working on the key until the plan resets.</li></ol>`;
         }
         if (p.hasUrl) {
           html += `<div class="st-row">
@@ -5004,7 +5004,7 @@
       loadSubsBox.asked = false;   // one automatic read each time the section opens
       setTimeout(loadSubsBox, 0);
       setTimeout(() => { const h = document.getElementById('st-claude-account'); if (h && typeof ClaudeAccount !== 'undefined') ClaudeAccount.mount(h, { doc: document }); }, 0);   // Claude: Sign out / a different account (admins)
-      setTimeout(() => { const h = document.getElementById('st-plan-fix'); if (h && typeof PlanFix !== 'undefined') PlanFix.mount(h, { doc: document, openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => { h.textContent = ''; } }); }, 0);   // the plan used up: the card with the three choices
+      setTimeout(() => { const h = document.getElementById('st-plan-fix'); if (h && typeof PlanFix !== 'undefined') PlanFix.mount(h, { doc: document, openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => { h.textContent = ''; }, subscriptions: true, onShown: (on) => { const s = document.getElementById('st-subs-section'); if (s) s.classList.toggle('pf-shown', !!on); } }); }, 0);   // the plan used up: the card with the three choices
       // Claude plan (lib/plan-usage): the subscription's usage windows, warning levels, and every Claude agent's model.
       html += `<div class="st-section" id="st-plan-section"><h4>Claude plan</h4>
         <div class="st-hint">Your Maestro reads your Claude subscription's usage every 10 minutes. When a weekly allowance passes a warning level you get a notice in the sidebar, a toast, a push to your phone and one line in each affected agent's next reply; then you choose each agent's model, here or in its chat header.</div>

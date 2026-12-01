@@ -27,6 +27,8 @@ class El {
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
   set textContent(v) { for (const c of this.children) c.parentNode = null; this.children = []; this._text = String(v); }
   appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c; }
+  focus() { this.ownerDocument.focused = this; }
   removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; }
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   async click() {
@@ -321,7 +323,7 @@ test('the Anthropic key row says how to get a key, in four numbered steps', () =
   const line = app.split('\n').find((l) => l.includes('st-key-steps-anthropic'));
   assert.ok(line && line.includes("if (p.id === 'anthropic')"));
   assert.ok(line.includes('href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>'));
-  assert.ok(line.includes('<li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li><li>Then, in each Claude agent\'s chat, open the model list beside its name and choose a Claude model marked API $.</li>'));
+  assert.ok(line.includes('<li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li><li>Then go back to the plan card and press Use an API key instead: it asks once, then Claude agents keep working on the key until the plan resets.</li>'));
 });
 
 test('a member is not told to do what only an admin can', async () => {
@@ -331,4 +333,223 @@ test('a member is not told to do what only an admin can', async () => {
   const w = P.cardWords({ key: 'seven_day', resetsAt: null }, 0);
   assert.strictEqual(w.memberText, 'Claude agents on this plan cannot answer until it resets.');
   assert.ok(!/sign in|API key/.test(w.memberText));
+});
+
+// ---- the API key in place: B (confirm with the account check), C (on), D (Subscriptions line), onShown ----
+const VIA = '/api/plan-usage/via-key';
+const USED_KEY = { ...USED, keySaved: true, viaKey: false };
+const USED_ON = { ...USED, keySaved: true, viaKey: true };
+const FINE_ON = { ...FINE, keySaved: true, viaKey: true };
+const KEY_Q = 'Keep Claude agents working on your API key until ' + when + '? Each reply is billed to the key at Anthropic\'s prices, and your monthly spending limit still applies.';
+const STOP_Q = 'Stop using the API key? Claude agents stop answering until the plan resets or you sign in with a different Claude account.';
+
+function setupKey(usage, acct, opts = {}) {
+  const calls = [];
+  let cur = usage;
+  const hold = { gate: null };
+  const fetch = async (url, o) => {
+    const method = (o && o.method) || 'GET';
+    calls.push({ method, url, o });
+    if (method === 'GET') {
+      if (url === '/api/plan-usage') return { ok: true, status: 200, json: async () => cur };
+      if (url === '/api/claude-signin') return { ok: true, status: 200, json: async () => acct };
+      return { ok: false, status: 404, json: async () => ({}) };
+    }
+    if (hold.gate) await hold.gate;
+    const r = (opts.posts && opts.posts[url]) || { status: 200, body: { ok: true } };
+    if (r.status === 200 && url === VIA && opts.after) cur = opts.after(JSON.parse(o.body));
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body };
+  };
+  const doc = makeDoc();
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const n = { signIn: 0, key: 0, close: 0 };
+  const shown = [];
+  const m = P.mount(host, {
+    doc, fetch, now: () => Date.parse('2026-12-01T12:00:00'), totp: opts.totp === true,
+    openSignIn: () => { n.signIn++; }, openKey: () => { n.key++; }, onClose: () => { n.close++; },
+    onShown: (v) => shown.push(v), subscriptions: opts.subscriptions === true,
+  });
+  return { calls, host, doc, n, m, shown, hold };
+}
+const texts = (host) => host.querySelectorAll('p').map((p) => p.textContent);
+const withValue = (host, label, v) => { const f = host.querySelectorAll('label').find((l) => l.textContent.startsWith(label)); f.querySelector('input').value = v; };
+
+test('B: key not saved keeps the old behaviour: openKey, no confirm', async () => {
+  const t = setupKey({ ...USED, keySaved: false, viaKey: false }, ADMIN);
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  assert.strictEqual(t.n.key, 1);
+  assert.ok(!t.host.querySelector('.pf-confirm'));
+});
+
+test('B: key saved opens the confirm in place: words, check, Cancel first', async () => {
+  const t = setupKey(USED_KEY, ADMIN);
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  assert.strictEqual(t.n.key, 0);
+  const box = t.host.querySelector('.pf-confirm');
+  assert.ok(box);
+  assert.strictEqual(box.querySelector('p').textContent, KEY_Q);
+  assert.ok(box.querySelector('.su-check'));
+  assert.ok(box.querySelectorAll('label').some((l) => l.textContent.startsWith('Password')));
+  assert.deepStrictEqual(box.querySelectorAll('button').map((b) => b.textContent), ['Cancel', 'Keep them working on the key']);
+  await btn(box, 'Cancel').click();
+  assert.ok(!t.host.querySelector('.pf-confirm'));
+  assert.strictEqual(posted(t.calls).length, 0);
+});
+
+test('B: without a reset time the confirm says until the plan resets', async () => {
+  const u = { ...USED_KEY, weekly: [{ ...USED.weekly[0], resetsAt: null }] };
+  const t = setupKey(u, ADMIN);
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  assert.ok(t.host.querySelector('.pf-confirm').querySelector('p').textContent.startsWith('Keep Claude agents working on your API key until the plan resets? Each reply'));
+});
+
+test('B: the two-factor field is there when the account uses two-factor', async () => {
+  const t = setupKey(USED_KEY, ADMIN, { totp: true });
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  assert.ok(t.host.querySelectorAll('label').some((l) => l.textContent.startsWith('Two-factor code')));
+});
+
+test('B: both buttons are disabled in flight; the POST carries on, password, code and nothing else; 200 draws state C', async () => {
+  let release;
+  const t = setupKey(USED_KEY, ADMIN, { totp: true, after: () => USED_ON });
+  t.hold.gate = new Promise((r) => { release = r; });
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  withValue(t.host, 'Password', 'pw1'); withValue(t.host, 'Two-factor code', ' 123456 ');
+  const go = btn(t.host, 'Keep them working on the key');
+  const cancel = btn(t.host, 'Cancel');
+  const p = go.click();
+  await flush();
+  assert.strictEqual(go.disabled, true);
+  assert.strictEqual(cancel.disabled, true);
+  await cancel.click();
+  assert.ok(t.host.querySelector('.pf-confirm'), 'Cancel does nothing in flight');
+  release(); await p; await flush();
+  const posts = posted(t.calls);
+  assert.strictEqual(posts.length, 1);
+  assert.strictEqual(posts[0].url, VIA);
+  assert.deepStrictEqual(JSON.parse(posts[0].o.body), { on: true, password: 'pw1', code: '123456' });
+  assert.ok(texts(t.host).includes('Claude agents are working on your Anthropic API key until the plan resets, on ' + when + '. Each reply is billed to the key.'));
+  assert.ok(btn(t.host, 'Stop using the API key'));
+  assert.ok(!btn(t.host, 'Use an API key instead'));
+});
+
+test('B: 403 stepUp shows the hub sentence, empties the fields, changes no state', async () => {
+  const t = setupKey(USED_KEY, ADMIN, { posts: { [VIA]: { status: 403, body: { error: 'That password is not right.', stepUp: true } } } });
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  withValue(t.host, 'Password', 'bad');
+  await btn(t.host, 'Keep them working on the key').click(); await flush();
+  assert.ok(texts(t.host).includes('That password is not right.'));
+  const pw = t.host.querySelectorAll('input')[0];
+  assert.strictEqual(pw.value, '');
+  assert.strictEqual(t.doc.focused, pw);
+  assert.strictEqual(t.n.key, 0);
+  assert.ok(btn(t.host, 'Keep them working on the key') && btn(t.host, 'Keep them working on the key').disabled === false);
+  assert.strictEqual(t.calls.filter((c) => c.method === 'GET' && c.url === '/api/plan-usage').length, 1);
+});
+
+test('B: 409 noKey opens the key settings', async () => {
+  const t = setupKey(USED_KEY, ADMIN, { posts: { [VIA]: { status: 409, body: { noKey: true } } } });
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  await btn(t.host, 'Keep them working on the key').click(); await flush();
+  assert.strictEqual(t.n.key, 1);
+});
+
+test('B: any other failure is one red line', async () => {
+  const t = setupKey(USED_KEY, ADMIN, { posts: { [VIA]: { status: 500, body: {} } } });
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  await btn(t.host, 'Keep them working on the key').click(); await flush();
+  const red = t.host.querySelectorAll('.pf-err');
+  assert.strictEqual(red.length, 1);
+  assert.strictEqual(red[0].textContent, 'That did not work. Try again.');
+});
+
+test('the key confirm and the sign-out confirm close each other', async () => {
+  const t = setupKey(USED_KEY, ADMIN);
+  await t.m.ready; await flush();
+  await btn(t.host, 'Use an API key instead').click();
+  await btn(t.host, 'Sign in with a different Claude account').click();
+  assert.strictEqual(t.host.querySelectorAll('.pf-confirm').length, 1);
+  assert.ok(btn(t.host, 'Keep this account'));
+  await btn(t.host, 'Use an API key instead').click();
+  assert.strictEqual(t.host.querySelectorAll('.pf-confirm').length, 1);
+  assert.ok(btn(t.host, 'Cancel') && !btn(t.host, 'Keep this account'));
+});
+
+test('C: used up with the key on: words, one key button, Wait last, Stop confirm, POST {on:false}', async () => {
+  const t = setupKey(USED_ON, ADMIN, { after: () => USED_KEY });
+  await t.m.ready; await flush();
+  assert.strictEqual(t.host.querySelector('.pf-title').textContent, 'Your Claude plan is used up');
+  assert.ok(texts(t.host).includes('Claude agents are working on your Anthropic API key until the plan resets, on ' + when + '. Each reply is billed to the key.'));
+  assert.deepStrictEqual(btns(t.host), ['Sign in with a different Claude account', 'Stop using the API key', 'Wait until ' + when]);
+  await btn(t.host, 'Stop using the API key').click();
+  const box = t.host.querySelector('.pf-confirm');
+  assert.strictEqual(box.querySelector('p').textContent, STOP_Q);
+  assert.ok(!box.querySelector('.su-check'), 'no account check to stop');
+  assert.deepStrictEqual(box.querySelectorAll('button').map((b) => b.textContent), ['Keep using the key', 'Stop using the key']);
+  await btn(box, 'Keep using the key').click();
+  assert.ok(!t.host.querySelector('.pf-confirm'));
+  await btn(t.host, 'Stop using the API key').click();
+  let release;
+  t.hold.gate = new Promise((r) => { release = r; });
+  const go = btn(t.host, 'Stop using the key');
+  const p = go.click(); await flush();
+  assert.ok(go.disabled && btn(t.host, 'Keep using the key').disabled);
+  release(); await p; await flush();
+  const posts = posted(t.calls);
+  assert.strictEqual(posts.length, 1);
+  assert.strictEqual(posts[0].o.body, '{"on":false}');
+  assert.ok(btn(t.host, 'Use an API key instead'));
+});
+
+test('D: the line with the Stop button is drawn on a Subscriptions host only', async () => {
+  const t = setupKey(FINE_ON, ADMIN, { subscriptions: true });
+  await t.m.ready; await flush();
+  assert.ok(texts(t.host).includes('While the Claude plan is used up, Claude agents keep working on your Anthropic API key.'));
+  assert.deepStrictEqual(btns(t.host), ['Stop using the API key']);
+  await btn(t.host, 'Stop using the API key').click();
+  assert.strictEqual(t.host.querySelector('.pf-confirm').querySelector('p').textContent, STOP_Q);
+  const other = setupKey(FINE_ON, ADMIN);
+  await other.m.ready; await flush();
+  assert.strictEqual(other.host.children.length, 0);
+  const off = setupKey({ ...FINE, keySaved: true, viaKey: false }, ADMIN, { subscriptions: true });
+  await off.m.ready; await flush();
+  assert.strictEqual(off.host.children.length, 0);
+});
+
+test('a member never sees the key confirm, the key text or the key line', async () => {
+  for (const u of [USED_KEY, USED_ON]) {
+    const t = setupKey(u, MEMBER);
+    await t.m.ready; await flush();
+    assert.deepStrictEqual(btns(t.host), ['Wait until ' + when]);
+    assert.ok(!/API key|Stop using/.test(texts(t.host).filter((x) => !x.startsWith('Ask the person')).join(' ')));
+  }
+  const t = setupKey(FINE_ON, MEMBER, { subscriptions: true });
+  await t.m.ready; await flush();
+  assert.strictEqual(t.host.children.length, 0);
+});
+
+test('onShown: true when a used-up card is on screen, false when not or after Wait', async () => {
+  const a = setupKey(USED_KEY, ADMIN);
+  await a.m.ready; await flush();
+  assert.strictEqual(a.shown[a.shown.length - 1], true);
+  await btn(a.host, 'Wait until ' + when).click();
+  assert.strictEqual(a.shown[a.shown.length - 1], false);
+  const b = setupKey(FINE, ADMIN);
+  await b.m.ready; await flush();
+  assert.deepStrictEqual(b.shown, [false]);
+  const d = setupKey(FINE_ON, ADMIN, { subscriptions: true });
+  await d.m.ready; await flush();
+  assert.deepStrictEqual(d.shown, [false]);
+  const c = setupKey(USED_ON, ADMIN);
+  await c.m.ready; await flush();
+  assert.strictEqual(c.shown[c.shown.length - 1], true);
 });

@@ -237,3 +237,11 @@ test('the source never uses innerHTML and exports mount and WORDS', () => {
   assert.strictEqual(typeof A.mount, 'function');
   assert.ok(A.WORDS && typeof A.WORDS === 'object');
 });
+
+test('the different-account button has the extra class ca-different and keeps ca-btn', async () => {
+  const t = setup(IN);
+  await t.acct.ready; await flush();
+  const b = t.host.querySelectorAll('button').find((x) => x.textContent === 'Sign in with a different account');
+  assert.ok(b.classList.contains('ca-different') && b.classList.contains('ca-btn'));
+  assert.ok(!t.host.querySelectorAll('button').find((x) => x.textContent === 'Sign out').classList.contains('ca-different'));
+});
