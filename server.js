@@ -2039,7 +2039,7 @@ async function handleHttpRequest(req, res) {
       const memberTurnNow = () => { const u = freshUser(); return sessionIsUser && !!u && !u.disabled && !access.isAdmin(u); };
       // At release the whole context is rebuilt from the account as it is then (an admin demoted meanwhile runs as a member).
       const refresh = () => (askedUserId ? { userId: askedUserId, accounts: hubAuth.hasUsers(), admin: access.isAdmin(freshUser()) } : {});
-      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, token: !!req.hubToken && !req.hubService, browser: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
+      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, token: !!req.hubToken && !req.hubService, tokenId: req.hubToken && !req.hubService && req.hubToken.id != null ? String(req.hubToken.id).slice(0, 80) : null, browser: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
     }
 
     // Owner takeover: the person's message is waiting behind another agent's consultation of this agent; pause that consultation now.
@@ -2056,7 +2056,7 @@ async function handleHttpRequest(req, res) {
       // A member's own typed message (lead-follow-through: report_to_owner): the same test with a member in place of the admin.
       if (body && typeof body === 'object') body.member_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && !!req.hubUser && !access.isAdmin(req.hubUser);
       // Same trusted identity as the stream route (never from the body), so the voice call match works here too.
-      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), token: !!req.hubToken && !req.hubService, browser: !req.hubToken && !req.hubService });   // browser: no API token, not the hub service (an install without accounts: the owner's own turn, report_to_owner only); token: a program's API token (its message is held during an update restart)
+      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), token: !!req.hubToken && !req.hubService, tokenId: req.hubToken && !req.hubService && req.hubToken.id != null ? String(req.hubToken.id).slice(0, 80) : null, browser: !req.hubToken && !req.hubService });   // browser: no API token, not the hub service (an install without accounts: the owner's own turn, report_to_owner only); token: a program's API token (its message is held during an update restart)
     }
 
     // Stop button: a browser disconnect no longer ends a turn, so stopping is explicit.
@@ -4446,6 +4446,8 @@ server.listen(PORT, HOST, () => {
   try { require('./lib/transcript').getTranscript().migrate(); } catch (e) { console.error('[transcript] split not run:', e.message); }
   // A local picture program an earlier run of this install left behind (proven by its job record) is stopped and its work folder removed.
   try { require('./lib/image-gen').cleanupLocalLeftovers({ log: console.log }).then(s => { if (s && (s.folders || s.skipped)) console.log(`[image] start-up clean-up: ${s.folders} leftover picture folder(s) removed, ${s.stopped} program group(s) stopped, ${s.notOurs} not proven ours, ${s.skipped || 0} left to another running hub`); }).catch(() => {}); } catch {}
+  // MyMaestroNet task store: opened only while the network is turned on (settings.net.enabled); off means no file, no timer.
+  try { if (require('./lib/net/enabled').isOn()) { require('./lib/net/tasks').getTasks().init(); console.log('[net] task store opened'); } } catch (e) { console.error('[net] task store not opened:', e.message); }
   // Once a minute: a stamp watch of the protected files that have no per-key change journal (accounts, connectors, modules, local models,
   // research / voice / push preferences, behaviour reviews, wallet files). A change the hub did not make is journaled as an outside edit
   // (file level, no values) and told to the admins in the batched notice (lib/settings-journal startWatch). The hub's own writes stay quiet.

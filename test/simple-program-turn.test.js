@@ -96,7 +96,8 @@ test('the turn snapshot carries forOwner once the for_owner event of that turn w
 test('the source passes the hub\'s own mark to the tap, never a body field', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /const liveBy = turnOrigin\.kind === 'user' && !\(origin && typeof origin === 'object' && origin\.kind\) \? \(personLine \? 'person' : 'program'\) : null;/);
-  assert.match(src, /tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt, images: uploadedPaths, by: liveBy \}\)/);
+  // changed on purpose (MyMaestroNet package A: starter on every turn): the tap also gets the hub's own starter
+  assert.match(src, /tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt, images: uploadedPaths, by: liveBy(, starter)? \}\)/);
 });
 
 // ── the run line: an origin-less by:'program' row with plain words ──
