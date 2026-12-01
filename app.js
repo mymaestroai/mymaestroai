@@ -22884,7 +22884,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       return voiceStatus;
     }
     // Tap to talk, the Settings microphone test, calls and the microphone choice: one plain message (lib/ui-voice.js).
-    function voiceMicError(e) { return voiceMicTroubleText(e); }
+    function voiceMicError(e) { return voiceMicTroubleText(e); }   // shown for 10 s: it names the steps to take
 
     // Open the microphone: echo cancellation, noise suppression and auto gain on; the signal goes through a GainNode set from
     // the Mic level slider, then a ScriptProcessor hands each block of samples (Float32, already after the gain) to onChunk.
@@ -22974,7 +22974,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         mic = await voiceOpenMic(voiceMicLevelNow(), (d) => {
           voiceRec.chunks.push(d); voiceRec.samples += d.length; voiceRec.level = voiceLevelDb(d);
         });
-      } catch (e) { voiceRec.guard.fail(); voiceRec.pendingChat = null; if (token === voiceRec.guard.gen) hubToast(voiceMicError(e)); return; }
+      } catch (e) { voiceRec.guard.fail(); voiceRec.pendingChat = null; if (token === voiceRec.guard.gen) hubToast(voiceMicError(e), 10000); return; }
       voiceRec.pendingChat = null;
       if (!voiceRec.guard.settle(token, mic)) return;   // cancelled while the browser was asking: the stream is already stopped
       voiceRec.mic = mic;
@@ -23471,7 +23471,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const token = voiceTest.guard.begin();
       let mic;
       try { mic = await voiceOpenMic(slider ? Number(slider.value) : voiceMicLevelNow(), (d) => { voiceTest.level = voiceLevelDb(d); }); }
-      catch (e) { voiceTest.guard.fail(); if (token === voiceTest.guard.gen) hubToast(voiceMicError(e)); return; }
+      catch (e) { voiceTest.guard.fail(); if (token === voiceTest.guard.gen) hubToast(voiceMicError(e), 10000); return; }
       if (!sameSection()) voiceTest.guard.cancel();   // Settings closed (and maybe reopened) while the browser was asking
       if (!voiceTest.guard.settle(token, mic)) return;
       voiceTest.mic = mic;
@@ -24847,7 +24847,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       try {
         try {
           mic = await voiceOpenMic(voiceMicLevelNow(), (d) => { level = voiceLevelDb(d); if (phase === 'speech') speechDb.push(level); else if (phase === 'silence') silenceDb.push(level); });
-        } catch (e) { hubToast(voiceMicError(e)); say(voiceMicError(e)); return; }
+        } catch (e) { hubToast(voiceMicError(e), 10000); say(voiceMicError(e)); return; }
         const t0 = Date.now(), TOTAL = 5000;
         while (Date.now() - t0 < TOTAL) {
           if (!section || !section.isConnected || document.hidden) { say('Room check cancelled.'); return; }   // (a closed panel stays connected: the check goes on)
@@ -24912,7 +24912,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         catch (e) {
           if (e && e.code === 'cancelled') say('Car or Bluetooth check cancelled.');
           else if (e && e.code === 'audio_not_started') say('The check could not run: the audio did not start. Settings were not changed.');
-          else { hubToast(voiceMicError(e)); say(voiceMicError(e)); }
+          else { hubToast(voiceMicError(e), 10000); say(voiceMicError(e)); }
           return;
         }
         const analyses = voiceCarAnalyse(got.mic, got.ref, chirp, got.rate);

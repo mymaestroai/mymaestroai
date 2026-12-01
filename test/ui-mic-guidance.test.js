@@ -77,3 +77,10 @@ test('every path uses it: the computer\'s page, the phone\'s page and the calls 
   const failLine = "if (vadErr) return fail(typeof voiceMicTroubleText === 'function' ? voiceMicTroubleText(vadErr) : 'Could not start the microphone: ' + (vadErr.message || vadErr));";
   for (const [name, src] of [['lib/ui-voice-call.js', call], ['app.js', app], ['mobile.js', mob]]) assert.ok(src.includes(failLine), name);
 });
+
+test('the guidance stays up long enough to read (10 s) on both pages', () => {
+  assert.doesNotMatch(app, /hubToast\(voiceMicError\(e\)\)/, 'no 3 s default left');
+  assert.ok((app.match(/hubToast\(voiceMicError\(e\), 10000\)/g) || []).length >= 4);
+  assert.doesNotMatch(mob, /toast\(voiceErr\(e\), 4500\)/);
+  assert.ok((mob.match(/toast\(voiceErr\(e\), 10000\)/g) || []).length >= 8);
+});

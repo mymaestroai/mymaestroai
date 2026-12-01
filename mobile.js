@@ -12986,7 +12986,7 @@ async function voiceMicTap() {
     handle = await voiceMicOpen(voicePrefsNow().micLevel, (f) => { voiceRec.chunks.push(f); voiceBarPaint(voiceMeterPaint(f)); });
   } catch (e) {
     voiceRec.guard.fail();
-    if (token === voiceRec.guard.gen) { voiceRec.state = 'idle'; voiceMicPaint(); toast(voiceErr(e), 4500); }
+    if (token === voiceRec.guard.gen) { voiceRec.state = 'idle'; voiceMicPaint(); toast(voiceErr(e), 10000); }
     return;
   }
   if (!voiceRec.guard.settle(token, handle)) return;   // cancelled while the browser was asking: the stream is already stopped
@@ -14854,7 +14854,7 @@ async function voiceRoomRun() {
   };
   let handle = null;
   try { handle = await voiceMicOpen(start.micLevel, onChunk); }
-  catch (e) { voiceRoom.guard.fail(); if (token === voiceRoom.guard.gen) { voiceRoom.running = false; btn.disabled = false; out.textContent = ''; toast(voiceErr(e), 4500); } return; }
+  catch (e) { voiceRoom.guard.fail(); if (token === voiceRoom.guard.gen) { voiceRoom.running = false; btn.disabled = false; out.textContent = ''; toast(voiceErr(e), 10000); } return; }
   if (!voiceRoom.guard.settle(token, handle)) return;   // cancelled meanwhile: the stream is already stopped
   voiceRoom.handle = handle; t0 = Date.now();
   const paint = () => {
@@ -14896,7 +14896,7 @@ async function voiceTestToggle() {
   let handle = null;
   try {
     handle = await voiceMicOpen(voicePrefsNow().micLevel, (f) => { m.style.width = `${voiceMeterPaint(f)}%`; });
-  } catch (e) { voiceTest.guard.fail(); if (token === voiceTest.guard.gen) toast(voiceErr(e), 4500); }
+  } catch (e) { voiceTest.guard.fail(); if (token === voiceTest.guard.gen) toast(voiceErr(e), 10000); }
   t.disabled = false;
   if (!handle) return;
   if (!voiceTest.guard.settle(token, handle)) return;   // the sheet was closed (or the page hidden) meanwhile: the stream is already stopped
@@ -14938,14 +14938,14 @@ async function voiceCarRun() {
     chirp = voiceCarChirp(ctx.sampleRate);
     rec = voiceCarRecord({ ctx, nav: navigator, chirp, micLevel: voicePrefsNow().micLevel, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h), now: Date.now });   // the Mic level applies as in a call
     voiceCar.rec = rec;
-  } catch (e) { voiceCarStop(); toast(voiceErr(e), 4500); return; }
+  } catch (e) { voiceCarStop(); toast(voiceErr(e), 10000); return; }
   let got;
   try { got = await rec.done; }
   catch (e) {
     if (voiceCar.rec !== rec) return;   // voiceCarStop cancelled it (sheet or panel closed, call started, page hidden): it has cleaned up already
     voiceCarStop();
     if (e && e.code === 'audio_not_started') out.textContent = 'The check could not run: the audio did not start. Settings were not changed.';
-    else toast(voiceErr(e), 4500);
+    else toast(voiceErr(e), 10000);
     return;
   }
   if (voiceCar.rec !== rec) return;
@@ -14959,7 +14959,7 @@ async function voiceCarRun() {
     if (voiceCall) { try { voiceCall.vad.setEchoHold(r.echoHold); voiceCall.vad.setInterruptSensitivity(r.interruptSensitivity); } catch { /* vad not up */ } }
     paintVoiceSheet(); voicePanelPaint();
     out.textContent = r.line;
-  } catch (e) { out.textContent = ''; toast(voiceErr(e), 4500); }
+  } catch (e) { out.textContent = ''; toast(voiceErr(e), 10000); }
 }
 
 // ── Sound route: which microphone the call uses (on Android the call's sound follows it) ──
@@ -15027,7 +15027,7 @@ async function voiceRouteList(root) {
   try {
     const routes = await voiceRouteDevices();
     if (voiceRoute.gen === my) voiceRoutePaint(root, routes);
-  } catch (e) { if (out) out.textContent = ''; toast(voiceErr(e), 4500); }
+  } catch (e) { if (out) out.textContent = ''; toast(voiceErr(e), 10000); }
   finally { if (voiceRoute.gen === my) voiceRoute.busy = false; if (btn) btn.disabled = false; }
 }
 async function voiceRouteUse(root, id, label) {
@@ -15061,7 +15061,7 @@ async function voiceRouteTest(root) {
     await new Promise((res) => setTimeout(res, 750));
     if (voiceRoute.gen !== my) return;
     if (out) out.textContent = VOICE_ROUTE_HEARD;
-  } catch (e) { if (voiceRoute.gen === my) { if (out) out.textContent = ''; toast(voiceErr(e), 4500); } }
+  } catch (e) { if (voiceRoute.gen === my) { if (out) out.textContent = ''; toast(voiceErr(e), 10000); } }
   finally { if (voiceRoute.gen === my) { voiceRouteStop(); if (btn) btn.disabled = false; } }
 }
 function voiceRouteWire(root) {
