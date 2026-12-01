@@ -1023,6 +1023,7 @@ test('mount: the list says what ended the link and marks the stale ones', async 
   const rows = all(t.host, '.nl-row');
   assert.strictEqual(rows.length, 3);
   assert.ok(rows[0].textContent.includes('Ended by the other side'), rows[0].textContent);
+  assert.ok(!rows[0].textContent.includes('right now'), 'an ended row never says Not connected right now');
   assert.ok(rows[1].textContent.includes(N.STALE_TEXT), rows[1].textContent);
   assert.ok(!rows[2].textContent.includes(N.STALE_TEXT), rows[2].textContent);
 });
@@ -1041,8 +1042,12 @@ test('link view: an ended-by-peer link says at once what happened, with only Rem
   assert.ok(btnByText(t.host, 'Remove link'));
   for (const b of ['Pause', 'Resume', 'Resume…', 'Remove', 'Ask Maestro to share an agent']) assert.ok(!btnByText(t.host, b), 'no ' + b);
   assert.ok(!t.host.textContent.includes('Ask Maestro to change what is shared'), 'no sharing changes for an ended link');
+  assert.ok(!t.host.textContent.includes('right now') && !t.host.textContent.includes('Last connected'), 'an ended link never says when it may connect');
+  assert.ok(t.host.textContent.includes('What was shared') && !t.host.textContent.includes('What is shared'));
   await press(t.host, 'Remove link');
   const box = all(t.host, '.nl-confirm')[0];
   assert.strictEqual(box.hidden, false);
   assert.ok(btnByText(t.host, 'Keep it') && btnByText(t.host, 'Remove this link'));
+  assert.strictEqual(all(t.host, '.nl-remove-text')[0].textContent, N.REMOVE_ENDED_TEXT);
+  assert.ok(!N.REMOVE_ENDED_TEXT.includes('at once'));
 });
