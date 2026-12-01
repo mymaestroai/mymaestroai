@@ -122,7 +122,7 @@ test('full pairing: same fingerprint, both confirm, both linked with one linkId;
   const ds = D.pairing.status();
   assert.match(ls.fingerprint, FP);
   assert.strictEqual(ls.fingerprint, ds.fingerprint, 'both owners see the same fingerprint');
-  assert.strictEqual(ls.peerName, 'Laptop');
+  assert.strictEqual(ls.peerName, 'dialer hub');
   assert.strictEqual(ds.peerName, 'listener hub');
   assert.strictEqual(ls.kind, 'device');
   assert.strictEqual(ds.kind, 'device', "the dialer uses the window's kind, not its own");
@@ -148,7 +148,7 @@ test('full pairing: same fingerprint, both confirm, both linked with one linkId;
   assert.strictEqual(lr.kind, 'device'); assert.strictEqual(dr.kind, 'device');
   assert.strictEqual(lr.state, 'active'); assert.strictEqual(dr.state, 'active');
   assert.strictEqual(lr.name, 'Phone'); assert.strictEqual(dr.name, 'Laptop');
-  assert.strictEqual(lr.peerName, 'Laptop'); assert.strictEqual(dr.peerName, 'listener hub');
+  assert.strictEqual(lr.peerName, 'dialer hub'); assert.strictEqual(dr.peerName, 'listener hub');
   // the dialer dials the listener's LINK port (sent sealed in 'linked'), not the port the pairing window used
   assert.notStrictEqual(inv.port, LINK_PORT);
   assert.deepStrictEqual(dr.addresses, [`127.0.0.1:${LINK_PORT}`]);
@@ -167,7 +167,7 @@ test('full pairing: same fingerprint, both confirm, both linked with one linkId;
 
   // onActivate: once per side, with the role, before the record was saved
   assert.strictEqual(L.activations.length, 1); assert.strictEqual(D.activations.length, 1);
-  assert.deepStrictEqual({ ...L.activations[0], recordThen: undefined }, { linkId: lid, kind: 'device', role: 'listener', peerName: 'Laptop', recordThen: undefined });
+  assert.deepStrictEqual({ ...L.activations[0], recordThen: undefined }, { linkId: lid, kind: 'device', role: 'listener', peerName: 'dialer hub', recordThen: undefined });
   assert.deepStrictEqual({ ...D.activations[0], recordThen: undefined }, { linkId: lid, kind: 'device', role: 'dialer', peerName: 'listener hub', recordThen: undefined });
   assert.strictEqual(L.activations[0].recordThen, null, 'no listener record yet when onActivate ran');
   assert.strictEqual(D.activations[0].recordThen, null, 'no dialer record yet when onActivate ran');
@@ -582,4 +582,51 @@ test('names: the owner-name check gives the same answer every time (no regex sta
     assert.throws(() => cleanName('abcdefgh\u202e'), (e) => e.code === 'bad_name', `call ${i}`);
     assert.throws(() => cleanName('\u202eMom'), (e) => e.code === 'bad_name', `call ${i}`);
   }
+});
+
+test('names: a label each owner types stays on its own side; each side gets the other install name', async () => {
+  const L = makeSide('listener'); const D = makeSide('dialer');
+  const { w } = await openWindow(L, { name: 'Label-from-L' });
+  await D.pairing.redeem({ invite: w.invites[0], name: 'Label-from-D' });
+  await waitFor(() => L.pairing.status().state === 'compare' && D.pairing.status().state === 'compare', 'both sides at compare');
+  const ls = L.pairing.status();
+  const ds = D.pairing.status();
+  // the fingerprint depends only on the two keys and the session exporter, so both sides show the same one
+  assert.match(ls.fingerprint, FP);
+  assert.strictEqual(ls.fingerprint, ds.fingerprint, 'both owners see the same fingerprint');
+  assert.strictEqual(ls.peerName, 'dialer hub');
+  assert.strictEqual(ds.peerName, 'listener hub');
+  assert.ok(!JSON.stringify(ls).includes('Label-from-D'), "the dialer's label never reaches the listener's status");
+  assert.ok(!JSON.stringify(ds).includes('Label-from-L'), "the listener's label never reaches the dialer's status");
+  await confirmNow(L);
+  await confirmNow(D);
+  await waitFor(() => L.pairing.status().state === 'linked' && D.pairing.status().state === 'linked', 'linked on both sides');
+  const lid = L.pairing.status().linkId;
+  const lr = L.links.get(lid);
+  const dr = D.links.get(lid);
+  assert.strictEqual(lr.name, 'Label-from-L');
+  assert.strictEqual(lr.peerName, 'dialer hub');
+  assert.strictEqual(dr.name, 'Label-from-D');
+  assert.strictEqual(dr.peerName, 'listener hub');
+  assert.ok(!JSON.stringify(L.links.list()).includes('Label-from-D'), "the listener's records never hold the dialer's label");
+  assert.ok(!JSON.stringify(D.links.list()).includes('Label-from-L'), "the dialer's records never hold the listener's label");
+  await endAll(L, D);
+});
+
+test('names: with no label typed the link is named by the other install name; the fingerprint does not depend on labels', async () => {
+  const L = makeSide('listener'); const D = makeSide('dialer');
+  const openOpts = { ...OPEN }; delete openOpts.name;
+  // openWindow always starts from OPEN (which carries a name); open the window without one directly
+  const w = await L.pairing.open(openOpts);
+  await D.pairing.redeem({ invite: w.invites[0] });
+  await waitFor(() => L.pairing.status().state === 'compare' && D.pairing.status().state === 'compare', 'both sides at compare');
+  assert.match(L.pairing.status().fingerprint, FP);
+  assert.strictEqual(L.pairing.status().fingerprint, D.pairing.status().fingerprint, 'the fingerprint is the same with no labels typed');
+  await confirmNow(L);
+  await confirmNow(D);
+  await waitFor(() => L.pairing.status().state === 'linked' && D.pairing.status().state === 'linked', 'linked on both sides');
+  const lid = L.pairing.status().linkId;
+  assert.strictEqual(L.links.get(lid).name, 'dialer hub', "no label: the listener names the link after the dialer's install");
+  assert.strictEqual(D.links.get(lid).name, 'listener hub', "no label: the dialer names the link after the listener's install");
+  await endAll(L, D);
 });
