@@ -43,7 +43,7 @@ function env(over = {}) {
       return { admitted: Promise.resolve(adm), done, onDelta: turn.onDelta };
     },
   };
-  const t = createTasks({
+  const t = (over.lib ? over.lib.createTasks : createTasks)({
     dataDir, deps, now: () => s.clock,
     setTimer: (fn, ms) => { const h = { fn, ms, dead: false, cancel() { this.dead = true; } }; s.timers.push(h); return h; },
   });
@@ -383,10 +383,21 @@ test('start: an agent the link has no share for is rejected not_shared, no db fi
   assert.strictEqual(ok.state, 'working', 'another agent of the same link is still shared');
 });
 
+// A copy of lib/ without the link layer's shares.js (package D): what a tree without D does. Never the real data folder.
+let NOLAYER = null;
+function tasksWithoutLinkLayer() {
+  if (NOLAYER) return NOLAYER;
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const iso = makeIsolatedInstall('net-tasks-nolayer-iso-');
+  try { fs.unlinkSync(path.join(iso.lib, 'net', 'shares.js')); } catch { /* none */ }
+  NOLAYER = require(path.join(iso.lib, 'net', 'tasks.js'));
+  return NOLAYER;
+}
+
 test('start: with no link layer at all (no deps, no shares module) nothing is shared', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'net-tasks-nolayer-'));
   const calls = [];
-  const t = createTasks({ dataDir, deps: { isOn: () => true, isBusy: () => false, startNetTurn: (a) => { calls.push(a); } } });
+  const t = tasksWithoutLinkLayer().createTasks({ dataDir, deps: { isOn: () => true, isBusy: () => false, startNetTurn: (a) => { calls.push(a); } } });
   const r = await t.start(startArgs());
   assert.strictEqual(r.state, 'rejected');
   assert.ok(['link_not_active', 'not_shared'].includes(r.reason));
@@ -558,7 +569,8 @@ test('audit log: a link id that is not a safe folder name writes no audit file a
 
 test('limits: queueMax defaults to 5 when limitsFor returns {} and when there is no limitsFor at all', async () => {
   for (const mode of ['empty', 'none']) {
-    const { t, s, deps } = env();
+    // 'none': no limitsFor and no link layer module either (an isolated copy without shares.js, never the real data folder)
+    const { t, s, deps } = env(mode === 'none' ? { lib: tasksWithoutLinkLayer() } : {});
     if (mode === 'none') delete deps.limitsFor;
     s.busy.add('agent-a');
     for (let i = 0; i < 5; i++) assert.strictEqual((await t.start(startArgs({ onBusy: 'queue' }))).substate, 'queued', `${mode} ${i}`);
@@ -1297,6 +1309,52 @@ test('budget r2: a listener that cancels (or removes the link) inside the "admit
     assert.strictEqual(s.reserves.length, nth === 1 ? 0 : 1, label);
     assert.strictEqual(results.length, 1, `${label}: one result`);
   }
+});
+
+// ════════ R22: time limits = the smaller of the request's (protocol defaults 60 s / 120 s) and the share's ═════════════════
+test('R22: run limit: protocol default 120 s; the request\'s own; never above the share\'s runTtlMs (default 15 min, max 2 h)', async () => {
+  const runMs = async (reqMs, shareMs) => {
+    const { t, s } = env();
+    if (shareMs !== undefined) s.limits = { runTtlMs: shareMs };
+    const r = await t.start(startArgs(reqMs === undefined ? {} : { runTtlMs: reqMs }));
+    assert.strictEqual(r.state, 'working');
+    const live = s.timers.filter((x) => !x.dead && x.ms !== 30000 && x.ms !== 2000).map((x) => x.ms);   // not the admission window or the tick
+    assert.strictEqual(live.length, 1, JSON.stringify(live));
+    return live[0];
+  };
+  assert.strictEqual(await runMs(undefined), 120000, 'no limit given: the protocol default');
+  assert.strictEqual(await runMs(90000), 90000, 'the request\'s own');
+  assert.strictEqual(await runMs(60 * 60000), 15 * 60000, 'above the share\'s default 15 min: capped');
+  assert.strictEqual(await runMs(60 * 60000, 45 * 60000), 45 * 60000, 'the share allows 45 min');
+  assert.strictEqual(await runMs(300000, 60000), 60000, 'the share is shorter than the request');
+  assert.strictEqual(await runMs(5 * 3600000, 3 * 3600000), 2 * 3600000, 'a share above 2 h counts as 2 h');
+});
+
+test('R22 (review r3): a run limit the share sets for this agent applies too: the smallest of request, link and agent', async () => {
+  const { t, s, deps } = env();
+  s.limits = { runTtlMs: 15 * 60000 };
+  deps.shareFor = (id, agent) => ({ agent, limits: { runTtlMs: 10000 } });
+  const r = await t.start(startArgs());   // request: protocol default 120 s
+  assert.strictEqual(r.state, 'working');
+  const live = s.timers.filter((x) => !x.dead && x.ms !== 30000 && x.ms !== 2000).map((x) => x.ms);
+  assert.deepStrictEqual(live, [10000]);
+});
+
+test('R22: queue limit: protocol default 60 s; the request\'s own; never above 10 minutes', async () => {
+  const check = async (reqMs, wantMs) => {
+    const { t, s } = env();
+    s.busy.add('agent-a');
+    const start = s.clock;
+    const r = await t.start(startArgs({ onBusy: 'queue', ...(reqMs === undefined ? {} : { queueTtlMs: reqMs }) }));
+    assert.strictEqual(r.substate, 'queued');
+    s.clock = start + wantMs - 1; await tickAndSettle(t);
+    assert.strictEqual(t.get(r.taskId, NET).substate, 'queued', `${reqMs}: still queued just before ${wantMs} ms`);
+    s.clock = start + wantMs; await tickAndSettle(t);
+    assert.strictEqual(t.get(r.taskId, NET).reason, 'queue_expired', `${reqMs}: expired at ${wantMs} ms`);
+  };
+  await check(undefined, 60000);
+  await check(5 * 60000, 5 * 60000);
+  await check(60 * 60000, 10 * 60000);
 });
 
 // ════════ link removal (R17) ═════════════════════════════════════════════════════════════════════════════════════════════

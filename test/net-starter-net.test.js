@@ -16,11 +16,15 @@ const { turnRegistry, setTestStreamer, ownerWaiters, sendSSE, makeChunk } = sdkC
 
 const AGENT = 'zz_netstarter_a';
 const SRC = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
-// Package B's lib/net/rules.js is not in this tree: a stub that exports netTurnModelName is written INTO THE ISOLATED INSTALL only.
-// startNetTurn fails closed without it (review r1), so the runner tests turn it on and the fail-closed tests turn it off.
+// Package A's part of sdk-chat: the file without package B's net-turn functions (handleNetTurn sets the net starter, turn.net and
+// origin kind 'net' itself, R1/R20), so the source rules below judge only what A does.
+const cutFn = (src, sig) => { const i = src.indexOf(sig); if (i < 0) return src; const j = src.indexOf('\n}\n', i); return j < 0 ? src : src.slice(0, i) + src.slice(j + 3); };
+const SRC_A = ['async function handleNetTurn(', 'async function runNetTurn('].reduce(cutFn, SRC);
+// The fail-closed tests below replace lib/net/rules.js IN THE ISOLATED INSTALL only (a stub with netTurnModelName, or none):
+// startNetTurn refuses without it (review r1).
 const RULES = path.join(ISO.lib, 'net', 'rules.js');
-// Package B's restricted turn handler (handleNetTurn) is not on this branch: startNetTurn refuses without it (review r1, fail closed).
-// The tests that run a real net turn through startNetTurn therefore run only in the merged tree, where sdk-chat exports it.
+// Without package B's restricted turn handler (handleNetTurn) startNetTurn refuses too (review r1, fail closed); that test runs only
+// in a tree without B.
 const B_HANDLER = typeof sdkChat.handleNetTurn === 'function';
 function rulesOff() { try { fs.unlinkSync(RULES); } catch { /* none */ } delete require.cache[RULES]; }
 function rulesOn() {
@@ -38,7 +42,7 @@ const makeRes = () => ({ status: null, writableEnded: false, destroyed: false, o
 test('source (R20): package A sets no net starter; turnTrack.starter is only set when none is there, after the turnTrack object is built and before it is registered', () => {
   const built = SRC.indexOf('turnTrack = { turnId, origin: turnOrigin');
   assert.ok(built > 0, 'the turnTrack object is built here');
-  assert.ok(!/starter = \{ kind: 'net'/.test(SRC), "package A has no starter = { kind: 'net' ... } line any more (the net starter is package B's)");
+  assert.ok(!/starter = \{ kind: 'net'/.test(SRC_A), "package A has no starter = { kind: 'net' ... } line any more (the net starter is package B's)");
   const guarded = SRC.indexOf('if (!turnTrack.starter) turnTrack.starter = starter;');
   assert.ok(guarded > 0, 'the guarded assignment exists: a starter already on the entry is never overwritten');
   assert.strictEqual(SRC.indexOf('if (!turnTrack.starter) turnTrack.starter = starter;', guarded + 1), -1, 'only once');
@@ -64,49 +68,13 @@ test('source: a net turn\'s leftover follow-ups are discarded in the finally, BE
 });
 
 test('source: package A does not set turnTrack.net or an origin of kind net itself (that is package B)', () => {
-  assert.ok(!/turnTrack\.net\s*=[^=]/.test(SRC), 'no turnTrack.net = ...');
-  assert.ok(!/origin\s*[:=]\s*\{\s*kind:\s*'net'/.test(SRC), "no origin { kind: 'net' } built by A");
+  assert.ok(!/turnTrack\.net\s*=[^=]/.test(SRC_A), 'no turnTrack.net = ...');
+  assert.ok(!/origin\s*[:=]\s*\{\s*kind:\s*'net'/.test(SRC_A), "no origin { kind: 'net' } built by A");
+  assert.ok(SRC_A.length < SRC.length || typeof sdkChat.handleNetTurn !== 'function', 'B\'s functions were taken out when B is in the tree');
 });
+// The runs of startNetTurn through package B's real handler are in test/net-a-meets-b.test.js.
 
-// ── startNetTurn (A's in-process runner), with a stand-in for what B adds to the entry ───────────────────────────────
-test('startNetTurn: admitted carries the turn id, onDelta streams, done has the text and the turn is over afterwards', { skip: B_HANDLER ? false : 'needs package B (handleNetTurn): runs in the merged tree' }, async () => {
-  rulesOn();
-  setTestStreamer(async ({ res }) => {
-    turnRegistry.get(AGENT).net = { ...NET };   // what package B's rules put on the entry of a real net turn
-    res.writeHead(200); sendSSE(res, makeChunk('Hel', 'm')); sendSSE(res, makeChunk('lo', 'm'));
-  });
-  const t = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'hi', net: NET });
-  const got = []; t.onDelta(c => got.push(c));
-  const adm = await t.admitted;
-  assert.strictEqual(adm.ok, true);
-  assert.match(adm.turnId, new RegExp(`^${AGENT}-`));
-  const d = await t.done;
-  assert.strictEqual(d.text, 'Hello');
-  assert.strictEqual(d.ok, true);
-  assert.deepStrictEqual(got.join(''), 'Hello');
-  assert.strictEqual(sdkChat.__net.activeTurn(AGENT), null);
-});
-
-test('startNetTurn: while the turn runs, activeTurn names it; a busy agent answers { ok:false, status 409 }; personWaiting follows the owner waiters', { skip: B_HANDLER ? false : 'needs package B (handleNetTurn): runs in the merged tree' }, async () => {
-  rulesOn();
-  let release; const gate = new Promise(r => { release = r; });
-  setTestStreamer(async ({ res }) => { turnRegistry.get(AGENT).net = { ...NET }; res.writeHead(200); await gate; });
-  const first = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'one', net: NET });
-  const adm = await first.admitted;
-  assert.strictEqual(adm.ok, true);
-  assert.strictEqual(sdkChat.__net.activeTurn(AGENT).turnId, adm.turnId);
-  assert.strictEqual(sdkChat.__net.activeTurn(AGENT).net.taskId, 'tk_1');
-  assert.strictEqual(sdkChat.__net.isBusy(AGENT), true);
-  const second = await sdkChat.__net.startNetTurn({ agent: AGENT, message: 'two', net: { ...NET, taskId: 'tk_2' } }).admitted;
-  assert.deepStrictEqual([second.ok, second.status], [false, 409]);
-  release(); await first.done;
-  assert.strictEqual(sdkChat.__net.isBusy(AGENT), false);
-  // a person waiting for the agent is the dispatcher's question (tasks.js asks personWaiting before it starts a queued task)
-  assert.strictEqual(sdkChat.__net.personWaiting(AGENT), false);
-  ownerWaiters.set(AGENT, [{ id: 'w1' }]);
-  try { assert.strictEqual(sdkChat.__net.personWaiting(AGENT), true); } finally { ownerWaiters.delete(AGENT); }
-});
-
+// ── startNetTurn fails closed (A's in-process runner) ───────────────────────────────────────────────────────────────
 // A streamer that records that it ran, what the registered turn is, and tries to stream a word after the head.
 function probeStreamer(mark) {
   const seen = { ran: 0, signal: null };
@@ -119,35 +87,6 @@ function probeStreamer(mark) {
   });
   return seen;
 }
-
-test('startNetTurn (review r1): a turn that starts but is not a net turn is aborted at once, admitted is not_a_net_turn, no word is passed on', { skip: B_HANDLER ? false : 'needs package B (handleNetTurn): runs in the merged tree' }, async () => {
-  rulesOn();
-  const seen = probeStreamer(null);   // package B's mark never set: an ordinary turn
-  const t = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'hi', net: NET });
-  const got = []; t.onDelta(c => got.push(c));
-  const adm = await t.admitted;
-  assert.deepStrictEqual(adm, { ok: false, status: 500, error: 'not_a_net_turn' });
-  assert.strictEqual(adm.turnId, undefined, 'no turn id is handed out');
-  assert.strictEqual(seen.signal && seen.signal.aborted, true, 'the turn was aborted');
-  const d = await t.done;
-  assert.strictEqual(d.ok, false);
-  assert.deepStrictEqual(got, [], 'no delta passed on');
-  assert.strictEqual(d.text, '');
-});
-
-test('startNetTurn (review r1): a turn whose net mark names another task is aborted at once, not_a_net_turn', { skip: B_HANDLER ? false : 'needs package B (handleNetTurn): runs in the merged tree' }, async () => {
-  rulesOn();
-  const seen = probeStreamer((turn) => { turn.net = { ...NET, taskId: 'tk_somebody_else' }; });
-  const t = sdkChat.__net.startNetTurn({ agent: AGENT, message: 'hi', net: NET });
-  const got = []; t.onDelta(c => got.push(c));
-  const adm = await t.admitted;
-  assert.deepStrictEqual(adm, { ok: false, status: 500, error: 'not_a_net_turn' });
-  assert.strictEqual(seen.signal.aborted, true);
-  const d = await t.done;
-  assert.strictEqual(d.ok, false);
-  assert.deepStrictEqual(got, []);
-  assert.strictEqual(sdkChat.__net.activeTurn(AGENT), null);
-});
 
 test('startNetTurn (review r1): without lib/net/rules.js (netTurnModelName) it fails closed: 503 unavailable, the chat handler never runs, nothing is written', async () => {
   rulesOff();

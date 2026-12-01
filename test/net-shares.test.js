@@ -275,10 +275,21 @@ test('R8: a link state outside the six is refused; a new link starts as pairing;
   assert.ok(shares.shareFor(LINK.id, 'helper'));
 });
 
+test('R22: a share may set runTtlMs (1 second to 2 hours); anything outside is refused; the default is 15 minutes', () => {
+  fresh();
+  setup(LINK, { agents: [{ agent: 'helper' }], limits: { runTtlMs: 30000 } });
+  assert.strictEqual(shares.sharesOf(LINK.id).limits.runTtlMs, 30000);
+  for (const bad of [0, 999, 2 * 60 * 60 * 1000 + 1, -5, '60000']) {
+    assert.throws(() => shares.setShare(LINK.id, { agents: [{ agent: 'helper' }], limits: { runTtlMs: bad } }), /runTtlMs/, String(bad));
+  }
+  shares.setShare(LINK.id, { agents: [{ agent: 'helper' }] });
+  assert.strictEqual(shares.sharesOf(LINK.id).limits.runTtlMs, 15 * 60 * 1000);
+});
+
 test('R11: sharesOf(linkId).limits is always complete: defaults for what the share leaves unset', () => {
   fresh();
   setup(LINK, { agents: [{ agent: 'helper' }], limits: { rpm: 30 } });
-  assert.deepStrictEqual(shares.sharesOf(LINK.id).limits, { rpm: 30, concurrent: 1, tokensPerDay: 200000, costPerDay: 1, queueMax: 5, fileMb: 25 });
+  assert.deepStrictEqual(shares.sharesOf(LINK.id).limits, { rpm: 30, concurrent: 1, tokensPerDay: 200000, costPerDay: 1, queueMax: 5, fileMb: 25, runTtlMs: 15 * 60 * 1000 });
   shares.setShare(LINK.id, { agents: [] });
   assert.deepStrictEqual(shares.sharesOf(LINK.id).limits, { ...shares.DEFAULT_LIMITS });
   // the defaults are filled at read: the stored file keeps only what was set

@@ -52,9 +52,12 @@ function countSites() {
 // lib/sdk-chat.js: 85 at f35a01ca, 89 now. The four added sites are all package A's starter lines (they only record who started the
 // turn, never decide anything about a person): `let starter = starterOf({ ctx, personLine, ... })`, `function starterOf({ ctx, personLine, ... })`,
 // `if (personLine) return { kind: 'person', ... }` and `const kind = o && ... o.kind ... : 'user'` inside starterOf. lib/sdk-interject.js has none.
+// With packages B and D and ruling R21: lib/access.js +2 (redactTurnForViewer and redactNetTurn: a net turn shows no caller, task
+// id or message to anyone but an admin), lib/hub-events.js +1 (a net turn's own events are stamped for that redaction),
+// lib/push.js +1 (no push notice for a net turn). All three decide in favour of hiding a link's request.
 const PINNED = {
-  'app.js': 51, 'lib/access.js': 4, 'lib/behaviour-switch.js': 1, 'lib/chat-history.js': 8, 'lib/hub-events.js': 8,
-  'lib/local-model-tool.js': 3, 'lib/push.js': 1, 'lib/sdk-chat.js': 89, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
+  'app.js': 51, 'lib/access.js': 6, 'lib/behaviour-switch.js': 1, 'lib/chat-history.js': 8, 'lib/hub-events.js': 9,
+  'lib/local-model-tool.js': 3, 'lib/push.js': 2, 'lib/sdk-chat.js': 89, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
   'lib/transcript.js': 1, 'lib/ui-auto-turns.js': 20, 'lib/ui-chat-view.js': 4, 'lib/voice-person-prefs.js': 1,
   'lib/voice/call.js': 2, 'mobile.js': 54,
 };
@@ -131,34 +134,53 @@ test('hub-events: a net origin is labelled working (not "replying to you") and k
   assert.strictEqual(he.normalizeOrigin(NET).kind, 'net');
 });
 
-// ---- NEEDS CHANGE sites: written as they SHOULD behave; see origin-sites.md ---------------------------------------------
-const TODO = { todo: 'needs change: see origin-sites.md' };
+// ---- Sites that needed a decision for a net turn (origin-sites.md), as package B built the net turn ----------------------
+// A net turn never runs the ordinary turn path: handleChatStreamReserved hands a ctx.net turn to handleNetTurn at its top (R1),
+// whose model part is a restricted virtual turn with only its level's tools.
+const SRC = fs.readFileSync(path.join(ROOT, 'lib/sdk-chat.js'), 'utf8');
 
-test('access: a member viewing a net turn sees no link id / caller / task id / message', TODO, () => {
+test('access (R21): a member viewing a net turn sees no caller, task id or message', () => {
   const access = require('../lib/access');
   const turn = { type: 'turn_start', agent: 'a', turnId: 't1', message: 'secret question from the far side', origin: NET };
   const seen = access.redactTurnForViewer(turn, () => true);
   assert.strictEqual(seen.origin && seen.origin.kind, 'net');
-  assert.ok(!('linkId' in (seen.origin || {})) && !('caller' in (seen.origin || {})) && !('taskId' in (seen.origin || {})));
+  assert.ok(!('caller' in (seen.origin || {})) && !('taskId' in (seen.origin || {})), JSON.stringify(seen.origin));
   assert.ok(!seen.message);
 });
 
-const SRC = fs.readFileSync(path.join(ROOT, 'lib/sdk-chat.js'), 'utf8');
-const fnBody = (name, len = 2500) => { const i = SRC.indexOf(name); assert.ok(i >= 0, name + ' not found'); return SRC.slice(i, i + len); };
+test('for_owner, deep research and every other hub tool: a net turn is offered only its level\'s tools (answer none, look the three link reads, work refused)', () => {
+  const rules = require('../lib/net/rules');
+  assert.deepStrictEqual(rules.allowedTools('answer'), []);
+  assert.deepStrictEqual(rules.allowedTools('look').slice().sort(), ['link_glob', 'link_grep', 'link_read']);
+  assert.strictEqual(rules.allowedTools('work'), null);
+  for (const t of ['for_owner', 'deep_research', 'ask_user', 'consult_agent', 'schedule_task', 'run_job']) {
+    for (const level of ['answer', 'look']) assert.strictEqual(rules.isAllowedTool(level, t), false, `${t} at ${level}`);
+  }
+});
 
-test('sdk-chat: for_owner is refused for a net turn (no owner push for a remote caller)', TODO, () => {
-  assert.match(fnBody('function handleForOwner', 1800), /'net'/);
+test('the person\'s path (held restart messages, owner notices, the step-limit card of a person\'s turn) is below the net turn\'s early return', () => {
+  const start = SRC.indexOf('async function handleChatStreamReserved(');
+  const netReturn = SRC.indexOf('return handleNetTurn(body, res, ctx);', start);
+  assert.ok(start > 0 && netReturn > start, 'handleChatStreamReserved hands a net turn to handleNetTurn');
+  const between = SRC.slice(start, netReturn);
+  for (const not of ['hubAnswersPerson', 'deliverHeld', 'autoContinueTellOwner', 'handleForOwner(']) assert.ok(!between.includes(not), `${not} runs before the net return`);
+  // the restart-held delivery is a hub turn of its own (ctx.hubAnswersPerson); a net task's turn is started with ctx { net } only
+  const sn = SRC.slice(SRC.indexOf('function startNetTurn('), SRC.indexOf('function startNetTurn(') + 6000);
+  assert.match(sn, /handleChatStream\(\{ agent, message \}, sink, \{ net(, \.\.\.\(typeof pricedModel === 'string' && pricedModel \? \{ pricedModel \} : \{\}\))? \}\)/);
+  assert.ok(!/hubAnswersPerson/.test(sn), 'never the delivery mark');
 });
-test('sdk-chat: the step-limit owner notice skips a net turn', TODO, () => {
-  assert.match(fnBody('function autoContinueTellOwner', 600), /'net'/);
-});
-test('sdk-chat: deep research is not offered to a net turn (it would run as the agent\'s person)', TODO, () => {
-  assert.match(fnBody('async function runDeepResearch', 900), /'net'/);
-});
-test('sdk-chat: a net turn never takes the person\'s restart-held messages (answersPerson)', TODO, () => {
-  assert.match(fnBody('const consultTurn = ', 700), /'net'/);
-});
-test('voice call: a net turn is held while the agent is on a live voice call (or the dispatcher treats it as busy)', TODO, () => {
-  const call = fs.readFileSync(path.join(ROOT, 'lib/voice/call.js'), 'utf8');
-  assert.match(call, /HELD_KINDS = new Set\([^)]*'net'/);
+
+test('voice call: the task dispatcher treats an agent on a live voice call as busy (the call comes first; a net task waits in the queue)', () => {
+  const { createTasks } = require('../lib/net/tasks');
+  const os = require('os');
+  let onCall = true;
+  const deps = { isOn: () => true, isBusy: () => false, personWaiting: () => false, onCall: () => onCall, getLink: (id) => ({ id, state: 'active' }), shareFor: () => ({}), limitsFor: () => ({}),
+    budget: { reserve: () => ({ ok: true, handle: { id: 'h' } }), settle() {}, estimate: () => ({ estTokens: 1, estCost: 0, paid: false }) },
+    modelOf: () => 'provider/m', startNetTurn: () => { throw new Error('must not start during the call'); } };
+  const t = createTasks({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'net-voice-')), deps, setTimer: () => ({ cancel() {} }) });
+  return t.start({ agent: 'a', net: { linkId: 'link-1', caller: 'sam', level: 'answer' }, message: 'x', onBusy: 'queue' }).then((r) => {
+    assert.strictEqual(r.substate, 'queued');
+    assert.match(SRC, /onCall: \(agent\) => \{ try \{ return voiceCall\.onCall\(agent\) === true; \} catch \{ return true; \} \}/, 'sdk-chat hands the live-call check to the runner (fails closed)');
+    onCall = false;
+  });
 });
