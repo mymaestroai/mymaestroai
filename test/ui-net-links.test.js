@@ -902,3 +902,27 @@ test('undo in flight: Cancel cannot close the check until the answer is back (re
   assert.strictEqual(btnByText(row, 'Cancel').disabled, false, 'back on once the answer came and the check stays');
   assert.ok(row.textContent.includes('It changed since, so it was not undone.'));
 });
+
+test('the marked row is found in a browser-like collection (an HTMLCollection has no find)', async () => {
+  const t = setup(linkRoutes([CH()]));
+  // the fake list's children become an array-like with no .find, as in a browser
+  const orig = El.prototype.appendChild;
+  const proto = Object.getOwnPropertyDescriptor(El.prototype, 'children');
+  t.env.focusChange = '0a1b2c3d4e5f';
+  const doc = t.doc;
+  const make = doc.createElement;
+  doc.createElement = (tag) => {
+    const e = make(tag);
+    if (String(tag).toLowerCase() === 'ul') {
+      const real = e.children;
+      Object.defineProperty(e, 'children', { get() { const a = { length: real.length }; real.forEach((x, i) => { a[i] = x; }); return a; }, set(v) { /* the El keeps its own */ } });
+      e.appendChild = (c) => { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = e; real.push(c); return c; };
+      e.walk = function* () { for (const c of real) { yield c; yield* c.walk(); } };
+    }
+    return e;
+  };
+  await N.mount(t.host, t.env); await flush();
+  const rows = t.host.querySelectorAll('.nl-change');
+  assert.ok(rows.length === 1 && rows[0].classList.contains('nl-change-focus'), 'marked without Array methods on the collection');
+  void orig; void proto;
+});
