@@ -36,7 +36,7 @@ function make(opts = {}) {
     },
     get(id, net) {
       const t = mine(id, net);
-      return t ? { taskId: id, state: t.state, substate: null, reason: t.state === 'canceled' ? 'canceled' : null, contextId: t.contextId, result: t.result || null, usage: null, createdAt: 1, updatedAt: 1 } : null;
+      return t ? { taskId: id, state: t.state, substate: null, reason: t.reason || (t.state === 'canceled' ? 'canceled' : null), contextId: t.contextId, result: t.result || null, usage: null, createdAt: 1, updatedAt: 1 } : null;
     },
     cancel(id, net) {
       const t = mine(id, net);
@@ -315,4 +315,16 @@ test('review: a GetTask whose text is withheld by the generation check says meta
   const after = await serve.getTask({ id, metadata: { caller: 'bob' } });
   assert.strictEqual(after.result.artifacts, undefined);
   assert.strictEqual(after.result.metadata.reason, 'withheld');
+});
+
+test('review (rig): a failed task whose partial text is held back keeps its own reason, not withheld', async () => {
+  const { st, serve } = make();
+  const first = await serve.sendMessage(send(), { generation: st.gen });
+  const id = first.result.task.id;
+  const lt = st.tasks.get(st.localOf(id)); lt.state = 'failed'; lt.reason = 'turn_failed'; lt.result = { text: 'partial' };
+  st.gen++;   // the link was paused (a new generation), the turn stopped
+  const after = await serve.getTask({ id, metadata: { caller: 'bob' } });
+  assert.strictEqual(after.result.status.state, 'TASK_STATE_FAILED');
+  assert.strictEqual(after.result.artifacts, undefined);
+  assert.strictEqual(after.result.metadata.reason, 'turn_failed');
 });
