@@ -95,7 +95,10 @@ function makeSide(label, linkId, { shared } = {}) {
   const deliver = async (arg) => { delivered.push(arg); };
   const msg = createMessenger({
     dataDir, manager, links, rules, tasks, isOn: () => true, deliver,
-    deps: { createServe: (o) => createServe(Object.assign({}, o, { getAgent: (n) => (n === AGENT ? { name: AGENT, displayName: 'Helper' } : null) })) },
+    deps: {
+      createServe: (o) => createServe(Object.assign({}, o, { getAgent: (n) => (n === AGENT ? { name: AGENT, displayName: 'Helper' } : null) })),
+      getAgent: (n) => (typeof n === 'string' && n ? { name: n } : null),   // local caller agents exist in this stand-in
+    },
   });
   const phases = [];
   msg.on('link', (e) => phases.push(e.phase));
