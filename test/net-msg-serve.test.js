@@ -1,0 +1,217 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const rules = require('../lib/net/rules');
+const { createServe } = require('../lib/net/msg/serve');
+const rpc = require('../lib/net/msg/rpc');
+
+const LINK = 'link-one';
+const MID = 'a'.repeat(32);
+
+function make(opts = {}) {
+  const st = {
+    link: { id: LINK, state: 'active', userId: 'u1' },
+    shared: new Set(opts.agents || ['alpha', 'beta']),
+    notShareable: new Set(opts.notShareable || []),
+    level: 'answer',
+    tasks: new Map(), routes: new Map(), canceled: [], started: [], seq: 0,
+  };
+  const shares = {
+    getLink: (id) => (id === LINK ? st.link : null),
+    shareFor: (id, a) => (st.shared.has(a) && st.link.state === 'active' ? { agent: a, level: st.level, id: 'sh1' } : null),
+    sharesOf: () => ({ agents: [...st.shared].map((agent) => ({ agent })) }),
+  };
+  const fakeRules = Object.assign({}, rules, { notShareable: (a) => (st.notShareable.has(a.name) ? 'no' : '') });
+  const tasks = {
+    async start(o) {
+      st.started.push(o);
+      const taskId = 't' + (++st.seq);
+      st.tasks.set(taskId, { state: 'working', caller: o.net.caller });
+      return { taskId, state: 'working' };
+    },
+    get: (id) => st.tasks.get(id) || null,
+    cancel(id) {
+      const t = st.tasks.get(id);
+      if (!t) return { error: 'not_found' };
+      if (t.state === 'completed') return { error: 'wrong_state', state: 'completed' };
+      st.canceled.push(id); t.state = 'canceled'; return t;
+    },
+    followUp: () => ({ ok: true }),
+  };
+  const ctxs = new Set();
+  const journal = { putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null }), getRoute: (id) => st.routes.get(id) || null, putContext: (l, c, x) => ctxs.add(`${l}|${c}|${x}`), hasContext: (l, c, x) => ctxs.has(`${l}|${c}|${x}`) };
+  const getAgent = (name) => ({ name, displayName: name.toUpperCase(), blurb: 'about ' + name, model: 'secret', owner: 'x', folders: ['/x'] });
+  const serve = createServe({ linkId: LINK, kind: 'install', shares, rules: fakeRules, tasks, journal, getAgent, bootId: 'boot1' });
+  return { st, serve };
+}
+const send = (over = {}, md = {}) => ({
+  message: Object.assign({ messageId: MID, role: 'ROLE_USER', parts: [{ text: 'hi' }] }, over),
+  metadata: Object.assign({ agent: 'alpha', caller: 'bob' }, md),
+});
+
+test('agents.list: only shared shareable agents, sorted, card has no other fields', async () => {
+  const { st, serve } = make({ agents: ['zed', 'beta', 'alpha', 'hidden'], notShareable: ['hidden'] });
+  st.shared.add('ghost'); // shared but no longer known... still listed only if getAgent knows it
+  const r = await serve.agentsList({});
+  assert.deepStrictEqual(r.result.agents.map((a) => a.slug), ['alpha', 'beta', 'ghost', 'zed']);
+  assert.deepStrictEqual(Object.keys(r.result.agents[0].card).sort(),
+    ['capabilities', 'defaultInputModes', 'defaultOutputModes', 'description', 'name', 'skills', 'supportedInterfaces', 'version']);
+  assert.strictEqual(r.result.agents[0].card.name, 'ALPHA');
+});
+
+test('agents.list: pages of 16 with an exclusive cursor', async () => {
+  const names = Array.from({ length: 20 }, (_, i) => 'ag' + String(i).padStart(2, '0'));
+  const { serve } = make({ agents: names });
+  const p1 = await serve.agentsList({});
+  assert.strictEqual(p1.result.agents.length, 16);
+  assert.strictEqual(p1.result.next, 'ag15');
+  const p2 = await serve.agentsList({ after: p1.result.next });
+  assert.deepStrictEqual(p2.result.agents.map((a) => a.slug), ['ag16', 'ag17', 'ag18', 'ag19']);
+  assert.strictEqual(p2.result.next, undefined);
+});
+
+test('a link that is not active answers unavailable everywhere', async () => {
+  const { st, serve } = make();
+  const ok = await serve.sendMessage(send(), { generation: 1 });
+  st.link.state = 'paused';
+  for (const r of [
+    await serve.agentsList({}),
+    await serve.sendMessage(send(), { generation: 1 }),
+    await serve.getTask({ id: ok.result.task.id, metadata: { caller: 'bob' } }),
+    await serve.cancelTask({ id: ok.result.task.id, metadata: { caller: 'bob' } }),
+    await serve.interject({ taskId: ok.result.task.id, caller: 'bob', text: 'x' }),
+    await serve.statusSubscribe({ enabled: true }),
+  ]) assert.deepStrictEqual(r, { error: 'unavailable' });
+});
+
+test('SendMessage strict params: extra key, raw part, role AGENT, 4097 bytes, 81-char caller, message.taskId', () => {
+  const { serve } = make();
+  const v = serve.validate.sendMessage;
+  assert.strictEqual(v(send()), '');
+  assert.strictEqual(v(Object.assign(send(), { extra: 1 })), 'invalid_params');
+  assert.strictEqual(v(send({ parts: [{ raw: 'AAAA', mediaType: 'image/png' }] })), 'invalid_params');
+  assert.strictEqual(v(send({ role: 'ROLE_AGENT' })), 'invalid_params');
+  assert.strictEqual(v(send({ parts: [{ text: 'a'.repeat(4097) }] })), 'invalid_params');
+  assert.strictEqual(v(send({ parts: [{ text: 'a'.repeat(4096) }] })), '');
+  assert.strictEqual(v(send({}, { caller: 'c'.repeat(81) })), 'invalid_params');
+  assert.strictEqual(v(send({ taskId: 'abc' })), 'invalid_params');
+  assert.strictEqual(v(send({ parts: [{ text: 'a', data: {} }] })), 'invalid_params');
+  assert.strictEqual(v(send({}, { stray: 1 })), 'invalid_params');
+});
+
+test('SendMessage: text and data parts become one text; context issued; route stored', async () => {
+  const { st, serve } = make();
+  const r = await serve.sendMessage(send({ parts: [{ text: 'a' }, { data: { k: 1 } }] }), { generation: 3 });
+  assert.strictEqual(st.started[0].message, 'a\n\n```json\n{"k":1}\n```');
+  assert.strictEqual(st.started[0].net.level, 'answer');
+  assert.strictEqual(r.result.task.status.state, 'TASK_STATE_WORKING');
+  assert.match(r.result.task.contextId, /^[0-9a-f]{32}$/);
+  assert.strictEqual(st.routes.get(r.result.task.id).direction, 'serving');
+  // the same caller may reuse the context it was issued
+  const again = await serve.sendMessage(send({ messageId: 'b'.repeat(32), contextId: r.result.task.contextId }), { generation: 3 });
+  assert.strictEqual(again.result.task.contextId, r.result.task.contextId);
+});
+
+test('case 49: a contextId this install never issued -> not_found; another caller cannot use it', async () => {
+  const { st, serve } = make();
+  assert.deepStrictEqual(await serve.sendMessage(send({ contextId: 'f'.repeat(32) }), {}), { error: 'not_found' });
+  assert.strictEqual(st.started.length, 0);
+  const r = await serve.sendMessage(send(), {});
+  const other = await serve.sendMessage(send({ messageId: 'c'.repeat(32), contextId: r.result.task.contextId }, { caller: 'eve' }), {});
+  assert.deepStrictEqual(other, { error: 'not_found' });
+});
+
+test('case 48: GetTask by another caller on the same link -> not_found', async () => {
+  const { serve } = make();
+  const r = await serve.sendMessage(send(), {});
+  const id = r.result.task.id;
+  assert.deepStrictEqual(await serve.getTask({ id, metadata: { caller: 'eve' } }), { error: 'not_found' });
+  const mine = await serve.getTask({ id, metadata: { caller: 'bob' } });
+  assert.strictEqual(mine.result.id, id);
+});
+
+test('case 112: CancelTask from another caller -> not_found and the task is not canceled', async () => {
+  const { st, serve } = make();
+  const r = await serve.sendMessage(send(), {});
+  const id = r.result.task.id;
+  assert.deepStrictEqual(await serve.cancelTask({ id, metadata: { caller: 'eve' } }), { error: 'not_found' });
+  assert.deepStrictEqual(st.canceled, []);
+  const mine = await serve.cancelTask({ id, metadata: { caller: 'bob' } });
+  assert.strictEqual(mine.result.status.state, 'TASK_STATE_CANCELED');
+  st.tasks.get(id).state = 'completed';
+  assert.deepStrictEqual(await serve.cancelTask({ id, metadata: { caller: 'bob' } }), { error: 'wrong_state' });
+});
+
+test('case 61 (partial): a narrowed share -> not_found; an unshareable agent -> not_found', async () => {
+  const { st, serve } = make();
+  st.shared.delete('alpha');
+  assert.deepStrictEqual(await serve.sendMessage(send(), {}), { error: 'not_found' });
+  st.shared.add('alpha'); st.notShareable.add('alpha');
+  assert.deepStrictEqual(await serve.sendMessage(send(), {}), { error: 'not_found' });
+  st.notShareable.clear(); st.level = 'work';
+  assert.deepStrictEqual(await serve.sendMessage(send(), {}), { error: 'denied' });
+  assert.strictEqual(st.started.length, 0);
+});
+
+function handlerOf(over = {}) {
+  const m = make();
+  const h = rpc.createHandler(Object.assign({ linkId: LINK, kind: 'install', serve: m.serve }, over));
+  return { h, m };
+}
+const ctx = (caps = ['agents1']) => ({ linkId: LINK, kind: 'install', generation: 1, version: 1, caps });
+
+test('handler: unsupported methods, unknown method, and a missing capability answer unsupported', async () => {
+  const { h } = handlerOf();
+  assert.strictEqual(h.classify('nope'), null);
+  assert.deepStrictEqual(h.classify('SendMessage'), { lane: 1, stored: true, cap: 'agents1' });
+  const r = await h.handleUnstored({ jsonrpc: '2.0', id: 'i1', method: 'x_maestro/models.list', params: {} }, ctx(['models1']));
+  assert.strictEqual(r.error.message, 'unsupported');
+  assert.strictEqual(r.error.code, -32601);
+  const r2 = await h.handleUnstored({ jsonrpc: '2.0', id: 'i2', method: 'x_maestro/agents.list', params: {} }, ctx([]));
+  assert.strictEqual(r2.error.message, 'unsupported');
+  const a = h.admitStored({ jsonrpc: '2.0', id: 'i3', method: 'SendMessage', params: send() }, ctx([]));
+  assert.strictEqual(a.decision, 'refused');
+  assert.strictEqual(a.reply.error.message, 'unsupported');
+});
+
+test('handler: stored admit then dispatch; invalid params refused', async () => {
+  const { h, m } = handlerOf();
+  const bad = h.admitStored({ jsonrpc: '2.0', id: 'i0', method: 'SendMessage', params: send({ role: 'ROLE_AGENT' }) }, ctx());
+  assert.strictEqual(bad.reply.error.message, 'invalid_params');
+  const a = h.admitStored({ jsonrpc: '2.0', id: 'i1', method: 'SendMessage', params: send() }, ctx());
+  assert.strictEqual(a.decision, 'admitted');
+  assert.strictEqual(m.st.started.length, 0);   // admission starts nothing
+  const resp = await h.dispatch(a.intent, ctx());
+  assert.strictEqual(resp.id, 'i1');
+  assert.strictEqual(resp.result.task.status.state, 'TASK_STATE_WORKING');
+});
+
+test('handler: the 7th request in a minute -> busy; the window rolls', async () => {
+  let t = 1000;
+  const { h } = handlerOf({ rate: rpc.createRate({ now: () => t }) });
+  const req = (i) => ({ jsonrpc: '2.0', id: 'r' + i, method: 'x_maestro/agents.list', params: {} });
+  for (let i = 1; i <= 6; i++) assert.ok((await h.handleUnstored(req(i), ctx())).result, 'request ' + i);
+  const seventh = await h.handleUnstored(req(7), ctx());
+  assert.strictEqual(seventh.error.message, 'busy');
+  assert.strictEqual(seventh.error.code, -32003);
+  t += 60001;
+  assert.ok((await h.handleUnstored(req(8), ctx())).result);
+});
+
+test('handler: a throw inside serve -> internal_error; hooks forward', async () => {
+  const seen = [];
+  const serve = { validate: { agentsList: () => '' }, agentsList: async () => { throw new Error('boom peer text'); }, onReady: () => seen.push('ready') };
+  const h = rpc.createHandler({ linkId: LINK, kind: 'install', serve, call: { onReady: () => seen.push('call'), onNotification: (r) => seen.push(r.method) } });
+  const r = await h.handleUnstored({ id: 1, method: 'x_maestro/agents.list', params: {} }, ctx());
+  assert.deepStrictEqual(r, { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'internal_error' } });
+  h.onReady(ctx()); h.onNotification({ method: 'x_maestro/status.patch' }, ctx());
+  assert.deepStrictEqual(seen, ['ready', 'call', 'x_maestro/status.patch']);
+});
+
+test('rpc: error codes and every spec method has a table entry', () => {
+  assert.strictEqual(rpc.ERRORS.result_too_large, -32011);
+  assert.strictEqual(rpc.ERRORS.lease_invalid, -32010);
+  assert.deepStrictEqual(rpc.errorResponse(5, 'denied'), { jsonrpc: '2.0', id: 5, error: { code: -32002, message: 'denied' } });
+  assert.strictEqual(Object.keys(rpc.METHODS).length, 19, 'the 17 methods of the spec plus the two notifications this side receives (tasks.update, status.patch)');
+  assert.strictEqual(rpc.METHODS['x_maestro/files.abort'].serve, null);
+});

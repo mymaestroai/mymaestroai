@@ -1,0 +1,390 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { EventEmitter } = require('events');
+
+const { createJournal } = require('../lib/net/msg/journal');
+const { createCall } = require('../lib/net/msg/call');
+const { createMessenger } = require('../lib/net/msg/index');
+
+const LINK = 'link-1';
+const TID = 'a'.repeat(32);
+const CTX = 'b'.repeat(32);
+
+function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'net-msg-call-')); }
+
+function task(state, extra) {
+  return Object.assign({ id: TID, contextId: CTX, status: { state: 'TASK_STATE_' + state } }, extra || {});
+}
+
+function fakeSession(handlers) {
+  const calls = [];
+  return {
+    calls, phase: 'ready', generation: 3,
+    async request(method, params, opts) {
+      calls.push({ method, params, opts });
+      const h = handlers[method];
+      if (!h) throw Object.assign(new Error('unsupported'), { code: 'unsupported' });
+      return typeof h === 'function' ? h(params, opts) : h;
+    },
+    close(reason) { this.closed = reason; this.phase = 'closed'; },
+    status() { return { phase: this.phase }; },
+    start() { this.started = true; },
+  };
+}
+
+function setup(dir, handlers, extra) {
+  const journal = createJournal({ dataDir: dir });
+  const delivered = [];
+  const updates = [];
+  const mk = () => createCall(Object.assign({
+    linkId: LINK, journal, bootId: 'boot1', getLinkName: () => 'Peer',
+    deliver: async (d) => { delivered.push(d); },
+    onUpdate: (u) => updates.push(u),
+  }, extra || {}));
+  const call = mk();
+  const session = fakeSession(handlers || {});
+  call.attach(session);
+  return { journal, call, session, delivered, updates, mk };
+}
+
+function statusNote(revision, state, taskId) {
+  return {
+    method: 'x_maestro/tasks.update',
+    params: { requestId: 'r', revision, event: { statusUpdate: { taskId: taskId || TID, contextId: CTX, status: { state: 'TASK_STATE_' + state } } } },
+  };
+}
+
+test('send stores a calling route and returns the state', async () => {
+  const dir = tmp();
+  const { journal, call, session } = setup(dir, { SendMessage: () => ({ task: task('WORKING') }) });
+  call.onReady({ generation: 7 });
+  const r = await call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } });
+  assert.strictEqual(r.taskId, TID);
+  assert.strictEqual(r.state, 'working');
+  assert.match(r.requestId, /^[0-9a-f]{32}$/);
+  const sent = session.calls.find((c) => c.method === 'SendMessage');
+  assert.deepStrictEqual({ lane: sent.opts.lane, stored: sent.opts.stored }, { lane: 1, stored: true });
+  assert.match(sent.opts.id, /^[0-9a-f]{32}$/, 'the request id is chosen and recorded before sending');
+  assert.strictEqual(sent.params.message.role, 'ROLE_USER');
+  assert.deepStrictEqual(sent.params.metadata, { agent: 'bob', caller: 'alice' });
+  const route = journal.getRoute(TID);
+  assert.strictEqual(route.direction, 'calling');
+  assert.strictEqual(route.generation, 7);
+  assert.strictEqual(route.request_id, r.requestId);
+  assert.deepStrictEqual(route.destination, { agent: 'alice' });
+  assert.strictEqual(route.delivery, 'pending');
+});
+
+test('send validates locally', async () => {
+  const { call } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING') }) });
+  await assert.rejects(call.send({ slug: 'bob', text: '', caller: 'a' }), { code: 'invalid_params' });
+  await assert.rejects(call.send({ slug: 'bob', text: 'x'.repeat(4097), caller: 'a' }), { code: 'invalid_params' });
+  await assert.rejects(call.send({ slug: 'bob', text: 'x', caller: '' }), { code: 'invalid_params' });
+  await assert.rejects(call.send({ slug: 'b o b', text: 'x', caller: 'a' }), { code: 'invalid_params' });
+});
+
+test('a bad task from the peer is rejected', async () => {
+  const { call } = setup(tmp(), { SendMessage: () => ({ task: { id: 'zz', contextId: CTX, status: { state: 'TASK_STATE_WORKING' } } }) });
+  await assert.rejects(call.send({ slug: 'bob', text: 'x', caller: 'a' }));
+});
+
+test('terminal statusUpdate fetches the task, delivers once; duplicates, lower revisions and late deltas are ignored', async () => {
+  const dir = tmp();
+  const t = task('COMPLETED', { artifacts: [{ artifactId: 'x', parts: [{ text: 'hello' }, { text: 'world' }] }] });
+  const { journal, call, session, delivered, updates } = setup(dir, {
+    SendMessage: () => ({ task: task('WORKING') }),
+    GetTask: () => t,
+  });
+  await call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } });
+
+  // delta before terminal
+  await call.onNotification({ method: 'x_maestro/tasks.update', params: { requestId: 'r', revision: 2, event: { artifactUpdate: { taskId: TID, contextId: CTX, artifact: { artifactId: 'x', parts: [{ text: 'par' }] }, append: false, lastChunk: false } } } });
+  assert.deepStrictEqual(updates[0].delta, 'par');
+  assert.strictEqual(updates[0].state, null);
+
+  await call.onNotification(statusNote(3, 'COMPLETED'));
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.text, 'hello\nworld');
+  assert.strictEqual(delivered[0].result.state, 'completed');
+  assert.strictEqual(delivered[0].result.slug, 'bob');
+  assert.strictEqual(delivered[0].result.untrusted, true);
+  assert.strictEqual(delivered[0].result.linkName, 'Peer');
+  assert.deepStrictEqual(delivered[0].destination, { agent: 'alice' });
+  assert.strictEqual(journal.getRoute(TID).delivery, 'delivered');
+
+  // same update twice, an older one claiming working, and a late delta
+  const fetchesBefore = session.calls.filter((c) => c.method === 'GetTask').length;
+  await call.onNotification(statusNote(3, 'COMPLETED'));
+  await call.onNotification(statusNote(2, 'WORKING'));
+  await call.onNotification({ method: 'x_maestro/tasks.update', params: { requestId: 'r', revision: 9, event: { artifactUpdate: { taskId: TID, contextId: CTX, artifact: { artifactId: 'x', parts: [{ text: 'late' }] }, append: true, lastChunk: true } } } });
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(session.calls.filter((c) => c.method === 'GetTask').length, fetchesBefore);
+  assert.strictEqual(updates.length, 2); // delta + working... none after delivery
+});
+
+test('lower or equal revision does not roll state back and does not bump', async () => {
+  const dir = tmp();
+  const { journal, call, delivered } = setup(dir, {
+    SendMessage: () => ({ task: task('WORKING') }),
+    GetTask: () => task('COMPLETED'),
+  });
+  await call.send({ slug: 'bob', text: 'hi', caller: 'alice' });
+  await call.onNotification(statusNote(5, 'WORKING'));
+  const rev = journal.getRoute(TID).revision;
+  assert.strictEqual(rev, 5);
+  await call.onNotification(statusNote(4, 'COMPLETED'));
+  await call.onNotification(statusNote(5, 'COMPLETED'));
+  assert.strictEqual(journal.getRoute(TID).revision, 5);
+  assert.strictEqual(delivered.length, 0);
+  await call.onNotification(statusNote(6, 'COMPLETED'));
+  assert.strictEqual(delivered.length, 1);
+});
+
+test('updates for unknown tasks, or routes of another link or direction, are ignored', async () => {
+  const dir = tmp();
+  const { journal, call, delivered } = setup(dir, { GetTask: () => task('COMPLETED') });
+  journal.putRoute({ taskId: TID, linkId: 'other', direction: 'calling', generation: 1, requestId: 'r', caller: 'a', bootId: 'b', destination: null });
+  await call.onNotification(statusNote(5, 'COMPLETED'));
+  await call.onNotification(statusNote(5, 'COMPLETED', 'c'.repeat(32)));
+  journal.putRoute({ taskId: 'd'.repeat(32), linkId: LINK, direction: 'serving', generation: 1, requestId: 'r', caller: 'a', bootId: 'b', destination: null });
+  await call.onNotification(statusNote(5, 'COMPLETED', 'd'.repeat(32)));
+  assert.strictEqual(delivered.length, 0);
+});
+
+test('an already terminal send reply is delivered at once', async () => {
+  const dir = tmp();
+  const { call, delivered, journal } = setup(dir, {
+    SendMessage: () => ({ task: task('REJECTED', { metadata: { reason: 'busy' } }) }),
+  });
+  const r = await call.send({ slug: 'bob', text: 'hi', caller: 'alice' });
+  assert.strictEqual(r.state, 'rejected');
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.reason, 'busy');
+  assert.strictEqual(journal.getRoute(TID).delivery, 'delivered');
+});
+
+test('recover after a restart delivers a pending terminal task once (case 59)', async () => {
+  const dir = tmp();
+  const a = setup(dir, { SendMessage: () => ({ task: task('WORKING') }) });
+  await a.call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } });
+  a.journal.close();
+
+  // restart: new journal and call on the same dir
+  const journal = createJournal({ dataDir: dir });
+  const delivered = [];
+  const call = createCall({ linkId: LINK, journal, bootId: 'boot2', getLinkName: () => 'Peer', deliver: async (d) => { delivered.push(d); } });
+  assert.strictEqual(journal.routesFor(LINK, 'calling')[0].delivery, 'pending');
+  // no session yet: nothing happens
+  await call.recover();
+  assert.strictEqual(delivered.length, 0);
+  const session = fakeSession({ GetTask: () => task('FAILED', { metadata: { reason: 'callee_restarted' } }) });
+  call.attach(session);
+  await call.recover();
+  await call.recover();
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.state, 'failed');
+  assert.strictEqual(delivered[0].result.reason, 'callee_restarted');
+  assert.deepStrictEqual(delivered[0].destination, { agent: 'alice' });
+});
+
+test('a failing deliver leaves the route pending for a later retry', async () => {
+  const dir = tmp();
+  let boom = true;
+  const { call, journal, session } = setup(dir, { SendMessage: () => ({ task: task('WORKING') }), GetTask: () => task('COMPLETED') }, {
+    deliver: async () => { if (boom) throw new Error('no'); },
+  });
+  await call.send({ slug: 'bob', text: 'hi', caller: 'alice' });
+  await call.onNotification(statusNote(2, 'COMPLETED'));
+  assert.strictEqual(journal.getRoute(TID).delivery, 'pending');
+  boom = false;
+  await call.recover();
+  assert.strictEqual(journal.getRoute(TID).delivery, 'delivered');
+  assert.ok(session.calls.length >= 3);
+});
+
+test('onReset delivers failed/resync for pending routes', async () => {
+  const dir = tmp();
+  const { call, journal, delivered } = setup(dir, { SendMessage: () => ({ task: task('WORKING') }) });
+  await call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } });
+  await call.onReset({ generation: 2 });
+  await call.onReset({ generation: 2 });
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.state, 'failed');
+  assert.strictEqual(delivered[0].result.reason, 'resync');
+  assert.strictEqual(journal.getRoute(TID).delivery, 'delivered');
+});
+
+test('no session -> unavailable', async () => {
+  const dir = tmp();
+  const journal = createJournal({ dataDir: dir });
+  const call = createCall({ linkId: LINK, journal, bootId: 'b', deliver: async () => {} });
+  await assert.rejects(call.send({ slug: 'bob', text: 'x', caller: 'a' }), { code: 'unavailable' });
+  await assert.rejects(call.listRemote(), { code: 'unavailable' });
+  await assert.rejects(call.getRemote(TID, 'a'), { code: 'unavailable' });
+  await assert.rejects(call.cancelRemote(TID, 'a'), { code: 'unavailable' });
+  await assert.rejects(call.followUpRemote(TID, 'a', 'x'), { code: 'unavailable' });
+  const s = fakeSession({});
+  call.attach(s);
+  s.phase = 'reconciling';
+  await assert.rejects(call.getRemote(TID, 'a'), { code: 'unavailable' });
+});
+
+test('listRemote pages and reduces cards; get/cancel/followUp use the right lanes', async () => {
+  const dir = tmp();
+  const long = 'z'.repeat(1000);
+  let n = 0;
+  const { call, session } = setup(dir, {
+    'x_maestro/agents.list': (p) => {
+      n++;
+      if (n === 1) return { agents: [{ slug: 'a', card: { name: long, description: long, skills: [{ id: 'x' }], version: '9' } }], next: 'a' };
+      return { agents: [{ slug: 'b', card: { name: 'B', description: 'd' } }, { slug: 'bad slug', card: {} }] };
+    },
+    GetTask: () => task('WORKING'),
+    CancelTask: () => task('CANCELED'),
+    'x_maestro/tasks.interject': () => ({ accepted: true }),
+  });
+  const list = await call.listRemote();
+  assert.deepStrictEqual(list.map((x) => x.slug), ['a', 'b']);
+  assert.deepStrictEqual(Object.keys(list[0].card).sort(), ['description', 'name']);
+  assert.strictEqual(list[0].card.name.length, 80);
+  assert.strictEqual(list[0].card.description.length, 400);
+  assert.deepStrictEqual(session.calls[1].params, { after: 'a' });
+
+  const g = await call.getRemote(TID, 'alice');
+  assert.strictEqual(g.status.state, 'TASK_STATE_WORKING');
+  assert.deepStrictEqual(session.calls.at(-1).opts, { lane: 1, stored: false });
+  await call.cancelRemote(TID, 'alice');
+  assert.deepStrictEqual(session.calls.at(-1).opts, { lane: 0, stored: true });
+  assert.deepStrictEqual(session.calls.at(-1).params, { id: TID, metadata: { caller: 'alice' } });
+  assert.deepStrictEqual(await call.followUpRemote(TID, 'alice', 'more'), { accepted: true });
+  assert.deepStrictEqual(session.calls.at(-1).params, { taskId: TID, caller: 'alice', text: 'more' });
+});
+
+// ---- messenger ----
+
+function fakeConn(linkId) {
+  const c = new EventEmitter();
+  c.linkId = linkId; c.role = 'dialer';
+  c.close = (r) => { c.closed = r; };
+  return c;
+}
+
+function messengerSetup(on, linkState) {
+  const dir = tmp();
+  const manager = new EventEmitter();
+  const links = {
+    link: { id: LINK, state: linkState || 'active', kind: 'install', name: 'Peer', role: 'dialer' },
+    getLink(id) { return id === LINK ? this.link : null; },
+    saveLink(l) { this.link = l; },
+  };
+  const sessions = [];
+  const deps = {
+    createSession: (o) => { const s = fakeSession({}); s.opts = o; sessions.push(s); return s; },
+    createHandler: (o) => ({ made: o }),
+    createServe: (o) => ({ made: o }),
+  };
+  const msg = createMessenger({ dataDir: dir, manager, links, rules: {}, tasks: {}, isOn: () => on, deps });
+  return { dir, manager, links, sessions, msg };
+}
+
+test('createMessenger with isOn false creates no journal file and no listener', () => {
+  const { dir, manager, msg } = messengerSetup(false);
+  msg.start();
+  assert.strictEqual(manager.listenerCount('connection'), 0);
+  assert.strictEqual(fs.existsSync(path.join(dir, 'net')), false);
+  msg.stop();
+});
+
+test('a connection for a non-active link is closed', () => {
+  const { manager, msg, sessions } = messengerSetup(true, 'paused');
+  msg.start();
+  const conn = fakeConn(LINK);
+  manager.emit('connection', conn);
+  assert.strictEqual(conn.closed, 'inactive');
+  const unknown = fakeConn('nope');
+  manager.emit('connection', unknown);
+  assert.strictEqual(unknown.closed, 'inactive');
+  assert.strictEqual(sessions.length, 0);
+  msg.stop();
+});
+
+test('active connection starts a session; a newer one replaces it; onLinkChanged(paused) closes it', () => {
+  const { manager, msg, sessions, links } = messengerSetup(true);
+  msg.start();
+  msg.activate({ linkId: LINK, kind: 'install', role: 'dialer' });
+  const events = [];
+  msg.on('link', (e) => events.push(e));
+  manager.emit('connection', fakeConn(LINK));
+  assert.strictEqual(sessions.length, 1);
+  assert.strictEqual(sessions[0].started, true);
+  assert.strictEqual(sessions[0].opts.linkId, LINK);
+  assert.strictEqual(sessions[0].opts.role, 'dialer');
+  assert.strictEqual(msg.status(LINK).phase, 'ready');
+  assert.strictEqual(msg.status(LINK).resets.lastHour, 0);
+
+  sessions[0].opts.onPhase('ready', 'x');
+  assert.strictEqual(events[0].phase, 'ready');
+
+  manager.emit('connection', fakeConn(LINK));
+  assert.strictEqual(sessions[0].closed, 'replaced');
+  assert.strictEqual(sessions.length, 2);
+
+  sessions[1].opts.onFlagged('why');
+  assert.strictEqual(links.link.state, 'flagged');
+  links.link = Object.assign({}, links.link, { state: 'paused' });
+  msg.onLinkChanged(LINK);
+  assert.strictEqual(sessions[1].closed, 'link_state');
+  assert.deepStrictEqual(msg.status(LINK), { phase: 'closed' });
+  assert.strictEqual(msg.status('unknown').phase, 'closed');
+  msg.stop();
+});
+
+test('caller-side methods delegate and remote-update is emitted', async () => {
+  const { manager, msg, sessions } = messengerSetup(true);
+  msg.start();
+  manager.emit('connection', fakeConn(LINK));
+  sessions[0].request = async (method) => (method === 'SendMessage' ? { task: task('WORKING') } : task('WORKING'));
+  const r = await msg.send({ linkId: LINK, slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } });
+  assert.strictEqual(r.state, 'working');
+  const g = await msg.getRemote(LINK, TID, 'alice');
+  assert.strictEqual(g.id, TID);
+  await assert.rejects(msg.getRemote('nolink', TID, 'alice'), { code: 'unavailable' });
+  msg.stop();
+});
+
+test('a SendMessage reply that comes after the session ended (reconnect, restart) still stores the route and delivers once; a refusal leaves no record', async () => {
+  const dir = tmp();
+  let sawId = null;
+  const { journal, call, delivered } = setup(dir, { SendMessage: (p, o) => { sawId = o.id; throw Object.assign(new Error('outcome_unknown'), { code: 'outcome_unknown' }); } });
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } }), (e) => e.code === 'outcome_unknown');
+  assert.ok(journal.getCall(sawId), 'the call is kept until its reply comes');
+  // the reply arrives on a later session as a stored response
+  const task = { id: TID, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' }, artifacts: [{ artifactId: TID, parts: [{ text: 'late answer' }] }] };
+  await call.onLateResponse({ jsonrpc: '2.0', id: sawId, result: { task } });
+  await call.onLateResponse({ jsonrpc: '2.0', id: sawId, result: { task } });   // a duplicate of the same reply
+  assert.strictEqual(journal.getCall(sawId), null);
+  assert.ok(journal.getRoute(TID), 'the route exists');
+  assert.strictEqual(delivered.length, 1, 'delivered exactly once');
+  assert.strictEqual(delivered[0].result.text, 'late answer');
+  assert.strictEqual(delivered[0].result.untrusted, true);
+  // a refusal (busy) is settled at once: no call record remains
+  const b = setup(tmp(), { SendMessage: () => { throw Object.assign(new Error('busy'), { code: 'busy' }); } });
+  await assert.rejects(b.call.send({ slug: 'bob', text: 'hi', caller: 'alice' }), (e) => e.code === 'busy');
+  assert.deepStrictEqual(b.journal.callsFor(LINK), []);
+});
+
+test('a reset settles a pending call as failed/resync, once, with no resubmission', async () => {
+  const { journal, call, delivered, session } = setup(tmp(), { SendMessage: () => { throw Object.assign(new Error('outcome_unknown'), { code: 'outcome_unknown' }); } });
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } }));
+  const before = session.calls.length;
+  await call.onReset({ generation: 1 });
+  assert.deepStrictEqual(journal.callsFor(LINK), []);
+  assert.strictEqual(delivered.length, 1);
+  assert.deepStrictEqual([delivered[0].result.state, delivered[0].result.reason], ['failed', 'resync']);
+  assert.strictEqual(session.calls.length, before, 'nothing was sent again');
+});

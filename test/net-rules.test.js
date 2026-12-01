@@ -518,7 +518,7 @@ test('R2 functional: a marker in a net conversation never reaches a session note
   modelCalls.length = 0;
   script = [say(`Noted: ${MARK}. This answer is long enough to be worth a session note if it were the owner's.`)];
   await runNet('kim', `Please keep ${MARK} in mind`, NET({ contextId: 'r2f' }));
-  assert.ok(fs.readdirSync(rules.storeDir(ISO.data)).some(f => fs.readFileSync(path.join(rules.storeDir(ISO.data), f), 'utf8').includes(MARK)), 'the marker is in the net store');
+  { const d = rules.linkStoreDir('lnk1', ISO.data); assert.ok(fs.readdirSync(d).some(f => fs.readFileSync(path.join(d, f), 'utf8').includes(MARK)), 'the marker is in the net store, in the link\'s own folder'); }
   // a finished day's notes for the agent, so its next own turn distils them
   memoryDb.getDb().prepare('INSERT INTO session_notes (agent, date, time, category, content) VALUES (?, ?, ?, ?, ?)').run('kim', '2026-01-02', '10:00 EST', 'Chat', 'an earlier day of work '.repeat(20));
   modelCalls.length = 0;
@@ -569,4 +569,31 @@ test('R21: a viewer who is not an admin gets no text of a net turn (events live 
   await new Promise(r => setTimeout(r, 30));
   assert.strictEqual(sent.length, 1, 'only the ordinary turn pushed');
   assert.ok(!JSON.stringify(sent).includes('SECRET'));
+});
+
+test('R23: conversations live in one folder per link; the removal step "conversations" deletes that folder and the message layer\'s rows of that link only', async () => {
+  const removal = L('net/removal');
+  assert.ok(removal.stepNames().includes('conversations'), 'registered under the fixed name');
+  shares({ 'lnk1|kim': { level: 'answer', knowledge: 'persona' }, 'lnk2|kim': { level: 'answer', knowledge: 'persona' } });
+  script = [say('one'), say('two')];
+  await runNet('kim', 'hello', NET({ contextId: 'rm1' }));
+  await runNet('kim', 'hello', NET({ linkId: 'lnk2', contextId: 'rm2' }));
+  const d1 = rules.linkStoreDir('lnk1', ISO.data), d2 = rules.linkStoreDir('lnk2', ISO.data);
+  assert.ok(fs.readdirSync(d1).length >= 1 && fs.readdirSync(d2).length >= 1);
+  assert.strictEqual(path.dirname(d1), rules.storeDir(ISO.data));
+  const { createJournal } = L('net/msg/journal');
+  const j = createJournal({ dataDir: ISO.data });
+  j.activate('lnk1'); j.activate('lnk2');
+  j.putRoute({ taskId: 'a'.repeat(32), linkId: 'lnk1', direction: 'serving', generation: 1, requestId: 'b'.repeat(32), caller: 'x', bootId: 'c', destination: null });
+  j.close();
+  await removal.runSteps('lnk1', { id: 'lnk1', state: 'removed' }, ['conversations']);
+  assert.ok(!fs.existsSync(d1), 'the link\'s conversations are gone');
+  assert.ok(fs.existsSync(d2) && fs.readdirSync(d2).length >= 1, 'another link\'s are untouched');
+  const j2 = createJournal({ dataDir: ISO.data });
+  assert.strictEqual(j2.get('lnk1'), null); assert.strictEqual(j2.getRoute('a'.repeat(32)), null);
+  assert.ok(j2.get('lnk2'), 'another link\'s journal row stays');
+  j2.close();
+  assert.throws(() => rules.linkStoreDir('../x', ISO.data)); assert.throws(() => rules.linkStoreDir('a..b', ISO.data));
+  await removal.runSteps('lnk1', { id: 'lnk1', state: 'removed' }, ['conversations']);   // idempotent
+  shares({});
 });
