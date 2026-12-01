@@ -30,6 +30,10 @@ class El {
     };
   }
   get id() { return this.attrs.id || ''; }
+  // added for the refresh tests: the real DOM's contains, closest and isConnected (a node is connected when its root is the document)
+  contains(x) { if (x === this) return true; for (const c of this.walk()) if (c === x) return true; return false; }
+  closest(sel) { for (let n = this; n; n = n.parentNode) if (matchOne(n, sel)) return n; return null; }
+  get isConnected() { for (let n = this; n; n = n.parentNode) if (n === this.ownerDocument.documentElement || n === this.ownerDocument) return true; return false; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
@@ -438,7 +442,7 @@ test('add: They do not match cancels and says so; Cancel posts cancel and goes b
   await press(t2.host, 'Cancel');
   assert.ok(t2.calls.some((c) => c.method === 'POST' && c.url === '/api/net/pair/cancel'));
   assert.ok(t2.host.textContent.includes('No links yet.'));
-  assert.strictEqual(t2.timers.pending().length, 0);
+  assert.deepStrictEqual(t2.timers.pending().map((x) => x.ms), [N.REFRESH_MS], 'the pairing poll is gone; only the open list re-reads');
 });
 
 test('add: failed and cancelled show the server sentence or "The pairing ended." with Start again; paused says when', async () => {
@@ -688,10 +692,10 @@ test('link view: resuming a link stopped for safety asks for the account check a
   assert.strictEqual(all(t.host, 'input')[0].value, 'pw-2');
 });
 
-test('remove: when some clean-up failed, the list says it is tried again at the next start', async () => {
+test('remove: when some clean-up is kept (the server says cleanupPending), the list says it is tried again at the next start, with no card for the removed link', async () => {
   let removed = false;
   const t = setup({
-    'GET /api/net/links': () => ({ status: 200, body: { ok: true, links: [link({ state: removed ? 'removed' : 'active' })] } }),
+    'GET /api/net/links': () => ({ status: 200, body: removed ? { ok: true, links: [], cleanupPending: true } : { ok: true, links: [link()], cleanupPending: false } }),
     'GET /api/net/links/ln-1': detail(),
     'POST /api/net/links/ln-1/remove': () => { removed = true; return { status: 200, body: { ok: true, removed: true, failed: 2 } }; },
   });
@@ -700,7 +704,8 @@ test('remove: when some clean-up failed, the list says it is tried again at the 
   await press(t.host, 'Remove');
   await press(t.host, 'Remove this link'); await flush();
   assert.ok(t.host.textContent.includes(N.REMOVED_RETRY));
-  assert.ok(t.host.textContent.includes('Removed'));
+  assert.strictEqual(all(t.host, '.nl-row').length, 0);
+  assert.ok(!t.host.textContent.includes('Removed'));
 });
 
 // ---- S2 part 2: recent sharing changes on a link's screen, Undo, and the notice link ---------------------------------------
@@ -1050,4 +1055,152 @@ test('link view: an ended-by-peer link says at once what happened, with only Rem
   assert.ok(btnByText(t.host, 'Keep it') && btnByText(t.host, 'Remove this link'));
   assert.strictEqual(all(t.host, '.nl-remove-text')[0].textContent, N.REMOVE_ENDED_TEXT);
   assert.ok(!N.REMOVE_ENDED_TEXT.includes('at once'));
+});
+
+// ---- S4: an open list or link screen re-reads itself every REFRESH_MS ------------------------------------------------------
+const counts = (n) => ({ counts: { day: { total: n, completed: n, failed: 0, refused: 0 }, week: { total: n, completed: n, failed: 0, refused: 0 } } });
+const linkGets = (t) => t.calls.filter((c) => c.method === 'GET' && c.url === '/api/net/links/ln-1').length;
+
+test('refresh: the list shows a changed state without reopening, and re-arms its timer at REFRESH_MS', async () => {
+  let l = link({ connected: false });
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links: [l] } }) });
+  await t.mount(); await flush();
+  assert.ok(!all(t.host, '.nl-row')[0].textContent.includes('Connected'));
+  assert.strictEqual(t.timers.pending()[0].ms, N.REFRESH_MS);
+  l = link({ connected: true, connectedSince: NOW - 60000 });
+  await t.timers.tick();
+  assert.ok(all(t.host, '.nl-row')[0].textContent.includes('Connected'), all(t.host, '.nl-row')[0].textContent);
+  assert.strictEqual(t.timers.pending().length, 1);
+  assert.strictEqual(t.timers.pending()[0].ms, N.REFRESH_MS);
+});
+
+test('refresh: a link screen shows changed counts without reopening; unchanged data does not redraw', async () => {
+  let n = 0;
+  const t = setup(linkRoutes([], { 'GET /api/net/links/ln-1': () => detail({}, counts(n)) }));
+  await openLink(t);
+  assert.ok(t.host.textContent.includes('In the last day: 0 requests, 0 failed, 0 refused'));
+  const title = all(t.host, 'h5')[0];
+  await t.timers.tick();
+  assert.strictEqual(all(t.host, 'h5')[0], title, 'same data: the same node, no redraw');
+  assert.strictEqual(t.timers.pending()[0].ms, N.REFRESH_MS);
+  n = 3;
+  await t.timers.tick();
+  assert.ok(t.host.textContent.includes('In the last day: 3 requests, 0 failed, 0 refused'), t.host.textContent);
+  assert.notStrictEqual(all(t.host, 'h5')[0], title);
+});
+
+test('refresh: no fetch and no redraw while the remove confirm box is open', async () => {
+  let n = 0;
+  const t = setup(linkRoutes([], { 'GET /api/net/links/ln-1': () => detail({}, counts(n)) }));
+  await openLink(t);
+  await press(t.host, 'Remove');
+  const box = all(t.host, '.nl-confirm')[0];
+  assert.strictEqual(box.hidden, false);
+  n = 5;
+  const before = linkGets(t);
+  await t.timers.tick();
+  assert.strictEqual(linkGets(t), before, 'no GET while the box is open');
+  assert.strictEqual(all(t.host, '.nl-confirm')[0], box);
+  assert.strictEqual(box.hidden, false);
+  assert.ok(t.host.textContent.includes('In the last day: 0 requests'));
+  assert.strictEqual(t.timers.pending().length, 1, 'it keeps waiting');
+});
+
+test('refresh: no redraw while the resume check of a flagged link is open or has typed text', async () => {
+  let n = 0;
+  const t = setup(linkRoutes([], { 'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'flagged' })] } }, 'GET /api/net/links/ln-1': () => detail({ state: 'flagged' }, counts(n)) }));
+  await openLink(t);
+  await press(t.host, 'Resume…');
+  const input = all(t.host, 'input')[0];
+  input.value = 'typed-pw';
+  n = 7;
+  const before = linkGets(t);
+  await t.timers.tick();
+  assert.strictEqual(linkGets(t), before);
+  assert.strictEqual(all(t.host, 'input')[0], input, 'same node');
+  assert.strictEqual(input.value, 'typed-pw');
+  assert.ok(!t.host.textContent.includes('In the last day: 7 requests'));
+});
+
+test('refresh: the focused button and the scroll position of an ancestor are kept across a redraw', async () => {
+  let n = 0;
+  const t = setup(linkRoutes([], { 'GET /api/net/links/ln-1': () => detail({}, counts(n)) }));
+  const wrap = t.doc.createElement('div'); t.doc.body.appendChild(wrap); wrap.appendChild(t.host);
+  wrap.scrollTop = 120;
+  await openLink(t);
+  const oldBack = btnByText(t.host, 'Back to links');
+  oldBack.focus();
+  n = 4;
+  await t.timers.tick();
+  const back = btnByText(t.host, 'Back to links');
+  assert.ok(t.host.textContent.includes('In the last day: 4 requests'), 'it did redraw');
+  assert.notStrictEqual(back, oldBack);
+  assert.strictEqual(t.doc.activeElement, back);
+  assert.strictEqual(t.doc.activeElement.tagName, 'BUTTON');
+  assert.ok(t.host.contains(t.doc.activeElement), 'the new tree');
+  assert.strictEqual(wrap.scrollTop, 120);
+});
+
+test('refresh: a state explanation the owner opened on the list stays open across a redraw', async () => {
+  let l = link({ connected: false });
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links: [l] } }) });
+  await t.mount(); await flush();
+  await all(t.host, '.nl-state')[0].click();
+  assert.strictEqual(all(t.host, '.nl-expl')[0].hidden, false);
+  l = link({ connected: true, connectedSince: NOW - 60000 });
+  await t.timers.tick();
+  assert.ok(all(t.host, '.nl-row')[0].textContent.includes('Connected'), 'redrawn');
+  assert.strictEqual(all(t.host, '.nl-expl')[0].hidden, false);
+  assert.strictEqual(all(t.host, '.nl-state')[0].getAttribute('aria-expanded'), 'true');
+});
+
+test('refresh: the timer stops when the screen is gone (host no longer connected)', async () => {
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } } });
+  await t.mount(); await flush();
+  assert.strictEqual(t.host.isConnected, true);
+  assert.strictEqual(t.timers.pending().length, 1);
+  t.doc.body.removeChild(t.host);
+  assert.strictEqual(t.host.isConnected, false);
+  const before = t.calls.length;
+  await t.timers.tick();
+  assert.strictEqual(t.calls.length, before, 'no GET');
+  assert.strictEqual(t.timers.pending().length, 0, 'no timer left');
+});
+
+test('refresh: removed links: the list says the clean-up is kept once, at the top, with no row for a link the answer leaves out; a link screen answering 404 goes back to the list', async () => {
+  let body = { ok: true, links: [link({ id: 'a', name: 'Alpha' }), link({ id: 'b', name: 'Beta' })] };
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body }) });
+  await t.mount(); await flush();
+  assert.strictEqual(all(t.host, '.nl-row').length, 2);
+  body = { ok: true, links: [link({ id: 'a', name: 'Alpha' })], cleanupPending: true };
+  await t.timers.tick();
+  assert.strictEqual(all(t.host, '.nl-row').length, 1);
+  assert.ok(!t.host.textContent.includes('Beta'));
+  assert.strictEqual(all(t.host, '.nl-cleanup').length, 1);
+  assert.strictEqual(all(t.host, '.nl-cleanup')[0].textContent, N.REMOVED_RETRY);
+  assert.ok(t.host.textContent.startsWith(N.REMOVED_RETRY), 'at the top');
+  assert.strictEqual(t.host.textContent.split(N.REMOVED_RETRY).length - 1, 1, 'once');
+  let gone = false;
+  const t3 = setup(linkRoutes([], { 'GET /api/net/links/ln-1': () => (gone ? { status: 404, body: { error: 'not_found' } } : detail()) }));
+  await openLink(t3);
+  assert.ok(t3.host.textContent.includes('Recent requests'));
+  gone = true;
+  await t3.timers.tick(); await flush();
+  assert.ok(!t3.host.textContent.includes('Recent requests'), 'the link screen is gone');
+  assert.ok(all(t3.host, '.nl-row').length === 1 && btnByText(t3.host, 'Add a link'), 'back on the list without a click');
+});
+
+test('ended-by-peer: the sentence names the peer only when it is a real, different name', async () => {
+  for (const peerName of ['Test Maestro', '', 'Another Maestro']) {
+    const lk = { name: 'Test Maestro', peerName };
+    assert.ok(N.stateExplain('ended-by-peer', false, N.endedPeer(lk)).startsWith('The other side removed this link'), 'peerName ' + JSON.stringify(peerName));
+  }
+  assert.ok(N.stateExplain('ended-by-peer', false, N.endedPeer({ name: 'Office link', peerName: 'Studio Maestro' })).startsWith('Studio Maestro removed this link'));
+  const same = { state: 'ended-by-peer', connected: false, name: 'Test Maestro', peerName: 'Test Maestro' };
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link(same)] } },
+    'GET /api/net/links/ln-1': detail(same),
+  });
+  await openLink(t);
+  assert.strictEqual(all(t.host, '.nl-expl')[0].textContent, 'The other side removed this link on their Maestro, so nothing can pass over it any more. Your share and the link\'s records are still here until you remove it.');
 });

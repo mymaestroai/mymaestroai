@@ -99,7 +99,7 @@ test('a path not under /api/net/links is not handled', () => {
   }
 });
 
-test('list: shape, newest first, removed links included, connection from net', () => {
+test('list: shape, newest first, a removed link left out (owner ruling), connection from net', () => {
   fresh();
   shares.saveLink(KITCHEN);
   shares.saveLink(OFFICE);
@@ -108,7 +108,8 @@ test('list: shape, newest first, removed links included, connection from net', (
   const r = call('GET', '/api/net/links', { net });
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.ok, true);
-  assert.deepStrictEqual(r.body.links.map((l) => l.name), ['Office Maestro', 'Kitchen hub', 'Old link']);
+  assert.deepStrictEqual(r.body.links.map((l) => l.name), ['Office Maestro', 'Kitchen hub']);
+  assert.strictEqual(r.body.cleanupPending, false);
   assert.deepStrictEqual(r.body.links[1], {
     id: KITCHEN.id, name: 'Kitchen hub', kind: 'device', role: 'dialer', state: 'active', created: 1000,
     connected: true, connectedSince: 5000, peerName: 'Kitchen box', lastConnected: null, share: { agents: [] },
@@ -117,13 +118,13 @@ test('list: shape, newest first, removed links included, connection from net', (
     id: OFFICE.id, name: 'Office Maestro', kind: 'install', role: 'listener', state: 'paused', created: 2000,
     connected: false, connectedSince: null, peerName: '', lastConnected: null, share: { agents: [] },
   });
-  assert.strictEqual(r.body.links[2].state, 'removed');
+  assert.strictEqual(call('GET', '/api/net/links/lk-1111111111111111', { net }).status, 404, 'a removed link has no screen');
   assert.ok(!('userId' in r.body.links[0]));
 });
 
 test('list with no links is empty', () => {
   fresh();
-  assert.deepStrictEqual(call('GET', '/api/net/links').body, { ok: true, links: [] });
+  assert.deepStrictEqual(call('GET', '/api/net/links').body, { ok: true, links: [], cleanupPending: false });
 });
 
 test('detail: share agents with display names, models, files, counts', () => {
@@ -281,7 +282,7 @@ test('remove: waits for shares.removeLink (R17) and says how many clean-up steps
   const again = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/remove', { shares: wrapped });
   assert.strictEqual(again.status, 409);
   assert.strictEqual(calls.length, 1);
-  assert.strictEqual(call('GET', '/api/net/links').body.links[0].state, 'removed');
+  assert.deepStrictEqual(call('GET', '/api/net/links').body.links, [], 'a removed link is not listed');
 });
 
 test('remove: a removal that rejects is a 500 in plain words, nothing unhandled', async () => {
@@ -385,4 +386,29 @@ test('list and one link: the name the other side gave at pairing and when it las
     const plain = call('GET', '/api/net/links', { net }).body.links.find((l) => l.id === a.id);
     assert.strictEqual(plain.peerName, ''); assert.strictEqual(plain.lastConnected, null);
   } finally { fresh(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('list: clean-up kept for a removed link says so (cleanupPending); none kept, or kept only for a listed link, or an unreadable file: false', () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  shares.saveLink({ ...OFFICE, state: 'removed' });
+  const file = path.join(require('../lib/net/removal').netDir(), 'removal-pending.json');
+  assert.strictEqual(call('GET', '/api/net/links').body.cleanupPending, false, 'no file');
+  fs.writeFileSync(file, JSON.stringify({ pending: [{ linkId: OFFICE.id, step: 'files' }] }));
+  const r = call('GET', '/api/net/links').body;
+  assert.strictEqual(r.cleanupPending, true);
+  assert.deepStrictEqual(r.links.map((l) => l.id), [KITCHEN.id]);
+  fs.writeFileSync(file, JSON.stringify({ pending: [] }));
+  assert.strictEqual(call('GET', '/api/net/links').body.cleanupPending, false);
+  fs.writeFileSync(file, JSON.stringify({ pending: [{ linkId: KITCHEN.id, step: 'files' }] }));
+  assert.strictEqual(call('GET', '/api/net/links').body.cleanupPending, false, 'only for links no longer listed');
+  fs.writeFileSync(file, '{not json');
+  assert.strictEqual(call('GET', '/api/net/links').body.cleanupPending, false);
+});
+
+test('an ended-by-peer link stays listed and has its screen', () => {
+  fresh();
+  shares.saveLink({ ...OFFICE, state: 'ended-by-peer' });
+  assert.deepStrictEqual(call('GET', '/api/net/links').body.links.map((l) => l.state), ['ended-by-peer']);
+  assert.strictEqual(call('GET', '/api/net/links/' + OFFICE.id).status, 200);
 });
