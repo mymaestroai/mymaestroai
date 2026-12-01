@@ -17543,7 +17543,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         const agent = (data && data.agent) || (chatId && chats[chatId] && !chats[chatId].isGroup && chats[chatId].agent) || '';
         const r = await suLib.send(fetch, suLib.withStepUp(JSON.parse(askResponseBody(data.request_id, { '0': yesAnswer }, agent ? String(agent) : '', null)), given));
         busy = false; btn.disabled = false;
-        if (!r.ok) { if (overlay.isConnected) { check.showError(r.error); check.focus(); } return; }   // the card stays open (a 403 with stepUp: the fields stay)
+        if (!r.ok) { if (overlay.isConnected) { check.failed(r); } return; }   // the card stays open (a 403 with stepUp: the fields stay)
         retireQuestionNotices(data.request_id);
         overlay.remove();
         delete questionOverlays[data.request_id];

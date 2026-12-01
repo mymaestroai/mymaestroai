@@ -16333,7 +16333,7 @@ function showQuestion(data, onAnswered) {
         const agent = data.agent || (typeof current === 'string' && current) || '';
         const r = await suLib.send(api, suLib.withStepUp({ request_id, answers: { '0': pick('Confirm') }, ...(agent ? { agent } : {}) }, given));
         busy = false; confirm.disabled = false;
-        if (!r.ok) { if (box.isConnected) { check.showError(r.error); check.focus(); } return; }   // the card stays open (a 403 with stepUp: the fields stay)
+        if (!r.ok) { if (box.isConnected) { check.failed(r); } return; }   // the card stays open (a 403 with stepUp: the fields stay)
         if (onAnswered) onAnswered();
         box.innerHTML = `<div class="done">Answered: ${esc(words.yes)}</div>`;
         questionBoxes.delete(request_id);

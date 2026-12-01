@@ -106,6 +106,29 @@ test('send: 200 is ok; 403 with stepUp gives the hub\'s sentence; a network fail
   assert.strictEqual(r.ok, false); assert.match(r.error, /could not be sent/);
 });
 
+test('send: only the hub\'s { success: true } counts: a 200 page that is not the hub\'s answer keeps the card open', async () => {
+  const html = async () => ({ ok: true, status: 200, json: async () => { throw new Error('not json'); } });
+  const r = await su.send(html, {});
+  assert.strictEqual(r.ok, false); assert.match(r.error, /could not be sent/);
+  const empty = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  assert.strictEqual((await su.send(empty, {})).ok, false);
+});
+
+test('failed: a refused check adds the two-factor field when it is missing; another refusal does not', () => {
+  const doc = makeDoc(); const holder = doc.createElement('div'); doc.body.appendChild(holder);
+  const c = su.mount(doc, holder, { totp: false });
+  c.failed({ ok: false, error: 'Busy.', stepUp: false });
+  assert.strictEqual(inputs(c.el).length, 1);
+  c.failed({ ok: false, error: 'Enter your two-factor code.', stepUp: true });
+  assert.strictEqual(inputs(c.el).length, 2);
+  assert.ok(inputs(c.el).some((i) => i.attrs.autocomplete === 'one-time-code'));
+  assert.strictEqual(c.el.children[c.el.children.length - 1].className, 'su-error', 'the sentence stays under the fields');
+  c.failed({ ok: false, error: 'Again.', stepUp: true });
+  assert.strictEqual(inputs(c.el).length, 2, 'added once');
+  inputs(c.el)[1].value = '654321';
+  assert.deepStrictEqual(c.read(), { password: '', code: '654321' });
+});
+
 test('offerByVoice: a stepUp card is never offered to a voice call', () => {
   assert.strictEqual(su.offerByVoice({ stepUp: true }), false);
   assert.strictEqual(su.offerByVoice({}), true);
@@ -228,6 +251,7 @@ test('phone: 403 keeps the card with the hub\'s sentence; then a right password 
   assert.strictEqual(c.box.querySelector('.su-error').textContent, 'That password is not right.');
   assert.strictEqual(pwOf(c.box).value, '');
   assert.ok(c.boxes.has('r2'), 'still open');
+  assert.strictEqual(inputs(c.box).length, 2, 'a refused check offers the two-factor field too (turned on elsewhere)');
   pwOf(c.box).value = 'right';
   c.confirm.click();
   await tick(); await tick();
