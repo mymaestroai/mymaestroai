@@ -274,3 +274,31 @@ test('unknown id and bad id: 404', () => {
   assert.strictEqual(call('POST', '/api/net/links').status, 404);
   assert.strictEqual(shares.getLink(KITCHEN.id).state, 'active');
 });
+
+test('counts: one task is one request (its steps are not counted again); its outcome is its latest line; counted when it was asked', () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const now = Date.now();
+  writeAudit(KITCHEN.id, [
+    { at: now - 3000, taskId: 't-1', state: 'submitted' }, { at: now - 2000, taskId: 't-1', state: 'working' }, { at: now - 1000, taskId: 't-1', state: 'completed' },
+    { at: now - 5000, taskId: 't-2', state: 'submitted' }, { at: now - 4000, taskId: 't-2', state: 'failed' },
+    { at: now - 8 * 86400000, taskId: 't-3', state: 'submitted' }, { at: now - 1000, taskId: 't-3', state: 'completed' },
+  ]);
+  const c = call('GET', '/api/net/links/' + KITCHEN.id, { now }).body.counts;
+  assert.deepStrictEqual(c.day, { total: 2, completed: 1, failed: 1, refused: 0 });
+  assert.deepStrictEqual(c.week, { total: 2, completed: 1, failed: 1, refused: 0 }, 'a task asked 8 days ago is outside the week');
+});
+
+test('pause closes the live connection and tells the connection core; resume tells it too; without the core the connection is not known (null)', () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  let closed = null, applied = 0;
+  const net = { connections: new Map([[KITCHEN.id, { openedAt: 1, close: (why) => { closed = why; } }]]), applySettings: () => { applied++; } };
+  assert.strictEqual(call('POST', '/api/net/links/' + KITCHEN.id + '/pause', { net }).status, 200);
+  assert.strictEqual(closed, 'paused');
+  assert.strictEqual(applied, 1);
+  assert.strictEqual(call('POST', '/api/net/links/' + KITCHEN.id + '/resume', { net }).status, 200);
+  assert.strictEqual(applied, 2);
+  const list = call('GET', '/api/net/links', { net: null }).body.links;
+  assert.strictEqual(list[0].connected, null);
+});

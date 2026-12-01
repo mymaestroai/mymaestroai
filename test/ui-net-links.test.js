@@ -383,7 +383,7 @@ test('add: polling shows the fingerprint and the two buttons; They match asks fo
   assert.strictEqual(inputs[0].value, 'wrong');
   await press(t.host, 'Confirm');
   const conf = t.calls.filter((c) => c.url === '/api/net/pair/confirm');
-  assert.deepStrictEqual(conf[0].body, { password: 'wrong', code: '123456' });
+  assert.deepStrictEqual(conf[0].body, { password: 'wrong', code: '123456', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' });
   assert.ok(t.host.textContent.includes('The password is not right.'));
   assert.strictEqual(all(t.host, 'input')[0], inputs[0], 'same fields');
   assert.strictEqual(inputs[0].value, 'wrong'); assert.strictEqual(inputs[1].value, '123456');
@@ -391,7 +391,7 @@ test('add: polling shows the fingerprint and the two buttons; They match asks fo
   confirmStatus = 200;
   inputs[0].value = 'right';
   await press(t.host, 'Confirm');
-  assert.deepStrictEqual(conf.length && t.calls.filter((c) => c.url === '/api/net/pair/confirm')[1].body, { password: 'right', code: '123456' });
+  assert.deepStrictEqual(conf.length && t.calls.filter((c) => c.url === '/api/net/pair/confirm')[1].body, { password: 'right', code: '123456', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' });
   assert.ok(t.host.textContent.includes('Waiting for the other side to confirm.'));
   assert.strictEqual(all(t.host, 'input').length, 0);
   pair = { ok: true, state: 'linked', role: 'dialer', linkId: 'ln-9' };
@@ -609,4 +609,24 @@ test('link view: a link stopped for safety offers Resume; a copied or restored o
   assert.deepStrictEqual(posted, { password: 'pw-1', code: '123456' });
   assert.ok(t2.host.textContent.includes('The password is not right.'));
   assert.strictEqual(all(t2.host, 'input')[0].value, 'pw-1', 'the fields keep what was typed');
+});
+
+test('add: "They match" belongs to the fingerprint it was said of: a new fingerprint (another exchange) takes it back and asks again', async () => {
+  let pair = { ok: true, state: 'compare', role: 'listener', fingerprint: 'AAAA BBBB CCCC' };
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [] } },
+    'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging', role: 'dialer' } },
+    'GET /api/net/pair': () => ({ status: 200, body: pair }),
+  });
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
+  all(t.host, 'input')[0].value = 'mmnet://192.0.2.20:47414/K7QX-92MD-T4WP';
+  await press(t.host, 'Connect');
+  await t.timers.tick();
+  await press(t.host, 'They match');
+  assert.ok(btnByText(t.host, 'Confirm'));
+  pair = { ok: true, state: 'compare', role: 'listener', fingerprint: 'DDDD EEEE FFFF' };
+  await t.timers.tick();
+  assert.ok(!btnByText(t.host, 'Confirm'), 'the account check is gone');
+  assert.ok(btnByText(t.host, 'They match') && t.host.textContent.includes('DDDD'), 'the new fingerprint is shown and asked about');
 });
