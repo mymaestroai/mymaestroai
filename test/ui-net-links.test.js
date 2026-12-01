@@ -1007,8 +1007,8 @@ test('staleHint: the hint for an active, disconnected link not reached for over 
   assert.strictEqual(N.staleHint(l({ connected: null, lastConnected: NOW - 25 * 3600000 }), NOW), '');
   assert.strictEqual(N.staleHint({ state: 'paused', connected: false, lastConnected: NOW - 25 * 3600000 }, NOW), '');
   assert.strictEqual(N.staleHint({ state: 'ended-by-peer', connected: false, lastConnected: NOW - 25 * 3600000 }, NOW), '');
-  // never connected: the creation time decides
-  assert.strictEqual(N.staleHint(l({ created: NOW - 2 * 86400000 }), NOW), N.STALE_TEXT);
+  // no recorded connected moment: no hint, however old the link
+  assert.strictEqual(N.staleHint(l({ created: NOW - 2 * 86400000 }), NOW), '');
   assert.strictEqual(N.staleHint(l({ created: NOW - 3600000 }), NOW), '');
 });
 
@@ -1040,6 +1040,7 @@ test('link view: an ended-by-peer link says at once what happened, with only Rem
   assert.ok(expl.textContent.includes('removed this link on their Maestro'), expl.textContent);
   assert.ok(btnByText(t.host, 'Remove link'));
   for (const b of ['Pause', 'Resume', 'Resume…', 'Remove', 'Ask Maestro to share an agent']) assert.ok(!btnByText(t.host, b), 'no ' + b);
+  assert.ok(!t.host.textContent.includes('Ask Maestro to change what is shared'), 'no sharing changes for an ended link');
   await press(t.host, 'Remove link');
   const box = all(t.host, '.nl-confirm')[0];
   assert.strictEqual(box.hidden, false);
