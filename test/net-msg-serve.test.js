@@ -15,7 +15,7 @@ function make(opts = {}) {
     shared: new Set(opts.agents || ['alpha', 'beta']),
     notShareable: new Set(opts.notShareable || []),
     level: 'answer',
-    tasks: new Map(), routes: new Map(), canceled: [], started: [], seq: 0,
+    tasks: new Map(), routes: new Map(), canceled: [], started: [], seq: 0, gen: 1,
   };
   st.localOf = (wireId) => (st.routes.get(wireId) || {}).local_id;
   const shares = {
@@ -47,7 +47,7 @@ function make(opts = {}) {
     followUp: (id, text, net) => (mine(id, net) ? { ok: true } : { error: 'not_found' }),
   };
   const ctxs = new Set();
-  const journal = { putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, local_id: r.localId || null, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null }), getRoute: (id) => st.routes.get(id) || null, putContext: (l, c, x) => ctxs.add(`${l}|${c}|${x}`), hasContext: (l, c, x) => ctxs.has(`${l}|${c}|${x}`) };
+  const journal = { putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, local_id: r.localId || null, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null, generation: Number.isSafeInteger(r.generation) ? r.generation : st.gen }), get: () => ({ generation: st.gen }), bumpGeneration: () => ++st.gen, getRoute: (id) => st.routes.get(id) || null, putContext: (l, c, x) => ctxs.add(`${l}|${c}|${x}`), hasContext: (l, c, x) => ctxs.has(`${l}|${c}|${x}`) };
   const getAgent = (name) => ({ name, displayName: name.toUpperCase(), blurb: 'about ' + name, model: 'secret', owner: 'x', folders: ['/x'] });
   const serve = createServe({ linkId: LINK, kind: 'install', shares, rules: fakeRules, tasks, journal, getAgent, bootId: 'boot1' });
   return { st, serve };
@@ -199,16 +199,51 @@ test('handler: stored admit then dispatch; invalid params refused', async () => 
   assert.strictEqual(resp.result.task.status.state, 'TASK_STATE_WORKING');
 });
 
-test('handler: the 7th request in a minute -> busy; the window rolls', async () => {
+test('handler: the 7th SendMessage in a minute -> busy; the window rolls; a GetTask and a CancelTask still pass', async () => {
   let t = 1000;
   const { h } = handlerOf({ rate: rpc.createRate({ now: () => t }) });
-  const req = (i) => ({ jsonrpc: '2.0', id: 'r' + i, method: 'x_maestro/agents.list', params: {} });
-  for (let i = 1; i <= 6; i++) assert.ok((await h.handleUnstored(req(i), ctx())).result, 'request ' + i);
-  const seventh = await h.handleUnstored(req(7), ctx());
-  assert.strictEqual(seventh.error.message, 'busy');
-  assert.strictEqual(seventh.error.code, -32003);
+  const sendReq = (i) => ({ jsonrpc: '2.0', id: 'r' + i, method: 'SendMessage', params: send({ messageId: String(i).padStart(32, '0') }) });
+  let first = null;
+  for (let i = 1; i <= 6; i++) {
+    const a = h.admitStored(sendReq(i), ctx());
+    assert.strictEqual(a.decision, 'admitted', 'request ' + i);
+    if (i === 1) first = (await h.dispatch(a.intent, ctx())).result.task.id;
+  }
+  const seventh = h.admitStored(sendReq(7), ctx());
+  assert.strictEqual(seventh.decision, 'refused');
+  assert.strictEqual(seventh.reply.error.message, 'busy');
+  assert.strictEqual(seventh.reply.error.code, -32003);
+  const get = await h.handleUnstored({ jsonrpc: '2.0', id: 'g1', method: 'GetTask', params: { id: first, metadata: { caller: 'bob' } } }, ctx());
+  assert.strictEqual(get.result.id, first);
+  const cancel = h.admitStored({ jsonrpc: '2.0', id: 'c1', method: 'CancelTask', params: { id: first, metadata: { caller: 'bob' } } }, ctx());
+  assert.strictEqual(cancel.decision, 'admitted');
   t += 60001;
-  assert.ok((await h.handleUnstored(req(8), ctx())).result);
+  assert.strictEqual(h.admitStored(sendReq(8), ctx()).decision, 'admitted');
+});
+
+test('review: 6 SendMessage, 3 GetTask and a CancelTask in a minute all pass; only the 7th SendMessage is busy', async () => {
+  const { h } = handlerOf({ rate: rpc.createRate({ now: () => 1000 }) });
+  const sendReq = (i) => ({ jsonrpc: '2.0', id: 'r' + i, method: 'SendMessage', params: send({ messageId: String(i).padStart(32, '0') }) });
+  const ids = [];
+  for (let i = 1; i <= 3; i++) {
+    const a = h.admitStored(sendReq(i), ctx());
+    assert.strictEqual(a.decision, 'admitted');
+    ids.push((await h.dispatch(a.intent, ctx())).result.task.id);
+  }
+  for (const id of ids) {
+    const g = await h.handleUnstored({ jsonrpc: '2.0', id: 'g' + id, method: 'GetTask', params: { id, metadata: { caller: 'bob' } } }, ctx());
+    assert.strictEqual(g.result.id, id);
+  }
+  for (let i = 4; i <= 6; i++) assert.strictEqual(h.admitStored(sendReq(i), ctx()).decision, 'admitted', 'send ' + i);
+  const c = h.admitStored({ jsonrpc: '2.0', id: 'c', method: 'CancelTask', params: { id: ids[0], metadata: { caller: 'bob' } } }, ctx());
+  assert.strictEqual(c.decision, 'admitted');
+  const cr = await h.dispatch(c.intent, ctx());
+  assert.strictEqual(cr.result.status.state, 'TASK_STATE_CANCELED');
+  const seventh = h.admitStored(sendReq(7), ctx());
+  assert.strictEqual(seventh.decision, 'refused');
+  assert.strictEqual(seventh.reply.error.message, 'busy');
+  const g2 = await h.handleUnstored({ jsonrpc: '2.0', id: 'g9', method: 'GetTask', params: { id: ids[1], metadata: { caller: 'bob' } } }, ctx());
+  assert.strictEqual(g2.result.id, ids[1], 'a read is not held back by the send rate');
 });
 
 test('handler: a throw inside serve -> internal_error; hooks forward', async () => {
@@ -227,4 +262,26 @@ test('rpc: error codes and every spec method has a table entry', () => {
   assert.deepStrictEqual(rpc.errorResponse(5, 'denied'), { jsonrpc: '2.0', id: 5, error: { code: -32002, message: 'denied' } });
   assert.strictEqual(Object.keys(rpc.METHODS).length, 19, 'the 17 methods of the spec plus the two notifications this side receives (tasks.update, status.patch)');
   assert.strictEqual(rpc.METHODS['x_maestro/files.abort'].serve, null);
+});
+
+test('review: after bumpGeneration the GetTask of an earlier task has state but no artifacts; a task admitted after it returns its text', async () => {
+  const { st, serve } = make();
+  const first = await serve.sendMessage(send(), { generation: st.gen });
+  const idA = first.result.task.id;
+  const finish = (id, text) => { const t = st.tasks.get(st.localOf(id)); t.state = 'completed'; t.result = { text }; };
+  finish(idA, 'old answer');
+  const before = await serve.getTask({ id: idA, metadata: { caller: 'bob' } });
+  assert.deepStrictEqual(before.result.artifacts[0].parts, [{ text: 'old answer' }], 'same generation: the text is served');
+  st.gen++;   // what journal.bumpGeneration does: the share was narrowed
+  const after = await serve.getTask({ id: idA, metadata: { caller: 'bob' } });
+  assert.strictEqual(after.result.status.state, 'TASK_STATE_COMPLETED');
+  assert.strictEqual(after.result.artifacts, undefined, 'an earlier generation shows state only');
+  const second = await serve.sendMessage(send({ messageId: 'b'.repeat(32) }), { generation: st.gen });
+  const idB = second.result.task.id;
+  finish(idB, 'new answer');
+  const b = await serve.getTask({ id: idB, metadata: { caller: 'bob' } });
+  assert.deepStrictEqual(b.result.artifacts[0].parts, [{ text: 'new answer' }]);
+  // the ctx generation wins over the journal's
+  const viaCtx = await serve.getTask({ id: idB, metadata: { caller: 'bob' } }, { generation: st.gen + 1 });
+  assert.strictEqual(viaCtx.result.artifacts, undefined);
 });

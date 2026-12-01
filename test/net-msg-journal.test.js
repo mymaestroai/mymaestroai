@@ -184,11 +184,36 @@ test('applyReset', () => {
   assert.strictEqual(g.rx, null);
   assert.strictEqual(g.generation, 1);
   assert.strictEqual(j.outboundFrom(L, 1).length, 0);
-  assert.strictEqual(j.admitInbound(L, frame(E, 1), dec()).status, 'duplicate');
+  // the inbox rows of the old receive epoch are gone: the same frame is a new one now (rx is null again)
+  assert.strictEqual(j.admitInbound(L, frame(E, 1), dec()).status, 'admitted');
   assert.strictEqual(j.resetsInLastHour(L), 1);
   j.clearResetPending(L);
   assert.strictEqual(j.snapshot(L).reset, false);
   assert.strictEqual(j.bumpGeneration(L), 2);
+  j.close();
+});
+
+test('review: applyReset deletes the inbox rows of an old epoch and keeps those of the new rx', () => {
+  const { j, dataDir } = open();
+  j.activate(L);
+  const Database = require('better-sqlite3');
+  const count = (epoch) => {
+    const raw = new Database(path.join(dataDir, 'net', 'tasks.db'));
+    try { return raw.prepare('SELECT COUNT(*) AS c FROM inbox WHERE link_id = ? AND epoch = ?').get(L, epoch).c; } finally { raw.close(); }
+  };
+  const E = hex(77);
+  const F = hex(78);
+  j.admitInbound(L, frame(E, 1), dec());
+  j.admitInbound(L, frame(E, 2), dec());
+  assert.strictEqual(count(E), 2);
+  j.applyReset(L, { tx: hex(500), rx: F, cause: 'peer' });
+  assert.strictEqual(count(E), 0, 'old epoch rows are gone');
+  assert.strictEqual(j.admitInbound(L, frame(E, 1), dec()).status, 'wrong_epoch');
+  assert.strictEqual(j.admitInbound(L, frame(F, 1), dec()).status, 'admitted');
+  assert.strictEqual(count(F), 1);
+  j.applyReset(L, { tx: hex(501), rx: F, cause: 'peer' });
+  assert.strictEqual(count(F), 1, 'rows of the new rx stay');
+  assert.strictEqual(j.admitInbound(L, frame(F, 1), dec()).status, 'duplicate');
   j.close();
 });
 

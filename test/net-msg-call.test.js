@@ -52,6 +52,8 @@ function setup(dir, handlers, extra) {
   return { journal, call, session, delivered, updates, mk };
 }
 
+const settle = () => new Promise((r) => setImmediate(r));
+
 function statusNote(revision, state, taskId) {
   return {
     method: 'x_maestro/tasks.update',
@@ -160,9 +162,11 @@ test('an already terminal send reply is delivered at once', async () => {
   const dir = tmp();
   const { call, delivered, journal } = setup(dir, {
     SendMessage: () => ({ task: task('REJECTED', { metadata: { reason: 'busy' } }) }),
+    GetTask: () => task('REJECTED', { metadata: { reason: 'busy' } }),
   });
   const r = await call.send({ slug: 'bob', text: 'hi', caller: 'alice' });
   assert.strictEqual(r.state, 'rejected');
+  await settle();
   assert.strictEqual(delivered.length, 1);
   assert.strictEqual(delivered[0].result.reason, 'busy');
   assert.strictEqual(journal.getRoute(TID).delivery, 'delivered');
@@ -365,13 +369,18 @@ test('caller-side methods delegate and remote-update is emitted', async () => {
 test('a SendMessage reply that comes after the session ended (reconnect, restart) still stores the route and delivers once; a refusal leaves no record', async () => {
   const dir = tmp();
   let sawId = null;
-  const { journal, call, delivered } = setup(dir, { SendMessage: (p, o) => { sawId = o.id; throw Object.assign(new Error('outcome_unknown'), { code: 'outcome_unknown' }); } });
+  const done = { id: TID, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' }, artifacts: [{ artifactId: TID, parts: [{ text: 'late answer' }] }] };
+  const { journal, call, delivered } = setup(dir, {
+    SendMessage: (p, o) => { sawId = o.id; throw Object.assign(new Error('outcome_unknown'), { code: 'outcome_unknown' }); },
+    GetTask: () => done,
+  });
   await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } }), (e) => e.code === 'outcome_unknown');
   assert.ok(journal.getCall(sawId), 'the call is kept until its reply comes');
   // the reply arrives on a later session as a stored response
   const task = { id: TID, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' }, artifacts: [{ artifactId: TID, parts: [{ text: 'late answer' }] }] };
   await call.onLateResponse({ jsonrpc: '2.0', id: sawId, result: { task } });
   await call.onLateResponse({ jsonrpc: '2.0', id: sawId, result: { task } });   // a duplicate of the same reply
+  await settle();
   assert.strictEqual(journal.getCall(sawId), null);
   assert.ok(journal.getRoute(TID), 'the route exists');
   assert.strictEqual(delivered.length, 1, 'delivered exactly once');
@@ -492,4 +501,81 @@ test('case 94: a result the far side cannot fit in a frame is reported failed wi
   await call.recover(true);
   assert.strictEqual(delivered.length, 1, 'delivered once');
   assert.strictEqual(session.calls.filter((c) => c.method === 'GetTask').length, 1, 'no endless refetch');
+});
+
+// ── review fixes ──
+
+test('review: a route that cannot be stored keeps the call record and send rejects outcome_unknown', async () => {
+  const { journal, call } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING') }) });
+  journal.routeFromCall = () => { throw new Error('disk full'); };
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } }), (e) => e.code === 'outcome_unknown');
+  assert.strictEqual(journal.callsFor(LINK).length, 1, 'the call record stays');
+  assert.strictEqual(journal.getRoute(TID), null, 'no route');
+});
+
+test('review: a terminal admission reply leads to one GetTask and delivery of its text', async () => {
+  const { call, delivered, session, journal } = setup(tmp(), {
+    SendMessage: () => ({ task: task('COMPLETED') }),   // no answer text in the admission reply
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: 'x', parts: [{ text: 'the fetched answer' }] }] }),
+  });
+  const r = await call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } });
+  assert.strictEqual(r.state, 'completed');
+  await settle();
+  assert.strictEqual(session.calls.filter((c) => c.method === 'GetTask').length, 1);
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.text, 'the fetched answer');
+  assert.strictEqual(journal.getRoute(TID).delivery, 'delivered');
+  assert.deepStrictEqual(journal.callsFor(LINK), []);
+});
+
+test('review: a far revision is applied with one journal call; a malformed status does not move the revision', async () => {
+  const { journal, call } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING') }), GetTask: () => task('WORKING') });
+  await call.send({ slug: 'bob', text: 'hi', caller: 'alice' });
+  const stored = journal.getRoute(TID).revision;
+  const n = { raise: 0, bump: 0 };
+  const raise = journal.raiseRevision; const bump = journal.bumpRevision;
+  journal.raiseRevision = (...a) => { n.raise++; return raise(...a); };
+  journal.bumpRevision = (...a) => { n.bump++; return bump(...a); };
+  await call.onNotification(statusNote(stored + 900000, 'WORKING'));
+  assert.strictEqual(journal.getRoute(TID).revision, stored + 900000);
+  assert.deepStrictEqual(n, { raise: 1, bump: 0 }, 'one conditional update, no loop');
+  const rev = journal.getRoute(TID).revision;
+  await call.onNotification(statusNote(rev + 5, 'NOT_A_STATE'));
+  assert.strictEqual(journal.getRoute(TID).revision, rev, 'a malformed status leaves the revision');
+  assert.deepStrictEqual(n, { raise: 1, bump: 0 });
+});
+
+test('review: an answer whose deliver() threw once is delivered by the retry tick on a healthy link, once', async () => {
+  let st = 'WORKING';
+  let boom = true;
+  const timers = [];
+  const cleared = [];
+  const { call, delivered, journal } = setup(tmp(), {
+    SendMessage: () => ({ task: task('WORKING') }),
+    GetTask: () => task(st, { artifacts: [{ artifactId: 'x', parts: [{ text: 'answer' }] }] }),
+  }, {
+    retryMs: 1234,
+    setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
+    clearTimer: (t) => { cleared.push(t); },
+    deliver: async (d) => { if (boom) { boom = false; throw new Error('no'); } delivered.push(d); },
+  });
+  await call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } });
+  call.onReady({ generation: 3 });
+  await settle();
+  assert.strictEqual(timers.length, 1);
+  assert.strictEqual(timers[0].ms, 1234);
+  st = 'COMPLETED';
+  await call.onNotification(statusNote(2, 'COMPLETED'));
+  assert.strictEqual(delivered.length, 0, 'the first deliver threw');
+  assert.strictEqual(journal.getRoute(TID).delivery, 'pending');
+  timers[0].fn();
+  await settle(); await settle();
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.text, 'answer');
+  assert.strictEqual(journal.getRoute(TID).delivery, 'delivered');
+  timers[0].fn();
+  await settle();
+  assert.strictEqual(delivered.length, 1, 'nothing more once delivered');
+  call.onClose();
+  assert.deepStrictEqual(cleared, [timers[0]], 'the timer stops on close');
 });

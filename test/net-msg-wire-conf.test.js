@@ -554,16 +554,17 @@ test('case 75: STOP with a full send window is answered at once and never takes 
   assert.strictEqual(r.conn.closed, null);
 });
 
-test('case 75: STOP with the rate limit exhausted is answered; ordinary requests are refused busy', async () => {
+test('case 75: STOP with the rate limit exhausted is answered; SendMessage is refused busy', async () => {
   const linkId = 'link-' + rid();
-  const serve = { agentsList: async () => ({ result: { agents: [] } }) };
+  const serve = { validate: { sendMessage: () => '' }, sendMessage: async () => ({ result: { task: { id: 'a'.repeat(32), contextId: 'b'.repeat(32), status: { state: 'TASK_STATE_WORKING' } } } }) };
   const handler = rpc.createHandler({ linkId, kind: 'device', serve, rate: rpc.createRate({ perMinute: 2 }) });
   let stops = 0;
   const r = rawOf({ linkId, handler, sessOpts: { onStop: () => { stops++; } } });
   await r.toReady();
+  let seq = 0;
   const ask = () => {
     const id = rid();
-    r.send({ lane: 1, type: 'rpc', id, bodyObj: { jsonrpc: '2.0', id, method: 'x_maestro/agents.list', params: {} } });
+    r.stored(++seq, { id, method: 'SendMessage', params: { message: { messageId: id, role: 'ROLE_USER', parts: [{ text: 'hi' }] }, metadata: { agent: 'alpha', caller: 'bob' } } });
     return waitUntil(() => r.frames.find((f) => f.frame.type === 'rpc' && f.body.id === id));
   };
   assert.ok((await ask()).body.result);

@@ -23,7 +23,7 @@ function make(opts = {}) {
     notShareable: new Set(opts.notShareable || []),
     level: 'answer',
     tasks: new Map(), routes: new Map(), canceled: [],
-    started: [], gets: [], cancels: [], followUps: [], seq: 0,
+    started: [], gets: [], cancels: [], followUps: [], seq: 0, gen: 1,
     startImpl: null, followImpl: null, agents: opts.agentObjs || {},
   };
   const shares = {
@@ -64,7 +64,9 @@ function make(opts = {}) {
   };
   const ctxs = new Set();
   const journal = {
-    putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, local_id: r.localId || null, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null }),
+    putRoute: (r) => st.routes.set(r.taskId, { task_id: r.taskId, local_id: r.localId || null, link_id: r.linkId, direction: r.direction, caller: r.caller, context_id: r.contextId || null, generation: Number.isSafeInteger(r.generation) ? r.generation : st.gen }),
+    get: () => ({ generation: st.gen }),
+    bumpGeneration: () => ++st.gen,
     getRoute: (id) => st.routes.get(id) || null,
     putContext: (l, c, x) => ctxs.add(`${l}|${c}|${x}`),
     hasContext: (l, c, x) => ctxs.has(`${l}|${c}|${x}`),
@@ -437,7 +439,7 @@ test('case 129: pre-admission failures are RPC errors with zero task rows', asyn
   let t = 1000;
   const m = make();
   const h = handlerOf(m, { rate: rpc.createRate({ now: () => t }) });
-  for (let i = 1; i <= 6; i++) assert.ok((await h.handleUnstored(req('r' + i, 'x_maestro/agents.list', {}), ctx())).result);
+  for (let i = 1; i <= 6; i++) assert.strictEqual(h.admitStored(req('r' + i, 'SendMessage', send({ messageId: String(i).padStart(32, '0') })), ctx()).decision, 'admitted');
   const over = h.admitStored(req('r7', 'SendMessage', send()), ctx());
   assert.strictEqual(over.decision, 'refused');
   assert.deepStrictEqual(over.reply.error, { code: -32003, message: 'busy' });
