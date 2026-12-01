@@ -12040,6 +12040,8 @@ let voiceCall = null;          // the hands-free call that is up (see "Voice cal
 let voiceCallBgNote = false;   // a call was ended by the page going to the background: say so when it returns
 const VOICE_MIC_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v3"></path></svg>';
 const VOICE_HANGUP_SVG = '<svg class="hang" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 15c2-4 16-4 18 0l-3 2.5-3-1.5v-2c-2-.7-4-.7-6 0v2l-3 1.5z"></path></svg>';
+// The Simple call button's sound wave (the computer's Simple call button draws the same, app.js SIMPLE_CALL_SVG).
+const SIMPLE_CALL_WAVE_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
 const voiceRec = { state: 'idle', handle: null, chunks: [], t0: 0, tick: null, agent: null, guard: voiceMicGuard() };
 const voicePlay = { token: 0, audio: null, url: null, el: null, cancel: null, told: false };
 const voiceErr = (e) => (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'The microphone is blocked: allow it for this site in the browser settings'
@@ -20187,7 +20189,7 @@ function simpleComposerEnsure() {
   eb.innerHTML = '<span class="lvl-label"></span><span class="st-chev" aria-hidden="true">⌄</span>';
   const cb = document.createElement('button');
   cb.type = 'button'; cb.id = 'simple-call-btn'; cb.setAttribute('aria-label', 'Voice call'); cb.title = 'Start a voice call';
-  cb.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
+  cb.innerHTML = SIMPLE_CALL_WAVE_SVG; cb.dataset.icon = 'wave';
   row.append(eb, cb);
   const sheet = document.createElement('div');
   sheet.id = 'simple-effort-sheet'; sheet.setAttribute('role', 'menu'); sheet.setAttribute('aria-label', 'Reasoning level'); sheet.hidden = true;
@@ -20234,12 +20236,17 @@ function simpleEffortLabelOf(a) {
   return lv ? H.labelFor(lv) : H.labelForAgentEffort ? H.labelForAgentEffort(a && a.effort) : 'Balanced';
 }
 // #simple-call-btn shows a call that is up (class in-call), the way the page knows it: voiceCall is set.
+// The same words and signs as the computer's Simple call button: idle the sound wave and "Talk to <agent>"; in a call the
+// hang-up sign and "End the call".
 function simpleCallPaint() {
   const cb = document.getElementById('simple-call-btn'); if (!cb) return;
   const up = typeof voiceCall !== 'undefined' && !!voiceCall;
   cb.classList.toggle('in-call', up);
   cb.setAttribute('aria-pressed', String(up));
-  cb.setAttribute('aria-label', up ? 'Hang up' : 'Voice call');
+  const icon = up ? 'end' : 'wave';
+  if (cb.dataset.icon !== icon) { cb.innerHTML = up ? VOICE_HANGUP_SVG : SIMPLE_CALL_WAVE_SVG; cb.dataset.icon = icon; }
+  const a = typeof agentByName === 'function' ? agentByName(current) : null;
+  cb.setAttribute('aria-label', up ? 'End the call' : `Talk to ${a ? (a.display || a.name) : 'your agent'}`);
   cb.title = up ? 'End the voice call' : typeof voiceReadyTitle === 'function' ? voiceReadyTitle(voicePrefsNow().mode === 'press' ? 'press' : 'hands') : 'Start a voice call';   // names the agent; the button itself follows #mic-btn[hidden] (CSS), so it exists only when voice is ready
 }
 function simpleRoute(route) {
