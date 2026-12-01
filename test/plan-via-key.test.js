@@ -103,10 +103,12 @@ test('sdk-chat pins: the key is added only for a turn the owner allowed, never l
   const i = sdkChat.indexOf('const launchOptions = { ...clientOptionsFor(queryOptions, isolation, moduleArgs), ...cliOptions() };');
   assert.ok(i > 0);
   const block = sdkChat.slice(i, sdkChat.indexOf('const queryIterator = sdk.query({', i));
-  assert.ok(block.includes('if (options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld)) {'));
-  assert.ok(block.includes("still = planUsage.getPlanUsage().policy().viaKey === true && !customAnthropicEndpoint();"));
-  assert.ok(block.includes("launchOptions.env = { ...require('./billing').viaKeyEnv(launchOptions.env || {}, key), ANTHROPIC_BASE_URL: 'https://api.anthropic.com' };"));
+  assert.ok(block.includes('viaKeySecret = keyedLaunch(launchOptions, options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld)); viaKeyUsed = !!viaKeySecret;'));
   assert.ok(!/await /.test(block), 'nothing awaited between the decision and the launch');
+  const kl = sdkChat.slice(sdkChat.indexOf('function keyedLaunch('), sdkChat.indexOf('async function clientToolsOff('));
+  assert.ok(!/async|await /.test(kl), 'keyedLaunch is synchronous');
+  assert.ok(kl.includes("still = planUsage.getPlanUsage().policy().viaKey === true && !customAnthropicEndpoint();"));
+  assert.ok(kl.includes("launchOptions.env = { ...require('./billing').viaKeyEnv(launchOptions.env || {}, key), ANTHROPIC_BASE_URL: 'https://api.anthropic.com' };"));
   assert.ok(sdkChat.slice(i, i + 4000).includes('options: launchOptions,'));
   assert.strictEqual(sdkChat.split("require('./billing').viaKeyEnv(").length - 1, 1, 'the key is added in one place only');
   assert.match(sdkChat, /if \(!viaKeyUsed\) try \{ planUsage\.getPlanUsage\(\)\.noteEvent\(/);

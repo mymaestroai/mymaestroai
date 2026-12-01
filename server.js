@@ -1578,7 +1578,9 @@ async function handleHttpRequest(req, res) {
       const agentsOnPlan = (await getAgents()).filter(a => /^claude-sdk\//.test(String(a.model || ''))).map(a => ({ name: a.name, display: a.display || null, icon: a.icon || null, model: a.model, family: pu.familyOf(a.model) }));
       // the API-key fallback: on or off, and whether a key is saved (never the key itself)
       let keySaved = false; try { keySaved = !!hubSettings.getProviderKey('anthropic'); } catch { /* none */ }
-      return jsonResponse(res, 200, { ok: true, ...pu.snapshot(), agents: agentsOnPlan, viaKey: pu.policy().viaKey, keySaved });
+      // the monthly spending cap the key's turns count against (null = none set) and this month's pay-per-use spend so far
+      let monthly = null; try { const l = require('./lib/ledger').peekLedger(); const m = l && l.monthlySpend ? l.monthlySpend() : null; if (m) monthly = { cap: Number.isFinite(Number(m.cap)) && Number(m.cap) > 0 ? Number(m.cap) : null, spent: Math.round((Number(m.total) || 0) * 100) / 100 }; } catch { /* no ledger */ }
+      return jsonResponse(res, 200, { ok: true, ...pu.snapshot(), agents: agentsOnPlan, viaKey: pu.policy().viaKey, keySaved, monthly });
     }
     // Claude agents keep working on the saved Anthropic API key while the plan is used up (planFallback.viaKey; lib/sdk-chat
     // viaKeyFor). On costs money: an admin in their own browser, a key saved, and the account check (password, and the

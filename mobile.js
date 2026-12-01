@@ -19334,7 +19334,7 @@ function subsClaudeAccount(sh) {
   const body = sh && sh.querySelector('.subs-body');
   if (!body || typeof ClaudeAccount === 'undefined') return;
   let host = sh.querySelector('.subs-claude-account');
-  if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; host.style.padding = '12px 14px 4px'; body.parentNode.insertBefore(host, body); }
+  if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; host.style.padding = '12px 14px 4px'; body.insertBefore(host, body.firstChild); }   // inside the scrolling body, so a keyboard never hides it
   ClaudeAccount.mount(host, { doc: document });
   // the plan used up: the card with the three choices at the top of the sheet too (draws nothing otherwise)
   if (typeof PlanFix !== 'undefined') {
@@ -19346,17 +19346,19 @@ function subsClaudeAccount(sh) {
 function paintSubsSheet(msg) {
   const sh = $('subs-sheet');
   if (!sh || !sh.classList.contains('open')) return;
-  const body = sh.querySelector('.subs-body');
+  const scroller = sh.querySelector('.subs-body');   // the sheet's scrolling body: the plan card and the Claude account line sit at its top
+  let body = scroller.querySelector(':scope > .subs-figs');   // the usage figures, repainted here (never the card above them)
+  if (!body) { body = document.createElement('div'); body.className = 'subs-figs'; scroller.appendChild(body); }
   const keep = body.querySelector('.subs-msg');
   const text = msg !== undefined ? msg : (keep ? keep.textContent : '');
   const codexAgents = (typeof agents !== 'undefined' && Array.isArray(agents) ? agents : []).some(a => a && /^codex-cli\//.test(String(a.model || '')));
-  const scroll = body.scrollTop;
+  const scroll = scroller.scrollTop;
   body.innerHTML = `<label class="subs-switch"><input type="checkbox" id="subs-on" ${subsOnFlag ? 'checked' : ''}> <span>Subscription usage</span></label>` +
     `<div class="subs-hint">${escapeHtml("Shows how much of each subscription's allowance is used, in Settings, the chat header and your lead's notes. Free: no turns are spent to read it.")}</div>` +
     (subsOnFlag ? subsWindowsHtml(planUsageLast, codexUsageLast, { now: Date.now(), codexAgents }) +
       '<div class="subs-actions"><button type="button" data-subs-read="claude">Read now (Claude)</button><button type="button" data-subs-read="codex">Read now (ChatGPT)</button></div>' : '') +
     `<div class="subs-msg subs-err">${escapeHtml(text)}</div>`;
-  body.scrollTop = scroll;
+  scroller.scrollTop = scroll;
 }
 async function subsReadNow(which) {
   paintSubsSheet('Reading...');

@@ -340,7 +340,7 @@ const VIA = '/api/plan-usage/via-key';
 const USED_KEY = { ...USED, keySaved: true, viaKey: false };
 const USED_ON = { ...USED, keySaved: true, viaKey: true };
 const FINE_ON = { ...FINE, keySaved: true, viaKey: true };
-const KEY_Q = 'Keep Claude agents working on your API key until ' + when + '? Each reply is billed to the key at Anthropic\'s prices, and your monthly spending limit still applies.';
+const KEY_Q = 'Keep Claude agents working on your API key until ' + when + '? Each reply is billed to the key at Anthropic\'s prices.';   // the limit sentence is its own line now (Easel)
 const STOP_Q = 'Stop using the API key? Claude agents stop answering until the plan resets or you sign in with a different Claude account.';
 
 function setupKey(usage, acct, opts = {}) {
@@ -393,7 +393,7 @@ test('B: key saved opens the confirm in place: words, check, Cancel first', asyn
   assert.strictEqual(box.querySelector('p').textContent, KEY_Q);
   assert.ok(box.querySelector('.su-check'));
   assert.ok(box.querySelectorAll('label').some((l) => l.textContent.startsWith('Password')));
-  assert.deepStrictEqual(box.querySelectorAll('button').map((b) => b.textContent), ['Cancel', 'Keep them working on the key']);
+  assert.deepStrictEqual(box.querySelectorAll('button').map((b) => b.textContent), ['Set a limit', 'Cancel', 'Keep them working on the key']);   // no monthly limit set: the true sentence and a way to set one (Easel)
   await btn(box, 'Cancel').click();
   assert.ok(!t.host.querySelector('.pf-confirm'));
   assert.strictEqual(posted(t.calls).length, 0);
@@ -487,9 +487,9 @@ test('the key confirm and the sign-out confirm close each other', async () => {
 test('C: used up with the key on: words, one key button, Wait last, Stop confirm, POST {on:false}', async () => {
   const t = setupKey(USED_ON, ADMIN, { after: () => USED_KEY });
   await t.m.ready; await flush();
-  assert.strictEqual(t.host.querySelector('.pf-title').textContent, 'Your Claude plan is used up');
+  assert.strictEqual(t.host.querySelector('.pf-title').textContent, 'Claude agents are working on your API key');
   assert.ok(texts(t.host).includes('Claude agents are working on your Anthropic API key until the plan resets, on ' + when + '. Each reply is billed to the key.'));
-  assert.deepStrictEqual(btns(t.host), ['Sign in with a different Claude account', 'Stop using the API key', 'Wait until ' + when]);
+  assert.deepStrictEqual(btns(t.host), ['Sign in with a different Claude account', 'Stop using the API key', 'Close']);
   await btn(t.host, 'Stop using the API key').click();
   const box = t.host.querySelector('.pf-confirm');
   assert.strictEqual(box.querySelector('p').textContent, STOP_Q);
@@ -552,4 +552,22 @@ test('onShown: true when a used-up card is on screen, false when not or after Wa
   const c = setupKey(USED_ON, ADMIN);
   await c.m.ready; await flush();
   assert.strictEqual(c.shown[c.shown.length - 1], true);
+});
+
+// ---- design round (Easel) for the API-key option
+test('the key question says the true spending limit: the limit and the spend, or that there is none', () => {
+  assert.strictEqual(P.limitWords({ cap: 60, spent: 12 }), 'Your monthly limit of $60 still applies ($12 spent so far).');
+  assert.strictEqual(P.limitWords({ cap: 60, spent: 12.5 }), 'Your monthly limit of $60 still applies ($12.50 spent so far).');
+  assert.strictEqual(P.limitWords({ cap: null, spent: 3 }), 'You have no monthly spending limit, so nothing stops the spending but the reset.');
+  assert.strictEqual(P.limitWords(null), 'You have no monthly spending limit, so nothing stops the spending but the reset.');
+  assert.ok(!/still applies\.$/.test(P.WORDS.keyTail) && !P.WORDS.keyTail.includes('limit'));
+});
+
+test('while agents work on the key the card says so: its own title, a plain outline, Close instead of Wait', () => {
+  const w = P.cardWords({ key: 'seven_day', resetsAt: null }, 0, true);
+  assert.strictEqual(w.title, 'Claude agents are working on your API key');
+  assert.strictEqual(w.waitLabel, 'Close');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'ui-plan-fix.js'), 'utf8');
+  assert.ok(src.includes("el('div', admin && viaKey ? 'pf-card pf-card-on' : 'pf-card')"));
+  assert.ok(src.includes("if (typeof SU.ensureStyle === 'function') SU.ensureStyle(doc);"));
 });
