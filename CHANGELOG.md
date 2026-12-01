@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Sharing an agent over MyMaestroNet asks for your password first.** When your Maestro proposes sharing an agent with a linked install, pressing Share opens a password box on the card (and a two-factor code box when your account needs one), on the computer, the phone and Simple. A wrong password keeps the card open and says so; the password is never kept.
 - **Programs that use your Maestro's models now count toward your spending.** Calls that programs make through the OpenAI-compatible address (/v1) are recorded with the token that made them, so they show in your spend figures and count toward the monthly spending cap. A `claude-sdk` model asked for there is counted as the API spend it is.
 - **Limit which models an API token may use.** When you create an API token for the OpenAI-compatible address, you can list the models it may use (for example local/name, or openai/* for every OpenAI model). Leave it blank to allow any model, as before.
 - **Keep an agent to itself.** A new switch on an agent's Access settings, "Keep this agent to itself", lets an experimental agent use the internet and its own files and nothing else: it cannot ask your other agents anything, cannot read or write the memory your agents share, cannot open the shared folder or other agents' files, and none of your other agents can ask it anything. It always runs in a box. Your Maestro can switch it for one agent or several at once with one card for you to confirm.
