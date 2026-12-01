@@ -18510,6 +18510,34 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         return String(nav.platform) === 'MacIntel' && Number(nav.maxTouchPoints) > 1;
       } catch { return false; }
     }
+    // What to tell the person when the microphone could not be opened (getUserMedia's error), in plain words for where they
+    // are. Refused: both places that can block it, the browser's permission for this site and the computer's own privacy
+    // setting for the browser, or for the My Maestro AI Mac app (it shows the page itself and registers the mmActiveAgent
+    // message handler, which no browser has). env (tests): { nav, app }.
+    function voiceMicTroubleText(e, env) {
+      const o = env || {};
+      const nav = o.nav !== undefined ? o.nav : (typeof navigator !== 'undefined' ? navigator : null);
+      let app = o.app;
+      if (app === undefined) { try { app = !!(typeof window !== 'undefined' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mmActiveAgent); } catch { app = false; } }
+      const name = (e && e.name) || '';
+      let noApi = true;
+      try { noApi = !nav || !nav.mediaDevices || typeof nav.mediaDevices.getUserMedia !== 'function'; } catch { noApi = true; }
+      if (noApi && !app) return 'The microphone only works when My Maestro is open at a secure address: https:// or http://localhost, not a plain http:// network address.';
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        if (app) return 'My Maestro AI may not use the microphone. On this Mac: System Settings → Privacy & Security → Microphone → turn on My Maestro AI, then quit and reopen the app.';
+        const site = 'The microphone is blocked. Allow it for this site in your browser (the icon next to the address)';
+        let ua = '', plat = '';
+        try { ua = String((nav && nav.userAgent) || ''); plat = String((nav && nav.userAgentData && nav.userAgentData.platform) || (nav && nav.platform) || ''); } catch { /* unknown: the neutral sentence */ }
+        if (voiceIsIOSNav(nav)) return `${site}, and in the Settings app → your browser (Safari or Chrome) → Microphone. Then try again.`;
+        if (voiceIsAndroidNav(nav)) return `${site}, and in Android Settings → Apps → your browser → Permissions → Microphone → Allow. Then try again.`;
+        if (/^mac/i.test(plat) || /Macintosh|Mac OS X/.test(ua)) return `${site}, and on this Mac: System Settings → Privacy & Security → Microphone → turn on your browser, then quit and reopen it.`;
+        if (/^win/i.test(plat) || /Windows/.test(ua)) return `${site}, and in Windows: Settings → Privacy & security → Microphone → let your browser use it. Then try again.`;
+        return `${site}, and check that this computer lets your browser use the microphone. Then try again.`;
+      }
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone was found. Connect one, or choose another in the sound settings, and try again.';
+      if (name === 'NotReadableError' || name === 'AbortError') return 'The microphone could not be started: another app may be using it. Close that app and try again.';
+      return 'The microphone did not start' + (e && e.message ? ` (${String(e.message).slice(0, 160)})` : '') + '. Try again.';
+    }
     // iOS echo cancellation is weak for loud web-page playback, so iOS defaults to normal loudness and a longer echo guard (covers the speaker's tail).
     const VOICE_ECHO_HOLD_IOS = 1200;
     function voiceEchoHoldOk(v) { return VOICE_ECHO_HOLDS.includes(v) || v === VOICE_ECHO_HOLD_IOS; }
@@ -20973,7 +21001,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         try { startRes = await startP; } catch (e) { await vadStarting; quiet(() => vad.stop()); return fail('Could not start the call: ' + (e && e.message || e)); }
         await vadStarting;
         if (ended) { quiet(() => vad.stop()); return false; }   // hung up while starting: a microphone that came up late is let go
-        if (vadErr) return fail('Could not start the microphone: ' + (vadErr.message || vadErr));
+        if (vadErr) return fail(typeof voiceMicTroubleText === 'function' ? voiceMicTroubleText(vadErr) : 'Could not start the microphone: ' + (vadErr.message || vadErr));   // plain guidance, as tap to talk (lib/ui-voice.js)
         if (press) { setMuted(true); quiet(() => { if (typeof ui.press === 'function') ui.press(false); }); }   // tap to talk: the microphone is off until the first press
         hydrate(startRes && startRes.held);
         beat();
@@ -22855,12 +22883,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceWakeRecheck();   // the recognizer check can have changed
       return voiceStatus;
     }
-    function voiceMicError(e) {
-      const n = e && e.name;
-      if (n === 'NotAllowedError' || n === 'SecurityError') return 'The microphone is blocked: allow it for this site in the browser, then tap again.';
-      if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No microphone was found on this device.';
-      return 'Microphone: ' + ((e && e.message) || 'could not open it');
-    }
+    // Tap to talk, the Settings microphone test, calls and the microphone choice: one plain message (lib/ui-voice.js).
+    function voiceMicError(e) { return voiceMicTroubleText(e); }
 
     // Open the microphone: echo cancellation, noise suppression and auto gain on; the signal goes through a GainNode set from
     // the Mic level slider, then a ScriptProcessor hands each block of samples (Float32, already after the gain) to onChunk.

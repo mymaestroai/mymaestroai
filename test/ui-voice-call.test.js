@@ -188,7 +188,7 @@ test('start: states, server start, heartbeat every 15 s, failures', async () => 
 
   const bad = harness({ vad: { start: async () => { throw new Error('denied'); }, stop() {}, setPlaybackActive() {} } });
   assert.strictEqual(await bad.call.start(), false);
-  assert.ok(/microphone: denied/.test(bad.toasts[0]));
+  assert.strictEqual(bad.toasts[0], voiceMicTroubleText(new Error('denied')), 'the plain guidance of lib/ui-voice.js, as tap to talk, not the browser\'s raw message');
   assert.strictEqual(bad.last(), 'ended');
   const badServer = harness(); badServer.deps.server.start = async () => { throw new Error('no hub'); };
   const c2 = voiceCreateCall(badServer.deps);
