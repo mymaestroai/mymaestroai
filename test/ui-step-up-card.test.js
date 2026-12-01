@@ -91,6 +91,18 @@ test('mount: read gives the values once, clear empties both fields; Return sends
   assert.strictEqual(sent, 1);
 });
 
+test('focus brings the check into view (and the sentence once shown), then puts the cursor in the password field', () => {
+  const doc = makeDoc(); const holder = doc.createElement('div'); doc.body.appendChild(holder);
+  const c = su.mount(doc, holder, { totp: false });
+  const seen = [];
+  c.el.scrollIntoView = (o) => seen.push(['check', o.block]);
+  const err = c.el.querySelector('.su-error'); err.scrollIntoView = (o) => seen.push(['error', o.block]);
+  c.focus();
+  c.failed({ ok: false, error: 'That password is not right.', stepUp: false });
+  assert.deepStrictEqual(seen, [['check', 'center'], ['error', 'center']]);
+  assert.strictEqual(doc.focused, pwOf(c.el));
+});
+
 test('withStepUp adds stepUp { password, code } and keeps the rest of the body', () => {
   assert.deepStrictEqual(su.withStepUp({ request_id: 'r1', answers: { 0: 'Confirm' }, agent: 'sam' }, { password: 'p', code: '1' }),
     { request_id: 'r1', answers: { 0: 'Confirm' }, agent: 'sam', stepUp: { password: 'p', code: '1' } });
