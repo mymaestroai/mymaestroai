@@ -216,5 +216,12 @@ test('source: app.js and mobile.js listen for the chat_line event and reload tha
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const mobile = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
   assert.match(app, /addEventListener\('chat_line'[^\n]*soloHistoryRefresh/);
-  assert.match(mobile, /on\('chat_line'[^\n]*rereadHistory/);
+  // the mobile listener spans several lines: take the text from on('chat_line' to the next closing "  });"
+  const mi = mobile.indexOf("on('chat_line'");
+  assert.ok(mi >= 0, 'mobile.js has the on(\'chat_line\') listener');
+  const me = mobile.indexOf('\n  });', mi);
+  assert.ok(me > mi, 'the listener ends at the next "  });"');
+  const body = mobile.slice(mi, me);
+  assert.ok(body.includes('rereadHistory(ev.agent)'), 'the listener rereads that agent history');
+  assert.ok(body.includes('renderHistory()'), 'the listener redraws the history');
 });

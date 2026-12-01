@@ -17507,7 +17507,19 @@ function connectEvents() {
   on('compaction_progress', onCompactionProgress);
   on('compaction_end', onCompactionEnd);
   // a line saved outside a turn (an answer from a linked Maestro): the open chat of that agent reads its history again
-  on('chat_line', (ev) => { if (ev && ev.agent && current === ev.agent) rereadHistory(ev.agent); });
+  on('chat_line', (ev) => {
+    if (!ev || !ev.agent || current !== ev.agent || streams.has(ev.agent) || reattaches.has(ev.agent)) return;
+    const hg = histGen;
+    const key = (e) => `${e && e.ts}|${e && e.role}|${e && e.content}|${e && e.last_ts}|${e && e.turns}`;
+    const before = chatHistory.map(key).join('\n');
+    rereadHistory(ev.agent).then(replaced => {   // read back, then redraw only when something new came (as for a marked reply)
+      if (replaced && hg !== histGen && chatHistory.map(key).join('\n') !== before && chatOpenFor(ev.agent) && !streams.has(ev.agent) && !reattaches.has(ev.agent)) {
+        const s = $('chat-scroll'), atBottom = !s || s.scrollHeight - s.scrollTop - s.clientHeight < 40, top = s ? s.scrollTop : 0;
+        renderHistory();
+        if (s && !atBottom) s.scrollTop = top; else scrollChat();
+      }
+    });
+  });
   on('agent_updated', onAgentUpdated);
   // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
