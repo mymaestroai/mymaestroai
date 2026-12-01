@@ -285,3 +285,34 @@ test('review: after bumpGeneration the GetTask of an earlier task has state but 
   const viaCtx = await serve.getTask({ id: idB, metadata: { caller: 'bob' } }, { generation: st.gen + 1 });
   assert.strictEqual(viaCtx.result.artifacts, undefined);
 });
+
+test('review: CancelTask has its own bound of 60 a minute; SendMessage and GetTask budgets are not touched', async () => {
+  let t = 1000;
+  const { h } = handlerOf({ rate: rpc.createRate({ now: () => t }), readRate: rpc.createRate({ perMinute: 240, now: () => t }), cancelRate: rpc.createRate({ perMinute: 60, now: () => t }) });
+  const cancelReq = (i) => ({ jsonrpc: '2.0', id: 'c' + i, method: 'CancelTask', params: { id: 'c'.repeat(32), metadata: { caller: 'bob' } } });
+  for (let i = 1; i <= 60; i++) assert.strictEqual(h.admitStored(cancelReq(i), ctx()).decision, 'admitted', 'cancel ' + i);
+  const sixtyFirst = h.admitStored(cancelReq(61), ctx());
+  assert.strictEqual(sixtyFirst.decision, 'refused');
+  assert.strictEqual(sixtyFirst.reply.error.message, 'busy');
+  // other budgets are separate
+  assert.strictEqual(h.admitStored({ jsonrpc: '2.0', id: 's1', method: 'SendMessage', params: send() }, ctx()).decision, 'admitted', 'SendMessage budget untouched');
+  const g = await h.handleUnstored({ jsonrpc: '2.0', id: 'g1', method: 'GetTask', params: { id: 'c'.repeat(32), metadata: { caller: 'bob' } } }, ctx());
+  assert.notStrictEqual(g.error && g.error.message, 'busy', 'GetTask budget untouched');
+  // and the cancel budget comes back after the minute
+  t += 60001;
+  assert.strictEqual(h.admitStored(cancelReq(62), ctx()).decision, 'admitted');
+});
+
+test('review: a GetTask whose text is withheld by the generation check says metadata.reason withheld', async () => {
+  const { st, serve } = make();
+  const first = await serve.sendMessage(send(), { generation: st.gen });
+  const id = first.result.task.id;
+  const lt = st.tasks.get(st.localOf(id)); lt.state = 'completed'; lt.result = { text: 'old answer' };
+  const same = await serve.getTask({ id, metadata: { caller: 'bob' } });
+  assert.ok(same.result.artifacts, 'same generation serves the text');
+  assert.notStrictEqual((same.result.metadata || {}).reason, 'withheld');
+  st.gen++;
+  const after = await serve.getTask({ id, metadata: { caller: 'bob' } });
+  assert.strictEqual(after.result.artifacts, undefined);
+  assert.strictEqual(after.result.metadata.reason, 'withheld');
+});

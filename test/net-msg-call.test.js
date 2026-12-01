@@ -579,3 +579,65 @@ test('review: an answer whose deliver() threw once is delivered by the retry tic
   call.onClose();
   assert.deepStrictEqual(cleared, [timers[0]], 'the timer stops on close');
 });
+
+test('review: a route that failed once is stored by one recover(), GetTask is asked, deliver runs once, SendMessage is never resent', async () => {
+  const { journal, call, session, delivered } = setup(tmp(), {
+    SendMessage: () => ({ task: task('COMPLETED') }),
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: 'x', parts: [{ text: 'late answer' }] }] }),
+  });
+  const real = journal.routeFromCall;
+  journal.routeFromCall = () => { throw new Error('disk full'); };
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'alice', destination: { agent: 'alice' } }), (e) => e.code === 'outcome_unknown');
+  const held = journal.callsFor(LINK);
+  assert.strictEqual(held.length, 1);
+  assert.ok(held[0].meta.reply && held[0].meta.reply.task.id === TID, 'the call holds the reply');
+  assert.strictEqual(journal.getRoute(TID), null, 'no route yet');
+  await settle();
+  assert.strictEqual(session.calls.filter((c) => c.method === 'GetTask').length, 0);
+  journal.routeFromCall = real;
+  await call.recover(true);
+  await settle();
+  const route = journal.getRoute(TID);
+  assert.ok(route && route.direction === 'calling');
+  assert.deepStrictEqual(route.destination, { agent: 'alice' });
+  assert.ok(session.calls.filter((c) => c.method === 'GetTask').length >= 1, 'GetTask is asked');
+  assert.strictEqual(delivered.length, 1);
+  assert.strictEqual(delivered[0].result.text, 'late answer');
+  assert.strictEqual(session.calls.filter((c) => c.method === 'SendMessage').length, 1, 'never sent again');
+  assert.deepStrictEqual(journal.callsFor(LINK), []);
+});
+
+test('review: a second request answered with a task id already held is rejected integrity; the first route and the new call record stay', async () => {
+  const { journal, call } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING') }) });
+  await call.send({ slug: 'bob', text: 'one', caller: 'alice', destination: { agent: 'first' } });
+  const before = journal.getRoute(TID);
+  await assert.rejects(call.send({ slug: 'bob', text: 'two', caller: 'alice', destination: { agent: 'second' } }), (e) => e.code === 'integrity');
+  const after = journal.getRoute(TID);
+  assert.deepStrictEqual(after.destination, { agent: 'first' });
+  assert.strictEqual(after.request_id, before.request_id);
+  const left = journal.callsFor(LINK);
+  assert.strictEqual(left.length, 1, 'the new call record is kept');
+  assert.strictEqual(left[0].meta.destination.agent, 'second');
+});
+
+test('review: the retry timer callback never throws and a throwing journal read is not an unhandled rejection', async () => {
+  const timers = [];
+  const { journal, call } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING') }) }, {
+    retryMs: 50,
+    setTimer: (fn) => { const t = { fn }; timers.push(t); return t; },
+    clearTimer: () => {},
+  });
+  call.onReady({ generation: 3 });
+  await settle();
+  assert.strictEqual(timers.length, 1);
+  const seen = [];
+  const on = (e) => seen.push(e);
+  process.on('unhandledRejection', on);
+  try {
+    journal.callsFor = () => { throw new Error('read failed'); };
+    journal.routesFor = () => { throw new Error('read failed'); };
+    assert.doesNotThrow(() => timers[0].fn());
+    await settle(); await settle(); await new Promise((r) => setTimeout(r, 20));
+  } finally { process.off('unhandledRejection', on); }
+  assert.deepStrictEqual(seen, [], 'no unhandled rejection');
+});
