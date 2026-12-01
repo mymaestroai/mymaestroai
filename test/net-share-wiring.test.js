@@ -210,6 +210,40 @@ test('card-reason KINDS and ui-card-header HUB_CONFIRM know net_share', () => {
   assert.ok(CH.HUB_CONFIRM.has('net_share'));
 });
 
+// ── a fixed card (what net_share sends): the rows reach the page, and only Confirm needs the step-up ──
+test('runAskUser: a fixed stepUp card (Confirm / Cancel) carries change.details with every row, stepUp and yesLabel; Confirm needs the gate, Cancel does not', async () => {
+  const hubEvents = L('hub-events');
+  const details = Array.from({ length: 10 }, (_, i) => ({ label: 'Row ' + i, value: 'value ' + i }));
+  const ask = (res) => runAskUser(LEAD, res, {
+    question: 'Share?', options: ['Confirm', 'Cancel'], header: 'Sharing over MyMaestroNet', allow_skip: false, fixed: true, adminOnly: true, forUser: 'u-owner',
+    kind: 'net_share', reason: 'r', reasonFrom: 'agent', stepUp: true, yesLabel: 'Confirm',
+    change: { name: 'Sharing with "L" (link l-1)', agent: null, before: 'nothing shared', after: 'A (answer)', meaning: 'Nothing changes until you confirm.', details, restart: false, recordId: '', restartKind: '', yesLabel: 'Share', noLabel: 'Leave as is' },
+  });
+  const res = fakeRes(); const p = ask(res); await tick();
+  const [card] = cards(res);
+  assert.equal(card.fixed, true);
+  assert.deepEqual(card.change.details, details, 'every row reaches the page');
+  assert.equal(card.change.yesLabel, 'Share');
+  assert.equal(card.stepUp, true);
+  assert.equal(hubEvents.events.questionFor(LEAD).stepUp, true);
+  assert.deepEqual(hubEvents.events.questionFor(LEAD).change.details, details);
+  const pend = pendingQuestions.get(card.request_id);
+  assert.equal(pend.stepUp, true); assert.equal(pend.yesLabel, 'Confirm');
+  // Confirm without the gate: refused, the card stays open
+  assert.deepEqual(sdkChat.handleAskResponse({ request_id: card.request_id, agent: LEAD, answers: { 0: 'Confirm' } }, { isAdmin: true, personKey: 'u-owner' }), { success: false, error: 'Enter your password (and two-factor code) to confirm this.', stepUp: true });
+  assert.ok(pendingQuestions.has(card.request_id));
+  // Cancel: no gate needed
+  assert.deepEqual(sdkChat.handleAskResponse({ request_id: card.request_id, agent: LEAD, answers: { 0: 'Cancel' } }, { isAdmin: true, personKey: 'u-owner' }), { success: true });
+  assert.equal(await p, 'Cancel');
+  // Confirm through the gate
+  const res2 = fakeRes(); const p2 = ask(res2); await tick();
+  const id2 = cards(res2)[0].request_id;
+  const body = { request_id: id2, agent: LEAD, answers: { 0: 'Confirm' }, stepUp: { password: 'right' } };
+  assert.deepEqual(sdkChat.askStepUpGate(body, () => null), { ok: true });
+  assert.deepEqual(sdkChat.handleAskResponse(body, { isAdmin: true, personKey: 'u-owner' }), { success: true });
+  assert.equal(await p2, 'Confirm');
+});
+
 // ── the step-up gate ──
 async function askStepUpCard() {
   const res = fakeRes();
@@ -289,10 +323,17 @@ test('server.js: /api/ask_response runs the gate on new lines and keeps the hand
   assert.ok(s.includes("const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser), personKey });"));
   const i = s.indexOf("pathname === '/api/net/share-changes'");
   assert.ok(i > 0);
-  const block = s.slice(i, i + 2200);
+  const block = s.slice(i, i + 4200);
   assert.match(block, /!access\.isAdmin\(req\.hubUser\) \|\| req\.hubPendingTotp \|\| req\.hubService \|\| req\.hubToken\) return jsonResponse\(res, 403/);
   assert.match(block, /require\('\.\/lib\/net\/enabled'\)\.isOn\(\)/);
-  assert.match(block, /\.undo\(String\(b && b\.id \|\| ''\), \{ person: String\(req\.hubUser\.id\) \}\)/);
+  assert.match(block, /\.undo\(String\(b && b\.id \|\| ''\), \{ person: String\(req\.hubUser\.id\), steppedUp \}\)/);
+  // review r1: after the body is read the admin session, pending-totp, service, token and net checks run again; a password in the body is the step-up
+  const afterBody = block.slice(block.indexOf('await readBody(req)'));
+  assert.match(afterBody, /delete b\.password; delete b\.code;[^\n]*\n[^\n]*\n\s+if \(!access\.isAdmin\(req\.hubUser\) \|\| req\.hubPendingTotp \|\| req\.hubService \|\| req\.hubToken\) return jsonResponse\(res, 403/);
+  assert.match(afterBody, /require\('\.\/lib\/net\/enabled'\)\.isOn\(\)/);
+  assert.match(afterBody, /accountStepUp\(req\.hubUser, stepGiven, req\.socket && req\.socket\.remoteAddress\)/);
+  assert.match(afterBody, /if \(no\) return jsonResponse\(res, 403, \{ error: no, stepUp: true \}\)/);
+  assert.match(afterBody, /r\.needsStepUp\) return jsonResponse\(res, 403, \{ error: r\.text, stepUp: true \}\)/);
   assert.match(block, /jsonResponse\(res, 409/);
   assert.match(block, /slice\(-50\)/);
 });

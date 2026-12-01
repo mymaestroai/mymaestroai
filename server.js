@@ -3580,7 +3580,20 @@ async function handleHttpRequest(req, res) {
         }
         const tool = require('./lib/net/share-tool').createShareTool({});
         const b = JSON.parse((await readBody(req)) || '{}');
-        const r = await tool.undo(String(b && b.id || ''), { person: String(req.hubUser.id) });
+        const stepGiven = b && typeof b.password === 'string' ? { password: b.password, code: b.code } : null;   // the account step-up for an undo that widens a lot
+        if (b && typeof b === 'object') { delete b.password; delete b.code; }
+        // the body was awaited: the session may have changed meanwhile, so check again
+        if (!access.isAdmin(req.hubUser) || req.hubPendingTotp || req.hubService || req.hubToken) return jsonResponse(res, 403, { error: 'admin_only' });
+        { let fresh = null; try { fresh = hubAuth.getUser(req.hubUser.id); } catch { fresh = null; } if (!fresh || fresh.disabled || !access.isAdmin(fresh)) return jsonResponse(res, 403, { error: 'admin_only' }); }   // the account as it is now, not as the request began
+        if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+        let steppedUp = false;
+        if (stepGiven) {
+          const no = accountStepUp(req.hubUser, stepGiven, req.socket && req.socket.remoteAddress);
+          if (no) return jsonResponse(res, 403, { error: no, stepUp: true });
+          steppedUp = true;
+        }
+        const r = await tool.undo(String(b && b.id || ''), { person: String(req.hubUser.id), steppedUp });
+        if (r && r.needsStepUp) return jsonResponse(res, 403, { error: r.text, stepUp: true });
         return r && r.ok ? jsonResponse(res, 200, { ok: true, text: r.text }) : jsonResponse(res, 409, { error: (r && r.text) || 'could not undo' });
       } catch (e) { return jsonResponse(res, 500, { error: e.message }); }
     }

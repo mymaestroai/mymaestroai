@@ -239,6 +239,22 @@ test('validateShare: each bad case', () => {
   assert.throws(() => { fresh(); shares.saveLink(LINK); shares.setShare(LINK.id, { ownAgentsMax: 99 }); });
 });
 
+test('validateShare: knowledgeSet and connectors items are one line, 1..80 characters, at most 20', () => {
+  const ok = (e) => shares.validateShare({ agents: [{ agent: 'helper', ...e }] });
+  assert.strictEqual(ok({ knowledgeSet: ['a'.repeat(80)], connectors: ['b'] }).ok, true);
+  assert.strictEqual(ok({ knowledgeSet: Array.from({ length: 20 }, (_, i) => `k${i}`) }).ok, true);
+  for (const e of [
+    { knowledgeSet: ['a\nb'] }, { knowledgeSet: ['a\r'] }, { knowledgeSet: ['a\u0007'] }, { knowledgeSet: ['a'.repeat(81)] },
+    { knowledgeSet: Array.from({ length: 21 }, (_, i) => `k${i}`) },
+    { connectors: ['x\ny'] }, { connectors: ['c'.repeat(81)] }, { connectors: Array.from({ length: 21 }, (_, i) => `c${i}`) },
+  ]) {
+    const r = ok(e);
+    assert.strictEqual(r.ok, false, JSON.stringify(e).slice(0, 60));
+    assert.match(r.error, /each item one line of at most 80 characters, at most 20 items\.$/);
+  }
+  assert.match(ok({ knowledgeSet: ['a\nb'] }).error, /^helper knowledgeSet: each item/);
+});
+
 test('atomic write: no temp file left, files mode 0600, folder 0700', () => {
   fresh();
   const sub = path.join(dir, 'inner', 'net');
