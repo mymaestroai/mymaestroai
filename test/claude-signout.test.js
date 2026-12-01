@@ -190,3 +190,15 @@ test('7. routes: signout and use-token and the admin-only GET fields', async () 
   assert.ok(!('settingsToken' in r.body));
   assert.ok(!('tokenAside' in r.body));
 });
+
+test('an empty sign-in (left by a cancelled sign-in) is not copied, so it never pushes a real copy out', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const S = require('../lib/claude-signout');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'signout-empty-'));
+  fs.writeFileSync(path.join(dir, '.credentials.json'), '{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}');
+  assert.strictEqual(S.copyAside(dir, Date.UTC(2026, 11, 1, 12)), false);
+  assert.deepStrictEqual(fs.readdirSync(dir).filter((n) => S.COPY_RE.test(n)), []);
+  fs.writeFileSync(path.join(dir, '.credentials.json'), 'not json at all');
+  assert.strictEqual(S.copyAside(dir, Date.UTC(2026, 11, 1, 13)), true, 'a file we do not understand is copied as it is');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
