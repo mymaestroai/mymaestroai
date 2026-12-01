@@ -12,7 +12,11 @@ const ISO = makeIsolatedInstall('net-a-meets-c-');
 const L = (p) => require(path.join(ISO.lib, p));
 const WS = path.join(ISO.inst, 'workspaces');
 
-const AGENTS = [{ name: 'kim', model: 'ollama/test-model', category: 'primary' }];
+// A local model: its address comes from data/local-models.json (settings.getProviderUrl('local')); that points at a stand-in llama.cpp server below.
+const FREE_PORT = () => Number(require('child_process').execFileSync(process.execPath, ['-e', "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{process.stdout.write(String(s.address().port));s.close();})"], { encoding: 'utf8' }));
+const STANDIN_PORT = FREE_PORT();
+fs.writeFileSync(path.join(ISO.data, 'local-models.json'), JSON.stringify({ port: STANDIN_PORT, models: [] }));
+const AGENTS = [{ name: 'kim', model: 'ollama/test-model', category: 'primary' }, { name: 'lou', model: 'local/test-model', category: 'primary' }, { name: 'pat', model: 'openai/test-model', category: 'primary' }];
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(AGENTS));
 for (const a of AGENTS) {
   fs.mkdirSync(path.join(WS, a.name), { recursive: true });
@@ -29,7 +33,7 @@ globalThis.__netjLimits = limits;
 globalThis.__netjLinkState = 'active';
 fs.mkdirSync(path.join(ISO.lib, 'net'), { recursive: true });
 fs.writeFileSync(path.join(ISO.lib, 'net', 'shares.js'), "'use strict';\nmodule.exports = {\n"
-  + "  shareFor: (l, a) => (l === 'lnk1' && a === 'kim' ? { level: 'answer', knowledge: 'persona' } : null),\n"
+  + "  shareFor: (l, a) => (l === 'lnk1' && (a === 'kim' || a === 'lou' || a === 'pat') ? { level: 'answer', knowledge: 'persona' } : null),\n"
   + "  getLink: (id) => ({ id, state: globalThis.__netjLinkState }),\n"
   + "  sharesOf: () => ({ limits: globalThis.__netjLimits, agents: [] }),\n};\n");
 const resetLimits = () => { for (const k of Object.keys(limits)) delete limits[k]; Object.assign(limits, { rpm: 100, concurrent: 5, tokensPerDay: 100000000, costPerDay: 1000 }); };
@@ -49,7 +53,9 @@ const sayWithUsage = (text) => sse({ choices: [{ delta: { content: text } }] }, 
   { choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, cost: 0.0042 } }, '[DONE]');
 const sayNoUsage = (text) => sse({ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }, '[DONE]');
 const sayPartialUsage = (text) => sse({ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }, { choices: [], usage: { prompt_tokens: 5 } }, '[DONE]');
-gateway.chatCompletionStream = async () => { seen++; const next = script.shift() || sayWithUsage('ok'); return typeof next === 'function' ? next() : next; };
+const realStream = gateway.chatCompletionStream;
+let useReal = false;   // the local-model cases go through the real gateway to the stand-in server (so its request body is the real one)
+gateway.chatCompletionStream = async (...args) => { if (useReal) { seen++; return realStream(...args); } seen++; const next = script.shift() || sayWithUsage('ok'); return typeof next === 'function' ? next() : next; };
 gateway.chatCompletion = async () => { seen++; return { choices: [{ message: { content: 'x' } }] }; };
 // A port the system says is free (sdk-chat reads PORT when it loads, so it is chosen before that, in a short child process).
 const PORT = Number(require('child_process').execFileSync(process.execPath, ['-e', "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{process.stdout.write(String(s.address().port));s.close();})"], { encoding: 'utf8' }));
@@ -124,15 +130,16 @@ test('1. a task that reports complete usage books exactly that: one settled row 
   await idle();
 });
 
-test('2. no usage frame, and partial usage (only prompt_tokens): each row is settled at the whole reservation, source "reserved"', async () => {
+test('2. no usage frame (a paid model), and partial usage (only prompt_tokens, a local model): each row is settled at the whole reservation, source "reserved"', async () => {
   await listening;
   const { t, budget, file } = rig();
-  for (const reply of [sayNoUsage('no usage here'), sayPartialUsage('half')]) {
+  // (a local model with no usage frame is booked by the hub's own count instead: see the local-model cases at the end)
+  for (const [agent, reply] of [['pat', sayNoUsage('no usage here')], ['kim', sayPartialUsage('half')]]) {
     script = [reply];
-    const r = await t.start({ agent: 'kim', net: NET(), message: 'x' });
+    const r = await t.start({ agent, net: NET(), message: 'x' });
     assert.strictEqual(r.state, 'working', JSON.stringify(r));
     assert.strictEqual((await ended(t, r.taskId)).state, 'completed');
-    await idle();
+    await waitFor(() => !sdkChat.__net.isBusy(agent));
   }
   const rows = rowsOf(file);
   assert.strictEqual(rows.length, 2);
@@ -403,3 +410,138 @@ async function restartCase() {
 }
 
 test('9. restart: the new runner fails the working task callee_restarted; the new budget books the old reservation once as "restart" at its estimate when it opens; nothing in the new runner settles it again', () => restartCase());
+
+// ── a net turn on a local (llama.cpp) model: what it books when the server reports usage, only timings, or nothing ──────────
+// The stand-in server answers /v1/chat/completions like llama-swap in front of llama.cpp: usage only when the request asks for it
+// (stream_options.include_usage), the `timings` object on the last chunk, or neither; or it cuts the stream off mid-reply.
+const standBodies = [];
+let standMode = 'neither';
+const standFrame = (o) => `data: ${JSON.stringify(o)}\n\n`;
+const standIn = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (d) => { raw += d; });
+  req.on('end', () => {
+    if (req.method !== 'POST' || !/\/chat\/completions$/.test(req.url)) { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{}'); return; }
+    let body = {}; try { body = JSON.parse(raw); } catch { /* not json */ }
+    standBodies.push(body);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (standMode === 'done-only') { res.write('data: [DONE]\n\n'); res.end(); return; }   // nothing but [DONE]: no text, no tool call, no finish_reason
+    res.write(standFrame({ choices: [{ delta: { content: 'Hello from the local model' } }] }));
+    if (standMode === 'cut') { res.end(); return; }   // closed mid-reply: no finish_reason, no [DONE]
+    if (standMode === 'cut-timings') { res.write(standFrame({ choices: [], timings: { cache_n: 0, prompt_n: 14, predicted_n: 3 } })); res.end(); return; }   // interim timings, then cut off
+    res.write(standFrame({ choices: [{ delta: {}, finish_reason: 'stop' }] }));
+    if (standMode === 'usage' && body.stream_options && body.stream_options.include_usage) res.write(standFrame({ choices: [], usage: { prompt_tokens: 23, completion_tokens: 9, total_tokens: 32 } }));
+    if (standMode === 'timings') res.write(standFrame({ choices: [], timings: { cache_n: 20, prompt_n: 14, predicted_n: 6, prompt_ms: 5, predicted_ms: 9 } }));
+    res.write('data: [DONE]\n\n'); res.end();
+  });
+});
+const standListening = new Promise((resolve) => standIn.listen(STANDIN_PORT, '127.0.0.1', resolve));
+after(() => { useReal = false; standIn.close(); standIn.closeAllConnections(); });
+
+async function localTask(t, message = 'Who are you?') {
+  await listening; await standListening;
+  useReal = true;
+  try {
+    const r = await t.start({ agent: 'lou', net: NET(), message });
+    assert.strictEqual(r.state, 'working', JSON.stringify(r));
+    const g = await ended(t, r.taskId);
+    await idle2();
+    return { r, g };
+  } finally { useReal = false; }
+}
+const idle2 = () => waitFor(() => !sdkChat.__net.isBusy('lou'));
+const localRig = (mode) => { const x = rig(); standMode = mode; standBodies.length = 0; return x; };
+
+test('10. local model, the server reports usage when asked (B1): booked = its prompt + completion, cost 0; the request asked for it', async () => {
+  const { t, budget, file } = localRig('usage');
+  const { g } = await localTask(t);
+  assert.strictEqual(g.state, 'completed', JSON.stringify(g));
+  assert.strictEqual(standBodies.length, 1, 'one request reached the stand-in server');
+  // needs the gateway to ask every OpenAI-compatible provider for usage (a separate change in lib/gateway-client.js)
+  assert.ok(standBodies[0].stream_options && standBodies[0].stream_options.include_usage === true, `stream_options in the request: ${JSON.stringify(standBodies[0].stream_options)}`);
+  const rows = rowsOf(file);
+  assert.strictEqual(rows.length, 1);
+  assert.deepStrictEqual([rows[0].state, rows[0].tokens, rows[0].cost], ['settled', 32, 0]);
+  assert.strictEqual(budget.usage('lnk1').tokens, 32);
+});
+
+test('11. local model, the server sends only llama.cpp timings (B2): booked = prompt_n + cache_n + predicted_n', async () => {
+  const { t, budget, file } = localRig('timings');
+  const { g } = await localTask(t);
+  assert.strictEqual(g.state, 'completed', JSON.stringify(g));
+  const rows = rowsOf(file);
+  assert.strictEqual(rows.length, 1);
+  assert.deepStrictEqual([rows[0].state, rows[0].tokens, rows[0].cost], ['settled', 14 + 20 + 6, 0]);
+  assert.strictEqual(budget.usage('lnk1').tokens, 40);
+});
+
+test('12. local model, the server sends neither (B3): booked = the hub estimate (above 0, under 5,000), source estimated, not the reservation', async () => {
+  const { t, file } = localRig('neither');
+  const { g } = await localTask(t);
+  assert.strictEqual(g.state, 'completed', JSON.stringify(g));
+  const rows = rowsOf(file);
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].state, 'settled');
+  assert.ok(rows[0].tokens > 0 && rows[0].tokens < 5000, `booked ${rows[0].tokens}`);
+  assert.ok(rows[0].est_tokens > 40000, `reservation ${rows[0].est_tokens}`);
+  assert.notStrictEqual(rows[0].tokens, rows[0].est_tokens);
+  assert.strictEqual(rows[0].cost_source, 'estimated');
+});
+
+test('13. ten such requests on one link in one day (default limits, but a request rate of 100 a minute) all succeed; the day total is the ten bookings', async () => {
+  const { t, budget, file } = localRig('neither');
+  limits.tokensPerDay = B.DEFAULT_LIMITS.tokensPerDay; limits.concurrent = B.DEFAULT_LIMITS.concurrent; limits.costPerDay = B.DEFAULT_LIMITS.costPerDay;
+  assert.strictEqual(limits.tokensPerDay, 200000);
+  for (let i = 0; i < 10; i++) {
+    const { r, g } = await localTask(t, `question ${i}`);
+    assert.strictEqual(r.state, 'working', `request ${i}: ${JSON.stringify(r)}`);
+    assert.strictEqual(g.state, 'completed', `request ${i}: ${JSON.stringify(g)}`);
+  }
+  const rows = rowsOf(file);
+  assert.strictEqual(rows.length, 10);
+  for (const row of rows) assert.ok(row.state === 'settled' && row.tokens > 0 && row.tokens < 5000, JSON.stringify(row));
+  assert.strictEqual(budget.usage('lnk1').tokens, rows.reduce((n, row) => n + row.tokens, 0));
+  assert.strictEqual(budget.usage('lnk1').open, 0);
+});
+
+test('14. local model, the stream is cut off mid-reply (B5): no estimate, the whole reservation is booked', async () => {
+  const { t, file } = localRig('cut');
+  await localTask(t);
+  const rows = rowsOf(file);
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].state, 'settled');
+  assert.strictEqual(rows[0].cost_source, 'reserved');
+  assert.strictEqual(rows[0].tokens, rows[0].est_tokens);
+});
+
+test('15. local model, interim llama.cpp timings and then the stream is cut off (no finish_reason, no [DONE]): the partial counts are not booked, the whole reservation is', async () => {
+  const { t, file } = localRig('cut-timings');
+  await localTask(t);
+  const rows = rowsOf(file);
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].state, 'settled');
+  assert.strictEqual(rows[0].cost_source, 'reserved');
+  assert.strictEqual(rows[0].tokens, rows[0].est_tokens);
+  assert.notStrictEqual(rows[0].tokens, 14 + 3);
+});
+
+test('16. local model, a stream of only [DONE]: the empty-stream retries still run (3 requests), the turn does not complete, and it is not booked at a small estimate', { timeout: 60000 }, async () => {
+  const { t, file } = localRig('done-only');
+  await listening; await standListening;
+  useReal = true;
+  let g;
+  try {
+    const r = await t.start({ agent: 'lou', net: NET(), message: 'Who are you?' });
+    assert.strictEqual(r.state, 'working', JSON.stringify(r));
+    g = await waitFor(() => { const x = t.get(r.taskId, NET()); return x && TERMINAL.includes(x.state) ? x : null; }, 30000);   // two retry waits, about 8.5 s in all
+    await waitFor(() => !sdkChat.__net.isBusy('lou'), 30000);
+  } finally { useReal = false; }
+  assert.strictEqual(standBodies.length, 3, 'the first request and the two empty-stream retries');
+  assert.ok(g, 'the task ended');
+  assert.notStrictEqual(g.state, 'completed', JSON.stringify(g));
+  const rows = rowsOf(file);
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].state, 'settled');
+  assert.strictEqual(rows[0].cost_source, 'reserved');
+  assert.strictEqual(rows[0].tokens, rows[0].est_tokens);
+});

@@ -150,12 +150,15 @@ test('review r3: a live voice call refuses the net turn with 409 at registration
   } finally { voiceCall.onCall = was; }
 });
 
-test('review r3: usage that is incomplete is not reported (the reservation is booked): a reply without a usage frame', async () => {
+test('a local model\'s clean reply without a usage frame is reported at the hub\'s own count, not left to book the reservation', async () => {
   await listening;
   script = [sse({ choices: [{ delta: { content: 'no usage here' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }, '[DONE]')];
   const d = await sdkChat.__net.startNetTurn({ agent: 'kim', message: 'x', net: NET() }).done;
   assert.strictEqual(d.ok, true);
-  assert.strictEqual(d.usage, undefined, 'no usage: the task settles with none and the budget books the reservation');
+  assert.ok(d.usage, 'kim runs on ollama/: the hub counts what was sent and received');
+  assert.ok(d.usage.inputTokens > 0 && d.usage.inputTokens < 46000, `input ${d.usage.inputTokens}`);
+  assert.ok(d.usage.outputTokens >= 1 && d.usage.outputTokens < 100, `output ${d.usage.outputTokens}`);
+  // A paid model with no usage frame still books the reservation: test/net-a-meets-c.test.js (agent pat, openai/test-model).
 });
 
 test('review r3: two model calls, only the first with a cost: tokens are summed and no partial cost is reported', async () => {

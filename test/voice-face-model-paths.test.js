@@ -109,6 +109,7 @@ function baseExplicit(run, extra) {
     HEARTBEAT_INTERVAL_MS: 15000, INCREMENTAL_SAVE_INTERVAL_MS: 3000,
     activeResponses: new Map(), turnRegistry: new Map(),
     ledger: { record() {} }, modelHealth: { record() {} },
+    callUsageFallback: require('../lib/call-usage').callUsageFallback,
   }, extra);
 }
 function loadInto(ctx, ...sources) {
