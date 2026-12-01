@@ -12131,7 +12131,8 @@ function voiceHintShow() {
   try { localStorage.setItem(voiceHintKey(), '1'); } catch { /* storage blocked */ }   // set the moment it is shown: never twice
   const h = document.createElement('div');
   h.id = 'voice-hint'; h.className = 'voice-hint'; h.setAttribute('role', 'status'); h.dataset.agent = current;
-  const txt = document.createElement('span'); txt.textContent = 'New: talk to your agents. Tap the microphone.';
+  const txt = document.createElement('span');
+  txt.textContent = typeof simpleOn === 'function' && simpleOn() ? 'New: talk to your agents. Press the round sound button.' : 'New: talk to your agents. Tap the microphone.';   // Simple: the round sound-wave call button; Advanced: a real microphone
   const x = document.createElement('button');
   x.type = 'button'; x.className = 'voice-hint-x'; x.setAttribute('aria-label', 'Close'); x.textContent = '×';
   x.addEventListener('click', (e) => { e.stopPropagation(); voiceHintDone(); });

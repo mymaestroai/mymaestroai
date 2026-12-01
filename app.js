@@ -102,14 +102,22 @@
       if (input) input.placeholder = 'Add something while it works…';
       if (cancelBtn) cancelBtn.textContent = 'Stop';
     }
-    // The composer's voice button is the voice call only in Simple (no dictation): the sound-wave icon and "Voice call";
-    // during a call it stays the red Hang up (voiceCallPaintBtn).
+    // The composer's voice button is the voice call only in Simple (no dictation): the phone's five-bar sound wave (not the
+    // sliders of Voice settings) and "Talk to <agent>"; during a call it stays the red Hang up (voiceCallPaintBtn), named
+    // "End the call". A Tap to talk call's press button (data-press) keeps its own Talk name and microphone.
+    const SIMPLE_CALL_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
     function simpleCallLook(b, on) {
       if (!simpleOn() || !b) return;
       b.classList.toggle('simple-call', true);
-      if (on) return;
-      if (typeof VOICE_LEVELS_SVG === 'string') b.innerHTML = VOICE_LEVELS_SVG;
-      b.setAttribute('aria-label', 'Voice call'); b.title = 'Start a voice call';
+      if (on) {
+        if (typeof b.hasAttribute === 'function' && b.hasAttribute('data-press')) return;
+        b.setAttribute('aria-label', 'End the call'); b.title = 'End the call';
+        return;
+      }
+      b.innerHTML = SIMPLE_CALL_SVG;
+      const id = String(b.id || '').replace(/^mic-/, '');
+      const name = typeof voiceAgentName === 'function' ? voiceAgentName(id || undefined) : 'your agent';
+      b.setAttribute('aria-label', `Talk to ${name}`); b.title = `Start a voice call with ${name}`;
     }
     // A saved question and its answer, in plain words (hubSimple.askText).
     function simpleAskText(role, content) {
@@ -284,9 +292,21 @@
       const empty = !!chat.simpleLoaded && !chat.isWorker && ![...msgs.children].some(n => !n.classList.contains('simple-empty') && !n.classList.contains('simple-think'));
       let box = msgs.querySelector(':scope > .simple-empty');
       if (!empty) { if (box) box.remove(); return; }
-      if (box) return;
+      const who = simpleTalkInfo(chatId);   // the agent's icon and name above the greeting (small, muted)
+      if (box) {
+        const w = box.querySelector('.simple-who');
+        if (w && who) { const ic = w.querySelector('.sw-pic'), nm = w.querySelector('.sw-name'); if (ic && ic.textContent !== who.icon) ic.textContent = who.icon; if (nm && nm.textContent !== who.name) nm.textContent = who.name; }   // renamed: only where it differs (this runs on every scan)
+        return;
+      }
       box = document.createElement('div');
       box.className = 'simple-empty';
+      if (who) {
+        const w = document.createElement('div'); w.className = 'simple-who';
+        const ic = document.createElement('span'); ic.className = 'sw-pic'; ic.setAttribute('aria-hidden', 'true'); ic.textContent = who.icon;
+        const nm = document.createElement('span'); nm.className = 'sw-name'; nm.textContent = who.name;
+        w.append(ic, nm);
+        box.appendChild(w);
+      }
       const g = document.createElement('div'); g.className = 'simple-greet';
       g.textContent = window.hubSimple.greeting(window.hubMe && window.hubMe.user ? window.hubMe.user.name : '');
       const list = document.createElement('div'); list.className = 'simple-starters';
@@ -338,6 +358,13 @@
       const cont = document.querySelector('#chat-panels .chat-container.active');
       const cid = cont ? String(cont.id || '').replace(/^panel-/, '') : '';
       const current = (chats[cid] && chats[cid].agent) || '';
+      // The open chat's row: a tint and a bold name (simple-sel; the page never marks a row .active). Only where it differs.
+      const selName = chats[cid] && !chats[cid].isGroup && !chats[cid].isWorker ? current : '';
+      list.querySelectorAll('.agent-btn').forEach(b => {
+        const on = !!selName && b.dataset.agent === selName;
+        if (b.classList.contains('simple-sel') !== on) b.classList.toggle('simple-sel', on);
+        if (on ? b.getAttribute('aria-current') !== 'true' : b.hasAttribute('aria-current')) { if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }
+      });
       const st = simpleMoreState(hs.agentGroups(AGENTS), current, busy, open);
       const prim = list.querySelector(':scope > .agent-group[data-category="primary"]');
       const setHide = (el, hide) => { if (el && el.classList.contains('simple-more-hide') !== hide) el.classList.toggle('simple-more-hide', hide); };
@@ -376,6 +403,69 @@
     }
     let simpleAgentsRaf = 0;
     function simpleAgentsSoon() { if (simpleAgentsRaf) return; simpleAgentsRaf = requestAnimationFrame(() => { simpleAgentsRaf = 0; try { simpleAgentsSync(); } catch { /* cosmetic */ } }); }
+
+    // "Talking to: <icon> <agent>" (the phone's top-bar pill, mobile.js simpleTopEnsure/simpleTopPaint): who the open chat is with.
+    // The icon and the name come from the agent list (AGENTS: icon, display), as the sidebar rows and the phone draw them.
+    // chatId: that chat, else the open one. null for no chat, a group or a worker chat (the pill is hidden then).
+    function simpleTalkInfo(chatId) {
+      if (!chatId) { const cont = document.querySelector('#chat-panels .chat-container.active'); chatId = cont ? String(cont.id || '').replace(/^panel-/, '') : ''; }
+      const chat = chatId ? chats[chatId] : null;
+      if (!chat || !chat.agent || chat.isGroup || chat.isWorker) return null;
+      const a = (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS : []).find(x => x && x.name === chat.agent);
+      return { agent: chat.agent, icon: (a && a.icon) || '🤖', name: (a && a.display) || chat.display || capName(chat.agent) };
+    }
+    // The sidebar is folded behind the ☰ (#sidebar-toggle) at the page's own width (isMobile: MOBILE_BP, the CSS max-width: 1024px).
+    function simpleSideFolded() { return typeof isMobile === 'function' ? !!isMobile() : false; }
+    // The pill's two buttons: "Talking to: <icon> <name>" opens the agent's card; the ⌄ (shown only while the sidebar is folded)
+    // opens the sidebar drawer, as the ☰ does. Two real buttons, so a keyboard reaches both. Never a press that does nothing.
+    function simpleTalkPress(kind) {
+      const folded = simpleSideFolded();
+      if (kind === 'list') { toggleSidebar(); return; }
+      const who = simpleTalkInfo();
+      if (who && openAgentCard(who.agent)) return;
+      if (folded) toggleSidebar(); else hubToast('This agent\'s card could not open.');
+    }
+    // Paints the pill inside #simple-top-ctl (first, before Tasks); only where something differs (it runs on every scan).
+    function simpleTalkPaint() {
+      const ctl = document.getElementById('simple-top-ctl');
+      let pill = document.getElementById('simple-talk');
+      if (!simpleOn() || !ctl) { if (pill) pill.remove(); return; }
+      const who = simpleTalkInfo();
+      if (!pill) {
+        pill = document.createElement('span');
+        pill.id = 'simple-talk'; pill.className = 'st-pill'; pill.setAttribute('role', 'group');
+        const main = document.createElement('button');
+        main.type = 'button'; main.className = 'st-main';
+        const to = document.createElement('span'); to.className = 'st-to'; to.textContent = 'Talking to:';
+        const pic = document.createElement('span'); pic.className = 'st-pic'; pic.setAttribute('aria-hidden', 'true');
+        const nm = document.createElement('span'); nm.className = 'st-pname';
+        main.append(to, pic, nm);
+        main.addEventListener('click', () => simpleTalkPress('card'));
+        const chev = document.createElement('button');
+        chev.type = 'button'; chev.className = 'st-chev'; chev.textContent = '⌄';
+        chev.setAttribute('aria-label', 'Open the agent list'); chev.title = 'Open the agent list';
+        chev.addEventListener('click', () => simpleTalkPress('list'));
+        pill.append(main, chev);
+      }
+      if (pill.parentNode !== ctl || ctl.firstChild !== pill) ctl.insertBefore(pill, ctl.firstChild);
+      if (pill.hidden !== !who) pill.hidden = !who;
+      if (!who) return;
+      const main = pill.querySelector('.st-main'), pic = pill.querySelector('.st-pic'), nm = pill.querySelector('.st-pname');
+      if (pic.textContent !== who.icon) pic.textContent = who.icon;
+      if (nm.textContent !== who.name) nm.textContent = who.name;
+      const label = `Talking to ${who.name}. Open its card.`;
+      if (main.getAttribute('aria-label') !== label) main.setAttribute('aria-label', label);
+      const tip = `Talking to ${who.name}`;
+      if (main.title !== tip) main.title = tip;
+      if (pill.getAttribute('aria-label') !== tip) pill.setAttribute('aria-label', tip);
+      // the idle call button names the same agent (a rename): its labels only, never its icon (no DOM change in the chat panels)
+      const cont = document.querySelector('#chat-panels .chat-container.active');
+      const mic = cont ? document.getElementById(`mic-${String(cont.id || '').replace(/^panel-/, '')}`) : null;
+      if (mic && mic.classList.contains('simple-call') && !mic.classList.contains('call') && !mic.hasAttribute('data-press')) {
+        const ml = `Talk to ${who.name}`;
+        if (mic.getAttribute('aria-label') !== ml) { mic.setAttribute('aria-label', ml); mic.title = `Start a voice call with ${who.name}`; }
+      }
+    }
 
     // The mode switch (Advanced header, and top right in Simple) and, in Simple, the theme button next to it.
     function simpleThemeBtnPaint(btn, me) {
@@ -423,6 +513,7 @@
         simpleThemeBtnPaint(theme, me);
         if (theme.parentNode !== ctl) ctl.appendChild(theme);
         if (tog.parentNode !== ctl) ctl.appendChild(tog);
+        if (typeof simpleTalkPaint === 'function') simpleTalkPaint();   // "Talking to: <icon> <agent>" at the left of the same bar
         simpleLookListen(); simpleThemeBtnVisible();
       } else {
         if (theme) theme.remove();
@@ -614,8 +705,12 @@
       if (typeof chatViewGet === 'function') { const viewWas = chatViewGet; chatViewGet = function (storage) { return simpleOn() ? 'all' : viewWas(storage); }; }
       // The reasoning-level button follows the model and the agent: refreshed when the page refreshes its own effort picker (chat open, model pick change, model list), and when the agent list reloads.
       if (typeof refreshEffortPick === 'function') { const pickWas = refreshEffortPick; refreshEffortPick = function (chat) { const r = pickWas.apply(this, arguments); if (chat && chat.id) simpleLvlRefresh(chat.id); return r; }; }
-      if (typeof switchToChat === 'function') { const switchWas = switchToChat; switchToChat = function (chatId) { const r = switchWas.apply(this, arguments); simpleLvlRefresh(chatId); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); return r; }; }
-      if (typeof loadAgents === 'function') { const loadWas = loadAgents; loadAgents = async function () { const r = await loadWas.apply(this, arguments); for (const id of Object.keys(chats)) simpleLvlRefresh(id); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); return r; }; }
+      if (typeof switchToChat === 'function') { const switchWas = switchToChat; switchToChat = function (chatId) { const r = switchWas.apply(this, arguments); simpleLvlRefresh(chatId); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); try { simpleTalkPaint(); } catch { /* cosmetic */ } return r; }; }   // the "Talking to" pill follows the open chat
+      if (typeof loadAgents === 'function') { const loadWas = loadAgents; loadAgents = async function () { const r = await loadWas.apply(this, arguments); for (const id of Object.keys(chats)) simpleLvlRefresh(id); if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon(); try { simpleTalkPaint(); } catch { /* cosmetic */ } return r; }; }   // and a renamed agent or a new icon
+      // A rename or a new icon from the card (agent_updated / agent_renamed): the pill and the empty chat's name follow, once the list has it.
+      if (typeof agentCardSubscribe === 'function') for (const ev of ['agent_updated', 'agent_renamed']) agentCardSubscribe(ev, () => { setTimeout(() => { try { simpleTalkPaint(); simpleScanSoon(); } catch { /* cosmetic */ } }, 800); });
+      // The sidebar folds and unfolds with the window width: the pill's ⌄ (CSS) and its spoken name follow.
+      try { const mq = window.matchMedia(`(max-width: ${MOBILE_BP}px)`); const onMq = () => { try { simpleTalkPaint(); } catch { /* cosmetic */ } }; if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq); } catch { /* no matchMedia: painted on the next scan */ }
       // Open the first agent so there is always a chat (greeting + starters) to look at.
       let tries = 0;
       const t = setInterval(() => {
@@ -21789,6 +21884,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // after a chat is open, the microphone is shown and ready, no call is starting or running and no question is up. Gone on close, a tap on the
     // microphone, a chat switch, a call start or a question. voiceHintTick runs every 0.4 s (and after each status paint) and does all of it.
     const VOICE_HINT_TEXT = 'New: talk to your agents. Tap the microphone.';
+    const VOICE_HINT_TEXT_SIMPLE = 'New: talk to your agents. Press the round sound button.';   // Simple: the button is the round sound-wave call button, not a microphone
+    function voiceHintText() { return typeof simpleOn === 'function' && simpleOn() ? VOICE_HINT_TEXT_SIMPLE : VOICE_HINT_TEXT; }
     const VOICE_HINT_DELAY_MS = 1500;
     const voiceHint = { el: null, chatId: null, due: 0 };
     function voiceHintKey() { const me = window.hubMe; return 'mm-voice-hint:' + ((me && me.user && me.user.id) || 'anon'); }
@@ -21825,7 +21922,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceHintMark();   // the moment it is shown
       const el = document.createElement('div');
       el.className = 'voice-hint'; el.id = 'voice-hint'; el.setAttribute('role', 'status');
-      el.innerHTML = `<span class="voice-hint-text">${VOICE_HINT_TEXT}</span><button type="button" class="voice-hint-close" aria-label="Close">×</button>`;
+      el.innerHTML = `<span class="voice-hint-text">${voiceHintText()}</span><button type="button" class="voice-hint-close" aria-label="Close">×</button>`;
       el.querySelector('.voice-hint-close').addEventListener('click', () => voiceHintDismiss());
       document.body.appendChild(el);
       voiceHint.el = el; voiceHint.chatId = activeChat; voiceHint.due = 0;

@@ -27,19 +27,29 @@ test('desktop: in Simple the voice button starts a call whatever the voice mode;
 });
 
 test('desktop: simpleCallLook makes the button a voice-call button in Simple only, and leaves the Hang up state alone', () => {
-  const ctx = { VOICE_LEVELS_SVG: '<svg id="levels"></svg>', on: true };
+  const ctx = { VOICE_LEVELS_SVG: '<svg id="levels"></svg>', on: true, voiceAgentName: (id) => (id === 'c1' ? 'Household Operations Coordinator' : 'your agent') };
   vm.createContext(ctx);
-  vm.runInContext('function simpleOn() { return on; }\n' + fnSource(app, 'simpleCallLook') + '\nthis.look = simpleCallLook;', ctx);
+  const callSvg = /const SIMPLE_CALL_SVG = '[^']*';/.exec(app);
+  assert.ok(callSvg, 'SIMPLE_CALL_SVG is defined');
+  vm.runInContext('function simpleOn() { return on; }\n' + callSvg[0] + '\n' + fnSource(app, 'simpleCallLook') + '\nthis.look = simpleCallLook; this.SVG = SIMPLE_CALL_SVG;', ctx);
   const btn = () => {
     const cls = new Set(); const attrs = {};
-    return { classList: { toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); }, has: (c) => cls.has(c) }, setAttribute: (k, v) => { attrs[k] = v; }, attrs, innerHTML: '<svg id="mic"></svg>', title: 'Talk' };
+    return { id: 'mic-c1', classList: { toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); }, has: (c) => cls.has(c) }, setAttribute: (k, v) => { attrs[k] = v; }, hasAttribute: (k) => k in attrs, attrs, innerHTML: '<svg id="mic"></svg>', title: 'Talk' };
   };
   const b = btn(); ctx.look(b, false);
   assert.ok(b.classList.has('simple-call'));
-  assert.strictEqual(b.innerHTML, '<svg id="levels"></svg>');
-  assert.strictEqual(b.attrs['aria-label'], 'Voice call');
+  assert.strictEqual(b.innerHTML, ctx.SVG, 'the five-bar sound wave of the phone');
+  assert.notStrictEqual(b.innerHTML, '<svg id="levels"></svg>', 'not the sliders of Voice settings');
+  assert.match(ctx.SVG, /<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"><\/path>/);
+  assert.match(ctx.SVG, /aria-hidden="true"/);
+  assert.strictEqual(b.attrs['aria-label'], 'Talk to Household Operations Coordinator');
+  assert.strictEqual(b.title, 'Start a voice call with Household Operations Coordinator');
   const c = btn(); c.innerHTML = '<svg id="hangup"></svg>'; ctx.look(c, true);
   assert.strictEqual(c.innerHTML, '<svg id="hangup"></svg>', 'during a call the red Hang up stays');
+  assert.strictEqual(c.attrs['aria-label'], 'End the call');
+  assert.strictEqual(c.title, 'End the call');
+  const p = btn(); p.attrs['data-press'] = ''; p.attrs['aria-label'] = 'Talk'; ctx.look(p, true);
+  assert.strictEqual(p.attrs['aria-label'], 'Talk', 'a Tap to talk press button keeps its own name');
   ctx.on = false; const d = btn(); ctx.look(d, false);
   assert.strictEqual(d.innerHTML, '<svg id="mic"></svg>', 'Advanced: untouched');
   assert.ok(!d.classList.has('simple-call'));

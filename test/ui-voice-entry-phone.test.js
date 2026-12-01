@@ -157,6 +157,15 @@ test('hint: never during a call or with a question box; a chat switch, a call st
   assert.strictEqual(p.ctx.voiceHintTarget(), p.call);
 });
 
+test('hint words: Simple points at the round sound button; Advanced keeps "Tap the microphone."', async () => {
+  const s = page({ simple: true }); s.call.hidden = false; await s.set(READY);
+  assert.strictEqual(s.live(1500).length, 1, 'Simple: the hint is due');
+  s.fire(s.live(1500)[0]);
+  assert.strictEqual(s.composer.last.children[0].textContent, 'New: talk to your agents. Press the round sound button.');
+  const a = page(); await a.set(READY); a.fire(a.live(1500)[0]);
+  assert.strictEqual(a.composer.last.children[0].textContent, 'New: talk to your agents. Tap the microphone.');
+});
+
 test('hint: a callout above the composer row, never over the message box or Send, inside 390 px', () => {
   const css = html.match(/\.voice-hint \{[^}]*\}/)[0];
   assert.match(css, /position: absolute/); assert.match(css, /right: 8px/); assert.match(css, /width: min\(250px, calc\(100vw - 16px\)\)/);

@@ -3581,6 +3581,10 @@
     html.mm-simple .agent-btn { height: 42px; margin: 0; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--sm-text); font-size: 15px; gap: 12px; }
     html.mm-simple .agent-btn:hover { background: var(--sm-hover); border: 0; color: var(--sm-text); }
     html.mm-simple .agent-btn.active { background: var(--sm-sel); border: 0; color: var(--sm-text); }
+    /* The open chat's row (app.js simpleAgentsSync marks it simple-sel): the look's own selection tint laid twice, so it reads as a clear
+       background in every look (Quiet Page's is faint), and a bold name. The unread / busy dot at the row's right end is untouched. */
+    html.mm-simple .agent-btn.simple-sel, html.mm-simple .agent-btn.simple-sel:hover { background: linear-gradient(var(--sm-sel), var(--sm-sel)), var(--sm-sel); border: 0; color: var(--sm-text); }
+    html.mm-simple .agent-btn.simple-sel .name, html.mm-simple .agent-btn.simple-sel .name-text { font-weight: 700; }
     html.mm-simple .agent-btn .agent-icon { width: 24px; text-align: center; font-size: 17px; }
     html.mm-simple .agent-btn .name { font-size: 15px; font-weight: 400; color: var(--sm-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     html.mm-simple #user-chip-wrap { margin-top: auto; padding: 10px 0 12px; border-top: 1px solid var(--sm-border); }
@@ -3593,7 +3597,13 @@
     html.mm-simple .chat-container { background: var(--sm-page); }
     html.mm-simple .chat-container:not(.active) { display: none; }
     html.mm-simple .chat-actions { padding: 6px 24px 0; display: flex; justify-content: center; min-height: 46px; background: none; border: 0; }
-    html.mm-simple .chat-actions .agent-name { display: none; }
+    html.mm-simple .chat-actions .agent-name { display: none; }   /* the "Talking to" pill in the top bar names the agent instead */
+    /* With the top bar (#simple-top-ctl: "Talking to" pill, Tasks, theme, switch): an opaque band of the page colour, the chat starting
+       under it, so nothing scrolls or shows behind the pill or the buttons; the Stop button floats just under the band (no row of its own). */
+    html.mm-simple .main:has(> #simple-top-ctl)::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 52px; background: var(--sm-page); z-index: 29; pointer-events: none; }
+    html.mm-simple .main:has(> #simple-top-ctl) > #chat-panels { margin-top: 52px; }
+    html.mm-simple .main:has(> #simple-top-ctl) .chat-actions { position: absolute; top: 56px; left: 0; right: 0; min-height: 0; padding: 0 24px; z-index: 25; pointer-events: none; }
+    html.mm-simple .main:has(> #simple-top-ctl) .chat-actions [id^="cancel-"] { pointer-events: auto; }
     html.mm-simple .chat-actions [id^="cancel-"] { border: 1px solid var(--sm-border); background: var(--sm-raised); color: var(--sm-text); border-radius: 18px; padding: 6px 16px; font-size: 14px; }
     html.mm-simple .messages { padding-top: 28px; padding-bottom: 20px; }
     html.mm-simple .message { font-size: 15.5px; line-height: 1.65; }
@@ -3643,6 +3653,9 @@
 
     /* Empty chat: greeting and starters */
     html.mm-simple .simple-empty { margin: 14vh auto 0; max-width: 720px; text-align: center; }
+    html.mm-simple .simple-who { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 auto 10px; max-width: 100%; font-size: 14px; color: var(--sm-muted); }   /* the agent of this chat, above the greeting */
+    html.mm-simple .simple-who .sw-pic { flex: none; font-size: 18px; line-height: 1; }
+    html.mm-simple .simple-who .sw-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     html.mm-simple .simple-greet { font-size: 32px; font-weight: 600; letter-spacing: -.01em; margin-bottom: 28px; color: var(--sm-text); }
     html.mm-simple .simple-starters { display: flex; flex-direction: column; text-align: left; max-width: 640px; margin: 0 auto; }
     html.mm-simple .simple-starters button { text-align: left; padding: 11px 14px; border: 0; border-radius: 12px; background: none; color: var(--sm-sec); font: inherit; font-size: 15px; min-height: 44px; cursor: pointer; }
@@ -3674,7 +3687,9 @@
     html.mm-simple .input-area textarea { width: 100%; min-height: 44px; max-height: 168px; overflow-y: auto; border: 0; background: none; color: var(--sm-text); font: inherit; font-size: 16px; padding: 8px 6px; resize: none; box-shadow: none; }
     html.mm-simple .input-area textarea:focus { border: 0; box-shadow: none; }
     html.mm-simple .input-area textarea::placeholder { color: var(--sm-muted); }
-    html.mm-simple .input-area button { background: none; color: var(--sm-sec); border: 0; border-radius: 50%; padding: 0; font-weight: 400; }
+    html.mm-simple .input-area button { background: none; color: var(--sm-sec); border: 0; font-weight: 400; }
+    /* round and unpadded: the icon-only buttons (attach, mic / call, an image's remove ×); a button with words keeps its padding and corners */
+    html.mm-simple .input-area > button[title^="Attach"], html.mm-simple .input-area .mic-btn, html.mm-simple .input-area .remove-preview { border-radius: 50%; padding: 0; }
     html.mm-simple .input-area button:hover { background: var(--sm-hover); }
     html.mm-simple .input-area > button[title^="Attach"] { width: 40px; height: 40px; border: 0 !important; background: none !important; color: var(--sm-sec) !important; border-radius: 50% !important; font-size: 20px !important; }
     html.mm-simple .input-area .mic-btn { width: 40px; height: 40px; border: 0; background: none; color: var(--sm-sec); border-radius: 50%; }
@@ -3685,6 +3700,9 @@
     html.mm-simple .input-area .mic-btn.simple-call { width: 44px; height: 44px; background: var(--brand-violet); color: var(--on-color-text); }
     html.mm-simple .input-area .mic-btn.simple-call:hover { background: var(--simple-accent-hover); }
     html.mm-simple .input-area .mic-btn.simple-call.call { background: var(--simple-call-live-bg); box-shadow: 0 0 0 3px var(--simple-call-live-shadow); }
+    /* the icon in the middle of the 44px circle (the phone's #simple-call-btn: grid, centred); the page's inline display:none still hides it */
+    html.mm-simple .input-area .mic-btn.simple-call { display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none; }
+    html.mm-simple .input-area .mic-btn.simple-call > svg { display: block; flex: none; width: 22px; height: 22px; }
     /* a Tap to talk call: the press button carries data-press (set by the page while it is one). Idle it is the ready ink, not the accent; listening is the green. Three classes + an attribute (+ :not / :hover) beat the plain .simple-call and .listening rules above */
     html.mm-simple .input-area .mic-btn.simple-call[data-press]:not(.listening), html.mm-simple .input-area .mic-btn.simple-call[data-press]:not(.listening):hover { background: var(--voice-ready); border-color: var(--voice-ready); color: var(--on-voice-ready); }
     html.mm-simple .input-area .mic-btn.simple-call[data-press].listening, html.mm-simple .input-area .mic-btn.simple-call[data-press].listening:hover { background: var(--voice-listening); color: var(--on-voice-listening); }
@@ -3693,6 +3711,7 @@
     html.mm-simple .input-area .image-preview-area { background: none; }
     html.mm-simple .input-area .voice-extra .voice-set-btn { display: none; }
     html.mm-simple .input-area .voice-mode-chip { display: none !important; }   /* no "Tap to talk" in Simple: the button is the voice call */
+    html.mm-simple .input-area .voice-agent-chip-wrap { display: none !important; }   /* nor the per-agent voice chip and its "…" (the page toggles [hidden]; Advanced keeps them) */
     html.mm-simple .simple-lvl { display: none; position: relative; flex: none; }
     html.mm-simple .simple-lvl.on { display: inline-flex; }
     html.mm-simple .input-area .simple-lvl > button { height: 36px; padding: 0 10px 0 12px; border-radius: 18px; font-size: 14px; color: var(--sm-sec); white-space: nowrap; }
@@ -3853,7 +3872,24 @@
 
     /* Top right of the chat area: appearance button and the Simple view switch */
     html.mm-simple .main { position: relative; }
-    html.mm-simple #simple-top-ctl { position: absolute; top: 8px; right: 16px; z-index: 30; display: flex; align-items: center; gap: 8px; }
+    html.mm-simple #simple-top-ctl { position: absolute; top: 8px; right: 16px; z-index: 30; display: flex; align-items: center; gap: 8px; left: 16px; justify-content: flex-end; min-width: 0; }
+    html.mm-simple #simple-top-ctl > * { flex: none; }   /* Tasks, the theme button and the switch never shrink: only the agent's name may be cut */
+    /* "Talking to: <icon> <agent>" (app.js simpleTalkPaint, the phone's pill words), at the left of the same row: a group of two buttons,
+       .st-main (opens the agent's card) and .st-chev (⌄, the agent list; shown only while the sidebar is folded) */
+    html.mm-simple #simple-top-ctl > #simple-talk { flex: 0 1 auto; min-width: 0; margin-right: auto; display: inline-flex; align-items: stretch; min-height: 36px; max-width: 100%; border: 1px solid var(--sm-border); border-radius: 18px; background: var(--sm-raised); color: var(--sm-text); font-size: 14px; line-height: 1.2; white-space: nowrap; overflow: hidden; }
+    html.mm-simple #simple-top-ctl > #simple-talk[hidden] { display: none; }
+    html.mm-simple #simple-talk .st-main { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; padding: 3px 14px; border: 0; border-radius: 18px; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+    html.mm-simple #simple-talk .st-main:hover, html.mm-simple #simple-talk .st-chev:hover { background: var(--sm-hover); }
+    html.mm-simple #simple-talk .st-to { flex: none; color: var(--sm-muted); }
+    html.mm-simple #simple-talk .st-pic { flex: none; font-size: 16px; line-height: 1; }
+    html.mm-simple #simple-talk .st-pname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    html.mm-simple #simple-talk .st-chev { display: none; flex: none; align-items: center; padding: 0 12px 0 8px; border: 0; border-left: 1px solid var(--sm-border); border-radius: 0 18px 18px 0; background: none; color: var(--sm-sec); font: inherit; font-size: 16px; cursor: pointer; }
+    /* the sidebar folded behind the ☰ (#sidebar-toggle: fixed, left 10px, 34px wide, from 1024px down): the row starts right of it; the ⌄ button shows */
+    @media (max-width: 1024px) {
+      html.mm-simple #simple-top-ctl { left: 52px; }
+      html.mm-simple #simple-talk .st-chev { display: inline-flex; }
+      html.mm-simple #simple-talk .st-main { padding-right: 10px; }
+    }
     html.mm-simple .simple-theme-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 12px; border: 1px solid var(--sm-border); border-radius: 16px; background: var(--sm-raised); color: var(--sm-sec); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; white-space: nowrap; }
     html.mm-simple .simple-tasks-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 12px; border: 1px solid var(--sm-border); border-radius: 18px; background: var(--sm-raised); color: var(--sm-sec); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; white-space: nowrap; }
     html.mm-simple .simple-tasks-btn:hover { background: var(--sm-hover); color: var(--sm-text); }
