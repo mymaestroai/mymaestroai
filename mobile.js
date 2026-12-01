@@ -19475,6 +19475,8 @@ function settingsSheetLoad() {
   if (s.netChange) s.frame.src = s.frame.src.replace('?', '?netchange=' + s.netChange + '&');   // a sharing notice's change (12 hex): Links opens at it (set in the same task: one load)
 }
 let settingsNetChangeNext = '';   // a sharing notice's change id, for the Settings sheet's next load
+// read when the script loads: the start-up routing reads the hash as a route before the Settings door runs
+let netChangeAtLoad = (typeof location !== 'undefined') ? netChangeFromLocation(location.search, location.hash) : '';
 // The change id of a sharing notice's address (/mobile?links=1#<12 hex>), or '' (the same rule as lib/ui-net-links.js changeFromLocation).
 function netChangeFromLocation(search, hash) {
   let on = false;
@@ -19487,7 +19489,8 @@ function settingsDoorPhone() {
   const H = window.hubSettingsHelp;
   const run = () => {
     // a sharing notice (/links#<change id>, sent on as /mobile?links=1#<id>): Settings opens at Links, at that change
-    const netChange = netChangeFromLocation(location.search, location.hash);
+    const netChange = netChangeFromLocation(location.search, location.hash) || netChangeAtLoad;
+    netChangeAtLoad = '';   // used once
     if (netChange) {
       try { window.history.replaceState(window.history.state, '', location.pathname); } catch { /* the address stays */ }
       settingsNetChangeNext = netChange;   // taken by the sheet's next load (settingsSheetLoad)

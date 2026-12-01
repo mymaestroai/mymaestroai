@@ -794,6 +794,9 @@ test('notice link wiring: /links goes to /?links=1; the desktop and the phone fr
   assert.match(app, /N\.mount\(host, \{ doc: document, fetch: \(u, o\) => fetch\(u, o\), \.\.\.\(focusChange \? \{ focusChange \} : \{\}\) \}\)/);
   const mob = read('mobile.js');
   assert.match(mob, /settingsNetChangeNext = netChange;[^\n]*\n\s+settingsSheetOpen\('OPT-1110'\);/);
+  // caught when the script loads: the start-up routing reads the hash as a route before the Settings door runs
+  assert.match(mob, /let netChangeAtLoad = \(typeof location !== 'undefined'\) \? netChangeFromLocation\(location\.search, location\.hash\) : '';/);
+  assert.match(mob, /const netChange = netChangeFromLocation\(location\.search, location\.hash\) \|\| netChangeAtLoad;/);
   assert.match(mob, /if \(s\.netChange\) s\.frame\.src = s\.frame\.src\.replace\('\?', '\?netchange=' \+ s\.netChange \+ '&'\);/);
   // the phone keeps the same rule as the Links module
   const fn = new Function(mob.slice(mob.indexOf('function netChangeFromLocation('), mob.indexOf('\n}\n', mob.indexOf('function netChangeFromLocation(')) + 2) + '\nreturn netChangeFromLocation;')();
