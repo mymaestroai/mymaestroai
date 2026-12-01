@@ -152,14 +152,15 @@ test('kindWords: the three kinds', () => {
 });
 
 test('shareLine: nothing, one agent, several agents, mixed levels', () => {
+  // changed on purpose (S2 part 2, Easel): the level words are the share card's (one wording on the card, the change rows and here)
   assert.strictEqual(N.shareLine(undefined), 'Nothing shared yet');
   assert.strictEqual(N.shareLine({ agents: [] }), 'Nothing shared yet');
-  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'answer' }] }), '1 agent, answers only');
-  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'look' }, { agent: 'b', level: 'look' }] }), '2 agents, can read the files you share');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'work' }] }), '1 agent, can do work');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }, { level: 'work' }] }), '3 agents, at most can do work');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }] }), '2 agents, at most can read the files you share');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'strange' }] }), '1 agent, answers only', 'an unknown level is the narrowest');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'answer' }] }), '1 agent, answer questions only');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'look' }, { agent: 'b', level: 'look' }] }), '2 agents, answer questions and look things up (read-only tools)');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'work' }] }), '1 agent, do work for the other side');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }, { level: 'work' }] }), '3 agents, at most do work for the other side');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }] }), '2 agents, at most answer questions and look things up (read-only tools)');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'strange' }] }), '1 agent, answer questions only', 'an unknown level is the narrowest');
 });
 
 test('attention: only needs-confirm and flagged, with the two sentences', () => {
@@ -258,9 +259,9 @@ test('mount: the list shows each link with kind, state, last connected and the s
   const rows = all(t.host, '.nl-row');
   assert.strictEqual(rows.length, 5);
   const text = (i) => rows[i].textContent;
-  assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected') && text(0).includes('Connected since 2 h ago') && text(0).includes('1 agent, answers only'));
+  assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected') && text(0).includes('Connected since 2 h ago') && text(0).includes('1 agent, answer questions only'));
   assert.ok(text(1).includes('Workshop robot') && text(1).includes('A device') && text(1).includes('Needs your confirmation') && text(1).includes('Not connected right now') && text(1).includes('Nothing shared yet'));
-  assert.ok(text(2).includes('Stopped for safety') && text(2).includes('Last connected 10 min ago') && text(2).includes('2 agents, can read the files you share'));
+  assert.ok(text(2).includes('Stopped for safety') && text(2).includes('Last connected 10 min ago') && text(2).includes('2 agents, answer questions and look things up (read-only tools)'));
   assert.ok(text(3).includes('Removed'));
   assert.ok(text(4).includes('Waiting to be confirmed'));
   const marks = all(t.host, '.refusals-mark');
@@ -465,7 +466,7 @@ test('link view: name, kind, state with its explanation, last connected, the sha
   await all(t.host, '.nl-row')[0].click(); await flush();
   assert.ok(t.calls.some((c) => c.method === 'GET' && c.url === '/api/net/links/ln-1'));
   const text = t.host.textContent;
-  for (const w of ['Kitchen hub', 'Another Maestro', 'Connected', 'Connected since 1 min ago', 'Helper: can read the files you share', 'Cook: answers only', 'Ask Maestro to change what is shared.', 'In the last day: 12 requests, 1 failed, 0 refused', 'In the last week: 40 requests, 1 failed, 1 refused']) assert.ok(text.includes(w), w);
+  for (const w of ['Kitchen hub', 'Another Maestro', 'Connected', 'Connected since 1 min ago', 'Helper: answer questions and look things up (read-only tools)', 'Cook: answer questions only', 'Ask Maestro to change what is shared.', 'In the last day: 12 requests, 1 failed, 0 refused', 'In the last week: 40 requests, 1 failed, 1 refused']) assert.ok(text.includes(w), w);
   const chip = all(t.host, '.nl-state')[0]; await chip.click();
   assert.ok(all(t.host, '.nl-expl')[0].textContent.includes('working'));
   assert.ok(btnByText(t.host, 'Pause') && btnByText(t.host, 'Remove') && btnByText(t.host, 'Back to links'));
@@ -708,7 +709,9 @@ test('changes: the section lists this link\'s changes newest first, in the serve
   const rows = all(t.host, '.nl-change');
   assert.deepStrictEqual(rows.map((r) => r.getAttribute('data-change')), ['0a1b2c3d4e5f', '000000000001'], 'this link only, newest first');
   assert.ok(rows[0].textContent.includes('5 min ago · Asked by Maestro'));
-  assert.ok(rows[0].textContent.includes('what it may do: answer questions and look things up (read-only tools) -> answer questions only'));
+  // drawn as its head and two lines, Before and Now (no arrow)
+  assert.ok(rows[0].textContent.includes('Helper (agent: helper), what it may do:Before: answer questions and look things up (read-only tools)Now: answer questions only'));
+  assert.ok(!rows[0].textContent.includes('->'));
   assert.ok(!text.includes('Not this link.'));
   assert.ok(btnByText(rows[0], 'Undo'));
   assert.strictEqual(all(rows[1], 'button').length, 0, 'no Undo once it cannot be undone');
@@ -835,4 +838,38 @@ test('changes: a damaged line whose "by" is not a string still draws, as "Asked 
   const t = setup(linkRoutes([CH({ by: { toString: null }, byDisplay: '' })]));
   await openLink(t);
   assert.ok(all(t.host, '.nl-change')[0].textContent.includes('Asked by an agent'));
+});
+
+test('undo words: the check says what the undo gives back; an undone change is marked; Undone. sits on its row; Cancel closes the check', async () => {
+  assert.strictEqual(N.undoThen({ undoWords: ['Helper (agent: helper), what it may do: answer questions only -> answer questions and look things up (read-only tools)'] }), 'Then Helper may again answer questions and look things up.');
+  assert.strictEqual(N.undoThen({ undoWords: ['The link is active again.'] }), 'Then the link is active again.');
+  assert.strictEqual(N.undoThen({ undoWords: [] }), 'Then it puts this change back.');
+  assert.strictEqual(N.undoThen({ undoWords: ['Scout (agent: scout): added (answer questions only)', 'Link limits: a -> b'] }), 'Then it puts back: Scout: added (answer questions only); Link limits: b.');
+  const undoW = ['Helper (agent: helper), what it may do: answer questions only -> answer questions and look things up (read-only tools)'];
+  const t = setup(linkRoutes([CH({ undoWords: undoW })], { 'POST /api/net/share-changes/undo': { status: 403, body: { error: 'Undoing this gives back more than a card allows: enter your password (and two-factor code).', stepUp: true } } }));
+  await openLink(t);
+  await press(t.host, 'Undo');
+  const row = all(t.host, '.nl-change')[0];
+  assert.ok(row.querySelector('.su-check').textContent.includes('First, your Maestro checks it is you. Then Helper may again answer questions and look things up.'));
+  await press(row, 'Cancel');
+  assert.strictEqual(row.querySelector('.su-check'), null, 'Cancel closes the check');
+  assert.ok(!btnByText(row, 'Cancel'));
+  // after an undo: the undone change is greyed with "Undone by you"; the server's words sit on that row
+  const done = CH({ canUndo: false });
+  const back = CH({ id: '0a1b2c3d4e60', at: NOW - 60000, by: 'owner', byDisplay: '', action: 'undo', undoes: '0a1b2c3d4e5f', words: ['Put back: x'], canUndo: false });
+  const t2 = setup(linkRoutes([done, back]), {});
+  t2.env.focusChange = '0a1b2c3d4e5f';
+  await N.mount(t2.host, t2.env); await flush();
+  const r0 = all(t2.host, '.nl-change').find((r) => r.getAttribute('data-change') === '0a1b2c3d4e5f');
+  assert.ok(r0.classList.contains('nl-change-undone') && r0.textContent.includes('Undone by you'));
+});
+
+test('undo success: "Undone." is shown on the row that was pressed', async () => {
+  let n = 0;
+  const t = setup(linkRoutes([CH()], { 'POST /api/net/share-changes/undo': () => { n++; return { status: 200, body: { ok: true, text: 'Undone.' } }; } }));
+  await openLink(t);
+  await press(t.host, 'Undo');
+  assert.strictEqual(n, 1);
+  const row = all(t.host, '.nl-change').find((r) => r.getAttribute('data-change') === '0a1b2c3d4e5f');
+  assert.ok(row && row.textContent.includes('Undone.'));
 });

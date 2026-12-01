@@ -154,3 +154,13 @@ test('annotate survives a line whose "by" is not a string', () => {
   assert.strictEqual(out[0].byDisplay, '');
   assert.strictEqual(out[1].byDisplay, 'Helper');
 });
+
+test('undoWords: what an undo would put back, only while it can be undone', async () => {
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'look' }] });
+  const t = tool();
+  await t.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctx());
+  const [a] = annotated(t);
+  assert.deepStrictEqual(a.undoWords, ['Helper (agent: helper), what it may do: answer questions only -> answer questions and look things up (read-only tools)']);
+  now += 24 * 3600 * 1000 + 1;
+  assert.deepStrictEqual(annotated(t)[0].undoWords, [], 'past the window: nothing to put back');
+});
