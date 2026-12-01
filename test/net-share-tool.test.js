@@ -596,3 +596,26 @@ test('r2: link rev counts every change; a caller-passed rev is ignored; unknown 
   assert.strictEqual(shares.listLinks()[0].rev, 4);
   await shares.removeLink(LINK.id); assert.strictEqual(shares.linkRev(LINK.id), 5);
 });
+
+// ---- review r3: the revision is written before the share; forgetAgent counts as a change ---------------------------
+test('r3: a failed revision write leaves the share as it was (setShare and dropShare)', () => {
+  fresh(); setup({ agents: [H] });
+  const realRename = fs.renameSync;
+  fs.renameSync = (from, to) => { if (String(to).endsWith('links.json')) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); return realRename(from, to); };
+  try {
+    assert.throws(() => shares.setShare(LINK.id, { agents: [{ agent: 'helper', level: 'look' }] }), /no space left/);
+    assert.strictEqual(storedShare().agents[0].level, 'answer');
+    assert.throws(() => shares.dropShare(LINK.id), /no space left/);
+    assert.deepStrictEqual(storedShare().agents.map((e) => e.agent), ['helper']);
+  } finally { fs.renameSync = realRename; }
+});
+test('r3: forgetAgent grows the revision of every link it touched, so an older undo there no longer applies', async () => {
+  fresh(); setup({ agents: [H, { agent: 'scout' }] });
+  const { tool } = makeTool();
+  await tool.run({ action: 'narrow', link: LINK.id, agent: 'scout', dropAgent: true }, ctxWith('x').ctx);
+  const id = logLines()[0].id;
+  const r0 = shares.linkRev(LINK.id);
+  assert.strictEqual(shares.forgetAgent('helper'), true);
+  assert.strictEqual(shares.linkRev(LINK.id), r0 + 1);
+  assert.strictEqual((await tool.undo(id, { person: 'p' })).ok, false);
+});
