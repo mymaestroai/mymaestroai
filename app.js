@@ -24700,7 +24700,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         case 'ask_user': {
           const qs = Array.isArray(ev.questions) ? ev.questions : [];
           if (qs.length > 1) { hubToast('The agent asked several questions: answer them on screen.'); return; }
-          if (window.hubStepUpCard && !window.hubStepUpCard.offerByVoice(ev)) { hubToast(window.hubStepUpCard.VOICE_TEXT); return; }   // a card that needs the password is answered on screen only
+          if (typeof window !== 'undefined' && window.hubStepUpCard && !window.hubStepUpCard.offerByVoice(ev)) { hubToast(window.hubStepUpCard.VOICE_TEXT); return; }   // a card that needs the password is answered on screen only
           const q = qs[0] || { question: ev.question, options: ev.options };
           if (!ev.request_id || !q.question) return;
           S.asks.set(ev.request_id, q.question);

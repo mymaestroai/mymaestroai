@@ -41,7 +41,7 @@ function makeDoc() {
   return doc;
 }
 const inputs = (root) => root.querySelectorAll('input');
-const pwOf = (root) => inputs(root).find((i) => i.attrs.type === 'password');
+const pwOf = (root) => inputs(root).find((i) => i.type === 'password' || i.attrs.type === 'password');
 const tick = () => new Promise((r) => setImmediate(r));
 // a fetch stand-in that records each body and answers with the queued reply
 function fakeFetch(replies) {
@@ -233,7 +233,7 @@ function phoneCard(data, replies) {
     hubCardHeader: { changeLabels: () => ({ yes: 'Share', no: 'Leave as is' }) },
   };
   const names = ['document', 'window', 'api', 'chatEl', 'scrollChat', 'shownQuestions', 'questionBoxes', 'questionTexts', 'retireSoon', 'esc', 'toast', 'current', 'hubMe'];
-  const factory = new Function(...names, extractFn(mob, 'showQuestion') + '\nreturn showQuestion;');
+  const factory = new Function(...names, extractFn(mob, 'questionStepUpWire') + '\n' + extractFn(mob, 'showQuestion') + '\nreturn showQuestion;');
   const boxes = new Map();
   const show = factory(doc, win, f, () => chat, () => {}, new Set(), boxes, new Map(), (el) => { el.retired = true; }, (s) => String(s), () => {}, 'sam', { user: { totpEnabled: false } });
   show(data);
@@ -292,8 +292,8 @@ test('both pages keep stepUp when a card is rebuilt from a hub event (cardHeader
 
 test('voice calls: a stepUp card is left to the screen, and a refused answer shows the hub\'s sentence', () => {
   const app = read('app.js'), mob = read('mobile.js');
-  assert.match(app, /if \(window\.hubStepUpCard && !window\.hubStepUpCard\.offerByVoice\(ev\)\) \{ hubToast\(window\.hubStepUpCard\.VOICE_TEXT\); return; \}[^\n]*\n\s+const q = qs\[0\]/);
-  assert.match(mob, /if \(window\.hubStepUpCard && !window\.hubStepUpCard\.offerByVoice\(ev\)\) \{ toast\(window\.hubStepUpCard\.VOICE_TEXT\); return; \}[^\n]*\n\s+const q0 =/);
+  assert.match(app, /if \(typeof window !== 'undefined' && window\.hubStepUpCard && !window\.hubStepUpCard\.offerByVoice\(ev\)\) \{ hubToast\(window\.hubStepUpCard\.VOICE_TEXT\); return; \}[^\n]*\n\s+const q = qs\[0\]/);
+  assert.match(mob, /if \(typeof window !== 'undefined' && window\.hubStepUpCard && !window\.hubStepUpCard\.offerByVoice\(ev\)\) \{ toast\(window\.hubStepUpCard\.VOICE_TEXT\); return; \}[^\n]*\n\s+const q0 =/);
   assert.match(app, /catch \(e\) \{ hubToast\(e && e\.status === 403 && e\.message \? e\.message : 'Could not send that answer\.'\); \}/);
   assert.match(mob, /toast\(r\.status === 403 && j && typeof j\.error === 'string' && j\.error \? j\.error : 'Could not send the answer'\)/);
 });
