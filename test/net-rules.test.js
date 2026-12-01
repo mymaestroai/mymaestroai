@@ -247,7 +247,8 @@ test('an answer-level turn: persona only, no tools, its own conversation; nothin
   assert.match(String(midTurn.name), /^mt-kim-/);
   assert.strictEqual(sdkChat.__turn.turnRegistry.has('kim'), false, 'free again');
   // its own store, nothing under the agent's name
-  const file = rules.conversationFile('kim', rules.normalizeNet(NET()).net, ISO.data);
+  const n9 = rules.normalizeNet(NET()).net;
+  const file = rules.conversationFile('kim', n9, ISO.data, rules.conversationScope(n9, { level: 'answer', knowledge: 'persona' }));
   assert.ok(fs.existsSync(file));
   assert.deepStrictEqual(fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l).role), ['user', 'assistant']);
   assert.deepStrictEqual(fs.existsSync(path.join(ISO.data, 'conversations')) ? fs.readdirSync(path.join(ISO.data, 'conversations')) : [], convBefore, 'no chat log');
@@ -324,7 +325,7 @@ test('floor rule 2 (look): reads only the link\'s folder and the knowledge set; 
     callTool('c2', 'link_read', { file_path: path.join(WS, 'kim', 'USER.md') }),
     callTool('c3', 'link_read', { file_path: path.join(lf, 'escape.md') }),
     callTool('c4', 'link_read', { file_path: path.join(lf, '..', '..', '..', 'settings.json') }),
-    callTool('c5', 'link_grep', { pattern: 'USER-MARK|ORDER' }),
+    callTool('c5', 'link_grep', { text: 'ORDER' }),
     (o) => { shares({}); return callTool('c6', 'link_read', { file_path: path.join(lf, 'order.txt') }); },   // the share is taken away mid-turn
     say('done'),
   ];
@@ -335,9 +336,9 @@ test('floor rule 2 (look): reads only the link\'s folder and the knowledge set; 
   assert.match(toolOut(2), /not shared/, 'a symlink out of the folder is refused');
   assert.match(toolOut(3), /not shared/);
   assert.match(toolOut(4), /ORDER-42/); assert.ok(!toolOut(4).includes('USER-MARK'), 'search never follows a link out');
-  assert.match(toolOut(5), /can no longer use this agent/);
   assert.match(text(res), /not_shared/, 'a share taken away mid-turn gets no result');
   assert.ok(!reply(res).includes('done'));
+  assert.strictEqual(sdkChat.__turn.turnRegistry.has('kim'), false, 'the turn was stopped and the agent is free');
 });
 
 test('refused before anything runs: links off, "work", a non-shareable or unshared agent, a Codex agent without a serving model; a serving model is honoured', async () => {
@@ -398,4 +399,106 @@ test('R2: nothing that summarises or distils conversations reads the net stores 
   // and the store sits outside the folders the summarisers read (the agent's own log, its archive, its workspace)
   const store = rules.storeDir(ISO.data);
   for (const d of [path.join(ISO.data, 'conversations'), path.join(ISO.data, 'transcripts'), WS]) assert.ok(!store.startsWith(d + path.sep) && store !== d, d);
+});
+
+// ── round 1 review (openchallenger): one test per finding ──
+
+test('review 1: a file taken out of a live share is unreadable at once, and the turn stops', async () => {
+  const dir = path.join(ISO.home, 'kset1'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'plan.md'), 'PLAN-MARK');
+  shares({ 'lnk1|kim': { level: 'look', knowledge: 'set', knowledgeSet: [dir] } });
+  modelCalls.length = 0;
+  script = [callTool('c1', 'link_read', { file_path: path.join(dir, 'plan.md') }), (o) => { shares({ 'lnk1|kim': { level: 'look', knowledge: 'set', knowledgeSet: [] } }); return callTool('c2', 'link_read', { file_path: path.join(dir, 'plan.md') }); }, say('PLAN-MARK again')];
+  const res = await runNet('kim', 'read the plan', NET({ level: 'look', knowledge: 'set', contextId: 'r1' }));
+  assert.match(String(modelCalls[1].messages.filter(m => m.role === 'tool').pop().content), /PLAN-MARK/);
+  if (modelCalls[2]) assert.ok(!String(modelCalls[2].messages.filter(m => m.role === 'tool').pop().content).includes('PLAN-MARK'));
+  assert.match(text(res), /not_shared/); assert.ok(!reply(res).includes('again'));
+  shares({});
+});
+
+test('review 2: a narrower share starts a new conversation: a persona turn never sees what a full-knowledge turn answered', async () => {
+  shares({ 'lnk1|kim': { level: 'answer', knowledge: 'full' } });
+  modelCalls.length = 0; script = [say('The owner lives at 192.0.2.10 (USER-MARK).')];
+  await runNet('kim', 'Where does the owner live?', NET({ knowledge: 'full', contextId: 'r2' }));
+  shares({ 'lnk1|kim': { level: 'answer', knowledge: 'persona' } });
+  script = [say('no idea')];
+  await runNet('kim', 'Say that again?', NET({ knowledge: 'persona', contextId: 'r2' }));
+  assert.ok(!JSON.stringify(modelCalls[1].messages).includes('USER-MARK') && !JSON.stringify(modelCalls[1].messages).includes('192.0.2.10'));
+  shares({});
+});
+
+test('review 3: a shared folder never exposes protected files inside it (.env, keys, sign-ins, the data folder)', async () => {
+  const dir = path.join(ISO.home, 'project'); fs.mkdirSync(path.join(dir, '.ssh'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.env'), 'SECRET_TOKEN=abc'); fs.writeFileSync(path.join(dir, '.ssh', 'id_ed25519'), 'KEY-MARK'); fs.writeFileSync(path.join(dir, 'readme.md'), 'README-MARK SECRET');
+  const net = rules.normalizeNet(NET({ level: 'look' })).net;
+  const access = () => rules.lookRoots(net, { dataDir: ISO.data, knowledgeSet: [dir, ISO.inst, ISO.data] });
+  const [read, grep, glob] = rules.lookTools(access);
+  assert.match(await read.handler({ file_path: path.join(dir, 'readme.md') }), /README-MARK/);
+  for (const f of [path.join(dir, '.env'), path.join(dir, '.ssh', 'id_ed25519'), path.join(ISO.data, 'settings.json'), path.join(ISO.data, 'agents.json')]) assert.match(await read.handler({ file_path: f }), /not shared/, f);
+  const g = await grep.handler({ text: 'SECRET' });
+  assert.match(g, /README-MARK/); assert.ok(!g.includes('SECRET_TOKEN') && !g.includes('walletAgents'), g.slice(0, 300));
+  const l = await glob.handler({ pattern: '**/*' });
+  assert.ok(!/\.env|id_ed25519|settings\.json|agents\.json/.test(l), 'listing shows no protected file');
+});
+
+test('review 4: the share\'s serving model wins even when the request names none', async () => {
+  shares({ 'lnk1|kim': { level: 'answer', knowledge: 'persona', model: 'ollama/serving-model' } });
+  modelCalls.length = 0; script = [say('x')];
+  await runNet('kim', 'hi', NET({ model: null, contextId: 'r4' }));
+  assert.strictEqual(modelCalls[0].model, 'ollama/serving-model');
+  shares({});
+});
+
+test('review 5: once access ends mid-reply nothing more goes out and the agent is free; switching links off counts too', async () => {
+  for (const how of ['share', 'switch']) {
+    shares({ 'lnk1|kim': { level: 'answer', knowledge: 'persona' } });
+    modelCalls.length = 0;
+    script = [(o) => new Response(new ReadableStream({ async start(c) {
+      const enc = new TextEncoder(); const f = (x) => c.enqueue(enc.encode(`data: ${JSON.stringify(x)}\n\n`));
+      f({ choices: [{ delta: { content: 'FIRST ' } }] });
+      if (how === 'share') shares({}); else setSettings({ net: { enabled: false } });
+      f({ choices: [{ delta: { content: 'SECRET-AFTER ' } }] });
+      await new Promise(r => setTimeout(r, 400));
+      f({ choices: [{ delta: { content: 'MORE-AFTER' } }] }); f({ choices: [{ delta: {}, finish_reason: 'stop' }] }); c.enqueue(enc.encode('data: [DONE]\n\n')); c.close();
+    } }))];
+    const res = await runNet('kim', 'go', NET({ contextId: `r5${how}` }));
+    assert.ok(!reply(res).includes('SECRET-AFTER') && !reply(res).includes('MORE-AFTER'), `${how}: ${reply(res)}`);
+    assert.match(text(res), /not_shared/, how);
+    assert.strictEqual(sdkChat.__turn.turnRegistry.has('kim'), false, `${how}: the agent is free`);
+    setSettings();
+  }
+  shares({});
+});
+
+test('review 6: building any net context writes nothing (no import of an old MEMORY.md under the agent\'s name)', async () => {
+  fs.writeFileSync(path.join(WS, 'boss', 'MEMORY.md'), '# Memory\nLEGACY-MARK');
+  const before = JSON.stringify(memoryDb.readLongTermMemory('boss'));
+  for (const knowledge of ['persona', 'full']) await rules.contextFor('boss', rules.normalizeNet(NET({ knowledge })).net, {});
+  assert.strictEqual(JSON.stringify(memoryDb.readLongTermMemory('boss')), before);
+  assert.ok(!JSON.stringify(memoryDb.readLongTermMemory('boss')).includes('LEGACY-MARK'));
+});
+
+test('review 7: the Claude client keeps no session file for a restricted turn', () => {
+  const o = sdkChat.moduleSdkOverrides({ tools: { type: 'preset' } }, { allow: ['link_read'], systemText: 'S' });
+  assert.strictEqual(o.persistSession, false);
+});
+
+test('review 8: a link\'s words never reach the service log', async () => {
+  shares({ 'lnk1|kim': { level: 'answer', knowledge: 'persona' } });
+  const lines = []; const orig = console.log; console.log = (...a) => { lines.push(a.join(' ')); };
+  try { script = [say('ok')]; await runNet('kim', 'PRIVATE-WORDS-MARK please', NET({ contextId: 'r8' })); } finally { console.log = orig; }
+  assert.ok(!lines.some(l => l.includes('PRIVATE-WORDS-MARK')), lines.filter(l => l.includes('PRIVATE')).join('\n'));
+  assert.ok(lines.some(l => l.includes('(a request from a link)')));
+  shares({});
+});
+
+test('review 9: search is plain text (a hostile pattern is just text) and reads are capped at the handle', async () => {
+  const net = rules.normalizeNet(NET({ level: 'look' })).net;
+  const lf = rules.linkFolder(net, ISO.data); fs.mkdirSync(lf, { recursive: true });
+  fs.writeFileSync(path.join(lf, 'long.txt'), 'a'.repeat(50000) + '!\n');
+  fs.writeFileSync(path.join(lf, 'big.txt'), 'x'.repeat(3 * 1024 * 1024));
+  const [read, grep] = rules.lookTools(() => rules.lookRoots(net, { dataDir: ISO.data }));
+  const t0 = Date.now();
+  assert.strictEqual(await grep.handler({ text: '(a+)+$' }), '(no matches)');
+  assert.ok(Date.now() - t0 < 2000, 'no runaway pattern');
+  assert.match(await read.handler({ file_path: path.join(lf, 'big.txt') }), /only the first 262144 bytes are shown/);
 });
