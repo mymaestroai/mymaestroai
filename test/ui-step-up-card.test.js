@@ -126,6 +126,23 @@ test('send: only the hub\'s { success: true } counts: a 200 page that is not the
   assert.strictEqual((await su.send(empty, {})).ok, false);
 });
 
+test('thenLine: what confirming does, from the share card\'s question, without the internal names', () => {
+  const card = (q) => ({ questions: [{ question: q }] });
+  assert.strictEqual(su.thenLine(card('Share Writer (agent: writer) with "Office Maestro" (link lk-00000000000000a1)?')), 'Then it shares Writer with Office Maestro.');
+  assert.strictEqual(su.thenLine(card('Remove the link "Office Maestro"?')), '');
+  assert.strictEqual(su.thenLine({}), '');
+  const doc = makeDoc(); const holder = doc.createElement('div'); doc.body.appendChild(holder);
+  const c = su.mount(doc, holder, { then: 'Then it shares Writer with Office Maestro.' });
+  assert.strictEqual(c.el.querySelector('.su-why').textContent, 'First, your Maestro checks it is you. Then it shares Writer with Office Maestro.');
+});
+
+test('failed: a refusal about the two-factor code adds that field and puts the sentence under it; a wrong password does not', () => {
+  const doc = makeDoc(); const holder = doc.createElement('div'); doc.body.appendChild(holder);
+  const c0 = su.mount(doc, holder, { totp: false });
+  c0.failed({ ok: false, error: 'That password is not right.', stepUp: true });
+  assert.strictEqual(inputs(c0.el).length, 1, 'a wrong password: no code field');
+});
+
 test('failed: a refused check adds the two-factor field when it is missing; another refusal does not', () => {
   const doc = makeDoc(); const holder = doc.createElement('div'); doc.body.appendChild(holder);
   const c = su.mount(doc, holder, { totp: false });
@@ -263,7 +280,9 @@ test('phone: 403 keeps the card with the hub\'s sentence; then a right password 
   assert.strictEqual(c.box.querySelector('.su-error').textContent, 'That password is not right.');
   assert.strictEqual(pwOf(c.box).value, '');
   assert.ok(c.boxes.has('r2'), 'still open');
-  assert.strictEqual(inputs(c.box).length, 2, 'a refused check offers the two-factor field too (turned on elsewhere)');
+  assert.strictEqual(inputs(c.box).length, 1, 'a wrong password: no two-factor field (this account has none)');
+  const check = c.box.querySelector('.su-check');
+  assert.strictEqual(check.children[check.children.indexOf(pwOf(c.box).parent) + 1].className, 'su-error', 'the sentence sits right under the password field');
   pwOf(c.box).value = 'right';
   c.confirm.click();
   await tick(); await tick();

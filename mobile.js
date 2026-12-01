@@ -16283,7 +16283,7 @@ function questionStepUpWire(box, acts, confirm, data, yesWords, yesAnswer, suLib
   confirm.addEventListener('click', () => {
     if (check) return sendNow();
     suLib.ensureStyle(document);
-    check = suLib.mount(document, box, { totp: suLib.totpOn(hubMe), onSubmit: sendNow });
+    check = suLib.mount(document, box, { totp: suLib.totpOn(hubMe), then: suLib.thenLine(data), onSubmit: sendNow });
     box.insertBefore(check.el, acts);   // above the buttons
     check.focus();
   });

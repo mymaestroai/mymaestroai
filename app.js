@@ -17552,7 +17552,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       btn.addEventListener('click', () => {
         if (check) return sendNow();
         suLib.ensureStyle(document);
-        check = suLib.mount(document, overlay.querySelector('.question-scroll'), { totp: suLib.totpOn(window.hubMe), onSubmit: sendNow });
+        check = suLib.mount(document, overlay.querySelector('.question-scroll'), { totp: suLib.totpOn(window.hubMe), then: suLib.thenLine(data), onSubmit: sendNow });
         if (hint) hint.textContent = '';
         check.focus();
       });
