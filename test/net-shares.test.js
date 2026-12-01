@@ -183,7 +183,7 @@ test('saveLink validates and replaces by id; removeLink removes link and share',
   STEP_LOG.length = 0;
   assert.deepStrictEqual(await shares.removeLink('link-a-0001'), { removed: true, failed: [] });
   assert.strictEqual(shares.getLink('link-a-0001').state, 'removed');
-  assert.deepStrictEqual(STEP_LOG, ['first:link-a-0001', 'link-share:link-a-0001', 'last:link-a-0001'], 'steps in registration order');
+  assert.deepStrictEqual(STEP_LOG, ['link-share:link-a-0001', 'first:link-a-0001', 'last:link-a-0001'], 'steps in the fixed order: a listed step (link-share) before the unlisted ones, those in registration order');
   assert.strictEqual(shares.sharesOf('link-a-0001'), null);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'shares.json'), 'utf8')), { shares: {} });
 });

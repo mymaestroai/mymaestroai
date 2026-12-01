@@ -58,3 +58,14 @@ test('the hub retries failed removal steps at start, only with MyMaestroNet on (
   const line = src.slice(src.lastIndexOf('\n', at), src.indexOf('\n', at));
   assert.match(line, /if \(require\('\.\/lib\/net\/enabled'\)\.isOn\(\)\)/);
 });
+
+test('removal steps run in the fixed order (R17), whatever order they were registered in', () => {
+  const removal = require('../lib/net/removal');
+  const before = removal.stepNames();
+  removal.clearForTests();
+  try {
+    for (const n of ['link-account', 'zzz', 'files', 'tasks', 'connection', 'aaa', 'link-own-agents', 'conversations', 'link-share']) removal.onRemove(n, () => {});
+    assert.deepStrictEqual(removal.stepNames(), ['connection', 'tasks', 'conversations', 'link-share', 'link-own-agents', 'link-account', 'files', 'zzz', 'aaa']);
+    assert.deepStrictEqual(removal.ORDER.slice(), ['connection', 'tasks', 'conversations', 'link-share', 'link-own-agents', 'link-account', 'files']);
+  } finally { removal.clearForTests(); void before; }
+});
