@@ -235,8 +235,8 @@ test('atomic write: no temp file left, files mode 0600, folder 0700', () => {
 
 test('setDirForTests(null) resets to the default folder', () => {
   shares.setDirForTests(null);
-  // only inspect the default path through a read that fails safe; do not write
-  assert.ok(Array.isArray(shares.listLinks()));
+  // the default folder is the install's data/net: checked by its path only (tests never read the real data/)
+  assert.strictEqual(shares.linkFilesDir('link-a-0001'), path.join(__dirname, '..', 'data', 'net', 'links', 'link-a-0001', 'files'));
   fresh();
 });
 

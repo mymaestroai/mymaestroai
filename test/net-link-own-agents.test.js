@@ -176,6 +176,8 @@ test('request_agent is not offered to an agent a link account owns, and stays fo
 });
 
 // ── ruling R12: a link's files live only in data/net/links/<id>/files ──
+// as lib/policy-gate calls it (the member branch runs only when the caller says the agent is member-owned)
+const GATE = { isMemberOwned: (a) => !!a.owner && a.owner !== 'u-owner' };
 test('R12: a link account and the agents it owns use the link\'s folder, never users/<id>/files; people unchanged', () => {
   const { createFiles } = L('files');
   const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'net-link-files-'));
@@ -191,10 +193,10 @@ test('R12: a link account and the agents it owns use the link\'s folder, never u
 
 test('R12: the policy roots of a link-owned agent hold the link\'s folder and not users/<owner>; its box mounts the link folder', () => {
   const linkDir = shares.linkFilesDir('link-a-id');
-  const roots = tp.policyFor({ name: 'helper', owner: 'u-link-a' }).roots;
+  const roots = tp.policyFor({ name: 'helper', owner: 'u-link-a' }, GATE).roots;
   assert.ok(roots.includes(linkDir), 'link folder is a root');
   assert.ok(!roots.some(r => r.includes(`${path.sep}users${path.sep}u-link-a`)), 'no users/<owner> root');
-  const samRoots = tp.policyFor({ name: 'clerk', owner: 'u-sam' }).roots;
+  const samRoots = tp.policyFor({ name: 'clerk', owner: 'u-sam' }, GATE).roots;
   assert.ok(samRoots.some(r => r.endsWith(path.join('users', 'u-sam'))), 'a member\'s agent: as before');
   fs.mkdirSync(linkDir, { recursive: true });
   const box = createSandbox({ docker: async () => ({ stdout: '', stderr: '' }), linkFilesFor: (a) => (a.owner === 'u-link-a' ? linkDir : null) });
@@ -219,6 +221,6 @@ test('review r1: an account lookup that fails is not a free pass (request_agent,
     const r = await agentsLib.createAgent('clerk_err', 'claude-sdk/claude-sonnet-5-5', null, null, 'specialist', 'u-anyone');
     assert.deepStrictEqual([r.success, r.error], [false, 'This link may not have more agents of its own here.']);
   } finally { stubs.getUser = real; }
-  const roots = tp.policyFor({ name: 'helper', owner: 'u-link-a' }).roots;
+  const roots = tp.policyFor({ name: 'helper', owner: 'u-link-a' }, GATE).roots;
   assert.deepStrictEqual(roots.sort(), [path.join(tp.HUB_ROOT || path.dirname(ISO.lib), 'workspaces', 'helper'), shares.linkFilesDir('link-a-id')].sort());
 });
