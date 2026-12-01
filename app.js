@@ -17528,6 +17528,35 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function askResponseBody(request_id, answers, agent, checked) {
       return JSON.stringify({ request_id, answers, ...(agent ? { agent } : {}), ...(Array.isArray(checked) ? { checked } : {}) });
     }
+    // A card whose yes button needs the account check (stepUp, lib/ui-step-up-card.js): the first press opens the password (and
+    // two-factor code) in place; the next press sends the answer with them. A wrong password keeps the card, the fields and the
+    // hub's sentence; the password is emptied after every send and never kept.
+    function questionStepUpWire(overlay, data, chatId, yesAnswer, suLib, done) {
+      const btn = overlay.querySelector('#question-submit');
+      const hint = overlay.querySelector('.question-hint');
+      let check = null, busy = false;
+      const sendNow = async () => {
+        if (busy || !check) return;
+        const given = check.read();
+        check.clear();
+        busy = true; btn.disabled = true; check.showError('');
+        const agent = (data && data.agent) || (chatId && chats[chatId] && !chats[chatId].isGroup && chats[chatId].agent) || '';
+        const r = await suLib.send(fetch, suLib.withStepUp(JSON.parse(askResponseBody(data.request_id, { '0': yesAnswer }, agent ? String(agent) : '', null)), given));
+        busy = false; btn.disabled = false;
+        if (!r.ok) { if (overlay.isConnected) { check.showError(r.error); check.focus(); } return; }   // the card stays open (a 403 with stepUp: the fields stay)
+        retireQuestionNotices(data.request_id);
+        overlay.remove();
+        delete questionOverlays[data.request_id];
+        done();
+      };
+      btn.addEventListener('click', () => {
+        if (check) return sendNow();
+        suLib.ensureStyle(document);
+        check = suLib.mount(document, overlay.querySelector('.question-scroll'), { totp: suLib.totpOn(window.hubMe), onSubmit: sendNow });
+        if (hint) hint.textContent = '';
+        check.focus();
+      });
+    }
     function showQuestionModal(data, chatId) {
       return new Promise((resolve) => {
         const { request_id, questions } = data;
@@ -17607,7 +17636,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
-          overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));
+          const suLib = typeof window !== 'undefined' ? window.hubStepUpCard : null;
+          if (suLib && suLib.needsCheck(data, fixedBtn('Confirm'))) {
+            // the yes button gives access (a share): the account check opens in place first, then the same button sends with it (lib/ui-step-up-card.js)
+            questionStepUpWire(overlay, data, chatId, fixedBtn('Confirm'), suLib, resolve);
+          } else overlay.querySelector('#question-submit').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Confirm') }));
           overlay.querySelector('#question-cancel').addEventListener('click', () => submitAnswers({ '0': fixedBtn('Cancel') }));
           document.body.appendChild(overlay);
           // focus starts on the safe answer ("No, leave it"), so a stray Enter changes nothing
@@ -17751,7 +17784,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The header's fields of an ask_user event (the rest of the event is not the card's).
     function cardHeaderFields(ev) {
       const out = {};
-      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
       return out;
     }
     // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
@@ -23831,7 +23864,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceCallS.asks.delete(requestId);
       if (!q) return;
       try { await voiceCallApi('/api/ask_response', { agent, request_id: requestId, answers: { [q]: answer } }); closeQuestion(requestId); }
-      catch { hubToast('Could not send that answer.'); }
+      catch (e) { hubToast(e && e.status === 403 && e.message ? e.message : 'Could not send that answer.'); }   // refused (a card that needs the password): the hub's sentence, never a false done
     }
     // The thinking sound of the call: a soft pulse (voiceCreateThinkingSound, Web Audio only) on an AudioContext of its own,
     // made on first use. While it pulses the VAD is told playback is active, so the pulse cannot start a barge-in.
@@ -24667,6 +24700,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         case 'ask_user': {
           const qs = Array.isArray(ev.questions) ? ev.questions : [];
           if (qs.length > 1) { hubToast('The agent asked several questions: answer them on screen.'); return; }
+          if (window.hubStepUpCard && !window.hubStepUpCard.offerByVoice(ev)) { hubToast(window.hubStepUpCard.VOICE_TEXT); return; }   // a card that needs the password is answered on screen only
           const q = qs[0] || { question: ev.question, options: ev.options };
           if (!ev.request_id || !q.question) return;
           S.asks.set(ev.request_id, q.question);

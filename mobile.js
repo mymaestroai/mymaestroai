@@ -14081,7 +14081,7 @@ async function voiceCallAnswerAsk(vc, requestId, answer) {
   const question = vc.asks.get(requestId) || '';
   try {
     const r = await voiceCallPost('/api/ask_response', { agent: vc.agent, request_id: requestId, answers: { [question]: answer } });
-    if (!r.ok) toast('Could not send the answer');
+    if (!r.ok) { let j = {}; try { j = await r.json(); } catch { /* no body */ } toast(r.status === 403 && j && typeof j.error === 'string' && j.error ? j.error : 'Could not send the answer'); }   // refused (a card that needs the password): the hub's sentence
   } catch { toast('Could not send the answer'); }
 }
 
@@ -14769,6 +14769,7 @@ function voiceCallTurnReadFull(ev) {   // turn_read_full { agent, turnId }: only
 function voiceCallAsk(ev) {
   const vc = voiceCall; if (!vc || !ev || ev.agent !== vc.agent || !ev.request_id) return;
   if (Array.isArray(ev.questions) && ev.questions.length > 1) { toast('Answer these questions on screen'); return; }   // several questions: no voice answer, no partial answer
+  if (window.hubStepUpCard && !window.hubStepUpCard.offerByVoice(ev)) { toast(window.hubStepUpCard.VOICE_TEXT); return; }   // a card that needs the password is answered on screen only
   const q0 = Array.isArray(ev.questions) && ev.questions[0] ? ev.questions[0] : {};
   const question = String(ev.question || q0.question || '');
   vc.asks.set(ev.request_id, question);
@@ -16320,7 +16321,33 @@ function showQuestion(data, onAnswered) {
     const confirm = document.createElement('button');
     confirm.type = 'button'; confirm.className = 'qsubmit'; confirm.textContent = words.yes;
     if (data.change && data.change.yesDanger === true) confirm.classList.add('qdanger');   // Stop all's yes is red
-    confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
+    const suLib = typeof window !== 'undefined' ? window.hubStepUpCard : null;
+    if (suLib && suLib.needsCheck(data, pick('Confirm'))) {
+      // the yes button gives access (a share): the account check opens in place first, then the same button sends with it (lib/ui-step-up-card.js)
+      let check = null, busy = false;
+      const sendNow = async () => {
+        if (busy || !check) return;
+        const given = check.read();
+        check.clear();
+        busy = true; confirm.disabled = true; check.showError('');
+        const agent = data.agent || (typeof current === 'string' && current) || '';
+        const r = await suLib.send(api, suLib.withStepUp({ request_id, answers: { '0': pick('Confirm') }, ...(agent ? { agent } : {}) }, given));
+        busy = false; confirm.disabled = false;
+        if (!r.ok) { if (box.isConnected) { check.showError(r.error); check.focus(); } return; }   // the card stays open (a 403 with stepUp: the fields stay)
+        if (onAnswered) onAnswered();
+        box.innerHTML = `<div class="done">Answered: ${esc(words.yes)}</div>`;
+        questionBoxes.delete(request_id);
+        retireSoon(box);
+        if (typeof questionCardFoldSync === 'function') questionCardFoldSync();
+      };
+      confirm.addEventListener('click', () => {
+        if (check) return sendNow();
+        suLib.ensureStyle(document);
+        check = suLib.mount(document, box, { totp: suLib.totpOn(hubMe), onSubmit: sendNow });
+        box.insertBefore(check.el, acts);   // above the buttons
+        check.focus();
+      });
+    } else confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
     grp.appendChild(cancel); grp.appendChild(confirm);
     acts.appendChild(grp);
     box.appendChild(acts);
@@ -16511,7 +16538,7 @@ function cardHeaderLookup(name) {
 // The header's fields of an ask_user event (the rest of the event is not the card's).
 function cardHeaderFields(ev) {
   const out = {};
-  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
   return out;
 }
 function questionCardOf(data) {
