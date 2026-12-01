@@ -14,6 +14,15 @@ require.cache[settingsPath] = {
 
 const shares = require('../lib/net/shares.js');
 const routes = require('../lib/net/links-routes.js');
+// the real removal steps (lib/net/accounts.js and others) read the install's accounts: these tests use stand-in steps instead
+require('../lib/net/accounts.js');
+const removal = require('../lib/net/removal.js');
+function standInSteps() {
+  removal.clearForTests();
+  removal.setLogForTests(() => {});
+  removal.onRemove('link-share', (id) => { shares.dropShare(id); });
+}
+standInSteps();
 
 const AGENTS = [{ name: 'helper', display: 'Helper One' }, { name: 'clerk' }];
 shares.setAgentsLoaderForTests(() => AGENTS);
@@ -24,12 +33,24 @@ let ADMIN = true;
 function fresh() {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'net-links-routes-'));
   shares.setDirForTests(dir);
+  removal.setDirForTests(dir);
   ON = true; ADMIN = true;
 }
-test.after(() => { fs.rmSync(dir, { recursive: true, force: true }); shares.setDirForTests(null); });
+test.after(() => { fs.rmSync(dir, { recursive: true, force: true }); shares.setDirForTests(null); removal.setDirForTests(null); });
 
 const KITCHEN = { id: 'lk-0123456789abcdef', name: 'Kitchen hub', kind: 'device', userId: '', role: 'dialer', state: 'active', created: 1000 };
 const OFFICE = { id: 'lk-fedcba9876543210', name: 'Office Maestro', kind: 'install', userId: '', role: 'listener', state: 'paused', created: 2000 };
+
+// the POST actions answer once their work is done: wait for the answer
+async function callAsync(method, pathname, extra = {}) {
+  let out = { status: null, body: null };
+  const done = new Promise((resolve) => {
+    const r = call(method, pathname, { ...extra, jsonResponse: (_r, code, data) => { out = { status: code, body: data }; resolve(); } });
+    if (!r.handled) resolve();
+  });
+  await done;
+  return out;
+}
 
 function call(method, pathname, extra = {}) {
   const out = { status: null, body: null };
@@ -167,49 +188,72 @@ test('counts: periods and states, text fields ignored, bad lines skipped, no tex
   assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'ok', 'share']);
 });
 
-test('pause: active -> paused; paused -> 409', () => {
+test('pause: active -> paused; paused -> 409', async () => {
   fresh();
   shares.saveLink(KITCHEN);
-  const r = call('POST', '/api/net/links/' + KITCHEN.id + '/pause');
+  const r = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/pause');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.ok, true);
   assert.strictEqual(r.body.link.state, 'paused');
   assert.strictEqual(shares.getLink(KITCHEN.id).state, 'paused');
   assert.strictEqual(shares.getLink(KITCHEN.id).name, 'Kitchen hub');
-  const again = call('POST', '/api/net/links/' + KITCHEN.id + '/pause');
+  const again = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/pause');
   assert.strictEqual(again.status, 409);
   assert.deepStrictEqual(again.body, { error: 'Only a link that is in use can be paused.' });
 });
 
-test('pause: a link that is not active (pairing, flagged, removed) gives 409', () => {
+test('pause: a link that is not active (pairing, flagged, removed) gives 409', async () => {
   fresh();
   for (const [i, state] of ['pairing', 'flagged', 'removed', 'needs-confirm'].entries()) {
     shares.saveLink({ ...KITCHEN, id: 'lk-aaaaaaaaaaaa000' + i, state });
-    assert.strictEqual(call('POST', '/api/net/links/lk-aaaaaaaaaaaa000' + i + '/pause').status, 409, state);
+    assert.strictEqual((await callAsync('POST', '/api/net/links/lk-aaaaaaaaaaaa000' + i + '/pause')).status, 409, state);
   }
 });
 
-test('resume: paused -> active; active -> 409', () => {
+test('resume: paused -> active; active -> 409', async () => {
   fresh();
   shares.saveLink(OFFICE);
-  const r = call('POST', '/api/net/links/' + OFFICE.id + '/resume');
+  const r = await callAsync('POST', '/api/net/links/' + OFFICE.id + '/resume');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.link.state, 'active');
   assert.strictEqual(shares.getLink(OFFICE.id).state, 'active');
-  const again = call('POST', '/api/net/links/' + OFFICE.id + '/resume');
+  const again = await callAsync('POST', '/api/net/links/' + OFFICE.id + '/resume');
   assert.strictEqual(again.status, 409);
   assert.deepStrictEqual(again.body, { error: 'Only a paused link, or one stopped for safety, can be resumed.' });
 });
 
-test('resume: a link stopped for safety (flagged) can be resumed; a copied or restored one (needs-confirm) cannot', () => {
+test('resume: a link stopped for safety (flagged) asks for the account check; with it the link is active again; a copied or restored one (needs-confirm) is never resumed here', async () => {
   fresh();
   shares.saveLink({ ...KITCHEN, id: 'lk-bbbbbbbbbbbb0001', state: 'flagged' });
-  const r = call('POST', '/api/net/links/lk-bbbbbbbbbbbb0001/resume');
-  assert.strictEqual(r.status, 200);
+  const url = '/api/net/links/lk-bbbbbbbbbbbb0001/resume';
+  const given = [];
+  const stepUp = (user, b) => { given.push(b); return b.password === 'right' ? null : 'That password is not right.'; };
+  const no = await callAsync('POST', url, { readBody: async () => JSON.stringify({ password: 'wrong', code: '' }), accountStepUp: stepUp });
+  assert.deepStrictEqual([no.status, no.body], [403, { error: 'That password is not right.', stepUp: true }]);
+  assert.strictEqual(shares.getLink('lk-bbbbbbbbbbbb0001').state, 'flagged', 'nothing changed');
+  const none = await callAsync('POST', url, { readBody: async () => '' });
+  assert.strictEqual(none.status, 403, 'no account check offered: refused');
+  assert.strictEqual(shares.getLink('lk-bbbbbbbbbbbb0001').state, 'flagged');
+  const ok = await callAsync('POST', url, { readBody: async () => JSON.stringify({ password: 'right', code: '123456' }), accountStepUp: stepUp });
+  assert.strictEqual(ok.status, 200);
+  assert.deepStrictEqual(given[given.length - 1], { password: 'right', code: '123456' });
   assert.strictEqual(shares.getLink('lk-bbbbbbbbbbbb0001').state, 'active');
   shares.saveLink({ ...KITCHEN, id: 'lk-bbbbbbbbbbbb0002', state: 'needs-confirm' });
-  assert.strictEqual(call('POST', '/api/net/links/lk-bbbbbbbbbbbb0002/resume').status, 409);
+  assert.strictEqual((await callAsync('POST', '/api/net/links/lk-bbbbbbbbbbbb0002/resume', { accountStepUp: stepUp, readBody: async () => '{"password":"right"}' })).status, 409);
   assert.strictEqual(shares.getLink('lk-bbbbbbbbbbbb0002').state, 'needs-confirm');
+});
+
+test('resume of a flagged link: the admin session is checked again after the body is read (a session ended meanwhile gets nothing)', async () => {
+  fresh();
+  shares.saveLink({ ...KITCHEN, id: 'lk-bbbbbbbbbbbb0003', state: 'flagged' });
+  let admin = true;
+  const r = await callAsync('POST', '/api/net/links/lk-bbbbbbbbbbbb0003/resume', {
+    isAdminSession: () => admin,
+    readBody: async () => { admin = false; return '{"password":"right"}'; },
+    accountStepUp: () => null,
+  });
+  assert.strictEqual(r.status, 403);
+  assert.strictEqual(shares.getLink('lk-bbbbbbbbbbbb0003').state, 'flagged');
 });
 
 test('the list carries each link share as levels only (the list line "1 agent, answers only")', () => {
@@ -221,45 +265,53 @@ test('the list carries each link share as levels only (the list line "1 agent, a
   for (const a of row.share.agents) assert.deepStrictEqual(Object.keys(a), ['level']);
 });
 
-test('remove: goes through shares.removeLink; a link already removed gives 409', () => {
+test('remove: waits for shares.removeLink (R17) and says how many clean-up steps failed; a link already removed gives 409', async () => {
   fresh();
   shares.saveLink(KITCHEN);
-  // a stand-in that behaves like ruling R17 (the state becomes "removed" at once), wrapped around the real store
   const calls = [];
+  let finished = false;
   const wrapped = {
     ...shares,
-    removeLink: (id) => { calls.push(id); const l = shares.getLink(id); shares.saveLink({ ...l, state: 'removed' }); return true; },
+    removeLink: async (id) => { calls.push(id); const l = shares.getLink(id); shares.saveLink({ ...l, state: 'removed' }); await new Promise((r) => setTimeout(r, 20)); finished = true; return { removed: true, failed: ['files'] }; },
   };
-  const r = call('POST', '/api/net/links/' + KITCHEN.id + '/remove', { shares: wrapped });
-  assert.strictEqual(r.status, 200);
-  assert.deepStrictEqual(r.body, { ok: true });
+  const r = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/remove', { shares: wrapped });
+  assert.ok(finished, 'the answer came after the clean-up');
+  assert.deepStrictEqual([r.status, r.body], [200, { ok: true, removed: true, failed: 1 }]);
   assert.deepStrictEqual(calls, [KITCHEN.id]);
-  assert.strictEqual(shares.getLink(KITCHEN.id).state, 'removed');
-  const again = call('POST', '/api/net/links/' + KITCHEN.id + '/remove', { shares: wrapped });
+  const again = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/remove', { shares: wrapped });
   assert.strictEqual(again.status, 409);
   assert.strictEqual(calls.length, 1);
-  // removed links are still listed
   assert.strictEqual(call('GET', '/api/net/links').body.links[0].state, 'removed');
 });
 
-test('remove with the store as it is today: the link is gone, a second remove is 404', () => {
+test('remove: a removal that rejects is a 500 in plain words, nothing unhandled', async () => {
   fresh();
   shares.saveLink(KITCHEN);
-  assert.strictEqual(call('POST', '/api/net/links/' + KITCHEN.id + '/remove').status, 200);
-  assert.strictEqual(shares.getLink(KITCHEN.id), null);
-  assert.strictEqual(call('POST', '/api/net/links/' + KITCHEN.id + '/remove').status, 404);
+  const wrapped = { ...shares, removeLink: async () => { throw new Error('disk full at /secret/path'); } };
+  const r = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/remove', { shares: wrapped });
+  assert.deepStrictEqual([r.status, r.body], [500, { error: 'The link could not be removed.' }]);
 });
 
-test('a store that throws gives 500 in plain words, not a stack', () => {
+test('remove with the real store: the link is marked removed at once, a second remove is 409', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const r = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/remove');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.removed, true);
+  assert.strictEqual(shares.getLink(KITCHEN.id).state, 'removed');
+  assert.strictEqual((await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/remove')).status, 409);
+});
+
+test('a store that throws gives 500 in plain words, not a stack', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   const broken = { ...shares, saveLink: () => { throw new Error('disk path /secret/x'); } };
-  const r = call('POST', '/api/net/links/' + KITCHEN.id + '/pause', { shares: broken });
+  const r = await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/pause', { shares: broken });
   assert.strictEqual(r.status, 500);
   assert.ok(!JSON.stringify(r.body).includes('/secret'));
 });
 
-test('unknown id and bad id: 404', () => {
+test('unknown id and bad id: 404', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   for (const id of ['lk-0000000000000000', 'ab', 'UPPER-CASE-ID', '..%2f..', 'a'.repeat(65), 'has space id', '..']) {
@@ -270,8 +322,8 @@ test('unknown id and bad id: 404', () => {
     }
   }
   assert.strictEqual(call('GET', '/api/net/links/' + KITCHEN.id + '/pause').status, 404);
-  assert.strictEqual(call('POST', '/api/net/links/' + KITCHEN.id + '/unknown').status, 404);
-  assert.strictEqual(call('POST', '/api/net/links').status, 404);
+  assert.strictEqual((await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/unknown')).status, 404);
+  assert.strictEqual((await callAsync('POST', '/api/net/links')).status, 404);
   assert.strictEqual(shares.getLink(KITCHEN.id).state, 'active');
 });
 
@@ -289,15 +341,15 @@ test('counts: one task is one request (its steps are not counted again); its out
   assert.deepStrictEqual(c.week, { total: 2, completed: 1, failed: 1, refused: 0 }, 'a task asked 8 days ago is outside the week');
 });
 
-test('pause closes the live connection and tells the connection core; resume tells it too; without the core the connection is not known (null)', () => {
+test('pause closes the live connection and tells the connection core; resume tells it too; without the core the connection is not known (null)', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   let closed = null, applied = 0;
   const net = { connections: new Map([[KITCHEN.id, { openedAt: 1, close: (why) => { closed = why; } }]]), applySettings: () => { applied++; } };
-  assert.strictEqual(call('POST', '/api/net/links/' + KITCHEN.id + '/pause', { net }).status, 200);
+  assert.strictEqual((await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/pause', { net })).status, 200);
   assert.strictEqual(closed, 'paused');
   assert.strictEqual(applied, 1);
-  assert.strictEqual(call('POST', '/api/net/links/' + KITCHEN.id + '/resume', { net }).status, 200);
+  assert.strictEqual((await callAsync('POST', '/api/net/links/' + KITCHEN.id + '/resume', { net })).status, 200);
   assert.strictEqual(applied, 2);
   const list = call('GET', '/api/net/links', { net: null }).body.links;
   assert.strictEqual(list[0].connected, null);

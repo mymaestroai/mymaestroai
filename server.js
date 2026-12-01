@@ -2544,6 +2544,7 @@ async function handleHttpRequest(req, res) {
     if (require('./lib/net/links-routes').handle(req, res, {
       pathname, readBody, jsonResponse, net: null,
       isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+      accountStepUp,   // resuming a link stopped for safety asks for the account check
     })) return;
     // ── Claude sign-in (lib/claude-signin-routes): GET is for any signed-in person (members only learn who to ask); the three
     // POSTs are admin routes and refuse anything but an admin's own browser session first (no token, service identity, half-signed-in 2FA). ──

@@ -591,7 +591,7 @@ test('link view: a link stopped for safety offers Resume; a copied or restored o
   });
   await t.mount();
   await all(t.host, '.nl-row')[0].click(); await flush();
-  assert.ok(btnByText(t.host, 'Resume'));
+  assert.ok(btnByText(t.host, 'Resume…') && !btnByText(t.host, 'Resume'), 'stopped for safety: Resume opens the account check');
   let posted = null;
   const t2 = setup({
     'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'needs-confirm' })] } },
@@ -652,4 +652,37 @@ test('Easel round 1: the account check says nothing is shared; the remove questi
   assert.ok(src.indexOf("btn('Keep it'") < src.indexOf("btn('Remove this link'"), 'Keep it comes first');
   assert.ok(/btn\('They do not match', ''/.test(src), 'a plain outline: red is for stop or delete');
   assert.ok(src.includes('Start here if nobody has made an invite yet.') && src.includes('Choose this if the other side sent you an invite.'));
+});
+
+test('link view: resuming a link stopped for safety asks for the account check and posts it; a refusal keeps the fields', async () => {
+  const posted = [];
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'flagged' })] } },
+    'GET /api/net/links/ln-1': detail({ state: 'flagged' }),
+    'POST /api/net/links/ln-1/resume': (b) => { posted.push(b); return { status: 403, body: { error: 'That password is not right.', stepUp: true } }; },
+  });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  await press(t.host, 'Resume…');
+  assert.ok(t.host.textContent.includes(N.RESUME_SAFE_TEXT));
+  const inputs = all(t.host, 'input'); inputs[0].value = 'pw-2'; inputs[1].value = '654321';
+  await press(t.host, 'Resume this link');
+  assert.deepStrictEqual(posted, [{ password: 'pw-2', code: '654321' }]);
+  assert.ok(t.host.textContent.includes('That password is not right.'));
+  assert.strictEqual(all(t.host, 'input')[0].value, 'pw-2');
+});
+
+test('remove: when some clean-up failed, the list says it is tried again at the next start', async () => {
+  let removed = false;
+  const t = setup({
+    'GET /api/net/links': () => ({ status: 200, body: { ok: true, links: [link({ state: removed ? 'removed' : 'active' })] } }),
+    'GET /api/net/links/ln-1': detail(),
+    'POST /api/net/links/ln-1/remove': () => { removed = true; return { status: 200, body: { ok: true, removed: true, failed: 2 } }; },
+  });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  await press(t.host, 'Remove');
+  await press(t.host, 'Remove this link'); await flush();
+  assert.ok(t.host.textContent.includes(N.REMOVED_RETRY));
+  assert.ok(t.host.textContent.includes('Removed'));
 });
