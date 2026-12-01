@@ -523,6 +523,19 @@ function notices() {
 }
 try { require('./lib/connectors').getConnectors().setNotifyHandler((id, params) => notices().deliver(id, params)); }
 catch (e) { console.error('[modules] notify handler:', e.message); }
+/** agentChangeRefused(req, name) -> true when the person asking may use this agent but not change it: a member it is shared with
+ *  but who does not own it (lib/access mayChangeAgent). A hub without accounts, the hub's own service calls and admins are not
+ *  refused here (their existing rules apply). Every route that changes an agent's files, Records, name, icon, model, settings or
+ *  compression, or deletes it, asks this first; the central gate (memberMayUse) still decides use and reads. */
+async function agentChangeRefused(req, name) {
+  const user = req.hubUser;
+  if (!user || req.hubService || access.isAdmin(user)) return false;
+  let n = String(name || ''); try { n = decodeURIComponent(n); } catch {}
+  let rec = null; try { rec = (await getAgents()).find((a) => a && a.name === n) || null; } catch {}
+  return !access.mayChangeAgent(user, rec);
+}
+function ownerOnlyChange(res) { return jsonResponse(res, 403, { success: false, ok: false, error: access.OWNER_ONLY_CHANGE, detail: access.OWNER_ONLY_CHANGE, code: 'owner_only' }); }
+
 async function handleHttpRequest(req, res) {
   const hookHit = receivers().match(String(req.url || '').split('?')[0]);
   if (hookHit) return receivers().handle(req, res, hookHit);
@@ -1185,6 +1198,7 @@ async function handleHttpRequest(req, res) {
           return jsonResponse(res, r.success ? 200 : 400, { ...r, ...(r.success ? comp.get(agentName) : {}) });
         }
         if (req.method === 'POST' && cm[2] === 'run') {
+          if (await agentChangeRefused(req, agentName)) return ownerOnlyChange(res);
           // The agent's compression turn takes minutes: start it, answer at once, progress on /api/events.
           const st = comp.get(agentName);
           if (st.running) return jsonResponse(res, 409, { error: 'already running' });
@@ -1198,6 +1212,7 @@ async function handleHttpRequest(req, res) {
         const records = require('./lib/records');
         if (req.method === 'GET' && !file) return jsonResponse(res, 200, { ok: true, agent: agentName, folder: records.folderFor(agentName), records: records.list(agentName), maxBytes: records.maxBytesFor(agentName, { agentRecord: (await getAgents()).find(a => a.name === agentName) || null }) });
         if (req.method === 'GET' && file) { const c = records.read(agentName, file); return c == null ? jsonResponse(res, 404, { error: 'no such record' }) : jsonResponse(res, 200, { ok: true, name: file, content: c }); }
+        if ((req.method === 'PUT' || req.method === 'DELETE') && file && await agentChangeRefused(req, agentName)) return ownerOnlyChange(res);
         if (req.method === 'PUT' && file) { const b = await authJson(); if (!b || typeof b.content !== 'string') return jsonResponse(res, 400, { error: 'content required' }); return jsonResponse(res, 200, { ok: true, result: records.write(agentName, file, b.content, { append: !!b.append }) }); }
         if (req.method === 'DELETE' && file) { const gone = records.remove(agentName, file); return jsonResponse(res, gone ? 200 : 404, gone ? { ok: true } : { ok: false, error: 'no such record' }); }
       }
@@ -1723,6 +1738,7 @@ async function handleHttpRequest(req, res) {
     // /api/agents/:name/model
     if (/^\/api\/agents\/([^/]+)\/model$/.test(pathname) && req.method === 'POST') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       // The model decides which code path and which hands an agent gets (a Codex model is a host shell on this box),
       // so a member may only pick from the admin's list, settings.memberModels (review F22/F35).
@@ -1773,6 +1789,7 @@ async function handleHttpRequest(req, res) {
     // /api/agents/:name/display
     if (/^\/api\/agents\/([^/]+)\/display$/.test(pathname) && req.method === 'POST') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       const result = await setAgentDisplay(name, body.display);
       if (result.success) await publishAgentUpdate(name, ['display']);
@@ -1782,6 +1799,7 @@ async function handleHttpRequest(req, res) {
     // /api/agents/:name/icon
     if (/^\/api\/agents\/([^/]+)\/icon$/.test(pathname) && req.method === 'POST') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       const result = await setAgentIcon(name, body.icon);
       if (result.success) await publishAgentUpdate(name, ['icon']);
@@ -1905,6 +1923,7 @@ async function handleHttpRequest(req, res) {
     // PATCH /api/agents/:name — update agent fields (category, etc.)
     if (/^\/api\/agents\/([^/]+)$/.test(pathname) && req.method === 'PATCH') {
       const name = decodeURIComponent(pathname.split('/')[3]);
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       // Who may change which field (recordings: the owner; envKeep and reportsTo: a signed-in admin; the command lockbox: an admin's own browser
       // session; a member only their own conversation settings, never permissions, folders, sandbox, tools, owner or sharing) lives in
@@ -1987,6 +2006,7 @@ async function handleHttpRequest(req, res) {
       const parts = pathname.split('/');
       const name = parts[3];
       const file = parts[5];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       const result = await saveAgentFile(name, file, body.content);
       // Reload scheduler if TASKS.md was updated
@@ -1999,6 +2019,7 @@ async function handleHttpRequest(req, res) {
     // DELETE /api/agents/:name
     if (/^\/api\/agents\/([^/]+)$/.test(pathname) && req.method === 'DELETE') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const result = await deleteAgent(name);
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
