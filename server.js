@@ -1586,13 +1586,16 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/plan-usage/via-key' && req.method === 'POST') {
       if (!access.isAdminSession(req)) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { ok: false, error: 'invalid JSON' });
+      // the account as it is NOW (not as the request began): an enabled admin, never a link account
+      const liveAdmin = () => { const u = req.hubUser && hubAuth.getUser(req.hubUser.id); return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req); };
+      if (!liveAdmin()) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });
       const on = b.on === true;
       if (on) {
         let keySaved = false; try { keySaved = !!hubSettings.getProviderKey('anthropic'); } catch { /* none */ }
         if (!keySaved) return jsonResponse(res, 409, { ok: false, error: 'Save an Anthropic API key first.', noKey: true });
         const no = accountStepUp(req.hubUser, b, req.socket.remoteAddress);
         if (no) return jsonResponse(res, 403, { ok: false, error: no, stepUp: true });
-        if (!access.isAdminSession(req)) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });   // still an admin after the check
+        if (!liveAdmin()) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });   // still an admin after the check
       }
       const pu = require('./lib/plan-usage');
       const next = pu.cleanPolicy({ viaKey: on }, hubSettings.getSetting('planFallback'));

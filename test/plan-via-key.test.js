@@ -99,7 +99,7 @@ test('billing.viaKeyEnv: key set, tokens removed, input untouched', () => {
 });
 
 test('sdk-chat pins: the key is added only for a turn the owner allowed, never leaks, books as API spend', () => {
-  assert.ok(sdkChat.includes('const viaKeyOn = !!(options.viaKey && !moduleV && (hubHands || sandboxWithheld));'));
+  assert.ok(sdkChat.includes('const viaKeyOn = !!(options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld));'));   // review round 1: ineligible agents never
   const i = sdkChat.indexOf('if (viaKeyOn) {');
   assert.ok(i > 0);
   const block = sdkChat.slice(i, sdkChat.indexOf('const viaKeyUsed', i));
@@ -124,7 +124,7 @@ test('server pins: the via-key route and the plan-usage answer', () => {
   assert.ok(route.includes('access.isAdminSession(req)'));
   assert.match(route, /409[^\n]*noKey: true/);
   const step = route.indexOf('accountStepUp(');
-  const recheck = route.indexOf('access.isAdminSession(req)', step);
+  const recheck = route.indexOf('if (!liveAdmin())', step);   // review round 1: the live account, re-read
   const save = route.indexOf('cleanPolicy({ viaKey: on }');
   assert.ok(route.indexOf('if (on) {') > 0 && step > route.indexOf('if (on) {'));
   assert.ok(recheck > step, 're-checks the admin session after the account check');
@@ -139,4 +139,53 @@ test('server pins: the via-key route and the plan-usage answer', () => {
   assert.ok(call.includes('viaKey: pu.policy().viaKey') && call.includes('keySaved'));
   assert.ok(!call.includes('getProviderKey('), 'the answer carries a boolean, never the key');
   assert.ok(get.includes('keySaved = !!hubSettings.getProviderKey('));
+});
+
+// ---- review round 1 (openchallenger): the five fixes
+test('cleanPolicy and the settings save take only a real boolean: "false", 1 or "yes" turn nothing on', () => {
+  for (const v of ['false', 'true', 1, 'yes', {}, []]) assert.ok(!('viaKey' in cleanPolicy({ viaKey: v }, { enabled: true })), String(v));
+  assert.strictEqual(cleanPolicy({ viaKey: 'x' }, { viaKey: true }).viaKey, true);   // a non-boolean changes nothing either way
+  assert.ok(/viaKey !== undefined && pf\.viaKey !== false\) return fail/.test(fs.readFileSync(path.join(SRC, 'lib', 'settings-apply.js'), 'utf8')));
+});
+
+test('refusedFor(forKey): a poll after the refusal reads the window below 100 -> one plan try per window, then the key again', () => {
+  let t = T0;
+  const pu = createPlanUsage({ getSetting: () => undefined, now: () => t, publish: () => {}, log: () => {}, listAgents: () => [], notify: () => {} });
+  pu._setState({ fetchedAt: new Date(T0).toISOString(), models: { opus: { utilization: 40, resets_at: later, rejected: true, rejectedAt: T0 - 60000 } } });
+  assert.strictEqual(pu.refusedFor('claude-sdk/claude-opus-5-5').refused, true);   // the plain question: still refused
+  const first = pu.refusedFor('claude-sdk/claude-opus-5-5', { forKey: true });
+  assert.deepStrictEqual([first.refused, first.probe], [false, true]);
+  t += 1000;
+  assert.strictEqual(pu.refusedFor('claude-sdk/claude-opus-5-5', { forKey: true }).refused, true);   // one try per window
+  // a refusal newer than the last poll: no try
+  const pu2 = createPlanUsage({ getSetting: () => undefined, now: () => T0, publish: () => {}, log: () => {}, listAgents: () => [], notify: () => {} });
+  pu2._setState({ fetchedAt: new Date(T0 - 120000).toISOString(), models: { opus: { utilization: 40, resets_at: later, rejected: true, rejectedAt: T0 - 60000 } } });
+  assert.strictEqual(pu2.refusedFor('claude-sdk/claude-opus-5-5', { forKey: true }).refused, true);
+  // at 100: no try
+  const pu3 = createPlanUsage({ getSetting: () => undefined, now: () => T0, publish: () => {}, log: () => {}, listAgents: () => [], notify: () => {} });
+  pu3._setState({ fetchedAt: new Date(T0).toISOString(), models: { opus: { utilization: 100, resets_at: later, rejected: true, rejectedAt: T0 - 60000 } } });
+  assert.strictEqual(pu3.refusedFor('claude-sdk/claude-opus-5-5', { forKey: true }).refused, true);
+});
+
+test('sdk-chat pins: no key turn to a custom endpoint; eligibility decided before the substitute is skipped', () => {
+  const fn = sdkChat.slice(sdkChat.indexOf('function viaKeyFor('), sdkChat.indexOf('async function streamViaSdkReply('));
+  assert.ok(fn.includes('if (customAnthropicEndpoint()) return null;'));
+  assert.ok(fn.includes("pu.refusedFor(model, { forKey: true })"));
+  const ce = sdkChat.slice(sdkChat.indexOf('function customAnthropicEndpoint()'), sdkChat.indexOf('async function clientToolsOff('));
+  for (const s of ['process.env.ANTHROPIC_BASE_URL', "hs.get('ANTHROPIC_BASE_URL')", 'j.env.ANTHROPIC_BASE_URL', 'api\\.anthropic\\.com']) assert.ok(ce.includes(s), s);
+  assert.ok(sdkChat.includes('const viaKeyEligible = viaKeyAsk ? await clientToolsOff(agent) : false;'));
+  assert.ok(sdkChat.includes('if (!viaKeyAsk || !viaKeyEligible) try {'));
+  assert.ok(sdkChat.includes('viaKey: viaKeyAsk && (viaKeyEligible || !planFallback) ? { ...viaKeyAsk, ineligible: !viaKeyEligible } : null,'));
+  assert.ok(sdkChat.includes('const viaKeyOn = !!(options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld));'));
+  assert.ok(/onKey = [^\n]*!customAnthropicEndpoint\(\)/.test(sdkChat));
+  const tools = sdkChat.slice(sdkChat.indexOf('async function clientToolsOff('), sdkChat.indexOf('function viaKeyFor('));
+  assert.ok(tools.includes("=== 'hub'") && tools.includes('isSandboxed(agent)'));
+});
+
+test('server pin: the via-key route re-reads the live account (enabled admin, not a link account) before and after the check', () => {
+  const r = server.slice(server.indexOf("pathname === '/api/plan-usage/via-key'"));
+  const blk = r.slice(0, r.indexOf('return jsonResponse(res, 200'));
+  assert.ok(/const liveAdmin = \(\) => \{ const u = req\.hubUser && hubAuth\.getUser\(req\.hubUser\.id\); return !!u && u\.role === 'admin' && !u\.disabled && !hubAuth\.isLinkUser\(u\) && access\.isAdminSession\(req\); \};/.test(blk));
+  assert.ok(blk.indexOf('if (!liveAdmin())') < blk.indexOf('const on = b.on === true;'));
+  assert.ok(blk.lastIndexOf('if (!liveAdmin())') > blk.indexOf('accountStepUp('));
 });
