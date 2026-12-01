@@ -4868,30 +4868,65 @@ function voiceIsIOSNav(nav) {
 // What to tell the person when the microphone could not be opened (getUserMedia's error), in plain words for where they
 // are. Refused: both places that can block it, the browser's permission for this site and the computer's own privacy
 // setting for the browser, or for the My Maestro AI Mac app (it shows the page itself and registers the mmActiveAgent
-// message handler, which no browser has). env (tests): { nav, app }.
+// message handler, which no browser has). Installed from the Home Screen or as an app window there is no address bar, so
+// those people are sent to the browser's and the device's settings. Menu paths only where the maker's own help page says so
+// (Microsoft's Windows switches, Chrome's Site settings, macOS Privacy & Security); elsewhere wording that stays true.
+// env (tests): { nav, app, installed, secure }. voiceMicTroubleDetail(e) is the error for support (the console).
 function voiceMicTroubleText(e, env) {
   const o = env || {};
+  const win = typeof window !== 'undefined' ? window : null;
   const nav = o.nav !== undefined ? o.nav : (typeof navigator !== 'undefined' ? navigator : null);
   let app = o.app;
-  if (app === undefined) { try { app = !!(typeof window !== 'undefined' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mmActiveAgent); } catch { app = false; } }
+  if (app === undefined) { try { app = !!(win && win.webkit && win.webkit.messageHandlers && win.webkit.messageHandlers.mmActiveAgent); } catch { app = false; } }
+  let installed = o.installed;
+  if (installed === undefined) {
+    try {
+      installed = !!(nav && nav.standalone === true) || !!(win && typeof win.matchMedia === 'function' && ['standalone', 'minimal-ui', 'window-controls-overlay'].some(m => win.matchMedia(`(display-mode: ${m})`).matches));
+    } catch { installed = false; }
+  }
   const name = (e && e.name) || '';
   let noApi = true;
   try { noApi = !nav || !nav.mediaDevices || typeof nav.mediaDevices.getUserMedia !== 'function'; } catch { noApi = true; }
-  if (noApi && !app) return 'The microphone only works when My Maestro is open at a secure address: https:// or http://localhost, not a plain http:// network address.';
+  if (noApi && !app) {
+    const secure = o.secure !== undefined ? o.secure : (win ? win.isSecureContext : undefined);
+    if (secure === false) return 'The microphone only works when My Maestro is open at a secure address: https:// or http://localhost, not a plain http:// network address.';
+    return 'This browser does not offer the microphone to this page (it may be turned off for websites in its settings). Check the browser\'s settings, or try another browser.';
+  }
+  let ua = '', plat = '';
+  try { ua = String((nav && nav.userAgent) || ''); plat = String((nav && nav.userAgentData && nav.userAgentData.platform) || (nav && nav.platform) || ''); } catch { /* unknown: the neutral sentences */ }
+  const ios = voiceIsIOSNav(nav), android = !ios && voiceIsAndroidNav(nav);
+  const mac = !ios && (/^mac/i.test(plat) || /Macintosh|Mac OS X/.test(ua)), windows = /^win/i.test(plat) || /Windows/.test(ua);
   if (name === 'NotAllowedError' || name === 'SecurityError') {
     if (app) return 'My Maestro AI may not use the microphone. On this Mac: System Settings → Privacy & Security → Microphone → turn on My Maestro AI, then quit and reopen the app.';
+    const macStep = 'on this Mac: System Settings → Privacy & Security → Microphone → turn on your browser, then quit and reopen it.';
+    const winStep = 'in Windows: Settings → Privacy & security → Microphone → turn on Microphone access and Let desktop apps access your microphone. Then try again.';
+    if (installed) {
+      if (ios) return 'The microphone is blocked. In the Settings app, allow the microphone for the browser you added My Maestro from (Safari or Chrome), then open My Maestro again.';
+      if (android) return 'The microphone is blocked. In Chrome: Settings → Site settings → Microphone → allow this site; and in your phone\'s settings, allow the microphone for Chrome. Then open My Maestro again.';
+      const site = 'The microphone is blocked. Allow it for My Maestro in your browser\'s site settings';
+      if (mac) return `${site}, and ${macStep}`;
+      if (windows) return `${site}, and ${winStep}`;
+      return `${site}, and check that this computer lets your browser use the microphone. Then try again.`;
+    }
     const site = 'The microphone is blocked. Allow it for this site in your browser (the icon next to the address)';
-    let ua = '', plat = '';
-    try { ua = String((nav && nav.userAgent) || ''); plat = String((nav && nav.userAgentData && nav.userAgentData.platform) || (nav && nav.platform) || ''); } catch { /* unknown: the neutral sentence */ }
-    if (voiceIsIOSNav(nav)) return `${site}, and in the Settings app → your browser (Safari or Chrome) → Microphone. Then try again.`;
-    if (voiceIsAndroidNav(nav)) return `${site}, and in Android Settings → Apps → your browser → Permissions → Microphone → Allow. Then try again.`;
-    if (/^mac/i.test(plat) || /Macintosh|Mac OS X/.test(ua)) return `${site}, and on this Mac: System Settings → Privacy & Security → Microphone → turn on your browser, then quit and reopen it.`;
-    if (/^win/i.test(plat) || /Windows/.test(ua)) return `${site}, and in Windows: Settings → Privacy & security → Microphone → let your browser use it. Then try again.`;
+    if (ios) return `${site}, and in the Settings app allow the microphone for your browser (Safari or Chrome). Then try again.`;
+    if (android) return `${site}, or in Chrome: Settings → Site settings → Microphone; and in your phone's settings, allow the microphone for your browser. Then try again.`;
+    if (mac) return `${site}, and ${macStep}`;
+    if (windows) return `${site}, and ${winStep}`;
     return `${site}, and check that this computer lets your browser use the microphone. Then try again.`;
   }
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone was found. Connect one, or choose another in the sound settings, and try again.';
-  if (name === 'NotReadableError' || name === 'AbortError') return 'The microphone could not be started: another app may be using it. Close that app and try again.';
+  if (name === 'NotFoundError') return 'No microphone was found. Connect one, or choose another in the sound settings, and try again.';
+  if (name === 'OverconstrainedError') return 'The chosen microphone could not be used as asked. Choose another microphone, or the default one, and try again.';
+  if (name === 'NotReadableError') return 'The microphone could not be started: another app may be using it. Close that app and try again.';
+  if (name === 'AbortError') return 'The microphone could not be started. Try again; if it keeps happening, close other apps that use the microphone.';
   return 'The microphone did not start' + (e && e.message ? ` (${String(e.message).slice(0, 160)})` : '') + '. Try again.';
+}
+// The error behind it, for support: its name, its message and the constraint it failed on, if any.
+function voiceMicTroubleDetail(e) {
+  if (!e) return 'no error';
+  const parts = [String(e.name || 'Error') + (e.message ? ': ' + String(e.message).slice(0, 200) : '')];
+  if (e.constraint) parts.push('constraint: ' + String(e.constraint).slice(0, 60));
+  return parts.join(' · ');
 }
 // iOS echo cancellation is weak for loud web-page playback, so iOS defaults to normal loudness and a longer echo guard (covers the speaker's tail).
 const VOICE_ECHO_HOLD_IOS = 1200;
@@ -7177,6 +7212,7 @@ function voiceCreateCall(deps) {
   }
   function onMicChange(ev) {
     if (ended || !ev) return;
+    micError = ev.ok === false ? (ev.error || null) : null;   // why the microphone is not there (micError()): the page's plain guidance on a retry that fails
     if (ev.ok === false) {
       if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
       log('mic.lost', { reason: voiceMicReason(ev.reason) });
@@ -7194,6 +7230,7 @@ function voiceCreateCall(deps) {
     if (ev.changed) { log('mic.changed', { reason: voiceMicReason(ev.reason) }); enqueue('I\'ve switched microphones.', 'mic'); }
   }
   // Tries to open the microphone again (the answer arrives through onMicChange); the promise says whether it worked.
+  let micError = null;
   function retryMic() {
     if (ended || typeof vad.reopen !== 'function') return Promise.resolve(false);
     log('mic.retry', {});
@@ -7335,7 +7372,7 @@ function voiceCreateCall(deps) {
     if (started) return !ended;
     started = true; setState('starting');
     if (d.keepAlive) { keepAliveOn = true; quiet(() => d.keepAlive.start()); }   // inside the tap, before anything is awaited (the first line waits for deps.prime, not a fixed lead-in)
-    const fail = async (msg) => { quiet(() => ui.toast(msg)); teardown(); await Promise.resolve().then(() => (callId ? server.end(callId) : null)).catch(() => {}); return false; };   // no id: never end another call of this person
+    const fail = async (msg, long) => { quiet(() => ui.toast(msg, long ? { long: true } : undefined)); teardown(); await Promise.resolve().then(() => (callId ? server.end(callId) : null)).catch(() => {}); return false; };   // no id: never end another call of this person
     // Standby is decided before the microphone opens, so nothing said while the call starts gets past it.
     const w0 = wake();
     wakeMode = !!(w0 && w0.local === true); standby = wakeMode;
@@ -7356,7 +7393,10 @@ function voiceCreateCall(deps) {
     try { startRes = await startP; } catch (e) { await vadStarting; quiet(() => vad.stop()); return fail('Could not start the call: ' + (e && e.message || e)); }
     await vadStarting;
     if (ended) { quiet(() => vad.stop()); return false; }   // hung up while starting: a microphone that came up late is let go
-    if (vadErr) return fail(typeof voiceMicTroubleText === 'function' ? voiceMicTroubleText(vadErr) : 'Could not start the microphone: ' + (vadErr.message || vadErr));   // plain guidance, as tap to talk (lib/ui-voice.js)
+    if (vadErr) {
+      quiet(() => { if (typeof voiceMicTroubleDetail === 'function') console.warn('[voice] the microphone did not start:', voiceMicTroubleDetail(vadErr)); });
+      return fail(typeof voiceMicTroubleText === 'function' ? voiceMicTroubleText(vadErr) : 'Could not start the microphone: ' + (vadErr.message || vadErr), true);   // plain guidance, as tap to talk (lib/ui-voice.js), shown long enough to read
+    }
     if (press) { setMuted(true); quiet(() => { if (typeof ui.press === 'function') ui.press(false); }); }   // tap to talk: the microphone is off until the first press
     hydrate(startRes && startRes.held);
     beat();
@@ -7423,7 +7463,7 @@ function voiceCreateCall(deps) {
   }
   return {
     get pressing() { return pressing; },
-    start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
+    start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, micError: () => micError, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
     get background() { return bgWords.length > 0; },
     get press() { return press; },
     get state() { return state; }, get callId() { return callId; }, get mode() { return mode; }, get held() { return heldList.map(h => Object.assign({}, h)); },
@@ -7603,7 +7643,8 @@ async function voiceOpenMicStream(nav, o) {
         throw first;
       }
     }
-    try { return { stream: await md.getUserMedia({ audio: true }), fallback: true }; } catch { throw first; }
+    // A refusal on the plain try is the news (the first try may have failed only on its constraints): it is thrown, not the first error.
+    try { return { stream: await md.getUserMedia({ audio: true }), fallback: true }; } catch (last) { const n = last && last.name; throw n === 'NotAllowedError' || n === 'SecurityError' ? last : first; }
   }
 }
 // Is a device label a Bluetooth / car / hands-free device? Chrome's Android labels: "Bluetooth headset", "Speakerphone", "Wired headset", "Headset earpiece", "USB audio".
@@ -12701,7 +12742,7 @@ const VOICE_HANGUP_SVG = '<svg class="hang" viewBox="0 0 24 24" width="22" heigh
 const SIMPLE_CALL_WAVE_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
 const voiceRec = { state: 'idle', handle: null, chunks: [], t0: 0, tick: null, agent: null, guard: voiceMicGuard() };
 const voicePlay = { token: 0, audio: null, url: null, el: null, cancel: null, told: false };
-const voiceErr = (e) => voiceMicTroubleText(e);   // the same plain message as the computer's page (lib/ui-voice.js)
+const voiceErr = (e) => { try { console.warn('[voice] microphone:', voiceMicTroubleDetail(e)); } catch { /* no console */ } return voiceMicTroubleText(e); };   // the same plain message as the computer's page (lib/ui-voice.js)
 function voicePrefsNow() { try { return voiceDevicePrefs(voiceLoadPrefs(localStorage), voiceIsIOS()); } catch { return { micLevel: 50, interruptSensitivity: 50, mode: 'tap', readAloud: false, deviceVoiceFallback: true }; } }
 function voiceEndPauseNow() { const v = Number(voicePrefsNow().endPause); return VOICE_END_PAUSES.includes(v) ? v : 1200; }
 function voiceSpeedNow() { const v = voicePrefsNow().voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v); }
@@ -14539,7 +14580,7 @@ function voiceCallDeps(vc) {
       activity: (text) => { const a = $('cp-activity'); if (a && voiceCall === vc) a.textContent = text || ''; },   // silent: shown in the panel only
       heard: (text) => { const h = $('cp-heard'); if (h && voiceCall === vc) h.textContent = text ? `Heard: ${text}` : ''; },
       held: (list) => { if (voiceCall === vc) { voiceCallPaintHeld(list); if (typeof voiceDisplayHook === 'function') voiceDisplayHook('badge', (list || []).length); } },
-      toast: (msg) => toast(msg, String(msg).length > 90 ? 10000 : 4000),   // a long reason (a recorded call that cannot start) stays long enough to read
+      toast: (msg, o) => toast(msg, (o && o.long) || String(msg).length > 90 ? 10000 : 4000),   // a microphone failure (o.long) or a long reason (a recorded call that cannot start) stays long enough to read
       summary: (text) => { if (chatOpenFor(agent)) { addNote(text); scrollChat(true); } else toast(text, 6000); },   // not saved: it is gone when the chat is drawn again
     },
   };
@@ -14675,7 +14716,7 @@ function voiceCallStart() {
 // The "Try the microphone again" tap (the panel's button and the display's own retry control).
 function voiceCallRetryMicTap() {
   const vc = voiceCall;
-  if (vc && vc.call && typeof vc.call.retryMic === 'function') Promise.resolve(vc.call.retryMic()).then((ok) => { if (!ok && voiceCall === vc) toast('Still no microphone.'); }, () => { if (voiceCall === vc) toast('Still no microphone.'); });
+  if (vc && vc.call && typeof vc.call.retryMic === 'function') { const again = () => { if (voiceCall !== vc) return; const err = typeof vc.call.micError === 'function' ? vc.call.micError() : null; toast(err ? voiceErr(err) : 'Still no microphone.', 10000); }; Promise.resolve(vc.call.retryMic()).then((ok) => { if (!ok) again(); }, again); }   // the same plain guidance as the start, when the reason is known
 }
 function voiceCallWire() {   // the panel's own buttons
   $('cp-hangup')?.addEventListener('click', () => voiceCallHangUp());
@@ -14685,7 +14726,7 @@ function voiceCallWire() {   // the panel's own buttons
     voiceCallLogWire($('cp-copy'), $('cp-copy-status'), $('cp-copy-text'));
     voiceCallLogWire($('ceb-copy'), $('ceb-copy-status'), $('ceb-copy-text'));
   }
-  $('cp-retry-mic')?.addEventListener('click', () => { const vc = voiceCall; if (vc && vc.call && typeof vc.call.retryMic === 'function') Promise.resolve(vc.call.retryMic()).then((ok) => { if (!ok && voiceCall === vc) toast('Still no microphone.'); }, () => { if (voiceCall === vc) toast('Still no microphone.'); }); });   // the call is not ended: the microphone is asked for again (same as voiceCallRetryMicTap; kept inline because the page tests cut this function out on its own)
+  $('cp-retry-mic')?.addEventListener('click', () => { const vc = voiceCall; if (vc && vc.call && typeof vc.call.retryMic === 'function') { const again = () => { if (voiceCall !== vc) return; const err = typeof vc.call.micError === 'function' ? vc.call.micError() : null; toast(err ? voiceErr(err) : 'Still no microphone.', 10000); }; Promise.resolve(vc.call.retryMic()).then((ok) => { if (!ok) again(); }, again); } });   // the call is not ended: the microphone is asked for again (same as voiceCallRetryMicTap; kept inline because the page tests cut this function out on its own)
   $('cp-display')?.addEventListener('change', (e) => voiceDispSetChoice(e.target.value));
   $('cp-display')?.addEventListener('blur', () => voiceDispPaintPanel());   // a list skipped while it had focus is put in now
   voicePanelWire();   // the chat's own voice panel, the mode chip and the "call ended" bar

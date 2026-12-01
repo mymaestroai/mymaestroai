@@ -409,5 +409,5 @@ test('car check: the old method is gone from the page (slices, playbackTime, ctx
 test('round 2: the Car or Bluetooth check passes the Mic level to the recorder; a failed Tap to talk says so', () => {
   const run = app.slice(app.indexOf('async function voiceCarCheckRun'), app.indexOf('async function voiceCarCheckRun') + 4000);
   assert.ok(/voiceCarRecord\(\{[^}]*micLevel: voiceMicLevelNow\(\)/.test(run), 'Mic level passed');
-  assert.ok(/data-?\.?vcb === 'retry'[\s\S]{0,200}retryMic\(\)\)\.then\(\(ok\) => \{ if \(!ok\) hubToast\('Still no microphone\.'\)/.test(app) || app.includes("Promise.resolve(c.retryMic()).then((ok) => { if (!ok && voiceCallS.call === c) hubToast('Still no microphone.'); }"), 'failed retry toasts');
+  assert.ok(app.includes("hubToast(err ? voiceMicError(err) : 'Still no microphone.', 10000); };   // the same plain guidance as the start, when the reason is known\n      Promise.resolve(c.retryMic()).then((ok) => { if (!ok) again(); }, again);"), 'a failed retry toasts, with the reason when it is known');
 });
