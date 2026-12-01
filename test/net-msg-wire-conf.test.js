@@ -638,9 +638,7 @@ test('case 76: repeated STOP behind a blocked writer asserts the stop every time
   assert.ok(r.ofType('stopped').every((f) => ids.includes(f.body.request)));
 });
 
-test('case 76: repeated STOP behind a blocked writer coalesces on one reserved slot (one unsent stopped, naming the latest request)', {
-  todo: 'session.js handleStop (line ~293) queues one `stopped` per stop frame at the front of lane 0: 5 stops behind a blocked writer leave 5 unsent stopped frames; protocol "One reserved STOP slot replaces redundant unsent stops with a single stop assertion" expects at most 1',
-}, async () => {
+test('case 76: repeated STOP behind a blocked writer coalesces on one reserved slot (one unsent stopped, naming the latest request)', async () => {
   const r = rawOf();
   await r.toReady();
   await sleep(30);
@@ -769,9 +767,7 @@ test('case 116: a stored lane 0 rpc (CancelTask shape) of exactly 2048 octets is
   assert.strictEqual(r.conn.closed, null);
 });
 
-test('case 116: a stored lane 0 rpc of 2049 octets is refused like every other lane 0 frame', {
-  todo: 'frame.js decodeFrame/sizeLimit apply the 2048 octet bound only to CONTROL_TYPES; a lane 0 type rpc frame is accepted up to 32768 (protocol: "Every lane 0 frame has N <= 2048, except hello")',
-}, async () => {
+test('case 116: a stored lane 0 rpc of 2049 octets is refused like every other lane 0 frame', async () => {
   const r = rawOf();
   await r.toReady();
   const id = rid();
@@ -913,9 +909,7 @@ test('case 101: on an install link events.emit, actions.call and lease.get are a
   assert.strictEqual(r.conn.closed, null);
 });
 
-test('case 101: an urgent events.emit on an install link is answered denied (checked before capability dispatch)', {
-  todo: 'rpc.js has no kind check: events.emit has serve:null, so the handler answers unsupported (-32601); protocol "On an install link events.emit returns denied" and case 101 expect denied (-32002)',
-}, async () => {
+test('case 101: an urgent events.emit on an install link is answered denied (checked before capability dispatch)', async () => {
   const { r } = installPeer();
   await r.toReady(offerAll);
   const eid = rid();

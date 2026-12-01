@@ -535,7 +535,7 @@ async function resetCutAfter(type) {
   assert.deepStrictEqual(await q.sA.request('Echo', { z: 1 }, { stored: true, lane: 1 }), { echo: { z: 1 } });
 }
 
-test('case 29: stream cut right after reset_begin: reconnect converges on fresh epochs, pending flags cleared', { todo: 'decideResume rule a (hello.js) counts only issued epochs: the dialer that proposed dialTx but never applied it sees the listener rx=dialTx as never issued and goes needs-confirm; protocol says pending epochs of the agreed round are valid' }, async () => {
+test('case 29: stream cut right after reset_begin: reconnect converges on fresh epochs, pending flags cleared', async () => {
   await resetCutAfter('reset_begin');
 });
 test('case 29: stream cut right after reset_ok: reconnect converges on fresh epochs, pending flags cleared', async () => {

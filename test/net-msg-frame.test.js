@@ -231,7 +231,9 @@ test('decodeFrame: control frame size limits', () => {
   assert.doesNotThrow(() => F.decodeFrame(ctl('hello'))); // hello may be up to 4096
   const huge = b64(JSON.stringify({ a: 'x'.repeat(5000), b: 'y'.repeat(100) }));
   assert.throws(() => F.decodeFrame(rec({ v: 1, lane: 0, type: 'hello', id: ID, body: huge })), codeOf('bad_frame'));
-  assert.doesNotThrow(() => F.decodeFrame(rec({ v: 1, lane: 0, type: 'rpc', id: ID, body: huge })));
+  assert.doesNotThrow(() => F.decodeFrame(rec({ v: 1, lane: 1, type: 'rpc', id: ID, body: huge })));
+  // every lane 0 frame is bounded, also an rpc (case 116)
+  assert.throws(() => F.decodeFrame(rec({ v: 1, lane: 0, type: 'rpc', id: ID, body: huge })), codeOf('bad_frame'));
 });
 
 test('contentDigest matches a hand-computed sha256', () => {

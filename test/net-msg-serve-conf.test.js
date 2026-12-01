@@ -519,3 +519,11 @@ test('case 129: after admission, busy or exhausted share or budget is a durable 
   assert.deepStrictEqual(r.result.task.metadata, { reason: 'busy' });
   assert.ok(!JSON.stringify(r).includes('script'));
 });
+
+test('case 129: unsupported_route and conflict reach the wire with their own codes, not internal_error', () => {
+  const rpcMod = require('../lib/net/msg/rpc');
+  const a = rpcMod.errorResponse('0123456789abcdef0123456789abcdef', 'unsupported_route');
+  const b = rpcMod.errorResponse('0123456789abcdef0123456789abcdef', 'conflict');
+  assert.deepStrictEqual(a.error, { code: -32012, message: 'unsupported_route' });
+  assert.deepStrictEqual(b.error, { code: -32013, message: 'conflict' });
+});
