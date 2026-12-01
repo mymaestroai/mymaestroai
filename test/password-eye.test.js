@@ -302,7 +302,7 @@ test('no other file builds a password input in script', () => {
 });
 
 // Shared modules that build a typed-password input with the DOM (not a tag): each must mark it data-eye.
-const BUILT_TYPED = ['lib/ui-twofactor.js'];   // the skip-two-factor warning's password field (pages load password-eye.js, which watches for it)
+const BUILT_TYPED = ['lib/ui-twofactor.js', 'lib/ui-net-links.js'];   // the skip-two-factor warning's password field (pages load password-eye.js, which watches for it)
 test('a shared module that builds a typed-password input marks it data-eye', () => {
   for (const f of BUILT_TYPED) {
     const src = read(f);

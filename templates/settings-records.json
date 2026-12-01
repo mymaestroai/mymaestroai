@@ -31612,6 +31612,38 @@
         }
       ],
       "facts": "stored lib/local-models.js validateModel (low, medium, high, xhigh, max; blank or default = none); read by effortFor and lib/effort.js forModel, sent as reasoning_effort (low..high) by lib/gateway-client.js applyEffort; precedence: a worker's own effort, the agent's effort, then this."
+    },
+    {
+      "id": "OPT-1110",
+      "kind": "setting",
+      "name": "MyMaestroNet (links to other Maestros and devices)",
+      "labels": [
+        "MyMaestroNet",
+        "Links"
+      ],
+      "what": "Lets this Maestro link to other Maestros and to devices, so the agents you choose can work together. Nothing is shared until you choose it for each link.",
+      "when": "Turn it on when you want to add a link.",
+      "risk": "A link lets another computer reach the agents you share with it, so share only with people and devices you trust.",
+      "def": "Default: off.",
+      "restart": false,
+      "danger": "care",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "links",
+        "link",
+        "pair",
+        "pairing",
+        "mymaestronet",
+        "network",
+        "devices",
+        "other maestro"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > Links",
+      "storedAs": "settings.net.enabled",
+      "anchors": [{"surface": "desktop", "selector": "#st-links-section"}],
+      "facts": "Read on every call by lib/net/enabled.js isOn (settings net.enabled === true); nothing caches it, so the change applies at once. No restart."
     }
   ]
 }

@@ -4491,6 +4491,13 @@
         recordName: (id) => { const r = H.resolve(id); return (r && r.name) || ''; },
       }).catch(() => {});
     }
+    // Settings → Tools and connections → Links (lib/ui-net-links.js): the list of links, adding one, one link's own screen.
+    function stLinksLoad() {
+      const N = window.hubNetLinks, host = document.getElementById('st-links-body');
+      if (!N || !host) return;
+      host.textContent = '';
+      Promise.resolve(N.mount(host, { doc: document, fetch: (u, o) => fetch(u, o) })).catch(() => {});
+    }
     // A door into Settings: /#settings-for=OPT-xxxx opens Settings at that record (its group open, scrolled to, lit for 2 s, its ⓘ focused);
     // a record with no row here opens Settings at the top and says where the setting is. Also in the phone's Settings frame (/mobile passes it on).
     let stDoorBusy = false;
@@ -4741,6 +4748,14 @@
         ${stDoorHtml('remote', 'Remote computers', "Open another computer's desktop from here (shown while the connector is on).", "location.href='/modules#remote-computers'", { hidden: remoteComputersOk !== true })}
         ${stDoorHtml('wallets', 'Wallets', 'Trading wallets on-chain: balances, sending and keys for your agents.', 'openWalletPanel()')}
       </div>`;
+      // Links (lib/ui-net-links.js): MyMaestroNet links to other Maestros and devices; admins only. Off: one paragraph says what it is.
+      if (isHubAdmin()) {
+        html += `<div class="st-section" id="st-links-section"><h4>Links</h4>
+        <div class="st-hint">Secure links between your agents and agents on other Maestros, or devices such as robots. Nothing is shared until you choose it.</div>
+        <div id="st-links-body" style="margin-left:0">Loading…</div>
+      </div>`;
+        setTimeout(stLinksLoad, 0);
+      }
       setTimeout(loadReadiness, 0);
 
       // Local models (lib/local-models): one proxy (llama-swap) for every local engine, configured on its own page.

@@ -1,0 +1,612 @@
+'use strict';
+// Settings > Links (lib/ui-net-links.js): the pure words, the screens against a small fake DOM and a fake fetch (no browser,
+// no server), the generic red mark in lib/ui-refusals.js, and source checks on the page wiring. Offline; reads no data/.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+const N = require('../lib/ui-net-links.js');
+const RF = require('../lib/ui-refusals.js');
+
+// ---- a fake DOM (as in test/ui-settings-help.test.js) ------------------------------------------------------------------
+class El {
+  constructor(tag, doc) {
+    this.tagName = String(tag).toUpperCase(); this.ownerDocument = doc; this.attrs = {}; this.children = []; this.parentNode = null;
+    this.listeners = {}; this._text = ''; this.style = {}; this.dataset = {}; this.value = ''; this.hidden = false; this.disabled = false;
+    this.scrolled = 0;
+  }
+  get className() { return this.attrs.class || ''; }
+  set className(v) { this.attrs.class = String(v); }
+  get classList() {
+    const el = this;
+    const list = () => String(el.attrs.class || '').split(/\s+/).filter(Boolean);
+    return {
+      add: (c) => { const l = list(); if (!l.includes(c)) l.push(c); el.attrs.class = l.join(' '); },
+      remove: (c) => { el.attrs.class = list().filter((x) => x !== c).join(' '); },
+      contains: (c) => list().includes(c),
+    };
+  }
+  get id() { return this.attrs.id || ''; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+  set textContent(v) { for (const c of this.children) c.parentNode = null; this.children = []; this._text = String(v); }
+  get nextSibling() { const p = this.parentNode; if (!p) return null; return p.children[p.children.indexOf(this) + 1] || null; }
+  appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) {
+    if (c.parentNode) c.parentNode.removeChild(c);
+    c.parentNode = this;
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+    return c;
+  }
+  removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; }
+  addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
+  removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
+  async click() { for (const fn of [...(this.listeners.click || [])]) await fn({ type: 'click', target: this, preventDefault() {}, stopPropagation() {} }); }
+  focus() { this.ownerDocument.activeElement = this; }
+  scrollIntoView() { this.scrolled++; }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+  querySelectorAll(sel) { return [...this.walk()].filter((e) => sel.split(',').some((s) => matchChain(e, s.trim(), this))); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+function matchOne(el, simple) {
+  if (simple === '*') return true;
+  const re = /([#.])([\w-]+)|\[([\w-]+)(?:="?([^"\]]*)"?)?\]|^([a-zA-Z][\w-]*)/g;
+  let m; let any = false;
+  while ((m = re.exec(simple))) {
+    any = true;
+    if (m[5]) { if (el.tagName !== m[5].toUpperCase()) return false; }
+    else if (m[1] === '#') { if (el.id !== m[2]) return false; }
+    else if (m[1] === '.') { if (!el.classList.contains(m[2])) return false; }
+    else if (m[3]) { const v = el.getAttribute(m[3]); if (v === null || (m[4] !== undefined && v !== m[4])) return false; }
+  }
+  return any;
+}
+function matchChain(el, sel, scope) {
+  const parts = sel.split(/\s+/);
+  if (!matchOne(el, parts[parts.length - 1])) return false;
+  let n = el.parentNode;
+  for (let i = parts.length - 2; i >= 0; i--) {
+    while (n && n !== scope && !matchOne(n, parts[i])) n = n.parentNode;
+    if (!n || n === scope) return false;
+    n = n.parentNode;
+  }
+  return true;
+}
+function makeDoc() {
+  const doc = new El('#document', null);
+  doc.ownerDocument = doc;
+  doc.createElement = (t) => new El(t, doc);
+  doc.documentElement = new El('html', doc); doc.body = new El('body', doc);
+  doc.appendChild(doc.documentElement); doc.documentElement.appendChild(doc.body);
+  doc.activeElement = null;
+  return doc;
+}
+const el = (doc, tag, attrs = {}, text = '') => { const e = doc.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text) e.textContent = text; return e; };
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+const NOW = 1800000000000;
+
+// a fetch that answers by route: routes[`${method} ${path}`] = { status, body } or a function returning one
+function fakeFetch(routes, calls) {
+  return async (url, o) => {
+    const method = (o && o.method) || 'GET';
+    const key = method + ' ' + String(url).split('?')[0];
+    const body = o && o.body ? JSON.parse(o.body) : undefined;
+    calls.push({ method, url: String(url), body });
+    const r = routes[key];
+    if (!r) return { ok: false, status: 404, json: async () => ({ error: 'none' }) };
+    const x = typeof r === 'function' ? r(body) : r;
+    return { ok: x.status >= 200 && x.status < 300, status: x.status, json: async () => x.body };
+  };
+}
+// timers the test runs by hand
+function fakeTimers() {
+  const q = [];
+  return {
+    setTimeout: (fn, ms) => { const t = { fn, ms, live: true }; q.push(t); return t; },
+    clearTimeout: (t) => { if (t) t.live = false; },
+    pending: () => q.filter((t) => t.live),
+    async tick() { const t = q.filter((x) => x.live).pop(); if (!t) return false; t.live = false; await t.fn(); await flush(); return true; },
+  };
+}
+const all = (host, sel) => host.querySelectorAll(sel);
+const btnByText = (host, text) => all(host, 'button').find((b) => b.textContent === text);
+const press = async (host, text) => { const b = btnByText(host, text); assert.ok(b, 'button "' + text + '" is there: ' + all(host, 'button').map((x) => x.textContent).join(' | ')); await b.click(); await flush(); };
+const setup = (routes, over = {}) => {
+  const doc = makeDoc(); const host = doc.createElement('div'); doc.body.appendChild(host);
+  const calls = []; const timers = fakeTimers(); const copied = [];
+  const env = { doc, fetch: fakeFetch(routes, calls), now: () => NOW, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, copy: async (t) => { copied.push(t); }, ...over };
+  return { doc, host, calls, timers, copied, env, mount: () => N.mount(host, env) };
+};
+const link = (over = {}) => ({ id: 'ln-1', name: 'Kitchen hub', kind: 'install', role: 'listener', state: 'active', created: NOW - 5 * 86400000, connected: false, connectedSince: null, peerName: '', share: { agents: [] }, ...over });
+const OPEN = { status: 200, body: { ok: true, windowId: 'w1', code: 'K7QX-92MD', invites: ['mmnet://192.0.2.20:7443/K7QX92MD'], expiresAt: NOW + 9 * 60000 } };
+
+// ---- pure words ---------------------------------------------------------------------------------------------------------
+test('stateWords and stateExplain: the six states, connected or not, and unknown', () => {
+  assert.strictEqual(N.stateWords('pairing'), 'Waiting to be confirmed');
+  assert.strictEqual(N.stateWords('active', true), 'Connected');
+  assert.strictEqual(N.stateWords('active', false), 'Not connected');
+  assert.strictEqual(N.stateWords('active'), 'Not connected');
+  assert.strictEqual(N.stateWords('paused'), 'Paused');
+  assert.strictEqual(N.stateWords('needs-confirm'), 'Needs your confirmation');
+  assert.strictEqual(N.stateWords('flagged'), 'Stopped for safety');
+  assert.strictEqual(N.stateWords('removed'), 'Removed');
+  assert.strictEqual(N.stateWords('wat'), 'Not known');
+  assert.strictEqual(N.stateWords(undefined), 'Not known');
+  for (const s of ['pairing', 'active', 'paused', 'needs-confirm', 'flagged', 'removed', 'wat']) {
+    const t = N.stateExplain(s, true);
+    assert.ok(/^[A-Z].*\.$/.test(t), 'a sentence: ' + s);
+  }
+  assert.notStrictEqual(N.stateExplain('active', true), N.stateExplain('active', false));
+});
+
+test('kindWords: the three kinds', () => {
+  assert.strictEqual(N.kindWords('install'), 'Another Maestro');
+  assert.strictEqual(N.kindWords('device'), 'A device');
+  assert.strictEqual(N.kindWords('station'), 'A Station');
+  assert.strictEqual(N.kindWords('x'), 'Not known');
+});
+
+test('shareLine: nothing, one agent, several agents, mixed levels', () => {
+  assert.strictEqual(N.shareLine(undefined), 'Nothing shared yet');
+  assert.strictEqual(N.shareLine({ agents: [] }), 'Nothing shared yet');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'answer' }] }), '1 agent, answers only');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'look' }, { agent: 'b', level: 'look' }] }), '2 agents, can read the files you share');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'work' }] }), '1 agent, can do work');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }, { level: 'work' }] }), '3 agents, at most can do work');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }] }), '2 agents, at most can read the files you share');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'strange' }] }), '1 agent, answers only', 'an unknown level is the narrowest');
+});
+
+test('attention: only needs-confirm and flagged, with the two sentences', () => {
+  assert.strictEqual(N.attention(link()), null);
+  assert.strictEqual(N.attention(link({ state: 'paused' })), null);
+  assert.strictEqual(N.attention(null), null);
+  assert.deepStrictEqual(N.attention(link({ state: 'needs-confirm' })), { title: 'Needs your confirmation', text: 'This link was copied or restored with your Maestro. Check it is the live one before it connects again.' });
+  assert.deepStrictEqual(N.attention(link({ state: 'flagged' })), { title: 'Stopped for safety', text: 'Two computers used this link at the same time, so it was stopped. Check the other side before you resume it.' });
+});
+
+test('stepFor: every pairing state has its words and buttons', () => {
+  const s = (st, now) => N.stepFor(st, now);
+  assert.strictEqual(s({ state: 'exchanging' }).text, 'Connecting to the other side…');
+  const c = s({ state: 'compare', fingerprint: 'AAAA' });
+  assert.strictEqual(c.text, 'Check that the other screen shows exactly the same letters and numbers.');
+  assert.deepStrictEqual(c.buttons, ['match', 'nomatch', 'cancel']);
+  assert.strictEqual(s({ state: 'waiting-peer' }).text, 'Waiting for the other side to confirm.');
+  assert.strictEqual(s({ state: 'linked' }).text, 'Linked. Nothing is shared yet. Ask Maestro to share an agent with this link.');
+  assert.deepStrictEqual(s({ state: 'linked' }).buttons, ['back']);
+  assert.strictEqual(s({ state: 'failed', error: 'The code is not right.' }).text, 'The code is not right.');
+  assert.strictEqual(s({ state: 'failed' }).text, 'The pairing ended.');
+  assert.strictEqual(s({ state: 'cancelled' }).text, 'The pairing ended.');
+  assert.deepStrictEqual(s({ state: 'failed' }).buttons, ['again', 'back']);
+  const p = s({ state: 'paused', pausedUntil: NOW + 5 * 60000 }, NOW);
+  assert.ok(p.text.startsWith('Pairing is paused after too many wrong codes.') && /try again in about 5 minutes\.$/.test(p.text), p.text);
+  assert.deepStrictEqual(s({ state: 'open' }).buttons, ['cancel']);
+  for (const st of ['open', 'exchanging', 'compare', 'waiting-peer']) assert.ok(s({ state: st }).buttons.includes('cancel'), st + ' has Cancel');
+});
+
+test('countsLine, whenWords, leftWords, fingerprintGroups', () => {
+  assert.strictEqual(N.countsLine({ total: 12, completed: 11, failed: 1, refused: 0 }, 'day'), 'In the last day: 12 requests, 1 failed, 0 refused');
+  assert.strictEqual(N.countsLine({ total: 1, failed: 0, refused: 2 }, 'week'), 'In the last week: 1 request, 0 failed, 2 refused');
+  assert.strictEqual(N.countsLine(undefined), 'In the last day: 0 requests, 0 failed, 0 refused');
+  assert.strictEqual(N.countsLine({ total: 'x', failed: -3, refused: 1.9 }), 'In the last day: 0 requests, 0 failed, 1 refused');
+  assert.strictEqual(N.whenWords(NOW - 5000, NOW), 'just now');
+  assert.strictEqual(N.whenWords(NOW - 5 * 60000, NOW), '5 min ago');
+  assert.strictEqual(N.whenWords(NOW - 3 * 3600000, NOW), '3 h ago');
+  assert.ok(N.whenWords(NOW - 3 * 86400000, NOW).length > 3);
+  assert.strictEqual(N.whenWords(null, NOW), '');
+  assert.strictEqual(N.leftWords(NOW + 9 * 60000 - 1, NOW), 'About 9 minutes left.');
+  assert.strictEqual(N.leftWords(NOW + 30000, NOW), 'Less than a minute left.');
+  assert.strictEqual(N.leftWords(NOW - 1, NOW), 'The time is up.');
+  assert.strictEqual(N.fingerprintGroups('abcd efgh 1234'), 'ABCD EFGH 1234');
+  assert.strictEqual(N.fingerprintGroups('ABCDEFGHJ'), 'ABCD EFGH J');
+});
+
+// ---- the red mark in ui-refusals ----------------------------------------------------------------------------------------
+test('alertMarkHtml: the same structure as markHtml, escaped; markHtml is built on it', () => {
+  const html = RF.alertMarkHtml({ title: 'Needs <b>you</b>', lines: ['One & two', '"three"'] });
+  assert.ok(html.startsWith('<span class="refusals-wrap"><button type="button" class="refusals-mark"'));
+  assert.ok(html.includes('aria-label="Needs &lt;b&gt;you&lt;/b&gt;"') && html.includes('One &amp; two') && html.includes('&quot;three&quot;'));
+  assert.ok(!html.includes('<b>'));
+  assert.ok(html.includes('<span class="refusals-line">One &amp; two</span>') && html.includes('role="region"') && html.includes(' hidden>'));
+  assert.ok(RF.alertMarkHtml({ title: 'x', lines: [] }, { inline: true }).includes('<span role="button" tabindex="0" class="refusals-mark"'));
+  assert.strictEqual(RF.alertMarkHtml({ lines: ['x'] }), '');
+  assert.strictEqual(RF.alertMarkHtml(null), '');
+  const agent = { refusalsRemoved: true, refusalReach: ['use the web'] };
+  assert.strictEqual(RF.markHtml(agent), RF.alertMarkHtml({ title: RF.REFUSALS_TITLE, lines: RF.refusalsLines(agent) }));
+  const doc = makeDoc();
+  const node = RF.alertMarkNode({ title: 'T', lines: ['a', 'b'] }, doc);
+  assert.strictEqual(node.querySelector('.refusals-mark').getAttribute('aria-label'), 'T');
+  assert.strictEqual(node.querySelectorAll('p').length, 2);
+  assert.strictEqual(RF.alertMarkNode({ title: '' }, doc), null);
+});
+
+// ---- mount: off and list --------------------------------------------------------------------------------------------------
+test('mount: 404 on the list is the off paragraph and nothing else', async () => {
+  const t = setup({ 'GET /api/net/links': { status: 404, body: { error: 'not_found' } } });
+  await t.mount();
+  const ps = all(t.host, 'p');
+  assert.strictEqual(ps.length, 1);
+  assert.strictEqual(ps[0].textContent, N.OFF_TEXT);
+  for (const w of ['secure way', 'other Maestros', 'robots', 'Nothing is shared until you choose it', 'off', 'To turn it on, ask Maestro: "Turn on MyMaestroNet."']) assert.ok(ps[0].textContent.includes(w), w);
+  assert.strictEqual(all(t.host, 'button').length, 0);
+  assert.deepStrictEqual(t.calls.map((c) => c.method + ' ' + c.url), ['GET /api/net/links']);
+});
+
+test('mount: a server error is said in place with Try again; no env or no host draws nothing', async () => {
+  const t = setup({ 'GET /api/net/links': { status: 500, body: { error: 'Something broke.' } } });
+  await t.mount();
+  assert.ok(t.host.textContent.includes('Something broke.'));
+  assert.ok(btnByText(t.host, 'Try again'));
+  assert.strictEqual(await N.mount(null, {}), false);
+});
+
+test('mount: the list shows each link with kind, state, last connected and the share line; the mark only on those that need you', async () => {
+  const links = [
+    link({ id: 'a', name: 'Kitchen hub', connected: true, connectedSince: NOW - 2 * 3600000, share: { agents: [{ agent: 'x', display: 'Helper', level: 'answer' }] } }),
+    link({ id: 'b', name: 'Workshop robot', kind: 'device', state: 'needs-confirm' }),
+    link({ id: 'c', name: 'Old link', state: 'flagged', lastConnected: NOW - 600000, share: { agents: [{ level: 'look' }, { level: 'look' }] } }),
+    link({ id: 'd', name: 'Gone', state: 'removed' }),
+    link({ id: 'e', name: 'New', state: 'pairing' }),
+  ];
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links } } });
+  await t.mount();
+  const rows = all(t.host, '.nl-row');
+  assert.strictEqual(rows.length, 5);
+  const text = (i) => rows[i].textContent;
+  assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected') && text(0).includes('Connected since 2 h ago') && text(0).includes('1 agent, answers only'));
+  assert.ok(text(1).includes('Workshop robot') && text(1).includes('A device') && text(1).includes('Needs your confirmation') && text(1).includes('Not connected right now') && text(1).includes('Nothing shared yet'));
+  assert.ok(text(2).includes('Stopped for safety') && text(2).includes('Last connected 10 min ago') && text(2).includes('2 agents, can read the files you share'));
+  assert.ok(text(3).includes('Removed'));
+  assert.ok(text(4).includes('Waiting to be confirmed'));
+  const marks = all(t.host, '.refusals-mark');
+  assert.strictEqual(marks.length, 2, 'the mark on needs-confirm and flagged only');
+  assert.deepStrictEqual(marks.map((m) => m.getAttribute('aria-label')), ['Needs your confirmation', 'Stopped for safety']);
+  assert.ok(all(rows[1], '.refusals-panel')[0].textContent.includes('This link was copied or restored with your Maestro.'));
+  assert.strictEqual(all(rows[0], '.refusals-mark').length, 0);
+  assert.ok(btnByText(t.host, 'Add a link'));
+});
+
+test('mount: an empty list says No links yet.', async () => {
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [] } } });
+  await t.mount();
+  assert.ok(t.host.textContent.includes('No links yet.'));
+  assert.strictEqual(all(t.host, '.nl-row').length, 0);
+});
+
+test('mount: pressing the state words toggles its explanation in place (click, Enter, Space), and never opens the row', async () => {
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'paused' })] } }, 'GET /api/net/links/ln-1': { status: 200, body: { ok: true, link: link(), share: { agents: [] }, counts: {} } } });
+  await t.mount();
+  const chip = all(t.host, '.nl-state')[0];
+  const expl = all(t.host, '.nl-expl')[0];
+  assert.strictEqual(chip.getAttribute('role'), 'button'); assert.strictEqual(chip.getAttribute('tabindex'), '0');
+  assert.strictEqual(expl.hidden, true); assert.strictEqual(chip.getAttribute('aria-expanded'), 'false');
+  await chip.click();
+  assert.strictEqual(expl.hidden, false); assert.strictEqual(chip.getAttribute('aria-expanded'), 'true');
+  assert.ok(expl.textContent.includes('You paused this link'));
+  const key = (k) => chip.listeners.keydown[0]({ key: k, preventDefault() {}, stopPropagation() {} });
+  key('Enter'); assert.strictEqual(expl.hidden, true);
+  key(' '); assert.strictEqual(expl.hidden, false);
+  key('a'); assert.strictEqual(expl.hidden, false, 'another key does nothing');
+  assert.strictEqual(t.calls.filter((c) => c.url.includes('/links/')).length, 0, 'no link was opened');
+});
+
+// ---- add a link ------------------------------------------------------------------------------------------------------------
+const listRoute = { 'GET /api/net/links': { status: 200, body: { ok: true, links: [] } } };
+
+test('add: step 1 asks what to link; step 2 the two choices; open posts {kind, name} and shows the code, the invite, Copy and the time left', async () => {
+  const t = setup({ ...listRoute, 'POST /api/net/pair/open': OPEN, 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'open', role: 'listener', expiresAt: NOW + 9 * 60000 } } });
+  await t.mount();
+  await press(t.host, 'Add a link');
+  assert.ok(t.host.textContent.includes('What do you want to link?'));
+  assert.ok(btnByText(t.host, 'Another Maestro') && btnByText(t.host, 'A device'));
+  await press(t.host, 'Another Maestro');
+  assert.ok(btnByText(t.host, 'This Maestro waits for the other side') && btnByText(t.host, 'I have an invite from the other side'));
+  await press(t.host, 'This Maestro waits for the other side');
+  const name = all(t.host, 'input')[0]; name.value = '  Kitchen hub ';
+  await press(t.host, 'Show the code');
+  const open = t.calls.find((c) => c.url === '/api/net/pair/open');
+  assert.strictEqual(open.method, 'POST'); assert.deepStrictEqual(open.body, { kind: 'install', name: 'Kitchen hub' });
+  const text = t.host.textContent;
+  assert.ok(text.includes('K7QX-92MD') && text.includes('mmnet://192.0.2.20:7443/K7QX92MD'));
+  assert.ok(text.includes('About 9 minutes left.'));
+  assert.ok(text.includes('On the other side, open Settings, Links, Add a link, and paste this invite.'));
+  await press(t.host, 'Copy code');
+  await press(t.host, 'Copy invite');
+  assert.deepStrictEqual(t.copied, ['K7QX-92MD', 'mmnet://192.0.2.20:7443/K7QX92MD']);
+  assert.strictEqual(all(t.host, '.nl-copy').filter((b) => b.textContent.includes('Copied')).length, 2);
+  assert.ok(btnByText(t.host, 'Cancel'));
+  assert.strictEqual(t.timers.pending().length, 1, 'it polls');
+  assert.strictEqual(t.timers.pending()[0].ms, 1500);
+});
+
+test('add: a device, and an error from open is shown in place', async () => {
+  const t = setup({ ...listRoute, 'POST /api/net/pair/open': { status: 409, body: { error: 'A pairing is already going on. Finish or cancel it first.', code: 'busy' } } });
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'A device'); await press(t.host, 'This Maestro waits for the other side'); await press(t.host, 'Show the code');
+  assert.deepStrictEqual(t.calls.find((c) => c.url === '/api/net/pair/open').body, { kind: 'device', name: '' });
+  assert.ok(t.host.textContent.includes('A pairing is already going on. Finish or cancel it first.'));
+  assert.ok(btnByText(t.host, 'Show the code'), 'the form stays');
+  assert.strictEqual(t.timers.pending().length, 0);
+});
+
+test('add: the other way, with an invite: redeem posts {invite, name}; an empty invite is not sent', async () => {
+  const t = setup({ ...listRoute, 'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging', role: 'dialer', expiresAt: NOW + 600000 } } });
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
+  await press(t.host, 'Connect');
+  assert.ok(t.host.textContent.includes('Paste the invite from the other side first.'));
+  assert.strictEqual(t.calls.filter((c) => c.url.includes('redeem')).length, 0);
+  const inputs = all(t.host, 'input');
+  inputs[0].value = ' mmnet://10.0.0.5:7443/ABCD ';
+  inputs[1].value = 'Workshop robot';
+  await press(t.host, 'Connect');
+  assert.deepStrictEqual(t.calls.find((c) => c.url.includes('redeem')).body, { invite: 'mmnet://10.0.0.5:7443/ABCD', name: 'Workshop robot' });
+  assert.ok(t.host.textContent.includes('Connecting to the other side…'));
+  assert.strictEqual(t.timers.pending().length, 1);
+});
+
+test('add: polling shows the fingerprint and the two buttons; They match asks for the account check; a 403 stepUp keeps the fields and shows its error; Confirm posts {password, code}; linked goes back to the list', async () => {
+  let pair = { ok: true, state: 'exchanging', role: 'dialer' };
+  let confirmStatus = 403;
+  const t = setup({
+    ...listRoute,
+    'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging', role: 'dialer' } },
+    'GET /api/net/pair': () => ({ status: 200, body: pair }),
+    'POST /api/net/pair/confirm': () => (confirmStatus === 403 ? { status: 403, body: { error: 'The password is not right.', stepUp: true } } : { status: 200, body: { ok: true, state: 'waiting-peer', role: 'dialer', fingerprint: 'K7QX 92MD 4HZT 0ABC 11PQ RSTV WX2Y' } }),
+  });
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
+  all(t.host, 'input')[0].value = 'mmnet://x/AB';
+  await press(t.host, 'Connect');
+  assert.ok(t.host.textContent.includes('Connecting to the other side…'));
+  pair = { ok: true, state: 'compare', role: 'dialer', fingerprint: 'k7qx 92md 4hzt 0abc 11pq rstv wx2y' };
+  await t.timers.tick();
+  const fp = all(t.host, '.nl-fp')[0];
+  assert.strictEqual(fp.textContent, 'K7QX 92MD 4HZT 0ABC 11PQ RSTV WX2Y');
+  assert.ok(t.host.textContent.includes('Check that the other screen shows exactly the same letters and numbers.'));
+  assert.ok(btnByText(t.host, 'They match') && btnByText(t.host, 'They do not match') && btnByText(t.host, 'Cancel'));
+  assert.strictEqual(all(t.host, 'input').length, 0, 'no password asked before They match');
+  await press(t.host, 'They match');
+  const inputs = all(t.host, 'input');
+  assert.strictEqual(inputs.length, 2);
+  assert.strictEqual(inputs[0].getAttribute('type'), 'password');
+  assert.ok(t.host.textContent.includes('Password') && t.host.textContent.includes('Two-factor code (if you use one)'));
+  assert.ok(all(t.host, 'label').some((l) => l.textContent.includes('Two-factor code (if you use one)')));
+  inputs[0].value = 'wrong'; inputs[1].value = '123456';
+  await t.timers.tick();   // a poll with the same status must not wipe the fields
+  assert.strictEqual(all(t.host, 'input')[0], inputs[0]);
+  assert.strictEqual(inputs[0].value, 'wrong');
+  await press(t.host, 'Confirm');
+  const conf = t.calls.filter((c) => c.url === '/api/net/pair/confirm');
+  assert.deepStrictEqual(conf[0].body, { password: 'wrong', code: '123456' });
+  assert.ok(t.host.textContent.includes('The password is not right.'));
+  assert.strictEqual(all(t.host, 'input')[0], inputs[0], 'same fields');
+  assert.strictEqual(inputs[0].value, 'wrong'); assert.strictEqual(inputs[1].value, '123456');
+  assert.ok(t.host.textContent.includes('K7QX 92MD'), 'the fingerprint stays');
+  confirmStatus = 200;
+  inputs[0].value = 'right';
+  await press(t.host, 'Confirm');
+  assert.deepStrictEqual(conf.length && t.calls.filter((c) => c.url === '/api/net/pair/confirm')[1].body, { password: 'right', code: '123456' });
+  assert.ok(t.host.textContent.includes('Waiting for the other side to confirm.'));
+  assert.strictEqual(all(t.host, 'input').length, 0);
+  pair = { ok: true, state: 'linked', role: 'dialer', linkId: 'ln-9' };
+  await t.timers.tick();
+  assert.ok(t.host.textContent.includes('Linked. Nothing is shared yet. Ask Maestro to share an agent with this link.'));
+  assert.strictEqual(t.timers.pending().length, 0, 'polling stopped');
+  const before = t.calls.filter((c) => c.url === '/api/net/links').length;
+  await press(t.host, 'Back to links');
+  assert.strictEqual(t.calls.filter((c) => c.url === '/api/net/links').length, before + 1);
+  assert.ok(t.host.textContent.includes('No links yet.'));
+});
+
+test('add: They do not match cancels and says so; Cancel posts cancel and goes back to the list; polling stops with the view', async () => {
+  let pair = { ok: true, state: 'compare', fingerprint: 'AAAA BBBB' };
+  const routes = { ...listRoute, 'POST /api/net/pair/open': OPEN, 'GET /api/net/pair': () => ({ status: 200, body: pair }), 'POST /api/net/pair/cancel': { status: 200, body: { ok: true, state: 'cancelled' } } };
+  const t = setup(routes);
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'This Maestro waits for the other side'); await press(t.host, 'Show the code');
+  await t.timers.tick();
+  await press(t.host, 'They do not match');
+  assert.ok(t.calls.some((c) => c.method === 'POST' && c.url === '/api/net/pair/cancel'));
+  assert.ok(t.host.textContent.includes('Pairing stopped. Someone may be in the middle: try again on a network you trust.'));
+  assert.strictEqual(t.timers.pending().length, 0);
+
+  const t2 = setup(routes);
+  await t2.mount();
+  await press(t2.host, 'Add a link'); await press(t2.host, 'Another Maestro'); await press(t2.host, 'This Maestro waits for the other side'); await press(t2.host, 'Show the code');
+  assert.strictEqual(t2.timers.pending().length, 1);
+  await press(t2.host, 'Cancel');
+  assert.ok(t2.calls.some((c) => c.method === 'POST' && c.url === '/api/net/pair/cancel'));
+  assert.ok(t2.host.textContent.includes('No links yet.'));
+  assert.strictEqual(t2.timers.pending().length, 0);
+});
+
+test('add: failed and cancelled show the server sentence or "The pairing ended." with Start again; paused says when', async () => {
+  let pair = { ok: true, state: 'failed', error: 'The code is not right.' };
+  const t = setup({ ...listRoute, 'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging' } }, 'GET /api/net/pair': () => ({ status: 200, body: pair }) });
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
+  all(t.host, 'input')[0].value = 'mmnet://x/AB'; await press(t.host, 'Connect');
+  await t.timers.tick();
+  assert.ok(t.host.textContent.includes('The code is not right.'));
+  assert.ok(btnByText(t.host, 'Start again'));
+  assert.strictEqual(t.timers.pending().length, 0);
+  await press(t.host, 'Start again');
+  assert.ok(t.host.textContent.includes('What do you want to link?'));
+
+  pair = { ok: true, state: 'cancelled' };
+  const t2 = setup({ ...listRoute, 'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging' } }, 'GET /api/net/pair': () => ({ status: 200, body: pair }) });
+  await t2.mount();
+  await press(t2.host, 'Add a link'); await press(t2.host, 'Another Maestro'); await press(t2.host, 'I have an invite from the other side');
+  all(t2.host, 'input')[0].value = 'mmnet://x/AB'; await press(t2.host, 'Connect');
+  await t2.timers.tick();
+  assert.ok(t2.host.textContent.includes('The pairing ended.'));
+
+  pair = { ok: true, state: 'paused', pausedUntil: NOW + 3 * 60000 };
+  const t3 = setup({ ...listRoute, 'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging' } }, 'GET /api/net/pair': () => ({ status: 200, body: pair }) });
+  await t3.mount();
+  await press(t3.host, 'Add a link'); await press(t3.host, 'Another Maestro'); await press(t3.host, 'I have an invite from the other side');
+  all(t3.host, 'input')[0].value = 'mmnet://x/AB'; await press(t3.host, 'Connect');
+  await t3.timers.tick();
+  assert.ok(t3.host.textContent.includes('Pairing is paused after too many wrong codes. You can try again in about 3 minutes.'));
+});
+
+// ---- one link --------------------------------------------------------------------------------------------------------------
+const detail = (over = {}, extra = {}) => ({ status: 200, body: { ok: true, link: link(over), share: { agents: [{ agent: 'helper', display: 'Helper', level: 'look', knowledge: false }, { agent: 'cook', display: 'Cook', level: 'answer' }], models: 0, files: false }, counts: { day: { total: 12, completed: 11, failed: 1, refused: 0 }, week: { total: 40, completed: 38, failed: 1, refused: 1 } }, ...extra } });
+
+test('link view: name, kind, state with its explanation, last connected, the share, the counts, and the buttons by state', async () => {
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } }, 'GET /api/net/links/ln-1': detail({ connected: true, connectedSince: NOW - 60000 }) });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  assert.ok(t.calls.some((c) => c.method === 'GET' && c.url === '/api/net/links/ln-1'));
+  const text = t.host.textContent;
+  for (const w of ['Kitchen hub', 'Another Maestro', 'Connected', 'Connected since 1 min ago', 'Helper: can read the files you share', 'Cook: answers only', 'Ask Maestro to change what is shared.', 'In the last day: 12 requests, 1 failed, 0 refused', 'In the last week: 40 requests, 1 failed, 1 refused']) assert.ok(text.includes(w), w);
+  const chip = all(t.host, '.nl-state')[0]; await chip.click();
+  assert.ok(all(t.host, '.nl-expl')[0].textContent.includes('working'));
+  assert.ok(btnByText(t.host, 'Pause') && btnByText(t.host, 'Remove') && btnByText(t.host, 'Back to links'));
+  assert.ok(!btnByText(t.host, 'Resume'));
+  assert.strictEqual(all(t.host, 'input').length, 0, 'read only: the share cannot be edited here');
+});
+
+test('link view: Pause posts and the view reloads; Resume for a paused link; no body proof is asked', async () => {
+  let state = 'active';
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } },
+    'GET /api/net/links/ln-1': () => detail({ state }),
+    'POST /api/net/links/ln-1/pause': () => { state = 'paused'; return { status: 200, body: { ok: true } }; },
+    'POST /api/net/links/ln-1/resume': () => { state = 'active'; return { status: 200, body: { ok: true } }; },
+  });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  await press(t.host, 'Pause');
+  const p = t.calls.find((c) => c.url === '/api/net/links/ln-1/pause');
+  assert.strictEqual(p.method, 'POST'); assert.ok(!p.body.password && !p.body.code);
+  assert.ok(t.host.textContent.includes('Paused') && btnByText(t.host, 'Resume') && !btnByText(t.host, 'Pause'));
+  await press(t.host, 'Resume');
+  assert.ok(t.calls.some((c) => c.method === 'POST' && c.url === '/api/net/links/ln-1/resume'));
+  assert.ok(btnByText(t.host, 'Pause'));
+});
+
+test('link view: a refused Pause shows the server text in place', async () => {
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } },
+    'GET /api/net/links/ln-1': detail(),
+    'POST /api/net/links/ln-1/pause': { status: 409, body: { error: 'Only a connected link can be paused.' } },
+  });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  await press(t.host, 'Pause');
+  assert.ok(t.host.textContent.includes('Only a connected link can be paused.'));
+});
+
+test('link view: Remove asks once, in place, with what removal does; then posts remove and goes back to the list', async () => {
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } },
+    'GET /api/net/links/ln-1': detail(),
+    'POST /api/net/links/ln-1/remove': { status: 200, body: { ok: true } },
+  });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  const box = all(t.host, '.nl-confirm')[0];
+  assert.strictEqual(box.hidden, true);
+  await press(t.host, 'Remove');
+  assert.strictEqual(box.hidden, false);
+  assert.strictEqual(box.querySelector('.nl-remove-text').textContent, 'Removing ends this link at once. Requests from it stop, its keys are destroyed, its conversations are deleted and its own agents are archived. Its usage history is kept. To link again you pair again.');
+  assert.ok(!t.calls.some((c) => c.url.endsWith('/remove')), 'nothing posted before the confirm');
+  await press(t.host, 'Keep it');
+  assert.strictEqual(box.hidden, true);
+  await press(t.host, 'Remove'); await press(t.host, 'Remove this link');
+  assert.strictEqual(t.calls.filter((c) => c.method === 'POST' && c.url === '/api/net/links/ln-1/remove').length, 1);
+  assert.ok(all(t.host, '.nl-row').length === 1 && btnByText(t.host, 'Add a link'), 'back on the list');
+});
+
+test('link view: a removed link has no Pause, Resume or Remove; an attention state says why; an unknown link says not found', async () => {
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'removed' })] } }, 'GET /api/net/links/ln-1': detail({ state: 'removed' }) });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  assert.ok(!btnByText(t.host, 'Pause') && !btnByText(t.host, 'Resume') && !btnByText(t.host, 'Remove') && btnByText(t.host, 'Back to links'));
+  const t2 = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'flagged' })] } }, 'GET /api/net/links/ln-1': detail({ state: 'flagged' }) });
+  await t2.mount();
+  await all(t2.host, '.nl-row')[0].click(); await flush();
+  assert.ok(t2.host.textContent.includes('Two computers used this link at the same time, so it was stopped.'));
+  const t3 = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } }, 'GET /api/net/links/ln-1': { status: 404, body: { error: 'not_found' } } });
+  await t3.mount();
+  await all(t3.host, '.nl-row')[0].click(); await flush();
+  assert.ok(t3.host.textContent.includes('This link was not found.'));
+});
+
+test('no innerHTML anywhere in the page script, and no characters that must not be written', () => {
+  const src = read('lib/ui-net-links.js');
+  assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(src));
+  const banned = [String.fromCharCode(0xFE0F), String.fromCharCode(0x200D), 'open' + 'claw'];
+  assert.ok(!banned.some((b) => src.toLowerCase().includes(b)));
+});
+
+// ---- the page wiring ----------------------------------------------------------------------------------------------------
+test('wiring: app.js draws the Links section for admins only and loads it; the group lists it; static-files maps it; index.html loads it after ui-refusals.js', () => {
+  const app = read('app.js');
+  const i = app.indexOf('id="st-links-section"');
+  assert.ok(i > 0);
+  assert.ok(/if \(isHubAdmin\(\)\) \{\s*html \+= `<div class="st-section" id="st-links-section"><h4>Links<\/h4>[\s\S]{0,700}setTimeout\(stLinksLoad, 0\);\s*\}/.test(app));
+  assert.ok(/function stLinksLoad\(\) \{[\s\S]{0,400}window\.hubNetLinks[\s\S]{0,400}\.mount\(host, \{ doc: document, fetch: \(u, o\) => fetch\(u, o\) \}\)/.test(app));
+  const groupSrc = read('lib/ui-settings-groups.js');
+  assert.ok(/id: 'tools'[\s\S]{0,400}'st-links-section'/.test(groupSrc));
+  assert.ok(/id: 'tools'[^\n]*sub: '[^']*links/.test(groupSrc));
+  const { resolve } = require('../lib/static-files');
+  const r = resolve('/ui-net-links.js', root);
+  assert.ok(r && r.endsWith(path.join('lib', 'ui-net-links.js')));
+  const idx = read('index.html');
+  const a = idx.indexOf('<script src="/ui-refusals.js"></script>'); const b = idx.indexOf('<script src="/ui-net-links.js"></script>');
+  assert.ok(a > 0 && b > a);
+});
+
+test('list: a pairing still going on is offered again (Go back to it / Cancel it); an old window says its code is not shown again', async () => {
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [] } },
+    'GET /api/net/pair': { status: 200, body: { ok: true, state: 'open', role: 'listener', expiresAt: NOW + 5 * 60000 } },
+    'POST /api/net/pair/cancel': { status: 200, body: { ok: true, state: 'cancelled' } },
+  });
+  await t.mount(); await flush();
+  assert.ok(t.host.textContent.includes(N.ONGOING_TEXT));
+  await press(t.host, 'Go back to it');
+  assert.ok(t.host.textContent.includes(N.CODE_GONE));
+  assert.ok(btnByText(t.host, 'Cancel'));
+  const t2 = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [] } },
+    'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } },
+  });
+  await t2.mount(); await flush();
+  assert.ok(!t2.host.textContent.includes(N.ONGOING_TEXT), 'nothing going on: nothing offered');
+});
+
+test('link view: a link stopped for safety offers Resume; a copied or restored one offers "This is the live Maestro" with the account check (confirm-live)', async () => {
+  const t = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'flagged' })] } },
+    'GET /api/net/links/ln-1': detail({ state: 'flagged' }),
+  });
+  await t.mount();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  assert.ok(btnByText(t.host, 'Resume'));
+  let posted = null;
+  const t2 = setup({
+    'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state: 'needs-confirm' })] } },
+    'GET /api/net/links/ln-1': detail({ state: 'needs-confirm' }),
+    'POST /api/net/confirm-live': (b) => { posted = b; return { status: 403, body: { error: 'The password is not right.', stepUp: true } }; },
+  });
+  await t2.mount();
+  await all(t2.host, '.nl-row')[0].click(); await flush();
+  assert.ok(!btnByText(t2.host, 'Resume'));
+  await press(t2.host, 'This is the live Maestro');
+  assert.ok(t2.host.textContent.includes(N.LIVE_TEXT));
+  const inputs = all(t2.host, 'input');
+  inputs[0].value = 'pw-1'; inputs[1].value = '123456';
+  await press(t2.host, 'Confirm');
+  assert.deepStrictEqual(posted, { password: 'pw-1', code: '123456' });
+  assert.ok(t2.host.textContent.includes('The password is not right.'));
+  assert.strictEqual(all(t2.host, 'input')[0].value, 'pw-1', 'the fields keep what was typed');
+});

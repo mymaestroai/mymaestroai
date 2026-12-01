@@ -2540,6 +2540,11 @@ async function handleHttpRequest(req, res) {
       const r = await securityCheck().latest({ maxAgeMs: 60 * 60 * 1000 });
       return jsonResponse(res, 200, { ok: true, ...r });
     }
+    // ── MyMaestroNet links screen (lib/net/links-routes): answers /api/net/links[/...] itself; any other path falls through. ──
+    if (require('./lib/net/links-routes').handle(req, res, {
+      pathname, readBody, jsonResponse, net: null,
+      isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+    })) return;
     // ── Claude sign-in (lib/claude-signin-routes): GET is for any signed-in person (members only learn who to ask); the three
     // POSTs are admin routes and refuse anything but an admin's own browser session first (no token, service identity, half-signed-in 2FA). ──
     if (pathname === '/api/claude-signin' || pathname.startsWith('/api/claude-signin/')) {
