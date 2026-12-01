@@ -27922,11 +27922,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const me = window.hubMe || {};
       const front = chats[activeChat];
       const frontAgent = front ? (front.isWorker ? (chats[front.parentChatId] || {}).agent : front.agent) : null;
-      if (!workerHistory.caller) workerHistory.caller = frontAgent && !(front && front.isGroup) ? String(frontAgent) : (me.isAdmin ? '*' : ((AGENTS[0] || {}).name || '*'));
+      // Whose workers is chosen again at every opening (a choice made inside the open panel holds until it closes): an admin
+      // sees every agent's workers; anyone else the agent of the chat in front (or the first agent).
+      workerHistory.caller = me.isAdmin ? '*' : (frontAgent && !(front && front.isGroup) ? String(frontAgent) : ((AGENTS[0] || {}).name || '*'));
       const callers = (typeof AGENTS !== 'undefined' ? AGENTS : []).map(a => a.name);
       gsModal(`<div id="worker-history" data-no-dirty>
         <input type="search" id="wh-q" class="wh-q" placeholder="Search briefs and results… (Enter)" autocomplete="off">
         <div class="wh-filters" id="wh-filters"></div>
+        <div class="wh-scope" id="wh-scope" hidden></div>
         <div class="wh-list" id="wh-list"></div>
         <div class="wh-status" id="wh-status"></div>
       </div>`, { dock: true, title: '🕘 Worker history' });
@@ -27934,7 +27937,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       q.value = workerHistory.q;
       q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); workerHistory.q = q.value.trim(); whLoad(true); } });
       const filters = document.getElementById('wh-filters');
-      for (const [v, label] of [['all', 'All'], ['named', 'Named agents'], ['temporary', 'Temporary'], ['failed', 'Failed']]) {
+      for (const [v, label] of [['all', 'All kinds'], ['named', 'Named agents'], ['temporary', 'Temporary'], ['failed', 'Failed']]) {
         const chip = document.createElement('button');
         chip.className = 'wh-chip' + (workerHistory.filter === v ? ' on' : '');
         chip.textContent = label;
@@ -27948,9 +27951,35 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       for (const [v, label] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = label; pick.appendChild(o); }
       pick.value = opts.some(o => o[0] === workerHistory.caller) ? workerHistory.caller : (opts[0] || [''])[0];
       workerHistory.caller = pick.value;
-      pick.addEventListener('change', () => { workerHistory.caller = pick.value; whLoad(true); });
+      pick.addEventListener('change', () => { workerHistory.caller = pick.value; whScope(); whLoad(true); });
       filters.appendChild(pick);
+      whScope();
       whLoad(true);
+    }
+    // One plain line above the list while the list shows one agent's workers, with "Show all" for an admin (one click back to
+    // every agent's workers): the caller picker sits at the end of the chips and is easy to miss.
+    function whScope() {
+      const line = document.getElementById('wh-scope');
+      if (!line) return;
+      line.textContent = '';
+      const caller = workerHistory.caller;
+      line.hidden = !caller || caller === '*';
+      if (line.hidden) return;
+      line.appendChild(document.createTextNode(`Showing workers called by ${workerKindLabel(caller)}.`));
+      if ((window.hubMe || {}).isAdmin) {
+        const all = document.createElement('button');
+        all.type = 'button';
+        all.className = 'wh-scope-all';
+        all.textContent = 'Show all';
+        all.addEventListener('click', () => {
+          workerHistory.caller = '*';
+          const pick = document.querySelector('#wh-filters .wh-caller');
+          if (pick) pick.value = '*';
+          whScope();
+          whLoad(true);
+        });
+        line.append(' ', all);
+      }
     }
     // A new search, filter or caller replaces whatever was loading; only the newest request's answer is shown.
     async function whLoad(reset) {

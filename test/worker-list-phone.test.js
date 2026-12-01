@@ -155,7 +155,7 @@ function sheet() {
     const isBusy = (n) => env.busy.has(n), isAdmin = () => true, agentByName = (n) => agents.find(a => a.name === n) || null;
     const displayName = (n) => String(n || '').replace(/^./, c => c.toUpperCase()), shortModel = (m) => m, clipText = (t, n) => String(t).slice(0, n);
     const formatContent = (t) => t, renderVisualBlocks = () => {}, toast = (m) => env.toasts.push(m), paintFeed = () => {}, holderFeed = (h) => h.feed;
-    const wkSheet = () => env.byId['wk-sheet'], wkPaintRun = () => {}, wkHistoryRender = () => {}, wkLoad = (reset) => { env.loads.push(reset); };
+    const wkSheet = () => env.byId['wk-sheet'], wkPaintRun = () => {}, wkHistoryRender = () => {}, wkScope = () => {}, wkLoad = (reset) => { env.loads.push(reset); };
     const wkRefreshSoon = () => {}, wkName = (it) => it.description || 'Worker', api = (...a) => env.api(...a);
     const setTimeout = (fn) => { env.timers.push(fn); return 0; };
     const streams = env.streams, placeOf = () => 0;

@@ -11543,12 +11543,15 @@ async function wkJson(url) {
 }
 function wkHistoryShow() {
   const body = $('wk-sheet').querySelector('.wk-body');
-  if (!wkHist.caller || (wkHist.caller !== '*' && !agentByName(wkHist.caller))) wkHist.caller = current || (isAdmin() ? '*' : ((agents[0] || {}).name || '*'));
+  // Whose workers is chosen again at every opening (a choice made inside the open sheet holds until it closes, also across
+  // Back from an old run): an admin sees every agent's workers; anyone else the agent in front (or the first agent).
+  const back = !!(wkView && wkView.keep) && (wkHist.items.length > 0 || wkHist.loading);
+  if (!back || !wkHist.caller || (wkHist.caller !== '*' && !agentByName(wkHist.caller))) wkHist.caller = isAdmin() ? '*' : (current || ((agents[0] || {}).name || '*'));
   const q = wkEl('input', 'wk-q');
   q.type = 'search'; q.placeholder = 'Search briefs and results…'; q.autocomplete = 'off'; q.enterKeyHint = 'search'; q.value = wkHist.q;
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); wkHist.q = q.value.trim(); q.blur(); wkLoad(true); } });
   const chips = wkEl('div', 'wk-filters');
-  for (const [v, label] of [['all', 'All'], ['named', 'Named agents'], ['temporary', 'Temporary'], ['failed', 'Failed']]) {
+  for (const [v, label] of [['all', 'All kinds'], ['named', 'Named agents'], ['temporary', 'Temporary'], ['failed', 'Failed']]) {
     const c = wkEl('button', 'wk-chip-f' + (wkHist.filter === v ? ' on' : ''), label);
     c.type = 'button';
     c.addEventListener('click', () => { wkHist.filter = v; chips.querySelectorAll('.wk-chip-f').forEach(x => x.classList.toggle('on', x === c)); wkLoad(true); });
@@ -11560,13 +11563,39 @@ function wkHistoryShow() {
   for (const [v, label] of opts) { const o = wkEl('option', null, label); o.value = v; pick.appendChild(o); }
   pick.value = opts.some(o => o[0] === wkHist.caller) ? wkHist.caller : (opts[0] || [''])[0];
   wkHist.caller = pick.value;
-  pick.addEventListener('change', () => { wkHist.caller = pick.value; wkLoad(true); });
+  pick.addEventListener('change', () => { wkHist.caller = pick.value; wkScope(); wkLoad(true); });
   chips.appendChild(pick);
-  body.append(q, chips, wkEl('div', 'wk-hlist'), wkEl('div', 'wk-status'));
+  const scope = wkEl('div', 'wk-scope');
+  scope.id = 'wk-scope';
+  body.append(q, chips, scope, wkEl('div', 'wk-hlist'), wkEl('div', 'wk-status'));
+  wkScope();
   body.querySelector('.wk-hlist').id = 'wk-hlist';
   body.querySelector('.wk-status').id = 'wk-hstatus';
   if (wkView.keep && (wkHist.items.length || wkHist.loading)) { wkHistoryRender(); body.scrollTop = wkView.scroll || 0; }   // Back from an old run: the list as it was
   else wkLoad(true);   // any other opening loads it afresh
+}
+// One plain line above the list while it shows one agent's workers, with "Show all" for an admin (same words as the desktop).
+function wkScope() {
+  const line = $('wk-scope');
+  if (!line) return;
+  line.textContent = '';
+  const caller = wkHist.caller;
+  line.hidden = !caller || caller === '*';
+  if (line.hidden) return;
+  const a = agentByName(caller);
+  line.appendChild(document.createTextNode(`Showing workers called by ${(a && (a.display || a.name)) || caller}.`));
+  if (isAdmin()) {
+    const all = wkEl('button', 'wk-scope-all', 'Show all');
+    all.type = 'button';
+    all.addEventListener('click', () => {
+      wkHist.caller = '*';
+      const pick = $('wk-sheet') && $('wk-sheet').querySelector('.wk-caller');
+      if (pick) pick.value = '*';
+      wkScope();
+      wkLoad(true);
+    });
+    line.append(' ', all);
+  }
 }
 async function wkLoad(reset) {
   if (!reset && (wkHist.loading || !wkHist.next)) return;

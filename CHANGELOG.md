@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Worker history opens on every agent's workers again.** Each time you open Worker history, an admin sees the workers of all agents; picking one agent holds only while the panel is open, and a line above the list says whose workers you are looking at, with Show all to go back. The first chip now reads All kinds, on the desktop and the phone.
 - **When your Claude plan is used up, the notice offers the fix.** A card under the refused reply, in Settings, Subscriptions and behind the phone notice says when the plan resets and offers three buttons: sign in with a different Claude account, use an Anthropic API key instead (billed per use), or wait.
 - **Sign Claude out, or in with a different account, from Settings.** Settings, Subscriptions now says whether Claude is signed in on the computer that runs your Maestro, with Sign out and Sign in with a different account (one confirm, the current sign-in kept as a copy), on the computer and the phone. Every place that used to tell you to type a command in a terminal to sign in now points to the Sign in again button instead.
 - **An agent shared with someone stays as its owner set it.** A person an agent is shared with can use it and read what they could before, but only the agent's owner or an admin can change its instructions, name, picture, model, settings or Records, start its memory tidying, or delete it.
