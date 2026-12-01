@@ -906,8 +906,6 @@ test('undo in flight: Cancel cannot close the check until the answer is back (re
 test('the marked row is found in a browser-like collection (an HTMLCollection has no find)', async () => {
   const t = setup(linkRoutes([CH()]));
   // the fake list's children become an array-like with no .find, as in a browser
-  const orig = El.prototype.appendChild;
-  const proto = Object.getOwnPropertyDescriptor(El.prototype, 'children');
   t.env.focusChange = '0a1b2c3d4e5f';
   const doc = t.doc;
   const make = doc.createElement;
@@ -924,5 +922,4 @@ test('the marked row is found in a browser-like collection (an HTMLCollection ha
   await N.mount(t.host, t.env); await flush();
   const rows = t.host.querySelectorAll('.nl-change');
   assert.ok(rows.length === 1 && rows[0].classList.contains('nl-change-focus'), 'marked without Array methods on the collection');
-  void orig; void proto;
 });
