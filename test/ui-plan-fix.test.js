@@ -162,21 +162,21 @@ test('a member sees only the wait button and the ask line', async () => {
   const t = setup(USED, MEMBER);
   await t.m.ready; await flush();
   assert.deepStrictEqual(btns(t.host), ['Wait until ' + when]);
-  assert.ok(t.host.textContent.includes('Ask an admin to sign in with a different account or add an API key.'));
+  assert.ok(t.host.textContent.includes('Ask the person who runs your Maestro to sign in with a different account or add an API key.'));
   assert.ok(t.host.querySelector('.pf-title'));
   assert.ok(t.host.querySelector('.pf-text'));
 });
 
-test('the sign-in button opens the confirm; Keep signed in closes it with no POST', async () => {
+test('the sign-in button opens the confirm; Keep this account closes it with no POST', async () => {
   const t = setup(USED, ADMIN);
   await t.m.ready; await flush();
   await btn(t.host, 'Sign in with a different Claude account').click();
   const box = t.host.querySelector('.pf-confirm');
   assert.ok(box);
   assert.strictEqual(box.querySelector('p').textContent,
-    'Signing out stops every Claude agent on this computer until you sign in again. The current sign-in is kept as a copy on this computer.');
-  assert.deepStrictEqual(box.querySelectorAll('button').map((b) => b.textContent), ['Keep signed in', 'Sign out and sign in again']);
-  await btn(t.host, 'Keep signed in').click();
+    'This only helps if you have another Claude account with its own paid plan. Signing out stops every Claude agent on this computer until you sign in again. The current sign-in is kept as a copy on this computer.');
+  assert.deepStrictEqual(box.querySelectorAll('button').map((b) => b.textContent), ['Keep this account', 'Sign out and use another account']);
+  await btn(t.host, 'Keep this account').click();
   assert.strictEqual(t.host.querySelector('.pf-confirm'), null);
   assert.strictEqual(posted(t.calls).length, 0);
   assert.strictEqual(t.n.signIn, 0);
@@ -186,7 +186,7 @@ test('confirming POSTs signout once then calls openSignIn once', async () => {
   const t = setup(USED, ADMIN);
   await t.m.ready; await flush();
   await btn(t.host, 'Sign in with a different Claude account').click();
-  await btn(t.host, 'Sign out and sign in again').click();
+  await btn(t.host, 'Sign out and use another account').click();
   await flush();
   const p = posted(t.calls);
   assert.strictEqual(p.length, 1);
@@ -214,13 +214,13 @@ test('while signing out both buttons are disabled and a status line shows', asyn
   const m = P.mount(host, { doc, fetch, openSignIn: () => { opened++; }, openKey() {} });
   await m.ready; await flush();
   await btn(host, 'Sign in with a different Claude account').click();
-  const go = btn(host, 'Sign out and sign in again').click();
+  const go = btn(host, 'Sign out and use another account').click();
   await flush();
   const msg = host.querySelector('.pf-msg');
   assert.strictEqual(msg.textContent, 'Signing out…');
   assert.strictEqual(msg.getAttribute('role'), 'status');
-  assert.ok(btn(host, 'Keep signed in').disabled);
-  assert.ok(btn(host, 'Sign out and sign in again').disabled);
+  assert.ok(btn(host, 'Keep this account').disabled);
+  assert.ok(btn(host, 'Sign out and use another account').disabled);
   release();
   await go; await flush();
   assert.strictEqual(opened, 1);
@@ -230,12 +230,12 @@ test('a failed POST shows the error and keeps the buttons', async () => {
   const t = setup(USED, ADMIN, { [SO]: { status: 500, body: {} } });
   await t.m.ready; await flush();
   await btn(t.host, 'Sign in with a different Claude account').click();
-  await btn(t.host, 'Sign out and sign in again').click();
+  await btn(t.host, 'Sign out and use another account').click();
   await flush();
   const e = t.host.querySelector('.pf-err');
   assert.strictEqual(e.textContent, 'Signing out did not work. Try again.');
-  assert.ok(btn(t.host, 'Keep signed in') && !btn(t.host, 'Keep signed in').disabled);
-  assert.ok(btn(t.host, 'Sign out and sign in again') && !btn(t.host, 'Sign out and sign in again').disabled);
+  assert.ok(btn(t.host, 'Keep this account') && !btn(t.host, 'Keep this account').disabled);
+  assert.ok(btn(t.host, 'Sign out and use another account') && !btn(t.host, 'Sign out and use another account').disabled);
   assert.strictEqual(t.n.signIn, 0);
 });
 
@@ -243,7 +243,7 @@ test('a 403 shows the server error text', async () => {
   const t = setup(USED, ADMIN, { [SO]: { status: 403, body: { error: 'Only an admin can do this.' } } });
   await t.m.ready; await flush();
   await btn(t.host, 'Sign in with a different Claude account').click();
-  await btn(t.host, 'Sign out and sign in again').click();
+  await btn(t.host, 'Sign out and use another account').click();
   await flush();
   assert.strictEqual(t.host.querySelector('.pf-err').textContent, 'Only an admin can do this.');
   assert.strictEqual(t.n.signIn, 0);
@@ -307,4 +307,28 @@ test('phone: the card and account buttons get a button look past the page-wide b
   const fs = require('node:fs'); const path = require('node:path');
   const html = fs.readFileSync(path.join(__dirname, '..', 'mobile.html'), 'utf8');
   assert.match(html, /\.pf-btn, \.ca-btn \{[^}]*border: 1px solid var\(--border-strong\)/);
+});
+
+test('desktop and Simple: the card and account buttons use the product button look', () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /button\.pf-btn, button\.ca-btn \{ min-height: 36px;[^}]*background: var\(--bg-input\)/);
+});
+
+test('the Anthropic key row says how to get a key, in three numbered steps', () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const line = app.split('\n').find((l) => l.includes('st-key-steps-anthropic'));
+  assert.ok(line && line.includes("if (p.id === 'anthropic')"));
+  assert.ok(line.includes('href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>'));
+  assert.ok(line.includes('<li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li>'));
+});
+
+test('a member is not told to do what only an admin can', async () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'ui-plan-fix.js'), 'utf8');
+  assert.ok(src.includes("card.appendChild(el('p', 'pf-text', admin ? w.text : w.memberText));"));
+  const w = P.cardWords({ key: 'seven_day', resetsAt: null }, 0);
+  assert.strictEqual(w.memberText, 'Claude agents on this plan cannot answer until it resets.');
+  assert.ok(!/sign in|API key/.test(w.memberText));
 });

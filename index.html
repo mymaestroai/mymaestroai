@@ -2947,6 +2947,11 @@
       border-radius: 4px; color: var(--text); cursor: pointer;
     }
     .st-test-btn:hover { border-color: var(--accent); }
+    /* the plan-used-up card and the Claude account line (lib/ui-plan-fix.js, lib/ui-claude-account.js): the product's buttons, 36 px */
+    button.pf-btn, button.ca-btn { min-height: 36px; padding: 0 14px; font-size: 13px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; color: var(--text); cursor: pointer; }
+    button.pf-btn:hover, button.ca-btn:hover { border-color: var(--accent); }
+    button.pf-btn:disabled, button.ca-btn:disabled { opacity: .6; cursor: default; }
+    .st-key-steps a { color: var(--accent); text-decoration: underline; }
     .st-test-btn.ok { border-color: var(--success); color: var(--success); }
     .st-test-btn.fail { border-color: var(--error); color: var(--error); }
     .st-hint {

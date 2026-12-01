@@ -4808,6 +4808,8 @@
               data-provider="${p.id}" data-field="apiKey">
             ${p.hasTest === false ? '' : `<button class="st-test-btn" onclick="testProvider('${p.id}')">Test</button>`}
           </div>`;
+          // the Anthropic key: how to get one, in three steps (the plan-used-up card's "Use an API key instead" lands here)
+          if (p.id === 'anthropic') html += `<ol class="st-hint st-key-steps" id="st-key-steps-anthropic" style="margin:2px 0 8px 158px;padding-left:18px"><li>Press <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>. Anthropic's page opens.</li><li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li></ol>`;
         }
         if (p.hasUrl) {
           html += `<div class="st-row">
