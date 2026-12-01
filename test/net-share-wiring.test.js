@@ -344,3 +344,14 @@ test('lib/access: /api/net/share-changes is not listed anywhere, so it is an adm
   assert.deepEqual(access.classifyRoute('/api/net/share-changes/undo', 'POST'), { kind: 'admin' });
   assert.equal(access.tokenAllows({ scopes: [] }, '/api/net/share-changes/undo', 'POST').ok, false);
 });
+
+test('server.js: the undo route checks the session is still valid after the body read and before tool.undo (review r2)', () => {
+  const s = read('server.js');
+  const i = s.indexOf("pathname === '/api/net/share-changes'");
+  const block = s.slice(i, i + 5200);
+  const body = block.indexOf('await readBody(req)');
+  const check = block.indexOf("if (!req.hubSessionId || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'Sign in again.' });");
+  const undo = block.indexOf('tool.undo(');
+  assert.ok(body > 0 && check > body && undo > check, 'body read, then the session check, then tool.undo');
+  assert.ok(block.indexOf('fresh = hubAuth.getUser') < check, 'after the fresh account read');
+});

@@ -3585,6 +3585,7 @@ async function handleHttpRequest(req, res) {
         // the body was awaited: the session may have changed meanwhile, so check again
         if (!access.isAdmin(req.hubUser) || req.hubPendingTotp || req.hubService || req.hubToken) return jsonResponse(res, 403, { error: 'admin_only' });
         { let fresh = null; try { fresh = hubAuth.getUser(req.hubUser.id); } catch { fresh = null; } if (!fresh || fresh.disabled || !access.isAdmin(fresh)) return jsonResponse(res, 403, { error: 'admin_only' }); }   // the account as it is now, not as the request began
+        if (!req.hubSessionId || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'Sign in again.' });
         if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
         let steppedUp = false;
         if (stepGiven) {

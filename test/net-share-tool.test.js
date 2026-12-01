@@ -514,3 +514,85 @@ test('agent names: display shown with the name only when they differ; knowledgeS
   assert.ok(c.details[1].value.includes('Connectors: "calendar", "mail"'));
   assert.ok(describeLink(LINK, norm({ agents: [H] }), label).includes('Helper (agent: helper) ('));
 });
+
+// ---- review r2: whole rows, whole summary, undo bound to the revision ----------------------------------------------
+
+test('r2: a card that would be cut is refused with no card and nothing changes; a normal card fits', async () => {
+  fresh(); setup({});
+  const items = Array.from({ length: 20 }, (_, i) => `item-${String(i).padStart(2, '0')}-${'x'.repeat(72)}`);
+  const big = { action: 'propose', link: LINK.id, agent: 'helper', level: 'look', knowledge: 'set', knowledgeSet: items, connectors: items.map((s) => `c${s}`.slice(0, 80)), limits: { tokensPerDay: 900000000, costPerDay: 9999 }, reason: 'x' };
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Confirm');
+  assert.strictEqual(await tool.run(big, ctx), 'Too much for one card. Propose it in smaller steps.');
+  assert.strictEqual(asked.length, 0); assert.deepStrictEqual(storedShare().agents, []); assert.deepStrictEqual(logLines(), []);
+  const ok = await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'look', reason: 'r' }, ctx);
+  assert.match(ok, /^Applied/); assert.strictEqual(asked.length, 1);
+  assert.ok(st.cardFits(asked[0].change.details));
+  assert.strictEqual(st.cardFits([{ label: 'x'.repeat(41), value: 'a' }]), false);
+  assert.strictEqual(st.cardFits([{ label: 'a', value: 'x'.repeat(2001) }]), false);
+  assert.strictEqual(st.cardFits(Array.from({ length: 11 }, () => ({ label: 'a', value: 'b' }))), false);
+  assert.strictEqual(st.cardFits([{ label: 'a', value: 'x'.repeat(2000) }]), true);
+});
+
+test('r2: resume with a long share splits the Shares row, or refuses when even that does not fit', async () => {
+  fresh();
+  const items = Array.from({ length: 20 }, (_, i) => `item-${String(i).padStart(2, '0')}-${'x'.repeat(72)}`);
+  setup({ agents: [{ agent: 'helper', level: 'look', knowledge: 'set', knowledgeSet: items.slice(0, 7) }, { agent: 'scout', level: 'look', knowledge: 'set', knowledgeSet: items.slice(0, 7) }], models: Array.from({ length: 30 }, (_, i) => `anthropic/claude-model-${i}`), files: { send: true } }, { ...LINK, state: 'paused' });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Confirm');
+  const out = await tool.run({ action: 'resume', link: LINK.id }, ctx);
+  assert.match(out, /^Resumed/);
+  const labels = asked[0].change.details.map((d) => d.label);
+  assert.ok(labels.includes('Shares: agents') && labels.includes('Shares: models and workers'), labels.join('|'));
+  assert.ok(st.cardFits(asked[0].change.details));
+  fresh();
+  setup({ agents: [{ agent: 'helper', level: 'look', knowledge: 'set', knowledgeSet: items }, { agent: 'scout', level: 'look', knowledge: 'set', knowledgeSet: items }] }, { ...LINK, state: 'paused' });
+  const b = ctxWith('Confirm');
+  assert.strictEqual(await tool.run({ action: 'resume', link: LINK.id }, b.ctx), 'Too much for one card. Propose it in smaller steps.');
+  assert.strictEqual(b.asked.length, 0); assert.strictEqual(shares.getLink(LINK.id).state, 'paused');
+});
+
+test('r2: shareSummary names every part; a models-only link is not "nothing shared"; at most 240 characters with an ellipsis', async () => {
+  const sum = (raw) => st.shareSummary(raw, (n) => n);   // names as they are: no "(agent: ...)" suffix
+  assert.strictEqual(sum(norm({})), 'nothing shared');
+  assert.strictEqual(sum(norm({ agents: [H] })), 'helper (answer)');
+  assert.strictEqual(sum(norm({ models: ['anthropic/claude-a', 'openai/gpt-b'] })), 'models: anthropic/claude-a, openai/gpt-b');
+  assert.strictEqual(sum(norm({ agents: [H], workers: { allowed: true, maxAtOnce: 2 }, files: { send: true, receive: true }, events: ['e1'], actions: ['a1'], ownAgentsMax: 3 })),
+    'helper (answer); workers allowed; files: send/receive; events: e1; actions: a1; its own agents: up to 3');
+  const long = sum(norm({ models: Array.from({ length: 30 }, (_, i) => `anthropic/claude-model-${i}`) }));
+  assert.strictEqual(long.length, 240); assert.ok(long.endsWith('…'));
+  fresh(); setup({ models: ['anthropic/claude-a'] }, { ...LINK, state: 'paused' });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Confirm');
+  await tool.run({ action: 'resume', link: LINK.id }, ctx);
+  assert.match(asked[0].change.after, /^active: models: anthropic\/claude-a$/);
+  assert.match(asked[0].change.before, /^paused: models: /);
+});
+
+test('r2: undo is bound to the revision in the shared store', async () => {
+  fresh(); setup({ agents: [H] });
+  let m = makeTool();
+  await m.tool.run({ action: 'pause', link: LINK.id }, ctxWith('Confirm').ctx);
+  const id = logLines()[0].id; assert.strictEqual(logLines()[0].rev, shares.linkRev(LINK.id));
+  shares.saveLink({ ...shares.getLink(LINK.id), state: 'active' }); shares.saveLink({ ...shares.getLink(LINK.id), state: 'paused' });
+  assert.deepStrictEqual(await m.tool.undo(id, { person: 'p' }), { ok: false, text: 'It changed since, so it was not undone.' });
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'look' }] });
+  m = makeTool();
+  await m.tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctxWith('Confirm').ctx);
+  const nid = logLines()[0].id;
+  shares.setShare(LINK.id, shares.sharesOf(LINK.id, { anyState: true }));
+  assert.strictEqual((await m.tool.undo(nid, { person: 'p', steppedUp: true })).ok, false);
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'look' }] });
+  m = makeTool();
+  await m.tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctxWith('Confirm').ctx);
+  assert.strictEqual((await m.tool.undo(logLines()[0].id, { person: 'p', steppedUp: true })).ok, true);
+});
+
+test('r2: link rev counts every change; a caller-passed rev is ignored; unknown link has none', async () => {
+  fresh();
+  assert.strictEqual(shares.linkRev('nope-nope'), null);
+  shares.saveLink({ ...LINK, rev: 99 });
+  assert.strictEqual(shares.linkRev(LINK.id), 1); assert.strictEqual(shares.getLink(LINK.id).rev, 1);
+  shares.setShare(LINK.id, { agents: [H] }); assert.strictEqual(shares.linkRev(LINK.id), 2);
+  shares.saveLink({ ...shares.getLink(LINK.id), rev: 1 }); assert.strictEqual(shares.linkRev(LINK.id), 3);
+  assert.strictEqual(shares.dropShare(LINK.id), true); assert.strictEqual(shares.linkRev(LINK.id), 4);
+  assert.strictEqual(shares.listLinks()[0].rev, 4);
+  await shares.removeLink(LINK.id); assert.strictEqual(shares.linkRev(LINK.id), 5);
+});
