@@ -298,3 +298,60 @@ test('case 94: a delta longer than 4096 characters reaches the caller cut to at 
   assert.strictEqual(u.delta.length, 4096);
   assert.strictEqual(u.state, null);
 });
+
+test('review: the caller restarts after its SendMessage reply was admitted but before the calling route was stored; after an ordinary reconnect the answer is delivered once and SendMessage was sent once', async (t) => {
+  const { createJournal } = require('/tmp/lathe-netm/lib/net/msg/journal');
+  const ctx = await setup(t, { sharedA: true });
+  const { A, B, linkId } = ctx;
+  B.msg.stop();   // setup started B with its own journal; B runs here with an injected one on the same data dir
+  const destination = { agent: 'owner-agent', conversation: 'c1' };
+  const mkB = (journal) => createMessenger({
+    dataDir: B.dataDir, manager: B.manager, links: B.links,
+    rules: { notShareable: () => false, normalizeNet: (net) => ({ ok: true, net }), checkShare: () => ({ ok: true }) },
+    tasks: B.tasks, isOn: () => true, deliver: async (arg) => { B.delivered.push(arg); },
+    deps: { getAgent: (n) => (typeof n === 'string' && n ? { name: n } : null), ...(journal ? { journal } : {}) },
+  });
+  // The disk "fails" after admission: the route and the call's saved reply cannot be written by the caller side. Only the
+  // write inside the admission transaction (session's decide) works.
+  const real = createJournal({ dataDir: B.dataDir });
+  let inAdmit = false;
+  const broken = Object.assign({}, real, {
+    routeFromCall() { throw new Error('disk failed'); },
+    setCallReply(rpcId, reply) { if (!inAdmit) throw new Error('disk failed'); return real.setCallReply(rpcId, reply); },
+    admitInbound(l, f, decide) {
+      return real.admitInbound(l, f, (...a) => { inAdmit = true; try { return decide(...a); } finally { inAdmit = false; } });
+    },
+  });
+  const B1 = mkB(broken);
+  B1.start();
+  const first = ctx.connect();
+  await waitUntil(() => B1.status(linkId).phase === 'ready' && A.msg.status(linkId).phase === 'ready');
+  await assert.rejects(B1.send({ linkId, slug: AGENT, text: 'restart me', caller: 'sam', destination }), (e) => e && e.code === 'outcome_unknown');
+  assert.strictEqual(A.tasks.startCalls.length, 1, 'SendMessage reached A');
+  assert.strictEqual(real.getRoute && real.routesFor(linkId, 'calling').length, 0, 'no calling route was stored');
+  assert.strictEqual(real.callsFor(linkId).length, 1, 'the call is still recorded');
+
+  // restart of B: the old process goes away (its memory with it)
+  B1.stop();   // closes the journal
+  first.connA.close('test_restart'); first.connB.close('test_restart');
+  await waitUntil(() => A.msg.status(linkId).phase !== 'ready');
+
+  const B2 = mkB(null);   // a new process: same data dir, normal journal; no activate (the row exists)
+  B2.start();
+  t.after(() => { try { B2.stop(); } catch (_) { /* ignore */ } });
+  ctx.connect();
+  await waitUntil(() => B2.status(linkId).phase === 'ready' && A.msg.status(linkId).phase === 'ready');
+  // recover() has turned the saved reply into the route
+  await waitUntil(() => B2.status(linkId).phase === 'ready' && A.tasks.turns.length === 1);
+  await sleep(150);
+  A.tasks.turns[0].finish('the answer after the restart');
+  await waitUntil(() => B.delivered.length >= 1, 6000);
+  await sleep(300);
+  assert.strictEqual(B.delivered.length, 1, 'delivered exactly once');
+  assert.strictEqual(B.delivered[0].result.state, 'completed');
+  assert.strictEqual(B.delivered[0].result.text, 'the answer after the restart');
+  assert.deepStrictEqual(B.delivered[0].destination, destination);
+  assert.strictEqual(A.tasks.startCalls.length, 1, 'SendMessage was sent once');
+  const check = createJournal({ dataDir: B.dataDir });
+  try { assert.strictEqual(check.callsFor(linkId).length, 0, 'the calls table is empty'); } finally { check.close(); }
+});
