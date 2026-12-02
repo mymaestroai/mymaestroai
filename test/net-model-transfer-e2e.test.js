@@ -36,7 +36,7 @@ function makeConn({ role, stream, exporter, onClose }) {
   return conn;
 }
 
-function makeSide(t, role, { serves }) {
+function makeSide(t, role, { serves, deps: extraDeps, budget } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-e2e-'));
   const manager = new EventEmitter();
   const links = {
@@ -51,7 +51,7 @@ function makeSide(t, role, { serves }) {
   const modelDeps = {
     listModels: async () => [MODEL],
     localInflight: () => 0,
-    budget: { reserve: () => ({ ok: true, handle: { id: 'h' } }), settle() {}, release() {} },
+    budget: budget || { reserve: () => ({ ok: true, handle: { id: 'h' } }), settle() {}, release() {} },
     chat: (req) => {
       side.chatCalls.push(req);
       const text = typeof side.answer === 'function' ? side.answer(req) : side.answer;
@@ -63,7 +63,7 @@ function makeSide(t, role, { serves }) {
   };
   const msg = createMessenger({
     dataDir, manager, links, rules, tasks: null, isOn: () => true, autoSubscribe: false,
-    deps: { getAgent: (n) => (typeof n === 'string' && n ? { name: n } : null), modelDeps },
+    deps: Object.assign({ getAgent: (n) => (typeof n === 'string' && n ? { name: n } : null), modelDeps }, extraDeps || {}),
   });
   msg.start();
   t.after(() => { try { msg.stop(); } catch (_) { /* ignore */ } });
@@ -71,19 +71,27 @@ function makeSide(t, role, { serves }) {
   return side;
 }
 
-async function readyPair(t) {
+async function readyPair(t, optsA, optsB) {
   const exporter = crypto.randomBytes(32);
   const aToB = new PassThrough(), bToA = new PassThrough();
   const connA = makeConn({ role: 'listener', exporter, stream: Duplex.from({ readable: bToA, writable: aToB }), onClose: () => aToB.end() });
   const connB = makeConn({ role: 'dialer', exporter, stream: Duplex.from({ readable: aToB, writable: bToA }), onClose: () => bToA.end() });
-  const A = makeSide(t, 'listener', { serves: true });    // serving side: shares local/m
-  const B = makeSide(t, 'dialer', { serves: false });     // caller
+  const A = makeSide(t, 'listener', Object.assign({ serves: true }, optsA));    // serving side: shares local/m
+  const B = makeSide(t, 'dialer', Object.assign({ serves: false }, optsB));     // caller
   A.msg.activate({ linkId: LINK });
   B.msg.activate({ linkId: LINK });
   A.manager.emit('connection', connA);
   B.manager.emit('connection', connB);
   await waitUntil(() => A.msg.hasModels(LINK) && B.msg.hasModels(LINK));
-  return { A, B };
+  return { A, B, connA, connB };
+}
+
+function recordingBudget(refuse) {
+  const b = { reserved: [], settled: [], released: [] };
+  b.reserve = (r) => { if (refuse) return { ok: false, reason: 'bytes-per-day' }; b.reserved.push(r); return { ok: true, handle: { id: 'h' + b.reserved.length } }; };
+  b.settle = (h, u) => b.settled.push([h.id, u]);
+  b.release = (h) => b.released.push(h.id);
+  return b;
 }
 
 const params = (messages, over = {}) => Object.assign({ model: MODEL, caller: 'bob', turn: crypto.randomBytes(16).toString('hex'), step: 0, messages, maxTokens: 100 }, over);
@@ -128,8 +136,9 @@ test('an answer of 60,000 characters returns as a model-result file and the call
   const r = await B.msg.modelsChat(LINK, params([user('write a lot')]));
   assert.strictEqual(r.text, answer);
   assert.strictEqual(r.text.length, 60000);
-  // the result file was published on the caller's side by the transfer engine
-  assert.ok(filesOf(B).length >= 1, 'a model-result file exists on the caller side');
+  // the result file was published on the caller's side by the transfer engine, read, and removed once the task ended (removeFile is wired now)
+  await waitUntil(() => filesOf(B).length === 0);
+  assert.deepStrictEqual(filesOf(B), [], 'the model-result file is removed on the caller side after use');
 });
 
 test('both directions at once: a 150,000-byte request and a 60,000-character answer', async (t) => {
@@ -178,4 +187,63 @@ test('a credit that arrives before the begin reply is kept and applied when begi
   assert.strictEqual(sent.size, 50000);
   assert.deepStrictEqual(rx.receiver.read(sent.fileId, sent.sha256), bytes);
   assert.strictEqual(chunks.length, Math.ceil(50000 / 8192));
+});
+
+// ---- review round: the real engine's first grant, budget in both directions, disconnect and timers ----------------------
+test('the real engine grants {next:0, limit:min(4,chunks)} right after begin', (t) => {
+  const Database = require('better-sqlite3');
+  const { createTransfers } = require('../lib/net/msg/transfer');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-e2e-grant-'));
+  const db = new Database(':memory:'); t.after(() => db.close());
+  const rx = createTransfers({ db, dir, linkId: LINK, generation: 1, limits: { fileMax: 8000000, linkQuota: 1 << 27 } });
+  for (const [size, limit] of [[5, 1], [20000, 3], [100000, 4]]) {
+    const id = crypto.randomBytes(16).toString('hex');
+    assert.strictEqual(rx.receiver.begin({ transfer: id, name: 'model-request', size, sha256: 'a'.repeat(64) }).next, 0);
+    assert.deepStrictEqual(rx.receiver.grant(id), { transfer: id, next: 0, limit });
+    rx.receiver.abort({ transfer: id });   // at most two active transfers
+  }
+});
+
+test('budget: both directions reserve the file size at begin and settle at end; a refusal is quota and nothing is sent', async (t) => {
+  const bA = recordingBudget(), bB = recordingBudget();
+  const { A, B } = await readyPair(t, { budget: bA }, { budget: bB });
+  const bytes = crypto.randomBytes(20000);
+  const out = await B.msg.sendFile(LINK, { name: 'model-request', bytes });
+  assert.strictEqual(out.size, 20000);
+  assert.deepStrictEqual(bB.reserved.map((r) => [r.agent, r.estBytes]), [['_files', 20000]]);   // sender side
+  assert.deepStrictEqual(bA.reserved.map((r) => [r.agent, r.estBytes]), [['_files', 20000]]);   // receiver side
+  assert.deepStrictEqual(bB.settled, [['h1', { bytes: 20000 }]]);
+  await waitUntil(() => bA.settled.length === 1);
+  assert.deepStrictEqual(bA.settled, [['h1', { bytes: 20000 }]]);
+  assert.deepStrictEqual([bA.released, bB.released], [[], []]);
+  // the caller side refuses on its own budget: nothing goes out, quota
+  const q = await readyPair(t, {}, { budget: recordingBudget(true) });
+  await assert.rejects(() => q.B.msg.sendFile(LINK, { name: 'model-request', bytes }), (e) => e.code === 'quota');
+  assert.deepStrictEqual(filesOf(q.A), []);
+  // the receiving side refuses on its budget: the sender sees quota and the sender's reservation is given back
+  const bS = recordingBudget();
+  const r = await readyPair(t, { budget: recordingBudget(true) }, { budget: bS });
+  await assert.rejects(() => r.B.msg.sendFile(LINK, { name: 'model-request', bytes }), (e) => e.code === 'quota');
+  assert.deepStrictEqual(bS.released, ['h1']);
+});
+
+test('a link that closes fails its sends (failAll unavailable); each engine is started once and stopped with the messenger', async (t) => {
+  const Real = require('../lib/net/msg/transfer');
+  const events = [];
+  const createTransfers = (o) => {
+    const e = Real.createTransfers(o);
+    e.start = () => events.push('start');
+    e.stop = () => events.push('stop');
+    e.sender.failAll = (code) => events.push('failAll:' + code);
+    return e;
+  };
+  const { A, B, connB } = await readyPair(t, {}, { deps: { createTransfers } });
+  await B.msg.sendFile(LINK, { name: 'model-request', bytes: crypto.randomBytes(9000) });
+  assert.deepStrictEqual(events, ['start']);                       // created once, started once
+  connB.close('transport');
+  await waitUntil(() => events.includes('failAll:unavailable'));
+  assert.ok(!events.includes('stop'));                             // the timer keeps running while the link may come back
+  B.msg.stop();
+  assert.ok(events.includes('stop'));
+  assert.ok(A);
 });

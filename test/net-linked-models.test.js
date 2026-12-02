@@ -138,7 +138,7 @@ test('chatCompletion through linked: OpenAI shape, text and tool_calls, system a
   const ms = s.params.messages;
   assert.deepStrictEqual(ms.map((x) => x.role), ['user', 'assistant', 'tool']);
   assert.strictEqual(ms[0].parts.length, 2);                                                        // instructions part + the user's own part
-  assert.match(ms[0].parts[0].text, /^\[Instructions for this conversation\]\nYou are terse\.\n\[End of instructions\]$/);
+  assert.match(ms[0].parts[0].text, /^\[Instructions for this conversation\]\nYou are terse\.\n\[End of instructions\]\n\n$/);   // the block ends with a blank line: text parts are joined with nothing between them
   assert.strictEqual(ms[0].parts[1].text, 'Weather in Oslo?');
   assert.deepStrictEqual(ms[1].parts[1], { data: { calls: [{ callId: 'call_1', name: 'get_weather', args: { city: 'Oslo' } }] } });
   assert.strictEqual(ms[2].callId, 'call_1');                                                       // the same wire id for call and result
@@ -535,5 +535,40 @@ test('a 20,000-byte message goes as 3 parts of at most 8,192 bytes that join to 
   assert.strictEqual(parts.join(''), multi);
   const sys = LM.toModelMessages([{ role: 'system', content: 'S'.repeat(9000) }, { role: 'user', content: 'u' }]);
   assert.ok(sys[0].parts.every((p) => Buffer.byteLength(p.text) <= 8192));
-  assert.strictEqual(sys[0].parts.map((p) => p.text).join(''), `[Instructions for this conversation]\n${'S'.repeat(9000)}\n[End of instructions]u`);   // the instructions, then the user's own 'u' as its own part
+  assert.strictEqual(sys[0].parts.map((p) => p.text).join(''), `[Instructions for this conversation]\n${'S'.repeat(9000)}\n[End of instructions]\n\nu`);   // the instructions, then the user's own 'u' as its own part
+});
+
+test('a tool description is cut to the 4,096 bytes the serving side accepts (it refused the whole request over a longer one)', () => {
+  const long = 'Reads and changes things. '.repeat(300);   // ~7.8 KB
+  const { tools } = LM.toTools([{ type: 'function', function: { name: 'big', description: long, parameters: { type: 'object', properties: {} } } },
+    { type: 'function', function: { name: 'ü', description: 'é'.repeat(3000), parameters: { type: 'object' } } }]);
+  assert.ok(Buffer.byteLength(tools[0].description) <= 4096 && Buffer.byteLength(tools[0].description) > 3000);
+  assert.ok(long.startsWith(tools[0].description));
+  assert.ok(Buffer.byteLength(tools[1].description) <= 4096);
+});
+
+test('a real turn: 150,033 characters, a system prompt and 96 tools make a first message of many parts, each at most 8,192 bytes', () => {
+  const user = 'u'.repeat(150033);
+  const msgs = LM.toModelMessages([{ role: 'user', content: user }], 'S'.repeat(12000));
+  assert.ok(msgs[0].parts.length > 16);
+  assert.ok(msgs[0].parts.every((p) => Buffer.byteLength(p.text) <= 8192));
+  assert.ok(msgs[0].parts.map((p) => p.text).join('').endsWith(user));
+});
+
+test('an upload that failed because the link dropped is the plain sentence, not an engine code', async () => {
+  setup({}, { chat: async () => { throw Object.assign(new Error('the link dropped while sending the request'), { code: 'link_dropped' }); } });
+  await assert.rejects(LM.chat(M1, [{ role: 'user', content: 'hi' }], { agent: 'helper' }),
+    { message: "The model qwen3.8-27b on Workshop Maestro can't be reached: the link dropped while sending the request.", code: 'linked_unreachable', linkedCode: 'link_dropped' });
+});
+
+test('a 150,000-character user text reaches the stand-in model byte-identical (parts joined with nothing between them, instructions kept apart)', () => {
+  const { toOpenAIMessages } = lib('net/model-serve');
+  const text = Array.from({ length: 150000 }, (_, i) => String.fromCharCode(97 + (i * 7 + (i >> 5)) % 26)).join('');
+  const msgs = LM.toModelMessages([{ role: 'system', content: 'Be terse.' }, { role: 'user', content: text }]);
+  assert.ok(msgs[0].parts.length > 18);
+  const oa = toOpenAIMessages(msgs);
+  assert.strictEqual(oa.length, 1);
+  assert.strictEqual(oa[0].content, '[Instructions for this conversation]\nBe terse.\n[End of instructions]\n\n' + text);
+  const plain = toOpenAIMessages(LM.toModelMessages([{ role: 'user', content: text }]));
+  assert.strictEqual(plain[0].content, text);   // no blank line every 8 KB
 });

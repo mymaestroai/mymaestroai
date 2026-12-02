@@ -724,11 +724,13 @@ test('an abort while the models.chat admission reply is pending sends CancelTask
 
 // ── large model requests and answers travel as files ───────────────────────────────────────────────────────────────
 const SHA = 'c'.repeat(64);
+const FID_IN = 'a1'.repeat(16);    // a file id: 32 lowercase hex
+const FID_OUT = 'b2'.repeat(16);
 function bigMessages(bytes) { return [{ role: 'user', parts: [{ text: 'x'.repeat(bytes) }] }]; }
 
 test('a 150 KB request is uploaded as model-request and models.chat carries input, no messages, resultByFile', async () => {
   const sent = [];
-  const sendFile = async (linkId, f) => { sent.push({ linkId, f }); return { fileId: 'file-1', sha256: SHA, size: f.bytes.length }; };
+  const sendFile = async (linkId, f) => { sent.push({ linkId, f }); return { fileId: FID_IN, sha256: SHA, size: f.bytes.length }; };
   const { call, session } = setup(tmp(), {
     'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
     GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ text: 'ok' }] }] }),
@@ -743,7 +745,7 @@ test('a 150 KB request is uploaded as model-request and models.chat carries inpu
   assert.strictEqual(sent[0].f.name, 'model-request');
   assert.deepStrictEqual(JSON.parse(sent[0].f.bytes.toString('utf8')), { messages, tools });
   const p = session.calls.find((x) => x.method === 'x_maestro/models.chat').params;
-  assert.deepStrictEqual(p.input, { fileId: 'file-1', sha256: SHA });
+  assert.deepStrictEqual(p.input, { fileId: FID_IN, sha256: SHA });
   assert.strictEqual(p.messages, undefined);
   assert.strictEqual(p.tools, undefined);
   assert.strictEqual(p.resultByFile, true);
@@ -778,17 +780,80 @@ test('a final Task whose artifact is one {data:{fileId,sha256}} part is read wit
   const text = 'long answer '.repeat(4000);
   const calls = [{ callId: 'c1', name: 'lookup', args: { q: 1 } }];
   const reads = [];
-  const readFile = (linkId, fileId, sha256) => { reads.push([linkId, fileId, sha256]); return Buffer.from(JSON.stringify({ text, calls })); };
+  const removed = [];
+  const readFile = (linkId, fileId, sha256, opts) => { reads.push([linkId, fileId, sha256, opts]); return Buffer.from(JSON.stringify({ text, calls })); };
+  const removeFile = (linkId, fileId, opts) => { removed.push([linkId, fileId, opts, reads.length]); };
   const { call, session } = setup(tmp(), {
     'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
-    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: 'res-9', sha256: SHA } }] }] }),
-  }, { readFile });
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: FID_OUT, sha256: SHA } }] }] }),
+  }, { readFile, removeFile });
   session.caps = ['models1'];
   const r = await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) });
   assert.strictEqual(r.text, text);
   assert.deepStrictEqual(r.calls, calls);
-  assert.deepStrictEqual(reads, [[LINK, 'res-9', SHA]]);
+  assert.deepStrictEqual(reads, [[LINK, FID_OUT, SHA, { purpose: 'model-result' }]]);
+  assert.deepStrictEqual(removed, [[LINK, FID_OUT, { purpose: 'model-result' }, 1]], 'removed once, after the read');
   assert.strictEqual(r.state, 'completed');
+});
+
+test('the full answer text comes back from a result file (no 256 KiB clip), up to the 8,000,000-byte file limit', async () => {
+  const text = 'é'.repeat(3000000) + 'end';   // 6,000,003 bytes
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: FID_OUT, sha256: SHA } }] }] }),
+  }, { readFile: () => Buffer.from(JSON.stringify({ text, calls: [] })), removeFile: () => {} });
+  session.caps = ['models1'];
+  const r = await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) });
+  assert.strictEqual(r.text.length, text.length);
+  assert.ok(r.text.endsWith('end'));
+});
+
+test('a result file is removed on a bad file too; handles that are not 32 lowercase hex are not a file', async () => {
+  const removed = [];
+  const mk = (fileId, sha256, readFile) => setup(tmp(), {
+    'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId, sha256 } }] }] }),
+  }, { readFile, removeFile: (l, id) => removed.push(id) });
+  let h = mk(FID_OUT, SHA, () => Buffer.from('not json'));
+  h.session.caps = ['models1'];
+  await assert.rejects(h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) }), { code: 'integrity' });
+  assert.deepStrictEqual(removed, [FID_OUT]);
+  for (const [fid, sha] of [[FID_OUT.toUpperCase(), SHA], [FID_OUT, SHA.toUpperCase()], ['res-9', SHA]]) {
+    h = mk(fid, sha, () => { throw new Error('must not read'); });
+    h.session.caps = ['models1'];
+    const r = await h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) });
+    assert.strictEqual(r.text, '', 'not taken as a file handle');
+  }
+  assert.deepStrictEqual(removed, [FID_OUT]);
+});
+
+test('a message of more than 16 parts is sent as a file (the serving side refuses it inline)', async () => {
+  const sent = [];
+  const { call, session } = setup(tmp(), { 'x_maestro/models.chat': () => ({ task: task('COMPLETED') }), GetTask: () => task('COMPLETED') },
+    { sendFile: async (l, f) => { sent.push(f); return { fileId: FID_IN, sha256: SHA, size: f.bytes.length }; } });
+  session.caps = ['models1'];
+  await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: [{ role: 'user', parts: Array.from({ length: 20 }, () => ({ text: 'a' })) }] });
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(session.calls.find((x) => x.method === 'x_maestro/models.chat').params.messages, undefined);
+});
+
+test('the upload gets the caller\'s AbortSignal: Stop ends it (aborted); unavailable or stalled becomes a plain "link dropped" error', async () => {
+  const ac = new AbortController();
+  let seen = null;
+  const hang = (l, f) => { seen = f.signal; return new Promise((_, rej) => f.signal.addEventListener('abort', () => rej(Object.assign(new Error('canceled'), { code: 'canceled' })), { once: true })); };
+  const h = setup(tmp(), { 'x_maestro/models.chat': () => ({ task: task('COMPLETED') }) }, { sendFile: hang });
+  h.session.caps = ['models1'];
+  const p = h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(30000) }, { signal: ac.signal });
+  await settle();
+  assert.strictEqual(seen, ac.signal);
+  ac.abort();
+  await assert.rejects(p, { code: 'aborted' });
+  assert.strictEqual(h.session.calls.filter((x) => x.method === 'x_maestro/models.chat').length, 0);
+  for (const code of ['unavailable', 'stalled']) {
+    const d = setup(tmp(), { 'x_maestro/models.chat': () => ({ task: task('COMPLETED') }) }, { sendFile: async () => { throw Object.assign(new Error(code), { code }); } });
+    d.session.caps = ['models1'];
+    await assert.rejects(d.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(30000) }), { code: 'link_dropped', message: 'the link dropped while sending the request' });
+  }
 });
 
 test('a result file that is missing fails integrity; acceptModelResult is true once per unfinished task that asked for a file', async () => {
@@ -796,17 +861,22 @@ test('a result file that is missing fails integrity; acceptModelResult is true o
   const gate = new Promise((r) => { release = r; });
   const { call, session } = setup(tmp(), {
     'x_maestro/models.chat': () => ({ task: task('WORKING') }),
-    GetTask: async () => { await gate; return task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: 'res-9', sha256: SHA } }] }] }); },
+    GetTask: async () => { await gate; return task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: FID_OUT, sha256: SHA } }] }] }); },
   }, { readFile: () => null });
   session.caps = ['models1'];
-  assert.strictEqual(call.acceptModelResult('model-result', 10), false, 'no task yet');
+  const T1 = 'a'.repeat(32), T2 = 'b'.repeat(32);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, T1), false, 'no task yet');
   const p = call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10), deadlineMs: 1000 });
   p.catch(() => {});
   await settle();
-  assert.strictEqual(call.acceptModelResult('other', 10), false);
-  assert.strictEqual(call.acceptModelResult('model-result', 8000001), false);
-  assert.strictEqual(call.acceptModelResult('model-result', 10), true);
-  assert.strictEqual(call.acceptModelResult('model-result', 10), false, 'only one per task');
+  assert.strictEqual(call.acceptModelResult('other', 10, T1), false);
+  assert.strictEqual(call.acceptModelResult('model-result', 8000001, T1), false);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, T1), true);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, T1), true, 'a retry with the same transfer id is accepted again');
+  assert.strictEqual(call.acceptModelResult('model-result', 10, T2), false, 'only one transfer per task');
+  call.releaseModelResult(T1);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, T2), true, 'released: another transfer may take the slot');
+  assert.strictEqual(call.acceptModelResult('model-result', 10, T1), false, 'the slot is bound to T2 now');
   call.onNotification({ jsonrpc: '2.0', method: 'x_maestro/tasks.update', params: { requestId: 'r', revision: 2, event: { statusUpdate: { taskId: TID, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' } } } } });
   await settle();
   release();

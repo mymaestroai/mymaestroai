@@ -558,3 +558,16 @@ test('a reported cost of 0 with zero tokens on a paid reservation books the rese
   const r2 = b.reserve(req({ estTokens: 600, estCost: 0.5, paid: true }));
   assert.deepStrictEqual(b.settle(r2.handle, { inputTokens: 100, outputTokens: 20, costUsd: 0 }), { tokens: 120, cost: 0, costSource: 'reported' });   // tokens with a free price: believed
 });
+
+test('transfer reservations (agent _files) skip the rpm and concurrent checks beside an open model chat reservation; bytesPerDay still refuses', () => {
+  // a share with concurrent 1: the serving side holds the chat reservation (agent _model) and then books the result upload
+  const { b } = make({ getLimits: () => ({ ...BIG, concurrent: 1, rpm: 1, bytesPerDay: 100000 }) });
+  const chat = b.reserve(req({ agent: '_model', estBytes: 0 }));
+  assert.strictEqual(chat.ok, true);
+  const up = b.reserve(req({ agent: '_files', estTokens: 1, estBytes: 60000 }));
+  assert.strictEqual(up.ok, true, 'the result transfer is allowed while the chat reservation is open');
+  const up2 = b.reserve(req({ agent: '_files', estTokens: 1, estBytes: 60000 }));
+  assert.strictEqual(up2.ok, false);
+  assert.strictEqual(up2.code, 'bytes-per-day');   // the byte limit still applies
+  assert.strictEqual(b.reserve(req()).ok, false);   // an ordinary agent request is still held by concurrent 1
+});

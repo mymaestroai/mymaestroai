@@ -304,3 +304,13 @@ test('parseStrict: a parts array inside a Part (its data) holds no protocol Part
   assert.doesNotThrow(() => F.parseStrict(B({ result: { artifacts: [{ parts: [{ data: { parts: [{ text: 'x'.repeat(8192) }] } }] }] } })));
   assert.doesNotThrow(() => F.parseStrict(B({ result: { artifacts: [{ parts: [{ text: 'x'.repeat(16384) }, { data: { a: 1 } }] }] } })));
 });
+
+test('a real lane-3 chunk frame round-trips at 8192 and 6000 bytes (the data exemption reaches the chunk body)', () => {
+  for (const n of [8192, 6000]) {
+    const data = crypto.randomBytes(n).toString('base64');
+    const e = F.encodeFrame({ lane: 3, type: 'chunk', id: ID, bodyObj: { transfer: ID, index: 0, sha256: '0'.repeat(64), data } });
+    const d = F.decodeFrame(e.bytes.subarray(4));
+    assert.strictEqual(d.body.data, data);
+    assert.strictEqual(Buffer.from(d.body.data, 'base64').length, n);
+  }
+});

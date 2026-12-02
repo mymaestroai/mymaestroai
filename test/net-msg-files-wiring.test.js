@@ -189,11 +189,19 @@ function fakeEngine(log) {
   };
   return eng;
 }
-function serveSetup({ models = ['m/x'], accept, engine, caps } = {}) {
+function fakeBudget(refuse) {
+  const b = { reserved: [], settled: [], released: [], refuse: refuse || null };
+  b.reserve = (r) => { if (b.refuse) return { ok: false, reason: b.refuse }; b.reserved.push(r); return { ok: true, handle: { id: 'h' + b.reserved.length } }; };
+  b.settle = (h, u) => { b.settled.push([h.id, u]); };
+  b.release = (h) => { b.released.push(h.id); };
+  return b;
+}
+function serveSetup({ models = ['m/x'], accept, engine, caps, limits, budget, release } = {}) {
   const log = [];
   const eng = engine === undefined ? fakeEngine(log) : engine;
-  const shares = { getLink: () => ({ state: 'active' }), sharesOf: () => ({ models, agents: [] }) };
-  const serve = createServe({ linkId: 'L1', kind: 'install', shares, rules: {}, tasks: {}, journal: {}, transfers: () => eng, acceptModelResult: accept });
+  const shares = { getLink: () => ({ state: 'active' }), sharesOf: () => ({ models, agents: [], limits }) };
+  const bud = budget || fakeBudget();
+  const serve = createServe({ linkId: 'L1', kind: 'install', shares, rules: {}, tasks: {}, journal: {}, transfers: () => eng, acceptModelResult: accept, releaseModelResult: release, budget: bud });
   const handler = createHandler({ linkId: 'L1', kind: 'install', serve, call: null });
   const credits = [];
   const session = { sendCredit(b) { credits.push(b); return true; } };
@@ -208,7 +216,7 @@ function serveSetup({ models = ['m/x'], accept, engine, caps } = {}) {
     if (a.decision === 'refused') return a.reply;
     return handler.dispatch(a.intent, cx);
   };
-  return { log, eng, call, credits, ctx, handler };
+  return { log, eng, call, credits, ctx, handler, bud, serve };
 }
 const beginP = (name, size = 5) => ({ transfer: T(), name, size, sha256: H('abcde') });
 const errOf = (r) => r.error && r.error.message;
@@ -250,6 +258,8 @@ test('files.begin: bad params, no engine, engine errors map to protocol errors',
   assert.strictEqual(errOf(await serveSetup({ engine: null }).call('begin', base)), 'unsupported');
   const q = serveSetup();
   q.eng.beginReply = { error: 'file_too_large' };
+  assert.strictEqual(errOf(await q.call('begin', beginP('model-request'))), 'file_too_large');   // plainly, not 'quota'
+  q.eng.beginReply = { error: 'quota' };
   assert.strictEqual(errOf(await q.call('begin', beginP('model-request'))), 'quota');
   q.eng.beginReply = { error: 'conflict' };
   assert.strictEqual(errOf(await q.call('begin', beginP('model-request'))), 'conflict');
@@ -287,4 +297,103 @@ test('inbound chunk goes to the engine and its credit is returned; inbound credi
   assert.deepStrictEqual(s.eng.sender.credits, [c]);
   const off = serveSetup({ engine: null });
   assert.strictEqual(off.handler.onChunk(body, off.ctx), undefined);
+});
+
+// ---- review round: allowance bound to the transfer, limits, persisted purpose, budget, first grant ----------------------
+test('model-result allowance: not asked when the receiver refuses (busy); asked once per transfer id; freed when the transfer fails or aborts', async () => {
+  const asked = [], freed = [];
+  const s = serveSetup({ accept: (n, z, t) => { asked.push(t); return true; }, release: (t) => freed.push(t) });
+  const p1 = beginP('model-result');
+  s.eng.beginReply = { error: 'busy' };
+  assert.strictEqual(errOf(await s.call('begin', p1)), 'busy');
+  assert.deepStrictEqual(asked, []);                                  // a busy receiver consumed nothing
+  s.eng.beginReply = null;
+  assert.ok((await s.call('begin', p1)).result);
+  assert.deepStrictEqual(asked, [p1.transfer]);
+  assert.ok((await s.call('begin', p1)).result);                      // retry of the same id: recognised, not asked again
+  assert.deepStrictEqual(asked, [p1.transfer]);
+  assert.strictEqual(s.bud.reserved.length, 1);                       // and not booked twice
+  // an abort frees the slot (and the budget), so a new transfer id is asked
+  assert.deepStrictEqual((await s.call('abort', { transfer: p1.transfer })).result, { aborted: true });
+  assert.deepStrictEqual(freed, [p1.transfer]);
+  assert.deepStrictEqual(s.bud.released, ['h1']);
+  const p2 = beginP('model-result');
+  assert.ok((await s.call('begin', p2)).result);
+  assert.deepStrictEqual(asked, [p1.transfer, p2.transfer]);
+  // an engine credit with an error (bad chunk: the engine dropped the partial) frees it too
+  s.eng.receiver.chunk = () => ({ credit: { transfer: p2.transfer, next: 0, limit: 0, error: 'integrity' } });
+  await s.handler.onChunk({ transfer: p2.transfer, index: 0, sha256: H('x'), data: b64(5) }, s.ctx);
+  assert.deepStrictEqual(freed, [p1.transfer, p2.transfer]);
+  // a refusal by the caller side: the transfer is aborted at the receiver and the budget given back
+  const no = serveSetup({ accept: () => false });
+  const p3 = beginP('model-result');
+  assert.strictEqual(errOf(await no.call('begin', p3)), 'denied');
+  assert.deepStrictEqual(no.log.filter((l) => l[0] === 'abort').map((l) => l[1].transfer), [p3.transfer]);
+  assert.deepStrictEqual(no.bud.released, ['h1']);
+  // a finished transfer keeps its allowance consumed and books its bytes
+  const ok = serveSetup({ accept: () => true, release: (t) => freed.push('late' + t) });
+  const p4 = beginP('model-result');
+  await ok.call('begin', p4);
+  await ok.call('end', { transfer: p4.transfer, sha256: p4.sha256 });
+  assert.deepStrictEqual(ok.bud.settled, [['h1', { bytes: 5 }]]);
+  assert.ok(!freed.some((x) => String(x).startsWith('late')));
+});
+
+test('file limits: model names 8,000,000 bytes; other names the share fileMb (default 25 MB); file_too_large is plain', async () => {
+  const s = serveSetup();
+  assert.strictEqual(errOf(await s.call('begin', beginP('model-request', 8000001))), 'file_too_large');
+  assert.strictEqual(s.log.length, 0);                                // refused before the engine saw it
+  assert.ok((await s.call('begin', beginP('model-request', 8000000))).result);
+  const f = Object.assign({}, s.ctx, { caps: ['files1'] });
+  assert.strictEqual(errOf(await s.call('begin', beginP('a.bin', 25000001), f)), 'file_too_large');
+  assert.ok((await s.call('begin', beginP('a.bin', 25000000), f)).result);
+  const small = serveSetup({ limits: { fileMb: 2 } });
+  assert.strictEqual(errOf(await small.call('begin', beginP('a.bin', 2000001), f)), 'file_too_large');
+  assert.ok((await small.call('begin', beginP('a.bin', 2000000), f)).result);
+  const big = serveSetup({ limits: { fileMb: 100 } });
+  assert.ok((await big.call('begin', beginP('a.bin', 60000000), f)).result);
+  assert.strictEqual(errOf(await big.call('begin', beginP('model-request', 8000001))), 'file_too_large');   // model names stay at 8,000,000
+});
+
+test('resume / end / abort under models1: the purpose comes from the engine row (nameOf), not from memory', async () => {
+  const s = serveSetup();
+  const known = T(), other = T();
+  s.eng.receiver.nameOf = (t) => (t === known ? 'model-result' : t === other ? 'notes.txt' : null);
+  assert.ok((await s.call('resume', { transfer: known, sha256: H('abcde') })).result);   // never begun in this process
+  assert.ok((await s.call('abort', { transfer: known })).result);
+  assert.strictEqual(errOf(await s.call('end', { transfer: other, sha256: H('abcde') })), 'unsupported');
+  assert.strictEqual(errOf(await s.call('resume', { transfer: T(), sha256: H('abcde') })), 'unsupported');
+});
+
+test('budget at begin: reserve with the size under agent _files; a refusal is quota and leaves no transfer; settled at end, released at abort', async () => {
+  const s = serveSetup();
+  const p = beginP('model-request', 1234);
+  assert.ok((await s.call('begin', p)).result);
+  assert.deepStrictEqual(s.bud.reserved.map((r) => [r.linkId, r.agent, r.estBytes]), [['L1', '_files', 1234]]);
+  await s.call('end', { transfer: p.transfer, sha256: p.sha256 });
+  assert.deepStrictEqual(s.bud.settled, [['h1', { bytes: 5 }]]);
+  const f = Object.assign({}, s.ctx, { caps: ['files1'] });
+  const q = beginP('doc.pdf', 99);
+  assert.ok((await s.call('begin', q, f)).result);
+  assert.strictEqual(s.bud.reserved[1].estBytes, 99);
+  await s.call('abort', { transfer: q.transfer }, f);
+  assert.deepStrictEqual(s.bud.released, ['h2']);
+  const refused = serveSetup({ budget: fakeBudget('bytes-per-day') });
+  assert.strictEqual(errOf(await refused.call('begin', beginP('model-request'))), 'quota');
+  assert.deepStrictEqual(refused.log.filter((l) => l[0] === 'abort').length, 1);   // the receiver's row is aborted again
+});
+
+test('a correct peer: the first grant after begin is {next:0, limit:min(4,chunks)}', async () => {
+  const log = [];
+  const eng = fakeEngine(log);
+  const chunks = (z) => Math.ceil(z / 8192);
+  eng.receiver.begin = (p) => { eng.size = p.size; return { transfer: p.transfer, chunkBytes: 8192, next: 0 }; };
+  eng.receiver.grant = (t) => ({ transfer: t, next: 0, limit: Math.min(4, chunks(eng.size)) });
+  for (const [size, limit] of [[5, 1], [20000, 3], [100000, 4]]) {
+    const s = serveSetup({ engine: eng });
+    const p = beginP('model-request', size);
+    assert.ok((await s.call('begin', p)).result);
+    await sleep(10);
+    assert.deepStrictEqual(s.credits, [{ transfer: p.transfer, next: 0, limit }]);
+  }
 });
