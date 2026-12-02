@@ -747,6 +747,60 @@ test('local: with no manual link "Use a code instead" is still there: it cancels
   assert.equal(w.tabs[1].location.href, LINK);
 });
 
+test('reopen line (1): local attempt with an opened tab shows "Didn\'t open?" plus a reopen anchor with the attempt link', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /It finishes here by itself\./.test(bodyText())));
+  assert.equal(w.tab.location.href, LOCAL.link, 'the tab was pointed');
+  assert.match(bodyText(), /Didn't open\? /);
+  const a = byLabel("Open Claude's sign-in page");
+  assert.ok(a, 'the reopen anchor');
+  assert.equal(a.tagName, 'A');
+  assert.equal(a.getAttribute('href'), LOCAL.link);
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(byLabel('Open the sign-in page'), undefined, 'no fallback anchor: no duplicate');
+  assert.equal(inputs().length, 0, 'no code box');
+});
+
+test('reopen line (2): remote attempt with an opened tab shows the reopen line and still exactly one code input', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tab.location.href, LINK, 'the tab was pointed');
+  assert.match(bodyText(), /Didn't open\? /);
+  const a = byLabel("Open Claude's sign-in page");
+  assert.ok(a, 'the reopen anchor');
+  assert.equal(a.getAttribute('href'), LINK);
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(byLabel('Open the sign-in page'), undefined, 'no fallback anchor: no duplicate');
+  assert.equal(inputs().length, 1, 'exactly one code input');
+});
+
+test('reopen line (3): window.open returns null -> no "Didn\'t open?" line, only the existing fallback anchor', async () => {
+  fakeWindow(null);
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Open the sign-in page')));
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), LINK);
+  assert.doesNotMatch(bodyText(), /Didn't open\? /);
+  assert.equal(byLabel("Open Claude's sign-in page"), undefined, 'no reopen anchor');
+  assert.equal(inputs().length, 1);
+});
+
+test('reopen line (4): an attempt whose link fails okLink shows no reopen anchor', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: { ...REMOTE, link: 'https://claude.com/other' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /link didn't look right/.test(bodyText())));
+  assert.doesNotMatch(bodyText(), /Didn't open\? /);
+  assert.equal(byLabel("Open Claude's sign-in page"), undefined, 'no reopen anchor');
+  assert.equal(all().filter((n) => n.getAttribute('href')).length, 0, 'no anchor at all');
+});
+
 test('local: the code request waits for the cancel to answer 200 before it starts', async () => {
   fakeWindow();
   const noManual = { ...LOCAL }; delete noManual.manualLink;
