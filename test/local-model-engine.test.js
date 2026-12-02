@@ -515,8 +515,10 @@ test('in-flight local requests: counted from the send until the answer is over; 
   for await (const _ of gw.parseSSEStream(b.res, {})) break;   // abandoned
   assert.equal(b.ended(), 1);
   const src = fs.readFileSync(path.join(inst.lib, 'gateway-client.js'), 'utf8');
-  assert.match(src, /provider === 'local' \? localInflight\.begin\(\)/, 'counted for the local provider');
-  assert.equal((src.match(/provider === 'local' \? localInflight\.begin\(\)/g) || []).length, 2, 'the plain call and the stream');
+  // counted per local engine (local, ninfer, ollama, lmstudio) since model sharing; count() with no provider is still the 'local' count
+  assert.match(src, /LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/, 'counted for the local engines');
+  assert.equal((src.match(/LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/g) || []).length, 2, 'the plain call and the stream');
+  assert.ok(/LOCAL_INFLIGHT_PROVIDERS = new Set\(\[[^\]]*'local'/.test(src), "the 'local' provider is among them");
 });
 
 test('the build command: the button\'s command is built from the same build part the update uses; the llama.cpp argument builder is one function', () => {
