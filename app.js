@@ -254,7 +254,14 @@
       if (!yes || !chats[chatId]) return;   // Keep working, Escape, or the chat closed meanwhile
       const ans = await stopAgentTurn(agent, target);
       if (!chats[chatId]) return;
-      if (ans.stopped !== true) { hubToast(ans.message || 'Could not stop that task.'); return; }   // the busy state stays as it is
+      if (ans.stopped !== true) {
+        // The reply ended before the answer arrived: the page no longer shows the agent running (its end is already painted), so
+        // nothing is said — never an error claim. While the agent is still shown running, the hub's plain line (when it has one) is shown.
+        const run = busyRun[agent];
+        if (!run || (run.busy === false)) return;
+        hubToast(ans.message || 'Could not stop that task.');
+        return;
+      }   // the busy state stays as it is
       if (stopAnswerOwnsRun(agent, ans)) cancelLocal(chatId);   // a later turn's state is never cleared by this answer
     }
     // In-page question (no window.confirm): "Keep working" first (focused, Escape), then a red "Stop". Resolves true for Stop.
@@ -15536,7 +15543,8 @@
         try { d = r && r.ok ? await r.json() : null; } catch { d = null; }
         if (stopFetched[agentName] === tg.turnId) delete stopFetched[agentName];   // spent either way: the next press reads a fresh one
         if (d && d.stopped === true) return { stopped: true, turnId: typeof d.turnId === 'string' ? d.turnId : null };
-        return { stopped: false, ...(d && typeof d.message === 'string' && d.message ? { message: d.message } : { failed: true }) };
+        return { stopped: false, ...(d && typeof d.reason === 'string' && d.reason ? { reason: d.reason } : {}),
+          ...(d && typeof d.message === 'string' && d.message ? { message: d.message } : { failed: true }) };
       } catch { return { stopped: false, failed: true }; }
     }
     // After a Stop answer: this page's busy state for the agent changes only when the hub stopped the turn it is still showing as running.
@@ -15544,7 +15552,6 @@
       const run = busyRun[agentName];
       return !!(ans && ans.stopped === true && ans.turnId && run && run.turnId === ans.turnId);
     }
-
     // The person's own reply: the stream stays attached ('Stopping…') until the hub says stopped:true for the very turn this stream
     // belongs to; any other answer leaves the stream and the working state as they were and says why in a plain line.
     async function cancelRequest(chatId) {
@@ -15624,7 +15631,9 @@
     }
     
     // A group's Stop: each agent's stream is cut only when the hub answers stopped:true for that agent's captured turn and the stream is still
-    // the same; the group is drawn idle only when every stream was stopped (a failed or refused stop leaves the rest attached, with a plain line).
+    // the same; a reply that ended just before its answer arrived (its stream is already gone, or the hub says it had already finished) counts as
+    // finished, not a failure; the group is drawn idle when every stream was stopped or had already finished (a failed or refused stop leaves
+    // the rest attached, with a plain line).
     async function cancelGroupRequest(chatId) {
       const chat = chats[chatId];
       if (!chat || chat.stopPending) return;
@@ -15638,13 +15647,21 @@
       const now = chats[chatId];
       if (!now) return;
       now.stopPending = false;
+      // A reply that had already finished: the hub says it (reason 'ended', or the same words every page shows as a plain line), and
+      // it is never 'other-turn' (a different turn of the agent runs now: a real refusal when this page's stream is still attached).
+      const finished = (ans) => !!(ans && ans.stopped !== true
+        && (ans.reason === 'ended' || (ans.reason !== 'other-turn' && typeof ans.message === 'string' && ans.message === 'That reply had already finished.')));
       let failed = null;
       agents.forEach((a, i) => {
         const ans = answers[i];
-        if (ans.stopped === true && targets[a].turnId && ans.turnId === targets[a].turnId && now.controllers && now.controllers[a] === ctls[a]) {
+        const stillHere = !!(now.controllers && now.controllers[a] === ctls[a]);
+        if (ans.stopped === true && targets[a].turnId && ans.turnId === targets[a].turnId && stillHere) {
           try { ctls[a].abort(); } catch {}
           delete now.controllers[a];
-        } else if (!failed) failed = ans;
+        } else if (stillHere && !finished(ans)) {
+          if (!failed) failed = ans;
+        }   // its stream is no longer this page's (the reply ended before the answer and its controller was removed, or was replaced) or
+        // the hub says it had already finished: nothing to cut and no error — the group may still be drawn idle
       });
       if (!failed) { finish(); return; }
       hubToast(failed.message || 'Could not stop that reply. Try again.');
@@ -20938,7 +20955,16 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (voiceIsStopCommand(t)) {
           if (bgWords.length || (!awaitingReply && bgBusy())) { bgDrop(); bgUnsay(); cancelSpeaking(); settle(); return; }   // waiting for the background work, or only a hub-started turn runs: the kept words are dropped, nothing more is said and the work itself is not stopped
           cancelSpeaking(); cutSkip = true; awaitingReply = false; stopThinking(); clearStill();
-          quiet(() => d.stop()); enqueue('Stopped.', 'stop'); settle();
+          let stopRes = null; try { stopRes = d.stop(); } catch { stopRes = Promise.reject(new Error('stop threw')); }   // a throwing stop is a failure, never a claim of 'Stopped.'   // the page's stop helper: a promise of the hub's answer ({ stopped: true, turnId } or { stopped: false, message? }) or nothing on an older page
+          if (stopRes && typeof stopRes.then === 'function') {
+            enqueue('Stopping…', 'stop');   // said at once; the answer decides what follows (an awaited answer never holds the call: d.stop() resolves, never rejects)
+            let ans = null; try { ans = await stopRes; } catch { ans = null; }   // a rejecting stop (it never should): the failure is said, never a claim of 'Stopped.'
+            if (ended) return;
+            if (ans && ans.stopped === true) { enqueue('Stopped.', 'stop'); settle(); return; }   // the same as before: the reply-skip flags are already set, settle() as today
+            if (ans && ans.stopped === false && ((typeof ans.message === 'string' && /already (finished|ended|done)/.test(ans.message)) || ans.reason === 'ended')) { enqueue('That reply had already finished.', 'stop'); settle(); return; }   // the reply had already ended: do not claim it was stopped
+            enqueue('Could not stop that reply.', 'stop'); settle(); return;   // any other answer or failure: never say 'Stopped.'
+          }
+          enqueue('Stopped.', 'stop'); settle();   // an older page's stop says nothing back: keep today's behaviour
           return;
         }
         if (pendingAnnounce && ann != null && pendingAnnounce.id === ann) {   // only the announcement pending when the speech began

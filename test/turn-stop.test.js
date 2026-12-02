@@ -387,6 +387,53 @@ test('phone: a late answer never clears the busy state of the next turn', async 
   assert.deepStrictEqual(w.paints, []);
 });
 
+test('phone: the person\'s own reply ends before its stop answer arrives: the hub\'s line is kept, but no error claim (the stream is gone, nothing is aborted)', async () => {
+  const w = phoneWorld({ own: 'stream', api: (url, opts) => {
+    // the reply ends while the stop is in flight: the stream is torn down (streams.delete in sendMessage's finally, mobile.js ~16042)
+    w.streams.delete('forge');
+    return okBody(ENDED);
+  } });
+  await vm.runInContext('stopOwnTurn("forge")', w.ctx);
+  assert.deepStrictEqual(w.aborts, [], 'nothing is aborted: the stream is already gone');
+  assert.strictEqual(w.streams.get('forge'), undefined);
+  assert.deepStrictEqual(w.toasts, ['That reply had already finished.'], 'the hub\'s plain line, never an error claim');
+  // a real failure is still an error claim while the stream is still attached
+  const f = phoneWorld({ own: 'stream', api: () => { throw new Error('offline'); } });
+  await vm.runInContext('stopOwnTurn("forge")', f.ctx);
+  assert.deepStrictEqual(f.aborts, []);
+  assert.deepStrictEqual(f.toasts, ['forge could not be stopped'], 'a network failure while attached is still an error');
+  // the reply ended AND the answer is lost: the stream is gone, nothing to stop and nothing wrong to report
+  const g = phoneWorld({ own: 'stream', api: () => { g.streams.delete('forge'); throw new Error('offline'); } });
+  await vm.runInContext('stopOwnTurn("forge")', g.ctx);
+  assert.deepStrictEqual(g.toasts, [], 'a stream that ended before the (failed) answer is not an error');
+});
+
+test('phone: a hub turn that ends before its stop answer arrives (stopped:false, reason ended): no error claim while the page no longer shows it running; the hub\'s plain line while it still does', async () => {
+  const gone = phoneWorld({ api: () => { gone.ctx.isBusy = () => false; return okBody(ENDED); } });   // the turn ends (and its end is painted) while the stop is in flight
+  const p = gone.press(); await tick(); gone.answer(true); await p;
+  assert.deepStrictEqual(gone.toasts, [], 'no toast: the reply had finished on its own');
+  assert.deepStrictEqual(gone.lives, []);
+  const still = phoneWorld({ api: okBody(ENDED) });   // the page still shows it running
+  const q = still.press(); await tick(); still.answer(true); await q;
+  assert.deepStrictEqual(still.toasts, ['That reply had already finished.'], 'the same plain words, not "could not be stopped"');
+  const net = phoneWorld({ api: () => { throw new Error('offline'); } });   // a real failure while still shown running
+  const r = net.press(); await tick(); net.answer(true); await r;
+  assert.deepStrictEqual(net.toasts, ['forge could not be stopped'], 'a network failure is still an error');
+});
+
+test('Simple (computer): a hub turn that ends before its stop answer arrives is not an error; while it is still shown running the hub\'s plain line is shown; a network failure is still an error', async () => {
+  const gone = desktopWorld({ stopReply: okBody(ENDED), chat: { controller: null } });   // a hub turn: no stream of this page
+  const p = gone.press(); await tick(); gone.answer(true); delete gone.busyRun.helper; await p;
+  assert.deepStrictEqual(gone.toasts, [], 'no toast: the reply had finished on its own');
+  assert.deepStrictEqual(gone.calls, []);
+  const still = desktopWorld({ stopReply: okBody(ENDED), chat: { controller: null } });
+  const q = still.press(); await tick(); still.answer(true); await q;
+  assert.deepStrictEqual(still.toasts, ['That reply had already finished.']);
+  const net = desktopWorld({ stopReply: () => { throw new Error('offline'); }, chat: { controller: null } });
+  const r = net.press(); await tick(); net.answer(true); await r;
+  assert.deepStrictEqual(net.toasts, ['Could not stop that task.'], 'a network failure while shown running is still an error');
+});
+
 test('Simple\'s busy card and the header Stop go through the same helpers on both pages (one place sends /api/chat/stop each)', () => {
   assert.strictEqual((app.match(/fetch\('\/api\/chat\/stop'/g) || []).length, 1, 'one place sends it on the computer');
   assert.strictEqual((mob.match(/api\('\/api\/chat\/stop'/g) || []).length, 1, 'one place sends it on the phone');
@@ -476,6 +523,80 @@ test('computer: group Stop sets chat.cancelled synchronously, so the group loop 
   assert.strictEqual(vm.runInContext('chats.g1.cancelled', ctx), true, 'chat.cancelled is still true when the group loop runs its next-step check');
   assert.deepStrictEqual(aborts, [], 'A\'s stream is not aborted');
   assert.deepStrictEqual(toasts, [], 'nothing reported while the answer is pending');
+});
+
+// ── a group Stop whose reply had already finished: the hub's 'ended' answer (or a stream that ended before the answer) is
+// finished, not a failure; the group is drawn idle when every agent was stopped or had already finished ──
+function groupWorld({ answers = {}, preAnswer } = {}) {
+  const toasts = []; const calls = []; const aborts = [];
+  const ctl = (a) => ({ abort() { aborts.push(a); } });
+  const chats = { g1: { id: 'g1', status: 'thinking', controllers: { alpha: ctl('alpha'), beta: ctl('beta') } } };
+  const hubOf = (a) => answers[a] !== undefined ? answers[a] : okBody({ ok: true, stopped: true, turnId: `T-${a}` });
+  // the page's stop helper (app.js stopAgentTurn) reads the hub's body and answers in its own shape: { stopped: true, turnId }
+  // or { stopped: false, reason?, message? / failed } — `preAnswer` runs just before each answer lands, so a test can end A's
+  // stream (getAgentResponse deletes its controller, app.js ~17693) while A's answer is still on its way
+  const ctx = vm.createContext({ chats, AbortSignal,
+    document: { getElementById: () => null },
+    hubToast: (t) => toasts.push(t), setStatus: (id, st) => { calls.push(['status', id, st]); },
+    updateThinkingPanel() {}, cleanupWorkerTabs() {}, setAgentStatus() {},
+    stopTargetFor: (a) => ({ agent: a, turnId: `T-${a}` }),
+    stopAgentTurn: async (a) => {
+      if (preAnswer) preAnswer(a);
+      let r; try { r = await (typeof hubOf(a) === 'function' ? hubOf(a)() : hubOf(a)); } catch { return { stopped: false, failed: true }; }
+      let d = null; try { d = r && r.ok ? await r.json() : null; } catch {}
+      if (d && d.stopped === true) return { stopped: true, turnId: typeof d.turnId === 'string' ? d.turnId : null };
+      return { stopped: false, ...(d && typeof d.reason === 'string' && d.reason ? { reason: d.reason } : {}),
+        ...(d && typeof d.message === 'string' && d.message ? { message: d.message } : { failed: true }) };
+    } });
+  vm.runInContext([fn(app, 'cancelGroupRequest')].join('\n'), ctx);
+  return { ctx, chats, toasts, calls, aborts, run: () => vm.runInContext('cancelGroupRequest("g1")', ctx) };
+}
+
+test('computer: a group Stop whose agent had a stream that ended before its stopped:true answer arrives: no error toast, nothing aborted, and the group is drawn idle when every agent was stopped or already finished', async () => {
+  // A's stream ends (getAgentResponse deletes its controller, app.js ~17693) while A's stopped:true answer is still on its way
+  const w = groupWorld({ preAnswer: (a) => { if (a === 'alpha') delete w.chats.g1.controllers.alpha; } });
+  await w.run();
+  assert.deepStrictEqual(w.toasts, [], 'a reply that ended before its answer is not an error');
+  assert.deepStrictEqual(w.aborts, ['beta'], 'only B is cut (its own stopped:true); A has no stream left to cut');
+  assert.deepStrictEqual(Object.keys(w.chats.g1.controllers), [], 'both controllers are gone after the group is drawn idle');
+  assert.deepStrictEqual(w.calls, [['status', 'g1', 'idle']], 'every agent was stopped or had already finished: the group is drawn idle as for a full stop');
+  assert.strictEqual(w.chats.g1.cancelled, true);
+});
+
+test('computer: a group Stop answered stopped:false with reason \'ended\' (or the same words) is finished, not failed: no error toast, the group is drawn idle when every agent was stopped or already finished', async () => {
+  const END_ANSWERS = [
+    ['reason ended', okBody({ ok: true, stopped: false, reason: 'ended', message: 'That reply had already finished.' })],
+    ['the words, no reason', okBody({ ok: true, stopped: false, message: 'That reply had already finished.' })],
+  ];
+  for (const [name, reply] of END_ANSWERS) {
+    const w = groupWorld({ answers: { alpha: reply } });   // beta stops for real
+    await w.run();
+    assert.deepStrictEqual(w.toasts, [], `${name}: counted as finished`);
+    assert.deepStrictEqual(w.aborts, ['beta'], 'B was stopped for real; A\'s controller was not cut by the \'ended\' answer');
+    assert.deepStrictEqual(w.calls, [['status', 'g1', 'idle']], 'every agent was stopped or had already finished');
+    assert.strictEqual(w.chats.g1.cancelled, true);
+  }
+  // a mixed group: A finished, B really refused (a different turn of B runs now) -> the one real failure is still toasted
+  const mix = groupWorld({ answers: {
+    alpha: okBody({ ok: true, stopped: false, reason: 'ended', message: 'That reply had already finished.' }),
+    beta: okBody({ ok: true, stopped: false, reason: 'other-turn', message: 'That reply had already finished.' }) } });
+  await mix.run();
+  assert.deepStrictEqual(mix.toasts, ['That reply had already finished.'], 'the real refusal (a different turn of B runs now) is still reported');
+  assert.deepStrictEqual(mix.aborts, [], 'nothing cut');
+  assert.deepStrictEqual(mix.calls, [], 'not drawn idle while B\'s stop is refused');
+});
+
+test('computer: a group Stop with a real failure for an agent whose stream is still attached still toasts \'Could not stop that reply. Try again.\' and leaves the group not idle', async () => {
+  const fail = groupWorld({ answers: { alpha: { ok: false, status: 502, json: async () => ({}) } } });
+  await fail.run();
+  assert.deepStrictEqual(fail.toasts, ['Could not stop that reply. Try again.'], 'a real failure (non-200) is still an error');
+  assert.deepStrictEqual(fail.aborts, ['beta'], 'B was stopped; A stays attached');
+  assert.ok(fail.chats.g1.controllers.alpha, 'A\'s stream is still attached');
+  assert.deepStrictEqual(fail.calls, [], 'not drawn idle');
+  const net = groupWorld({ answers: { alpha: () => { throw new Error('offline'); } } });
+  await net.run();
+  assert.deepStrictEqual(net.toasts, ['Could not stop that reply. Try again.'], 'a network failure is still an error');
+  assert.deepStrictEqual(net.aborts, ['beta']);
 });
 
 test('computer: no caller of the stop helpers aborts or draws idle/paused without the stopped:true answer (source pins)', () => {
