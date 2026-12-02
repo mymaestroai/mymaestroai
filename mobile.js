@@ -17758,7 +17758,7 @@ function connectEvents() {
       strip = true;
       document.getElementById('net-share-strip')?.remove();
       box = document.createElement('div'); box.id = 'net-share-strip'; box.setAttribute('role', 'status');
-      box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:12px;z-index:100000;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:var(--bg-elevated,#222);color:var(--text,#fff);border:1px solid var(--border,#555);box-shadow:0 4px 18px rgba(0,0,0,.35)';
+      box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:12px;z-index:100000;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:var(--bg-card);color:var(--text);border:1px solid var(--border);box-shadow:0 4px 18px var(--shadow-color)';
       document.body.appendChild(box);
     }
     box.textContent = '';

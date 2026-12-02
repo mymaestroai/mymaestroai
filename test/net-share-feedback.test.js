@@ -136,7 +136,7 @@ async function rosterWorld(extra = {}) {
     publishEvent: (t, d) => events.push({ t, d }), pushNotice: (x) => pushes.push(x), ...extra,
   });
   await n.start();
-  return { n, dir, messenger, events, pushes, links, onShare: () => onShare, roster: (agents, linkId = 'lk-peer0001') => messenger.emit('remote-roster', { linkId, agents, at: 1 }) };
+  return { n, dir, messenger, events, pushes, links, onShare: () => onShare, roster: (agents, linkId = 'lk-peer0001', cleared) => messenger.emit('remote-roster', { linkId, agents, at: 1, ...(cleared === undefined ? {} : { cleared }) }) };
 }
 const A = (...slugs) => slugs.map((slug) => ({ slug, state: 'idle' }));
 
@@ -157,8 +157,8 @@ test('roster diff: the first roster announces added; the same again says nothing
   assert.strictEqual(w.pushes[0].url, '/links#lk-peer0001');
   w.roster(A('helper', 'scout'));
   assert.strictEqual(ev().length, 1, 'the same roster again announces nothing');
-  w.roster([]);
-  assert.strictEqual(ev().length, 1, 'an empty roster announces nothing');
+  w.roster([], 'lk-peer0001', true);
+  assert.strictEqual(ev().length, 1, 'a cleared roster (closed connection) announces nothing');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(w.dir, 'net', 'roster-seen.json'), 'utf8')), { 'lk-peer0001': ['helper', 'scout'] }, 'and keeps the stored list');
   w.roster(A('helper'));
   assert.deepStrictEqual(ev()[1], { kind: 'peer_shared', linkId: 'lk-peer0001', peerName: 'Anna Maestro', added: [], removed: ['scout'] });
@@ -218,4 +218,57 @@ test('GET link: theirs is the messenger roster, cleaned; [] when unknown', () =>
   const net = { messenger: () => ({ remoteRoster: () => [{ slug: 'ab', state: 'busy' }, { slug: 'x\u0002y', state: 'idle' }] }) };
   assert.deepStrictEqual(call(net).d.theirs, [{ name: 'ab', state: 'busy' }, { name: 'xy', state: 'idle' }]);
   assert.deepStrictEqual(call({ messenger: () => { throw new Error('x'); } }).d.theirs, []);
+});
+
+test('roster: an empty roster from a connected peer is authoritative; a cleared one is not', async () => {
+  const w = await rosterWorld();
+  const ev = () => w.events.filter((e) => e.d.kind === 'peer_shared').map((e) => e.d);
+  const seen = () => JSON.parse(fs.readFileSync(path.join(w.dir, 'net', 'roster-seen.json'), 'utf8'))['lk-peer0001'];
+  w.roster(A('helper'));
+  assert.deepStrictEqual(ev().map((d) => d.added), [['helper']]);
+  w.roster([], 'lk-peer0001', true);
+  assert.strictEqual(ev().length, 1); assert.deepStrictEqual(seen(), ['helper']);
+  w.roster(A('helper'));
+  assert.strictEqual(ev().length, 1);
+  w.roster([], 'lk-peer0001', false);
+  assert.strictEqual(ev().length, 2);
+  assert.deepStrictEqual([ev()[1].added, ev()[1].removed], [[], ['helper']]);
+  assert.match(w.pushes[w.pushes.length - 1].body, /stopped sharing helper/);
+  assert.deepStrictEqual(seen(), []);
+  w.roster(A('helper'));
+  assert.deepStrictEqual(ev()[2].added, ['helper']);
+  await w.n.stop();
+});
+
+test('status: clear() reports cleared:true, apply() cleared:false', () => {
+  const statusMod = require('../lib/net/msg/status.js');
+  const got = [];
+  const r = statusMod.createRosterReceiver({ onChange: (l, meta) => got.push(meta) });
+  assert.strictEqual(r.apply({ full: true, agents: [{ slug: 'a', state: 'idle' }] }), true);
+  r.clear();
+  assert.deepStrictEqual(got, [{ cleared: false }, { cleared: true }]);
+});
+
+test('undo offered only when the server would do it: a replace of A by B has no undoId; an add to [] has one', async () => {
+  fresh({ agents: [{ agent: 'helper' }] });
+  const t1 = toolAndCtx();
+  // the store ends with B in place of A (as a share that replaced A would leave it): putting A back would give A, which is not narrower
+  const real = shares.setShare;
+  shares.setShare = (id, sh) => real(id, { ...sh, agents: [{ agent: 'scout' }] });
+  try { await t1.tool.run({ action: 'propose', link: LINK.id, agent: 'scout' }, t1.ctx); } finally { shares.setShare = real; }
+  assert.deepStrictEqual(shares.sharesOf(LINK.id, { anyState: true }).agents.map((a) => a.agent), ['scout']);
+  assert.strictEqual(t1.done.length, 1);
+  assert.strictEqual(t1.done[0].undoId, null);
+  fresh();
+  const t2 = toolAndCtx();
+  await t2.tool.run({ action: 'propose', link: LINK.id, agent: 'scout' }, t2.ctx);
+  assert.ok(t2.done[0].undoId);
+});
+
+test('runNetShare takes the request id from runAskUser (onRequestId), not from ask_user events', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  const a = src.indexOf('async function runNetShare'); const body = src.slice(a, src.indexOf('\nasync function ', a + 10));
+  assert.match(body, /onRequestId/);
+  assert.ok(!/onPublish|'ask_user'/.test(body));
+  assert.match(src, /onTimeout = null, onRequestId = null \} = \{\}\) \{/);
 });
