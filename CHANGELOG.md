@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **First-run setup starts with the Claude card and suggests the newest Opus.** On "Connect your first AI", the Claude subscription card always comes first and is the one already open; the ChatGPT card stays closed until you choose it. After you sign in with Claude, "Meet Maestro" suggests the newest Opus your subscription offers, shown by its plain name (for example Opus 5.5), and you can still pick another model.
+- **The setup and sign-in pages show the My Maestro AI logo.** The brain emoji at the top of these pages is replaced by the real logo.
 - **Claude agents can keep working on your API key while the plan is used up.** From the plan card, Use an API key instead asks once, with your password, then Claude agents answer on your saved Anthropic key until the plan resets, each reply saying it is billed to the key; Stop using the API key turns it off. Agents that run commands on this computer themselves stay on the plan, so the key never reaches their commands.
 - **Worker history opens on every agent's workers again.** Each time you open Worker history, an admin sees the workers of all agents; picking one agent holds only while the panel is open, and a line above the list says whose workers you are looking at, with Show all to go back. The first chip now reads All kinds, on the desktop and the phone.
 - **When your Claude plan is used up, the notice offers the fix.** A card under the refused reply, in Settings, Subscriptions and behind the phone notice says when the plan resets and offers three buttons: sign in with a different Claude account, use an Anthropic API key instead (billed per use), or wait.

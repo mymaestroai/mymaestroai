@@ -20,6 +20,7 @@ const ALLOWED = [
   /hub-[a-z][a-z-]*/g,            // storage keys, ids, classes, database names (hub-keep-desktop, hub-voice, hub-review-banner ...)
   /\bhub_…/g,                      // the API token prefix a token starts with
   /scripts\/hub-token\.js/g,       // a file name
+  /\/icons\/hub-\d+\.png/g,        // the logo's file name (icons/hub-192.png)
   /startsWith\('\[[^'\n]*'\)/g,    // the start of those markers
   /\[[^\]\n]*the hub[^\]\n]*\]/g,  // markers the server writes into an agent's turn, matched to tell turns apart
   /\['hub',/g,                     // the sender name 'hub' in a list of non-agent senders

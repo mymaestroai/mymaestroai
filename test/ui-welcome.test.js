@@ -71,7 +71,8 @@ test('Welcome: a ChatGPT subscription is a first-class choice, with one command,
   assert.ok(welcome.indexOf('id="o-claude"') < welcome.indexOf('id="o-chatgpt"') && welcome.indexOf('id="o-chatgpt"') < welcome.indexOf('id="o-key"'), 'between Claude and the API keys');
   assert.match(welcome, /api\('POST', '\/api\/welcome\/chatgpt-check', \{\}\)/);
   assert.match(welcome, /chatgptOk = true; say\('chatgpt-msg', [^;]*\); aiReady\(offerModels\('chatgpt', 'ChatGPT \(subscription\)', res\.body\.models, res\.body\.suggested\)\)/, 'the Meet step offers its models, the suggested one first');
-  assert.match(welcome, /\} else if \(p\.chatgpt\) \{\s*\n\s*\$\('o-chatgpt'\)\.classList\.add\('open'\);\s*\n\s*chatgptCheck\(/, 'Codex already here: the card opens and checks; Claude Code keeps priority');
+  assert.match(welcome, /\$\('o-claude'\)\.classList\.add\('open'\);\s*\n\s*if \(p\.claude\) \{/, 'the Claude card always opens first');
+  assert.ok(!welcome.includes("$('o-chatgpt').classList.add('open')"), 'the ChatGPT card never opens by itself');
   assert.match(welcome, /cardOpen\('o-claude'\) && \$\('c-flow'\)\.hidden \? claudeCheck : cardOpen\('o-chatgpt'\) && \$\('g-flow'\)\.hidden \? chatgptCheck : null/, 'coming back from the sign-in checks by itself, on either card');
   const access = require('../lib/access');
   for (const [p, m] of [['/api/welcome/chatgpt-check', 'POST'], ['/api/welcome/chatgpt-status', 'GET']]) assert.strictEqual(access.classifyRoute(p, m).kind, 'admin', p);

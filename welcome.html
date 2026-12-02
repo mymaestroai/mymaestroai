@@ -20,6 +20,7 @@
   .card { width: 100%; max-width: 580px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 26px 26px 22px; align-self: flex-start; }
   .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
   .brand .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .brand img.logo { background: none; object-fit: cover; }
   .brand h1 { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
   .steps { display: flex; gap: 6px; margin: 0 0 22px; font-size: 12px; color: var(--text-dim); }
   .steps span { flex: 1; padding: 6px 8px; border-radius: 6px; background: var(--bg-soft); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -157,7 +158,7 @@
 </head>
 <body>
 <div class="card">
-  <div class="brand"><div class="logo">🧠</div><h1>My Maestro AI</h1></div>
+  <div class="brand"><img class="logo" src="/icons/hub-192.png" alt="My Maestro AI" width="30" height="30"><h1>My Maestro AI</h1></div>
   <div class="steps" id="steps" hidden><span data-s="1">1 · Your account</span><span data-s="2">2 · Your AI</span><span data-s="3">3 · Meet Maestro</span></div>
   <p class="resume" id="resume" hidden>If this page gets closed, open the <b>My Maestro AI</b> shortcut on your Desktop, or go to <b class="origin">your Maestro's address</b> again. Setup carries on where you left off.</p>
   <div id="loading" class="sub"><span class="spin"></span>Loading…</div>
@@ -1002,13 +1003,14 @@
   function startAi() {
     show('s-ai', 2);
     const p = (state && state.providers) || {};
+    // The Claude subscription card comes first and is always the one open; the ChatGPT card stays closed.
+    $('o-claude').classList.add('open');
     if (p.claude) {
       // Claude Code is on this computer: find out right away whether it is signed in (one tiny question) instead of
       // asking the owner to press Check. Signed out, the answer says what to do; coming back re-checks by itself.
-      $('o-claude').classList.add('open');
       claudeCheck('Claude Code is on this computer: checking that it is signed in…', true);
     } else if (p.chatgpt) {
-      $('o-chatgpt').classList.add('open');
+      // ChatGPT's client is on this computer: check it quietly without opening its card.
       chatgptCheck('ChatGPT is on this computer: checking that it is signed in…', true);
     }
     claudeSignIn.resume(); chatgptSignIn.resume();
@@ -1262,6 +1264,11 @@
     $('engines').appendChild(use);
   });
   // <models-select>
+  // A Claude model's plain name: claude-sdk/claude-opus-5-5 is "Opus 5.5", claude-sdk/claude-sonnet-5 is "Sonnet 5"; anything else shows its id.
+  function modelName(id) {
+    const r = /^claude-sdk\/claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?$/.exec(String(id || ''));
+    return r ? r[1][0].toUpperCase() + r[1].slice(1) + ' ' + r[2] + (r[3] ? '.' + r[3] : '') : id;
+  }
   // Every connected provider's models, one group each; Claude (the recommended lead model) keeps the default once connected.
   let manualPick = '';         // the model the person chose in #m-model themselves
   const offered = new Map();   // 'claude' | 'chatgpt' | 'key:<provider>' | 'local' -> { label, models, selected }
@@ -1277,7 +1284,7 @@
       const group = document.createElement('optgroup'); group.label = g.label;
       for (const m of g.models) {
         if (seen.has(m)) continue; seen.add(m);
-        const o = document.createElement('option'); o.value = m; o.textContent = m; if (m === pick) o.selected = true; group.appendChild(o);
+        const o = document.createElement('option'); o.value = m; o.textContent = modelName(m); if (m === pick) o.selected = true; group.appendChild(o);
       }
       if (group.children.length) sel.appendChild(group);
     }
@@ -1285,7 +1292,7 @@
   }
   $('m-model').addEventListener('change', () => { const v = $('m-model').value; manualPick = v; chosenModel = v; });
   function addModelOnTop(model) {
-    const sel = $('m-model'); const o = document.createElement('option'); o.value = model; o.textContent = model; o.selected = true;
+    const sel = $('m-model'); const o = document.createElement('option'); o.value = model; o.textContent = modelName(model); o.selected = true;
     sel.insertBefore(o, sel.firstChild);
   }
   // </models-select>

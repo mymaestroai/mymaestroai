@@ -309,7 +309,7 @@ test('Claude check: offers the models the client lists (default first, no duplic
   let discovered = 0;
   const w = claudeWelcome({ deps: { sdkModels: async () => [{ id: 'opus' }, { id: 'default' }, { id: 'opus' }, { id: 'claude-opus-5-5' }], runDiscovery: () => { discovered++; } } });
   const r = await w.checkClaude({ timeoutMs: 5000 });
-  assert.deepStrictEqual(r, { ok: true, state: 'ready', model: 'claude-sdk/default', suggested: 'claude-sdk/default', models: ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5'] });
+  assert.deepStrictEqual(r, { ok: true, state: 'ready', model: 'claude-sdk/default', suggested: 'claude-sdk/claude-opus-5-5', models: ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5'] });
   assert.strictEqual(discovered, 1);
   const w2 = claudeWelcome({ deps: { sdkModels: async () => [{ id: 'default' }, { id: 'opus' }, { id: 'claude-opus-5-5' }], runDiscovery: () => {} } });
   assert.deepStrictEqual((await w2.checkClaude({ timeoutMs: 5000 })).models, ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5']);
