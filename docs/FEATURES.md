@@ -585,7 +585,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Open a pairing window so I can link my neighbour's Maestro to this one."
-- **Settings:** OPT-1110
+- **Settings:** OPT-1110, OPT-1111
 - **Tools:** ask_linked_agent, list_linked_agents
 - **Added:** 2026-12-02
 

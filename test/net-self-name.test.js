@@ -1,4 +1,5 @@
 'use strict';
+process.env.MMNET_ALLOW_LOOPBACK_INVITE = '1'; // these tests pair over 127.0.0.x (the product refuses loopback invites)
 // lib/net/self-name.js, the selfName function in pairing, confirmedBy on links, and GET/PUT /api/net/self-name.
 // The settings and accounts modules are replaced in the require cache by in-memory fakes: no real data folder is read or written.
 const test = require('node:test');

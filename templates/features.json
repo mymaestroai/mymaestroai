@@ -1203,7 +1203,8 @@
       ],
       "ask": "Ask your Maestro: \"Open a pairing window so I can link my neighbour's Maestro to this one.\"",
       "settings": [
-        "OPT-1110"
+        "OPT-1110",
+        "OPT-1111"
       ],
       "tools": [
         "ask_linked_agent",
