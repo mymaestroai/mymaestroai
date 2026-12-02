@@ -55,7 +55,7 @@ test('success: link extracted, code accepted, checking, verify ok -> done; the c
     assert.match(first.id, /^[A-Za-z0-9_-]{12}$/);
     const s = await until(() => { const x = t.snap(); return x.state === 'link' && x; }, 'link');
     assert.strictEqual(s.id, first.id, 'state() carries the attempt id');
-    assert.strictEqual(s.link, 'https://claude.example/oauth/authorize?code=true&state=standin');
+    assert.strictEqual(s.link, 'https://claude.com/cai/oauth/authorize?code=true&state=standin');
     assert.deepStrictEqual(t.si.submitCode(GOOD), { ok: true });
     await until(() => t.snap().state === 'done', 'done');
     assert.strictEqual(t.si.state().message, S.WORDS.done);
@@ -334,7 +334,7 @@ function fakeEngine(o = {}) {
   const fire = (ms) => { const t = live().find(x => x.ms === ms); if (!t) throw new Error('no timer of ' + ms); t.cleared = true; t.fn(); };
   // The leader exits and its whole group is gone: the job drains and the slot is released.
   const exit = async (i = 0) => { gone.add(-kids[i].pid); kids[i].emit('exit', null, 'SIGTERM'); await flush(); };
-  const toLink = async () => { const r = await si.start(); await flush(); kids[kids.length - 1].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n'); return r; };
+  const toLink = async () => { const r = await si.start(); await flush(); kids[kids.length - 1].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n'); return r; };
   return { si, kills, kids, spawned, timers, live, fire, toLink, exit, gone };
 }
 
@@ -434,7 +434,7 @@ test('after the install the client is found again and the sign-in goes on from i
   assert.strictEqual(e.si.state().state, 'installing');
   done(); await flush();
   assert.strictEqual(e.kids.length, 1);
-  e.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  e.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   assert.strictEqual(e.si.state().state, 'link');
   e.si.cancel();
 });
@@ -849,4 +849,27 @@ test('timeout releases the sole waiter even while the old group is still alive',
   await flush();
   assert.strictEqual(e.kids.length, 2);
   e.si.cancel(result.id);
+});
+
+// ── only Claude's own sign-in page is ever published ──
+test('isClaudeSignInLink: both real authorize shapes (with query strings) pass; look-alikes, other paths, user:pass, a port, http and javascript: do not', () => {
+  const ok = S.isClaudeSignInLink;
+  assert.strictEqual(typeof ok, 'function');
+  assert.strictEqual(ok('https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=abc'), true);
+  assert.strictEqual(ok('https://platform.claude.com/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb'), true);
+  for (const bad of [
+    'http://claude.com/cai/oauth/authorize?x=1', 'https://claude.com.evil.example/cai/oauth/authorize', 'https://example.com/cai/oauth/authorize',
+    'https://evilclaude.com/cai/oauth/authorize', 'https://claude.com/oauth/authorize', 'https://platform.claude.com/cai/oauth/authorize',
+    'https://claude.com/cai/oauth/authorize/extra', 'https://user:pw@claude.com/cai/oauth/authorize', 'https://user@claude.com/cai/oauth/authorize',
+    'https://claude.com:8443/cai/oauth/authorize', 'javascript:alert(1)', 'https://claude.com/', '', null, undefined, 42,
+  ]) assert.strictEqual(ok(bad), false, String(bad));
+});
+
+test('the engine never publishes a printed link that is not Claude\'s own page: the attempt fails, no link is ever shown', async () => {
+  const t = setup({ mode: 'evilmanual' });
+  await t.si.start({ mode: 'remote' });
+  await until(() => t.snap().state === 'failed', 'failed');
+  const s = t.si.state();
+  assert.strictEqual(s.reason, 'error');
+  assert.ok(t.seen.every((x) => !/evil/.test(x) && JSON.parse(x).state !== 'link'), 'no state ever carried the link');
 });

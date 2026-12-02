@@ -131,3 +131,40 @@ test('chatgpt-status: not signed in gets no account; unreadable file gives null'
   fs.rmSync(path.join(CODEX_DIR, 'auth.json'), { force: true });
   assert.strictEqual(W.withChatgptAccount(STATUS, true).account, null);
 });
+
+// ── only the account the client really uses is named ──
+test('a sign-in token held in the settings file (not set aside): account is null even with a .claude.json present', async () => {
+  R.resetSignedInCache(); writeClaude('owner@example.com');
+  const r = await get('admin', true, { tokenInfo: () => ({ held: true, aside: false }) });
+  assert.strictEqual(r.body.signedIn, true);
+  assert.strictEqual(r.body.account, null);
+  assert.strictEqual(r.body.settingsToken, true);
+  assert.ok(!JSON.stringify(r.body).includes('owner@example.com'));
+});
+
+test('a token that was set aside: the account comes from the file; no token held: the same', async () => {
+  R.resetSignedInCache(); writeClaude('owner@example.com');
+  const aside = await get('admin', true, { tokenInfo: () => ({ held: true, aside: true }) });
+  assert.deepStrictEqual(aside.body.account, { email: 'owner@example.com', plan: 'Claude Max', org: 'Example Org' });
+  R.resetSignedInCache();
+  const none = await get('admin', true, { tokenInfo: () => ({ held: false, aside: false }) });
+  assert.strictEqual(none.body.account.email, 'owner@example.com');
+});
+
+test('a sign-in that has just finished: the first GET after it returns the fresh file contents, not the cached ones', async () => {
+  R.resetSignedInCache(); writeClaude('old@example.com');
+  assert.strictEqual((await get('admin')).body.account.email, 'old@example.com');   // now cached
+  writeClaude('new@example.com');
+  assert.strictEqual((await get('admin')).body.account.email, 'old@example.com', 'still cached before any sign-in finished');
+  const done = { state: () => ({ state: 'done', id: 'x', startedAt: 123456 }) };
+  const r = await get('admin', true, { signIn: () => done, onDone() {} });
+  assert.strictEqual(r.body.account.email, 'new@example.com');
+});
+
+test('a member never sees the attempt or account, and the token facts are not asked for', async () => {
+  R.resetSignedInCache(); writeClaude('owner@example.com');
+  let asked = false;
+  const r = await get('member', true, { tokenInfo: () => { asked = true; return { held: true, aside: false }; } });
+  assert.ok(!('account' in r.body) && !('attempt' in r.body) && !('settingsToken' in r.body));
+  assert.strictEqual(asked, false);
+});

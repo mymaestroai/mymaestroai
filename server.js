@@ -897,7 +897,11 @@ async function handleHttpRequest(req, res) {
     }
     if (pathname === '/api/welcome/chatgpt-status' && req.method === 'GET') {
       const cgStatus = await require('./lib/welcome').getWelcome().chatgptStatus();
-      return jsonResponse(res, 200, require('./lib/welcome').withChatgptAccount(cgStatus, require('./lib/access').isAdminSession(req)));
+      // The ChatGPT account goes only to a person who is an admin right now (looked at again after the wait above).
+      const cgId = req.hubUser && req.hubUser.id;
+      const cgFresh = cgId && hubAuth.getUser(cgId);
+      const cgAdmin = access.isAdminSession(req) && !!cgFresh && cgFresh.role === 'admin' && !cgFresh.disabled && !hubAuth.isLinkUser(cgFresh) && !!req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, cgId);
+      return jsonResponse(res, 200, require('./lib/welcome').withChatgptAccount(cgStatus, cgAdmin));
     }
     if (pathname === '/api/welcome/local' && req.method === 'GET') {
       return jsonResponse(res, 200, { ok: true, engines: await require('./lib/welcome').getWelcome().findLocal() });

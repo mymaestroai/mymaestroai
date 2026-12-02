@@ -105,7 +105,7 @@ test('an admin session starts, submits a code, and cancels; the code never comes
     assert.strictEqual(r.status, 200); assert.strictEqual(r.body.ok, true);
     const id = r.body.id;
     await until(() => t.kids.length === 1);
-    t.kids[0].stdout.emit('data', 'Opening browser. If it does not open, visit: https://claude.ai/oauth/authorize?x=1 \n');
+    t.kids[0].stdout.emit('data', 'Opening browser. If it does not open, visit: https://claude.com/cai/oauth/authorize?x=1 \n');
     await until(() => t.si.state().state === 'link');
     r = await t.call('admin', 'POST', '/api/claude-signin/code', { code: 'short', id }); bodies.push(r.body);
     assert.deepStrictEqual([r.body.ok, r.body.reason], [false, 'format']);
@@ -133,7 +133,7 @@ test('a code body over 8 KB is refused before it reaches the client', async () =
   const t = setup();
   await t.call('admin', 'POST', '/api/claude-signin/start');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   const r = await t.call('admin', 'POST', '/api/claude-signin/code', JSON.stringify({ code: 'A'.repeat(9000) }));
   assert.strictEqual(r.status, 413);
@@ -155,7 +155,7 @@ test('GET: a member gets canSignIn false, the admin\'s display name (never a log
   const t = setup();
   await t.call('admin', 'POST', '/api/claude-signin/start');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   const r = await t.call('member', 'GET', '/api/claude-signin');
   assert.strictEqual(r.status, 200);
@@ -170,7 +170,7 @@ test('GET: a member gets canSignIn false, the admin\'s display name (never a log
   assert.strictEqual(a.body.canSignIn, true);
   assert.strictEqual(a.body.adminName, null);
   assert.strictEqual(a.body.attempt.state, 'link');
-  assert.match(a.body.attempt.link, /^https:\/\/claude\.ai\/oauth/);
+  assert.match(a.body.attempt.link, /^https:\/\/claude\.com\/cai\/oauth/);
   // a token or the service identity is not an admin session: they read like a member
   for (const who of ['token', 'service']) assert.strictEqual((await t.call(who, 'GET', '/api/claude-signin')).body.canSignIn, false, who);
 });
@@ -223,7 +223,7 @@ test('the attempt id: start answers with it, /code and /cancel pass it through, 
   assert.match(id, /^[A-Za-z0-9_-]{12}$/);
   assert.strictEqual(r.body.attempt.id, id, 'the attempt carries the id too');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   assert.strictEqual((await t.call('admin', 'GET', '/api/claude-signin')).body.attempt.id, id);
   // a wrong id: refused, nothing reaches the client, the answer shows the current attempt
@@ -251,7 +251,7 @@ test('/code and /cancel need the attempt id: an empty body, malformed JSON, or a
   const t = setup();
   const started = await t.call('admin', 'POST', '/api/claude-signin/start');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   const bad = [
     ['/api/claude-signin/code', {}], ['/api/claude-signin/code', '{not json'], ['/api/claude-signin/code', { code: 'ABCDEFGH12345' }],
@@ -381,7 +381,7 @@ test('health: provider provenance decides the signed-out item', async () => {
 });
 
 test('health: the signed-out item\'s detail carries no link, address or long token', async () => {
-  const note = 'Failed to authenticate: open https://claude.example/oauth/authorize?code=true&state=abcdefghijklmnopqrstuvwxyz and ask sam.example@mail.example';
+  const note = 'Failed to authenticate: open https://claude.com/cai/oauth/authorize?code=true&state=abcdefghijklmnopqrstuvwxyz and ask sam.example@mail.example';
   const h = health({ sc: run('sc-d', { lead: note }, CLAUDE_MODEL) });
   await h.run({ trigger: 'manual', full: false });
   const it = h.bannerItems().find(i => i.id === 'health-claude-signedout');
