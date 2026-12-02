@@ -66,7 +66,7 @@
       "when": "When your hands are full, in the car, or when you would rather talk than type.",
       "cost": "None.",
       "defaults": {
-        "new": "off",
+        "new": "on",
         "existing": "on"
       },
       "where": [
@@ -271,6 +271,7 @@
         "new": "off",
         "existing": "off"
       },
+      "defaultsText": "Members start in the Simple view and administrators start in the full view; anyone can switch.",
       "where": [
         "desktop",
         "phone",
@@ -410,6 +411,7 @@
         "new": "on",
         "existing": "on"
       },
+      "defaultsText": "On as notes only: the agent writes the brief and nothing is reset. Agents on this computer's own models start on Assisted. Switched fully on, the agent also starts fresh with the brief.",
       "where": [
         "desktop",
         "phone",

@@ -16,6 +16,11 @@ const feat = (id, over = {}) => ({
 const writeFeatures = (dir, features, version = 1) => { const f = path.join(dir, 'features.json'); fs.writeFileSync(f, JSON.stringify({ version, features })); return f; };
 const loadErr = (dir, features, version) => { try { G.load({ file: writeFeatures(dir, features, version) }); return null; } catch (e) { return e.message; } };
 
+// A throwaway install for the production order: the first read of agents.json must seed the feature guide (lib/agents.js).
+// The helper copies lib/ and data/agents.example.json; the guide's source, templates/features.json, must come along too.
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('feature-guide-fresh-', { copy: ['templates/features.json'] });
+
 test('load: a good file comes back as { version, features }; the shipped file is good', () => {
   const dir = tmp();
   const r = G.load({ file: writeFeatures(dir, [feat('alpha'), feat('beta')]) });
@@ -196,6 +201,81 @@ test('markTold and markMentioned are saved with the time; a second store reads t
   assert.deepEqual(G.newSince(list, s), []);
 });
 
+test('defaultsText replaces the default line in entryText and toMarkdown', () => {
+  const own = 'On a new install the note is written; nothing is switched off.';
+  const f = feat('alpha', { defaultsText: own });
+  const t = G.entryText(f);
+  assert.ok(t.includes(`Default: ${own}`), 'entryText uses the own words');
+  assert.ok(!t.includes('On a new install: on'), 'the on/off line is not there');
+  const md = G.toMarkdown([f]);
+  assert.ok(md.includes(`- **Default:** ${own}`), 'toMarkdown uses the own words');
+  assert.ok(!md.includes('On a new install: on'));
+  assert.ok(!G.entryText(feat('beta')).includes(own), 'entries without defaultsText keep the on/off line');
+});
+
+test('a bad defaultsText is rejected, with a clear problem message', () => {
+  const dir = tmp();
+  assert.match(loadErr(dir, [feat('alpha', { defaultsText: 'The hub does it.' })]), /defaultsText says "hub"/);
+  assert.match(loadErr(dir, [feat('alpha', { defaultsText: 'First.\nSecond.' })]), /defaultsText must be one or two lines/);
+  assert.match(loadErr(dir, [feat('alpha', { defaultsText: 'x'.repeat(241) })]), /defaultsText is longer than 240/);
+  assert.equal(loadErr(dir, [feat('alpha', { defaultsText: 'x'.repeat(240) })]), null, '240 characters fit');
+  assert.equal(loadErr(dir, [feat('alpha', { defaultsText: 'On as notes only.' })]), null, 'a plain sentence is kept');
+  assert.match(loadErr(dir, [feat('alpha', { defaultsText: '> quoted' })]), /starts with ">"/);
+  assert.match(loadErr(dir, [feat('alpha', { defaultsText: 'Note: careful.' })]), /"Note:"/);
+});
+
+test('a name with a newline is rejected', () => {
+  const dir = tmp();
+  assert.match(loadErr(dir, [feat('alpha', { name: 'Two\nlines' })]), /name must be one line/);
+  assert.match(loadErr(dir, [feat('alpha', { name: 'Two\rline' })]), /name must be one line/);
+});
+
+test('newSince: an entry id like "constructor" with an empty told is still new', () => {
+  const list = [feat('constructor'), feat('alpha')];
+  assert.deepEqual(G.newSince(list, { seen: [], told: {}, mentioned: {} }).map((f) => f.id), ['constructor', 'alpha']);
+  const s = G.createStore({ dataDir: tmp(), features: () => list }).state();
+  assert.deepEqual(G.newSince(list, s), []);
+});
+
+test('seedNew: on an empty dir it marks every current feature seen, and never overwrites', () => {
+  const list = [feat('alpha'), feat('beta', { announce: true })];
+  const { dataDir, store } = mk(list, { existing: false });
+  assert.equal(store.seedNew(), true);
+  assert.equal(store.seedNew(), false, 'a second call does not write');
+  const s = JSON.parse(fs.readFileSync(path.join(dataDir, 'feature-guide.json'), 'utf8'));
+  assert.deepEqual(s.seen.sort(), ['alpha', 'beta'], 'every current feature id is seen');
+  assert.deepEqual(s.told, {});
+  assert.deepEqual(s.mentioned, {});
+  assert.deepEqual(G.newSince(list, s), [], 'nothing is new once seeded');
+  // a file written beforehand is left alone
+  const before = fs.readFileSync(path.join(dataDir, 'feature-guide.json'), 'utf8');
+  assert.equal(store.seedNew(), false);
+  assert.equal(fs.readFileSync(path.join(dataDir, 'feature-guide.json'), 'utf8'), before, 'the existing file is not overwritten');
+});
+
+test('a corrupt state file or a wrong-shape one is moved aside and the state comes back seeded as an existing install', () => {
+  const list = [feat('alpha'), feat('beta', { announce: true }), feat('gamma')];
+  for (const content of ['{not json', '{"seen":"x"}', '{"told":"nope"}']) {
+    const { dataDir, store } = mk(list, { existing: true });
+    fs.writeFileSync(path.join(dataDir, 'feature-guide.json'), content);
+    const s = store.state();
+    assert.deepEqual(s.seen.sort(), ['alpha', 'gamma'], `announce entries are not seen (${content})`);
+    assert.deepEqual(G.newSince(list, s).map((f) => f.id), ['beta'], 'the announce entry is new once');
+    assert.ok(fs.readdirSync(dataDir).some((f) => f.startsWith('feature-guide.json.corrupt-')), `the bad file was moved aside (${content})`);
+    assert.equal(fs.existsSync(path.join(dataDir, 'feature-guide.json')), true, 'a fresh state file is written');
+  }
+  // null passes typeof === 'object': told/mentioned as null are wrong-shape too
+  {
+    const { dataDir, store } = mk(list, { existing: true });
+    fs.writeFileSync(path.join(dataDir, 'feature-guide.json'), '{"seen":[],"told":null,"mentioned":null}');
+    const s = store.state();
+    assert.deepEqual(s.seen.sort(), ['alpha', 'gamma'], 'announce entries are not seen (told/mentioned null)');
+    assert.deepEqual(G.newSince(list, s).map((f) => f.id), ['beta'], 'the announce entry is new once');
+    assert.ok(fs.readdirSync(dataDir).some((f) => f.startsWith('feature-guide.json.corrupt-')), 'the null-shape file was moved aside');
+    assert.equal(fs.existsSync(path.join(dataDir, 'feature-guide.json')), true, 'a fresh state file is written');
+  }
+});
+
 test('writes are atomic: a temp file then a rename, nothing left behind, and a failed write keeps the old file', () => {
   const list = [feat('alpha')];
   const { dataDir, store } = mk(list, { existing: true });
@@ -212,13 +292,35 @@ test('writes are atomic: a temp file then a rename, nothing left behind, and a f
   assert.deepEqual(fs.readdirSync(dataDir).filter((f) => f.endsWith('.tmp')), [], 'the temp file is removed');
 });
 
-test('never throws: an unreadable state file gives null and a plain error, not an exception', () => {
+test('never throws: when the corrupt file can neither be moved aside nor replaced, the state is null and the error is plain', () => {
   const list = [feat('alpha')];
   const { dataDir, store } = mk(list, { existing: true });
   fs.writeFileSync(path.join(dataDir, 'feature-guide.json'), '{ broken');
-  assert.equal(store.state(), null);
-  assert.equal(store.markTold(['alpha']).ok, false);
-  assert.equal(store.markMentioned('alpha', 'no').ok, false);
-  assert.deepEqual(G.briefLines({ file: writeFeatures(tmp(), list), dataDir }), [], 'the brief block is left out');
+  const realRename = fs.renameSync;
+  fs.renameSync = () => { throw new Error('disk full'); };
+  try {
+    assert.equal(store.state(), null, 'the seed cannot be written: null, not an exception');
+    assert.equal(store.markTold(['alpha']).ok, false);
+    assert.equal(store.markMentioned('alpha', 'no').ok, false);
+    assert.match(store.markTold(['alpha']).error, /Couldn't read/);
+    assert.deepEqual(G.briefLines({ file: writeFeatures(tmp(), list), dataDir }), [], 'the brief block is left out');
+  } finally { fs.renameSync = realRename; }
   assert.deepEqual(G.briefLines({ file: path.join(tmp(), 'missing.json') }), []);
+});
+
+test('a fresh install: the first read of agents.json marks every feature seen, so nothing is announced as new (agents.js, production order)', () => {
+  const agentsSrc = fs.readFileSync(path.join(ISO.inst, 'lib', 'agents.js'), 'utf8');
+  assert.match(agentsSrc, /require\('\.\/feature-guide'\)\.createStore\(/);
+  assert.strictEqual(fs.existsSync(path.join(ISO.inst, 'data', 'agents.json')), false, 'a fresh install has no agents.json yet');
+  assert.strictEqual(fs.existsSync(path.join(ISO.inst, 'data', 'feature-guide.json')), false, 'and no feature guide state yet');
+  const agents = require(path.join(ISO.lib, 'agents.js'));
+  agents.getAgentsSync();
+  assert.strictEqual(fs.existsSync(path.join(ISO.inst, 'data', 'agents.json')), true, 'the first read wrote the default agents');
+  const fg = require(path.join(ISO.lib, 'feature-guide.js'));
+  const features = fg.load().features;
+  assert.ok(features.some((f) => f.announce === true), 'the shipped guide has an announce entry');
+  const s = fg.getStore().state();
+  const seen = new Set(s.seen);
+  for (const f of features) assert.ok(seen.has(f.id), `${f.id} is seen (announce: ${f.announce})`);
+  assert.deepEqual(fg.newSince(features, s), [], 'nothing is announced as new');
 });

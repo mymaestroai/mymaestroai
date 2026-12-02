@@ -96,7 +96,9 @@ test('it never throws and never says more than a plain sentence', () => {
   const noStore = T.createFeatureGuideTool({ features: () => FEATURES, store: () => { throw new Error('boom'); } });
   assert.equal(noStore.run({ action: 'told' }), "The feature guide can't be used right now.");
   const bad = tool(); fs.writeFileSync(bad.store.file, '{ nope');
-  assert.equal(bad.run({ action: 'mention', id: 'alpha', answer: 'no' }), "Couldn't read the feature guide's notes.");
+  // a corrupt file is moved aside and seeded, so the mention runs and says one plain sentence
+  assert.equal(bad.run({ action: 'mention', id: 'alpha', answer: 'no' }), 'Noted: alpha will not be offered again.');
+  assert.ok(fs.readdirSync(path.dirname(bad.store.file)).some((f) => f.startsWith('feature-guide.json.corrupt-')), 'the corrupt file was moved aside');
 });
 
 // ── who is offered it ──
@@ -105,20 +107,82 @@ const sdkStub = { tool: (name, description, shape, handler, opts) => ({ name, de
 const claudeNames = async (agent, depth = 0) => (await buildHubMcpServer(agent, fakeRes(), sdkStub, { consultationDepth: depth })).tools.map((t) => t.name);
 const gatewayNames = (agent, depth = 0) => sdkChat.__forOwner.getWorkspaceTools(agent, fakeRes(), depth).map((t) => t.name);
 
-test('offered to the lead in any of its own turns, on both tool paths, and nowhere else', async () => {
+// Runs fn with a registry turn for the agent (owner-typed when typed is true), then cleans up.
+const mkTurn = (turnId, over = {}) => ({ turnId, abortController: new AbortController(), startedAt: new Date().toISOString(), ...over });
+async function withTurn(agent, turn, typed, fn) {
+  turnRegistry.set(agent, turn);
+  if (typed) FG.ownerTurnAgents.add(agent);
+  try { return await fn(turn); } finally { turnRegistry.delete(agent); FG.ownerTurnAgents.delete(agent); }
+}
+
+test('offered to the lead in a turn the owner typed or its own hub-started turn, on both tool paths, and nowhere else', async () => {
   for (const names of [claudeNames, gatewayNames]) {
-    assert.ok((await names('zz_lead')).includes('feature_guide'), `${names.name}: the lead, no turn running`);
+    assert.ok(!(await names('zz_lead')).includes('feature_guide'), `${names.name}: no turn running`);
     assert.ok(!(await names('zz_lead', 1)).includes('feature_guide'), `${names.name}: not in a consultation`);
-    assert.ok(!(await names('zz_other')).includes('feature_guide'), `${names.name}: not for another agent`);
-    assert.ok(!(await names('zz_builder')).includes('feature_guide'), `${names.name}: not for a worker agent`);
+    await withTurn('zz_lead', mkTurn('zz-t0', { origin: { kind: 'user' } }), true, async () => {
+      assert.ok((await names('zz_lead')).includes('feature_guide'), `${names.name}: the lead, a typed turn`);
+      assert.ok(!(await names('zz_lead', 1)).includes('feature_guide'), `${names.name}: not in a consultation`);
+      assert.ok(!(await names('zz_other')).includes('feature_guide'), `${names.name}: not for another agent`);
+      assert.ok(!(await names('zz_builder')).includes('feature_guide'), `${names.name}: not for a worker agent`);
+    });
   }
-  // in a person-typed turn, a hub-started turn (a schedule) and an owner turn alike
-  for (const origin of [undefined, { kind: 'user' }, { kind: 'schedule', by: 'hub' }]) {
-    turnRegistry.set('zz_lead', { turnId: 'zz-t1', origin, personKey: 'owner', abortController: new AbortController(), startedAt: new Date().toISOString() });
-    try { assert.ok(FG.featureGuideOffered('zz_lead', 0), JSON.stringify(origin)); } finally { turnRegistry.delete('zz_lead'); }
+  // an owner-typed turn (with or without an origin) and a hub-started turn (a schedule) alike
+  for (const [origin, typed] of [[undefined, true], [{ kind: 'user' }, true], [{ kind: 'schedule', by: 'hub' }, false]]) {
+    await withTurn('zz_lead', mkTurn('zz-t1', { origin, personKey: 'owner' }), typed, async () => {
+      assert.ok(FG.featureGuideOffered('zz_lead', 0), JSON.stringify(origin));
+    });
   }
-  const sdkTool = (await buildHubMcpServer('zz_lead', fakeRes(), sdkStub, {})).tools.find((t) => t.name === 'feature_guide');
-  assert.deepEqual(Object.keys(sdkTool.shape), ['action', 'id', 'query', 'answer', 'ids']);
+  await withTurn('zz_lead', mkTurn('zz-t1b', { origin: { kind: 'user' } }), true, async () => {
+    const sdkTool = (await buildHubMcpServer('zz_lead', fakeRes(), sdkStub, {})).tools.find((t) => t.name === 'feature_guide');
+    assert.deepEqual(Object.keys(sdkTool.shape), ['action', 'id', 'query', 'answer', 'ids']);
+  });
+});
+
+test('not offered: a member turn, a tiger team, or a turn that is neither owner-typed nor hub-started', async () => {
+  // (a) a member's turn on the owner's lead, typed or hub-started
+  for (const [origin, typed] of [[{ kind: 'user', member: true }, true], [{ kind: 'schedule', by: 'hub', member: true }, false]]) {
+    await withTurn('zz_lead', mkTurn('zz-m1', { origin }), typed, async () => {
+      assert.equal(FG.featureGuideOffered('zz_lead', 0), false, JSON.stringify(origin));
+      assert.ok(!(await claudeNames('zz_lead')).includes('feature_guide'));
+    });
+  }
+  // (b) a tiger team
+  await withTurn('zz_lead', mkTurn('zz-tt', { origin: { kind: 'user' } }), true, async () => {
+    assert.equal(FG.featureGuideOffered('zz_lead', 0, true), false);
+    assert.equal(FG.featureGuideOffered('zz_lead', 0, false), true);
+  });
+  // (c) neither owner-typed nor hub-started
+  for (const kind of ['comms', 'consult_reply', 'alert', 'task']) {
+    await withTurn('zz_lead', mkTurn('zz-c1', { origin: { kind } }), false, async () => {
+      assert.equal(FG.featureGuideOffered('zz_lead', 0), false, kind);
+    });
+  }
+  await withTurn('zz_lead', mkTurn('zz-c2'), false, async () => { assert.equal(FG.featureGuideOffered('zz_lead', 0), false, 'no origin, not typed'); });
+  // (f) an owner-typed turn on an install without accounts: the mark is accountlessOwnerTypedAgents, not ownerTurnAgents
+  if (!FG.accountlessOwnerTypedAgents) FG.accountlessOwnerTypedAgents = new Set();
+  const REFUSED = 'This is only available to the lead agent in its own turn.';
+  fs.mkdirSync(path.join(ISO.inst, 'templates'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', 'templates', 'features.json'), path.join(ISO.inst, 'templates', 'features.json'));
+  await withTurn('zz_lead', mkTurn('zz-f1', { origin: { kind: 'user' } }), false, async () => {
+    const cur = turnRegistry.get('zz_lead');
+    try {
+      assert.equal(FG.featureGuideOffered('zz_lead', 0), false, 'neither mark set: a user-kind turn is still refused');
+      FG.accountlessOwnerTypedAgents.add('zz_lead');
+      assert.equal(FG.featureGuideOffered('zz_lead', 0), true, 'the accountless owner-typed turn is offered');
+      assert.match(await FG.runFeatureGuide('zz_lead', { action: 'search', query: 'backups' }, 0, null, cur), /^backups: Backups: /, 'the guide runs, not the refusal');
+      assert.notEqual(await FG.runFeatureGuide('zz_lead', { action: 'search', query: 'x' }, 0, null, cur), REFUSED);
+    } finally { FG.accountlessOwnerTypedAgents.delete('zz_lead'); }
+  });
+  // (d) hub-started kinds
+  for (const kind of ['schedule', 'hand_off_report', 'job_notice', 'job_report']) {
+    await withTurn('zz_lead', mkTurn('zz-d1', { origin: { kind, by: 'hub' } }), false, async () => {
+      assert.equal(FG.featureGuideOffered('zz_lead', 0), true, kind);
+    });
+  }
+  // (e) owner-typed
+  await withTurn('zz_lead', mkTurn('zz-e1', { origin: { kind: 'comms' } }), true, async () => { assert.equal(FG.featureGuideOffered('zz_lead', 0), true); });
+  // not the owner's lead, even in a typed turn
+  await withTurn('zz_other', mkTurn('zz-e2', { origin: { kind: 'user' } }), true, async () => { assert.equal(FG.featureGuideOffered('zz_other', 0), false); });
 });
 
 test('never for a temporary worker, a net turn, a consultation or a consult reply', async () => {
@@ -133,14 +197,13 @@ test('never for a temporary worker, a net turn, a consultation or a consult repl
     }
   } finally { tw.releaseVirtual(worker.id); tw.releaseVirtual(netTurn.id); }
   for (const origin of [{ kind: 'net' }, { kind: 'consultation', from: 'zz_other' }, { kind: 'consult_reply' }]) {
-    turnRegistry.set('zz_lead', { turnId: 'zz-t2', origin, abortController: new AbortController(), startedAt: new Date().toISOString() });
-    try {
+    // a net turn is refused even with the owner-typed mark; a consultation or consult reply is neither typed nor hub-started
+    await withTurn('zz_lead', mkTurn('zz-t2', { origin }), origin.kind === 'net', async () => {
       assert.equal(FG.featureGuideOffered('zz_lead', 0), false, origin.kind);
       assert.ok(!(await claudeNames('zz_lead')).includes('feature_guide'), origin.kind);
-    } finally { turnRegistry.delete('zz_lead'); }
+    });
   }
-  turnRegistry.set('zz_lead', { turnId: 'zz-t3', net: { link: 'l' }, abortController: new AbortController(), startedAt: new Date().toISOString() });
-  try { assert.equal(FG.featureGuideOffered('zz_lead', 0), false); } finally { turnRegistry.delete('zz_lead'); }
+  await withTurn('zz_lead', mkTurn('zz-t3', { net: { link: 'l' }, origin: { kind: 'user' } }), true, async () => { assert.equal(FG.featureGuideOffered('zz_lead', 0), false); });
 });
 
 test('the call re-checks the offer: refused for another agent, an ended turn or a different turn; the lead gets the guide', async () => {
@@ -149,13 +212,20 @@ test('the call re-checks the offer: refused for another agent, an ended turn or 
   assert.equal(await FG.runFeatureGuide('zz_lead', { action: 'search', query: 'x' }, 1, null), REFUSED);
   const ac = new AbortController(); ac.abort();
   assert.equal(await FG.runFeatureGuide('zz_lead', { action: 'search', query: 'x' }, 0, ac.signal), REFUSED);
-  const built = { turnId: 'a' };
-  turnRegistry.set('zz_lead', { turnId: 'b', abortController: new AbortController(), startedAt: new Date().toISOString() });
-  try { assert.equal(await FG.runFeatureGuide('zz_lead', { action: 'search', query: 'x' }, 0, null, built), REFUSED); } finally { turnRegistry.delete('zz_lead'); }
   fs.mkdirSync(path.join(ISO.inst, 'templates'), { recursive: true });
   fs.copyFileSync(path.join(__dirname, '..', 'templates', 'features.json'), path.join(ISO.inst, 'templates', 'features.json'));
-  assert.match(await FG.runFeatureGuide('zz_lead', { action: 'search', query: 'backups' }, 0, null), /^backups: Backups: /);
-  assert.equal(await FG.runFeatureGuide('zz_lead', { action: 'bogus' }, 0, null), 'Action must be get, search, mention or told.');
+  const earlier = mkTurn('zz-early', { origin: { kind: 'user' } });
+  const current = mkTurn('zz-now', { origin: { kind: 'user' } });
+  await withTurn('zz_lead', current, true, async () => {
+    const q = { action: 'search', query: 'backups' };
+    // (f) the turn the list was built for ended and a newer one runs: refused; no built turn: refused; the current turn: runs
+    assert.equal(await FG.runFeatureGuide('zz_lead', q, 0, null, earlier), REFUSED);
+    assert.equal(await FG.runFeatureGuide('zz_lead', q, 0, null, null), REFUSED);
+    assert.equal(await FG.runFeatureGuide('zz_lead', q, 0, null), REFUSED, 'builtTurn defaults to refusing');
+    assert.equal(await FG.runFeatureGuide('zz_lead', q, 0, null, current, true), REFUSED, 'a tiger team');
+    assert.match(await FG.runFeatureGuide('zz_lead', q, 0, null, current), /^backups: Backups: /);
+    assert.equal(await FG.runFeatureGuide('zz_lead', { action: 'bogus' }, 0, null, current), 'Action must be get, search, mention or told.');
+  });
 });
 
 test('it is registered on both tool paths and classified as the guide\'s own notes', () => {

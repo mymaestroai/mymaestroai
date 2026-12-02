@@ -84,7 +84,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **What it does:** Tap the microphone in a chat and your agent answers aloud. In hands-free mode the agent listens and answers on its own, and you can cut in at any time. In tap to talk it only listens when you ask: tap once and speak, then tap again to send.
 - **When it helps:** When your hands are full, in the car, or when you would rather talk than type.
 - **Cost or risk:** None.
-- **Default:** On a new install: off until you switch it on. On an install that already existed: on.
+- **Default:** On a new install: on. On an install that already existed: on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "How do I start a voice call with you?"
 - **Settings:** OPT-0192, OPT-0028, OPT-0206, OPT-0210, OPT-0227
@@ -175,7 +175,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **What it does:** Simple mode switches the page to a calm view that shows only the conversation, instead of the full view with every tool. The page reloads when you switch, and it works on the computer and the phone.
 - **When it helps:** When the full screen feels busy and you only want the conversation.
 - **Cost or risk:** You see less at a glance: everything outside the conversation waits in the full view.
-- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Default:** Members start in the Simple view and administrators start in the full view; anyone can switch.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Switch me to the Simple view."
 - **Settings:** OPT-0085, OPT-1021
@@ -240,7 +240,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **What it does:** When a chat fills an agent's memory, it writes a short brief of what matters. Switched fully on, it then starts fresh with that brief. The screen says "Tidying its memory" while it works and "Memory tidied" when it is done. Nothing is deleted: the full chat is kept, and messages that arrive meanwhile wait and are not lost.
 - **When it helps:** It helps on long chats, so an agent stays quick and does not run out of room. Each agent can have its own choice, and there is a default for the agents that have no choice of their own.
 - **Cost or risk:** It uses one extra turn each time, a little plan or money. With it off, a very long chat may eventually fail or get cut by the provider.
-- **Default:** On a new install: on. On an install that already existed: on.
+- **Default:** On as notes only: the agent writes the brief and nothing is reset. Agents on this computer's own models start on Assisted. Switched fully on, the agent also starts fresh with the brief.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Tidy your memory now and start fresh."
 - **Settings:** OPT-0040, OPT-0041, OPT-0949, OPT-0950
