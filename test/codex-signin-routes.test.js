@@ -161,3 +161,20 @@ test('the admin session is checked again after the body is read: start and cance
     assert.strictEqual(e.kids.length, 0);
   }
 });
+
+test('server.js: the ChatGPT routes ask the CURRENT account (liveAdminSession), not the role captured on the request', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const m = src.match(/function liveAdminSession\(req\) \{[\s\S]*?\n\}\n/);
+  assert.ok(m, 'liveAdminSession exists in server.js');
+  const codex = src.indexOf("pathname === '/api/codex-signin'");
+  assert.match(src.slice(codex, codex + 600), /isAdminSession: liveAdminSession\b/, 'the codex routes get it as their callback');
+  const make = (user, valid) => new Function('hubAuth', 'access', m[0] + '\nreturn liveAdminSession;')({
+    getUser: () => user, isLinkUser: () => false, sessionStillValid: () => valid,
+  }, access);
+  const req = { hubIdentKind: 'user', hubUser: ADMIN, hubSessionId: 's1' };
+  assert.strictEqual(make({ ...ADMIN }, true)(req), true, 'still an admin');
+  assert.strictEqual(make({ ...ADMIN }, false)(req), false, 'the session ended meanwhile');
+  assert.strictEqual(make({ ...ADMIN, role: 'member' }, true)(req), false, 'demoted meanwhile');
+  assert.strictEqual(make({ ...ADMIN, disabled: true }, true)(req), false, 'disabled meanwhile');
+  assert.strictEqual(make(null, true)(req), false, 'account gone');
+});

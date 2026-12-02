@@ -277,6 +277,13 @@ function componentWatch() {
   }
   return _componentWatch;
 }
+/** The ChatGPT sign-in routes' admin check (lib/codex-signin-routes asks it again before start and cancel): the account and session as
+ *  they are NOW, not as the request began: the session still stands, the account exists, is enabled, is an admin and not a link account. */
+function liveAdminSession(req) {
+  if (!req || !req.hubUser || !req.hubSessionId) return false;
+  const u = hubAuth.getUser(req.hubUser.id);
+  return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req) && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id);
+}
 /** The step-up: this signed-in account's password (and two-factor code when the account has it) from a request body.
  *  Returns null when right, else the message to show. Used by the backup routes and the module permission routes. */
 function accountStepUp(user, b, ip) {
@@ -2650,7 +2657,7 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/codex-signin' || pathname.startsWith('/api/codex-signin/')) {
       const r = await require('./lib/codex-signin-routes').handle({
         method: req.method, pathname, req,
-        isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+        isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
         readBody, signIn: () => require('./lib/codex-signin').getSignIn(),
         signedIn: async () => {
           const ci = require('./lib/codex-cli');

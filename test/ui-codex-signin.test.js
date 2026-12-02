@@ -242,6 +242,68 @@ test('same computer: no code, one line, tab pointed; Use a code instead restarts
   assert.equal(opened[0].closed, false, 'the pointed tab stays');
 });
 
+function idFetch(cancelAnswer) {
+  const orig = global.fetch;
+  let n = 0;
+  const local = { id: 'att-1', state: 'link', link: 'https://auth.openai.com/oauth/authorize?client_id=x&state=y', userCode: null, mode: 'local', finishesByItself: true };
+  const remote = { id: 'att-2', state: 'link', link: 'https://auth.openai.com/codex/device', userCode: 'WXYZ-9876', mode: 'remote', finishesByItself: false };
+  let current = null;
+  global.fetch = async (url, init) => {
+    const method = (init && init.method) || 'GET';
+    const body = init && init.body ? JSON.parse(init.body) : null;
+    calls.push({ url, method, body });
+    if (method === 'GET') return json(200, { canSignIn: true, signedIn: false, attempt: current });
+    if (url.endsWith('/start')) {
+      n++;
+      // busy while the first attempt is still running (as the engine answers)
+      if (current && current.state === 'link') return json(200, { ok: false, reason: 'busy' });
+      current = n === 1 ? local : remote;
+      return json(200, { ok: true, id: current.id, attempt: current });
+    }
+    if (url.endsWith('/cancel')) {
+      const a = cancelAnswer(body);
+      if (a.status === 200 && current && current.id === body.id) current = { id: body.id, state: 'cancelled' };
+      return json(a.status, a.body);
+    }
+    return json(404, {});
+  };
+  return () => { global.fetch = orig; };
+}
+
+test('Use a code instead cancels exactly the bound id, then starts with useCode, then binds the new id; Close cancels the new id', async () => {
+  const restore = idFetch(() => ({ status: 200, body: { ok: true } }));
+  try {
+    CS.openPanel({ pollMs: 5 });
+    await until(() => /Finish signing in in the tab/.test(bodyText()));
+    byLabel('Use a code instead').click();
+    assert.equal(opened.length, 2, 'new tab opened inside the click');
+    await until(() => all().some((n) => n.className === 'gs-code'));
+    assert.deepEqual(posts('/cancel').map((c) => c.body), [{ id: 'att-1' }]);
+    assert.deepEqual(posts('/start').map((c) => c.body), [{}, { useCode: true }]);
+    const order = calls.filter((c) => c.method === 'POST').map((c) => c.url.split('/').pop());
+    assert.deepEqual(order, ['start', 'cancel', 'start']);
+    assert.equal(all().find((n) => n.className === 'gs-code').textContent, 'WXYZ-9876');
+    byLabel('Close').click();
+    await until(() => posts('/cancel').length === 2);
+    assert.deepEqual(posts('/cancel')[1].body, { id: 'att-2' });
+  } finally { restore(); }
+});
+
+test('Use a code instead: a failing cancel keeps the original attempt bound, says so, and Close cancels the original', async () => {
+  const restore = idFetch(() => ({ status: 500, body: { ok: false } }));
+  try {
+    CS.openPanel({ pollMs: 5 });
+    await until(() => /Finish signing in in the tab/.test(bodyText()));
+    byLabel('Use a code instead').click();
+    await until(() => /Could not switch to a code; close this window and try again\./.test(bodyText()));
+    assert.deepEqual(posts('/start').map((c) => c.body), [{}], 'no code attempt started');
+    assert.equal(opened[1].closed, true, 'the extra tab is closed again');
+    byLabel('Close').click();
+    await until(() => posts('/cancel').length === 2);
+    assert.deepEqual(posts('/cancel').map((c) => c.body), [{ id: 'att-1' }, { id: 'att-1' }]);
+  } finally { restore(); }
+});
+
 test('a poll answering 401 or 403 stops polling, clears the code and link, and says the Maestro sign-in ended', async () => {
   for (const status of [401, 403]) {
     resetHub({ startAttempt: { state: 'link', link: 'https://auth.openai.com/codex/device', userCode: 'ABCD-1234' } });
