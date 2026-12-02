@@ -112,7 +112,7 @@ test('versionDetailsText: one fact per line for bug reports; no "undefined", the
 
 test('desktop: the label sits under the title and opens About; About is the first item of the ⋯ menu', () => {
   const html = read('index.html');
-  const h1 = html.indexOf('<h1>🟦 My Maestro AI</h1>');
+  const h1 = html.indexOf('<h1><img src="icons/hub-192.png" alt="" aria-hidden="true" width="15" height="15" style="vertical-align: -2px">My Maestro AI</h1>');
   const label = html.indexOf('id="hub-version"');
   assert.ok(h1 > 0 && label > h1 && label - h1 < 200, 'label right under the title');
   assert.ok(/<button type="button" id="hub-version"[^>]*onclick="openAboutDialog\(\)"/.test(html));

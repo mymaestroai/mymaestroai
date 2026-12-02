@@ -163,6 +163,38 @@ test('a blocked pop-up: one big button opens the window from that press', () => 
   assert.ok(/function openFromButton\(\) \{\s*if \(!openWin\(\)\)/.test(block), 'the button opens it from its own press');
 });
 
+// The one decision for the "Your browser did not open the sign-in window by itself." notice (both cards): the browser blocked
+// the pop-up only when window.open came back with nothing, or the window is already closed. A window object that came back and
+// is not closed is open even in an app window (where w.opener, w.location and w.document are all unreadable), so the notice must
+// never show for it. Extract the page's function and evaluate it, the same way the other tests pull page functions out.
+function signinWindowBlockedFromPage() {
+  const s = script.indexOf('function signinWindowBlocked(w)');
+  assert.ok(s >= 0, 'the decision is a named function inside the page');
+  const end = script.indexOf('\n    }', s);
+  assert.ok(end > s, 'the function closes');
+  return new Function('return (' + script.slice(s, end + 6) + ')')();
+}
+
+test('signinWindowBlocked: only a missing window or one already closed counts as blocked', () => {
+  const f = signinWindowBlockedFromPage();
+  assert.strictEqual(f(null), true, 'null (blocked by the browser)');
+  assert.strictEqual(f(undefined), true, 'undefined (window.open never ran / threw)');
+  assert.strictEqual(f({ closed: true }), true, 'closed right after opening');
+  assert.strictEqual(f({ closed: false }), false, 'a window that came back and is not closed');
+  // A window in an app window (cross-origin from the opener): .location throws to read it, but .closed is readable and false.
+  const crossOrigin = {};
+  Object.defineProperty(crossOrigin, 'location', { get() { throw new Error('not allowed to read location from a different origin'); } });
+  crossOrigin.closed = false;
+  assert.strictEqual(f(crossOrigin), false, 'a location that throws to read is still an open window');
+  // The page reveals the blocked notice through this result only: openWin reports it, and winOpen (the draw-time check) is built
+  // from it; nowhere else is "blocked" computed from the window.
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  assert.ok(block.includes('if (signinWindowBlocked(w)) { win = null; winLink = null; return false; }'), 'openWin asks the function for the window it just opened');
+  assert.ok(block.includes('const winOpen = () => (win === null ? false : !signinWindowBlocked(win));'), 'winOpen is the function applied to the window');
+  assert.deepStrictEqual(block.match(/el\('blocked'\)\.hidden = opened;/g) || [], [ "el('blocked').hidden = opened;" ], "the post-press reveal is openWin's result only");
+  assert.deepStrictEqual(block.match(/el\('blocked'\)\.hidden = !waiting \|\| winOpen\(\);/g) || [], [ "el('blocked').hidden = !waiting || winOpen();" ], "the draw-time reveal is winOpen only (the function)");
+});
+
 test('the paste field and its steps appear only for a manual attempt (finishesByItself !== true)', () => {
   const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
   assert.ok(block.includes("const manual = a.state === 'link' && !!link && a.finishesByItself !== true;"));
@@ -365,4 +397,60 @@ test("lib/welcome.js answers 'broken' (not 'missing') for a client that is there
   assert.strictEqual(gpt.error, "ChatGPT isn't working on this computer yet. Press the blue Sign in with ChatGPT button to fix it.");
   assert.strictEqual(require('../lib/claude-signin').WORDS.failed.broken, "Claude isn't working on this computer yet. Start the sign-in again to fix it.");
   assert.strictEqual(require('../lib/codex-signin').WORDS.failed.broken, "ChatGPT isn't working on this computer yet. Start the sign-in again to fix it.");
+});
+
+// ── The blocked box says the right thing for its two cases ──
+// The sign-in pop-up opens and then the person closes it: the box must say the window was closed (not "the browser did not
+// open it"). A flag winEverOpened remembers a window object ever came back open. The default wording is the browser-blocked one.
+test('the blocked box has a stable element for its sentence and button, and both wordings exist on the page', () => {
+  // the markup: each card's sentence has a stable id so the script can rewrite it; the existing button stays
+  for (const p of ['c', 'g']) {
+    assert.ok(aiSection.includes(`<p class="so-step" id="${p}-blocked-text">Your browser did not open the sign-in window by itself.</p>`), p + ' sentence element');
+    assert.ok(aiSection.includes(`<button class="primary so-big" id="${p}-open" type="button">Open the sign-in window</button>`), p + ' button stays');
+  }
+  // the four strings the script switches between, all set with textContent (both live in the script, none in the markup twice)
+  for (const s of [
+    'Your browser did not open the sign-in window by itself.',
+    'The sign-in window was closed before you finished.',
+    'Open the sign-in window',
+    'Open the sign-in window again',
+  ]) assert.ok(script.includes("'" + s + "'"), 'wording present: ' + s);
+});
+
+test('the closed wording is chosen only when winEverOpened is true; the browser-blocked wording is the default', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  assert.ok(block.includes('let polling = 0, gen = 0, attemptId = null, shownLink = null, win = null, winLink = null, winEverOpened = false;'), 'flag defaults to false');
+  // one helper owns both wordings: the closed sentence and the "again" button come from winEverOpened === true only
+  const bw = block.slice(block.indexOf('function blockedWords()'), block.indexOf('function closeWin()'));
+  assert.match(bw, /if \(winEverOpened\) \{ el\('blocked-text'\)\.textContent = 'The sign-in window was closed before you finished\.'; el\('open'\)\.textContent = 'Open the sign-in window again'; \}/);
+  assert.match(bw, /else \{ el\('blocked-text'\)\.textContent = 'Your browser did not open the sign-in window by itself\.'; el\('open'\)\.textContent = 'Open the sign-in window'; \}/);
+  // and it is applied wherever the box is shown: the post-press reveal and the draw-time (window gone) reveal
+  assert.ok(block.includes("el('blocked').hidden = opened; blockedWords();"), 'post-press reveal sets the words');
+  assert.ok(block.includes("el('blocked').hidden = !waiting || winOpen(); blockedWords();"), 'the draw-time reveal sets the words');
+});
+
+test('openWin sets winEverOpened only when a window came back and was not blocked/closed; reset() clears it and restores the default wording', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  // both failure guards (window.open returned nothing; the window is already closed) come back before the flag is set
+  assert.match(block, /if \(!w\) \{ win = null; winLink = null; return false; \}\s*\n\s*if \(signinWindowBlocked\(w\)\) \{ win = null; winLink = null; return false; \}\s*\n\s*win = w; winLink = null; winEverOpened = true;/);
+  assert.strictEqual((block.match(/winEverOpened = true/g) || []).length, 1, 'set only in openWin');
+  assert.ok(block.includes('closeWin(); winEverOpened = false; blockedWords();'), 'reset clears the flag and restores the default wording');
+});
+
+test('reset (an idle or gone attempt) leaves the blocked box in its default browser-blocked wording', async () => {
+  const vm = require('vm');
+  const start = page.indexOf('  function oneButton(o) {');
+  const end = page.indexOf('return { resume };', start);
+  assert.ok(start > 0 && end > start, 'oneButton is in the page');
+  const src = page.slice(start, page.indexOf('\n  }', end) + 4);
+  const els = {};
+  const $ = (id) => (els[id] = els[id] || { id, hidden: false, disabled: false, open: false, textContent: '', dataset: {}, href: '', addEventListener() {} });
+  const ctx = { $, window: {}, setTimeout: () => 0, clearTimeout: () => {}, clear() {}, say() {}, loadQr: async () => {},
+    api: async () => ({ status: 200, body: { canSignIn: true, signedIn: false, attempt: { state: 'starting', id: 'a1' } } }) };
+  vm.createContext(ctx);
+  const ob = vm.runInContext(src + '\noneButton({ p: "c", name: "Claude", base: "/api/claude-signin", msg: "m", getting: "", checking: "", failed: "" })', ctx);
+  // a running attempt with no window (resume never opens one): the box words fall back to the browser-blocked sentence and the original button
+  await ob.resume();
+  assert.strictEqual(els['c-blocked-text'].textContent, 'Your browser did not open the sign-in window by itself.');
+  assert.strictEqual(els['c-open'].textContent, 'Open the sign-in window');
 });

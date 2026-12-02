@@ -215,7 +215,7 @@
   <section id="s-account">
     <h2>Create your account</h2>
     <p class="sub">You will be the administrator. You sign in to My Maestro AI with your email address and this password.</p>
-    <form id="f-account" autocomplete="on">
+    <form id="f-account" autocomplete="on" novalidate>
       <label for="a-name">Your name</label><input type="text" id="a-name" autocomplete="name" required>
       <label for="a-email">Email (your login)</label><input type="email" id="a-email" autocomplete="username" required>
       <label for="a-pass">Password (at least 12 characters)</label><input type="password" id="a-pass" autocomplete="new-password" data-eye minlength="12" required>
@@ -286,7 +286,7 @@
           <div class="msg" id="claude-msg"></div>
           <div class="so-flow" id="c-flow" hidden>
             <div id="c-blocked" hidden>
-              <p class="so-step">Your browser did not open the sign-in window by itself.</p>
+              <p class="so-step" id="c-blocked-text">Your browser did not open the sign-in window by itself.</p>
               <button class="primary so-big" id="c-open" type="button">Open the sign-in window</button>
             </div>
             <ol class="so-steps" id="c-steps">
@@ -334,7 +334,7 @@
           <div class="msg" id="chatgpt-msg"></div>
           <div class="so-flow" id="g-flow" hidden>
             <div id="g-blocked" hidden>
-              <p class="so-step">Your browser did not open the sign-in window by itself.</p>
+              <p class="so-step" id="g-blocked-text">Your browser did not open the sign-in window by itself.</p>
               <button class="primary so-big" id="g-open" type="button">Open the sign-in window</button>
             </div>
             <ol class="so-steps" id="g-steps">
@@ -880,8 +880,19 @@
   });
 
   // ── Step 1a: the account ──
+  // The browser's own tooltip ("Please fill out this field") must not appear before the person has tried anything:
+  // the form is novalidate, so nothing reports on load or on the auto-focus. A field is "touched" when it is blurred
+  // after it held text — only a touched field reports on blur, and on submit every field is reported (the checks stay).
+  const accountFields = ['a-name', 'a-email', 'a-pass', 'a-pass2'].map((id) => $(id));
+  const touched = new WeakSet();
+  for (const f of accountFields) {
+    f.addEventListener('input', () => { if (f.value !== '') touched.add(f); });
+    f.addEventListener('blur', () => { if (touched.has(f) && !f.checkValidity()) f.reportValidity(); });
+  }
   $('f-account').addEventListener('submit', async (e) => {
     e.preventDefault(); clear('account-msg');
+    const bad = accountFields.find((f) => !f.checkValidity());
+    if (bad) return bad.reportValidity();   // the checks stay: on submit an empty or short field is reported
     const name = $('a-name').value.trim(), login = $('a-email').value.trim(), password = $('a-pass').value;
     if (password !== $('a-pass2').value) return say('account-msg', 'The two passwords do not match.');
     const btn = e.submitter || $('f-account').querySelector('button'); btn.disabled = true;
@@ -1053,26 +1064,39 @@
   // textContent. The pasted Claude code is cleared from the field the moment it is sent and never kept.
   function oneButton(o) {
     const el = (s) => $(o.p + '-' + s);
-    let polling = 0, gen = 0, attemptId = null, shownLink = null, win = null, winLink = null;
+    let polling = 0, gen = 0, attemptId = null, shownLink = null, win = null, winLink = null, winEverOpened = false;
     const flowText = (t) => { el('status').textContent = t; };
     const safeLink = (l) => (typeof l === 'string' && (/^https:\/\//i.test(l) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(l))) ? l : null;
     // The second window on this same screen. It is opened inside the person's own press (so it is not blocked), shows a short plain page,
     // and is sent to the sign-in link when the link arrives. null when the browser blocked it.
+    // The browser blocks the pop-up only when window.open comes back with nothing (or throws); a window object that came back and is
+    // not closed is open even in an app window, so the blocked notice must not show for it.
+    function signinWindowBlocked(w) {
+      if (w === null || w === undefined) return true;
+      if (w.closed === true) return true;
+      return false;
+    }
     function openWin() {
       let w = null;
       try { w = window.open('', 'mm-signin', 'popup,width=560,height=760'); } catch { w = null; }
       if (!w) { win = null; winLink = null; return false; }
-      win = w; winLink = null;
+      if (signinWindowBlocked(w)) { win = null; winLink = null; return false; }
+      win = w; winLink = null; winEverOpened = true;
       try { w.document.open(); w.document.write('<!doctype html><meta charset="utf-8"><title>Sign in</title><body style="font:20px system-ui,sans-serif;margin:32px">Opening ' + o.name + '\'s sign-in…</body>'); w.document.close(); } catch { /* a page we cannot write to is still a window */ }
       return true;
     }
-    const winOpen = () => { try { return !!(win && !win.closed); } catch { return false; } };
+    const winOpen = () => (win === null ? false : !signinWindowBlocked(win));
+    // The blocked box's words: the browser never opened the window, or the window opened (winEverOpened) and is now closed.
+    function blockedWords() {
+      if (winEverOpened) { el('blocked-text').textContent = 'The sign-in window was closed before you finished.'; el('open').textContent = 'Open the sign-in window again'; }
+      else { el('blocked-text').textContent = 'Your browser did not open the sign-in window by itself.'; el('open').textContent = 'Open the sign-in window'; }
+    }
     function closeWin() { try { if (win && !win.closed) win.close(); } catch { /* already gone */ } win = null; winLink = null; }
     function sendWin(link) {
       if (!winOpen() || !safeLink(link) || winLink === link) return;
       try { win.location.href = link; winLink = link; } catch { /* the window cannot be steered: the button below opens it again */ }
     }
-    function reset() { gen++; clearTimeout(polling); closeWin(); attemptId = null; shownLink = null; el('flow').hidden = true; el('start').hidden = false; el('start').disabled = false; el('linkbox').hidden = true; el('blocked').hidden = true; el('steps').hidden = false; el('other').hidden = true; el('otherrow').hidden = true; el('other').open = false; el('retry').hidden = true; el('cancel').hidden = false; }
+    function reset() { gen++; clearTimeout(polling); closeWin(); winEverOpened = false; blockedWords(); attemptId = null; shownLink = null; el('flow').hidden = true; el('start').hidden = false; el('start').disabled = false; el('linkbox').hidden = true; el('blocked').hidden = true; el('steps').hidden = false; el('other').hidden = true; el('otherrow').hidden = true; el('other').open = false; el('retry').hidden = true; el('cancel').hidden = false; }
     async function paintLink(link) {
       if (shownLink === link) return;
       shownLink = link;
@@ -1098,7 +1122,7 @@
       el('linkbox').hidden = !manual;
       // The window: sent to the link when it arrives; if there is none (blocked or closed), one big button opens it from that press.
       if (a.state === 'link' && link) sendWin(link);
-      el('blocked').hidden = !waiting || winOpen();
+      el('blocked').hidden = !waiting || winOpen(); blockedWords();
       // The collapsed "didn't work / another computer" details: there in every mode while an attempt runs (and after it fails).
       // The link and QR inside it (for another device) only for an attempt another device can finish.
       el('other').hidden = false;
@@ -1152,7 +1176,7 @@
       const oldId = useCode ? attemptId : null;
       clear(o.msg); gen++; const mine = gen; clearTimeout(polling);
       el('start').disabled = true; el('retry').disabled = true;
-      el('flow').hidden = false; el('start').hidden = true; el('linkbox').hidden = true; el('other').hidden = false; el('otherrow').hidden = true; el('steps').hidden = false; el('blocked').hidden = opened; el('retry').hidden = true; el('cancel').hidden = false; flowText(o.getting);
+      el('flow').hidden = false; el('start').hidden = true; el('linkbox').hidden = true; el('other').hidden = false; el('otherrow').hidden = true; el('steps').hidden = false; el('blocked').hidden = opened; blockedWords(); el('retry').hidden = true; el('cancel').hidden = false; flowText(o.getting);
       if (oldId) await api('POST', o.base + '/cancel', { id: oldId });
       if (mine !== gen) return;
       const res = await api('POST', o.base + '/start', useCode ? { useCode: true } : {});
