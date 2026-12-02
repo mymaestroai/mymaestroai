@@ -1829,6 +1829,9 @@ function paintPlan() {
   if (!view) { if (planChooser && planChooser.badge === el) planChooserClose(false); el.hidden = true; el.textContent = ''; el.removeAttribute('aria-label'); return; }
   el.textContent = planBadgeText(view, levels);
   el.className = 'sub' + (view.cls ? ' ' + view.cls : '');
+  // Claude agents on the API key (this chat's family used up): "On your API key until <when>" in the plain style.
+  const keyChip = typeof PlanFix !== 'undefined' && typeof PlanFix.keyChipWords === 'function' ? PlanFix.keyChipWords(model, d, Date.now()) : null;
+  if (keyChip) { el.textContent = keyChip; el.className = 'sub'; }
   el.title = planBadgeHover(view, levels);
   if (planChooser && planChooser.badge === el) planChooserRefresh(view, levels);
   el.setAttribute('aria-haspopup', 'listbox');

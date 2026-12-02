@@ -631,6 +631,29 @@ test('keyLabel: "<model> · API key until <when>" only on the key, for a used-up
   assert.strictEqual(P.keyLabel('claude-sdk/claude-haiku-5-5', snap({}, [{ key: 'seven_day', family: null, rejected: true }])), 'claude-haiku-5-5 · API key');
 });
 
+test('keyChipWords: "On your API key until <when>" only on the key, for a used-up claude-sdk family', () => {
+  const later = '2026-12-04T20:00:00Z';
+  const when = P.whenWords(later);
+  const snap = (over, weekly) => ({ ok: true, viaKey: true, weekly: weekly || [{ key: 'seven_day', label: 'All models', family: null, utilization: 100, resetsAt: later }], ...over });
+  assert.strictEqual(P.keyChipWords('claude-sdk/claude-opus-5-5', snap(), Date.now()), `On your API key until ${when}`);
+  const fam = snap({}, [{ key: 'seven_day', family: null, utilization: 40, resetsAt: later }, { key: 'model:sonnet', family: 'sonnet', utilization: 100, resetsAt: later }]);
+  assert.strictEqual(P.keyChipWords('claude-sdk/claude-sonnet-5-5', fam, Date.now()), `On your API key until ${when}`);
+  assert.strictEqual(P.keyChipWords('claude-sdk/claude-opus-5-5', fam, Date.now()), null);
+  assert.strictEqual(P.keyChipWords('claude-sdk/claude-opus-5-5', snap({ viaKey: false }), Date.now()), null);
+  assert.strictEqual(P.keyChipWords('claude-sdk/claude-opus-5-5', snap({}, [{ key: 'seven_day', family: null, utilization: 60, resetsAt: later }]), Date.now()), null);
+  assert.strictEqual(P.keyChipWords('openai/gpt-5.6', snap(), Date.now()), null);
+  assert.strictEqual(P.keyChipWords('anthropic/claude-opus-5-5', snap(), Date.now()), null);
+  assert.strictEqual(P.keyChipWords('claude-sdk/claude-opus-5-5', null, Date.now()), null);
+});
+
+test('page pins: both pages set the header chip with PlanFix.keyChipWords', () => {
+  const root = path.join(__dirname, '..');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const mob = fs.readFileSync(path.join(root, 'mobile.js'), 'utf8');
+  assert.ok(/function paintPlanBadges\(\) \{[\s\S]{0,6000}PlanFix\.keyChipWords\(chatModelOf\(chat\), planLast, Date\.now\(\)\)[^\n]*\n\s*if \(keyChip\) \{ el\.textContent = keyChip; el\.className = 'plan-badge'; \}/.test(app));
+  assert.ok(/function paintPlan\(\) \{[\s\S]{0,6000}PlanFix\.keyChipWords\(model, d, Date\.now\(\)\)[^\n]*\n\s*if \(keyChip\) \{ el\.textContent = keyChip; el\.className = 'sub'; \}/.test(mob));
+});
+
 test('page pins: both pages label the picker with PlanFix.keyLabel and repaint it with the plan reading', () => {
   const root = path.join(__dirname, '..');
   const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');

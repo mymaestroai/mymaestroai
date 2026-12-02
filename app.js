@@ -7972,6 +7972,9 @@
         }
         el.textContent = planBadgeText(view, levels);
         el.className = 'plan-badge' + (view.cls ? ' ' + view.cls : '');
+        // Claude agents on the API key (this chat's family used up): "On your API key until <when>" in the plain chip style.
+        const keyChip = typeof PlanFix !== 'undefined' && typeof PlanFix.keyChipWords === 'function' ? PlanFix.keyChipWords(chatModelOf(chat), planLast, Date.now()) : null;
+        if (keyChip) { el.textContent = keyChip; el.className = 'plan-badge'; }
         el.title = planBadgeHover(view, levels);
         el.setAttribute('aria-haspopup', 'listbox');
         if (planChooser && planChooser.badge === el) planChooserRefresh(view, levels);

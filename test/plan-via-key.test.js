@@ -87,8 +87,8 @@ test('keyCostLine: the short end-of-reply line with the rounded cost', () => {
 
 test('limitLine: the monthly spending limit line at the start of a plan turn', () => {
   const { limitLine } = L('plan-usage');
-  assert.strictEqual(limitLine(later), `_Your monthly spending limit is reached, so Claude agents can't use the API key. The plan resets ${whenText(later)}._\n\n`);
-  assert.strictEqual(limitLine(null), "_Your monthly spending limit is reached, so Claude agents can't use the API key. The plan resets._\n\n");
+  assert.strictEqual(limitLine(later), `_Your monthly spending limit is reached, so Claude agents can't use the API key. The plan resets ${whenText(later)}. Raise the limit in Settings, or wait._\n\n`);
+  assert.strictEqual(limitLine(null), "_Your monthly spending limit is reached, so Claude agents can't use the API key. The plan resets. Raise the limit in Settings, or wait._\n\n");
 });
 
 test('sdk-chat pins: cost line at the end (key turns only), no start line, limitReached is never a key turn', () => {

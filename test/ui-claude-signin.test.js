@@ -21,6 +21,7 @@ class Node {
     this.id = '';
     this.value = '';
     this.hidden = false;
+    this.disabled = false;
     this._text = '';
     this.style = {};
   }
@@ -597,24 +598,35 @@ const LOCAL = { state: 'link', link: 'https://claude.com/cai/oauth/authorize?cod
 const REMOTE = { state: 'link', link: LINK, mode: 'remote', finishesByItself: false };
 test.afterEach(() => { delete global.window; CS._reset(); });
 
-test('panel: the waiting line shows in the link state (local and remote) and not in starting or failed', async () => {
+test('panel: the waiting line shows in the same-computer view without a code box, not in the code version, and not in starting or failed', async () => {
   const WAITING = 'Waiting for you to finish signing in\u2026';
   const re = new RegExp(WAITING.replace('…', '\\u2026'));
-  // local, tab open: the waiting line is under the instruction
+  const waitingNodes = () => all().filter((n) => n.className && n.className.split(' ').includes('cs-small') && n.textContent === WAITING);
+  // local, tab open, no code box: the waiting line is under the instruction
   const w = fakeWindow();
   resetHub({ startAttempt: LOCAL });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => /It finishes here by itself\./.test(bodyText())));
-  const smalls = all().filter((n) => n.className && n.className.split(' ').includes('cs-small') && n.textContent === WAITING);
-  assert.equal(smalls.length, 1, 'one waiting line with the small class');
+  assert.equal(waitingNodes().length, 1, 'one waiting line with the small class');
+  assert.equal(inputs().length, 0, 'no code box');
   CS._reset();
 
-  // remote: the waiting line shows too
+  // local code version (after "Use a code instead"): the waiting line is dropped
+  const wc = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  byLabel('Use a code instead').click();
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(waitingNodes().length, 0, 'no waiting line in the code version');
+  CS._reset();
+
+  // remote (the code version): the waiting line is dropped too
   const w2 = fakeWindow();
   resetHub({ startAttempt: REMOTE });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => inputs().length === 1));
-  assert.ok(all().some((n) => n.className === 'cs-small' && n.textContent === WAITING), 'the remote waiting line');
+  assert.equal(waitingNodes().length, 0, 'no waiting line in the code version');
   CS._reset();
 
   // starting: no waiting line
@@ -675,7 +687,14 @@ test('one click (b): local attempt: the tab goes to the link, no code box, a lin
   const a = byLabel('Open the code page');
   assert.ok(a);
   assert.equal(a.getAttribute('href'), LOCAL.manualLink);
-  assert.ok(byLabel('Continue'));
+  assert.ok(a.className.includes('cs-btn-secondary'), 'the code page anchor is the outlined (secondary) button');
+  assert.ok(!a.className.includes('cs-btn-main'), 'not the bright primary button');
+  const cont = byLabel('Continue');
+  assert.ok(cont);
+  assert.equal(cont.disabled, true, 'Continue is disabled while the box is empty');
+  assert.ok(cont.className.includes('cs-btn-secondary'), 'Continue looks secondary while the box is empty');
+  assert.ok(!cont.className.includes('cs-btn-main'));
+  assert.equal(all().some((n) => n.className && String(n.className).includes('cs-small') && n.textContent === 'Waiting for you to finish signing in\u2026'), false, 'no waiting line in the code version');
 });
 
 test('one click (b2): local and blocked: the fallback anchor and its line', async () => {
@@ -852,7 +871,7 @@ test('local: with no manual link "Use a code instead" is still there: it cancels
   assert.equal(w.tabs[1].location.href, LINK);
 });
 
-test('reopen line (1): local attempt with an opened tab shows "Didn\'t open?" plus a reopen anchor with the attempt link', async () => {
+test('reopen line (1): local attempt with an opened tab shows "Didn\'t open?" plus a plain link-style reopen anchor, not a button', async () => {
   const w = fakeWindow();
   resetHub({ startAttempt: LOCAL });
   CS.openPanel({ pollMs: 5 });
@@ -865,6 +884,9 @@ test('reopen line (1): local attempt with an opened tab shows "Didn\'t open?" pl
   assert.equal(a.getAttribute('href'), LOCAL.link);
   assert.equal(a.getAttribute('target'), '_blank');
   assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(a.className.includes('cs-link'), 'the anchor has the link class');
+  assert.ok(!a.className.includes('cs-btn-main'), 'no primary button class');
+  assert.ok(!a.className.includes('cs-btn'), 'no button class at all: it is not a button-looking anchor');
   assert.equal(byLabel('Open the sign-in page'), undefined, 'no fallback anchor: no duplicate');
   assert.equal(inputs().length, 0, 'no code box');
 });
@@ -881,8 +903,56 @@ test('reopen line (2): remote attempt with an opened tab shows the reopen line a
   assert.equal(a.getAttribute('href'), LINK);
   assert.equal(a.getAttribute('target'), '_blank');
   assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(a.className.includes('cs-link'), 'the anchor has the link class');
+  assert.ok(!a.className.includes('cs-btn-main'), 'no primary button class');
+  assert.ok(!a.className.includes('cs-btn'), 'no button class at all');
   assert.equal(byLabel('Open the sign-in page'), undefined, 'no fallback anchor: no duplicate');
   assert.equal(inputs().length, 1, 'exactly one code input');
+});
+
+test('code version: "Open the code page" is the outlined button; Continue is disabled and secondary while empty and becomes enabled and primary on input', async () => {
+  fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  byLabel('Use a code instead').click();
+  assert.ok(await until(() => inputs().length === 1));
+  const open = byLabel('Open the code page');
+  assert.ok(open, 'the code page anchor');
+  assert.ok(open.className.includes('cs-btn-secondary'), 'outlined (secondary) button');
+  assert.ok(!open.className.includes('cs-btn-main'), 'not the bright primary button');
+  const cont = byLabel('Continue');
+  assert.equal(cont.disabled, true, 'disabled while the box is empty');
+  assert.ok(cont.className.includes('cs-btn-secondary'), 'secondary while the box is empty');
+  assert.ok(!cont.className.includes('cs-btn-main'));
+  const inp = inputs()[0];
+  inp.value = 'ABC#123';
+  inp.dispatch('input');
+  assert.equal(cont.disabled, false, 'enabled after the input event');
+  assert.ok(cont.className.includes('cs-btn-main'), 'primary after the input event');
+  assert.ok(!cont.className.includes('cs-btn-secondary'));
+  inp.value = '   ';
+  inp.dispatch('input');
+  assert.equal(cont.disabled, true, 'back to disabled for whitespace only');
+  assert.ok(cont.className.includes('cs-btn-secondary'));
+});
+
+test('the CSS gives .cs-code-label a 12 px gap above it and .cs-link the plain link look', () => {
+  const src = read('lib/ui-claude-signin.js');
+  const i = src.indexOf('.cs-code-label{');
+  assert.ok(i >= 0, 'the .cs-code-label rule');
+  const rule = src.slice(i, src.indexOf('}', i) + 1);
+  assert.ok(rule.includes('margin-top:12px'), 'margin-top:12px');
+  const j = src.indexOf('.cs-link{');
+  assert.ok(j >= 0, 'the .cs-link rule');
+  const link = src.slice(j, src.indexOf('}', j) + 1);
+  assert.ok(link.includes('color:inherit'), 'color:inherit');
+  assert.ok(link.includes('text-decoration:underline'), 'underlined');
+  assert.ok(link.includes('background:none'), 'no background');
+  assert.ok(link.includes('border:0'), 'no border');
+  assert.ok(link.includes('padding:0'), 'no padding');
+  assert.ok(link.includes('font:inherit'), 'inherited font');
+  assert.ok(link.includes('min-height:auto'), 'no tap height');
 });
 
 test('reopen line (3): window.open returns null -> no "Didn\'t open?" line, only the existing fallback anchor', async () => {
