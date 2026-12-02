@@ -57,11 +57,16 @@ test('POST start/cancel: non-admin is refused with a plain sentence and no effec
     for (const p of ['/api/codex-signin/start', '/api/codex-signin/cancel']) {
       const r = await call(e, who, 'POST', p, { id: 'x' });
       assert.strictEqual(r.status, 403, `${who} ${p}`);
-      assert.match(r.body.error, /admin account/);
+      assert.strictEqual(r.body.error, R.NOT_ADMIN, `${who} ${p}`);
     }
   }
   assert.strictEqual(e.kids.length, 0);
   assert.strictEqual(e.si.state().state, 'idle');
+});
+
+test('NOT_ADMIN is a plain sentence: no command, no terminal, no backticks', () => {
+  assert.strictEqual(R.NOT_ADMIN, 'Ask an admin of this Maestro to sign ChatGPT in.');
+  assert.doesNotMatch(R.NOT_ADMIN, /mymaestro|terminal|`/);
 });
 
 test('start -> attempt with link and code; busy; cancel with the id; 400 malformed, 409 stale', async () => {
@@ -156,7 +161,7 @@ test('the admin session is checked again after the body is read: start and cance
       readBody: async () => JSON.stringify({ id: 'x' }), signIn: () => e.si,
     });
     assert.strictEqual(r.status, 403, p);
-    assert.match(r.body.error, /admin account/);
+    assert.strictEqual(r.body.error, R.NOT_ADMIN, p);
     assert.deepStrictEqual(started, [], p + ' must not reach the engine');
     assert.strictEqual(e.kids.length, 0);
   }
