@@ -269,7 +269,7 @@ test('mount: the list shows each link with kind, state, last connected and the s
   assert.strictEqual(rows.length, 5);
   const text = (i) => rows[i].textContent;
   assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected · since 2 h ago') && !text(0).includes('Connected since') && text(0).includes('Helper, answer questions only'));
-  assert.ok(text(1).includes('Workshop robot') && text(1).includes('A device') && text(1).includes('Needs your confirmation') && text(1).includes('Not connected right now') && text(1).includes('Nothing shared yet'));
+  assert.ok(text(1).includes('Workshop robot') && text(1).includes('A device') && text(1).includes('Needs your confirmation') && !text(1).includes('Not connected right now') && text(1).includes('Nothing shared yet'));
   assert.ok(text(2).includes('Stopped for safety') && text(2).includes('Last connected 10 min ago') && text(2).includes('scout and clerk, answer questions and look things up (read-only tools)'));
   assert.ok(text(3).includes('Removed'));
   assert.ok(text(4).includes('Waiting to be confirmed'));
@@ -1596,4 +1596,42 @@ test('link view: Shared with you lists theirs; empty says nothing is shared; lin
 
 test('linkKey source includes theirs', () => {
   assert.match(read('lib/ui-net-links.js'), /function linkKey\(j\)[\s\S]{0,300}j\.theirs/);
+});
+
+// ---- list row: both directions, one wording per fact ----------------------------------------------------------------------
+async function rowOf(l) {
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [l] } } });
+  await t.mount();
+  return all(t.host, '.nl-row')[0];
+}
+const shareLines = (row) => all(row, '.nl-share').map((x) => x.textContent);
+
+test('list row: theirs and ours show two lines, each in its own direction', async () => {
+  const row = await rowOf(link({ theirs: [{ name: 'guide', state: 'idle' }], share: { agents: [{ level: 'answer' }] } }));
+  assert.deepStrictEqual(shareLines(row), ['Shared with you: guide (answer questions only)', 'You share: 1 agent, answer questions only']);
+});
+test('list row: theirs only shows only the Shared with you line', async () => {
+  const row = await rowOf(link({ theirs: [{ name: 'guide' }] }));
+  assert.deepStrictEqual(shareLines(row), ['Shared with you: guide (answer questions only)']);
+  assert.ok(!row.textContent.includes('Nothing shared yet'));
+});
+test('list row: ours only shows only the You share line', async () => {
+  const row = await rowOf(link({ theirs: [], share: { agents: [{ level: 'look' }] } }));
+  assert.deepStrictEqual(shareLines(row), ['You share: 1 agent, answer questions and look things up (read-only tools)']);
+});
+test('list row: neither shows Nothing shared yet, once', async () => {
+  const row = await rowOf(link({ theirs: [] }));
+  assert.deepStrictEqual(shareLines(row), ['Nothing shared yet']);
+});
+test('list row: theirs names are cleaned, literal, at most 5 then +N more', async () => {
+  const row = await rowOf(link({ theirs: [{ name: '<b>x</b>' }, { name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'd' }, { name: 'e' }, { name: 'f' }] }));
+  assert.deepStrictEqual(shareLines(row), ['Shared with you: <b>x</b>, a, b, c, d, +2 more (answer questions only)']);
+  assert.strictEqual(all(row, 'b').length, 0);
+});
+test('list row: the state chip and the trailing words never repeat Not connected', async () => {
+  const row = await rowOf(link({ connected: false }));
+  assert.ok(!/Not connected.*Not connected/.test(row.textContent), row.textContent);
+  assert.ok(!row.textContent.includes('Not connected right now'));
+  const row2 = await rowOf(link({ connected: false, lastConnected: NOW - 600000 }));
+  assert.ok(row2.textContent.includes('Last connected 10 min ago'));
 });

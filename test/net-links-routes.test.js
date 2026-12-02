@@ -112,11 +112,11 @@ test('list: shape, newest first, a removed link left out (owner ruling), connect
   assert.strictEqual(r.body.cleanupPending, false);
   assert.deepStrictEqual(r.body.links[1], {
     id: KITCHEN.id, name: 'Kitchen hub', kind: 'device', role: 'dialer', state: 'active', created: 1000,
-    connected: true, connectedSince: 5000, peerName: 'Kitchen box', lastConnected: null, share: { agents: [] },
+    connected: true, connectedSince: 5000, peerName: 'Kitchen box', lastConnected: null, share: { agents: [] }, theirs: [],
   });
   assert.deepStrictEqual(r.body.links[0], {
     id: OFFICE.id, name: 'Office Maestro', kind: 'install', role: 'listener', state: 'paused', created: 2000,
-    connected: false, connectedSince: null, peerName: '', lastConnected: null, share: { agents: [] },
+    connected: false, connectedSince: null, peerName: '', lastConnected: null, share: { agents: [] }, theirs: [],
   });
   assert.strictEqual(call('GET', '/api/net/links/lk-1111111111111111', { net }).status, 404, 'a removed link has no screen');
   assert.ok(!('userId' in r.body.links[0]));
@@ -416,4 +416,13 @@ test('an ended-by-peer link stays listed and has its screen', () => {
   shares.saveLink({ ...OFFICE, state: 'ended-by-peer' });
   assert.deepStrictEqual(call('GET', '/api/net/links').body.links.map((l) => l.state), ['ended-by-peer']);
   assert.strictEqual(call('GET', '/api/net/links/' + OFFICE.id).status, 200);
+});
+
+test('list: each link carries what the other side shares (theirs), like the one-link route', () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const net = { messenger: () => ({ remoteRoster: (id) => (id === KITCHEN.id ? [{ display: 'Guide', state: 'idle' }] : []) }) };
+  const r = call('GET', '/api/net/links', { net });
+  assert.deepStrictEqual(r.body.links[0].theirs, [{ name: 'Guide', state: 'idle' }]);
+  assert.deepStrictEqual(call('GET', '/api/net/links').body.links[0].theirs, []);
 });

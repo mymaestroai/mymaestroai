@@ -66,3 +66,18 @@ test('links changes: create says nothing, update -> changed, remove -> removed; 
   assert.doesNotThrow(() => b.n.onLinked({ linkId: 'lk-9', role: 'listener', peerName: 'x' }));
   await b.n.stop();
 });
+
+test('a connection opening or closing publishes changed for that link; a throwing publisher breaks nothing', async () => {
+  const calls = [];
+  const a = makeNet((t, d) => calls.push([t, d]));
+  const m = a.n.connections;
+  m.emit('connection', { linkId: 'lk-7' });
+  m.emit('closed', { linkId: 'lk-7' }, 'gone');
+  const ch = calls.filter((c) => c[0] === 'links_changed' && c[1].kind === 'changed' && c[1].linkId === 'lk-7');
+  assert.strictEqual(ch.length, 2);
+  await a.n.stop();
+  const b = makeNet(() => { throw new Error('bus down'); });
+  assert.doesNotThrow(() => b.n.connections.emit('connection', { linkId: 'lk-8' }));
+  assert.doesNotThrow(() => b.n.connections.emit('closed', { linkId: 'lk-8' }, 'x'));
+  await b.n.stop();
+});
