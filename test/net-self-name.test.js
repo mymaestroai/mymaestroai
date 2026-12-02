@@ -22,7 +22,7 @@ function stub(name, exports) {
 const restores = [];
 test.before(() => {
   restores.push(stub('settings.js', { getSetting: (k, d) => (store[k] !== undefined ? store[k] : d), updateSettings: (p) => { Object.assign(store, p); } }));
-  restores.push(stub('auth.js', { listUsers: () => fakeUsers }));
+  restores.push(stub('auth.js', { getAuth: () => ({ listUsers: () => fakeUsers }) }));   // the real module's shape: users through getAuth()
 });
 test.after(() => { for (const r of restores) r(); });
 test.beforeEach(() => { store = {}; fakeUsers = FIRST(); });
