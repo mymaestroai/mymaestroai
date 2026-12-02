@@ -290,6 +290,62 @@ test('wiring: GET is a session route, the POSTs are admin routes, and server.js 
   assert.ok(read('lib/claude-signin-routes.js').includes("if (post && !admin) return { status: 403"));
 });
 
+// ── the admin session is looked at again right before each change (it may have ended while the body was read) ──
+function liveSetup() {
+  const { si, kids } = fakeEngine();
+  const signOuts = [];
+  const call = (isAdmin, method, pathname, body) => R.handle({
+    method, pathname, req: asks.admin, isAdminSession: isAdmin,
+    readBody: async () => (typeof body === 'string' ? body : JSON.stringify(body || {})),
+    auth: AUTH, signIn: () => si, words: S.WORDS, hasSignIn: () => false, onDone: () => {},
+    signOut: async () => { signOuts.push(1); return { ok: true }; },
+  });
+  return { si, kids, signOuts, call };
+}
+// A session that was admin when the request began but is not any more once the body is in: the first check is true,
+// the re-check right before the change is false.
+const firstOnly = () => { let n = 0; return () => (++n === 1); };
+test('start, code, cancel, signout and use-token re-check the CURRENT admin session right before they change anything', async () => {
+  // /start: the session ends while the body is read; the start never reaches the engine.
+  let t = liveSetup();
+  let r = await t.call(firstOnly(), 'POST', '/api/claude-signin/start', '{}');
+  assert.strictEqual(r.status, 403, 'start');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(t.si.state().state, 'idle');
+  assert.strictEqual(t.kids.length, 0, 'start: no client started');
+  // /code and /cancel: the body is read and well formed, then the session is looked at again before the engine is touched.
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/code', '{"id":"a1","code":"x"}');
+  assert.strictEqual(r.status, 403, 'code');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(t.si.state().state, 'idle');
+  assert.strictEqual(t.kids.length, 0, 'code: nothing reached the client');
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/cancel', '{"id":"a1"}');
+  assert.strictEqual(r.status, 403, 'cancel');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(t.si.state().state, 'idle');
+  assert.strictEqual(t.kids.length, 0, 'cancel: nothing reached the client');
+  // /signout: refused before the sign-out runs.
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/signout');
+  assert.strictEqual(r.status, 403, 'signout');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.deepStrictEqual(t.signOuts, [], 'signout: nothing ran');
+  // /use-token: refused before the token is given back.
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/use-token');
+  assert.strictEqual(r.status, 403, 'use-token');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+});
+
+test('server.js: the Claude routes ask the CURRENT account (liveAdminSession), not the role captured on the request', () => {
+  const src = read('server.js');
+  const i = src.indexOf("require('./lib/claude-signin-routes').handle({");
+  assert.ok(i >= 0, 'the claude-signin block is called in server.js');
+  assert.match(src.slice(i, i + 600), /isAdminSession: liveAdminSession\b/, 'the claude routes get it as their callback');
+});
+
 // ── health ──
 const HOUR = 3600000, T0 = Date.parse('2026-11-17T12:00:00Z');
 let seq = 0;

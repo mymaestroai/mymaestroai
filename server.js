@@ -2629,7 +2629,7 @@ async function handleHttpRequest(req, res) {
       const csi = require('./lib/claude-signin');
       const r = await require('./lib/claude-signin-routes').handle({
         method: req.method, pathname, req, res,
-        isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+        isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
         readBody, auth: hubAuth, signIn: () => csi.getSignIn(), words: csi.WORDS,
         hasSignIn: () => require('./lib/claude-auth').hasSignIn(),
         // Sign out (lib/claude-signout): the client's own logout with the agent turns' HOME and config folder, the sign-in file
