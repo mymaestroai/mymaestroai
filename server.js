@@ -2138,7 +2138,11 @@ async function handleHttpRequest(req, res) {
     // Stop button: a browser disconnect no longer ends a turn, so stopping is explicit.
     if (pathname === '/api/chat/stop' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      const result = stopAgentTurn(String(body?.agent || ''));
+      // turnId / minAgeMs: the turn the page saw (see stopAgentTurn); an odd value is ignored
+      const result = stopAgentTurn(String(body?.agent || ''), {
+        ...(typeof body?.turnId === 'string' && body.turnId ? { turnId: body.turnId.slice(0, 200) } : {}),
+        ...(typeof body?.minAgeMs === 'number' && Number.isFinite(body.minAgeMs) && body.minAgeMs >= 0 ? { minAgeMs: body.minAgeMs } : {}),
+      });
       return jsonResponse(res, 200, result);
     }
 

@@ -177,9 +177,9 @@ test('Stop: the person\'s own turn stops at once; a hub turn asks first (title, 
   const turnIds = [];   // the turn id cancelRequest was given with each stop
   // a confirmed stop bound to a turn goes through stopAgentTurn (then this page's cancelLocal); the rest through cancelRequest
   const ctx = vm.createContext({ chats, busyRun, chatViewTaskTitle: V.chatViewTaskTitle, cancelRequest: (id, turnId) => { stopped.push(id); turnIds.push(turnId); },
-    stopAgentTurn: (agent, turnId) => { stopped.push('c1'); turnIds.push(turnId); return Promise.resolve({ json: async () => ({ ok: true, stopped: true }) }); }, cancelLocal() {},
+    agentStatus: {}, hubToast() {}, stopAgentTurn: (agent, target) => { stopped.push('c1'); turnIds.push(target.turnId); return Promise.resolve({ stopped: true, turnId: target.turnId }); }, cancelLocal() {},
     simpleStopAsk: async (w) => { asked.push(w); return answer; } });
-  const press = vm.runInContext(extract('simpleStopTurn') + extract('simpleStopPress') + '; simpleStopPress', ctx);
+  const press = vm.runInContext(extract('stopTargetFor') + extract('stopAnswerOwnsRun') + extract('simpleStopTurn') + extract('simpleStopPress') + '; simpleStopPress', ctx);
   // own turn: this page streams it
   chats.c1.controller = {};
   busyRun.helper = { own: false, origin: HAND, turnId: 'tn-1' };
@@ -194,12 +194,12 @@ test('Stop: the person\'s own turn stops at once; a hub turn asks first (title, 
   delete busyRun.helper;
   await press('c1');
   assert.deepEqual(asked, ['Stop this task?']); assert.equal(stopped.length, 3);
-  assert.equal(turnIds[2], undefined, 'no turn known: the stop names none');
+  assert.equal(turnIds[2], null, 'no turn known: the stop names none');
   // a hand-off with a title
   busyRun.helper = { own: false, origin: HAND, turnId: 'tn-3' };
   await press('c1');
   assert.deepEqual(asked, ['Stop this task?', 'Stop “Weekly household plan”?']); assert.equal(stopped.length, 4);
-  assert.equal(turnIds[3], undefined, 'a plain stop of the agent (cancelRequest), as the header Stop');
+  assert.equal(turnIds[3], 'tn-3', 'the confirmed stop is bound to the turn the question was about');
   // a hub turn with no title; Keep working does not stop
   busyRun.helper = { own: false, origin: { kind: 'task', from: 'hub', label: 'context compression' } };
   answer = false;
@@ -230,22 +230,7 @@ test('the Stop is a button at the end of the working line (busy card and Working
   assert.match(extract('busyCardRefresh'), /else if \(el\.textContent !== text\) el\.textContent = text;/);
 });
 
-// ── 7. a confirmed Stop with no known turn id; what the page does with the answer ──
-// A press with no known turn id sends minAgeMs (the time since the press); the hub then stops nothing that began after the press.
-// The page changes its own state only for { ok: true }, and never aborts a stream it started meanwhile.
-function stopWorld(reply, opts = {}) {
-  const chats = { c1: { id: 'c1', agent: 'helper' } };
-  const busyRun = { helper: opts.run || { own: false, origin: HAND } };
-  const calls = []; const locals = [];
-  let release; let ticks = 0;
-  const ctx = vm.createContext({ chats, busyRun, chatViewTaskTitle: V.chatViewTaskTitle, cancelRequest() { throw new Error('a hub turn does not use cancelRequest'); },
-    performance: { now: () => (ticks += 250) },   // each reading is 250 ms after the one before
-    stopAgentTurn: (agent, turnId, minAgeMs) => { calls.push([agent, turnId, minAgeMs]); if (opts.during) opts.during(chats); return reply === 'throw' ? Promise.reject(new Error('offline')) : Promise.resolve(reply); },
-    cancelLocal: (id) => locals.push(id), simpleStopAsk: () => new Promise((r) => { release = r; }) });
-  const press = vm.runInContext(extract('simpleStopTurn') + extract('simpleStopPress') + '; simpleStopPress', ctx);
-  return { chats, calls, locals, press, release: (v) => release(v) };
-}
-const said = (o) => ({ json: async () => o });
+// (the turn-bound Stop and what the page does with the answer: test/turn-stop.test.js)
 
 test('the Stop question: Keep working shows a focus ring when the question opens (not only :focus-visible)', () => {
   assert.match(html, /html\.mm-simple \.simple-stop-ask \.ssa-actions button:focus, html\.mm-simple \.simple-stop-ask \.ssa-actions button:focus-visible \{ outline: 2px solid var\(--accent\); outline-offset: 2px; \}/);
