@@ -1,11 +1,11 @@
 'use strict';
-// Unit tests for /tmp/chisel-key/lib/key-proxy.js — the loopback proxy that holds the Anthropic API key.
+// Unit tests for lib/key-proxy.js — the loopback proxy that holds the Anthropic API key.
 // Node built-ins only (node:test, node:assert, node:http). No real API key: the stand-in is 'sk-ant-standin-0000'.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 
-const { createKeyProxy } = require('/tmp/chisel-key/lib/key-proxy.js');
+const { createKeyProxy } = require('../lib/key-proxy.js');
 
 const KEY = 'sk-ant-standin-0000';
 
