@@ -1467,6 +1467,40 @@ test('live: onEvent linked on the list re-reads now and shows the notice with th
   assert.strictEqual(all(t.host, '.nl-linked').length, 0, 'leaving the list clears it');
 });
 
+test('live: a changed/removed/peer_shared event for the same link clears the linked notice on the list', async () => {
+  let links = [];
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links } }), 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
+  await t.mount(); await flush();
+  const before = listGets(t);
+  links = [link()];
+  assert.strictEqual(N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: 'Kitchen hub', role: 'listener' }), true);
+  await flush();
+  assert.strictEqual(listGets(t) - before, 1, 'one immediate re-read');
+  assert.ok(all(t.host, '.nl-linked').length === 1 && t.host.textContent.includes('Nothing is shared yet'), 'the notice is shown');
+  // a changed event for the SAME linkId: the list re-reads and the notice is gone, now and on a later redraw
+  let beforeSame = listGets(t);
+  links = [link({ share: { agents: [{ agent: 'a', level: 'answer' }] } })];
+  assert.strictEqual(N.onEvent({ kind: 'changed', linkId: 'ln-1' }), true);
+  await flush();
+  assert.strictEqual(listGets(t) - beforeSame, 1, 'the same-link changed event re-reads');
+  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'the notice is gone now');
+  assert.ok(t.host.textContent.includes('1 agent, answer questions only'), 'the share line shows');
+  await t.timers.tick();
+  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a later redraw keeps it gone');
+  // re-link the same link, then a changed event for a DIFFERENT linkId leaves the notice
+  N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: 'Kitchen hub', role: 'listener' }); await flush();
+  assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'the notice is shown again');
+  N.onEvent({ kind: 'changed', linkId: 'ln-other' }); await flush();
+  assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a different linkId leaves the notice');
+  // the other kinds for the same link clear it too
+  N.onEvent({ kind: 'peer_shared', linkId: 'ln-1', peerName: 'Kitchen hub', added: ['Atlas'] }); await flush();
+  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'peer_shared for the same link clears it');
+  N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: 'Kitchen hub', role: 'listener' }); await flush();
+  assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'shown again for removed');
+  N.onEvent({ kind: 'removed', linkId: 'ln-1' }); await flush();
+  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'removed for the same link clears it');
+});
+
 test('live: unknown peer name reads "the other Maestro"; removed re-reads now', async () => {
   let links = [link()];
   const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links } }), 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
