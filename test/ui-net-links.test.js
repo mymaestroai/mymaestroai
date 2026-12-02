@@ -236,15 +236,114 @@ test('alertMarkHtml: the same structure as markHtml, escaped; markHtml is built 
 });
 
 // ---- mount: off and list --------------------------------------------------------------------------------------------------
-test('mount: 404 on the list is the off paragraph and nothing else', async () => {
+test('mount: 404 on the list is the off paragraph, the Turn on links button and the Ask Maestro button', async () => {
   const t = setup({ 'GET /api/net/links': { status: 404, body: { error: 'not_found' } } });
   await t.mount();
-  const ps = all(t.host, 'p');
+  const ps = all(t.host, 'p.nl-off');
   assert.strictEqual(ps.length, 1);
   assert.strictEqual(ps[0].textContent, N.OFF_TEXT);
-  for (const w of ['Links (MyMaestroNet)', 'other Maestros', 'robots', 'Nothing is shared until you choose it', 'Links are off now', 'ask Maestro: "Turn on links."']) assert.ok(ps[0].textContent.includes(w), w);
-  assert.deepStrictEqual(all(t.host, 'button').map((b) => b.textContent), ['Ask Maestro to turn on links'], 'one button: it asks Maestro');
+  for (const w of ['Links (MyMaestroNet)', 'other Maestros', 'robots', 'Nothing is shared until you choose it', 'Links are off now']) assert.ok(ps[0].textContent.includes(w), w);
+  assert.ok(!/ask Maestro/i.test(N.OFF_TEXT), 'the off words no longer tell the person to ask Maestro');
+  assert.ok(N.OFF_TEXT.endsWith('Links are off now.'));
+  const visible = all(t.host, 'button').map((b) => b.textContent);
+  assert.deepStrictEqual(visible.slice(0, 2), ['Turn on links', 'Ask Maestro to turn on links'], 'Turn on first, Ask Maestro second');
+  assert.ok(btnByText(t.host, 'Turn on links').classList.contains('nl-primary'));
+  assert.ok(!btnByText(t.host, 'Ask Maestro to turn on links').classList.contains('nl-primary'));
   assert.deepStrictEqual(t.calls.map((c) => c.method + ' ' + c.url), ['GET /api/net/links']);
+});
+
+test('switch on: Turn on links opens the confirm (Keep links off first); confirming POSTs {on:true} and shows the list', async () => {
+  let on = false;
+  const t = setup({
+    ...listRoute,
+    'GET /api/net/links': () => (on ? { status: 200, body: { ok: true, links: [link()] } } : { status: 404, body: { error: 'not_found' } }),
+    'POST /api/net/enabled': (b) => { on = b.on === true; return { status: 200, body: { ok: true, enabled: on } }; },
+  });
+  await t.mount();
+  assert.strictEqual(all(t.host, '.nl-confirm').filter((x) => x.hidden !== true).length, 0, 'closed at first');
+  await press(t.host, 'Turn on links');
+  const box = all(t.host, '.nl-confirm').filter((x) => x.hidden !== true);
+  assert.strictEqual(box.length, 1);
+  assert.strictEqual(all(box[0], 'p')[0].textContent, N.SWITCH_ON_TEXT);
+  assert.ok(N.SWITCH_ON_TEXT.startsWith('Turn on links? Your agents can then be linked with agents on other Maestros and with devices. Nothing is shared until you choose it.'));
+  assert.deepStrictEqual(all(box[0], 'button').map((b) => b.textContent), ['Keep links off', 'Turn on links']);
+  assert.ok(all(box[0], 'button')[1].classList.contains('nl-primary'));
+  assert.ok(!t.calls.some((c) => c.method === 'POST'), 'nothing sent before the confirm');
+  await all(box[0], 'button')[1].click(); await flush();
+  const post = t.calls.filter((c) => c.method === 'POST');
+  assert.deepStrictEqual(post.map((c) => [c.url, c.body]), [['/api/net/enabled', { on: true }]]);
+  assert.ok(t.host.textContent.includes(N.ON_LINE), 'the list shows');
+  assert.strictEqual(all(t.host, '.nl-off').length, 0);
+});
+
+test('switch on: Keep links off closes the confirm and sends nothing', async () => {
+  const t = setup({ ...listRoute, 'GET /api/net/links': { status: 404, body: { error: 'not_found' } } });
+  await t.mount();
+  await press(t.host, 'Turn on links');
+  await press(t.host, 'Keep links off');
+  assert.strictEqual(all(t.host, '.nl-confirm').filter((x) => x.hidden !== true).length, 0);
+  assert.ok(!t.calls.some((c) => c.method === 'POST'));
+});
+
+test('switch on: a failed POST shows the error inline (alert) and keeps the off view with both buttons back', async () => {
+  const t = setup({
+    ...listRoute,
+    'GET /api/net/links': { status: 404, body: { error: 'not_found' } },
+    'POST /api/net/enabled': { status: 400, body: { error: 'Only a signed-in admin can do this.' } },
+  });
+  await t.mount();
+  await press(t.host, 'Turn on links');
+  const box = all(t.host, '.nl-confirm').filter((x) => x.hidden !== true)[0];
+  await all(box, 'button')[1].click(); await flush();
+  const alerts = all(t.host, '[role=alert]').filter((x) => x.hidden !== true);
+  assert.strictEqual(alerts.length, 1);
+  assert.strictEqual(alerts[0].textContent, 'Only a signed-in admin can do this.');
+  assert.ok(t.host.textContent.includes(N.OFF_TEXT.slice(0, 30)), 'still the off view');
+  assert.ok(all(box, 'button').every((b) => b.disabled !== true), 'buttons are back');
+});
+
+test('switch on: both confirm buttons are disabled while the request is under way', async () => {
+  let release; const gate = new Promise((r) => { release = r; });
+  const t = setup({ ...listRoute, 'GET /api/net/links': { status: 404, body: { error: 'not_found' } } }, {});
+  const base = t.env.fetch;
+  t.env.fetch = async (url, o) => { if (o && o.method === 'POST') { await gate; return { ok: false, status: 500, json: async () => ({ error: 'Nope.' }) }; } return base(url, o); };
+  await t.mount();
+  await press(t.host, 'Turn on links');
+  const box = all(t.host, '.nl-confirm').filter((x) => x.hidden !== true)[0];
+  const going = all(box, 'button')[1].click(); await flush();
+  assert.ok(all(box, 'button').every((b) => b.disabled === true), 'both disabled');
+  release(); await going; await flush();
+  assert.ok(all(box, 'button').every((b) => b.disabled !== true));
+});
+
+test('switch off: the list starts with "Links are on." and Turn off links; the confirm asks, Keep links on is first; confirming POSTs {on:false} and shows the off view', async () => {
+  let on = true;
+  const t = setup({
+    ...listRoute,
+    'GET /api/net/links': () => (on ? { status: 200, body: { ok: true, links: [link()] } } : { status: 404, body: { error: 'not_found' } }),
+    'POST /api/net/enabled': (b) => { on = b.on === true; return { status: 200, body: { ok: true, enabled: on } }; },
+  });
+  await t.mount();
+  const row = all(t.host, '.nl-switch-row');
+  assert.strictEqual(row.length, 1);
+  assert.strictEqual(row[0].textContent, 'Links are on.' + 'Turn off links');
+  assert.strictEqual(N.ON_LINE, 'Links are on.');
+  const top = t.host.querySelector('.nl-root').children[0];
+  assert.ok(top.querySelector('.nl-switch-row'), 'the first thing in the section');
+  await press(t.host, 'Turn off links');
+  const box = all(t.host, '.nl-confirm').filter((x) => x.hidden !== true);
+  assert.strictEqual(box.length, 1);
+  assert.strictEqual(all(box[0], 'p')[0].textContent, 'Turn off links? Every link stops working until links are turned on again. Your links and what they share are kept.');
+  assert.strictEqual(N.SWITCH_OFF_TEXT, all(box[0], 'p')[0].textContent);
+  assert.deepStrictEqual(all(box[0], 'button').map((b) => b.textContent), ['Keep links on', 'Turn off links']);
+  // the periodic refresh does not redraw while the confirm is open
+  const before = t.host.querySelector('.nl-root');
+  await t.timers.tick();
+  assert.strictEqual(t.host.querySelector('.nl-root'), before, 'not redrawn while the confirm is open');
+  await all(box[0], 'button')[1].click(); await flush();
+  assert.deepStrictEqual(t.calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body]), [['/api/net/enabled', { on: false }]]);
+  assert.ok(t.host.textContent.includes(N.OFF_TEXT.slice(0, 30)));
+  assert.ok(btnByText(t.host, 'Turn on links'));
 });
 
 test('mount: a server error is said in place with Try again; no env or no host draws nothing', async () => {
@@ -302,6 +401,15 @@ test('self-name: the list shows the name at the top, with the default hint when 
   assert.ok(btnByText(t.host, 'Change'));
   const get = t.calls.find((c) => c.url === '/api/net/self-name');
   assert.ok(get && get.method === 'GET');
+});
+
+test('self-name: the space sits between the name and the default hint (not glued)', async () => {
+  const t = setup({ ...listRoute, 'GET /api/net/self-name': { status: 200, body: { ok: true, name: "Office Maestro", isDefault: true, defaultName: 'Maestro' } } });
+  await t.mount(); await flush();
+  const body = all(t.host, '.nl-name-body')[0];
+  assert.ok(body, 'the name row is there');
+  assert.ok(body.textContent.includes("Office Maestro" + ' ' + N.NAME_DEFAULT), 'name, a space, then the hint: ' + JSON.stringify(body.textContent));
+  assert.ok(!body.textContent.includes("Office Maestro" + N.NAME_DEFAULT), 'not glued together');
 });
 
 test('self-name: Change prefills the input (maxlength 80), Save PUTs {name} and shows the new name; Cancel keeps the name', async () => {
@@ -1314,7 +1422,7 @@ test('refresh: removed links: the list says the clean-up is kept once, at the to
   assert.ok(!t.host.textContent.includes('Beta'));
   assert.strictEqual(all(t.host, '.nl-cleanup').length, 1);
   assert.strictEqual(all(t.host, '.nl-cleanup')[0].textContent, N.REMOVED_RETRY);
-  assert.ok(t.host.textContent.startsWith(N.REMOVED_RETRY), 'at the top');
+  assert.ok(t.host.querySelector('.nl-root').children[2] === all(t.host, '.nl-cleanup')[0], 'at the top: after the links switch row and the (empty) name slot');
   assert.strictEqual(t.host.textContent.split(N.REMOVED_RETRY).length - 1, 1, 'once');
   let gone = false;
   const t3 = setup(linkRoutes([], { 'GET /api/net/links/ln-1': () => (gone ? { status: 404, body: { error: 'not_found' } } : detail()) }));

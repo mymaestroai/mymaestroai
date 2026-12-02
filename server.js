@@ -2813,6 +2813,12 @@ async function handleHttpRequest(req, res) {
       }
       return jsonResponse(res, 404, { error: 'unknown websearch route' });
     }
+    // ── The links switch on Settings → Links (lib/net/enabled-route): an admin's own browser session turns MyMaestroNet on or off.
+    // Before the gate below on purpose: it must answer while the switch is off. The cross-origin refusal above covers it. ──
+    if (pathname === '/api/net/enabled' && await require('./lib/net/enabled-route').handle(req, res, { pathname, readBody, jsonResponse,
+      isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+      stillAdmin: (q) => !!(q.hubSessionId && q.hubUser && hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id) && (() => { const u = hubAuth.getUser(q.hubUser.id); return !!u && u.role === 'admin' && !u.disabled; })()),
+      applyNet: () => require('./lib/net').getNet().applySettings() })) return;
     // ── MyMaestroNet (lib/net): pairing and live confirmation; admin session only, 404 while the network switch is off ──
     // (the sharing-changes routes further below are not the core's: without this line the core would answer them 404)
     if (pathname.startsWith('/api/net/') && !pathname.startsWith('/api/net/share-changes') && await require('./lib/net/routes').handle(req, res, { pathname, isAdminSession: (q) => require('./lib/access').isAdminSession(q), stillAdmin: (q) => !!(q.hubSessionId && q.hubUser && hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id) && (() => { const u = hubAuth.getUser(q.hubUser.id); return !!u && u.role === 'admin' && !u.disabled; })()), accountStepUp, readBody, jsonResponse, net: require('./lib/net').getNet() })) return;
