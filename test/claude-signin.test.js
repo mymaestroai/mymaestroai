@@ -857,11 +857,14 @@ test('isClaudeSignInLink: both real authorize shapes (with query strings) pass; 
   assert.strictEqual(typeof ok, 'function');
   assert.strictEqual(ok('https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=abc'), true);
   assert.strictEqual(ok('https://platform.claude.com/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb'), true);
+  assert.strictEqual(ok('https://claude.ai/oauth/authorize?code=true&client_id=x'), true);
   for (const bad of [
     'http://claude.com/cai/oauth/authorize?x=1', 'https://claude.com.evil.example/cai/oauth/authorize', 'https://example.com/cai/oauth/authorize',
     'https://evilclaude.com/cai/oauth/authorize', 'https://claude.com/oauth/authorize', 'https://platform.claude.com/cai/oauth/authorize',
     'https://claude.com/cai/oauth/authorize/extra', 'https://user:pw@claude.com/cai/oauth/authorize', 'https://user@claude.com/cai/oauth/authorize',
     'https://claude.com:8443/cai/oauth/authorize', 'javascript:alert(1)', 'https://claude.com/', '', null, undefined, 42,
+    'https://claude.ai/other', 'http://claude.ai/oauth/authorize', 'https://evil.claude.ai/oauth/authorize',
+    'https://claude.ai:8443/oauth/authorize', 'https://u:p@claude.ai/oauth/authorize',
   ]) assert.strictEqual(ok(bad), false, String(bad));
 });
 
@@ -872,4 +875,31 @@ test('the engine never publishes a printed link that is not Claude\'s own page: 
   const s = t.si.state();
   assert.strictEqual(s.reason, 'error');
   assert.ok(t.seen.every((x) => !/evil/.test(x) && JSON.parse(x).state !== 'link'), 'no state ever carried the link');
+});
+
+test('the engine publishes the printed claude.ai/oauth/authorize link (the code-paste way) and reaches state "link" in remote mode', async () => {
+  // The program guard only runs the stand-in client byte for byte, and it never prints a claude.ai address: the engine is driven
+  // with a fake leader (deps.spawn) that prints exactly one line to the group's stdout.
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const leader = new EventEmitter();
+  leader.connected = true;
+  leader.send = () => {};
+  leader.disconnect = () => { leader.connected = false; };
+  leader.stdin = new PassThrough();
+  leader.stdout = new PassThrough();
+  leader.stderr = new PassThrough();
+  const fakeSpawn = () => {
+    setTimeout(() => { leader.stdout.write('visit: https://claude.ai/oauth/authorize?x=1 \n'); }, 0);
+    return leader;
+  };
+  const cfg = fs.mkdtempSync(path.join(TMP, 'cfg-'));
+  const env = { PATH: process.env.PATH, HOME: cfg, CLAUDE_CONFIG_DIR: cfg, FAKE_CLAUDE_MODE: '' };
+  const si = S.createSignIn({ spawn: fakeSpawn, env: () => env, findClient: () => ({ bin: BIN, source: 'test' }), verify: async () => ({ ok: true, state: 'ready' }) });
+  const first = await si.start({ mode: 'remote' });
+  assert.strictEqual(first.ok, true);
+  const s = await until(() => { const x = si.state(); return x.state === 'link' && x; }, 'link');
+  assert.strictEqual(s.link, 'https://claude.ai/oauth/authorize?x=1');
+  assert.strictEqual(s.mode, 'remote');
+  si.cancel();
 });

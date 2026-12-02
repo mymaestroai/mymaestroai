@@ -679,6 +679,15 @@ test('Start again after a failure is a fresh one-click start: a NEW tab opens in
   assert.equal(byLabel('Open the sign-in page'), undefined);
 });
 
+test('remote attempt with a printed claude.ai/oauth/authorize link: the tab is pointed at it', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: { ...REMOTE, link: 'https://claude.ai/oauth/authorize?x=1' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tab.location.href, 'https://claude.ai/oauth/authorize?x=1');
+  assert.equal(byLabel('Open the sign-in page'), undefined);
+});
+
 test('a pointed tab that the person closed: the fallback anchor shows', async () => {
   const w = fakeWindow();
   resetHub({ startAttempt: REMOTE });
