@@ -776,6 +776,14 @@ test('a request over 8,000,000 bytes is refused locally; upload errors pass thro
   await assert.rejects(noUpload.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(30000) }), (e) => e.tooLarge === true);
 });
 
+// an accepted and published "model-result" transfer of this link, as the serving side's files.begin/end would leave it in the pool
+let feedN = 0;
+function feedResult(call, fileId, sha256) {
+  const tr = String(++feedN).padStart(32, '0');
+  assert.strictEqual(call.acceptModelResult('model-result', 10, tr), true);
+  call.noteModelResultFile(tr, fileId, sha256);
+}
+
 test('a final Task whose artifact is one {data:{fileId,sha256}} part is read with readFile and returned as text and calls', async () => {
   const text = 'long answer '.repeat(4000);
   const calls = [{ callId: 'c1', name: 'lookup', args: { q: 1 } }];
@@ -783,25 +791,29 @@ test('a final Task whose artifact is one {data:{fileId,sha256}} part is read wit
   const removed = [];
   const readFile = (linkId, fileId, sha256, opts) => { reads.push([linkId, fileId, sha256, opts]); return Buffer.from(JSON.stringify({ text, calls })); };
   const removeFile = (linkId, fileId, opts) => { removed.push([linkId, fileId, opts, reads.length]); };
+  let cl = null;
   const { call, session } = setup(tmp(), {
-    'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
+    'x_maestro/models.chat': () => { feedResult(cl, FID_OUT, SHA); return { task: task('COMPLETED') }; },
     GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: FID_OUT, sha256: SHA } }] }] }),
   }, { readFile, removeFile });
+  cl = call;
   session.caps = ['models1'];
   const r = await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) });
   assert.strictEqual(r.text, text);
   assert.deepStrictEqual(r.calls, calls);
   assert.deepStrictEqual(reads, [[LINK, FID_OUT, SHA, { purpose: 'model-result' }]]);
-  assert.deepStrictEqual(removed, [[LINK, FID_OUT, { purpose: 'model-result', anyGeneration: true }, 1]], 'removed once, after the read');
+  assert.deepStrictEqual(removed, [[LINK, FID_OUT, { purpose: 'model-result' }, 1]], 'removed once, after the read (current generation: the claim made it ours)');
   assert.strictEqual(r.state, 'completed');
 });
 
 test('the full answer text comes back from a result file (no 256 KiB clip), up to the 8,000,000-byte file limit', async () => {
   const text = 'é'.repeat(3000000) + 'end';   // 6,000,003 bytes
+  let cl = null;
   const { call, session } = setup(tmp(), {
-    'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
+    'x_maestro/models.chat': () => { feedResult(cl, FID_OUT, SHA); return { task: task('COMPLETED') }; },
     GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: FID_OUT, sha256: SHA } }] }] }),
   }, { readFile: () => Buffer.from(JSON.stringify({ text, calls: [] })), removeFile: () => {} });
+  cl = call;
   session.caps = ['models1'];
   const r = await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) });
   assert.strictEqual(r.text.length, text.length);
@@ -810,11 +822,16 @@ test('the full answer text comes back from a result file (no 256 KiB clip), up t
 
 test('a result file is removed on a bad file too; handles that are not 32 lowercase hex are not a file', async () => {
   const removed = [];
-  const mk = (fileId, sha256, readFile) => setup(tmp(), {
-    'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
-    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId, sha256 } }] }] }),
-  }, { readFile, removeFile: (l, id) => removed.push(id) });
-  let h = mk(FID_OUT, SHA, () => Buffer.from('not json'));
+  const mk = (fileId, sha256, readFile, feed) => {
+    let cl = null;
+    const h = setup(tmp(), {
+      'x_maestro/models.chat': () => { if (feed) feedResult(cl, fileId, sha256); return { task: task('COMPLETED') }; },
+      GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId, sha256 } }] }] }),
+    }, { readFile, removeFile: (l, id) => removed.push(id) });
+    cl = h.call;
+    return h;
+  };
+  let h = mk(FID_OUT, SHA, () => Buffer.from('not json'), true);
   h.session.caps = ['models1'];
   await assert.rejects(h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) }), { code: 'integrity' });
   assert.deepStrictEqual(removed, [FID_OUT]);
@@ -937,4 +954,67 @@ test('pool semantics: results of two tasks arriving in either order is fine, and
   assert.strictEqual(call.acceptModelResult('model-result', 10, '3'.repeat(32)), true);
   ac.abort();
   await Promise.all(ps);
+});
+
+test('stale result after Stop: A\'s published, unclaimed result is deleted when A ends, so B\'s own result is accepted and claimed', async () => {
+  const TA = 'a3'.repeat(16), TB = 'b3'.repeat(16);
+  const FA = 'fa'.repeat(16), FB = 'fb'.repeat(16);
+  const SA = 'd'.repeat(64), SB = 'e'.repeat(64);
+  const removed = [];
+  const readFile = (l, fileId, sha, opts) => (opts && opts.purpose === 'model-result' && fileId === FB ? Buffer.from(JSON.stringify({ text: 'answer of B', calls: [] })) : null);
+  const removeFile = (l, fileId, opts) => { removed.push([fileId, !!(opts && opts.anyGeneration)]); };
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': (p) => ({ task: Object.assign(task('WORKING'), { id: p.turn === 'a'.repeat(32) ? TA : TB }) }),
+    GetTask: (p) => task('COMPLETED', { id: p.id, artifacts: [{ artifactId: p.id, parts: [{ data: { fileId: FB, sha256: SB } }] }] }),
+  }, { readFile, removeFile });
+  session.caps = ['models1'];
+  const ac = new AbortController();
+  const pA = call.modelsChat({ model: 'ollama/x', caller: 'agent', turn: 'a'.repeat(32), messages: bigMessages(10), deadlineMs: 5000 }, { signal: ac.signal });
+  pA.catch(() => {});
+  await settle(); await settle();
+  const TRA = '1'.repeat(32), TRB = '2'.repeat(32);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRA), true);
+  call.noteModelResultFile(TRA, FA, SA);                            // A's result is published, not claimed
+  ac.abort();                                                       // Stop
+  await assert.rejects(pA, { code: 'aborted' });
+  assert.deepStrictEqual(removed, [[FA, true]], 'the unclaimed file no remaining task can claim is deleted');
+  const pB = call.modelsChat({ model: 'ollama/x', caller: 'agent', turn: 'b'.repeat(32), messages: bigMessages(10), deadlineMs: 5000 });
+  await settle(); await settle();
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRB), true, 'B\'s legitimate result is accepted');
+  call.noteModelResultFile(TRB, FB, SB);
+  call.onNotification({ method: 'x_maestro/tasks.update', params: { requestId: 'r', revision: 2, event: { statusUpdate: { taskId: TB, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' } } } } });
+  const rB = await pB;
+  assert.strictEqual(rB.text, 'answer of B');
+  assert.deepStrictEqual(removed.map((x) => x[0]), [FA, FB]);
+});
+
+test('claim before read or delete: an artifact naming a file that is not in the pool fails integrity, reads nothing and deletes nothing; an older generation\'s or wrong-digest pool file is refused the same way', async () => {
+  const read = [], removed = [];
+  const readFile = (l, f) => { read.push(f); return Buffer.from(JSON.stringify({ text: 'x', calls: [] })); };
+  const removeFile = (l, f) => { removed.push(f); };
+  const artifact = () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: FID_OUT, sha256: SHA } }] }] });
+  // (a) not in the pool at all: the file is not ours, nothing is deleted
+  let h = setup(tmp(), { 'x_maestro/models.chat': () => ({ task: task('COMPLETED') }), GetTask: artifact }, { readFile, removeFile });
+  h.session.caps = ['models1'];
+  await assert.rejects(h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) }), { code: 'integrity' });
+  assert.deepStrictEqual(read, []);
+  assert.deepStrictEqual(removed, [], 'a file outside the pool is never deleted');
+  // (b) in the pool, but the link moved to a newer generation before the claim: refused, never read
+  let cl = null;
+  h = setup(tmp(), {
+    'x_maestro/models.chat': () => { feedResult(cl, FID_OUT, SHA); return { task: task('COMPLETED') }; },
+    GetTask: () => { h.session.generation = 4; return artifact(); },
+  }, { readFile, removeFile });
+  cl = h.call;
+  h.session.caps = ['models1'];
+  await assert.rejects(h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) }), { code: 'integrity' });
+  // (c) in the pool, wrong digest: refused, never read
+  h = setup(tmp(), {
+    'x_maestro/models.chat': () => { feedResult(cl, FID_OUT, 'f'.repeat(64)); return { task: task('COMPLETED') }; },
+    GetTask: artifact,
+  }, { readFile, removeFile });
+  cl = h.call;
+  h.session.caps = ['models1'];
+  await assert.rejects(h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) }), { code: 'integrity' });
+  assert.deepStrictEqual(read, [], 'never read without a claim');
 });

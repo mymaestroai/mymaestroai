@@ -249,7 +249,18 @@ test('GPU and bytes are kept apart from cost and can limit', () => {
   const c = make({ getLimits: () => ({ ...BIG, bytesPerDay: 100 }) });
   const r2 = c.b.reserve(req({ estBytes: 0 }));
   c.b.settle(r2.handle, { inputTokens: 1, outputTokens: 1, bytes: 100 });
-  assert.strictEqual(c.b.reserve(req({ estBytes: 0 })).code, 'bytes-per-day');
+  assert.strictEqual(c.b.reserve(req({ estBytes: 1 })).code, 'bytes-per-day');
+  assert.strictEqual(c.b.reserve(req({ estBytes: 0 })).ok, true, 'a zero-byte reservation never fails on bytes');
+});
+
+test('zero-byte admission: an upload that used exactly the remaining bytesPerDay does not refuse the model admission that books 0', () => {
+  const { b } = make({ getLimits: () => ({ ...BIG, bytesPerDay: 1000 }) });
+  const f = b.reserve(req({ agent: '_files', estBytes: 1000 }));
+  assert.strictEqual(f.ok, true);
+  b.settle(f.handle, { bytes: 1000 });
+  assert.strictEqual(b.reserve(req({ agent: '_model', estBytes: 1 })).code, 'bytes-per-day');
+  const m = b.reserve(req({ agent: '_model', estBytes: 0 }));
+  assert.strictEqual(m.ok, true);
 });
 
 test('settle is idempotent and unknown ids return null', () => {
