@@ -494,8 +494,30 @@ test('a note that throws never changes the route answer', async () => {
   assert.strictEqual(r.body.attempt.state, 'done');
 });
 
-test('source: the success point notes before onDone; the use-token success notes too', () => {
+test('source: the success point notes before onDone with the engine finish time; use-token does not note', () => {
   const src = read('lib/claude-signin-routes.js');
-  assert.ok(src.indexOf('noteSignedIn(noteSignedInFn);   // before onDone') < src.indexOf('try { onDone(); }'));
-  assert.match(src, /if \(ok\) noteSignedIn\(noteSignedInFn\)/);
+  assert.ok(src.indexOf('noteSignedIn(noteSignedInFn, Number.isFinite(a.finishedAt)') < src.indexOf('try { onDone(); }'));
+  const useToken = src.slice(src.indexOf("if (p.endsWith('/use-token')) {"), src.indexOf('if (typeof signOut'));
+  assert.doesNotMatch(useToken, /noteSignedIn/);
+});
+
+test('the noted time is the engine finish time, even when the first request that sees done comes later', async () => {
+  let clock = 5000;
+  const t = setup();
+  const noted = [];
+  const call = (m, p) => R.handle({
+    method: m, pathname: p, req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => '{}',
+    auth: AUTH, signIn: () => t.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: (at) => noted.push(at),
+  });
+  await call('POST', '/api/claude-signin/start');
+  await until(() => t.kids.length === 1);
+  t.kids[0].stdout.emit('data', 'Login successful.\n');
+  await until(() => t.si.state().state === 'done');
+  const fin = t.si.state().finishedAt;
+  assert.ok(Number.isFinite(fin), 'the engine state carries finishedAt');
+  await new Promise((r) => setTimeout(r, 30));
+  await call('GET', '/api/claude-signin');
+  assert.deepStrictEqual(noted, [fin]);
+  assert.ok(Date.now() - fin >= 25, 'the observing request came later');
+  void clock;
 });

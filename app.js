@@ -105,11 +105,7 @@
       if (!window.__rvSignedInListener) {   // a Claude sign-in just worked (panel or Subscriptions line): the banner, the list, the checklist and the account line follow without a reload
         window.__rvSignedInListener = true;
         window.addEventListener('mm:claude-signed-in', () => {
-          // the hub re-runs its health first (a stored "signed out" result must not keep the banner red), then the banner reads the answer
-          const rvAfterHealth = () => reviewRefresh().catch(() => {});
-          fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin' }).then(rvAfterHealth, rvAfterHealth);
-          setTimeout(rvAfterHealth, 4000);   // the run is in the background: read once more when it has likely finished
-          try { if (document.getElementById('st-ready-list')) loadReadiness(); } catch { /* the checklist is not drawn */ }
+          rvAfterSignIn().catch(() => {});   // health re-run, wait, then the banner (see rvAfterSignIn)
           try { const h = document.getElementById('st-claude-account'); if (h && typeof ClaudeAccount !== 'undefined') ClaudeAccount.mount(h, { doc: document }); } catch { /* the account line is not open */ }
         });
       }
@@ -4177,6 +4173,28 @@
     let reviewLast = null, reviewSeq = 0;
     let reviewDecided = {};   // feature id -> { title, line }: what the owner chose in this Settings window, kept on its row
     let reviewFoldOpen = false;   // the "Suggestions" block is folded until the owner opens it
+    // A Claude sign-in just worked: re-run the hub's health (waiting out a run already going, which may have read the old state), poll until it ends, then refresh the banner.
+    let rvSignedInBusy = false;
+    async function rvAfterSignIn() {
+      if (rvSignedInBusy) return;
+      rvSignedInBusy = true;
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const running = async () => { const r = await fetch('/api/system-health', { credentials: 'same-origin' }); if (!r.ok) throw new Error('HTTP ' + r.status); const v = await r.json(); return !!(v && v.running); };
+      const waitEnd = async (until) => { while (Date.now() < until) { await sleep(2000); if (!(await running())) return; } };
+      try {
+        const until = Date.now() + 90000;
+        const post = () => fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        let r = await post();
+        if (r.status === 409) {
+          let b = {}; try { b = await r.json(); } catch { b = {}; }
+          if (b.error === 'running') { await waitEnd(until); r = await post(); }   // that run may have read the old state: one more
+        }
+        if (r.ok || r.status === 409) await waitEnd(until);
+      } catch { /* the refresh below still happens */ }
+      rvSignedInBusy = false;
+      try { await reviewRefresh(); } catch { /* the next refresh catches up */ }
+      try { if (document.getElementById('st-ready-list')) await loadReadiness(); } catch { /* the checklist is not drawn */ }
+    }
     async function reviewRefresh() {
       const me = window.hubMe;
       const seq = ++reviewSeq;

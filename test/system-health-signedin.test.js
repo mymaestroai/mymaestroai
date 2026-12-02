@@ -66,6 +66,28 @@ test('the noted time survives a reload of the module state; the module function 
   assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).claudeSignedInAt, T0);
   const again = h.mk();
   assert.ok(!(await items(h, again)).some((i) => i.id === 'health-claude-signedout'));
-  assert.strictEqual(typeof SHM.noteClaudeSignedIn, 'function');
-  assert.doesNotThrow(() => SHM.noteClaudeSignedIn(NaN));
+});
+
+test('the module export hands the time to the server instance (stubbed: no data folder is touched)', () => {
+  const wirePath = require.resolve('../lib/system-health/wire');
+  const saved = require.cache[wirePath];
+  const got = [];
+  require.cache[wirePath] = { id: wirePath, filename: wirePath, loaded: true, exports: { getSystemHealth: () => ({ noteClaudeSignedIn: (at) => { got.push(at); return true; } }) } };
+  try {
+    assert.strictEqual(typeof SHM.noteClaudeSignedIn, 'function');
+    assert.strictEqual(SHM.noteClaudeSignedIn(T0), true);
+    assert.deepStrictEqual(got, [T0]);
+  } finally {
+    if (saved) require.cache[wirePath] = saved; else delete require.cache[wirePath];
+  }
+  // a wire that throws: never throws, answers false
+  require.cache[wirePath] = { id: wirePath, filename: wirePath, loaded: true, exports: { getSystemHealth: () => { throw new Error('x'); } } };
+  try { assert.strictEqual(SHM.noteClaudeSignedIn(T0), false); } finally { if (saved) require.cache[wirePath] = saved; else delete require.cache[wirePath]; }
+});
+
+test('a stored failure with an unparseable finish time is kept even after a sign-in', async () => {
+  const h = make();
+  h.sc = { id: 'sc-1', finishedAt: 'not a time', classes: { lead: { status: 'error', note: SIGNEDOUT, actions: {} } } };
+  h.sh.noteClaudeSignedIn(T0);
+  assert.ok((await ids(h)).includes('health-claude-signedout'));
 });

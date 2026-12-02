@@ -18896,6 +18896,27 @@ function wire() {
 // Admins only. Read when the page loads, every 5 minutes, after a settings_changed event and when the page comes back to the front.
 let reviewSeq = 0;
 let reviewLastResult = null;   // the last answer reviewPaint drew: Simple's For your review line reads it
+// A Claude sign-in just worked: re-run the hub's health (waiting out a run already going, which may have read the old state), poll until it ends, then refresh the banner.
+let rvSignedInBusy = false;
+async function rvAfterSignIn() {
+  if (rvSignedInBusy) return;
+  rvSignedInBusy = true;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const running = async () => { const r = await fetch('/api/system-health', { credentials: 'same-origin' }); if (!r.ok) throw new Error('HTTP ' + r.status); const v = await r.json(); return !!(v && v.running); };
+  const waitEnd = async (until) => { while (Date.now() < until) { await sleep(2000); if (!(await running())) return; } };
+  try {
+    const until = Date.now() + 90000;
+    const post = () => fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    let r = await post();
+    if (r.status === 409) {
+      let b = {}; try { b = await r.json(); } catch { b = {}; }
+      if (b.error === 'running') { await waitEnd(until); r = await post(); }   // that run may have read the old state: one more
+    }
+    if (r.ok || r.status === 409) await waitEnd(until);
+  } catch { /* the refresh below still happens */ }
+  rvSignedInBusy = false;
+  try { await reviewRefresh(); } catch { /* the next refresh catches up */ }
+}
 async function reviewRefresh() {
   const RV = window.hubReview, seq = ++reviewSeq;
   let r = null;
@@ -18988,10 +19009,7 @@ function reviewPaintBanner(r) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) reviewRefresh().catch(() => {}); });
 setInterval(() => reviewRefresh().catch(() => {}), 5 * 60 * 1000);
 if (typeof window.addEventListener === 'function') window.addEventListener('mm:claude-signed-in', () => {
-  // the hub re-runs its health first (a stored "signed out" result must not keep the banner red), then the banner reads the answer
-  const rvAfterHealth = () => reviewRefresh().catch(() => {});
-  fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin' }).then(rvAfterHealth, rvAfterHealth);
-  setTimeout(rvAfterHealth, 4000);   // the run is in the background: read once more when it has likely finished
+  rvAfterSignIn().catch(() => {});   // health re-run, wait, then the banner (see rvAfterSignIn)
 });   // a Claude sign-in just worked: the banner clears without a reload
 // ── review count (end) ──
 
