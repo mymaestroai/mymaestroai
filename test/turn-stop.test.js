@@ -456,6 +456,28 @@ test('computer: Pause with stopped:true for the owning turn aborts the stream an
   assert.strictEqual(twice.requests.filter((r) => r[0] === 'POST').length, 1);
 });
 
+test('computer: group Stop sets chat.cancelled synchronously, so the group loop will not start the next agent even if A\'s stream ends before A\'s stop answer arrives', async () => {
+  const toasts = []; const calls = []; const aborts = [];
+  const ctlA = { abort() { aborts.push('A'); } };
+  const chats = { g1: { id: 'g1', status: 'thinking', controllers: { alpha: ctlA } } };
+  const ctx = vm.createContext({ chats, AbortSignal,
+    document: { getElementById: () => null },
+    fetch: async () => new Promise(() => {}),   // A\'s stop answer never resolves while this test runs
+    hubToast: (t) => toasts.push(t), setStatus: (id, st) => { calls.push(['status', id, st]); },
+    updateThinkingPanel() {}, cleanupWorkerTabs() {}, setAgentStatus() {},
+    stopTargetFor: (a) => ({ turnId: `T-${a}` }), stopAgentTurn: async () => ({ ok: true, stopped: false, reason: 'ended', message: 'That reply had already finished.' }) });
+  vm.runInContext([fn(app, 'cancelGroupRequest')].join('\n'), ctx);
+  vm.runInContext('cancelGroupRequest("g1")', ctx);   // the stop answer never resolves while this test runs
+  // the person pressed Stop: the flag is set before any await, so a loop checking chat.cancelled right now (before starting the next agent) sees true
+  assert.strictEqual(chats.g1.cancelled, true, 'chat.cancelled is true immediately, before the stop answer is awaited');
+  // A\'s stream ends before its stop answer: getAgentResponse deletes A\'s controller (app.js ~17611), so A\'s answer can no longer cut a stream
+  delete chats.g1.controllers.alpha;
+  // the group loop\'s next-step check (app.js ~17458) still sees the cancelled flag
+  assert.strictEqual(vm.runInContext('chats.g1.cancelled', ctx), true, 'chat.cancelled is still true when the group loop runs its next-step check');
+  assert.deepStrictEqual(aborts, [], 'A\'s stream is not aborted');
+  assert.deepStrictEqual(toasts, [], 'nothing reported while the answer is pending');
+});
+
 test('computer: no caller of the stop helpers aborts or draws idle/paused without the stopped:true answer (source pins)', () => {
   for (const name of ['pauseRequest', 'cancelRequest', 'cancelGroupRequest']) {
     const src = fn(app, name);

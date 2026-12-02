@@ -15629,6 +15629,7 @@
       const chat = chats[chatId];
       if (!chat || chat.stopPending) return;
       const ctls = { ...(chat.controllers || {}) }, agents = Object.keys(ctls);
+      chat.cancelled = true;   // no further group step starts: the group loop checks this before the next agent (see stopOrchestration's stopRequested)
       const finish = () => { cleanupWorkerTabs(chatId); chat.cancelled = true; chat.controllers = {}; setStatus(chatId, 'idle'); };
       if (!agents.length) { finish(); return; }   // no stream of this page to cut: nothing runs for it
       const targets = Object.fromEntries(agents.map(a => [a, stopTargetFor(a)]));

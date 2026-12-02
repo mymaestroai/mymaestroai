@@ -400,7 +400,8 @@ test('group chat and orchestration Stop stop their agents on the hub, and cut or
   okAnswer = false;
   await fns.cancelGroupRequest('g'); await fns.stopOrchestration('o');
   assert.deepStrictEqual(aborted, [], 'a refused stop cuts nothing'); assert.deepStrictEqual(toasts, ['nope']);
-  assert.ok(Object.keys(chats.g.controllers).length === 2 && !chats.g.cancelled);
+  // the streams stay attached, but no further group step starts once Stop is pressed (chat.cancelled is set at the press)
+  assert.ok(Object.keys(chats.g.controllers).length === 2 && chats.g.cancelled === true);
   assert.ok(!/^🛑 Stopped\.$/.test(said[0]), 'no "Stopped." for a refused stop');
   okAnswer = true;
   await fns.cancelGroupRequest('g'); await fns.stopOrchestration('o');
