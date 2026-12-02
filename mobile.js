@@ -2267,6 +2267,21 @@ async function onAgentUpdated(ev) {
   }, 1000);
 }
 
+// The agent LIST changed elsewhere (created, deleted, renamed, shared): re-fetch it. The payload carries no
+// names; a burst of these events is one fetch. The list keeps its scroll position through the redraw.
+let _agentsChangedTimer = null;
+async function onAgentsChanged() {
+  if (_agentsChangedTimer) return;
+  _agentsChangedTimer = setTimeout(async () => {
+    _agentsChangedTimer = null;
+    const list = $('agents-list');
+    const scroll = list ? list.scrollTop : 0;
+    await loadAgents().catch(() => {});
+    if (screen === 'agents') renderAgents();
+    if (list) list.scrollTop = scroll;
+  }, 400);
+}
+
 // What the agent is doing in full words, for a tap on the name or the status under it (on a narrow phone the line under
 // the name shows only its first letters): who, what and for how long.
 function chatStatusFull(name) {
@@ -17590,6 +17605,8 @@ function connectEvents() {
     });
   });
   on('agent_updated', onAgentUpdated);
+  // The agent list itself changed (created, deleted, renamed, shared): re-fetch it (bursts coalesced in onAgentsChanged).
+  on('agents_changed', onAgentsChanged);
   // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
   on('agent_renamed', (ev) => { agentCardEmit('agent_renamed', ev); });

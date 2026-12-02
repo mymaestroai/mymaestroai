@@ -11238,6 +11238,22 @@
       }, 1000);
     }
 
+    // The agent LIST changed elsewhere (created, deleted, renamed, shared): re-fetch it. The payload carries no
+    // names; a burst of these events is one fetch. The sidebar list keeps its scroll position through the refresh.
+    let _agentsChangedTimer = null;
+    function onAgentsChanged() {
+      if (_agentsChangedTimer) return;
+      _agentsChangedTimer = setTimeout(() => {
+        _agentsChangedTimer = null;
+        const list = document.getElementById('agent-list');
+        const scroll = list ? list.scrollTop : 0;
+        loadAgents().catch(() => {}).then(() => {
+          if (list) list.scrollTop = scroll;
+          if (typeof renderTeams === 'function' && document.querySelector('.tab[data-tab="teams"]')?.classList.contains('active')) renderTeams();   // the Teams tab shows agent rows too
+        });
+      }, 400);
+    }
+
     // Who pays, from the model id alone (mirrors lib/billing so the header can say it before any list is fetched):
     // "Subscription (Claude sign-in) / claude-fable-5-1", "API / gpt-6-astra", "Local (ninfer) / qwen3.8-27b".
     const VENDOR_OF = { 'claude-sdk': 'Anthropic', anthropic: 'Anthropic', 'codex-cli': 'OpenAI', codex: 'OpenAI', openai: 'OpenAI', google: 'Google', perplexity: 'Perplexity', openrouter: 'OpenRouter', lmstudio: 'Local', ollama: 'Local', omlx: 'Local', ninfer: 'Local', local: 'Local' };
@@ -14911,6 +14927,8 @@
       // carries only the agent and a kind; the line comes through the normal history route)
       source.addEventListener('chat_line', e => { const ev = parse(e); const chat = ev && ev.agent ? findSoloChat(ev.agent) : null; if (chat) soloHistoryRefresh(chat.id); });
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) onAgentUpdated(ev); });
+      // The agent list itself changed (created, deleted, renamed, shared): re-fetch it (bursts coalesced in onAgentsChanged).
+      source.addEventListener('agents_changed', () => { onAgentsChanged(); });
       // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) agentCardEmit('agent_updated', ev); });
       source.addEventListener('agent_renamed', e => { const ev = parse(e); if (ev) agentCardEmit('agent_renamed', ev); });

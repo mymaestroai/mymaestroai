@@ -71,6 +71,19 @@ async function publishAgentUpdate(name, changed = []) {
   } catch { /* events are best effort */ }
 }
 
+// The set of agents changed (created, cloned, deleted, renamed, owner / sharing / display / icon / category): open pages re-fetch
+// /api/agents. One event for a burst (a Build Team creating five agents), no names in it.
+{
+  let rosterTimer = null;
+  require('./lib/agents').onRosterChange(() => {
+    if (rosterTimer) clearTimeout(rosterTimer);
+    rosterTimer = setTimeout(() => {
+      rosterTimer = null;
+      try { require('./lib/hub-events').events.publish('agents_changed', { at: Date.now() }, { keep: false }); } catch { /* events are best effort */ }
+    }, 300);
+  });
+}
+
 let modelOfferGroups;
 function groupedModelOffers() {
   return modelOfferGroups ||= require('./lib/model-offer-groups').createModelOfferGroups({
