@@ -216,7 +216,7 @@ test('keyedLaunch: a custom endpoint, the fallback off, or no key -> no key in t
     const req = (m) => (m === './settings' ? { getProviderKey: () => key } : m === './billing' ? billing : require(m));
     const keyProxy = () => ({ issue: async (a) => { issued.push(a); return { token: 'proxy-token-0000', baseUrl: 'http://127.0.0.1:41999' }; } });
     // eslint-disable-next-line no-new-func
-    const fn = new Function('planUsage', 'customAnthropicEndpoint', 'require', 'keyProxy', 'KEY_PROXY_SMALL_MODELS', src + '\nreturn keyedLaunch;')(planUsage, () => custom, req, keyProxy, ['claude-haiku-4-5']);
+    const fn = new Function('planUsage', 'customAnthropicEndpoint', 'require', 'keyProxy', src + '\nreturn keyedLaunch;')(planUsage, () => custom, req, keyProxy);
     return async (...a) => fn(...a);
   };
   const env0 = { PATH: '/bin', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9973', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-STANDIN' };
@@ -236,5 +236,5 @@ test('keyedLaunch: a custom endpoint, the fallback off, or no key -> no key in t
   assert.strictEqual(o.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:41999');
   assert.ok(!JSON.stringify(o.env).includes('sk-ant-api03-STANDIN-test-0000'), 'the real key is nowhere in the env');
   assert.ok(!('CLAUDE_CODE_OAUTH_TOKEN' in o.env) && o.env.PATH === '/bin');
-  assert.deepStrictEqual(issued[0], { turnId: 'agentx', models: ['claude-opus-5-5', 'claude-haiku-4-5'] });
+  assert.deepStrictEqual(issued[0], { turnId: 'agentx', models: ['claude-opus-5-5'] });
 });
