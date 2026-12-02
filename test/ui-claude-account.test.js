@@ -89,11 +89,30 @@ test('a member (canSignIn false) sees nothing', async () => {
 test('signed in: the line and the two buttons', async () => {
   const t = setup(IN);
   await t.acct.ready; await flush();
-  assert.strictEqual(t.host.querySelector('.ca-state').textContent, 'Claude: signed in on this computer.');
+  assert.strictEqual(t.host.querySelector('.ca-state').textContent, 'Claude: signed in on this computer (account name not available).');
   assert.deepStrictEqual(btns(t.host), ['Sign out', 'Sign in with a different account']);
   assert.ok(t.host.querySelectorAll('button').every((b) => b.classList.contains('ca-btn') && b.getAttribute('type') === 'button'));
   assert.strictEqual(t.calls[0].o.credentials, 'include');
   assert.ok(t.doc.querySelector('#ca-style'));
+});
+
+for (const [name, account, want] of [
+  ['email, plan and org', { email: 'owner@example.com', plan: 'Claude Max', org: 'Example Org' }, 'Claude: signed in on this computer as owner@example.com (Claude Max, Example Org).'],
+  ['email only', { email: 'owner@example.com', plan: null, org: null }, 'Claude: signed in on this computer as owner@example.com.'],
+  ['email and plan', { email: 'owner@example.com', plan: 'Claude Max', org: null }, 'Claude: signed in on this computer as owner@example.com (Claude Max).'],
+  ['account null', null, 'Claude: signed in on this computer (account name not available).'],
+]) {
+  test('signed in line with ' + name, async () => {
+    const t = setup({ ...IN, account });
+    await t.acct.ready; await flush();
+    assert.strictEqual(t.host.querySelector('.ca-state').textContent, want);
+  });
+}
+
+test('signed out line is unchanged even when an account is sent', async () => {
+  const t = setup({ ...OUT, account: { email: 'owner@example.com', plan: null, org: null } });
+  await t.acct.ready; await flush();
+  assert.strictEqual(t.host.querySelector('.ca-state').textContent, 'Claude: signed out on this computer. Claude agents do not answer until someone signs in.');
 });
 
 test('signed out: only Sign in, which opens the sign-in panel', async () => {
@@ -268,4 +287,49 @@ test('the different-account button has the extra class ca-different and keeps ca
   const b = t.host.querySelectorAll('button').find((x) => x.textContent === 'Sign in with a different account');
   assert.ok(b.classList.contains('ca-different') && b.classList.contains('ca-btn'));
   assert.ok(!t.host.querySelectorAll('button').find((x) => x.textContent === 'Sign out').classList.contains('ca-different'));
+});
+
+// ---- one click: the tab opens inside the click, before the sign-out request ----
+function tabSetup(posts) {
+  const order = [];
+  const tab = { closed: false, close() { this.closed = true; order.push('tab closed'); } };
+  const t = setup(IN, Object.assign({}, posts));
+  const calls = t.calls;
+  const host = t.host;
+  // rebuild with our own env so openTab and openSignIn record their order against the requests
+  const doc = t.doc;
+  const fetch2 = async (url, o) => { if (o && o.method === 'POST') order.push('POST'); return (async () => { const method = (o && o.method) || 'GET'; calls.push({ method, url, o }); if (method === 'GET') return { ok: true, status: 200, json: async () => t.state.body }; const r = (posts && posts[url]) ? (typeof posts[url] === 'function' ? posts[url](t.state) : posts[url]) : { status: 200, body: {} }; return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body }; })(); };
+  const h2 = doc.createElement('div'); doc.body.appendChild(h2);
+  const got = [];
+  const acct = A.mount(h2, { doc, fetch: fetch2, openTab: () => { order.push('openTab'); return tab; }, openSignIn: (o) => { order.push('openSignIn'); got.push(o); } });
+  return { t, h2, acct, order, tab, got };
+}
+test('Sign out and sign in again: the tab opens in the click before the POST and goes to the panel', async () => {
+  const x = tabSetup({ [SO]: signoutOk });
+  await x.acct.ready; await flush();
+  await btn(x.h2, 'Sign in with a different account').click();
+  await btn(x.h2, 'Sign out and sign in again').click();
+  await flush();
+  assert.deepStrictEqual(x.order.slice(0, 2), ['openTab', 'POST']);
+  assert.ok(x.order.includes('openSignIn'));
+  assert.strictEqual(x.got.length, 1);
+  assert.strictEqual(x.got[0].tab, x.tab);
+  assert.strictEqual(x.tab.closed, false);
+});
+test('Sign out and sign in again: when the sign-out fails the tab is closed and no panel opens', async () => {
+  const x = tabSetup({ [SO]: { status: 500, body: { ok: false } } });
+  await x.acct.ready; await flush();
+  await btn(x.h2, 'Sign in with a different account').click();
+  await btn(x.h2, 'Sign out and sign in again').click();
+  await flush();
+  assert.strictEqual(x.tab.closed, true);
+  assert.ok(!x.order.includes('openSignIn'));
+});
+test('plain Sign out opens no tab', async () => {
+  const x = tabSetup({ [SO]: signoutOk });
+  await x.acct.ready; await flush();
+  await btn(x.h2, 'Sign out').click();
+  await btn(x.h2, 'Sign out').click().catch(() => {});
+  await flush();
+  assert.ok(!x.order.includes('openTab'));
 });

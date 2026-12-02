@@ -214,9 +214,9 @@ test('panel: starts, shows the link, takes the code, checks, is done, and sends 
   assert.equal(open.getAttribute('href'), 'https://claude.ai/oauth/authorize?code=true&x=1');
   assert.equal(open.getAttribute('target'), '_blank');
   assert.equal(open.getAttribute('rel'), 'noopener noreferrer');
-  assert.ok(byLabel('Copy link'));
-  assert.match(bodyText(), new RegExp(WORDS.openLink.slice(0, 30)));
-  assert.match(bodyText(), new RegExp(WORDS.pasteCode.slice(0, 30)));
+  assert.equal(byLabel('Copy link'), undefined, 'no Copy link button');
+  assert.match(bodyText(), /Open the sign-in page, sign in, then paste the code it shows here\./);
+  assert.doesNotMatch(bodyText(), /Open this link on any computer or phone/);
   const input = all().find((n) => n.tagName === 'INPUT');
   assert.equal(input.getAttribute('autocomplete'), 'off');
   assert.equal(input.getAttribute('autocapitalize'), 'off');
@@ -538,4 +538,118 @@ test('the script keeps server text out of markup and has no variation selector',
   const src = read('lib/ui-claude-signin.js');
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|outerHTML/);
   assert.equal(src.includes('\uFE0F'), false);
+});
+
+// ---- one click: the tab opens inside the click ----
+function fakeTab() { return { closed: false, location: { href: 'about:blank' }, close() { this.closed = true; }, opener: {} }; }
+function fakeWindow(ret) {
+  const w = { opened: [], tab: ret === undefined ? fakeTab() : ret };
+  w.open = (u, t) => { w.opened.push({ u, t, at: calls.length }); return w.tab; };
+  global.window = w;
+  return w;
+}
+const inputs = () => all().filter((n) => n.tagName === 'INPUT');
+const LINK = 'https://claude.ai/oauth/authorize?code=true&x=1';
+const LOCAL = { state: 'link', link: 'https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=standin', mode: 'local', finishesByItself: true, manualLink: 'https://claude.ai/oauth/authorize?code=true&manual=1' };
+const REMOTE = { state: 'link', link: LINK, mode: 'remote', finishesByItself: false };
+test.afterEach(() => { delete global.window; CS._reset(); });
+
+test('one click (a): openPanel opens the tab synchronously, before any request, and unsets its opener (g)', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.equal(w.opened.length, 1, 'opened inside the call');
+  assert.equal(w.opened[0].at, 0, 'before the first fetch');
+  assert.equal(w.opened[0].u, 'about:blank');
+  assert.equal(w.tab.opener, null, 'opener unset');
+  assert.ok(await until(() => inputs().length === 1));
+});
+
+test('one click (b): local attempt: the tab goes to the link, no code box, a line that it finishes by itself, Use a code instead reveals one', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /It finishes here by itself\./.test(bodyText())));
+  assert.equal(w.tab.location.href, LOCAL.link);
+  assert.match(bodyText(), /Sign in on the Claude page that just opened\. It finishes here by itself\./);
+  assert.equal(inputs().length, 0, 'no code box');
+  assert.equal(byLabel('Open the sign-in page'), undefined, 'no anchor when the tab opened');
+  byLabel('Use a code instead').click();
+  assert.equal(inputs().length, 1);
+  const a = byLabel('Open the code page');
+  assert.ok(a);
+  assert.equal(a.getAttribute('href'), LOCAL.manualLink);
+  assert.ok(byLabel('Continue'));
+});
+
+test('one click (b2): local and blocked: the fallback anchor and its line', async () => {
+  fakeWindow(null);
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Open the sign-in page')));
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), LOCAL.link);
+  assert.match(bodyText(), /Open the sign-in page, then sign in\. It finishes here by itself\./);
+  assert.equal(inputs().length, 0);
+});
+
+test('one click (c): remote attempt: the tab goes to the link, one code box, no Copy link, no old line', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tab.location.href, LINK);
+  assert.match(bodyText(), /Sign in on the page that opened, then paste the code it shows here\./);
+  assert.equal(byLabel('Copy link'), undefined);
+  assert.doesNotMatch(bodyText(), /Open this link on any computer or phone/);
+  assert.ok(byLabel('Continue') && byLabel('Close'));
+});
+
+test('one click (d): window.open returns null: the fallback anchor with the link', async () => {
+  fakeWindow(null);
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Open the sign-in page')));
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), LINK);
+  assert.equal(byLabel('Open the sign-in page').getAttribute('target'), '_blank');
+  assert.equal(byLabel('Open the sign-in page').getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(inputs().length, 1);
+  assert.match(bodyText(), /Open the sign-in page, sign in, then paste the code it shows here\./);
+});
+
+test('one click (e): a failure before the link closes the tab that was never used', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: { state: 'failed', message: 'Claude could not start.' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /Claude could not start\./.test(bodyText())));
+  assert.equal(w.tab.closed, true);
+  assert.equal(w.tab.location.href, 'about:blank');
+});
+
+test('one click (e2): Close before the link closes the tab; after it was pointed the tab stays', async () => {
+  const w = fakeWindow();
+  resetHub({ startGate: new Promise(() => {}) });
+  CS.openPanel({ pollMs: 5 });
+  await sleep(10);
+  byLabel('Close').click();
+  assert.equal(w.tab.closed, true);
+  CS._reset();
+  const w2 = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  byLabel('Close').click();
+  assert.equal(w2.tab.closed, false, 'the sign-in page stays open');
+});
+
+test('one click: openPanel({ tab }) uses the tab it is given and opens none; openTab is exported', async () => {
+  const w = fakeWindow();
+  const mine = fakeTab();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5, tab: mine });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.opened.length, 0);
+  assert.equal(mine.location.href, LINK);
+  assert.equal(typeof CS.openTab, 'function');
+  assert.equal(CS.openTab(), w.tab);
+  assert.equal(w.tab.opener, null);
 });

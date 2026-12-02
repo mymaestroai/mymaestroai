@@ -896,7 +896,8 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 200, await require('./lib/welcome').getWelcome().checkChatGPT());
     }
     if (pathname === '/api/welcome/chatgpt-status' && req.method === 'GET') {
-      return jsonResponse(res, 200, await require('./lib/welcome').getWelcome().chatgptStatus());
+      const cgStatus = await require('./lib/welcome').getWelcome().chatgptStatus();
+      return jsonResponse(res, 200, require('./lib/welcome').withChatgptAccount(cgStatus, require('./lib/access').isAdminSession(req)));
     }
     if (pathname === '/api/welcome/local' && req.method === 'GET') {
       return jsonResponse(res, 200, { ok: true, engines: await require('./lib/welcome').getWelcome().findLocal() });

@@ -8538,7 +8538,8 @@
       try {
         const r = await fetch('/api/welcome/chatgpt-status', { credentials: 'include' });
         const d = await r.json();
-        state.textContent = d.signedIn ? 'Connected' : d.installed ? 'Codex is here but not signed in to ChatGPT' : 'Not connected';
+        const cgAcct = d.signedIn && d.account && typeof d.account.email === 'string' && d.account.email ? d.account : null;
+        state.textContent = cgAcct ? 'Connected as ' + cgAcct.email + (cgAcct.plan ? ' (' + cgAcct.plan + ')' : '') : d.signedIn ? 'Connected' : d.installed ? 'Codex is here but not signed in to ChatGPT' : 'Not connected';
       } catch { state.textContent = 'Could not read its status.'; }
     }
 

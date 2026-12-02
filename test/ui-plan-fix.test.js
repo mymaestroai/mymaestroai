@@ -571,3 +571,39 @@ test('while agents work on the key the card says so: its own title, a plain outl
   assert.ok(src.includes("el('div', admin && viaKey ? 'pf-card pf-card-on' : 'pf-card')"));
   assert.ok(src.includes("if (typeof SU.ensureStyle === 'function') SU.ensureStyle(doc);"));
 });
+
+// ---- one click: the tab opens inside the click, before the sign-out request ----
+function tabMount(post) {
+  const order = [];
+  const tab = { closed: false, close() { this.closed = true; } };
+  const fetch = async (url, o) => {
+    const method = (o && o.method) || 'GET';
+    if (method === 'POST') { order.push('POST'); return { ok: post.ok, status: post.ok ? 200 : 500, json: async () => ({ ok: post.ok }) }; }
+    return { ok: true, status: 200, json: async () => (url === '/api/plan-usage' ? USED : ADMIN) };
+  };
+  const doc = makeDoc();
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const got = [];
+  const m = P.mount(host, { doc, fetch, openKey() {}, openTab: () => { order.push('openTab'); return tab; }, openSignIn: (o) => { order.push('openSignIn'); got.push(o); } });
+  return { m, host, order, tab, got };
+}
+test('Sign out and use another account: the tab opens in the click before the POST and goes to the panel', async () => {
+  const x = tabMount({ ok: true });
+  await x.m.ready; await flush();
+  await btn(x.host, 'Sign in with a different Claude account').click();
+  await btn(x.host, 'Sign out and use another account').click();
+  await flush();
+  assert.deepStrictEqual(x.order, ['openTab', 'POST', 'openSignIn']);
+  assert.strictEqual(x.got[0].tab, x.tab);
+  assert.strictEqual(x.tab.closed, false);
+});
+test('Sign out and use another account: a failed sign-out closes the tab and opens no panel', async () => {
+  const x = tabMount({ ok: false });
+  await x.m.ready; await flush();
+  await btn(x.host, 'Sign in with a different Claude account').click();
+  await btn(x.host, 'Sign out and use another account').click();
+  await flush();
+  assert.deepStrictEqual(x.order, ['openTab', 'POST']);
+  assert.strictEqual(x.tab.closed, true);
+});
