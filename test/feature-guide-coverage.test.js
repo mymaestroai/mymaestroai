@@ -16,14 +16,17 @@ const BASELINE = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'featur
 const RECORDS = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records;
 const TOOLS = hubToolNames(ISO.lib);
 
-const named = (key) => new Set(FEATURES.flatMap((f) => f[key]));
+const named = (key) => new Set(FEATURES.flatMap((f) => f[key] || []));
+// settings and screens both point at the same records (screens: the ones change_setting cannot switch); a record named in
+// either counts as named by an entry.
+const namedSettings = () => new Set([...named('settings'), ...named('screens')]);
 const hint = (x) => `add a feature entry for ${x} (templates/features.json) or, if it is not a feature, add it to templates/feature-guide-baseline.json`;
 const missing = (items, inBaseline, inEntries) => items.filter((x) => !inBaseline.has(x) && !inEntries.has(x));
 const pageFile = (p) => `${String(p).replace(/^\//, '').replace(/\.html$/, '')}.html`;
 
 test('every settings record id an entry names exists in templates/settings-records.json', () => {
   const ids = new Set(RECORDS.map((r) => r.id));
-  for (const f of FEATURES) for (const id of f.settings) assert.ok(ids.has(id), `${f.id}: ${id} is not a settings record`);
+  for (const f of FEATURES) for (const id of [...(f.settings || []), ...(f.screens || [])]) assert.ok(ids.has(id), `${f.id}: ${id} is not a settings record`);
 });
 
 test('every tool an entry names is a hub tool', () => {
@@ -39,8 +42,8 @@ test('every module and page an entry names exists', () => {
   }
 });
 
-test('every settings record is in the baseline or named by an entry', () => {
-  const left = missing(RECORDS.map((r) => r.id), new Set(BASELINE.records), named('settings'));
+test('every settings record is in the baseline or named by an entry (settings or screens)', () => {
+  const left = missing(RECORDS.map((r) => r.id), new Set(BASELINE.records), namedSettings());
   assert.deepEqual(left, [], left.map(hint).join('\n'));
 });
 

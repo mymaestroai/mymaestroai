@@ -74,7 +74,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "What can you do for me?"
-- **Settings:** OPT-0174, OPT-0177, OPT-0184, OPT-0186, OPT-0187, OPT-0189
+- **On its screen:** OPT-0174, OPT-0177, OPT-0184, OPT-0186, OPT-0187, OPT-0189
 - **Added:** 2026-12-02
 
 ## Voice calls
@@ -87,7 +87,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: on. On an install that already existed: on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "How do I start a voice call with you?"
-- **Settings:** OPT-0192, OPT-0028, OPT-0206, OPT-0210, OPT-0227
+- **Settings:** OPT-0028, OPT-0227
+- **On its screen:** OPT-0192, OPT-0206, OPT-0210
 - **Added:** 2026-12-02
 
 ## Tasks view
@@ -100,7 +101,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "What is still running right now?"
-- **Settings:** OPT-0186, OPT-0189, OPT-0123, OPT-0090
+- **On its screen:** OPT-0186, OPT-0189, OPT-0123, OPT-0090
 - **Added:** 2026-12-02
 
 ## Files panel
@@ -113,7 +114,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Put the report in a file and send me a link I can open on my phone."
-- **Settings:** OPT-0190, OPT-0086, OPT-0087, OPT-0088, OPT-0303
+- **Settings:** OPT-0303
+- **On its screen:** OPT-0190, OPT-0086, OPT-0087, OPT-0088
 - **Added:** 2026-12-02
 
 ## New agent
@@ -126,7 +128,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Make me a new agent that reads the news each morning and tells me the main points."
-- **Settings:** OPT-0132, OPT-0003, OPT-0060, OPT-0426
+- **Settings:** OPT-0003, OPT-0060
+- **On its screen:** OPT-0132, OPT-0426
 - **Added:** 2026-12-02
 
 ## Choosing your agents' models
@@ -139,7 +142,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "What model is Sam using, and can you move Sam to my subscription?"
-- **Settings:** OPT-0047, OPT-0051, OPT-0349, OPT-0358, OPT-0366
+- **Settings:** OPT-0047, OPT-0051, OPT-0358, OPT-0366
+- **On its screen:** OPT-0349
 - **Added:** 2026-12-02
 
 ## Spending caps
@@ -152,7 +156,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "How much have we spent this month, and what is my monthly cap?"
-- **Settings:** OPT-0537, OPT-0538, OPT-1085, OPT-1086, OPT-0358, OPT-0125
+- **Settings:** OPT-0537, OPT-0538, OPT-1085, OPT-1086, OPT-0358
+- **On its screen:** OPT-0125
 - **Added:** 2026-12-02
 
 ## Using Maestro on the phone
@@ -165,7 +170,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the phone
 - **Ask:** Ask your Maestro: "Send me a notice on my phone when this job is done."
-- **Settings:** OPT-0117, OPT-0194, OPT-0469, OPT-1007
+- **Settings:** OPT-0469, OPT-1007
+- **On its screen:** OPT-0117, OPT-0194
 - **Added:** 2026-12-02
 
 ## Simple mode
@@ -178,7 +184,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** Members start in the Simple view and administrators start in the full view; anyone can switch.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Switch me to the Simple view."
-- **Settings:** OPT-0085, OPT-1021
+- **Settings:** OPT-0085
+- **On its screen:** OPT-1021
 - **Added:** 2026-12-02
 
 ## Approvals
@@ -191,7 +198,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Make agents ask me before they send anything off this computer."
-- **Settings:** OPT-0015, OPT-0439, OPT-0441, OPT-0989
+- **On its screen:** OPT-0015, OPT-0439, OPT-0441, OPT-0989
 - **Added:** 2026-12-02
 
 ## Schedules
@@ -204,7 +211,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Let me know every Monday morning how the week's plans look."
-- **Settings:** OPT-0736, OPT-0737, OPT-0738, OPT-0089
+- **On its screen:** OPT-0736, OPT-0737, OPT-0738, OPT-0089
 - **Added:** 2026-12-02
 
 ## Workers
@@ -217,7 +224,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Show me the workers working in this chat and what each is doing."
-- **Settings:** OPT-0083, OPT-0836, OPT-0411, OPT-1065
+- **On its screen:** OPT-0083, OPT-0836, OPT-0411, OPT-1065
 - **Added:** 2026-12-02
 
 ## Stop all
@@ -256,7 +263,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: on. On an install that already existed: on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Back up my Maestro now."
-- **Settings:** OPT-0312, OPT-0315, OPT-0321, OPT-0330, OPT-0334, OPT-0567
+- **On its screen:** OPT-0312, OPT-0315, OPT-0321, OPT-0330, OPT-0334, OPT-0567
 - **Added:** 2026-12-02
 
 ## Deep research
@@ -283,7 +290,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Make a picture of my garden as it would look in spring."
-- **Settings:** OPT-0961, OPT-0962, OPT-1100, OPT-1101, OPT-1103
+- **Settings:** OPT-0961, OPT-0962, OPT-1101, OPT-1103
+- **On its screen:** OPT-1100
 - **Tools:** generate_image
 - **Added:** 2026-12-02
 
@@ -297,7 +305,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: on. On an install that already existed: on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Check for an update and tell me if there is one."
-- **Settings:** OPT-0104, OPT-0105, OPT-0282
+- **Settings:** OPT-0282
+- **On its screen:** OPT-0104, OPT-0105
 - **Added:** 2026-12-02
 
 ## Two-factor sign-in
@@ -310,7 +319,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: on. On an install that already existed: on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Set up two-factor sign-in for my account."
-- **Settings:** OPT-0150, OPT-0298, OPT-0617, OPT-0694, OPT-0795
+- **On its screen:** OPT-0150, OPT-0298, OPT-0617, OPT-0694, OPT-0795
 - **Added:** 2026-12-02
 
 ## Members of your household
@@ -323,7 +332,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Invite Mum to join this Maestro as a member."
-- **Settings:** OPT-0632, OPT-0633, OPT-0634, OPT-0635, OPT-0637, OPT-0614
+- **On its screen:** OPT-0632, OPT-0633, OPT-0634, OPT-0635, OPT-0637, OPT-0614
 - **Added:** 2026-12-02
 
 ## Sharing an agent with a member
@@ -336,7 +345,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Share your news agent with Sam so they can ask it too."
-- **Settings:** OPT-0007
+- **On its screen:** OPT-0007
 - **Added:** 2026-12-02
 
 ## Signing in to a subscription
@@ -349,7 +358,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Is my Claude plan signed in, and how much is left on it?"
-- **Settings:** OPT-0695, OPT-0696, OPT-0349, OPT-0363, OPT-0366
+- **Settings:** OPT-0366
+- **On its screen:** OPT-0695, OPT-0696, OPT-0349, OPT-0363
 - **Added:** 2026-12-02
 
 ## API keys
@@ -362,7 +372,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Add my Anthropic API key so agents can answer on pay-per-use."
-- **Settings:** OPT-0340, OPT-0341, OPT-0342, OPT-0344, OPT-0697
+- **On its screen:** OPT-0340, OPT-0341, OPT-0342, OPT-0344, OPT-0697
 - **Added:** 2026-12-02
 
 ## Local models
@@ -375,7 +385,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens
 - **Ask:** Ask your Maestro: "Turn on local models and show me which models are loaded."
-- **Settings:** OPT-0672, OPT-0655, OPT-0646, OPT-0673, OPT-0675, OPT-0680
+- **On its screen:** OPT-0672, OPT-0655, OPT-0646, OPT-0673, OPT-0675, OPT-0680
 - **Tools:** local_model
 - **Pages:** /local-models
 - **Added:** 2026-12-02
@@ -390,7 +400,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Set up Perplexity for web search and test it."
-- **Settings:** OPT-0478, OPT-0480, OPT-0343, OPT-0434, OPT-0410
+- **Settings:** OPT-0410
+- **On its screen:** OPT-0478, OPT-0480, OPT-0343, OPT-0434
 - **Added:** 2026-12-02
 
 ## Data connectors
@@ -403,7 +414,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Connect Google Drive so a copy of my backups goes there."
-- **Settings:** OPT-0507, OPT-0324
+- **On its screen:** OPT-0507, OPT-0324
 - **Tools:** connector_access
 - **Add-ons:** google-drive, oura, ring, remote-computers
 - **Added:** 2026-12-02
@@ -418,7 +429,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "What needs my review in Settings right now?"
-- **Settings:** OPT-0243, OPT-0246, OPT-0112, OPT-0320, OPT-0118, OPT-0544
+- **On its screen:** OPT-0243, OPT-0246, OPT-0112, OPT-0320, OPT-0118, OPT-0544
 - **Added:** 2026-12-02
 
 ## Change a setting by asking
@@ -444,7 +455,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Open Sam's card."
-- **Settings:** OPT-0003, OPT-0047, OPT-0053, OPT-0054, OPT-0019, OPT-0070
+- **Settings:** OPT-0003, OPT-0047
+- **On its screen:** OPT-0053, OPT-0054, OPT-0019, OPT-0070
 - **Pages:** /agent-settings
 - **Added:** 2026-12-02
 
@@ -458,7 +470,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "What is the research agent allowed to do?"
-- **Settings:** OPT-0008, OPT-0009, OPT-0011, OPT-0013, OPT-0017, OPT-0053
+- **On its screen:** OPT-0008, OPT-0009, OPT-0011, OPT-0013, OPT-0017, OPT-0053
 - **Pages:** /agent-settings
 - **Added:** 2026-12-02
 
@@ -472,7 +484,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "What did we agree about the trip last month?"
-- **Settings:** OPT-0019, OPT-0020, OPT-0021, OPT-0040, OPT-0042, OPT-0175
+- **Settings:** OPT-0040, OPT-0042
+- **On its screen:** OPT-0019, OPT-0020, OPT-0021, OPT-0175
 - **Added:** 2026-12-02
 
 ## Call recordings
@@ -485,7 +498,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Record our calls from now on."
-- **Settings:** OPT-0033, OPT-0034, OPT-0035, OPT-0036, OPT-0037, OPT-0039
+- **Settings:** OPT-0033, OPT-0034, OPT-0035, OPT-0036, OPT-0037
+- **On its screen:** OPT-0039
 - **Pages:** /recordings
 - **Added:** 2026-12-02
 
@@ -512,7 +526,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Hand this build off to your build partner and tell me what you have said to it."
-- **Settings:** OPT-0552, OPT-0061, OPT-0422, OPT-1098, OPT-0886
+- **Settings:** OPT-0061, OPT-0422, OPT-1098
+- **On its screen:** OPT-0552, OPT-0886
 - **Tools:** hand_off, hand_off_list, hand_off_note, hand_off_cancel
 - **Added:** 2026-12-02
 
@@ -526,7 +541,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "What background jobs are running, and can you show me the output of the one that just ended?"
-- **Settings:** OPT-1095, OPT-0742, OPT-0186, OPT-0090, OPT-1099
+- **Settings:** OPT-1095, OPT-1099
+- **On its screen:** OPT-0742, OPT-0186, OPT-0090
 - **Tools:** run_job, job_status, job_cancel, list_jobs
 - **Added:** 2026-12-02
 
@@ -540,7 +556,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "What is still running right now, and which project is waiting for my answer?"
-- **Settings:** OPT-0090, OPT-0123
+- **On its screen:** OPT-0090, OPT-0123
 - **Tools:** project
 - **Added:** 2026-12-02
 
@@ -554,7 +570,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Build a team for your main agent and show me what it would look like before I approve."
-- **Settings:** OPT-0545, OPT-0546, OPT-0062, OPT-0060, OPT-0138, OPT-0139, OPT-0287
+- **Settings:** OPT-0062, OPT-0060, OPT-0287
+- **On its screen:** OPT-0545, OPT-0546, OPT-0138, OPT-0139
 - **Tools:** request_agent, team_plan, team_set, team_usage
 - **Added:** 2026-12-02
 
@@ -596,7 +613,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Help me set up another computer so my agents can look at its screen."
-- **Settings:** OPT-0576, OPT-0579, OPT-0585, OPT-0586, OPT-0587, OPT-0588
+- **On its screen:** OPT-0576, OPT-0579, OPT-0585, OPT-0586, OPT-0587, OPT-0588
 - **Add-ons:** remote-computers
 - **Added:** 2026-12-02
 
@@ -610,7 +627,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Set up Google Drive so a copy of my backups goes there every night."
-- **Settings:** OPT-0567, OPT-0570
+- **On its screen:** OPT-0567, OPT-0570
 - **Add-ons:** google-drive
 - **Added:** 2026-12-02
 
@@ -624,7 +641,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "How did I sleep last night, and what does my readiness say?"
-- **Settings:** OPT-0571, OPT-0575
+- **On its screen:** OPT-0571, OPT-0575
 - **Add-ons:** oura
 - **Added:** 2026-12-02
 
@@ -638,7 +655,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Did anything show up on the cameras this morning?"
-- **Settings:** OPT-0594, OPT-0598, OPT-0600, OPT-0601, OPT-0603
+- **On its screen:** OPT-0594, OPT-0598, OPT-0600, OPT-0601, OPT-0603
 - **Add-ons:** ring
 - **Added:** 2026-12-02
 
@@ -652,7 +669,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Make a token so my script can chat with my main agent, and show me where I find it."
-- **Settings:** OPT-0639, OPT-0640, OPT-0641, OPT-0642, OPT-0643, OPT-0644
+- **On its screen:** OPT-0639, OPT-0640, OPT-0641, OPT-0642, OPT-0643, OPT-0644
 - **Added:** 2026-12-02
 
 ## Welcome and help
@@ -665,6 +682,6 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: always on. On an install that already existed: always on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Where does the help page say I can read up on the phone app?"
-- **Settings:** OPT-0690, OPT-0703, OPT-0705
+- **On its screen:** OPT-0690, OPT-0703, OPT-0705
 - **Pages:** /welcome, /help
 - **Added:** 2026-12-02

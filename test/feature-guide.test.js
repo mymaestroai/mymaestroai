@@ -103,6 +103,44 @@ test('entryText: every field in plain words, and settings carry the record names
   assert.ok(!G.entryText(feat('beta')).includes('Settings'), 'no settings line when there are none');
 });
 
+test('every id in an entry\'s settings list is one change_setting can set (the classOf rule for an admin)', () => {
+  // settings-apply is loaded from a throwaway install (test/helpers/isolated-install.js): check() reads data/settings.json,
+  // and the real install's data/ must not be touched under the data-guard (the same pattern feature-guide-coverage uses).
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const ISO = makeIsolatedInstall('feature-guide-switchable-');
+  const settingsApply = require(path.join(ISO.lib, 'settings-apply'));
+  const { features } = G.load();   // the real templates/features.json
+  const records = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'templates', 'settings-records.json'), 'utf8')).records;
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const bad = [];
+  for (const f of features) for (const id of f.settings) {
+    const r = byId.get(id);
+    if (!r || !G.switchable(r, settingsApply)) bad.push(`${f.id}: ${id}`);
+  }
+  assert.deepEqual(bad, [], `these settings ids are not switchable by change_setting for an admin (move them to the entry's "screens"): ${bad.join('; ')}`);
+});
+
+test('screens: validated like settings (a non-OPT id is rejected) and shown in entryText and toMarkdown', () => {
+  const dir = tmp();
+  assert.equal(loadErr(dir, [feat('alpha', { screens: [] })]), null, 'an empty screens list is fine');
+  assert.equal(loadErr(dir, [feat('alpha')]), null, 'a missing screens list is fine');
+  assert.match(loadErr(dir, [feat('alpha', { screens: ['setting-1'] })]), /screens entry "setting-1" is not an OPT id/);
+  assert.match(loadErr(dir, [feat('alpha', { screens: 'OPT-0001' })]), /screens must be a list of names/);
+  const loaded = G.load({ file: writeFeatures(dir, [feat('alpha', { screens: ['OPT-0001'] })]) });
+  assert.deepEqual(loaded.features[0].screens, ['OPT-0001'], 'screens comes back on load');
+  assert.deepEqual(G.load({ file: writeFeatures(dir, [feat('alpha')]) }).features[0].screens, [], 'a missing screens is normalized to []');
+  const f = feat('alpha', { settings: ['OPT-0001'], screens: ['OPT-0002', 'OPT-0003'] });
+  const records = [{ id: 'OPT-0001', name: 'First setting' }, { id: 'OPT-0002', name: 'Second setting' }];
+  const t = G.entryText(f, { records });
+  assert.ok(t.includes('Settings (change_setting): OPT-0001 First setting'), 'the settings line');
+  assert.ok(t.includes("On its screen only (change_setting can't switch these): OPT-0002 Second setting; OPT-0003"), 'the screens line, names where known, bare id where not');
+  assert.ok(t.indexOf('Settings (change_setting)') < t.indexOf('On its screen only'), 'the screens line follows the settings line');
+  assert.ok(!G.entryText(feat('beta'), { records }).includes('On its screen only'), 'no screens line when there are none');
+  assert.ok(G.toMarkdown([f]).includes('- **On its screen:** OPT-0002, OPT-0003'), 'toMarkdown shows the screens line after the settings line');
+  assert.ok(G.toMarkdown([f]).indexOf('- **Settings:**') < G.toMarkdown([f]).indexOf('- **On its screen:**'));
+  assert.ok(!G.toMarkdown([feat('beta')]).includes('On its screen'), 'toMarkdown: no screens line when there are none');
+});
+
 test('search: case-insensitive over id, name, summary, what and when; best first; at most 8', () => {
   const list = [
     feat('alpha', { summary: 'Keeps a copy of your chats' }),

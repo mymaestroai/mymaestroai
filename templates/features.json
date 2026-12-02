@@ -44,19 +44,20 @@
         "simple"
       ],
       "ask": "Ask your Maestro: \"What can you do for me?\"",
-      "settings": [
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-02",
+      "announce": false,
+      "screens": [
         "OPT-0174",
         "OPT-0177",
         "OPT-0184",
         "OPT-0186",
         "OPT-0187",
         "OPT-0189"
-      ],
-      "tools": [],
-      "pages": [],
-      "modules": [],
-      "added": "2026-12-02",
-      "announce": false
+      ]
     },
     {
       "id": "voice-calls",
@@ -76,17 +77,19 @@
       ],
       "ask": "Ask your Maestro: \"How do I start a voice call with you?\"",
       "settings": [
-        "OPT-0192",
         "OPT-0028",
-        "OPT-0206",
-        "OPT-0210",
         "OPT-0227"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0192",
+        "OPT-0206",
+        "OPT-0210"
+      ]
     },
     {
       "id": "tasks-view",
@@ -104,17 +107,18 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"What is still running right now?\"",
-      "settings": [
-        "OPT-0186",
-        "OPT-0189",
-        "OPT-0123",
-        "OPT-0090"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0186",
+        "OPT-0189",
+        "OPT-0123",
+        "OPT-0090"
+      ]
     },
     {
       "id": "files-panel",
@@ -133,17 +137,19 @@
       ],
       "ask": "Ask your Maestro: \"Put the report in a file and send me a link I can open on my phone.\"",
       "settings": [
-        "OPT-0190",
-        "OPT-0086",
-        "OPT-0087",
-        "OPT-0088",
         "OPT-0303"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0190",
+        "OPT-0086",
+        "OPT-0087",
+        "OPT-0088"
+      ]
     },
     {
       "id": "new-agent",
@@ -162,16 +168,18 @@
       ],
       "ask": "Ask your Maestro: \"Make me a new agent that reads the news each morning and tells me the main points.\"",
       "settings": [
-        "OPT-0132",
         "OPT-0003",
-        "OPT-0060",
-        "OPT-0426"
+        "OPT-0060"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0132",
+        "OPT-0426"
+      ]
     },
     {
       "id": "models",
@@ -193,7 +201,6 @@
       "settings": [
         "OPT-0047",
         "OPT-0051",
-        "OPT-0349",
         "OPT-0358",
         "OPT-0366"
       ],
@@ -201,7 +208,10 @@
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0349"
+      ]
     },
     {
       "id": "spending-caps",
@@ -224,14 +234,16 @@
         "OPT-0538",
         "OPT-1085",
         "OPT-1086",
-        "OPT-0358",
-        "OPT-0125"
+        "OPT-0358"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0125"
+      ]
     },
     {
       "id": "phone-app",
@@ -249,8 +261,6 @@
       ],
       "ask": "Ask your Maestro: \"Send me a notice on my phone when this job is done.\"",
       "settings": [
-        "OPT-0117",
-        "OPT-0194",
         "OPT-0469",
         "OPT-1007"
       ],
@@ -258,7 +268,11 @@
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0117",
+        "OPT-0194"
+      ]
     },
     {
       "id": "simple-mode",
@@ -279,14 +293,16 @@
       ],
       "ask": "Ask your Maestro: \"Switch me to the Simple view.\"",
       "settings": [
-        "OPT-0085",
-        "OPT-1021"
+        "OPT-0085"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-1021"
+      ]
     },
     {
       "id": "approvals",
@@ -304,17 +320,18 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Make agents ask me before they send anything off this computer.\"",
-      "settings": [
-        "OPT-0015",
-        "OPT-0439",
-        "OPT-0441",
-        "OPT-0989"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0015",
+        "OPT-0439",
+        "OPT-0441",
+        "OPT-0989"
+      ]
     },
     {
       "id": "schedules",
@@ -333,17 +350,18 @@
         "simple"
       ],
       "ask": "Ask your Maestro: \"Let me know every Monday morning how the week's plans look.\"",
-      "settings": [
-        "OPT-0736",
-        "OPT-0737",
-        "OPT-0738",
-        "OPT-0089"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0736",
+        "OPT-0737",
+        "OPT-0738",
+        "OPT-0089"
+      ]
     },
     {
       "id": "workers",
@@ -362,17 +380,18 @@
         "simple"
       ],
       "ask": "Ask your Maestro: \"Show me the workers working in this chat and what each is doing.\"",
-      "settings": [
-        "OPT-0083",
-        "OPT-0836",
-        "OPT-0411",
-        "OPT-1065"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0083",
+        "OPT-0836",
+        "OPT-0411",
+        "OPT-1065"
+      ]
     },
     {
       "id": "stop-all",
@@ -446,19 +465,20 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Back up my Maestro now.\"",
-      "settings": [
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-02",
+      "announce": false,
+      "screens": [
         "OPT-0312",
         "OPT-0315",
         "OPT-0321",
         "OPT-0330",
         "OPT-0334",
         "OPT-0567"
-      ],
-      "tools": [],
-      "pages": [],
-      "modules": [],
-      "added": "2026-12-02",
-      "announce": false
+      ]
     },
     {
       "id": "deep-research",
@@ -513,7 +533,6 @@
       "settings": [
         "OPT-0961",
         "OPT-0962",
-        "OPT-1100",
         "OPT-1101",
         "OPT-1103"
       ],
@@ -523,7 +542,10 @@
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-1100"
+      ]
     },
     {
       "id": "updates",
@@ -543,15 +565,17 @@
       ],
       "ask": "Ask your Maestro: \"Check for an update and tell me if there is one.\"",
       "settings": [
-        "OPT-0104",
-        "OPT-0105",
         "OPT-0282"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0104",
+        "OPT-0105"
+      ]
     },
     {
       "id": "two-factor",
@@ -570,18 +594,19 @@
         "simple"
       ],
       "ask": "Ask your Maestro: \"Set up two-factor sign-in for my account.\"",
-      "settings": [
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-02",
+      "announce": false,
+      "screens": [
         "OPT-0150",
         "OPT-0298",
         "OPT-0617",
         "OPT-0694",
         "OPT-0795"
-      ],
-      "tools": [],
-      "pages": [],
-      "modules": [],
-      "added": "2026-12-02",
-      "announce": false
+      ]
     },
     {
       "id": "members",
@@ -599,19 +624,20 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Invite Mum to join this Maestro as a member.\"",
-      "settings": [
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-02",
+      "announce": false,
+      "screens": [
         "OPT-0632",
         "OPT-0633",
         "OPT-0634",
         "OPT-0635",
         "OPT-0637",
         "OPT-0614"
-      ],
-      "tools": [],
-      "pages": [],
-      "modules": [],
-      "added": "2026-12-02",
-      "announce": false
+      ]
     },
     {
       "id": "shared-agents",
@@ -629,14 +655,15 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Share your news agent with Sam so they can ask it too.\"",
-      "settings": [
-        "OPT-0007"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0007"
+      ]
     },
     {
       "id": "subscriptions",
@@ -655,17 +682,19 @@
       ],
       "ask": "Ask your Maestro: \"Is my Claude plan signed in, and how much is left on it?\"",
       "settings": [
-        "OPT-0695",
-        "OPT-0696",
-        "OPT-0349",
-        "OPT-0363",
         "OPT-0366"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0695",
+        "OPT-0696",
+        "OPT-0349",
+        "OPT-0363"
+      ]
     },
     {
       "id": "api-keys",
@@ -683,18 +712,19 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Add my Anthropic API key so agents can answer on pay-per-use.\"",
-      "settings": [
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-02",
+      "announce": false,
+      "screens": [
         "OPT-0340",
         "OPT-0341",
         "OPT-0342",
         "OPT-0344",
         "OPT-0697"
-      ],
-      "tools": [],
-      "pages": [],
-      "modules": [],
-      "added": "2026-12-02",
-      "announce": false
+      ]
     },
     {
       "id": "local-models",
@@ -711,14 +741,7 @@
         "desktop"
       ],
       "ask": "Ask your Maestro: \"Turn on local models and show me which models are loaded.\"",
-      "settings": [
-        "OPT-0672",
-        "OPT-0655",
-        "OPT-0646",
-        "OPT-0673",
-        "OPT-0675",
-        "OPT-0680"
-      ],
+      "settings": [],
       "tools": [
         "local_model"
       ],
@@ -727,7 +750,15 @@
       ],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0672",
+        "OPT-0655",
+        "OPT-0646",
+        "OPT-0673",
+        "OPT-0675",
+        "OPT-0680"
+      ]
     },
     {
       "id": "web-search",
@@ -746,17 +777,19 @@
       ],
       "ask": "Ask your Maestro: \"Set up Perplexity for web search and test it.\"",
       "settings": [
-        "OPT-0478",
-        "OPT-0480",
-        "OPT-0343",
-        "OPT-0434",
         "OPT-0410"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0478",
+        "OPT-0480",
+        "OPT-0343",
+        "OPT-0434"
+      ]
     },
     {
       "id": "data-connectors",
@@ -774,10 +807,7 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Connect Google Drive so a copy of my backups goes there.\"",
-      "settings": [
-        "OPT-0507",
-        "OPT-0324"
-      ],
+      "settings": [],
       "tools": [
         "connector_access"
       ],
@@ -789,7 +819,11 @@
         "remote-computers"
       ],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0507",
+        "OPT-0324"
+      ]
     },
     {
       "id": "for-your-review",
@@ -807,19 +841,20 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"What needs my review in Settings right now?\"",
-      "settings": [
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-02",
+      "announce": false,
+      "screens": [
         "OPT-0243",
         "OPT-0246",
         "OPT-0112",
         "OPT-0320",
         "OPT-0118",
         "OPT-0544"
-      ],
-      "tools": [],
-      "pages": [],
-      "modules": [],
-      "added": "2026-12-02",
-      "announce": false
+      ]
     },
     {
       "id": "change-settings-by-asking",
@@ -865,11 +900,7 @@
       "ask": "Ask your Maestro: \"Open Sam's card.\"",
       "settings": [
         "OPT-0003",
-        "OPT-0047",
-        "OPT-0053",
-        "OPT-0054",
-        "OPT-0019",
-        "OPT-0070"
+        "OPT-0047"
       ],
       "tools": [],
       "pages": [
@@ -877,7 +908,13 @@
       ],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0053",
+        "OPT-0054",
+        "OPT-0019",
+        "OPT-0070"
+      ]
     },
     {
       "id": "agent-access",
@@ -895,21 +932,22 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"What is the research agent allowed to do?\"",
-      "settings": [
-        "OPT-0008",
-        "OPT-0009",
-        "OPT-0011",
-        "OPT-0013",
-        "OPT-0017",
-        "OPT-0053"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [
         "/agent-settings"
       ],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0008",
+        "OPT-0009",
+        "OPT-0011",
+        "OPT-0013",
+        "OPT-0017",
+        "OPT-0053"
+      ]
     },
     {
       "id": "records-and-memory",
@@ -929,18 +967,20 @@
       ],
       "ask": "Ask your Maestro: \"What did we agree about the trip last month?\"",
       "settings": [
-        "OPT-0019",
-        "OPT-0020",
-        "OPT-0021",
         "OPT-0040",
-        "OPT-0042",
-        "OPT-0175"
+        "OPT-0042"
       ],
       "tools": [],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0019",
+        "OPT-0020",
+        "OPT-0021",
+        "OPT-0175"
+      ]
     },
     {
       "id": "call-recordings",
@@ -963,8 +1003,7 @@
         "OPT-0034",
         "OPT-0035",
         "OPT-0036",
-        "OPT-0037",
-        "OPT-0039"
+        "OPT-0037"
       ],
       "tools": [],
       "pages": [
@@ -972,7 +1011,10 @@
       ],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0039"
+      ]
     },
     {
       "id": "new-features-card",
@@ -1019,11 +1061,9 @@
       ],
       "ask": "Ask your Maestro: \"Hand this build off to your build partner and tell me what you have said to it.\"",
       "settings": [
-        "OPT-0552",
         "OPT-0061",
         "OPT-0422",
-        "OPT-1098",
-        "OPT-0886"
+        "OPT-1098"
       ],
       "tools": [
         "hand_off",
@@ -1034,7 +1074,11 @@
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0552",
+        "OPT-0886"
+      ]
     },
     {
       "id": "background-jobs",
@@ -1055,9 +1099,6 @@
       "ask": "Ask your Maestro: \"What background jobs are running, and can you show me the output of the one that just ended?\"",
       "settings": [
         "OPT-1095",
-        "OPT-0742",
-        "OPT-0186",
-        "OPT-0090",
         "OPT-1099"
       ],
       "tools": [
@@ -1069,7 +1110,12 @@
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0742",
+        "OPT-0186",
+        "OPT-0090"
+      ]
     },
     {
       "id": "projects",
@@ -1088,17 +1134,18 @@
         "simple"
       ],
       "ask": "Ask your Maestro: \"What is still running right now, and which project is waiting for my answer?\"",
-      "settings": [
-        "OPT-0090",
-        "OPT-0123"
-      ],
+      "settings": [],
       "tools": [
         "project"
       ],
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0090",
+        "OPT-0123"
+      ]
     },
     {
       "id": "teams",
@@ -1118,12 +1165,8 @@
       ],
       "ask": "Ask your Maestro: \"Build a team for your main agent and show me what it would look like before I approve.\"",
       "settings": [
-        "OPT-0545",
-        "OPT-0546",
         "OPT-0062",
         "OPT-0060",
-        "OPT-0138",
-        "OPT-0139",
         "OPT-0287"
       ],
       "tools": [
@@ -1135,7 +1178,13 @@
       "pages": [],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0545",
+        "OPT-0546",
+        "OPT-0138",
+        "OPT-0139"
+      ]
     },
     {
       "id": "linked-maestros",
@@ -1208,21 +1257,22 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Help me set up another computer so my agents can look at its screen.\"",
-      "settings": [
-        "OPT-0576",
-        "OPT-0579",
-        "OPT-0585",
-        "OPT-0586",
-        "OPT-0587",
-        "OPT-0588"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [
         "remote-computers"
       ],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0576",
+        "OPT-0579",
+        "OPT-0585",
+        "OPT-0586",
+        "OPT-0587",
+        "OPT-0588"
+      ]
     },
     {
       "id": "google-drive",
@@ -1240,17 +1290,18 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Set up Google Drive so a copy of my backups goes there every night.\"",
-      "settings": [
-        "OPT-0567",
-        "OPT-0570"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [
         "google-drive"
       ],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0567",
+        "OPT-0570"
+      ]
     },
     {
       "id": "oura",
@@ -1269,17 +1320,18 @@
         "simple"
       ],
       "ask": "Ask your Maestro: \"How did I sleep last night, and what does my readiness say?\"",
-      "settings": [
-        "OPT-0571",
-        "OPT-0575"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [
         "oura"
       ],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0571",
+        "OPT-0575"
+      ]
     },
     {
       "id": "ring-cameras",
@@ -1297,20 +1349,21 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Did anything show up on the cameras this morning?\"",
-      "settings": [
-        "OPT-0594",
-        "OPT-0598",
-        "OPT-0600",
-        "OPT-0601",
-        "OPT-0603"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [],
       "modules": [
         "ring"
       ],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0594",
+        "OPT-0598",
+        "OPT-0600",
+        "OPT-0601",
+        "OPT-0603"
+      ]
     },
     {
       "id": "api-tokens",
@@ -1328,19 +1381,20 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Make a token so my script can chat with my main agent, and show me where I find it.\"",
-      "settings": [
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-02",
+      "announce": false,
+      "screens": [
         "OPT-0639",
         "OPT-0640",
         "OPT-0641",
         "OPT-0642",
         "OPT-0643",
         "OPT-0644"
-      ],
-      "tools": [],
-      "pages": [],
-      "modules": [],
-      "added": "2026-12-02",
-      "announce": false
+      ]
     },
     {
       "id": "welcome-and-help",
@@ -1358,11 +1412,7 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Where does the help page say I can read up on the phone app?\"",
-      "settings": [
-        "OPT-0690",
-        "OPT-0703",
-        "OPT-0705"
-      ],
+      "settings": [],
       "tools": [],
       "pages": [
         "/welcome",
@@ -1370,7 +1420,12 @@
       ],
       "modules": [],
       "added": "2026-12-02",
-      "announce": false
+      "announce": false,
+      "screens": [
+        "OPT-0690",
+        "OPT-0703",
+        "OPT-0705"
+      ]
     }
   ]
 }
