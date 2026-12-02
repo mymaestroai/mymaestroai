@@ -18982,7 +18982,7 @@ function reviewPaintBanner(r) {
   }
   const f = b.fix;
   bar.innerHTML = `<span class="rvb-text">${esc(b.title)}${b.more > 0 ? ` (and ${b.more} more to fix)` : ''}.</span> <a href="#" class="rvb-open">Open For your review</a>`
-    + (f && f.href ? ` <a href="${esc(f.href)}" class="rvb-fix">${esc(f.label)}</a>` : f && f.api ? ` <button type="button" class="rvb-fix" data-api="${esc(f.api)}" data-method="${esc(f.method || 'POST')}">${esc(f.label)}</button>` : f && f.kind === 'claude-signin' ? ' <span class="rvb-signin"></span>' : f && f.kind === 'restart' ? ' <button type="button" class="rvb-fix rvb-restart">Restart your Maestro</button>' : '');
+    + (f && f.href ? ` <a href="${esc(f.href)}" class="rvb-fix">${esc(f.label)}</a>` : f && f.api ? ` <button type="button" class="rvb-fix" data-api="${esc(f.api)}" data-method="${esc(f.method || 'POST')}">${esc(f.label)}</button>` : f && f.kind === 'claude-signin' ? ' <span class="rvb-signin"></span>' : f && f.kind === 'chatgpt-signin' ? ' <span class="rvb-gsignin"></span>' : f && f.kind === 'restart' ? ' <button type="button" class="rvb-fix rvb-restart">Restart your Maestro</button>' : '');
   const open = bar.querySelector('.rvb-open');
   if (open) open.addEventListener('click', (e) => { if (e.preventDefault) e.preventDefault(); settingsSheetOpen('', 'review'); });
   // the restart fix (a Health item that says "Press Restart your Maestro"): the same confirm as the menu's Restart
@@ -18996,6 +18996,8 @@ function reviewPaintBanner(r) {
   });
   const slot = bar.querySelector('.rvb-signin');
   if (slot) { const s = typeof ClaudeSignin !== 'undefined' ? ClaudeSignin.healthButton({ action: 'claude-signin' }) : null; if (s) slot.appendChild(s); }
+  const gslot = bar.querySelector('.rvb-gsignin');   // ChatGPT: the same, with the ChatGPT panel's button
+  if (gslot) { const s = typeof CodexSignin !== 'undefined' ? CodexSignin.healthButton({ action: 'chatgpt-signin' }) : null; if (s) gslot.appendChild(s); }
   if (!hadCached && wasHidden) { bar.classList.add('mm-rvb-enter'); setTimeout(() => bar.classList.remove('mm-rvb-enter'), 300); }   // newly appearing: slides in once
   bar.hidden = false;
   html.classList.remove('mm-rvb-cached');
@@ -19006,6 +19008,9 @@ setInterval(() => reviewRefresh().catch(() => {}), 5 * 60 * 1000);
 if (typeof window.addEventListener === 'function') window.addEventListener('mm:claude-signed-in', () => {
   rvAfterSignIn().catch(() => {});   // health re-run, wait, then the banner (see rvAfterSignIn)
 });   // a Claude sign-in just worked: the banner clears without a reload
+if (typeof window.addEventListener === 'function') window.addEventListener('mm:chatgpt-signed-in', () => {
+  rvAfterSignIn().catch(() => {});   // the ChatGPT twin: health re-run, wait, then the banner
+});
 // ── review count (end) ──
 
 // ── Multi-user: owner switcher, account menu, Profile and Security sheets ──────
@@ -19387,6 +19392,7 @@ function openSubsSheet() {
   const sh = subsSheet();
   if (!sh.classList.contains('open')) { sh.classList.add('open'); dialogGuard.open(sh, { close: sh.closeSheet }); }
   subsClaudeAccount(sh);
+  subsChatgptRow(sh);
   paintSubsSheet();
   (async () => {
     if (!planUsageLast) { try { const r = await api('/api/plan-usage'); if (r.ok) planUsageLast = await r.json(); } catch { /* shown as no reading */ } }
@@ -19409,6 +19415,39 @@ function subsClaudeAccount(sh) {
     if (!pf) { pf = document.createElement('div'); pf.className = 'subs-plan-fix'; pf.style.padding = '0 14px'; host.parentNode.insertBefore(pf, host); }
     PlanFix.mount(pf, { doc: document, openKey: () => { sh.closeSheet && sh.closeSheet(); location.hash = '#settings-for=OPT-0340'; }, onClose: () => { pf.textContent = ''; }, subscriptions: true, totp: () => !!(hubMe && hubMe.user && hubMe.user.totpEnabled === true), onShown: (on) => { sh.classList.toggle('pf-shown', !!on); } });
   }
+}
+// ChatGPT signed in or not on this computer, with a Sign in to ChatGPT button (lib/ui-codex-signin.js); after the Claude account line
+function subsChatgptRow(sh) {
+  const body = sh && sh.querySelector('.subs-body');
+  if (!body) return;
+  let host = sh.querySelector('.subs-chatgpt-account');
+  if (!host) {
+    host = document.createElement('div'); host.className = 'subs-chatgpt-account'; host.style.padding = '4px 14px';
+    const after = sh.querySelector('.subs-claude-account');
+    if (after && after.parentNode === body) body.insertBefore(host, after.nextSibling); else body.insertBefore(host, body.firstChild);
+  }
+  host.textContent = '';
+  const line = document.createElement('span'); line.className = 'subs-chatgpt-state'; line.textContent = 'ChatGPT: checking…';
+  host.appendChild(line);
+  let signBtn = null;
+  if (typeof CodexSignin !== 'undefined' && CodexSignin.healthButton) {
+    const b = CodexSignin.healthButton({ action: 'chatgpt-signin' });
+    if (b) { b.style.marginLeft = '8px'; host.appendChild(b); signBtn = b; }
+  }
+  const paint = async () => {
+    try {
+      const r = await api('/api/welcome/chatgpt-status');
+      const d = r && r.ok ? await r.json() : null;
+      host.hidden = !d;   // not an admin (or no answer): nothing to sign in from here
+      const acct = d && d.signedIn && d.account && typeof d.account.email === 'string' && d.account.email ? d.account : null;
+      if (signBtn) signBtn.hidden = !!(d && d.signedIn);   // the Sign in button is only for a ChatGPT that is not signed in
+      line.textContent = acct ? 'ChatGPT: signed in as ' + acct.email + (acct.plan ? ' (' + acct.plan + ')' : '') : !d ? 'ChatGPT: could not read its status.' : d.signedIn ? 'ChatGPT: signed in' : d.installed ? "ChatGPT isn't signed in." : 'ChatGPT: not connected';
+    } catch { line.textContent = 'ChatGPT: could not read its status.'; }
+  };
+  paint();
+  if (window.__subsChatgptSignedIn) window.removeEventListener('mm:chatgpt-signed-in', window.__subsChatgptSignedIn);
+  window.__subsChatgptSignedIn = () => { if (host.isConnected !== false) paint(); };   // signed in: the line asks again
+  window.addEventListener('mm:chatgpt-signed-in', window.__subsChatgptSignedIn);
 }
 function paintSubsSheet(msg) {
   const sh = $('subs-sheet');

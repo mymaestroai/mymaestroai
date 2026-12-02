@@ -80,7 +80,8 @@ test('Welcome: a ChatGPT subscription is a first-class choice, with one command,
 
 test('Settings: the ChatGPT subscription has its own row, with the same command and a real check', () => {
   assert.match(app, /<label>ChatGPT subscription<\/label>/);
-  assert.match(app, /run <code>mymaestro connect chatgpt<\/code> in a terminal on this computer, then press Check/);
+  assert.match(app, /Press Sign in to ChatGPT; the sign-in page asks you to enter a code\./);
+  assert.doesNotMatch(app, /run <code>mymaestro connect chatgpt<\/code> in a terminal/);
   assert.match(app, /setTimeout\(loadChatGPTRow, 0\)/);
   assert.match(app, /fetch\('\/api\/welcome\/chatgpt-status', \{ credentials: 'include' \}\)/);
   assert.match(app, /fetch\('\/api\/welcome\/chatgpt-check', \{ method: 'POST'/);

@@ -109,6 +109,10 @@
           try { const h = document.getElementById('st-claude-account'); if (h && typeof ClaudeAccount !== 'undefined') ClaudeAccount.mount(h, { doc: document }); } catch { /* the account line is not open */ }
         });
       }
+      if (!window.__rvChatgptListener) {   // a ChatGPT sign-in just worked (lib/ui-codex-signin.js): the banner, the list and the checklist follow
+        window.__rvChatgptListener = true;
+        window.addEventListener('mm:chatgpt-signed-in', () => { rvAfterSignIn().catch(() => {}); });
+      }
       paintUpdateCard().catch(() => {});
       paintVersionLabel().catch(() => {});
       if (!window.__hvTimer) window.__hvTimer = setInterval(() => paintVersionLabel().catch(() => {}), 5 * 60 * 1000);
@@ -4271,6 +4275,10 @@
         const btn = typeof ClaudeSignin !== 'undefined' ? ClaudeSignin.healthButton({ action: 'claude-signin' }) : null;
         if (btn) s.appendChild(btn);
       }
+      for (const s of bar.querySelectorAll('.rv-gsignin')) {   // ChatGPT: the same, with the ChatGPT panel's button
+        const btn = typeof CodexSignin !== 'undefined' ? CodexSignin.healthButton({ action: 'chatgpt-signin' }) : null;
+        if (btn) s.appendChild(btn);
+      }
       html.classList.remove('mm-rvb-cached');   // same task as the insert: the real bar replaces the placeholder
       layoutBanners();
       try { if (window.HubLooks && bar.offsetHeight > 0) window.HubLooks.rememberBanner(store(), 'desk', { h: bar.offsetHeight }); } catch { /* blocked storage */ }
@@ -4330,6 +4338,7 @@
       const f = p.fix;
       if (!f) return '';
       if (f.kind === 'claude-signin') return `<span class="rv-signin" data-pid="${esc(p.id)}"></span>`;
+      if (f.kind === 'chatgpt-signin') return `<span class="rv-gsignin" data-pid="${esc(p.id)}"></span>`;
       if (f.kind === 'restart') return ` <button type="button" class="st-test-btn" data-rv="restart">${esc(f.label)}</button>`;   // restartHub: Settings' restart, it asks first
       const a = { label: f.label, href: f.href, api: f.api, method: f.method };
       return p.id.startsWith('sec:') ? securityActionHtml(a) : readinessActionHtml(a);
@@ -4376,6 +4385,10 @@
       top.innerHTML = h;
       for (const s of top.querySelectorAll('.rv-signin')) {
         const b = typeof ClaudeSignin !== 'undefined' ? ClaudeSignin.healthButton({ action: 'claude-signin' }) : null;
+        if (b) s.appendChild(b);
+      }
+      for (const s of top.querySelectorAll('.rv-gsignin')) {
+        const b = typeof CodexSignin !== 'undefined' ? CodexSignin.healthButton({ action: 'chatgpt-signin' }) : null;
         if (b) s.appendChild(b);
       }
       if (r.worst === 'critical') stOpenGroup('review');   // a red problem brings this group forward unless they chose another
@@ -4848,13 +4861,11 @@
       }
       html += `<div class="st-row"><label>ChatGPT subscription</label>
           <span class="st-hint" id="st-chatgpt-state" style="margin:0;flex:1">Checking…</span>
+          <button class="st-test-btn" id="st-chatgpt-signin">Sign in to ChatGPT</button>
           <button class="st-test-btn" id="st-chatgpt-check">Check</button>
         </div>
-        <div class="st-hint">Uses your paid ChatGPT plan through OpenAI's Codex. To connect it, run <code>mymaestro connect chatgpt</code> in a terminal on this computer, then press Check.</div>
-        <div class="st-hint" id="st-chatgpt-term"></div>`;
+        <div class="st-hint">Uses your paid ChatGPT plan through OpenAI's Codex. Press Sign in to ChatGPT; the sign-in page asks you to enter a code.</div>`;
       setTimeout(loadChatGPTRow, 0);
-      // MaestroOS: "Open a terminal" under the hint, shown only when its browser allows one (lib/ui-claude-signin.js)
-      setTimeout(() => { const t = document.getElementById('st-chatgpt-term'); const b = t && typeof ClaudeSignin !== 'undefined' && ClaudeSignin.terminalButton ? ClaudeSignin.terminalButton('st-test-btn') : null; if (b) t.appendChild(b); }, 0);
       html += `</div>`;
 
       // OpenRouter (lib/openrouter): which of its models the pickers offer, and the privacy switch.
@@ -5310,6 +5321,13 @@
             if (b) row.lastElementChild.appendChild(b);
           });
         }
+        if (items.some(i => i && i.action === 'chatgpt-signin')) {   // the ChatGPT twin: a "Sign in to ChatGPT" button on its row
+          Array.from(el.children).forEach((row, idx) => {
+            if (!items[idx] || items[idx].action !== 'chatgpt-signin') return;
+            const b = typeof CodexSignin !== 'undefined' && CodexSignin.healthButton(items[idx]);
+            if (b) row.lastElementChild.appendChild(b);
+          });
+        }
         if (state) state.textContent = `${d.critical ? `${d.critical} to fix` : 'nothing critical'}${d.warnings ? `, ${plural(d.warnings, 'warning', 'warnings')}` : ''}; checked ${new Date(d.checkedAt).toLocaleTimeString()} on ${d.mac ? 'macOS' : d.platform}.`;
         stSum('status', 'setup', d.critical ? `Setup: ${d.critical} to fix` : d.warnings ? `Setup: ${d.warnings} warning${d.warnings === 1 ? '' : 's'}` : 'Setup: all good', !!d.critical);
         if (d.critical) stOpenGroup('status');
@@ -5725,6 +5743,13 @@
       if (items.some(i => i && i.action === 'claude-signin')) {   // a "Sign in again" button in the row of a signed-out Claude
         Array.from(el.querySelectorAll(':scope > .sc-row')).forEach((row, idx) => {
           const b = typeof ClaudeSignin !== 'undefined' && ClaudeSignin.healthButton(items[idx]);
+          if (b) row.appendChild(b);
+        });
+      }
+      if (items.some(i => i && i.action === 'chatgpt-signin')) {   // the ChatGPT twin in the row of a signed-out ChatGPT (Codex)
+        Array.from(el.querySelectorAll(':scope > .sc-row')).forEach((row, idx) => {
+          if (!items[idx] || items[idx].action !== 'chatgpt-signin') return;
+          const b = typeof CodexSignin !== 'undefined' && CodexSignin.healthButton(items[idx]);
           if (b) row.appendChild(b);
         });
       }
@@ -8526,6 +8551,11 @@
     async function loadChatGPTRow() {
       const state = document.getElementById('st-chatgpt-state'), btn = document.getElementById('st-chatgpt-check');
       if (!state || !btn) return;
+      const gin = document.getElementById('st-chatgpt-signin');   // one click starts the sign-in (lib/ui-codex-signin.js)
+      if (gin) gin.onclick = () => { try { if (typeof CodexSignin !== 'undefined') CodexSignin.openPanel({}); } catch { /* the panel is not on this page */ } };
+      if (window.__stChatgptSignedIn) window.removeEventListener('mm:chatgpt-signed-in', window.__stChatgptSignedIn);
+      window.__stChatgptSignedIn = () => { if (document.getElementById('st-chatgpt-state')) loadChatGPTRow().catch(() => {}); };   // signed in: the row asks again
+      window.addEventListener('mm:chatgpt-signed-in', window.__stChatgptSignedIn);
       btn.onclick = async () => {
         btn.disabled = true; state.textContent = 'Asking ChatGPT a one-word question…';
         try {
@@ -8539,8 +8569,9 @@
         const r = await fetch('/api/welcome/chatgpt-status', { credentials: 'include' });
         const d = await r.json();
         const cgAcct = d.signedIn && d.account && typeof d.account.email === 'string' && d.account.email ? d.account : null;
-        state.textContent = cgAcct ? 'Connected as ' + cgAcct.email + (cgAcct.plan ? ' (' + cgAcct.plan + ')' : '') : d.signedIn ? 'Connected' : d.installed ? 'Codex is here but not signed in to ChatGPT' : 'Not connected';
-      } catch { state.textContent = 'Could not read its status.'; }
+        if (gin) gin.hidden = !!d.signedIn;   // the Sign in button is only for a ChatGPT that is not signed in
+        state.textContent = cgAcct ? 'Connected as ' + cgAcct.email + (cgAcct.plan ? ' (' + cgAcct.plan + ')' : '') : d.signedIn ? 'Connected' : d.installed ? "ChatGPT isn't signed in." : 'Not connected';
+      } catch { state.textContent = 'Could not read its status.'; if (gin) gin.hidden = false; }
     }
 
     async function testProvider(provider) {

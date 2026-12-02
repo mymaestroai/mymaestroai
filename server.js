@@ -2663,7 +2663,7 @@ async function handleHttpRequest(req, res) {
         // after a sign-in, the hub's own health view catches up now
         onDone: () => {
           const sh = require('./lib/system-health/wire').getSystemHealth();
-          if (!sh.isRunning() && sh.settings().enabled) Promise.resolve().then(() => sh.run({ trigger: 'manual' })).catch(() => {});
+          if (sh.settings().enabled) Promise.resolve().then(() => sh.run({ trigger: 'signin', full: false })).catch(() => {});   // queued even while a run is going (as the Claude block)
         },
       });
       if (res.destroyed) return;

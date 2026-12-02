@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Sign in to ChatGPT from Settings and from the red banner, with no terminal.** When ChatGPT is signed out, the banner, the Fix now list, the Setup checklist and Settings (ChatGPT subscription, on the computer and the phone) show a Sign in to ChatGPT button. It opens ChatGPT's sign-in page in a new tab; on another device it also shows the code to enter, with a Copy button. Once you're signed in, the banner clears by itself.
 - **First-run setup starts with the Claude card and suggests the newest Opus.** On "Connect your first AI", the Claude subscription card always comes first and is the one already open; the ChatGPT card stays closed until you choose it. After you sign in with Claude, "Meet Maestro" suggests the newest Opus your subscription offers, shown by its plain name (for example Opus 5.5), and you can still pick another model.
 - **The setup and sign-in pages show the My Maestro AI logo.** The brain emoji at the top of these pages is replaced by the real logo.
 - **A model you can't change looks it.** When an agent is only shared with you, the model box in the chat header is greyed out, and pointing at it says "Only this agent's owner or an admin can change its model."; the phone shows the same words on the model name.

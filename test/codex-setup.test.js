@@ -181,7 +181,8 @@ test('the hint, connect chatgpt and the installer all go through one place and n
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   const sdk = read('lib/sdk-chat.js');
   assert.doesNotMatch(sdk, /npm i -g @openai\/codex/);
-  assert.match(sdk, /Codex, the ChatGPT client, is not installed on this computer\. In a terminal on this computer run `mymaestro connect chatgpt`/);
+  assert.match(sdk, /Codex, the ChatGPT client, is not installed on this computer\. An admin can press Sign in to ChatGPT in Settings \(ChatGPT subscription row\) and follow the steps; no terminal is needed\./);
+  assert.doesNotMatch(sdk, /In a terminal on this computer run `mymaestro connect chatgpt`|Run `codex login --device-auth`/);
   const cli = read('scripts/hub-cli.js');
   assert.match(cli, /setup\.installCodex\(\{ env: process\.env \}\)/, 'connect chatgpt installs through lib/codex-cli/setup');
   assert.match(cli, /'codex-check'\(\) \{/);

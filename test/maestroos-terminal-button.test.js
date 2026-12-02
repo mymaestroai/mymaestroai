@@ -250,13 +250,13 @@ test('the Claude panel: the refusal never names the terminal way, so there is no
 });
 
 // ---- app.js: Settings, LLM Providers, ChatGPT subscription ----
-test('app.js: the Settings ChatGPT row mounts the same button under its terminal hint', () => {
+test('app.js: the Settings ChatGPT row has a Sign in to ChatGPT button and no terminal hint or terminal button', () => {
   const app = read('app.js');
-  const i = app.indexOf('run <code>mymaestro connect chatgpt</code> in a terminal on this computer, then press Check.</div>');
+  const i = app.indexOf("Press Sign in to ChatGPT; the sign-in page asks you to enter a code.</div>`;");
   assert.ok(i > 0);
-  const after = app.slice(i, i + 800);
-  assert.match(after, /^[^\n]*\n\s*<div class="st-hint" id="st-chatgpt-term"><\/div>`;/);
-  assert.ok(after.includes("document.getElementById('st-chatgpt-term')") && after.includes("ClaudeSignin.terminalButton('st-test-btn')"), 'mounted with the helper');
+  const rowHtml = app.slice(i - 700, i + 700);
+  assert.ok(rowHtml.includes('id="st-chatgpt-signin"'));
+  assert.ok(!rowHtml.includes('st-chatgpt-term') && !rowHtml.includes('terminalButton') && !rowHtml.includes('mymaestro connect chatgpt'), 'no terminal in the row');
   // the helper is on the page that runs app.js
   assert.ok(read('index.html').includes('<script src="/ui-claude-signin.js"></script>'));
   // and it, too, follows the attribute and the event (run through the helper with the row's style)

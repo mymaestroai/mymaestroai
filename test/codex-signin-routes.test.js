@@ -73,10 +73,10 @@ test('start -> attempt with link and code; busy; cancel with the id; 400 malform
   assert.strictEqual(s.body.attempt.state, 'starting');
   const id = s.body.id;
   await flush();
-  e.kids[0].stdout.emit('data', 'Open https://auth.example.com/device\nenter this one-time code: ABCD-EFGH\n');
+  e.kids[0].stdout.emit('data', 'Open https://auth.openai.com/codex/device\nenter this one-time code: ABCD-EFGH\n');
   const g = await call(e, 'admin', 'GET', '/api/codex-signin', null, { signedIn: async () => { throw new Error('not asked while running'); } });
   assert.strictEqual(g.body.signedIn, false);
-  assert.deepStrictEqual({ ...g.body.attempt, startedAt: 0 }, { state: 'link', id, reason: null, message: null, startedAt: 0, link: 'https://auth.example.com/device', userCode: 'ABCD-EFGH', mode: 'remote', finishesByItself: false });
+  assert.deepStrictEqual({ ...g.body.attempt, startedAt: 0 }, { state: 'link', id, reason: null, message: null, startedAt: 0, link: 'https://auth.openai.com/codex/device', userCode: 'ABCD-EFGH', mode: 'remote', finishesByItself: false });
   const b = await call(e, 'admin', 'POST', '/api/codex-signin/start');
   assert.strictEqual(b.body.ok, false);
   assert.strictEqual(b.body.reason, 'busy');
@@ -140,4 +140,24 @@ test('access class and server wiring', () => {
   assert.ok(claude > 0 && codex > claude, 'the ChatGPT block follows the Claude block');
   assert.match(src.slice(codex, codex + 1500), /isAdminSession/);
   assert.match(src.slice(codex, codex + 1500), /onDone/);
+});
+
+test('the admin session is checked again after the body is read: start and cancel do nothing for a session that ended meanwhile', async () => {
+  for (const p of ['/api/codex-signin/start', '/api/codex-signin/cancel']) {
+    const e = engine();
+    let calls = 0;
+    const started = [];
+    const origStart = e.si.start, origCancel = e.si.cancel;
+    e.si.start = (...a) => { started.push('start'); return origStart(...a); };
+    e.si.cancel = (...a) => { started.push('cancel'); return origCancel(...a); };
+    const r = await R.handle({
+      method: 'POST', pathname: p, req: asks.admin,
+      isAdminSession: () => (++calls === 1),   // admin at the top, not any more once the body is in
+      readBody: async () => JSON.stringify({ id: 'x' }), signIn: () => e.si,
+    });
+    assert.strictEqual(r.status, 403, p);
+    assert.match(r.body.error, /admin account/);
+    assert.deepStrictEqual(started, [], p + ' must not reach the engine');
+    assert.strictEqual(e.kids.length, 0);
+  }
 });
