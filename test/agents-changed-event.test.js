@@ -46,6 +46,19 @@ test('creating an agent calls the roster listener once', async () => {
   assert.strictEqual(n, 1);
 });
 
+test('renaming an agent calls the roster listener exactly once', async () => {
+  const { ag, quiet } = hub();
+  await quiet(() => ag.createAgent('alpha_one', 'm', null, null, null, 'owner'));
+  let n = 0; const off = ag.onRosterChange(() => { n++; });
+  const r = await quiet(() => ag.renameAgent('alpha_one', 'beta_two'));
+  assert.strictEqual(r.success, true, JSON.stringify(r));
+  assert.strictEqual(n, 1);
+  const list = ag.loadAgentsFromDisk();
+  assert.ok(list.some((a) => a.name === 'beta_two'));
+  assert.ok(!list.some((a) => a.name === 'alpha_one'));
+  off();
+});
+
 test('deleting an agent calls the roster listener', async () => {
   const { ag, quiet } = hub();
   ag.getAgentsSync(true);
