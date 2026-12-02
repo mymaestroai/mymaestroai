@@ -11,7 +11,7 @@ const { EventEmitter } = require('events');
 
 const { createMessenger } = require('../lib/net/msg/index');
 const { createServe } = require('../lib/net/msg/serve');
-const { createTasks } = require('/tmp/lathe-netm/lib/net/tasks');
+const { createTasks } = require('../lib/net/tasks');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitUntil(fn, ms = 4000) {
@@ -300,7 +300,7 @@ test('case 94: a delta longer than 4096 characters reaches the caller cut to at 
 });
 
 test('review: the caller restarts after its SendMessage reply was admitted but before the calling route was stored; after an ordinary reconnect the answer is delivered once and SendMessage was sent once', async (t) => {
-  const { createJournal } = require('/tmp/lathe-netm/lib/net/msg/journal');
+  const { createJournal } = require('../lib/net/msg/journal');
   const ctx = await setup(t, { sharedA: true });
   const { A, B, linkId } = ctx;
   B.msg.stop();   // setup started B with its own journal; B runs here with an injected one on the same data dir

@@ -11,7 +11,7 @@ const { EventEmitter } = require('events');
 
 const { createMessenger } = require('../lib/net/msg/index');
 const { createServe } = require('../lib/net/msg/serve');
-const { createTasks } = require('/tmp/lathe-netm/lib/net/tasks');
+const { createTasks } = require('../lib/net/tasks');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitUntil(fn, ms = 4000) {
