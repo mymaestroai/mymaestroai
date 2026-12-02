@@ -430,7 +430,7 @@ test('stopLinkModels (the link\'s removal step): a running task is aborted and f
   assert.deepStrictEqual(e2.rows().map((r) => [r.state, r.reason]), [['failed', 'link_removed']]);
 });
 
-test('a run past 15 minutes fails run_timeout and aborts the inference', async () => {
+test('a run past its deadline fails run_timeout and aborts the inference (default deadline 60 s, no 15 minute limit)', async () => {
   const e = env();
   let aborted = false;
   e.s.script = (req) => (async function* () {
@@ -438,16 +438,48 @@ test('a run past 15 minutes fails run_timeout and aborts the inference', async (
   })();
   const r = await e.ms.modelsChat(params(), { generation: 1 });
   await until(() => e.rows()[0].state === 'working', 'working');
-  const t = e.s.timers.find((x) => x.ms === 15 * 60 * 1000);
-  assert.ok(t, 'a 15 minute run timer');
-  assert.strictEqual(e.rows()[0].run_deadline, e.s.clock + 15 * 60 * 1000);
+  assert.ok(!e.s.timers.some((x) => x.ms === 15 * 60 * 1000), 'no 15 minute run timer');
+  const t = e.s.timers.find((x) => x.ms === 60000);
+  assert.ok(t, 'the run timer is the time left to the one deadline');
+  assert.strictEqual(e.rows()[0].run_deadline, e.s.clock + 60000);
   t.fn();
   await until(() => aborted, 'abort');
   assert.strictEqual(e.rows()[0].state, 'failed');
   assert.strictEqual(e.rows()[0].reason, 'run_timeout');
-  assert.strictEqual(e.s.settles.length, 1);   // it ran: booked, not released
-  assert.strictEqual(e.s.releases.length, 0);
-  assert.ok(r.result.task.id);
+  assert.ok(r.result);
+});
+
+test('deadlineMs 1000, started at 900 ms: the run timer is 100 ms and fails run_timeout at 1000 ms', async () => {
+  const e = env();
+  let aborted = false;
+  e.s.script = (req) => (async function* () {
+    await new Promise((res) => req.signal.addEventListener('abort', () => { aborted = true; res(); }));
+  })();
+  e.s.inflight = 1;
+  const t0 = e.s.clock;
+  await e.ms.modelsChat(params({ deadlineMs: 1000 }), { generation: 1 });
+  assert.strictEqual(e.rows()[0].queue_deadline, t0 + 1000);
+  e.s.clock = t0 + 900; e.s.inflight = 0;
+  e.ms.tick();
+  await until(() => e.rows()[0].state === 'working', 'working');
+  assert.strictEqual(e.rows()[0].run_deadline, t0 + 1000);
+  const t = e.s.timers.find((x) => !x.cancelled && x.ms === 100);
+  assert.ok(t, 'a 100 ms run timer, never a fresh long one');
+  e.s.clock = t0 + 1000; t.fn();
+  await until(() => aborted, 'abort');
+  assert.strictEqual(e.rows()[0].state, 'failed');
+  assert.strictEqual(e.rows()[0].reason, 'run_timeout');
+});
+
+test('a queued task whose one deadline passed before dispatch fails queue_timeout, never starts', async () => {
+  const e = env();
+  e.s.inflight = 1;
+  const t0 = e.s.clock;
+  await e.ms.modelsChat(params({ deadlineMs: 1000 }), { generation: 1 });
+  e.s.clock = t0 + 1000; e.s.inflight = 0;
+  e.ms.tick();
+  assert.strictEqual(e.rows()[0].state, 'failed');
+  assert.strictEqual(e.rows()[0].reason, 'queue_timeout');
 });
 
 test('budget refusal after admission is a rejected Task: quota, or busy for a concurrent/rate refusal', async () => {

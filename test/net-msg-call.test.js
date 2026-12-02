@@ -699,3 +699,25 @@ test('review (rig): after a restart the answer still names the asked agent: the 
   assert.strictEqual(delivered[0].result.slug, 'helper-agent');
   assert.strictEqual(delivered[0].result.text, 'after the restart');
 });
+
+test('an abort while the models.chat admission reply is pending sends CancelTask with the returned task id', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-call-abort-'));
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { call, session } = setup(dir, {
+    'x_maestro/models.chat': async () => { await gate; return { task: task('WORKING') }; },
+    CancelTask: () => task('CANCELED'), GetTask: () => task('CANCELED'),
+  });
+  session.caps = ['models1'];
+  const ac = new AbortController();
+  const p = call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: [{ role: 'user', content: [{ text: 'hi' }] }] }, { signal: ac.signal });
+  await settle();
+  ac.abort();
+  release();
+  await assert.rejects(p, (e) => e.code === 'aborted');
+  await settle();
+  const c = session.calls.filter((x) => x.method === 'CancelTask');
+  assert.strictEqual(c.length, 1);
+  assert.strictEqual(c[0].params.id, TID);
+  assert.strictEqual(session.calls.find((x) => x.method === 'x_maestro/models.chat').params.deadlineMs, 600000, 'default caller deadline');
+});

@@ -197,6 +197,21 @@ test('pristine pair reaches ready on both sides, version 1 and caps negotiated',
   assert.deepStrictEqual(p.phasesA.slice(0, 3), ['hello', 'reconciling', 'ready']);
 });
 
+test('models1 is offered and negotiated on a real pair; a models.list call reaches the serving handler', async () => {
+  // the serving side's handler: classifies models.list like the real rpc table (unstored, lane 1, cap models1)
+  const hB = makeHandler();
+  const served = [];
+  hB.classify = (m) => (m === 'x_maestro/models.list' ? { lane: 1, stored: false } : null);
+  hB.handleUnstored = async (req, c) => { served.push({ params: req.params, caps: c.caps }); return { jsonrpc: '2.0', id: req.id, result: { models: [] } }; };
+  const p = await readyPair({ optsB: { handler: hB } });
+  assert.ok(hello.PHASE_CAPS.includes('models1'));
+  assert.ok(p.sA.caps.includes('models1') && p.sB.caps.includes('models1'), 'negotiated caps include models1');
+  const res = await p.sA.request('x_maestro/models.list', { page: 0 }, { lane: 1, stored: false });
+  assert.deepStrictEqual(res, { models: [] });
+  assert.strictEqual(served.length, 1);
+  assert.ok(served[0].caps.includes('models1'));
+});
+
 test('stored request round trip with exactly one dispatch; the outbox is acked', async () => {
   const p = await readyPair();
   const res = await p.sA.request('Echo', { x: 1 }, { lane: 1, stored: true });
