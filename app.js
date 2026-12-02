@@ -7944,6 +7944,7 @@
     function paintPlanBadges() {
       const levels = planLevels(planLast);
       for (const [id, chat] of Object.entries(chats)) {
+        if (typeof relabelModelPick === 'function') relabelModelPick(id);   // the picker's current-model label follows the plan reading
         const el = document.getElementById(`plan-badge-${id}`);
         if (!el) continue;
         if (chat && !chat.isGroup && chat.agent && subsIsCodex(chatModelOf(chat))) {
@@ -11321,6 +11322,8 @@
     // "Subscription (Claude sign-in) / claude-fable-5-1", "API / gpt-6-astra", "Local (ninfer) / qwen3.8-27b".
     const VENDOR_OF = { 'claude-sdk': 'Anthropic', anthropic: 'Anthropic', 'codex-cli': 'OpenAI', codex: 'OpenAI', openai: 'OpenAI', google: 'Google', perplexity: 'Perplexity', openrouter: 'OpenRouter', lmstudio: 'Local', ollama: 'Local', omlx: 'Local', ninfer: 'Local', local: 'Local' };
     const VENDOR_ORDER = ['Anthropic', 'OpenAI', 'Google', 'Perplexity', 'OpenRouter', 'Local'];
+    // While Claude agents run on the API key (the plan used up, the fallback on): the current model's label says so (lib/ui-plan-fix.js keyLabel).
+    function keyPickLabel(model) { try { return (typeof PlanFix !== 'undefined' && PlanFix.keyLabel(model, planLast, Date.now())) || ''; } catch { return ''; } }
     function billingDisplay(model, compact = false) {
       const m = String(model || ''); const p = m.includes('/') ? m.split('/')[0] : ''; const name = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m;
       const full = p === 'claude-sdk' ? 'Subscription (Claude sign-in)' : (p === 'codex-cli' || p === 'codex') ? 'Subscription (ChatGPT)' : ['anthropic', 'openai', 'google', 'perplexity', 'openrouter'].includes(p) ? 'API $' : ['lmstudio', 'ollama', 'omlx', 'ninfer', 'local'].includes(p) ? `Local (${p})` : '?';
@@ -11382,7 +11385,19 @@
       if (opt) opt.textContent = autoPickLabel(chat);
       if (chat.autoModel) { sel.value = AUTO_PICK; sel.title = AUTO_TIP; }
       else { if (chat.model) sel.value = chat.model; sel.title = sel.dataset.tip || sel.title; }
+      if (typeof relabelModelPick === 'function') relabelModelPick(chatId);   // on the API key: '<model> · API key until <when>'
       ownerOnlyPaint(chatId);
+    }
+    // The current model's option says so while Claude agents run on the API key (lib/ui-plan-fix.js keyLabel); the usual label otherwise.
+    function relabelModelPick(chatId) {
+      try {
+        const chat = chats[chatId]; const sel = document.getElementById(`model-pick-${chatId}`);
+        const cm = chat && !chat.autoModel ? String(chat.model || '') : '';
+        const opt = sel && cm && /^claude-sdk\//.test(cm) && sel.options ? [...sel.options].find(o => o.value === cm) : null;
+        const kl = opt ? keyPickLabel(cm) : '';
+        if (opt && kl) opt.textContent = kl;
+        else if (opt && / · API key/.test(opt.textContent)) opt.textContent = billingDisplay(cm, true);   // back on the plan: the usual label
+      } catch { /* cosmetic */ }
     }
     // A member this agent is only shared with changes nothing about it: the header's model and effort pickers are disabled and ONE line says why.
     function ownerOnlyPaint(chatId) {

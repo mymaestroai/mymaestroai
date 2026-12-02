@@ -607,3 +607,38 @@ test('Sign out and use another account: a failed sign-out closes the tab and ope
   assert.deepStrictEqual(x.order, ['openTab', 'POST']);
   assert.strictEqual(x.tab.closed, true);
 });
+
+// ---- the model picker's current label while Claude agents run on the API key
+test('keyLabel: "<model> · API key until <when>" only on the key, for a used-up family or the all-models window', () => {
+  const later = '2026-12-04T20:00:00Z';
+  const when = P.whenWords(later);
+  const snap = (over, weekly) => ({ ok: true, viaKey: true, weekly: weekly || [{ key: 'seven_day', label: 'All models', family: null, utilization: 100, resetsAt: later }], ...over });
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-opus-5-5', snap()), `claude-opus-5-5 · API key until ${when}`);
+  // a family's own window used up: that family only
+  const fam = snap({}, [{ key: 'seven_day', family: null, utilization: 40, resetsAt: later }, { key: 'model:fable', family: 'fable', utilization: 100, resetsAt: later }]);
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-fable-5-2', fam), `claude-fable-5-2 · API key until ${when}`);
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-sonnet-5-5', fam), '');
+  // not on the key, not used up, extra usage paying, not a Claude-client model, not ok, no reading: the usual label stays
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-opus-5-5', snap({ viaKey: false })), '');
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-opus-5-5', snap({}, [{ key: 'seven_day', family: null, utilization: 60, resetsAt: later }])), '');
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-opus-5-5', snap({}, [{ key: 'seven_day', family: null, utilization: 100, extraUsage: true }])), '');
+  assert.strictEqual(P.keyLabel('anthropic/claude-opus-5-5', snap()), '');
+  assert.strictEqual(P.keyLabel('openai/gpt-5.6', snap()), '');
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-opus-5-5', snap({ ok: false })), '');
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-opus-5-5', null), '');
+  assert.strictEqual(P.keyLabel('claude-sdk/unknown-model', snap()), '');
+  // a rejected window with no reset time: no "until"
+  assert.strictEqual(P.keyLabel('claude-sdk/claude-haiku-5-5', snap({}, [{ key: 'seven_day', family: null, rejected: true }])), 'claude-haiku-5-5 · API key');
+});
+
+test('page pins: both pages label the picker with PlanFix.keyLabel and repaint it with the plan reading', () => {
+  const root = path.join(__dirname, '..');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const mob = fs.readFileSync(path.join(root, 'mobile.js'), 'utf8');
+  assert.ok(app.includes('PlanFix.keyLabel(model, planLast, Date.now())') && app.includes('function relabelModelPick(chatId) {') && app.includes("if (typeof relabelModelPick === 'function') relabelModelPick(chatId);"));
+  assert.ok(mob.includes('PlanFix.keyLabel(model, planUsageLast, Date.now())') && mob.includes('mpKeyLabel(cur) || mpLabel(cur)'));
+  assert.ok(/function paintPlanBadges\(\) \{[\s\S]{0,200}relabelModelPick\(id\)/.test(app));
+  assert.ok(/function relabelModelPick\(chatId\) \{[\s\S]{0,600}keyPickLabel\(cm\)/.test(app));
+  assert.ok(/function paintPlan\(\) \{[\s\S]{0,300}mpRelabelPick\(\)/.test(mob));
+  assert.ok(/function mpRelabelPick\(\) \{[\s\S]{0,600}mpKeyLabel\(model\)/.test(mob) && mob.includes('    mpRelabelPick();   // on the API key'));
+});

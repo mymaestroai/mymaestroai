@@ -71,9 +71,44 @@ test('viaKeyLine and noKeyHandsLine wording', () => {
   assert.strictEqual(pu.viaKeyLine(later), `_This reply is billed to your Anthropic API key until the plan resets ${whenText(later)}._\n\n`);
   assert.strictEqual(pu.viaKeyLine(null), '_This reply is billed to your Anthropic API key until the plan resets._\n\n');
   const hands = pu.noKeyHandsLine(later);
-  assert.ok(hands.includes("This agent runs commands on this computer itself, so it can't use the API key. Choose a Claude model marked API $ for it, or wait until "));
-  assert.ok(hands.includes(whenText(later)));
+  assert.strictEqual(hands, `_This agent works through the Claude app on this computer, so it can't use the API key. Choose a Claude model marked API $ for it, or wait until ${whenText(later)}._\n\n`);
   assert.ok(pu.noKeyHandsLine(null).includes('wait until the plan resets'));
+});
+
+test('keyCostLine: the short end-of-reply line with the rounded cost', () => {
+  const { keyCostLine } = L('plan-usage');
+  assert.strictEqual(keyCostLine(0.0213), '_Billed to your API key · about $0.02_');
+  assert.strictEqual(keyCostLine(1.5), '_Billed to your API key · about $1.50_');
+  assert.strictEqual(keyCostLine(0.01), '_Billed to your API key · about $0.01_');
+  assert.strictEqual(keyCostLine(0.0099), '_Billed to your API key · less than $0.01_');
+  assert.strictEqual(keyCostLine(0), '_Billed to your API key · less than $0.01_');
+  for (const bad of [null, undefined, NaN, '', 'x', -1]) assert.strictEqual(keyCostLine(bad), '_Billed to your API key_', String(bad));
+});
+
+test('limitLine: the monthly spending limit line at the start of a plan turn', () => {
+  const { limitLine } = L('plan-usage');
+  assert.strictEqual(limitLine(later), `_Your monthly spending limit is reached, so Claude agents can't use the API key. The plan resets ${whenText(later)}._\n\n`);
+  assert.strictEqual(limitLine(null), "_Your monthly spending limit is reached, so Claude agents can't use the API key. The plan resets._\n\n");
+});
+
+test('sdk-chat pins: cost line at the end (key turns only), no start line, limitReached is never a key turn', () => {
+  assert.ok(!sdkChat.includes('.viaKeyLine('), 'no start line on a key turn');
+  assert.ok(sdkChat.includes("if (viaKeyUsed && !msg.is_error) { const endLine = '\\n\\n' + planUsage.keyCostLine(costUsd);"));
+  const res = sdkChat.indexOf("else if (msg.type === 'result')");
+  assert.ok(sdkChat.indexOf('planUsage.keyCostLine(costUsd)') > sdkChat.indexOf('ledger.record(', res), 'after the cost is known and booked');
+  assert.strictEqual(sdkChat.split('keyCostLine(').length - 1, 1);
+  const fn = sdkChat.slice(sdkChat.indexOf('function viaKeyFor('), sdkChat.indexOf('async function streamViaSdkReply('));
+  assert.ok(fn.includes("refusal({ provider: 'anthropic', model: 'anthropic/' + bare, agent })) return { limitReached: true, resetsAt: r.resetsAt || null };"));
+  // the entry: limitReached becomes a display-only option and never reaches viaKeyAsk / the launch
+  assert.ok(sdkChat.includes('const viaKeyDecided = keyLimitHit ? null : viaKeyDecidedRaw;'));
+  assert.ok(sdkChat.includes('const viaKeyAsk = planProbe ? null : viaKeyDecided;'));
+  assert.ok(!/viaKey:[^\n]*limitReached/.test(sdkChat) && !/viaKeyAsk[^\n]*limitReached/.test(sdkChat));
+  assert.strictEqual(sdkChat.split('limitReached').length - 1, 2, 'limitReached appears only in viaKeyFor and the entry split');
+  const kl = sdkChat.slice(sdkChat.indexOf('function keyedLaunch('), sdkChat.indexOf('async function clientToolsOff('));
+  assert.ok(!kl.includes('limitReached') && !kl.includes('keyLimitHit'));
+  assert.ok(sdkChat.includes('keyedLaunch(launchOptions, options.viaKey && !options.viaKey.ineligible &&') && !/keyedLaunch\([^\n]*keyLimitHit/.test(sdkChat));
+  assert.ok(sdkChat.includes('if (options.keyLimitHit && !options.viaKey) {') && sdkChat.includes('planUsage.limitLine(options.keyLimitHit.resetsAt)'));
+  assert.ok(sdkChat.includes('keyLimitHit: null, autoPicked: null'), 'not repeated on continuation legs');
 });
 
 test('cleanSettingsPatch: planFallback.viaKey true is refused (account check), false is accepted', () => {

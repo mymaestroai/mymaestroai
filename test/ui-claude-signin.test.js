@@ -203,7 +203,7 @@ test('panel: starts, shows the link, takes the code, checks, is done, and sends 
   assert.ok(dlg, 'a dialog');
   assert.equal(dlg.getAttribute('aria-modal'), 'true');
   const labelId = dlg.getAttribute('aria-labelledby');
-  assert.equal(doc.getElementById(labelId).textContent, 'Sign in to Claude again');
+  assert.equal(doc.getElementById(labelId).textContent, 'Sign in to Claude');
   assert.ok(await until(() => calls.some((c) => c.url === '/api/claude-signin/start')), 'POST start');
   assert.match(bodyText(), /Starting…/);
 
@@ -243,6 +243,49 @@ test('panel: starts, shows the link, takes the code, checks, is done, and sends 
   assert.equal(dialog(), undefined, 'the panel closed');
   assert.equal(doc.activeElement, opener, 'the focus went back');
   assert.equal(doc.listenerCount('keydown'), 0);
+});
+
+test('panel: the default title is "Sign in to Claude"', async () => {
+  resetHub({ startAttempt: { state: 'done' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude');
+});
+
+test('panel: openPanel({ again: true }) titles it "Sign in to Claude again"', async () => {
+  resetHub({ startGate: new Promise(() => {}) });
+  CS.openPanel({ again: true, pollMs: 5 });
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude again');
+  doc.key('Escape');
+});
+
+test('the notice "Sign in again" and the healthButton open the panel with the "again" title', async () => {
+  const { card } = await noticeFor({});
+  const noticeBtn = card.all().find((n) => n.tagName === 'BUTTON' && n.textContent === 'Sign in again');
+  assert.ok(noticeBtn, 'the notice button');
+  noticeBtn.click();
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude again');
+  doc.key('Escape');
+
+  const hb = CS.healthButton({ id: 'h', action: 'claude-signin' });
+  doc.body.appendChild(hb);
+  hb.click();
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude again');
+  doc.key('Escape');
+});
+
+test('the injected CSS gives .cs-btn-link a tap height of at least 36 px', () => {
+  const src = read('lib/ui-claude-signin.js');
+  const i = src.indexOf('.cs-btn-link{');
+  assert.ok(i >= 0, 'the .cs-btn-link rule');
+  const rule = src.slice(i, src.indexOf('}', i) + 1);
+  assert.ok(rule.includes('min-height:36px'), 'min-height:36px');
+  assert.ok(rule.includes('display:inline-flex'), 'inline-flex');
+  assert.ok(rule.includes('align-items:center'), 'centered');
+  assert.ok(rule.includes('padding:0 6px'), 'the padding');
 });
 
 test('panel: Enter submits the code', async () => {
@@ -553,6 +596,59 @@ const LINK = 'https://claude.com/cai/oauth/authorize?code=true&x=1';
 const LOCAL = { state: 'link', link: 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=standin', mode: 'local', finishesByItself: true, manualLink: 'https://claude.com/cai/oauth/authorize?code=true&manual=1' };
 const REMOTE = { state: 'link', link: LINK, mode: 'remote', finishesByItself: false };
 test.afterEach(() => { delete global.window; CS._reset(); });
+
+test('panel: the waiting line shows in the link state (local and remote) and not in starting or failed', async () => {
+  const WAITING = 'Waiting for you to finish signing in\u2026';
+  const re = new RegExp(WAITING.replace('…', '\\u2026'));
+  // local, tab open: the waiting line is under the instruction
+  const w = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /It finishes here by itself\./.test(bodyText())));
+  const smalls = all().filter((n) => n.className && n.className.split(' ').includes('cs-small') && n.textContent === WAITING);
+  assert.equal(smalls.length, 1, 'one waiting line with the small class');
+  CS._reset();
+
+  // remote: the waiting line shows too
+  const w2 = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.ok(all().some((n) => n.className === 'cs-small' && n.textContent === WAITING), 'the remote waiting line');
+  CS._reset();
+
+  // starting: no waiting line
+  fakeWindow();
+  resetHub({ startGate: new Promise(() => {}), startAttempt: { state: 'starting' } });
+  CS.openPanel({ pollMs: 5 });
+  await sleep(10);
+  assert.match(bodyText(), /Starting…/);
+  assert.doesNotMatch(bodyText(), re);
+  byLabel('Close').click();
+
+  // failed: no waiting line
+  CS._reset();
+  fakeWindow();
+  resetHub({ startAttempt: { state: 'failed', message: 'Claude could not start.' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /Claude could not start\./.test(bodyText())));
+  assert.doesNotMatch(bodyText(), re);
+});
+
+test('panel: the code input has a visible label above it with matching for/id', async () => {
+  fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  const inp = inputs()[0];
+  assert.equal(inp.id, 'cs-code');
+  const label = all().find((n) => n.tagName === 'LABEL');
+  assert.ok(label, 'a label element');
+  assert.equal(label.textContent, "Code from Claude's page");
+  assert.equal(label.getAttribute('for'), 'cs-code');
+  assert.equal(inp.getAttribute('aria-label'), null, 'the label covers it');
+  assert.ok(inp.parentNode.children.indexOf(label) >= 0 && inp.parentNode.children.indexOf(label) < inp.parentNode.children.indexOf(inp), 'the label is above the input');
+});
 
 test('one click (a): openPanel opens the tab synchronously, before any request, and unsets its opener (g)', async () => {
   const w = fakeWindow();

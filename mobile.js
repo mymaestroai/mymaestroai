@@ -1170,6 +1170,17 @@ function mpRoute(model, full = false) {
   if (['lmstudio', 'ollama', 'omlx', 'ninfer', 'local'].includes(p)) return 'Local';
   return '?';
 }
+// While Claude agents run on the API key (the plan used up, the fallback on): '<model> · API key until <when>' for the current model (lib/ui-plan-fix.js keyLabel).
+function mpKeyLabel(model) { try { return (typeof PlanFix !== 'undefined' && PlanFix.keyLabel(model, planUsageLast, Date.now())) || ''; } catch { return ''; } }
+// The current model's option in the chat-header picker: the key label while on the key, the usual one otherwise.
+function mpRelabelPick() {
+  try {
+    const a = agentByName(current); const model = String((a && a.model) || '');
+    const ps = $('chat-model-pick'); const po = ps && model && !a.autoModel && ps.options ? [...ps.options].find(o => o.value === model && /^claude-sdk\//.test(model)) : null;
+    const pk = po ? mpKeyLabel(model) : '';
+    if (po && pk) po.textContent = pk; else if (po && / · API key/.test(po.textContent)) po.textContent = mpLabel(model);
+  } catch { /* cosmetic */ }
+}
 function mpLabel(model) { const m = String(model || ''); const name = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m; const r = mpRoute(m, true); return `${name} · ${r === 'API $' ? 'API $' : r.startsWith('Subscription') ? 'Subscription' : r}`; }
 function mpGroups(models) {
   const groups = new Map();
@@ -1282,12 +1293,13 @@ async function fillModelPick() {
     const cur = String(a.model || '');
     // "Auto" first: it turns the agent's Auto setting on; any real model turns it off (as on the desktop).
     let html = isAdmin() || a.autoModel ? `<optgroup label="Auto"><option value="${AUTO_PICK}">Auto</option></optgroup>` : '';
-    if (cur && !a.autoModel && !models.includes(cur)) html += `<option value="${esc(cur)}">${esc(mpLabel(cur))} (current)</option>`;
+    if (cur && !a.autoModel && !models.includes(cur)) html += `<option value="${esc(cur)}">${esc(mpKeyLabel(cur) || mpLabel(cur))} (current)</option>`;
     // The OpenRouter group ends with a search over OpenRouter's whole catalogue (the picker lists only the ticked models).
     for (const [label, rows] of mpGroups(models)) html += `<optgroup label="${esc(label)}">` + rows.map(m => `<option value="${esc(m)}">${esc(mpLabel(m) + healthNote(_modelHealth[m]))}</option>`).join('') + (label.startsWith('OpenRouter') ? `<option value="${OR_MORE}">🔎 More OpenRouter models…</option>` : '') + '</optgroup>';
     if (html && typeof window !== 'undefined' && window.hubAgentCard) html += `<optgroup label="Settings"><option value="${CARD_PICK}">${esc(agentCardLastLine(a.name))}</option></optgroup>`;   // the last line opens the card at its Model row (P3-8)
     sel.innerHTML = html; sel.value = a.autoModel ? AUTO_PICK : cur; sel.dataset.agent = a.name;
     sel.hidden = !html; wrap && wrap.classList.toggle('pickable', !!html);
+    mpRelabelPick();   // on the API key: '<model> · API key until <when>'
   } catch (e) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); }
 }
 // Reasoning effort next to the model (lib/effort): admins pick it for any agent, members see what their admin set.
@@ -1794,6 +1806,7 @@ function planChooserOpen(badge) {
 function paintPlan() {
   const el = $('chat-plan'); if (!el) return;
   const d = planUsageLast; const a = agentByName(current); const model = String((a && a.model) || '');
+  if (typeof mpRelabelPick === 'function') mpRelabelPick();   // the model picker's current label follows the plan reading
   if (/^codex-cli\//.test(model)) {   // a ChatGPT-plan agent: the ChatGPT reading (when the setting is on and one exists)
     let b = subsEnabled() ? codexBadge(codexUsageLast, null, Date.now()) : null;
     // An admin with a Codex chat open: a missing or old reading is asked for (no turn spent), and until one exists the
