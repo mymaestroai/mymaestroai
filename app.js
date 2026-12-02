@@ -4173,7 +4173,7 @@
     let reviewLast = null, reviewSeq = 0;
     let reviewDecided = {};   // feature id -> { title, line }: what the owner chose in this Settings window, kept on its row
     let reviewFoldOpen = false;   // the "Suggestions" block is folded until the owner opens it
-    // A Claude sign-in just worked: re-run the hub's health (waiting out a run already going, which may have read the old state), poll until it ends, then refresh the banner.
+    // A Claude sign-in just worked: the hub queues its own quick health run; wait until no run is going, then refresh the banner.
     let rvSignedInBusy = false;
     async function rvAfterSignIn() {
       if (rvSignedInBusy) return;
@@ -4183,13 +4183,8 @@
       const waitEnd = async (until) => { while (Date.now() < until) { await sleep(2000); if (!(await running())) return; } };
       try {
         const until = Date.now() + 300000;
-        const post = () => fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        let r = await post();
-        if (r.status === 409) {
-          let b = {}; try { b = await r.json(); } catch { b = {}; }
-          if (b.error === 'running') { await waitEnd(until); r = await post(); }   // that run may have read the old state: one more
-        }
-        if (r.ok || r.status === 409) await waitEnd(until);
+        await sleep(1000);   // the server queues its own quick run as the sign-in finishes
+        await waitEnd(until);
       } catch { /* the refresh below still happens */ }
       rvSignedInBusy = false;
       try { await reviewRefresh(); } catch { /* the next refresh catches up */ }

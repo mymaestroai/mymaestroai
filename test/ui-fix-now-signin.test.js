@@ -48,21 +48,19 @@ test('app.js and mobile.js refresh the review on mm:claude-signed-in; the Setup 
   assert.match(lr, /ClaudeSignin\.healthButton\(items\[idx\]\)/);
 });
 
-test('the sign-in loop: run, on 409 wait and run once more, poll /api/system-health every 2 s up to 90 s, then reviewRefresh; one loop at a time', () => {
+test('the sign-in wait: no health run of its own, poll /api/system-health every 2 s up to 90 s, then reviewRefresh; one loop at a time', () => {
   for (const f of ['app.js', 'mobile.js']) {
     const src = read(f);
     const from = src.indexOf('async function rvAfterSignIn()');
     assert.ok(from > 0, f);
     const fn = src.slice(from, src.indexOf('async function reviewRefresh()', from));
-    assert.ok(fn.indexOf('/api/system-health/run') > 0, `${f} posts the health run route`);
-    assert.match(fn, /r\.status === 409/);
-    assert.match(fn, /await waitEnd\(until\); r = await post\(\)/);
+    assert.ok(fn.indexOf('/api/system-health/run') < 0, `${f} must not start a health run of its own`);
     assert.match(fn, /fetch\('\/api\/system-health', /);
     assert.match(fn, /v\.running/);
     assert.match(fn, /sleep\(2000\)/);
     assert.match(fn, /Date\.now\(\) \+ 300000/);
     assert.match(fn, /if \(rvSignedInBusy\) return;/);
-    assert.ok(fn.indexOf('/api/system-health/run') < fn.indexOf('await reviewRefresh()'), `${f}: refresh comes after the run`);
+    assert.match(fn, /await reviewRefresh\(\)/);
     assert.doesNotMatch(src.slice(src.indexOf("addEventListener('mm:claude-signed-in'"), src.indexOf("addEventListener('mm:claude-signed-in'") + 600), /setTimeout\(rvAfterHealth/);
   }
   assert.match(read('app.js').slice(read('app.js').indexOf('async function rvAfterSignIn()')), /await loadReadiness\(\)/);

@@ -18896,7 +18896,7 @@ function wire() {
 // Admins only. Read when the page loads, every 5 minutes, after a settings_changed event and when the page comes back to the front.
 let reviewSeq = 0;
 let reviewLastResult = null;   // the last answer reviewPaint drew: Simple's For your review line reads it
-// A Claude sign-in just worked: re-run the hub's health (waiting out a run already going, which may have read the old state), poll until it ends, then refresh the banner.
+// A Claude sign-in just worked: the hub queues its own quick health run; wait until no run is going, then refresh the banner.
 let rvSignedInBusy = false;
 async function rvAfterSignIn() {
   if (rvSignedInBusy) return;
@@ -18906,13 +18906,8 @@ async function rvAfterSignIn() {
   const waitEnd = async (until) => { while (Date.now() < until) { await sleep(2000); if (!(await running())) return; } };
   try {
     const until = Date.now() + 300000;
-    const post = () => fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    let r = await post();
-    if (r.status === 409) {
-      let b = {}; try { b = await r.json(); } catch { b = {}; }
-      if (b.error === 'running') { await waitEnd(until); r = await post(); }   // that run may have read the old state: one more
-    }
-    if (r.ok || r.status === 409) await waitEnd(until);
+    await sleep(1000);   // the server queues its own quick run as the sign-in finishes
+    await waitEnd(until);
   } catch { /* the refresh below still happens */ }
   rvSignedInBusy = false;
   try { await reviewRefresh(); } catch { /* the next refresh catches up */ }
