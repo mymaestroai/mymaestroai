@@ -383,22 +383,29 @@ test('a Claude-client sub-agent is stopped by stopping the reply it runs inside,
   assert.deepStrictEqual(env.callerStops, [['chat', 'c1'], ['group', 'g1']]);
 });
 
-test('group chat and orchestration Stop stop their agents on the hub', () => {
+test('group chat and orchestration Stop stop their agents on the hub, and cut or say "Stopped" only when the hub answered stopped:true', async () => {
   const group = extract(app, 'cancelGroupRequest'), orch = extract(app, 'stopOrchestration'), call = extract(app, 'callOrchAgent');
-  assert.match(group, /for \(const a of Object\.keys\(chat\.controllers \|\| \{\}\)\) stopAgentTurn\(a\);/);
-  assert.ok(group.indexOf('stopAgentTurn(a)') < group.indexOf('.abort()'), 'the hub is told before the streams are dropped');
-  assert.match(orch, /for \(const a of chat\.orchActive \|\| \[\]\) stopAgentTurn\(a\);/);
+  assert.match(group, /stopAgentTurn\(a, targets\[a\]\)/);
+  assert.ok(group.indexOf('stopAgentTurn(a') < group.indexOf('.abort()'), 'the hub is told before the streams are dropped');
+  assert.match(orch, /stopAgentTurn\(a\)/);
   assert.match(call, /\(orchChat\.orchActive \|\|= new Set\(\)\)\.add\(agent\);/);
   assert.match(call, /finally \{\s*orchChat\?\.orchActive\?\.delete\(agent\);\s*\}/);
   // the stop runs: a stand-in page with two agents mid-reply
-  const stops = [], aborted = [];
-  const run = new Function('chats', 'stopAgentTurn', 'cleanupWorkerTabs', 'setStatus', 'addOrchMessage', `${group}\n${orch}\nreturn { cancelGroupRequest, stopOrchestration };`);
-  const chats = { g: { controllers: { pharm: { abort: () => aborted.push('pharm') }, gi: { abort: () => aborted.push('gi') } } }, o: { orchActive: new Set(['counsel']) } };
-  const fns = run(chats, (a) => stops.push(a), () => {}, () => {}, () => {});
-  fns.cancelGroupRequest('g');
-  fns.stopOrchestration('o');
-  assert.deepStrictEqual(stops, ['pharm', 'gi', 'counsel']);
-  assert.deepStrictEqual(aborted, ['pharm', 'gi']);
+  const stops = [], aborted = [], said = [], toasts = [];
+  let okAnswer = true;
+  const run = new Function('chats', 'stopAgentTurn', 'stopTargetFor', 'hubToast', 'cleanupWorkerTabs', 'setStatus', 'addOrchMessage', `${group}\n${orch}\nreturn { cancelGroupRequest, stopOrchestration };`);
+  const mk = () => ({ g: { controllers: { pharm: { abort: () => aborted.push('pharm') }, gi: { abort: () => aborted.push('gi') } } }, o: { orchActive: new Set(['counsel']) } });
+  const chats = mk();
+  const fns = run(chats, async (a) => { stops.push(a); return okAnswer ? { stopped: true, turnId: 'T-' + a } : { stopped: false, message: 'nope' }; }, (a) => ({ agent: a, turnId: 'T-' + a }), (t) => toasts.push(t), () => {}, () => {}, (c, r, w, t) => said.push(t));
+  okAnswer = false;
+  await fns.cancelGroupRequest('g'); await fns.stopOrchestration('o');
+  assert.deepStrictEqual(aborted, [], 'a refused stop cuts nothing'); assert.deepStrictEqual(toasts, ['nope']);
+  assert.ok(Object.keys(chats.g.controllers).length === 2 && !chats.g.cancelled);
+  assert.ok(!/^🛑 Stopped\.$/.test(said[0]), 'no "Stopped." for a refused stop');
+  okAnswer = true;
+  await fns.cancelGroupRequest('g'); await fns.stopOrchestration('o');
+  assert.deepStrictEqual(stops.slice(-3), ['pharm', 'gi', 'counsel']);
+  assert.deepStrictEqual(aborted, ['pharm', 'gi']); assert.strictEqual(said[1], '🛑 Stopped.');
 });
 
 test('a reloaded page shows a call stopped earlier as Stopped, from the hub\'s turn view', () => {

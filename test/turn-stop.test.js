@@ -393,3 +393,76 @@ test('Simple\'s busy card and the header Stop go through the same helpers on bot
   assert.match(fn(mob, 'stopRemoteRun'), /stopTurn\(agent, target \|\| stopTargetFor\(agent\)\)/);
   assert.match(fn(mob, 'busyStopPress'), /stopRemoteRun\(agent, target\)/);
 });
+
+// ── Pause (Escape / the Pause button) is a Stop that keeps the partial reply: it pauses only after stopped:true ──
+function pauseWorld(opts) {
+  const w = desktopWorld(opts);
+  vm.runInContext([fn(app, 'pauseRequest'), fn(app, 'pauseLocal')].join('\n'), w.ctx);
+  w.ctx.setStatus = (id, st, text) => { w.calls.push(['status', id, st, text]); w.chats.c1.status = st; };
+  w.pause = () => vm.runInContext('pauseRequest("c1")', w.ctx);
+  return w;
+}
+const OWN = { turnId: 'T1', own: true, origin: { kind: 'user' } };
+
+test('computer: Escape / Pause with no turn id sends NO stop, keeps the stream attached, is not paused, and says to press again', async () => {
+  const w = pauseWorld({ run: null, statusReply: okBody({ agents: { helper: { busy: true, turnId: 'T7' } } }), stopReply: okBody({ ok: true, stopped: true, turnId: 'T7' }) });
+  const ctl = w.chats.c1.controller;
+  await w.pause();
+  assert.deepStrictEqual(w.requests, [['GET', '/api/agents/status']], 'no /api/chat/stop without an id');
+  assert.deepStrictEqual(w.aborts, [], 'stream not aborted'); assert.strictEqual(w.chats.c1.controller, ctl);
+  assert.ok(!w.chats.c1.paused, 'not paused'); assert.deepStrictEqual(w.calls, [], 'no Paused state drawn');
+  assert.deepStrictEqual(w.toasts, ['Press Stop again to stop this reply.']);
+  assert.strictEqual(w.texts['status-text-c1'].textContent, 'Processing...');
+  // the next press carries the fetched id and pauses
+  await w.pause();
+  assert.deepStrictEqual(w.requests[1], ['POST', '/api/chat/stop', { agent: 'helper', turnId: 'T7' }]);
+  assert.deepStrictEqual(w.aborts, ['abort'], 'the second press named T7 and the hub said stopped:true for T7: now it pauses'); assert.strictEqual(w.chats.c1.paused, true);
+});
+
+test('computer: Pause with stopped:false, a failed POST, a cut body or another turn\'s answer leaves the stream attached and the page not paused', async () => {
+  const cases = [
+    ['stopped:false', okBody(ENDED), 'That reply had already finished.'],
+    ['network error', () => { throw new Error('offline'); }, 'Could not stop that reply. Try again.'],
+    ['non-200', { ok: false, status: 502, json: async () => ({ ok: true, stopped: true, turnId: 'T1' }) }, 'Could not stop that reply. Try again.'],
+    ['cut-off body', CUT, 'Could not stop that reply. Try again.'],
+    ['stopped:true for another turn', okBody({ ok: true, stopped: true, turnId: 'T2' }), 'Could not stop that reply. Try again.'],
+  ];
+  for (const [name, reply, words] of cases) {
+    const w = pauseWorld({ run: OWN, stopReply: reply });
+    const ctl = w.chats.c1.controller;
+    const p = w.pause();
+    assert.strictEqual(w.texts['status-text-c1'].textContent, 'Stopping…', `${name}: the wait is shown`);
+    await p;
+    assert.deepStrictEqual(w.aborts, [], `${name}: not aborted`); assert.strictEqual(w.chats.c1.controller, ctl, `${name}: attached`);
+    assert.ok(!w.chats.c1.paused, `${name}: not paused`); assert.deepStrictEqual(w.calls, [], `${name}: no Paused drawn`);
+    assert.deepStrictEqual(w.toasts, [words], name);
+    assert.strictEqual(w.texts['status-text-c1'].textContent, 'Processing...'); assert.ok(!w.chats.c1.stopPending);
+  }
+});
+
+test('computer: Pause with stopped:true for the owning turn aborts the stream and shows Paused; a replaced stream is not cut; a second press while waiting does nothing', async () => {
+  const w = pauseWorld({ run: OWN, stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  await w.pause();
+  assert.deepStrictEqual(w.aborts, ['abort']); assert.strictEqual(w.chats.c1.controller, null); assert.strictEqual(w.chats.c1.paused, true);
+  assert.deepStrictEqual(w.calls, [['status', 'c1', 'paused', 'Paused — type your input and press Send to continue']]);
+  assert.deepStrictEqual(w.requests, [['POST', '/api/chat/stop', { agent: 'helper', turnId: 'T1' }]]);
+  const swapped = pauseWorld({ run: OWN, stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  const fresh = { abort() { swapped.aborts.push('fresh'); } };
+  swapped.ctx.fetch = async () => { swapped.chats.c1.controller = fresh; return okBody({ ok: true, stopped: true, turnId: 'T1' }); };
+  await swapped.pause();
+  assert.deepStrictEqual(swapped.aborts, []); assert.strictEqual(swapped.chats.c1.controller, fresh); assert.ok(!swapped.chats.c1.paused);
+  const twice = pauseWorld({ run: OWN, stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  const p1 = twice.pause(); await twice.pause(); await p1;
+  assert.strictEqual(twice.requests.filter((r) => r[0] === 'POST').length, 1);
+});
+
+test('computer: no caller of the stop helpers aborts or draws idle/paused without the stopped:true answer (source pins)', () => {
+  for (const name of ['pauseRequest', 'cancelRequest', 'cancelGroupRequest']) {
+    const src = fn(app, name);
+    assert.match(src, /await stopAgentTurn\(|await Promise\.all\(agents\.map\(a => stopAgentTurn\(/, `${name} awaits the stop`);
+    assert.ok(src.indexOf('stopAgentTurn(') < src.indexOf('.abort()') || !src.includes('.abort()'), `${name}: nothing is aborted before the answer`);
+  }
+  assert.doesNotMatch(fn(app, 'pauseRequest'), /^\s*stopAgentTurn\(/m, 'no fire-and-forget stop in Pause');
+  assert.match(fn(app, 'stopOrchestration'), /await Promise\.all\(/);
+  assert.match(app, /if \(chats\[p\]\.isGroup\) cancelGroupRequest\(p\); else cancelRequest\(p\);/);
+});

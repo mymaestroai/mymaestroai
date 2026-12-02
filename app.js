@@ -15584,10 +15584,31 @@
       setStatus(chatId, 'idle');
     }
 
-    function pauseRequest(chatId) {
+    // Pause (Escape or the Pause button) is a Stop that keeps the partial reply: the same rule as cancelRequest. The page pauses (stream
+    // aborted, 'Paused') only after the hub answers stopped:true for the turn captured at the press while the same stream is still attached;
+    // no turn id yet (it is fetched, nothing is sent), stopped:false or a failed request leave the stream and the working state as they were.
+    async function pauseRequest(chatId) {
       const chat = chats[chatId];
-      // Stop the turn on the server and abort the stream, but preserve partial response
-      stopAgentTurn(chat.agent);
+      if (!chat || chat.stopPending) return;
+      const agent = chat.agent, ctl = chat.controller, ra = chat.reattach;
+      const target = stopTargetFor(agent);
+      chat.stopPending = true;
+      const textEl = document.getElementById(`status-text-${chatId}`);
+      const before = textEl ? textEl.textContent : '';
+      if (textEl) textEl.textContent = 'Stopping…';
+      const ans = await stopAgentTurn(agent, target);
+      const now = chats[chatId];
+      if (!now) return;
+      now.stopPending = false;
+      if (ans.stopped === true && target.turnId && ans.turnId === target.turnId && now.controller === ctl && now.reattach === ra) { pauseLocal(chatId); return; }
+      const el2 = document.getElementById(`status-text-${chatId}`);
+      if (el2 && el2.textContent === 'Stopping…') el2.textContent = now.status === 'thinking' ? (before && before !== 'Stopping…' ? before : 'Processing...') : (now.status === 'paused' ? 'Paused' : 'Idle');
+      hubToast(ans.message || 'Could not stop that reply. Try again.');
+    }
+    // This page's own end of a Pause: the stream aborted (partial reply kept), the paused state drawn.
+    function pauseLocal(chatId) {
+      const chat = chats[chatId];
+      if (!chat) return;
       if (chat.controller) { chat.controller.abort(); chat.controller = null; }
       updateThinkingPanel(chatId, '', null, false);
       cleanupWorkerTabs(chatId);
@@ -15602,14 +15623,30 @@
       }
     }
     
-    function cancelGroupRequest(chatId) {
+    // A group's Stop: each agent's stream is cut only when the hub answers stopped:true for that agent's captured turn and the stream is still
+    // the same; the group is drawn idle only when every stream was stopped (a failed or refused stop leaves the rest attached, with a plain line).
+    async function cancelGroupRequest(chatId) {
       const chat = chats[chatId];
-      cleanupWorkerTabs(chatId);
-      chat.cancelled = true;
-      for (const a of Object.keys(chat.controllers || {})) stopAgentTurn(a);   // stop the agents on the hub, not just this page's streams
-      Object.values(chat.controllers).forEach(c => c?.abort());
-      chat.controllers = {};
-      setStatus(chatId, 'idle');
+      if (!chat || chat.stopPending) return;
+      const ctls = { ...(chat.controllers || {}) }, agents = Object.keys(ctls);
+      const finish = () => { cleanupWorkerTabs(chatId); chat.cancelled = true; chat.controllers = {}; setStatus(chatId, 'idle'); };
+      if (!agents.length) { finish(); return; }   // no stream of this page to cut: nothing runs for it
+      const targets = Object.fromEntries(agents.map(a => [a, stopTargetFor(a)]));
+      chat.stopPending = true;
+      const answers = await Promise.all(agents.map(a => stopAgentTurn(a, targets[a])));
+      const now = chats[chatId];
+      if (!now) return;
+      now.stopPending = false;
+      let failed = null;
+      agents.forEach((a, i) => {
+        const ans = answers[i];
+        if (ans.stopped === true && targets[a].turnId && ans.turnId === targets[a].turnId && now.controllers && now.controllers[a] === ctls[a]) {
+          try { ctls[a].abort(); } catch {}
+          delete now.controllers[a];
+        } else if (!failed) failed = ans;
+      });
+      if (!failed) { finish(); return; }
+      hubToast(failed.message || 'Could not stop that reply. Try again.');
     }
     
     function setStatus(chatId, status, statusText = null) {
@@ -30427,12 +30464,13 @@ Report what you found, did, or discovered.`;
       document.getElementById(`stop-${chatId}`).style.display = 'none';
     }
     
-    function stopOrchestration(chatId) {
+    async function stopOrchestration(chatId) {
       const chat = chats[chatId];
       if (chat) {
-        chat.stopRequested = true;
-        for (const a of chat.orchActive || []) stopAgentTurn(a);   // the agent working now stops on the hub too
-        addOrchMessage(chatId, 'system', 'System', '🛑 Stopped.');
+        chat.stopRequested = true;   // no further step starts
+        const results = await Promise.all([...(chat.orchActive || [])].map(a => stopAgentTurn(a)));   // the agent working now stops on the hub too
+        const bad = results.find(r => r.stopped !== true);
+        addOrchMessage(chatId, 'system', 'System', bad ? `🛑 No further steps will run. ${bad.message || 'Could not stop the step running now. Try again.'}` : '🛑 Stopped.');
       }
     }
     
