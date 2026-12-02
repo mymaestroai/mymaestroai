@@ -85,6 +85,7 @@ function makeDoc() {
   const doc = new El('#document', null);
   doc.ownerDocument = doc;
   doc.createElement = (t) => new El(t, doc);
+  doc.createTextNode = (v) => { const n = new El('#text', doc); n._text = String(v); return n; };
   doc.documentElement = new El('html', doc); doc.body = new El('body', doc);
   doc.appendChild(doc.documentElement); doc.documentElement.appendChild(doc.body);
   doc.activeElement = null;
@@ -430,6 +431,38 @@ test('add: step 1 asks what to link; step 2 the two choices; open posts {kind, n
   assert.ok(btnByText(t.host, 'Cancel'));
   assert.strictEqual(t.timers.pending().length, 1, 'it polls');
   assert.strictEqual(t.timers.pending()[0].ms, 1500);
+});
+
+test('add: the invite line may break only after ":" and "/" — no break-all/anywhere, a wbr after each, and Copy still copies the exact line', async () => {
+  const t = setup({ ...listRoute, 'POST /api/net/pair/open': OPEN, 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'open', role: 'listener', expiresAt: NOW + 9 * 60000 } } });
+  const INVITE = 'mmnet://192.0.2.20:7443/K7QX92MD';
+  await t.mount();
+  await press(t.host, 'Add a link');
+  await press(t.host, 'Another Maestro');
+  await press(t.host, 'This Maestro waits for the other side');
+  const name = all(t.host, 'input')[0]; name.value = 'Kitchen hub';
+  await press(t.host, 'Show the code');
+  const line = all(t.host, '.nl-copy')[0].querySelector('span.nl-big');
+  assert.ok(line, 'the invite line is there');
+  assert.strictEqual(line.style.wordBreak, 'normal', 'the line does not use break-all');
+  assert.strictEqual(line.style.overflowWrap, 'normal', 'the line does not use overflow-wrap anywhere');
+  assert.strictEqual(line.style.whiteSpace, 'normal');
+  // the sequence in the line is the original letters as text nodes, each wbr right after a ":" or a "/" (its text node ends with that char)
+  const seq = [...line.children];
+  let i = 0, buf = '';
+  for (const ch of INVITE) {
+    if (ch === ':' || ch === '/') {
+      assert.strictEqual(seq[i] && seq[i].textContent, buf + ch, 'the text node before the wbr ends with "' + ch + '": ' + (seq[i] ? seq[i].textContent : ''));
+      i += 1; buf = '';
+      assert.strictEqual(seq[i] && seq[i].tagName, 'WBR', 'a wbr right after "' + ch + '" at child ' + i);
+      i += 1;
+    } else buf += ch;
+  }
+  if (buf) { assert.strictEqual(seq[i] && seq[i].textContent, buf, 'the last piece: ' + buf); i += 1; }
+  assert.strictEqual(i, seq.length, 'nothing extra in the line: ' + seq.map((k) => k.tagName + '=' + k.textContent).join(' | '));
+  assert.strictEqual(line.textContent, INVITE, 'the letters are exactly the invite');
+  await press(t.host, 'Copy invite');
+  assert.deepStrictEqual(t.copied, [INVITE], 'Copy copies the original line, not the wbr-mangled element text');
 });
 
 test('add: a device, and an error from open is shown in place', async () => {
