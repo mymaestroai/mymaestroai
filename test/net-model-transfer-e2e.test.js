@@ -43,7 +43,7 @@ function makeSide(t, role, { serves, deps: extraDeps, budget } = {}) {
     row: { id: LINK, kind: 'install', role, name: 'neighbour', userId: 'owner', state: 'active' },
     getLink: (id) => (id === LINK ? Object.assign({}, links.row) : null),
     saveLink: (l) => { links.row = Object.assign({}, l); },
-    sharesOf: () => (serves ? { agents: [], models: [MODEL], limits: { rpm: 60, queueMax: 3 }, modelLimits: {} } : { agents: [] }),
+    sharesOf: () => (serves ? { agents: [], models: [MODEL], limits: { rpm: 60, queueMax: 3 }, modelLimits: { [MODEL]: { tokensPerDay: 1000000000 } } } : { agents: [] }),
     shareFor: () => null,
   };
   const rules = { notShareable: () => false, normalizeNet: (net) => ({ ok: true, net }), checkShare: () => ({ ok: true }) };
@@ -225,6 +225,48 @@ test('budget: both directions reserve the file size at begin and settle at end; 
   const r = await readyPair(t, { budget: recordingBudget(true) }, { budget: bS });
   await assert.rejects(() => r.B.msg.sendFile(LINK, { name: 'model-request', bytes }), (e) => e.code === 'quota');
   assert.deepStrictEqual(bS.released, ['h1']);
+});
+
+// the real budget (lib/net/budget.js) on a temp file, with a bytes-per-day limit
+function realBudget(bytesPerDay) {
+  const { createBudget } = require('../lib/net/budget');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-budget-')), 'b.db');
+  return createBudget({
+    file, isOn: () => true, getLinkState: () => 'active', getMonthly: () => ({ cap: null }), getReservePct: () => 20,
+    getLimits: () => ({ rpm: 1000, concurrent: 1000, tokensPerDay: 1e9, costPerDay: 1e6, bytesPerDay }),
+  });
+}
+
+test('budget, real: a 6 MB upload with 10 MB/day left is admitted and runs (its bytes are booked once); the large answer is charged once', async (t) => {
+  const bA = realBudget(10000000);
+  const { A, B } = await readyPair(t, { budget: bA });
+  const answer = 'y'.repeat(60000);
+  A.answer = answer;
+  const messages = [user('q'.repeat(6000000))];
+  const upload = Buffer.byteLength(JSON.stringify({ messages }));
+  const r = await B.msg.modelsChat(LINK, params(messages));
+  assert.strictEqual(A.chatCalls.length, 1, 'the task ran: ' + JSON.stringify({ state: r.state, reason: r.reason }));
+  assert.strictEqual(r.text, answer);
+  await waitUntil(() => bA.usage(LINK).open === 0);
+  const result = Buffer.byteLength(JSON.stringify({ text: answer, calls: [] }));
+  assert.strictEqual(bA.usage(LINK).bytes, upload + result, 'upload counted once at files.begin, the model admission booked none, the result once');
+});
+
+test('expiry: an abandoned upload\'s budget is released when the engine expires it after 24 h', async (t) => {
+  const bA = recordingBudget();
+  const { A, B } = await readyPair(t, { budget: bA });
+  const bytes = crypto.randomBytes(30000);
+  const transfer = crypto.randomBytes(16).toString('hex');
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+  const wire = B.msg.transfers(LINK).wire;
+  const reply = await wire.rpc('x_maestro/files.begin', { transfer, name: 'model-request', size: bytes.length, sha256: sha });
+  assert.ok(reply && reply.next === 0, JSON.stringify(reply));
+  assert.deepStrictEqual(bA.reserved.map((x) => x.estBytes), [30000]);
+  assert.deepStrictEqual(bA.released, []);
+  // nothing else arrives: 24 h and a minute later the engine's sweep expires it
+  assert.strictEqual(A.msg.transfers(LINK).receiver.sweep(Date.now() + 24 * 3600 * 1000 + 60000), 1);
+  assert.deepStrictEqual(bA.released, ['h1'], 'the serving layer gave the reservation back');
+  assert.deepStrictEqual(bA.settled, []);
 });
 
 test('a link that closes fails its sends (failAll unavailable); each engine is started once and stopped with the messenger', async (t) => {

@@ -416,17 +416,39 @@ test('purpose mismatch -> read null, remove false; matching or absent purpose wo
   assert.strictEqual(rx.remove(r.fileId, { purpose: 'model-request' }), true);
 });
 
-test('a file from an older generation stays readable and removable by the link, and counts toward quota', async () => {
+test('a file from an older generation cannot be read, is removed only with anyGeneration, and still counts toward quota', async () => {
   const { mk, dir } = setup();
   const old = mk(L1, { generation: 1 });
   const r = await publish(old, mk(L1, { generation: 1 }), 'x', crypto.randomBytes(3000));
+  assert.ok(old.read(r.fileId, r.sha256), 'its own generation reads it');
   const cur = mk(L1, { generation: 2, limits: { fileMax: 1000000, linkQuota: 4000 } });
-  assert.ok(cur.read(r.fileId, r.sha256));
+  assert.strictEqual(cur.read(r.fileId, r.sha256), null, 'not consumable by the current generation');
+  assert.strictEqual(cur.read(r.fileId, r.sha256, { purpose: 'x' }), null);
   assert.strictEqual(cur.begin({ transfer: 'e1'.repeat(16), name: 'y', size: 2000, sha256: 'e'.repeat(64) }).error, 'quota');
   assert.strictEqual(mk(L2, { generation: 2 }).read(r.fileId, r.sha256), null);
-  assert.strictEqual(cur.remove(r.fileId), true);
+  assert.strictEqual(cur.remove(r.fileId), false, 'without anyGeneration remove is current-generation only');
+  assert.strictEqual(cur.remove(r.fileId, { purpose: 'x' }), false);
+  assert.ok(fs.readdirSync(dir).includes(r.fileId));
+  assert.strictEqual(cur.remove(r.fileId, { purpose: 'other', anyGeneration: true }), false, 'the purpose still applies');
+  assert.strictEqual(cur.remove(r.fileId, { purpose: 'x', anyGeneration: true }), true);
   assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f === r.fileId), []);
   assert.ok(!cur.begin({ transfer: 'e1'.repeat(16), name: 'y', size: 2000, sha256: 'e'.repeat(64) }).error);
+});
+
+test('an older generation\'s model file is deleted by the sweep after 30 minutes; the current generation reads and removes its own', async () => {
+  let t = 50000000;
+  const { mk, dir } = setup();
+  const o = { now: () => t };
+  const old = mk(L1, Object.assign({ generation: 1 }, o));
+  const r = await publish(old, mk(L1, Object.assign({ generation: 1 }, o)), 'model-result', crypto.randomBytes(500));
+  const cur = mk(L1, Object.assign({ generation: 2 }, o));
+  const mine = await publish(cur, mk(L1, Object.assign({ generation: 2 }, o)), 'model-result', crypto.randomBytes(400));
+  assert.strictEqual(cur.read(r.fileId, r.sha256), null);
+  assert.ok(cur.read(mine.fileId, mine.sha256));
+  assert.strictEqual(cur.remove(mine.fileId, { purpose: 'model-result' }), true);
+  t += 31 * MIN;
+  assert.strictEqual(cur.sweep(), 1);
+  assert.deepStrictEqual(fs.readdirSync(dir), []);
 });
 
 test('model-* files older than 30 minutes are swept; quota is freed; other names untouched', async () => {
@@ -503,8 +525,11 @@ test('failAll rejects every pending send (running and queued) with the code and 
 });
 
 function fakeTimers() {
-  const f = { list: [], setTimeout(fn) { const t = { fn, off: false, unref() {} }; f.list.push(t); return t; }, clearTimeout(t) { if (t) t.off = true; } };
-  f.fire = () => { const ts = f.list.filter((t) => !t.off); f.list.length = 0; for (const t of ts) { t.off = true; t.fn(); } return ts.length; };
+  const f = { list: [], setTimeout(fn, ms) { const t = { fn, ms, off: false, unref() {} }; f.list.push(t); return t; }, clearTimeout(t) { if (t) t.off = true; } };
+  // fire() runs the stall timers (30 s); fireDeadline() the overall upload deadline (600 s)
+  const run = (pick) => () => { const ts = f.list.filter((t) => !t.off && pick(t)); for (const t of ts) { t.off = true; t.fn(); } f.list = f.list.filter((t) => !t.off); return ts.length; };
+  f.fire = run((t) => t.ms < 600000);
+  f.fireDeadline = run((t) => t.ms >= 600000);
   return f;
 }
 
@@ -581,4 +606,124 @@ test('receiver.nameOf returns the stored name of a transfer of this link, any ge
   assert.strictEqual(mk(L2).receiver.nameOf(w.lastTransfer), null);   // another link
   assert.strictEqual(rx.receiver.nameOf('c'.repeat(32)), null);
   assert.strictEqual(rx.receiver.nameOf('nope'), null);
+});
+
+// ── round 2: stall credit rule, upload deadline, onExpire ─────────────────────────────────────────────────────────────────────────
+
+/** A sender wired to a scripted peer: begin/resume answer next 0, nothing ever credits unless the test injects it. */
+function scripted(tx) {
+  const w = { methods: [], transfer: null };
+  w.rpc = async (m, params) => {
+    const k = m.split('.').pop();
+    w.methods.push(k);
+    if (k === 'begin') w.transfer = params.transfer;
+    await tick();
+    return k === 'begin' || k === 'resume' ? { next: 0 } : {};
+  };
+  w.sendChunk = () => true;
+  w.start = (bytes) => tx.send({ name: 'x', bytes, rpc: w.rpc, sendChunk: w.sendChunk }).then(() => 'ok', (e) => e.code);
+  return w;
+}
+const settleN = async () => { for (let i = 0; i < 10; i++) await tick(); };
+
+test('stall: the same zero-width credit again and again does not restart the stall clock or the retry budget', async () => {
+  const { mk } = setup();
+  const ft = fakeTimers();
+  const tx = mk(L1, { timers: ft });
+  const w = scripted(tx);
+  const res = w.start(crypto.randomBytes(50000));
+  await settleN();
+  tx.onCredit({ transfer: w.transfer, next: 0, limit: 4 });     // the first credit (no progress beyond the begin reply)
+  assert.strictEqual(ft.fire(), 1);                              // 30 s: resume once
+  await settleN();
+  assert.strictEqual(w.methods.filter((m) => m === 'resume').length, 1);
+  tx.onCredit({ transfer: w.transfer, next: 0, limit: 4 });     // the peer repeats itself: still no progress
+  tx.onCredit({ transfer: w.transfer, next: 0, limit: 4 });
+  assert.strictEqual(ft.fire(), 1);                              // the second 30 s: stalled, not a second resume
+  assert.strictEqual(await res, 'stalled');
+  await settleN();
+  assert.strictEqual(w.methods.filter((m) => m === 'resume').length, 1);
+  assert.ok(w.methods.includes('abort'));
+});
+
+test('stall: a credit whose next advances restarts the clock and the retry budget', async () => {
+  const { mk } = setup();
+  const ft = fakeTimers();
+  const tx = mk(L1, { timers: ft });
+  const w = scripted(tx);
+  const res = w.start(crypto.randomBytes(50000));
+  await settleN();
+  assert.strictEqual(ft.fire(), 1);
+  await settleN();
+  assert.strictEqual(w.methods.filter((m) => m === 'resume').length, 1);
+  tx.onCredit({ transfer: w.transfer, next: 1, limit: 5 });     // progress: the retry budget is back
+  assert.strictEqual(ft.fire(), 1);
+  await settleN();
+  assert.strictEqual(w.methods.filter((m) => m === 'resume').length, 2, 'a second resume is allowed after progress');
+  tx.onCredit({ transfer: w.transfer, next: 2, limit: 6 });
+  assert.strictEqual(ft.fire(), 1);
+  await settleN();
+  assert.strictEqual(w.methods.filter((m) => m === 'resume').length, 3);
+  tx.failAll('closed');
+  assert.strictEqual(await res, 'closed');
+});
+
+test('upload deadline: 600 s per send, even while credits keep advancing: rejects stalled and aborts; no timer is left', async () => {
+  const { mk } = setup();
+  const ft = fakeTimers();
+  const tx = mk(L1, { timers: ft });
+  const w = scripted(tx);
+  const res = w.start(crypto.randomBytes(100000));
+  await settleN();
+  for (let i = 1; i <= 5; i++) { tx.onCredit({ transfer: w.transfer, next: i, limit: i + 4 }); ft.fire(); await settleN(); }
+  assert.strictEqual(ft.list.filter((t) => !t.off && t.ms >= 600000).length, 1, 'one deadline timer for this send');
+  assert.strictEqual(ft.fireDeadline(), 1);
+  assert.strictEqual(await res, 'stalled');
+  await settleN();
+  assert.ok(w.methods.includes('abort'));
+  assert.strictEqual(ft.list.filter((t) => !t.off).length, 0);
+  // a finished send clears its deadline: nothing to fire afterwards
+  const rx = mk(L1); const ft2 = fakeTimers(); const tx2 = mk(L1, { timers: ft2 });
+  const w2 = wire(tx2, rx);
+  await tx2.send({ name: 'x', bytes: crypto.randomBytes(20000), rpc: w2.rpc, sendChunk: w2.sendChunk });
+  assert.strictEqual(ft2.fireDeadline(), 0);
+});
+
+test('onExpire: called for a partial expired by the 24 h sweep, by boot, and for an unclaimed model file swept at 30 minutes; not for an abort', async () => {
+  let t = 70000000;
+  const { mk } = setup();
+  const seen = [];
+  const o = { now: () => t, onExpire: (transfer, name) => seen.push([transfer, name]) };
+  const rx = mk(L1, o);
+  const P = 'f1'.repeat(16), Q = 'f2'.repeat(16);
+  assert.ok(!rx.begin({ transfer: P, name: 'model-request', size: 100, sha256: 'e'.repeat(64) }).error);
+  t += 25 * HOUR;
+  assert.strictEqual(rx.sweep(), 1);
+  assert.deepStrictEqual(seen, [[P, 'model-request']]);
+  assert.ok(!rx.begin({ transfer: Q, name: 'other', size: 100, sha256: 'e'.repeat(64) }).error);
+  const rx2 = mk(L1, o);                                           // a restart
+  rx2.expireOnBoot();
+  assert.deepStrictEqual(seen[1], [Q, 'other']);
+  const tx = mk(L1, o);
+  const r = await publish(rx2, tx, 'model-result', crypto.randomBytes(300));   // a published result nobody claims
+  seen.length = 0;
+  t += 31 * MIN;
+  rx2.sweep();
+  assert.strictEqual(seen.length, 1);
+  assert.strictEqual(seen[0][1], 'model-result');
+  assert.strictEqual(rx2.read(r.fileId, r.sha256), null);
+  seen.length = 0;
+  const R = 'f3'.repeat(16);
+  rx2.begin({ transfer: R, name: 'model-request', size: 10, sha256: 'e'.repeat(64) });
+  rx2.abort({ transfer: R });
+  assert.deepStrictEqual(seen, [], 'a caller-driven abort is not an expiry on the engine\'s own');
+});
+
+test('onExpire that throws never breaks the sweep', async () => {
+  let t = 80000000;
+  const { mk } = setup();
+  const rx = mk(L1, { now: () => t, onExpire: () => { throw new Error('boom'); } });
+  rx.begin({ transfer: 'f4'.repeat(16), name: 'x', size: 10, sha256: 'e'.repeat(64) });
+  t += 25 * HOUR;
+  assert.strictEqual(rx.sweep(), 1);
 });

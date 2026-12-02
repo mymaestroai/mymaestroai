@@ -792,7 +792,7 @@ test('a final Task whose artifact is one {data:{fileId,sha256}} part is read wit
   assert.strictEqual(r.text, text);
   assert.deepStrictEqual(r.calls, calls);
   assert.deepStrictEqual(reads, [[LINK, FID_OUT, SHA, { purpose: 'model-result' }]]);
-  assert.deepStrictEqual(removed, [[LINK, FID_OUT, { purpose: 'model-result' }, 1]], 'removed once, after the read');
+  assert.deepStrictEqual(removed, [[LINK, FID_OUT, { purpose: 'model-result', anyGeneration: true }, 1]], 'removed once, after the read');
   assert.strictEqual(r.state, 'completed');
 });
 
@@ -882,4 +882,59 @@ test('a result file that is missing fails integrity; acceptModelResult is true o
   release();
   await assert.rejects(p, { code: 'integrity' });
   assert.strictEqual(call.acceptModelResult('model-result', 10), false, 'task finished');
+});
+
+test('pool semantics: two unfinished tasks, the later task\'s result arrives first, the earlier task\'s second: both complete with their own text', async () => {
+  const TA = 'a1'.repeat(16), TB = 'b1'.repeat(16);
+  const FA = 'fa'.repeat(16), FB = 'fb'.repeat(16);
+  const SA = 'd'.repeat(64), SB = 'e'.repeat(64);
+  const texts = { [FA]: 'answer of A', [FB]: 'answer of B' };
+  const removed = [];
+  const readFile = (linkId, fileId, sha, opts) => (opts && opts.purpose === 'model-result' ? Buffer.from(JSON.stringify({ text: texts[fileId], calls: [] })) : null);
+  const removeFile = (linkId, fileId) => { removed.push(fileId); };
+  const files = { [TA]: { fileId: FA, sha256: SA }, [TB]: { fileId: FB, sha256: SB } };
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': (p) => ({ task: Object.assign(task('WORKING'), { id: p.turn === 'a'.repeat(32) ? TA : TB }) }),
+    GetTask: (p) => task('COMPLETED', { id: p.id, artifacts: [{ artifactId: p.id, parts: [{ data: files[p.id] }] }] }),
+  }, { readFile, removeFile });
+  session.caps = ['models1'];
+  const start = (c) => call.modelsChat({ model: 'ollama/x', caller: 'agent', turn: c.repeat(32), messages: bigMessages(10), deadlineMs: 5000 });
+  const pA = start('a'); const pB = start('b');
+  await settle(); await settle();
+  const done = (id, rev) => call.onNotification({ method: 'x_maestro/tasks.update', params: { requestId: 'r', revision: rev, event: { statusUpdate: { taskId: id, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' } } } } });
+  const TRA = '1'.repeat(32), TRB = '2'.repeat(32), TRC = '3'.repeat(32);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRB), true, 'B\'s result arrives first');
+  call.noteModelResultFile(TRB, FB);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRC), true, 'two tasks, one unclaimed result: a place is left');
+  call.releaseModelResult(TRC);                                     // that transfer failed: its place is free again
+  done(TB, 2);                                                      // B completes: claims FB, the pool place is freed
+  const rB = await pB;
+  assert.strictEqual(rB.text, 'answer of B');
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRA), true, 'A\'s result is still accepted after B\'s task finished');
+  call.noteModelResultFile(TRA, FA);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRC), false, 'one unfinished task, one unclaimed result: full');
+  done(TA, 2);
+  const rA = await pA;
+  assert.strictEqual(rA.text, 'answer of A');
+  assert.deepStrictEqual(removed.sort(), [FA, FB].sort(), 'claimed files are removed after reading');
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRC), false, 'no unfinished task');
+});
+
+test('pool semantics: results of two tasks arriving in either order is fine, and a third transfer is refused while both are unclaimed', async () => {
+  const TA = 'a2'.repeat(16), TB = 'b2'.repeat(16);
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': (p) => ({ task: Object.assign(task('WORKING'), { id: p.turn === 'a'.repeat(32) ? TA : TB }) }),
+    GetTask: () => task('WORKING'),
+  }, {});
+  session.caps = ['models1'];
+  const ac = new AbortController();
+  const ps = ['a', 'b'].map((c) => call.modelsChat({ model: 'ollama/x', caller: 'agent', turn: c.repeat(32), messages: bigMessages(10), deadlineMs: 5000 }, { signal: ac.signal }).catch(() => {}));
+  await settle(); await settle();
+  assert.strictEqual(call.acceptModelResult('model-result', 10, '1'.repeat(32)), true);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, '2'.repeat(32)), true);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, '3'.repeat(32)), false);
+  call.releaseModelResult('1'.repeat(32));                          // a released (failed) transfer frees its place
+  assert.strictEqual(call.acceptModelResult('model-result', 10, '3'.repeat(32)), true);
+  ac.abort();
+  await Promise.all(ps);
 });

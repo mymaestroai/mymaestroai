@@ -970,7 +970,7 @@ test('a 150 KB request file is read, validated, run and then removed; the budget
   assert.strictEqual(e.s.chatCalls[0].messages[0].content, text);
   assert.strictEqual(e.s.chatCalls[0].tools.length, 1);
   assert.deepStrictEqual(e.s.removed, [IN1]);
-  assert.strictEqual(e.s.reserves[0].estBytes, Buffer.byteLength(JSON.stringify({ messages: [{ role: 'user', parts: [{ text }] }], tools: [{ name: 'f', description: 'd', parameters: { type: 'object' } }] })));
+  assert.strictEqual(e.s.reserves[0].estBytes, 0, 'the uploaded bytes were reserved at files.begin; admission books the inline bytes only (none)');
   assert.strictEqual((await getTask(e, id)).result.artifacts[0].parts[0].text, 'hello world');
 });
 
