@@ -3424,6 +3424,7 @@ function searchCardHtml() {
       r += `<a class="search-getkey" href="${esc(s.keyUrl)}" target="_blank" rel="noopener">Get a key</a>`
         + `<ol class="search-steps">${searchSetupSteps(s, false).map((t) => `<li>${esc(t)}</li>`).join('')}</ol>`
         + `<input type="password" class="search-key" data-search-key="${s.id}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${esc(s.name)} key">`
+        + `<div class="pg-slot" data-pg-id="${esc(s.id)}">${typeof hubProviderGuide !== 'undefined' ? hubProviderGuide.html(s.id) : ''}</div>`   // the shared sign-up guide (lib/ui-provider-guide)
         + `<div class="search-svc-act"><button type="button" class="search-btn" data-search-paste="${s.id}"${dis}>Paste</button>`
         + `<button type="button" class="search-btn search-test" data-search-test="${s.id}"${dis}>${busy === s.id ? 'Testing…' : 'Test and save'}</button></div>`;
     }
@@ -19518,6 +19519,12 @@ function subsClaudeAccount(sh) {
   let host = sh.querySelector('.subs-claude-account');
   if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; host.style.padding = '12px 14px 4px'; body.insertBefore(host, body.firstChild); }   // inside the scrolling body, so a keyboard never hides it
   ClaudeAccount.mount(host, { doc: document });
+  // How do I get a Claude subscription? The shared guide (lib/ui-provider-guide), right under the account line.
+  if (window.hubProviderGuide && !sh.querySelector('.subs-claude-guide')) {
+    const g = document.createElement('div'); g.className = 'subs-claude-guide pg-slot'; g.setAttribute('data-pg-id', 'claude'); g.style.padding = '0 14px 4px';
+    g.innerHTML = hubProviderGuide.html('claude');
+    host.parentNode.insertBefore(g, host.nextSibling);
+  }
   // the plan used up: the card with the three choices at the top of the sheet too (draws nothing otherwise)
   if (typeof PlanFix !== 'undefined') {
     let pf = sh.querySelector('.subs-plan-fix');
@@ -19532,8 +19539,14 @@ function subsChatgptRow(sh) {
   let host = sh.querySelector('.subs-chatgpt-account');
   if (!host) {
     host = document.createElement('div'); host.className = 'subs-chatgpt-account'; host.style.padding = '4px 14px';
-    const after = sh.querySelector('.subs-claude-account');
+    const after = sh.querySelector('.subs-claude-guide') || sh.querySelector('.subs-claude-account');
     if (after && after.parentNode === body) body.insertBefore(host, after.nextSibling); else body.insertBefore(host, body.firstChild);
+  }
+  // How do I get a ChatGPT subscription? The shared guide (lib/ui-provider-guide), right under the ChatGPT line.
+  if (window.hubProviderGuide && !sh.querySelector('.subs-chatgpt-guide')) {
+    const g = document.createElement('div'); g.className = 'subs-chatgpt-guide pg-slot'; g.setAttribute('data-pg-id', 'chatgpt'); g.style.padding = '0 14px 4px';
+    g.innerHTML = hubProviderGuide.html('chatgpt');
+    host.parentNode.insertBefore(g, host.nextSibling);
   }
   host.textContent = '';
   const line = document.createElement('span'); line.className = 'subs-chatgpt-state'; line.textContent = 'ChatGPT: checking…';

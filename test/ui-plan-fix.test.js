@@ -317,13 +317,13 @@ test('desktop and Simple: the card and account buttons use the product button lo
   assert.match(html, /button\.pf-btn, button\.ca-btn \{ min-height: 36px;[^}]*background: var\(--bg-input\)/);
 });
 
-test('the Anthropic key row says how to get a key, in four numbered steps', () => {
+// The numbered steps now come from the shared provider guide (lib/ui-provider-guide, templates/provider-guides.json); the row keeps its id and the plan-card note.
+test('the Anthropic key row shows the shared guide and keeps the plan-card note', () => {
   const fs = require('node:fs'); const path = require('node:path');
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const line = app.split('\n').find((l) => l.includes('st-key-steps-anthropic'));
-  assert.ok(line && line.includes("if (p.id === 'anthropic')"));
-  assert.ok(line.includes('href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>'));
-  assert.ok(line.includes('<li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li><li>Then go back to the plan card and press Use an API key instead: it asks once, then Claude agents keep working on the key until the plan resets.</li>'));
+  assert.ok(line && line.includes("p.id === 'anthropic'") && line.includes('hubProviderGuide.html(p.id)'));
+  assert.ok(app.includes('Then go back to the plan card and press Use an API key instead: it asks once, then Claude agents keep working on the key until the plan resets.'));
 });
 
 test('a member is not told to do what only an admin can', async () => {

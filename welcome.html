@@ -313,6 +313,7 @@
             </details>
             <div class="row"><button class="secondary" id="c-retry" type="button" hidden>Try again</button><button class="link" id="c-cancel" type="button">Cancel</button></div>
           </div>
+          <div class="pg-slot" data-pg-id="claude"></div>
         </div>
       </div>
       <div class="option" id="o-chatgpt">
@@ -351,6 +352,7 @@
             </details>
             <div class="row"><button class="secondary" id="g-retry" type="button" hidden>Try again</button><button class="link" id="g-cancel" type="button">Cancel</button></div>
           </div>
+          <div class="pg-slot" data-pg-id="chatgpt"></div>
         </div>
       </div>
       <div class="option" id="o-key">
@@ -359,6 +361,7 @@
           <label for="k-provider">Provider</label>
           <select id="k-provider"><option value="anthropic">Anthropic (Claude API)</option><option value="openai">OpenAI (GPT API)</option><option value="google">Google (Gemini API)</option><option value="openrouter">OpenRouter (many vendors, one key)</option></select>
           <div class="hint">Get a key: <a id="k-where" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. The key is stored on this computer only.</div>
+          <div id="k-guide" class="pg-slot" data-pg-id="anthropic"></div>
           <label for="k-key">API key</label>
           <input type="password" id="k-key" autocomplete="off" spellcheck="false">
           <button class="secondary" id="k-go" style="margin-top:10px">Connect</button>
@@ -390,15 +393,8 @@
         <div class="sr-line">Best results in our tests. About $5 per 1,000 searches.</div>
         <div class="sr-reuse" hidden><button class="primary sr-btn" type="button" data-act="reuse">Use my Perplexity key for web search</button></div>
         <div class="sr-entry">
-          <a class="sr-get" href="https://www.perplexity.ai/account/api/keys" target="_blank" rel="noopener">Get a key</a>
-          <ol class="sr-steps">
-            <li>Press Get a key. Perplexity's page opens.</li>
-            <li>Make an account there and buy some credits under Billing. You pay Perplexity, not My Maestro.</li>
-            <li>Press API keys, then + Generate API Key, then copy the key.</li>
-            <li class="sr-step-paste">Come back to this page and press Paste.</li>
-            <li>Press Test and save.</li>
-          </ol>
           <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Perplexity key">
+          <div class="pg-slot" data-pg-id="perplexity"></div>
           <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
         </div>
         <div class="sr-done" hidden></div>
@@ -408,15 +404,8 @@
         <div class="sr-head"><span class="t">Brave Search</span></div>
         <div class="sr-line">Has a free plan.</div>
         <div class="sr-entry">
-          <a class="sr-get" href="https://brave.com/search/api/" target="_blank" rel="noopener">Get a key</a>
-          <ol class="sr-steps">
-            <li>Press Get a key. Brave's page opens.</li>
-            <li>Make an account there and choose the free plan.</li>
-            <li>Create an API key there, then copy it.</li>
-            <li class="sr-step-paste">Come back to this page and press Paste.</li>
-            <li>Press Test and save.</li>
-          </ol>
           <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Brave Search key">
+          <div class="pg-slot" data-pg-id="brave"></div>
           <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
         </div>
         <div class="sr-done" hidden></div>
@@ -426,15 +415,8 @@
         <div class="srow" data-service="serper" data-name="Serper">
           <div class="sr-head"><span class="t">Serper</span></div>
           <div class="sr-entry">
-            <a class="sr-get" href="https://serper.dev/api-key" target="_blank" rel="noopener">Get a key</a>
-            <ol class="sr-steps">
-              <li>Press Get a key. Serper's page opens.</li>
-              <li>Make an account there.</li>
-              <li>Copy the API key it shows you.</li>
-              <li class="sr-step-paste">Come back to this page and press Paste.</li>
-              <li>Press Test and save.</li>
-            </ol>
             <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Serper key">
+            <div class="pg-slot" data-pg-id="serper"></div>
             <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
           </div>
           <div class="sr-done" hidden></div>
@@ -443,15 +425,8 @@
         <div class="srow" data-service="tavily" data-name="Tavily">
           <div class="sr-head"><span class="t">Tavily</span></div>
           <div class="sr-entry">
-            <a class="sr-get" href="https://app.tavily.com/home" target="_blank" rel="noopener">Get a key</a>
-            <ol class="sr-steps">
-              <li>Press Get a key. Tavily's page opens.</li>
-              <li>Make an account there.</li>
-              <li>Copy the API key it shows you.</li>
-              <li class="sr-step-paste">Come back to this page and press Paste.</li>
-              <li>Press Test and save.</li>
-            </ol>
             <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Tavily key">
+            <div class="pg-slot" data-pg-id="tavily"></div>
             <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
           </div>
           <div class="sr-done" hidden></div>
@@ -518,6 +493,7 @@
 </div>
 
 <script src="/ui-restart-wait.js"></script>
+<script src="/ui-provider-guide.js"></script>
 <script src="/password-eye.js"></script>
 <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
 <script>
@@ -1218,7 +1194,21 @@
   window.addEventListener('blur', () => { if (checkForOpenCard()) leftForSignIn = true; });
   window.addEventListener('focus', cameBack);
   const KEY_URLS = { anthropic: ['https://console.anthropic.com/settings/keys', 'console.anthropic.com'], openai: ['https://platform.openai.com/api-keys', 'platform.openai.com'], google: ['https://aistudio.google.com/apikey', 'aistudio.google.com'], openrouter: ['https://openrouter.ai/keys', 'openrouter.ai/keys'] };
-  $('k-provider').addEventListener('change', () => { const [u, t] = KEY_URLS[$('k-provider').value]; $('k-where').href = u; $('k-where').textContent = t; });
+  // The "Get a key" link and the sign-up guide follow the provider chosen (lib/ui-provider-guide, templates/provider-guides.json); KEY_URLS is the fallback if the guide file is missing.
+  function showKeyGuide() {
+    const id = $('k-provider').value;
+    const g = window.hubProviderGuide;
+    const guideHtml = g ? window.hubProviderGuide.html(id) : '';
+    const slot = $('k-guide');   // the shared renderer fills the slot (no innerHTML on this page)
+    slot.textContent = '';
+    slot.setAttribute('data-pg-id', id);
+    if (g) g.fill(slot.parentNode);
+    const fromGuide = guideHtml ? (((window.__pgData || {}).providers || []).find(p => p.id === id) || null) : null;
+    const [u, t] = fromGuide && /^https:\/\//.test(fromGuide.url) ? [fromGuide.url, fromGuide.urlLabel] : (KEY_URLS[id] || KEY_URLS.anthropic);
+    $('k-where').href = u; $('k-where').textContent = t;
+  }
+  $('k-provider').addEventListener('change', showKeyGuide);
+  if (window.hubProviderGuide) window.hubProviderGuide.load().then(d => { window.__pgData = d; showKeyGuide(); });
   $('k-go').addEventListener('click', async () => {
     $('k-go').disabled = true; busy('key-msg', 'Checking the key…');
     const res = await api('POST', '/api/welcome/api-key', { provider: $('k-provider').value, apiKey: $('k-key').value });

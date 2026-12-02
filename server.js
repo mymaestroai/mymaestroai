@@ -3391,6 +3391,12 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 200, s);
     }
 
+    // Provider sign-up guides (templates/provider-guides.json): words only, no secrets. Public (lib/access PUBLIC_EXACT) because the
+    // first-run page shows them before anyone has signed in. Read-only, GET only.
+    if (pathname === '/api/provider-guides' && req.method === 'GET') {
+      return jsonResponse(res, 200, require('./lib/provider-guides').all());
+    }
+
     // The settings records (templates/settings-records.json): every option's help and who may change it. Signed-in people;
     // members get only the records a member may see, and never the facts note or storage key (lib/settings-records).
     if (pathname === '/api/settings-records' && req.method === 'GET') {

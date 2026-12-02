@@ -4857,8 +4857,10 @@
               data-provider="${p.id}" data-field="apiKey">
             ${p.hasTest === false ? '' : `<button class="st-test-btn" onclick="testProvider('${p.id}')">Test</button>`}
           </div>`;
-          // the Anthropic key: how to get one, in three steps (the plan-used-up card's "Use an API key instead" lands here)
-          if (p.id === 'anthropic') html += `<ol class="st-hint st-key-steps" id="st-key-steps-anthropic" style="margin:2px 0 8px 158px;padding-left:18px"><li>Press <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>. Anthropic's page opens.</li><li>Copy the key there, come back and paste it in this box.</li><li>Press Test, then Save at the bottom.</li><li>Then go back to the plan card and press Use an API key instead: it asks once, then Claude agents keep working on the key until the plan resets.</li></ol>`;
+          // How to get this key: the shared guide (lib/ui-provider-guide, templates/provider-guides.json), filled in when it has loaded.
+          // The Anthropic one keeps the id the plan-used-up card's "Use an API key instead" lands on, and its note about that card.
+          html += `<div class="pg-slot st-pg" ${p.id === 'anthropic' ? 'id="st-key-steps-anthropic" ' : ''}data-pg-id="${p.id}" style="margin:2px 0 8px 158px">${window.hubProviderGuide ? hubProviderGuide.html(p.id) : ''}</div>`;
+          if (p.id === 'anthropic') html += `<div class="st-hint st-key-steps" style="margin:2px 0 8px 158px">Then go back to the plan card and press Use an API key instead: it asks once, then Claude agents keep working on the key until the plan resets.</div>`;
         }
         if (p.hasUrl) {
           html += `<div class="st-row">
@@ -4875,6 +4877,7 @@
           <button class="st-test-btn" id="st-chatgpt-signin">Sign in to ChatGPT</button>
           <button class="st-test-btn" id="st-chatgpt-check">Check</button>
         </div>
+        <div class="pg-slot st-pg" data-pg-id="chatgpt" style="margin:2px 0 8px 158px">${typeof hubProviderGuide !== 'undefined' ? hubProviderGuide.html('chatgpt') : ''}</div>
         <div class="st-hint">Uses your paid ChatGPT plan through OpenAI's Codex. Press Sign in to ChatGPT; the sign-in page asks you to enter a code.</div>`;
       setTimeout(loadChatGPTRow, 0);
       html += `</div>`;
@@ -5044,6 +5047,7 @@
       html += `<div class="st-section" id="st-subs-section"><h4>Subscriptions</h4>
         <div id="st-plan-fix"></div>
         <div id="st-claude-account"></div>
+        <div class="pg-slot st-pg" data-pg-id="claude" style="margin:2px 0 8px 0">${window.hubProviderGuide ? hubProviderGuide.html('claude') : ''}</div>
         <div class="st-row"><label style="flex-basis:150px">Subscription usage</label><label class="toggle-switch"><input type="checkbox" id="st-subs-on" ${subsOnFlag ? 'checked' : ''} onchange="saveSubsOn(this.checked)"><span class="toggle-slider"></span></label><span id="st-subs-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div class="st-hint">Shows how much of each subscription's allowance is used, in Settings, the chat header and your lead's notes. Free: no turns are spent to read it.</div>
         <div id="st-subs-body"></div>
@@ -5120,7 +5124,7 @@
         const wfc = (data && data.webFetch) || {};
         const keys = wsc.keys || {};
         const selWs = (id, opts, cur) => `<select id="${id}" style="padding:4px;min-width:0;max-width:100%">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-        const keyRow = (id, label, note) => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="password" id="st-ws-key-${id}" placeholder="${keys[id] ? esc(keys[id]) : 'Not set'}" style="width:260px" autocomplete="off"> <span class="st-hint" style="margin:0 0 0 8px">${note}</span></div>`;
+        const keyRow = (id, label, note) => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="password" id="st-ws-key-${id}" placeholder="${keys[id] ? esc(keys[id]) : 'Not set'}" style="width:260px" autocomplete="off"> <span class="st-hint" style="margin:0 0 0 8px">${note}</span></div><div class="pg-slot st-pg" data-pg-id="${id}" style="margin:2px 0 8px 158px">${window.hubProviderGuide ? hubProviderGuide.html(id) : ''}</div>`;   // brave, serper, tavily: the shared guide under the row
         html += `<div class="st-section" id="st-ws-section"><h4>Web search and fetch</h4>
         <div class="st-hint">Every agent on every model uses the same web search and page reading; your Maestro does the work. Search tries the services below in order and uses the first that answers: paid ones when you add a key, a private SearXNG your Maestro can run for you, and DuckDuckGo as the free last resort. An agent may name a service (for instance perplexity) when it wants that one. Reading a page keeps its links, reads PDFs, opens pages that only show in a browser when a plain read comes back empty, and refuses private and local addresses unless allowed below.</div>
         <div class="st-row"><label style="flex-basis:150px">In use</label><span id="st-ws-inuse" style="flex:1">Checking…</span></div>
@@ -10902,6 +10906,7 @@
         } else {
           r += `<a class="search-getkey" href="${hubEsc(s.keyUrl)}" target="_blank" rel="noopener">Get a key</a>`
             + `<ol class="search-steps">${searchSetupSteps(s, false).map(t => `<li>${hubEsc(t)}</li>`).join('')}</ol>`
+            + `<div class="pg-slot" data-pg-id="${hubEsc(s.id)}">${typeof hubProviderGuide !== 'undefined' ? hubProviderGuide.html(s.id) : ''}</div>`   // the shared sign-up guide (lib/ui-provider-guide)
             + `<div class="search-svc-act"><input type="password" class="search-key" data-search-key="${s.id}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${hubEsc(s.name)} key">`
             + `<button type="button" class="search-btn" data-search-paste="${s.id}"${dis}>Paste</button>`
             + `<button type="button" class="search-btn search-test" data-search-test="${s.id}"${dis}>${busy === s.id ? 'Testing…' : 'Test and save'}</button></div>`;

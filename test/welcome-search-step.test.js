@@ -57,50 +57,38 @@ test('the section sits between s-ai and s-meet with the exact words', () => {
   assert.ok(!/\bhub\b/i.test(section.replace(/<[^>]+>/g, ' ')), 'plain words');
 });
 
-// The <ol> under one row's Get a key link, as the list of its <li> texts.
-function stepsOf(service) {
-  const row = section.slice(section.indexOf(`data-service="${service}"`));
-  const ol = row.slice(row.indexOf('<ol class="sr-steps">'), row.indexOf('</ol>'));
-  assert.ok(row.indexOf('>Get a key</a>') < row.indexOf('<ol class="sr-steps">'), 'the steps come under the link');
-  assert.ok(row.indexOf('<ol class="sr-steps">') < row.indexOf('class="sr-key"'), 'and above the box');
-  return (ol.match(/<li[^>]*>[^<]*<\/li>/g) || []).map(l => l.replace(/<[^>]+>/g, ''));
+// The part of the section belonging to one service: from its srow tag up to the next srow's.
+function rowOf(service) {
+  const order = ['perplexity', 'brave', 'serper', 'tavily'];
+  const start = section.indexOf(`data-service="${service}"`);
+  assert.ok(start > 0, service);
+  const ends = order.filter(s => s !== service).map(s => section.indexOf(`data-service="${s}"`)).filter(i => i > start);
+  const end = ends.length ? Math.min(...ends) : section.length;
+  return section.slice(start, end);
 }
-test('numbered steps under each Get a key link, the exact words, one action per line', () => {
-  assert.deepStrictEqual(stepsOf('perplexity'), [
-    "Press Get a key. Perplexity's page opens.",
-    'Make an account there and buy some credits under Billing. You pay Perplexity, not My Maestro.',
-    'Press API keys, then + Generate API Key, then copy the key.',
-    'Come back to this page and press Paste.',
-    'Press Test and save.',
-  ]);
-  assert.deepStrictEqual(stepsOf('brave'), [
-    "Press Get a key. Brave's page opens.",
-    'Make an account there and choose the free plan.',
-    'Create an API key there, then copy it.',
-    'Come back to this page and press Paste.',
-    'Press Test and save.',
-  ]);
-  for (const name of ['Serper', 'Tavily']) {
-    assert.deepStrictEqual(stepsOf(name.toLowerCase()), [
-      `Press Get a key. ${name}'s page opens.`,
-      'Make an account there.',
-      'Copy the API key it shows you.',
-      'Come back to this page and press Paste.',
-      'Press Test and save.',
-    ], name);
+test('each service has its shared provider-guide slot, above the key box', () => {
+  for (const service of ['perplexity', 'brave', 'serper', 'tavily']) {
+    const row = rowOf(service);
+    assert.ok(row.includes(`<div class="pg-slot" data-pg-id="${service}"></div>`), service + ' guide slot');
+    assert.ok(row.indexOf('class="sr-key"') < row.indexOf(`data-pg-id="${service}"`), service + ': the slot sits below the box');
+    assert.strictEqual((row.match(/<div class="pg-slot"/g) || []).length, 1, service + ': one slot');
   }
-  assert.strictEqual((section.match(/<li class="sr-step-paste">/g) || []).length, 4, 'step 4 is marked for the kiosk');
   // small text that wraps at 390 px
   assert.match(css, /\.srow \.sr-steps \{[^}]*font-size: 13px/);
   assert.match(css, /\.srow \.sr-steps li \{[^}]*overflow-wrap: anywhere/);
 });
 
-test('every Get a key link opens in a new window with the right address', () => {
-  const links = section.match(/<a [^>]*>Get a key<\/a>/g) || [];
-  assert.strictEqual(links.length, 4);
-  for (const l of links) assert.ok(/target="_blank"/.test(l) && /rel="noopener"/.test(l), l);
-  for (const u of ['https://www.perplexity.ai/account/api/keys', 'https://brave.com/search/api/', 'https://serper.dev/api-key', 'https://app.tavily.com/home']) assert.ok(section.includes(`href="${u}"`), u);
-  for (const a of section.match(/<a [^>]*>/g) || []) assert.ok(/target="_blank"/.test(a) && /rel="noopener"/.test(a), a);
+test('the old hand-written steps and Get a key links are gone; each service keeps its key box, Paste and Test and save', () => {
+  assert.strictEqual((section.match(/>Get a key<\/a>/g) || []).length, 0, 'no Get a key links left');
+  assert.strictEqual((section.match(/<ol class="sr-steps">/g) || []).length, 0, 'no hand-written step lists left');
+  assert.strictEqual((section.match(/class="sr-step-paste"/g) || []).length, 0, 'no step 4 marker left');
+  for (const service of ['perplexity', 'brave', 'serper', 'tavily']) {
+    const row = rowOf(service);
+    assert.ok(row.includes(`<div class="pg-slot" data-pg-id="${service}"></div>`), service + ' guide slot');
+    assert.strictEqual((row.match(/<input type="password" class="sr-key" autocomplete="off"/g) || []).length, 1, service + ' key input');
+    assert.ok(row.includes('data-act="paste">Paste'), service + ' Paste');
+    assert.ok(row.includes('data-act="save">Test and save'), service + ' Test and save');
+  }
 });
 
 test('the step bar keeps three steps; narrow screens get 44 px buttons and no fixed widths; Skip is at least 36 px everywhere', () => {
