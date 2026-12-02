@@ -781,8 +781,10 @@ test('case 116: a stored lane 0 rpc of 2049 octets is refused like every other l
 
 test('case 116: the content digest is sha256(type, 0x00, one lane byte, decoded body), checked against an independent computation', async () => {
   const indep = (type, lane, body) => sha256(Buffer.from(type, 'ascii'), Buffer.from([0x00]), Buffer.from([lane]), body).toString('hex');
-  const body = Buffer.from('{"a":1}');
+  const plain = Buffer.from('{"a":1}');
+  const chunkBody = Buffer.from(JSON.stringify({ transfer: 'ab'.repeat(16), index: 0, sha256: '0'.repeat(64), data: 'AAAA' }));   // a chunk body is validated now
   for (const [type, lane] of [['rpc', 0], ['rpc', 1], ['rpc', 2], ['chunk', 3], ['ping', 0], ['stop', 0]]) {
+    const body = type === 'chunk' ? chunkBody : plain;
     const want = indep(type, lane, body);
     assert.strictEqual(frame.contentDigest(type, lane, body), want, `${type}/${lane}`);
     const id = rid();
@@ -793,8 +795,8 @@ test('case 116: the content digest is sha256(type, 0x00, one lane byte, decoded 
     assert.notStrictEqual(want, sha256(Buffer.from(type), Buffer.from([lane]), body).toString('hex'));
     assert.notStrictEqual(want, indep(type, (lane + 1) % 4, body));
   }
-  assert.notStrictEqual(indep('rpc', 1, body), indep('ping', 1, body));
-  assert.strictEqual(frame.encodeFrame({ lane: 1, type: 'rpc', id: rid(), bodyObj: { a: 1 } }).digest, indep('rpc', 1, body));
+  assert.notStrictEqual(indep('rpc', 1, plain), indep('ping', 1, plain));
+  assert.strictEqual(frame.encodeFrame({ lane: 1, type: 'rpc', id: rid(), bodyObj: { a: 1 } }).digest, indep('rpc', 1, plain));
 
   // the digest a session records on admission and on its own stored rows is the same independent value
   const r = rawOf();

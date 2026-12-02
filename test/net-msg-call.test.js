@@ -721,3 +721,95 @@ test('an abort while the models.chat admission reply is pending sends CancelTask
   assert.strictEqual(c[0].params.id, TID);
   assert.strictEqual(session.calls.find((x) => x.method === 'x_maestro/models.chat').params.deadlineMs, 600000, 'default caller deadline');
 });
+
+// ── large model requests and answers travel as files ───────────────────────────────────────────────────────────────
+const SHA = 'c'.repeat(64);
+function bigMessages(bytes) { return [{ role: 'user', parts: [{ text: 'x'.repeat(bytes) }] }]; }
+
+test('a 150 KB request is uploaded as model-request and models.chat carries input, no messages, resultByFile', async () => {
+  const sent = [];
+  const sendFile = async (linkId, f) => { sent.push({ linkId, f }); return { fileId: 'file-1', sha256: SHA, size: f.bytes.length }; };
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ text: 'ok' }] }] }),
+  }, { sendFile });
+  session.caps = ['models1'];
+  const messages = [{ role: 'user', parts: [{ text: 'y'.repeat(150 * 1024) }] }];
+  const tools = [{ name: 't', description: 'd', parameters: { type: 'object' } }];
+  const r = await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages, tools });
+  assert.strictEqual(r.text, 'ok');
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0].linkId, LINK);
+  assert.strictEqual(sent[0].f.name, 'model-request');
+  assert.deepStrictEqual(JSON.parse(sent[0].f.bytes.toString('utf8')), { messages, tools });
+  const p = session.calls.find((x) => x.method === 'x_maestro/models.chat').params;
+  assert.deepStrictEqual(p.input, { fileId: 'file-1', sha256: SHA });
+  assert.strictEqual(p.messages, undefined);
+  assert.strictEqual(p.tools, undefined);
+  assert.strictEqual(p.resultByFile, true);
+});
+
+test('a small request stays inline and still asks resultByFile', async () => {
+  const sendFile = async () => { throw new Error('must not upload'); };
+  const { call, session } = setup(tmp(), { 'x_maestro/models.chat': () => ({ task: task('COMPLETED') }), GetTask: () => task('COMPLETED') }, { sendFile });
+  session.caps = ['models1'];
+  await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(100) });
+  const p = session.calls.find((x) => x.method === 'x_maestro/models.chat').params;
+  assert.strictEqual(p.resultByFile, true);
+  assert.ok(Array.isArray(p.messages));
+  assert.strictEqual(p.input, undefined);
+});
+
+test('a request over 8,000,000 bytes is refused locally; upload errors pass through, a quota error is named', async () => {
+  let uploads = 0;
+  const { call, session } = setup(tmp(), { 'x_maestro/models.chat': () => ({ task: task('COMPLETED') }) }, { sendFile: async () => { uploads++; throw Object.assign(new Error('q'), { code: 'quota' }); } });
+  session.caps = ['models1'];
+  await assert.rejects(call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: [{ role: 'user', parts: [{ text: 'z'.repeat(8000001) }] }] }),
+    (e) => e.tooLarge === true && /too large even for a transfer/.test(e.message));
+  assert.strictEqual(uploads, 0);
+  assert.strictEqual(session.calls.filter((x) => x.method === 'x_maestro/models.chat').length, 0);
+  await assert.rejects(call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(30000) }), { code: 'transfer_quota' });
+  const noUpload = setup(tmp(), {}).call;
+  noUpload.attach(Object.assign(fakeSession({}), { caps: ['models1'] }));
+  await assert.rejects(noUpload.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(30000) }), (e) => e.tooLarge === true);
+});
+
+test('a final Task whose artifact is one {data:{fileId,sha256}} part is read with readFile and returned as text and calls', async () => {
+  const text = 'long answer '.repeat(4000);
+  const calls = [{ callId: 'c1', name: 'lookup', args: { q: 1 } }];
+  const reads = [];
+  const readFile = (linkId, fileId, sha256) => { reads.push([linkId, fileId, sha256]); return Buffer.from(JSON.stringify({ text, calls })); };
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': () => ({ task: task('COMPLETED') }),
+    GetTask: () => task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: 'res-9', sha256: SHA } }] }] }),
+  }, { readFile });
+  session.caps = ['models1'];
+  const r = await call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) });
+  assert.strictEqual(r.text, text);
+  assert.deepStrictEqual(r.calls, calls);
+  assert.deepStrictEqual(reads, [[LINK, 'res-9', SHA]]);
+  assert.strictEqual(r.state, 'completed');
+});
+
+test('a result file that is missing fails integrity; acceptModelResult is true once per unfinished task that asked for a file', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': () => ({ task: task('WORKING') }),
+    GetTask: async () => { await gate; return task('COMPLETED', { artifacts: [{ artifactId: TID, parts: [{ data: { fileId: 'res-9', sha256: SHA } }] }] }); },
+  }, { readFile: () => null });
+  session.caps = ['models1'];
+  assert.strictEqual(call.acceptModelResult('model-result', 10), false, 'no task yet');
+  const p = call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10), deadlineMs: 1000 });
+  p.catch(() => {});
+  await settle();
+  assert.strictEqual(call.acceptModelResult('other', 10), false);
+  assert.strictEqual(call.acceptModelResult('model-result', 8000001), false);
+  assert.strictEqual(call.acceptModelResult('model-result', 10), true);
+  assert.strictEqual(call.acceptModelResult('model-result', 10), false, 'only one per task');
+  call.onNotification({ jsonrpc: '2.0', method: 'x_maestro/tasks.update', params: { requestId: 'r', revision: 2, event: { statusUpdate: { taskId: TID, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' } } } } });
+  await settle();
+  release();
+  await assert.rejects(p, { code: 'integrity' });
+  assert.strictEqual(call.acceptModelResult('model-result', 10), false, 'task finished');
+});

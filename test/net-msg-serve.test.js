@@ -261,7 +261,8 @@ test('rpc: error codes and every spec method has a table entry', () => {
   assert.strictEqual(rpc.ERRORS.lease_invalid, -32010);
   assert.deepStrictEqual(rpc.errorResponse(5, 'denied'), { jsonrpc: '2.0', id: 5, error: { code: -32002, message: 'denied' } });
   assert.strictEqual(Object.keys(rpc.METHODS).length, 19, 'the 17 methods of the spec plus the two notifications this side receives (tasks.update, status.patch)');
-  assert.strictEqual(rpc.METHODS['x_maestro/files.abort'].serve, null);
+  assert.strictEqual(rpc.METHODS['x_maestro/files.abort'].serve, 'filesAbort');   // served with files1, or models1 for a model transfer
+  assert.deepStrictEqual(rpc.METHODS['x_maestro/files.begin'].caps, ['files1', 'models1']);
 });
 
 test('review: after bumpGeneration the GetTask of an earlier task has state but no artifacts; a task admitted after it returns its text', async () => {

@@ -176,7 +176,7 @@ test('decodeFrame: accepts a good frame, stored and not', () => {
   assert.deepStrictEqual(r.body, { a: 1 });
   assert.deepStrictEqual(r.bodyBytes, B('{"a":1}'));
   assert.doesNotThrow(() => F.decodeFrame(goodFrame({ epoch: EPOCH, seq: 1 })));
-  assert.doesNotThrow(() => F.decodeFrame(rec({ v: 1, lane: 3, type: 'chunk', id: ID, body: b64('{"n":1}') })));
+  assert.doesNotThrow(() => F.decodeFrame(rec({ v: 1, lane: 3, type: 'chunk', id: ID, body: b64('{"transfer":"' + ID + '","index":1,"sha256":"' + '0'.repeat(64) + '","data":"AAAA"}') })));
 });
 
 test('decodeFrame: base64 must be canonical', () => {
@@ -274,7 +274,8 @@ test('encodeFrame: unstored frame has no epoch/seq; sizes enforced', () => {
   // an rpc body the other side's strict parser would refuse is refused here (a string over 8192 bytes below the top level)
   assert.throws(() => F.encodeFrame({ lane: 1, type: 'rpc', id: ID, bodyObj: { result: { t: 'x'.repeat(8193) } } }), codeOf('body_invalid'));
   assert.doesNotThrow(() => F.encodeFrame({ lane: 1, type: 'rpc', id: ID, bodyObj: { result: { t: 'x'.repeat(8192) } } }));
-  assert.doesNotThrow(() => F.encodeFrame({ lane: 3, type: 'chunk', id: ID, bodyObj: { data: 'x'.repeat(20000) } }));
+  assert.doesNotThrow(() => F.encodeFrame({ lane: 3, type: 'chunk', id: ID, bodyObj: { transfer: ID, index: 0, sha256: '0'.repeat(64), data: Buffer.alloc(8192, 1).toString('base64') } }));   // 10924 characters: more than a plain string may hold
+  assert.throws(() => F.encodeFrame({ lane: 3, type: 'chunk', id: ID, bodyObj: { data: 'x'.repeat(20000) } }), codeOf('bad_frame'));   // a chunk body is validated
 });
 
 test('exports', () => {

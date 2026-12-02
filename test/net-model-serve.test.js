@@ -25,6 +25,7 @@ function env(over = {}) {
     share: { models: [MODEL], limits: { rpm: 30, queueMax: 3 }, modelLimits: {} },
     listed: [MODEL], chatCalls: [], notifies: [], stored: [], reserves: [], settles: [], releases: [], timers: [], routes: new Map(),
     budgetRefuse: null, gate: null, script: null, completedSeen: [],
+    files: new Map(), removed: [], sent: [], sendFail: false, sendOrder: [],
   };
   Object.assign(s, over);
   const shares = {
@@ -51,6 +52,22 @@ function env(over = {}) {
   const deps = {
     listModels: async () => s.listed,
     localInflight: () => s.inflight,
+    // a fake per-link transfer engine: files by id (receiver), results sent to the caller (sender)
+    transfers: () => ({
+      wire: { rpc: async () => ({}), sendChunk: () => true },   // the wiring's session wire; the fake sender ignores it
+      receiver: {
+        read: (id, sha) => { const f = s.files.get(id); return f && f.sha === sha ? f.bytes : null; },
+        remove: (id) => { s.removed.push(id); s.files.delete(id); },
+      },
+      sender: {
+        send: async ({ name, bytes }) => {
+          s.sent.push({ name, bytes });
+          s.sendOrder.push('send');
+          if (s.sendFail) throw new Error('lost');
+          return { fileId: 'res-' + s.sent.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
+        },
+      },
+    }),
     setTimer: (fn, ms) => { const h = { fn, ms, cancelled: false, cancel() { this.cancelled = true; } }; s.timers.push(h); return h; },
     budget: {
       reserve: (a) => { s.reserves.push(a); return s.budgetRefuse ? { ok: false, code: s.budgetRefuse } : { ok: true, handle: { id: 'h' + s.reserves.length } }; },
@@ -918,4 +935,144 @@ test('a replaced session stops the running task\'s deltas; a task started after 
   const r2 = await e.ms.modelsChat(params({ step: 1 }), { generation: 1, rpcId: hex() });
   await done(e, r2.result.task.id);
   assert.deepStrictEqual(notifies2.map((n) => n.p.event.artifactUpdate.artifact.parts[0].text), ['hello ', 'world']);
+});
+
+// ── transfers: a request file and an answer file ───────────────────────────────────────────────────────────────────
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
+function putFile(e, content, id = 'in-1') {
+  const bytes = Buffer.from(typeof content === 'string' ? content : JSON.stringify(content), 'utf8');
+  e.s.files.set(id, { bytes, sha: sha256(bytes) });
+  return { fileId: id, sha256: sha256(bytes) };
+}
+const fileParams = (input, over = {}) => { const p = params(over); delete p.messages; p.input = input; return p; };
+const manyMsgs = (n) => Array.from({ length: n }, () => ({ role: 'user', parts: [{ text: 'a' }] }));
+
+test('a 150 KB request file is read, validated, run and then removed; the budget gets estBytes', async () => {
+  const e = env();
+  const text = 'q'.repeat(150 * 1024);   // far over the 16,384 per-part cap of an inline request
+  const input = putFile(e, { messages: [{ role: 'user', parts: [{ text }] }], tools: [{ name: 'f', description: 'd', parameters: { type: 'object' } }] });
+  const p = fileParams(input, { resultByFile: true });
+  assert.strictEqual(validate.modelsChat(p), '');
+  const r = await e.ms.modelsChat(p, { generation: 1, rpcId: hex() });
+  const id = r.result.task.id;
+  await done(e, id);
+  assert.strictEqual(e.rows()[0].state, 'completed');
+  assert.strictEqual(e.s.chatCalls[0].messages[0].content, text);
+  assert.strictEqual(e.s.chatCalls[0].tools.length, 1);
+  assert.deepStrictEqual(e.s.removed, ['in-1']);
+  assert.strictEqual(e.s.reserves[0].estBytes, Buffer.byteLength(JSON.stringify({ messages: [{ role: 'user', parts: [{ text }] }], tools: [{ name: 'f', description: 'd', parameters: { type: 'object' } }] })));
+  assert.strictEqual((await getTask(e, id)).result.artifacts[0].parts[0].text, 'hello world');
+});
+
+test('input shape: exactly one of messages / input, a hex sha256, no tools beside input', () => {
+  const input = { fileId: 'f1', sha256: 'a'.repeat(64) };
+  assert.strictEqual(validate.modelsChat(fileParams(input)), '');
+  assert.strictEqual(validate.modelsChat(fileParams(input, { resultByFile: true })), '');
+  assert.strictEqual(validate.modelsChat(params({ input })), 'invalid_params');   // both
+  const none = params(); delete none.messages;
+  assert.strictEqual(validate.modelsChat(none), 'invalid_params');
+  for (const bad of [{ fileId: 'f1', sha256: 'zz' }, { fileId: '', sha256: 'a'.repeat(64) }, { fileId: 'f1' }, 'f1', { fileId: 'f1', sha256: 'a'.repeat(64), x: 1 }]) {
+    assert.strictEqual(validate.modelsChat(fileParams(bad)), 'invalid_params');
+  }
+  assert.strictEqual(validate.modelsChat(fileParams(input, { tools: [] })), 'invalid_params');
+  assert.strictEqual(validate.modelsChat(fileParams(input, { resultByFile: 'yes' })), 'invalid_params');
+});
+
+test('a request file with 3,000 messages, a remote $ref or a non-JSON body is refused with no row; 2,000 messages pass', async () => {
+  const e = env();
+  const tool = (parameters) => ({ name: 'lookup', description: 'd', parameters });
+  const cases = [
+    { messages: manyMsgs(3000) },
+    { messages: manyMsgs(1), tools: [tool({ properties: { a: { $ref: 'https://example.invalid/s.json' } } })] },
+    { messages: manyMsgs(1), tools: Array.from({ length: 129 }, (_, i) => ({ name: 't' + i, description: 'd', parameters: {} })) },
+    { messages: manyMsgs(1), extra: 1 },
+    'not json',
+  ];
+  let n = 0;
+  for (const c of cases) {
+    const input = putFile(e, c, 'bad-' + n);
+    const r = await e.ms.modelsChat(fileParams(input, { step: n++ }), { generation: 1, rpcId: hex() });
+    assert.deepStrictEqual(r, { error: 'invalid_params' });
+  }
+  assert.strictEqual(e.rows().length, 0);
+  assert.strictEqual(e.s.chatCalls.length, 0);
+  const ok = putFile(e, { messages: manyMsgs(2000), tools: Array.from({ length: 128 }, (_, i) => ({ name: 't' + i, description: 'd', parameters: {} })) }, 'ok-1');
+  const r = await e.ms.modelsChat(fileParams(ok, { step: 50 }), { generation: 1, rpcId: hex() });
+  assert.ok(r.result.task.id);
+  await done(e, r.result.task.id);
+  assert.deepStrictEqual(e.s.removed, ['ok-1']);
+});
+
+test('a missing input file, or one with another digest, is invalid_params', async () => {
+  const e = env();
+  const input = putFile(e, { messages: manyMsgs(1) });
+  assert.deepStrictEqual(await e.ms.modelsChat(fileParams({ fileId: 'nope', sha256: input.sha256 }), { generation: 1, rpcId: hex() }), { error: 'invalid_params' });
+  assert.deepStrictEqual(await e.ms.modelsChat(fileParams({ fileId: input.fileId, sha256: 'e'.repeat(64) }, { step: 1 }), { generation: 1, rpcId: hex() }), { error: 'invalid_params' });
+  assert.strictEqual(e.rows().length, 0);
+});
+
+test('a duplicate with the same input digest is the same task (even after the file is gone); another digest conflicts', async () => {
+  const e = env();
+  const input = putFile(e, { messages: manyMsgs(1) });
+  const a = await e.ms.modelsChat(fileParams(input), { generation: 1, rpcId: hex() });
+  await done(e, a.result.task.id);
+  assert.deepStrictEqual(e.s.removed, ['in-1']);
+  const again = await e.ms.modelsChat(fileParams({ fileId: 'in-1', sha256: input.sha256 }), { generation: 1, rpcId: hex() });
+  assert.strictEqual(again.result.task.id, a.result.task.id);
+  assert.strictEqual(e.rows().length, 1);
+  assert.strictEqual(e.s.chatCalls.length, 1);
+  const other = putFile(e, { messages: manyMsgs(2) }, 'in-2');
+  assert.deepStrictEqual(await e.ms.modelsChat(fileParams(other), { generation: 1, rpcId: hex() }), { error: 'conflict' });
+});
+
+test('a 40 KB answer goes back as a model-result file before the task completes; the artifact is the file handle', async () => {
+  const e = env();
+  const big = 'w'.repeat(40 * 1024);
+  e.s.script = () => (async function* () {
+    yield { choices: [{ delta: { content: big } }] };
+    yield { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'lookup', arguments: '{"a":1}' } }] } }] };
+  })();
+  const r = await e.ms.modelsChat(params({ resultByFile: true }), { generation: 1, rpcId: hex() });
+  const id = r.result.task.id;
+  await done(e, id);
+  assert.strictEqual(e.s.sent.length, 1);
+  assert.strictEqual(e.s.sent[0].name, 'model-result');
+  assert.deepStrictEqual(JSON.parse(e.s.sent[0].bytes.toString('utf8')), { text: big, calls: [{ callId: 'c1', name: 'lookup', args: { a: 1 } }] });
+  const row = e.rows()[0];
+  assert.strictEqual(row.state, 'completed');
+  assert.deepStrictEqual(JSON.parse(row.result_json), { parts: [{ data: { fileId: 'res-1', sha256: sha256(e.s.sent[0].bytes) } }] });
+  const g = await getTask(e, id);
+  assert.deepStrictEqual(g.result.artifacts, [{ artifactId: id, parts: [{ data: { fileId: 'res-1', sha256: sha256(e.s.sent[0].bytes) } }] }]);
+  assert.ok(e.s.stored.filter((x) => x.state === 'TASK_STATE_COMPLETED').every((x) => x.resultStored));
+});
+
+test('an answer over one frame without resultByFile is result_too_large and sends no file', async () => {
+  const e = env();
+  e.s.script = () => (async function* () { yield { choices: [{ delta: { content: 'w'.repeat(40 * 1024) } }] }; })();
+  const r = await e.ms.modelsChat(params(), { generation: 1, rpcId: hex() });
+  await done(e, r.result.task.id);
+  const row = e.rows()[0];
+  assert.strictEqual(row.state, 'failed');
+  assert.strictEqual(row.reason, 'result_too_large');
+  assert.strictEqual(e.s.sent.length, 0);
+});
+
+test('a result transfer that fails makes the task failed outcome_unknown', async () => {
+  const e = env();
+  e.s.sendFail = true;
+  e.s.script = () => (async function* () { yield { choices: [{ delta: { content: 'w'.repeat(40 * 1024) } }] }; })();
+  const r = await e.ms.modelsChat(params({ resultByFile: true }), { generation: 1, rpcId: hex() });
+  await done(e, r.result.task.id);
+  const row = e.rows()[0];
+  assert.strictEqual(row.state, 'failed');
+  assert.strictEqual(row.reason, 'outcome_unknown');
+  assert.strictEqual(row.result_json, null);
+});
+
+test('a small answer with resultByFile stays inline', async () => {
+  const e = env();
+  const r = await e.ms.modelsChat(params({ resultByFile: true }), { generation: 1, rpcId: hex() });
+  await done(e, r.result.task.id);
+  assert.strictEqual(e.s.sent.length, 0);
+  assert.strictEqual((await getTask(e, r.result.task.id)).result.artifacts[0].parts[0].text, 'hello world');
 });
