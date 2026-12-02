@@ -349,7 +349,7 @@ test('a request over 24,477 bytes is refused locally and nothing is sent', async
   const s = fakeSession({ 'x_maestro/models.chat': () => { throw new Error('must not be sent'); } });
   const call = mkCall(s);
   const big = chatParams({ messages: [{ role: 'user', parts: [{ text: 'x'.repeat(16384) }] }, { role: 'user', parts: [{ text: 'y'.repeat(9000) }] }] });
-  await assert.rejects(call.modelsChat(big, {}), (e) => e.code === 'request_too_large');
+  await assert.rejects(call.modelsChat(big, {}), (e) => e.code === 'invalid_params' && e.tooLarge === true);   // spec line 51: invalid_params
   assert.strictEqual(s.calls.length, 0);
   // and through the provider: the plain sentence, nothing sent
   const m = { hasModels: () => true, modelsList: async () => [], modelsChat: (id, p, o) => call.modelsChat(p, o) };
@@ -453,4 +453,84 @@ test('picker name: billing shows "<model> on <peer>" once the list is known', as
   await LM.list();
   assert.strictEqual(billing.billingOf(M1).name, 'qwen3.8-27b on Workshop Maestro');
   assert.strictEqual(billing.billingOf(M1).display, 'qwen3.8-27b on Workshop Maestro · Linked (another computer)');
+});
+
+// ── review fixes: unattributed calls, probes, create, protected-later, tool results, part split ────────────────────────
+const U = [{ role: 'user', content: 'hi' }];
+
+test('a linked call with no agent is refused and nothing is sent; a probe (linkedProbe) and the /v1 bridge (linkedBridge) are not', async () => {
+  const { m } = setup();
+  await assert.rejects(gw.chatCompletion(U, { model: M1 }), (e) => e.message === LM.KEPT_MESSAGE);
+  await assert.rejects(gw.chatCompletion(U, { model: M1, agent: '' }), (e) => e.message === LM.KEPT_MESSAGE);
+  assert.throws(() => LM.chatStream(M1, U, {}), (e) => e.code === 'linked_kept_on_box');
+  assert.strictEqual(m.sent.length, 0);
+  assert.strictEqual((await gw.chatCompletion(U, { model: M1, linkedProbe: true })).choices[0].message.content, 'Hello there');
+  assert.strictEqual((await gw.chatCompletion(U, { model: M1, linkedBridge: true })).choices[0].message.content, 'Hello there');
+  assert.strictEqual(m.sent.length, 2);
+});
+
+test('an agent that was on a linked model and became protected is refused at its next call', async () => {
+  const state = { medical: false };
+  const { m } = setup({ teamFolderOf: (r) => (state.medical && r.name === 'later' ? 'medical' : null) });
+  assert.strictEqual((await gw.chatCompletion(U, { model: M1, agent: 'later' })).choices[0].message.content, 'Hello there');
+  state.medical = true;   // the agent's folder grants now hold the medical folder
+  await assert.rejects(gw.chatCompletion(U, { model: M1, agent: 'later' }), (e) => e.message === LM.KEPT_MESSAGE);
+  assert.strictEqual(m.sent.length, 1);
+});
+
+test('createAgent refuses a linked model for an agent that cannot be shown to be unprotected; nothing is written', async () => {
+  setup({ getAgent: () => null });
+  const ag = lib('agents');
+  const r = await ag.createAgent('zz_new_agent', M1);
+  assert.strictEqual(r.success, false);
+  assert.strictEqual(r.error, LM.KEPT_MESSAGE);
+});
+
+test('the agent-model callers pass the agent: autoDistill, the turn loop; the model test is a probe', () => {
+  const root = path.join(__dirname, '..');
+  const sdk = fs.readFileSync(path.join(root, 'lib', 'sdk-chat.js'), 'utf8');
+  const at = sdk.indexOf('Auto-distilling');
+  const from = sdk.indexOf('chatCompletion(', at);
+  assert.match(sdk.slice(from, from + 400), /model,\s*\n\s*agent: agentName,/);
+  assert.match(sdk, /chatCompletionStream\(\s*requestMessages,\s*\{ model, system: systemPrompt, tools: openaiTools, signal, max_tokens: maxTokens, noRetries: !!recoveryCall, agent: agentName/);
+  assert.match(fs.readFileSync(path.join(root, 'lib', 'model-health.js'), 'utf8'), /linkedProbe: true/);
+});
+
+test('a tool result naming a medical/legal team folder or a wallet file is refused; nothing is sent', async () => {
+  const { HUB_HOME } = lib('hub-home');
+  const { m } = setup({ hubHome: () => HUB_HOME });
+  const toolMsgs = (text) => [{ role: 'user', content: 'read it' }, { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'c1', content: text }];
+  for (const text of [`opened ${path.join(HUB_HOME, 'medical', 'notes.txt')}`, `${path.join(HUB_HOME, 'legal')}`, 'see data/wallet-keystore.json']) {
+    await assert.rejects(gw.chatCompletion(toolMsgs(text), { model: M1, agent: 'helper' }), (e) => e.code === 'linked_protected_content', text);
+  }
+  assert.strictEqual(m.sent.length, 0);
+  // an ordinary path is fine
+  await gw.chatCompletion(toolMsgs(`opened ${path.join(HUB_HOME, 'share', 'common', 'a.txt')}`), { model: M1, agent: 'helper' });
+  assert.strictEqual(m.sent.length, 1);
+});
+
+test('credentials in user and tool text are scrubbed before sending', async () => {
+  const { m } = setup();
+  const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123';
+  await gw.chatCompletion([{ role: 'user', content: `my key is ${key}` }, { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'env', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: 'API_TOKEN=abcdef123456 and Bearer abcdefghijklmnop12345678' }] }], { model: M1, agent: 'helper' });
+  const wire = JSON.stringify(m.sent[0].params.messages);
+  assert.ok(!wire.includes(key) && !wire.includes('abcdef123456') && !wire.includes('abcdefghijklmnop12345678'), wire);
+  assert.ok(wire.includes('[removed]'));
+  assert.ok(wire.includes('API_TOKEN='));
+});
+
+test('a 20,000-byte message goes as 3 parts of at most 8,192 bytes that join to the original; multibyte text is cut on a character boundary', () => {
+  const big = 'ab'.repeat(10000);
+  const msgs = LM.toModelMessages([{ role: 'user', content: big }]);
+  assert.strictEqual(msgs[0].parts.length, 3);
+  assert.ok(msgs[0].parts.every((p) => Buffer.byteLength(p.text) <= 8192));
+  assert.strictEqual(msgs[0].parts.map((p) => p.text).join(''), big);
+  const multi = 'é€😀'.repeat(4000);
+  const parts = LM.splitText(multi);
+  assert.ok(parts.every((p) => Buffer.byteLength(p) <= 8192 && !p.includes('�')));
+  assert.strictEqual(parts.join(''), multi);
+  const sys = LM.toModelMessages([{ role: 'system', content: 'S'.repeat(9000) }, { role: 'user', content: 'u' }]);
+  assert.ok(sys[0].parts.every((p) => Buffer.byteLength(p.text) <= 8192));
+  assert.strictEqual(sys[0].parts.map((p) => p.text).join(''), `[Instructions for this conversation]\n${'S'.repeat(9000)}\n[End of instructions]u`);   // the instructions, then the user's own 'u' as its own part
 });

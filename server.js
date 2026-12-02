@@ -1711,7 +1711,7 @@ async function handleHttpRequest(req, res) {
         } else {
           const result = await chatCompletion(
             [{ role: 'user', content: 'Reply with exactly: OK' }],
-            { model, max_tokens: 10 }
+            { model, max_tokens: 10, ...(String(model).startsWith('linked/') ? { linkedProbe: true } : {}) }   // a linked model's test sends only this fixed text
           );
           text = result.choices?.[0]?.message?.content || '';
         }

@@ -391,6 +391,25 @@ test('an empty model id after a provider prefix never passes a models list', asy
   }
 });
 
+test('a model on another computer (linked/) is listed and allowed only for a token whose models list names that exact id', async () => {
+  const LM1 = 'linked/lk-6fb9da798e24c0ae/local/qwen3.8-27b';
+  gw.models = ['local/a', LM1];
+  gw.reply = { choices: [{ message: { content: 'ok' } }] };
+  const ids = async () => ((await (await fetch(`${base}/v1/models`)).json()).data || []).map((m) => m.id);
+  caller = { kind: 'token', id: 't0', models: null };            // an open token
+  assert.deepStrictEqual(await ids(), ['local/a']);
+  let r = await post({ model: LM1, messages: msgs }); assert.strictEqual(r.status, 403); await r.json();
+  caller = { kind: 'token', id: 't1', models: ['linked/*', 'local/a'] };   // a pattern does not name it
+  assert.deepStrictEqual(await ids(), ['local/a']);
+  r = await post({ model: LM1, messages: msgs }); assert.strictEqual(r.status, 403); await r.json();
+  assert.strictEqual(gw.calls.length, 0);
+  caller = { kind: 'token', id: 't2', models: [LM1] };           // names the exact id
+  assert.deepStrictEqual(await ids(), [LM1]);
+  r = await post({ model: LM1, messages: msgs }); assert.strictEqual(r.status, 200); await r.json();
+  assert.strictEqual(gw.calls.length, 1);
+  assert.strictEqual(gw.calls[0].opts.linkedBridge, true);
+  gw.models = ['local/a', 'local/b', 'openai/gpt-5', 'bare-model'];
+});
 test('reported tokens on a paid model with no known price and no reported cost are booked at the worst price', async () => {
   const { WORST_PRICE } = require('../lib/ledger');
   gw.reply = { ok: 1, usage: { prompt_tokens: 1000, completion_tokens: 500 } };

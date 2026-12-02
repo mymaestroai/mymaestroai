@@ -57,6 +57,16 @@ const toolChunks = [
   { choices: [], usage: { prompt_tokens: 120, completion_tokens: 9, cost: 0.000054 } },
 ];
 
+test('the test of a model on another computer is a probe (linkedProbe, no agent); any other model is tested as the agent "model-test"', async () => {
+  const h = createModelHealth({ file: tmpFile(), now }); const gw = fakeGateway({ chunks: toolChunks });
+  await h.test('linked/lk-6fb9da798e24c0ae/local/qwen3.8-27b', { gateway: gw, ledger: { record: () => {} } });
+  assert.strictEqual(gw.calls[0].opts.linkedProbe, true);
+  assert.strictEqual(gw.calls[0].opts.agent, undefined);
+  await h.test('openrouter/nvidia/nemotron-3.5-super-vl', { gateway: gw, ledger: { record: () => {} } });
+  assert.strictEqual(gw.calls[1].opts.agent, 'model-test');
+  assert.strictEqual(gw.calls[1].opts.linkedProbe, undefined);
+});
+
 test('the test: one tiny request with one tool, through the agents\' own route; a tool call means it works', async () => {
   const h = createModelHealth({ file: tmpFile(), now }); const gw = fakeGateway({ chunks: toolChunks }); const booked = [];
   const r = await h.test('openrouter/nvidia/nemotron-3.5-super-vl', { gateway: gw, ledger: { record: (x) => booked.push(x) } });

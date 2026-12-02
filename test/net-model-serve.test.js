@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-const { createModelServe, validate, toOpenAIMessages } = require('../lib/net/model-serve');
+const { createModelServe, validate, toOpenAIMessages, _resetRecovery } = require('../lib/net/model-serve');
 const { createServe } = require('../lib/net/msg/serve');
 const rpc = require('../lib/net/msg/rpc');
 
@@ -322,7 +322,7 @@ test('a local request in flight holds a linked request in the queue; it starts o
 test('queued past 10 minutes fails queue_timeout, without a model call or a reservation', async () => {
   const e = env();
   e.s.inflight = 1;
-  const r = await e.ms.modelsChat(params(), { generation: 1 });
+  const r = await e.ms.modelsChat(params({ deadlineMs: 600000 }), { generation: 1 });
   assert.strictEqual(e.rows()[0].queue_deadline, e.s.clock + 10 * 60 * 1000);
   e.s.clock += 10 * 60 * 1000 - 1;
   e.ms.tick();
@@ -635,7 +635,7 @@ test('without a data folder or model service the methods answer unavailable', as
   assert.deepStrictEqual(await serve.modelsChat(params(), {}), { error: 'unavailable' });
 });
 
-test('a restart fails what was working (callee_restarted); queued work stays queued', async () => {
+test('a restart fails what was working (callee_restarted); queued work expires (queue_timeout), once', async () => {
   const e = env();
   e.s.newGate();
   const a = await e.ms.modelsChat(params({ step: 0 }), { generation: 1 });
@@ -644,14 +644,178 @@ test('a restart fails what was working (callee_restarted); queued work stays que
   const b = await e.ms.modelsChat(params({ step: 1 }), { generation: 1 });
   assert.strictEqual(b.result.task.metadata.substate, 'queued');
   e.ms.close();
+  _resetRecovery();   // the process restarts
   const ms2 = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, deps: e.deps });
   const r = await ms2.getTask(a.result.task.id, 'bob', { generation: 1 });
   assert.strictEqual(r.result.status.state, 'TASK_STATE_FAILED');
   assert.strictEqual(r.result.metadata.reason, 'callee_restarted');
   const q = await ms2.getTask(b.result.task.id, 'bob', { generation: 1 });
-  assert.strictEqual(q.result.metadata.substate, 'queued');
+  assert.strictEqual(q.result.status.state, 'TASK_STATE_FAILED');
+  assert.strictEqual(q.result.metadata.reason, 'queue_timeout');
+  assert.strictEqual(e.rows()[1].request_json, null);   // its request is not resumed
+  // a later open (same process) does not touch rows again: a new queued row stays queued when another serve object opens
+  e.s.inflight = 1;
+  const c = await ms2.modelsChat(params({ step: 2 }), { generation: 1 });
+  assert.strictEqual(c.result.task.metadata.substate, 'queued');
+  const ms3 = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, deps: e.deps });
+  assert.strictEqual((await ms3.getTask(c.result.task.id, 'bob', { generation: 1 })).result.metadata.substate, 'queued');
+  ms3.close();
   ms2.close();
   e.s.gate.open();
+});
+
+test('opening another link\'s serve object does not fail this link\'s working task', async () => {
+  const e = env();
+  e.s.newGate();
+  const a = await e.ms.modelsChat(params(), { generation: 1 });
+  await until(() => e.rows()[0].state === 'working', 'working');
+  // link B's serve object opens in the same process on the same database
+  const shares2 = { getLink: (id) => ({ id, state: 'active' }), sharesOf: () => e.s.share };
+  const msB = createModelServe({ linkId: 'link-b', shares: shares2, journal: e.journal, dataDir: e.s.dataDir, now: () => e.s.clock, deps: e.deps });
+  const rb = await msB.modelsChat(params({ step: 9 }), { generation: 1 });
+  assert.ok(rb.result);
+  assert.strictEqual(e.rows().find((r) => r.task_id === a.result.task.id).state, 'working');
+  e.s.gate.open();
+  await done(e, a.result.task.id);
+  assert.strictEqual(e.rows().find((r) => r.task_id === a.result.task.id).state, 'completed');
+  msB.close();
+});
+
+test('owner first on every local engine: an ollama/ request in flight blocks a linked ollama task, a local/ one does not', async () => {
+  const OLL = 'ollama/llama-test';
+  const e = env({ share: { models: [MODEL, OLL], limits: { rpm: 30, queueMax: 3 }, modelLimits: {} }, listed: [MODEL, OLL] });
+  const counts = { local: 0, ollama: 1 };
+  const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, now: () => e.s.clock, deps: Object.assign({}, e.deps, { localInflight: (p) => counts[p] || 0 }) });
+  ms.setSession(e.session);
+  const r = await ms.modelsChat(params({ model: OLL }), { generation: 1 });
+  assert.strictEqual(r.result.task.metadata.substate, 'queued');
+  const r2 = await ms.modelsChat(params({ model: MODEL, step: 1 }), { generation: 1 });
+  assert.strictEqual(r2.result.task.status.state, 'TASK_STATE_WORKING');
+  await done(e, r2.result.task.id);
+  counts.ollama = 0;
+  ms.tick();
+  await done(e, r.result.task.id);
+  // the real counter: per provider, count() stays the local proxy only
+  const li = require('../lib/local-inflight');
+  li.reset();
+  const end1 = li.begin('ollama'); const end2 = li.begin();
+  assert.strictEqual(li.countFor('ollama'), 1);
+  assert.strictEqual(li.countFor('local'), 1);
+  assert.strictEqual(li.count(), 1);
+  end1(); end2();
+  assert.strictEqual(li.countFor('ollama') + li.count(), 0);
+});
+
+test('deadlineMs 1000 with a busy owner: queue_timeout after about a second; default is 60 s', async () => {
+  const e = env();
+  e.s.inflight = 1;
+  const r = await e.ms.modelsChat(params({ deadlineMs: 1000 }), { generation: 1 });
+  assert.strictEqual(e.rows()[0].queue_deadline, e.s.clock + 1000);
+  assert.ok(e.s.timers.some((t) => !t.cancelled && t.ms <= 1000), 'woken at the deadline, not 2 s later');
+  e.s.clock += 999; e.ms.tick();
+  assert.strictEqual(e.rows()[0].state, 'submitted');
+  e.s.clock += 2; e.ms.tick();
+  assert.strictEqual(e.rows()[0].state, 'failed');
+  assert.strictEqual(e.rows()[0].reason, 'queue_timeout');
+  assert.strictEqual(r.result.task.metadata.substate, 'queued');
+  const d = await e.ms.modelsChat(params({ step: 1 }), { generation: 1 });
+  assert.ok(d.result);
+  assert.strictEqual(e.rows()[1].queue_deadline, e.s.clock + 60000);
+});
+
+test('a models1-only peer may GetTask and CancelTask, and its tasks.update is admitted; no task cap is unsupported', async () => {
+  const e = env();
+  const handler = rpc.createHandler({ linkId: LINK, kind: 'install', serve: e.serve });
+  const only = { caps: ['models1'], kind: 'install', generation: 1 };
+  const a = handler.admitStored({ jsonrpc: '2.0', id: hex(), method: 'x_maestro/models.chat', params: params() }, only);
+  const resp = await handler.dispatch(a.intent, only);
+  const id = resp.result.task.id;
+  await done(e, id);
+  const gt = await handler.handleUnstored({ jsonrpc: '2.0', id: hex(), method: 'GetTask', params: { id, metadata: { caller: 'bob' } } }, only);
+  assert.ok(gt.result, JSON.stringify(gt));
+  const c = handler.admitStored({ jsonrpc: '2.0', id: hex(), method: 'CancelTask', params: { id, metadata: { caller: 'bob' } } }, only);
+  assert.strictEqual(c.decision, 'admitted');
+  assert.strictEqual(handler.capAllowed('x_maestro/tasks.update', ['models1']), true);
+  assert.strictEqual(handler.capAllowed('x_maestro/tasks.update', ['workers1']), true);
+  assert.strictEqual(handler.capAllowed('x_maestro/tasks.update', ['agents1']), true);
+  assert.strictEqual(handler.capAllowed('x_maestro/tasks.update', ['status1']), false);
+  assert.strictEqual(handler.admitStored({ jsonrpc: '2.0', id: hex(), method: 'CancelTask', params: { id, metadata: { caller: 'bob' } } }, { caps: ['status1'], kind: 'install' }).reply.error.message, 'unsupported');
+});
+
+test('a duplicate of a completed step returns the Task with its artifacts', async () => {
+  const e = env();
+  const r = await e.ms.modelsChat(params(), { generation: 1 });
+  await done(e, r.result.task.id);
+  const d = await e.ms.modelsChat(params(), { generation: 1 });
+  assert.strictEqual(d.result.task.id, r.result.task.id);
+  assert.strictEqual(d.result.task.status.state, 'TASK_STATE_COMPLETED');
+  assert.strictEqual(d.result.task.artifacts[0].parts[0].text, 'hello world');
+  assert.deepStrictEqual(d.result.task.metadata.usage, { inputTokens: 11, outputTokens: 7 });
+});
+
+test('a flood of 241 invalid or not_found models.chat requests: the 241st is busy, before any row', async () => {
+  const e = env();
+  const handler = rpc.createHandler({ linkId: LINK, kind: 'install', serve: e.serve });
+  let last = null;
+  for (let i = 0; i < 241; i++) {
+    last = handler.admitStored({ jsonrpc: '2.0', id: hex(), method: 'x_maestro/models.chat', params: i % 2 ? { bad: 1 } : params({ model: 'local/not-shared', step: i }) }, allow);
+    if (i < 240) assert.ok(last.decision === 'refused' || last.decision === 'admitted');
+  }
+  assert.strictEqual(last.decision, 'refused');
+  assert.strictEqual(last.reply.error.message, 'busy');
+  assert.strictEqual(e.rows().length, 0);
+});
+
+test('a stored retransmission of an admitted request returns the saved task and is not counted against the model rpm', async () => {
+  const e = env();
+  e.s.share.modelLimits = { [MODEL]: { rpm: 1 } };
+  const r = await e.ms.modelsChat(params(), { generation: 1 });
+  await done(e, r.result.task.id);
+  for (let i = 0; i < 3; i++) {
+    const d = await e.ms.modelsChat(params(), { generation: 1 });
+    assert.strictEqual(d.result.task.id, r.result.task.id);
+  }
+  assert.strictEqual(e.rows().length, 1);
+  assert.deepStrictEqual(await e.ms.modelsChat(params({ step: 1 }), { generation: 1 }), { error: 'busy' });   // a new step is the 2nd counted call
+});
+
+test('models.list never calls the linked list (local-only default list)', async () => {
+  // the three modules are replaced by fakes in the require cache: the real ones read the install's data/ folder
+  const names = ['../lib/gateway-client', '../lib/net/linked-models', '../lib/model-discovery'].map((n) => require.resolve(n));
+  const saved = names.map((n) => require.cache[n]);
+  let linkedCalls = 0;
+  const gw = { listModels: async () => { linkedCalls++; return []; }, cachedModels: () => [MODEL, 'linked/x/local/y', 'openai/gpt-x'] };
+  const linked = { list: async () => { linkedCalls++; return []; } };
+  const disc = { getDiscoveredModels: () => [MODEL] };
+  [gw, linked, disc].forEach((exp, i) => { require.cache[names[i]] = { id: names[i], filename: names[i], loaded: true, exports: exp, children: [], paths: [] }; });
+  try {
+    const e = env();
+    delete e.deps.listModels;
+    const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, deps: Object.assign({}, e.deps) });
+    const out = await ms.modelsList({});
+    assert.deepStrictEqual(out.result.models.map((m) => m.id), [MODEL]);
+    gw.cachedModels = () => null;   // cold cache: the discovery cache of local providers, still no linked list
+    assert.deepStrictEqual((await ms.modelsList({})).result.models.map((m) => m.id), [MODEL]);
+    assert.strictEqual(linkedCalls, 0);
+    ms.close();
+  } finally { names.forEach((n, i) => { if (saved[i]) require.cache[n] = saved[i]; else delete require.cache[n]; }); }
+});
+
+test('queuePos counts only this link and this model; metadata.usage is present when known', async () => {
+  const OTHER = 'local/other-test';
+  const e = env({ share: { models: [MODEL, OTHER], limits: { rpm: 30, queueMax: 3 }, modelLimits: {} }, listed: [MODEL, OTHER] });
+  e.s.inflight = 1;
+  const shares2 = { getLink: (id) => ({ id, state: 'active' }), sharesOf: () => e.s.share };
+  const msB = createModelServe({ linkId: 'link-b', shares: shares2, journal: e.journal, dataDir: e.s.dataDir, now: () => e.s.clock, deps: e.deps });
+  const o1 = await msB.modelsChat(params({ step: 0 }), { generation: 1 });          // other link, same model
+  const o2 = await e.ms.modelsChat(params({ model: OTHER, step: 0 }), { generation: 1 });   // this link, other model
+  const a = await e.ms.modelsChat(params({ step: 1 }), { generation: 1 });
+  assert.strictEqual(o1.result.task.metadata.queuePos, 1);
+  assert.strictEqual(o2.result.task.metadata.queuePos, 1);
+  assert.strictEqual(a.result.task.metadata.queuePos, 1);   // not 3
+  const b = await e.ms.modelsChat(params({ step: 2 }), { generation: 1 });
+  assert.strictEqual(b.result.task.metadata.queuePos, 2);
+  msB.close();
 });
 
 // deltas must stay an unbroken prefix of the answer: once one is not sent, the task sends no more
