@@ -1,0 +1,61 @@
+'use strict';
+// Fix now must let you sign in: the checklist's Claude item carries the Sign in again action, the readiness payload says
+// live whether Claude is signed in, the pages listen for the sign-in event and the Setup checklist draws the button.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const R = require('../lib/ui-review.js');
+const { createReadiness } = require('../lib/readiness');
+
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
+const deps = (signedIn) => ({
+  platform: 'linux', hasUsers: () => true, setupNeeded: () => false, hasSdkCredentials: () => signedIn,
+  agents: async () => [{ name: 'sam', model: 'claude-sdk/claude-fable-5-1' }],
+  sandboxStatus: async () => ({ docker: true, imageReady: true }), fetchStatus: async () => ({ renderer: true, pdftotext: true }),
+  searchChain: () => ['brave'], supervisor: () => 'systemd', exposed: () => false,
+});
+
+test('readiness: the Claude sign-in item carries the claude-signin action (fix text unchanged)', async () => {
+  const r = await createReadiness(deps(false)).check();
+  const it = r.items.find((i) => i.id === 'claude-signin');
+  assert.strictEqual(it.action, 'claude-signin');
+  assert.match(it.fix, /Press Sign in again in Settings → Status/);
+});
+
+test('build(): the readiness Claude item alone (no health copy) gets the Sign in again fix', async () => {
+  const ready = await createReadiness(deps(false)).check();
+  const r = R.build({ readiness: ready, now: NOW });
+  const p = r.problems.find((x) => x.id === 'ready:claude-signin');
+  assert.strictEqual(p.tier, 'fix');
+  assert.deepStrictEqual(p.fix, { label: 'Sign in again', kind: 'claude-signin' });
+  assert.deepStrictEqual(R.bannerOf(r).fix, { label: 'Sign in again', kind: 'claude-signin' });
+});
+
+test('a stored health "signed out" stays when readiness has no Claude item (the self-check can say it for a refused token)', () => {
+  const health = { items: [{ id: 'health-claude-signedout', level: 'critical', title: 'Claude is signed out on this computer', detail: 'x', action: 'claude-signin' }] };
+  const r = R.build({ readiness: { items: [] }, health, now: NOW });
+  assert.ok(r.problems.some((p) => p.id === 'health:health-claude-signedout'));
+});
+
+test('app.js and mobile.js refresh the review on mm:claude-signed-in; the Setup checklist draws the sign-in button', () => {
+  const app = read('app.js'), mob = read('mobile.js');
+  assert.match(app, /addEventListener\('mm:claude-signed-in', \(\) => \{[^]*?const rvAfterHealth = \(\) => reviewRefresh\(\)/);
+  assert.match(mob, /addEventListener\('mm:claude-signed-in', \(\) => \{[^]*?const rvAfterHealth = \(\) => reviewRefresh\(\)/);
+  const lr = app.slice(app.indexOf('async function loadReadiness()'), app.indexOf('async function readinessAction('));
+  assert.match(lr, /action === 'claude-signin'/);
+  assert.match(lr, /ClaudeSignin\.healthButton\(items\[idx\]\)/);
+});
+
+test('the pages ask the hub to re-run health before reviewRefresh when a Claude sign-in worked', () => {
+  for (const f of ['app.js', 'mobile.js']) {
+    const src = read(f);
+    const from = src.indexOf("addEventListener('mm:claude-signed-in'");
+    assert.ok(from > 0, f);
+    const block = src.slice(from, from + 900);
+    const run = block.indexOf('/api/system-health/run');
+    assert.ok(run > 0, `${f} calls the health run route`);
+    assert.ok(run < block.indexOf('.then(rvAfterHealth, rvAfterHealth)'), `${f}: the run is asked first, the refresh follows its answer or failure`);
+  }
+});

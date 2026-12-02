@@ -18987,6 +18987,12 @@ function reviewPaintBanner(r) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) reviewRefresh().catch(() => {}); });
 setInterval(() => reviewRefresh().catch(() => {}), 5 * 60 * 1000);
+if (typeof window.addEventListener === 'function') window.addEventListener('mm:claude-signed-in', () => {
+  // the hub re-runs its health first (a stored "signed out" result must not keep the banner red), then the banner reads the answer
+  const rvAfterHealth = () => reviewRefresh().catch(() => {});
+  fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin' }).then(rvAfterHealth, rvAfterHealth);
+  setTimeout(rvAfterHealth, 4000);   // the run is in the background: read once more when it has likely finished
+});   // a Claude sign-in just worked: the banner clears without a reload
 // ── review count (end) ──
 
 // ── Multi-user: owner switcher, account menu, Profile and Security sheets ──────

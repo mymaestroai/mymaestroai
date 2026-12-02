@@ -238,6 +238,30 @@ test('the source never uses innerHTML and exports mount and WORDS', () => {
   assert.ok(A.WORDS && typeof A.WORDS === 'object');
 });
 
+test('the sign-in watch announces mm:claude-signed-in once when the line first reads signed in', async () => {
+  const seen = [];
+  global.window = { dispatchEvent: (e) => { seen.push(e.type); return true; } };
+  try {
+    const timers = [];
+    const state = { body: OUT };
+    const fetch = async () => ({ ok: true, status: 200, json: async () => state.body });
+    const doc = makeDoc();
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const acct = A.mount(host, { doc, fetch, openSignIn: () => {}, setTimeout: (fn) => { timers.push(fn); return 0; } });
+    await acct.ready; await flush();
+    await btn(host, 'Sign in').click();
+    assert.strictEqual(timers.length, 1);
+    await timers.shift()();                     // still signed out: no event, the watch goes on
+    assert.deepStrictEqual(seen, []);
+    assert.strictEqual(timers.length, 1);
+    state.body = IN;
+    await timers.shift()();                     // first signed in
+    assert.deepStrictEqual(seen, ['mm:claude-signed-in']);
+    assert.strictEqual(timers.length, 0, 'the watch ended: no second event');
+  } finally { delete global.window; }
+});
+
 test('the different-account button has the extra class ca-different and keeps ca-btn', async () => {
   const t = setup(IN);
   await t.acct.ready; await flush();

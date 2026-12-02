@@ -513,6 +513,27 @@ test('both pages load /ui-claude-signin.js before their own script, and the file
   assert.match(read('lib/static-files.js'), /\['ui-claude-signin\.js', 'lib\/ui-claude-signin\.js'\]/);
 });
 
+test('the panel announces mm:claude-signed-in once when the sign-in ends signed in, and never throws without a window', async () => {
+  resetHub({ startAttempt: { state: 'done' } });
+  const seen = [];
+  global.window = { dispatchEvent: (e) => { seen.push(e.type); return true; } };
+  try {
+    const b = CS.healthButton({ action: 'claude-signin' });
+    doc.body.appendChild(b);
+    b.click();
+    assert.ok(await until(() => /Signed in\. Claude answers again/.test(bodyText())));
+    await sleep(30);
+    assert.deepEqual(seen, ['mm:claude-signed-in']);
+    byLabel('Close').click();
+  } finally { delete global.window; }
+  resetHub({ startAttempt: { state: 'done' } });
+  const b2 = CS.healthButton({ action: 'claude-signin' });
+  doc.body.appendChild(b2);
+  b2.click();   // no window at all: nothing throws
+  assert.ok(await until(() => /Signed in\. Claude answers again/.test(bodyText())));
+  byLabel('Close').click();
+});
+
 test('the script keeps server text out of markup and has no variation selector', () => {
   const src = read('lib/ui-claude-signin.js');
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|outerHTML/);

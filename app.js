@@ -102,6 +102,17 @@
       try { activeJobsSync(); } catch { /* the Active state is declared further down; its own first sync covers an early call */ }
       reviewRefresh().catch(() => {});   // the count on the gear
       if (!window.__rvTimer) window.__rvTimer = setInterval(() => reviewRefresh().catch(() => {}), 5 * 60 * 1000);
+      if (!window.__rvSignedInListener) {   // a Claude sign-in just worked (panel or Subscriptions line): the banner, the list, the checklist and the account line follow without a reload
+        window.__rvSignedInListener = true;
+        window.addEventListener('mm:claude-signed-in', () => {
+          // the hub re-runs its health first (a stored "signed out" result must not keep the banner red), then the banner reads the answer
+          const rvAfterHealth = () => reviewRefresh().catch(() => {});
+          fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin' }).then(rvAfterHealth, rvAfterHealth);
+          setTimeout(rvAfterHealth, 4000);   // the run is in the background: read once more when it has likely finished
+          try { if (document.getElementById('st-ready-list')) loadReadiness(); } catch { /* the checklist is not drawn */ }
+          try { const h = document.getElementById('st-claude-account'); if (h && typeof ClaudeAccount !== 'undefined') ClaudeAccount.mount(h, { doc: document }); } catch { /* the account line is not open */ }
+        });
+      }
       paintUpdateCard().catch(() => {});
       paintVersionLabel().catch(() => {});
       if (!window.__hvTimer) window.__hvTimer = setInterval(() => paintVersionLabel().catch(() => {}), 5 * 60 * 1000);
@@ -5279,6 +5290,13 @@
           <span style="flex:0 0 1.4em">${READY_ICON[i.level] || '•'}</span>
           <div style="flex:1"><div style="color:var(--text);font-weight:${i.level === 'ok' ? 400 : 600}">${esc(i.title)}</div>
             <div>${esc(i.detail || '')}</div>${i.fix ? `<div style="margin-top:2px">${readinessFixHtml(i.fix)}${readinessActionHtml(i.action)}</div>` : readinessActionHtml(i.action)}</div></div>`).join('') || 'Nothing to report.';
+        if (items.some(i => i && i.action === 'claude-signin')) {   // the same "Sign in again" button the Health row has
+          Array.from(el.children).forEach((row, idx) => {
+            if (!items[idx] || items[idx].action !== 'claude-signin') return;
+            const b = typeof ClaudeSignin !== 'undefined' && ClaudeSignin.healthButton(items[idx]);
+            if (b) row.lastElementChild.appendChild(b);
+          });
+        }
         if (state) state.textContent = `${d.critical ? `${d.critical} to fix` : 'nothing critical'}${d.warnings ? `, ${plural(d.warnings, 'warning', 'warnings')}` : ''}; checked ${new Date(d.checkedAt).toLocaleTimeString()} on ${d.mac ? 'macOS' : d.platform}.`;
         stSum('status', 'setup', d.critical ? `Setup: ${d.critical} to fix` : d.warnings ? `Setup: ${d.warnings} warning${d.warnings === 1 ? '' : 's'}` : 'Setup: all good', !!d.critical);
         if (d.critical) stOpenGroup('status');

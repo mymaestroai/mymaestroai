@@ -448,3 +448,54 @@ test('the lead\'s setup help tells how to sign Claude in again', () => {
   assert.match(t, /Members ask an admin/);
   assert.match(t, /No restart is needed/);
 });
+
+// ── the health check is told when a sign-in succeeds ──
+test('a sign-in that reaches done notes the sign-in once; start, cancel and a refused code do not', async () => {
+  const noted = [];
+  const t = setup();
+  const call = (m, p, body) => R.handle({
+    method: m, pathname: p, req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => JSON.stringify(body || {}),
+    auth: AUTH, signIn: () => t.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: () => noted.push(1),
+  });
+  const r = await call('POST', '/api/claude-signin/start');
+  await until(() => t.kids.length === 1);
+  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  await until(() => t.si.state().state === 'link');
+  await call('POST', '/api/claude-signin/code', { code: 'short', id: r.body.id });
+  await call('GET', '/api/claude-signin');
+  assert.strictEqual(noted.length, 0, 'start and a refused code note nothing');
+  await call('POST', '/api/claude-signin/cancel', { id: r.body.id });
+  assert.strictEqual(noted.length, 0, 'cancel notes nothing');
+  const t2 = setup();
+  const call2 = (m, p) => R.handle({
+    method: m, pathname: p, req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => '{}',
+    auth: AUTH, signIn: () => t2.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: () => noted.push(2),
+  });
+  await call2('POST', '/api/claude-signin/start');
+  await until(() => t2.kids.length === 1);
+  t2.kids[0].stdout.emit('data', 'Login successful.\n');
+  await until(() => t2.si.state().state === 'done');
+  await call2('GET', '/api/claude-signin');
+  await call2('GET', '/api/claude-signin');
+  assert.deepStrictEqual(noted, [2], 'exactly once, at done');
+});
+
+test('a note that throws never changes the route answer', async () => {
+  const t = setup();
+  await t.call('admin', 'POST', '/api/claude-signin/start');
+  await until(() => t.kids.length === 1);
+  t.kids[0].stdout.emit('data', 'Login successful.\n');
+  await until(() => t.si.state().state === 'done');
+  const r = await R.handle({
+    method: 'GET', pathname: '/api/claude-signin', req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => '',
+    auth: AUTH, signIn: () => t.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: () => { throw new Error('boom'); },
+  });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.attempt.state, 'done');
+});
+
+test('source: the success point notes before onDone; the use-token success notes too', () => {
+  const src = read('lib/claude-signin-routes.js');
+  assert.ok(src.indexOf('noteSignedIn(noteSignedInFn);   // before onDone') < src.indexOf('try { onDone(); }'));
+  assert.match(src, /if \(ok\) noteSignedIn\(noteSignedInFn\)/);
+});
