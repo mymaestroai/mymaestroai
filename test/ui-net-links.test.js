@@ -1467,7 +1467,7 @@ test('live: onEvent linked on the list re-reads now and shows the notice with th
   assert.strictEqual(all(t.host, '.nl-linked').length, 0, 'leaving the list clears it');
 });
 
-test('live: a changed/removed/peer_shared event for the same link clears the linked notice on the list', async () => {
+test('live: changed/peer_shared keep the linked notice until the re-read shows something shared; removed clears it', async () => {
   let links = [];
   const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links } }), 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
   await t.mount(); await flush();
@@ -1477,26 +1477,27 @@ test('live: a changed/removed/peer_shared event for the same link clears the lin
   await flush();
   assert.strictEqual(listGets(t) - before, 1, 'one immediate re-read');
   assert.ok(all(t.host, '.nl-linked').length === 1 && t.host.textContent.includes('Nothing is shared yet'), 'the notice is shown');
-  // a changed event for the SAME linkId: the list re-reads and the notice is gone, now and on a later redraw
-  let beforeSame = listGets(t);
-  links = [link({ share: { agents: [{ agent: 'a', level: 'answer' }] } })];
-  assert.strictEqual(N.onEvent({ kind: 'changed', linkId: 'ln-1' }), true);
-  await flush();
-  assert.strictEqual(listGets(t) - beforeSame, 1, 'the same-link changed event re-reads');
-  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'the notice is gone now');
-  assert.ok(t.host.textContent.includes('a, answer questions only'), 'the share line shows');
+  // a changed event (the connection opening) whose re-read still shows nothing shared: the notice stays
+  N.onEvent({ kind: 'changed', linkId: 'ln-1' }); await flush();
+  assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a changed with nothing shared keeps the notice');
   await t.timers.tick();
-  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a later redraw keeps it gone');
-  // re-link the same link, then a changed event for a DIFFERENT linkId leaves the notice
+  assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a later redraw keeps the notice');
+  // a changed whose re-read shows our side now shares something: the notice goes on the redraw
+  links = [link({ share: { agents: [{ agent: 'a', level: 'answer' }] } })];
+  N.onEvent({ kind: 'changed', linkId: 'ln-1' }); await flush();
+  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a changed that shows a share removes the notice');
+  // re-link with nothing shared again, then a peer_shared whose re-read shows the other side shares something
+  links = [link()];
   N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: 'Kitchen hub', role: 'listener' }); await flush();
   assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'the notice is shown again');
-  N.onEvent({ kind: 'changed', linkId: 'ln-other' }); await flush();
-  assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a different linkId leaves the notice');
-  // the other kinds for the same link clear it too
-  N.onEvent({ kind: 'peer_shared', linkId: 'ln-1', peerName: 'Kitchen hub', added: ['Atlas'] }); await flush();
-  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'peer_shared for the same link clears it');
+  links = [link({ theirs: [{ name: 'guide' }] })];
+  N.onEvent({ kind: 'peer_shared', linkId: 'ln-1', peerName: 'Kitchen hub', added: ['guide'] }); await flush();
+  assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a peer_shared that shows theirs removes the notice');
+  // a removed clears the notice at once
+  links = [link()];
   N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: 'Kitchen hub', role: 'listener' }); await flush();
   assert.ok(t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'shown again for removed');
+  links = [];
   N.onEvent({ kind: 'removed', linkId: 'ln-1' }); await flush();
   assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'removed for the same link clears it');
 });
@@ -1506,7 +1507,7 @@ test('live: unknown peer name reads "the other Maestro"; removed re-reads now', 
   const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links } }), 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
   await t.mount(); await flush();
   let before = listGets(t);
-  assert.strictEqual(N.onEvent({ kind: 'linked', linkId: 'x', peerName: '' }), true); await flush();
+  assert.strictEqual(N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: '' }), true); await flush();
   assert.ok(t.host.textContent.includes('Linked with the other Maestro.'));
   before = listGets(t);
   links = [];
@@ -1607,8 +1608,8 @@ async function rowOf(l) {
 const shareLines = (row) => all(row, '.nl-share').map((x) => x.textContent);
 
 test('list row: theirs and ours show two lines, each in its own direction', async () => {
-  const row = await rowOf(link({ theirs: [{ name: 'guide', state: 'idle' }], share: { agents: [{ level: 'answer' }] } }));
-  assert.deepStrictEqual(shareLines(row), ['Shared with you: guide (answer questions only)', 'You share: 1 agent, answer questions only']);
+  const row = await rowOf(link({ theirs: [{ name: 'guide', state: 'idle' }], share: { agents: [{ agent: 'helper', display: 'Helper', level: 'answer' }] } }));
+  assert.deepStrictEqual(shareLines(row), ['Shared with you: guide (answer questions only)', 'You share: Helper, answer questions only']);
 });
 test('list row: theirs only shows only the Shared with you line', async () => {
   const row = await rowOf(link({ theirs: [{ name: 'guide' }] }));
@@ -1616,8 +1617,8 @@ test('list row: theirs only shows only the Shared with you line', async () => {
   assert.ok(!row.textContent.includes('Nothing shared yet'));
 });
 test('list row: ours only shows only the You share line', async () => {
-  const row = await rowOf(link({ theirs: [], share: { agents: [{ level: 'look' }] } }));
-  assert.deepStrictEqual(shareLines(row), ['You share: 1 agent, answer questions and look things up (read-only tools)']);
+  const row = await rowOf(link({ theirs: [], share: { agents: [{ agent: 'helper', display: 'Helper', level: 'look' }] } }));
+  assert.deepStrictEqual(shareLines(row), ['You share: Helper, answer questions and look things up (read-only tools)']);
 });
 test('list row: neither shows Nothing shared yet, once', async () => {
   const row = await rowOf(link({ theirs: [] }));
