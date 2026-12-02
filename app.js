@@ -54,8 +54,10 @@
     const MODEL_OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change its model.";
     function canChangeAgent(agent) {
       const me = window.hubMe;
+      const rec0 = typeof agent === 'string' ? (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === agent) : agent;
+      if (rec0 && rec0.virtual === 'linked') return false;   // an agent shared by another install: it is changed there, by nobody here
       if (!me || me.accounts === false || me.isAdmin === true) return true;
-      const rec = typeof agent === 'string' ? (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === agent) : agent;
+      const rec = rec0;
       if (!rec) return true;
       const id = me.user && me.user.id != null ? String(me.user.id) : '';
       return !!id && rec.owner != null && rec.owner !== '' && String(rec.owner) === id;
@@ -9872,10 +9874,11 @@
         { key: 'primary', label: '⭐ Primary Agents', icon: '⭐' },   // the agents the owner talks to; lead powers are the per-agent `lead` flag (👑)
         { key: 'specialist', label: '🔬 Domain Specialists', icon: '🔬' },
         { key: 'worker', label: '⚙️ Worker Agents', icon: '⚙️' },
-        { key: 'experimental', label: '🧪 Experimental Agents', icon: '🧪' }
+        { key: 'experimental', label: '🧪 Experimental Agents', icon: '🧪' },
+        { key: 'linked', label: '🔗 Linked', icon: '🔗' }   // agents another install shares with this one (record.virtual === 'linked')
       ];
 
-      const grouped = { primary: [], specialist: [], worker: [], experimental: [] };
+      const grouped = { primary: [], specialist: [], worker: [], experimental: [], linked: [] };
       AGENTS.forEach(a => {
         const cat = a.category || 'specialist';
         if (!grouped[cat]) grouped[cat] = [];
@@ -10156,13 +10159,16 @@
       // Every agent-supplied field (display, specialty, blurb, icon, model) is escaped: a stored name must
       // never become markup, whatever the server accepted or an older agents.json holds.
       const displayName = hubEsc(agent.display || capName(agent.name));
-      const subtitle = hubEsc(agent.specialty || shortModel);
+      const linkedRow = typeof AgentDot !== 'undefined' && AgentDot.isLinked(agent);
+      const subtitle = hubEsc(linkedRow ? AgentDot.onPeer(agent) : (agent.specialty || shortModel));   // a linked agent: 'on <peer>' stands where the model would be
       const safeName = hubEsc(agent.name);
       const safeModel = hubEsc(agent.model || '');
 
       // Model status badge: NO MODEL (red) or OFFLINE (yellow) when model isn't available
       let statusBadge = '';
-      if (agent.modelStatus === 'no_model') {
+      if (linkedRow) {
+        statusBadge = '';   // offline shows as the grey dot and the row's line, not as a model badge
+      } else if (agent.modelStatus === 'no_model') {
         statusBadge = '<span class="no-model">NO MODEL</span>';
       } else if (agent.modelStatus === 'offline') {
         statusBadge = '<span class="model-offline">OFFLINE</span>';
@@ -10178,7 +10184,7 @@
           ? `<span class="cyber-tag billing-api" title="This agent runs on a provider API key: billed per token to your API credits, not to a subscription">API $</span>`
           : '');
 
-      const tip = hubEsc(agent.blurb || `${capName(agent.category || 'specialist')} agent · ${shortModel}`);
+      const tip = hubEsc(linkedRow ? AgentDot.linkedTip(agent.blurb, agent) : (agent.blurb || `${capName(agent.category || 'specialist')} agent · ${shortModel}`));
       const buildLine = buildLineHtml(agent);   // a main with no team: 'Solo · Build team' takes the model line's place, so every row has one height
       return `<button class="agent-btn ${hubEsc(agent.type || '')}"
                       data-agent="${safeName}" data-model="${safeModel}" id="agent-btn-${safeName}" title="${tip}">
@@ -11422,12 +11428,17 @@
     function ownerOnlyPaint(chatId) {
       const chat = chats[chatId]; if (!chat) return;
       const locked = !canChangeAgent(chat.agent);
+      const linkedRec = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(x => x && x.name === chat.agent);
+      const linked = !!linkedRec && linkedRec.virtual === 'linked';   // lives on another install: nothing here changes it (model, effort, settings, files, records)
       const line = document.getElementById(`owner-only-line-${chatId}`);
-      if (line) { line.hidden = !locked; line.textContent = locked ? OWNER_ONLY_TEXT : ''; }
+      if (line) { line.hidden = !locked; line.textContent = locked ? OWNER_ONLY_TEXT : ''; if (linked) line.textContent = `This agent lives ${AgentDot.onPeer(linkedRec)}. Change it there.`; }
       const m = document.getElementById(`model-pick-${chatId}`);
+      if (m && linked) m.hidden = true;
+      const nameText = linked ? document.querySelector(`#panel-${chatId} .agent-name-text`) : null;
+      if (nameText) nameText.textContent = `${chat.display || capName(chat.agent)}, ${AgentDot.onPeer(linkedRec)}`;   // '<display>, on <peer>'
       if (m) { m.disabled = locked; m.title = locked ? MODEL_OWNER_ONLY_TEXT : (chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."); }
       const e = document.getElementById(`effort-pick-${chatId}`);
-      if (e && locked) { e.disabled = true; e.title = OWNER_ONLY_TEXT; }
+      if (e && locked) { e.disabled = true; e.title = OWNER_ONLY_TEXT; if (linked) e.hidden = true; }
     }
     function ownerOnlyPaintAll() { try { for (const id of Object.keys(chats)) ownerOnlyPaint(id); } catch { /* chats are not up yet: each paints when it is made */ } }
     function noteAutoModel(chatId, modelShort) {
@@ -12755,7 +12766,7 @@
     // is the whole truth: a key it lacks is cleared (an agent no longer consulted loses its consultedBy).
     function statusPatchOf(s, keepMissing) {
       const patch = { busy: !!s.busy, busySince: s.busySince || null, activity: s.activity || null, pendingQuestion: !!s.pendingQuestion };
-      for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams']) if (k in s) patch[k] = s[k]; else if (!keepMissing) patch[k] = null;
+      for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams', 'offline', 'linked']) if (k in s) patch[k] = s[k]; else if (!keepMissing) patch[k] = null;
       if ('background' in s) patch.background = Math.max(0, Math.floor(Number(s.background)) || 0); else if (!keepMissing) patch.background = 0;   // work in the background; the full feed sends it only when above 0
       return patch;
     }
@@ -13169,11 +13180,16 @@
       const elapsed = elapsedLabel(since, false);
       const elapsedShort = elapsedLabel(since, true);
       let dotCls = '', tip = '', text = '', line = '', lineTitle = '';
-      if (question) { dotCls = 'live-question'; tip = offer && !(s && s.pendingQuestion) ? 'Waiting for your answer' : `Waiting for your answer${activity ? ` · ${activity}` : ''}${elapsed ? ` · ${elapsed}` : ''}`; text = '?'; }
+      const rec = typeof AGENTS !== 'undefined' ? AGENTS.find(a => a && a.name === name) : null;
+      const offlineWords = typeof AgentDot !== 'undefined' && rec ? AgentDot.offlineWords(rec, s) : '';
+      const offline = !!offlineWords;   // a linked agent whose install is away: grey dot and its own line, never Cancel
+      if (offline) { dotCls = 'live-idle live-offline'; tip = offlineWords; line = offlineWords; lineTitle = offlineWords; }
+      else if (question) { dotCls = 'live-question'; tip = offer && !(s && s.pendingQuestion) ? 'Waiting for your answer' : `Waiting for your answer${activity ? ` · ${activity}` : ''}${elapsed ? ` · ${elapsed}` : ''}`; text = '?'; }
       else if (busy) { dotCls = 'live-busy'; tip = `${activity}${elapsed ? ` · ${elapsed}` : ''}`; }
       else if (statusKnown) { dotCls = 'live-idle'; tip = 'Idle'; }
       const named = !question && !(s && s.worker);
-      if (question) line = `❓ ${agentStateWords('question')}${elapsedShort ? ` · ${elapsedShort}` : ''}`;
+      if (offline) { /* line and dot are set above */ }
+      else if (question) line = `❓ ${agentStateWords('question')}${elapsedShort ? ` · ${elapsedShort}` : ''}`;
       else if (busy && named) {
         const d = agentDoingNow(name);
         // Simple: only whom it waits on (the busy card's '^waiting on' words), never the step (chatViewStep can name a tool and its input)
@@ -13184,8 +13200,8 @@
         lineTitle = `${d.words}${elapsed ? ` · ${elapsed}` : ''}${det}`;
         tip = lineTitle;
       } else if (busy) line = `⏳ ${agentStateWords('busy', { words: activity })}${elapsedShort ? ` · ${elapsedShort}` : ''}`;
-      const needsOrigin = named && busy && !!(s && s.busy) && !busyRun[name] && !mine;
-      return { busy, question, offer, dotCls, tip, text, line, lineTitle, activity, needsOrigin };
+      const needsOrigin = !offline && named && busy && !!(s && s.busy) && !busyRun[name] && !mine;
+      return { busy, question, offer, offline, dotCls, tip, text, line, lineTitle, activity, needsOrigin };
     }
     function paintAgentStatus(name) {
       if (typeof qsStatusChanged === 'function') qsStatusChanged();   // an open quick switcher repaints its rows (before the early return: the sidebar row may not exist)
@@ -13198,6 +13214,7 @@
       dot.textContent = st.text;
       dot.title = st.tip;
       btn.classList.toggle('is-busy', busy || question);
+      btn.classList.toggle('is-offline', !!st.offline);
       bgPaintRow(name, dot, btn, busy, question);   // the hollow ring and the blue line, only when neither replying nor asking
       if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon();   // Simple: the "More agents" dot follows
       // A turn started elsewhere (phone, scheduler, another window) can be stopped from here too:
@@ -13206,13 +13223,13 @@
         const solo = findSoloChat(name);
         if (solo && !solo.controller) {
           const cancelBtn = document.getElementById(`cancel-${solo.chatId || solo.id}`);
-          if (cancelBtn) { cancelBtn.style.display = (busy || question) ? '' : 'none'; cancelBtn.title = (busy || question) ? `Stop ${name}'s current turn (${activity})` : ''; }
+          if (cancelBtn) { const stoppable = (busy || question) && !st.offline; cancelBtn.style.display = stoppable ? '' : 'none'; cancelBtn.title = stoppable ? `Stop ${name}'s current turn (${activity})` : ''; }
           showNotifyBtn(solo.chatId || solo.id, busy || question);
           if (st.offer && !busy) { if (cancelBtn) { cancelBtn.style.display = 'none'; cancelBtn.title = ''; } showNotifyBtn(solo.chatId || solo.id, false); }   // the Set up teams offer is not a turn: nothing to stop
         }
       } catch {}
       let line = btn.querySelector('.agent-busy-line');
-      if (busy || question) {
+      if (busy || question || st.offline) {
         if (!line) { line = document.createElement('span'); line.className = 'agent-busy-line'; btn.querySelector('.agent-info')?.appendChild(line); }
         line.classList.toggle('question', question);
         // A named agent (not a temporary worker) says what it does NOW: the turn, how long, what it waits on or its step.

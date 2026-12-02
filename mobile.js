@@ -7,6 +7,7 @@ const GROUPS = [
   { key: 'specialist', title: 'Specialist' },
   { key: 'worker', title: 'Worker' },
   { key: 'experimental', title: 'Experimental' },
+  { key: 'linked', title: 'Linked' },   // agents another install shares with this one (record.virtual === 'linked')
 ];
 
 let agents = [];
@@ -81,6 +82,8 @@ function isAdmin() { return !hubMe || hubMe.isAdmin !== false; }
 const OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change it.";
 const MODEL_OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change its model.";
 function canChangeAgent(agent) {
+  const rec0 = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
+  if (rec0 && rec0.virtual === 'linked') return false;   // an agent shared by another install: it is changed there, by nobody here
   if (!hubMe || hubMe.accounts === false || hubMe.isAdmin === true) return true;
   const rec = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
   if (!rec) return true;
@@ -1282,12 +1285,14 @@ function refusalsPaint() {
     }
   } catch { /* cosmetic */ }
 }
-function modelText(a) { return a && a.autoModel ? 'Auto' : shortModel(a?.model); }
+function modelText(a) { return AgentDot.isLinked(a) ? AgentDot.onPeer(a) : a && a.autoModel ? 'Auto' : shortModel(a?.model); }
+// The chat header's name line: a linked agent reads '<display>, on <peer>'.
+function chatNameText(a, name) { return AgentDot.isLinked(a) ? `${a.display || name}, ${AgentDot.onPeer(a)}` : (a?.display || name); }
 async function fillModelPick() {
   const sel = $('chat-model-pick'); const wrap = sel && sel.parentElement;
   if (!sel) return;
   const a = agentByName(current);
-  const nameEl = $('chat-model'); if (nameEl) { if (a && !canChangeAgent(a)) nameEl.title = MODEL_OWNER_ONLY_TEXT; else nameEl.removeAttribute('title'); }
+  const nameEl = $('chat-model'); if (nameEl) { if (a && AgentDot.isLinked(a)) nameEl.title = 'Lives ' + AgentDot.onPeer(a) + '. Change it there.'; else if (a && !canChangeAgent(a)) nameEl.title = MODEL_OWNER_ONLY_TEXT; else nameEl.removeAttribute('title'); }
   if (!a || !isAdmin() || !canChangeAgent(a)) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }   // the model picker: an admin, or the agent's owner (canChangeAgent)
   try {
     const models = await mpModelList();
@@ -2175,7 +2180,7 @@ function applySnapshot(map, repaint = true, opts = {}) {
   for (const [name, s] of Object.entries(map)) {
     const patch = { busy: !!s.busy, busySince: s.busySince || null, activity: s.activity || null, pendingQuestion: !!s.pendingQuestion };
     if (!namedOnly || 'background' in s) patch.background = Number(s.background) > 0 ? Math.floor(Number(s.background)) : 0;   // work it runs in the background (the hub leaves the key out at 0)
-    for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams']) {   // buildingTeamFor / reviewingTeamFor: the lead's Build Team / Optimize team turn names the main agent it builds for; offerPending / settingUpTeams: the Set up teams offer and turn on the lead
+    for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams', 'offline', 'linked']) {   // buildingTeamFor / reviewingTeamFor: the lead's Build Team / Optimize team turn names the main agent it builds for; offerPending / settingUpTeams: the Set up teams offer and turn on the lead
       if (namedOnly && !(k in s)) continue;
       patch[k] = k === 'worker' ? busyIsWorker(name, s) : (s[k] || null);
     }
@@ -2275,7 +2280,7 @@ async function onAgentUpdated(ev) {
   await loadAgents();
   if (screen === 'agents') renderAgents();
   const idle = () => !isBusy(current) && !streams.has(current) && !reattaches.has(current);
-  const apply = () => { const a = agentByName(current); if (!a) return; $('chat-icon').textContent = a.icon || '🤖'; $('chat-name').textContent = a.display || current; paintChatStatus(); fillModelPick(); fillEffortPick(); paintPlan(); };
+  const apply = () => { const a = agentByName(current); if (!a) return; $('chat-icon').textContent = a.icon || '🤖'; $('chat-name').textContent = chatNameText(a, current); paintChatStatus(); fillModelPick(); fillEffortPick(); paintPlan(); };
   if (current !== ev.agent) return;
   if (idle()) { apply(); return; }
   if (_agentUpdateTimer) clearInterval(_agentUpdateTimer);
@@ -2343,7 +2348,7 @@ function paintChatStatus() {
   // this device is streaming. The send button is then Interject rather than Stop.
   const stopBtn = $('chat-stop-btn');
   if (stopBtn) {
-    stopBtn.hidden = !working && !own;
+    stopBtn.hidden = (!working && !own) || !!(live[current] && live[current].offline);   // a linked agent that is offline never shows Stop
     const wait = stopping.has(current);
     stopBtn.disabled = wait;
     const lbl = stopBtn.querySelector('.stop-label');
@@ -3183,7 +3188,8 @@ function agentRowHtml(a, opts) {
   const s = live[a.name];
   const question = !done && !!(s && (s.pendingQuestion || (s.offerPending && isAdmin())));   // the Set up teams offer waiting in the lead's chat: the same "waiting for your answer" marker
   const working = !done && (isBusy(a.name) || viaWorkers);
-  const dotCls = question ? ' question' : working ? ' busy' : statusKnown ? ' idle' : '';
+  const offlineWords = !done ? AgentDot.offlineWords(a, s) : '';   // a linked agent whose install is away
+  const dotCls = offlineWords ? ' idle offline' : question ? ' question' : working ? ' busy' : statusKnown ? ' idle' : '';
   const bgState = done || viaWorkers ? 'free' : bgStateOf(a.name, working, question);
   const bgN = bgState === 'background' ? bgCountOf(a.name) : 0;
   const bgLabel = bgN ? AgentDot.dotLabel(bgState, { background: bgN, name: a.name }) : '';
@@ -3208,13 +3214,17 @@ function agentRowHtml(a, opts) {
       ? '<div class="agent-model agent-build-sub agent-solo-sub">Solo</div>'   // every solo agent starts its second line with 'Solo': a recorded works-alone one reads just 'Solo' (no link, the lead decided)
     : opts && typeof opts.sub === 'string'
       ? `<div class="agent-model" title="${esc(opts.sub)}">${esc(opts.sub)}</div>`
+    : offlineWords
+      ? `<div class="agent-model agent-offline" title="${esc(offlineWords)}">${esc(offlineWords)}</div>`
     : viaWorkers
       ? '<div class="agent-model working">⏳ working</div>'
       : working
         ? `<div class="agent-model working${question ? ' question' : ''}">${esc(busyText(a.name))}</div>`
         : bgN
           ? `<div class="agent-bg-line" role="button" title="${esc(bgLabel)}">${esc(AgentDot.bgLine(bgN))}</div>`
-          : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}</div>`) + jobHtml;
+          : AgentDot.isLinked(a)
+            ? `<div class="agent-model" title="${esc(AgentDot.linkedTip(a.blurb, a))}">${esc(AgentDot.onPeer(a))}${a.blurb ? ' · ' + esc(a.blurb) : ''}</div>`   // the 'on <peer>' marker stands where the model would be
+            : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}</div>`) + jobHtml;
   // a member that is replying says what it does after its name, on the same line
   const tmLive = tm && !tmMain && working && !viaWorkers ? `<span class="tm-live">· ${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</span>` : '';
   const nameHtml = tm
@@ -10137,6 +10147,7 @@ async function openChat(name) {
   $('chat-icon').textContent = a?.icon || '🤖';
   $('chat-name').textContent = a?.display || name;
   if (typeof refusalsPaint === 'function') refusalsPaint();   // the header's red "!" for the chat just opened (the list load painted the previous one)
+  if (AgentDot.isLinked(a)) $('chat-name').textContent = chatNameText(a, name);   // a linked agent: '<display>, on <peer>'
   $('chat-model').textContent = modelText(a);
   fillModelPick(); fillEffortPick();
   paintCtx(); refreshCtx(name); paintPlan();

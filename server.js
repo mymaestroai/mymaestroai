@@ -554,6 +554,19 @@ async function agentChangeRefused(req, name) {
   let rec = null; try { rec = (await getAgents()).find((a) => a && a.name === n) || null; } catch {}
   return !access.mayChangeAgent(user, rec);
 }
+/** The agent a non-GET path would change when it is one of the agent-changing routes (settings, files, Records, memory, model, display,
+ *  icon, compression, delete), else null. The caller refuses it when that agent is a linked one. */
+function linkedChangeTarget(pathname) {
+  const m = /^\/api\/agents\/([^/]+)(?:\/(?:files|model|display|icon|records|compaction)(?:\/|$))?$/.exec(pathname)
+    || /^\/api\/agents\/([^/]+)\/(?:files|model|display|icon|records|compaction)(?:\/|$)/.exec(pathname)
+    || /^\/api\/memory\/([^/]+)\/(?!stats$)/.exec(pathname);
+  if (!m || ['create', 'clone', 'rename', 'reload', 'status'].includes(m[1])) return null;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+/** The 409 words when this name is a linked agent, else ''. */
+function linkedChangeRefusal(name) {
+  try { const A = require('./lib/agents'); return A.isLinkedAgent(name) ? A.linkedRefusal(name) : ''; } catch { return ''; }
+}
 function ownerOnlyChange(res) { return jsonResponse(res, 403, { success: false, ok: false, error: access.OWNER_ONLY_CHANGE, detail: access.OWNER_ONLY_CHANGE, code: 'owner_only' }); }
 
 async function handleHttpRequest(req, res) {
@@ -660,6 +673,13 @@ async function handleHttpRequest(req, res) {
         if (!allowed) return jsonResponse(res, 403, { error: 'no_access_to_agent' });
       }
     }
+  }
+
+  // An agent that lives on another install (lib/net/linked-agents) is never changed here: its files, Records, memory, name, model, icon,
+  // settings and compression are the other install's. Reading its chat and history stays allowed. One check for every such route.
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const lm = linkedChangeTarget(pathname);
+    if (lm && linkedChangeRefusal(lm)) return jsonResponse(res, 409, { error: linkedChangeRefusal(lm) });
   }
 
   try {
@@ -1771,6 +1791,7 @@ async function handleHttpRequest(req, res) {
 
     if (pathname === '/api/agents/create' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
+      if (linkedChangeRefusal(body.name)) return jsonResponse(res, 409, { error: linkedChangeRefusal(body.name) });
       const result = await createAgent(body.name, body.model, body.personality, body.skills, body.category, body.owner || null);
       const { identity: _identity, ...shown } = result;   // the box id stays on the server (lib/team-plan uses it)
       return jsonResponse(res, result.success ? 200 : 400, shown);
@@ -1778,14 +1799,17 @@ async function handleHttpRequest(req, res) {
 
     if (pathname === '/api/agents/clone' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
+      for (const n of [body.source, body.name]) if (linkedChangeRefusal(n)) return jsonResponse(res, 409, { error: linkedChangeRefusal(n) });
       const result = await cloneAgent(body.source, body.name);
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
     if (pathname === '/api/agents/rename' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
+      for (const n of [body.oldName, body.newName]) if (linkedChangeRefusal(n)) return jsonResponse(res, 409, { error: linkedChangeRefusal(n) });
       const result = await renameAgent(body.oldName, body.newName);
       if (result.success) {
+        try { const la = require('./lib/net/linked-agents'); if (la.mayAsk(String(body.oldName))) { la.setMayAsk(String(body.oldName), false); la.setMayAsk(String(body.newName), true); } } catch { /* best effort */ }
         // The agent card (open on the old name) listens for this and closes; the pages reload their lists. The event names only the OLD
         // name (renamed:true, never the new one: a listener that could see the old agent must not learn the new name from it). The person
         // who renamed reopens the card on the new name from the response of their own request.
@@ -2080,6 +2104,7 @@ async function handleHttpRequest(req, res) {
       const name = pathname.split('/')[3];
       if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const result = await deleteAgent(name);
+      if (result.success) { try { require('./lib/net/linked-agents').setMayAsk(name, false); } catch { /* best effort */ } }
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
@@ -3209,6 +3234,7 @@ async function handleHttpRequest(req, res) {
       // A refusal (a reply that answered held messages is still being recorded) comes back with its own status and words.
       try { clearConversation(name); }
       catch (e) { if (e && e.code === 'new_session_busy') return jsonResponse(res, e.status || 409, { error: e.message, code: e.code, retry: true }); throw e; }
+      try { const la = require('./lib/net/linked-agents'); if (la.isLinked(name)) la.clearContexts(name); } catch { /* best effort */ }   // the next message starts a new conversation on the other install
       return jsonResponse(res, 200, { success: true });
     }
 
@@ -3666,6 +3692,48 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/update-check' && req.method === 'GET') {
       try { return jsonResponse(res, 200, await require('./lib/update-check').getUpdateCheck().status(req.hubUser)); }
       catch (e) { return jsonResponse(res, 500, { error: e.message }); }
+    }
+
+    // ── Linked agents: who may use one (admin only) and which of this install's agents may ask linked agents (lib/net/linked-agents) ──
+    {
+      const lp = /^\/api\/net\/linked-agents\/([^/]+)\/people$/.exec(pathname);
+      if (lp && (req.method === 'GET' || req.method === 'POST')) {
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+        let alias; try { alias = decodeURIComponent(lp[1]); } catch { alias = lp[1]; }
+        const la = require('./lib/net/linked-agents');
+        if (!la.isLinked(alias)) return jsonResponse(res, 404, { error: 'No linked agent with that name.' });
+        if (req.method === 'GET') return jsonResponse(res, 200, { sharedWith: la.sharedWith(alias) });
+        let b; try { b = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'bad_json' }); }
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        if (!Array.isArray(b.sharedWith) || b.sharedWith.length > 500 || b.sharedWith.some((x) => typeof x !== 'string' || !x || x.length > 100)) return jsonResponse(res, 400, { error: 'sharedWith must be a list of account ids.' });
+        const ids = [...new Set(b.sharedWith)].filter((id) => { try { const u = hubAuth.getUser(id); return !!u && !hubAuth.isLinkUser(u); } catch { return false; } });
+        la.setSharedWith(alias, ids);
+        return jsonResponse(res, 200, { sharedWith: la.sharedWith(alias) });
+      }
+      if (pathname === '/api/net/linked-agents/may-ask' && req.method === 'GET') {
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        return jsonResponse(res, 200, { agents: require('./lib/net/linked-agents').mayAskList() });
+      }
+      const ma = /^\/api\/agents\/([^/]+)\/may-ask-linked$/.exec(pathname);
+      if (ma && req.method === 'POST') {
+        const la = require('./lib/net/linked-agents');
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        let name; try { name = decodeURIComponent(ma[1]); } catch { name = ma[1]; }
+        let b; try { b = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'bad_json' }); }
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        if (typeof b.allow !== 'boolean') return jsonResponse(res, 400, { error: 'allow must be true or false.' });
+        if (linkedChangeRefusal(name)) return jsonResponse(res, 409, { error: linkedChangeRefusal(name) });
+        let known = false; try { known = (await getAgents()).some((a) => a && a.name === name); } catch { /* unknown */ }
+        if (!known) return jsonResponse(res, 404, { error: 'No agent named "' + name + '".' });
+        if (b.allow) {   // turning it on widens what the agent may reach: the password (and code) again
+          const bad = accountStepUp(req.hubUser, b, req.socket && req.socket.remoteAddress);
+          if (bad) return jsonResponse(res, 403, { stepUp: true, error: bad });
+        }
+        la.setMayAsk(name, b.allow);   // its own file (lib/net/linked-agents), not a hub setting
+        const next = la.mayAskList();
+        return jsonResponse(res, 200, { ok: true, allow: b.allow, mayAskLinked: next });
+      }
     }
 
     // ── Sharing changes made by the lead (lib/net/share-tool): admin only (classifyRoute: an /api path not listed is admin-only), net on ──

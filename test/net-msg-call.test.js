@@ -1050,3 +1050,48 @@ test('claim before read or delete: an artifact naming a file that is not in the 
   await assert.rejects(h.call.modelsChat({ model: 'ollama/x', caller: 'agent', messages: bigMessages(10) }), { code: 'integrity' });
   assert.deepStrictEqual(read, [], 'never read without a claim');
 });
+
+let tidN = 0;
+const nextTid = () => String(++tidN).padStart(32, '0');
+
+test('caller labels: person:<id> is accepted as is; agent:<name> is checked as the agent unless allowProtected; a bare name is unchanged', async () => {
+  const agents = { alice: { name: 'alice' }, wallet: { name: 'wallet', wallet: true } };
+  const rulesStub = { notShareable: (a) => (a.wallet ? 'a wallet agent' : '') };
+  const { call, session } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING', { id: nextTid() }) }), GetTask: () => task('WORKING') },
+    { rules: rulesStub, getAgent: (n) => agents[n] || null });
+  const r1 = await call.send({ slug: 'bob', text: 'hi', caller: 'person:u-1_x' });   // no local agent named that: still goes
+  assert.match(r1.taskId, /^0+1$/);
+  assert.strictEqual(session.calls.at(-1).params.metadata.caller, 'person:u-1_x', 'the wire caller is the full label');
+  for (const bad of ['person:', 'person:a b', 'person:' + 'x'.repeat(65), 'person:é']) {
+    await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: bad }), { code: 'invalid_params' }, bad);
+  }
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'agent:wallet' }), { code: 'denied' });
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'agent:nobody' }), { code: 'denied' });
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'agent:' }), { code: 'invalid_params' });
+  const n = session.calls.length;
+  const r2 = await call.send({ slug: 'bob', text: 'hi', caller: 'agent:alice' });
+  assert.strictEqual(r2.state, 'working');
+  assert.strictEqual(session.calls.length, n + 1);
+  assert.strictEqual(session.calls.at(-1).params.metadata.caller, 'agent:alice');
+  await call.send({ slug: 'bob', text: 'hi', caller: 'agent:wallet', allowProtected: true });   // the owner allowed it (mayAsk)
+  assert.strictEqual(session.calls.at(-1).params.metadata.caller, 'agent:wallet');
+  // a bare name keeps today's behaviour: allowProtected does not lift it
+  await assert.rejects(call.send({ slug: 'bob', text: 'hi', caller: 'wallet', allowProtected: true }), { code: 'denied' });
+});
+
+test('parts: several texts go as message.parts; text keeps working; bad parts and an oversized body are refused locally', async () => {
+  const { call, session } = setup(tmp(), { SendMessage: () => ({ task: task('WORKING', { id: nextTid() }) }) });
+  await call.send({ slug: 'bob', parts: ['one', 'two', 'three'], caller: 'person:u1' });
+  assert.deepStrictEqual(session.calls.at(-1).params.message.parts, [{ text: 'one' }, { text: 'two' }, { text: 'three' }]);
+  await call.send({ slug: 'bob', text: 'plain', caller: 'person:u1' });
+  assert.deepStrictEqual(session.calls.at(-1).params.message.parts, [{ text: 'plain' }]);
+  const n = session.calls.length;
+  for (const parts of [[], ['ok', ''], ['x'.repeat(4097)], 'text', new Array(17).fill('a'), [1]]) {
+    await assert.rejects(call.send({ slug: 'bob', parts, caller: 'person:u1' }), { code: 'invalid_params' });
+  }
+  // 16 parts of 4096 bytes is 65536 bytes: over the far side's frame, refused before any frame or record
+  await assert.rejects(call.send({ slug: 'bob', parts: new Array(16).fill('a'.repeat(4096)), caller: 'person:u1' }), { code: 'too_large' });
+  // 5 x 4096 = 20480 plus the envelope fits
+  await call.send({ slug: 'bob', parts: new Array(5).fill('a'.repeat(4096)), caller: 'person:u1' });
+  assert.strictEqual(session.calls.length, n + 1, 'only the one that fits went out');
+});

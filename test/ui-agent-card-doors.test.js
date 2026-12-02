@@ -488,7 +488,9 @@ test('server: a rename publishes agent_updated with the old name and renamed:tru
       renameAgent: async () => ({ success }),
       jsonResponse: (res, status, body) => ({ status, body }),
       res: {}, JSON, String,
-      require: (m) => { assert.strictEqual(m, './lib/hub-events'); return { events: { publish: (t, p) => published.push([t, p]) } }; },
+      // The sliced route also calls linkedChangeRefusal (defined elsewhere in server.js, not in the slice): a stub that refuses nothing.
+      linkedChangeRefusal: () => '',
+      require: (m) => { if (m === './lib/net/linked-agents') return { mayAsk: () => false, setMayAsk() {} }; assert.strictEqual(m, './lib/hub-events'); return { events: { publish: (t, p) => published.push([t, p]) } }; },
     };
     const out = await vm.runInNewContext('(async () => {' + block + '})()', sandbox);
     return { out, published };
