@@ -118,7 +118,7 @@ test('an older page whose d.stop() answers nothing: today\'s behaviour, "Stopped
 test('the stop command stays identical in lib/ui-voice-call.js, app.js and mobile.js', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   const needle = 'let stopRes = null; try { stopRes = d.stop(); } catch { stopRes = Promise.reject(new Error(\'stop threw\')); }';   // the start of the wait-for-the-stop-answer block
-  const ends = 'Could not stop that reply.\', \'stop\'); return;';
+  const ends = 'Could not stop that reply.\', \'stop\'); settle(); return;';
   const grab = (src, indent) => {
     const a = src.indexOf(needle);
     assert.ok(a > 0, 'the stop-answer block is present in ' + src.slice(0, 40));
