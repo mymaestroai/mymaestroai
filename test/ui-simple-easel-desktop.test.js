@@ -176,7 +176,7 @@ test('Stop: the person\'s own turn stops at once; a hub turn asks first (title, 
   const busyRun = {};
   const turnIds = [];   // the turn id cancelRequest was given with each stop
   // a confirmed stop bound to a turn goes through stopAgentTurn (then this page's cancelLocal); the rest through cancelRequest
-  const ctx = vm.createContext({ chats, busyRun, chatViewTaskTitle: V.chatViewTaskTitle, cancelRequest: (id, turnId) => { stopped.push(id); turnIds.push(turnId); },
+  const ctx = vm.createContext({ chats, busyRun, stopFetched: {}, chatViewTaskTitle: V.chatViewTaskTitle, cancelRequest: (id, turnId) => { stopped.push(id); turnIds.push(turnId); },
     agentStatus: {}, hubToast() {}, stopAgentTurn: (agent, target) => { stopped.push('c1'); turnIds.push(target.turnId); return Promise.resolve({ stopped: true, turnId: target.turnId }); }, cancelLocal() {},
     simpleStopAsk: async (w) => { asked.push(w); return answer; } });
   const press = vm.runInContext(extract('stopTargetFor') + extract('stopAnswerOwnsRun') + extract('simpleStopTurn') + extract('simpleStopPress') + '; simpleStopPress', ctx);
@@ -185,7 +185,7 @@ test('Stop: the person\'s own turn stops at once; a hub turn asks first (title, 
   busyRun.helper = { own: false, origin: HAND, turnId: 'tn-1' };
   await press('c1');
   assert.deepEqual(stopped, ['c1']); assert.deepEqual(asked, []);
-  assert.deepEqual(turnIds, [undefined], 'the person\'s own turn stops at once, with no turn id');
+  assert.deepEqual(turnIds, [undefined], 'the person\'s own turn goes through cancelRequest (which names the turn itself and waits for the hub)');
   // own turn without a stream of this page (own flag)
   delete chats.c1.controller; busyRun.helper = { own: true, origin: { kind: 'user' }, turnId: 'tn-2' };
   await press('c1');
@@ -211,7 +211,7 @@ test('Stop: the person\'s own turn stops at once; a hub turn asks first (title, 
   assert.equal(asked.length, 6); assert.equal(stopped.length, 7);
   // the endpoint cancelRequest uses
   assert.match(extract('stopAgentTurn'), /fetch\('\/api\/chat\/stop', \{[^}]*method: 'POST'/s);
-  assert.match(extract('cancelRequest'), /stopAgentTurn\(chat\.agent\);/);
+  assert.match(extract('cancelRequest'), /await stopAgentTurn\(agent, target\);/);
 });
 
 test('the Stop is a button at the end of the working line (busy card and Working… box) and the top one steps aside', () => {

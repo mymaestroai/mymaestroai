@@ -234,7 +234,7 @@
     }
     // A hub turn (hand-off, consultation, schedule, job notice: the page is not streaming it and it is not the person's own) is
     // stopped only after the question; the person's own turn (this page's stream, or busyRun own) stops at once. Anything not positively
-    // theirs asks, an unknown turn too. Both are cancelRequest: POST /api/chat/stop { agent }. The question's title is chatViewTaskTitle,
+    // theirs asks, an unknown turn too. Both are cancelRequest: POST /api/chat/stop { agent, turnId }. The question's title is chatViewTaskTitle,
     // the title the working line shows (the same rule as the phone's).
     function simpleStopTurn(chat) {
       if (!chat || !chat.agent || chat.controller) return null;
@@ -247,12 +247,12 @@
       const chat = chats[chatId];
       if (!chat) return;
       const asked = simpleStopTurn(chat);
-      if (!asked) { cancelRequest(chatId); return; }   // the person's own turn: stops at once
+      if (!asked) { await cancelRequest(chatId); return; }   // the person's own turn: stops at once (the stream is cut when the hub answers stopped:true)
       const agent = chat.agent;
       const target = stopTargetFor(agent);   // the turn the question is about, captured now: however long the question stays open, this is the turn it can stop
       const yes = await simpleStopAsk(asked.title ? `Stop “${asked.title}”?` : 'Stop this task?');
       if (!yes || !chats[chatId]) return;   // Keep working, Escape, or the chat closed meanwhile
-      const ans = await stopAgentTurn(agent, target);   // minAgeMs is computed inside, as the request is sent
+      const ans = await stopAgentTurn(agent, target);
       if (!chats[chatId]) return;
       if (ans.stopped !== true) { hubToast(ans.message || 'Could not stop that task.'); return; }   // the busy state stays as it is
       if (stopAnswerOwnsRun(agent, ans)) cancelLocal(chatId);   // a later turn's state is never cleared by this answer
@@ -12293,8 +12293,7 @@
     }
 
     // ── The busy card: ONE line at the bottom of the main view while the agent works on a hub-started turn ──
-    const busyRun = {};   // agent -> { turnId, origin, since, own, seenMono }: the agent's running turn as turn_start announced it (seenMono: this page's own clock when it first saw it)
-    function monoNow() { return typeof performance !== 'undefined' && performance && typeof performance.now === 'function' ? performance.now() : Date.now(); }
+    const busyRun = {};   // agent -> { turnId, origin, since, own }: the agent's running turn as turn_start announced it
     let busyCardTimer = null;
     // agent -> its running tool calls (chatViewSteps*, from turn_activity, every agent): parallel calls and overlapping turns each keep a step.
     const agentSteps = {};
@@ -12359,7 +12358,7 @@
           if (!t || !now || !now.busy || now.busySince !== since0) return;   // the turn ended or a new one began while asking
           if (Array.isArray(t.activity) && chatViewStepsSnapshot(agentSteps[agent] ||= chatViewStepsNew(), t.turnId, t.activity)) turnStepRepaint(agent);
           if (!t.origin || typeof t.origin !== 'object' || busyRun[agent]) return;
-          busyRun[agent] = { turnId: t.turnId, seenMono: (typeof performance !== 'undefined' ? performance.now() : Date.now()), origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin)) };   // a turn answering the person's held messages counts as theirs
+          busyRun[agent] = { turnId: t.turnId, origin: t.origin, since: Date.parse(t.startedAt) || Date.now(), own: !chatViewIsHubOrigin(t.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin)) };   // a turn answering the person's held messages counts as theirs
           if (t.origin.kind === 'user' && t.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(t.origin))) { busyRun[agent].own = false; busyRun[agent].prog = true; }   // Simple: a program's origin-less turn is folded like a hub turn (the busy card, no live bubble)
           const solo = findSoloChat(agent);
           if (solo) busyCardRefresh(solo);
@@ -12686,7 +12685,6 @@
       const next = { ...cur, ...patch };
       if (!next.busy) { next.busySince = null; next.activity = null; next.pendingQuestion = false; next.consultedBy = null; next.hubTurn = null; next.buildingTeamFor = null; next.reviewingTeamFor = null; next.settingUpTeams = false; }   // offerPending is not a turn: it stays while the lead is idle
       else if (!next.busySince) next.busySince = cur.busySince || new Date().toISOString();
-      if (!next.busy) delete next.seenMono; else if (!(cur.busy && Number.isFinite(cur.seenMono))) next.seenMono = (typeof performance !== 'undefined' ? performance.now() : Date.now());   // this page's own clock when it first saw the agent busy (the fallback age of a turn whose turn_start was never seen)
       agentStatus[name] = next;
       if ((cur.reviewingTeamFor || null) !== (next.reviewingTeamFor || null) && typeof teamsRepaintSoon === 'function') teamsRepaintSoon();   // the menu's "Reviewing…" is read when it opens; rows repaint
       if ((cur.buildingTeamFor || null) !== (next.buildingTeamFor || null)) paintBuildControls();   // "Building…" on that main agent's Build team controls
@@ -14095,9 +14093,7 @@
       // shows it; a by: 'person' turn from another device keeps its bubble. Not the restart delivery (answersPerson).
       const progTurn = !!ev.origin && ev.origin.kind === 'user' && ev.by === 'program' && typeof simpleOn === 'function' && simpleOn() && !(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin));
       // own: the person's own reply (no busy card, streams live); a turn answering the person's held messages counts as theirs; a program turn (prog) is not, the busy card shows it in plain words
-      const prevRun = ev && ev.agent ? busyRun[ev.agent] : null;   // a replayed turn_start (after a reconnect) keeps the clock reading of the first sight
       if (ev && ev.agent) busyRun[ev.agent] = { turnId: ev.turnId, origin: ev.origin, since: Date.parse(ev.startedAt) || Date.now(), own: !progTurn && (!chatViewIsHubOrigin(ev.origin) || (typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson(ev.origin))), ...(progTurn ? { prog: true } : {}) };
-      if (ev && ev.agent) busyRun[ev.agent].seenMono = prevRun && prevRun.turnId === ev.turnId && Number.isFinite(prevRun.seenMono) ? prevRun.seenMono : (typeof performance !== 'undefined' ? performance.now() : Date.now());
       if (ev.turnId && hubTurns[ev.turnId]) return;   // replayed after a reconnect (?since=): the turn is already followed
       setAgentLive(ev.agent, { busy: true, busySince: ev.startedAt || null, activity: ev.activity || hubOriginLabel(ev.origin),
         ...(ev.buildingTeamFor || (ev.origin && ev.origin.kind === 'build_team' && ev.origin.for) ? { buildingTeamFor: ev.buildingTeamFor || ev.origin.for } : {}),
@@ -15500,29 +15496,45 @@
     // Ask the hub to stop the agent's running turn.  Closing the stream alone no longer stops it
     // (the server keeps working through disconnects), so Stop/Pause tell the server explicitly.
     // Older hubs answer 404 here; that is ignored.
-    // Every Stop names the turn the page saw: { turnId (from turn_start), seen (this page's clock when it first saw it) } captured by
-    // stopTargetFor when the press happens (or when a question opens), and sent with minAgeMs = the turn's age on this page's clock at
-    // the moment the request is SENT. The hub stops only that turn; the answer is read from its body: { stopped: true, turnId } or not.
+    // Every Stop of this page names the EXACT turn: the id turn_start gave (busyRun), or one read from the hub's status (stopFetched) when
+    // this page never saw the turn start. A page with no id sends NO stop: it asks the hub which turn runs, remembers that id, and says
+    // 'Press Stop again to stop this reply.' so the next press carries it. The hub stops only that turn; the answer is read from its
+    // body: { stopped: true, turnId } or not. (No time guess stands in for an id.)
+    const stopFetched = {};   // agent -> the running turn's id as /api/agents/status said it (used only when busyRun has none)
     function stopTargetFor(agentName) {
       const run = agentName ? busyRun[agentName] : null;
-      const seen = run && Number.isFinite(run.seenMono) ? run.seenMono : (agentName && agentStatus[agentName] && agentStatus[agentName].busy && Number.isFinite(agentStatus[agentName].seenMono) ? agentStatus[agentName].seenMono : null);
-      return { agent: agentName, turnId: run && typeof run.turnId === 'string' && run.turnId ? run.turnId : null, seen };
+      const id = run && typeof run.turnId === 'string' && run.turnId ? run.turnId : (agentName && typeof stopFetched[agentName] === 'string' && stopFetched[agentName] ? stopFetched[agentName] : null);
+      return { agent: agentName, turnId: id };
     }
-    function stopRequestBody(target, now) {
-      return { agent: target.agent, ...(target.turnId ? { turnId: target.turnId } : {}), ...(Number.isFinite(target.seen) ? { minAgeMs: Math.max(0, Math.round(now - target.seen)) } : {}) };
+    // The turn running now for the agent, from the hub's status answer: its id, '' when nothing runs, null when it could not be read.
+    async function runningTurnIdOf(agentName) {
+      try {
+        const r = await fetch('/api/agents/status', { credentials: 'include', signal: AbortSignal.timeout(8000) });
+        if (!r || !r.ok) return null;
+        const d = await r.json();
+        const e = d && d.agents && d.agents[agentName];
+        if (!e || !e.busy) return '';
+        return typeof e.turnId === 'string' ? e.turnId : null;
+      } catch { return null; }
     }
     // Resolves (never rejects) { stopped: true, turnId } only for a 200 answer whose parsed body says stopped === true; anything else (a cut-off or
-    // unparsable body, a non-200, stopped:false) is { stopped: false, message?, failed? }.
+    // unparsable body, a non-200, stopped:false, no turn id known yet: needTurn) is { stopped: false, message?, failed? }.
     async function stopAgentTurn(agentName, target) {
       try { voiceStopPlayback(); } catch {}   // Stop in the chat also stops anything being read aloud
       const tg = target || stopTargetFor(agentName);
+      if (!tg.turnId) {
+        const id = await runningTurnIdOf(agentName);
+        if (id) { stopFetched[agentName] = id; return { stopped: false, needTurn: true, message: 'Press Stop again to stop this reply.' }; }
+        return { stopped: false, needTurn: true, message: id === '' ? 'That reply had already finished.' : 'Could not stop that reply. Try again.' };
+      }
       try {
         const r = await fetch('/api/chat/stop', {
           method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(stopRequestBody(tg, monoNow()))
+          body: JSON.stringify({ agent: tg.agent, turnId: tg.turnId })
         });
         let d = null;
         try { d = r && r.ok ? await r.json() : null; } catch { d = null; }
+        if (stopFetched[agentName] === tg.turnId) delete stopFetched[agentName];   // spent either way: the next press reads a fresh one
         if (d && d.stopped === true) return { stopped: true, turnId: typeof d.turnId === 'string' ? d.turnId : null };
         return { stopped: false, ...(d && typeof d.message === 'string' && d.message ? { message: d.message } : { failed: true }) };
       } catch { return { stopped: false, failed: true }; }
@@ -15533,10 +15545,26 @@
       return !!(ans && ans.stopped === true && ans.turnId && run && run.turnId === ans.turnId);
     }
 
-    function cancelRequest(chatId) {
+    // The person's own reply: the stream stays attached ('Stopping…') until the hub says stopped:true for the very turn this stream
+    // belongs to; any other answer leaves the stream and the working state as they were and says why in a plain line.
+    async function cancelRequest(chatId) {
       const chat = chats[chatId];
-      stopAgentTurn(chat.agent);
-      cancelLocal(chatId);
+      if (!chat) return;
+      if (chat.stopPending) return;   // an earlier press is still waiting for its answer
+      const agent = chat.agent, ctl = chat.controller, ra = chat.reattach;
+      const target = stopTargetFor(agent);
+      chat.stopPending = true;
+      const textEl = document.getElementById(`status-text-${chatId}`);
+      const before = textEl ? textEl.textContent : '';
+      if (textEl) textEl.textContent = 'Stopping…';
+      const ans = await stopAgentTurn(agent, target);
+      const now = chats[chatId];
+      if (!now) return;
+      now.stopPending = false;
+      if (ans.stopped === true && target.turnId && ans.turnId === target.turnId && now.controller === ctl && now.reattach === ra) { cancelLocal(chatId); return; }
+      const el2 = document.getElementById(`status-text-${chatId}`);
+      if (el2 && el2.textContent === 'Stopping…') el2.textContent = now.status === 'thinking' ? (before && before !== 'Stopping…' ? before : 'Processing...') : (now.status === 'paused' ? 'Paused' : 'Idle');
+      hubToast(ans.message || 'Could not stop that reply. Try again.');
     }
     // This page's own end of a Stop: its stream aborted, the working state drawn idle.
     function cancelLocal(chatId) {

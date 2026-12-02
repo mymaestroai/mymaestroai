@@ -1,10 +1,12 @@
 'use strict';
-// A Stop pressed for one reply never ends a later one. Every Stop request (computer, phone, Simple on both) names the turn the page saw
-// (turnId from turn_start) and a fallback age, minAgeMs = how long that turn had run on the page's own clock when the request was SENT.
-// The hub (stopAgentTurn behind POST /api/chat/stop) stops only that exact turn; a turn that already ended or a different one answers
-// { ok: true, stopped: false, reason, message } and stops nothing; without an id the running turn stops only when its age on the hub when
-// the request ARRIVES is at least minAgeMs. A page reads success from the BODY (stopped === true), and clears its busy state only for
-// the turn it still shows as running. Page functions are cut out of app.js / mobile.js and run with stubs.
+// A Stop pressed for one reply never ends a later one. Every browser Stop (computer, phone, Simple on both) names the EXACT turn the page
+// was given (turnId from turn_start, or read from /api/agents/status when the page never saw the start); a page with no turn id sends NO
+// stop: it fetches the current turn and says 'Press Stop again to stop this reply.' There is no time-based fallback. The hub
+// (stopAgentTurn behind POST /api/chat/stop) stops only that exact turn; a turn that already ended or a different one answers
+// { ok: true, stopped: false, reason, message }; agent-only Stop (internal callers, old cached pages) is unchanged. A page reads success
+// from the BODY (stopped === true), clears its busy state only for the turn it still shows as running, and the person's OWN streaming
+// reply stays attached ('Stopping…') until the hub acknowledges stopped:true for that very turn. Page functions are cut out of app.js /
+// mobile.js and run with stubs.
 const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -76,167 +78,288 @@ test('hub: a Stop with a turn id stops that exact turn only and answers { ok, st
   assert.deepStrictEqual(sdkChat.stopAgentTurn(AG[0]), { ok: false, error: 'not running' });
 });
 
-test('hub: without an id the running turn stops only when its age on the hub, when the request ARRIVES, is at least minAgeMs (transit only adds to it); a turn that began during transit is never stopped', async () => {
-  const t = await startTurn(AG[1]);
-  const started = Date.parse(turnRegistry.get(AG[1]).startedAt);
-  // the page saw the turn running for 30 s when it sent; the request took 80 ms: the turn is 30.08 s old on arrival -> stopped
-  const ok = sdkChat.stopAgentTurn(AG[1], { minAgeMs: 30000, now: started + 30080 });
-  assert.strictEqual(ok.stopped, true); assert.strictEqual(ok.turnId, t.id);
-  await t.run;
-  // the same request arrives after the first turn ended and a NEW turn began 40 ms before arrival (during transit): younger than the page's 30 s -> nothing stopped
-  const t2 = await startTurn(AG[1]);
-  const started2 = Date.parse(turnRegistry.get(AG[1]).startedAt);
-  assert.deepStrictEqual(sdkChat.stopAgentTurn(AG[1], { minAgeMs: 30000, now: started2 + 40 }), OTHER);
-  assert.ok(!t2.signal.aborted, 'a turn that began after the press is never stopped by it');
-  // no cap on the figure: a question open for more than 24 h still guards (a turn 25 h old stops for 25 h, a younger one does not)
-  const DAY = 24 * 3600 * 1000;
-  assert.deepStrictEqual(sdkChat.stopAgentTurn(AG[1], { minAgeMs: 25 * 3600 * 1000, now: started2 + 25 * 3600 * 1000 - 1 }), OTHER);
-  assert.strictEqual(sdkChat.stopAgentTurn(AG[1], { minAgeMs: 25 * 3600 * 1000, now: started2 + 25 * 3600 * 1000 }).stopped, true, `over ${DAY} ms: still compared, never dropped`);
-  await t2.run;
-  // an id wins over the age; a turn that ended answers 'ended'
-  assert.deepStrictEqual(sdkChat.stopAgentTurn(AG[1], { minAgeMs: 10 }), ENDED);
-  // a figure that is not a number is no guard at all (today's behaviour), never a stop-by-agent hidden behind a bad value
-  const t3 = await startTurn(AG[1]);
-  assert.strictEqual(sdkChat.stopAgentTurn(AG[1], { minAgeMs: 'soon' }).stopped, true);
-  await t3.run;
+test('hub: the reviewer\'s timeline: a Stop for turn A that arrives after turn B began (however late) never stops B; no age figure exists any more', async () => {
+  const a = await startTurn(AG[1]);
+  sdkChat.stopAgentTurn(AG[1], { turnId: a.id }); await a.run;
+  const b = await startTurn(AG[1]);   // B begins; A's Stop is still on its way
+  await tick(60);                      // it arrives 500 ms after sending in the example: B is old enough for any age guess, the id still says no
+  assert.deepStrictEqual(sdkChat.stopAgentTurn(AG[1], { turnId: a.id }), OTHER);
+  assert.ok(!b.signal.aborted, 'B goes on');
+  // an old page's { agent, minAgeMs } carries no turn id: the value is not a guard, the server does what it did for { agent } (stops the running turn)
+  const r = sdkChat.stopAgentTurn(AG[1], { minAgeMs: 30000 });
+  assert.strictEqual(r.stopped, true); assert.strictEqual(r.turnId, b.id);
+  await b.run;
+  // agent-only Stop is unchanged: nothing running -> the old answer; a turn running -> stopped
+  assert.deepStrictEqual(sdkChat.stopAgentTurn(AG[1]), { ok: false, error: 'not running' });
+  const c = await startTurn(AG[1]);
+  assert.strictEqual(sdkChat.stopAgentTurn(AG[1]).stopped, true);
+  await c.run;
 });
 
-test('hub: POST /api/chat/stop hands turnId and minAgeMs to stopAgentTurn', () => {
+test('hub: the agent status carries the running turn\'s id (a page that missed turn_start reads it there); an idle agent has none', async () => {
+  const t = await startTurn(AG[0]);
+  assert.strictEqual(sdkChat.getAgentStatuses()[AG[0]].turnId, t.id);
+  sdkChat.stopAgentTurn(AG[0], { turnId: t.id }); await t.run;
+  assert.ok(!('turnId' in (sdkChat.getAgentStatuses()[AG[0]] || {})));
+});
+
+test('hub: POST /api/chat/stop hands only turnId to stopAgentTurn (no age figure anywhere in the code)', () => {
   const at = server.indexOf("pathname === '/api/chat/stop'");
   assert.ok(at > 0);
   const block = server.slice(at, at + 900);
   assert.match(block, /stopAgentTurn\(String\(body\?\.agent \|\| ''\), \{/);
-  assert.match(block, /body\.turnId/); assert.match(block, /body\.minAgeMs/);
+  assert.match(block, /body\.turnId/); assert.doesNotMatch(block, /minAgeMs/);
+  for (const [name, src] of [['app.js', app], ['mobile.js', mob], ['server.js', server], ['lib/sdk-chat.js', fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8')]]) assert.doesNotMatch(src, /minAgeMs/, `${name}: the age fallback is gone`);
 });
 
 // ── the computer page ──
-function desktopWorld({ fetchReply, run = { turnId: 'T1', seenMono: 0, own: false, origin: { kind: 'hand_off', from: 'sam', label: 'Hand-off from Sam: Weekly plan' } }, seenFallback = null } = {}) {
-  const clock = { t: 1000 };
-  const sent = []; const toasts = []; const locals = []; const requests = [];
-  const chats = { c1: { id: 'c1', agent: 'helper' } };
-  const busyRun = { helper: run };
-  const agentStatus = seenFallback === null ? {} : { helper: { busy: true, seenMono: seenFallback } };
-  let release;
-  const ctx = vm.createContext({ chats, busyRun, agentStatus, monoNow: () => clock.t, voiceStopPlayback() {}, chatViewTaskTitle: () => 'Weekly plan',
-    fetch: async (url, opts) => { sent.push(JSON.parse(opts.body)); return typeof fetchReply === 'function' ? fetchReply() : fetchReply; },
-    hubToast: (t) => toasts.push(t), cancelRequest: (id) => requests.push(id), cancelLocal: (id) => locals.push(id),
-    simpleStopAsk: () => new Promise((r) => { release = r; }) });
-  vm.runInContext([fn(app, 'stopTargetFor', { optional: true }), fn(app, 'stopRequestBody', { optional: true }), fn(app, 'stopAgentTurn'), fn(app, 'stopAnswerOwnsRun', { optional: true }),
-    fn(app, 'simpleStopTurn'), fn(app, 'simpleStopPress')].join('\n'), ctx);
-  return { clock, sent, toasts, locals, requests, busyRun, ctx, press: () => vm.runInContext('simpleStopPress("c1")', ctx), answer: (v) => release(v) };
-}
 const okBody = (o) => ({ ok: true, json: async () => o });
+const CUT = { ok: true, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } };
+function desktopWorld({ stopReply, statusReply, run = { turnId: 'T1', own: false, origin: { kind: 'hand_off', from: 'sam', label: 'Hand-off from Sam: Weekly plan' } }, chat = {} } = {}) {
+  const requests = []; const toasts = []; const calls = []; const texts = { 'status-text-c1': { textContent: 'Processing...' } };
+  const aborts = [];
+  const controller = { abort() { aborts.push('abort'); } };
+  const chats = { c1: { id: 'c1', agent: 'helper', status: 'thinking', controller, ...chat } };
+  const busyRun = run ? { helper: run } : {};
+  let release;
+  const reply = (r) => (typeof r === 'function' ? r() : r);
+  const ctx = vm.createContext({ chats, busyRun, stopFetched: {}, voiceStopPlayback() {}, chatViewTaskTitle: () => 'Weekly plan', AbortSignal,
+    document: { getElementById: (id) => texts[id] || null },
+    fetch: async (url, opts) => {
+      if (url === '/api/agents/status') { requests.push(['GET', url]); return reply(statusReply); }
+      requests.push(['POST', url, JSON.parse(opts.body)]);
+      return reply(stopReply);
+    },
+    hubToast: (t) => toasts.push(t), setStatus: (id, st) => { calls.push(['status', id, st]); }, updateThinkingPanel() {}, cleanupWorkerTabs() {}, setAgentStatus() {}, updateMessage() {}, withNotice: (a) => a,
+    simpleStopAsk: () => new Promise((r) => { release = r; }) });
+  vm.runInContext([fn(app, 'stopTargetFor'), fn(app, 'runningTurnIdOf', { optional: true }), fn(app, 'stopAgentTurn'), fn(app, 'stopAnswerOwnsRun'),
+    fn(app, 'cancelRequest'), fn(app, 'cancelLocal'), fn(app, 'simpleStopTurn'), fn(app, 'simpleStopPress')].join('\n'), ctx);
+  return { requests, toasts, calls, aborts, chats, controller, busyRun, ctx, texts,
+    cancel: () => vm.runInContext('cancelRequest("c1")', ctx), press: () => vm.runInContext('simpleStopPress("c1")', ctx), answer: (v) => release(v) };
+}
 
-test('computer: every Stop request carries the turn id and minAgeMs = the turn\'s age on the page\'s clock at the moment of sending', async () => {
-  const w = desktopWorld({ fetchReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
-  w.clock.t = 5000;
-  const ans = await vm.runInContext('stopAgentTurn("helper")', w.ctx);   // the plain path (cancelRequest, Pause, the header Stop)
-  assert.deepStrictEqual(w.sent, [{ agent: 'helper', turnId: 'T1', minAgeMs: 5000 }]);
+test('computer: every Stop request is { agent, turnId } of the turn the page was given (no age figure)', async () => {
+  const w = desktopWorld({ stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  const ans = await vm.runInContext('stopAgentTurn("helper")', w.ctx);
+  assert.deepStrictEqual(w.requests, [['POST', '/api/chat/stop', { agent: 'helper', turnId: 'T1' }]]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(ans)), { stopped: true, turnId: 'T1' });
-  // no turn_start seen, but the page saw the agent busy: only the age guard goes (no id)
-  const u = desktopWorld({ fetchReply: okBody({ ok: true, stopped: true, turnId: 'X' }), run: null, seenFallback: 400 });
-  delete u.busyRun.helper; u.clock.t = 2400;
-  await vm.runInContext('stopAgentTurn("helper")', u.ctx);
-  assert.deepStrictEqual(u.sent, [{ agent: 'helper', minAgeMs: 2000 }]);
-  // the hub's cancel button, Pause and Stop all agents use the same function
-  assert.match(fn(app, 'cancelRequest'), /stopAgentTurn\(chat\.agent\)/);
-  assert.match(fn(app, 'pauseRequest'), /stopAgentTurn\(chat\.agent\)/);
 });
 
-test('computer: a question left open (over 24 h included) keeps the turn id it opened with, and minAgeMs is measured when the request is sent', async () => {
-  const w = desktopWorld({ fetchReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+test('computer: a page with no turn id sends NO stop: it reads the current turn from the status, says to press again, and the next press carries that exact id', async () => {
+  const w = desktopWorld({ run: null, statusReply: okBody({ agents: { helper: { busy: true, turnId: 'T7' } } }), stopReply: okBody({ ok: true, stopped: true, turnId: 'T7' }) });
+  const first = await vm.runInContext('stopAgentTurn("helper")', w.ctx);
+  assert.deepStrictEqual(w.requests, [['GET', '/api/agents/status']], 'no /api/chat/stop request without an id (the old code sent { agent } and stopped whatever ran)');
+  assert.strictEqual(first.stopped, false); assert.strictEqual(first.message, 'Press Stop again to stop this reply.');
+  const second = await vm.runInContext('stopAgentTurn("helper")', w.ctx);
+  assert.deepStrictEqual(w.requests[1], ['POST', '/api/chat/stop', { agent: 'helper', turnId: 'T7' }]);
+  assert.strictEqual(second.stopped, true);
+  // the id is spent by that answer: a third press reads a fresh one
+  await vm.runInContext('stopAgentTurn("helper")', w.ctx);
+  assert.deepStrictEqual(w.requests[2], ['GET', '/api/agents/status']);
+  // nothing running / status unreadable: plain lines, still no stop request
+  const idle = desktopWorld({ run: null, statusReply: okBody({ agents: { helper: { busy: false } } }) });
+  assert.strictEqual((await vm.runInContext('stopAgentTurn("helper")', idle.ctx)).message, 'That reply had already finished.');
+  const down = desktopWorld({ run: null, statusReply: () => { throw new Error('offline'); } });
+  assert.strictEqual((await vm.runInContext('stopAgentTurn("helper")', down.ctx)).message, 'Could not stop that reply. Try again.');
+  assert.ok([idle, down].every((x) => x.requests.every((r) => r[0] === 'GET')));
+});
+
+test('computer: the reviewer\'s timeline end to end: A seen, B starts, the late Stop names A and stops nothing; a page with no id stops nothing either', async () => {
+  const a = await startTurn(AG[0]);
+  const world = desktopWorld({ run: { turnId: a.id, own: false, origin: {} }, stopReply: null });
+  // the page captured A when the person pressed; A ends and B starts before the request arrives
+  const target = vm.runInContext('stopTargetFor("helper")', world.ctx);
+  sdkChat.stopAgentTurn(AG[0], { turnId: a.id }); await a.run;
+  const b = await startTurn(AG[0]);
+  world.ctx.fetch = async (url, opts) => { const body = JSON.parse(opts.body); return okBody(sdkChat.stopAgentTurn(AG[0], { turnId: body.turnId })); };
+  world.ctx.__t = target;
+  const ans = await vm.runInContext('stopAgentTurn("helper", __t)', world.ctx);
+  assert.strictEqual(ans.stopped, false); assert.strictEqual(ans.message, 'That reply had already finished.');
+  assert.ok(!b.signal.aborted, 'B was not stopped');
+  // a page with neither id nor stamp: no request reaches the hub at all
+  const bare = desktopWorld({ run: null, statusReply: okBody({ agents: { helper: { busy: true, turnId: b.id } } }) });
+  let hubHits = 0; bare.ctx.fetch = async (url) => { if (url === '/api/chat/stop') hubHits++; return okBody({ agents: { helper: { busy: true, turnId: b.id } } }); };
+  await vm.runInContext('stopAgentTurn("helper")', bare.ctx);
+  assert.strictEqual(hubHits, 0); assert.ok(!b.signal.aborted, 'B still runs');
+  sdkChat.stopAgentTurn(AG[0], { turnId: b.id }); await b.run;
+});
+
+test('computer: the person\'s own reply stays attached while the stop is unanswered (Stopping…), and a failed or refused stop leaves it attached and not idle', async () => {
+  const cases = [
+    ['network error', () => { throw new Error('offline'); }, 'Could not stop that reply. Try again.'],
+    ['non-200', { ok: false, status: 502, json: async () => ({ ok: true, stopped: true, turnId: 'T1' }) }, 'Could not stop that reply. Try again.'],
+    ['cut-off body', CUT, 'Could not stop that reply. Try again.'],
+    ['old hub { ok: true }', okBody({ ok: true }), 'Could not stop that reply. Try again.'],
+    ['stopped:false', okBody({ ok: true, stopped: false, reason: 'ended', message: 'That reply had already finished.' }), 'That reply had already finished.'],
+    ['stopped:true for another turn', okBody({ ok: true, stopped: true, turnId: 'T2' }), 'Could not stop that reply. Try again.'],
+  ];
+  for (const [name, reply, words] of cases) {
+    const w = desktopWorld({ run: { turnId: 'T1', own: true, origin: { kind: 'user' } }, stopReply: reply });
+    const ctl = w.chats.c1.controller;
+    const p = w.cancel();
+    assert.strictEqual(w.texts['status-text-c1'].textContent, 'Stopping…', `${name}: the wait is shown`);
+    assert.deepStrictEqual(w.aborts, [], `${name}: nothing is cut while waiting`);
+    await p;
+    assert.deepStrictEqual(w.aborts, [], `${name}: the stream was not aborted`);
+    assert.strictEqual(w.chats.c1.controller, ctl, `${name}: still attached`);
+    assert.deepStrictEqual(w.calls, [], `${name}: not drawn idle`);
+    assert.deepStrictEqual(w.toasts, [words], name);
+    assert.strictEqual(w.texts['status-text-c1'].textContent, 'Processing...', `${name}: the working line is back`);
+    assert.ok(!w.chats.c1.stopPending, `${name}: a new press is possible`);
+  }
+  // stopped:true for the turn that owns the stream: aborted, drawn idle, cleaned up
+  const good = desktopWorld({ run: { turnId: 'T1', own: true, origin: { kind: 'user' } }, stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  await good.cancel();
+  assert.deepStrictEqual(good.aborts, ['abort']); assert.strictEqual(good.chats.c1.controller, null);
+  assert.deepStrictEqual(good.calls, [['status', 'c1', 'idle']]);
+  // stopped:true, but the stream it belonged to was replaced meanwhile (a new send): that new stream is not cut
+  const swapped = desktopWorld({ run: { turnId: 'T1', own: true, origin: { kind: 'user' } }, stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  const fresh = { abort() { swapped.aborts.push('fresh'); } };
+  swapped.ctx.fetch = async () => { swapped.chats.c1.controller = fresh; return okBody({ ok: true, stopped: true, turnId: 'T1' }); };
+  await swapped.cancel();
+  assert.deepStrictEqual(swapped.aborts, []); assert.strictEqual(swapped.chats.c1.controller, fresh);
+  // a second press while the first waits does nothing
+  const twice = desktopWorld({ run: { turnId: 'T1', own: true, origin: { kind: 'user' } }, stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  const p1 = twice.cancel(); await twice.cancel(); await p1;
+  assert.strictEqual(twice.requests.filter((r) => r[0] === 'POST').length, 1);
+});
+
+test('computer: a question left open (over 24 h included) keeps the turn id it opened with', async () => {
+  const w = desktopWorld({ stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }), chat: { controller: null } });
+  delete w.chats.c1.controller;
   const p = w.press();
   await tick();
-  w.busyRun.helper = { turnId: 'T2', seenMono: 90_000_000, own: false, origin: {} };   // the next turn arrives while the question is open
-  w.clock.t = 1000 + 25 * 3600 * 1000;   // 25 h later
+  w.busyRun.helper = { turnId: 'T2', own: false, origin: {} };   // the next turn arrives while the question is open
   w.answer(true);
   await p;
-  assert.strictEqual(w.sent.length, 1);
-  assert.strictEqual(w.sent[0].turnId, 'T1', 'the turn the question was about, not the one running now');
-  assert.strictEqual(w.sent[0].minAgeMs, 1000 + 25 * 3600 * 1000, 'age at SEND time on the first-seen clock, no cap');
+  assert.deepStrictEqual(w.requests, [['POST', '/api/chat/stop', { agent: 'helper', turnId: 'T1' }]], 'the turn the question was about, not the one running now');
 });
 
-test('computer: only a body with stopped === true is a stop; cut-off, unparsable, non-200 and stopped:false leave the busy state alone', async () => {
+test('computer: only a body with stopped === true is a stop for a hub turn; cut-off, unparsable, non-200 and stopped:false leave the busy state alone', async () => {
   const cases = [
-    ['cut-off body', { ok: true, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } }, 'Could not stop that task.'],
+    ['cut-off body', CUT, 'Could not stop that task.'],
     ['non-200', { ok: false, status: 502, json: async () => ({ ok: true, stopped: true, turnId: 'T1' }) }, 'Could not stop that task.'],
     ['old hub: { ok: true } only', okBody({ ok: true }), 'Could not stop that task.'],
     ['already finished', okBody(ENDED), 'That reply had already finished.'],
   ];
   for (const [name, reply, words] of cases) {
-    const w = desktopWorld({ fetchReply: reply });
+    const w = desktopWorld({ stopReply: reply, chat: { controller: null } }); delete w.chats.c1.controller;
     const p = w.press(); await tick(); w.answer(true); await p;
-    assert.deepStrictEqual(w.locals, [], `${name}: nothing cleared`);
+    assert.deepStrictEqual(w.calls, [], `${name}: nothing cleared`);
     assert.deepStrictEqual(w.toasts, [words], name);
   }
-  const good = desktopWorld({ fetchReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  const good = desktopWorld({ stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) }); delete good.chats.c1.controller;
   const p = good.press(); await tick(); good.answer(true); await p;
-  assert.deepStrictEqual(good.locals, ['c1'], 'a real stop of the turn still shown clears it');
+  assert.deepStrictEqual(good.calls, [['status', 'c1', 'idle']], 'a real stop of the turn still shown clears it');
 });
 
 test('computer: a late answer never clears the busy state of the next turn', async () => {
-  const w = desktopWorld({ fetchReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  const w = desktopWorld({ stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) }); delete w.chats.c1.controller;
   const p = w.press(); await tick();
   w.answer(true);
-  // the reply lands after the next turn began on this page
-  w.busyRun.helper = { turnId: 'T2', seenMono: 999, own: false, origin: {} };
+  w.busyRun.helper = { turnId: 'T2', own: false, origin: {} };   // the reply lands after the next turn began on this page
   await p;
-  assert.deepStrictEqual(w.locals, [], 'T1\'s answer does not clear T2');
-  assert.deepStrictEqual(w.requests, [], 'and a hub turn does not go through the unconditional cancelRequest');
-  // the turn it names was over and this page shows none: left to turn_end
-  const n = desktopWorld({ fetchReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  assert.deepStrictEqual(w.calls, [], 'T1\'s answer does not clear T2');
+  const n = desktopWorld({ stopReply: okBody({ ok: true, stopped: true, turnId: 'T1' }) }); delete n.chats.c1.controller;
   const q = n.press(); await tick(); n.answer(true); delete n.busyRun.helper; await q;
-  assert.deepStrictEqual(n.locals, []);
+  assert.deepStrictEqual(n.calls, []);
 });
 
 // ── the phone ──
-function phoneWorld({ api, o = { turnId: 'T1', seenMono: 0, hub: true, prog: false, origin: { kind: 'hand_off', from: 'sam', label: 'Hand-off from Sam: Weekly plan' } }, open = ['T1'] } = {}) {
-  const clock = { t: 1000 };
-  const sent = []; const toasts = []; const lives = []; const paints = [];
-  const turnOrigins = { forge: o };
+function phoneWorld({ api, status, own = null, o = { turnId: 'T1', hub: true, prog: false, origin: { kind: 'hand_off', from: 'sam', label: 'Hand-off from Sam: Weekly plan' } }, open = ['T1'] } = {}) {
+  const sent = []; const toasts = []; const lives = []; const paints = []; const aborts = [];
+  const turnOrigins = o ? { forge: o } : {};
   const openTurns = { forge: open };
+  const streams = new Map(); const reattaches = new Map(); const stopped = [];
+  const stream = { controller: { abort() { aborts.push('abort'); } } };
+  if (own === 'stream') streams.set('forge', stream);
+  const ra = { agent: 'forge' };
+  if (own === 'reattach') reattaches.set('forge', ra);
   let release;
-  const ctx = vm.createContext({ current: 'forge', clock, turnOrigins, openTurns, live: {}, monoNow: () => clock.t, voiceStopPlayback() {},
-    ownTurnFor: () => false, stopOwnTurn() {}, isBusy: () => true, chatViewTaskTitle: () => 'Weekly plan', displayName: (n) => n,
+  const reply = (r) => (typeof r === 'function' ? r() : r);
+  const ctx = vm.createContext({ current: 'forge', turnOrigins, openTurns, live: {}, stopFetched: {}, stopping: new Set(), streams, reattaches, AbortSignal, voiceStopPlayback() {},
+    ownTurnFor: (a) => streams.has(a) || reattaches.has(a), isBusy: () => true, chatViewTaskTitle: () => 'Weekly plan', displayName: (n) => n,
     currentTurnOrigin: (a) => turnOrigins[a] || null, confirm: () => true,
-    api: async (url, opts) => { sent.push(JSON.parse(opts.body)); return typeof api === 'function' ? api() : api; },
+    api: async (url, opts) => { if (url === '/api/agents/status') { sent.push(['GET', url]); return reply(status); } sent.push(['POST', url, JSON.parse(opts.body)]); return reply(api); },
+    finishReattach: (r, text) => stopped.push(['reattach-finished', text]),
     toast: (t) => toasts.push(t), setLive: (a, patch) => lives.push([a, patch]), paintStatus: () => paints.push('s'), paintChatStatus: () => paints.push('c'),
     stopTaskAsk: () => new Promise((r) => { release = r; }) });
-  vm.runInContext([fn(mob, 'stopTargetFor', { optional: true }), fn(mob, 'stopRequestBody', { optional: true }), fn(mob, 'shownTurnId', { optional: true }), fn(mob, 'stopAnswerOwnsRun', { optional: true }),
-    fn(mob, 'stopTurn'), fn(mob, 'stopRemoteRun'), fn(mob, 'stopRemoteTurn'), fn(mob, 'busyStopPress')].join('\n'), ctx);
-  return { clock, sent, toasts, lives, paints, turnOrigins, openTurns, ctx, press: () => vm.runInContext('busyStopPress(null)', ctx), answer: (v) => release(v) };
+  vm.runInContext([fn(mob, 'stopTargetFor'), fn(mob, 'shownTurnId'), fn(mob, 'stopAnswerOwnsRun'), fn(mob, 'runningTurnIdOf', { optional: true }),
+    fn(mob, 'stopTurn'), fn(mob, 'stopOwnTurn'), fn(mob, 'stopReattach'), fn(mob, 'stopRemoteRun'), fn(mob, 'stopRemoteTurn'), fn(mob, 'busyStopPress')].join('\n'), ctx);
+  return { sent, toasts, lives, paints, aborts, stopped, streams, stream, turnOrigins, openTurns, ctx, press: () => vm.runInContext('busyStopPress(null)', ctx), answer: (v) => release(v) };
 }
 
-test('phone: every Stop request carries the turn id and minAgeMs measured when it is sent', async () => {
+test('phone: every Stop request is { agent, turnId } (no age figure); a page with no turn id sends no stop, fetches the current turn and says to press again', async () => {
   const w = phoneWorld({ api: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
-  w.clock.t = 7000;
   await vm.runInContext('stopTurn("forge")', w.ctx);
-  assert.deepStrictEqual(w.sent, [{ agent: 'forge', turnId: 'T1', minAgeMs: 7000 }]);
-  // a turn this page opened (no origin noted): the id is the newest open turn's, no age
+  assert.deepStrictEqual(w.sent, [['POST', '/api/chat/stop', { agent: 'forge', turnId: 'T1' }]]);
+  // a turn this page opened (no origin noted): the id is the newest open turn's
   const o = phoneWorld({ api: okBody({ ok: true, stopped: true, turnId: 'T9' }), o: null, open: ['T8', 'T9'] });
   await vm.runInContext('stopTurn("forge")', o.ctx);
-  assert.deepStrictEqual(o.sent, [{ agent: 'forge', turnId: 'T9' }]);
+  assert.deepStrictEqual(o.sent, [['POST', '/api/chat/stop', { agent: 'forge', turnId: 'T9' }]]);
+  // no id at all
+  const n = phoneWorld({ o: null, open: [], status: okBody({ agents: { forge: { busy: true, turnId: 'T5' } } }), api: okBody({ ok: true, stopped: true, turnId: 'T5' }) });
+  const first = await vm.runInContext('stopTurn("forge")', n.ctx);
+  assert.deepStrictEqual(n.sent, [['GET', '/api/agents/status']]);
+  assert.strictEqual(first.message, 'Press Stop again to stop this reply.');
+  await vm.runInContext('stopTurn("forge")', n.ctx);
+  assert.deepStrictEqual(n.sent[1], ['POST', '/api/chat/stop', { agent: 'forge', turnId: 'T5' }]);
+  const idle = phoneWorld({ o: null, open: [], status: okBody({ agents: { forge: { busy: false } } }) });
+  assert.strictEqual((await vm.runInContext('stopTurn("forge")', idle.ctx)).message, 'That reply had already finished.');
 });
 
-test('phone: the question opened for the turn keeps its turn id over 24 h; minAgeMs is computed at send time', async () => {
+test('phone: the person\'s own reply stays attached while the stop is unanswered (Stopping…); a failed or refused stop keeps the stream and says why; stopped:true for its turn aborts it', async () => {
+  const cases = [
+    ['network error', () => { throw new Error('offline'); }, 'forge could not be stopped'],
+    ['non-200', { ok: false, status: 500, json: async () => ({ ok: true, stopped: true, turnId: 'T1' }) }, 'forge could not be stopped'],
+    ['cut-off body', CUT, 'forge could not be stopped'],
+    ['old hub { ok: true }', okBody({ ok: true }), 'forge could not be stopped'],
+    ['stopped:false', okBody(ENDED), 'That reply had already finished.'],
+    ['stopped:true for another turn', okBody({ ok: true, stopped: true, turnId: 'T2' }), 'forge could not be stopped'],
+  ];
+  for (const [name, reply, words] of cases) {
+    const w = phoneWorld({ own: 'stream', api: reply });
+    const p = vm.runInContext('stopOwnTurn("forge")', w.ctx);
+    assert.ok(vm.runInContext('stopping.has("forge")', w.ctx), `${name}: Stopping… is on while waiting`);
+    assert.deepStrictEqual(w.aborts, [], `${name}: nothing is cut while waiting`);
+    await p;
+    assert.deepStrictEqual(w.aborts, [], `${name}: the stream was not aborted`);
+    assert.strictEqual(w.streams.get('forge'), w.stream, `${name}: still attached`);
+    assert.deepStrictEqual(w.toasts, [words], name);
+    assert.ok(!vm.runInContext('stopping.has("forge")', w.ctx), `${name}: a new press is possible`);
+  }
+  const good = phoneWorld({ own: 'stream', api: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  await vm.runInContext('stopOwnTurn("forge")', good.ctx);
+  assert.deepStrictEqual(good.aborts, ['abort']);
+  // the stream it belonged to was replaced while waiting: the new one is not cut
+  const swapped = phoneWorld({ own: 'stream', api: () => { swapped.streams.set('forge', { controller: { abort() { swapped.aborts.push('fresh'); } } }); return okBody({ ok: true, stopped: true, turnId: 'T1' }); } });
+  await vm.runInContext('stopOwnTurn("forge")', swapped.ctx);
+  assert.deepStrictEqual(swapped.aborts, []);
+  // a re-attached reply (no stream of its own): finished only after stopped:true
+  const bad = phoneWorld({ own: 'reattach', api: CUT });
+  await vm.runInContext('stopOwnTurn("forge")', bad.ctx);
+  assert.deepStrictEqual(bad.stopped, []);
+  const ok = phoneWorld({ own: 'reattach', api: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
+  await vm.runInContext('stopOwnTurn("forge")', ok.ctx);
+  assert.strictEqual(ok.stopped.length, 1);
+});
+
+test('phone: the question opened for the turn keeps its turn id over 24 h', async () => {
   const w = phoneWorld({ api: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
   const p = w.press(); await tick();
-  w.turnOrigins.forge = { turnId: 'T2', seenMono: 5, hub: true, origin: {} }; w.openTurns.forge = ['T2'];   // the next turn starts meanwhile
-  w.clock.t = 1000 + 26 * 3600 * 1000;
+  w.turnOrigins.forge = { turnId: 'T2', hub: true, origin: {} }; w.openTurns.forge = ['T2'];   // the next turn starts meanwhile
   w.answer(true); await p;
-  assert.strictEqual(w.sent.length, 1);
-  assert.strictEqual(w.sent[0].turnId, 'T1');
-  assert.strictEqual(w.sent[0].minAgeMs, 1000 + 26 * 3600 * 1000);
+  assert.deepStrictEqual(w.sent, [['POST', '/api/chat/stop', { agent: 'forge', turnId: 'T1' }]]);
   // the header's Stop (window.confirm) captures the turn as the question opens too
   const h = phoneWorld({ api: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
-  h.ctx.confirm = () => { h.turnOrigins.forge = { turnId: 'T2', seenMono: 5, hub: true, origin: {} }; h.openTurns.forge = ['T2']; h.clock.t = 61000; return true; };
+  h.ctx.confirm = () => { h.turnOrigins.forge = { turnId: 'T2', hub: true, origin: {} }; h.openTurns.forge = ['T2']; return true; };
   await vm.runInContext('stopRemoteTurn()', h.ctx);
-  assert.deepStrictEqual(h.sent, [{ agent: 'forge', turnId: 'T1', minAgeMs: 61000 }]);
+  assert.deepStrictEqual(h.sent, [['POST', '/api/chat/stop', { agent: 'forge', turnId: 'T1' }]]);
 });
 
-test('phone: a cut-off or unparsable reply body, a non-200 and stopped:false never read as a stop (busy state untouched, a plain sentence)', async () => {
+test('phone: a cut-off or unparsable reply body, a non-200 and stopped:false never read as a stop for a hub turn (busy state untouched, a plain sentence)', async () => {
   const cases = [
-    ['cut-off body', { ok: true, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } }, 'forge could not be stopped'],
+    ['cut-off body', CUT, 'forge could not be stopped'],
     ['non-200', { ok: false, status: 500, json: async () => ({ ok: true, stopped: true, turnId: 'T1' }) }, 'forge could not be stopped'],
     ['old hub { ok: true }', okBody({ ok: true }), 'forge could not be stopped'],
     ['network down', () => { throw new Error('offline'); }, 'forge could not be stopped'],
@@ -258,14 +381,13 @@ test('phone: a late answer never clears the busy state of the next turn', async 
   const w = phoneWorld({ api: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
   const p = w.press(); await tick();
   w.answer(true);
-  w.turnOrigins.forge = { turnId: 'T2', seenMono: 50, hub: true, origin: {} }; w.openTurns.forge = ['T2'];   // T2 starts before the answer is read
+  w.turnOrigins.forge = { turnId: 'T2', hub: true, origin: {} }; w.openTurns.forge = ['T2'];   // T2 starts before the answer is read
   await p;
   assert.deepStrictEqual(w.lives, [], 'T1\'s answer does not clear T2');
   assert.deepStrictEqual(w.paints, []);
 });
 
-test('Simple\'s busy card and the header Stop go through the same helpers on both pages (no direct fetch of /api/chat/stop elsewhere)', () => {
-  assert.strictEqual((app.match(/\/api\/chat\/stop/g) || []).filter((_, i, a) => a.length).length >= 1, true);
+test('Simple\'s busy card and the header Stop go through the same helpers on both pages (one place sends /api/chat/stop each)', () => {
   assert.strictEqual((app.match(/fetch\('\/api\/chat\/stop'/g) || []).length, 1, 'one place sends it on the computer');
   assert.strictEqual((mob.match(/api\('\/api\/chat\/stop'/g) || []).length, 1, 'one place sends it on the phone');
   assert.match(fn(mob, 'stopRemoteRun'), /stopTurn\(agent, target \|\| stopTargetFor\(agent\)\)/);

@@ -125,7 +125,7 @@ test('getAgentStatuses: busy, busySince, activity and pendingQuestion', async ()
   const user = sdkChat.handleChatStream({ agent: AGENTS[3], message: 'm' }, res);
   await tick(20);
   let st = sdkChat.getAgentStatuses()[AGENTS[3]];
-  assert.deepStrictEqual(Object.keys(st).sort(), ['activity', 'busy', 'busySince', 'pendingQuestion']);
+  assert.deepStrictEqual(Object.keys(st).sort(), ['activity', 'busy', 'busySince', 'pendingQuestion', 'turnId']);
   assert.strictEqual(st.busy, true);
   assert.strictEqual(st.activity, 'replying to you');
   assert.ok(!isNaN(Date.parse(st.busySince)));
