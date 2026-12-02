@@ -459,7 +459,7 @@ test('a sign-in that reaches done notes the sign-in once; start, cancel and a re
   });
   const r = await call('POST', '/api/claude-signin/start');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   await call('POST', '/api/claude-signin/code', { code: 'short', id: r.body.id });
   await call('GET', '/api/claude-signin');
