@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const { inviteHosts, isLoopbackHost } = require(path.join(__dirname, '..', 'lib', 'net', 'addr.js'));
+const { inviteHosts, isLoopbackHost, listenTargets } = require(path.join(__dirname, '..', 'lib', 'net', 'addr.js'));
 // A Tailscale IPv6 address (its fixed 48-bit prefix, built here so the text carries no address)
 const TS6_PREFIX = ['fd7a', '115c', 'a1e0'].join(':');
 const TS6 = TS6_PREFIX + '::7';
@@ -116,4 +116,49 @@ test('8. isLoopbackHost', () => {
   for (const h of ['192.168.50.3', '100.100.7.7', 'example.com']) {
     assert.equal(isLoopbackHost(h), false, `expected non-loopback: ${h}`);
   }
+});
+
+test('9. isLoopbackHost: IPv4-mapped IPv6 in hex groups is judged by its bits', () => {
+  for (const h of ['::ffff:7f00:1', '[::ffff:7f00:1]', '::ffff:7f01:203', '::ffff:0:0']) {
+    assert.equal(isLoopbackHost(h), true, `expected loopback: ${h}`);
+  }
+  for (const h of ['::ffff:c000:205', '[::ffff:c0a8:3203]']) {
+    assert.equal(isLoopbackHost(h), false, `expected non-loopback: ${h}`);
+  }
+});
+
+test('10. br-lan (a real LAN bridge) keeps its address; a Docker br-<12 hex> bridge is still dropped', () => {
+  const ifaces = {
+    'br-lan': [{ address: '192.168.50.3', family: 'IPv4', internal: false, cidr: '192.168.50.3/24', mac: '02:00:00:00:00:01' }],
+    'br-0a1b2c3d4e5f': [{ address: '172.18.0.1', family: 'IPv4', internal: false, cidr: '172.18.0.1/16', mac: '02:00:00:00:00:01' }]
+  };
+  assert.deepEqual(inviteHosts(['192.168.50.3', '172.18.0.1'], ifaces), [{ host: '192.168.50.3', kind: 'lan' }]);
+});
+
+test('11. the default private targets bind the Tailscale interface address, and inviteHosts over them gives lan then tailscale', () => {
+  const ifaces = {
+    eno1: [{ address: '192.168.50.3', family: 'IPv4', internal: false, cidr: '192.168.50.3/24', mac: '02:00:00:00:00:01' }],
+    tailscale0: [{ address: '100.100.7.7', family: 'IPv4', internal: false, cidr: '100.100.7.7/32', mac: '02:00:00:00:00:01' }],
+    wwan0: [{ address: '100.100.9.9', family: 'IPv4', internal: false, cidr: '100.100.9.9/32', mac: '02:00:00:00:00:01' }]
+  };
+  const targets = listenTargets(['private'], ifaces);
+  const hosts = targets.map((t) => t.host);
+  assert.ok(hosts.includes('192.168.50.3'));
+  assert.ok(hosts.includes('100.100.7.7'), 'the tailscale interface address is bound');
+  assert.ok(!hosts.includes('100.100.9.9'), 'another 100.64/10 address is not');
+  assert.deepEqual(inviteHosts(hosts, ifaces), [
+    { host: '192.168.50.3', kind: 'lan' },
+    { host: '100.100.7.7', kind: 'tailscale' }
+  ]);
+});
+
+test('12. a 100.64/10 address on a non-tailscale interface is other', () => {
+  const ifaces = {
+    tailscale0: [{ address: '100.100.7.7', family: 'IPv4', internal: false, cidr: '100.100.7.7/32', mac: '02:00:00:00:00:01' }],
+    wwan0: [{ address: '100.100.9.9', family: 'IPv4', internal: false, cidr: '100.100.9.9/32', mac: '02:00:00:00:00:01' }]
+  };
+  assert.deepEqual(inviteHosts(['100.100.7.7', '100.100.9.9'], ifaces), [
+    { host: '100.100.7.7', kind: 'tailscale' },
+    { host: '100.100.9.9', kind: 'other' }
+  ]);
 });

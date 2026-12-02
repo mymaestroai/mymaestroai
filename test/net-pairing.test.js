@@ -631,3 +631,22 @@ test('names: with no label typed the link is named by the other install name; th
   assert.strictEqual(D.links.get(lid).name, 'listener hub', "no label: the dialer names the link after the listener's install");
   await endAll(L, D);
 });
+
+test('a host name that resolves to loopback: redeem refuses by the address connected to (loopback_invite), the socket is destroyed, nothing is written', async () => {
+  const D = makeSide('dialer', {
+    connect: async () => { fakeSock = { remoteAddress: '::ffff:127.0.1.1', destroyed: false, destroy() { this.destroyed = true; }, on() {}, once() {} }; return fakeSock; },
+  });
+  let fakeSock = null;
+  const prev = process.env.MMNET_ALLOW_LOOPBACK_INVITE;
+  delete process.env.MMNET_ALLOW_LOOPBACK_INVITE;
+  try {
+    const invite = addr.formatInvite({ host: 'files.example.test', port: 47414, code: 'ABCD-EFGH-JKMN' });
+    await assert.rejects(() => D.pairing.redeem({ invite, name: 'Laptop' }), (e) => e.code === 'loopback_invite');
+    assert.ok(fakeSock && fakeSock.destroyed, 'the socket is destroyed');
+    assert.deepStrictEqual(pendingDirs(D), []);
+    nothingWritten(D);
+  } finally {
+    if (prev === undefined) delete process.env.MMNET_ALLOW_LOOPBACK_INVITE; else process.env.MMNET_ALLOW_LOOPBACK_INVITE = prev;
+    process.env.MMNET_ALLOW_LOOPBACK_INVITE = '1';
+  }
+});
