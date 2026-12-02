@@ -676,7 +676,7 @@ test('models: raising a limit needs the card and the account check; lowering app
   const up = ctxWith('Confirm');
   const out = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { concurrent: 4 } } } }, up.ctx);
   assert.strictEqual(up.asked.length, 1); assert.strictEqual(up.asked[0].stepUp, true);
-  assert.ok(up.asked[0].change.details.some((d) => d.label === 'Model limits' && /2 at a time, 200,000 tokens a day, 30 calls a minute, a queue of 3 -> 4 at a time, 200,000 tokens a day, 30 calls a minute, a queue of 3/.test(d.value)));
+  assert.ok(up.asked[0].change.details.some((d) => d.label === 'Model limits' && /2 at a time, 2,000,000 tokens a day, 30 calls a minute, a queue of 3 -> 4 at a time, 2,000,000 tokens a day, 30 calls a minute, a queue of 3/.test(d.value)));
   assert.match(out, /^Applied: /);
   assert.strictEqual(storedShare().modelLimits[M].concurrent, 4);
   const down = ctxWith('Confirm');
@@ -718,7 +718,7 @@ test('models: classify; adding is a stepup, removing a narrow, no blanket "model
   const m = (models, modelLimits) => norm({ models, modelLimits });
   assert.strictEqual(classify(m([]), m([M])).cls, 'stepup');
   assert.strictEqual(classify(m([M]), m([])).cls, 'narrow');
-  assert.strictEqual(classify(m([M]), m([M], { [M]: { concurrent: 1, tokensPerDay: 200000 } })).cls, 'same');
+  assert.strictEqual(classify(m([M]), m([M], { [M]: { concurrent: 1, tokensPerDay: 2000000 } })).cls, 'same');
   assert.strictEqual(classify(m([M]), m([M], { [M]: { concurrent: 3 } })).cls, 'stepup');
   assert.strictEqual(classify(m([M], { [M]: { concurrent: 3 } }), m([M])).cls, 'narrow');
   assert.ok(!classify(m([]), m([M])).why.includes('models changed'));

@@ -544,6 +544,27 @@ test('the per-model tokensPerDay limit rejects as quota', async () => {
   assert.strictEqual(e.s.chatCalls.length, 0);
 });
 
+test('the default per-model limit is 2,000,000 tokens a day: open calls at their reservation size reach it and the next is rejected as quota', async () => {
+  const e = env();
+  e.s.share.modelLimits = { [MODEL]: { rpm: 1000, concurrent: 1000, queueMax: 1000 } };   // only tokensPerDay (default 2,000,000) is left to refuse
+  // a stand-in chat that never finishes until it is aborted: every admitted call stays open at its reservation size
+  e.s.script = (req) => (async function* () {
+    await new Promise((res) => req.signal.addEventListener('abort', res, { once: true }));
+  })();
+  const open = [];
+  let rejected = null;
+  for (let step = 0; step < 100 && !rejected; step++) {
+    const r = await e.ms.modelsChat(params({ step, maxTokens: 32768 }), { generation: 1 });
+    const t = r.result.task;
+    if (t.status.state === 'TASK_STATE_REJECTED') rejected = t; else open.push(t.id);
+  }
+  assert.ok(rejected, 'a call was rejected before 100 calls');
+  assert.strictEqual(rejected.metadata.reason, 'quota');
+  assert.ok(open.length > 50 && open.length < 100, 'about 61 calls fit: ' + open.length);
+  for (const id of open) await e.serve.cancelTask({ id, metadata: { caller: 'bob' } });
+  await tick();
+});
+
 test('CancelTask aborts the running inference; a repeated cancel returns the same Task; a finished task is wrong_state', async () => {
   const e = env();
   let aborted = false;

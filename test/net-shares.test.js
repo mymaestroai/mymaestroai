@@ -460,16 +460,16 @@ test('modelLimits: an entry for a model that is not shared is dropped; bad value
   assert.strictEqual(shares.validateShare({ models: ['local/a'], modelLimits: [] }, { checkAgents: false }).ok, false);
   assert.deepStrictEqual(shares.validateShare({}, { checkAgents: false }).share.modelLimits, {});
 });
-test('modelLimitsFor: defaults 1 at a time, 200,000 tokens a day, 30 calls a minute, a queue of 3; stored values win', () => {
+test('modelLimitsFor: defaults 1 at a time, 2,000,000 tokens a day, 30 calls a minute, a queue of 3; stored values win', () => {
   const s = shares.validateShare({ models: ['local/a', 'local/b'], modelLimits: { 'local/a': { concurrent: 4 } } }, { checkAgents: false }).share;
-  assert.deepStrictEqual(shares.modelLimitsFor(s, 'local/a'), { concurrent: 4, tokensPerDay: 200000, rpm: 30, queueMax: 3 });
-  assert.deepStrictEqual(shares.modelLimitsFor(s, 'local/b'), { concurrent: 1, tokensPerDay: 200000, rpm: 30, queueMax: 3 });
-  assert.deepStrictEqual(shares.modelLimitsFor(null, 'local/z'), { concurrent: 1, tokensPerDay: 200000, rpm: 30, queueMax: 3 });
+  assert.deepStrictEqual(shares.modelLimitsFor(s, 'local/a'), { concurrent: 4, tokensPerDay: 2000000, rpm: 30, queueMax: 3 });
+  assert.deepStrictEqual(shares.modelLimitsFor(s, 'local/b'), { concurrent: 1, tokensPerDay: 2000000, rpm: 30, queueMax: 3 });
+  assert.deepStrictEqual(shares.modelLimitsFor(null, 'local/z'), { concurrent: 1, tokensPerDay: 2000000, rpm: 30, queueMax: 3 });
 });
 test('modelLimits rpm 1..600 and queueMax 0..20: stored when valid (the edges too), and the share limits stay apart', () => {
   const v = shares.validateShare({ models: ['local/a', 'local/b'], modelLimits: { 'local/a': { rpm: 600, queueMax: 0 }, 'local/b': { rpm: 1, queueMax: 20 } } }, { checkAgents: false });
   assert.strictEqual(v.ok, true, v.error);
   assert.deepStrictEqual(v.share.modelLimits, { 'local/a': { rpm: 600, queueMax: 0 }, 'local/b': { rpm: 1, queueMax: 20 } });
-  assert.deepStrictEqual(shares.modelLimitsFor(v.share, 'local/a'), { concurrent: 1, tokensPerDay: 200000, rpm: 600, queueMax: 0 });
+  assert.deepStrictEqual(shares.modelLimitsFor(v.share, 'local/a'), { concurrent: 1, tokensPerDay: 2000000, rpm: 600, queueMax: 0 });
   assert.strictEqual(shares.DEFAULT_LIMITS.rpm, 6, 'the share\'s own limits keep their defaults');
 });

@@ -108,13 +108,22 @@ test('agent _model skips the rpm checks (model-serve limits each model itself) b
   const pa = make({ getLimits: () => ({ link: { ...BIG }, agent: { rpm: 1 } }) });
   assert.ok(pa.b.reserve(m()).ok); assert.ok(pa.b.reserve(m()).ok);
   assert.ok(pa.b.reserve(req()).ok); assert.strictEqual(pa.b.reserve(req()).code, 'rate');
-  // every other check still applies to _model: concurrent, tokensPerDay
+  // every other check still applies to _model: concurrent
   const c = make({ getLimits: () => ({ ...BIG, rpm: 1, concurrent: 1 }) });
   assert.ok(c.b.reserve(m()).ok);
   assert.strictEqual(c.b.reserve(m()).code, 'concurrent');
-  const t = make({ getLimits: () => ({ ...BIG, rpm: 1, tokensPerDay: 150 }) });
-  assert.ok(t.b.reserve(m()).ok);
-  assert.strictEqual(t.b.reserve(m()).code, 'tokens-per-day');
+});
+
+test('agent _model is not held to the link-wide tokensPerDay (agents are); costPerDay still applies to it', () => {
+  const { b } = make({ getLimits: () => ({ ...BIG, tokensPerDay: 200000, costPerDay: 0.5 }) });
+  for (let i = 0; i < 3; i++) assert.ok(b.reserve(req({ agent: '_model', estTokens: 100000 })).ok, 'model call ' + (i + 1));
+  const o = make({ getLimits: () => ({ ...BIG, tokensPerDay: 200000 }) });
+  assert.ok(o.b.reserve(req({ estTokens: 100000 })).ok);
+  assert.ok(o.b.reserve(req({ estTokens: 100000 })).ok);
+  assert.strictEqual(o.b.reserve(req({ estTokens: 100000 })).code, 'tokens-per-day');
+  const c = make({ getLimits: () => ({ ...BIG, tokensPerDay: 200000, costPerDay: 0.5 }) });
+  assert.ok(c.b.reserve(req({ agent: '_model', estCost: 0.4, paid: true })).ok);
+  assert.strictEqual(c.b.reserve(req({ agent: '_model', estCost: 0.4, paid: true })).code, 'cost-per-day');
 });
 
 test('unknown price: worst-case price, in estimate and in settle', () => {
