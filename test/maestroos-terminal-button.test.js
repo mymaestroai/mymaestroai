@@ -1,8 +1,8 @@
 'use strict';
 // MaestroOS: "Open a terminal" in the expert / terminal instructions. The kiosk's browser sets data-maestroos-terminal="1" on
 // <html> (possibly after the page's scripts ran) and opens a terminal when the page dispatches 'maestroos-open-terminal'.
-// Covered here: welcome.html's two "For experts: use a terminal" sections, the Claude notice and panel
-// (lib/ui-claude-signin.js) and the Settings ChatGPT row (app.js). A small fake DOM; no request may be made by the button.
+// Covered here: welcome.html has no "For experts: use a terminal" sections (they are gone from the first-run page),
+// the Claude notice and panel (lib/ui-claude-signin.js) and the Settings ChatGPT row (app.js). A small fake DOM; no request may be made by the button.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -75,79 +75,25 @@ function makeEnv() {
 const allow = (env) => env.html.setAttribute('data-maestroos-terminal', '1');
 const shown = (n) => { for (let x = n; x; x = x.parentNode) if (x.hidden) return false; return true; };
 
-// ---- welcome.html ----
+// ---- welcome.html: no terminal steps on the first-run page ----
 const page = read('welcome.html');
-const aiSection = page.slice(page.indexOf('<section id="s-ai">'), page.indexOf('<section id="s-meet"'));
-const hands = aiSection.match(/<details class="so-hand"><summary>For experts: use a terminal<\/summary>[\s\S]*?<\/details>/g) || [];
-const TERM_HTML = `<div class="so-term" hidden><button class="secondary so-termbtn" type="button">Open a terminal</button><p class="hint so-termline" hidden>${LINE}</p></div>`;
 
-test('welcome.html: each "For experts" section starts with a hidden Open a terminal button and its hidden line', () => {
-  assert.equal(hands.length, 2);
-  for (const h of hands) {
-    const inner = h.slice(h.indexOf('</summary>') + '</summary>'.length).trimStart();
-    assert.ok(inner.startsWith(TERM_HTML), 'at the top of the section, hidden in the markup: ' + inner.slice(0, 120));
-  }
-  assert.equal((page.match(/class="so-term"/g) || []).length, 2, 'nowhere else');
-  assert.ok(page.includes('.so-term[hidden], .so-termline[hidden] { display: none; }'), 'hidden stays hidden whatever the styles');
+test('welcome.html: no "For experts" terminal sections, no terminal buttons or lines, no check buttons', () => {
+  assert.ok(!page.includes('For experts'), 'no "For experts" anywhere');
+  assert.ok(!page.includes('so-hand'), 'no so-hand markup or CSS');
+  assert.equal((page.match(/class="so-term"/g) || []).length, 0, 'no so-term boxes anywhere');
+  assert.ok(!page.includes('Open a terminal'), 'no terminal button');
+  assert.ok(!page.includes('so-termline'), 'no terminal line');
+  assert.ok(!page.includes('mymaestro connect'), 'no connect command');
+  assert.ok(!page.includes('install.sh'), 'no install command');
+  assert.ok(!page.includes('id="claude-check"') && !page.includes('id="chatgpt-check"'), 'no Check buttons');
 });
 
-// Builds the two boxes from the page's own markup and runs the page's own function on them.
-function runWelcome(env, before) {
-  const boxes = hands.map(() => {
-    const box = new Node('div'); box.className = 'so-term'; box.hidden = /<div class="so-term" hidden>/.test(TERM_HTML);
-    const b = new Node('button'); b.className = 'secondary so-termbtn'; b.textContent = 'Open a terminal';
-    const line = new Node('p'); line.className = 'hint so-termline'; line.hidden = true; line.textContent = LINE;
-    box.appendChild(b); box.appendChild(line); env.body.appendChild(box);
-    return { box, b, line };
-  });
-  if (before) before();
-  const s = page.indexOf('  function maestroosTerminal() {');
-  assert.ok(s > 0, 'maestroosTerminal is in the page');
-  const src = page.slice(s, page.indexOf('\n  }', s) + 4) + '\nmaestroosTerminal();';
-  const ctx = { document: env.document, MutationObserver: env.MutationObserver, CustomEvent: env.CustomEvent, fetch: env.fetch, XMLHttpRequest: env.XMLHttpRequest };
-  vm.createContext(ctx);
-  vm.runInContext(src, ctx);
-  return boxes;
-}
-
-test('welcome.html: without the attribute (a normal browser) the buttons stay hidden and do nothing', () => {
-  const env = makeEnv();
-  const boxes = runWelcome(env);
-  for (const { box, b, line } of boxes) {
-    assert.equal(box.hidden, true);
-    b.click();
-    assert.equal(line.hidden, true);
-  }
-  assert.deepEqual(env.events, []);
-  assert.deepEqual(env.requests, []);
-});
-
-test('welcome.html: the attribute at render, or arriving later, shows both buttons; taking it away hides them', () => {
-  const early = makeEnv();
-  const a = runWelcome(early, () => allow(early));
-  assert.ok(a.every(({ box }) => box.hidden === false), 'checked once at render');
-  const late = makeEnv();
-  const b = runWelcome(late);
-  assert.ok(b.every(({ box }) => box.hidden === true));
-  allow(late);
-  assert.ok(b.every(({ box }) => box.hidden === false), 'watched with a MutationObserver on <html>');
-  late.html.removeAttribute('data-maestroos-terminal');
-  assert.ok(b.every(({ box }) => box.hidden === true));
-});
-
-test('welcome.html: pressing it dispatches maestroos-open-terminal exactly once, shows the line, and makes no request', () => {
-  const env = makeEnv();
-  const boxes = runWelcome(env, () => allow(env));
-  boxes[0].b.click();
-  assert.deepEqual(env.events, ['maestroos-open-terminal']);
-  assert.equal(boxes[0].line.hidden, false);
-  assert.equal(boxes[0].line.textContent, LINE);
-  assert.equal(boxes[1].line.hidden, true, 'only under the button pressed');
-  boxes[1].b.click();
-  assert.deepEqual(env.events, ['maestroos-open-terminal', 'maestroos-open-terminal'], 'one per press');
-  assert.deepEqual(env.requests, [], 'no fetch, no XHR');
-  const fn = page.slice(page.indexOf('  function maestroosTerminal() {'), page.indexOf('  maestroosTerminal();'));
-  assert.doesNotMatch(fn, /fetch|XMLHttpRequest|api\(|\/api\//, 'no server endpoint');
+test('welcome.html: the page script keeps no maestroos-terminal code and still parses', () => {
+  assert.ok(!page.includes('maestroosTerminal'), 'the function is gone from the page');
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.ok(scripts.length > 0, 'at least one inline script');
+  for (const x of scripts) new Function(x[1]);
 });
 
 // ---- lib/ui-claude-signin.js (the Claude notice and panel, and the helper app.js uses) ----

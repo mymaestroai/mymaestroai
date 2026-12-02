@@ -210,7 +210,7 @@ test('Claude counts as ready only when really signed in or a Welcome check passe
 test('the Welcome page checks Claude by itself when Claude Code is found (no Check press needed)', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8');
   assert.match(page, /if \(p\.claude\) \{[\s\S]{0,400}claudeCheck\('Claude Code is on this computer: checking that it is signed in…', true\);/);
-  assert.ok(page.includes("$('claude-check').addEventListener('click', () => claudeCheck());"), 'the button passes no event as the message');
+  assert.ok(!page.includes("$('claude-check').addEventListener"), 'the Check button is gone from the first-run page: the check runs by itself');
   assert.ok(!page.includes('Press Check to confirm it is signed in'), 'the old "press Check" note is gone');
   // The Claude check's advice goes through checkAdvice (no commands on this page; it points to the card's button), the raw text under Details.
   assert.ok(page.includes("say('claude-msg', checkAdvice(res, 'Claude', 'Claude did not answer.')") && page.includes("say('key-msg', adviceText(res, 'The key did not work.')"), 'a failed check shows the advice, the raw text under Details');

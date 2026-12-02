@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **No terminal steps during setup.** The first-run page no longer has the "For experts: use a terminal" sections; Claude and ChatGPT are connected with the in-page buttons only. After you close the sign-in window early, the page no longer says it is waiting for you.
 - **First-run fixes.** If you close Claude's sign-in window before finishing, the welcome page now says so and offers to open it again, instead of saying your browser never opened it; the create-account form no longer shows "Please fill out this field" before you have typed anything; the sidebar title shows the My Maestro logo.
 - **Link invites show addresses the other computer can actually reach.** Add a link now lists one line per usable address, labelled Same home network or Over Tailscale, each with its own Copy button, and never this computer's own address (127.0.0.1) or a container address. Pasting a line that points at the computer it is pasted into is refused with a plain explanation.
 - **Sign in to ChatGPT from Settings and from the red banner, with no terminal.** When ChatGPT is signed out, the banner, the Fix now list, the Setup checklist and Settings (ChatGPT subscription, on the computer and the phone) show a Sign in to ChatGPT button. It opens ChatGPT's sign-in page in a new tab; on another device it also shows the code to enter, with a Copy button. Once you're signed in, the banner clears by itself.

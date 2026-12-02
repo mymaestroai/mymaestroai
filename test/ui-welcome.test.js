@@ -67,7 +67,7 @@ test('the setup interview offers a security check; the review only looks, and th
 test('Welcome: a ChatGPT subscription is a first-class choice, with one command, a real check, and its models for Maestro', () => {
   assert.ok(welcome.includes('id="o-chatgpt"'));
   assert.match(welcome, /<span class="t">A ChatGPT subscription<\/span>/);
-  assert.match(welcome, /<code>mymaestro connect chatgpt<\/code><button class="secondary" data-copy="mymaestro connect chatgpt">Copy<\/button>/);
+  assert.ok(!welcome.includes('mymaestro connect chatgpt'), 'no terminal command on the first-run page');
   assert.ok(welcome.indexOf('id="o-claude"') < welcome.indexOf('id="o-chatgpt"') && welcome.indexOf('id="o-chatgpt"') < welcome.indexOf('id="o-key"'), 'between Claude and the API keys');
   assert.match(welcome, /api\('POST', '\/api\/welcome\/chatgpt-check', \{\}\)/);
   assert.match(welcome, /chatgptOk = true; say\('chatgpt-msg', [^;]*\); aiReady\(offerModels\('chatgpt', 'ChatGPT \(subscription\)', res\.body\.models, res\.body\.suggested\)\)/, 'the Meet step offers its models, the suggested one first');

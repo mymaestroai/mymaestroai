@@ -1,6 +1,6 @@
 'use strict';
-// welcome.html step 2: "Sign in with Claude" / "Sign in with ChatGPT" are one button each; the terminal steps live only in a
-// collapsed "Do it by hand instead" fallback. Reads the page source: nothing is run, no program is started.
+// welcome.html step 2: "Sign in with Claude" / "Sign in with ChatGPT" are one button each; there are no terminal steps on the
+// first-run page at all. Reads the page source: nothing is run, no program is started.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -10,13 +10,13 @@ const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8')
 const aiSection = page.slice(page.indexOf('<section id="s-ai">'), page.indexOf('<section id="s-meet"') > 0 ? page.indexOf('<section id="s-meet"') : undefined);
 const script = page.slice(page.indexOf('<script>\n(() => {'));
 
-test('the terminal commands live only inside the collapsed fallback of each card', () => {
-  const outside = aiSection.replace(/<details class="so-hand">[\s\S]*?<\/details>/g, '');
-  assert.ok(!/curl|mymaestro connect|install\.sh|new<\/b> terminal/.test(outside), 'no command outside the details');
-  const hands = aiSection.match(/<details class="so-hand"><summary>For experts: use a terminal<\/summary>[\s\S]*?<\/details>/g) || [];
-  assert.strictEqual(hands.length, 2, 'one per card');
-  assert.ok(hands[0].includes('curl -fsSL https://claude.ai/install.sh | bash') && hands[0].includes('id="claude-check"'));
-  assert.ok(hands[1].includes('mymaestro connect chatgpt') && hands[1].includes('id="chatgpt-check"'));
+test('no terminal steps on the first-run page: no "For experts" sections and no check buttons', () => {
+  assert.ok(!page.includes('For experts'), 'no "For experts" anywhere');
+  assert.ok(!page.includes('so-hand'), 'no so-hand markup or CSS');
+  assert.ok(!page.includes('Open a terminal'), 'no terminal button');
+  assert.ok(!page.includes('mymaestro connect'), 'no connect command');
+  assert.ok(!page.includes('install.sh'), 'no install command');
+  assert.ok(!aiSection.includes('id="claude-check"') && !aiSection.includes('id="chatgpt-check"'), 'no Check buttons in the cards');
   assert.ok(!/<details[^>]*\sopen/.test(aiSection), 'collapsed by default');
 });
 
@@ -112,8 +112,8 @@ test('the words of each step: numbered, one action per line', () => {
   assert.ok(/id="g-usercode"/.test(chatgptBox) && /<button class="primary" id="g-copy"/.test(chatgptBox), 'the device code and a blue Copy button');
   for (const s of ['Try again', 'Cancel', 'Open the sign-in window']) assert.ok(aiSection.includes(s), s);
   for (const s of ['Getting Claude ready…', 'Checking that Claude answers…', 'Getting ChatGPT ready…', 'Checking that ChatGPT answers…']) assert.ok(script.includes(s), s);
-  // while the window finishes by itself the page says it is waiting
-  assert.ok(script.includes("flowText(manual ? '' : 'Waiting for you to finish signing in…')"));
+  // while the window finishes by itself the page says it is waiting, and the sentence is empty while the blocked box shows
+  assert.ok(script.includes("flowText(manual || !el('blocked').hidden ? '' : 'Waiting for you to finish signing in…')"));
   // the short lead-in, hidden once the flow runs; the card's message sits above the flow (the reason before Try again)
   assert.strictEqual((aiSection.match(/<p class="hint so-lead"[^>]*>Press the button and sign in\. That is all\.<\/p>/g) || []).length, 2);
   assert.ok(page.includes('.body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }'));
@@ -127,7 +127,7 @@ test('the automatic check on arrival is quiet when nothing is signed in yet: no 
   assert.ok(script.includes("chatgptCheck('ChatGPT is on this computer: checking that it is signed in…', true);"));
   assert.ok(script.includes("else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('claude-msg');"));
   assert.ok(script.includes("else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('chatgpt-msg');"));
-  assert.ok(script.includes("$('claude-check').addEventListener('click', () => claudeCheck());"), 'the Check button is never quiet');
+  assert.ok(!script.includes("$('claude-check').addEventListener"), 'no Check button left to wire');
 });
 
 test('the second window opens inside the click handler, before any await', () => {
@@ -222,7 +222,7 @@ test('phone width: full-width link button and a 160 px QR under 600 px', () => {
 
 test('the came-back re-check still works, and waits while the card\'s own sign-in runs', () => {
   assert.ok(page.includes("cardOpen('o-claude') && $('c-flow').hidden ? claudeCheck : cardOpen('o-chatgpt') && $('g-flow').hidden ? chatgptCheck : null"));
-  assert.ok(page.includes("$('claude-check').addEventListener('click', () => claudeCheck());"));
+  assert.ok(page.includes("const b = $('claude-check'); if (b) b.disabled = true;"), 'the check no longer needs the removed button');
 });
 
 // ── First run, part 2 (page): at the machine, one account screen, two-factor later, kiosk, links ──
@@ -352,13 +352,10 @@ test("the checks' answers on this page never name a command: missing, signed out
 });
 
 // ── "Codex" is the client's name, not the person's: the page and the shared check words say ChatGPT ──
-test('welcome.html says ChatGPT, never Codex, outside the collapsed "For experts" sections', () => {
-  const visible = page.replace(/<details class="so-hand">[\s\S]*?<\/details>/g, '');
-  assert.ok(!/Codex/.test(visible), 'no "Codex" anywhere else on the page: ' + (visible.match(/.{0,40}Codex.{0,40}/) || [''])[0]);
+test('welcome.html says ChatGPT, never Codex, anywhere on the page', () => {
+  assert.ok(!/Codex/.test(page), 'no "Codex" anywhere on the page: ' + ((page.match(/.{0,40}Codex.{0,40}/) || [''])[0]));
   assert.ok(page.includes('<span class="d">Uses your paid ChatGPT plan. No per-message charges.</span>'));
   assert.ok(page.includes("chatgptCheck('ChatGPT is on this computer: checking that it is signed in…', true);"));
-  const hands = aiSection.match(/<details class="so-hand">[\s\S]*?<\/details>/g) || [];
-  assert.ok(hands.some(h => /Codex/.test(h)), 'the expert steps keep the real name');
 });
 
 test('the check words people read (lib/welcome.js) and the ChatGPT sign-in words (lib/codex-signin.js) never say Codex', () => {
@@ -453,4 +450,16 @@ test('reset (an idle or gone attempt) leaves the blocked box in its default brow
   await ob.resume();
   assert.strictEqual(els['c-blocked-text'].textContent, 'Your browser did not open the sign-in window by itself.');
   assert.strictEqual(els['c-open'].textContent, 'Open the sign-in window');
+});
+
+test('the waiting sentence is empty while the blocked box is showing (the window was closed)', () => {
+  const block = script.slice(script.indexOf('function oneButton'), script.indexOf('const claudeSignIn'));
+  assert.ok(block.includes("flowText(manual || !el('blocked').hidden ? '' : 'Waiting for you to finish signing in…')"), 'the draw() line');
+  assert.ok(block.includes("el('blocked').hidden = !waiting || winOpen(); blockedWords();"), 'draw runs on every poll, so the sentence comes back once the box hides');
+});
+
+test('the page script parses', () => {
+  const m = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.ok(m.length > 0, 'at least one inline script');
+  m.forEach((x) => { new Function(x[1]); });
 });

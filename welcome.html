@@ -71,8 +71,7 @@
   .so-qr { text-align: center; } .so-qr .box { background: #fff; border-radius: 8px; padding: 6px; line-height: 0; display: inline-block; } .so-qr .box:empty { display: none; }
   .so-code { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .so-code input { flex: 1; min-width: 160px; }
   .so-usercode { font-family: ui-monospace, Menlo, monospace; font-size: 26px; font-weight: 700; letter-spacing: 3px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); }
-  .so-hand { margin-top: 14px; font-size: 13px; color: var(--text-dim); } .so-hand summary { cursor: pointer; }
-  .so-term { margin-top: 10px; } .so-term[hidden], .so-termline[hidden] { display: none; } .so-termline { margin-top: 6px; }
+
   .so-flow [hidden] { display: none; }
   section > [hidden] { display: none !important; }   /* showSignInOnly: the step keeps only its heading, the sentence and Sign in */
   .body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }
@@ -314,16 +313,6 @@
             </details>
             <div class="row"><button class="secondary" id="c-retry" type="button" hidden>Try again</button><button class="link" id="c-cancel" type="button">Cancel</button></div>
           </div>
-          <details class="so-hand"><summary>For experts: use a terminal</summary>
-            <div class="so-term" hidden><button class="secondary so-termbtn" type="button">Open a terminal</button><p class="hint so-termline" hidden>A terminal opened over this screen. Type exit or press Alt+Home to come back.</p></div>
-            <ol class="how">
-              <li>Install Claude Code on this computer:
-                <div class="cmd"><code>curl -fsSL https://claude.ai/install.sh | bash</code><button class="secondary" data-copy="curl -fsSL https://claude.ai/install.sh | bash">Copy</button></div></li>
-              <li>Open a <b>new</b> terminal window, type <code>claude</code> and press Enter. Choose your Claude account, sign in in the browser, then type <code>/exit</code>.</li>
-              <li>Press Check. My Maestro AI asks Claude a one-word question to confirm it works.</li>
-            </ol>
-            <button class="secondary" id="claude-check">Check</button>
-          </details>
         </div>
       </div>
       <div class="option" id="o-chatgpt">
@@ -362,16 +351,6 @@
             </details>
             <div class="row"><button class="secondary" id="g-retry" type="button" hidden>Try again</button><button class="link" id="g-cancel" type="button">Cancel</button></div>
           </div>
-          <details class="so-hand"><summary>For experts: use a terminal</summary>
-            <div class="so-term" hidden><button class="secondary so-termbtn" type="button">Open a terminal</button><p class="hint so-termline" hidden>A terminal opened over this screen. Type exit or press Alt+Home to come back.</p></div>
-            <ol class="how">
-              <li>Open a <b>new</b> terminal window on this computer and run:
-                <div class="cmd"><code>mymaestro connect chatgpt</code><button class="secondary" data-copy="mymaestro connect chatgpt">Copy</button></div></li>
-              <li>It installs Codex, then asks you to sign in to ChatGPT in your browser.</li>
-              <li>Press Check. My Maestro AI asks ChatGPT a one-word question to confirm it works.</li>
-            </ol>
-            <button class="secondary" id="chatgpt-check">Check</button>
-          </details>
         </div>
       </div>
       <div class="option" id="o-key">
@@ -1037,27 +1016,25 @@
   let claudeOk = false, claudeBusy = false, leftForSignIn = false;
   async function claudeCheck(note, quiet) {
     if (claudeBusy || claudeOk) return;
-    claudeBusy = true; $('claude-check').disabled = true;
+    claudeBusy = true; const b = $('claude-check'); if (b) b.disabled = true;
     busy('claude-msg', note || 'Asking Claude a one-word question… this can take up to a minute the first time.');
     const res = await api('POST', '/api/welcome/claude-check', {});
-    claudeBusy = false; $('claude-check').disabled = false;
+    claudeBusy = false; if (b) b.disabled = false;
     if (res.body && res.body.ok) { claudeOk = true; say('claude-msg', '✓ Claude is connected through your subscription.', 'ok'); aiReady(offerModels('claude', 'Claude (subscription)', res.body.models || [res.body.model || 'claude-sdk/default'], res.body.suggested || res.body.model || 'claude-sdk/default')); }
     else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('claude-msg');
     else say('claude-msg', checkAdvice(res, 'Claude', 'Claude did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
   }
-  $('claude-check').addEventListener('click', () => claudeCheck());
   let chatgptOk = false, chatgptBusy = false;
   async function chatgptCheck(note, quiet) {
     if (chatgptBusy || chatgptOk) return;
-    chatgptBusy = true; $('chatgpt-check').disabled = true;
+    chatgptBusy = true; const b = $('chatgpt-check'); if (b) b.disabled = true;
     busy('chatgpt-msg', note || 'Asking ChatGPT a one-word question… this can take up to a minute the first time.');
     const res = await api('POST', '/api/welcome/chatgpt-check', {});
-    chatgptBusy = false; $('chatgpt-check').disabled = false;
+    chatgptBusy = false; if (b) b.disabled = false;
     if (res.body && res.body.ok) { chatgptOk = true; say('chatgpt-msg', '✓ ChatGPT is connected through your subscription.', 'ok'); aiReady(offerModels('chatgpt', 'ChatGPT (subscription)', res.body.models, res.body.suggested)); }
     else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('chatgpt-msg');
     else say('chatgpt-msg', checkAdvice(res, 'ChatGPT', 'ChatGPT did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
   }
-  $('chatgpt-check').addEventListener('click', () => chatgptCheck());
 
   // ── The one-button sign-ins (Claude: /api/claude-signin/*, ChatGPT: /api/codex-signin/*) ──
   // One press starts it on the server, this page polls every 1.5 s and draws the attempt: every server string goes in with
@@ -1128,7 +1105,7 @@
       el('other').hidden = false;
       el('otherrow').hidden = !(a.state === 'link' && link && a.finishesByItself !== true);
       if (a.state === 'link' && link) {
-        clear(o.msg); flowText(manual ? '' : 'Waiting for you to finish signing in…');
+        clear(o.msg); flowText(manual || !el('blocked').hidden ? '' : 'Waiting for you to finish signing in…');
         paintLink(link);
         if (manual && o.userCode) { el('usercode').textContent = typeof a.userCode === 'string' ? a.userCode : ''; el('copy').dataset.copy = typeof a.userCode === 'string' ? a.userCode : ''; }
       } else if (a.state === 'checking') {
@@ -1229,21 +1206,7 @@
     document.querySelectorAll('.so-kiosk').forEach((el) => { el.hidden = false; });
     $('resume').textContent = 'If this page ever disappears, press Back to My Maestro.';
   }
-  // MaestroOS: when its browser allows a terminal on this screen it sets data-maestroos-terminal="1" on <html> (possibly after this
-  // script ran, so it is watched). The expert sections then show "Open a terminal"; the kiosk opens it on the event (no request here).
-  function maestroosTerminal() {
-    const root = document.documentElement;
-    const allowed = () => root.getAttribute('data-maestroos-terminal') === '1';
-    const paint = () => { const on = allowed(); document.querySelectorAll('.so-term').forEach((el) => { el.hidden = !on; }); };
-    document.querySelectorAll('.so-termbtn').forEach((b) => b.addEventListener('click', () => {
-      if (!allowed()) return;
-      document.dispatchEvent(new CustomEvent('maestroos-open-terminal'));
-      const line = b.parentNode.querySelector('.so-termline'); if (line) line.hidden = false;
-    }));
-    paint();
-    if (typeof MutationObserver === 'function') new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-maestroos-terminal'] });
-  }
-  maestroosTerminal();
+
   // Coming back to this page with a card open re-checks by itself, except while that card's own sign-in is still running (it finishes on its own).
   const cardOpen = (id) => $('s-ai').classList.contains('on') && $(id).classList.contains('open');
   const checkForOpenCard = () => cardOpen('o-claude') && $('c-flow').hidden ? claudeCheck : cardOpen('o-chatgpt') && $('g-flow').hidden ? chatgptCheck : null;
