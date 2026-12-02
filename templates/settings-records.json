@@ -31644,6 +31644,35 @@
       "storedAs": "settings.net.enabled",
       "anchors": [{"surface": "desktop", "selector": "#st-links-section"}],
       "facts": "Read on every call by lib/net/enabled.js isOn (settings net.enabled === true); nothing caches it, so the change applies at once. No restart."
+    },
+    {
+      "id": "OPT-1111",
+      "kind": "setting",
+      "name": "This Maestro's name",
+      "labels": [
+        "This Maestro's name",
+        "Links"
+      ],
+      "what": "The name this Maestro gives itself when it pairs with another Maestro over MyMaestroNet. The other side keeps it as the name of this Maestro on its Links screen.",
+      "when": "Change it when the automatic name is not what you want the other side to see.",
+      "risk": "The other Maestro sees this name when you pair. A link already made keeps the name it was given then.",
+      "def": "Default: blank, so the name is the first admin's first name and 's Maestro (or My Maestro when there is no usable name).",
+      "restart": false,
+      "danger": "everyday",
+      "who": "admin",
+      "lead": "confirm",
+      "words": [
+        "install name",
+        "maestro name",
+        "link name",
+        "peer name",
+        "mymaestronet"
+      ],
+      "scope": "install",
+      "home": "Settings > Tools and connections > Links",
+      "storedAs": "settings.netSelfName",
+      "anchors": [],
+      "facts": "lib/net/self-name.js currentName: the cleaned settings netSelfName (1..80 characters) when not empty, else defaultName (first admin's first name + 's Maestro); read at each pairing by lib/net/pairing.js and sent in the sealed names message. Routes GET/PUT /api/net/self-name (admin only)."
     }
   ]
 }

@@ -155,16 +155,20 @@ test('kindWords: the three kinds', () => {
   assert.strictEqual(N.kindWords('x'), 'Not known');
 });
 
-test('shareLine: nothing, one agent, several agents, mixed levels', () => {
+test('shareLine: nothing, names for 1-3 agents, count words beyond, mixed levels', () => {
   // changed on purpose (S2 part 2, Easel): the level words are the share card's (one wording on the card, the change rows and here)
+  // 1 to 3 agents are named by display name (the agent name when there is no display); more get the count words
   assert.strictEqual(N.shareLine(undefined), 'Nothing shared yet');
   assert.strictEqual(N.shareLine({ agents: [] }), 'Nothing shared yet');
-  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'answer' }] }), '1 agent, answer questions only');
-  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'look' }, { agent: 'b', level: 'look' }] }), '2 agents, answer questions and look things up (read-only tools)');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'work' }] }), '1 agent, do work for the other side');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }, { level: 'work' }] }), '3 agents, at most do work for the other side');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }, { level: 'look' }] }), '2 agents, at most answer questions and look things up (read-only tools)');
-  assert.strictEqual(N.shareLine({ agents: [{ level: 'strange' }] }), '1 agent, answer questions only', 'an unknown level is the narrowest');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', display: 'Guide', level: 'answer' }] }), 'Guide, answer questions only');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'answer' }] }), 'a, answer questions only', 'no display: the agent name');
+  assert.strictEqual(N.shareLine({ agents: [{ level: 'answer' }] }), 'An agent, answer questions only', 'no name at all: a fallback word');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', display: 'Guide', level: 'answer' }, { agent: 'b', display: 'Scout', level: 'answer' }] }), 'Guide and Scout, answer questions only');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', display: 'Guide', level: 'answer' }, { agent: 'b', display: 'Scout', level: 'look' }] }), 'Guide and Scout, at most answer questions and look things up (read-only tools)');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', display: 'Guide', level: 'answer' }, { agent: 'b', display: 'Scout', level: 'answer' }, { agent: 'c', display: 'Notes', level: 'work' }] }), 'Guide, Scout and Notes, at most do work for the other side');
+  assert.strictEqual(N.shareLine({ agents: [{ display: 'Guide', level: 'answer' }, { display: 'Scout', level: 'answer' }, { display: 'Notes', level: 'answer' }, { display: 'Filing', level: 'answer' }] }), '4 agents, answer questions only');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', level: 'look' }, { agent: 'b', level: 'look' }, { agent: 'c', level: 'look' }, { agent: 'd', level: 'look' }, { agent: 'e', level: 'look' }] }), '5 agents, answer questions and look things up (read-only tools)');
+  assert.strictEqual(N.shareLine({ agents: [{ agent: 'a', display: 'a', level: 'strange' }] }), 'a, answer questions only', 'an unknown level is the narrowest');
 });
 
 test('attention: only needs-confirm and flagged, with the two sentences', () => {
@@ -254,7 +258,7 @@ test('mount: the list shows each link with kind, state, last connected and the s
   const links = [
     link({ id: 'a', name: 'Kitchen hub', connected: true, connectedSince: NOW - 2 * 3600000, share: { agents: [{ agent: 'x', display: 'Helper', level: 'answer' }] } }),
     link({ id: 'b', name: 'Workshop robot', kind: 'device', state: 'needs-confirm' }),
-    link({ id: 'c', name: 'Old link', state: 'flagged', lastConnected: NOW - 600000, share: { agents: [{ level: 'look' }, { level: 'look' }] } }),
+    link({ id: 'c', name: 'Old link', state: 'flagged', lastConnected: NOW - 600000, share: { agents: [{ agent: 'scout', level: 'look' }, { agent: 'clerk', level: 'look' }] } }),
     link({ id: 'd', name: 'Gone', state: 'removed' }),
     link({ id: 'e', name: 'New', state: 'pairing' }),
   ];
@@ -263,9 +267,9 @@ test('mount: the list shows each link with kind, state, last connected and the s
   const rows = all(t.host, '.nl-row');
   assert.strictEqual(rows.length, 5);
   const text = (i) => rows[i].textContent;
-  assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected · since 2 h ago') && !text(0).includes('Connected since') && text(0).includes('1 agent, answer questions only'));
+  assert.ok(text(0).includes('Kitchen hub') && text(0).includes('Another Maestro') && text(0).includes('Connected · since 2 h ago') && !text(0).includes('Connected since') && text(0).includes('Helper, answer questions only'));
   assert.ok(text(1).includes('Workshop robot') && text(1).includes('A device') && text(1).includes('Needs your confirmation') && text(1).includes('Not connected right now') && text(1).includes('Nothing shared yet'));
-  assert.ok(text(2).includes('Stopped for safety') && text(2).includes('Last connected 10 min ago') && text(2).includes('2 agents, answer questions and look things up (read-only tools)'));
+  assert.ok(text(2).includes('Stopped for safety') && text(2).includes('Last connected 10 min ago') && text(2).includes('scout and clerk, answer questions and look things up (read-only tools)'));
   assert.ok(text(3).includes('Removed'));
   assert.ok(text(4).includes('Waiting to be confirmed'));
   const marks = all(t.host, '.refusals-mark');
@@ -281,6 +285,105 @@ test('mount: an empty list says No links yet.', async () => {
   await t.mount();
   assert.ok(t.host.textContent.includes('No links yet.'));
   assert.strictEqual(all(t.host, '.nl-row').length, 0);
+});
+
+// ---- This Maestro's name ------------------------------------------------------------------------------------------------
+const selfNameRoute = (over = {}) => ({ 'GET /api/net/self-name': { status: 200, body: { ok: true, name: 'Studio', isDefault: true, defaultName: 'Maestro' }, ...over } });
+
+test('self-name: the list shows the name at the top, with the default hint when isDefault', async () => {
+  const t = setup({ ...listRoute, ...selfNameRoute() });
+  await t.mount(); await flush();
+  const row = all(t.host, '.nl-name-row')[0];
+  assert.ok(row, 'the name row is there');
+  assert.strictEqual(row.hidden, false);
+  assert.ok(row.textContent.includes(N.NAME_LABEL) && row.textContent.includes('Studio'));
+  assert.ok(row.textContent.includes(N.NAME_DEFAULT), 'isDefault: the (the default) hint after the name');
+  assert.ok(btnByText(t.host, 'Change'));
+  const get = t.calls.find((c) => c.url === '/api/net/self-name');
+  assert.ok(get && get.method === 'GET');
+});
+
+test('self-name: Change prefills the input (maxlength 80), Save PUTs {name} and shows the new name; Cancel keeps the name', async () => {
+  let saved = 'Studio';
+  const t = setup({
+    ...listRoute,
+    ...selfNameRoute(),
+    'PUT /api/net/self-name': (body) => ({ status: 200, body: { ok: true, name: (body && body.name) || saved, isDefault: false } }),
+  });
+  await t.mount(); await flush();
+  assert.ok(all(t.host, '.nl-name-row')[0].textContent.includes('Studio'));
+  await press(t.host, 'Change');
+  const inp = all(t.host, '.nl-name-row input')[0];
+  assert.strictEqual(inp.getAttribute('maxlength'), '80');
+  assert.strictEqual(inp.value, 'Studio', 'prefilled with the current name');
+  inp.value = 'Workshop';
+  await press(t.host, 'Save');
+  const put = t.calls.find((c) => c.url === '/api/net/self-name' && c.method === 'PUT');
+  assert.deepStrictEqual(put.body, { name: 'Workshop' });
+  const row = all(t.host, '.nl-name-row')[0];
+  assert.ok(row.textContent.includes('Workshop'), 'the new name shows');
+  assert.ok(!row.textContent.includes('Studio'), 'the old name is gone');
+  assert.ok(!row.textContent.includes(N.NAME_DEFAULT), 'the answer said isDefault: false');
+  // Cancel goes back to the shown name without a PUT
+  const putsBefore = t.calls.filter((c) => c.method === 'PUT').length;
+  await press(t.host, 'Change');
+  assert.strictEqual(all(t.host, '.nl-name-row input')[0].value, 'Workshop', 'prefilled with the name shown');
+  await press(t.host, 'Cancel');
+  assert.strictEqual(all(t.host, '.nl-name-row')[0].textContent.includes('Workshop'), true);
+  assert.strictEqual(t.calls.filter((c) => c.method === 'PUT').length, putsBefore, 'Cancel sends nothing');
+});
+
+test('self-name: a 400 PUT shows Use 1 to 80 characters. next to the input, and the row keeps the name', async () => {
+  const t = setup({
+    ...listRoute,
+    ...selfNameRoute(),
+    'PUT /api/net/self-name': () => ({ status: 400, body: { error: 'invalid_name' } }),
+  });
+  await t.mount(); await flush();
+  await press(t.host, 'Change');
+  all(t.host, '.nl-name-row input')[0].value = '   ';
+  await press(t.host, 'Save');
+  const row = all(t.host, '.nl-name-row')[0];
+  assert.ok(row.textContent.includes(N.NAME_INVALID), 'the fixed words next to the input');
+  assert.ok(all(t.host, '.nl-name-row input')[0], 'the input is still there');
+  assert.ok(btnByText(t.host, 'Save') && btnByText(t.host, 'Cancel'), 'the row keeps its buttons');
+});
+
+test('self-name: a failed GET hides the row', async () => {
+  const t = setup({
+    ...listRoute,
+    'GET /api/net/self-name': { status: 500, body: { error: 'Something broke.' } },
+  });
+  await t.mount(); await flush();
+  assert.strictEqual(all(t.host, '.nl-name-row').length, 0, 'hidden: the row is not drawn');
+  assert.ok(!t.host.textContent.includes(N.NAME_LABEL));
+  assert.ok(!btnByText(t.host, 'Change'));
+  const t2 = setup({ ...listRoute, 'GET /api/net/self-name': { status: 404, body: { error: 'not_found' } } });
+  await t2.mount(); await flush();
+  assert.strictEqual(all(t2.host, '.nl-name-row').length, 0, 'a 404 hides it too');
+});
+
+test('confirm: the line names the selfName from the status, and is out when it is missing', async () => {
+  const run = async (selfName) => {
+    const t = setup({
+      ...listRoute,
+      'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging' } },
+      'GET /api/net/pair': { status: 200, body: { ok: true, state: 'compare', fingerprint: 'AAAA BBBB', ...(selfName === undefined ? {} : { selfName }) } },
+    });
+    await t.mount();
+    await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
+    all(t.host, 'input')[0].value = 'mmnet://x/AB';
+    await press(t.host, 'Connect');
+    await t.timers.tick();   // the poll brings the compare status
+    await press(t.host, 'They match');
+    return t;
+  };
+  const t1 = await run('Studio');
+  assert.ok(t1.host.textContent.includes('The other Maestro will see this one as \u201CStudio\u201D.'), 'the line with the selfName');
+  assert.ok(btnByText(t1.host, 'Confirm'));
+  const t2 = await run(undefined);
+  assert.ok(!t2.host.textContent.includes('will see this one as'), 'no selfName: the line is left out');
+  assert.ok(btnByText(t2.host, 'Confirm'), 'the confirm button is still there');
 });
 
 test('mount: pressing the state words toggles its explanation in place (click, Enter, Space), and never opens the row', async () => {

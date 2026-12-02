@@ -19,7 +19,7 @@ test('links: create, get, list merge the store record with the extras', () => {
   assert.deepStrictEqual(links.list(), []);
   const r = links.create({ name: 'Office', kind: 'install', role: 'dialer', peerName: 'Other', addresses: ['10.0.0.2:47414'] });
   assert.match(r.id, /^lk-[0-9a-f]{16}$/);
-  assert.deepStrictEqual({ ...r, id: 'x', created: 0 }, { id: 'x', name: 'Office', kind: 'install', userId: null, role: 'dialer', state: 'active', created: 0, peerName: 'Other', addresses: ['10.0.0.2:47414'], flagged: null });
+  assert.deepStrictEqual({ ...r, id: 'x', created: 0 }, { id: 'x', name: 'Office', kind: 'install', userId: null, role: 'dialer', state: 'active', created: 0, peerName: 'Other', addresses: ['10.0.0.2:47414'], flagged: null, confirmedBy: null });
   assert.ok(r.created > 0);
   assert.deepStrictEqual(links.get(r.id), r);
   assert.strictEqual(links.get('lk-nope00'), null);

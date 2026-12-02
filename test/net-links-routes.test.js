@@ -257,13 +257,18 @@ test('resume of a flagged link: the admin session is checked again after the bod
   assert.strictEqual(shares.getLink('lk-bbbbbbbbbbbb0003').state, 'flagged');
 });
 
-test('the list carries each link share as levels only (the list line "1 agent, answers only")', () => {
+test('the list carries each link share as agent, display name and level', () => {
   fresh();
   shares.saveLink(KITCHEN);
+  shares.setShare(KITCHEN.id, { agents: [{ agent: 'helper', level: 'look' }, { agent: 'clerk' }], models: [], files: {} });
   const r = call('GET', '/api/net/links');
   const row = r.body.links.find((l) => l.id === KITCHEN.id);
   assert.ok(row && row.share && Array.isArray(row.share.agents));
-  for (const a of row.share.agents) assert.deepStrictEqual(Object.keys(a), ['level']);
+  for (const a of row.share.agents) assert.deepStrictEqual(Object.keys(a), ['agent', 'display', 'level']);
+  assert.deepStrictEqual(row.share.agents, [
+    { agent: 'helper', display: 'Helper One', level: 'look' },
+    { agent: 'clerk', display: 'clerk', level: 'answer' },
+  ]);
 });
 
 test('remove: waits for shares.removeLink (R17) and says how many clean-up steps failed; a link already removed gives 409', async () => {

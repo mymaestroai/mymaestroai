@@ -164,7 +164,7 @@ test('confirm passes the exchange id and fingerprint on (after the step-up); a s
   const w = world();
   const r = await w.call('POST', '/api/net/pair/confirm', 'admin', { password: 'right', code: '123456', exchangeId: 'abc123', fingerprint: 'AAAA BBBB' });
   assert.strictEqual(r.res.code, 200);
-  assert.deepStrictEqual(w.calls[0], ['confirm', { exchangeId: 'abc123', fingerprint: 'AAAA BBBB' }]);
+  assert.deepStrictEqual(w.calls[0], ['confirm', { exchangeId: 'abc123', fingerprint: 'AAAA BBBB', confirmedBy: 'u1' }]);
   // no step-up: nothing reaches pairing
   const w2 = world();
   const no = await w2.call('POST', '/api/net/pair/confirm', 'admin', { password: 'wrong', exchangeId: 'abc123', fingerprint: 'x' });
