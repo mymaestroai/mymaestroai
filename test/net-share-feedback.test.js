@@ -117,6 +117,28 @@ test('undo of a propose restores the share before, and is refused when it would 
   assert.match(bad.text, /cannot be undone/);
 });
 
+test('canUndo refuses (and the listing says no) when the earlier share holds an agent that is no longer shareable', async () => {
+  const dir = fresh({ agents: [{ agent: 'helper' }, { agent: 'scout' }] });
+  const { tool, ctx } = toolAndCtx();
+  // a narrow drops scout: the entry's "before" still holds it
+  await tool.run({ action: 'narrow', link: LINK.id, agent: 'scout', dropAgent: true }, ctx);
+  const id = logOf(dir).find((e) => e.action === 'narrow').id;
+  // scout is now kept to itself: validateShare refuses any share that brings it back
+  shares.setAgentsLoaderForTests(() => [{ name: 'helper' }, { name: 'scout', isolated: true }]);
+  try {
+    const cu = tool.canUndo(id);
+    assert.strictEqual(cu.ok, false);
+    assert.match(cu.text, /^It cannot be undone: scout cannot be shared/);
+    const row = tool.annotate(logOf(dir)).find((x) => x.id === id);
+    assert.strictEqual(row.canUndo, false, 'the listing must not offer the undo');
+    const r = await tool.undo(id);
+    assert.strictEqual(r.ok, false);
+    assert.match(r.text, /^It cannot be undone: scout cannot be shared/);
+  } finally {
+    shares.setAgentsLoaderForTests(() => [{ name: 'helper' }, { name: 'scout' }]);
+  }
+});
+
 // ---- the net core: links_changed, the roster diff ----
 const LISTEN = { net: { enabled: true, listen: ['127.0.0.1:0'] } };
 function fakeLinks(initial) {
