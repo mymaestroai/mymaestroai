@@ -289,3 +289,24 @@ test('a link that closes fails its sends (failAll unavailable); each engine is s
   assert.ok(events.includes('stop'));
   assert.ok(A);
 });
+
+// the budget's link limits describe what the OTHER side may make this install do: an install that only uses a linked model has no share
+// record, and sending its own request is not such use
+function realBudgetWith(getLimits) {
+  const { createBudget } = require('../lib/net/budget');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-budget-')), 'b.db');
+  return createBudget({ file, isOn: () => true, getLinkState: () => 'active', getMonthly: () => ({ cap: null }), getReservePct: () => 20, getLimits });
+}
+
+test('sendFile: an install with no share record for the link sends without a reservation; a share whose bytes-per-day is used up still refuses', async (t) => {
+  const bytes = crypto.randomBytes(20000);
+  const bNone = realBudgetWith(() => null);                        // no share record: the real budget answers no-share
+  const p = await readyPair(t, {}, { budget: bNone });
+  const out = await p.B.msg.sendFile(LINK, { name: 'model-request', bytes });
+  assert.strictEqual(out.size, 20000, 'the upload went through');
+  assert.strictEqual(bNone.usage(LINK).bytes, 0, 'nothing was booked on the sender');
+  const bFull = realBudgetWith(() => ({ rpm: 1000, concurrent: 1000, tokensPerDay: 1e9, costPerDay: 1e6, bytesPerDay: 100 }));
+  const q = await readyPair(t, {}, { budget: bFull });
+  await assert.rejects(() => q.B.msg.sendFile(LINK, { name: 'model-request', bytes }), (e) => e.code === 'quota');
+  assert.deepStrictEqual(filesOf(q.A), []);
+});

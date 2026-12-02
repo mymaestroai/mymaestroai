@@ -988,6 +988,38 @@ test('stale result after Stop: A\'s published, unclaimed result is deleted when 
   assert.deepStrictEqual(removed.map((x) => x[0]), [FA, FB]);
 });
 
+test('orphaned partial: A\'s result transfer began (not published), the link dropped and A ended; the partial is aborted by id, so B\'s result is accepted and claimed', async () => {
+  const TA = 'a4'.repeat(16), TB = 'b4'.repeat(16);
+  const FB = 'fb'.repeat(16), SB = 'e'.repeat(64);
+  const aborted = [], removed = [];
+  const readFile = (l, fileId, sha, opts) => (opts && opts.purpose === 'model-result' && fileId === FB ? Buffer.from(JSON.stringify({ text: 'answer of B', calls: [] })) : null);
+  const removeFile = (l, fileId) => { removed.push(fileId); };
+  const abortTransfer = (l, transfer) => { aborted.push(transfer); };
+  const { call, session } = setup(tmp(), {
+    'x_maestro/models.chat': (p) => ({ task: Object.assign(task('WORKING'), { id: p.turn === 'a'.repeat(32) ? TA : TB }) }),
+    GetTask: (p) => task('COMPLETED', { id: p.id, artifacts: [{ artifactId: p.id, parts: [{ data: { fileId: FB, sha256: SB } }] }] }),
+  }, { readFile, removeFile, abortTransfer });
+  session.caps = ['models1'];
+  const ac = new AbortController();
+  const pA = call.modelsChat({ model: 'ollama/x', caller: 'agent', turn: 'a'.repeat(32), messages: bigMessages(10), deadlineMs: 5000 }, { signal: ac.signal });
+  pA.catch(() => {});
+  await settle(); await settle();
+  const TRA = '1'.repeat(32), TRB = '2'.repeat(32);
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRA), true);   // files.begin accepted, never ended (no noteModelResultFile)
+  ac.abort();                                                                  // the link dropped: A exits
+  await assert.rejects(pA, { code: 'aborted' });
+  assert.deepStrictEqual(aborted, [TRA], 'the partial is aborted by its transfer id');
+  assert.deepStrictEqual(removed, [], 'nothing was published, so no file is deleted');
+  const pB = call.modelsChat({ model: 'ollama/x', caller: 'agent', turn: 'b'.repeat(32), messages: bigMessages(10), deadlineMs: 5000 });
+  await settle(); await settle();
+  assert.strictEqual(call.acceptModelResult('model-result', 10, TRB), true, 'B\'s result is accepted: the pool is free again');
+  call.noteModelResultFile(TRB, FB, SB);
+  call.onNotification({ method: 'x_maestro/tasks.update', params: { requestId: 'r', revision: 2, event: { statusUpdate: { taskId: TB, contextId: CTX, status: { state: 'TASK_STATE_COMPLETED' } } } } });
+  assert.strictEqual((await pB).text, 'answer of B');
+  assert.deepStrictEqual(aborted, [TRA], 'B\'s claimed result was not aborted');
+  assert.deepStrictEqual(removed, [FB]);
+});
+
 test('claim before read or delete: an artifact naming a file that is not in the pool fails integrity, reads nothing and deletes nothing; an older generation\'s or wrong-digest pool file is refused the same way', async () => {
   const read = [], removed = [];
   const readFile = (l, f) => { read.push(f); return Buffer.from(JSON.stringify({ text: 'x', calls: [] })); };
