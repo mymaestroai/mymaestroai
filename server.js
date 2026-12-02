@@ -2634,7 +2634,7 @@ async function handleHttpRequest(req, res) {
         // after a sign-in, the hub's own health view catches up now (claude-auth's token cache is cleared by the engine)
         onDone: () => {
           const sh = require('./lib/system-health/wire').getSystemHealth();
-          if (!sh.isRunning() && sh.settings().enabled) Promise.resolve().then(() => sh.run({ trigger: 'manual' })).catch(() => {});
+          if (sh.settings().enabled) Promise.resolve().then(() => sh.run({ trigger: 'signin', full: false })).catch(() => {});
         },
       });
       if (res.destroyed) return;

@@ -91,3 +91,33 @@ test('a stored failure with an unparseable finish time is kept even after a sign
   h.sh.noteClaudeSignedIn(T0);
   assert.ok((await ids(h)).includes('health-claude-signedout'));
 });
+
+test('a stored signed-out failure with no finished time is not stale: the signed-out item stays', async () => {
+  const h = make();
+  h.sc = { id: 'sc-1', startedAt: new Date(T0 - HOUR).toISOString(), finishedAt: null, classes: { lead: { status: 'error', note: SIGNEDOUT, actions: {} } } };
+  h.sh.noteClaudeSignedIn(T0);
+  assert.ok((await ids(h)).includes('health-claude-signedout'));
+});
+
+test('a signin run asked for while one is going is queued and runs after it, as a quick run', async () => {
+  let release, entered = 0;
+  const gate = new Promise(r => { release = r; });
+  const dir = path.join(TMP, `h${++seq}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const sh = createSystemHealth({
+    probes: {}, stateFile: path.join(dir, 'system-health.json'), now: () => T0, zone: () => 'America/New_York',
+    settings: () => ({}), limitMs: 1000, selfCheckState: () => null, notify: async () => ({ sent: 0 }),
+    codeChanges: async () => { entered++; if (entered === 1) await gate; return { ok: true, files: [] }; },
+  });
+  const first = sh.run({ trigger: 'manual', full: false });
+  await new Promise(r => setImmediate(r));
+  assert.strictEqual(sh.isRunning(), true);
+  const a = sh.run({ trigger: 'signin', full: false });
+  assert.strictEqual(a, first, 'the caller gets the running one');
+  release();
+  await first;
+  for (let i = 0; i < 50 && (entered < 2 || sh.isRunning()); i++) await new Promise(r => setImmediate(r));
+  assert.strictEqual(entered, 2, 'exactly one more run, not two');
+  assert.strictEqual(sh.view().lastRun.trigger, 'signin');
+  assert.strictEqual(sh.view().lastRun.full, false);
+});

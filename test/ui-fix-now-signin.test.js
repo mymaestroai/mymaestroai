@@ -60,7 +60,7 @@ test('the sign-in loop: run, on 409 wait and run once more, poll /api/system-hea
     assert.match(fn, /fetch\('\/api\/system-health', /);
     assert.match(fn, /v\.running/);
     assert.match(fn, /sleep\(2000\)/);
-    assert.match(fn, /Date\.now\(\) \+ 90000/);
+    assert.match(fn, /Date\.now\(\) \+ 300000/);
     assert.match(fn, /if \(rvSignedInBusy\) return;/);
     assert.ok(fn.indexOf('/api/system-health/run') < fn.indexOf('await reviewRefresh()'), `${f}: refresh comes after the run`);
     assert.doesNotMatch(src.slice(src.indexOf("addEventListener('mm:claude-signed-in'"), src.indexOf("addEventListener('mm:claude-signed-in'") + 600), /setTimeout\(rvAfterHealth/);

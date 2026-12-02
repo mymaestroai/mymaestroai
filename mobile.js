@@ -18905,7 +18905,7 @@ async function rvAfterSignIn() {
   const running = async () => { const r = await fetch('/api/system-health', { credentials: 'same-origin' }); if (!r.ok) throw new Error('HTTP ' + r.status); const v = await r.json(); return !!(v && v.running); };
   const waitEnd = async (until) => { while (Date.now() < until) { await sleep(2000); if (!(await running())) return; } };
   try {
-    const until = Date.now() + 90000;
+    const until = Date.now() + 300000;
     const post = () => fetch('/api/system-health/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     let r = await post();
     if (r.status === 409) {
