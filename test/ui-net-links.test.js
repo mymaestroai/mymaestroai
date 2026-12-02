@@ -1644,7 +1644,7 @@ test('live: onEvent is false for a bad event or with nothing on screen', async (
 
 // ---- peer_shared notice and the "Shared with you" section ------------------------------------------------------------------
 test('peerSharedText: one, two, three names; removed only; outside text stays literal', () => {
-  const W = ' with you: answer questions only. Ask your Maestro to ask it something.';
+  const W = ' with you: answer questions only. You can talk to it under Linked in your agent list.';
   assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: ['A'], removed: [] }), 'Bo shared A' + W);
   assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: ['A', 'B'] }), 'Bo shared A and B' + W);
   assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: ['A', 'B', 'C'] }), 'Bo shared A, B and C' + W);
@@ -1664,7 +1664,7 @@ test('live: peer_shared on the list re-reads and shows the notice as text; it st
   assert.strictEqual(listGets(t) - before, 1);
   const n = all(t.host, '.nl-peer-shared')[0];
   assert.ok(n && n.getAttribute('role') === 'status' && n.className.includes('nl-msg'));
-  assert.strictEqual(n.textContent, 'Bo shared <b>x</b> with you: answer questions only. Ask your Maestro to ask it something.');
+  assert.strictEqual(n.textContent, 'Bo shared <b>x</b> with you: answer questions only. You can talk to it under Linked in your agent list.');
   assert.strictEqual(all(t.host, 'b').length, 0);
   await t.timers.tick();
   assert.ok(t.host.textContent.includes('Bo shared <b>x</b> with you'));

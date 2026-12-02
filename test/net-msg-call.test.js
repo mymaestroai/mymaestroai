@@ -245,8 +245,8 @@ test('listRemote pages and reduces cards; get/cancel/followUp use the right lane
   const { call, session } = setup(dir, {
     'x_maestro/agents.list': (p) => {
       n++;
-      if (n === 1) return { agents: [{ slug: 'a', card: { name: long, description: long, skills: [{ id: 'x' }], version: '9' } }], next: 'a' };
-      return { agents: [{ slug: 'b', card: { name: 'B', description: 'd' } }, { slug: 'bad slug', card: {} }] };
+      if (n === 1) return { agents: [{ slug: 'a', card: { name: long, description: long, skills: [{ id: 'x' }], version: '9', x_maestro: { icon: '🦊', level: 'look' } } }], next: 'a' };
+      return { agents: [{ slug: 'b', card: { name: 'B', description: 'd', x_maestro: { icon: 'toolongicon', level: 'root' } } }, { slug: 'bad slug', card: {} }] };
     },
     GetTask: () => task('WORKING'),
     CancelTask: () => task('CANCELED'),
@@ -254,7 +254,9 @@ test('listRemote pages and reduces cards; get/cancel/followUp use the right lane
   });
   const list = await call.listRemote();
   assert.deepStrictEqual(list.map((x) => x.slug), ['a', 'b']);
-  assert.deepStrictEqual(Object.keys(list[0].card).sort(), ['description', 'name']);
+  assert.deepStrictEqual(Object.keys(list[0].card).sort(), ['description', 'icon', 'level', 'name']);
+  assert.strictEqual(list[0].card.icon, '🦊'); assert.strictEqual(list[0].card.level, 'look');
+  assert.deepStrictEqual(Object.keys(list[1].card).sort(), ['description', 'name'], 'an invalid icon or level is left out');
   assert.strictEqual(list[0].card.name.length, 80);
   assert.strictEqual(list[0].card.description.length, 400);
   assert.deepStrictEqual(session.calls[1].params, { after: 'a' });

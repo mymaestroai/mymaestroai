@@ -63,8 +63,20 @@ test('agents.list: only shared shareable agents, sorted, card has no other field
   const r = await serve.agentsList({});
   assert.deepStrictEqual(r.result.agents.map((a) => a.slug), ['alpha', 'beta', 'ghost', 'zed']);
   assert.deepStrictEqual(Object.keys(r.result.agents[0].card).sort(),
-    ['capabilities', 'defaultInputModes', 'defaultOutputModes', 'description', 'name', 'skills', 'supportedInterfaces', 'version']);
+    ['capabilities', 'defaultInputModes', 'defaultOutputModes', 'description', 'name', 'skills', 'supportedInterfaces', 'version', 'x_maestro']);
   assert.strictEqual(r.result.agents[0].card.name, 'ALPHA');
+  assert.deepStrictEqual(r.result.agents[0].card.x_maestro, { level: 'answer' }, 'no icon on the agent: only the served level');
+});
+
+test('agents.list: the card says the agent\'s icon and the level served (look stays look, work is served as answer)', async () => {
+  const { st, serve } = make({ agents: ['alpha'] });
+  st.level = 'look';
+  let r = await serve.agentsList({});
+  assert.strictEqual(r.result.agents[0].card.x_maestro.level, 'look');
+  st.level = 'work';
+  r = await serve.agentsList({});
+  assert.strictEqual(r.result.agents[0].card.x_maestro.level, 'answer');
+  assert.ok(Buffer.from(JSON.stringify(r.result)).length < 4096);
 });
 
 test('agents.list: pages of 16 with an exclusive cursor', async () => {

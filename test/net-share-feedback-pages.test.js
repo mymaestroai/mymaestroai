@@ -49,6 +49,6 @@ test('mobile.js handles peer_shared: validation with arrays, frame post, toast',
   assert.ok(body.includes("ev.kind === 'peer_shared'"));
   assert.ok(body.includes('Array.isArray(a)') && body.includes('x.length <= 80') && body.includes('.slice(0, 20)'));
   assert.ok(body.includes('...shared } }, location.origin)'));
-  assert.ok(body.includes('with you: answer questions only. Ask your Maestro to ask it something.') && body.includes('stopped sharing'));
+  assert.ok(body.includes('with you: answer questions only. You can talk to it under Linked in your agent list.') && body.includes('stopped sharing'));
   assert.ok(body.includes("6000, () => settingsSheetOpen('OPT-1110')"));
 });

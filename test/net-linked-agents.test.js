@@ -79,13 +79,13 @@ test('bind + refresh makes records with the exact record shape', async () => {
   assert.equal(rec.icon, '🔗');
   assert.equal(rec.category, 'linked');
   assert.equal(rec.type, 'normal');
-  assert.equal(rec.model, 'linked/peer-a');
+  assert.equal(rec.model, 'peer/peer-a', "'linked/' is the shared-model namespace");
   assert.equal(rec.modelStatus, 'ok');
   assert.equal(rec.owner, null);
   assert.deepEqual(rec.sharedWith, []);
   assert.equal(rec.virtual, 'linked');
   assert.equal(rec.readOnly, true);
-  assert.deepEqual(rec.linked, { id: 'linked:link-aaaa/sam', linkId: LINK_ID, slug: 'sam', peer: 'peer-a', state: 'idle' });
+  assert.deepEqual(rec.linked, { id: 'linked:link-aaaa/sam', linkId: LINK_ID, slug: 'sam', peer: 'peer-a', state: 'idle', level: null });   // an old card (no x_maestro): icon 🔗, level null
   const ada = la.get(laMod.aliasOf(LINK_ID, 'ada'));
   assert.equal(ada.display, 'Ada', 'card fields are used when the card has them');
   assert.equal(ada.blurb, '');
@@ -395,4 +395,40 @@ test('the singleton is a createLinkedAgents() instance and exposes the factory',
   assert.equal(typeof laMod.configure, 'function');
   assert.equal(laMod.list().length, 0, 'fresh singleton: nothing bound, no records');
   assert.equal(laMod.isLinked('ln_0000000000'), false);
+});
+
+test('a card with x_maestro gives the record its icon and level; an invalid one falls back', async () => {
+  const { la } = setup();
+  const m = fakeMessenger({ [LINK_ID]: [
+    { slug: 'sam', card: { name: 'Sam', description: 'd', icon: '🦊', level: 'look' } },
+    { slug: 'ada', card: { name: 'Ada', description: '', icon: '', level: 'root' } },
+  ] });
+  la.bind(m);
+  m.emit('link', { linkId: LINK_ID, phase: 'ready', at: 1 });
+  await la.refresh(LINK_ID);
+  const sam = la.get(ALIAS_SAM);
+  assert.equal(sam.icon, '🦊');
+  assert.equal(sam.linked.level, 'look');
+  const ada = la.get(laMod.aliasOf(LINK_ID, 'ada'));
+  assert.equal(ada.icon, '🔗');
+  assert.equal(ada.linked.level, null);
+});
+
+test('the data file is read lazily (not at creation) and never while the net is off', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-agents-lazy-'));
+  const dataFile = path.join(dir, 'linked-agents.json');
+  fs.writeFileSync(dataFile, JSON.stringify({ v: 1, people: { ln_x: ['sam'] } }));
+  const realRead = fs.readFileSync;
+  let reads = 0;
+  fs.readFileSync = function (f, ...a) { if (f === dataFile) reads++; return realRead.call(this, f, ...a); };
+  try {
+    let on = false;
+    const la = laMod.createLinkedAgents({ dataFile, shares: makeShares([]), isOn: () => on, getSetting: () => null });
+    assert.equal(reads, 0, 'nothing read at creation');
+    assert.deepEqual(la.list(), []);
+    assert.equal(reads, 0, 'off: list() reads nothing');
+    on = true;
+    assert.deepEqual(la.sharedWith('ln_x'), ['sam']);
+    assert.equal(reads, 1, 'read on first use');
+  } finally { fs.readFileSync = realRead; }
 });

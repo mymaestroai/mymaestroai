@@ -175,7 +175,7 @@ test('roster diff: the first roster announces added; the same again says nothing
   const ev = () => w.events.filter((e) => e.d.kind === 'peer_shared').map((e) => e.d);
   assert.deepStrictEqual(ev(), [{ kind: 'peer_shared', linkId: 'lk-peer0001', peerName: 'Anna Maestro', added: ['helper', 'scout'], removed: [] }]);
   assert.strictEqual(w.pushes.length, 1);
-  assert.strictEqual(w.pushes[0].body, 'Anna Maestro shared helper and scout with you: answer questions only. Ask your Maestro to ask it something.');
+  assert.strictEqual(w.pushes[0].body, 'Anna Maestro shared helper and scout with you: answer questions only. You can talk to it under Linked in your agent list.');
   assert.strictEqual(w.pushes[0].url, '/links#lk-peer0001');
   w.roster(A('helper', 'scout'));
   assert.strictEqual(ev().length, 1, 'the same roster again announces nothing');
@@ -186,7 +186,7 @@ test('roster diff: the first roster announces added; the same again says nothing
   assert.deepStrictEqual(ev()[1], { kind: 'peer_shared', linkId: 'lk-peer0001', peerName: 'Anna Maestro', added: [], removed: ['scout'] });
   assert.strictEqual(w.pushes[1].body, 'Anna Maestro stopped sharing scout with you.');
   w.roster(A('helper', 'zed', 'yan'));
-  assert.strictEqual(w.pushes[2].body, 'Anna Maestro shared zed and yan with you: answer questions only. Ask your Maestro to ask it something.');
+  assert.strictEqual(w.pushes[2].body, 'Anna Maestro shared zed and yan with you: answer questions only. You can talk to it under Linked in your agent list.');
   await w.n.stop();
 });
 

@@ -15,7 +15,7 @@ const AGENTS = [
   { name: 'iso_agent', model: 'claude-sdk/default', category: 'specialist', box: 'bx-iso', isolated: true },
   { name: 'plain_agent', model: 'claude-sdk/default', category: 'specialist', box: 'bx-plain' },
   // what part B's splice into getAgentsSync gives the hub for the linked alias (the fake linked-agents module answers for the rest)
-  { name: 'ln_0123456789', display: 'Pip', model: 'linked/peer-a', category: 'linked', box: 'bx-ln' },
+  { name: 'ln_0123456789', display: 'Pip', model: 'peer/peer-a', category: 'linked', box: 'bx-ln' },
 ];
 fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(AGENTS));
 
@@ -27,7 +27,7 @@ const TASK = 'a'.repeat(32);
 const CTX = 'c'.repeat(32);
 
 function record(over = {}) {
-  return { name: ALIAS, display: 'Pip', blurb: 'helps', icon: '🔗', category: 'linked', type: 'normal', model: 'linked/peer-a', modelStatus: 'ok', owner: null, sharedWith: [], virtual: 'linked', readOnly: true,
+  return { name: ALIAS, display: 'Pip', blurb: 'helps', icon: '🔗', category: 'linked', type: 'normal', model: 'peer/peer-a', modelStatus: 'ok', owner: null, sharedWith: [], virtual: 'linked', readOnly: true,
     linked: { id: 'linked:link-aaaaaa/pip', linkId: 'link-aaaaaa', slug: 'pip', peer: 'peer-a', state: 'idle', ...(over.linked || {}) }, ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== 'linked')) };
 }
 function fakeLa(rec = record(), may = []) {
@@ -291,10 +291,10 @@ test('status entries: busy from the roster, offline, linked marker; changes publ
   assert.equal(st.busy, false); assert.equal(st.offline, true); assert.equal(st.linked, true);
   // the notice wording per change
   const a = record();
-  assert.deepEqual(L.linkedChangeNotice({ added: [{ ...a, isNew: true }], removed: [], changed: [] }), ['peer-a now shares Pip with you.']);
+  assert.deepEqual(L.linkedChangeNotice({ added: [{ ...a, isNew: true }], removed: [], changed: [] }), [], "'now shares' is the network core's roster notice, not repeated here");
   assert.deepEqual(L.linkedChangeNotice({ added: [{ ...a, isNew: false }], removed: [], changed: [] }), [], 'known after a restart: no notice');
   assert.deepEqual(L.linkedChangeNotice({ added: [a], removed: [], changed: [] }), [], 'no flag, no notice');
-  assert.deepEqual(L.linkedChangeNotice({ added: [], removed: [{ ...a, wasKnown: true }], changed: [] }), ['peer-a stopped sharing Pip.']);
+  assert.deepEqual(L.linkedChangeNotice({ added: [], removed: [{ ...a, wasKnown: true }], changed: [] }), [], "'stopped sharing' is the roster notice's too");
   assert.deepEqual(L.linkedChangeNotice({ added: [], removed: [{ ...a, wasKnown: false }], changed: [] }), [], 'never announced: no stop notice');
   // the hub's own subscription is on the fake module and reaches the hub events
   assert.equal(s.la.cbs.length, 1, 'subscribed once');

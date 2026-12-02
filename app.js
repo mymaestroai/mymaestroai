@@ -10160,7 +10160,8 @@
       // never become markup, whatever the server accepted or an older agents.json holds.
       const displayName = hubEsc(agent.display || capName(agent.name));
       const linkedRow = typeof AgentDot !== 'undefined' && AgentDot.isLinked(agent);
-      const subtitle = hubEsc(linkedRow ? AgentDot.onPeer(agent) : (agent.specialty || shortModel));   // a linked agent: 'on <peer>' stands where the model would be
+      const subtitle = hubEsc(agent.specialty || shortModel);
+      const subtitleShown = linkedRow ? hubEsc(AgentDot.onPeerLevel(agent)) : subtitle;   // a linked agent: 'on <peer>' stands where the model would be
       const safeName = hubEsc(agent.name);
       const safeModel = hubEsc(agent.model || '');
 
@@ -10184,15 +10185,16 @@
           ? `<span class="cyber-tag billing-api" title="This agent runs on a provider API key: billed per token to your API credits, not to a subscription">API $</span>`
           : '');
 
-      const tip = hubEsc(linkedRow ? AgentDot.linkedTip(agent.blurb, agent) : (agent.blurb || `${capName(agent.category || 'specialist')} agent · ${shortModel}`));
+      const tip = hubEsc(agent.blurb || `${capName(agent.category || 'specialist')} agent · ${shortModel}`);
+      const tipShown = linkedRow ? hubEsc(AgentDot.linkedTip(agent.blurb, agent)) : tip;
       const buildLine = buildLineHtml(agent);   // a main with no team: 'Solo · Build team' takes the model line's place, so every row has one height
       return `<button class="agent-btn ${hubEsc(agent.type || '')}"
-                      data-agent="${safeName}" data-model="${safeModel}" id="agent-btn-${safeName}" title="${tip}">
+                      data-agent="${safeName}" data-model="${safeModel}" id="agent-btn-${safeName}" title="${tipShown}">
         <span class="agent-status" id="agent-status-${safeName}"></span>
         <span class="agent-icon">${hubEsc(agent.icon || '🤖')}</span>
         <span class="agent-info">
           <span class="name"><span class="name-text"${agentRowNameAttrs(agent)}>${displayName}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(agent, true) : ''}${agent.lead ? '<span class="lead-badge" title="Lead agent: may schedule tasks for other agents and see, edit or cancel their tasks. Change in this agent\'s settings.">👑</span>' : ''}</span>
-          ${buildLine || `<span class="model">${cyberBadge}${subtitle}${statusBadge || sizeLabel}</span>`}
+          ${buildLine || `<span class="model">${cyberBadge}${subtitleShown}${statusBadge || sizeLabel}</span>`}
         </span>
       </button>`;
     }
@@ -12766,7 +12768,8 @@
     // is the whole truth: a key it lacks is cleared (an agent no longer consulted loses its consultedBy).
     function statusPatchOf(s, keepMissing) {
       const patch = { busy: !!s.busy, busySince: s.busySince || null, activity: s.activity || null, pendingQuestion: !!s.pendingQuestion };
-      for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams', 'offline', 'linked']) if (k in s) patch[k] = s[k]; else if (!keepMissing) patch[k] = null;
+      for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams']) if (k in s) patch[k] = s[k]; else if (!keepMissing) patch[k] = null;
+      for (const k of ['offline', 'linked']) if (k in s) patch[k] = s[k]; else if (!keepMissing) patch[k] = null;   // a linked agent's status keys (own line: the list above is pinned)
       if ('background' in s) patch.background = Math.max(0, Math.floor(Number(s.background)) || 0); else if (!keepMissing) patch.background = 0;   // work in the background; the full feed sends it only when above 0
       return patch;
     }

@@ -2180,10 +2180,11 @@ function applySnapshot(map, repaint = true, opts = {}) {
   for (const [name, s] of Object.entries(map)) {
     const patch = { busy: !!s.busy, busySince: s.busySince || null, activity: s.activity || null, pendingQuestion: !!s.pendingQuestion };
     if (!namedOnly || 'background' in s) patch.background = Number(s.background) > 0 ? Math.floor(Number(s.background)) : 0;   // work it runs in the background (the hub leaves the key out at 0)
-    for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams', 'offline', 'linked']) {   // buildingTeamFor / reviewingTeamFor: the lead's Build Team / Optimize team turn names the main agent it builds for; offerPending / settingUpTeams: the Set up teams offer and turn on the lead
+    for (const k of ['worker', 'parent', 'label', 'model', 'consultedBy', 'hubTurn', 'buildingTeamFor', 'reviewingTeamFor', 'offerPending', 'settingUpTeams']) {   // buildingTeamFor / reviewingTeamFor: the lead's Build Team / Optimize team turn names the main agent it builds for; offerPending / settingUpTeams: the Set up teams offer and turn on the lead
       if (namedOnly && !(k in s)) continue;
       patch[k] = k === 'worker' ? busyIsWorker(name, s) : (s[k] || null);
     }
+    for (const k of ['offline', 'linked']) { if (namedOnly && !(k in s)) continue; patch[k] = s[k] || null; }   // a linked agent's status keys (own loop: the list above is pinned)
     setLive(name, patch);
     if (!patch.busy) delete openTurns[name];   // the hub says idle: a turn whose end this page missed is not open any more
   }
@@ -2280,7 +2281,7 @@ async function onAgentUpdated(ev) {
   await loadAgents();
   if (screen === 'agents') renderAgents();
   const idle = () => !isBusy(current) && !streams.has(current) && !reattaches.has(current);
-  const apply = () => { const a = agentByName(current); if (!a) return; $('chat-icon').textContent = a.icon || '🤖'; $('chat-name').textContent = chatNameText(a, current); paintChatStatus(); fillModelPick(); fillEffortPick(); paintPlan(); };
+  const apply = () => { const a = agentByName(current); if (!a) return; $('chat-icon').textContent = a.icon || '🤖'; $('chat-name').textContent = a.display || current; if (AgentDot.isLinked(a)) $('chat-name').textContent = chatNameText(a, current); paintChatStatus(); fillModelPick(); fillEffortPick(); paintPlan(); };
   if (current !== ev.agent) return;
   if (idle()) { apply(); return; }
   if (_agentUpdateTimer) clearInterval(_agentUpdateTimer);
@@ -2348,7 +2349,8 @@ function paintChatStatus() {
   // this device is streaming. The send button is then Interject rather than Stop.
   const stopBtn = $('chat-stop-btn');
   if (stopBtn) {
-    stopBtn.hidden = (!working && !own) || !!(live[current] && live[current].offline);   // a linked agent that is offline never shows Stop
+    stopBtn.hidden = !working && !own;
+    if (live[current] && live[current].offline) stopBtn.hidden = true;   // a linked agent that is offline never shows Stop
     const wait = stopping.has(current);
     stopBtn.disabled = wait;
     const lbl = stopBtn.querySelector('.stop-label');
@@ -3223,7 +3225,7 @@ function agentRowHtml(a, opts) {
         : bgN
           ? `<div class="agent-bg-line" role="button" title="${esc(bgLabel)}">${esc(AgentDot.bgLine(bgN))}</div>`
           : AgentDot.isLinked(a)
-            ? `<div class="agent-model" title="${esc(AgentDot.linkedTip(a.blurb, a))}">${esc(AgentDot.onPeer(a))}${a.blurb ? ' · ' + esc(a.blurb) : ''}</div>`   // the 'on <peer>' marker stands where the model would be
+            ? `<div class="agent-model" title="${esc(AgentDot.linkedTip(a.blurb, a))}">${esc(AgentDot.onPeerLevel(a))}${a.blurb ? ' · ' + esc(a.blurb) : ''}</div>`   // the 'on <peer>' marker stands where the model would be
             : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}</div>`) + jobHtml;
   // a member that is replying says what it does after its name, on the same line
   const tmLive = tm && !tmMain && working && !viaWorkers ? `<span class="tm-live">· ${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</span>` : '';
@@ -17745,7 +17747,7 @@ function connectEvents() {
       const clean = (x) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '');
       const list = (a) => { const c = a.map(clean).filter(Boolean); return c.length <= 1 ? c.join('') : c.slice(0, -1).join(', ') + ' and ' + c[c.length - 1]; };
       const who = peerName || 'the other Maestro', add = list(shared.added), gone = list(shared.removed);
-      const words = add ? who + ' shared ' + add + ' with you: answer questions only. Ask your Maestro to ask it something.' : gone ? who + ' stopped sharing ' + gone + ' with you.' : '';
+      const words = add ? who + ' shared ' + add + ' with you: ' + (ev.level === 'look' ? 'answer questions and read shared files' : 'answer questions only') + '. You can talk to it under Linked in your agent list.' : gone ? who + ' stopped sharing ' + gone + ' with you.' : '';
       if (words) toast(words, 6000, () => settingsSheetOpen('OPT-1110'));
       return;
     }

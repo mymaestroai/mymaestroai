@@ -31,15 +31,20 @@ function fnText(src, header) {
 }
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-const LINKED = { name: 'ln_0123456789', display: 'Ledger', blurb: 'Keeps the books', icon: '🔗', category: 'linked', type: 'normal', model: 'linked/Peer A', modelStatus: 'ok', owner: null, sharedWith: [], virtual: 'linked', readOnly: true, linked: { id: 'linked:l1/ledger', linkId: 'l1', slug: 'ledger', peer: 'Peer A', state: 'idle' } };
+const LINKED = { name: 'ln_0123456789', display: 'Ledger', blurb: 'Keeps the books', icon: '🔗', category: 'linked', type: 'normal', model: 'peer/Peer A', modelStatus: 'ok', owner: null, sharedWith: [], virtual: 'linked', readOnly: true, linked: { id: 'linked:l1/ledger', linkId: 'l1', slug: 'ledger', peer: 'Peer A', state: 'idle' } };
 const OFFLINE = { ...LINKED, modelStatus: 'offline', linked: { ...LINKED.linked, state: 'offline' } };
 
 test('AgentDot: peer, marker, tooltip and the offline words of a linked agent', () => {
   assert.strictEqual(AgentDot.isLinked(LINKED), true);
   assert.strictEqual(AgentDot.isLinked({ name: 'x' }), false);
   assert.strictEqual(AgentDot.onPeer(LINKED), 'on Peer A');
-  assert.strictEqual(AgentDot.onPeer({ virtual: 'linked', model: 'linked/Peer B' }), 'on Peer B');
+  assert.strictEqual(AgentDot.onPeer({ virtual: 'linked', model: 'peer/Peer B' }), 'on Peer B');
   assert.strictEqual(AgentDot.linkedTip('Keeps the books', LINKED), 'Keeps the books (lives on Peer A)');
+  const lv = (l) => ({ ...LINKED, linked: { ...LINKED.linked, level: l } });
+  assert.strictEqual(AgentDot.onPeerLevel(lv('answer')), 'on Peer A · answers questions');
+  assert.strictEqual(AgentDot.onPeerLevel(lv('look')), 'on Peer A · answers and reads shared files');
+  assert.strictEqual(AgentDot.onPeerLevel(LINKED), 'on Peer A', 'unknown level: just the peer');
+  assert.strictEqual(AgentDot.linkedTip('Keeps the books', lv('look')), 'Keeps the books (lives on Peer A, answers and reads shared files)');
   assert.strictEqual(AgentDot.offlineWords(LINKED, { busy: false }), '');
   assert.strictEqual(AgentDot.offlineWords(LINKED, { offline: true, linked: true }), "offline: Peer A isn't connected");
   assert.strictEqual(AgentDot.offlineWords(OFFLINE, null), "offline: Peer A isn't connected");
@@ -132,12 +137,12 @@ test('phone: a linked row says "on <peer>" in the model spot; offline gets the g
   assert.match(off, /offline: Peer A isn&#39;t connected/);
   const busy = phoneRow(LINKED, { busy: true });
   assert.match(busy, /class="dot busy"/);
-  assert.match(fnText(mobile, 'function paintChatStatus()'), /live\[current\]\.offline\);\s*\/\/ a linked agent that is offline never shows Stop|\|\| !!\(live\[current\] && live\[current\]\.offline\)/);
-  assert.match(mobile, /'offerPending', 'settingUpTeams', 'offline', 'linked'\]/, 'the phone keeps the offline key from the status map');
+  assert.match(fnText(mobile, 'function paintChatStatus()'), /if \(live\[current\] && live\[current\]\.offline\) stopBtn\.hidden = true;   \/\/ a linked agent that is offline never shows Stop/);   // its own line: the pinned `stopBtn.hidden = !working && !own;` stays byte-identical
+  assert.match(mobile, /for \(const k of \['offline', 'linked'\]\)/, 'the phone keeps the offline key from the status map');
 });
 
 test('Teams: linked agents are grouped under a section per peer, "On <peer>", after the others', () => {
-  const agents = [{ name: 'lead', display: 'Lead', category: 'primary', lead: true }, LINKED, { ...LINKED, name: 'ln_b', display: 'Auditor' }, { ...LINKED, name: 'ln_c', display: 'Scribe', model: 'linked/Peer B', linked: { ...LINKED.linked, peer: 'Peer B' } }];
+  const agents = [{ name: 'lead', display: 'Lead', category: 'primary', lead: true }, LINKED, { ...LINKED, name: 'ln_b', display: 'Auditor' }, { ...LINKED, name: 'ln_c', display: 'Scribe', model: 'peer/Peer B', linked: { ...LINKED.linked, peer: 'Peer B' } }];
   const t = Teams.tree(agents, {});
   assert.strictEqual(t.size, agents.length, 'every agent once');
   const secs = Teams.sections(t);
