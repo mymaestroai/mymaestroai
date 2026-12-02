@@ -339,6 +339,37 @@ test('start, code, cancel, signout and use-token re-check the CURRENT admin sess
   assert.strictEqual(r.body.error, R.NOT_ADMIN);
 });
 
+// The engine re-looks at the admin session after its own drain wait: a session gone by then is a 403, and no attempt is started.
+test('start: the engine looks at the admin session again after its drain wait; gone by then is a 403 not_admin', async () => {
+  let engineCalls = 0;
+  const fake = {
+    state: () => ({ state: 'idle', id: null, link: null, reason: null, message: null, startedAt: null }),
+    start: ({ allowed } = {}) => { engineCalls++; return allowed() ? { ok: true, id: 'x' } : { ok: false, reason: 'not_admin' }; },
+  };
+  let adminChecks = 0;
+  const r = await R.handle({
+    method: 'POST', pathname: '/api/claude-signin/start', req: asks.admin, res: new EventEmitter(),
+    // the route checks it at the top, after the body read, and then the engine's allowed callback checks it again (call 3: false)
+    isAdminSession: () => { adminChecks++; return adminChecks <= 2; },
+    readBody: async () => '{}',
+    auth: AUTH, signIn: () => fake, words: S.WORDS, hasSignIn: () => false, onDone: () => {},
+  });
+  assert.strictEqual(r.status, 403);
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(engineCalls, 1, 'the engine was asked once and refused the start');
+  assert.strictEqual(adminChecks, 3, 'looked at at the top, after the body read, and inside allowed');
+  // while still allowed the same engine answers ok with its id
+  let adminChecks2 = 0;
+  const ok = await R.handle({
+    method: 'POST', pathname: '/api/claude-signin/start', req: asks.admin, res: new EventEmitter(),
+    isAdminSession: () => { adminChecks2++; return true; },
+    readBody: async () => '{}',
+    auth: AUTH, signIn: () => fake, words: S.WORDS, hasSignIn: () => false, onDone: () => {},
+  });
+  assert.strictEqual(ok.status, 200);
+  assert.deepStrictEqual([ok.body.ok, ok.body.id], [true, 'x']);
+});
+
 test('server.js: the Claude routes ask the CURRENT account (liveAdminSession), not the role captured on the request', () => {
   const src = read('server.js');
   const i = src.indexOf("require('./lib/claude-signin-routes').handle({");
