@@ -168,3 +168,21 @@ test('a member never sees the attempt or account, and the token facts are not as
   assert.ok(!('account' in r.body) && !('attempt' in r.body) && !('settingsToken' in r.body));
   assert.strictEqual(asked, false);
 });
+
+// ── a client signed in only through the settings-file token is told it is signed in ──
+test('hasSignIn false but a held token not set aside: admin answer is signedIn true, account null', async () => {
+  R.resetSignedInCache(); writeClaude('owner@example.com');
+  const r = await get('admin', false, { tokenInfo: () => ({ held: true, aside: false }) });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.signedIn, true);
+  assert.strictEqual(r.body.account, null);
+  assert.ok(!JSON.stringify(r.body).includes('owner@example.com'));
+});
+
+test('hasSignIn false and the token set aside: the answer is not signed in, account null', async () => {
+  R.resetSignedInCache(); writeClaude('owner@example.com');
+  const r = await get('admin', false, { tokenInfo: () => ({ held: true, aside: true }) });
+  // hasSignIn says false; the answer carries the falsy form (cachedSignedIn turns a false into null)
+  assert.strictEqual(r.body.signedIn, null);
+  assert.strictEqual(r.body.account, null);
+});
