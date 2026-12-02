@@ -38,6 +38,17 @@ test('defaultName: earliest admin, first word of the name, fallbacks, members ig
   assert.strictEqual(sn().defaultName(), 'My Maestro');
 });
 
+test('defaultName: email-ish, login-equals-name, and non-first-name first words fall back to My Maestro', () => {
+  assert.strictEqual(sn().defaultName({ users: [{ role: 'admin', name: 'sam.owner', login: 'sam.owner@example.com', created: 1 }] }), 'My Maestro');
+  assert.strictEqual(sn().defaultName({ users: [{ role: 'admin', name: 'owner@example.com', created: 1 }] }), 'My Maestro');
+  assert.strictEqual(sn().defaultName({ users: [{ role: 'admin', name: 'Sam Owner', login: 'sam@example.com', created: 1 }] }), "Sam's Maestro");
+  assert.strictEqual(sn().defaultName({ users: [{ role: 'admin', name: 'Zoë', created: 1 }] }), "Zoë's Maestro");
+  assert.strictEqual(sn().defaultName({ users: [{ role: 'admin', name: 'O’Brien Owner', created: 1 }] }), "O’Brien's Maestro");
+  assert.strictEqual(sn().defaultName({ users: [{ role: 'admin', name: '123 Owner', created: 1 }] }), 'My Maestro');
+  const long = 'a'.repeat(75);
+  assert.strictEqual(sn().defaultName({ users: [{ role: 'admin', name: `${long} Owner`, created: 1 }] }), 'My Maestro', 'first word of 75 letters makes the result over 80');
+});
+
 test('currentName / setName: the setting wins, cleared goes back to the default, bad names are invalid_name', () => {
   assert.strictEqual(sn().currentName(), "Sam's Maestro");
   assert.strictEqual(sn().setName('  Office Maestro '), 'Office Maestro');
@@ -109,6 +120,16 @@ test('pairing: selfName as a function is what the other side receives and what s
   assert.strictEqual(dr.confirmedBy, 'u-dialer');
 });
 
+test('pairing: a selfName function that changes per call sends the same name it shows in status()', async () => {
+  const counters = { L: 0, D: 0 };
+  const L = side('listener', () => `Name ${++counters.L}`);
+  const D = side('dialer', () => `Name ${++counters.D}`);
+  const seen = await pairBoth(L, D);
+  // each side's sent name (what the peer stored) must equal what status() showed for that exchange
+  assert.strictEqual(L.links.list()[0].peerName, seen.D.selfName);
+  assert.strictEqual(D.links.list()[0].peerName, seen.L.selfName);
+});
+
 test('pairing: a function that throws (or returns nothing) sends Another Maestro', async () => {
   const L = side('listener', () => { throw new Error('boom'); });
   const D = side('dialer', () => '');
@@ -170,6 +191,10 @@ test('routes: GET and PUT /api/net/self-name for an admin; too long is 400 inval
   assert.strictEqual(r.code, 400);
   assert.deepStrictEqual(r.data, { error: 'invalid_name' });
   assert.strictEqual(store.netSelfName, 'Office');
+  r = await call('PUT', '/api/net/self-name', 'admin', {});
+  assert.strictEqual(r.code, 400);
+  assert.deepStrictEqual(r.data, { error: 'invalid_name' });
+  assert.strictEqual(store.netSelfName, 'Office', 'a body without name changes nothing');
   r = await call('PUT', '/api/net/self-name', 'admin', { name: '' });
   assert.deepStrictEqual(r.data, { ok: true, name: "Sam's Maestro", isDefault: true });
   store.netSelfName = 'Kept';
