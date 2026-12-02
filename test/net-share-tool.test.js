@@ -217,7 +217,7 @@ test('propose: card shape, yes applies, log and notify', async () => {
   const [l] = logLines();
   assert.strictEqual(l.action, 'propose'); assert.strictEqual(l.by, 'lead'); assert.strictEqual(l.person, 'owner-1'); assert.strictEqual(l.at, now);
   assert.strictEqual(l.link, LINK.id); assert.strictEqual(l.before.agents.length, 0); assert.strictEqual(l.after.agents[0].agent, 'helper');
-  assert.strictEqual(l.undoUntil, undefined); assert.match(l.id, /^[0-9a-f]{12}$/); assert.strictEqual(notes[0].id, l.id);
+  assert.strictEqual(l.undoUntil, now + 24 * 3600 * 1000);   // a new share is undoable now (feedback: Undo on the result) assert.match(l.id, /^[0-9a-f]{12}$/); assert.strictEqual(notes[0].id, l.id);
 });
 test('propose: decline, no answer, and stillOffered false change nothing', async () => {
   fresh(); setup({});

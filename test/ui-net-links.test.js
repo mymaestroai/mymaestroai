@@ -1411,3 +1411,155 @@ test('invite screen: one row per inviteList entry with a label and its own Copy;
   assert.ok(src.includes("code === 'no_address'") && src.includes('could not find an address another computer can reach'));
   assert.ok(src.includes("code === 'loopback_invite'"));
 });
+
+// ---- live: refresh survives a throw; the links_changed hook ---------------------------------------------------------------
+test('live: a draw that throws once does not end the refresh loop', async () => {
+  let l = link({ connected: false });
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links: [l] } }) });
+  await t.mount(); await flush();
+  const real = t.doc.createElement.bind(t.doc);
+  let boom = true;
+  t.doc.createElement = (tag) => { if (boom && tag === 'div') { boom = false; throw new Error('draw broke'); } return real(tag); };
+  l = link({ connected: true, connectedSince: NOW - 60000 });
+  await t.timers.tick();
+  assert.strictEqual(boom, false, 'the draw threw');
+  assert.strictEqual(t.timers.pending().length, 1, 'the timer is armed again');
+  await t.timers.tick();
+  assert.ok(all(t.host, '.nl-row')[0].textContent.includes('Connected'), 'the next tick ran and drew');
+});
+
+const pairGets = (t) => t.calls.filter((c) => c.method === 'GET' && c.url === '/api/net/pair').length;
+const listGets = (t) => t.calls.filter((c) => c.method === 'GET' && c.url === '/api/net/links').length;
+
+test('live: onEvent linked while a pairing view shows: one /api/net/pair read, the Linked step names the peer', async () => {
+  let pair = { ok: true, state: 'waiting-peer', role: 'dialer', fingerprint: 'AAAA' };
+  const t = setup({ ...listRoute, 'POST /api/net/pair/redeem': { status: 200, body: { ok: true, state: 'exchanging' } }, 'GET /api/net/pair': () => ({ status: 200, body: pair }) });
+  await t.mount();
+  await press(t.host, 'Add a link'); await press(t.host, 'Another Maestro'); await press(t.host, 'I have an invite from the other side');
+  all(t.host, 'input')[0].value = 'mmnet://x/AB'; await press(t.host, 'Connect');
+  const before = pairGets(t);
+  pair = { ok: true, state: 'linked', role: 'dialer' };
+  assert.strictEqual(N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: 'Kitchen hub', role: 'dialer' }), true);
+  await flush();
+  assert.strictEqual(pairGets(t) - before, 1);
+  assert.strictEqual(all(t.host, 'h5')[0].textContent, 'Linked with Kitchen hub');
+  assert.ok(btnByText(t.host, 'Ask Maestro to share an agent') && btnByText(t.host, 'Back to links'));
+});
+
+test('live: onEvent linked on the list re-reads now and shows the notice with the name as text', async () => {
+  let links = [];
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links } }), 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
+  await t.mount(); await flush();
+  const before = listGets(t);
+  links = [link()];
+  assert.strictEqual(N.onEvent({ kind: 'linked', linkId: 'ln-1', peerName: '<b>x</b>\u0007', role: 'listener' }), true);
+  await flush();
+  assert.strictEqual(listGets(t) - before, 1, 'one immediate re-read');
+  assert.ok(all(t.host, '.nl-row').length === 1);
+  const n = all(t.host, '.nl-linked')[0];
+  assert.ok(n && n.getAttribute('role') === 'status' && n.className.includes('nl-msg'));
+  assert.strictEqual(n.textContent, 'Linked with <b>x</b> . Nothing is shared yet: choose what to share by asking Maestro to share an agent.'.replace('</b> .', '</b>.'));
+  assert.strictEqual(all(t.host, 'b').length, 0, 'no element made from the name');
+  await t.timers.tick();   // a later redraw keeps it
+  assert.ok(all(t.host, '.nl-linked').length <= 1);
+  assert.ok(t.host.textContent.includes('Linked with <b>x</b>'));
+  await press(t.host, 'Add a link');
+  assert.strictEqual(all(t.host, '.nl-linked').length, 0, 'leaving the list clears it');
+});
+
+test('live: unknown peer name reads "the other Maestro"; removed re-reads now', async () => {
+  let links = [link()];
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links } }), 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
+  await t.mount(); await flush();
+  let before = listGets(t);
+  assert.strictEqual(N.onEvent({ kind: 'linked', linkId: 'x', peerName: '' }), true); await flush();
+  assert.ok(t.host.textContent.includes('Linked with the other Maestro.'));
+  before = listGets(t);
+  links = [];
+  N.onEvent({ kind: 'removed', linkId: 'ln-1' }); await flush();
+  assert.strictEqual(listGets(t) - before, 1);
+  assert.ok(t.host.textContent.includes('No links yet.'));
+  assert.strictEqual(N.cleanName('a'.repeat(200)).length, 80);
+});
+
+test('live: onEvent is false for a bad event or with nothing on screen', async () => {
+  const key = require.resolve('../lib/ui-net-links.js');
+  const saved = require.cache[key]; delete require.cache[key];
+  const F = require('../lib/ui-net-links.js');   // a fresh module: no screens left over from the tests above
+  require.cache[key] = saved;
+  assert.strictEqual(F.onEvent({ kind: 'removed', linkId: 'a' }), false, 'nothing mounted');
+  assert.strictEqual(F.onEvent(null), false);
+  assert.strictEqual(F.onEvent({ kind: 'nope' }), false);
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [] } }, 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
+  await F.mount(t.host, t.env); await flush();
+  t.doc.hidden = true;
+  assert.strictEqual(F.onEvent({ kind: 'removed', linkId: 'a' }), false, 'hidden: not on screen');
+  t.doc.hidden = false;
+  t.doc.documentElement.removeChild(t.doc.body);   // Settings closed: its contents are gone
+  assert.strictEqual(F.onEvent({ kind: 'removed', linkId: 'a' }), false);
+});
+
+// ---- peer_shared notice and the "Shared with you" section ------------------------------------------------------------------
+test('peerSharedText: one, two, three names; removed only; outside text stays literal', () => {
+  const W = ' with you: answer questions only. Ask your Maestro to ask it something.';
+  assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: ['A'], removed: [] }), 'Bo shared A' + W);
+  assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: ['A', 'B'] }), 'Bo shared A and B' + W);
+  assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: ['A', 'B', 'C'] }), 'Bo shared A, B and C' + W);
+  assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: [], removed: ['A', 'B'] }), 'Bo stopped sharing A and B with you.');
+  assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: '', added: ['<b>x</b>\u0007'] }), 'the other Maestro shared <b>x</b>' + W);
+  assert.strictEqual(N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: [], removed: [] }), '');
+  const many = Array.from({ length: 30 }, (_, i) => 'n' + i);
+  assert.ok(!N.peerSharedText({ kind: 'peer_shared', peerName: 'Bo', added: many }).includes('n20'), 'capped at 20');
+});
+
+test('live: peer_shared on the list re-reads and shows the notice as text; it stays on redraw and clears on leaving', async () => {
+  const t = setup({ 'GET /api/net/links': () => ({ status: 200, body: { ok: true, links: [link()] } }), 'GET /api/net/pair': { status: 200, body: { ok: true, state: 'idle' } } });
+  await t.mount(); await flush();
+  const before = listGets(t);
+  assert.strictEqual(N.onEvent({ kind: 'peer_shared', linkId: 'ln-1', peerName: 'Bo', added: ['<b>x</b>'], removed: [] }), true);
+  await flush();
+  assert.strictEqual(listGets(t) - before, 1);
+  const n = all(t.host, '.nl-peer-shared')[0];
+  assert.ok(n && n.getAttribute('role') === 'status' && n.className.includes('nl-msg'));
+  assert.strictEqual(n.textContent, 'Bo shared <b>x</b> with you: answer questions only. Ask your Maestro to ask it something.');
+  assert.strictEqual(all(t.host, 'b').length, 0);
+  await t.timers.tick();
+  assert.ok(t.host.textContent.includes('Bo shared <b>x</b> with you'));
+  await press(t.host, 'Add a link');
+  assert.strictEqual(all(t.host, '.nl-peer-shared').length, 0);
+});
+
+test('live: peer_shared on that link\'s view shows the notice and keeps it on redraw', async () => {
+  let theirs = [];
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } }, 'GET /api/net/links/ln-1': () => detail({}, { theirs }) });
+  await t.mount(); await flush();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  assert.ok(t.host.textContent.includes('Nothing is shared with you yet.'));
+  theirs = [{ name: '<i>Tester</i>', state: 'on' }];
+  N.onEvent({ kind: 'peer_shared', linkId: 'ln-1', peerName: 'Bo', added: ['Tester'], removed: [] });
+  await flush();
+  assert.ok(t.host.textContent.includes('Bo shared Tester with you: answer questions only.'));
+  assert.ok(t.host.textContent.includes('Shared with you'));
+  assert.ok(t.host.textContent.includes('<i>Tester</i>: answer questions only'));
+  assert.strictEqual(all(t.host, 'i').length, 0);
+  await t.timers.tick();
+  assert.ok(t.host.textContent.includes('Bo shared Tester with you'), 'kept on redraw');
+});
+
+test('link view: Shared with you lists theirs; empty says nothing is shared; linkKey sees theirs change', async () => {
+  let theirs = [{ name: 'Cook', state: 'on' }, { name: 'Helper', state: 'on' }];
+  const t = setup({ 'GET /api/net/links': { status: 200, body: { ok: true, links: [link()] } }, 'GET /api/net/links/ln-1': () => detail({}, { theirs }) });
+  await t.mount(); await flush();
+  await all(t.host, '.nl-row')[0].click(); await flush();
+  assert.ok(all(t.host, 'h5').some((h) => h.textContent === 'Shared with you'));
+  const li = all(t.host, '.nl-theirs li');
+  assert.deepStrictEqual(li.map((x) => x.textContent), ['Cook: answer questions only', 'Helper: answer questions only']);
+  theirs = [];
+  await t.timers.tick();   // the 5 s re-read redraws because theirs changed
+  assert.ok(t.host.textContent.includes('Nothing is shared with you yet.'));
+  assert.strictEqual(all(t.host, '.nl-theirs li').length, 0);
+});
+
+test('linkKey source includes theirs', () => {
+  assert.match(read('lib/ui-net-links.js'), /function linkKey\(j\)[\s\S]{0,300}j\.theirs/);
+});

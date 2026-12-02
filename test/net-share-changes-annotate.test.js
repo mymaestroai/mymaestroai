@@ -62,7 +62,7 @@ test('words: a share confirmed on its card says what the tool\'s result says', a
   const said = out.replace(/^Applied: /, '').replace(/\. The owner was notified\.$/, '');
   const a = annotated(t).find((x) => x.action === 'propose');
   assert.strictEqual(a.words.join('; '), said);
-  assert.strictEqual(a.canUndo, false, 'a share made on a card is not undone from the list');
+  assert.strictEqual(a.canUndo, true, 'a share made on a card can be undone from the list (it only takes access away)');
 });
 
 test('canUndo agrees with undo(): within the window yes; then already undone no', async () => {

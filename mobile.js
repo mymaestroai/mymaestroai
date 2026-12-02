@@ -17717,6 +17717,73 @@ function connectEvents() {
   on('agent_updated', onAgentUpdated);
   // The agent list itself changed (created, deleted, renamed, shared): re-fetch it (bursts coalesced in onAgentsChanged).
   on('agents_changed', onAgentsChanged);
+  // A link formed, changed or was removed (admins only). The Settings sheet's frame has no stream: it is told, and its Links screen
+  // updates; with no sheet open, a new link says so in a toast that opens Settings at Links.
+  on('links_changed', (ev) => {
+    if (!ev || typeof ev !== 'object' || !(ev.kind === 'linked' || ev.kind === 'removed' || ev.kind === 'changed' || ev.kind === 'peer_shared')) return;
+    // peer_shared: the names added or removed, texts from another install (each at most 80 characters, at most 20)
+    const names = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.length <= 80).slice(0, 20) : []);
+    const shared = ev.kind === 'peer_shared' ? { added: names(ev.added), removed: names(ev.removed) } : {};
+    const peerName = typeof ev.peerName === 'string' ? ev.peerName.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 80) : '';
+    const s = settingsSheet;
+    if (s && s.ready && !s.away && s.frame && s.frame.contentWindow) {
+      try { s.frame.contentWindow.postMessage({ type: 'mm-links-changed', ev: { kind: ev.kind, linkId: typeof ev.linkId === 'string' ? ev.linkId.slice(0, 200) : '', peerName, role: typeof ev.role === 'string' ? ev.role.slice(0, 40) : '', ...shared } }, location.origin); } catch { /* the frame is going away */ }
+      return;
+    }
+    if (ev.kind === 'peer_shared') {   // the same words as on the Links screen, from the same helper
+      const clean = (x) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+      const list = (a) => { const c = a.map(clean).filter(Boolean); return c.length <= 1 ? c.join('') : c.slice(0, -1).join(', ') + ' and ' + c[c.length - 1]; };
+      const who = peerName || 'the other Maestro', add = list(shared.added), gone = list(shared.removed);
+      const words = add ? who + ' shared ' + add + ' with you: answer questions only. Ask your Maestro to ask it something.' : gone ? who + ' stopped sharing ' + gone + ' with you.' : '';
+      if (words) toast(words, 6000, () => settingsSheetOpen('OPT-1110'));
+      return;
+    }
+    if (ev.kind === 'linked') toast('Linked with ' + (peerName || 'the other Maestro') + '. Choose what to share in Settings, Links.', 6000, () => settingsSheetOpen('OPT-1110'));
+  });
+  // A share card was confirmed and applied: the result in the agent's open chat as a small note, else a strip that stays until closed;
+  // with Undo when there is an undoId. The Settings frame (no stream) is told to re-read its Links screen. Same words as the desktop page.
+  on('net_share_done', (ev) => {
+    if (!ev || typeof ev !== 'object' || typeof ev.text !== 'string') return;
+    const text = ev.text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!text) return;
+    const undoId = typeof ev.undoId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(ev.undoId) ? ev.undoId : '';
+    const linkId = typeof ev.linkId === 'string' ? ev.linkId.slice(0, 200) : '';
+    const s = settingsSheet;
+    if (s && s.ready && !s.away && s.frame && s.frame.contentWindow) {
+      try { s.frame.contentWindow.postMessage({ type: 'mm-links-changed', ev: { kind: 'changed', linkId, peerName: '', role: '' } }, location.origin); } catch { /* the frame is going away */ }
+    }
+    let box = null, strip = false;
+    if (typeof ev.agent === 'string' && chatOpenFor(ev.agent)) { try { box = addNote(text); } catch { box = null; } }
+    if (!box) {
+      strip = true;
+      document.getElementById('net-share-strip')?.remove();
+      box = document.createElement('div'); box.id = 'net-share-strip'; box.setAttribute('role', 'status');
+      box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:12px;z-index:100000;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:var(--bg-elevated,#222);color:var(--text,#fff);border:1px solid var(--border,#555);box-shadow:0 4px 18px rgba(0,0,0,.35)';
+      document.body.appendChild(box);
+    }
+    box.textContent = '';
+    const words = document.createElement('span'); words.textContent = text; box.appendChild(words);
+    const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'margin-left:8px;cursor:pointer'; b.addEventListener('click', fn); box.appendChild(b); return b; };
+    if (undoId) {
+      const undo = mk('Undo', async () => {
+        undo.disabled = true;
+        let say = 'Could not undo.';
+        try {
+          const r = await fetch('/api/net/share-changes/undo', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: undoId }) });
+          let j = null; try { j = await r.json(); } catch { j = null; }
+          if (r.ok) say = 'Undone.';
+          else if (r.status === 403 && j && j.stepUp === true) {   // this undo needs the account check: Settings, Links, at that change
+            settingsNetChangeNext = undoId;
+            settingsSheetOpen('OPT-1110');
+            undo.disabled = false;
+            return;
+          } else if (j && typeof j.error === 'string' && j.error) say = j.error.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 300) || say;
+        } catch { /* the words above */ }
+        words.textContent = say; undo.remove();
+      });
+    }
+    if (strip) { const c = mk('Close', () => box.remove()); c.setAttribute('aria-label', 'Close this notice'); }
+  });
   // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
   on('agent_renamed', (ev) => { agentCardEmit('agent_renamed', ev); });

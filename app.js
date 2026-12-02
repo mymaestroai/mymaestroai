@@ -15026,6 +15026,10 @@
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) onAgentUpdated(ev); });
       // The agent list itself changed (created, deleted, renamed, shared): re-fetch it (bursts coalesced in onAgentsChanged).
       source.addEventListener('agents_changed', () => { onAgentsChanged(); });
+      // A link formed, changed or was removed (admins only): an open Links screen shows it now; else a toast for a new link.
+      source.addEventListener('links_changed', e => { const ev = parse(e); if (ev) netLinksOnEvent(ev); });
+      // A share card was confirmed and applied: its result where the person is (the agent's open chat, else a strip), with Undo when there is one.
+      source.addEventListener('net_share_done', e => { const ev = parse(e); if (ev) netShareDone(ev); });
       // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) agentCardEmit('agent_updated', ev); });
       source.addEventListener('agent_renamed', e => { const ev = parse(e); if (ev) agentCardEmit('agent_renamed', ev); });
@@ -15109,6 +15113,77 @@
       hubToast(busy ? `Re-synced with your Maestro, following ${chat.display || chat.agent}'s turn` : 'Re-synced with your Maestro');
     }
 
+    // The server's links_changed event (here, or passed in from the phone's page): the Links screen on show updates itself;
+    // when none is on show, a new link says so in a toast that opens Settings at Links. peerName is text from another install.
+    function netLinksOnEvent(ev) {
+      if (!ev || typeof ev !== 'object') return;
+      const N = window.hubNetLinks;
+      let shown = false;
+      try { shown = !!(N && typeof N.onEvent === 'function' && N.onEvent(ev)); } catch { shown = false; }
+      if (shown) return;
+      if (ev.kind === 'peer_shared') {   // the other side shared (or stopped sharing) agents with us: the same words as on the Links screen
+        let words = '';
+        try { words = N && typeof N.peerSharedText === 'function' ? N.peerSharedText(ev) : ''; } catch { words = ''; }
+        if (!words) return;
+        hubToast(words, 6000, () => {
+          if (location.hash === '#settings-for=OPT-1110' && typeof settingsDoorRun === 'function') settingsDoorRun();
+          else location.hash = '#settings-for=OPT-1110';
+        });
+        return;
+      }
+      if (ev.kind !== 'linked') return;
+      const raw = typeof ev.peerName === 'string' ? ev.peerName : '';
+      const name = (N && typeof N.peerLabel === 'function' ? N.peerLabel(raw) : (raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 80) || 'the other Maestro'));
+      hubToast('Linked with ' + name + '. Choose what to share in Settings, Links.', 6000, () => {
+        if (location.hash === '#settings-for=OPT-1110' && typeof settingsDoorRun === 'function') settingsDoorRun();
+        else location.hash = '#settings-for=OPT-1110';
+      });
+    }
+    // The result of a confirmed share card (net_share_done): ev.text is ready to show. In the agent's open chat as a small notice, else as a strip
+    // that stays until closed; with Undo when the server gave an undoId. Same words on the desktop, the phone and Simple.
+    function netShareDone(ev) {
+      if (!ev || typeof ev !== 'object' || typeof ev.text !== 'string') return;
+      const text = ev.text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!text) return;
+      const undoId = typeof ev.undoId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(ev.undoId) ? ev.undoId : '';
+      try { const N = window.hubNetLinks; if (N && typeof N.onEvent === 'function') N.onEvent({ kind: 'changed', linkId: typeof ev.linkId === 'string' ? ev.linkId.slice(0, 200) : '' }); } catch { /* the screen re-reads on its own timer */ }
+      let box = null, strip = false;
+      try {
+        const chat = typeof ev.agent === 'string' ? findSoloChat(ev.agent) : null;
+        if (chat && activeChat === chat.id && document.getElementById(`messages-${chat.id}`)) box = appendSystemNotice(chat.id, text, 'note');
+      } catch { box = null; }
+      if (!box) {
+        strip = true;
+        document.getElementById('net-share-strip')?.remove();
+        box = document.createElement('div'); box.id = 'net-share-strip'; box.setAttribute('role', 'status');
+        box.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);max-width:min(560px,92vw);z-index:100000;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:var(--bg-elevated,#222);color:var(--text,#fff);border:1px solid var(--border,#555);box-shadow:0 4px 18px rgba(0,0,0,.35)';
+        document.body.appendChild(box);
+      }
+      box.textContent = '';
+      const words = document.createElement('span'); words.textContent = text; box.appendChild(words);
+      const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'margin-left:8px;cursor:pointer'; b.addEventListener('click', fn); box.appendChild(b); return b; };
+      let closeBtn = null;
+      if (undoId) {
+        const undo = mk('Undo', async () => {
+          undo.disabled = true;
+          let say = 'Could not undo.';
+          try {
+            const r = await fetch('/api/net/share-changes/undo', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: undoId }) });
+            let j = null; try { j = await r.json(); } catch { j = null; }
+            if (r.ok) say = 'Undone.';
+            else if (r.status === 403 && j && j.stepUp === true) {   // this undo needs the account check: Settings, Links, at that change
+              netLinksChange = undoId;
+              if (location.hash === '#settings-for=OPT-1110' && typeof settingsDoorRun === 'function') settingsDoorRun(); else location.hash = '#settings-for=OPT-1110';
+              say = text;
+              undo.disabled = false;
+              return;
+            } else if (j && typeof j.error === 'string' && j.error) say = j.error.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 300) || say;
+          } catch { /* the words above */ }
+          words.textContent = say; undo.remove();
+        });
+      }
+      if (strip) { closeBtn = mk('Close', () => box.remove()); closeBtn.setAttribute('aria-label', 'Close this notice'); }
+    }
     function hubToast(text, ms = 3000, onTap = null) {
       let t = document.getElementById('hub-toast');
       if (!t) { t = document.createElement('div'); t.id = 'hub-toast'; document.body.appendChild(t); }
@@ -29399,6 +29474,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function settingsOnlyMessage(e) {
       if (!e || e.source !== window.parent || e.origin !== location.origin) return;
       const type = e.data && e.data.type;
+      if (type === 'mm-links-changed') {   // the phone's page passes on the server's links_changed event (this page has no event stream)
+        const ev = e.data.ev;
+        if (ev && typeof ev === 'object' && (ev.kind === 'linked' || ev.kind === 'removed' || ev.kind === 'changed' || ev.kind === 'peer_shared') && typeof ev.linkId === 'string' && ev.linkId.length <= 200 && typeof ev.peerName === 'string') {
+          const names = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.length <= 80).slice(0, 20) : []);   // peer_shared: the names added or removed, each text from another install
+          netLinksOnEvent({ kind: ev.kind, linkId: ev.linkId, peerName: ev.peerName, role: typeof ev.role === 'string' ? ev.role.slice(0, 40) : '', ...(ev.kind === 'peer_shared' ? { added: names(ev.added), removed: names(ev.removed) } : {}) });
+        }
+        return;
+      }
       if (type !== 'mm-settings-close' && type !== 'mm-settings-back') return;
       settingsOnlyGoing = '';   // Back is not the way to the page a link asked for
       if (type === 'mm-settings-back') {   // Back first leaves a group page for the list; on the list (or with a box open over Settings) it is the close request

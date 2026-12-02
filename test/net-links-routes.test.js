@@ -186,7 +186,7 @@ test('counts: periods and states, text fields ignored, bad lines skipped, no tex
     week: { total: 8, completed: 2, failed: 2, refused: 3 },
   });
   assert.ok(!JSON.stringify(r.body).includes('SECRET'));
-  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'ok', 'share']);
+  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'ok', 'share', 'theirs']);
 });
 
 test('pause: active -> paused; paused -> 409', async () => {
