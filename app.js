@@ -12329,7 +12329,7 @@
       const run = st.busy ? busyRun[name] : null;
       let words;
       if (question) words = 'Waiting for your answer';
-      else if (!run && localBusy.has(name)) words = 'Replying to your message';
+      else if (!run && (typeof localBusyHas === 'function' ? localBusyHas(name) : localBusy.has(name))) words = 'Replying to your message';
       else if (run && run.prog) words = chatViewBusyText(null, null, agentDisplayName);   // a folded program turn: plain words, not "Replying to your message"
       else words = chatViewBusyText(run ? run.origin : null, st.activity, agentDisplayName);
       const waiting = question ? '' : chatViewWaiting(name, agentStatus, Date.now(), agentDisplayName);
@@ -12345,7 +12345,7 @@
       if (run && !(stNow && stNow.busy)) { delete busyRun[chat.agent]; run = null; }   // a turn_end was missed: the card must not stay
       if (run) { if (run.own) return null; const d = agentDoingNow(chat.agent); return { text: chatViewBusyText(run.prog ? null : run.origin, null, agentDisplayName), detail: d.detail, waiting: d.waiting || '', since: run.since, origin: run.prog ? null : run.origin }; }
       const st = agentStatus[chat.agent];   // the page opened mid-turn: the status feed's words
-      if (!st || !st.busy || st.pendingQuestion || localBusy.has(chat.agent)) return null;
+      if (!st || !st.busy || st.pendingQuestion || (typeof localBusyHas === 'function' ? localBusyHas(chat.agent) : localBusy.has(chat.agent))) return null;
       if (st.activity === 'replying to you') return null;
       busyOriginFetch(chat.agent);   // who called is not in the feed: ask the hub once
       const d = agentDoingNow(chat.agent);
@@ -12468,6 +12468,33 @@
     let statusKnown = false;
     let busyFilterOn = false;
 
+    // localBusy's job is to show "Replying" at once, before the hub's first status arrives. The hub's status wins after
+    // that: an entry the hub contradicts (idle, no question) with no reply stream open on this page is dropped once it is
+    // older than the grace. Without the hub's word, an entry older than the grace is dropped too. (Same body in mobile.js.)
+    const LOCAL_BUSY_GRACE_MS = 30000;
+    function localBusyStale(entryIso, serverStatus, hasLiveStream, nowMs) {
+      if (hasLiveStream) return false;
+      const t = new Date(entryIso).getTime();
+      if (Number.isFinite(t) && nowMs - t <= LOCAL_BUSY_GRACE_MS) return false;
+      if (serverStatus && typeof serverStatus === 'object' && (serverStatus.busy || serverStatus.pendingQuestion)) return false;
+      return true;
+    }
+    // Does this page have a reply stream (or a re-attach to one) open for the agent?
+    function hasLiveStream(name) {
+      return Object.values(chats).some(c => c && c.agent === name && !!(c.controller || c.reattach));
+    }
+    // Drop every stale localBusy entry (a stream whose end this page never saw); true when something was dropped.
+    function localBusySweep() {
+      let dropped = false;
+      const now = Date.now();
+      for (const [name, iso] of [...localBusy.entries()]) {
+        if (localBusyStale(iso, agentStatus[name], hasLiveStream(name), now)) { localBusy.delete(name); dropped = true; }
+      }
+      return dropped;
+    }
+    // localBusy.has(name) with the sweep applied: a stale entry reads as absent.
+    function localBusyHas(name) { localBusySweep(); return localBusy.has(name); }
+
     // Active section at the top of the agent list (helpers: activeInitial, activeBusyFrom, activeStep, ...).
     let activeState = activeInitial(); let activeHeld = false; let activeHoldTimer = null; let activeTicker = null;
     let activeHoldWired = false;
@@ -12568,6 +12595,7 @@
       if (!box) { if (activeTicker) { clearInterval(activeTicker); activeTicker = null; } return; }
       // Only agents that have a row in this list (the access-filtered AGENTS, in one of the shown groups).
       const visible = AGENTS.map(a => a.name).filter(n => document.getElementById('agent-btn-' + n));
+      if (typeof localBusySweep === 'function') localBusySweep();
       const busy = activeBusyFrom(agentStatus, localBusy, visible);
       activeJobs = activeJobsFrom(activeJobsFresh() ? activeJobList : [], visible);   // a list older than 60 s is not shown; the switch does not matter
       // Every normal row of an agent with a job gets the job line (an idle agent with a job is not "working"; it just says so).
@@ -12698,6 +12726,7 @@
       if (!next.busy) { next.busySince = null; next.activity = null; next.pendingQuestion = false; next.consultedBy = null; next.hubTurn = null; next.buildingTeamFor = null; next.reviewingTeamFor = null; next.settingUpTeams = false; }   // offerPending is not a turn: it stays while the lead is idle
       else if (!next.busySince) next.busySince = cur.busySince || new Date().toISOString();
       agentStatus[name] = next;
+      if (typeof localBusySweep === 'function') localBusySweep();   // the hub's word wins over this page's own guess
       if ((cur.reviewingTeamFor || null) !== (next.reviewingTeamFor || null) && typeof teamsRepaintSoon === 'function') teamsRepaintSoon();   // the menu's "Reviewing…" is read when it opens; rows repaint
       if ((cur.buildingTeamFor || null) !== (next.buildingTeamFor || null)) paintBuildControls();   // "Building…" on that main agent's Build team controls
       if (!!cur.offerPending !== !!next.offerPending) teamSetupLoadSoon();   // the offer was answered (here or on another device) or came up: the card follows
@@ -13130,6 +13159,7 @@
     // busy line. Rows paint from this, so a new state added here shows everywhere.
     function agentLiveState(name) {
       const s = agentStatus[name];
+      if (typeof localBusySweep === 'function') localBusySweep();
       const mine = localBusy.get(name);
       const busy = !!(s && s.busy) || !!mine;
       const offer = !!(s && s.offerPending && isHubAdmin());   // the one-time Set up teams offer waits in the lead's chat: the same "waiting for your answer" marker
@@ -13202,6 +13232,7 @@
     }
 
     function busyAgentNames() {
+      if (typeof localBusySweep === 'function') localBusySweep();
       const names = new Set(localBusy.keys());
       for (const [name, s] of Object.entries(agentStatus)) if (s.busy || s.pendingQuestion) names.add(name);
       return [...names];
@@ -13211,7 +13242,7 @@
     function bgAgentCount() {
       let n = 0;
       for (const [name, s] of Object.entries(agentStatus)) {
-        if (!s || busyIsWorker(name, s) || localBusy.has(name) || s.busy || s.pendingQuestion) continue;
+        if (!s || busyIsWorker(name, s) || (typeof localBusyHas === 'function' ? localBusyHas(name) : localBusy.has(name)) || s.busy || s.pendingQuestion) continue;
         if (bgCountOf(name) > 0) n++;
       }
       return n;
@@ -13220,6 +13251,7 @@
       const el = document.getElementById('agents-working');
       const list = document.getElementById('agent-list');
       if (!el) return;
+      if (typeof localBusySweep === 'function') localBusySweep();
       const split = busySplit(agentStatus, [...localBusy.keys()]);
       // Only agents this person sees count (the hub's hidden self-check agents and others' agents do not), so the count
       // agrees with the Teams view's Working line and the busy rows.
@@ -13243,6 +13275,7 @@
     }
 
     function toggleBusyFilter() {
+      if (typeof localBusySweep === 'function') localBusySweep();
       if (busySplit(agentStatus, [...localBusy.keys()]).agents.length === 0) return;
       busyFilterOn = !busyFilterOn;
       paintAgentsWorking();
