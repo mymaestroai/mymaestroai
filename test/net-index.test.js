@@ -1,4 +1,5 @@
 'use strict';
+process.env.MMNET_ALLOW_LOOPBACK_INVITE = '1'; // these tests pair over 127.0.0.x (the product refuses loopback invites)
 // lib/net/index.js: nothing listens or dials unless the switch is on and there is a reason; copied keys wait for the owner.
 const test = require('node:test');
 const assert = require('node:assert');

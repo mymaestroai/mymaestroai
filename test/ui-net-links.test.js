@@ -1266,3 +1266,12 @@ test('refresh: an opened explanation stays with its link when the list order cha
   const open = all(t.host, '.nl-row').map((r) => [r.getAttribute('data-id'), r.querySelector('.nl-expl').hidden === false]);
   assert.deepStrictEqual(open, [['c', false], ['a', false], ['b', true]]);
 });
+
+test('invite screen: one row per inviteList entry with a label and its own Copy; invites[] fallback; no_address and loopback_invite words', () => {
+  const src = read('lib/ui-net-links.js');
+  for (const l of ['Same home network', 'Over Tailscale', 'Other address']) assert.ok(src.includes(l), l);
+  assert.ok(/w\.inviteList/.test(src) && /w\.invites/.test(src), 'inviteList read, invites[] as the fallback');
+  assert.ok(/for \(const row of rows\) nodes\.push\(copyBlock\(/.test(src), 'each row has its own copy block (Copy button)');
+  assert.ok(src.includes("code === 'no_address'") && src.includes('could not find an address another computer can reach'));
+  assert.ok(src.includes("code === 'loopback_invite'"));
+});

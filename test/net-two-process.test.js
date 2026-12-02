@@ -1,4 +1,5 @@
 'use strict';
+process.env.MMNET_ALLOW_LOOPBACK_INVITE = '1'; // these tests pair over 127.0.0.x (the product refuses loopback invites)
 // MyMaestroNet package E, failing cases against TWO (or more) REAL PROCESSES: every node is a separate Node process (test/fixtures/net-node.js,
 // started with child_process.fork and controlled over IPC), each with its own data folder, talking over real TCP on 127.0.0.1.
 // Crafted clients (wrong keys, old TLS, resumed sessions, a man in the middle) run in this process.

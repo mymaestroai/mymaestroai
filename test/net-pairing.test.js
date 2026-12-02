@@ -1,4 +1,5 @@
 'use strict';
+process.env.MMNET_ALLOW_LOOPBACK_INVITE = '1'; // these tests pair over 127.0.0.x (the product refuses loopback invites)
 // lib/net/pairing.js: two in-process sides (each its own data folder, keys and links), real TLS on 127.0.0.1, real openssl keys.
 const test = require('node:test');
 const assert = require('node:assert');
