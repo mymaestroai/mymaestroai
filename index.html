@@ -2362,7 +2362,8 @@
       padding: 5px 6px; font-size: 0.85rem; max-width: 320px; cursor: pointer;
       min-width: 7rem; flex: 0 1 auto; text-overflow: ellipsis;
     }
-    .chat-actions .model-pick:hover { border-color: var(--accent); }
+    .chat-actions .model-pick:not(:disabled):hover { border-color: var(--accent); }
+    .chat-actions .model-pick:disabled { color: var(--text-dim); border-color: var(--border); cursor: default; opacity: .75; }
     .chat-actions .effort-pick { max-width: 150px; margin-left: 4px; min-width: 0; }
     .chat-actions .effort-pick:disabled { cursor: default; opacity: .75; }
     .chat-actions .effort-pick[hidden] { display: none; }

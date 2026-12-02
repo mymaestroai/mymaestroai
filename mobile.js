@@ -79,6 +79,7 @@ function isAdmin() { return !hubMe || hubMe.isAdmin !== false; }
 // Takes the agent record or its name. A page that does not know who is signed in, a hub without accounts, or an agent the page has not
 // listed yet gets everything drawn: the hub decides. EVERY control that sends one of those requests asks this (and shows OWNER_ONLY_TEXT).
 const OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change it.";
+const MODEL_OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change its model.";
 function canChangeAgent(agent) {
   if (!hubMe || hubMe.accounts === false || hubMe.isAdmin === true) return true;
   const rec = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
@@ -1273,6 +1274,7 @@ async function fillModelPick() {
   const sel = $('chat-model-pick'); const wrap = sel && sel.parentElement;
   if (!sel) return;
   const a = agentByName(current);
+  const nameEl = $('chat-model'); if (nameEl) { if (a && !canChangeAgent(a)) nameEl.title = MODEL_OWNER_ONLY_TEXT; else nameEl.removeAttribute('title'); }
   if (!a || !isAdmin() || !canChangeAgent(a)) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }   // the model picker: an admin, or the agent's owner (canChangeAgent)
   try {
     const models = await mpModelList();

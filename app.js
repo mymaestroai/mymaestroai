@@ -51,6 +51,7 @@
     // Takes the agent record or its name. A page that does not know who is signed in, a hub without accounts, or an agent the page has not
     // listed yet gets everything drawn: the hub decides. EVERY control that sends one of those requests asks this (and shows OWNER_ONLY_TEXT).
     const OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change it.";
+    const MODEL_OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change its model.";
     function canChangeAgent(agent) {
       const me = window.hubMe;
       if (!me || me.accounts === false || me.isAdmin === true) return true;
@@ -11311,7 +11312,7 @@
       const line = document.getElementById(`owner-only-line-${chatId}`);
       if (line) { line.hidden = !locked; line.textContent = locked ? OWNER_ONLY_TEXT : ''; }
       const m = document.getElementById(`model-pick-${chatId}`);
-      if (m) { m.disabled = locked; if (locked) m.title = OWNER_ONLY_TEXT; }
+      if (m) { m.disabled = locked; m.title = locked ? MODEL_OWNER_ONLY_TEXT : (chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."); }
       const e = document.getElementById(`effort-pick-${chatId}`);
       if (e && locked) { e.disabled = true; e.title = OWNER_ONLY_TEXT; }
     }

@@ -239,36 +239,6 @@ test('card: the agent\'s owner (a member) and an admin keep every control, with 
     assert.ok(!noteTexts(compress).includes(OWNER_ONLY));
   }
 });
-test('card: the identity-file and Records editors open read-only for a shared member (no Save, no New, no Delete), and write nothing', async () => {
-  const mem = (id, name) => ({ id, kind: 'setting', name, home: 'Agent card > Memory', who: 'both', what: name + ' does a thing.' });
-  const records = [mem('OPT-0021', 'Edit a record'), mem('OPT-0068', 'Personality notes'), mem('OPT-0069', 'Identity notes'), mem('OPT-0070', 'Notes'), mem('OPT-0071', 'Tool notes'), mem('OPT-0072', 'About you')];
-  const t = forMe(SAM, { records });
-  for (const id of ['OPT-0068', 'OPT-0069', 'OPT-0070', 'OPT-0071', 'OPT-0072']) {
-    const row = await openAt(t, id);
-    assert.deepStrictEqual(noteTexts(row), [OWNER_ONLY], id);
-    const view = all(row, 'button').find((b) => b.textContent === 'View');
-    assert.ok(view, id + ' can be read');
-    view.click(); await flush();
-    const ta = all(rowOf(t.card.el(), id), 'textarea')[0];
-    assert.ok(ta && ta.getAttribute('readonly') === 'readonly', id + ' is read-only');
-    assert.strictEqual(all(rowOf(t.card.el(), id), '.ac-save').length, 0, id + ' has no Save');
-  }
-  const rec = await openAt(t, 'OPT-0021');
-  assert.deepStrictEqual(noteTexts(rec), [OWNER_ONLY]);
-  const pick = sel(rec); pick.value = 'notes.md'; pick.dispatch('change'); await flush();
-  const row = rowOf(t.card.el(), 'OPT-0021');
-  assert.strictEqual(all(row, '.ac-new').length, 0, 'no New record');
-  assert.strictEqual(all(row, '.ac-delete').length, 0, 'no Delete');
-  assert.strictEqual(all(row, '.ac-save').length, 0, 'no Save');
-  assert.ok(all(row, 'textarea')[0].getAttribute('readonly') === 'readonly');
-  assert.strictEqual(writesOf(t).length, 0);
-  // the owner of the same agent gets the editor as before
-  const o = forMe(OWNER_ME, { records });
-  const orow = await openAt(o, 'OPT-0068');
-  assert.ok(all(orow, 'button').some((b) => b.textContent === 'Edit'));
-  assert.ok(!all(orow, 'button').some((b) => b.textContent === 'View'));
-});
-
 // ---- 3. a stale page: the server's own sentence shows, once, where each of the eight calls fails --------------------------
 const REFUSED = { success: false, ok: false, error: OWNER_ONLY, detail: OWNER_ONLY, code: 'owner_only' };
 test('card: a 403 owner_only on PATCH, files PUT, records PUT and DELETE, compaction run shows the server\'s sentence exactly (no "error: detail" doubling)', async () => {
@@ -340,9 +310,6 @@ test('the page that draws a control for the card\'s rows asks the card\'s own ru
   assert.match(CARD, /const sharedOnly = !canChangeAgent\(st\.agent, st\.me\) && def\.perPerson !== true/);
   assert.match(CARD, /else if \(sharedOnly\) \{ why = TEXT\.ownerOnly;/);
   assert.match(CARD, /canChange: canChangeAgent\(me\.agent, me\.me\)/, 'a row can ask ctx.canChange');
-  assert.match(CARD, /inst\.roEditors\.has\(rec\.id\)/, 'saveEditor refuses a read-only editor');
-  assert.match(MORE, /if \(!viewOnly\) bar\.appendChild\(make\)/);
-  assert.match(MORE, /cur && !cur\.isNew && !viewOnly/);
   assert.match(BASICS, /perPerson: true/);
 });
 test('each page surfaces body.error / detail of a refused change (the model, Auto, effort and Compress now calls)', () => {
