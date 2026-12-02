@@ -95,6 +95,28 @@ test('rate limit per minute', () => {
   assert.ok(b.reserve(req()).ok);
 });
 
+test('agent _model skips the rpm checks (model-serve limits each model itself) but keeps every other check; other agents still hit the rpm', () => {
+  const m = (o = {}) => req({ agent: '_model', ...o });
+  const { b } = make({ getLimits: () => ({ ...BIG, rpm: 6, concurrent: 8 }) });
+  for (let i = 0; i < 6; i++) { const r = b.reserve(m()); assert.ok(r.ok, 'call ' + (i + 1)); b.settle(r.handle, { inputTokens: 1, outputTokens: 1, costUsd: 0 }); }
+  assert.ok(b.reserve(m()).ok, 'the 7th model call in the minute is not refused by the link rpm 6');
+  // the same limits do refuse an agent's reservation after 6
+  const o = make({ getLimits: () => ({ ...BIG, rpm: 6, concurrent: 8 }) });
+  for (let i = 0; i < 6; i++) assert.ok(o.b.reserve(req()).ok);
+  assert.strictEqual(o.b.reserve(req()).code, 'rate');
+  // the per-agent rpm is skipped for _model too
+  const pa = make({ getLimits: () => ({ link: { ...BIG }, agent: { rpm: 1 } }) });
+  assert.ok(pa.b.reserve(m()).ok); assert.ok(pa.b.reserve(m()).ok);
+  assert.ok(pa.b.reserve(req()).ok); assert.strictEqual(pa.b.reserve(req()).code, 'rate');
+  // every other check still applies to _model: concurrent, tokensPerDay
+  const c = make({ getLimits: () => ({ ...BIG, rpm: 1, concurrent: 1 }) });
+  assert.ok(c.b.reserve(m()).ok);
+  assert.strictEqual(c.b.reserve(m()).code, 'concurrent');
+  const t = make({ getLimits: () => ({ ...BIG, rpm: 1, tokensPerDay: 150 }) });
+  assert.ok(t.b.reserve(m()).ok);
+  assert.strictEqual(t.b.reserve(m()).code, 'tokens-per-day');
+});
+
 test('unknown price: worst-case price, in estimate and in settle', () => {
   assert.deepStrictEqual(WORST_PRICE, [Math.max(...PRICES.map((p) => p[1][0])), Math.max(...PRICES.map((p) => p[1][1]))]);
   const e = estimate({ model: 'mystery/x', inputTokens: 1000, maxOutputTokens: 2000 });

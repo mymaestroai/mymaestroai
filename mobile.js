@@ -1181,7 +1181,8 @@ function mpRelabelPick() {
     if (po && pk) po.textContent = pk; else if (po && / · API key/.test(po.textContent)) po.textContent = mpLabel(model);
   } catch { /* cosmetic */ }
 }
-function mpLabel(model) { const m = String(model || ''); const name = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m; const r = mpRoute(m, true); return `${name} · ${r === 'API $' ? 'API $' : r.startsWith('Subscription') ? 'Subscription' : r}`; }
+let _modelNames = {};   // linked model id -> "qwen3.8-27b on Workshop Maestro" (billing.name of /api/models)
+function mpLabel(model) { const m = String(model || ''); const name = (m.startsWith('linked/') && _modelNames[m]) || (m.includes('/') ? m.slice(m.indexOf('/') + 1) : m); const r = mpRoute(m, true); return `${name} · ${r === 'API $' ? 'API $' : r.startsWith('Subscription') ? 'Subscription' : r}`; }
 function mpGroups(models) {
   const groups = new Map();
   for (const m of models) {
@@ -1202,6 +1203,7 @@ async function mpModelList() {
   const d = await r.json();
   _modelListCache = { at: Date.now(), models: d.models || [] };
   _modelHealth = d.health || {};
+  _modelNames = {}; for (const m of _modelListCache.models) { const b = d.billing && d.billing[m]; if (String(m).startsWith('linked/') && b && b.name) _modelNames[m] = String(b.name); }
   return _modelListCache.models;
 }
 // " — ⚠ blocked by the privacy setting" after a model's name when its last reply or test failed for a reason that

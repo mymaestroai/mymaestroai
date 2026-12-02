@@ -441,10 +441,10 @@ test('card rows: more than ten rows is refused with no card; every fixed row sta
   assert.ok(c.details[1].value.includes("Limits: the link's limits"));
 });
 test('describeLink names every part of the share; resume checks the share it showed', async () => {
-  const full = norm({ agents: [H], models: ['prov/m-1'], workers: { allowed: true, maxAtOnce: 2, models: ['prov/m-1'] }, files: { send: true, receive: true }, events: ['e1'], actions: ['act1'], ownAgentsMax: 2 });
+  const full = norm({ agents: [H], models: ['local/m-1'], workers: { allowed: true, maxAtOnce: 2, models: ['local/m-1'] }, files: { send: true, receive: true }, events: ['e1'], actions: ['act1'], ownAgentsMax: 2 });
   const text = describeLink(LINK, full, label);
-  for (const w of ['models: prov/m-1', 'workers: allowed (up to 2 at once', 'files: send and receive', 'events: e1', 'actions: act1', 'Its own agents: up to 2']) assert.ok(text.includes(w), w);
-  assert.strictEqual(describeLink(LINK, norm({ models: ['prov/m-1'] }), label).includes('shares nothing'), false);
+  for (const w of ['models: local/m-1', 'workers: allowed (up to 2 at once', 'files: send and receive', 'events: e1', 'actions: act1', 'Its own agents: up to 2']) assert.ok(text.includes(w), w);
+  assert.strictEqual(describeLink(LINK, norm({ models: ['local/m-1'] }), label).includes('shares nothing'), false);
   assert.strictEqual(describeLink(LINK, norm({ files: { send: true } }), label).includes('shares nothing'), false);
   assert.strictEqual(describeLink(LINK, norm({}), label), 'Lake house (another install, active): shares nothing.');
   fresh(); setup({ agents: [H] }, { ...LINK, state: 'paused' });
@@ -541,7 +541,7 @@ test('r2: a card that would be cut is refused with no card and nothing changes; 
 test('r2: resume with a long share splits the Shares row, or refuses when even that does not fit', async () => {
   fresh();
   const items = Array.from({ length: 20 }, (_, i) => `item-${String(i).padStart(2, '0')}-${'x'.repeat(72)}`);
-  setup({ agents: [{ agent: 'helper', level: 'look', knowledge: 'set', knowledgeSet: items.slice(0, 7) }, { agent: 'scout', level: 'look', knowledge: 'set', knowledgeSet: items.slice(0, 7) }], models: Array.from({ length: 30 }, (_, i) => `anthropic/claude-model-${i}`), files: { send: true } }, { ...LINK, state: 'paused' });
+  setup({ agents: [{ agent: 'helper', level: 'look', knowledge: 'set', knowledgeSet: items.slice(0, 7) }, { agent: 'scout', level: 'look', knowledge: 'set', knowledgeSet: items.slice(0, 7) }], models: Array.from({ length: 30 }, (_, i) => `local/model-${i}`), files: { send: true } }, { ...LINK, state: 'paused' });
   const { tool } = makeTool(); const { ctx, asked } = ctxWith('Confirm');
   const out = await tool.run({ action: 'resume', link: LINK.id }, ctx);
   assert.match(out, /^Resumed/);
@@ -559,15 +559,15 @@ test('r2: shareSummary names every part; a models-only link is not "nothing shar
   const sum = (raw) => st.shareSummary(raw, (n) => n);   // names as they are: no "(agent: ...)" suffix
   assert.strictEqual(sum(norm({})), 'nothing shared');
   assert.strictEqual(sum(norm({ agents: [H] })), 'helper (answer)');
-  assert.strictEqual(sum(norm({ models: ['anthropic/claude-a', 'openai/gpt-b'] })), 'models: anthropic/claude-a, openai/gpt-b');
+  assert.strictEqual(sum(norm({ models: ['local/qwen-a', 'ollama/gemma-b'] })), 'models: local/qwen-a, ollama/gemma-b');
   assert.strictEqual(sum(norm({ agents: [H], workers: { allowed: true, maxAtOnce: 2 }, files: { send: true, receive: true }, events: ['e1'], actions: ['a1'], ownAgentsMax: 3 })),
     'helper (answer); workers allowed; files: send/receive; events: e1; actions: a1; its own agents: up to 3');
-  const long = sum(norm({ models: Array.from({ length: 30 }, (_, i) => `anthropic/claude-model-${i}`) }));
+  const long = sum(norm({ models: Array.from({ length: 30 }, (_, i) => `local/model-${i}`) }));
   assert.strictEqual(long.length, 240); assert.ok(long.endsWith('…'));
-  fresh(); setup({ models: ['anthropic/claude-a'] }, { ...LINK, state: 'paused' });
+  fresh(); setup({ models: ['local/qwen-a'] }, { ...LINK, state: 'paused' });
   const { tool } = makeTool(); const { ctx, asked } = ctxWith('Confirm');
   await tool.run({ action: 'resume', link: LINK.id }, ctx);
-  assert.match(asked[0].change.after, /^active: models: anthropic\/claude-a$/);
+  assert.match(asked[0].change.after, /^active: models: local\/qwen-a$/);
   assert.match(asked[0].change.before, /^paused: models: /);
 });
 
@@ -623,4 +623,110 @@ test('r3: forgetAgent grows the revision of every link it touched, so an older u
   assert.strictEqual(shares.forgetAgent('helper'), true);
   assert.strictEqual(shares.linkRev(LINK.id), r0 + 1);
   assert.strictEqual((await tool.undo(id, { person: 'p' })).ok, false);
+});
+
+// ---- shared models ----------------------------------------------------------------------------------------------
+
+const M = 'local/qwen3.8-27b';
+test('models: net_share add -> a card with the account check and the row naming the model; applied only after yes', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool();
+  const { ctx, asked } = ctxWith('Confirm');
+  const out = await tool.run({ action: 'propose', link: LINK.id, models: { add: [M] }, reason: 'Share the box.' }, ctx);
+  assert.strictEqual(asked.length, 1);
+  assert.strictEqual(asked[0].stepUp, true);
+  const row = asked[0].change.details.find((d) => d.label === 'Share a model');
+  assert.ok(row && row.value.startsWith(`Share the model ${M}: the other side's prompts will run on this computer`), JSON.stringify(row));
+  assert.match(out, /^Applied: /);
+  assert.deepStrictEqual(storedShare().models, [M]);
+});
+test('models: a cancelled add changes nothing; a cloud model is refused before any card', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool();
+  await tool.run({ action: 'propose', link: LINK.id, models: { add: [M] } }, ctxWith('Cancel').ctx);
+  assert.deepStrictEqual(storedShare().models, []);
+  const { ctx, asked } = ctxWith('Confirm');
+  const out = await tool.run({ action: 'propose', link: LINK.id, models: { add: ['anthropic/claude-x'] } }, ctx);
+  assert.match(out, /only this computer's own models can be shared/);
+  assert.strictEqual(asked.length, 0);
+});
+test('models: remove -> applied at once, no card, undoable (undoing gives it back after the account check)', async () => {
+  fresh(); setup({ agents: [H], models: [M, 'ollama/gemma-b'] });
+  const { tool } = makeTool();
+  const { ctx, asked } = ctxWith('Confirm');
+  const out = await tool.run({ action: 'propose', link: LINK.id, models: { remove: [M] } }, ctx);
+  assert.strictEqual(asked.length, 0);
+  assert.match(out, /^Applied at once: .*Model local\/qwen3\.8-27b: no longer shared.*24 hours/);
+  assert.deepStrictEqual(storedShare().models, ['ollama/gemma-b']);
+  const [l] = logLines(); assert.ok(l.undoUntil);
+  assert.strictEqual((await tool.undo(l.id, { person: 'owner-1' })).needsStepUp, true);
+  assert.strictEqual((await tool.undo(l.id, { person: 'owner-1', steppedUp: true })).ok, true);
+  assert.deepStrictEqual(storedShare().models, [M, 'ollama/gemma-b']);
+});
+test('models: removing a model that is not shared is refused; narrow mode may only remove', async () => {
+  fresh(); setup({ agents: [H], models: [M] });
+  const { tool } = makeTool();
+  assert.match(await tool.run({ action: 'narrow', link: LINK.id, models: { remove: ['local/other'] } }, ctxWith('x').ctx), /not shared/);
+  assert.strictEqual(await tool.run({ action: 'narrow', link: LINK.id, models: { add: ['local/other'] } }, ctxWith('x').ctx), 'That is not only narrower. Use propose.');
+  assert.match(await tool.run({ action: 'narrow', link: LINK.id, models: { limits: { 'local/other': { concurrent: 2 } } } }, ctxWith('x').ctx), /only for a model that is shared/);
+});
+test('models: raising a limit needs the card and the account check; lowering applies at once', async () => {
+  fresh(); setup({ agents: [H], models: [M], modelLimits: { [M]: { concurrent: 2 } } });
+  const { tool } = makeTool();
+  const up = ctxWith('Confirm');
+  const out = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { concurrent: 4 } } } }, up.ctx);
+  assert.strictEqual(up.asked.length, 1); assert.strictEqual(up.asked[0].stepUp, true);
+  assert.ok(up.asked[0].change.details.some((d) => d.label === 'Model limits' && /2 at a time, 200,000 tokens a day, 30 calls a minute, a queue of 3 -> 4 at a time, 200,000 tokens a day, 30 calls a minute, a queue of 3/.test(d.value)));
+  assert.match(out, /^Applied: /);
+  assert.strictEqual(storedShare().modelLimits[M].concurrent, 4);
+  const down = ctxWith('Confirm');
+  const out2 = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { tokensPerDay: 5000 } } } }, down.ctx);
+  assert.strictEqual(down.asked.length, 0);
+  assert.match(out2, /^Applied at once: /);
+  assert.strictEqual(storedShare().modelLimits[M].tokensPerDay, 5000);
+});
+test('models: raising rpm or queueMax is a step-up with the account check; lowering either applies at once', async () => {
+  fresh(); setup({ agents: [H], models: [M], modelLimits: { [M]: { rpm: 60, queueMax: 5 } } });
+  const { tool } = makeTool();
+  const up = ctxWith('Confirm');
+  const out = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { rpm: 120 } } } }, up.ctx);
+  assert.strictEqual(up.asked.length, 1); assert.strictEqual(up.asked[0].stepUp, true);
+  assert.ok(up.asked[0].change.details.some((d) => d.label === 'Model limits' && /60 calls a minute/.test(d.value) && /120 calls a minute/.test(d.value)));
+  assert.match(out, /^Applied: /);
+  assert.strictEqual(storedShare().modelLimits[M].rpm, 120);
+  const up2 = ctxWith('Confirm');
+  await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { queueMax: 8 } } } }, up2.ctx);
+  assert.strictEqual(up2.asked.length, 1); assert.strictEqual(up2.asked[0].stepUp, true);
+  assert.strictEqual(storedShare().modelLimits[M].queueMax, 8);
+  const down = ctxWith('Confirm');
+  const out2 = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { rpm: 10, queueMax: 1 } } } }, down.ctx);
+  assert.strictEqual(down.asked.length, 0);
+  assert.match(out2, /^Applied at once: /);
+  assert.strictEqual(storedShare().modelLimits[M].rpm, 10);
+  assert.strictEqual(storedShare().modelLimits[M].queueMax, 1);
+  const bad = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { rpm: 601 } } } }, ctxWith('Confirm').ctx);
+  assert.match(bad, /rpm must be a whole number from 1 to 600/);
+});
+test('models: classify an rpm or queueMax change as stepup (up) and narrow (down); the default is not a change', () => {
+  const m = (modelLimits) => norm({ models: [M], modelLimits });
+  assert.strictEqual(classify(m({ [M]: { rpm: 10 } }), m({ [M]: { rpm: 11 } })).cls, 'stepup');
+  assert.strictEqual(classify(m({ [M]: { queueMax: 3 } }), m({ [M]: { queueMax: 4 } })).cls, 'stepup');
+  assert.strictEqual(classify(m({ [M]: { rpm: 10 } }), m({ [M]: { rpm: 9 } })).cls, 'narrow');
+  assert.strictEqual(classify(m({}), m({ [M]: { rpm: 30, queueMax: 3 } })).cls, 'same');
+});
+test('models: classify; adding is a stepup, removing a narrow, no blanket "models changed"; a limit at its default is not a change', () => {
+  const m = (models, modelLimits) => norm({ models, modelLimits });
+  assert.strictEqual(classify(m([]), m([M])).cls, 'stepup');
+  assert.strictEqual(classify(m([M]), m([])).cls, 'narrow');
+  assert.strictEqual(classify(m([M]), m([M], { [M]: { concurrent: 1, tokensPerDay: 200000 } })).cls, 'same');
+  assert.strictEqual(classify(m([M]), m([M], { [M]: { concurrent: 3 } })).cls, 'stepup');
+  assert.strictEqual(classify(m([M], { [M]: { concurrent: 3 } }), m([M])).cls, 'narrow');
+  assert.ok(!classify(m([]), m([M])).why.includes('models changed'));
+});
+test('models: many changes become one "N models" row and the card still fits', () => {
+  const ids = Array.from({ length: 6 }, (_, i) => `local/m-${i}`);
+  const c = cardFor({ link: LINK, before: norm({ agents: [H] }), after: norm({ agents: [H], models: ids }), cls: 'stepup', reason: 'x', agentLabel: label });
+  assert.ok(c.details.some((d) => d.label === '6 models' && ids.every((id) => d.value.includes(id))));
+  assert.ok(st.cardFits(c.details));
+  assert.strictEqual(c.stepUp, true);
 });

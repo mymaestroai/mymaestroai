@@ -177,7 +177,7 @@ test('handler: unsupported methods, unknown method, and a missing capability ans
   const { h } = handlerOf();
   assert.strictEqual(h.classify('nope'), null);
   assert.deepStrictEqual(h.classify('SendMessage'), { lane: 1, stored: true, cap: 'agents1' });
-  const r = await h.handleUnstored({ jsonrpc: '2.0', id: 'i1', method: 'x_maestro/models.list', params: {} }, ctx(['models1']));
+  const r = await h.handleUnstored({ jsonrpc: '2.0', id: 'i1', method: 'x_maestro/lease.get', params: {} }, ctx(['actions1']));
   assert.strictEqual(r.error.message, 'unsupported');
   assert.strictEqual(r.error.code, -32601);
   const r2 = await h.handleUnstored({ jsonrpc: '2.0', id: 'i2', method: 'x_maestro/agents.list', params: {} }, ctx([]));

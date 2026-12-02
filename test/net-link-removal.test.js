@@ -64,8 +64,8 @@ test('removal steps run in the fixed order (R17), whatever order they were regis
   const before = removal.stepNames();
   removal.clearForTests();
   try {
-    for (const n of ['link-account', 'zzz', 'files', 'tasks', 'connection', 'aaa', 'link-own-agents', 'conversations', 'link-share']) removal.onRemove(n, () => {});
-    assert.deepStrictEqual(removal.stepNames(), ['connection', 'tasks', 'conversations', 'link-share', 'link-own-agents', 'link-account', 'files', 'zzz', 'aaa']);
-    assert.deepStrictEqual(removal.ORDER.slice(), ['connection', 'tasks', 'conversations', 'link-share', 'link-own-agents', 'link-account', 'files']);
+    for (const n of ['link-account', 'zzz', 'files', 'tasks', 'model-tasks', 'connection', 'aaa', 'link-own-agents', 'conversations', 'link-share']) removal.onRemove(n, () => {});
+    assert.deepStrictEqual(removal.stepNames(), ['connection', 'tasks', 'model-tasks', 'conversations', 'link-share', 'link-own-agents', 'link-account', 'files', 'zzz', 'aaa']);
+    assert.deepStrictEqual(removal.ORDER.slice(), ['connection', 'tasks', 'model-tasks', 'conversations', 'link-share', 'link-own-agents', 'link-account', 'files']);
   } finally { removal.clearForTests(); void before; }
 });

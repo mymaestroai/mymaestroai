@@ -130,7 +130,7 @@ test('list with no links is empty', () => {
 test('detail: share agents with display names, models, files, counts', () => {
   fresh();
   shares.saveLink(KITCHEN);
-  shares.setShare(KITCHEN.id, { agents: [{ agent: 'helper', level: 'look', knowledge: 'set' }, { agent: 'clerk' }], models: ['openai/gpt-x'], files: {} });
+  shares.setShare(KITCHEN.id, { agents: [{ agent: 'helper', level: 'look', knowledge: 'set' }, { agent: 'clerk' }], models: ['local/gpt-x'], files: {} });
   const r = call('GET', '/api/net/links/' + KITCHEN.id);
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.ok, true);

@@ -196,7 +196,7 @@ test('validateShare: normalizes a good share', () => {
       { agent: 'Bad Name' },
       { agent: 'clerk' },
     ],
-    models: ['prov/m-1'], events: ['e'], actions: ['a'], limits: { rpm: 10, fileMb: 0 }, ownAgentsMax: 3,
+    models: ['local/m-1'], events: ['e'], actions: ['a'], limits: { rpm: 10, fileMb: 0 }, ownAgentsMax: 3,
     ownAgentGrants: { web: true },
   });
   assert.strictEqual(r.ok, true);
@@ -211,7 +211,7 @@ test('validateShare: normalizes a good share', () => {
   assert.deepStrictEqual(s.ownAgentGrants, { web: true, send: false });
   assert.strictEqual(s.ownAgentsMax, 3);
   const d = shares.validateShare({}).share;
-  assert.deepStrictEqual(d, { agents: [], models: [], workers: { allowed: false, models: [], maxAtOnce: 0 }, files: { send: false, receive: false }, events: [], actions: [], ownAgentsMax: 0, ownAgentGrants: { web: false, send: false }, limits: {} });
+  assert.deepStrictEqual(d, { agents: [], models: [], modelLimits: {}, workers: { allowed: false, models: [], maxAtOnce: 0 }, files: { send: false, receive: false }, events: [], actions: [], ownAgentsMax: 0, ownAgentGrants: { web: false, send: false }, limits: {} });
 });
 
 test('validateShare: each bad case', () => {
@@ -432,4 +432,44 @@ test('R19: unknown keys are refused at every level, workers and files included, 
   fs.writeFileSync(path.join(dir, 'shares.json'), JSON.stringify({ shares: { [LINK.id]: { agents: [{ agent: 'helper' }], extra: 1 } } }));
   assert.strictEqual(shares.sharesOf(LINK.id), null);
   assert.strictEqual(shares.shareFor(LINK.id, 'helper'), null);
+});
+
+test('models: only this computer\'s own models can be shared; a cloud id is refused in plain words', () => {
+  for (const id of ['anthropic/claude-x', 'openai/gpt-x', 'codex/gpt-x']) {
+    const v = shares.validateShare({ models: [id] }, { checkAgents: false });
+    assert.strictEqual(v.ok, false, id);
+    assert.match(v.error, /only this computer's own models can be shared/);
+  }
+  for (const id of ['local/qwen3.8-27b', 'ninfer/m:7b', 'ollama/llama3:8b', 'lmstudio/some/model-1']) {
+    assert.strictEqual(shares.validateShare({ models: [id] }, { checkAgents: false }).ok, true, id);
+  }
+});
+test('models: an uppercase provider or one of 42 or more characters is refused', () => {
+  assert.strictEqual(shares.validateShare({ models: ['Local/m-1'] }, { checkAgents: false }).ok, false);
+  assert.strictEqual(shares.validateShare({ models: [`${'a'.repeat(42)}/m-1`] }, { checkAgents: false }).ok, false);
+  assert.strictEqual(shares.validateShare({ workers: { models: [`${'a'.repeat(42)}/m-1`] } }, { checkAgents: false }).ok, false);
+  assert.strictEqual(shares.validateShare({ workers: { models: [`${'a'.repeat(41)}/m-1`] } }, { checkAgents: false }).ok, true);
+});
+test('modelLimits: an entry for a model that is not shared is dropped; bad values and keys are refused', () => {
+  const ok = shares.validateShare({ models: ['local/a'], modelLimits: { 'local/a': { concurrent: 2 }, 'local/b': { concurrent: 3 } } }, { checkAgents: false });
+  assert.strictEqual(ok.ok, true);
+  assert.deepStrictEqual(ok.share.modelLimits, { 'local/a': { concurrent: 2 } });
+  for (const bad of [{ concurrent: 0 }, { concurrent: 9 }, { concurrent: 1.5 }, { concurrent: '2' }, { tokensPerDay: 999 }, { tokensPerDay: 100000001 }, { rpm: 0 }, { rpm: 601 }, { rpm: 1.5 }, { rpm: '30' }, { queueMax: -1 }, { queueMax: 21 }, { queueMax: 2.5 }, { queueMax: '3' }, { bogus: 1 }]) {
+    assert.strictEqual(shares.validateShare({ models: ['local/a'], modelLimits: { 'local/a': bad } }, { checkAgents: false }).ok, false, JSON.stringify(bad));
+  }
+  assert.strictEqual(shares.validateShare({ models: ['local/a'], modelLimits: [] }, { checkAgents: false }).ok, false);
+  assert.deepStrictEqual(shares.validateShare({}, { checkAgents: false }).share.modelLimits, {});
+});
+test('modelLimitsFor: defaults 1 at a time, 200,000 tokens a day, 30 calls a minute, a queue of 3; stored values win', () => {
+  const s = shares.validateShare({ models: ['local/a', 'local/b'], modelLimits: { 'local/a': { concurrent: 4 } } }, { checkAgents: false }).share;
+  assert.deepStrictEqual(shares.modelLimitsFor(s, 'local/a'), { concurrent: 4, tokensPerDay: 200000, rpm: 30, queueMax: 3 });
+  assert.deepStrictEqual(shares.modelLimitsFor(s, 'local/b'), { concurrent: 1, tokensPerDay: 200000, rpm: 30, queueMax: 3 });
+  assert.deepStrictEqual(shares.modelLimitsFor(null, 'local/z'), { concurrent: 1, tokensPerDay: 200000, rpm: 30, queueMax: 3 });
+});
+test('modelLimits rpm 1..600 and queueMax 0..20: stored when valid (the edges too), and the share limits stay apart', () => {
+  const v = shares.validateShare({ models: ['local/a', 'local/b'], modelLimits: { 'local/a': { rpm: 600, queueMax: 0 }, 'local/b': { rpm: 1, queueMax: 20 } } }, { checkAgents: false });
+  assert.strictEqual(v.ok, true, v.error);
+  assert.deepStrictEqual(v.share.modelLimits, { 'local/a': { rpm: 600, queueMax: 0 }, 'local/b': { rpm: 1, queueMax: 20 } });
+  assert.deepStrictEqual(shares.modelLimitsFor(v.share, 'local/a'), { concurrent: 1, tokensPerDay: 200000, rpm: 600, queueMax: 0 });
+  assert.strictEqual(shares.DEFAULT_LIMITS.rpm, 6, 'the share\'s own limits keep their defaults');
 });
