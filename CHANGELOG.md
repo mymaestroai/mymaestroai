@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Local models get one more try when they think too long.** When a model on this computer thinks until it reaches the output limit without answering, your Maestro asks it once more to answer briefly at low effort before giving up. If it still fails, the message says how many tokens it spent thinking and which limit stopped it, and a failed helper now shows how long it really ran instead of 0.0 s.
 - **No terminal steps during setup.** The first-run page no longer has the "For experts: use a terminal" sections; Claude and ChatGPT are connected with the in-page buttons only. After you close the sign-in window early, the page no longer says it is waiting for you.
 - **First-run fixes.** If you close Claude's sign-in window before finishing, the welcome page now says so and offers to open it again, instead of saying your browser never opened it; the create-account form no longer shows "Please fill out this field" before you have typed anything; the sidebar title shows the My Maestro logo.
 - **Link invites show addresses the other computer can actually reach.** Add a link now lists one line per usable address, labelled Same home network or Over Tailscale, each with its own Copy button, and never this computer's own address (127.0.0.1) or a container address. Pasting a line that points at the computer it is pasted into is refused with a plain explanation.
