@@ -16,7 +16,11 @@ const tls = require('node:tls');
 const crypto = require('node:crypto');
 const { fork, execFileSync } = require('node:child_process');
 
-const LIB = path.join(__dirname, '..', 'lib', 'net');
+// A throwaway install: lib/net modules (and the child processes' fixture) resolve data/ from their own install folder, so they are
+// loaded from a copy and the real data/ is never touched.
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const inst = makeIsolatedInstall('mmnet-2p-inst-', { copy: ['test/fixtures/net-node.js'] });
+const LIB = path.join(inst.lib, 'net');
 const lib = (n) => require(path.join(LIB, n));
 const addr = lib('addr');
 const codeLib = lib('pairing/code');
@@ -28,7 +32,7 @@ const { createPairListener } = lib('listener');
 const { connectPair } = lib('dialer');
 const { makeIdentity } = require('./helpers/net-w4-tls');
 
-const FIXTURE = path.join(__dirname, 'fixtures', 'net-node.js');
+const FIXTURE = path.join(inst.inst, 'test', 'fixtures', 'net-node.js');
 const EXPORTER_LABEL = 'EXPORTER-MyMaestroNet-v1';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mmnet-2p-'));
 const nodes = new Set();
