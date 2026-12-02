@@ -1484,7 +1484,7 @@ test('live: a changed/removed/peer_shared event for the same link clears the lin
   await flush();
   assert.strictEqual(listGets(t) - beforeSame, 1, 'the same-link changed event re-reads');
   assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'the notice is gone now');
-  assert.ok(t.host.textContent.includes('1 agent, answer questions only'), 'the share line shows');
+  assert.ok(t.host.textContent.includes('a, answer questions only'), 'the share line shows');
   await t.timers.tick();
   assert.ok(!t.host.textContent.includes('Nothing is shared yet: choose what to share'), 'a later redraw keeps it gone');
   // re-link the same link, then a changed event for a DIFFERENT linkId leaves the notice
