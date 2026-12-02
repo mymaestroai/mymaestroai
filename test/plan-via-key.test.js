@@ -103,12 +103,14 @@ test('sdk-chat pins: the key is added only for a turn the owner allowed, never l
   const i = sdkChat.indexOf('const launchOptions = { ...clientOptionsFor(queryOptions, isolation, moduleArgs), ...cliOptions() };');
   assert.ok(i > 0);
   const block = sdkChat.slice(i, sdkChat.indexOf('const queryIterator = sdk.query({', i));
-  assert.ok(block.includes('viaKeySecret = keyedLaunch(launchOptions, options.viaKey && !options.viaKey.ineligible && !moduleV && (hubHands || sandboxWithheld)); viaKeyUsed = !!viaKeySecret;'));
-  assert.ok(!/await /.test(block), 'nothing awaited between the decision and the launch');
-  const kl = sdkChat.slice(sdkChat.indexOf('function keyedLaunch('), sdkChat.indexOf('async function clientToolsOff('));
-  assert.ok(!/async|await /.test(kl), 'keyedLaunch is synchronous');
+  // key proxy (any agent, client tools on or off; the client gets a proxy token, never the key; keyedLaunch is async now)
+  assert.ok(block.includes('viaKeySecret = await keyedLaunch(launchOptions, options.viaKey && !options.viaKey.ineligible && !moduleV, agentName); viaKeyUsed = !!viaKeySecret; keyProxyToken = viaKeySecret;'));
+  assert.ok(!/hubHands|sandboxWithheld/.test(block), 'client tools on or off: no restriction at the launch');
+  const kl = sdkChat.slice(sdkChat.indexOf('async function keyedLaunch('), sdkChat.indexOf('async function clientToolsOff('));
   assert.ok(kl.includes("still = planUsage.getPlanUsage().policy().viaKey === true && !customAnthropicEndpoint();"));
-  assert.ok(kl.includes("launchOptions.env = { ...require('./billing').viaKeyEnv(launchOptions.env || {}, key), ANTHROPIC_BASE_URL: 'https://api.anthropic.com' };"));
+  assert.ok(kl.includes("launchOptions.env = { ...require('./billing').viaKeyEnv(launchOptions.env || {}, token), ANTHROPIC_BASE_URL: baseUrl };"));
+  assert.ok(!/launchOptions\.env[^\n]*\bkey\b/.test(kl), 'the real key is never put in the client env');
+  assert.ok(/keyProxy\(\)\.revoke\(keyProxyToken\)/.test(sdkChat), 'the token is revoked when the turn ends');
   assert.ok(sdkChat.slice(i, i + 4000).includes('options: launchOptions,'));
   assert.strictEqual(sdkChat.split("require('./billing').viaKeyEnv(").length - 1, 1, 'the key is added in one place only');
   assert.match(sdkChat, /if \(!viaKeyUsed\) try \{ planUsage\.getPlanUsage\(\)\.noteEvent\(/);
@@ -179,7 +181,7 @@ test('sdk-chat pins: no key turn to a custom endpoint; eligibility decided befor
   assert.ok(fn.includes("pu.refusedFor(model, { forKey: true })"));
   const ce = sdkChat.slice(sdkChat.indexOf('function customAnthropicEndpoint()'), sdkChat.indexOf('async function clientToolsOff('));
   for (const s of ['process.env.ANTHROPIC_BASE_URL', "hs.get('ANTHROPIC_BASE_URL')", 'j.env.ANTHROPIC_BASE_URL', 'api\\.anthropic\\.com']) assert.ok(ce.includes(s), s);
-  assert.ok(sdkChat.includes('const viaKeyEligible = viaKeyAsk ? await clientToolsOff(agent) : false;'));
+  assert.ok(sdkChat.includes('const viaKeyEligible = !!viaKeyAsk;'));   // key proxy: every agent is eligible, client tools on or off
   assert.ok(sdkChat.includes('if (!planProbe && (!viaKeyAsk || !viaKeyEligible)) try {'));
   assert.ok(sdkChat.includes('viaKey: viaKeyAsk && (viaKeyEligible || !planFallback) ? { ...viaKeyAsk, ineligible: !viaKeyEligible } : null,'));
   assert.ok(/onKey = [^\n]*!customAnthropicEndpoint\(\)/.test(sdkChat));
@@ -206,27 +208,33 @@ test('round 2: the plan try runs the original model on the plan; the key is re-c
 });
 
 // ---- Maestro: a custom endpoint is refused at the launch step itself (behaviour, on the real function's source)
-test('keyedLaunch: a custom endpoint, the fallback off, or no key -> no key in the launch; otherwise key in and Anthropic pinned', () => {
-  const src = sdkChat.slice(sdkChat.indexOf('function keyedLaunch('), sdkChat.indexOf('async function clientToolsOff('));
+test('keyedLaunch: a custom endpoint, the fallback off, or no key -> no key in the launch; otherwise a proxy token in (never the key)', async () => {
+  const src = sdkChat.slice(sdkChat.indexOf('async function keyedLaunch('), sdkChat.indexOf('async function clientToolsOff('));
+  const issued = [];
   const make = ({ viaKey = true, custom = false, key = 'sk-ant-api03-STANDIN-test-0000' } = {}) => {
     const planUsage = { getPlanUsage: () => ({ policy: () => ({ viaKey }) }) };
     const req = (m) => (m === './settings' ? { getProviderKey: () => key } : m === './billing' ? billing : require(m));
+    const keyProxy = () => ({ issue: async (a) => { issued.push(a); return { token: 'proxy-token-0000', baseUrl: 'http://127.0.0.1:41999' }; } });
     // eslint-disable-next-line no-new-func
-    return new Function('planUsage', 'customAnthropicEndpoint', 'require', src + '\nreturn keyedLaunch;')(planUsage, () => custom, req);
+    const fn = new Function('planUsage', 'customAnthropicEndpoint', 'require', 'keyProxy', 'KEY_PROXY_SMALL_MODELS', src + '\nreturn keyedLaunch;')(planUsage, () => custom, req, keyProxy, ['claude-haiku-4-5']);
+    return async (...a) => fn(...a);
   };
   const env0 = { PATH: '/bin', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9973', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-STANDIN' };
   // a stand-in endpoint set: nothing changes, no key
   let o = { env: { ...env0 } };
-  assert.strictEqual(make({ custom: true })(o, true), '');
+  assert.strictEqual(await make({ custom: true })(o, true), '');
   assert.deepStrictEqual(o.env, env0);
   // switched off meanwhile, no key saved, or not allowed: nothing either
-  o = { env: { ...env0 } }; assert.strictEqual(make({ viaKey: false })(o, true), ''); assert.deepStrictEqual(o.env, env0);
-  o = { env: { ...env0 } }; assert.strictEqual(make({ key: '' })(o, true), ''); assert.deepStrictEqual(o.env, env0);
-  o = { env: { ...env0 } }; assert.strictEqual(make()(o, false), ''); assert.deepStrictEqual(o.env, env0);
-  // allowed: the key in, the sign-in token out, Anthropic's own endpoint pinned
-  o = { env: { ...env0 } };
-  assert.strictEqual(make()(o, true), 'sk-ant-api03-STANDIN-test-0000');
-  assert.strictEqual(o.env.ANTHROPIC_API_KEY, 'sk-ant-api03-STANDIN-test-0000');
-  assert.strictEqual(o.env.ANTHROPIC_BASE_URL, 'https://api.anthropic.com');
+  o = { env: { ...env0 } }; assert.strictEqual(await make({ viaKey: false })(o, true), ''); assert.deepStrictEqual(o.env, env0);
+  o = { env: { ...env0 } }; assert.strictEqual(await make({ key: '' })(o, true), ''); assert.deepStrictEqual(o.env, env0);
+  o = { env: { ...env0 } }; assert.strictEqual(await make()(o, false), ''); assert.deepStrictEqual(o.env, env0);
+  assert.strictEqual(issued.length, 0, 'no token is issued when the launch is refused');
+  // allowed: the client gets the proxy token and the loopback address, never the key; the sign-in token is out
+  o = { env: { ...env0 }, model: 'claude-opus-5-5' };
+  assert.strictEqual(await make()(o, true, 'agentx'), 'proxy-token-0000');
+  assert.strictEqual(o.env.ANTHROPIC_API_KEY, 'proxy-token-0000');
+  assert.strictEqual(o.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:41999');
+  assert.ok(!JSON.stringify(o.env).includes('sk-ant-api03-STANDIN-test-0000'), 'the real key is nowhere in the env');
   assert.ok(!('CLAUDE_CODE_OAUTH_TOKEN' in o.env) && o.env.PATH === '/bin');
+  assert.deepStrictEqual(issued[0], { turnId: 'agentx', models: ['claude-opus-5-5', 'claude-haiku-4-5'] });
 });
