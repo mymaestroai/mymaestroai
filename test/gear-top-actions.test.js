@@ -224,3 +224,23 @@ test('phone Restart question adds the wallet sentence only when a wallet is set 
   assert.ok(!(await run(null, { ok: false })).includes('wallet'));
   assert.ok(fnSrc(mob, 'function confirmRestart() {').includes('restartWalletLine();'));
 });
+
+test('desktop: the row sticks to the top of the scrolling Settings dialog, above both panes; the phone group-page hide stays phone-only', () => {
+  const rule = (sel) => { const at = idx.indexOf(sel); assert.ok(at >= 0, sel); return idx.slice(at, idx.indexOf('}', at) + 1); };
+  const sticky = rule('html:not(.mm-settings-only) .st-modal > .st-top-actions {');
+  assert.match(sticky, /position:\s*sticky/);
+  assert.match(sticky, /top:\s*0/);
+  assert.match(sticky, /background:\s*var\(--bg-card\)/);
+  assert.match(sticky, /z-index:\s*\d+/);
+  // the dialog is the scroll container (scrollIntoView of a section scrolled the row away): scrolled-to sections and the group list clear the row
+  assert.match(rule('.st-modal {'), /overflow-y:\s*auto/);
+  assert.match(rule('html:not(.mm-settings-only) .st-modal:has(.st-panes) { scroll-padding-top'), /scroll-padding-top:\s*60px/);
+  assert.match(rule('html:not(.mm-settings-only) .st-modal:has(.st-panes) .st-glist {'), /top:\s*60px/);
+  // the row is a direct child of the modal, ahead of the panes, so it is outside the panes' own flow
+  assert.ok(openSettingsSrc.indexOf('id="st-top-actions"') < openSettingsSrc.indexOf('id="st-groups"') || !openSettingsSrc.includes('id="st-groups"'));
+  // the only hide rule is keyed on data-page="group", which only the phone layout sets
+  const hides = idx.split('\n').filter((l) => /st-top-actions/.test(l) && /display:\s*none/.test(l));
+  assert.strictEqual(hides.length, 1);
+  assert.ok(hides[0].includes('#st-groups[data-page="group"]'));
+  assert.ok(!/data-page/.test(sticky));
+});

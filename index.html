@@ -2956,7 +2956,11 @@
     .st-top-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 14px; }
     .st-top-actions .st-top-btn { flex: 1 1 160px; min-height: 36px; padding: 0 14px; font-size: 0.85rem; }
     .st-top-actions .st-top-btn.st-top-ready { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-    .st-modal:has(#st-groups[data-page="group"]) > .st-top-actions { display: none; }   /* a group page on the phone is only its header, as for the sentence above */
+    .st-modal:has(#st-groups[data-page="group"]) > .st-top-actions { display: none; }   /* a group page on the phone is only its header, as for the sentence above (app.js sets data-page on the phone only) */
+    /* Desktop: the dialog itself is the scroll container, and opening a group (the gear's For your review, a door link) scrolls it down to the section, which carried the title, the sentence and this row out of sight. The row sticks to the top of the dialog, above both panes, whichever group is open; the list of groups and scrolled-to sections clear it. */
+    html:not(.mm-settings-only) .st-modal:has(.st-panes) { scroll-padding-top: 60px; }
+    html:not(.mm-settings-only) .st-modal > .st-top-actions { position: sticky; top: 0; z-index: 5; margin: -6px 0 8px; padding: 8px 0; background: var(--bg-card); }
+    html:not(.mm-settings-only) .st-modal:has(.st-panes) .st-glist { top: 60px; }
     /* the plan-used-up card and the Claude account line (lib/ui-plan-fix.js, lib/ui-claude-account.js): the product's buttons, 36 px */
     button.pf-btn, button.ca-btn { min-height: 36px; padding: 0 14px; font-size: 13px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; color: var(--text); cursor: pointer; }
     button.pf-btn:hover, button.ca-btn:hover { border-color: var(--accent); }
