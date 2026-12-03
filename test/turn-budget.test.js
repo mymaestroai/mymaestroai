@@ -281,6 +281,25 @@ describe('fitTurn', () => {
     assert.deepStrictEqual(r.messages[2].tool_calls, messages[2].tool_calls, 'assistant tool_calls untouched');
   });
 
+  test('4a. the newest-result cut keeps characters by the token room times chars-per-token, not the token count', () => {
+    const big = 'q'.repeat(60000);
+    const messages = [
+      { role: 'system', content: 's' },
+      { role: 'user', content: 'u' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'tc-0', type: 'function', function: { name: 'tool', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'tc-0', content: big },
+    ];
+    // usable = 3000 (window 3000, margin 0); others = systemTokens 500 + reserve 1000 + small messages (~ 4 + 4 + ~15) -> about 1480 tokens free
+    const r = tb.fitTurn({ messages, turnStart: 1, systemTokens: 500, window: 3000, reserve: 1000, minReserve: 1000, charsPerToken: 4, margin: 0 });
+    assert.strictEqual(r.fits, true);
+    assert.strictEqual(r.changes.lastResultCut, 1);
+    const kept = r.messages[3].content;
+    const note = kept.slice(kept.indexOf('\n[result trimmed to fit'));
+    const keptChars = kept.length - note.length;
+    assert.ok(keptChars > 4 * 1000, `kept ${keptChars} chars: about 4 per free token, not 1 per token`);
+    assert.ok(r.estimate <= 3000, `estimate ${r.estimate} within the window`);
+  });
+
   test('4b. system tokens alone larger than the window -> fits false, no throw, nothing cut', () => {
     const { messages, turnStart } = makeTurn({ big: 60000, kSteps: 1 });
     let r;

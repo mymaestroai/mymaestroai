@@ -146,6 +146,10 @@ test('describeLengthStop retried:2 names both tries and that nothing left the lo
   assert.match(describeLengthStop({ model: 'local/q', maxTokens: 32000, usage: { completion_tokens: 5000 }, retried: 1 }), / A second try at low effort, asked to answer briefly, ended the same way\.$/);
 });
 
+test('the second rescue notice is true: same model, asked to answer without thinking', () => {
+  assert.equal(lengthStop.RESCUE_NOTICE_2, 'The local model still thought too long; one last try on the same model, asked to answer without thinking.');
+});
+
 test('local model runs away twice then answers: second try is same model with thinking off, one nudge, notice sent', async () => {
   const h = harness('local/qwen3.8-27b', n => (n <= 2 ? thought() : said('The answer.')));
   assert.equal(await h.run(), 'The answer.');
