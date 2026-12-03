@@ -123,9 +123,9 @@ test('canUndo agrees with undo(): a pause yes, and its words; a resume or a remo
 });
 
 test('canUndo is advice only: an undo that needs the account check is still canUndo, and undo() asks for it', async () => {
-  fresh(); setup({ agents: [{ agent: 'helper', level: 'look', connectors: ['calendar'] }] });
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'work' }] });
   const t = tool();
-  await t.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer', connectors: [] }, ctx());
+  await t.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctx());
   const id = logLines()[0].id;
   assert.strictEqual(byId(t, id).canUndo, true);
   const need = await t.undo(id, { person: 'p' });

@@ -456,7 +456,7 @@ test('one link: models (with effective limits), localModels (local only, no repe
   assert.deepStrictEqual(call('GET', '/api/net/links/' + KITCHEN.id).body.models.length, 2, 'no localModels dep: empty list, still 200');
 });
 
-test('share-models: widening without expect shows the card and changes nothing; the right expect and password applies it through the tool', async () => {
+test('share-models: widening without expect shows the card and changes nothing; the right expect alone (no password) applies it through the tool', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   const body = { models: { add: ['local/m-1'] } };
@@ -465,7 +465,7 @@ test('share-models: widening without expect shows the card and changes nothing; 
   assert.strictEqual(first.body.needsConfirm, true);
   assert.strictEqual(typeof first.body.expect, 'string');
   assert.match(first.body.expect, /^[0-9a-f]{32}\.[0-9a-f]{16}$/, 'card hash . share hash');
-  assert.strictEqual(first.body.card.stepUp, true);
+  assert.strictEqual(first.body.card.stepUp, false, 'one Confirm, no account check');
   assert.ok(first.body.card.title && Array.isArray(first.body.card.rows) && first.body.card.rows.length > 0);
   assert.deepStrictEqual(Object.keys(first.body.card).sort(), ['rows', 'stepUp', 'title']);
   assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
@@ -474,18 +474,9 @@ test('share-models: widening without expect shows the card and changes nothing; 
   const wrong = await postModels(KITCHEN.id, { ...body, expect: 'f'.repeat(32) + '.' + first.body.expect.split('.')[1], password: PW });
   assert.strictEqual(wrong.body.needsConfirm, true);
   assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
-  // the right expect, but no password / a wrong one: 403 stepUp, nothing applied
-  for (const extra of [{}, { password: 'bad' }]) {
-    const no = await postModels(KITCHEN.id, { ...body, expect: first.body.expect, ...extra });
-    assert.strictEqual(no.status, 403);
-    assert.strictEqual(no.body.stepUp, true);
-    assert.ok(no.body.error);
-    assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
-  }
-  assert.strictEqual(logLines().length, 0);
-  // the right expect and password: applied by the tool (setShare, a share-changes record, the page event)
+  // the right expect alone: applied by the tool (setShare, a share-changes record, the page event)
   const events = [];
-  const ok = await postModels(KITCHEN.id, { ...body, expect: first.body.expect, password: PW }, { onShareDone: (r) => events.push(r) });
+  const ok = await postModels(KITCHEN.id, { ...body, expect: first.body.expect }, { onShareDone: (r) => events.push(r) });
   assert.strictEqual(ok.status, 200);
   assert.strictEqual(ok.body.ok, true);
   assert.match(ok.body.text, /^Applied/);
@@ -510,7 +501,7 @@ test('share-models: the share changed between the card and the confirm -> 409 st
   shares.saveLink(KITCHEN);
   const first = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] } });
   shares.setShare(KITCHEN.id, { models: ['local/m-2'], limits: { rpm: 3 } });   // changed elsewhere meanwhile: the card's rows (link limits) differ
-  const again = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] }, expect: first.body.expect, password: PW });
+  const again = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] }, expect: first.body.expect });
   assert.strictEqual(again.status, 409);
   assert.strictEqual(again.body.stale, true);
   assert.strictEqual(again.body.error, 'The share changed since you reviewed it. Review the change again.');
@@ -518,13 +509,18 @@ test('share-models: the share changed between the card and the confirm -> 409 st
   assert.strictEqual(logLines().length, 0);
 });
 
-test('share-models: raising a limit needs the card and password; removing a model and lowering a limit apply at once', async () => {
+test('share-models: raising a limit needs the card alone; removing a model and lowering a limit apply at once', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   shares.setShare(KITCHEN.id, { models: ['local/m-1', 'local/m-2'], modelLimits: { 'local/m-1': { concurrent: 2 } } });
   const raise = await postModels(KITCHEN.id, { models: { limits: { 'local/m-1': { concurrent: 4 } } } });
   assert.strictEqual(raise.body.needsConfirm, true);
+  assert.strictEqual(raise.body.card.stepUp, false);
   assert.strictEqual(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1').concurrent, 2);
+  const raised = await postModels(KITCHEN.id, { models: { limits: { 'local/m-1': { concurrent: 4 } } }, expect: raise.body.expect });
+  assert.strictEqual(raised.status, 200); assert.strictEqual(raised.body.ok, true);
+  assert.strictEqual(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1').concurrent, 4);
+  shares.setShare(KITCHEN.id, { models: ['local/m-1', 'local/m-2'], modelLimits: { 'local/m-1': { concurrent: 2 } } });
   const lower = await postModels(KITCHEN.id, { models: { limits: { 'local/m-1': { concurrent: 1 } } } });
   assert.strictEqual(lower.status, 200);
   assert.match(lower.body.text, /^Applied/);
@@ -534,7 +530,7 @@ test('share-models: raising a limit needs the card and password; removing a mode
   assert.strictEqual(rm.body.ok, true);
   assert.match(rm.body.text, /Applied at once/);
   assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/m-1']);
-  assert.strictEqual(logLines().length, 2);
+  assert.strictEqual(logLines().length, 3);
   assert.strictEqual(logLines()[1].action, 'narrow');
 });
 
@@ -589,14 +585,14 @@ test('share-models: a raise reviewed, then the share changed another way: the co
   assert.strictEqual(first.body.needsConfirm, true);
   shares.setShare(KITCHEN.id, { models: ['local/m-1'], modelLimits: { 'local/m-1': { concurrent: 8 } } });   // set higher another way
   let ran = 0; const real = require('../lib/net/share-tool').createShareTool({ shares });
-  const r = await postModels(KITCHEN.id, { ...body, expect: first.body.expect, password: PW }, { shareTool: () => ({ run: (...a) => { ran++; return real.run(...a); } }) });
+  const r = await postModels(KITCHEN.id, { ...body, expect: first.body.expect }, { shareTool: () => ({ run: (...a) => { ran++; return real.run(...a); } }) });
   assert.strictEqual(r.status, 409);
   assert.strictEqual(r.body.stale, true);
   assert.strictEqual(ran, 0, 'the tool did not run');
   assert.strictEqual(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1').concurrent, 8);
   assert.strictEqual(logLines().length, 0);
   // an expect with no share part is stale too
-  const old = await postModels(KITCHEN.id, { ...body, expect: first.body.expect.split('.')[0], password: PW });
+  const old = await postModels(KITCHEN.id, { ...body, expect: first.body.expect.split('.')[0] });
   assert.strictEqual(old.status, 409);
 });
 

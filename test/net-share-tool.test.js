@@ -144,7 +144,7 @@ test('card: first agent on a link', () => {
       { label: 'Asked by', value: '"The owner wants Helper to plan trips with the Lake house people." (the lead\'s own words)' },
   ];
   assert.deepStrictEqual(cardFor({ link: LINK, before: NONE, after, cls: c.cls, reason: 'The owner wants Helper to plan trips with the Lake house people. More text here.', agentLabel: label }),
-    CARD({ question: `Share Helper (agent: helper) with ${LQ}?`, details, before: 'nothing shared', after: 'Helper (agent: helper) (answer)', stepUp: true }));
+    CARD({ question: `Share Helper (agent: helper) with ${LQ}?`, details, before: 'nothing shared', after: 'Helper (agent: helper) (answer)', stepUp: false }));
 });
 test('card: existing share, Helper answer -> look with calendar', () => {
   const before = norm({ agents: [H] });
@@ -159,7 +159,7 @@ test('card: existing share, Helper answer -> look with calendar', () => {
       { label: 'Asked by', value: 'no reason given' },
   ];
   assert.deepStrictEqual(cardFor({ link: LINK, before, after, cls: c.cls, reason: '', agentLabel: label }),
-    CARD({ question: `Change what ${LQ} may use?`, details, before: 'Helper (agent: helper) (answer)', after: 'Helper (agent: helper) (look)', stepUp: true }));
+    CARD({ question: `Change what ${LQ} may use?`, details, before: 'Helper (agent: helper) (answer)', after: 'Helper (agent: helper) (look)', stepUp: false }));
 });
 test('card: a second agent with entry limit rpm 12', () => {
   const before = norm({ agents: [H] });
@@ -234,7 +234,7 @@ test('propose: card shape, yes applies, log and notify', async () => {
   assert.strictEqual(asked.length, 1);
   const a = asked[0];
   assert.strictEqual(a.forUser, 'owner-1'); assert.strictEqual(a.adminOnly, true); assert.strictEqual(a.fixed, true); assert.strictEqual(a.choicesOnly, undefined);
-  assert.strictEqual(a.stepUp, true); assert.strictEqual(a.kind, 'net_share'); assert.strictEqual(a.reasonFrom, 'agent');
+  assert.strictEqual(a.stepUp, false); assert.strictEqual(a.kind, 'net_share'); assert.strictEqual(a.reasonFrom, 'agent');
   assert.strictEqual(a.allow_skip, false); assert.deepStrictEqual(a.options, ['Confirm', 'Cancel']); assert.strictEqual(a.yesLabel, 'Confirm');
   assert.strictEqual(a.change.yesLabel, 'Share'); assert.strictEqual(a.change.noLabel, 'Leave as is'); assert.strictEqual(a.change.name, 'Sharing with "Lake house" (link lake-house-01)'); assert.ok(a.change.details.length >= 5); assert.ok(a.change.before.length <= 240 && a.change.after.length <= 240);
   assert.strictEqual(a.question, 'Share Helper (agent: helper) with "Lake house" (link lake-house-01)?');
@@ -340,11 +340,7 @@ test('narrow: applied at once, undo restores', async () => {
   assert.strictEqual(s.level, 'answer'); assert.deepStrictEqual(s.connectors, []);
   assert.ok(notes[0].t.includes('Undo it on the Links screen.'));
   const [l] = logLines(); assert.strictEqual(l.undoUntil, now + 24 * 3600 * 1000);
-  const need = await tool.undo(l.id, { person: 'owner-1' });
-  assert.strictEqual(need.ok, false); assert.strictEqual(need.needsStepUp, true);
-  assert.strictEqual(need.text, 'Undoing this gives back more than a card allows: enter your password (and two-factor code).');
-  assert.strictEqual(storedShare().agents.find((e) => e.agent === 'helper').level, 'answer');
-  const u = await tool.undo(l.id, { person: 'owner-1', steppedUp: true });
+  const u = await tool.undo(l.id, { person: 'owner-1' });   // giving back look and a connector needs no account check now
   assert.strictEqual(u.ok, true, u.text);
   const back = storedShare().agents.find((e) => e.agent === 'helper');
   assert.strictEqual(back.level, 'look'); assert.deepStrictEqual(back.connectors, ['calendar']);
@@ -545,11 +541,17 @@ test('undo that widens a lot needs the step-up; a pause undo and a small widenin
   const { tool } = makeTool();
   await tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctxWith('x').ctx);
   const id = logLines()[0].id;
-  const r = await tool.undo(id, { person: 'p', steppedUp: false });
-  assert.strictEqual(r.ok, false); assert.strictEqual(r.needsStepUp, true);
-  assert.strictEqual(storedShare().agents[0].level, 'answer');
-  assert.strictEqual((await tool.undo(id, { person: 'p', steppedUp: true })).ok, true);
+  assert.strictEqual((await tool.undo(id, { person: 'p' })).ok, true);
   assert.strictEqual(storedShare().agents[0].level, 'look');
+  // giving back work on a link that never passed the work check still needs it; after the check has passed once, it does not
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'work' }] });
+  await tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctxWith('x').ctx);
+  const wid = logLines()[0].id;
+  const w = await tool.undo(wid, { person: 'p', steppedUp: false });
+  assert.strictEqual(w.ok, false); assert.strictEqual(w.needsStepUp, true);
+  assert.strictEqual(storedShare().agents[0].level, 'answer');
+  assert.strictEqual((await tool.undo(wid, { person: 'p', steppedUp: true })).ok, true);
+  assert.strictEqual(storedShare().agents[0].level, 'work');
   fresh(); setup({ agents: [H, { agent: 'scout' }] });
   await tool.run({ action: 'narrow', link: LINK.id, agent: 'scout', dropAgent: true }, ctxWith('x').ctx);
   assert.strictEqual((await tool.undo(logLines()[0].id, { person: 'p' })).ok, true, 'a plain agent coming back is a confirm-class widening');
@@ -687,13 +689,13 @@ test('r3: forgetAgent grows the revision of every link it touched, so an older u
 // ---- shared models ----------------------------------------------------------------------------------------------
 
 const M = 'local/qwen3.8-27b';
-test('models: net_share add -> a card with the account check and the row naming the model; applied only after yes', async () => {
+test('models: net_share add -> a plain card (no account check) and the row naming the model; applied only after yes', async () => {
   fresh(); setup({ agents: [H] });
   const { tool } = makeTool();
   const { ctx, asked } = ctxWith('Confirm');
   const out = await tool.run({ action: 'propose', link: LINK.id, models: { add: [M] }, reason: 'Share the box.' }, ctx);
   assert.strictEqual(asked.length, 1);
-  assert.strictEqual(asked[0].stepUp, true);
+  assert.strictEqual(asked[0].stepUp, false);
   const row = asked[0].change.details.find((d) => d.label === 'Share a model');
   assert.ok(row && row.value.startsWith(`Share the model ${M}: the other side's prompts will run on this computer`), JSON.stringify(row));
   assert.match(out, /^Applied: /);
@@ -709,7 +711,7 @@ test('models: a cancelled add changes nothing; a cloud model is refused before a
   assert.match(out, /only this computer's own models can be shared/);
   assert.strictEqual(asked.length, 0);
 });
-test('models: remove -> applied at once, no card, undoable (undoing gives it back after the account check)', async () => {
+test('models: remove -> applied at once, no card, undoable (undoing gives it back with no account check)', async () => {
   fresh(); setup({ agents: [H], models: [M, 'ollama/gemma-b'] });
   const { tool } = makeTool();
   const { ctx, asked } = ctxWith('Confirm');
@@ -718,8 +720,7 @@ test('models: remove -> applied at once, no card, undoable (undoing gives it bac
   assert.match(out, /^Applied at once: .*Model local\/qwen3\.8-27b: no longer shared.*24 hours/);
   assert.deepStrictEqual(storedShare().models, ['ollama/gemma-b']);
   const [l] = logLines(); assert.ok(l.undoUntil);
-  assert.strictEqual((await tool.undo(l.id, { person: 'owner-1' })).needsStepUp, true);
-  assert.strictEqual((await tool.undo(l.id, { person: 'owner-1', steppedUp: true })).ok, true);
+  assert.strictEqual((await tool.undo(l.id, { person: 'owner-1' })).ok, true);
   assert.deepStrictEqual(storedShare().models, [M, 'ollama/gemma-b']);
 });
 test('models: removing a model that is not shared is refused; narrow mode may only remove', async () => {
@@ -729,12 +730,12 @@ test('models: removing a model that is not shared is refused; narrow mode may on
   assert.strictEqual(await tool.run({ action: 'narrow', link: LINK.id, models: { add: ['local/other'] } }, ctxWith('x').ctx), 'That is not only narrower. Use propose.');
   assert.match(await tool.run({ action: 'narrow', link: LINK.id, models: { limits: { 'local/other': { concurrent: 2 } } } }, ctxWith('x').ctx), /only for a model that is shared/);
 });
-test('models: raising a limit needs the card and the account check; lowering applies at once', async () => {
+test('models: raising a limit needs the card alone; lowering applies at once', async () => {
   fresh(); setup({ agents: [H], models: [M], modelLimits: { [M]: { concurrent: 2 } } });
   const { tool } = makeTool();
   const up = ctxWith('Confirm');
   const out = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { concurrent: 4 } } } }, up.ctx);
-  assert.strictEqual(up.asked.length, 1); assert.strictEqual(up.asked[0].stepUp, true);
+  assert.strictEqual(up.asked.length, 1); assert.strictEqual(up.asked[0].stepUp, false);
   assert.ok(up.asked[0].change.details.some((d) => d.label === 'Model limits' && /2 at a time, 2,000,000 tokens a day, 30 calls a minute, a queue of 3 -> 4 at a time, 2,000,000 tokens a day, 30 calls a minute, a queue of 3/.test(d.value)));
   assert.match(out, /^Applied: /);
   assert.strictEqual(storedShare().modelLimits[M].concurrent, 4);
@@ -744,18 +745,18 @@ test('models: raising a limit needs the card and the account check; lowering app
   assert.match(out2, /^Applied at once: /);
   assert.strictEqual(storedShare().modelLimits[M].tokensPerDay, 5000);
 });
-test('models: raising rpm or queueMax is a step-up with the account check; lowering either applies at once', async () => {
+test('models: raising rpm or queueMax is a plain card; lowering either applies at once', async () => {
   fresh(); setup({ agents: [H], models: [M], modelLimits: { [M]: { rpm: 60, queueMax: 5 } } });
   const { tool } = makeTool();
   const up = ctxWith('Confirm');
   const out = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { rpm: 120 } } } }, up.ctx);
-  assert.strictEqual(up.asked.length, 1); assert.strictEqual(up.asked[0].stepUp, true);
+  assert.strictEqual(up.asked.length, 1); assert.strictEqual(up.asked[0].stepUp, false);
   assert.ok(up.asked[0].change.details.some((d) => d.label === 'Model limits' && /60 calls a minute/.test(d.value) && /120 calls a minute/.test(d.value)));
   assert.match(out, /^Applied: /);
   assert.strictEqual(storedShare().modelLimits[M].rpm, 120);
   const up2 = ctxWith('Confirm');
   await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { queueMax: 8 } } } }, up2.ctx);
-  assert.strictEqual(up2.asked.length, 1); assert.strictEqual(up2.asked[0].stepUp, true);
+  assert.strictEqual(up2.asked.length, 1); assert.strictEqual(up2.asked[0].stepUp, false);
   assert.strictEqual(storedShare().modelLimits[M].queueMax, 8);
   const down = ctxWith('Confirm');
   const out2 = await tool.run({ action: 'propose', link: LINK.id, models: { limits: { [M]: { rpm: 10, queueMax: 1 } } } }, down.ctx);
@@ -787,5 +788,49 @@ test('models: many changes become one "N models" row and the card still fits', (
   const c = cardFor({ link: LINK, before: norm({ agents: [H] }), after: norm({ agents: [H], models: ids }), cls: 'stepup', reason: 'x', agentLabel: label });
   assert.ok(c.details.some((d) => d.label === '6 models' && ids.every((id) => d.value.includes(id))));
   assert.ok(st.cardFits(c.details));
-  assert.strictEqual(c.stepUp, true);
+  assert.strictEqual(c.stepUp, false);
+});
+
+// ---- one Confirm: the account check is only for the first 'work' level on a link ---------------------------------
+
+const DOCKER = { linkBox: { available: async () => true } };
+const LINK2 = { id: 'river-cabin-02', name: 'River cabin', kind: 'install', userId: 'kim', role: 'dialer', state: 'active' };
+test('one Confirm: raising a link limit far beyond its bound, a first agent and a look level are plain cards', async () => {
+  fresh(); setup({});
+  const { tool } = makeTool(DOCKER);
+  const a = ctxWith('Confirm');
+  await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, a.ctx);
+  assert.strictEqual(a.asked[0].stepUp, false, 'first agent');
+  const b = ctxWith('Confirm');
+  await tool.run({ action: 'propose', link: LINK.id, linkLimits: { rpm: 500 } }, b.ctx);
+  assert.strictEqual(b.asked.length, 1); assert.strictEqual(b.asked[0].stepUp, false, 'raised limit');
+  assert.strictEqual(storedShare().limits.rpm, 500);
+});
+test('one Confirm: level work asks the account check the first time on a link; once passed it is a plain card there, and still asked on another link', async () => {
+  fresh(); setup({ agents: [H, { agent: 'scout' }] }); shares.saveLink(LINK2); shares.setShare(LINK2.id, { agents: [H] });
+  const { tool } = makeTool(DOCKER);
+  assert.strictEqual(shares.getLink(LINK.id).workCheckedAt, undefined);
+  const w1 = ctxWith('Confirm');
+  await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work' }, w1.ctx);
+  assert.strictEqual(w1.asked[0].stepUp, true, 'first work change on the link');
+  assert.strictEqual(w1.asked[0].change.meaning.includes('password'), true);
+  assert.ok(Number.isFinite(Date.parse(shares.getLink(LINK.id).workCheckedAt)), 'recorded on the link when confirmed');
+  assert.strictEqual(storedShare().agents.find((e) => e.agent === 'helper').level, 'work');
+  const w2 = ctxWith('Confirm');
+  await tool.run({ action: 'propose', link: LINK.id, agent: 'scout', level: 'work' }, w2.ctx);
+  assert.strictEqual(w2.asked[0].stepUp, false, 'second work change on the same link');
+  assert.strictEqual(w2.asked[0].change.meaning.includes('password'), false);
+  assert.strictEqual(storedShare().agents.find((e) => e.agent === 'scout').level, 'work');
+  const w3 = ctxWith('Confirm');
+  await tool.run({ action: 'propose', link: LINK2.id, agent: 'helper', level: 'work' }, w3.ctx);
+  assert.strictEqual(w3.asked[0].stepUp, true, 'another link asks again');
+  // a declined work card records nothing; saving the link again keeps the mark
+  fresh(); setup({ agents: [H] });
+  await makeTool(DOCKER).tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work' }, ctxWith('Cancel').ctx);
+  assert.strictEqual(shares.getLink(LINK.id).workCheckedAt, undefined);
+  assert.strictEqual(shares.markWorkChecked(LINK.id), true);
+  const kept = shares.getLink(LINK.id).workCheckedAt;
+  shares.saveLink({ ...shares.getLink(LINK.id), state: 'paused' });
+  assert.strictEqual(shares.getLink(LINK.id).workCheckedAt, kept);
+  assert.strictEqual(shares.markWorkChecked('nope-nope-nope'), false);
 });
