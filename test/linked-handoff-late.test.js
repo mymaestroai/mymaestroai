@@ -92,3 +92,35 @@ test('item 2: a late failed delivery ends the dropped hand-off failed, in plain 
     assert.doesNotMatch(r.error, /budget_rate|_/);
   } finally { await over(r); }
 });
+
+test('review r2: two open linked hand-offs on different links with the SAME remote task id: the late answer completes only its own (destination.handOff first, else the link id)', async () => {
+  setup();
+  const mk = (id, linkId) => ({ id, caller: 'owner_lead', target: ALIAS, topic: 'T ' + id, brief: 'b', state: 'running', notes: [], turns: 1, createdAt: Date.now(), startedAt: Date.now(),
+    linked: { linkId, slug: 'pip', peer: 'peer-a' }, linkTask: TASK, linkId, linkCaller: 'agent:owner_lead' });
+  runner.items.set('ho-l1', mk('ho-l1', 'link-aaaaaa'));
+  runner.items.set('ho-l2', mk('ho-l2', 'link-bbbbbb'));
+  try {
+    await L.deliverLinkedLate({ destination: { agent: ALIAS, linked: true, caller: 'agent:owner_lead', handOff: 'ho-l1' }, result: { taskId: TASK, linkId: 'link-aaaaaa', state: 'completed', text: 'ANSWER-1', linkName: 'peer-a' } });
+    assert.equal(runner.items.get('ho-l1').state, 'done');
+    assert.equal(runner.items.get('ho-l1').result, 'ANSWER-1');
+    assert.equal(runner.items.get('ho-l2').state, 'running', 'the other link\'s hand-off is untouched');
+    L.linkedShown.clear();
+    await L.deliverLinkedLate({ destination: { agent: ALIAS, linked: true, caller: 'agent:owner_lead' }, result: { taskId: TASK, linkId: 'link-bbbbbb', state: 'completed', text: 'ANSWER-2', linkName: 'peer-a' } });
+    assert.equal(runner.items.get('ho-l2').state, 'done');
+    assert.equal(runner.items.get('ho-l2').result, 'ANSWER-2');
+    assert.equal(runner.items.get('ho-l1').result, 'ANSWER-1');
+  } finally { runner.items.delete('ho-l1'); runner.items.delete('ho-l2'); }
+});
+
+test('review r2: the in-memory task map is keyed by link id + task id: a same-numbered task on another link is not taken for it', async () => {
+  setup();
+  const r = await started();   // link-aaaaaa, task TASK: the map now holds it
+  const other = { id: 'ho-other', caller: 'owner_lead', target: ALIAS, topic: 'Other', brief: 'b', state: 'running', notes: [], turns: 1, createdAt: Date.now(), startedAt: Date.now(),
+    linked: { linkId: 'link-bbbbbb', slug: 'pip', peer: 'peer-a' }, linkTask: TASK, linkId: 'link-bbbbbb', linkCaller: r.linkCaller };
+  runner.items.set('ho-other', other);
+  try {
+    await L.deliverLinkedLate({ destination: { agent: ALIAS, linked: true, caller: r.linkCaller }, result: { taskId: TASK, linkId: 'link-bbbbbb', state: 'completed', text: 'FOR-OTHER', linkName: 'peer-a' } });
+    assert.equal(other.state, 'done'); assert.equal(other.result, 'FOR-OTHER');
+    assert.equal(r.state, 'running', 'the first link\'s hand-off is not completed by the other link\'s answer');
+  } finally { runner.items.delete('ho-other'); await over(r); }
+});

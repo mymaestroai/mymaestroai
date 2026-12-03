@@ -74,7 +74,7 @@ test('item 3 (2): a running linked record with no task id is failed at start() w
     h.start();
     const r = h.get('ho-nt');
     assert.equal(r.state, 'failed');
-    assert.equal(r.error, "Your Maestro restarted before peer-a confirmed this hand-off, so it can't be followed any more. Hand it off again.");
+    assert.equal(r.error, "Your Maestro restarted before peer-a confirmed this hand-off, so it can't be followed from here any more. peer-a may still be working on it; if an answer comes back it shows in " + h.get('ho-nt').target + "'s chat.");
     assert.ok(!(h.linkTimers && h.linkTimers.has('ho-nt')), 'no timer for the failed one');
     assert.equal(h.get('ho-ok').state, 'running');
     assert.ok(h.linkTimers.has('ho-ok'));
@@ -242,4 +242,29 @@ test('r1 (1): a cancel the other install could not get stays pending on the reco
     assert.equal(runner.get('ho-c3').linkCancel, undefined, 'expired');
     assert.equal(m.calls.length, n, 'no call after the expiry');
   } finally { runner.now = realNow; runner.items.clear(); L.setTest(null); }
+});
+
+test('review r2: cancel() of a linked running hand-off with a saved task/link/caller writes ONE state file holding the cancelled state AND linkCancel; none without a task id', () => {
+  const dir = tmp();
+  const a = new HandOffs({ dataDir: dir, log: () => {}, pollMs: 1000000, now: () => T0 + 1000, stopTurn: () => {} });
+  a.items.set('ho-c', rec('ho-c', { linkTask: TASK, linkId: 'link-aaaaaa', linkCaller: 'owner_lead' }));
+  a.items.set('ho-n', rec('ho-n'));
+  let first = null; const realSave = a._save.bind(a);
+  a._save = () => { const ok = realSave(); if (!first) first = JSON.parse(fs.readFileSync(path.join(dir, 'hand-offs.json'), 'utf8')); return ok; };
+  a.cancel({ caller: 'owner_lead', id: 'ho-c' });
+  const f1 = (Array.isArray(first.items) ? first.items : Object.values(first.items)).find((x) => x.id === 'ho-c');
+  assert.equal(f1.state, 'cancelled', 'the very first state file already has the cancel');
+  assert.ok(f1.linkCancel, 'and the pending remote cancel');
+  const b = runnerOn(dir);
+  assert.equal(b.get('ho-c').state, 'cancelled');
+  assert.deepEqual(Object.keys(b.get('ho-c').linkCancel).sort(), ['at', 'lastTry', 'tries']);
+  assert.equal(b.get('ho-c').linkCancel.tries, 0);
+  a.cancel({ caller: 'owner_lead', id: 'ho-n' });
+  assert.equal(runnerOn(dir).get('ho-n').linkCancel, undefined, 'no saved task id: nothing to cancel remotely');
+  // the tick retries it and an acknowledgment clears it
+  let retried = 0;
+  const c = new HandOffs({ dataDir: dir, log: () => {}, pollMs: 1000000, now: () => T0 + 60000, retryLinkCancel: (r) => { retried++; c.linkCancelDone(r.id); } });
+  c._retryLinkCancels();
+  assert.equal(retried, 1); assert.equal(c.get('ho-c').linkCancel, undefined);
+  assert.equal(runnerOn(dir).get('ho-c').linkCancel, undefined);
 });
