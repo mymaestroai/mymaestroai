@@ -95,6 +95,7 @@ function env(over = {}) {
       })();
     },
   };
+  Object.assign(deps, s.extraDeps || {});   // a test's own claudeChat / ledger stand-ins
   const ms = createModelServe({ linkId: LINK, shares, journal, dataDir, now: () => s.clock, bootId: 'boot1', deps, log: (m) => s.logs.push(m) });
   ms.setSession(session);
   const serve = createServe({ linkId: LINK, kind: 'install', shares, rules: {}, tasks: {}, journal, modelServe: ms, bootId: 'boot1' });
@@ -121,15 +122,15 @@ const allow = { caps: ['models1', 'agents1'], kind: 'install' };
 
 test('not shared, auto and an alias are not_found, with no row and no model call', async () => {
   const e = env();
-  for (const model of ['local/other-model', 'auto', 'qwen', 'Local/qwen-test', 'openai/gpt-x', 'linked/x/local/y']) {
+  for (const model of ['local/other-model', 'auto', 'qwen', 'Local/qwen-test', 'codex-cli/gpt-x', 'linked/x/local/y']) {
     const r = await e.ms.modelsChat(params({ model }), {});
     assert.deepStrictEqual(r, { error: 'not_found' }, model);
   }
   assert.strictEqual(e.rows().length, 0);
   assert.strictEqual(e.s.chatCalls.length, 0);
-  // a cloud id cannot be shared even if the stored share lists it
-  e.s.share.models = ['openai/gpt-x', MODEL];
-  assert.deepStrictEqual(await e.ms.modelsChat(params({ model: 'openai/gpt-x' }), {}), { error: 'not_found' });
+  // a ChatGPT-subscription id cannot be shared even if the stored share lists it
+  e.s.share.models = ['codex-cli/gpt-x', MODEL];
+  assert.deepStrictEqual(await e.ms.modelsChat(params({ model: 'codex-cli/gpt-x' }), {}), { error: 'not_found' });
   assert.strictEqual(e.rows().length, 0);
 });
 
@@ -652,8 +653,8 @@ test('case 99: a prompt asking for a shell command starts no process and runs no
 test('models.list: only shared, local-provider ids the install can list; ascending; 16 a page with an exclusive cursor', async () => {
   const e = env();
   const all = Array.from({ length: 20 }, (_, i) => 'local/m' + String(i).padStart(2, '0'));
-  e.s.share.models = [...all, 'ninfer/z', 'ollama/not-installed', 'openai/gpt-x', 'local/Bad Name'];
-  e.s.listed = [...all, 'ninfer/z', 'openai/gpt-x', 'local/unshared', 'anthropic/x'];
+  e.s.share.models = [...all, 'ninfer/z', 'ollama/not-installed', 'codex-cli/gpt-x', 'local/Bad Name'];
+  e.s.listed = [...all, 'ninfer/z', 'codex-cli/gpt-x', 'local/unshared', 'anthropic/x'];
   const p1 = await e.ms.modelsList({});
   assert.strictEqual(p1.result.models.length, 16);
   assert.deepStrictEqual(p1.result.models[0], { id: 'local/m00', contextWindow: 0, tools: true, vision: false, loaded: false, swapMs: 0 });

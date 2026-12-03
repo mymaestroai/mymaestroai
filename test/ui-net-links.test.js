@@ -1770,6 +1770,27 @@ test('models: an active link lists each shared model with its limits and a Stop 
   assert.ok(btnByText(t.host, 'Ask Maestro to share an agent'), 'the agent button stays');
 });
 
+test('models: the form says Models on this computer, notes the Claude plan or API key under a name, and shows a ChatGPT model disabled', async () => {
+  const locals = [
+    { id: 'claude-sdk/claude-opus-5-5', display: 'Opus 5.5', kind: 'subscription', available: true },
+    { id: 'openai/gpt-6.2', display: 'gpt-6.2', kind: 'api', available: true },
+    { id: 'local/m-1', display: 'm-1', kind: 'local', available: true },
+    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: false, why: "can't be shared yet" },
+  ];
+  const t = setup(modelRoutes({ localModels: locals }));
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  const form = all(t.host, '.nl-models-form')[0];
+  const text = form.textContent;
+  assert.ok(text.includes('Models on this computer'));
+  assert.ok(text.includes('Opus 5.5'));
+  assert.strictEqual(all(form, '.nl-model-cost').map((n) => n.textContent).join('|'), 'Uses your Claude plan|Billed to your API key');
+  assert.ok(text.includes("gpt-6 (can't be shared yet)"));
+  const boxes = all(form, 'input').filter((i) => i.getAttribute('type') === 'checkbox');
+  assert.strictEqual(boxes.length, 4);
+  assert.strictEqual(boxes.filter((b) => b.disabled).length, 1, 'only the ChatGPT model is disabled');
+});
+
 test('models: Stop sharing posts the removal and redraws the link', async () => {
   const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': { status: 200, body: { ok: true, text: 'Stopped sharing Big model.' } } }));
   await openLink(t);
@@ -1848,7 +1869,7 @@ test('models: nothing left to share says so', async () => {
   const t = setup(modelRoutes({ localModels: [{ id: 'm-big', display: 'Big model' }] }));
   await openLink(t);
   await press(t.host, 'Share a model');
-  assert.ok(t.host.textContent.includes('No local models on this computer to share.'));
+  assert.ok(t.host.textContent.includes('No models on this computer to share.'));
   assert.ok(!btnByText(t.host, 'Review'));
 });
 
