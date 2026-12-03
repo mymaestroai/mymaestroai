@@ -43,7 +43,7 @@ function deps(over = {}) {
 const ADMIN = { key: 'owner', isAdmin: true };
 const SAM = { key: 'sam', isAdmin: false };
 const member = (over = {}) => deps({ isAdmin: false, canAccessAgent: (n) => n !== 'vault', ...over });
-const ho = (id, o = {}) => ({ id, caller: 'lead', target: 'helper', topic: `topic ${id}`, folder: `/f/${id}`, state: 'running', createdAt: NOW - HOUR, startedAt: NOW - HOUR, endedAt: null, ...o });
+const ho = (id, o = {}) => ({ id, caller: 'lead', target: 'helper', topic: `topic ${id}`, folder: `/f/${id}`, state: 'running', createdAt: NOW - HOUR, startedAt: NOW - HOUR, progressAt: NOW - MIN, endedAt: null, ...o });   // progressAt: a running hand-off with a sign of life in the last 15 minutes (tasks-view liveness)
 const jb = (id, o = {}) => ({ id, name: `job ${id}`, owner: 'helper', status: 'running', startedAt: iso(NOW - 10 * MIN), endedAt: null, handOff: null, exitCode: null, note: null, ...o });
 const proj = (id, o = {}) => ({ id, title: `Project ${id}`, summary: `What ${id} is.`, person: { key: 'sam', words: 'please do it', at: NOW - 2 * HOUR, ref: null }, lead: 'lead', createdAt: NOW - 2 * HOUR, updatedAt: NOW - HOUR, state: null, decision: null, result: null, eta: null, ...o });
 const build = (viewer, d) => tv.buildProjects({ viewer, deps: d });
@@ -62,7 +62,7 @@ test('v3 shape: projects and housekeeping; work with a project goes to it, the r
     turnProject: (a) => (a === 'studio' ? PJ : null),
     activity: () => new Map([['studio', { text: 'consulted by lead', at: NOW - 3 * MIN }]]),
   }));
-  assert.deepEqual(Object.keys(r), ['ok', 'v', 'now', 'dayStart', 'projects', 'housekeeping']);
+  assert.deepEqual(Object.keys(r), ['ok', 'v', 'now', 'dayStart', 'projects', 'scheduled', 'housekeeping']);   // 'scheduled': the Scheduled group (tasks-live change)
   assert.equal(r.v, 3);
   const p = P(r, PJ);
   assert.deepEqual(Object.keys(p), ['id', 'title', 'what', 'lead', 'helping', 'state', 'line', 'lineAt', 'eta', 'waitingSince', 'startedAt', 'endedAt', 'person', 'who', 'link', 'work', 'stop']);   // 'stop': added by the Tasks follow-ups (a project with open work)
@@ -71,7 +71,9 @@ test('v3 shape: projects and housekeeping; work with a project goes to it, the r
   assert.deepEqual(p.lead, { name: 'lead', display: 'Lead', icon: 'L' });
   assert.deepEqual(p.work.map((w) => w.kind).sort(), ['Background job', 'Research', 'Review', 'Task']);
   for (const w of p.work) assert.deepEqual(Object.keys(w).filter((k) => k !== 'stoppable'), ['id', 'kind', 'agent', 'state', 'title', 'line', 'lineAt', 'endedAt', 'dueAt', 'resumed']);
-  assert.deepEqual(r.housekeeping.map((w) => w.id), ['j-hk']);
+  // tasks-live change: a running job with no project is a row of its own for an admin (a one-item "solo-" project), not housekeeping
+  assert.deepEqual(r.housekeeping.map((w) => w.id), []);
+  assert.deepEqual(r.projects.filter((x) => x.id.startsWith('solo-')).map((x) => x.id), ['solo-j-hk']);
   assert.equal(p.helping, 2, 'helper and studio, not the lead');
   assert.deepEqual(p.who, ['Lead', 'Helper', 'Studio']);
   assert.deepEqual(p.person, { name: 'Sam', words: 'please do it', at: NOW - 2 * HOUR, own: false });
@@ -88,12 +90,14 @@ test('derived projects: a hand-off with originPerson starts one; its children, j
     jobs: () => [jb('j-1', { handOff: 'ho-00000012' })],
     workers: () => [{ id: 'w-1', parent: 'helper', label: 'reader', createdAt: iso(NOW - MIN), handOff: 'ho-00000010' }],
   }));
-  assert.deepEqual(r.projects.map((p) => p.id), ['dp-ho-00000010']);
-  const p = r.projects[0];
+  // tasks-live change: the running hand-off with no person and no project is a standalone row, not housekeeping
+  assert.deepEqual(r.projects.map((p) => p.id).sort(), ['dp-ho-00000010', 'solo-ho-00000013']);
+  const p = P(r, 'dp-ho-00000010');
   assert.equal(p.title, 'Next USB stick image');
   assert.equal(p.what, 'The next stick, rebuilt.');
   assert.deepEqual(p.work.map((w) => w.id).sort(), ['ho-00000010', 'ho-00000011', 'ho-00000012', 'j-1', 'w-1']);
-  assert.deepEqual(r.housekeeping.map((w) => w.id), ['ho-00000013']);
+  assert.deepEqual(r.housekeeping.map((w) => w.id), []);
+  assert.equal(P(r, 'solo-ho-00000013').title, 'Nightly tidy');
 });
 
 // ---- one item per resumed hand-off (rule 2) ----------------------------------------------------------------------------
@@ -235,7 +239,7 @@ test('the lead\'s state wins: waiting_you with its decision over working parts; 
 // ---- ETA (rule 5) ----------------------------------------------------------------------------------------------------
 test('ETA: the latest of the open parts\' ETAs or the lead\'s own; late only 5 minutes after it', () => {
   const status = { '/f/ho-00000090': 'ETA: 15:30\n- doing a', '/f/ho-00000091': 'ETA: 16:10\n- doing b' };
-  const d = (over) => deps({ handOffs: () => [ho('ho-00000090', { project: PJ }), ho('ho-00000091', { project: PJ })], readStatus: (f) => (status[f] ? { text: status[f], mtimeMs: NOW - 10 * MIN } : null), ...over });
+  const d = (over) => deps({ handOffs: () => [ho('ho-00000090', { project: PJ }), ho('ho-00000091', { project: PJ })], readStatus: (f) => (status[f] ? { text: status[f], mtimeMs: NOW - 10 * MIN } : null), activity: () => new Map([['helper', { text: 'working', at: NOW }]]), ...over });   // the helper's turn is running, so both hand-offs are live at any time
   let p = P(build(ADMIN, d({ projects: () => [proj(PJ)] })), PJ);
   assert.deepEqual(p.eta, { at: Date.parse('2026-11-29T16:10:00Z'), late: false });
   p = P(build(ADMIN, d({ projects: () => [proj(PJ, { eta: Date.parse('2026-11-29T17:00:00Z') })] })), PJ);
@@ -248,9 +252,14 @@ test('ETA: the latest of the open parts\' ETAs or the lead\'s own; late only 5 m
 
 // ---- housekeeping and members (rules 6, 7) ------------------------------------------------------------------------------
 test('housekeeping is for admins only; a member gets []', () => {
-  const d = (o) => ({ jobs: () => [jb('j-hk', { owner: 'helper' })], ...o });
-  assert.deepEqual(build(ADMIN, deps(d())).housekeeping.map((w) => w.id), ['j-hk']);
-  assert.deepEqual(build(SAM, member(d())).housekeeping, []);
+  // an ended job with no project is housekeeping; a running one is a row of its own (admins only: tasks-live change)
+  const d = (o) => ({ jobs: () => [jb('j-hk', { owner: 'helper', status: 'finished', endedAt: iso(NOW - HOUR) }), jb('j-run', { owner: 'helper' })], ...o });
+  const a = build(ADMIN, deps(d()));
+  assert.deepEqual(a.housekeeping.map((w) => w.id), ['j-hk']);
+  assert.deepEqual(a.projects.map((p) => p.id), ['solo-j-run']);
+  const m = build(SAM, member(d()));
+  assert.deepEqual(m.housekeeping, []);
+  assert.deepEqual(m.projects, []);
 });
 
 test('members: only their own projects; agents they may not access are "Another agent"; neutral titles, no job lines, "Researching"', () => {
@@ -276,8 +285,9 @@ test('members: only their own projects; agents they may not access are "Another 
   assert.equal(W(p, 'dr-a').title, 'A research run');
   assert.equal(W(p, 'dr-a').line, 'Researching.');
   assert.equal(W(p, 'w-a').title, 'A temporary worker');
-  assert.equal(W(p, 's-a').title, 'A scheduled task');
-  assert.equal(W(p, 's-a').dueAt, NOW + HOUR);
+  // tasks-live change: a task waiting for a later time is in the Scheduled list (not a part of the project), with a neutral name for a member
+  assert.equal(W(p, 's-a'), undefined);
+  assert.deepEqual(r.scheduled.map((x) => [x.id, x.title, x.dueAt, x.project]), [['s-a', 'A scheduled task', NOW + HOUR, `Project ${PJ}`]]);
   assert.deepEqual(P(r, 'pj-0000cccc').lead, { name: null, display: 'Another agent', icon: null });
   assert.ok(!JSON.stringify(r).includes('Vault') && !JSON.stringify(r).includes('secret') && !JSON.stringify(r).includes('private'));
 });
@@ -417,7 +427,7 @@ test('the person typing to the lead clears the lead\'s own "waiting_you" for tha
 // ---- round 1 fixes (share/common/leads/beacon/tasks-view-2/r1-fixes.md) ----------------------------------------------------
 const P1 = { key: 'person-one', name: 'Person One', text: 'first ask', at: NOW - 6 * HOUR };
 const P2 = { key: 'person-two', name: 'Person Two', text: 'second ask', at: NOW - 6 * HOUR };
-const allItems = (r) => [...r.projects.flatMap((p) => p.work), ...r.housekeeping];
+const allItems = (r) => [...r.projects.flatMap((p) => (p.id.startsWith('solo-') ? [{ id: p.id.slice(5), state: p.state, resumed: 0 }] : p.work)), ...r.housekeeping];   // a standalone row (solo-) stands for its one item
 
 test('r1 fix 1: a "Resume" topic or continues joins only the same person and project; continues joins the head of its chain', () => {
   const r = build(ADMIN, deps({
@@ -502,28 +512,35 @@ test('r1 fix 4: the project tool sets done with a result given without a state (
   assert.equal(st.calls[2][1].state, 'failed');
 });
 
-test('r1 fix 5: a project\'s scheduled task counts whatever its due time; ended parts plus a pending schedule is queued, never done', () => {
+test('r1 fix 5 (tasks-live): a task waiting for a later time never makes a project queued or working; it is in the Scheduled list; one due now still counts in its project', () => {
   const tomorrow9 = Date.parse('2026-11-30T09:00:00Z');
-  const tuesday9 = Date.parse('2026-12-01T09:00:00Z');   // more than 24 hours ahead
+  const tuesday9 = Date.parse('2026-12-01T09:00:00Z');
   const r = build(ADMIN, deps({
     projects: () => [proj(PJ), proj(PJ2)],
     handOffs: () => [ho('ho-000004a0', { project: PJ, state: 'done', result: 'First pass done.', endedAt: NOW - HOUR })],
     scheduled: () => [
-      { id: 'st-0000a001', agent: 'lead', label: 'Check again', status: 'active', nextRunAt: iso(tomorrow9), project: PJ },
-      { id: 'st-0000a002', agent: 'lead', label: 'Weekly look', status: 'active', nextRunAt: iso(tuesday9), project: PJ2 },
-      { id: 'st-0000a003', agent: 'lead', label: 'Far housekeeping', status: 'active', nextRunAt: iso(tuesday9) },
+      { id: 'st-0000a001', agent: 'lead', label: 'Check again', status: 'active', nextRunAt: iso(tomorrow9), project: PJ, type: 'once' },
+      { id: 'st-0000a002', agent: 'lead', label: 'Weekly look', status: 'active', nextRunAt: iso(tuesday9), project: PJ2, type: 'cron' },
+      { id: 'st-0000a003', agent: 'lead', label: 'Far housekeeping', status: 'active', nextRunAt: iso(tuesday9), type: 'cron' },
     ],
   }));
   const a = P(r, PJ);
-  assert.equal(a.state, 'queued');
-  assert.deepEqual(a.line, { label: 'Not started:', text: 'Waits for its scheduled time tomorrow 9:00 AM' });
-  assert.equal(a.endedAt, null);
-  const b = P(r, PJ2);
-  assert.ok(b, 'a schedule more than 24 hours ahead still shows in its project');
-  assert.equal(b.state, 'queued');
-  assert.equal(W(b, 'st-0000a002').dueAt, tuesday9);
-  assert.deepEqual(b.line, { label: 'Not started:', text: 'Waits for its scheduled time Tue 9:00 AM' });
-  assert.deepEqual(r.housekeeping.map((w) => w.id), [], 'housekeeping keeps the 24-hour window');
+  assert.equal(a.state, 'done', 'its parts decide: the later task does not make it queued');
+  assert.equal(a.work.length, 1);
+  assert.equal(P(r, PJ2), undefined, 'a project whose only open item waits for a later time is in no working or queued group');
+  assert.deepEqual(r.scheduled.map((x) => [x.id, x.title, x.project, x.agent.name, x.dueAt, x.when, x.repeats]), [
+    ['st-0000a001', 'Check again', `Project ${PJ}`, 'lead', tomorrow9, 'tomorrow 9:00 AM', false],
+    ['st-0000a002', 'Weekly look', `Project ${PJ2}`, 'lead', tuesday9, 'Tue 9:00 AM', true],
+    ['st-0000a003', 'Far housekeeping', null, 'lead', tuesday9, 'Tue 9:00 AM', true],
+  ]);
+  assert.deepEqual(r.housekeeping.map((w) => w.id), []);
+  // one due now (or overdue) is not "later": it still waits in its project as before
+  const o = build(ADMIN, deps({
+    projects: () => [proj(PJ2)],
+    scheduled: () => [{ id: 'st-0000a004', agent: 'lead', label: 'Overdue', status: 'active', nextRunAt: iso(NOW - MIN), project: PJ2 }],
+  }));
+  assert.equal(P(o, PJ2).state, 'queued');
+  assert.equal(o.scheduled.length, 0);
   assert.equal(tv.dueWords(Date.parse('2026-11-29T18:30:00Z'), 'UTC', NOW), 'today 6:30 PM');
 });
 
@@ -540,9 +557,12 @@ test('r1 fix 7: work whose call said project "none" is housekeeping; it never de
     scheduled: () => [{ id: 'st-0000b001', agent: 'helper', label: 'later', status: 'active', nextRunAt: iso(NOW + HOUR), handOff: 'ho-000005a0', noProject: true }],
     research: () => [{ id: 'dr-none', agent: 'lead', question: 'q', state: 'running', startedAt: NOW - MIN, noProject: true }],
   }));
-  assert.deepEqual(r.projects.map((p) => p.id), [PJ], 'no derived project for ho-000005a2');
+  // tasks-live change: running work outside any project is a standalone row of its own (solo-<id>), a later scheduled task is in the Scheduled list
+  assert.deepEqual(r.projects.map((p) => p.id).filter((id) => !id.startsWith('solo-')), [PJ], 'no derived project for ho-000005a2');
+  assert.deepEqual(r.projects.map((p) => p.id).filter((id) => id.startsWith('solo-')).sort(), ['solo-dr-none', 'solo-ho-000005a1', 'solo-ho-000005a2', 'solo-j-none', 'solo-w-none']);
   assert.deepEqual(P(r, PJ).work.map((w) => w.id).sort(), ['ho-000005a0', 'j-in']);
-  assert.deepEqual(r.housekeeping.map((w) => w.id).sort(), ['dr-none', 'ho-000005a1', 'ho-000005a2', 'j-none', 'st-0000b001', 'w-none']);
+  assert.deepEqual(r.scheduled.map((w) => w.id), ['st-0000b001']);
+  assert.deepEqual(r.housekeeping.map((w) => w.id), []);
   // the real sources carry the mark from the records (withProject)
   assert.deepEqual(tv.withProject({ id: 'j' }, { noProject: true }), { id: 'j', noProject: true });
 });
