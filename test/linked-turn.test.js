@@ -13,6 +13,7 @@ const ISO = makeIsolatedInstall('linked-turn-iso-');
 const AGENTS = [
   { name: 'owner_lead', model: 'claude-sdk/default', category: 'primary', box: 'bx-lead' },
   { name: 'iso_agent', model: 'claude-sdk/default', category: 'specialist', box: 'bx-iso', isolated: true },
+  { name: 'sam_agent', model: 'claude-sdk/default', category: 'specialist', box: 'bx-sam', owner: 'sam' },
   { name: 'plain_agent', model: 'claude-sdk/default', category: 'specialist', box: 'bx-plain' },
   // what part B's splice into getAgentsSync gives the hub for the linked alias (the fake linked-agents module answers for the rest)
   { name: 'ln_0123456789', display: 'Pip', model: 'peer/peer-a', category: 'linked', box: 'bx-ln' },
@@ -30,13 +31,13 @@ function record(over = {}) {
   return { name: ALIAS, display: 'Pip', blurb: 'helps', icon: '🔗', category: 'linked', type: 'normal', model: 'peer/peer-a', modelStatus: 'ok', owner: null, sharedWith: [], virtual: 'linked', readOnly: true,
     linked: { id: 'linked:link-aaaaaa/pip', linkId: 'link-aaaaaa', slug: 'pip', peer: 'peer-a', state: 'idle', ...(over.linked || {}) }, ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== 'linked')) };
 }
-function fakeLa(rec = record(), may = []) {
+function fakeLa(rec = record(), may = [], shared = []) {
   const ctxs = new Map(); const cbs = [];
   return {
     rec, ctxs, cbs,
     list: () => (rec ? [rec] : []), get: (n) => (rec && n === rec.name ? rec : null), isLinked: (n) => !!rec && n === rec.name,
     contextFor: (n, c) => ctxs.get(`${n}\n${c}`) || null, setContext: (n, c, id) => ctxs.set(`${n}\n${c}`, id),
-    mayAsk: (n) => may.includes(n), onChange: (fn) => { cbs.push(fn); return () => cbs.splice(cbs.indexOf(fn), 1); },
+    mayAsk: (n) => may.includes(n), sharedWith: () => shared.slice(), onChange: (fn) => { cbs.push(fn); return () => cbs.splice(cbs.indexOf(fn), 1); },
   };
 }
 function fakeMessenger(over = {}) {
@@ -67,8 +68,8 @@ const convFile = () => path.join(ISO.data, 'conversations', `${ALIAS}.jsonl`);
 const convLines = () => (fs.existsSync(convFile()) ? fs.readFileSync(convFile(), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const PERSON_U1 = 'person:' + require('node:crypto').createHash('sha256').update('link-aaaaaa/u1').digest('hex').slice(0, 24);
 const person = { person: true, userId: 'u1', accounts: true };
-function setup({ rec, may, over } = {}) {
-  const la = fakeLa(rec === undefined ? record() : rec, may); const m = fakeMessenger(over);
+function setup({ rec, may, over, shared } = {}) {
+  const la = fakeLa(rec === undefined ? record() : rec, may, shared); const m = fakeMessenger(over);
   L.setTest({ la, messenger: m });
   L.linkedShown.clear();
   try { fs.unlinkSync(convFile()); } catch { /* none */ }
@@ -207,7 +208,7 @@ test('Stop maps to CancelTask', async () => {
 test('a message sent while it runs becomes an interjection', async () => {
   const { m } = setup();
   const res = fakeRes(); const p = chat(res); await tick();
-  const out = sdk.handleInterjection({ agent: ALIAS, message: 'and also this' }, person);
+  const out = await sdk.handleInterjection({ agent: ALIAS, message: 'and also this' }, person);
   assert.equal(out.success, true);
   await tick();
   assert.deepEqual(m.follow, [['link-aaaaaa', TASK, PERSON_U1, 'and also this']]);
@@ -345,4 +346,112 @@ test('status entry: roster busy with no turn here reads "busy on <peer>"; idle h
     assert.equal(mine.busy, true);
     assert.equal(mine.activity, undefined, 'a turn started here: the status provider keeps the words of that turn');
   } finally { L.linkedTurns.delete(ALIAS); }
+});
+
+const personLabel = (u) => 'person:' + require('node:crypto').createHash('sha256').update('link-aaaaaa/' + u).digest('hex').slice(0, 24);
+
+test('review r1 #1: only the sender whose turn it is may interject; another sender is refused, nothing forwarded', async () => {
+  const { m } = setup();
+  const res = fakeRes(); const p = chat(res); await tick();   // u1's turn
+  const other = await sdk.handleInterjection({ agent: ALIAS, message: 'from sam' }, { person: true, userId: 'sam', accounts: true });
+  assert.equal(other.success, false);
+  assert.equal(other.error, "Pip is answering someone else right now; send your message when it's done.");
+  const agentMsg = await sdk.handleInterjection({ agent: ALIAS, message: 'from an agent' }, { source: 'agent', from: 'owner_lead' });
+  assert.equal(agentMsg.success, false);
+  assert.deepEqual(m.follow, []);
+  assert.ok(!convLines().some((l) => l.content === 'from sam'));
+  const mine = await sdk.handleInterjection({ agent: ALIAS, message: 'mine' }, person);
+  assert.equal(mine.success, true);
+  assert.deepEqual(m.follow, [['link-aaaaaa', TASK, personLabel('u1'), 'mine']]);
+  m.emit('remote-update', state('completed')); await p;
+});
+
+test('review r1 #1: a person typing into a linked turn that is a consultation gets the consultation words (guard runs first)', async () => {
+  const { m } = setup();
+  const res = fakeRes(); const p = chat(res, { consulted_by: 'owner_lead' }, { service: true }); await tick();
+  const out = await sdk.handleInterjection({ agent: ALIAS, message: 'hello' }, person);
+  assert.equal(out.success, false);
+  assert.equal(out.consultation, true);
+  assert.deepEqual(m.follow, []);
+  const ok = await sdk.handleInterjection({ agent: ALIAS, message: 'more' }, { source: 'agent', from: 'owner_lead' });
+  assert.equal(ok.success, true, 'the consulting agent itself may add to its own question');
+  m.emit('remote-update', state('completed')); await p;
+});
+
+test('review r1 #4: an interjection is reported only when the peer accepted it', async () => {
+  const { m } = setup();
+  const res = fakeRes(); const p = chat(res); await tick();
+  m.followUpRemote = async () => ({ accepted: false });
+  const late = await sdk.handleInterjection({ agent: ALIAS, message: 'too late' }, person);
+  assert.equal(late.success, false);
+  assert.equal(late.error, 'Pip finished before your message arrived; send it as a new message.');
+  m.followUpRemote = async () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); };
+  const down = await sdk.handleInterjection({ agent: ALIAS, message: 'down' }, person);
+  assert.equal(down.success, false);
+  assert.match(down.error, /link to peer-a/);
+  assert.ok(!convLines().some((l) => l.content === 'too late' || l.content === 'down'), 'no conversation line for an unaccepted message');
+  m.emit('remote-update', state('completed')); await p;
+});
+
+test('review r1 #2: a consult on behalf of a member who is not in sharedWith is refused; shared, admin-side and unknown stay as before', async () => {
+  const T = sdk.__turn;
+  const set = (agent, t) => T.turnRegistry.set(agent, { turnId: agent + '-t', origin: { kind: 'user' }, abortController: new AbortController(), ...t });
+  try {
+    setup({ shared: [] });
+    set('plain_agent', { personKey: 'sam' });
+    const c = sdk.__consult;
+    assert.match(await L.linkedCallerRefusal('plain_agent', record()), /^Pip on peer-a isn't shared with the person who asked\.$/);
+    assert.equal(await c.consultAllowed('plain_agent', ALIAS), false);
+    assert.match(await c.consultViaHub(ALIAS, 'q', null, null, 'plain_agent', {}), /^\[NO ACCESS\] Pip on peer-a isn't shared with the person who asked\./);
+    setup({ shared: ['sam'] });
+    assert.equal(await L.linkedCallerRefusal('plain_agent', record()), '', 'shared with that member');
+    setup({ shared: [] });
+    set('plain_agent', { personKey: 'owner' });
+    assert.equal(await L.linkedCallerRefusal('plain_agent', record()), '', 'the owner of an accountless install');
+    set('plain_agent', { personKey: null });
+    assert.equal(await L.linkedCallerRefusal('plain_agent', record()), '', "a hub-started turn keeps today's rule");
+    // nested: plain_agent was consulted by owner_lead, whose turn a member typed
+    const ac = new AbortController();
+    set('owner_lead', { personKey: 'sam', turnId: 'lead-t' });
+    set('plain_agent', { personKey: null, origin: { kind: 'consultation', from: 'owner_lead' }, abortController: ac });
+    T.turnLinks.set(ac, { agent: 'plain_agent', parentAgent: 'owner_lead', parentTurnId: 'lead-t', turnId: 'plain_agent-t' });
+    assert.match(await L.linkedCallerRefusal('plain_agent', record()), /isn't shared with the person who asked/);
+    // a chain that cannot be followed: allowed for an admin-side coordinator, refused for one that is not
+    set('plain_agent', { personKey: null, origin: { kind: 'consultation', from: 'owner_lead' }, abortController: new AbortController() });
+    assert.equal(await L.linkedCallerRefusal('plain_agent', record()), '', 'admin-side coordinator, chain lost');
+    setup({ shared: [], may: ['sam_agent'] });
+    set('sam_agent', { personKey: null, origin: { kind: 'consultation', from: 'owner_lead' }, abortController: new AbortController() });
+    assert.match(await L.linkedCallerRefusal('sam_agent', record()), /isn't shared with the person who asked/);
+  } finally { for (const a of ['plain_agent', 'owner_lead', 'sam_agent']) T.turnRegistry.delete(a); }
+});
+
+test('review r1 #5: a completed task whose answer cannot be fetched is not marked shown and saves no partial text; the late answer lands', async () => {
+  const { m } = setup({ over: { getError: 'unavailable' } });
+  const res = fakeRes(); const p = chat(res); await tick();
+  m.emit('remote-update', delta('Half of it'));
+  m.emit('remote-update', state('completed'));
+  await p;
+  assert.equal(L.linkedShown.has(TASK), false);
+  const asst = convLines().filter((l) => l.role === 'assistant');
+  assert.equal(asst.length, 1);
+  assert.equal(asst[0].content, "The full answer from Pip couldn't be fetched yet; it will appear here when it can be.");
+  assert.ok(!asst[0].content.includes('Half of it'));
+  assert.ok(res.events().some((e) => e.type === 'turn_outcome' && e.status === 'incomplete'));
+  await linkTools.deliver({ destination: { agent: ALIAS, linked: true, caller: personLabel('u1') }, result: { taskId: TASK, state: 'completed', text: 'The real answer.', linkName: 'peer-a', slug: 'pip' } });
+  assert.ok(convLines().some((l) => l.role === 'assistant' && l.linkAnswer === TASK && /The real answer\./.test(l.content)));
+});
+
+test('review r1 #5: a late result that arrives while its own turn still runs is stashed and written when the turn ends without an answer', async () => {
+  const { m } = setup({ over: { getError: 'unavailable' } });
+  const res = fakeRes(); const p = chat(res); await tick();
+  const result = { taskId: TASK, state: 'completed', text: 'Stashed answer.', linkName: 'peer-a', slug: 'pip' };
+  await linkTools.deliver({ destination: { agent: ALIAS, linked: true, caller: personLabel('u1') }, result });   // the turn still runs: nothing written yet
+  assert.ok(!convLines().some((l) => l.linkAnswer === TASK));
+  m.emit('remote-update', state('completed'));
+  await p;
+  const got = convLines().filter((l) => l.role === 'assistant' && l.linkAnswer === TASK);
+  assert.equal(got.length, 1, 'written once');
+  assert.match(got[0].content, /Stashed answer\./);
+  await linkTools.deliver({ destination: { agent: ALIAS, linked: true, caller: personLabel('u1') }, result });
+  assert.equal(convLines().filter((l) => l.linkAnswer === TASK).length, 1, 'idempotent on the task id');
 });

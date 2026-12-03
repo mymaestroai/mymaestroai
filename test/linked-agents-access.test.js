@@ -135,3 +135,13 @@ test('server.js: may-ask-linked needs the step-up only to allow; people route is
   assert.match(server.slice(j - 300, j + 700), /liveAdminSession\(req\)/);
   assert.ok(blk.indexOf('accountStepUp') < blk.indexOf('setMayAsk'));
 });
+
+test('server.js: a failed permission write answers 500 "nothing changed" on both routes', () => {
+  const words = "Could not save the change; nothing changed.";
+  for (const call of ['la.setSharedWith(alias, ids)', 'la.setMayAsk(name, b.allow)']) {
+    const i = server.indexOf(call);
+    assert.ok(i > 0, call);
+    const blk = server.slice(i - 20, i + 400);
+    assert.ok(blk.includes("e.code === 'save_failed'") && blk.includes('jsonResponse(res, 500') && blk.includes(words), call);
+  }
+});

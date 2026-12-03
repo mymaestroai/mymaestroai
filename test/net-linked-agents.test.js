@@ -434,3 +434,20 @@ test('the data file is read lazily (not at creation) and never while the net is 
     assert.equal(reads, 1, 'read on first use');
   } finally { fs.readFileSync = realRead; }
 });
+
+test('a permission change that cannot be written throws save_failed and leaves memory unchanged', () => {
+  const { la, dataFile } = setup();
+  la.setSharedWith(ALIAS_SAM, ['u1']);
+  la.setMayAsk('owner_lead', true);
+  fs.rmSync(dataFile, { force: true });
+  fs.mkdirSync(dataFile, { recursive: true });   // a directory where the file goes: the rename fails
+  assert.throws(() => la.setSharedWith(ALIAS_SAM, ['u1', 'u2']), { code: 'save_failed' });
+  assert.deepEqual(la.sharedWith(ALIAS_SAM), ['u1'], 'memory kept the old list');
+  assert.throws(() => la.setMayAsk('owner_lead', false), { code: 'save_failed' });
+  assert.equal(la.mayAsk('owner_lead'), true);
+  assert.throws(() => la.setMayAsk('other', true), { code: 'save_failed' });
+  assert.equal(la.mayAsk('other'), false);
+  assert.throws(() => la.clearContexts(ALIAS_SAM), { code: 'save_failed' });
+  assert.doesNotThrow(() => la.setContext(ALIAS_SAM, 'person:x', 'ctx1'), 'a context write stays best effort');
+  assert.equal(la.contextFor(ALIAS_SAM, 'person:x'), 'ctx1');
+});

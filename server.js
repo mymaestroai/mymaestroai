@@ -2186,7 +2186,7 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/chat/interject' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       if (req.hubToken) require('./lib/sdk-chat').__settingsTool.noteTokenInterjection(body && body.agent);   // a program's token is text from outside: the running turn can no longer change settings at once
-      const result = handleInterjection(body, { person: !req.hubToken && !req.hubService, userId: (req.hubUser && req.hubUser.id) || null, admin: access.isAdmin(req.hubUser), service: !!req.hubService, accounts: hubAuth.hasUsers() });   // who is asking: a member's refusal is redacted like the rest
+      const result = await handleInterjection(body, { person: !req.hubToken && !req.hubService, userId: (req.hubUser && req.hubUser.id) || null, admin: access.isAdmin(req.hubUser), service: !!req.hubService, accounts: hubAuth.hasUsers() });   // who is asking: a member's refusal is redacted like the rest
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
@@ -3708,7 +3708,7 @@ async function handleHttpRequest(req, res) {
         if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
         if (!Array.isArray(b.sharedWith) || b.sharedWith.length > 500 || b.sharedWith.some((x) => typeof x !== 'string' || !x || x.length > 100)) return jsonResponse(res, 400, { error: 'sharedWith must be a list of account ids.' });
         const ids = [...new Set(b.sharedWith)].filter((id) => { try { const u = hubAuth.getUser(id); return !!u && !hubAuth.isLinkUser(u); } catch { return false; } });
-        la.setSharedWith(alias, ids);
+        try { la.setSharedWith(alias, ids); } catch (e) { if (e && e.code === 'save_failed') return jsonResponse(res, 500, { error: 'Could not save the change; nothing changed.' }); throw e; }
         return jsonResponse(res, 200, { sharedWith: la.sharedWith(alias) });
       }
       if (pathname === '/api/net/linked-agents/may-ask' && req.method === 'GET') {
@@ -3730,7 +3730,7 @@ async function handleHttpRequest(req, res) {
           const bad = accountStepUp(req.hubUser, b, req.socket && req.socket.remoteAddress);
           if (bad) return jsonResponse(res, 403, { stepUp: true, error: bad });
         }
-        la.setMayAsk(name, b.allow);   // its own file (lib/net/linked-agents), not a hub setting
+        try { la.setMayAsk(name, b.allow); } catch (e) { if (e && e.code === 'save_failed') return jsonResponse(res, 500, { error: 'Could not save the change; nothing changed.' }); throw e; }   // its own file (lib/net/linked-agents), not a hub setting
         const next = la.mayAskList();
         return jsonResponse(res, 200, { ok: true, allow: b.allow, mayAskLinked: next });
       }
