@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const lengthStop = require('../lib/length-stop');
 const errorHelp = require('../lib/error-help');
 const { describeLengthStop } = lengthStop;
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
 
 test('allowance case: thinking tokens, the output limit and the prompt size', () => {
   const m = describeLengthStop({ model: 'local/qwen3.8-27b', maxTokens: 32000, usage: { prompt_tokens: 41200, completion_tokens: 31840 } });
@@ -47,7 +48,7 @@ test('error-help explains both the old and the new sentence', () => {
 // ── the loop: drive streamViaGateway with a fake gateway ──
 const source = fs.readFileSync(path.join(__dirname, '../lib/sdk-chat.js'), 'utf8');
 function harness(model, respond, agentName = 'coord') {
-  const events = [], requests = [], efforts = [], warns = [];
+  const events = [], requests = [], efforts = [], warns = [], optsSeen = [];
   const ctx = {
     console: { log() {}, error() {}, warn: (...a) => warns.push(a.join(' ')) }, Buffer, Date, AbortController, Map, Set, global: { __lazyToolsEnabled: false },
     process: { cwd: () => '/tmp/harness', env: {} },
@@ -61,7 +62,7 @@ function harness(model, respond, agentName = 'coord') {
     INCREMENTAL_SAVE_INTERVAL_MS: 3000, HEARTBEAT_INTERVAL_MS: 15000,
     makeProgressTicker: () => 1, sendSSEHeartbeat() {},
     contextBudget: { ...require('../lib/context-budget'), windowForAgent: async () => ({ window: 160000, source: 'local-models' }) },   // no registry read: the engine window is stubbed
-     effectiveOutputTokens: require('../lib/output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 }, compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },
+     turnBudget: require('../lib/turn-budget'), effectiveOutputTokens: require('../lib/output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 }, compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },
     trimConversation: x => x, annotateForContext: x => x, capOutputTokens: () => 500,
     gate: { check: async () => ({ allowed: true }) }, ledger: { record() {} }, ledgerCallerOf: () => ({}),
     sendSSE: (res, event) => events.push(event), makeChunk: (content, m, gateway) => ({ content, model: m, gateway }),
@@ -77,7 +78,7 @@ function harness(model, respond, agentName = 'coord') {
     modelHealth: { record() {} }, tierLib: require('../lib/tier'),
     callUsageFallback: require('../lib/call-usage').callUsageFallback,
     chatCompletionStream: async (messages, opts) => {
-      requests.push(structuredClone(messages)); efforts.push(opts.effort);
+      requests.push(structuredClone(messages)); efforts.push(opts.effort); optsSeen.push({ model: opts.model, noThinking: !!opts.noThinking, effort: opts.effort });
       return respond(requests.length, messages);
     },
     parseSSEStream: async function* (response, state) {
@@ -101,7 +102,7 @@ function harness(model, respond, agentName = 'coord') {
   vm.runInContext(source.slice(hStart, hEnd), ctx);
   vm.runInContext(source.slice(start, end), ctx);
   const run = () => ctx.streamViaGateway(agentName, 'Test prompt', [], { writeHead() {}, end() {}, writableEnded: false, destroyed: false }, { ephemeral: true });
-  return { run, requests, efforts, events, warns };
+  return { run, requests, efforts, events, warns, optsSeen };
 }
 const thought = () => ({ events: [{ choices: [{ delta: { reasoning_content: 'hmm' }, finish_reason: 'length' }], usage: { prompt_tokens: 41200, completion_tokens: 31840 } }] });
 const said = content => ({ events: [{ choices: [{ delta: { content }, finish_reason: 'stop' }] }] });
@@ -125,10 +126,62 @@ test('a temporary worker that needed the retry says so at the top of its result'
   assert.equal(out, `${lengthStop.WORKER_RETRY_LINE}\n\nThe answer.`);
 });
 
-test('local model: both calls end on the limit -> the turn fails with the message naming the second try', async () => {
+test('a temporary worker that needed two rescues starts with the two-rescue line', async () => {
+  const h = harness('local/qwen3.8-27b', n => (n <= 2 ? thought() : said('The answer.')), 'tw-1');
+  assert.equal(await h.run(), `${lengthStop.WORKER_RETRY_LINE_2}\n\nThe answer.`);
+});
+
+test('local model: every call ends on the limit -> the turn fails with the message naming both tries', async () => {
   const h = harness('local/qwen3.8-27b', () => thought());
-  assert.match(await h.run(), /ERR: local\/qwen3.8-27b spent 31,840 tokens thinking on this call without writing a reply.*A second try at low effort/s);
-  assert.equal(h.requests.length, 2);
+  const out = await h.run();
+  assert.match(out, /ERR: local\/qwen3.8-27b spent 31,840 tokens thinking on this call without writing a reply.*Two more tries on the same local model/s);
+  assert.equal(h.requests.length, 3);
+  assert.match(out, /Nothing was sent to any other model/);
+  assert.ok(h.optsSeen.every(o => o.model === 'local/qwen3.8-27b'), 'every request used the same model id');
+});
+
+test('describeLengthStop retried:2 names both tries and that nothing left the local model; retried:1 keeps the old sentence', () => {
+  const m = describeLengthStop({ model: 'local/q', maxTokens: 32000, usage: { completion_tokens: 5000 }, retried: 2 });
+  assert.match(m, / Two more tries on the same local model \(low effort, then thinking off\) ended the same way\. Nothing was sent to any other model\.$/);
+  assert.match(describeLengthStop({ model: 'local/q', maxTokens: 32000, usage: { completion_tokens: 5000 }, retried: 1 }), / A second try at low effort, asked to answer briefly, ended the same way\.$/);
+});
+
+test('the second rescue notice is true: same model, asked to answer without thinking', () => {
+  assert.equal(lengthStop.RESCUE_NOTICE_2, 'The local model still thought too long; one last try on the same model, asked to answer without thinking.');
+});
+
+test('local model runs away twice then answers: second try is same model with thinking off, one nudge, notice sent', async () => {
+  const h = harness('local/qwen3.8-27b', n => (n <= 2 ? thought() : said('The answer.')));
+  assert.equal(await h.run(), 'The answer.');
+  assert.equal(h.requests.length, 3);
+  assert.ok(h.optsSeen.every(o => o.model === 'local/qwen3.8-27b'), 'same model id on every request');
+  assert.deepEqual(h.optsSeen.map(o => o.noThinking), [false, false, true]);
+  assert.equal(h.efforts[1], 'low');
+  const users = h.requests[2].filter(m => m.role === 'user').map(m => m.content);
+  assert.ok(users.includes(lengthStop.RESCUE_NUDGE_2));
+  assert.ok(!users.includes(lengthStop.RESCUE_NUDGE), 'the first nudge is removed, not piled up');
+  assert.ok(h.events.some(e => e.gateway && e.gateway.type === 'notice' && e.gateway.message === lengthStop.RESCUE_NOTICE_2));
+  assert.ok(h.warns.some(w => /one last try with thinking off, same model/.test(w)));
+});
+
+test('after a successful rescue-2 tool call the next call thinks normally again', async () => {
+  const toolCall = { events: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'noop', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }] };
+  const h = harness('local/qwen3.8-27b', n => (n <= 2 ? thought() : n === 3 ? toolCall : said('Done.')));
+  await h.run();
+  assert.equal(h.optsSeen[2].noThinking, true);
+  assert.ok(h.optsSeen.length > 3, `the turn went on after the tool call (calls: ${h.optsSeen.length})`);
+  assert.equal(h.optsSeen[3].noThinking, false);
+  assert.notEqual(h.optsSeen[3].effort, 'low');
+  assert.equal(h.optsSeen[3].model, 'local/qwen3.8-27b');
+});
+
+test('the gateway turns noThinking into enable_thinking:false for local models only', () => {
+  // gateway-client loads lib/settings, which reads <install>/data/settings.json: load it from a throwaway install, never the real data/
+  const ISO = makeIsolatedInstall('length-stop-iso-');
+  const { applyNoThinking } = require(path.join(ISO.lib, 'gateway-client'));
+  assert.deepEqual(applyNoThinking({ chat_template_kwargs: { reasoning_effort: 'low' } }, 'local/q', true).chat_template_kwargs, { reasoning_effort: 'low', enable_thinking: false });
+  assert.equal(applyNoThinking({}, 'openai/gpt-x', true).chat_template_kwargs, undefined);
+  assert.equal(applyNoThinking({}, 'local/q', false).chat_template_kwargs, undefined);
 });
 
 test('hosted model: no retry, fails at once', async () => {

@@ -236,7 +236,7 @@ function gatewayRun({ calls, options, abortAfterFirstCall, model, extra }) {
     buildAllTools: async () => ({ openaiTools: [], handlers: new Map([['Echo', async () => 'echoed']]) }),
     visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '',
     peerAgents: async () => [], workerPolicy: { buildRoster: () => [], platformPolicyText: () => '' },
-    contextBudget: L('context-budget'), effectiveOutputTokens: L('output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 },
+    contextBudget: L('context-budget'), turnBudget: L('turn-budget'), effectiveOutputTokens: L('output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 },
     compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },
     trimConversation: x => x, annotateForContext: x => x, capOutputTokens: () => 500, stableTrim: x => x,
     gate: { check: async () => ({ allowed: true }) },
@@ -283,6 +283,11 @@ const ceilingExpect = (o, messages) => {
   const E = L('context-budget').estimateTokens;
   return Math.max(32000, 65536 - (E(o.system) + E(JSON.stringify(o.tools || [])) + E(JSON.stringify(messages))) - 1024);
 };
+// lib/turn-budget also keeps 6% of the window free (and counts the prompt its own way): the reply is the old ceiling minus about that margin.
+const assertCeiling = (o, messages, label) => {
+  const want = ceilingExpect(o, messages);
+  assert.ok(o.max_tokens <= want && o.max_tokens >= want - 4500, `${label}: ${o.max_tokens} vs ${want}`);
+};
 const echoTool = { type: 'function', function: { name: 'Echo', description: 'echo', parameters: { type: 'object', properties: {} } } };
 
 test('gateway output ceiling: a local model gets the room its window leaves, measured at each call', async () => {
@@ -297,7 +302,7 @@ test('gateway output ceiling: a local model gets the room its window leaves, mea
   await g.exec();
   assert.equal(g.opts.length, 2);
   for (let i = 0; i < 2; i++) {
-    assert.equal(g.opts[i].max_tokens, ceilingExpect(g.opts[i], g.requests[i]), `call ${i + 1}`);
+    assertCeiling(g.opts[i], g.requests[i], `call ${i + 1}`);
     assert.ok(g.opts[i].max_tokens > 32000, `call ${i + 1} is above the floor`);
   }
   assert.ok(g.opts[1].max_tokens < g.opts[0].max_tokens, 'the second call has less room: the messages grew');
@@ -327,7 +332,7 @@ test('gateway output ceiling: tools loaded mid-turn by lazy loading are counted 
   assert.ok(g.opts[1].tools.length > g.opts[0].tools.length, 'the tool set grew');
   const grew = JSON.stringify(g.opts[1].tools).length - JSON.stringify(g.opts[0].tools).length;
   assert.ok(grew >= 20000, `grew by ${grew} chars`);
-  for (let i = 0; i < 2; i++) assert.equal(g.opts[i].max_tokens, ceilingExpect(g.opts[i], g.requests[i]), `call ${i + 1}`);
+  for (let i = 0; i < 2; i++) assertCeiling(g.opts[i], g.requests[i], `call ${i + 1}`);
   assert.ok(g.opts[1].max_tokens < g.opts[0].max_tokens);
 });
 
@@ -336,7 +341,7 @@ test('gateway output ceiling: hosted models never use the window', async () => {
     const g = gatewayRun({
       model,
       calls: [[toolCall('c1', 'Echo')], chunksOf(['Done.'])],
-      extra: { getAgents: ceilingAgent(model) },
+      extra: { getAgents: async () => [{ name: 'ada', model, minimalContext: true, maxOutputTokens: 100000, contextWindow: 1000000 }] },   // a hosted window that holds the whole ceiling
     });
     await g.exec();
     assert.equal(g.opts.length, 2, model);
