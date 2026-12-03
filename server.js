@@ -4859,6 +4859,8 @@ server.listen(PORT, HOST, () => {
   // work boxes left by a crash or a hard stop (one container per task, label mm.link) are removed at start
   // (also with the net off: boxes a failed removal left, listed in data/net/link-box-pending.json, still go)
   try { Promise.resolve(require('./lib/net/link-box').getLinkBox().ensureSweptWithRetry()).catch(e => console.error('[net] work box sweep:', e.message)); } catch (e) { console.error('[net] work box sweep:', e.message); }
+  // The sealed ChatGPT box image (mm-codex-box:<host Codex version>): built in the background when Docker and the sandbox image are there and it is not. Never blocks start.
+  try { const t = setTimeout(() => { try { require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
   // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
   try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
   // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.

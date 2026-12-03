@@ -443,7 +443,7 @@ test('models: any model this computer runs can be shared, ChatGPT subscription o
     assert.strictEqual(shares.validateShare({ models: [id] }, { checkAgents: false }).ok, true, id);
   }
   assert.strictEqual(typeof shares.CODEX_NOT_SHAREABLE, 'string', 'still exported');
-  assert.match(shares.CODEX_BOX_MISSING, /Docker runs and the sealed box for them is built\. Nothing was shared\.$/);
+  assert.match(shares.CODEX_BOX_MISSING, /safe box\. Nothing was shared\.$/);
   for (const id of ['linked/lk-abcdef/local/x', 'codex/gpt-x', 'omlx/m']) {
     const v = shares.validateShare({ models: [id] }, { checkAgents: false });
     assert.strictEqual(v.ok, false, id);

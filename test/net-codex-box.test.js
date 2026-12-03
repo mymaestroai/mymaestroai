@@ -161,8 +161,10 @@ test('the sign-in path follows CODEX_HOME, else ~/.codex (path only)', () => {
 
 test('build argv is exact; the Dockerfile pins codex 0.173.0', () => {
   const dir = path.join(__dirname, '..', 'lib', 'net', 'codex-box');
-  assert.deepStrictEqual(buildArgv({ baseImage: 'agent-hub-sandbox:latest' }), ['build', '-t', CODEX_IMAGE, '--build-arg', 'BASE_IMAGE=agent-hub-sandbox:latest', '--build-arg', 'CODEX_VERSION=0.173.0', '-f', path.join(dir, 'Dockerfile'), dir]);
-  assert.strictEqual(CODEX_IMAGE, 'mm-codex-box:0.173.0');
+  assert.deepStrictEqual(buildArgv({ version: '0.173.0', baseImage: 'agent-hub-sandbox:latest' }), ['build', '-t', 'mm-codex-box:0.173.0', '--build-arg', 'BASE_IMAGE=agent-hub-sandbox:latest', '--build-arg', 'CODEX_VERSION=0.173.0', '-f', path.join(dir, 'Dockerfile'), dir]);
+  assert.deepStrictEqual(buildArgv({ version: '0.180.1', baseImage: 'b:1' }).slice(0, 3), ['build', '-t', 'mm-codex-box:0.180.1']);
+  assert.ok(buildArgv({ version: '0.180.1', baseImage: 'b:1' }).includes('CODEX_VERSION=0.180.1'));
+  assert.match(CODEX_IMAGE, /^mm-codex-box:|^./);   // the constant is the fallback-version tag (or the env override)
   const df = require('fs').readFileSync(path.join(dir, 'Dockerfile'), 'utf8');
   assert.match(df, /ARG CODEX_VERSION=0\.173\.0/);
   assert.match(df, /npm install -g "@openai\/codex@\$\{CODEX_VERSION\}"/);

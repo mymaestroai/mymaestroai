@@ -490,12 +490,25 @@ test('one link: any model this computer runs is listed with its plain name and k
   const r2 = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: list, codexBox: no });
   const cx = r2.body.shareableModels.filter((m) => m.id.startsWith('codex-cli/'));
   assert.strictEqual(cx.length, 2);
-  for (const m of cx) { assert.strictEqual(m.available, false); assert.strictEqual(m.why, 'it cannot be loaded on this computer'); }
+  for (const m of cx) { assert.strictEqual(m.available, false); assert.strictEqual(m.why, 'ChatGPT models can be shared once this computer has finished setting up their safe box'); }
   assert.ok(r2.body.shareableModels.filter((m) => !m.id.startsWith('codex-cli/')).every((m) => m.available === true));
   assert.strictEqual(no.calls, 1);
   const none = stubBox(true);
   await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['local/m-1'], codexBox: none });
   assert.strictEqual(none.calls, 0, 'no ChatGPT model listed: the box is not asked');
+});
+test('local models: a local model that cannot load keeps its own why; a ChatGPT model with the box missing carries the safe-box sentence', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const list = () => ['codex-cli/gpt-6', 'local/broken-1'];
+  const modelAvailability = (ids) => new Map(ids.map((i) => [i, i === 'local/broken-1' ? { available: false, why: 'its model file is missing: broken.gguf' } : { available: true }]));
+  const r = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: list, modelAvailability, codexBox: stubBox(false) });
+  const cx = r.body.localModels.find((m) => m.id === 'codex-cli/gpt-6');
+  assert.strictEqual(cx.available, false);
+  assert.strictEqual(cx.why, 'ChatGPT models can be shared once this computer has finished setting up their safe box');
+  const loc = r.body.localModels.find((m) => m.id === 'local/broken-1');
+  assert.strictEqual(loc.available, false);
+  assert.strictEqual(loc.why, 'its model file is missing: broken.gguf', 'a local model keeps its own why');
 });
 test('share-models: adding a ChatGPT subscription model with the sealed box missing is refused with 400 and CODEX_BOX_MISSING; nothing is stored, the tool never runs', async () => {
   fresh();
