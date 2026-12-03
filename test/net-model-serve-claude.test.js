@@ -24,7 +24,6 @@ function fakeSdk(script, seen = {}) {
     query: ({ prompt, options }) => {
       seen.prompt = prompt; seen.options = options;
       seen.cwdExisted = fs.existsSync(options.cwd) && fs.readdirSync(options.cwd).length === 0;
-      seen.cfgExisted = fs.existsSync(options.env.CLAUDE_CONFIG_DIR) && fs.readdirSync(options.env.CLAUDE_CONFIG_DIR).length === 0;
       return (async function* () {
         for (const m of script(options, seen)) {
           if (options.abortController.signal.aborted) { seen.abortedBefore = true; throw Object.assign(new Error('aborted'), { name: 'AbortError' }); }
@@ -62,9 +61,9 @@ test('options: no built-in tools, one in-process server, isolated env, fresh tem
   assert.strictEqual(o.env.ANTHROPIC_API_KEY, undefined);
   assert.strictEqual(o.env.ANTHROPIC_AUTH_TOKEN, undefined);
   assert.strictEqual(o.env.CLAUDE_CODE_OAUTH_TOKEN, 'oauth');   // the subscription sign-in is kept
-  assert.ok(o.env.CLAUDE_CONFIG_DIR && o.env.CLAUDE_CONFIG_DIR !== path.join(os.homedir(), '.claude'));
-  assert.ok(seen.cwdExisted && seen.cfgExisted, 'both folders were fresh and empty while the query ran');
-  assert.ok(!fs.existsSync(o.cwd) && !fs.existsSync(o.env.CLAUDE_CONFIG_DIR), 'both folders are gone afterwards');
+  assert.strictEqual(o.env.CLAUDE_CONFIG_DIR, undefined, 'the app itself runs with no config folder here, so none is set');
+  assert.ok(seen.cwdExisted, 'the working folder was fresh and empty while the query ran');
+  assert.ok(!fs.existsSync(o.cwd), 'the working folder is gone afterwards');
   assert.deepStrictEqual(seen.servers.map((s) => s.name), ['linked']);
   assert.deepStrictEqual(seen.tools.map((t) => t.name), ['lookup_item']);
 });
@@ -147,13 +146,16 @@ const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 /** a fake sdk whose query runs fn(options, seen) (an async generator body) */
 const genSdk = (fn, seen = {}) => ({ ...fakeSdk(() => []), seen, query: ({ options }) => { seen.options = options; return fn(options, seen); } });
 
-test('sign-in: a token in the environment keeps the config folder empty', async () => {
+test('sign-in: a token in the environment, no config folder of ours is made or set', async () => {
   const seen = {};
+  const before = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('maestro-link-cfg-')).length;
   await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: fakeSdk(() => [asst({ type: 'text', text: 'ok' }), result()], seen), env: ENV });
-  assert.ok(seen.cfgExisted, 'empty while the query ran');
+  assert.strictEqual(seen.options.env.CLAUDE_CONFIG_DIR, undefined);
+  assert.strictEqual(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('maestro-link-cfg-')).length, before, 'no temp config folder');
 });
 
-test('sign-in: without a token ONLY the owner\'s sign-in file is copied into the fresh config folder (0700/0600), and it goes with the folder', async () => {
+test('sign-in: no credential copy; the client gets the SAME config folder the app\'s own Claude agents get (lib/child-env), untouched', async () => {
+  const childEnvLib = require('../lib/child-env');
   for (const mode of ['home', 'configdir']) {
     const home = tmp('ms-home-');
     const cdir = mode === 'home' ? path.join(home, '.claude') : tmp('ms-cdir-');
@@ -164,20 +166,18 @@ test('sign-in: without a token ONLY the owner\'s sign-in file is copied into the
     const env = mode === 'home' ? { HOME: home } : { HOME: home, CLAUDE_CONFIG_DIR: cdir };
     assert.strictEqual(claudeSignedIn(env), true);
     const seen = {};
+    const before = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('maestro-link-cfg-')).length;
     await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], env, sdk: genSdk(async function* (o) {
-      const d = o.env.CLAUDE_CONFIG_DIR;
-      seen.dir = d; seen.files = fs.readdirSync(d); seen.dirMode = fs.statSync(d).mode & 0o777;
-      seen.fileMode = fs.statSync(path.join(d, '.credentials.json')).mode & 0o777;
-      seen.body = fs.readFileSync(path.join(d, '.credentials.json'), 'utf8');
+      seen.cfg = o.env.CLAUDE_CONFIG_DIR;
       yield asst({ type: 'text', text: 'ok' }); yield result();
     }) });
-    assert.deepStrictEqual(seen.files, ['.credentials.json']);
-    assert.strictEqual(seen.dirMode, 0o700);
-    assert.strictEqual(seen.fileMode, 0o600);
-    assert.strictEqual(seen.body, '{"fake":true}');
-    assert.notStrictEqual(seen.dir, cdir);
-    assert.ok(!fs.existsSync(seen.dir), 'the copy is gone after the call');
-    assert.ok(fs.existsSync(path.join(cdir, '.credentials.json')), 'the owner\'s own file is untouched');
+    // what the app's agents get from the same source environment (child-env, client 'claude')
+    const agentCfg = childEnvLib.claudeClientChildEnv({ ...env }, { secrets: () => undefined }).CLAUDE_CONFIG_DIR;
+    assert.strictEqual(seen.cfg, agentCfg);
+    assert.strictEqual(seen.cfg, mode === 'home' ? undefined : cdir, 'set only when the app itself runs with a config folder');
+    assert.strictEqual(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('maestro-link-cfg-')).length, before, 'no temp config folder');
+    assert.strictEqual(fs.readFileSync(path.join(cdir, '.credentials.json'), 'utf8'), '{"fake":true}', 'the owner\'s own file is untouched');
+    assert.deepStrictEqual(fs.readdirSync(cdir).sort(), ['.credentials.json', 'settings.json', 'skills'], 'nothing added to it');
   }
 });
 
@@ -204,7 +204,7 @@ test('isolation: account connectors off, ours kept, dontAsk (anything not allow-
   assert.strictEqual(o.persistSession, false);
   assert.deepStrictEqual(Object.keys(o.mcpServers), ['linked']);
   assert.deepStrictEqual(o.allowedTools, ['mcp__linked__lookup_item']);
-  assert.ok(o.cwd && o.env.CLAUDE_CONFIG_DIR);
+  assert.ok(o.cwd);
 });
 
 test('subscription only: no provider-selection or cloud credential variable reaches the client', async () => {
@@ -404,4 +404,40 @@ test('a cost the provider reported is kept over a local estimate (ledger and bud
   assert.strictEqual(e.s.ledger.length, 1);
   assert.strictEqual(e.s.ledger[0].costUsd, 0.77);
   assert.strictEqual(e.s.settles[0].costUsd, 0.77);
+}));
+
+test('an unpriced API model whose provider returns tokens but no cost: ledger and budget settle a conservative cost, never 0', allowAll(async () => {
+  const model = 'openrouter/zz-model-with-no-price-1';
+  const e = serveEnv(model, {
+    chat: () => (async function* () { yield { choices: [{ delta: { content: 'x' } }] }; yield { choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500 } }; })(),
+  });   // the real ledger price lookup: unknown for this id
+  const row = await runOne(e, model);
+  assert.strictEqual(row.state, 'completed');
+  await settleTicks();
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.ok(e.s.ledger[0].costUsd > 0, 'ledger costUsd ' + e.s.ledger[0].costUsd);
+  assert.strictEqual(e.s.settles.length, 1);
+  assert.ok(e.s.settles[0].costUsd > 0, 'settle costUsd ' + e.s.settles[0].costUsd);
+}));
+
+test('Claude deltas count toward the observed output: cancel after a delta, before any usage event -> output tokens booked and settled', allowAll(async () => {
+  const model = 'claude-sdk/claude-sonnet-5-5';
+  const e = serveEnv(model, {
+    claudeChat: async (a) => {
+      a.onDelta('y'.repeat(400));   // substantial text, no usage event at all
+      await waitAbort(a.signal);
+      throw Object.assign(new Error('canceled'), { usage: { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: null });
+    },
+  });
+  const r = await e.ms.modelsChat(prm(model), { generation: 1, rpcId: crypto.randomBytes(16).toString('hex') });
+  await untilTrue(() => e.rows()[0] && e.rows()[0].state === 'working');
+  await settleTicks(5);
+  e.ms.cancel(r.result.task.id, 'bob');
+  await untilTrue(() => e.s.ledger.length > 0);
+  await settleTicks();
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.ok(e.s.ledger[0].outputTokens > 0, 'ledger output ' + e.s.ledger[0].outputTokens);
+  assert.strictEqual(e.s.ledger[0].ok, false);
+  assert.strictEqual(e.s.settles.length, 1);
+  assert.ok(e.s.settles[0].outputTokens > 0, 'settle output ' + e.s.settles[0].outputTokens);
 }));
