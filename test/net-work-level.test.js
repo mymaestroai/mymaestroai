@@ -342,3 +342,25 @@ test('a work box that could not be removed twice is handed to keepPending', asyn
     assert.deepEqual(kept, ['mm-link-abcd0123-link-abc123-abcd1234']);
   } finally { work.setBoxForTests(null); }
 });
+
+test('knowledge copy: a hard-linked file is refused at the walk and on the opened descriptor', () => {
+  const data = tmp(); const src = tmp(); const out = tmp();
+  fs.writeFileSync(path.join(src, 'a.md'), 'A');
+  fs.linkSync(path.join(src, 'a.md'), path.join(out, 'other-name'));
+  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_h1', share: { knowledgeSet: [path.join(src, 'a.md')] }, knowledge: 'set', dataDir: data }), /several names \(hard links\)/);
+  // linked only after the walk: the descriptor's own nlink catches it
+  fs.rmSync(path.join(out, 'other-name'));
+  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_h2', share: { knowledgeSet: [path.join(src, 'a.md')] }, knowledge: 'set', dataDir: data },
+    { beforeCopy: (e) => { fs.linkSync(e.src, path.join(out, 'late-name')); } }), /several names \(hard links\)/);
+  assert.equal(fs.existsSync(path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-h2')), false);
+});
+
+test('knowledge copy: a same-size rewrite after the walk (mtime or ctime moved) is refused', () => {
+  const data = tmp(); const src = tmp();
+  fs.writeFileSync(path.join(src, 'a.md'), 'AAAA');
+  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_c1', share: { knowledgeSet: [path.join(src, 'a.md')] }, knowledge: 'set', dataDir: data },
+    { beforeCopy: (e) => { const t = new Date(Date.now() + 5000); fs.writeFileSync(e.src, 'BBBB'); fs.utimesSync(e.src, t, t); } }), /changed while/);
+  // an untouched file still copies
+  const k = work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_c2', share: { knowledgeSet: [path.join(src, 'a.md')] }, knowledge: 'set', dataDir: data });
+  assert.ok(fs.existsSync(path.join(k.dir, '1-a.md')));
+});

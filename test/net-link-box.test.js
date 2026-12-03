@@ -242,3 +242,79 @@ test('the startup sweep latch is kept only when nothing failed; otherwise startT
   await b.startTask(ID, 'abcd1234ef57');                  // the clean sweep is kept: no third listing
   assert.strictEqual(calls.filter(a => a[0] === 'ps').length, psCount);
 });
+
+test('installTag = first 8 hex of sha256(install id + newline + realpath(hub home)); homes differ, and the tag is stable', () => {
+  const crypto = require('crypto');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lbt-'));
+  const b = createLinkBox({ run: async () => ({ stdout: '', stderr: '', code: 0 }), hubHome: home });
+  const install = require('../lib/net/identity').createIdentity({ dataDir: path.join(home, 'data') }).current().install;
+  assert.strictEqual(b.installTag(), crypto.createHash('sha256').update(install + '\n' + fs.realpathSync(home)).digest('hex').slice(0, 8));
+  assert.strictEqual(b.installTag(), b.installTag());
+  // the same identity file restored under another home gives another tag
+  const home2 = fs.mkdtempSync(path.join(os.tmpdir(), 'lbt-'));
+  fs.mkdirSync(path.join(home2, 'data'), { recursive: true });
+  fs.copyFileSync(path.join(home, 'data', 'install-id'), path.join(home2, 'data', 'install-id'));
+  const b2 = createLinkBox({ run: async () => ({ stdout: '', stderr: '', code: 0 }), hubHome: home2 });
+  assert.notStrictEqual(b2.installTag(), b.installTag());
+});
+
+test('no install tag can be established: sweeps and removals are deferred, nothing reaches docker, no fallback tag', async () => {
+  const calls = [];
+  const blocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lbt-')), 'file'); fs.writeFileSync(blocker, 'x'); const gone = path.join(blocker, 'home');   // a home that does not exist (parent missing): no realpath
+  const b = createLinkBox({ run: async (a) => { calls.push(a); return { stdout: '', stderr: '', code: 0 }; }, hubHome: gone });
+  assert.strictEqual(b.installTag(), null);
+  assert.deepStrictEqual(await b.sweepAll(), { removed: 0, failed: 1, deferred: true });
+  await assert.rejects(b.removeLink(ID), (e) => e.deferred === true);
+  assert.deepStrictEqual(calls, []);
+});
+
+test('ensureSwept is one shared promise, reset only after a failure', async () => {
+  let psFail = true, ps = 0; const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-'));
+  const run = async (args) => { if (args[0] === 'ps') { ps++; return { stdout: psFail ? 'cccc3333\n' : '', stderr: '', code: 0 }; }
+    if (args[0] === 'rm') return psFail ? { stdout: '', stderr: 'busy', code: 1 } : { stdout: '', stderr: '', code: 0 };
+    return args[0] === 'inspect' ? { stdout: '', stderr: 'No such object', code: 1 } : { stdout: '', stderr: '', code: 0 }; };
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, sweepOnFirstUse: true });
+  const [x, y] = [b.ensureSwept(), b.ensureSwept()];
+  assert.strictEqual(x, y); assert.strictEqual((await x).failed, 1); assert.strictEqual(ps, 1);
+  psFail = false;
+  const z = b.ensureSwept(); assert.notStrictEqual(z, x); assert.strictEqual((await z).failed, 0);
+  assert.strictEqual(b.ensureSwept(), z); await b.startTask(ID, TAG); await b.startTask(ID, 'abcd1234ef57');
+  assert.strictEqual(ps, 2, 'startTask reuses the one sweep');
+});
+
+test('isGone: only "no such object/container" counts as gone; a timeout or daemon error is unknown and stays pending', async () => {
+  for (const [stderr, code, expectGone] of [['Error: No such container: x', 1, true], ['No such object', 1, true], ['', 124, false], ['Cannot connect to the Docker daemon', 1, false]]) {
+    const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-'));
+    const run = async (args) => (args[0] === 'inspect' ? { stdout: '', stderr, code } : { stdout: '', stderr: '', code: 0 });
+    const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, setTimer: () => ({ unref() {} }) });
+    b.keepPending(NAME);
+    const r = await b.sweepAll();
+    if (expectGone) { assert.deepStrictEqual(r, { removed: 0, failed: 0 }); assert.deepStrictEqual(b.pendingNames(), []); }
+    else { assert.strictEqual(r.unknown, 1); assert.strictEqual(r.failed, 0); assert.deepStrictEqual(b.pendingNames(), [NAME]); }
+  }
+});
+
+test('unknown names block startTask only for their own link; settles of one name run one at a time', async () => {
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')); let inspects = 0; let release;
+  const gate = new Promise((r) => { release = r; });
+  const other = `mm-link-${INST}-peer-b-link2-${TAG}`;
+  const run = async (args) => {
+    if (args[0] === 'inspect') { if (args[args.length - 1] === other || args[args.length - 1] === NAME) { inspects++; await gate; return { stdout: '', stderr: 'daemon error', code: 1 }; } return { stdout: '', stderr: 'No such object', code: 1 }; }
+    return { stdout: '', stderr: '', code: 0 };
+  };
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, sweepOnFirstUse: true, setTimer: () => ({ unref() {} }) });
+  b.keepPending(other);
+  const s1 = b.sweepAll(), s2 = b.sweepAll();   // the same name is in flight: the second waits for the first
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(inspects, 1);
+  release(); await Promise.all([s1, s2]);
+  assert.strictEqual(inspects, 1, 'one settle served both');
+  await b.startTask(ID, TAG);                                     // an unknown name of another link does not block
+  b.keepPending(`mm-link-${INST}-${ID}-abcd1234ef99`);
+  const b2 = createLinkBox({ run, image: 'i', hubHome: fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')), installTag: INST, sweepOnFirstUse: true, setTimer: () => ({ unref() {} }) });
+  b2.keepPending(`mm-link-${INST}-${ID}-abcd1234ef99`);
+  const run2 = async (args) => (args[0] === 'inspect' ? { stdout: '', stderr: 'daemon error', code: 1 } : { stdout: '', stderr: '', code: 0 });
+  const b3 = createLinkBox({ run: run2, image: 'i', hubHome: b2 && fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')), installTag: INST, sweepOnFirstUse: true, setTimer: () => ({ unref() {} }) });
+  b3.keepPending(`mm-link-${INST}-${ID}-abcd1234ef99`);
+  await assert.rejects(b3.startTask(ID, TAG), /could not be cleaned up/);   // an unknown name of this link blocks it
+});

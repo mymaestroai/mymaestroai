@@ -297,3 +297,36 @@ test('r2 B3: a note after a drop (record still open) goes over the link, or answ
     assert.ok(out2);
   } finally { await finish(); leadDone(); }
 });
+
+// ── review r3, part B ──
+test('r3 B1: a normal completion wakes a waiter attached earlier, and the registration is dropped', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    let ended = 0; runner.onLinkedEnded = () => { ended++; };
+    const w = runner.awaitLinked(id);
+    assert.ok(runner.linkWaiters.get(id));
+    runner.turnEnded(id, 'All done');
+    assert.equal(await w, only().result || '');
+    assert.equal(only().state, 'done');
+    assert.equal(runner.linkWaiters.has(id), false);
+    assert.ok(ended >= 1);
+  } finally { await finish(); leadDone(); }
+});
+
+test('r3 B2: a cancel before the task id is known sends CancelTask once the id arrives', async () => {
+  setup('work'); leadTurn();
+  let release; const gate = new Promise((r) => { release = r; });
+  const realSend = m.send;
+  m.send = async (a) => { await gate; return realSend(a); };
+  try {
+    await handOff(); const tk = runner.tick(); await tick();
+    const id = only().id;
+    runner.cancel({ caller: 'owner_lead', id }); await tick();
+    assert.equal(m.cancelled.length, 0, 'no task id yet, nothing to send');
+    release(); await tick(60);
+    assert.equal(m.cancelled.length, 1, 'CancelTask sent once the id is known');
+    assert.equal(m.cancelled[0][1], TASK);
+  } finally { release(); await finish(); leadDone(); }
+});
