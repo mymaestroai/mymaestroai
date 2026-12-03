@@ -40,7 +40,7 @@ function env(over) {
   const store = Object.assign({}, (over && over.store) || {});
   const e = {
     esc, hubTeams, window: { hubTeams }, isAdmin: () => true, agents: AGENTS, live: {}, unread: {}, statusKnown: true,
-    isBusy: (n) => !!(e.live[n] && e.live[n].busy), busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m,
+    isBusy: (n) => !!(e.live[n] && e.live[n].busy), busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m, modelWords: (a) => 'm:' + (a && a.model),
     activeJobTitle: () => '', activeJobLead: () => '', activeJobTail: () => '', workingFilter: false,
     screen: 'agents', document: { querySelectorAll: () => [] },
     // the Teams "⚡ Working" line: nobody working unless a test says so

@@ -434,14 +434,20 @@ test('R19: unknown keys are refused at every level, workers and files included, 
   assert.strictEqual(shares.shareFor(LINK.id, 'helper'), null);
 });
 
-test('models: only this computer\'s own models can be shared; a cloud id is refused in plain words', () => {
-  for (const id of ['anthropic/claude-x', 'openai/gpt-x', 'codex/gpt-x']) {
+test('isShareableModel: local, Claude subscription and API-key models yes; ChatGPT subscription (off until the sealed box), linked and garbage no', () => {
+  for (const id of ['claude-sdk/claude-opus-5-5', 'anthropic/claude-x', 'openai/gpt-x', 'google/gemini-x', 'openrouter/vendor/m', 'perplexity/sonar', 'local/m-1', 'ninfer/m:7b', 'ollama/llama3:8b', 'lmstudio/some/model-1']) assert.strictEqual(shares.isShareableModel(id), true, id);
+  for (const id of ['codex-cli/gpt-6.2', 'codex/gpt-x', 'linked/lk-abcdef/local/x', 'nothing', '', 'Local/m-1', 'omlx/m', 42, null, undefined]) assert.strictEqual(shares.isShareableModel(id), false, String(id));
+});
+test('models: any model this computer runs can be shared except ChatGPT subscription ones (not yet, own sentence); linked ones get the plain sentence', () => {
+  for (const id of ['claude-sdk/claude-opus-5-5', 'anthropic/claude-x', 'openai/gpt-x', 'local/qwen3.8-27b', 'ninfer/m:7b', 'ollama/llama3:8b', 'lmstudio/some/model-1']) {
+    assert.strictEqual(shares.validateShare({ models: [id] }, { checkAgents: false }).ok, true, id);
+  }
+  const cx = shares.validateShare({ models: ['codex-cli/gpt-6'] }, { checkAgents: false });
+  assert.strictEqual(cx.ok, false); assert.strictEqual(cx.error, shares.CODEX_NOT_SHAREABLE);
+  for (const id of ['linked/lk-abcdef/local/x', 'codex/gpt-x', 'omlx/m']) {
     const v = shares.validateShare({ models: [id] }, { checkAgents: false });
     assert.strictEqual(v.ok, false, id);
-    assert.match(v.error, /only this computer's own models can be shared/);
-  }
-  for (const id of ['local/qwen3.8-27b', 'ninfer/m:7b', 'ollama/llama3:8b', 'lmstudio/some/model-1']) {
-    assert.strictEqual(shares.validateShare({ models: [id] }, { checkAgents: false }).ok, true, id);
+    assert.match(v.error, /only models this computer runs itself can be shared/);
   }
 });
 test('models: an uppercase provider or one of 42 or more characters is refused', () => {

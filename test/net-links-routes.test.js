@@ -186,7 +186,7 @@ test('counts: periods and states, text fields ignored, bad lines skipped, no tex
     week: { total: 8, completed: 2, failed: 2, refused: 3 },
   });
   assert.ok(!JSON.stringify(r.body).includes('SECRET'));
-  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'localModels', 'modelDefaults', 'models', 'ok', 'share', 'theirs']);
+  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'localModels', 'modelDefaults', 'modelUse', 'models', 'ok', 'share', 'shareableModels', 'theirs']);
 });
 
 test('pause: active -> paused; paused -> 409', async () => {
@@ -435,25 +435,61 @@ const postModels = (id, body, extra = {}) => callAsync('POST', '/api/net/links/'
 const logLines = () => { try { return fs.readFileSync(path.join(shares.netDir(), 'share-changes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const modelsOf = (id) => (shares.sharesOf(id, { anyState: true }) || {}).models || [];
 
-test('one link: models (with effective limits), localModels (local only, no repeats, sorted) and modelDefaults', async () => {
+test('one link: modelUse comes through the dep (today from the start of the local day, week from 7 days back); null when missing or failing', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const seen = [];
+  const r = call('GET', '/api/net/links/' + KITCHEN.id, { now: 1800000000000, modelUse: (id, since) => { seen.push([id, since]); return { calls: seen.length, inputTokens: 1, outputTokens: 2, planUsd: 0, moneyUsd: 0 }; } });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.body.modelUse, { today: { calls: 1, inputTokens: 1, outputTokens: 2, planUsd: 0, moneyUsd: 0 }, week: { calls: 2, inputTokens: 1, outputTokens: 2, planUsd: 0, moneyUsd: 0 } });
+  const d = new Date(1800000000000); d.setHours(0, 0, 0, 0);
+  assert.deepStrictEqual(seen, [[KITCHEN.id, d.getTime()], [KITCHEN.id, 1800000000000 - 7 * 86400000]]);
+  assert.strictEqual(call('GET', '/api/net/links/' + KITCHEN.id, {}).body.modelUse, null);
+  assert.strictEqual(call('GET', '/api/net/links/' + KITCHEN.id, { modelUse: () => { throw new Error('x'); } }).body.modelUse, null);
+});
+
+test('one link: models (with effective limits), localModels (shareable ones, no repeats, sorted) and modelDefaults', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   shares.setShare(KITCHEN.id, { models: ['local/qwen3.8-27b', 'ollama/gemma-b'], modelLimits: { 'local/qwen3.8-27b': { concurrent: 2, rpm: 60 } } });
-  const r = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['ollama/gemma-b', 'local/qwen3.8-27b', 'anthropic/sonnet-x', 'local/qwen3.8-27b', 42] });
+  const r = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['ollama/gemma-b', 'local/qwen3.8-27b', 'linked/lk-abcdef/local/x', 'local/qwen3.8-27b', 42] });
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual(r.body.models, [
     { id: 'local/qwen3.8-27b', display: 'qwen3.8-27b', limits: { concurrent: 2, tokensPerDay: 2000000, rpm: 60 } },
     { id: 'ollama/gemma-b', display: 'gemma-b', limits: { concurrent: 1, tokensPerDay: 2000000, rpm: 30 } },
   ]);
-  assert.deepStrictEqual(r.body.localModels, [{ id: 'local/qwen3.8-27b', display: 'qwen3.8-27b', available: true }, { id: 'ollama/gemma-b', display: 'gemma-b', available: true }]);
+  assert.deepStrictEqual(r.body.localModels, [{ id: 'local/qwen3.8-27b', display: 'qwen3.8-27b', kind: 'local', available: true }, { id: 'ollama/gemma-b', display: 'gemma-b', kind: 'local', available: true }]);
+  assert.deepStrictEqual(r.body.shareableModels, r.body.localModels, 'the same list under its new name');
   assert.deepStrictEqual(r.body.modelDefaults, { concurrent: 1, tokensPerDay: 2000000, rpm: 30 });
   assert.strictEqual(r.body.share.models, 2, 'the existing count stays');
   // a model list that is fetched (a promise), or that fails, still answers
   const p = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: async () => ['local/m-1'] });
-  assert.deepStrictEqual(p.body.localModels, [{ id: 'local/m-1', display: 'm-1', available: true }]);
+  assert.deepStrictEqual(p.body.localModels, [{ id: 'local/m-1', display: 'm-1', kind: 'local', available: true }]);
   const bad = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: async () => { throw new Error('down'); } });
   assert.deepStrictEqual(bad.body.localModels, []);
   assert.deepStrictEqual(call('GET', '/api/net/links/' + KITCHEN.id).body.models.length, 2, 'no localModels dep: empty list, still 200');
+});
+
+test('one link: any model this computer runs is listed with its plain name and kind; a ChatGPT subscription one is listed but disabled (can\'t be shared yet)', () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const r = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['codex-cli/gpt-6', 'claude-sdk/claude-opus-5-5', 'openai/gpt-6.2', 'local/m-1', 'linked/lk-abcdef/local/x'] });
+  assert.deepStrictEqual(r.body.shareableModels, [
+    { id: 'claude-sdk/claude-opus-5-5', display: 'Opus 5.5', kind: 'subscription', available: true },
+    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: false, why: "can't be shared yet" },
+    { id: 'local/m-1', display: 'm-1', kind: 'local', available: true },
+    { id: 'openai/gpt-6.2', display: 'gpt-6.2', kind: 'api', available: true },
+  ]);
+  assert.deepStrictEqual(r.body.localModels, r.body.shareableModels);
+});
+test('share-models: adding a ChatGPT subscription model is refused with 400 and the plain sentence, before the tool', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  let ran = 0;
+  const shareTool = () => ({ run: async () => { ran++; return 'x'; } });
+  const r = await postModels(KITCHEN.id, { models: { add: ['codex-cli/gpt-6'] } }, { shareTool });
+  assert.strictEqual(ran, 0); assert.strictEqual(r.status, 400);
+  assert.strictEqual(r.body.error, shares.CODEX_NOT_SHAREABLE);
 });
 
 test('share-models: widening without expect shows the card and changes nothing; the right expect alone (no password) applies it through the tool', async () => {
@@ -550,7 +586,7 @@ test('share-models: not an admin, a changed session, a bad body and tool errors'
   const nobody = await postModels(KITCHEN.id, { nothing: 1 });
   assert.strictEqual(nobody.status, 400);
   // a model that is not this computer's own: the tool refuses; so does a removal of one that is not shared, and a bad limit
-  for (const models of [{ add: ['anthropic/sonnet-x'] }, { remove: ['local/never-shared'] }, { add: ['local/m-1'], limits: { 'local/m-1': { concurrent: 0 } } }, { limits: { 'local/not-shared': { rpm: 5 } } }]) {
+  for (const models of [{ add: ['linked/lk-abcdef/local/x'] }, { remove: ['local/never-shared'] }, { add: ['local/m-1'], limits: { 'local/m-1': { concurrent: 0 } } }, { limits: { 'local/not-shared': { rpm: 5 } } }]) {
     const bad = await postModels(KITCHEN.id, { models });
     assert.strictEqual(bad.status, 400, JSON.stringify(models));
     assert.ok(bad.body.error && !bad.body.needsConfirm);
@@ -622,11 +658,11 @@ test('model availability: GET marks a model that cannot load; adding it is refus
   const modelAvailability = (ids) => new Map(ids.map((i) => [i, i === 'local/dead-1' ? { available: false, why: 'its model file is missing: dead.gguf' } : { available: true }]));
   const g = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['local/dead-1', 'local/ok-1'], modelAvailability });
   assert.deepStrictEqual(g.body.localModels, [
-    { id: 'local/dead-1', display: 'dead-1', available: false, why: 'its model file is missing: dead.gguf' },
-    { id: 'local/ok-1', display: 'ok-1', available: true },
+    { id: 'local/dead-1', display: 'dead-1', kind: 'local', available: false, why: 'its model file is missing: dead.gguf' },
+    { id: 'local/ok-1', display: 'ok-1', kind: 'local', available: true },
   ]);
   const boom = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['local/dead-1'], modelAvailability: () => { throw new Error('x'); } });
-  assert.deepStrictEqual(boom.body.localModels, [{ id: 'local/dead-1', display: 'dead-1', available: true }]);
+  assert.deepStrictEqual(boom.body.localModels, [{ id: 'local/dead-1', display: 'dead-1', kind: 'local', available: true }]);
   let ran = 0;
   const shareTool = () => ({ run: async () => { ran++; return 'Nothing to change.'; } });
   const add = await postModels(KITCHEN.id, { models: { add: ['local/dead-1'] } }, { modelAvailability, shareTool });

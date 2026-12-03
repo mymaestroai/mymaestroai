@@ -95,6 +95,9 @@ function env(over = {}) {
       })();
     },
   };
+  deps.ledger = { record: (r) => { (s.ledgerRows = s.ledgerRows || []).push(r); return {}; } };   // never the install's own ledger (it would open data/)
+  deps.estimateCost = () => 0.000001;                                                              // never the pricing files under data/
+  Object.assign(deps, s.extraDeps || {});   // a test's own claudeChat / ledger stand-ins
   const ms = createModelServe({ linkId: LINK, shares, journal, dataDir, now: () => s.clock, bootId: 'boot1', deps, log: (m) => s.logs.push(m) });
   ms.setSession(session);
   const serve = createServe({ linkId: LINK, kind: 'install', shares, rules: {}, tasks: {}, journal, modelServe: ms, bootId: 'boot1' });
@@ -121,15 +124,15 @@ const allow = { caps: ['models1', 'agents1'], kind: 'install' };
 
 test('not shared, auto and an alias are not_found, with no row and no model call', async () => {
   const e = env();
-  for (const model of ['local/other-model', 'auto', 'qwen', 'Local/qwen-test', 'openai/gpt-x', 'linked/x/local/y']) {
+  for (const model of ['local/other-model', 'auto', 'qwen', 'Local/qwen-test', 'codex/gpt-x', 'linked/x/local/y']) {
     const r = await e.ms.modelsChat(params({ model }), {});
     assert.deepStrictEqual(r, { error: 'not_found' }, model);
   }
   assert.strictEqual(e.rows().length, 0);
   assert.strictEqual(e.s.chatCalls.length, 0);
-  // a cloud id cannot be shared even if the stored share lists it
-  e.s.share.models = ['openai/gpt-x', MODEL];
-  assert.deepStrictEqual(await e.ms.modelsChat(params({ model: 'openai/gpt-x' }), {}), { error: 'not_found' });
+  // a linked/ id cannot be shared even if the stored share lists it
+  e.s.share.models = ['linked/x/local/y', MODEL];
+  assert.deepStrictEqual(await e.ms.modelsChat(params({ model: 'linked/x/local/y' }), {}), { error: 'not_found' });
   assert.strictEqual(e.rows().length, 0);
 });
 
@@ -652,8 +655,8 @@ test('case 99: a prompt asking for a shell command starts no process and runs no
 test('models.list: only shared, local-provider ids the install can list; ascending; 16 a page with an exclusive cursor', async () => {
   const e = env();
   const all = Array.from({ length: 20 }, (_, i) => 'local/m' + String(i).padStart(2, '0'));
-  e.s.share.models = [...all, 'ninfer/z', 'ollama/not-installed', 'openai/gpt-x', 'local/Bad Name'];
-  e.s.listed = [...all, 'ninfer/z', 'openai/gpt-x', 'local/unshared', 'anthropic/x'];
+  e.s.share.models = [...all, 'ninfer/z', 'ollama/not-installed', 'linked/x/local/y', 'local/Bad Name'];
+  e.s.listed = [...all, 'ninfer/z', 'linked/x/local/y', 'local/unshared', 'anthropic/x'];
   const p1 = await e.ms.modelsList({});
   assert.strictEqual(p1.result.models.length, 16);
   assert.deepStrictEqual(p1.result.models[0], { id: 'local/m00', contextWindow: 0, tools: true, vision: false, loaded: false, swapMs: 0 });
@@ -666,6 +669,27 @@ test('models.list: only shared, local-provider ids the install can list; ascendi
   assert.deepStrictEqual((await e.ms.modelsList({})).result.models, []);
   e.s.linkState = 'paused';
   assert.deepStrictEqual(await e.ms.modelsList({}), { error: 'unavailable' });
+});
+
+test('models.list: a shared claude-sdk/ and API-key id the install can run are listed with their info; unlisted, linked/ and codex-cli/ are not', async () => {
+  const names = ['../lib/gateway-client', '../lib/net/linked-models', '../lib/model-discovery'].map((n) => require.resolve(n));
+  const saved = names.map((n) => require.cache[n]);
+  const SDK = 'claude-sdk/claude-sonnet-5-5', API = 'anthropic/claude-opus-4', GONE = 'claude-sdk/claude-gone-1';
+  const gw = { cachedModels: () => [SDK, 'linked/x/claude-sdk/claude-sonnet-5-5', MODEL] };
+  const disc = { getDiscoveredModels: () => [API, 'codex-cli/gpt-5', 'linked/x/local/y'] };
+  [gw, { list: async () => [] }, disc].forEach((exp, i) => { require.cache[names[i]] = { id: names[i], filename: names[i], loaded: true, exports: exp, children: [], paths: [] }; });
+  try {
+    const e = env();
+    e.s.share.models = [SDK, API, GONE, 'linked/x/claude-sdk/claude-sonnet-5-5', 'linked/x/local/y', 'codex-cli/gpt-5', MODEL];
+    const info = (id) => ({ contextWindow: 200000, vision: id === SDK });
+    const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, deps: Object.assign({}, e.deps, { listModels: undefined, modelInfo: info }) });
+    const out = await ms.modelsList({});
+    assert.deepStrictEqual(out.result.models.map((m) => m.id), [API, SDK, MODEL].sort());
+    const sdk = out.result.models.find((m) => m.id === SDK);
+    assert.deepStrictEqual(sdk, { id: SDK, contextWindow: 200000, tools: true, vision: true, loaded: false, swapMs: 0 });
+    assert.deepStrictEqual(out.result.models.find((m) => m.id === MODEL), { id: MODEL, contextWindow: 200000, tools: true, vision: false, loaded: false, swapMs: 0 });
+    ms.close();
+  } finally { names.forEach((n, i) => { if (saved[i]) require.cache[n] = saved[i]; else delete require.cache[n]; }); }
 });
 
 test('models.list reports the discovered context window when known', async () => {

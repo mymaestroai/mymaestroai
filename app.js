@@ -10185,7 +10185,7 @@
       } catch { /* cosmetic */ }
     }
     function agentButton(agent) {
-      const shortModel = agent.autoModel ? 'Auto' : agent.model.split('/').pop().substring(0, 24);
+      const shortModel = agent.autoModel ? 'Auto' : (/^linked\//.test(agent.model || '') && agent.modelName) ? String(agent.modelName) : agent.model.split('/').pop().substring(0, 24);   // a model shared by a linked computer reads as the server names it ('Sonnet 5.5 on Peer's Maestro'), like the picker
       // Every agent-supplied field (display, specialty, blurb, icon, model) is escaped: a stored name must
       // never become markup, whatever the server accepted or an older agents.json holds.
       const displayName = hubEsc(agent.display || capName(agent.name));

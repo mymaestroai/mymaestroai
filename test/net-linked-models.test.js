@@ -80,6 +80,17 @@ test('id format and parse', () => {
 });
 
 // ── list ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('list: a shared Claude model is named plainly, then "on <peer>"; other models keep their own name', async () => {
+  const { m } = setup();
+  m.modelsList = async (linkId) => (linkId === LK1
+    ? [{ id: 'claude-sdk/claude-opus-5-5', contextWindow: 200000 }, { id: 'claude-sdk/claude-sonnet-4-6[1m]', contextWindow: 1000000 }, { id: 'openai/gpt-6.2', contextWindow: 100000 }]
+    : []);
+  LM._reset && LM._reset();
+  const l = await LM.list();
+  assert.deepStrictEqual(l.filter((e) => e.linkId === LK1).map((e) => e.display),
+    ['Opus 5.5 on Workshop Maestro', 'Sonnet 4.6 on Workshop Maestro', 'gpt-6.2 on Workshop Maestro']);
+  assert.strictEqual(LM.displayOf(`linked/${LK1}/claude-sdk/claude-opus-5-5`), 'Opus 5.5 on Workshop Maestro');
+});
 test('list: two links, a paused link has none, cached 60 s, a failing link never throws', async () => {
   const { m, tick } = setup();
   const l = await LM.list();

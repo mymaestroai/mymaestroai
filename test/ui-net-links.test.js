@@ -1770,6 +1770,27 @@ test('models: an active link lists each shared model with its limits and a Stop 
   assert.ok(btnByText(t.host, 'Ask Maestro to share an agent'), 'the agent button stays');
 });
 
+test('models: the form says Models on this computer, notes the Claude plan or API key under a name, and a ChatGPT plan model under its name', async () => {
+  const locals = [
+    { id: 'claude-sdk/claude-opus-5-5', display: 'Opus 5.5', kind: 'subscription', available: true },
+    { id: 'openai/gpt-6.2', display: 'gpt-6.2', kind: 'api', available: true },
+    { id: 'local/m-1', display: 'm-1', kind: 'local', available: true },
+    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: false, why: "can't be shared yet" },
+  ];
+  const t = setup(modelRoutes({ localModels: locals }));
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  const form = all(t.host, '.nl-models-form')[0];
+  const text = form.textContent;
+  assert.ok(text.includes('Models on this computer'));
+  assert.ok(text.includes('Opus 5.5'));
+  assert.strictEqual(all(form, '.nl-model-cost').map((n) => n.textContent).join('|'), 'Uses your Claude plan|Billed to your API key|Uses your ChatGPT plan');
+  assert.ok(text.includes("gpt-6 (can't be shared yet)"));
+  const boxes = all(form, 'input').filter((i) => i.getAttribute('type') === 'checkbox');
+  assert.strictEqual(boxes.length, 4);
+  assert.strictEqual(boxes.filter((b) => b.disabled).length, 1, 'the ChatGPT one is shown, never tickable');
+});
+
 test('models: Stop sharing posts the removal and redraws the link', async () => {
   const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': { status: 200, body: { ok: true, text: 'Stopped sharing Big model.' } } }));
   await openLink(t);
@@ -1848,7 +1869,7 @@ test('models: nothing left to share says so', async () => {
   const t = setup(modelRoutes({ localModels: [{ id: 'm-big', display: 'Big model' }] }));
   await openLink(t);
   await press(t.host, 'Share a model');
-  assert.ok(t.host.textContent.includes('No local models on this computer to share.'));
+  assert.ok(t.host.textContent.includes('No models on this computer to share.'));
   assert.ok(!btnByText(t.host, 'Review'));
 });
 
@@ -1911,6 +1932,22 @@ test('models: a paused link shows its models without any control; a link with no
   const t2 = setup(modelRoutes({ models: [] }, {}, 'paused'));
   await openLink(t2);
   assert.ok(!t2.host.textContent.includes('Models'));
+});
+
+test('models: the use lines (today, last 7 days) with plan and API words; hidden with no calls or no modelUse; shown with nothing shared', async () => {
+  const use = (o) => ({ calls: 0, inputTokens: 0, outputTokens: 0, planUsd: 0, moneyUsd: 0, ...o });
+  const t = setup(modelRoutes({ modelUse: { today: use({ calls: 3, inputTokens: 1000, outputTokens: 234, planUsd: 0.456 }), week: use({ calls: 12, inputTokens: 20000, outputTokens: 5000, planUsd: 1.2, moneyUsd: 0.5 }) } }, {}, 'paused'));
+  await openLink(t);
+  const x = t.host.textContent;
+  assert.ok(x.includes('Use by this link today: 3 calls, 1,234 tokens, about $0.46 of your Claude plan'), x);
+  assert.ok(x.includes('Last 7 days: 12 calls, 25,000 tokens, about $1.20 of your Claude plan, $0.50 billed to your API keys'), x);
+  assert.ok(!x.includes('Claude plan, $'.slice(0, 0) + 'today: 3 calls, 1,234 tokens, about $0.46 of your Claude plan, $'), 'no money part when 0');
+  const t2 = setup(modelRoutes({ modelUse: { today: use({}), week: use({}) } }, {}, 'paused'));
+  await openLink(t2);
+  assert.ok(!t2.host.textContent.includes('Use by this link') && !t2.host.textContent.includes('Last 7 days'));
+  const t3 = setup(modelRoutes({ models: [], modelUse: { today: use({}), week: use({ calls: 2, inputTokens: 5 }) } }, {}, 'paused'));
+  await openLink(t3);
+  assert.ok(t3.host.textContent.includes('Models') && t3.host.textContent.includes('Use by this link today: 0 calls, 0 tokens') && t3.host.textContent.includes('Last 7 days: 2 calls, 5 tokens'));
 });
 
 // a share-models POST held until `release()`: the first answer is given by `answer`

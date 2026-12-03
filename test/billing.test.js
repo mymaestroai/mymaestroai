@@ -9,6 +9,16 @@ const B = require('../lib/billing');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
+test('plainModelName: Claude ids read as "Opus 5.5"; other ids keep the part after the provider', () => {
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-opus-5-5'), 'Opus 5.5');
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-sonnet-4-6[1m]'), 'Sonnet 4.6');
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-opus-5'), 'Opus 5');
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-haiku-4-5-20251001'), 'Haiku 4.5');
+  assert.strictEqual(B.plainModelName('claude-sdk/default'), 'Claude (default)');
+  assert.strictEqual(B.plainModelName('local/qwen3.8-27b'), 'qwen3.8-27b');
+  assert.strictEqual(B.plainModelName('openrouter/vendor/m'), 'vendor/m');
+});
+
 test('billingOf by prefix', () => {
   assert.deepStrictEqual(B.billingOf('claude-sdk/claude-fable-5-1'), { kind: 'subscription', via: 'Claude sign-in', label: 'subscription', long: B.KINDS.subscription.long, vendor: 'Anthropic', route: 'Subscription', name: 'claude-fable-5-1', display: 'claude-fable-5-1 · Subscription (Claude sign-in)', short: 'claude-fable-5-1 · Subscription' });
   assert.strictEqual(B.billingOf('anthropic/claude-opus-5-5').display, 'claude-opus-5-5 · API');

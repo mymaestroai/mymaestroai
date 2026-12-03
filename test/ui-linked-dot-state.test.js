@@ -43,7 +43,7 @@ function phone(rec, live, statusKnown = true) {
   const src = fnText(mobile, 'function agentRowHtml(a, opts)');
   const ctx = vm.createContext({
     AgentDot, esc, unread: {}, live: { [rec.name]: live }, isBusy: () => !!(live && live.busy), isAdmin: () => true, statusKnown,
-    bgStateOf: () => 'free', bgCountOf: () => 0, busyText: () => 'busy', shortModel: (m) => String(m || '').split('/').pop(), refusalsMark: undefined,
+    bgStateOf: () => 'free', bgCountOf: () => 0, busyText: () => 'busy', shortModel: (m) => String(m || '').split('/').pop(), modelWords: (a) => String((a && a.model) || '').split('/').pop(), refusalsMark: undefined,
     activeJobTitle: () => '', activeJobLead: () => '', activeJobTail: () => '', buildTeamBtnHtml: () => '', buildSubHtml: () => '', worksAlone: () => false, Date,
   });
   return vm.runInContext('(' + src.replace(/^function agentRowHtml/, 'function') + ')', ctx)(rec, {});

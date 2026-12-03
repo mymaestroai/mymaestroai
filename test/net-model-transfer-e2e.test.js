@@ -51,6 +51,8 @@ function makeSide(t, role, { serves, deps: extraDeps, budget } = {}) {
   const modelDeps = {
     listModels: async () => [MODEL],
     localInflight: () => 0,
+    ledger: { record: () => ({}) },          // never the install's own ledger (it would open data/)
+    estimateCost: () => 0.000001,             // never the pricing files under data/
     budget: budget || { reserve: () => ({ ok: true, handle: { id: 'h' } }), settle() {}, release() {} },
     chat: (req) => {
       side.chatCalls.push(req);
