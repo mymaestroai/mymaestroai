@@ -705,7 +705,7 @@ test('models: a Claude plan or API model shows on the card that its use counts a
   fresh(); setup({ agents: [H] });
   const { tool } = makeTool();
   const lines = [];
-  for (const id of ['claude-sdk/claude-opus-5-5', 'anthropic/claude-x', 'local/m-9']) {
+  for (const id of ['claude-sdk/claude-opus-5-5', 'anthropic/claude-x', 'local/m-9', 'codex-cli/gpt-6']) {
     const { ctx, asked } = ctxWith('Cancel');
     await tool.run({ action: 'propose', link: LINK.id, models: { add: [id] } }, ctx);
     lines.push(JSON.stringify(asked));
@@ -713,16 +713,15 @@ test('models: a Claude plan or API model shows on the card that its use counts a
   assert.match(lines[0], /counts against this computer's Claude plan/);
   assert.match(lines[1], /billed to this computer's API spending/);
   assert.ok(!/Claude plan|API spending/.test(lines[2]));
-  assert.match(require('/tmp/lathe-sam/lib/net/share-tool.js').TOOL.parameters.properties.models.description, /ChatGPT subscription models \(codex-cli\/\) can't be shared yet/);
+  assert.match(lines[3], /counts against this computer's ChatGPT plan/);
+  assert.match(require('../lib/net/share-tool.js').TOOL.parameters.properties.models.description, /ChatGPT subscription \(codex-cli\/\)/);
 });
-test('models: a cancelled add changes nothing; a ChatGPT subscription or linked model is refused before any card', async () => {
+test('models: a cancelled add changes nothing; a linked model is refused before any card', async () => {
   fresh(); setup({ agents: [H] });
   const { tool } = makeTool();
   await tool.run({ action: 'propose', link: LINK.id, models: { add: [M] } }, ctxWith('Cancel').ctx);
   assert.deepStrictEqual(storedShare().models, []);
   const { ctx, asked } = ctxWith('Confirm');
-  const out = await tool.run({ action: 'propose', link: LINK.id, models: { add: ['codex-cli/gpt-6'] } }, ctx);
-  assert.match(out, /ChatGPT subscription models can't be shared yet: they would run their own tools on this computer\./);
   const out2 = await tool.run({ action: 'propose', link: LINK.id, models: { add: ['linked/lk-abcdef/local/x'] } }, ctx);
   assert.match(out2, /only models this computer runs itself can be shared/);
   assert.strictEqual(asked.length, 0);

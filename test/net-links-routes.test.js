@@ -470,27 +470,25 @@ test('one link: models (with effective limits), localModels (shareable ones, no 
   assert.deepStrictEqual(call('GET', '/api/net/links/' + KITCHEN.id).body.models.length, 2, 'no localModels dep: empty list, still 200');
 });
 
-test('one link: any model this computer runs is listed with its plain name and kind; a ChatGPT subscription one is listed as not available', () => {
+test('one link: any model this computer runs is listed with its plain name and kind; a ChatGPT subscription one is listed like any other', () => {
   fresh();
   shares.saveLink(KITCHEN);
   const r = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['codex-cli/gpt-6', 'claude-sdk/claude-opus-5-5', 'openai/gpt-6.2', 'local/m-1', 'linked/lk-abcdef/local/x'] });
   assert.deepStrictEqual(r.body.shareableModels, [
     { id: 'claude-sdk/claude-opus-5-5', display: 'Opus 5.5', kind: 'subscription', available: true },
-    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: false, why: "can't be shared yet" },
+    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: true },
     { id: 'local/m-1', display: 'm-1', kind: 'local', available: true },
     { id: 'openai/gpt-6.2', display: 'gpt-6.2', kind: 'api', available: true },
   ]);
   assert.deepStrictEqual(r.body.localModels, r.body.shareableModels);
 });
-test('share-models: adding a ChatGPT subscription model is refused with the exact sentence (400, nothing run)', async () => {
+test('share-models: adding a ChatGPT subscription model goes through the share tool like any other', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   let ran = 0;
   const shareTool = () => ({ run: async () => { ran++; return 'x'; } });
   const r = await postModels(KITCHEN.id, { models: { add: ['codex-cli/gpt-6'] } }, { shareTool });
-  assert.strictEqual(r.status, 400);
-  assert.deepStrictEqual(r.body, { error: "ChatGPT subscription models can't be shared yet: they would run their own tools on this computer." });
-  assert.strictEqual(ran, 0);
+  assert.strictEqual(ran, 1, 'no refusal before the tool: ' + JSON.stringify(r.body));
 });
 
 test('share-models: widening without expect shows the card and changes nothing; the right expect alone (no password) applies it through the tool', async () => {

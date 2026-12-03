@@ -274,7 +274,7 @@ test('rpc: error codes and every spec method has a table entry', () => {
   assert.strictEqual(rpc.ERRORS.result_too_large, -32011);
   assert.strictEqual(rpc.ERRORS.lease_invalid, -32010);
   assert.deepStrictEqual(rpc.errorResponse(5, 'denied'), { jsonrpc: '2.0', id: 5, error: { code: -32002, message: 'denied' } });
-  assert.strictEqual(Object.keys(rpc.METHODS).length, 19, 'the 17 methods of the spec plus the two notifications this side receives (tasks.update, status.patch)');
+  assert.strictEqual(Object.keys(rpc.METHODS).length, 20, 'the 17 methods of the spec, models.session.close (models2 addendum) and the two notifications this side receives (tasks.update, status.patch)');
   assert.strictEqual(rpc.METHODS['x_maestro/files.abort'].serve, 'filesAbort');   // served with files1, or models1 for a model transfer
   assert.deepStrictEqual(rpc.METHODS['x_maestro/files.begin'].caps, ['files1', 'models1']);
 });

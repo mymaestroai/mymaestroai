@@ -1770,12 +1770,12 @@ test('models: an active link lists each shared model with its limits and a Stop 
   assert.ok(btnByText(t.host, 'Ask Maestro to share an agent'), 'the agent button stays');
 });
 
-test('models: the form says Models on this computer, notes the Claude plan or API key under a name, and shows a ChatGPT model disabled', async () => {
+test('models: the form says Models on this computer, notes the Claude plan or API key under a name, and a ChatGPT plan model under its name', async () => {
   const locals = [
     { id: 'claude-sdk/claude-opus-5-5', display: 'Opus 5.5', kind: 'subscription', available: true },
     { id: 'openai/gpt-6.2', display: 'gpt-6.2', kind: 'api', available: true },
     { id: 'local/m-1', display: 'm-1', kind: 'local', available: true },
-    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: false, why: "can't be shared yet" },
+    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: true },
   ];
   const t = setup(modelRoutes({ localModels: locals }));
   await openLink(t);
@@ -1784,11 +1784,11 @@ test('models: the form says Models on this computer, notes the Claude plan or AP
   const text = form.textContent;
   assert.ok(text.includes('Models on this computer'));
   assert.ok(text.includes('Opus 5.5'));
-  assert.strictEqual(all(form, '.nl-model-cost').map((n) => n.textContent).join('|'), 'Uses your Claude plan|Billed to your API key');
-  assert.ok(text.includes("gpt-6 (can't be shared yet)"));
+  assert.strictEqual(all(form, '.nl-model-cost').map((n) => n.textContent).join('|'), 'Uses your Claude plan|Billed to your API key|Uses your ChatGPT plan');
+  assert.ok(text.includes('gpt-6') && !text.includes("can't be shared yet"));
   const boxes = all(form, 'input').filter((i) => i.getAttribute('type') === 'checkbox');
   assert.strictEqual(boxes.length, 4);
-  assert.strictEqual(boxes.filter((b) => b.disabled).length, 1, 'only the ChatGPT model is disabled');
+  assert.strictEqual(boxes.filter((b) => b.disabled).length, 0);
 });
 
 test('models: Stop sharing posts the removal and redraws the link', async () => {
