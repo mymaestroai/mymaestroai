@@ -197,10 +197,10 @@ test('consultAllowed: a linked target needs a caller that is not protected, unle
   } finally { hubTurnDone('plain_agent', 'iso_agent'); }
 });
 
-test('hand_off to a linked agent is refused for now', async () => {
+test('hand_off to a linked agent not shared for work is refused (work: see linked-handoff.test.js)', async () => {
   setup();
   const out = await sdk.__followUps.runHandOffTool('hand_off', { agent: ALIAS, topic: 't', brief: 'b' }, 'owner_lead', 0);
-  assert.match(out, /Hand-offs to Pip on peer-a aren't available yet\./);
+  assert.match(out, /Pip on peer-a isn't shared for work, so it can't take a hand-off\./);
 });
 
 test('Stop maps to CancelTask', async () => {

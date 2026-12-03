@@ -99,7 +99,7 @@ const send = (md = {}) => ({
   metadata: Object.assign({ agent: 'alpha', caller: 'bob' }, md),
 });
 
-test('sendMessage: a look share is served at level look; answer stays answer; work is still refused', async () => {
+test('sendMessage: a look share is served at level look; answer stays answer; work is served at level work', async () => {
   // a look share passes level 'look' through (its tools link_read/link_grep/link_glob)
   const look = make('look');
   const rl = await look.serve.sendMessage(send(), { generation: 1 });
@@ -109,11 +109,12 @@ test('sendMessage: a look share is served at level look; answer stays answer; wo
   const ans = make('answer');
   await ans.serve.sendMessage(send(), { generation: 1 });
   assert.strictEqual(ans.st.started[0].net.level, 'answer', 'answer stays answer');
-  // a work share is still refused upstream (liveAgent refuses level 'work') -> denied
+  // a work share is served now (this branch offers 'work'): it reaches the task layer at level 'work' (was: refused -> denied)
   const work = make('work');
   const rw = await work.serve.sendMessage(send(), { generation: 1 });
-  assert.deepStrictEqual(rw, { error: 'denied' }, 'work still refused');
-  assert.strictEqual(work.st.started.length, 0);
+  assert.ok(rw.result && rw.result.task, 'work is served');
+  assert.strictEqual(work.st.started.length, 1);
+  assert.strictEqual(work.st.started[0].net.level, 'work', 'a work share is served as work');
 });
 
 // ── noteAgentActivity: at most one roster refresh per second, turn events only ──

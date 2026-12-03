@@ -49,7 +49,7 @@ function countSites() {
   return out;
 }
 
-// lib/sdk-chat.js: 105 now (the 105th is linkedPersonOfChain: a consultation turn with no person walks up its chain; no net turn gets there). 104 before (linked agents, part C: 13 sites in handleLinkedTurn and its caller check). A net turn (kind 'net') never reaches handleLinkedTurn:
+// lib/sdk-chat.js: 106 now: the 106th is `const handOffTurn = !!(origin ... origin.kind === 'hand_off')` and the consultation/hand_off `from` line next to it (a hand-off turn is asked in its caller's name; no net turn is a hand_off). 105 before (the 105th is linkedPersonOfChain: a consultation turn with no person walks up its chain; no net turn gets there). 104 before (linked agents, part C: 13 sites in handleLinkedTurn and its caller check). A net turn (kind 'net') never reaches handleLinkedTurn:
 // handleChatStreamReserved sends it to handleNetTurn first, and linkedCallerRefusal refuses a caller whose turn is a net turn.
 // lib/sdk-chat.js: 91 before that. The sixth added site is featureGuideOffered: feature_guide is offered only in a lead turn a
 // person typed, so a net turn (kind 'net') never gets it.
@@ -64,7 +64,7 @@ function countSites() {
 // Package M2: lib/net/link-tools.js +1 (offeredFor: the linked-agent tools are never offered in a net turn or a consultation).
 const PINNED = {
   'app.js': 51, 'lib/access.js': 6, 'lib/behaviour-switch.js': 1, 'lib/chat-history.js': 8, 'lib/hub-events.js': 9,
-  'lib/local-model-tool.js': 3, 'lib/net/link-tools.js': 1, 'lib/push.js': 2, 'lib/sdk-chat.js': 105, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
+  'lib/local-model-tool.js': 3, 'lib/net/link-tools.js': 1, 'lib/push.js': 2, 'lib/sdk-chat.js': 106, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
   'lib/transcript.js': 1, 'lib/ui-auto-turns.js': 20, 'lib/ui-chat-view.js': 4, 'lib/voice-person-prefs.js': 1,
   'lib/voice/call.js': 2, 'mobile.js': 54,
 };
@@ -155,13 +155,14 @@ test('access (R21): a member viewing a net turn sees no caller, task id or messa
   assert.ok(!seen.message);
 });
 
-test('for_owner, deep research and every other hub tool: a net turn is offered only its level\'s tools (answer none, look the three link reads, work refused)', () => {
+test('for_owner, deep research and every other hub tool: a net turn is offered only its level\'s tools (answer none, look the three link reads, work the six link_* work tools)', () => {
   const rules = require('../lib/net/rules');
   assert.deepStrictEqual(rules.allowedTools('answer'), []);
   assert.deepStrictEqual(rules.allowedTools('look').slice().sort(), ['link_glob', 'link_grep', 'link_read']);
-  assert.strictEqual(rules.allowedTools('work'), null);
+  // work is offered now: exactly the six link_* work tools (was null: refused)
+  assert.deepStrictEqual(rules.allowedTools('work').slice().sort(), ['link_bash', 'link_edit', 'link_glob', 'link_grep', 'link_read', 'link_write']);
   for (const t of ['for_owner', 'deep_research', 'ask_user', 'consult_agent', 'schedule_task', 'run_job']) {
-    for (const level of ['answer', 'look']) assert.strictEqual(rules.isAllowedTool(level, t), false, `${t} at ${level}`);
+    for (const level of ['answer', 'look', 'work']) assert.strictEqual(rules.isAllowedTool(level, t), false, `${t} at ${level}`);
   }
 });
 

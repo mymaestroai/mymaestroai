@@ -68,14 +68,14 @@ test('agents.list: only shared shareable agents, sorted, card has no other field
   assert.deepStrictEqual(r.result.agents[0].card.x_maestro, { level: 'answer' }, 'no icon on the agent: only the served level');
 });
 
-test('agents.list: the card says the agent\'s icon and the level served (look stays look, work is served as answer)', async () => {
+test('agents.list: the card says the agent\'s icon and the level served (look stays look, work stays work)', async () => {
   const { st, serve } = make({ agents: ['alpha'] });
   st.level = 'look';
   let r = await serve.agentsList({});
   assert.strictEqual(r.result.agents[0].card.x_maestro.level, 'look');
   st.level = 'work';
   r = await serve.agentsList({});
-  assert.strictEqual(r.result.agents[0].card.x_maestro.level, 'answer');
+  assert.strictEqual(r.result.agents[0].card.x_maestro.level, 'work');
   assert.ok(Buffer.from(JSON.stringify(r.result)).length < 4096);
 });
 
@@ -174,8 +174,10 @@ test('case 61 (partial): a narrowed share -> not_found; an unshareable agent -> 
   st.shared.add('alpha'); st.notShareable.add('alpha');
   assert.deepStrictEqual(await serve.sendMessage(send(), {}), { error: 'not_found' });
   st.notShareable.clear(); st.level = 'work';
-  assert.deepStrictEqual(await serve.sendMessage(send(), {}), { error: 'denied' });
-  assert.strictEqual(st.started.length, 0);
+  const r = await serve.sendMessage(send(), {});
+  assert.notDeepStrictEqual(r, { error: 'denied' }, 'a work share is served now');
+  assert.strictEqual(st.started.length, 1);
+  assert.strictEqual(st.started[0].net.level, 'work');
 });
 
 function handlerOf(over = {}) {

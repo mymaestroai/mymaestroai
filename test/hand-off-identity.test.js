@@ -402,7 +402,7 @@ test('review r4: hand_off_note gives another agent of the caller\'s name nothing
 test('the hub wires hand-offs to the identity, its matching rule, the caller\'s owner and the owner notice; other checks keep the strict stamp', () => {
   const sdk = read('lib/sdk-chat.js');
   const factory = sdk.slice(sdk.indexOf('function getHandOffRunner() {'), sdk.indexOf("voiceCall.registerProducer('hand_off'"));
-  assert.match(factory, /stampOf: \(name\) => require\('\.\/agents'\)\.agentIdentity\(name\),/);
+  assert.match(factory, /lr\.linked \? `linked:\$\{lr\.linked\.linkId\}\/\$\{lr\.linked\.slug\}` : require\('\.\/agents'\)\.agentIdentity\(name\); \},/);
   assert.match(factory, /sameAgent: \(stored, now\) => require\('\.\/agents'\)\.sameAgentIdentity\(stored, now\),/);
   assert.match(factory, /ownerOf: \(name\) =>/);
   assert.match(factory, /notifyOwner: async \(r, why\) =>/);

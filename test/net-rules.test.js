@@ -96,17 +96,17 @@ test('normalizeNet: a good mark is kept; a bad one, an unknown level or "work" i
   for (const bad of [null, [], 'x', {}, { linkId: '../x', level: 'answer' }, { linkId: 'l', level: 'admin' }, { linkId: 'l', level: 'answer', knowledge: 'everything' }, { linkId: 'l', level: 'answer', model: 'no slash' }, { linkId: 'l', level: 'answer', model: 7 }]) {
     assert.strictEqual(rules.normalizeNet(bad).ok, false, JSON.stringify(bad));
   }
-  assert.deepStrictEqual([rules.normalizeNet({ linkId: 'l', level: 'work' }).ok, rules.normalizeNet({ linkId: 'l', level: 'work' }).code], [false, 'level_refused']);
+  assert.strictEqual(rules.normalizeNet({ linkId: 'l', level: 'work' }).ok, true, 'work is offered (a share of level work is checked by checkShare)');
 });
 
-test('the allow-list: answer = no tools, look = link_read/link_grep/link_glob, work = refused; mcp prefixes do not widen it', () => {
+test('the allow-list: answer = no tools, look = link_read/link_grep/link_glob, work = the six box tools; mcp prefixes do not widen it', () => {
   assert.deepStrictEqual(rules.allowedTools('answer'), []);
   assert.deepStrictEqual(rules.allowedTools('look'), ['link_read', 'link_grep', 'link_glob']);
-  assert.strictEqual(rules.allowedTools('work'), null);
+  assert.deepStrictEqual(rules.allowedTools('work'), ['link_bash', 'link_read', 'link_write', 'link_edit', 'link_glob', 'link_grep']);
   assert.strictEqual(rules.isAllowedTool('look', 'mcp__agent-hub__link_read'), true);
   for (const t of ['Read', 'Bash', 'mcp__hub__Read', 'consult_agent', 'link_read ']) assert.strictEqual(rules.isAllowedTool('look', t), false, t);
   assert.strictEqual(rules.isAllowedTool('answer', 'link_read'), false);
-  assert.strictEqual(rules.isAllowedTool('work', 'link_read'), false);
+  assert.strictEqual(rules.isAllowedTool('work', 'link_read'), true);
   assert.throws(() => { rules.ALLOW.look.push('Bash'); }, 'the list cannot be changed at run time');
 });
 
@@ -357,7 +357,7 @@ test('refused before anything runs: links off, "work", a non-shareable or unshar
   setSettings({ net: { enabled: false } });
   assert.match(text(await runNet('kim', 'x', NET())), /net_off/);
   setSettings();
-  assert.match(text(await runNet('kim', 'x', NET({ level: 'work' }))), /level_refused/);
+  assert.match(text(await runNet('kim', 'x', NET({ level: 'work' }))), /not_shared/);   // kim is shared at look only
   assert.match(text(await runNet('wal', 'x', NET())), /not_shareable/);
   assert.match(text(await runNet('iso', 'x', NET())), /not_shareable/);
   assert.match(text(await runNet('boss', 'x', NET())), /not_shared/);

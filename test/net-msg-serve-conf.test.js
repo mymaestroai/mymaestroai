@@ -245,7 +245,8 @@ test('case 51: a share narrowed, a link paused or an agent made unshareable betw
   const cases = [
     ['share removed', (st) => st.shared.delete('alpha'), 'not_found'],
     ['agent no longer shareable', (st) => st.notShareable.add('alpha'), 'not_found'],
-    ['level raised beyond this phase', (st) => { st.level = 'work'; }, 'denied'],
+    // 'work' is served now, so the old "level raised beyond this phase: denied" example is gone; a link that ended between admission and dispatch is still refused
+    ['link ended', (st) => { st.link.state = 'revoked'; }, 'unavailable'],
     ['link paused', (st) => { st.link.state = 'paused'; }, 'unavailable'],
   ];
   for (const [label, narrow, expect] of cases) {
@@ -453,9 +454,11 @@ test('case 129: pre-admission failures are RPC errors with zero task rows', asyn
   // not shared / denied grant
   m.st.shared.delete('alpha');
   assert.deepStrictEqual(await m.serve.sendMessage(send(), {}), { error: 'not_found' });
-  m.st.shared.add('alpha'); m.st.level = 'work';
-  assert.deepStrictEqual(await m.serve.sendMessage(send(), {}), { error: 'denied' });
-  m.st.level = 'answer';
+  m.st.shared.add('alpha');
+  // 'work' is served now (it was this test's refused example); an agent that is not shareable (e.g. the owner's own) is still refused: not_found
+  m.st.notShareable.add('alpha');
+  assert.deepStrictEqual(await m.serve.sendMessage(send(), {}), { error: 'not_found' });
+  m.st.notShareable.delete('alpha');
   // the task layer refuses before admitting by RETURNING { state:'rejected', reason } with no task id: each reason is an RPC error
   const refusals = { off: 'unavailable', unavailable: 'unavailable', link_not_active: 'unavailable', bad_request: 'invalid_params', too_large: 'invalid_params',
     attachments_unsupported: 'invalid_params', not_shared: 'not_found', unsupported_route: 'unsupported_route', something_new: 'unavailable' };

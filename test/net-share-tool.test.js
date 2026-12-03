@@ -61,8 +61,12 @@ const CLASS_TABLE = [
   ['identical', BASE, BASE, {}, 'same'],
   ['first share', NONE, BASE, { firstShare: true }, 'stepup'],
   ['new agent on a sharing link', BASE, norm({ agents: [H, { agent: 'scout' }] }), {}, 'confirm'],
-  ['work level new', BASE, withEntry({ level: 'work' }), {}, 'refused'],
-  ['new agent at work', BASE, norm({ agents: [H, { agent: 'scout', level: 'work' }] }), {}, 'refused'],
+  // work is offered now (a step-up card); only work with full knowledge is refused
+  ['work level new', BASE, withEntry({ level: 'work' }), {}, 'stepup'],
+  ['new agent at work', BASE, norm({ agents: [H, { agent: 'scout', level: 'work' }] }), {}, 'stepup'],
+  ['new agent at work with full knowledge', BASE, norm({ agents: [H, { agent: 'scout', level: 'work', knowledge: 'full' }] }), {}, 'refused'],
+  ['level raised to work on a full-knowledge agent', withEntry({ knowledge: 'full' }), withEntry({ level: 'work', knowledge: 'full' }), {}, 'refused'],
+  ['knowledge raised to full on a work agent', withEntry({ level: 'work' }), withEntry({ level: 'work', knowledge: 'full' }), {}, 'refused'],
   ['answer -> look', BASE, withEntry({ level: 'look' }), {}, 'stepup'],
   ['look -> answer', withEntry({ level: 'look' }), BASE, {}, 'narrow'],
   ['new agent at look', BASE, norm({ agents: [H, { agent: 'scout', level: 'look' }] }), {}, 'stepup'],
@@ -92,7 +96,7 @@ const CLASS_TABLE = [
   ['onBusy change', BASE, withEntry({ onBusy: 'reject' }), {}, 'confirm'],
   ['mixed narrow + stepup', withEntry({ connectors: ['mail'] }), withEntry({ connectors: ['calendar'] }), {}, 'stepup'],
   ['mixed narrow + confirm', withEntry({ level: 'look' }), withEntry({ level: 'answer', model: 'anthropic/claude-x' }), {}, 'confirm'],
-  ['mixed stepup + refused', BASE, withEntry({ level: 'work', connectors: ['calendar'] }), {}, 'refused'],
+  ['mixed stepup + refused', BASE, withEntry({ level: 'work', knowledge: 'full', connectors: ['calendar'] }), {}, 'refused'],   // work alone is a stepup now: refusal comes from work + full
 ];
 test('classify: class table', () => {
   assert.ok(CLASS_TABLE.length >= 16);
@@ -104,7 +108,9 @@ test('classify: reasons in plain words', () => {
   assert.ok(classify(BASE, withEntry({ knowledge: 'full' })).why.includes('knowledge: everything it knows'));
   assert.ok(classify(BASE, withEntry({ connectors: ['calendar'] })).why.includes('connector added: calendar'));
   assert.ok(classify(BASE, norm({ agents: [H], limits: { rpm: 100 } })).why.includes('limit raised beyond 10 times the default: requests a minute 100'));
-  assert.deepStrictEqual(classify(BASE, withEntry({ level: 'work' })).why, ['Work level is not offered over a link yet.']);
+  // work is a step-up with its own words; work with full knowledge is refused
+  assert.deepStrictEqual(classify(BASE, withEntry({ level: 'work' })).why, ["level work (it may run commands in a box on this computer: no network, only the link's folder and a read-only copy of what you share)"]);
+  assert.ok(classify(BASE, withEntry({ level: 'work', knowledge: 'full' })).why.includes('Work with full knowledge is not offered yet.'));
 });
 test('LIMIT_BOUND is ten times the defaults and frozen; CARD_ONLY switch', () => {
   // every limit the tool can set (the run time, runTtlMs, is a share limit the tool does not set: refused in propose and narrow)
@@ -237,11 +243,26 @@ test('propose: stale guard', async () => {
   assert.deepStrictEqual(storedShare().agents.map((e) => e.agent), ['clerk']);
   assert.deepStrictEqual(logLines(), []);
 });
+test('propose: work needs Docker on this computer; with Docker it asks a step-up card', async () => {
+  fresh(); setup({ agents: [] });
+  const { ctx, asked } = ctxWith('Confirm');
+  const none = makeTool({ linkBox: { available: async () => false } }).tool;
+  assert.match(await none.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work' }, ctx), /Work needs Docker on this computer\./);
+  assert.strictEqual(asked.length, 0, 'no card without Docker');
+  const throws = makeTool({ linkBox: { available: async () => { throw new Error('x'); } } }).tool;
+  assert.match(await throws.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work' }, ctx), /Work needs Docker on this computer\./);
+  const ok = makeTool({ linkBox: { available: async () => true } }).tool;
+  await ok.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work' }, ctx);
+  assert.strictEqual(asked.length, 1, 'a card is asked');
+  // the card rows use the level wording shared with lib/ui-net-links.js (LEVEL_WORDS.work, left as is); the step-up words are classify's reason
+  assert.ok(JSON.stringify(asked[0]).includes('do work for the other side'), 'card names the work level');
+});
 test('propose: refusals without a card', async () => {
   fresh(); setup({ agents: [H] });
   const { tool } = makeTool(); const { ctx, asked } = ctxWith('Confirm');
   assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'nobody' }, ctx), /nobody cannot be shared/);
-  assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work' }, ctx), /Work level is not offered over a link yet\./);
+  // work is offered now: refused only with full knowledge (here) or without Docker (next test)
+  assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'work', knowledge: 'full' }, ctx), /Work with full knowledge is not offered yet\./);
   assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', level: 'bogus' }, ctx), /Bad level/);
   assert.match(await tool.run({ action: 'propose', link: LINK.id, ownAgentsMax: 99 }, ctx), /ownAgentsMax/);
   assert.match(await tool.run({ action: 'propose', link: LINK.id, level: 'look' }, ctx), /Say which agent/);

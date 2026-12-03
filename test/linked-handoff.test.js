@@ -1,0 +1,176 @@
+'use strict';
+// Piece 2, asking side: a hand-off to an agent shared by a linked install for work (the gate, the run times, the final answer as the
+// report, notes, a link drop and its late answer, cancel). Fakes as in test/linked-turn.test.js; nothing leaves the throwaway install.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+
+const ISO = makeIsolatedInstall('linked-handoff-iso-');
+const AGENTS = [
+  { name: 'owner_lead', model: 'claude-sdk/default', category: 'primary', box: 'bx-lead' },
+  { name: 'sam_lead', model: 'claude-sdk/default', category: 'primary', box: 'bx-sam', owner: 'sam' },
+  { name: 'ln_0123456789', display: 'Pip', model: 'peer/peer-a', category: 'linked', box: 'bx-ln' },
+];
+fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(AGENTS));
+
+const sdk = require(path.join(ISO.lib, 'sdk-chat'));
+const L = sdk.__linked;
+const ALIAS = 'ln_0123456789';
+const TASK = 'a'.repeat(32);
+const CTX = 'c'.repeat(32);
+
+function record(level) {
+  return { name: ALIAS, display: 'Pip', category: 'linked', type: 'normal', model: 'peer/peer-a', owner: null, sharedWith: [], virtual: 'linked', readOnly: true,
+    linked: { id: 'linked:link-aaaaaa/pip', linkId: 'link-aaaaaa', slug: 'pip', peer: 'peer-a', state: 'idle', level } };
+}
+function fakeLa(rec) {
+  return { list: () => [rec], get: (n) => (n === rec.name ? rec : null), isLinked: (n) => n === rec.name, contextFor: () => null, setContext() {},
+    mayAsk: () => false, sharedWith: () => [], onChange: () => () => {} };
+}
+function fakeMessenger() {
+  const m = new EventEmitter();
+  m.sent = []; m.cancelled = []; m.follow = []; m.ack = true;
+  m.task = { id: TASK, status: { state: 'TASK_STATE_COMPLETED' }, artifacts: [{ parts: [{ text: 'The final report' }] }] };
+  m.send = async (a) => { m.sent.push(a); return { requestId: 'r'.repeat(32), taskId: TASK, contextId: CTX, state: 'working' }; };
+  m.getRemote = async () => m.task;
+  m.cancelRemote = async (...a) => { m.cancelled.push(a); return {}; };
+  m.followUpRemote = async (...a) => { m.follow.push(a); return { accepted: m.ack }; };
+  return m;
+}
+const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const update = (o) => ({ linkId: 'link-aaaaaa', requestId: 'r', taskId: TASK, state: null, ...o });
+let la, m, runner, reports;
+function setup(level = 'work') {
+  la = fakeLa(record(level)); m = fakeMessenger();
+  L.setTest({ la, messenger: m }); L.linkedShown.clear();
+  runner = sdk.__followUps.getHandOffRunner();
+  reports = [];
+  runner.deliver = async (agent, message, meta) => { reports.push({ agent, message, meta }); };
+  runner.items.clear();
+  return { la, m, runner };
+}
+function leadTurn(name = 'owner_lead') { sdk.__turn.turnRegistry.set(name, { turnId: name + '-t', origin: { kind: 'user' }, abortController: new AbortController(), personKey: null }); }
+function leadDone(name = 'owner_lead') { sdk.__turn.turnRegistry.delete(name); }
+const handOff = (caller = 'owner_lead') => sdk.__followUps.runHandOffTool('hand_off', { agent: ALIAS, topic: 'Build it', brief: 'Please build the thing.' }, caller, 0);
+async function finish() {   // let any started linked turn end, so the next test starts clean
+  await tick(60);
+  for (const r of runner.items.values()) if (r.state === 'running') { try { runner.cancel({ caller: r.caller, id: r.id }); } catch { /* over */ } }
+  m.emit('remote-update', update({ state: 'canceled' }));
+  await tick(60);
+}
+const only = () => [...runner.items.values()][0];
+
+test('the gate: a work share takes a hand-off; an answer share and a protected caller are refused', async () => {
+  setup('work'); leadTurn(); leadTurn('sam_lead');
+  try {
+    const ok = await handOff();
+    assert.match(ok, /Handed off to Pip on peer-a \(id ho-/);
+    const r = only();
+    assert.equal(r.linked.peer, 'peer-a'); assert.equal(r.brief, 'Please build the thing.');
+    assert.match(r.targetStamp, /^linked:link-aaaaaa\/pip$/);
+    setup('answer');
+    assert.match(await handOff(), /Pip on peer-a isn't shared for work, so it can't take a hand-off\./);
+    assert.equal(runner.items.size, 0);
+    setup('work');
+    const bad = await handOff('sam_lead');   // a member-owned agent keeps its data on this computer
+    assert.match(bad, /You can't hand off to|keeps its data on this computer/);
+    assert.equal(runner.items.size, 0);
+  } finally { await finish(); leadDone(); leadDone('sam_lead'); }
+});
+
+test('the run times go in the send metadata (2 h for a hand-off, 15 min for a chat, 10 min queue) and the report is the final answer', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff();
+    await runner.tick(); await tick();
+    assert.equal(m.sent.length, 1);
+    assert.equal(m.sent[0].runTtlMs, 2 * 60 * 60 * 1000);
+    assert.equal(m.sent[0].queueTtlMs, 10 * 60 * 1000);
+    assert.equal(m.sent[0].caller, 'agent:owner_lead', 'asked in the caller agent\'s name');
+    assert.equal(m.sent[0].destination.handOff, only().id, 'the hand-off id survives the journal');
+    m.emit('remote-update', update({ delta: 'partial ' }));
+    assert.equal(only().progress, 'partial ');
+    m.task.artifacts = [{ parts: [{ text: 'The final report, not just the deltas' }] }];
+    m.emit('remote-update', update({ state: 'completed' }));
+    await tick(80);
+    assert.equal(only().state, 'done');
+    assert.equal(only().result, 'The final report, not just the deltas');
+    await runner.tick(); await tick();
+    assert.equal(reports.length, 1);
+    assert.match(reports[0].message, /The final report, not just the deltas/);
+    // a plain chat asks for 15 minutes
+    const res = { writeHead() {}, write() {}, end() {}, on() {}, once() {} };
+    const p = sdk.handleChatStream({ agent: ALIAS, message: 'hi' }, res, { person: true, userId: 'u1', accounts: true });
+    await tick(); m.emit('remote-update', update({ state: 'completed' })); await p;
+    assert.equal(m.sent[1].runTtlMs, 15 * 60 * 1000); assert.equal(m.sent[1].queueTtlMs, 10 * 60 * 1000);
+  } finally { await finish(); leadDone(); }
+});
+
+test('call.js send puts runTtlMs and queueTtlMs in the metadata', () => {
+  const src = fs.readFileSync(path.join(ISO.lib, 'net', 'msg', 'call.js'), 'utf8');
+  assert.match(src, /runTtlMs, queueTtlMs \} = \{\}/);
+  assert.match(src, /metadata\[k\] = v/);
+});
+
+test('a note to the running hand-off goes over the link as the caller agent and counts only when accepted', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    const out = await runner.note({ caller: 'owner_lead', id, text: 'also add tests' });
+    assert.equal(m.follow.length, 1);
+    assert.equal(m.follow[0][2], 'agent:owner_lead', 'the same label the turn was sent with');
+    assert.equal(out.queuedNotes, 0, 'accepted: delivered');
+    m.ack = false;
+    const out2 = await runner.note({ caller: 'owner_lead', id, text: 'and docs' });
+    assert.equal(m.follow.length, 2);
+    assert.equal(out2.queuedNotes, 1, 'not accepted: kept for the next step');
+    m.emit('remote-update', update({ state: 'canceled' })); await tick(50);
+  } finally { await finish(); leadDone(); }
+});
+
+test('a link drop keeps the hand-off running; the late answer completes it with the real report; no answer in time fails it', async () => {
+  setup('work'); leadTurn();
+  const realSetTimeout = global.setTimeout;
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    m.emit('remote-update', update({ delta: 'Almost ' }));
+    global.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, ms === 60000 ? 20 : ms, ...a);
+    m.emit('link', { linkId: 'link-aaaaaa', phase: 'closed' });
+    await tick(120);
+    global.setTimeout = realSetTimeout;
+    assert.equal(only().state, 'running', 'not done');
+    assert.match(only().progress, /the link to peer-a dropped; waiting for the answer/);
+    assert.equal(only().linkTask, TASK);
+    await L.deliverLinkedLate({ destination: { agent: ALIAS, linked: true, caller: 'agent:owner_lead', handOff: id }, result: { taskId: TASK, state: 'completed', text: 'The real answer', linkName: 'peer-a' } });
+    assert.equal(only().state, 'done');
+    assert.equal(only().result, 'The real answer');
+    // nothing arrives: the limit ends it failed
+    setup('work'); await handOff(); await runner.tick(); await tick();
+    const id2 = only().id;
+    runner.linkDropped(id2, { peer: 'peer-a', taskId: 'b'.repeat(32), ttlMs: 20 });
+    await tick(80);
+    assert.equal(only().state, 'failed');
+    assert.equal(only().error, 'No answer came back from peer-a.');
+  } finally { global.setTimeout = realSetTimeout; await finish(); leadDone(); }
+});
+
+test('cancel maps to stopAgentTurn, which sends CancelTask; the hand-off is cancelled and the caller is told', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    const v = runner.cancel({ caller: 'owner_lead', id });
+    assert.equal(v.state, 'cancelled');
+    await tick(50);
+    assert.equal(m.cancelled.length, 1);
+    assert.equal(m.cancelled[0][1], TASK);
+    assert.equal(sdk.isAgentActive(ALIAS), false);
+    const text = await sdk.__followUps.runHandOffTool('hand_off_cancel', { id: only().id }, 'owner_lead', 0).catch((e) => String(e.message));
+    assert.match(String(text), /./);
+  } finally { await finish(); leadDone(); }
+});
