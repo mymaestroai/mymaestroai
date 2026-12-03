@@ -37,6 +37,7 @@ function fakeSdk(script, seen = {}) {
 const asst = (...content) => ({ type: 'assistant', message: { content, usage: { input_tokens: 5, output_tokens: 2 } } });
 const result = (extra = {}) => ({ type: 'result', is_error: false, total_cost_usd: 0.0123, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 }, ...extra });
 const MSGS = [{ role: 'user', content: 'hi' }];
+const ENV = { CLAUDE_CODE_OAUTH_TOKEN: 'tok-fake' };   // signed in by token: nothing on the real disk is looked at
 
 test('options: no built-in tools, one in-process server, isolated env, fresh temp folders removed afterwards', async () => {
   const seen = {};
@@ -74,7 +75,7 @@ test('a text-only answer: text, no calls, usage and cost; deltas stream', async 
     { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'lo' } } },
     asst({ type: 'text', text: 'Hello' }), result()]);
   const deltas = [];
-  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk, env: {}, onDelta: (t) => deltas.push(t) });
+  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk, env: ENV, onDelta: (t) => deltas.push(t) });
   assert.strictEqual(r.text, 'Hello');
   assert.deepStrictEqual(r.calls, []);
   assert.deepStrictEqual(r.usage, { inputTokens: 15, outputTokens: 4, cacheRead: 3, cacheWrite: 2 });
@@ -86,7 +87,7 @@ test('a tool_use: the call is captured with the model\'s id, the query is aborte
   const seen = {};
   let ran = 0;
   const sdk = fakeSdk(() => [asst({ type: 'text', text: 'Let me check.' }, { type: 'tool_use', id: 'toolu_abc', name: 'mcp__linked__lookup_item', input: { id: '7' } }), result()], seen);
-  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: TOOLS, sdk, env: {} });
+  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: TOOLS, sdk, env: ENV });
   assert.deepStrictEqual(r.calls, [{ callId: 'toolu_abc', name: 'lookup_item', args: { id: '7' } }]);
   assert.strictEqual(r.text, 'Let me check.');
   assert.strictEqual(seen.options.abortController.signal.aborted, true);
@@ -101,7 +102,7 @@ test('a handler reached without a stream block records a generated call id and a
   const sdk = fakeSdk((o, s) => [asst({ type: 'text', text: 'x' }), { type: 'noop', run: s }, result()], seen);
   const orig = sdk.query;
   sdk.query = (a) => { const it = orig(a); return (async function* () { yield* (async function* () { const m = await it.next(); yield m.value; await seen.tools[0].handler({ id: '9' }); const n = await it.next(); if (!n.done) yield n.value; })(); })(); };
-  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: TOOLS, sdk, env: {} });
+  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: TOOLS, sdk, env: ENV });
   assert.strictEqual(r.calls.length, 1);
   assert.match(r.calls[0].callId, /^call_[0-9a-f]{16}$/);
   assert.deepStrictEqual([r.calls[0].name, r.calls[0].args], ['lookup_item', { id: '9' }]);
@@ -122,14 +123,132 @@ test('renderTranscript: labelled sections, tool calls and results, stable', () =
   assert.strictEqual(renderTranscript([{ role: 'user', content: 'a' }]), renderTranscript([{ role: 'user', content: 'a' }]));
 });
 
-test('a tool name that does not fit an MCP name is an error; so is a failed query, plainly', async () => {
-  const sdk = fakeSdk(() => [result()]);
+test('a tool name that does not fit an MCP name is skipped (text-only call); a failed query is an error, plainly', async () => {
   for (const name of ['x'.repeat(52), 'bad name', 'dot.name']) {
-    await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [{ name, description: '', parameters: {} }], sdk, env: {} }), /tool name not usable/);
+    const seen = {};
+    const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [{ name, description: '', parameters: {} }], sdk: fakeSdk(() => [asst({ type: 'text', text: 'ok' }), result()], seen), env: ENV });
+    assert.strictEqual(r.text, 'ok');
+    assert.deepStrictEqual(seen.options.allowedTools, []);
+    assert.deepStrictEqual(seen.options.mcpServers, {});
+    assert.deepStrictEqual(seen.tools, []);
   }
-  await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [{ name: 'y'.repeat(51), description: '', parameters: {} }], sdk: fakeSdk(() => [result()]), env: {} });
+  const seen2 = {};
+  await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [{ name: 'bad name', description: '', parameters: {} }, ...TOOLS], sdk: fakeSdk(() => [result()], seen2), env: ENV });
+  assert.deepStrictEqual(seen2.options.allowedTools, ['mcp__linked__lookup_item']);
+  await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [{ name: 'y'.repeat(51), description: '', parameters: {} }], sdk: fakeSdk(() => [result()]), env: ENV });
   const bad = { ...fakeSdk(() => []), query: () => (async function* () { throw new Error('boom at /home/u/secret/file.js\n    at stack'); })() };
-  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: bad, env: {} }), (e) => !/\n/.test(e.message) && !e.message.includes('/home') && /boom/.test(e.message));
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: bad, env: ENV }), (e) => !/\n/.test(e.message) && !e.message.includes('/home') && /boom/.test(e.message));
+});
+
+// ---- review fixes: sign-in, isolation, subscription-only env, maxTokens, usage on every end ----------------------
+
+const { claudeSignedIn } = require('../lib/net/model-serve-claude');
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+/** a fake sdk whose query runs fn(options, seen) (an async generator body) */
+const genSdk = (fn, seen = {}) => ({ ...fakeSdk(() => []), seen, query: ({ options }) => { seen.options = options; return fn(options, seen); } });
+
+test('sign-in: a token in the environment keeps the config folder empty', async () => {
+  const seen = {};
+  await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: fakeSdk(() => [asst({ type: 'text', text: 'ok' }), result()], seen), env: ENV });
+  assert.ok(seen.cfgExisted, 'empty while the query ran');
+});
+
+test('sign-in: without a token ONLY the owner\'s sign-in file is copied into the fresh config folder (0700/0600), and it goes with the folder', async () => {
+  for (const mode of ['home', 'configdir']) {
+    const home = tmp('ms-home-');
+    const cdir = mode === 'home' ? path.join(home, '.claude') : tmp('ms-cdir-');
+    fs.mkdirSync(cdir, { recursive: true });
+    fs.writeFileSync(path.join(cdir, '.credentials.json'), '{"fake":true}');
+    fs.writeFileSync(path.join(cdir, 'settings.json'), '{"hooks":{}}');
+    fs.mkdirSync(path.join(cdir, 'skills'));
+    const env = mode === 'home' ? { HOME: home } : { HOME: home, CLAUDE_CONFIG_DIR: cdir };
+    assert.strictEqual(claudeSignedIn(env), true);
+    const seen = {};
+    await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], env, sdk: genSdk(async function* (o) {
+      const d = o.env.CLAUDE_CONFIG_DIR;
+      seen.dir = d; seen.files = fs.readdirSync(d); seen.dirMode = fs.statSync(d).mode & 0o777;
+      seen.fileMode = fs.statSync(path.join(d, '.credentials.json')).mode & 0o777;
+      seen.body = fs.readFileSync(path.join(d, '.credentials.json'), 'utf8');
+      yield asst({ type: 'text', text: 'ok' }); yield result();
+    }) });
+    assert.deepStrictEqual(seen.files, ['.credentials.json']);
+    assert.strictEqual(seen.dirMode, 0o700);
+    assert.strictEqual(seen.fileMode, 0o600);
+    assert.strictEqual(seen.body, '{"fake":true}');
+    assert.notStrictEqual(seen.dir, cdir);
+    assert.ok(!fs.existsSync(seen.dir), 'the copy is gone after the call');
+    assert.ok(fs.existsSync(path.join(cdir, '.credentials.json')), 'the owner\'s own file is untouched');
+  }
+});
+
+test('sign-in: neither a token nor a file -> a plain error before anything starts', async () => {
+  const home = tmp('ms-nohome-');
+  let started = 0;
+  const sdk = { ...fakeSdk(() => []), query: () => { started++; return (async function* () {})(); } };
+  assert.strictEqual(claudeSignedIn({ HOME: home }), false);
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk, env: { HOME: home } }), (e) => e.message === 'Claude is not signed in on this computer.');
+  assert.strictEqual(started, 0);
+});
+
+test('isolation: account connectors off, ours kept, dontAsk (anything not allow-listed is denied without a prompt)', async () => {
+  const seen = {};
+  await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: TOOLS, system: 's', sdk: fakeSdk(() => [asst({ type: 'text', text: 'ok' }), result()], seen), env: ENV });
+  const o = seen.options;
+  assert.strictEqual(o.settings.disableClaudeAiConnectors, true);
+  assert.strictEqual(o.env.ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
+  assert.strictEqual(o.permissionMode, 'dontAsk');
+  assert.deepStrictEqual(o.tools, []);
+  assert.deepStrictEqual(o.settingSources, []);
+  assert.deepStrictEqual(o.plugins, []);
+  assert.strictEqual(o.strictMcpConfig, true);
+  assert.strictEqual(o.persistSession, false);
+  assert.deepStrictEqual(Object.keys(o.mcpServers), ['linked']);
+  assert.deepStrictEqual(o.allowedTools, ['mcp__linked__lookup_item']);
+  assert.ok(o.cwd && o.env.CLAUDE_CONFIG_DIR);
+});
+
+test('subscription only: no provider-selection or cloud credential variable reaches the client', async () => {
+  const parent = { CLAUDE_CODE_OAUTH_TOKEN: 'tok', PATH: '/x', ANTHROPIC_API_KEY: 'a', ANTHROPIC_AUTH_TOKEN: 'b', ANTHROPIC_BASE_URL: 'http://x', ANTHROPIC_BEDROCK_BASE_URL: 'c',
+    ANTHROPIC_VERTEX_PROJECT_ID: 'd', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', AWS_ACCESS_KEY_ID: 'e', AWS_SECRET_ACCESS_KEY: 'f', AWS_PROFILE: 'g',
+    AWS_REGION: 'h', GOOGLE_APPLICATION_CREDENTIALS: '/k', CLOUD_ML_REGION: 'l' };
+  const seen = {};
+  await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: fakeSdk(() => [asst({ type: 'text', text: 'ok' }), result()], seen), env: parent });
+  const e = seen.options.env;
+  for (const k of Object.keys(parent)) if (k !== 'CLAUDE_CODE_OAUTH_TOKEN' && k !== 'PATH') assert.strictEqual(e[k], undefined, k);
+  assert.strictEqual(e.CLAUDE_CODE_OAUTH_TOKEN, 'tok');
+  assert.strictEqual(e.PATH, '/x');
+});
+
+test('maxTokens becomes CLAUDE_CODE_MAX_OUTPUT_TOKENS (integer 1..32768 only)', async () => {
+  const run = async (maxTokens, env = ENV) => { const seen = {}; await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], maxTokens, sdk: fakeSdk(() => [result()], seen), env }); return seen.options.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS; };
+  assert.strictEqual(await run(777), '777');
+  assert.strictEqual(await run(32768), '32768');
+  assert.strictEqual(await run(0), undefined);
+  assert.strictEqual(await run(40000, { ...ENV, CLAUDE_CODE_MAX_OUTPUT_TOKENS: '999999' }), undefined);
+});
+
+test('usage is reported when the call ends by capture (message_delta), by cancel, and by error', async () => {
+  const ev = (event) => ({ type: 'stream_event', event });
+  const start = ev({ type: 'message_start', message: { usage: { input_tokens: 7, cache_read_input_tokens: 3, cache_creation_input_tokens: 1, output_tokens: 1 } } });
+  const delta = ev({ type: 'message_delta', usage: { output_tokens: 42 } });
+  // capture: the tool_use ends the call; the result never comes
+  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: TOOLS, env: ENV, sdk: genSdk(async function* () {
+    yield start; yield delta; yield { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__linked__lookup_item', input: {} }] } };
+  }) });
+  assert.deepStrictEqual(r.usage, { inputTokens: 11, outputTokens: 42, cacheRead: 3, cacheWrite: 1 });
+  // cancel after streamed events: the error carries what was seen, and onUsage saw it live
+  const ac = new AbortController(); const live = [];
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], env: ENV, signal: ac.signal, onUsage: (u) => live.push(u), sdk: genSdk(async function* () {
+    yield start; yield delta; ac.abort(); throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+  }) }), (e) => e.message === 'canceled' && e.usage.outputTokens === 42 && e.usage.inputTokens === 11 && e.costUsd === null);
+  assert.strictEqual(live[live.length - 1].outputTokens, 42);
+  // provider error after usage, and an error result with a cost
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], env: ENV, sdk: genSdk(async function* () {
+    yield start; throw new Error('upstream died');
+  }) }), (e) => /upstream died/.test(e.message) && e.usage.inputTokens === 11 && e.usage.outputTokens === 1);
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], env: ENV, sdk: genSdk(async function* () {
+    yield start; yield result({ is_error: true, result: 'overloaded', total_cost_usd: 0.5 });
+  }) }), (e) => /overloaded/.test(e.message) && e.costUsd === 0.5 && e.usage.inputTokens === 15);
 });
 
 // ---- model-serve routing --------------------------------------------------------------------------------------
@@ -209,4 +328,80 @@ test('a local model: unchanged budget (paid:false, estCost 0) and a ledger row w
   assert.strictEqual(e.s.ledger.length, 1);
   assert.strictEqual(e.s.ledger[0].costUsd, 0);
   assert.strictEqual(e.s.ledger[0].callerId, LINK);
+}));
+
+// ---- review fixes: ONE ledger row and one settle per dispatched call, on every end path ---------------------------
+
+const settleTicks = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise((x) => setImmediate(x)); };
+const untilTrue = async (fn) => { for (let i = 0; i < 300; i++) { if (fn()) return; await new Promise((x) => setImmediate(x)); } throw new Error('timed out'); };
+const waitAbort = (signal) => new Promise((res) => { if (signal.aborted) res(); else signal.addEventListener('abort', res, { once: true }); });
+
+test('cancel after a streamed delta: ONE ledger row with the usage seen, ok false; the budget settles with the same numbers', allowAll(async () => {
+  const model = 'claude-sdk/claude-sonnet-5-5';
+  const e = serveEnv(model, {
+    claudeChat: async (a) => {
+      a.onUsage({ inputTokens: 20, outputTokens: 3, cacheRead: 4, cacheWrite: 0 }, null);
+      a.onDelta('partial');
+      await waitAbort(a.signal);
+      throw Object.assign(new Error('canceled'), { usage: { inputTokens: 20, outputTokens: 3, cacheRead: 4, cacheWrite: 0 }, costUsd: null });
+    },
+  });
+  const r = await e.ms.modelsChat(prm(model), { generation: 1, rpcId: crypto.randomBytes(16).toString('hex') });
+  const id = r.result.task.id;
+  await untilTrue(() => e.rows()[0] && e.rows()[0].state === 'working');
+  await settleTicks(5);
+  e.ms.cancel(id, 'bob');
+  await untilTrue(() => e.s.ledger.length > 0);
+  await settleTicks();
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.strictEqual(e.s.ledger[0].ok, false);
+  assert.strictEqual(e.s.ledger[0].inputTokens, 20);
+  assert.strictEqual(e.s.ledger[0].outputTokens, 3);
+  assert.strictEqual(e.s.ledger[0].cacheRead, 4);
+  assert.strictEqual(e.s.settles.length, 1);
+  assert.strictEqual(e.s.settles[0].inputTokens, 20);
+  assert.strictEqual(e.s.settles[0].outputTokens, 3);
+}));
+
+test('a provider error after usage: ONE ledger row with that usage, ok false', allowAll(async () => {
+  const model = 'claude-sdk/claude-sonnet-5-5';
+  const e = serveEnv(model, {
+    claudeChat: async (a) => { a.onUsage({ inputTokens: 30, outputTokens: 5, cacheRead: 0, cacheWrite: 0 }, null); throw Object.assign(new Error('overloaded'), { usage: { inputTokens: 30, outputTokens: 9, cacheRead: 0, cacheWrite: 0 }, costUsd: null }); },
+  });
+  const row = await runOne(e, model);
+  assert.strictEqual(row.state, 'failed');
+  await settleTicks();
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.deepStrictEqual([e.s.ledger[0].inputTokens, e.s.ledger[0].outputTokens, e.s.ledger[0].ok], [30, 9, false]);
+  assert.strictEqual(e.s.settles.length, 1);
+  assert.strictEqual(e.s.settles[0].outputTokens, 9);
+}));
+
+test('a captured tool call: the row carries the output tokens (from message_delta) and ok true', allowAll(async () => {
+  const model = 'claude-sdk/claude-sonnet-5-5';
+  const e = serveEnv(model, { claudeChat: async () => ({ text: '', calls: [{ callId: 'toolu_9', name: 'lookup_item', args: {} }], usage: { inputTokens: 11, outputTokens: 42, cacheRead: 3, cacheWrite: 1 }, costUsd: null }) });
+  const row = await runOne(e, model);
+  assert.strictEqual(row.state, 'completed');
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.deepStrictEqual([e.s.ledger[0].inputTokens, e.s.ledger[0].outputTokens, e.s.ledger[0].ok], [11, 42, true]);
+}));
+
+test('an unpriced API model reserves a conservative estimate, never 0', allowAll(async () => {
+  const model = 'openrouter/zz-model-with-no-price-1';
+  const e = serveEnv(model);   // no estimateCost stand-in: budget.estimate with its unknown-price fallback
+  await runOne(e, model);
+  assert.strictEqual(e.s.reserves[0].paid, true);
+  assert.ok(e.s.reserves[0].estCost > 0, 'estCost ' + e.s.reserves[0].estCost);
+}));
+
+test('a cost the provider reported is kept over a local estimate (ledger and budget)', allowAll(async () => {
+  const model = 'openrouter/some-model';
+  const e = serveEnv(model, {
+    estimateCost: () => 123,
+    chat: () => (async function* () { yield { choices: [{ delta: { content: 'x' } }] }; yield { choices: [], usage: { prompt_tokens: 100, completion_tokens: 50, cost: 0.77 } }; })(),
+  });
+  await runOne(e, model);
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.strictEqual(e.s.ledger[0].costUsd, 0.77);
+  assert.strictEqual(e.s.settles[0].costUsd, 0.77);
 }));
