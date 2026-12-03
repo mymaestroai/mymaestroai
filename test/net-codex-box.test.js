@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 const { createCodexBox, codexShareReady, buildArgv, authPathFor, RENEW, NOT_SIGNED_IN, CODEX_IMAGE } = require('../lib/net/codex-box');
 const { codexChat, BOX_SANDBOX, boxToolConfig, toolOffConfig } = require('../lib/net/model-serve-codex');
 const { AppServerClient } = require('../lib/codex-cli/app-server');
@@ -11,26 +13,33 @@ const INST = 'abcd0123';
 const AUTH = '/home/owner/.codex/auth.json';
 
 function setup(o = {}) {
-  const calls = []; const gone = new Set(); const existing = new Set(o.existing || []);
-  const run = async (args) => {
-    calls.push(args);
+  const calls = []; const optsSeen = []; const gone = new Set(); const existing = new Set(o.existing || []);
+  const hubHome = o.hubHome || fs.mkdtempSync(path.join(os.tmpdir(), 'codex-box-test-'));
+  const run = async (args, opts) => {
+    calls.push(args); optsSeen.push(opts);
     const [a, b] = args;
     if (o.dockerMissing) return { stdout: '', stderr: 'no docker', code: 127 };
     if (a === 'version') return { stdout: '27', stderr: '', code: 0 };
     if (a === 'image') return { stdout: '', stderr: o.noImage ? 'No such image' : '', code: o.noImage ? 1 : 0 };
-    if (a === 'network' && b === 'inspect') return existing.has(args[2]) ? { stdout: '[]', stderr: '', code: 0 } : { stdout: '', stderr: 'No such network', code: 1 };
+    if (a === 'network' && b === 'inspect') {
+      const nm = args[args.length - 1];
+      if (!existing.has(nm)) return { stdout: '', stderr: 'No such network', code: 1 };
+      const isNet = nm.startsWith('mm-codex-net-');
+      const j = { Name: nm, Internal: isNet, Labels: { 'mm.codexinfra': INST }, ...((o.netInfo && o.netInfo[isNet ? 'net' : 'out']) || {}) };
+      return { stdout: JSON.stringify(j), stderr: '', code: 0 };
+    }
     if (a === 'inspect') {
       if (args[3] && args[3].includes('mm-codex-proxy')) return o.proxyMissing ? { stdout: '', stderr: 'No such object', code: 1 } : { stdout: 'true', stderr: '', code: 0 };
-      return (gone.has(args[args.length - 1]) && !o.stillThere) || !o.stillThere ? { stdout: '', stderr: 'Error: No such object', code: 1 } : { stdout: 'id', stderr: '', code: 0 };
+      return !(o.stillThere && /^mm-codex-/.test(args[args.length - 1])) ? { stdout: '', stderr: 'Error: No such object', code: 1 } : { stdout: 'id', stderr: '', code: 0 };
     }
-    if (a === 'rm') { gone.add(args[2]); return { stdout: '', stderr: '', code: o.rmFails ? 1 : 0 }; }
-    if (a === 'ps') return { stdout: 'aaaa1111\nbbbb2222\n', stderr: '', code: 0 };
+    if (a === 'rm') { const fail = typeof o.rmFails === 'function' ? o.rmFails(args) : o.rmFails; if (!fail) gone.add(args[2]); return { stdout: '', stderr: '', code: fail ? 1 : 0 }; }
+    if (a === 'ps') return o.psFails ? { stdout: '', stderr: 'daemon', code: 1 } : { stdout: 'aaaa1111\nbbbb2222\n', stderr: '', code: 0 };
     if (a === 'run') return { stdout: 'cid', stderr: o.runFails ? 'boom' : '', code: o.runFails ? 1 : 0 };
     return { stdout: '', stderr: '', code: 0 };
   };
-  const box = createCodexBox({ run, image: 'img:codex', installTag: INST, uid: 1000, gid: 1000, authPath: () => AUTH, statFile: () => ({ isFile: () => !o.noAuth }), loginStatus: o.loginStatus === undefined ? async () => ({ loggedIn: true, mode: 'chatgpt' }) : o.loginStatus, refresh: o.refresh || null });
-  if (o.noAuth) { const box2 = createCodexBox({ run, image: 'img:codex', installTag: INST, authPath: () => AUTH, statFile: () => { throw new Error('ENOENT'); } }); return { box: box2, calls }; }
-  return { box, calls };
+  const box = createCodexBox({ run, image: 'img:codex', installTag: INST, uid: 1000, gid: 1000, authPath: () => AUTH, statFile: () => ({ isFile: () => !o.noAuth }), loginStatus: o.loginStatus === undefined ? async () => ({ loggedIn: true, mode: 'chatgpt' }) : o.loginStatus, refresh: o.refresh || null, hubHome, env: o.env || {}, sleep: async () => {} });
+  if (o.noAuth) { const box2 = createCodexBox({ run, image: 'img:codex', installTag: INST, authPath: () => AUTH, statFile: () => { throw new Error('ENOENT'); }, hubHome, env: {}, sleep: async () => {} }); return { box: box2, calls, optsSeen, hubHome }; }
+  return { box, calls, optsSeen, hubHome };
 }
 
 test('the box container argv: read-only, no caps, internal network, tmpfs, one :ro auth mount, labels, proxy env', async () => {
@@ -69,6 +78,7 @@ test('networks and proxy are set up: internal box network, proxy on both, only w
   const b = setup({ existing: [`mm-codex-net-${INST}`, `mm-codex-out-${INST}`] });
   await b.box.acquire();
   assert.ok(!b.calls.some((c) => c[0] === 'network' && c[1] === 'create'), 'existing networks are kept');
+  assert.ok(b.calls.some((c) => c[0] === 'network' && c[1] === 'inspect' && c[2] === '--format' && c[3] === '{{json .}}'));
 });
 
 test('release removes the box, checked; a second release does nothing; a failed removal throws', async () => {
@@ -77,7 +87,7 @@ test('release removes the box, checked; a second release does nothing; a failed 
   await lease.release(); await lease.release();
   assert.strictEqual(calls.filter((c) => c[0] === 'rm' && c[2] === lease.name).length, 1);
   assert.deepStrictEqual(box.liveNames(), []);
-  const f = setup({ rmFails: true });
+  const f = setup({ rmFails: (a) => /^mm-codex-/.test(a[2]) });
   const l2 = await f.box.acquire();
   await assert.rejects(l2.release(), /could not remove/);
   const s = setup({ stillThere: true });
@@ -146,7 +156,7 @@ test('codexShareReady: true only with docker and the image (injected runner)', a
 const TOOLS = [{ name: 'note', description: 'save a note', parameters: { type: 'object', properties: { text: { type: 'string' } } } }];
 function fakeBox() {
   const s = { acquired: 0, released: 0 };
-  return { s, box: { async acquire() { s.acquired++; return { bin: 'docker', args: ['exec', '-i', '-w', '/work', 'mm-codex-x', 'codex', 'app-server'], env: { PATH: '/bin' }, release: async () => { s.released++; } }; } } };
+  return { s, box: { async acquire() { s.acquired++; return { bin: 'docker', args: ['exec', '-i', '-w', '/work', 'mm-codex-x', 'codex', 'app-server'], env: { PATH: '/bin', DOCKER_HOST: 'tcp://d:1' }, release: async () => { s.released++; } }; } } };
 }
 function stubClient(script) {
   const s = { requests: [], opts: null, closed: 0 };
@@ -170,6 +180,7 @@ test('codexChat with a box: docker exec, danger-full-access, every tool off (she
   assert.strictEqual(st.s.opts.bin, 'docker');
   assert.deepStrictEqual(st.s.opts.args, ['exec', '-i', '-w', '/work', 'mm-codex-x', 'codex', 'app-server']);
   assert.strictEqual(st.s.opts.scopeWrap, null);
+  assert.deepStrictEqual(st.s.opts.env, { PATH: '/bin', DOCKER_HOST: 'tcp://d:1' }, 'the exec spawn gets the lease env (the box docker environment)');
   const ts = st.s.requests.find((x) => x.method === 'thread/start').params;
   assert.strictEqual(ts.sandbox, BOX_SANDBOX); assert.strictEqual(ts.sandbox, 'danger-full-access');
   assert.strictEqual(ts.approvalPolicy, 'never'); assert.strictEqual(ts.cwd, '/work');
@@ -232,4 +243,92 @@ test('AppServerClient takes a command: docker exec args, no scope wrap, no memor
   assert.strictEqual(got.file, 'docker');
   assert.deepStrictEqual(got.args, ['exec', '-i', 'b', 'codex', 'app-server']);
   assert.deepStrictEqual(got.o.env, { PATH: '/bin' });
+});
+
+// ── review fixes ──
+test('production sign-in checks require paths that exist (../../codex-cli, ../../codex-cli/app-server)', () => {
+  const dir = path.join(__dirname, '..', 'lib', 'net', 'codex-box');
+  const src = fs.readFileSync(path.join(dir, 'index.js'), 'utf8');
+  const rels = [...new Set([...src.matchAll(/require\('(\.\.?\/[^']*)'\)/g)].map((m) => m[1]))];
+  assert.ok(rels.includes('../../codex-cli') && rels.includes('../../codex-cli/app-server'));
+  assert.ok(!rels.includes('../codex-cli') && !rels.includes('../codex-cli/app-server'));
+  for (const r of rels) assert.doesNotThrow(() => require.resolve(r, { paths: [dir] }), r);
+});
+
+test('release: a failed removal does not mark released; the name stays pending (persisted) and a retry really retries', async () => {
+  let fail = true;
+  const { box, calls, hubHome } = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
+  const lease = await box.acquire();
+  await assert.rejects(lease.release(), /could not remove/);
+  assert.deepStrictEqual(box.liveNames(), [lease.name]);
+  assert.deepStrictEqual(box.pendingNames(), [lease.name]);
+  const file = path.join(hubHome, 'data', 'net', 'codex-box-pending.json');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).names, [lease.name]);
+  const before = calls.filter((c) => c[0] === 'rm' && c[2] === lease.name).length;
+  fail = false;
+  await lease.release();
+  assert.ok(calls.filter((c) => c[0] === 'rm' && c[2] === lease.name).length > before, 'the retry ran docker rm');
+  assert.deepStrictEqual(box.pendingNames(), []); assert.deepStrictEqual(box.liveNames(), []);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).names, []);
+});
+
+test('pending names are retried on the next acquire (and loaded from the file after a restart); still failing -> refused in plain words', async () => {
+  let fail = true;
+  const a = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
+  const lease = await a.box.acquire();
+  await assert.rejects(lease.release(), /could not remove/);
+  // a new process: same hub home, fresh box object
+  const b = setup({ hubHome: a.hubHome, rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
+  await assert.rejects(b.box.acquire(), (e) => e.message === 'The ChatGPT box could not be cleaned up; try again shortly.');
+  assert.ok(!b.calls.some((c) => c[0] === 'run' && c.includes('sleep')), 'no box started while one is still pending');
+  fail = false;
+  const l2 = await b.box.acquire();
+  assert.ok(b.calls.some((c) => c[0] === 'rm' && c[2] === lease.name), 'the pending box was removed first');
+  assert.deepStrictEqual(b.box.pendingNames(), []);
+  await l2.release();
+});
+
+test('a sweep with any failure is not cached as done: retried with backoff, then acquire is refused in plain words; a later full success is cached', async () => {
+  let fail = true; let sleeps = 0;
+  const calls = []; 
+  const base = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
+  const box = createCodexBox({ run: async (a, o) => { return a[0] === 'rm' && fail ? { stdout: '', stderr: 'busy', code: 1 } : (calls.push(a), { stdout: a[0] === 'ps' ? 'aaaa1111\n' : '', stderr: a[0] === 'inspect' ? 'No such object' : '', code: a[0] === 'inspect' ? 1 : 0 }); }, image: 'i', installTag: INST, authPath: () => AUTH, statFile: () => ({ isFile: () => true }), hubHome: base.hubHome, env: {}, sleep: async () => { sleeps++; }, sweepBackoffMs: [1, 2] });
+  await assert.rejects(box.acquire(), (e) => e.message === 'The ChatGPT box could not be cleaned up; try again shortly.');
+  assert.strictEqual(sleeps, 2, 'two backoffs between three tries');
+  fail = false;
+  const psBefore = calls.filter((c) => c[0] === 'ps').length;
+  await box.ensureSwept();
+  await box.ensureSwept();
+  assert.strictEqual(calls.filter((c) => c[0] === 'ps').length, psBefore + 1, 'cached only after a full success');
+  const f2 = setup({ psFails: true });
+  await assert.rejects(f2.box.acquire(), /cleaned up/);
+});
+
+test('an existing box network that is not internal, or has no / another install label, is refused (never reused); same for the proxy network label', async () => {
+  const both = [`mm-codex-net-${INST}`, `mm-codex-out-${INST}`];
+  const a = setup({ existing: both, netInfo: { net: { Internal: false } } });
+  await assert.rejects(a.box.acquire(), /not this install's sealed network/);
+  assert.ok(!a.calls.some((c) => (c[0] === 'run') || (c[0] === 'network' && (c[1] === 'connect' || c[1] === 'create'))), 'nothing started or joined');
+  const b = setup({ existing: both, netInfo: { net: { Labels: { 'mm.codexinfra': 'ffffffff' } } } });
+  await assert.rejects(b.box.acquire(), /not this install's sealed network/);
+  const c = setup({ existing: both, netInfo: { net: { Labels: null } } });
+  await assert.rejects(c.box.acquire(), /sealed network/);
+  const d = setup({ existing: both, netInfo: { out: { Labels: { 'mm.codexinfra': 'ffffffff' } } } });
+  await assert.rejects(d.box.acquire(), /proxy network/);
+  assert.ok(!d.calls.some((x) => x[0] === 'network' && x[1] === 'connect'));
+  const ok = setup({ existing: both });
+  await ok.box.acquire();
+});
+
+test('one Docker environment: every runner call and the exec env carry the same DOCKER_HOST / DOCKER_CONTEXT / DOCKER_CONFIG', async () => {
+  const env = { PATH: '/bin', HOME: '/h', DOCKER_HOST: 'tcp://d:2375', DOCKER_CONTEXT: 'ctx', DOCKER_CONFIG: '/dc', OPENAI_API_KEY: 'sk-x', CODEX_HOME: '/c' };
+  const { box, optsSeen } = setup({ env, proxyMissing: true });
+  const lease = await box.acquire();
+  await lease.release();
+  await box.sweep();
+  const want = { PATH: '/bin', HOME: '/h', DOCKER_HOST: 'tcp://d:2375', DOCKER_CONTEXT: 'ctx', DOCKER_CONFIG: '/dc' };
+  assert.ok(optsSeen.length > 8);
+  for (const o of optsSeen) assert.deepStrictEqual(o.env, want);
+  assert.deepStrictEqual(lease.env, want);
+  assert.deepStrictEqual(box.dockerEnv(), want);
 });
