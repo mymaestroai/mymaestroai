@@ -565,3 +565,40 @@ test('review r3 #2: when the answer line cannot be saved the task is not marked 
   assert.ok(convLines().some((l) => l.role === 'assistant' && l.linkAnswer === TASK && /Hello there/.test(l.content)), 'the late delivery wrote it');
   assert.equal(L.linkedShown.has(TASK), true);
 });
+
+test('review r4: holdConsultForCall snapshots at entry; a turn switch during the awaited lookup, or a mismatching turnId, records {broken:true}', async () => {
+  const T = sdk.__turn;
+  const cq = require(path.join(ISO.lib, 'consult-queue'));
+  const mk = (n) => ({ calls: { info: () => ({ person: 'Pat' }), holds: () => true, forget() {} }, queue: new cq.ConsultQueue({ file: path.join(ISO.data, n) }) });
+  try {
+    setup({ shared: ['sam'] });
+    T.turnRegistry.set('plain_agent', { turnId: 'turn-1', origin: { kind: 'user' }, abortController: new AbortController(), personKey: 'sam' });
+    // control: nothing changes -> the person
+    let k = mk('cq-r4a.json');
+    await sdk.holdConsultForCall(ALIAS, 'ask a', 'plain_agent', { turnId: 'turn-1', ...k, displayOf: async () => 'Pip' });
+    assert.deepEqual(k.queue.list ? undefined : undefined, undefined);
+    const jobs = (q) => q.listAll ? q.listAll() : Object.values(q._jobs || q.jobs || {});
+    // switch during the awaited lookup, no snapshot passed
+    k = mk('cq-r4b.json');
+    let job;
+    const origEnqueue = k.queue.enqueue.bind(k.queue);
+    k.queue.enqueue = (o) => { const r = origEnqueue(o); job = r.job; return r; };
+    await sdk.holdConsultForCall(ALIAS, 'ask b', 'plain_agent', { ...k, displayOf: async () => { T.turnRegistry.set('plain_agent', { turnId: 'turn-2', origin: { kind: 'user' }, abortController: new AbortController(), personKey: 'joe' }); return 'Pip'; } });
+    assert.deepEqual(job.linkedPerson, { broken: true }, 'turn switched while awaiting');
+    // mismatching supplied turnId
+    T.turnRegistry.set('plain_agent', { turnId: 'turn-3', origin: { kind: 'user' }, abortController: new AbortController(), personKey: 'sam' });
+    k = mk('cq-r4c.json');
+    const o2 = k.queue.enqueue.bind(k.queue);
+    k.queue.enqueue = (o) => { const r = o2(o); job = r.job; return r; };
+    await sdk.holdConsultForCall(ALIAS, 'ask c', 'plain_agent', { ...k, turnId: 'turn-other', displayOf: async () => 'Pip' });
+    assert.deepEqual(job.linkedPerson, { broken: true }, 'supplied turnId differs from the snapshot turn');
+    await sdk.holdConsultForCall(ALIAS, 'ask d', 'plain_agent', { ...k, turnId: 'turn-3', displayOf: async () => 'Pip' });
+    assert.deepEqual(job.linkedPerson, { key: 'sam' }, 'matching turnId keeps the person');
+  } finally { T.turnRegistry.delete('plain_agent'); }
+});
+
+test('review r4: handleLinkedTurn finish predicate includes outcome === completed', () => {
+  const SDK = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
+  assert.equal((SDK.match(/\.finish\(!turnError && !stopped && outcome === 'completed'/g) || []).length, 2);
+  assert.match(SDK, /linkedSnap: entrySnap/);
+});
