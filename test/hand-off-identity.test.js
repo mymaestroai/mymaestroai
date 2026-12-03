@@ -384,8 +384,8 @@ test('review r4: a cancel or a note reaches only the hand-off\'s own turn, never
   assert.deepStrictEqual(stopped, [['lead', v2.id]]);
   const sdk = read('lib/sdk-chat.js');
   const factory = sdk.slice(sdk.indexOf('function getHandOffRunner() {'), sdk.indexOf("voiceCall.registerProducer('hand_off'"));
-  assert.match(factory, /interject: \(agent, text, id, who\) => \{\n\s+const t = turnRegistry\.get\(agent\);\n\s+if \(!id \|\| !\(t && t\.origin && t\.origin\.handOff === id\)\) return false;/);
-  assert.match(factory, /stopTurn: \(agent, id\) => \{\n\s+const t = turnRegistry\.get\(agent\);\n\s+if \(!id \|\| !\(t && t\.origin && t\.origin\.handOff === id\)\) return;/);
+  assert.match(factory, /interject: \(agent, text, id, who\) => \{\n[\s\S]*?\n\s+const t = turnRegistry\.get\(agent\);\n\s+if \(!id \|\| !\(t && t\.origin && t\.origin\.handOff === id\)\) return false;/);
+  assert.match(factory, /stopTurn: \(agent, id\) => \{\n[\s\S]*?\n\s+const t = turnRegistry\.get\(agent\);\n\s+if \(!id \|\| !\(t && t\.origin && t\.origin\.handOff === id\)\) return;/);
   assert.ok(!/this\.stopTurn\(r\.target\)|this\.interject\(r\.target, noteMessage\(r, \[n\]\)\)/.test(read('lib/hand-offs.js')), 'every call passes the id');
 });
 

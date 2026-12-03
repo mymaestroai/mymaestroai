@@ -21,6 +21,10 @@ const access = L('access');
 removal.setLogForTests(() => {});
 
 const LINK_ID = 'link-rm-0001';
+const work = L('net/work-tools');
+// a stand-in link box: the 'files' step removes the link's containers through it (never the real Docker)
+const fakeBox = { removed: [], fails: false, removeLink: async (id) => { fakeBox.removed.push(id); if (fakeBox.fails) throw new Error('could not remove the box: permission denied'); } };
+work.setBoxForTests(fakeBox);
 
 test('D\'s removal steps: the share leaves, the link\'s own agents are archived, its account is deleted; the house\'s agents stay', async () => {
   fs.mkdirSync(path.join(ISO.data, 'net'), { recursive: true });
@@ -49,6 +53,25 @@ test('D\'s removal steps: the share leaves, the link\'s own agents are archived,
   assert.ok(names.includes('rmhouse'), 'the house\'s agent stays');
   assert.strictEqual(accounts.userForLink(LINK_ID), null, 'the link account is deleted');
   assert.strictEqual(access.canAccessAgent(linkUser, 'rmhouse', { agents: agentsLib.loadAgentsFromDisk() }), false);
+});
+
+test('removal: the files step fails (and is kept for a retry) when a container cannot be removed; the host folder stays', async () => {
+  const dataDir = path.dirname(removal.netDir());
+  const dir = path.join(dataDir, 'net', 'links', 'link-rm-0002');
+  fs.mkdirSync(path.join(dir, 'knowledge-x'), { recursive: true });
+  fakeBox.fails = true;
+  try {
+    const r = await removal.runSteps('link-rm-0002', null, ['files']);
+    assert.deepStrictEqual(r.failed.map((f) => f.step), ['files']);
+    assert.match(r.failed[0].error, /could not remove/);
+    assert.ok(fs.existsSync(dir), 'the folder stays so the step is retried');
+    assert.ok(removal.stepNames().includes('files'));
+    fakeBox.fails = false;
+    const ok = await removal.runSteps('link-rm-0002', null, ['files']);
+    assert.deepStrictEqual(ok.failed, []);
+    assert.ok(!fs.existsSync(dir));
+    assert.ok(fakeBox.removed.includes('link-rm-0002'));
+  } finally { fakeBox.fails = false; }
 });
 
 test('the hub retries failed removal steps at start, only with MyMaestroNet on (server.js)', () => {

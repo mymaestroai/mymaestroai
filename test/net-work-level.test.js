@@ -26,12 +26,15 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nwl-'));
 function fakeBox(files = {}) {
   const calls = [];
   const box = {
-    calls, files, avail: true, ensured: [], removed: [],
+    calls, files, avail: true, started: [], ended: [], removed: [], endFails: 0,
     available: async () => box.avail,
-    ensure: async (id, o) => { box.ensured.push({ id, o }); return { name: 'mm-link-' + id }; },
-    remove: async (id) => { box.removed.push(id); },
+    tagOf: (t) => require('node:crypto').createHash('sha256').update(String(t)).digest('hex').slice(0, 12),
+    startTask: async (id, tag, o) => { box.started.push({ id, tag, o }); return { name: `mm-link-${id}-${tag}` }; },
+    endTask: async (name) => { if (box.endFails > 0) { box.endFails--; throw new Error('rm failed'); } box.ended.push(name); },
+    removeLink: async (id) => { box.removed.push(id); if (box.removeFails) throw new Error('rm failed'); },
     exec: async (id, argv, o = {}) => {
       calls.push({ id, argv, o });
+      if (box.order) box.order.push('exec');
       if (argv[0] === 'cat') { const f = files[argv[2]]; return f === undefined ? { stdout: '', stderr: 'cat: no such file', code: 1 } : { stdout: f, stderr: '', code: 0 }; }
       if (argv[0] === 'sh' && argv[1] === '-c' && /cat > /.test(argv[2])) { files[argv[4]] = o.input; return { stdout: '', stderr: '', code: 0 }; }
       return { stdout: 'ran', stderr: '', code: 0 };
@@ -39,7 +42,7 @@ function fakeBox(files = {}) {
   };
   return box;
 }
-const tools = (box, access = () => ({ ok: true })) => Object.fromEntries(work.workTools({ linkId: 'link-abc123', box, access }).map((t) => [t.name, t.handler]));
+const tools = (box, access = () => ({ ok: true })) => Object.fromEntries(work.workTools({ name: 'mm-link-link-abc123-abcd1234', linkId: 'link-abc123', box, access }).map((t) => [t.name, t.handler]));
 
 test('ALLOW.work is exactly the six tools; a work net is accepted; decide() allows those for role remote at work and nothing else', () => {
   assert.deepStrictEqual(rules.allowedTools('work'), WORK);
@@ -140,8 +143,31 @@ test('the knowledge copy: a set is copied without links, a symlink refuses the t
   assert.equal(fs.existsSync(k.dir), false);
   // a link inside a shared folder
   fs.symlinkSync('/etc/hostname', path.join(src, 'dir', 'evil'));
-  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2', share, knowledge: 'set', dataDir: data }), /link/);
-  assert.equal(fs.existsSync(path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-2')), false, 'a refused copy is removed');
+  const realCopy = fs.copyFileSync; let copies = 0;
+  fs.copyFileSync = (...a) => { copies++; return realCopy(...a); };
+  try {
+    assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2', share, knowledge: 'set', dataDir: data }), /link/);
+    assert.equal(copies, 0, 'the walk refused the nested symlink before anything was copied');
+    assert.equal(fs.existsSync(path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-2')), false, 'nothing was created');
+    // a nested protected file (.env)
+    fs.rmSync(path.join(src, 'dir', 'evil'));
+    fs.writeFileSync(path.join(src, 'dir', '.env'), 'SECRET=1');
+    assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2b', share, knowledge: 'set', dataDir: data }), /protected/);
+    assert.equal(copies, 0);
+    fs.rmSync(path.join(src, 'dir', '.env'));
+    // more than 64 entries, not truncated
+    const many = Array.from({ length: 65 }, (_, i) => path.join(src, 'a.md') + (i ? '' : ''));
+    assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2c', share: { knowledgeSet: many }, knowledge: 'set', dataDir: data }), /more than 64/);
+    assert.equal(copies, 0);
+    // a size over the limit (sparse file, 201 MB)
+    const bigDir = tmp(); const bf = path.join(bigDir, 'big.bin'); fs.closeSync(fs.openSync(bf, 'w')); fs.truncateSync(bf, 201 * 1024 * 1024);
+    assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2d', share: { knowledgeSet: [bf] }, knowledge: 'set', dataDir: data }), /too large/);
+    assert.equal(copies, 0);
+    // a good copy does copy file by file
+    const good = work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2e', share, knowledge: 'set', dataDir: data });
+    assert.equal(copies, 2); work.removeKnowledge(good.dir, 'link-abc123', data);
+  } finally { fs.copyFileSync = realCopy; }
+  fs.symlinkSync('/etc/hostname', path.join(src, 'dir', 'evil'));
   // a shared item that is itself a link
   fs.symlinkSync(path.join(src, 'a.md'), path.join(src, 'ln.md'));
   assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_3', share: { knowledgeSet: [path.join(src, 'ln.md')] }, knowledge: 'set', dataDir: data }), /link/);
@@ -161,17 +187,32 @@ test('startWork: full + work is refused, Docker missing gives work_unavailable, 
     await assert.rejects(work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_9', knowledge: 'full' }, share, access: () => ({ ok: true }), dataDir: data }), (e) => e.code === 'work_full_knowledge');
     box.avail = false;
     await assert.rejects(work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_9', knowledge: 'set' }, share, access: () => ({ ok: true }), dataDir: data }), (e) => e.code === 'work_unavailable');
-    assert.equal(box.ensured.length, 0);
+    assert.equal(box.started.length, 0);
     box.avail = true;
     const w = await work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_9', knowledge: 'set' }, share, access: () => ({ ok: true }), dataDir: data });
     assert.deepEqual(w.tools.map((x) => x.name), WORK);
-    assert.equal(box.ensured[0].id, 'link-abc123');
-    assert.equal(box.ensured[0].o.knowledgeDir, path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-9'));
-    assert.ok(fs.existsSync(box.ensured[0].o.knowledgeDir));
-    w.cleanup();
-    assert.equal(fs.existsSync(box.ensured[0].o.knowledgeDir), false);
+    assert.equal(box.started[0].id, 'link-abc123');
+    assert.match(box.started[0].tag, /^[a-z0-9]{8,16}$/);
+    assert.equal(box.started[0].o.knowledgeDir, path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-9'));
+    assert.ok(fs.existsSync(box.started[0].o.knowledgeDir));
+    await w.cleanup(); await w.cleanup();
+    assert.deepEqual(box.ended, [w.name], 'ended once, however often cleanup runs');
+    assert.equal(fs.existsSync(box.started[0].o.knowledgeDir), false);
+    // endTask fails once: retried once and still done; fails twice: logged, no throw, copy still removed
+    box.endFails = 1; const w2 = await work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_11', knowledge: 'set' }, share, access: () => ({ ok: true }), dataDir: data });
+    await w2.cleanup(); assert.deepEqual(box.ended.at(-1), w2.name);
+    box.endFails = 2; const w3 = await work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_12', knowledge: 'set' }, share, access: () => ({ ok: true }), dataDir: data });
+    const errs = []; const oe = console.error; console.error = (m) => errs.push(m);
+    try { await w3.cleanup(); } finally { console.error = oe; }
+    assert.match(errs.join(), /could not be removed/);
+    assert.equal(fs.existsSync(path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-12')), false);
+    // a refusal by the share ends the box at once
+    let on = true; const w4 = await work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_13', knowledge: 'persona' }, share, access: () => (on ? { ok: true } : { refusal: 'Error: gone' }), dataDir: data });
+    on = false; const before = box.ended.length;
+    assert.match(await Object.fromEntries(w4.tools.map((t) => [t.name, t.handler])).link_bash({ command: 'ls' }), /gone/);
+    await w4.cleanup(); assert.equal(box.ended.length, before + 1);
     // a box that cannot start: no copy is left behind
-    box.ensure = async () => { throw new Error('docker said no'); };
+    box.startTask = async () => { throw new Error('docker said no'); };
     await assert.rejects(work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_10', knowledge: 'set' }, share, access: () => ({ ok: true }), dataDir: data }), (e) => e.code === 'work_unavailable');
     assert.equal(fs.existsSync(path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-10')), false);
   } finally { work.setBoxForTests(null); }
@@ -185,6 +226,26 @@ test('runNetTurn at level work: Docker missing fails with work_unavailable and t
   } finally { work.setBoxForTests(null); }
 });
 
+test('runNetTurn ends the task container on completed, failed, aborted and refused-by-share paths', async () => {
+  const net = { linkId: 'link-abc123', level: 'work', knowledge: 'persona', caller: 'sam', taskId: 'tk_end' };
+  const share = { level: 'work', knowledge: 'persona', model: 'ollama/test-model' };
+  const run = async (box, opts = {}) => { work.setBoxForTests(box); try { return await sdk.runNetTurn({ agent: 'kim', net, share, message: 'do it', ...opts }); } finally { work.setBoxForTests(null); } };
+  // aborted before the model starts
+  const ac = new AbortController(); ac.abort();
+  const b1 = fakeBox();
+  await assert.rejects(run(b1, { signal: ac.signal }), (e) => e.code === 'cancelled');
+  assert.equal(b1.started.length, 0, 'aborted before anything started: no container was made');
+  // failed: the model call fails (no model server in the test), still ended
+  const b2 = fakeBox();
+  await assert.rejects(run(b2));
+  assert.equal(b2.started.length, 1); assert.equal(b2.ended.length, 1, 'failed: ended');
+  // aborted while running
+  const ac2 = new AbortController(); const b3 = fakeBox();
+  const p = run(b3, { signal: ac2.signal }); setTimeout(() => ac2.abort(), 5);
+  await p.catch(() => {});
+  assert.equal(b3.ended.length, 1, 'aborted mid-turn: ended once');
+});
+
 test('removal step "files": the box is removed, then data/net/links/<id> and nothing else; a link folder that is a symlink out is refused', async () => {
   const box = fakeBox(); work.setBoxForTests(box);
   const data = tmp();
@@ -194,7 +255,7 @@ test('removal step "files": the box is removed, then data/net/links/<id> and not
     fs.mkdirSync(path.join(data, 'net', 'links', 'other-link'), { recursive: true });
     await work.removeLinkFiles('link-abc123', data);
     assert.deepEqual(box.removed, ['link-abc123']);
-    assert.deepEqual(box.calls[0].argv, ['sh', '-c', 'find /work -mindepth 1 -delete'], 'the box empties /work first');
+    assert.equal(box.calls.length, 0, 'nothing is run inside a box any more');
     assert.equal(fs.existsSync(dir), false);
     assert.equal(fs.existsSync(path.join(data, 'net', 'links', 'other-link')), true);
     await work.removeLinkFiles('link-abc123', data);   // idempotent; the box is removed again though the folder is gone
@@ -208,26 +269,22 @@ test('removal step "files": the box is removed, then data/net/links/<id> and not
   } finally { work.setBoxForTests(null); }
 });
 
-test('removal step "files": box exec, then box remove, then the host folder; the box is removed even with no folder; a host delete failure throws', async () => {
+test('removal step "files": the containers are removed first, then the host folder; a container rm failure throws and keeps the folder', async () => {
   const order = []; const box = fakeBox();
-  const ex = box.exec; box.exec = async (...a) => { order.push('exec'); return ex(...a); };
-  const rm = box.remove; box.remove = async (...a) => { order.push('remove'); order.push(fs.existsSync(dir) ? 'folder-still-there' : 'folder-gone'); return rm(...a); };
+  const rm = box.removeLink; box.removeLink = async (...a) => { order.push(fs.existsSync(dir) ? 'folder-still-there' : 'folder-gone'); order.push('removeLink'); return rm(...a); };
   work.setBoxForTests(box);
   const data = tmp(); const dir = path.join(data, 'net', 'links', 'link-abc123');
   try {
-    await work.removeLinkFiles('link-nofolder1', data);   // no folder at all
-    assert.deepEqual(order.filter((x) => x !== 'folder-gone'), ['exec', 'remove']);
+    await work.removeLinkFiles('link-nofolder1', data);   // no folder at all: the containers are still removed
     assert.deepEqual(box.removed, ['link-nofolder1']);
     order.length = 0;
-    fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'knowledge-x'), { recursive: true });
     await work.removeLinkFiles('link-abc123', data);
-    assert.deepEqual(order, ['exec', 'remove', 'folder-still-there']);
+    assert.deepEqual(order, ['folder-still-there', 'removeLink']);
     assert.equal(fs.existsSync(dir), false);
-    if (process.getuid && process.getuid() !== 0) {   // the hub cannot delete a file: the step throws so it is retried
-      fs.mkdirSync(path.join(dir, 'files'), { recursive: true }); fs.writeFileSync(path.join(dir, 'files', 'x'), 'x');
-      fs.chmodSync(path.join(dir, 'files'), 0o500);
-      try { await assert.rejects(work.removeLinkFiles('link-abc123', data)); }
-      finally { fs.chmodSync(path.join(dir, 'files'), 0o700); }
-    }
+    fs.mkdirSync(path.join(dir, 'knowledge-x'), { recursive: true });
+    box.removeFails = true;
+    await assert.rejects(work.removeLinkFiles('link-abc123', data), /rm failed/);
+    assert.equal(fs.existsSync(dir), true, 'the folder stays so the step is retried');
   } finally { work.setBoxForTests(null); }
 });

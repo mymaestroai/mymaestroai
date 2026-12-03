@@ -174,3 +174,69 @@ test('cancel maps to stopAgentTurn, which sends CancelTask; the hand-off is canc
     assert.match(String(text), /./);
   } finally { await finish(); leadDone(); }
 });
+
+test('r1: a note reaches linkedInterject for a linked hand-off, even when the registry origin is not the hand-off; another agent without service is refused', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    const lt = L.linkedTurns.get(ALIAS);
+    const bad = await L.linkedInterject(ALIAS, lt, 'hi', { source: 'agent', from: 'sam_lead' });
+    assert.equal(bad.success, false);
+    const noSvc = await L.linkedInterject(ALIAS, lt, 'hi', { source: 'agent', from: 'owner_lead' });
+    assert.equal(noSvc.success, false, 'an agent note needs the runner (service)');
+    assert.equal(m.follow.length, 0);
+    const svc = await L.linkedInterject(ALIAS, lt, 'ok', { source: 'agent', from: 'owner_lead', service: true });
+    assert.equal(svc.success, true);
+    const wrong = await L.linkedInterject(ALIAS, lt, 'no', { source: 'agent', from: 'sam_lead', service: true });
+    assert.equal(wrong.success, false, 'service, but not the hand-off caller');
+    sdk.__turn.turnRegistry.get(ALIAS).origin = { kind: 'user' };
+    const out = await runner.note({ caller: 'owner_lead', id, text: 'more' });
+    assert.equal(out.queuedNotes, 0);
+    assert.equal(m.follow.length, 2);
+    m.emit('remote-update', update({ state: 'canceled' })); await tick(50);
+  } finally { await finish(); leadDone(); }
+});
+
+test('r1: a restart keeps a running linked hand-off open and re-arms the timer; past the limit it fails at once', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const r = only();
+    runner.linkRunTtlMs = 50;
+    r.linkDroppedAt = Date.now();
+    runner.start(); runner.stop();
+    assert.equal(r.state, 'running', 'kept open');
+    assert.ok(runner.linkTimers && runner.linkTimers.has(r.id), 'timer re-armed');
+    runner.linkTimers.forEach((t) => clearTimeout(t)); runner.linkTimers.clear();
+    r.linkDroppedAt = Date.now() - 24 * 3600 * 1000;
+    runner.start(); runner.stop();
+    assert.equal(r.state, 'failed'); assert.equal(r.error, 'No answer came back from peer-a.');
+    setup('work'); await handOff(); await runner.tick(); await tick();
+    const r2 = only(); delete r2.linkDroppedAt; runner.linkRunTtlMs = 2 * 3600 * 1000;
+    runner.start(); runner.stop();
+    assert.equal(r2.state, 'running'); assert.ok(r2.linkDroppedAt);
+    await L.deliverLinkedLate({ destination: { agent: ALIAS, linked: true, caller: 'agent:owner_lead', handOff: r2.id }, result: { taskId: TASK, state: 'completed', text: 'Late report', linkName: 'peer-a' } });
+    assert.equal(r2.state, 'done'); assert.equal(r2.result, 'Late report');
+  } finally { runner.linkRunTtlMs = 2 * 3600 * 1000; await finish(); leadDone(); }
+});
+
+test('r1: a completed result with no text fails the hand-off; done resolves after a late result', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    runner.linkDropped(id, { peer: 'peer-a', taskId: TASK, ttlMs: 60000 });
+    let resolved = false; const w = runner.awaitLinked(id).then((v) => { resolved = true; return v; });
+    await tick(20); assert.equal(resolved, false);
+    assert.equal(runner.linkedResult(id, { state: 'completed', text: '  ' }), true);
+    assert.equal(only().state, 'failed'); assert.equal(only().error, 'No report came back from peer-a.');
+    await w; assert.equal(resolved, true);
+    setup('work'); await handOff(); await runner.tick(); await tick();
+    const id2 = only().id;
+    runner.linkDropped(id2, { peer: 'peer-a', taskId: TASK, ttlMs: 60000 });
+    const w2 = runner.awaitLinked(id2);
+    runner.linkedResult(id2, { state: 'completed', text: 'Real' });
+    assert.equal(await w2, 'Real');
+  } finally { await finish(); leadDone(); }
+});

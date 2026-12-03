@@ -4832,6 +4832,8 @@ server.listen(PORT, HOST, () => {
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
   // MyMaestroNet (off unless settings.net.enabled): removal steps of a removed link that failed earlier run again now (lib/net/removal, ruling R17).
   try { if (require('./lib/net/enabled').isOn()) { require('./lib/net/accounts'); require('./lib/net/removal').retryPending().then(r => { if (r.retried) console.log(`[net] link removal: ${r.retried} step(s) run again, ${r.failed.length} still failing`); }).catch(e => console.error('[net] link removal retry:', e.message)); } } catch (e) { console.error('[net] link removal retry:', e.message); }
+  // work boxes left by a crash or a hard stop (one container per task, label mm.link) are removed at start
+  try { if (require('./lib/net/enabled').isOn()) Promise.resolve(require('./lib/net/link-box').getLinkBox().sweepAll()).catch(e => console.error('[net] work box sweep:', e.message)); } catch (e) { console.error('[net] work box sweep:', e.message); }
   // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
   try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
   // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.
