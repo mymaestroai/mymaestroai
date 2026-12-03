@@ -34,10 +34,12 @@ function fakeMessenger() {
   const m = new EventEmitter();
   m.sent = []; m.cancelled = []; m.follow = []; m.ack = true;
   m.task = { id: TASK, status: { state: 'TASK_STATE_COMPLETED' }, artifacts: [{ parts: [{ text: 'The final report' }] }] };
+  m.routes = new Map();
   m.send = async (a) => { m.sent.push(a); return { requestId: 'r'.repeat(32), taskId: TASK, contextId: CTX, state: 'working' }; };
   m.getRemote = async () => m.task;
   m.cancelRemote = async (...a) => { m.cancelled.push(a); return {}; };
   m.followUpRemote = async (...a) => { m.follow.push(a); return { accepted: m.ack }; };
+  m.routeOf = (taskId) => { const r = m.routes.get(taskId); return r ? { caller: r.caller, slug: r.slug || 'pip', agent: r.agent } : null; };
   return m;
 }
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -329,4 +331,60 @@ test('r3 B2: a cancel before the task id is known sends CancelTask once the id a
     assert.equal(m.cancelled.length, 1, 'CancelTask sent once the id is known');
     assert.equal(m.cancelled[0][1], TASK);
   } finally { release(); await finish(); leadDone(); }
+});
+
+test('r4: the send rejects after the turn was aborted, with a task id on the error: exactly one CancelTask', async () => {
+  setup('work'); leadTurn();
+  let release; const gate = new Promise((r) => { release = r; });
+  m.send = async (a) => { m.sent.push(a); await gate; throw Object.assign(new Error('link dropped'), { code: 'unavailable', taskId: TASK }); };
+  try {
+    await handOff(); runner.tick(); await tick();
+    const id = only().id;
+    runner.cancel({ caller: 'owner_lead', id }); await tick();
+    assert.equal(m.cancelled.length, 0, 'no task id yet');
+    release(); await tick(60);
+    assert.equal(m.cancelled.length, 1, 'CancelTask sent once from the error\'s task id');
+    assert.equal(m.cancelled[0][1], TASK);
+  } finally { release(); await finish(); leadDone(); }
+});
+
+test('late update after abort without a task id: only the route-matching task is cancelled once; a different caller or agent is not', async () => {
+  setup('work'); leadTurn();
+  const res = { writeHead() {}, write() {}, end() {}, on() {}, once() {} };
+  const TID1 = 't1'.repeat(16);
+  const TID2 = 't2'.repeat(16);
+  const TID3 = 't3'.repeat(16);
+  m.routes.set(TID1, { caller: 'agent:owner_lead', agent: ALIAS });   // matches the aborted turn
+  m.routes.set(TID2, { caller: 'agent:owner_lead', agent: 'ln_other' });   // different agent alias
+  m.routes.set(TID3, { caller: 'agent:someone_else', agent: ALIAS });   // different caller
+  let release; const gate = new Promise((r) => { release = r; });
+  m.send = async () => { await gate; throw Object.assign(new Error('link dropped'), { code: 'unavailable' }); };
+  try {
+    // the turn is registered and its send is in flight: abort it so the reject path with no task id records it
+    const p = sdk.handleChatStream({ agent: ALIAS, message: 'hi', origin: { kind: 'hand_off', from: 'owner_lead', handOff: 'ho-late-1' } }, res, { person: true, userId: 'u1', accounts: true, service: true, handOffId: 'ho-late-1' });
+    await tick();
+    const reg = sdk.__turn.turnRegistry.get(ALIAS);
+    assert.ok(reg && reg.abortController, 'the linked hand-off turn is registered');
+    reg.abortController.abort();
+    release();
+    await p;
+    await tick(30);
+    // a late update whose route matches the recorded (caller, agent): cancelled once
+    m.emit('remote-update', { linkId: 'link-aaaaaa', requestId: 'r', taskId: TID1, state: 'completed' });
+    await tick(30);
+    assert.equal(m.cancelled.length, 1, 'only the matching route is cancelled');
+    assert.equal(m.cancelled[0][1], TID1);
+    // a second update of the same task: the entry was removed, so nothing more is cancelled
+    m.emit('remote-update', { linkId: 'link-aaaaaa', requestId: 'r', taskId: TID1, state: 'completed' });
+    await tick(30);
+    assert.equal(m.cancelled.length, 1, 'cancelled once only');
+    // different agent alias: not cancelled
+    m.emit('remote-update', { linkId: 'link-aaaaaa', requestId: 'r', taskId: TID2, state: 'completed' });
+    await tick(30);
+    assert.equal(m.cancelled.length, 1, 'a different agent alias is not cancelled');
+    // different caller: not cancelled
+    m.emit('remote-update', { linkId: 'link-aaaaaa', requestId: 'r', taskId: TID3, state: 'completed' });
+    await tick(30);
+    assert.equal(m.cancelled.length, 1, 'a different caller is not cancelled');
+  } finally { await finish(); leadDone(); }
 });

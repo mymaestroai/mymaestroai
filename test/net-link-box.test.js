@@ -161,7 +161,7 @@ test('the startup sweep removes every container labelled mm.link', async () => {
   assert.deepStrictEqual(await bad.box.sweepAll(), { removed: 0, failed: 2 });
   // the first task of a hub process sweeps leftovers first
   const calls = []; const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-'));
-  const run = async (args) => { calls.push(args); return args[0] === 'ps' ? { stdout: 'cccc3333\n', stderr: '', code: 0 } : args[0] === 'inspect' ? { stdout: '', stderr: 'none', code: 1 } : { stdout: '', stderr: '', code: 0 }; };
+  const run = async (args) => { calls.push(args); return args[0] === 'ps' ? { stdout: 'cccc3333\n', stderr: '', code: 0 } : args[0] === 'inspect' ? { stdout: '', stderr: 'Error: No such container', code: 1 } : { stdout: '', stderr: '', code: 0 }; };
   const b2 = createLinkBox({ run, image: 'i', hubHome, sweepOnFirstUse: true });
   await b2.startTask(ID, TAG);
   assert.ok(calls.findIndex(a => a[0] === 'ps') < calls.findIndex(a => a[0] === 'run'));
@@ -317,4 +317,70 @@ test('unknown names block startTask only for their own link; settles of one name
   const b3 = createLinkBox({ run: run2, image: 'i', hubHome: b2 && fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')), installTag: INST, sweepOnFirstUse: true, setTimer: () => ({ unref() {} }) });
   b3.keepPending(`mm-link-${INST}-${ID}-abcd1234ef99`);
   await assert.rejects(b3.startTask(ID, TAG), /could not be cleaned up/);   // an unknown name of this link blocks it
+});
+
+// ── review r4 ──
+test('r4: a box of an earlier task on this link that is kept pending blocks the next startTask until its removal is confirmed', async () => {
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')); const timers = []; const names = new Set(); let rmFail = false;
+  const run = async (args) => {
+    if (args[0] === 'ps') return { stdout: '', stderr: '', code: 0 };
+    if (args[0] === 'inspect') return names.has(args[args.length - 1]) ? { stdout: 'id', stderr: '', code: 0 } : { stdout: '', stderr: 'No such object', code: 1 };
+    if (args[0] === 'rm') { if (rmFail) return { stdout: '', stderr: 'busy', code: 1 }; names.delete(args[2]); return { stdout: '', stderr: '', code: 0 }; }
+    if (args[0] === 'run') { names.add(args[2]); return { stdout: 'cid', stderr: '', code: 0 }; }
+    return { stdout: '', stderr: '', code: 0 };
+  };
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, sweepOnFirstUse: true, setTimer: (fn, ms) => { timers.push({ fn, ms }); return { unref() {} }; } });
+  const t1 = await b.startTask(ID, TAG);
+  rmFail = true;
+  await assert.rejects(b.endTask(t1.name)); await assert.rejects(b.endTask(t1.name));   // failed twice: kept pending
+  b.keepPending(t1.name);
+  await assert.rejects(b.startTask(ID, 'abcd1234ef57'), /Work boxes from an earlier task on this link are still being cleaned up; try again shortly\./);
+  rmFail = false;
+  await timers.at(-1).fn();                                  // the pending retry confirms it gone
+  assert.deepStrictEqual(b.pendingNames(), []);
+  await b.startTask(ID, 'abcd1234ef57');
+});
+
+test('r4: the boot retry runs the shared sweep again (30 s, doubling) until it is clean', async () => {
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')); const timers = []; let ps = 0, psFail = true;
+  const run = async (args) => {
+    if (args[0] === 'ps') { ps++; return { stdout: psFail ? 'cccc3333\n' : '', stderr: '', code: 0 }; }
+    if (args[0] === 'rm') return psFail ? { stdout: '', stderr: 'busy', code: 1 } : { stdout: '', stderr: '', code: 0 };
+    return args[0] === 'inspect' ? { stdout: '', stderr: 'No such object', code: 1 } : { stdout: '', stderr: '', code: 0 };
+  };
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, sweepOnFirstUse: true, setTimer: (fn, ms) => { timers.push({ fn, ms }); return { unref() {} }; } });
+  assert.strictEqual((await b.ensureSweptWithRetry()).failed, 1);
+  assert.deepStrictEqual(timers.map(t => t.ms), [30000]);
+  await timers[0].fn();                                      // still failing: another, longer retry
+  assert.deepStrictEqual(timers.map(t => t.ms), [30000, 60000]);
+  psFail = false;
+  await timers[1].fn();                                      // clean: no further retry
+  assert.strictEqual(timers.length, 2);
+  assert.strictEqual(ps, 3);
+  await b.startTask(ID, TAG);
+});
+
+test('r4: rm ok but the inspect times out is not a confirmed removal', async () => {
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-'));
+  const run = async (args) => (args[0] === 'inspect' ? { stdout: '', stderr: '', code: 124 } : { stdout: '', stderr: '', code: 0 });
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST });
+  await assert.rejects(b.endTask(NAME), /could not be confirmed/);
+});
+
+test('r4: an unknown-only sweep is not kept: a later clean ensureSwept unblocks startTask on the same instance', async () => {
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')); let daemonDown = true;
+  const run = async (args) => {
+    if (args[0] === 'inspect') return daemonDown ? { stdout: '', stderr: 'daemon error', code: 1 } : { stdout: '', stderr: 'No such object', code: 1 };
+    return { stdout: '', stderr: '', code: 0 };
+  };
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, sweepOnFirstUse: true, setTimer: () => ({ unref() {} }) });
+  b.keepPending(NAME);
+  const x = b.ensureSwept();
+  assert.strictEqual((await x).unknown, 1);
+  await assert.rejects(b.startTask(ID, 'abcd1234ef57'), /could not be cleaned up/);
+  daemonDown = false;
+  const z = b.ensureSwept();
+  assert.notStrictEqual(z, x);
+  assert.ok(!(await z).unknown);
+  await b.startTask(ID, 'abcd1234ef57');
 });
