@@ -50,7 +50,7 @@ function fakeSdk(turns, seen = {}) {
 const simpleTurns = (n) => Array.from({ length: n }, (_, i) => async function* () { yield text('answer ' + i); yield result(0.01 * (i + 1)); });
 
 // ---- the serving side --------------------------------------------------------------------------------------------
-function env(sdk, { linkId = 'link-s1', shared = [MODEL, 'local/other'], timers = [], ledger = [], quietMs = 20 } = {}) {
+function env(sdk, { linkId = 'link-s1', shared = [MODEL, 'local/other'], timers = [], ledger = [], quietMs = 20, depsOver = {} } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'net-model-session-'));
   const s = { timers, ledger, linkState: 'active', share: { models: shared, limits: { rpm: 30, queueMax: 3 }, modelLimits: { [MODEL]: { rpm: 100 } } }, sessions: [] };
   const shares = { getLink: (id) => ({ id, state: s.linkState }), sharesOf: () => (s.linkState === 'active' ? s.share : null) };
@@ -64,7 +64,7 @@ function env(sdk, { linkId = 'link-s1', shared = [MODEL, 'local/other'], timers 
     claudeSession: async (a) => { const x = await claudeSession({ ...a, sdk, env: ENV, quietMs }); s.sessions.push(x); return x; },
     chat: () => (async function* () { yield { choices: [{ delta: { content: 'api' } }] }; yield { choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }; })(),
   };
-  const ms = createModelServe({ linkId, shares, journal, dataDir, bootId: 'b1', deps });
+  const ms = createModelServe({ linkId, shares, journal, dataDir, bootId: 'b1', deps: { ...deps, ...depsOver } });
   ms.setSession(session);
   const rows = () => { const Database = require('better-sqlite3'); const db = new Database(path.join(dataDir, 'net', 'tasks.db'), { readonly: true }); try { return db.prepare('SELECT * FROM model_tasks ORDER BY rowid').all(); } finally { db.close(); } };
   return { s, ms, rows, timers, ledger, session, linkId };
@@ -295,6 +295,27 @@ test('ledger: ONE row per step; the cost of a cumulative total_cost_usd is booke
   assert.ok(Math.abs(e.ledger[1].costUsd - 0.02) < 1e-9, String(e.ledger[1].costUsd));   // cumulative 0.02 - 0
   assert.ok(Math.abs(e.ledger[2].costUsd - 0.03) < 1e-9, String(e.ledger[2].costUsd));   // cumulative 0.05 - 0.02
   assert.strictEqual(e.ledger[0].inputTokens, 10); assert.strictEqual(e.ledger[1].outputTokens, 3);
+}));
+
+test('cost reconciliation: the booked amounts of a session sum to the provider\'s cumulative total (estimates included) and are never negative', allow(async () => {
+  // a scripted session: step 0 ends on tool calls (no total), step 1 reports the cumulative 0.05, step 2 a LOWER total (0.04: books 0, never negative)
+  const steps = [
+    { text: '', calls: [{ callId: 'toolu_a', name: 'lookup_item', args: {} }], usage: { inputTokens: 10, outputTokens: 5 }, costUsd: null, costTotal: null },
+    { text: 'a', calls: [], usage: { inputTokens: 10, outputTokens: 3 }, costUsd: 0.05, costTotal: 0.05 },
+    { text: 'b', calls: [], usage: { inputTokens: 10, outputTokens: 3 }, costUsd: 0.04, costTotal: 0.04 },
+  ];
+  let n = 0;
+  const impl = { step: async () => steps[n++], outstanding: () => [], close() {} };
+  const e = env(null, { depsOver: { claudeSession: async () => impl } });
+  const o = await send(e, openParams());
+  const sid = sessionIdOf(o.parts).id;
+  await send(e, tailParams(sid, 1, [msg('tool', 'r', 'toolu_a')]));
+  await send(e, tailParams(sid, 2, [msg('user', 'x')]));
+  const booked = e.ledger.map((r) => (r.costUsd == null ? 0 : r.costUsd));
+  assert.strictEqual(booked.length, 3);
+  assert.ok(booked.every((c) => c >= 0), JSON.stringify(booked));
+  assert.ok(Math.abs(booked[0] + booked[1] - 0.05) < 1e-9, JSON.stringify(booked));   // the booked amounts sum to the total T = 0.05
+  assert.strictEqual(booked[2], 0, JSON.stringify(booked));                          // 0.04 < 0.05 booked: 0, never negative
 }));
 
 test('claudeSession alone: parked handler with a tool_use id from the SDK is matched by that id; the 10-minute cap and close end a parked handler; too many turns refused', async () => {

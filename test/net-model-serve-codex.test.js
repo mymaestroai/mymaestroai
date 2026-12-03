@@ -63,6 +63,12 @@ test('thread/start: experimentalApi, read-only, never, every tool-off key, no mc
   assert.ok(st.s.opts.env && !('OPENAI_API_KEY' in st.s.opts.env));
 });
 
+test('the box uses the same full tool-off list as local mode (shell family off in the box too)', () => {
+  const { boxToolConfig } = require('../lib/net/model-serve-codex');
+  assert.deepStrictEqual(boxToolConfig(), toolOffConfig());
+  for (const k of ['shell_tool', 'unified_exec', 'unified_exec_tty', 'shell_snapshot', 'write_stdin_approval']) assert.strictEqual(boxToolConfig().features[k], false, k);
+});
+
 test('the transcript is the one user text of the turn', async () => {
   const st = stub((h) => h.note('turn/completed', { turn: { id: 'tu1', status: 'completed' } }));
   await call(st);

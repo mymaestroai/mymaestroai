@@ -114,6 +114,34 @@ test('a tail that does not answer the open calls reopens instead of asking for a
   assert.deepStrictEqual(m.sent[1].session, { open: true });
 });
 
+test('the assistant message must be exactly what A returned: an edited argument (same id and name) reopens', async () => {
+  const { m } = setup({ script: toolCallScript });
+  await LM.chat(CLAUDE, [U1], opts());
+  const edited = { role: 'assistant', content: null, tool_calls: [{ id: 'toolu_a', type: 'function', function: { name: 'lookup', arguments: '{"id":"2"}' } }] };
+  await LM.chat(CLAUDE, [U1, edited, T1], opts());
+  assert.deepStrictEqual(m.closed, [{ linkId: LK, id: SID }]);
+  assert.deepStrictEqual(m.sent[1].session, { open: true });
+  assert.strictEqual(m.sent[1].messages.length, 3);
+});
+
+test('key order and spacing of the arguments JSON do not matter; the text must match exactly (a whitespace-only edit reopens)', async () => {
+  const script = (step, params) => (step === 0
+    ? { text: 'hello', calls: [{ callId: 'toolu_a', name: 'lookup', args: { id: '1', z: { b: 1, a: 2 } } }], state: 'completed', session: { id: SID } }
+    : { text: 'done', calls: [], state: 'completed' });
+  const { m } = setup({ script });
+  await LM.chat(CLAUDE, [U1], opts());
+  const same = { role: 'assistant', content: 'hello', tool_calls: [{ id: 'toolu_a', type: 'function', function: { name: 'lookup', arguments: '{ "z": {"a":2,"b":1}, "id": "1" }' } }] };
+  await LM.chat(CLAUDE, [U1, same, T1], opts());
+  assert.deepStrictEqual(m.sent[1].session, { id: SID });
+  assert.strictEqual(m.closed.length, 0);
+  // a text-only answer: trimmed / padded text reopens, identical continues
+  const { m: m2 } = setup({ script: (step) => (step === 0 ? { text: 'hello ', calls: [], state: 'completed', session: { id: SID } } : { text: 'x', calls: [], state: 'completed' }) });
+  await LM.chat(CLAUDE, [U1], opts());
+  await LM.chat(CLAUDE, [U1, { role: 'assistant', content: 'hello' }, { role: 'user', content: 'more' }], opts());
+  assert.deepStrictEqual(m2.sent[1].session, { open: true });
+  assert.deepStrictEqual(m2.closed, [{ linkId: LK, id: SID }]);
+});
+
 test('maxTokens is the session\'s own: the continue sends it; an agent that now asks for another reopens', async () => {
   const { m } = setup({ script: toolCallScript });
   await LM.chat(CLAUDE, [U1], opts({ max_tokens: 500 }));

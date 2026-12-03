@@ -1,0 +1,235 @@
+'use strict';
+// lib/net/codex-box (fake docker runner recording argv, no real docker) and codexChat with a box.
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('path');
+const { createCodexBox, codexShareReady, buildArgv, authPathFor, RENEW, NOT_SIGNED_IN, CODEX_IMAGE } = require('../lib/net/codex-box');
+const { codexChat, BOX_SANDBOX, boxToolConfig, toolOffConfig } = require('../lib/net/model-serve-codex');
+const { AppServerClient } = require('../lib/codex-cli/app-server');
+
+const INST = 'abcd0123';
+const AUTH = '/home/owner/.codex/auth.json';
+
+function setup(o = {}) {
+  const calls = []; const gone = new Set(); const existing = new Set(o.existing || []);
+  const run = async (args) => {
+    calls.push(args);
+    const [a, b] = args;
+    if (o.dockerMissing) return { stdout: '', stderr: 'no docker', code: 127 };
+    if (a === 'version') return { stdout: '27', stderr: '', code: 0 };
+    if (a === 'image') return { stdout: '', stderr: o.noImage ? 'No such image' : '', code: o.noImage ? 1 : 0 };
+    if (a === 'network' && b === 'inspect') return existing.has(args[2]) ? { stdout: '[]', stderr: '', code: 0 } : { stdout: '', stderr: 'No such network', code: 1 };
+    if (a === 'inspect') {
+      if (args[3] && args[3].includes('mm-codex-proxy')) return o.proxyMissing ? { stdout: '', stderr: 'No such object', code: 1 } : { stdout: 'true', stderr: '', code: 0 };
+      return (gone.has(args[args.length - 1]) && !o.stillThere) || !o.stillThere ? { stdout: '', stderr: 'Error: No such object', code: 1 } : { stdout: 'id', stderr: '', code: 0 };
+    }
+    if (a === 'rm') { gone.add(args[2]); return { stdout: '', stderr: '', code: o.rmFails ? 1 : 0 }; }
+    if (a === 'ps') return { stdout: 'aaaa1111\nbbbb2222\n', stderr: '', code: 0 };
+    if (a === 'run') return { stdout: 'cid', stderr: o.runFails ? 'boom' : '', code: o.runFails ? 1 : 0 };
+    return { stdout: '', stderr: '', code: 0 };
+  };
+  const box = createCodexBox({ run, image: 'img:codex', installTag: INST, uid: 1000, gid: 1000, authPath: () => AUTH, statFile: () => ({ isFile: () => !o.noAuth }), loginStatus: o.loginStatus === undefined ? async () => ({ loggedIn: true, mode: 'chatgpt' }) : o.loginStatus, refresh: o.refresh || null });
+  if (o.noAuth) { const box2 = createCodexBox({ run, image: 'img:codex', installTag: INST, authPath: () => AUTH, statFile: () => { throw new Error('ENOENT'); } }); return { box: box2, calls }; }
+  return { box, calls };
+}
+
+test('the box container argv: read-only, no caps, internal network, tmpfs, one :ro auth mount, labels, proxy env', async () => {
+  const { box, calls } = setup({ proxyMissing: true });
+  const lease = await box.acquire();
+  const run = calls.find((c) => c[0] === 'run' && c.includes('sleep'));
+  assert.ok(run, 'a box was started');
+  assert.match(lease.name, /^mm-codex-abcd0123-[0-9a-f]{12}$/);
+  assert.deepStrictEqual(run, [
+    'run', '--name', lease.name, '-d', '--init', '--network', `mm-codex-net-${INST}`,
+    '--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
+    '--tmpfs', '/tmp:rw,size=128m,mode=1777', '--tmpfs', '/work:rw,size=512m,mode=0700,uid=1000,gid=1000', '--tmpfs', '/codex-home:rw,size=32m,mode=0700,uid=1000,gid=1000',
+    '--cpus', '2', '--memory', '2048m', '--memory-swap', '2048m', '--pids-limit', '256',
+    '-e', 'CODEX_HOME=/codex-home', '-e', 'HOME=/work',
+    '-e', `HTTPS_PROXY=http://mm-codex-proxy-${INST}:3128`, '-e', `HTTP_PROXY=http://mm-codex-proxy-${INST}:3128`, '-e', `https_proxy=http://mm-codex-proxy-${INST}:3128`, '-e', `http_proxy=http://mm-codex-proxy-${INST}:3128`, '-e', 'NO_PROXY=',
+    '--label', 'mm.codex=1', '--label', 'mm.install=' + INST,
+    '-v', AUTH + ':/codex-home/auth.json:ro', 'img:codex', 'sleep', 'infinity',
+  ]);
+  assert.strictEqual(run.filter((a) => a === '-v').length, 1, 'exactly one mount');
+  assert.ok(!run.includes('host') && !run.includes('--privileged') && !run.includes('--network=host'));
+  assert.strictEqual(lease.bin, 'docker');
+  assert.deepStrictEqual(lease.args, ['exec', '-i', '-w', '/work', lease.name, 'codex', 'app-server']);
+  assert.ok(!('CODEX_HOME' in lease.env) && !('OPENAI_API_KEY' in lease.env));
+});
+
+test('networks and proxy are set up: internal box network, proxy on both, only when missing', async () => {
+  const { box, calls } = setup({ proxyMissing: true });
+  await box.acquire();
+  const nets = calls.filter((c) => c[0] === 'network' && c[1] === 'create');
+  assert.deepStrictEqual(nets[0], ['network', 'create', '--internal', '--label', 'mm.codexinfra=' + INST, `mm-codex-net-${INST}`]);
+  assert.deepStrictEqual(nets[1], ['network', 'create', '--label', 'mm.codexinfra=' + INST, `mm-codex-out-${INST}`]);
+  const proxy = calls.find((c) => c[0] === 'run' && c.includes('/opt/codex-box/egress-proxy.js'));
+  assert.ok(proxy.includes('--read-only') && proxy.includes('--cap-drop') && proxy.includes(`mm-codex-out-${INST}`));
+  assert.deepStrictEqual(proxy.slice(-3), ['img:codex', 'node', '/opt/codex-box/egress-proxy.js']);
+  assert.ok(calls.some((c) => c[0] === 'network' && c[1] === 'connect' && c[2] === `mm-codex-net-${INST}` && c[3] === `mm-codex-proxy-${INST}`));
+  const b = setup({ existing: [`mm-codex-net-${INST}`, `mm-codex-out-${INST}`] });
+  await b.box.acquire();
+  assert.ok(!b.calls.some((c) => c[0] === 'network' && c[1] === 'create'), 'existing networks are kept');
+});
+
+test('release removes the box, checked; a second release does nothing; a failed removal throws', async () => {
+  const { box, calls } = setup();
+  const lease = await box.acquire();
+  await lease.release(); await lease.release();
+  assert.strictEqual(calls.filter((c) => c[0] === 'rm' && c[2] === lease.name).length, 1);
+  assert.deepStrictEqual(box.liveNames(), []);
+  const f = setup({ rmFails: true });
+  const l2 = await f.box.acquire();
+  await assert.rejects(l2.release(), /could not remove/);
+  const s = setup({ stillThere: true });
+  const l3 = await s.box.acquire();
+  await assert.rejects(l3.release(), /still there/);
+});
+
+test('a failed docker run is removed and reported', async () => {
+  const { box, calls } = setup({ runFails: true });
+  await assert.rejects(box.acquire(), /could not create the box/);
+  assert.ok(calls.some((c) => c[0] === 'rm'));
+});
+
+test('the boot sweep removes every mm.codex box of this install, once, before the first box', async () => {
+  const { box, calls } = setup();
+  const r = await box.sweep();
+  assert.deepStrictEqual(r, { removed: 2, failed: 0 });
+  const ps = calls.find((c) => c[0] === 'ps');
+  assert.deepStrictEqual(ps, ['ps', '-a', '--filter', 'label=mm.codex=1', '--filter', 'label=mm.install=' + INST, '-q']);
+  const b = setup();
+  await Promise.all([b.box.acquire(), b.box.acquire()]);
+  assert.strictEqual(b.calls.filter((c) => c[0] === 'ps').length, 1, 'one shared sweep');
+  const iPs = b.calls.findIndex((c) => c[0] === 'ps'); const iRun = b.calls.findIndex((c) => c[0] === 'run' && c.includes('sleep'));
+  assert.ok(iPs < iRun);
+});
+
+test('sign-in: file missing, login status not signed in, or a failing renewal -> plain words, no box started', async () => {
+  const a = setup({ noAuth: true });
+  await assert.rejects(a.box.acquire(), (e) => e.message === NOT_SIGNED_IN);
+  const b = setup({ loginStatus: async () => ({ loggedIn: false }) });
+  await assert.rejects(b.box.acquire(), (e) => e.message === RENEW && e.message === 'ChatGPT sign-in on this computer needs renewing.');
+  assert.ok(!b.calls.some((c) => c[0] === 'run'));
+  const c = setup({ refresh: async () => { throw new Error('refresh token expired'); } });
+  await assert.rejects(c.box.acquire(), (e) => e.message === RENEW);
+  let n = 0;
+  const d = setup({ refresh: async () => { n++; } });
+  await d.box.acquire(); await d.box.acquire();
+  assert.strictEqual(n, 1, 'renewal is asked once per window');
+});
+
+test('the sign-in path follows CODEX_HOME, else ~/.codex (path only)', () => {
+  assert.strictEqual(authPathFor({ CODEX_HOME: '/x/ch', HOME: '/h' }), '/x/ch/auth.json');
+  assert.strictEqual(authPathFor({ HOME: '/h' }), '/h/.codex/auth.json');
+});
+
+test('build argv is exact; the Dockerfile pins codex 0.173.0', () => {
+  const dir = path.join(__dirname, '..', 'lib', 'net', 'codex-box');
+  assert.deepStrictEqual(buildArgv({ baseImage: 'agent-hub-sandbox:latest' }), ['build', '-t', CODEX_IMAGE, '--build-arg', 'BASE_IMAGE=agent-hub-sandbox:latest', '--build-arg', 'CODEX_VERSION=0.173.0', '-f', path.join(dir, 'Dockerfile'), dir]);
+  assert.strictEqual(CODEX_IMAGE, 'mm-codex-box:0.173.0');
+  const df = require('fs').readFileSync(path.join(dir, 'Dockerfile'), 'utf8');
+  assert.match(df, /ARG CODEX_VERSION=0\.173\.0/);
+  assert.match(df, /npm install -g "@openai\/codex@\$\{CODEX_VERSION\}"/);
+  assert.match(df, /FROM \$\{BASE_IMAGE\}/);
+});
+
+test('codexShareReady: true only with docker and the image (injected runner)', async () => {
+  const mk = (v, i) => async (args) => (args[0] === 'version' ? { code: v } : { code: i });
+  assert.strictEqual(await codexShareReady({ run: mk(0, 0) }), true);
+  assert.strictEqual(await codexShareReady({ run: mk(1, 0) }), false);
+  assert.strictEqual(await codexShareReady({ run: mk(0, 1) }), false);
+  assert.strictEqual(await codexShareReady({ run: async () => { throw new Error('x'); } }), false);
+  assert.strictEqual(await codexShareReady(), false, 'a test never reaches the real docker');
+});
+
+// ── codexChat with a box ──
+const TOOLS = [{ name: 'note', description: 'save a note', parameters: { type: 'object', properties: { text: { type: 'string' } } } }];
+function fakeBox() {
+  const s = { acquired: 0, released: 0 };
+  return { s, box: { async acquire() { s.acquired++; return { bin: 'docker', args: ['exec', '-i', '-w', '/work', 'mm-codex-x', 'codex', 'app-server'], env: { PATH: '/bin' }, release: async () => { s.released++; } }; } } };
+}
+function stubClient(script) {
+  const s = { requests: [], opts: null, closed: 0 };
+  return { s, factory: (opts) => { s.opts = opts; return {
+    async initialize() {}, whenExited() { return new Promise(() => {}); }, close() { s.closed++; },
+    async request(method, params) {
+      s.requests.push({ method, params });
+      if (method === 'thread/start') return { thread: { id: 'th1' } };
+      if (method === 'turn/start') { setImmediate(() => script({ note: (m, p) => opts.onNotification(m, { threadId: 'th1', turnId: 'tu1', ...p }), req: (m, p) => opts.onServerRequest(m, { threadId: 'th1', turnId: 'tu1', ...p }) })); return { turn: { id: 'tu1' } }; }
+      if (method === 'turn/interrupt') { setImmediate(() => opts.onNotification('turn/completed', { threadId: 'th1', turn: { id: 'tu1', status: 'interrupted' } })); return {}; }
+      return {};
+    } }; } };
+}
+const chat = (st, box, extra = {}) => codexChat({ model: 'codex-cli/gpt-5.5', messages: [{ role: 'user', content: 'hi' }], tools: TOOLS, appServer: st.factory, box, ...extra });
+
+test('codexChat with a box: docker exec, danger-full-access, every tool off (shell family too), box removed after', async () => {
+  const fb = fakeBox();
+  const st = stubClient((h) => { h.note('item/agentMessage/delta', { itemId: 'm', delta: 'done' }); h.note('turn/completed', { turn: { id: 'tu1', status: 'completed' } }); });
+  const r = await chat(st, fb.box);
+  assert.strictEqual(r.text, 'done');
+  assert.strictEqual(st.s.opts.bin, 'docker');
+  assert.deepStrictEqual(st.s.opts.args, ['exec', '-i', '-w', '/work', 'mm-codex-x', 'codex', 'app-server']);
+  assert.strictEqual(st.s.opts.scopeWrap, null);
+  const ts = st.s.requests.find((x) => x.method === 'thread/start').params;
+  assert.strictEqual(ts.sandbox, BOX_SANDBOX); assert.strictEqual(ts.sandbox, 'danger-full-access');
+  assert.strictEqual(ts.approvalPolicy, 'never'); assert.strictEqual(ts.cwd, '/work');
+  assert.ok(!('mcp_servers' in ts.config)); assert.strictEqual(ts.config.web_search, 'disabled');
+  for (const k of ['apps', 'plugins', 'browser_use', 'computer_use', 'multi_agent', 'memories', 'image_generation']) assert.strictEqual(ts.config.features[k], false, k);
+  // the SAME full tool-off list as locally: the shell family is off in the box too (the box holds the sign-in file)
+  for (const k of ['shell_tool', 'unified_exec', 'unified_exec_tty', 'shell_snapshot', 'write_stdin_approval']) assert.strictEqual(ts.config.features[k], false, k);
+  assert.ok(Object.values(ts.config.features).every((v) => v === false));
+  assert.deepStrictEqual(ts.config.features, toolOffConfig().features);
+  assert.deepStrictEqual(boxToolConfig(), toolOffConfig());
+  assert.deepStrictEqual(ts.dynamicTools.map((t) => t.name), ['note']);
+  assert.strictEqual(fb.s.acquired, 1); assert.strictEqual(fb.s.released, 1); assert.strictEqual(st.s.closed, 1);
+});
+
+test('codexChat with a box: a captured call ends the turn and later text is not appended; the box is released', async () => {
+  const fb = fakeBox();
+  const st = stubClient(async (h) => {
+    h.note('item/agentMessage/delta', { itemId: 'm', delta: 'before ' });
+    await h.req('item/tool/call', { callId: 'c1', tool: 'note', arguments: { text: 'x' } });
+    h.note('item/agentMessage/delta', { itemId: 'm2', delta: 'AFTER' });
+    h.note('item/completed', { item: { type: 'agentMessage', id: 'm3', text: 'LATE' } });
+  });
+  const r = await chat(st, fb.box);
+  assert.deepStrictEqual(r.calls, [{ callId: 'c1', name: 'note', args: { text: 'x' } }]);
+  assert.strictEqual(r.text, 'before ');
+  assert.strictEqual(fb.s.released, 1);
+});
+
+test('codexChat with a box: a shell / file item or approval is a violation (the call fails refused), approvals are declined, the box is released', async () => {
+  const REFUSED = 'refused: the model tried to use a tool of this computer';
+  for (const type of ['commandExecution', 'fileChange']) {
+    const fb = fakeBox();
+    const st = stubClient((h) => h.note('item/started', { item: { type, id: 'x' } }));
+    await assert.rejects(chat(st, fb.box), (e) => e.message === REFUSED, type);
+    assert.strictEqual(fb.s.released, 1, type);
+  }
+  for (const method of ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval']) {
+    const fb = fakeBox(); let denied = null;
+    const st = stubClient(async (h) => { denied = await h.req(method, { command: 'cat /codex-home/auth.json' }); });
+    await assert.rejects(chat(st, fb.box), (e) => e.message === REFUSED, method);
+    assert.deepStrictEqual(denied, { decision: 'decline' });
+    assert.strictEqual(fb.s.released, 1, method);
+  }
+});
+
+test('codexChat with a box: an MCP / web search item is still a violation; box errors reach the caller in plain words', async () => {
+  const fb = fakeBox();
+  const st = stubClient((h) => h.note('item/started', { item: { type: 'webSearch', id: 'w' } }));
+  await assert.rejects(chat(st, fb.box), /refused/);
+  assert.strictEqual(fb.s.released, 1);
+  const bad = { async acquire() { throw new Error(RENEW); } };
+  await assert.rejects(chat(stubClient(() => {}), bad), (e) => e.message === RENEW);
+});
+
+test('AppServerClient takes a command: docker exec args, no scope wrap, no memory watch', () => {
+  let got = null;
+  const { EventEmitter } = require('events'); const { PassThrough } = require('stream');
+  const spawnImpl = (file, args, o) => { got = { file, args, o }; const c = new EventEmitter(); c.stdin = new PassThrough(); c.stdout = new PassThrough(); c.stderr = new PassThrough(); c.pid = 0; return c; };
+  new AppServerClient({ bin: 'docker', args: ['exec', '-i', 'b', 'codex', 'app-server'], cwd: '/tmp', env: { PATH: '/bin' }, spawnImpl, scopeWrap: null, memWatch: null });
+  assert.strictEqual(got.file, 'docker');
+  assert.deepStrictEqual(got.args, ['exec', '-i', 'b', 'codex', 'app-server']);
+  assert.deepStrictEqual(got.o.env, { PATH: '/bin' });
+});
