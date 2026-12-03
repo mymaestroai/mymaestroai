@@ -52,7 +52,7 @@ test('onLinked publishes exactly one linked event with a cleaned name and only t
 
 test('links changes: create says nothing, update -> changed, remove -> removed; a throwing publisher breaks nothing', async () => {
   const calls = [];
-  const a = makeNet((t, d) => calls.push(d));
+  const a = makeNet((t, d) => { if (t === 'links_changed') calls.push(d); });   // agents_changed is published too (agents on a shared model go OFFLINE)
   a.n.hookForTest();
   a.links.emit('changed', { type: 'create', id: 'lk-1' });
   assert.strictEqual(calls.length, 0);
