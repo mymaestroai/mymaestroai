@@ -426,8 +426,11 @@ test('remove: card, decline, yes removes (real removeLink)', async () => {
   assert.strictEqual(await tool.run({ action: 'remove', link: LINK.id, reason: 'The trip is over.' }, ctxWith('Confirm', { stillOffered: () => false }).ctx), 'Nothing changed: this turn can no longer change shares.');
   const out = await tool.run({ action: 'remove', link: LINK.id, reason: 'The trip is over.' }, ctx);
   assert.strictEqual(asked[0].question, 'Remove the link "Lake house" (link lake-house-01)?'); assert.strictEqual(asked[0].yesLabel, 'Confirm'); assert.strictEqual(asked[0].change.yesLabel, 'Remove link');
-  assert.deepStrictEqual(asked[0].change.details.map((d) => d.label), ['Link', 'What removal does', 'Asked by']);
-  assert.strictEqual(asked[0].change.details[2].value, '"The trip is over." (the lead\'s own words)');
+  assert.deepStrictEqual(asked[0].change.details.map((d) => d.label), ['Link', 'Shared now', 'Ends', 'Asked by']);
+  assert.strictEqual(asked[0].change.details[1].value, 'Helper (agent: helper) (answer)');
+  assert.strictEqual(asked[0].change.details[2].value, 'Everything shared over this link stops at once: the agents and models you share with them, the agents and models they share with you, and asks in both directions. Agents this link made here are archived and its account is removed. You can pair again later.');
+  assert.strictEqual(asked[0].change.details[3].value, '"The trip is over."');
+  assert.ok(!JSON.stringify(asked[0].change.details).includes('lead\'s own words'), 'no "the lead\'s own words" on the remove card');
   assert.strictEqual(out, 'Removed: Lake house.');
   assert.strictEqual(shares.getLink(LINK.id).state, 'removed');
   assert.strictEqual(logLines().at(-1).action, 'remove');
@@ -437,6 +440,24 @@ test('remove: failed clean-up steps are mentioned (stub removeLink)', async () =
   const stub = { ...shares, removeLink: async () => ({ removed: true, failed: ['x'] }) };
   const { tool } = makeTool({ shares: stub });
   assert.strictEqual(await tool.run({ action: 'remove', link: LINK.id }, ctxWith('Confirm').ctx), 'Removed: Lake house. Some clean-up steps will run again at the next start.');
+});
+test('remove: card rows are Link, Shared now, Ends, Asked by; empty share and the Links screen have their own words', async () => {
+  fresh(); setup({});
+  const { tool } = makeTool();
+  const { ctx: c0, asked: a0 } = ctxWith('Leave as is');
+  await tool.run({ action: 'remove', link: LINK.id }, { ...c0, fromScreen: true });
+  assert.deepStrictEqual(a0[0].change.details.map((d) => d.label), ['Link', 'Shared now', 'Ends', 'Asked by']);
+  assert.strictEqual(a0[0].change.details[1].value, 'Nothing is shared.');
+  assert.strictEqual(a0[0].change.details[2].value, 'Everything shared over this link stops at once: the agents and models you share with them, the agents and models they share with you, and asks in both directions. Agents this link made here are archived and its account is removed. You can pair again later.');
+  assert.strictEqual(a0[0].change.details[3].value, 'you, on the Links screen');
+  const json = JSON.stringify(a0[0].change.details);
+  assert.ok(!json.includes('Will not get') && !json.includes('Note') && !json.includes('lead\'s own words'), 'no old-design rows on the remove card');
+  // without the screen and without a reason, the reason row is the plain sentence
+  const { ctx: c1, asked: a1 } = ctxWith('Leave as is');
+  await tool.run({ action: 'remove', link: LINK.id }, c1);
+  assert.deepStrictEqual(a1[0].change.details.map((d) => d.label), ['Link', 'Shared now', 'Ends', 'Asked by']);
+  assert.strictEqual(a1[0].change.details[3].value, 'no reason given');
+  assert.strictEqual(shares.getLink(LINK.id).state, 'active');
 });
 
 // ---- log --------------------------------------------------------------------------------------------------------

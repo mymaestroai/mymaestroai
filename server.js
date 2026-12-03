@@ -2602,6 +2602,24 @@ async function handleHttpRequest(req, res) {
         const runner = getJobRunner();
         const cmd = `cd ${JSON.stringify(__dirname)} && docker build${ver ? ` --build-arg CLAUDE_CODE_VERSION=${ver}` : ''} -t ${sb.IMAGE} sandbox/ 2>&1 | tail -30 && docker images ${sb.IMAGE.split(':')[0]} --format '{{.Repository}}:{{.Tag}} {{.Size}}'`;
         const job = await runner.run({ owner: 'maestro', name: 'build sandbox image', command: cmd, cwd: __dirname, timeoutMinutes: 30 });
+        // The job runner has no per-job exit callback/promise (run() returns the start record; the exit code is only
+        // recorded later by the runner's own poller). So watch the build job's status record in the background: when it
+        // finishes with exit 0, make sure the codex box image is present too. Fire-and-forget; this must never delay or
+        // break the route's answer, and nothing happens when the build fails.
+        if (job && job.id) {
+          const watch = async () => {
+            let st;
+            for (let i = 0; i < 300; i++) {   // up to ~30 min (the job's own bound), checked every 6 s
+              await new Promise((r) => setTimeout(r, 6000));
+              try { st = runner.status(job.id, 'maestro'); } catch { st = null; break; }   // gone (restart/cleaned): stop
+              if (st.status === 'finished' || st.status === 'failed') break;
+            }
+            if (st && st.status === 'finished' && st.exitCode === 0) {
+              try { Promise.resolve(require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'sandbox-image' })).catch(() => {}); } catch {}
+            }
+          };
+          try { watch().catch(() => {}); } catch {}
+        }
         return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null });
       }
       // "Move now" on Settings -> Status (admins only, like every /api/sandbox route): one try of a home move that failed
