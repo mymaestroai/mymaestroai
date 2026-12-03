@@ -470,26 +470,62 @@ test('one link: models (with effective limits), localModels (shareable ones, no 
   assert.deepStrictEqual(call('GET', '/api/net/links/' + KITCHEN.id).body.models.length, 2, 'no localModels dep: empty list, still 200');
 });
 
-test('one link: any model this computer runs is listed with its plain name and kind; a ChatGPT subscription one is listed but disabled (can\'t be shared yet)', () => {
+const stubBox = (ok) => { const b = { calls: 0, available: async () => { b.calls++; return ok; } }; return b; };
+test('one link: any model this computer runs is listed with its plain name and kind; a ChatGPT subscription one is available only when the sealed box is (one box check for the list)', async () => {
   fresh();
   shares.saveLink(KITCHEN);
-  const r = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['codex-cli/gpt-6', 'claude-sdk/claude-opus-5-5', 'openai/gpt-6.2', 'local/m-1', 'linked/lk-abcdef/local/x'] });
+  const list = () => ['codex-cli/gpt-6', 'codex-cli/gpt-6-mini', 'claude-sdk/claude-opus-5-5', 'openai/gpt-6.2', 'local/m-1', 'linked/lk-abcdef/local/x'];
+  const yes = stubBox(true);
+  const r = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: list, codexBox: yes });
   assert.deepStrictEqual(r.body.shareableModels, [
     { id: 'claude-sdk/claude-opus-5-5', display: 'Opus 5.5', kind: 'subscription', available: true },
-    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: false, why: "can't be shared yet" },
+    { id: 'codex-cli/gpt-6', display: 'gpt-6', kind: 'subscription', available: true },
+    { id: 'codex-cli/gpt-6-mini', display: 'gpt-6-mini', kind: 'subscription', available: true },
     { id: 'local/m-1', display: 'm-1', kind: 'local', available: true },
     { id: 'openai/gpt-6.2', display: 'gpt-6.2', kind: 'api', available: true },
   ]);
   assert.deepStrictEqual(r.body.localModels, r.body.shareableModels);
+  assert.strictEqual(yes.calls, 1, 'one check, not one per model');
+  const no = stubBox(false);
+  const r2 = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: list, codexBox: no });
+  const cx = r2.body.shareableModels.filter((m) => m.id.startsWith('codex-cli/'));
+  assert.strictEqual(cx.length, 2);
+  for (const m of cx) { assert.strictEqual(m.available, false); assert.strictEqual(m.why, 'it cannot be loaded on this computer'); }
+  assert.ok(r2.body.shareableModels.filter((m) => !m.id.startsWith('codex-cli/')).every((m) => m.available === true));
+  assert.strictEqual(no.calls, 1);
+  const none = stubBox(true);
+  await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['local/m-1'], codexBox: none });
+  assert.strictEqual(none.calls, 0, 'no ChatGPT model listed: the box is not asked');
 });
-test('share-models: adding a ChatGPT subscription model is refused with 400 and the plain sentence, before the tool', async () => {
+test('share-models: adding a ChatGPT subscription model with the sealed box missing is refused with 400 and CODEX_BOX_MISSING; nothing is stored, the tool never runs', async () => {
   fresh();
   shares.saveLink(KITCHEN);
   let ran = 0;
   const shareTool = () => ({ run: async () => { ran++; return 'x'; } });
-  const r = await postModels(KITCHEN.id, { models: { add: ['codex-cli/gpt-6'] } }, { shareTool });
+  const r = await postModels(KITCHEN.id, { models: { add: ['codex-cli/gpt-6'] } }, { shareTool, codexBox: stubBox(false) });
   assert.strictEqual(ran, 0); assert.strictEqual(r.status, 400);
-  assert.strictEqual(r.body.error, shares.CODEX_NOT_SHAREABLE);
+  assert.strictEqual(r.body.error, shares.CODEX_BOX_MISSING);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
+  assert.strictEqual(logLines().length, 0);
+});
+test('share-models: with the sealed box available a ChatGPT subscription model goes through to the normal confirm card', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const r = await postModels(KITCHEN.id, { models: { add: ['codex-cli/gpt-6'] } }, { codexBox: stubBox(true) });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.needsConfirm, true);
+  assert.ok(r.body.card.rows.length > 0);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), [], 'the card alone changes nothing');
+});
+test('share-models: removing a shared ChatGPT subscription model never needs the sealed box', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  shares.setShare(KITCHEN.id, { models: ['codex-cli/gpt-6', 'local/m-1'] });
+  const box = stubBox(false);
+  const r = await postModels(KITCHEN.id, { models: { remove: ['codex-cli/gpt-6'] } }, { codexBox: box });
+  assert.strictEqual(r.status, 200); assert.match(r.body.text, /^Applied/);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/m-1']);
+  assert.strictEqual(box.calls, 0);
 });
 
 test('share-models: widening without expect shows the card and changes nothing; the right expect alone (no password) applies it through the tool', async () => {

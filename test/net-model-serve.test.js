@@ -671,7 +671,7 @@ test('models.list: only shared, local-provider ids the install can list; ascendi
   assert.deepStrictEqual(await e.ms.modelsList({}), { error: 'unavailable' });
 });
 
-test('models.list: a shared claude-sdk/ and API-key id the install can run are listed with their info; unlisted, linked/ and codex-cli/ are not', async () => {
+test('models.list: a shared claude-sdk/ and API-key id the install can run are listed with their info, and so is a shared codex-cli/ one; unlisted and linked/ ones are not', async () => {
   const names = ['../lib/gateway-client', '../lib/net/linked-models', '../lib/model-discovery'].map((n) => require.resolve(n));
   const saved = names.map((n) => require.cache[n]);
   const SDK = 'claude-sdk/claude-sonnet-5-5', API = 'anthropic/claude-opus-4', GONE = 'claude-sdk/claude-gone-1';
@@ -684,7 +684,7 @@ test('models.list: a shared claude-sdk/ and API-key id the install can run are l
     const info = (id) => ({ contextWindow: 200000, vision: id === SDK });
     const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, deps: Object.assign({}, e.deps, { listModels: undefined, modelInfo: info }) });
     const out = await ms.modelsList({});
-    assert.deepStrictEqual(out.result.models.map((m) => m.id), [API, SDK, MODEL].sort());
+    assert.deepStrictEqual(out.result.models.map((m) => m.id), [API, SDK, MODEL, 'codex-cli/gpt-5'].sort());
     const sdk = out.result.models.find((m) => m.id === SDK);
     assert.deepStrictEqual(sdk, { id: SDK, contextWindow: 200000, tools: true, vision: true, loaded: false, swapMs: 0 });
     assert.deepStrictEqual(out.result.models.find((m) => m.id === MODEL), { id: MODEL, contextWindow: 200000, tools: true, vision: false, loaded: false, swapMs: 0 });

@@ -334,14 +334,15 @@ test('a claude-sdk/ id goes to claudeChat; the answer keeps the parts shape; ONE
   assert.strictEqual(e.s.reserves[0].estCost, 0);
 }));
 
-test('a codex-cli/ id is refused as not shared (Codex sharing is off until the sealed per-call box exists): codexChat, claudeChat and the gateway never run', async () => {
+test('a codex-cli/ id is shareable (the sealed per-call box serves it): it goes to codexChat only; claudeChat and the gateway never run; a codex/ id is still refused', async () => {
   const model = 'codex-cli/gpt-5.5';
   const seen = [];
-  const e = serveEnv(model, { codexChat: async (a) => { seen.push(a); return { text: 'x', calls: [], usage: {}, costUsd: null }; } });
-  assert.strictEqual(require('../lib/net/model-serve').shareableId(model), false);
-  const r = await e.ms.modelsChat(prm(model), { generation: 1, rpcId: crypto.randomBytes(16).toString('hex') });
-  assert.deepStrictEqual(r, { error: 'not_found' });
-  assert.strictEqual(seen.length, 0); assert.strictEqual(e.s.claude.length, 0); assert.strictEqual(e.s.chats.length, 0); assert.strictEqual(e.rows().length, 0);
+  const e = serveEnv(model, { codexChat: async (a) => { seen.push(a); return { text: 'x', calls: [], usage: { inputTokens: 1, outputTokens: 1 }, costUsd: null }; } });
+  assert.strictEqual(require('../lib/net/model-serve').shareableId(model), true);
+  assert.strictEqual(require('../lib/net/model-serve').shareableId('codex/gpt-5.5'), false);
+  const row = await runOne(e, model);
+  assert.strictEqual(row.state, 'completed');
+  assert.strictEqual(seen.length, 1); assert.strictEqual(e.s.claude.length, 0); assert.strictEqual(e.s.chats.length, 0);
 });
 
 test('an API-key model id goes to the gateway chat; budget paid:true with an estimate; one ledger row with the real cost', allowAll(async () => {

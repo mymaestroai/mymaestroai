@@ -713,11 +713,34 @@ test('models: a Claude plan or API model shows on the card that its use counts a
   assert.match(lines[0], /counts against this computer's Claude plan/);
   assert.match(lines[1], /billed to this computer's API spending/);
   assert.ok(!/Claude plan|API spending/.test(lines[2]));
-  const cx = ctxWith('Cancel');
+  assert.match(require('../lib/net/share-tool.js').TOOL.parameters.properties.models.description, /codex-cli\/\) can be shared only from a computer where Docker runs/);
+});
+const stubBox = (ok) => { const b = { calls: 0, available: async () => { b.calls++; return ok; } }; return b; };
+test('models: a ChatGPT subscription model with the sealed box missing is refused with CODEX_BOX_MISSING, before any card; nothing changes', async () => {
+  fresh(); setup({ agents: [H] });
+  const box = stubBox(false);
+  const { tool } = makeTool({ codexBox: box });
+  const cx = ctxWith('Confirm');
   const out = await tool.run({ action: 'propose', link: LINK.id, models: { add: ['codex-cli/gpt-6'] } }, cx.ctx);
-  assert.match(String(out), /ChatGPT subscription models can't be shared yet/);
-  assert.strictEqual(cx.asked.length, 0, 'refused before any card');
-  assert.match(require('../lib/net/share-tool.js').TOOL.parameters.properties.models.description, /codex-cli\/\) can't be shared yet/);
+  assert.strictEqual(out, shares.CODEX_BOX_MISSING);
+  assert.strictEqual(cx.asked.length, 0);
+  assert.deepStrictEqual(storedShare().models, []);
+  assert.strictEqual(box.calls, 1);
+});
+test('models: with the sealed box available a ChatGPT subscription model gets the normal card and is applied on yes; removing it later needs no box', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool({ codexBox: stubBox(true) });
+  const cx = ctxWith('Confirm');
+  const out = await tool.run({ action: 'propose', link: LINK.id, models: { add: ['codex-cli/gpt-6'] } }, cx.ctx);
+  assert.strictEqual(cx.asked.length, 1);
+  assert.match(out, /^Applied: /);
+  assert.deepStrictEqual(storedShare().models, ['codex-cli/gpt-6']);
+  const gone = stubBox(false);
+  const t2 = makeTool({ codexBox: gone }).tool;
+  const out2 = await t2.run({ action: 'propose', link: LINK.id, models: { remove: ['codex-cli/gpt-6'] } }, ctxWith('Confirm').ctx);
+  assert.match(out2, /^Applied/);
+  assert.deepStrictEqual(storedShare().models, []);
+  assert.strictEqual(gone.calls, 0);
 });
 test('models: a cancelled add changes nothing; a linked model is refused before any card', async () => {
   fresh(); setup({ agents: [H] });
