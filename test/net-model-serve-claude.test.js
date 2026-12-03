@@ -183,7 +183,10 @@ test('sign-in: no credential copy; the client gets the SAME config folder the ap
 
 test('sign-in: no token and no file (macOS Keychain): the client is still started; a sign-in failure of the client is the plain error', async () => {
   const home = tmp('ms-nohome-');
-  assert.strictEqual(claudeSignedIn({ HOME: home }), false, 'off darwin, neither a token nor a file is seen');
+  const realPlatform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });   // pin: on a Mac the answer is true by design (the Keychain)
+  try {
+    assert.strictEqual(claudeSignedIn({ HOME: home }), false, 'off darwin, neither a token nor a file is seen');
   // the client is started anyway (the Keychain cannot be checked before the call)
   let started = 0;
   const ok = { ...fakeSdk(() => []), query: () => { started++; return (async function* () { yield asst({ type: 'text', text: 'ok' }); yield result(); })(); } };
@@ -201,6 +204,9 @@ test('sign-in: no token and no file (macOS Keychain): the client is still starte
   // a non-sign-in error is not turned around
   await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: { ...fakeSdk(() => []), query: () => (async function* () { throw new Error('upstream died'); })() }, env: { HOME: home } }),
     (e) => /upstream died/.test(e.message));
+  } finally {
+    Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
+  }
 });
 
 test('claudeSignedIn returns true on darwin (the Keychain cannot be checked from here)', () => {
@@ -410,6 +416,52 @@ test('cancel before the final usage: the booked output tokens are at least the s
   assert.ok(e.s.ledger[0].outputTokens >= 500, 'booked output ' + e.s.ledger[0].outputTokens + ' >= ceil(2000/4)');
   assert.strictEqual(e.s.settles.length, 1);
   assert.strictEqual(e.s.settles[0].outputTokens, e.s.ledger[0].outputTokens, 'the budget settles the same number');
+}));
+
+// the same guarantee on the GATEWAY path: usage seen in chunks is provisional; the streamed-text estimate wins when the
+// stream ends (abort or throw) before completing, and a completed stream books the reported completion_tokens exactly
+test('gateway: cancel before the stream completes: the booked output tokens are at least the streamed-text estimate (max of observed and chars/4)', allowAll(async () => {
+  const model = 'anthropic/claude-sonnet-5-5';
+  const e = serveEnv(model, {
+    chat: (req) => (async function* () {
+      yield { choices: [], usage: { prompt_tokens: 20, completion_tokens: 1 } };   // the first chunk already reports 1 output token
+      yield { choices: [{ delta: { content: 'y'.repeat(2000) } }] };                // a 2,000-character delta: the estimate is 500 tokens
+      await waitAbort(req.signal);
+      throw new Error('canceled');                                                  // no final completion of the stream
+    })(),
+  });
+  const r = await e.ms.modelsChat(prm(model), { generation: 1, rpcId: crypto.randomBytes(16).toString('hex') });
+  const id = r.result.task.id;
+  await untilTrue(() => e.rows()[0] && e.rows()[0].state === 'working');
+  await settleTicks(5);
+  e.ms.cancel(id, 'bob');
+  await untilTrue(() => e.s.ledger.length > 0);
+  await settleTicks();
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.strictEqual(e.s.ledger[0].ok, false);
+  assert.strictEqual(e.s.ledger[0].inputTokens, 20);
+  assert.ok(e.s.ledger[0].outputTokens >= 500, 'booked output ' + e.s.ledger[0].outputTokens + ' >= ceil(2000/4)');
+  assert.strictEqual(e.s.settles.length, 1);
+  assert.strictEqual(e.s.settles[0].outputTokens, e.s.ledger[0].outputTokens, 'the budget settles the same number');
+}));
+
+test('gateway: a completed stream books the reported completion_tokens exactly', allowAll(async () => {
+  const model = 'anthropic/claude-sonnet-5-5';
+  const e = serveEnv(model, {
+    chat: () => (async function* () {
+      yield { choices: [{ delta: { content: 'ok' } }] };
+      yield { choices: [], usage: { prompt_tokens: 100, completion_tokens: 123 } };
+    })(),
+  });
+  const row = await runOne(e, model);
+  assert.strictEqual(row.state, 'completed');
+  await settleTicks();
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.strictEqual(e.s.ledger[0].ok, true);
+  assert.strictEqual(e.s.ledger[0].inputTokens, 100);
+  assert.strictEqual(e.s.ledger[0].outputTokens, 123);
+  assert.strictEqual(e.s.settles.length, 1);
+  assert.strictEqual(e.s.settles[0].outputTokens, 123);
 }));
 
 test('a provider error after usage: ONE ledger row with that usage, ok false', allowAll(async () => {
