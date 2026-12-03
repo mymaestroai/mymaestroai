@@ -1864,3 +1864,53 @@ test('models: a paused link shows its models without any control; a link with no
   await openLink(t2);
   assert.ok(!t2.host.textContent.includes('Models'));
 });
+
+// a share-models POST held until `release()`: the first answer is given by `answer`
+const holdPost = (t) => {
+  const real = t.env.fetch; let release = () => {}; let holding = false;
+  t.env.fetch = async (url, o) => { if (holding && o && o.method === 'POST' && String(url) === SM) await new Promise((r) => { release = r; }); return real(url, o); };
+  return { hold: () => { holding = true; }, release: () => { holding = false; release(); } };
+};
+const openReviewCard = async (t) => {
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  await tick(all(t.host, '.nl-models-form')[0].querySelectorAll('input').find((i) => i.getAttribute('type') === 'checkbox'));
+  await press(t.host, 'Review');
+  return all(t.host, '.nl-models-form')[0];
+};
+const card0 = { title: 'Share?', rows: [{ label: 'Model', value: 'Small model' }], stepUp: false };
+
+test('models: a stale answer (409) shows the server\'s sentence and redraws the link with no review card', async () => {
+  const sentence = 'The share changed since you reviewed it. Review the change again.';
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': (b) => (b.expect ? { status: 409, body: { error: sentence, stale: true } } : { status: 200, body: { needsConfirm: true, card: card0, expect: 'a.b' } }) }));
+  const panel = await openReviewCard(t);
+  const gets = linkGets(t);
+  await press(panel, 'Share');
+  assert.ok(linkGets(t) > gets, 'redrawn');
+  assert.ok(t.host.textContent.includes(sentence));
+  assert.ok(all(t.host, '.nl-models-form')[0].hidden === true || all(t.host, '.nl-models-form')[0].children.length === 0, 'the review card is gone');
+});
+
+test('models: Share clicked twice while the first send is pending sends once; Cancel is disabled meanwhile', async () => {
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': (b) => (b.expect ? { status: 200, body: { ok: true, text: 'Now sharing.' } } : { status: 200, body: { needsConfirm: true, card: card0, expect: 'a.b' } }) }));
+  const gate = holdPost(t);
+  const panel = await openReviewCard(t);
+  gate.hold();
+  const share = btnByText(panel, 'Share');
+  const first = share.click(); await flush();
+  const second = share.click(); await flush();
+  assert.strictEqual(btnByText(panel, 'Cancel').disabled, true, 'Cancel disabled while pending');
+  assert.strictEqual(share.disabled, true);
+  await btnByText(panel, 'Cancel').click();   // even if it were clicked, the panel stays
+  assert.ok(btnByText(panel, 'Share'), 'the card is still there');
+  gate.release(); await first; await second; await flush();
+  assert.strictEqual(smCalls(t).filter((c) => c.body.expect).length, 1, 'one confirming POST');
+});
+
+test('models: after a 403 the review card\'s buttons work again', async () => {
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': (b) => (b.expect ? { status: 403, body: { error: 'Only a signed-in admin can do this.' } } : { status: 200, body: { needsConfirm: true, card: card0, expect: 'a.b' } }) }));
+  const panel = await openReviewCard(t);
+  await press(panel, 'Share');
+  assert.ok(t.host.textContent.includes('Only a signed-in admin can do this.'));
+  assert.ok(all(panel, 'button').length >= 2 && all(panel, 'button').every((b) => b.disabled !== true), 'enabled again');
+});
