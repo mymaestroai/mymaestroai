@@ -399,3 +399,57 @@ test('r4: an unknown-only sweep is not kept: a later clean ensureSwept unblocks 
   assert.ok(!(await z).unknown);
   await b.startTask(ID, 'abcd1234ef57');
 });
+
+test('B starts a work task while A\'s identity is not known yet: A never removes B\'s container', async () => {
+  // two installs on ONE fake docker: one names set, one calls log, shared by both boxes
+  const calls = []; const names = new Set(); const timersA = [];
+  const run = async (args) => {
+    calls.push(args);
+    if (args[0] === 'inspect') return names.has(args[args.length - 1]) ? { stdout: 'id', stderr: '', code: 0 } : { stdout: '', stderr: 'No such object', code: 1 };
+    if (args[0] === 'rm') { names.delete(args[2]); return { stdout: '', stderr: '', code: 0 }; }
+    if (args[0] === 'ps') return { stdout: 'aaaa1111\nbbbb2222\n', stderr: '', code: 0 };
+    if (args[0] === 'run') { names.add(args[2]); return { stdout: 'cid', stderr: '', code: 0 }; }
+    return { stdout: 'ok', stderr: '', code: 0 };
+  };
+  const B_ID = 'peer-b-link2', B_TAG = 'feed4321aa00', B_NAME = `mm-link-${INST}-${B_ID}-${B_TAG}`;
+  const bHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-b-'));
+  const b = createLinkBox({ run, image: 'img:test', hubHome: bHome, installTag: INST, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  const aBlocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-a-')), 'file'); fs.writeFileSync(aBlocker, 'x');
+  const aHome = path.join(aBlocker, 'home');   // the parent is a file: no realpath, so A's install tag can never be established
+  const a = createLinkBox({ run, image: 'img:test', hubHome: aHome, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  assert.strictEqual(a.installTag(), null);
+  // B starts its task
+  const t = await b.startTask(B_ID, B_TAG);
+  assert.strictEqual(t.name, B_NAME);
+  assert.ok(names.has(B_NAME));
+  // A, whose identity is not known yet: sweep, boot sweep with retry, start and removeLink — all deferred, nothing reaches docker
+  assert.deepStrictEqual(await a.sweepAll(), { removed: 0, failed: 1, deferred: true });
+  assert.deepStrictEqual(await a.ensureSweptWithRetry(), { removed: 0, failed: 1, deferred: true });
+  await assert.rejects(a.startTask(ID, TAG), /not available yet/);
+  await assert.rejects(a.removeLink(ID), (e) => e.deferred === true);
+  await timersA[0].fn(); await timersA[1].fn();   // the boot sweep retries fire, are still deferred and schedule the next one
+  assert.strictEqual(a.installTag(), null);
+  assert.deepStrictEqual(calls.filter(x => x[0] === 'ps'), [], 'A never lists containers while its identity is unknown');
+  assert.deepStrictEqual(calls.filter(x => x[0] === 'rm'), [], 'A never removes while its identity is unknown');
+  assert.ok(names.has(B_NAME));
+  // A's identity becomes known — with a tag different from B's: a new A instance over an established home
+  const aKnown = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-ak-'));
+  const a2 = createLinkBox({ run, image: 'img:test', hubHome: aKnown, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  const aTag = a2.installTag();
+  assert.match(aTag, /^[0-9a-f]{8}$/);
+  assert.notStrictEqual(aTag, INST);
+  assert.deepStrictEqual(await a2.sweepAll(), { removed: 2, failed: 0 });   // its own tag: removes the fake ps ids, not B's container
+  const r2 = await a2.ensureSweptWithRetry();                              // the latched boot listing is empty now
+  assert.strictEqual(r2.failed, 0); assert.strictEqual(r2.removed, 0);
+  await a2.removeLink(B_ID);                                               // the rest of A's removal machinery
+  fs.mkdirSync(path.join(aKnown, 'data', 'net'), { recursive: true });
+  fs.writeFileSync(path.join(aKnown, 'data', 'net', 'link-box-pending.json'), JSON.stringify({ names: [B_NAME] }));
+  const a3 = createLinkBox({ run, image: 'img:test', hubHome: aKnown, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  assert.deepStrictEqual(a3.pendingNames(), [], 'B\'s name is not A\'s: it never enters A\'s pending list');
+  assert.deepStrictEqual(calls.filter(x => x[0] === 'rm' && x[2] === B_NAME), [], 'A never issued docker rm for B\'s container');
+  assert.ok(names.has(B_NAME), 'B\'s container still exists');
+  // sanity: B ends its own task and its removal does happen
+  await b.endTask(B_NAME);
+  assert.strictEqual(calls.filter(x => x[0] === 'rm' && x[2] === B_NAME).length, 1);
+  assert.ok(!names.has(B_NAME));
+});
