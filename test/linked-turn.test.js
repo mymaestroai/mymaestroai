@@ -330,3 +330,19 @@ test('a link that drops and does not come back: the plain line, then the late an
   assert.equal(asst.length, 1, 'written once');
   assert.match(asst[0].content, /Almost done, here is the rest\./);
 });
+
+test('status entry: roster busy with no turn here reads "busy on <peer>"; idle has no busy line; a local linked turn keeps its own words', () => {
+  const busy = L.linkedStatusEntry(record({ linked: { state: 'busy' } }));
+  assert.equal(busy.busy, true);
+  assert.equal(busy.activity, 'busy on peer-a');
+  assert.doesNotMatch(String(busy.activity), /Maestro task/);
+  const idle = L.linkedStatusEntry(record({ linked: { state: 'idle' } }));
+  assert.equal(idle.busy, false);
+  assert.equal(idle.activity, undefined);
+  L.linkedTurns.set(ALIAS, { startedAt: Date.now() });
+  try {
+    const mine = L.linkedStatusEntry(record({ linked: { state: 'busy' } }));
+    assert.equal(mine.busy, true);
+    assert.equal(mine.activity, undefined, 'a turn started here: the status provider keeps the words of that turn');
+  } finally { L.linkedTurns.delete(ALIAS); }
+});

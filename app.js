@@ -12426,7 +12426,8 @@
       }
       if (dot) dot.className = 'status-dot thinking';
       if (textEl.dataset.hubBusy !== '1') textEl.dataset.hubPrev = textEl.textContent;   // what the line said before the hub's turn took it
-      textEl.textContent = `${words} · ${chatViewElapsed(since, Date.now())}${detail ? ' · ' + detail : ''}`;
+      const peerBusy = /^Busy on /.test(words);   // busy on the other install: no timer from this side
+      textEl.textContent = `${words}${peerBusy ? '' : ' · ' + chatViewElapsed(since, Date.now())}${detail ? ' · ' + detail : ''}`;
       textEl.dataset.hubBusy = '1';
       if (tab) tab.className = 'status thinking';
       return true;
@@ -12447,7 +12448,9 @@
       // Simple: one plain line, the words, how long and whom it waits on; never the step's tool name or input
       const simple = typeof simpleOn === 'function' && simpleOn();
       // Simple names the task when the turn has a title: 'Working on “Weekly household plan” for Beacon · 12 min' (else today's words)
-      const text = simple ? simpleBusyLine(chatViewTaskBusyText(st.origin, agentDisplayName) || st.text, st.since, Date.now(), st.waiting)
+      const peerBusy = /^Busy on /.test(st.text);   // busy on the other install: no timer from this side
+      const text = peerBusy ? `⏳ ${st.text}`
+        : simple ? simpleBusyLine(chatViewTaskBusyText(st.origin, agentDisplayName) || st.text, st.since, Date.now(), st.waiting)
         : `⏳ ${st.text} · ${chatViewElapsed(st.since, Date.now())}${st.detail ? ' · ' + st.detail : ''}`;
       const fresh = !el;
       if (!el) { el = document.createElement('div'); el.className = 'chat-busy-card'; el.setAttribute('role', 'status'); }
@@ -13414,6 +13417,10 @@
       if (m) return m[1] ? `Working on a task from ${who(m[1])}` : 'Working on a task';
       if (/^replying to you$/i.test(a)) return 'Replying to your message';
       if (/^alert$/i.test(a)) return 'Handling a monitor alert';
+      m = /^busy on (.+)$/i.exec(a);   // a linked agent busy on the OTHER install: not a task of ours (and its line carries no timer)
+      if (m) return `Busy on ${m[1]}`;
+      m = /^waiting for (.+)$/i.exec(a);   // a linked turn started here that the other install is answering
+      if (m) return `Waiting for ${m[1]}`;
       return 'Working on a Maestro task';
     }
     // The status feed's short word for what an agent does, as the pages show it: the hub's hand-off words read "task".

@@ -2316,7 +2316,8 @@ function chatStatusFull(name) {
   if (s.pendingQuestion) return `${who} is waiting for your answer${took(since)}`;
   const o = currentTurnOrigin(name);
   const detail = chatBusyDetail(name);
-  return `${who}: ${chatBusyWords(name)}${took(o ? o.since : since)}${detail ? ` · ${detail}` : ''}`;
+  const words = chatBusyWords(name);
+  return `${who}: ${words}${/^Busy on /.test(words) ? '' : took(o ? o.since : since)}${detail ? ` · ${detail}` : ''}`;   // busy on the other install: no timer from this side
 }
 function showChatStatus() {
   if (!current || !isBusy(current) || ownTurnFor(current)) return;
@@ -4324,6 +4325,10 @@ function chatViewBusyText(origin, activity, nameOf) {
   if (m) return m[1] ? `Working on a task from ${who(m[1])}` : 'Working on a task';
   if (/^replying to you$/i.test(a)) return 'Replying to your message';
   if (/^alert$/i.test(a)) return 'Handling a monitor alert';
+  m = /^busy on (.+)$/i.exec(a);   // a linked agent busy on the OTHER install: not a task of ours (and its line carries no timer)
+  if (m) return `Busy on ${m[1]}`;
+  m = /^waiting for (.+)$/i.exec(a);   // a linked turn started here that the other install is answering
+  if (m) return `Waiting for ${m[1]}`;
   return 'Working on a Maestro task';
 }
 // The status feed's short word for what an agent does, as the pages show it: the hub's hand-off words read "task".
@@ -18330,7 +18335,8 @@ function paintBusyCard() {
   const simple = typeof simpleOn === 'function' && simpleOn();   // Simple: a quiet plain line, only who it waits on, never a tool's name or input
   const waiting = simple ? chatViewWaiting(current, live, Date.now(), displayName) : '';
   const detail = simple ? (typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '') : chatBusyDetail(current);   // the desktop's '^waiting on' filter
-  const busyWords = `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${simple ? chatViewElapsed(info.since, Date.now()).replace(/ /g, '\xa0') : chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
+  const peerBusy = /^Busy on /.test(info.text);   // busy on the other install: no timer from this side
+  const busyWords = peerBusy ? `${simple ? '' : '\u23F3 '}${info.text}` : `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${simple ? chatViewElapsed(info.since, Date.now()).replace(/ /g, '\xa0') : chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
   if (!simple) busyCardEl.textContent = busyWords;
   else {
     // Simple: the words are a button that opens Tasks at the task, and "Stop" (red, 44 px) ends the line; built once, so a repaint keeps the focus

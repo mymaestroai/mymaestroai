@@ -246,6 +246,23 @@ test('the card: cancelling the password dialog sends nothing', async () => {
   assert.strictEqual(calls.length, 0);
 });
 
+test('busy wording: "busy on <peer>" reads "Busy on <peer>" (never "a Maestro task") in the lib and in both pages; a turn started here keeps its words', () => {
+  const V = require('../lib/ui-chat-view.js');
+  const fns = [V.chatViewBusyText];
+  for (const src of [app, mobile]) fns.push(new Function(fnText(src, 'function chatViewBusyText(') + '; return chatViewBusyText;')());
+  for (const f of fns) {
+    assert.equal(f(null, 'busy on peer-a'), 'Busy on peer-a');
+    assert.equal(f(null, 'waiting for peer-a'), 'Waiting for peer-a');
+    assert.doesNotMatch(f(null, 'busy on peer-a'), /Maestro task/);
+    assert.equal(f({ kind: 'user' }, 'busy on peer-a'), 'Replying to your message');   // the local origin wins
+    assert.equal(f({ kind: 'consultation', from: 'sam' }, null), 'Answering a consultation from Sam');
+    assert.equal(f(null, 'working'), 'Working on a Maestro task');
+  }
+  // neither page appends a timer to the peer-busy line
+  assert.match(app, /const peerBusy = \/\^Busy on \/\.test\(st\.text\)/);
+  assert.match(mobile, /const peerBusy = \/\^Busy on \/\.test\(info\.text\)/);
+});
+
 test('the card core adds the linked records (a linked agent: only its own) and knows the switch row', () => {
   assert.strictEqual(typeof Card.setLinkedRecords, 'function');
   assert.match(read('lib/ui-agent-card.js'), /'LNK-ASK': 'OPT-1106'/);
