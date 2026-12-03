@@ -69,6 +69,17 @@ test('non-linked behaviour is unchanged (ambiguous suffix among cloud ids)', () 
   assert.match(r.error, /ambiguous: openai\/gpt-5\.4, openrouter\/gpt-5\.4/);
 });
 
+test('the catalogue keeps the complete linked list: no noise filter (instruct, preview, dated ids) and no cap', () => {
+  const ids = [`linked/${LK1}/local/qwen-instruct`, `linked/${LK1}/local/model-preview`, `linked/${LK1}/local/model-2026-01-02`, `linked/${LK1}/local/vision-x`];
+  for (let i = 1; i <= 12; i++) ids.push(`linked/${LK1}/local/model-${i}`);
+  const got = TW.curateCatalog(ids, {}).filter((c) => c.provider === 'linked').map((c) => c.id);
+  assert.strictEqual(got.length, ids.length);
+  for (const id of ids) assert.ok(got.includes(id), `${id} is kept`);
+  // a cloud provider is still filtered
+  const cloud = TW.curateCatalog(['openai/gpt-5.4', 'openai/gpt-5.4-instruct'], {}).map((c) => c.id);
+  assert.ok(!cloud.includes('openai/gpt-5.4-instruct'));
+});
+
 test('the catalogue shows display names for shared models and keeps all six of them', () => {
   const ids = [];
   for (let i = 1; i <= 6; i++) ids.push(`linked/${LK1}/local/model-${i}`);

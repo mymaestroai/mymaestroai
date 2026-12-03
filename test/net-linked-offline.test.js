@@ -33,38 +33,57 @@ test.beforeEach(() => {
 });
 test.after(() => LM._setDeps({}));
 
-test('usableNow: ok, paused, gone, inactive, not_connected', () => {
+// the net layer keeps the snapshot (lib/net/index.js); here the test plays the net layer
+const note = (s = state, c = connected) => LM.noteLink(LK, { state: s, connected: c });
+
+test('usableNow: ok, paused, gone, inactive, not_connected (from the in-memory snapshot only)', () => {
+  assert.deepStrictEqual(LM.usableNow(MODEL), { ok: false, reason: 'gone' }, 'a link not in the snapshot: gone');
+  note('active', true);
   assert.deepStrictEqual(LM.usableNow(MODEL), { ok: true });
-  state = 'paused';
+  note('paused', true);
   assert.deepStrictEqual(LM.usableNow(MODEL), { ok: false, reason: 'paused' });
-  state = 'ended-by-peer';
+  note('ended-by-peer', true);
   assert.deepStrictEqual(LM.usableNow(MODEL), { ok: false, reason: 'inactive' });
-  state = 'active'; connected = false;
+  note('active', false);
   assert.deepStrictEqual(LM.usableNow(MODEL), { ok: false, reason: 'not_connected' });
-  connected = true; linkPresent = false;
+  LM.forgetLink(LK);
   assert.deepStrictEqual(LM.usableNow(MODEL), { ok: false, reason: 'gone' });
+  note('active', true);
+  LM.setReadiness([]);
+  assert.deepStrictEqual(LM.usableNow(MODEL), { ok: false, reason: 'gone' });
+  LM.setReadiness([{ linkId: LK, state: 'active', connected: true }]);
+  assert.deepStrictEqual(LM.usableNow(MODEL), { ok: true });
 });
 
-test('usableNow never throws', () => {
-  LM._setDeps({ links: () => { throw new Error('boom'); }, messenger: () => { throw new Error('boom'); } });
-  assert.strictEqual(LM.usableNow(MODEL).ok, false);
+test('usableNow does no I/O: it never calls the links store or the messenger, and never throws', () => {
+  let calls = 0;
+  LM._setDeps({ links: () => { calls++; throw new Error('boom'); }, messenger: () => { calls++; throw new Error('boom'); } });
+  note('active', true);
+  assert.deepStrictEqual(LM.usableNow(MODEL), { ok: true });
   assert.strictEqual(LM.usableNow(undefined).ok, false);
+  assert.strictEqual(LM.usableNow('linked/bad').ok, false);
+  assert.strictEqual(calls, 0);
 });
 
-test('agents.js: modelStatus is offline for a linked model on a down link, ok when up, ok for a local model', () => {
+test('agents.js: modelStatus follows the snapshot even with a warm agent cache (disconnect -> offline, reconnect -> ok)', () => {
   fs.mkdirSync(ISO.data, { recursive: true });
   fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify([
     { name: 'sam', model: MODEL }, { name: 'tom', model: 'claude-sdk/claude-opus-5-5' },
   ]));
   const agents = lib('agents');
-  const status = (n) => agents.getAgentsSync(true).find((a) => a.name === n).modelStatus;
-  assert.strictEqual(status('sam'), 'ok');
-  connected = false;
+  const status = (n, force = false) => agents.getAgentsSync(force).find((a) => a.name === n).modelStatus;
+  note('active', true);
+  assert.strictEqual(status('sam', true), 'ok');   // loads and warms the cache
+  note('active', false);                            // the link transition, no cache invalidation
   assert.strictEqual(status('sam'), 'offline');
   assert.strictEqual(status('tom'), 'ok');
-  connected = true; state = 'paused';
+  note('active', true);
+  assert.strictEqual(status('sam'), 'ok');
+  note('paused', true);
   assert.strictEqual(status('sam'), 'offline');
-  state = 'active';
+  LM.forgetLink(LK);
+  assert.strictEqual(status('sam'), 'offline');
+  note('active', true);
   assert.strictEqual(status('sam'), 'ok');
 });
 
@@ -87,6 +106,20 @@ test('the phone shows OFFLINE for an agent with modelStatus offline, with theme 
   const frag = js.slice(at, at + 220);
   assert.ok(frag.includes('>OFFLINE</span>') && frag.includes('var(--warning)'), frag);
   assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(frag), 'no colour literal');
-  // the agent line is where the model shows
-  assert.ok(js.lastIndexOf('class="agent-model"', at) > at - 200);
+});
+
+test('the phone draws the OFFLINE badge after the name, whatever the second line is (Teams, Solo, Build team rows too)', () => {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'mobile.js'), 'utf8');
+  const decl = js.indexOf('const offlineBadge = ');
+  assert.ok(decl > 0, 'one badge constant');
+  assert.strictEqual(js.split('class="model-offline"').length - 1, 1, 'the badge markup exists once');
+  const nameAt = js.indexOf('const nameHtml = tm', decl);
+  assert.ok(nameAt > decl);
+  const nameBlock = js.slice(nameAt, js.indexOf('const tag = ', nameAt));
+  // both the Teams row (tm) and the plain row carry it, in the name line
+  assert.strictEqual(nameBlock.split('${offlineBadge}').length - 1, 2, nameBlock);
+  assert.ok(nameBlock.indexOf('tm-l1') < nameBlock.indexOf('${offlineBadge}'));
+  // the default subtitle no longer carries it (it would show twice)
+  const subAt = js.lastIndexOf('<div class="agent-model" title="${esc(a.blurb', decl);
+  assert.ok(subAt > 0 && !js.slice(subAt, decl).includes('>OFFLINE<'));
 });
