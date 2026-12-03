@@ -71,6 +71,58 @@ test('r3 (1): a hand-off cancelled before its task id is known keeps the id, lin
   } finally { runner.now = realNow; runner.stampOf = realStamp; runner.items.clear(); L.setTest(null); }
 });
 
+test('r5: the first save and the first remote cancel both fail: the next tick still retries the same task, and a later good save persists it', async () => {
+  const rv = { name: ALIAS, display: 'Pip', category: 'linked', linked: { id: 'linked:link-bbbbbb/pip', linkId: 'link-bbbbbb', slug: 'pip', peer: 'peer-b', state: 'idle', level: 'work' } };
+  const la = { list: () => [rv], get: (n) => (n === ALIAS ? rv : null), isLinked: (n) => n === ALIAS, contextFor: () => null, setContext() {}, mayAsk: () => false, sharedWith: () => [], onChange: () => () => {} };
+  const m = new EventEmitter(); m.routeOf = () => null; m.calls = []; m.codes = []; m.mode = 'fail';
+  m.cancelRemote = async (...a) => { m.calls.push(a); if (m.mode === 'fail') { const e = new Error('no session'); e.code = 'unavailable'; m.codes.push(e.code); throw e; } return {}; };
+  L.setTest({ la, messenger: m });
+  const runner = sdk.__followUps.getHandOffRunner();
+  const dir = runner.dataDir;
+  let clock = Date.now();
+  const realNow = runner.now; runner.now = () => clock;
+  const realStamp = runner.stampOf; runner.stampOf = null;   // the throwaway records carry no caller stamp
+  const realSave = runner._save;
+  const stateOf = (id) => { const d = JSON.parse(fs.readFileSync(path.join(dir, 'hand-offs.json'), 'utf8')); return ((Array.isArray(d.items) ? d.items : Object.values(d.items)).find((x) => x.id === id) || {}); };
+  try {
+    runner.items.set('ho-f1', { id: 'ho-f1', caller: 'owner_lead', target: ALIAS, topic: 'Build it', brief: 'b', state: 'running', notes: [], turns: 1, createdAt: clock, startedAt: clock,
+      linked: { linkId: 'link-bbbbbb', slug: 'pip', peer: 'peer-b' } });
+    runner.cancel({ caller: 'owner_lead', id: 'ho-f1' });   // no task id yet: nothing to cancel remotely
+    assert.equal(runner.get('ho-f1').state, 'cancelled');
+    // the id arrives together with the pending cancel, but the first save fails
+    runner._save = function () { return false; };
+    assert.equal(runner.linkTaskKnownCancelled('ho-f1', { linkId: 'link-bbbbbb', taskId: TASK, caller: 'agent:owner_lead' }), false, 'the failed save makes the call report the failure');
+    runner._save = realSave;   // the failure was the one inside linkTaskKnownCancelled; everything after it goes through
+    const r = runner.get('ho-f1');
+    assert.equal(r.linkTask, TASK); assert.equal(r.linkId, 'link-bbbbbb'); assert.equal(r.linkCaller, 'agent:owner_lead');
+    assert.ok(r.linkCancel, 'the pending cancel is kept in memory after the failed save');
+    assert.equal(stateOf('ho-f1').linkTask, undefined, 'the failed save did not reach the file');
+    // the first remote cancel (the same hook the tick uses) rejects with code unavailable
+    runner.retryLinkCancel(r); await tick(30);
+    assert.equal(m.calls.length, 1);
+    assert.deepEqual(m.calls[0], ['link-bbbbbb', TASK, 'agent:owner_lead']);
+    assert.deepEqual(m.codes, ['unavailable']);
+    assert.ok(runner.get('ho-f1').linkCancel, 'still pending after the failed remote cancel');
+    // the retry's own save went through: a fresh runner from the state file has the task, link and caller (before the clear)
+    const { HandOffs } = require('../lib/hand-offs');
+    const b = new HandOffs({ dataDir: dir, log: () => {}, pollMs: 1000000, now: () => clock });
+    const rb = b.get('ho-f1');
+    assert.equal(rb.state, 'cancelled'); assert.equal(rb.linkTask, TASK); assert.equal(rb.linkId, 'link-bbbbbb'); assert.equal(rb.linkCaller, 'agent:owner_lead');
+    assert.ok(rb.linkCancel, `the retry's save persisted the pending cancel`);
+    b.stop();
+    // 31 s later the tick retries the same task (no new peer update involved); the cancel now succeeds and clears the mark
+    m.mode = 'ok'; clock += 31000; await runner.tick(); await tick(30);
+    assert.equal(m.calls.length, 2, 'the next tick retried');
+    assert.deepEqual(m.calls[1], ['link-bbbbbb', TASK, 'agent:owner_lead'], 'the same link, task and caller');
+    assert.equal(runner.get('ho-f1').linkCancel, undefined, 'a successful cancel clears the mark');
+    const s = stateOf('ho-f1');
+    assert.equal(s.linkTask, TASK); assert.equal(s.linkId, 'link-bbbbbb'); assert.equal(s.linkCaller, 'agent:owner_lead');
+    assert.equal(s.linkCancel, undefined);
+  } finally {
+    runner._save = realSave; runner.now = realNow; runner.stampOf = realStamp; runner.items.clear(); L.setTest(null);
+  }
+});
+
 test('r3 (1b): source check: handleLinkedTurn, after an abort with a hand-off, keeps the cancelled record and uses requestLinkedCancel, and skips the bare call', () => {
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
   const i = src.indexOf('async function handleLinkedTurn');
