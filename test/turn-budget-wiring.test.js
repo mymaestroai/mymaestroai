@@ -20,7 +20,7 @@ test('fitTurn runs inside the loop before the model call', () => {
 test('max_tokens uses the fitted reserve', () => {
   assert.ok(/maxTokens = \(tbLocal \|\| c\.reserveLowered\) \? f\.reserve : maxTokens/.test(gw), 'a local model, or a lowered reserve, takes the fitted reserve');
   assert.ok(/max_tokens: maxTokens/.test(gw));
-  assert.ok(/tbReserve = tbLocal \? maxTokens : Math\.min\(maxTokens, 16000\)/.test(gw), 'a hosted model holds back at most 16K for the fit');
+  assert.ok(/tbReserve = tbLocal \? \(agentConfig && agentConfig\.maxOutputTokens \? maxTokens : Math\.min\(maxTokens, Math\.max\(1024, Math\.floor\(ctxPlan\.window \/ 4\)\)\)\) : Math\.min\(maxTokens, 16000\)/.test(gw), 'a hosted model holds back at most 16K for the fit; a local one its own Max output tokens, else a quarter of the window');
   assert.ok(/reserve: tbReserve/.test(gw));
 });
 

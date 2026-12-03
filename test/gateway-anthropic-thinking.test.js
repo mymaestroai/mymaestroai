@@ -94,7 +94,7 @@ test('the turn loop: provider errors in the stream, a stall message, room to thi
   assert.match(read('lib/output-cap.js'), /if \(\/claude-\(\?:fable\|opus\|sonnet\|haiku\)-5\/i\.test\(m\)\) return 128000;/);
   assert.match(sdk, /effectiveOutputTokens\(\{ model, maxTokens,/);
   const i = sdk.indexOf("if (lastFinishReason === 'length') {");
-  const block = sdk.slice(i, i + 2000);
+  const block = sdk.slice(i, i + 3200);
   assert.match(block, /if \(!assistantText && allCalls\.length === 0\) \{[\s\S]*throw new Error\(lengthStop\.describeLengthStop\(/);
   assert.ok(block.indexOf('lengthStop.describeLengthStop') < block.indexOf('lengthContinuations++') || block.indexOf('lengthContinuations++') < 0, 'checked before any continuation');
 });

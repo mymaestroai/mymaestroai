@@ -6,6 +6,9 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Local models no longer stop when a long job fills their memory.** Before every step your Maestro fits the request into the model's real window, trimming the oldest tool results of the current reply first, then older history. If the engine still refuses, your Maestro retries that step tighter and, only after that, ends with a plain sentence that everything is kept and "continue" picks up from there.
+- **Smaller prompts for local agents.** A local agent that is not a lead (or any agent on a window of 64K or less) gets shorter tool descriptions and leaves out team and lead guidance, so more of its window is free for the work. Every tool can still be called.
+- **A local model that thinks too long gets two more tries on the same model.** First at low effort, then with thinking switched off. If both fail, the reply stops and says so plainly. The work is never sent to any other model.
 - **Restart and Update right under the gear.** The first thing Settings shows is now Restart your Maestro and Check for updates, which reads Update available with the version when one is waiting, on desktop, phone and Simple. When a wallet is set up, the restart question and the update screen say that restarting locks it.
 - **Share a model from the Links screen.** Each active link in Settings, Links now lists the models you share with it, with a Stop sharing button, and a "Share a model" form that lists this computer's local models with their limits filled in. Sharing shows the same change card as when you ask Maestro, and asks for your password and two-factor code.
 - **Maestro can share a model when you ask.** Claude-based agents could not see the models part of the share tool, so asking Maestro to share a model answered "Nothing to change." It now works, and a request that names no change says so in plain words.

@@ -8,7 +8,8 @@
 //   2) drop older history oldest-first (tool pairs dropped as a group)
 //   3) shrink this-turn results except the last
 //   4) lower reserve to minReserve
-//   5) still over -> fits:false
+//   5) cut the newest tool result (head + note) when it alone is larger than the room
+//   6) still over -> fits:false
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert');
@@ -244,6 +245,59 @@ describe('fitTurn', () => {
     }
     assert.strictEqual(tools[tools.length - 1].content, 'x'.repeat(20000),
       'the last tool result must stay full');
+  });
+
+  test('4a. newest tool result alone larger than the room -> step 5 cuts it (head + note); fits true; system + user untouched', () => {
+    const big = 'x'.repeat(60000);
+    const messages = [
+      { role: 'system', content: 'system prompt' },
+      { role: 'user', content: 'user turn message' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'tc-0', type: 'function', function: { name: 'tool', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'tc-0', content: big },
+    ];
+    const sys = 2000, reserve = 2048, margin = 0.06;
+    const r = tb.fitTurn({
+      messages,
+      turnStart: 1,
+      systemTokens: sys,
+      window: 8000,
+      reserve,
+      margin,
+    });
+    assert.strictEqual(r.fits, true, 'should fit after cutting the newest tool result');
+    assert.strictEqual(r.changes.lastResultCut, 1, 'lastResultCut must be set');
+    const last = r.messages[3];
+    assert.strictEqual(last.tool_call_id, 'tc-0', 'tool_call_id kept');
+    assert.ok(typeof last.content === 'string' && last.content.startsWith(big.slice(0, 300)),
+      'kept part must start with the first 200+ chars of the original');
+    assert.ok(last.content.includes('[result trimmed to fit the model'), 'trimmed note present');
+    assert.ok(last.content.length < big.length, 'the result must be shorter than the original');
+    assert.strictEqual(r.messages[0].content, 'system prompt', 'system message untouched');
+    assert.strictEqual(r.messages[1].content, 'user turn message', 'this turn user message untouched');
+    assert.deepStrictEqual(r.messages[2].tool_calls, messages[2].tool_calls, 'assistant tool_calls untouched');
+  });
+
+  test('4b. system tokens alone larger than the window -> fits false, no throw, nothing cut', () => {
+    const { messages, turnStart } = makeTurn({ big: 60000, kSteps: 1 });
+    let r;
+    assert.doesNotThrow(() => {
+      r = tb.fitTurn({
+        messages,
+        turnStart,
+        systemTokens: 50000,
+        window: 40000,
+        reserve: 1000,
+      });
+    });
+    assert.strictEqual(r.fits, false);
+    assert.strictEqual(r.changes.lastResultCut, 0,
+      'nothing can be cut when even an empty last result does not fit');
+    assert.strictEqual(r.messages[r.messages.length - 1].content, 'x'.repeat(60000),
+      'the newest tool result must stay untouched');
   });
 
   test('5. impossible (systemTokens alone > window) -> fits false, no throw', () => {
