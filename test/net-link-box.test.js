@@ -8,13 +8,15 @@ const { createLinkBox } = require('../lib/net/link-box');
 
 const ID = 'peer-a-link1';
 const TAG = 'abcd1234ef56';
-const NAME = `mm-link-${ID}-${TAG}`;
+const INST = 'abcd0123';
+const NAME = `mm-link-${INST}-${ID}-${TAG}`;
 
 // a fake docker: `names` is the set of containers that exist; rm -f removes (unless rmFails)
 function setup({ getLimits, existing = [], dockerMissing = false, rmFails = false, stillThere = false } = {}) {
   const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-'));
   const calls = [];
   const names = new Set(existing);
+  const timers = [];
   const run = async (args, opts) => {
     calls.push({ args, opts });
     if (dockerMissing) return { stdout: '', stderr: 'docker: not found', code: 127 };
@@ -24,8 +26,8 @@ function setup({ getLimits, existing = [], dockerMissing = false, rmFails = fals
     if (args[0] === 'run') { names.add(args[2]); return { stdout: 'cid', stderr: '', code: 0 }; }
     return { stdout: 'ok', stderr: '', code: 0 };
   };
-  const box = createLinkBox({ run, image: 'img:test', hubHome, getLimits });
-  return { box, calls, hubHome, names };
+  const box = createLinkBox({ run, image: 'img:test', hubHome, getLimits, installTag: INST, setTimer: (fn, ms) => { timers.push({ fn, ms }); return { unref() {} }; } });
+  return { box, calls, hubHome, names, timers, run };
 }
 
 test('docker run flags are exact: tmpfs /work, memory-swap, labels, only the knowledge mount', async () => {
@@ -42,7 +44,7 @@ test('docker run flags are exact: tmpfs /work, memory-swap, labels, only the kno
     '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--read-only', '--tmpfs', '/tmp:rw,size=256m,mode=1777', '--tmpfs', '/work:rw,size=512m,mode=1777',
     '--cpus', String(cpus), '--memory', '2048m', '--memory-swap', '2048m', '--pids-limit', '64',
-    '--label', 'mm.link=' + ID, '--label', 'mm.task=' + TAG,
+    '--label', 'mm.link=' + ID, '--label', 'mm.install=' + INST, '--label', 'mm.task=' + TAG,
     '-v', kd + ':/knowledge:ro', 'img:test', 'sleep', 'infinity',
   ]);
 });
@@ -79,11 +81,11 @@ test('bad link ids, task tags and box names are refused', async () => {
     await assert.rejects(box.removeLink(bad), /bad link id/);
   }
   for (const bad of ['', 'short', 'UPPER1234', 'a-b-c-d-e-f', 'x'.repeat(17), null]) await assert.rejects(box.startTask(ID, bad), /bad task tag/);
-  for (const bad of ['', 'mm-link-abcdef', 'mm-link-abcdef-short', 'mm-link-abcdef-' + 'a'.repeat(17), 'other-' + NAME, NAME + ';x', NAME + '\n', 'mm-link-../x-abcd1234', null]) {
+  for (const bad of ['', 'mm-link-abcdef', 'mm-link-abcdef-short', 'mm-link-abcdef-' + 'a'.repeat(17), 'mm-link-abcdef-abcd1234', 'mm-link-ffff0000-' + ID + '-' + TAG, 'other-' + NAME, NAME + ';x', NAME + '\n', 'mm-link-../x-abcd1234', null]) {
     await assert.rejects(box.exec(bad, ['ls']), /bad box name/, String(bad));
     await assert.rejects(box.endTask(bad), /bad box name/, String(bad));
   }
-  assert.strictEqual(box.nameOf('abcdef', 'abcd1234'), 'mm-link-abcdef-abcd1234');
+  assert.strictEqual(box.nameOf('abcdef', 'abcd1234'), 'mm-link-' + INST + '-abcdef-abcd1234');
   assert.match(box.tagOf('tk_1'), /^[a-z0-9]{8,16}$/);
   assert.notStrictEqual(box.tagOf('tk_1'), box.tagOf('tk_2'));
 });
@@ -143,7 +145,7 @@ test('endTask runs rm -f and verifies it is gone; a failure throws', async () =>
 test('removeLink removes every container labelled for the link, each checked; a failure throws', async () => {
   const s = setup({ existing: ['aaaa1111', 'bbbb2222'] });
   await s.box.removeLink(ID);
-  assert.deepStrictEqual(s.calls[0].args, ['ps', '-a', '--filter', 'label=mm.link=' + ID, '-q']);
+  assert.deepStrictEqual(s.calls[0].args, ['ps', '-a', '--filter', 'label=mm.link=' + ID, '--filter', 'label=mm.install=' + INST, '-q']);
   assert.deepStrictEqual(s.calls.filter(c => c.args[0] === 'rm').map(c => c.args), [['rm', '-f', 'aaaa1111'], ['rm', '-f', 'bbbb2222']]);
   const bad = setup({ rmFails: true });
   await assert.rejects(bad.box.removeLink(ID), /could not remove/);
@@ -152,7 +154,7 @@ test('removeLink removes every container labelled for the link, each checked; a 
 test('the startup sweep removes every container labelled mm.link', async () => {
   const s = setup({ existing: ['aaaa1111', 'bbbb2222'] });
   const r = await s.box.sweepAll();
-  assert.deepStrictEqual(s.calls[0].args, ['ps', '-a', '--filter', 'label=mm.link', '-q']);
+  assert.deepStrictEqual(s.calls[0].args, ['ps', '-a', '--filter', 'label=mm.link', '--filter', 'label=mm.install=' + INST, '-q']);
   assert.deepStrictEqual(r, { removed: 2, failed: 0 });
   assert.deepStrictEqual(s.calls.filter(c => c.args[0] === 'rm').map(c => c.args[2]), ['aaaa1111', 'bbbb2222']);
   const bad = setup({ rmFails: true });
@@ -171,4 +173,72 @@ test('available() is false when docker is missing, true when present', async () 
   const ok = setup();
   assert.strictEqual(await ok.box.available(), true);
   assert.deepStrictEqual(ok.calls.at(-1).args, ['image', 'inspect', 'img:test']);
+});
+
+test('install-specific: the install label is on every box and every listing filters on both labels', async () => {
+  const s = setup(); await s.box.startTask(ID, TAG);
+  assert.ok(s.calls.find(c => c.args[0] === 'run').args.includes('mm.install=' + INST));
+  await s.box.removeLink(ID); await s.box.sweepAll();
+  for (const c of s.calls.filter(c => c.args[0] === 'ps')) assert.ok(c.args.includes('label=mm.install=' + INST) && c.args.some(a => a.startsWith('label=mm.link')), c.args.join(' '));
+  // a box of another install is not ours: not removable by name
+  await assert.rejects(s.box.endTask(`mm-link-ffff0000-${ID}-${TAG}`), /bad box name/);
+  // two installs derive different tags (default tag: hash of the identity / real home) and the tag is 8 hex
+  const a = createLinkBox({ run: async () => ({ stdout: '', stderr: '', code: 0 }), hubHome: fs.mkdtempSync(path.join(os.tmpdir(), 'lb1-')) });
+  const b = createLinkBox({ run: async () => ({ stdout: '', stderr: '', code: 0 }), hubHome: fs.mkdtempSync(path.join(os.tmpdir(), 'lb2-')) });
+  assert.match(a.installTag(), /^[0-9a-f]{8}$/); assert.notStrictEqual(a.installTag(), b.installTag());
+});
+
+test('a failed removal stays pending on disk, survives a new instance, is retried with backoff until gone', async () => {
+  const s = setup({ existing: [NAME], rmFails: true });
+  s.box.keepPending(NAME);
+  const f = path.join(s.hubHome, 'data', 'net', 'link-box-pending.json');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).names, [NAME]);
+  assert.strictEqual(s.timers.at(-1).ms, 30000);
+  // a new instance over the same home loads it and schedules its own retry
+  const timers2 = []; const names = new Set([NAME]); let fail = true;
+  const run2 = async (args) => {
+    if (args[0] === 'inspect') return names.has(args[args.length - 1]) ? { stdout: 'id', stderr: '', code: 0 } : { stdout: '', stderr: 'No such object', code: 1 };
+    if (args[0] === 'rm') { if (fail) return { stdout: '', stderr: 'busy', code: 1 }; names.delete(args[2]); return { stdout: '', stderr: '', code: 0 }; }
+    return { stdout: '', stderr: '', code: 0 };
+  };
+  const b2 = createLinkBox({ run: run2, image: 'i', hubHome: s.hubHome, installTag: INST, setTimer: (fn, ms) => { timers2.push({ fn, ms }); return { unref() {} }; } });
+  assert.deepStrictEqual(b2.pendingNames(), [NAME]);
+  assert.strictEqual(timers2.length, 1);
+  await timers2[0].fn();                                  // still failing: stays, the delay doubles
+  assert.deepStrictEqual(b2.pendingNames(), [NAME]);
+  assert.deepStrictEqual(timers2.map(t => t.ms), [30000, 60000]);
+  for (let i = 0; i < 8; i++) { if (timers2.length > i + 1) await timers2[i + 1].fn(); }
+  assert.ok(Math.max(...timers2.map(t => t.ms)) === 600000, 'the delay stops at 10 minutes');
+  fail = false;
+  await timers2.at(-1).fn();                              // removed and confirmed gone
+  assert.deepStrictEqual(b2.pendingNames(), []);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).names, []);
+});
+
+test('the startup sweep also removes pending names (even ones the label listing missed)', async () => {
+  const s = setup({ existing: [NAME] });
+  s.box.keepPending(NAME);
+  s.calls.length = 0;
+  // the fake ps lists other ids; the pending name is removed by name
+  const r = await s.box.sweepAll();
+  assert.ok(s.calls.some(c => c.args[0] === 'rm' && c.args[2] === NAME));
+  assert.strictEqual(r.failed, 0);
+  assert.deepStrictEqual(s.box.pendingNames(), []);
+});
+
+test('the startup sweep latch is kept only when nothing failed; otherwise startTask throws and the next call sweeps again', async () => {
+  let psFail = true; const calls = [];
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-'));
+  const run = async (args) => { calls.push(args); if (args[0] === 'ps') return psFail ? { stdout: 'cccc3333\n', stderr: '', code: 0 } : { stdout: '', stderr: '', code: 0 };
+    if (args[0] === 'rm') return psFail ? { stdout: '', stderr: 'busy', code: 1 } : { stdout: '', stderr: '', code: 0 };
+    if (args[0] === 'inspect') return { stdout: '', stderr: 'No such object', code: 1 }; return { stdout: '', stderr: '', code: 0 }; };
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, sweepOnFirstUse: true });
+  await assert.rejects(b.startTask(ID, TAG), /could not be cleaned up; try again shortly\./);
+  assert.ok(!calls.some(a => a[0] === 'run'));
+  psFail = false;
+  await b.startTask(ID, TAG);                             // swept again, now clean
+  assert.ok(calls.some(a => a[0] === 'run'));
+  const psCount = calls.filter(a => a[0] === 'ps').length;
+  await b.startTask(ID, 'abcd1234ef57');                  // the clean sweep is kept: no third listing
+  assert.strictEqual(calls.filter(a => a[0] === 'ps').length, psCount);
 });

@@ -240,3 +240,60 @@ test('r1: a completed result with no text fails the hand-off; done resolves afte
     assert.equal(await w2, 'Real');
   } finally { await finish(); leadDone(); }
 });
+
+// ── review r2, part B ──
+test('r2 B1: cancel with no abortController sends CancelTask; cancel after the turn is gone uses the stored task id', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    const reg = sdk.__turn.turnRegistry.get(ALIAS);
+    assert.ok(reg, 'the linked turn is registered');
+    delete reg.abortController;   // nothing to abort: the task is cancelled directly
+    runner.cancel({ caller: 'owner_lead', id }); await tick();
+    assert.equal(m.cancelled.length, 1, 'CancelTask sent');
+    assert.equal(m.cancelled[0][1], TASK);
+    // after a drop: the turn object is gone, the record still open
+    m.emit('remote-update', update({ state: 'canceled' })); await tick(60);
+    setup('work'); await handOff(); await runner.tick(); await tick();
+    const id2 = only().id;
+    sdk.__linked.linkedTurns.delete(ALIAS); sdk.__turn.turnRegistry.delete(ALIAS);
+    assert.equal(only().state, 'running');
+    runner.cancel({ caller: 'owner_lead', id: id2 }); await tick();
+    assert.equal(m.cancelled.length, 1, 'CancelTask sent with the stored task id');
+    assert.equal(m.cancelled[0][1], TASK);
+  } finally { await finish(); leadDone(); }
+});
+
+test('r2 B2: a restart past the no-answer limit fails the hand-off and wakes awaitLinked', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    runner.linkDropped(id, { peer: 'peer-a', taskId: TASK, ttlMs: 60000 });
+    const w = runner.awaitLinked(id);
+    only().linkDroppedAt = Date.now() - 24 * 3600 * 1000;
+    runner.start();
+    assert.equal(only().state, 'failed');
+    const t = await Promise.race([w.then(() => 'woke'), tick(200).then(() => 'stuck')]);
+    assert.equal(t, 'woke');
+    runner.stop && runner.stop();
+  } finally { await finish(); leadDone(); }
+});
+
+test('r2 B3: a note after a drop (record still open) goes over the link, or answers that it is down; it is never silently queued as undelivered', async () => {
+  setup('work'); leadTurn();
+  try {
+    await handOff(); await runner.tick(); await tick();
+    const id = only().id;
+    sdk.__linked.linkedTurns.delete(ALIAS); sdk.__turn.turnRegistry.delete(ALIAS);   // the turn is gone, the record is open
+    const out = await runner.note({ caller: 'owner_lead', id, text: 'after the drop' });
+    assert.equal(m.follow.length, 1, 'the note reached linkedInterject / followUpRemote');
+    assert.equal(m.follow[0][1], TASK);
+    assert.equal(out.queuedNotes, 0);
+    // the link is down: plain failure, no throw
+    m.followUpRemote = async () => { throw new Error('down'); };
+    const out2 = await runner.note({ caller: 'owner_lead', id, text: 'link down' });
+    assert.ok(out2);
+  } finally { await finish(); leadDone(); }
+});

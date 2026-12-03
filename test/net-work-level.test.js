@@ -143,8 +143,8 @@ test('the knowledge copy: a set is copied without links, a symlink refuses the t
   assert.equal(fs.existsSync(k.dir), false);
   // a link inside a shared folder
   fs.symlinkSync('/etc/hostname', path.join(src, 'dir', 'evil'));
-  const realCopy = fs.copyFileSync; let copies = 0;
-  fs.copyFileSync = (...a) => { copies++; return realCopy(...a); };
+  const realCopy = fs.openSync; let copies = 0;   // a copy is now by descriptor: count the files opened for writing
+  fs.openSync = (...a) => { if (a[1] === 'wx') copies++; return realCopy(...a); };
   try {
     assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2', share, knowledge: 'set', dataDir: data }), /link/);
     assert.equal(copies, 0, 'the walk refused the nested symlink before anything was copied');
@@ -166,7 +166,7 @@ test('the knowledge copy: a set is copied without links, a symlink refuses the t
     // a good copy does copy file by file
     const good = work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_2e', share, knowledge: 'set', dataDir: data });
     assert.equal(copies, 2); work.removeKnowledge(good.dir, 'link-abc123', data);
-  } finally { fs.copyFileSync = realCopy; }
+  } finally { fs.openSync = realCopy; }
   fs.symlinkSync('/etc/hostname', path.join(src, 'dir', 'evil'));
   // a shared item that is itself a link
   fs.symlinkSync(path.join(src, 'a.md'), path.join(src, 'ln.md'));
@@ -286,5 +286,59 @@ test('removal step "files": the containers are removed first, then the host fold
     box.removeFails = true;
     await assert.rejects(work.removeLinkFiles('link-abc123', data), /rm failed/);
     assert.equal(fs.existsSync(dir), true, 'the folder stays so the step is retried');
+  } finally { work.setBoxForTests(null); }
+});
+
+test('knowledge copy: a file behind a symlinked PARENT folder is refused (real path outside the shared roots)', () => {
+  const data = tmp(); const src = tmp(); const out = tmp();
+  fs.writeFileSync(path.join(out, 'secret.txt'), 'S');
+  fs.mkdirSync(path.join(src, 'dir')); fs.writeFileSync(path.join(src, 'dir', 'ok.md'), 'ok');
+  // the shared item is the folder; a nested folder is a symlink to elsewhere, but the file inside it is a regular file
+  fs.symlinkSync(out, path.join(src, 'dir', 'sub'));
+  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_p1', share: { knowledgeSet: [path.join(src, 'dir')] }, knowledge: 'set', dataDir: data }), /link/);
+  // the walk itself (called on the file path through the symlinked parent) refuses on the real path
+  const rules = require('../lib/net/rules'); const plan = [];
+  const roots = [fs.realpathSync.native(path.join(src, 'dir'))];
+  assert.throws(() => work.walkKnowledge(path.join(src, 'dir', 'sub', 'secret.txt'), 'x', plan, { dataDir: data, linkRoot: null }, rules, { files: 0, bytes: 0, nodes: 0, roots }), /outside the shared/);
+  assert.equal(plan.length, 0);
+});
+
+test('knowledge copy: a file swapped for a symlink after the walk is refused and nothing of it is copied', () => {
+  const data = tmp(); const src = tmp(); const out = tmp();
+  fs.writeFileSync(path.join(out, 'secret.txt'), 'SECRET'); fs.writeFileSync(path.join(src, 'a.md'), 'A');
+  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_s1', share: { knowledgeSet: [path.join(src, 'a.md')] }, knowledge: 'set', dataDir: data },
+    { beforeCopy: (e) => { fs.rmSync(e.src); fs.symlinkSync(path.join(out, 'secret.txt'), e.src); } }), /changed while/);
+  assert.equal(fs.existsSync(path.join(data, 'net', 'links', 'link-abc123', 'knowledge-tk-s1')), false);
+  // a different regular file in its place (other inode) is refused too
+  fs.rmSync(path.join(src, 'a.md')); fs.writeFileSync(path.join(src, 'a.md'), 'A');
+  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_s2', share: { knowledgeSet: [path.join(src, 'a.md')] }, knowledge: 'set', dataDir: data },
+    { beforeCopy: (e) => { fs.writeFileSync(e.src + '.n', 'B'); fs.renameSync(e.src + '.n', e.src); } }), /changed while/);
+  // and the copy step called directly refuses a symlink
+  const st = fs.lstatSync(path.join(src, 'a.md'));
+  fs.rmSync(path.join(src, 'a.md')); fs.symlinkSync(path.join(out, 'secret.txt'), path.join(src, 'a.md'));
+  assert.throws(() => work.copyEntry({ src: path.join(src, 'a.md'), size: st.size, dev: st.dev, ino: st.ino }, path.join(out, 'copy')), /changed while/);
+  assert.equal(fs.existsSync(path.join(out, 'copy')), false);
+});
+
+test('knowledge copy: folders count toward the 2000-node limit; a copied file is 0444', () => {
+  const data = tmp(); const src = tmp();
+  fs.writeFileSync(path.join(src, 'f.md'), 'F');
+  const k = work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_m1', share: { knowledgeSet: [path.join(src, 'f.md')] }, knowledge: 'set', dataDir: data });
+  assert.equal(fs.statSync(path.join(k.dir, '1-f.md')).mode & 0o777, 0o444);
+  work.removeKnowledge(k.dir, 'link-abc123', data);
+  const big = path.join(src, 'many'); fs.mkdirSync(big);
+  for (let i = 0; i < 2001; i++) fs.mkdirSync(path.join(big, 'd' + i));   // no files at all: only folders
+  assert.throws(() => work.prepareKnowledge({ linkId: 'link-abc123', taskId: 'tk_m2', share: { knowledgeSet: [big] }, knowledge: 'set', dataDir: data }), /too large/);
+});
+
+test('a work box that could not be removed twice is handed to keepPending', async () => {
+  const kept = [];
+  const box = { endTask: async () => { throw new Error('stuck'); }, keepPending: (n) => kept.push(n), available: async () => true, tagOf: () => 'abcd1234', startTask: async () => ({ name: 'mm-link-abcd0123-link-abc123-abcd1234' }), exec: async () => ({ stdout: '', stderr: '', code: 0 }) };
+  work.setBoxForTests(box);
+  try {
+    const w = await work.startWork({ net: { linkId: 'link-abc123', taskId: 'tk_x', knowledge: 'persona' }, share: {}, access: () => ({ ok: true }), dataDir: tmp() });
+    const err = console.error; console.error = () => {};
+    try { await w.cleanup(); } finally { console.error = err; }
+    assert.deepEqual(kept, ['mm-link-abcd0123-link-abc123-abcd1234']);
   } finally { work.setBoxForTests(null); }
 });
