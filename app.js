@@ -13193,6 +13193,7 @@
       else if (question) { dotCls = 'live-question'; tip = offer && !(s && s.pendingQuestion) ? 'Waiting for your answer' : `Waiting for your answer${activity ? ` · ${activity}` : ''}${elapsed ? ` · ${elapsed}` : ''}`; text = '?'; }
       else if (busy) { dotCls = 'live-busy'; tip = `${activity}${elapsed ? ` · ${elapsed}` : ''}`; }
       else if (statusKnown) { dotCls = 'live-idle'; tip = 'Idle'; }
+      if (!offline && !question && !busy && typeof AgentDot !== 'undefined' && rec && AgentDot.linkedState(rec, s, statusKnown) === 'idle') { dotCls = 'live-idle live-linked-idle'; tip = AgentDot.linkedWords(rec, s, statusKnown); }   // a linked agent reads like its chat header: green, 'Idle'
       const named = !question && !(s && s.worker);
       if (offline) { /* line and dot are set above */ }
       else if (question) line = `❓ ${agentStateWords('question')}${elapsedShort ? ` · ${elapsedShort}` : ''}`;
@@ -13222,6 +13223,15 @@
       btn.classList.toggle('is-busy', busy || question);
       btn.classList.toggle('is-offline', !!st.offline);
       bgPaintRow(name, dot, btn, busy, question);   // the hollow ring and the blue line, only when neither replying nor asking
+      try {   // a linked agent's open chat header says what its list dot says (same words, same colour)
+        const rec = AGENTS.find(a => a && a.name === name), solo = findSoloChat(name);
+        const ls = rec && AgentDot.linkedState(rec, agentStatus[name], statusKnown);
+        if (solo && (ls === 'offline' || ls === 'idle') && solo.status !== 'thinking') {
+          const sid = solo.chatId || solo.id, t = document.getElementById(`status-text-${sid}`), d = document.getElementById(`status-dot-${sid}`);
+          if (t && !t.dataset.hubBusy) t.textContent = AgentDot.linkedWords(rec, agentStatus[name], statusKnown);
+          if (d) d.classList.toggle('offline', ls === 'offline');
+        }
+      } catch { /* cosmetic */ }
       if (typeof simpleAgentsSoon === 'function') simpleAgentsSoon();   // Simple: the "More agents" dot follows
       // A turn started elsewhere (phone, scheduler, another window) can be stopped from here too:
       // surface the chat's Cancel button while the agent is busy and this window is not streaming it.

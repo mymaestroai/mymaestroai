@@ -214,6 +214,7 @@
     .agent-model { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: transparent; flex-shrink: 0; }
     .dot.idle { background: var(--border-strong); }
+    .dot.idle[data-linked-state="idle"] { background: var(--success); }   /* a linked agent that is up: green like its chat header's Idle */
     .dot.busy { background: var(--warning); animation: pulse 1.2s ease-in-out infinite; }
     .dot.question { width: 18px; height: 18px; background: var(--blue); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--bg-dark), 0 0 0 4px var(--blue); animation: pulse 1.6s ease-in-out infinite; }
     .agent-model.working { color: var(--warning); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }   /* two lines: what it does, then what it waits on */

@@ -843,6 +843,7 @@
     .agent-btn .agent-status.error { background: var(--error); }
     /* Live status from /api/events: grey idle, pulsing amber busy, blue "?" when the agent waits for the user */
     .agent-btn .agent-status.live-idle { background: var(--border-strong); }
+    .agent-btn .agent-status.live-idle.live-linked-idle { background: var(--success); }   /* a linked agent that is up: green like its chat header's Idle */
     .agent-btn .agent-status.live-busy { background: var(--warning); animation: pulse 1s infinite; }
     .agent-btn .agent-status.live-question {
       width: 13px; height: 13px; top: 4px; left: 4px; background: var(--blue);
@@ -2315,6 +2316,7 @@
       width: 8px; height: 8px; border-radius: 50%;
     }
     .status-bar .status-dot.idle { background: var(--success); }
+    .status-bar .status-dot.idle.offline { background: var(--border-strong); }   /* a linked agent whose install is away */
     .status-bar .status-dot.thinking { background: var(--warning); animation: pulse 1s infinite; }
     .status-bar .status-dot.paused { background: var(--chat-tab-status-paused-bg); animation: pulse 2s infinite; }
     .status-bar .status-dot.error { background: var(--accent); }

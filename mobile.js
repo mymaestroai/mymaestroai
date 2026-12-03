@@ -2338,9 +2338,10 @@ function paintChatStatus() {
     const question = working && !!(live[current] && live[current].pendingQuestion);
     const e = working ? elapsed((live[current] && live[current].busySince) || null) : '';
     const detail = working && !question ? chatBusyDetail(current) : '';
-    busy.textContent = working ? `${question ? '❓' : '⏳'} ${chatBusyWords(current)}${e ? ` · ${e}` : ''}${detail ? ` · ${detail}` : ''}` : '';
+    const linkedOff = !working && a && typeof AgentDot !== 'undefined' && AgentDot.linkedState(a, live[current], statusKnown) === 'offline' ? AgentDot.linkedWords(a, live[current], statusKnown) : '';   // a linked agent whose install is away: the header says what its list row says
+    busy.textContent = working ? `${question ? '❓' : '⏳'} ${chatBusyWords(current)}${e ? ` · ${e}` : ''}${detail ? ` · ${detail}` : ''}` : linkedOff;
     if (working && !question && !currentTurnOrigin(current)) turnOriginFetch(current);
-    busy.hidden = !working;
+    busy.hidden = !working && !linkedOff;
     busy.classList.toggle('question', question);
     busy.setAttribute('aria-label', working ? chatStatusFull(current) : '');
   }
@@ -3192,6 +3193,7 @@ function agentRowHtml(a, opts) {
   const question = !done && !!(s && (s.pendingQuestion || (s.offerPending && isAdmin())));   // the Set up teams offer waiting in the lead's chat: the same "waiting for your answer" marker
   const working = !done && (isBusy(a.name) || viaWorkers);
   const offlineWords = !done ? AgentDot.offlineWords(a, s) : '';   // a linked agent whose install is away
+  const linkedDot = !done && !question && !working && !offlineWords && AgentDot.linkedState(a, s, statusKnown) === 'idle';   // a linked agent reads like its chat header: green, 'Idle'
   const dotCls = offlineWords ? ' idle offline' : question ? ' question' : working ? ' busy' : statusKnown ? ' idle' : '';
   const bgState = done || viaWorkers ? 'free' : bgStateOf(a.name, working, question);
   const bgN = bgState === 'background' ? bgCountOf(a.name) : 0;
@@ -3242,7 +3244,7 @@ function agentRowHtml(a, opts) {
   return `<${tag} ${tag === 'div' ? 'role="button" tabindex="0" ' : ''}class="agent-row${working ? ' is-busy' : ''}${done ? ' active-done' : ''}" data-agent="${esc(a.name)}"${rowTip}>` +
     `<span class="agent-icon">${esc(a.icon || '🤖')}</span>` +
     `<span class="agent-meta">${nameHtml}${sub}</span>` +
-    `<span class="dot${dotCls}${bgN ? ' ' + AgentDot.CLASS.background : ''}" title="${esc(bgN ? bgLabel : working && !viaWorkers ? busyText(a.name) : '')}"${bgN ? ` aria-label="${esc(bgLabel)}"` : ''}>${question ? '?' : ''}</span>` +
+    `<span class="dot${dotCls}${bgN ? ' ' + AgentDot.CLASS.background : ''}"${linkedDot ? ' data-linked-state="idle"' : ''} title="${esc(bgN ? bgLabel : working && !viaWorkers ? busyText(a.name) : linkedDot ? AgentDot.linkedWords(a, s, statusKnown) : '')}"${bgN ? ` aria-label="${esc(bgLabel)}"` : ''}>${question ? '?' : ''}</span>` +
     (n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : '') +
     `</${tag}>`;
 }
