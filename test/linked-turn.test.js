@@ -529,3 +529,39 @@ test('review r2 #1: a queued consult uses the person recorded at enqueue time; n
     assert.match(SDK, /linkedPerson: job\.linkedPerson \|\| null/, 'the queued run passes the record');
   } finally { T.turnRegistry.delete('plain_agent'); }
 });
+
+test('review r3 #1: the person queued after a 409 is the one snapshotted before the request, only while the coordinator still runs that turn', async () => {
+  const T = sdk.__turn;
+  try {
+    setup({ shared: ['sam'] });
+    T.turnRegistry.set('plain_agent', { turnId: 'turn-1', origin: { kind: 'user' }, abortController: new AbortController(), personKey: 'sam' });
+    const snap = L.linkedQueueSnapshot(ALIAS, 'plain_agent');   // taken before the request goes out
+    assert.deepEqual(snap, { person: { key: 'sam' }, turnId: 'turn-1' });
+    assert.equal(L.linkedQueueSnapshot('plain_agent', 'plain_agent'), undefined, 'not a linked target: nothing snapshotted');
+    assert.deepEqual(L.linkedPersonFromSnapshot(snap, 'plain_agent'), { key: 'sam' }, 'same turn still running');
+    // the 409 came back; the coordinator is now on a different person's turn
+    T.turnRegistry.set('plain_agent', { turnId: 'turn-2', origin: { kind: 'user' }, abortController: new AbortController(), personKey: 'joe' });
+    assert.deepEqual(L.linkedPersonFromSnapshot(snap, 'plain_agent'), { broken: true }, 'a different turn: refused at dispatch');
+    T.turnRegistry.delete('plain_agent');
+    assert.deepEqual(L.linkedPersonFromSnapshot(snap, 'plain_agent'), { broken: true }, 'the turn ended: refused at dispatch');
+    assert.equal(L.linkedPersonFromSnapshot(undefined, 'plain_agent'), undefined);
+    const SDK = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
+    assert.ok(!/linkedPerson: linkedPersonForQueue\(agentName, coordinatorName\) \}\);\s*\n\s*if \(q\.ok\)/.test(SDK), 'the 409 enqueue does not resolve the person afterwards');
+    assert.match(SDK, /linkedPerson: linkedPersonFromSnapshot\(linkedSnap, coordinatorName\)/);
+  } finally { T.turnRegistry.delete('plain_agent'); }
+});
+
+test('review r3 #2: when the answer line cannot be saved the task is not marked shown, the turn ends incomplete, and the late delivery writes it', async () => {
+  const { m } = setup();
+  fs.mkdirSync(convFile());   // a directory where the log goes: every append fails
+  const res = fakeRes(); const p = chat(res); await tick();
+  m.emit('remote-update', state('completed'));
+  await p;
+  assert.equal(L.linkedShown.has(TASK), false, 'not marked shown when the write failed');
+  assert.ok(res.events().some((e) => e.type === 'turn_outcome' && e.status === 'incomplete'));
+  assert.match(res.text(), /The answer from Pip could not be saved here yet; it will appear when it can be\./);
+  fs.rmdirSync(convFile());   // the log works again
+  await L.deliverLinkedLate({ destination: { agent: ALIAS }, result: { taskId: TASK, state: 'completed', text: 'Hello there', linkName: 'peer-a', slug: 'pip' } });
+  assert.ok(convLines().some((l) => l.role === 'assistant' && l.linkAnswer === TASK && /Hello there/.test(l.content)), 'the late delivery wrote it');
+  assert.equal(L.linkedShown.has(TASK), true);
+});
