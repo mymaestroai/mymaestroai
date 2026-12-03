@@ -3228,11 +3228,13 @@ function agentRowHtml(a, opts) {
           : AgentDot.isLinked(a)
             ? `<div class="agent-model" title="${esc(AgentDot.linkedTip(a.blurb, a))}">${esc(AgentDot.onPeerLevel(a))}${a.blurb ? ' · ' + esc(a.blurb) : ''}</div>`   // the 'on <peer>' marker stands where the model would be
             : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}</div>`) + jobHtml;
+  // an agent whose model on another computer cannot be reached: the OFFLINE badge follows the name, whatever the second line says (Teams, Solo and Build team rows too)
+  const offlineBadge = a.modelStatus === 'offline' ? ' <span class="model-offline" style="color:var(--warning);font-size:10px;font-weight:600">OFFLINE</span>' : '';
   // a member that is replying says what it does after its name, on the same line
   const tmLive = tm && !tmMain && working && !viaWorkers ? `<span class="tm-live">· ${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</span>` : '';
   const nameHtml = tm
-    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${tm.pill || ''}${tmLive}</div>`
-    : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}</div>`;
+    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}${tm.pill || ''}${tmLive}</div>`
+    : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}</div>`;
   const tag = tm && tm.hasPill ? 'div' : 'button';   // the pill is a button: it may not sit inside one
   // A Teams row's title and aria-label carry the full status words when it is replying or has background work (nothing is cut short, even where the words are not drawn); idle rows, and the All Agents / Active rows, are as before.
   const statusWords = done || !tm ? '' : working ? (viaWorkers ? 'working' : busyText(a.name).replace(/^⏳\s*/, '')) : bgN ? `Free · ${bgN === 1 ? '1 thing' : bgN + ' things'} in the background` : '';
