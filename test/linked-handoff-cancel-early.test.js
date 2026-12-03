@@ -74,7 +74,7 @@ test('r3 (1): a hand-off cancelled before its task id is known keeps the id, lin
 test('r3 (1b): source check: handleLinkedTurn, after an abort with a hand-off, keeps the cancelled record and uses requestLinkedCancel, and skips the bare call', () => {
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
   const i = src.indexOf('async function handleLinkedTurn');
-  const line = src.slice(i).split('\n').find((l) => /linkTaskKnownCancelled\(handOffId/.test(l));
+  const line = src.slice(i).split('\n').find((l) => /linkTaskKnownCancelled\(handOffId, \{ linkId: L\.linkId, taskId: lt\.taskId/.test(l));
   assert.ok(line, 'the call exists inside handleLinkedTurn');
   assert.match(line, /abortController\.signal\.aborted && !lt\.cancelSent/);
   assert.match(line, /lt\.cancelSent = true/);
