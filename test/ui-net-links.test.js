@@ -1801,6 +1801,26 @@ test('models: Stop sharing posts the removal and redraws the link', async () => 
   assert.ok(t.host.textContent.includes('Stopped sharing Big model.'));
 });
 
+test('models: after a confirmed share change the page keeps its place: the scroll comes back and the re-rendered models part is brought into view; no focus steals the scroll', async () => {
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': { status: 200, body: { ok: true, text: 'Stopped sharing Big model.' } } }));
+  t.doc.body.scrollTop = 420;   // the Settings page (or the phone sheet) is scrolled down to this link
+  const focusArgs = [];
+  El.prototype.focus = function (o) { focusArgs.push(o); this.ownerDocument.activeElement = this; };
+  const seenScrolls = [];
+  const orig = El.prototype.scrollIntoView;
+  El.prototype.scrollIntoView = function (o) { seenScrolls.push({ cls: this.className, o }); this.scrolled++; };
+  try {
+    await openLink(t);
+    seenScrolls.length = 0; focusArgs.length = 0;
+    await press(all(t.host, '.nl-model')[0], 'Stop sharing');
+    assert.strictEqual(t.doc.body.scrollTop, 420, 'the page scroll is put back');
+    const head = all(t.host, '.nl-models-h')[0];
+    assert.ok(head && head.scrolled >= 1, 'the re-rendered models part was brought into view');
+    assert.ok(seenScrolls.some((s) => /nl-models-h/.test(s.cls) && s.o && s.o.block === 'nearest'));
+    assert.ok(focusArgs.every((o) => o && o.preventScroll === true), 'every focus() after the change passes preventScroll');
+  } finally { El.prototype.scrollIntoView = orig; delete El.prototype.focus; El.prototype.focus = function () { this.ownerDocument.activeElement = this; }; }
+});
+
 test('models: each shared model row has an Edit limits button; the form is prefilled; Cancel closes it and posts nothing', async () => {
   const t = setup(modelRoutes());
   await openLink(t);
