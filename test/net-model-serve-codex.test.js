@@ -226,3 +226,14 @@ test('thread/start overrides carry project_doc_max_bytes 0', async () => {
   assert.strictEqual(ts.config.project_doc_max_bytes, 0);
   assert.strictEqual(toolOffConfig().project_doc_max_bytes, 0);
 });
+
+test('the exact model id reaches thread/start; no model named -> refused before anything starts (never Codex\'s own default model)', async () => {
+  const st = stub(okScript);
+  await codexChat({ model: 'codex-cli/gpt-6.2-astra', messages: MSGS, tools: TOOLS, system: 'be brief', appServer: st.factory, env: { HOME: '/nonexistent' }, bin: '/x/codex' });
+  assert.strictEqual(st.s.requests.find((x) => x.method === 'thread/start').params.model, 'gpt-6.2-astra');
+  for (const m of ['codex-cli/', '', null]) {
+    const s2 = stub(okScript);
+    await assert.rejects(codexChat({ model: m, messages: MSGS, tools: TOOLS, appServer: s2.factory, env: { HOME: '/nonexistent' }, bin: '/x/codex' }), /No ChatGPT model was named/);
+    assert.strictEqual(s2.s.requests.length, 0);
+  }
+});
