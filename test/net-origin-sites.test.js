@@ -49,7 +49,7 @@ function countSites() {
   return out;
 }
 
-// lib/sdk-chat.js: 104 now (linked agents, part C: 13 sites in handleLinkedTurn and its caller check). A net turn (kind 'net') never reaches handleLinkedTurn:
+// lib/sdk-chat.js: 105 now (the 105th is linkedPersonOfChain: a consultation turn with no person walks up its chain; no net turn gets there). 104 before (linked agents, part C: 13 sites in handleLinkedTurn and its caller check). A net turn (kind 'net') never reaches handleLinkedTurn:
 // handleChatStreamReserved sends it to handleNetTurn first, and linkedCallerRefusal refuses a caller whose turn is a net turn.
 // lib/sdk-chat.js: 91 before that. The sixth added site is featureGuideOffered: feature_guide is offered only in a lead turn a
 // person typed, so a net turn (kind 'net') never gets it.
@@ -64,7 +64,7 @@ function countSites() {
 // Package M2: lib/net/link-tools.js +1 (offeredFor: the linked-agent tools are never offered in a net turn or a consultation).
 const PINNED = {
   'app.js': 51, 'lib/access.js': 6, 'lib/behaviour-switch.js': 1, 'lib/chat-history.js': 8, 'lib/hub-events.js': 9,
-  'lib/local-model-tool.js': 3, 'lib/net/link-tools.js': 1, 'lib/push.js': 2, 'lib/sdk-chat.js': 104, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
+  'lib/local-model-tool.js': 3, 'lib/net/link-tools.js': 1, 'lib/push.js': 2, 'lib/sdk-chat.js': 105, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
   'lib/transcript.js': 1, 'lib/ui-auto-turns.js': 20, 'lib/ui-chat-view.js': 4, 'lib/voice-person-prefs.js': 1,
   'lib/voice/call.js': 2, 'mobile.js': 54,
 };

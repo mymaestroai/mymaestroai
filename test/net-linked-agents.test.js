@@ -435,6 +435,22 @@ test('the data file is read lazily (not at creation) and never while the net is 
   } finally { fs.readFileSync = realRead; }
 });
 
+test('review r2 #3: the data file is written with writeFileSync (every byte), never a bare writeSync; a failing write is save_failed with memory unchanged', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'net', 'linked-agents.js'), 'utf8');
+  assert.ok(!/fs\.writeSync\(/.test(src), 'no bare writeSync remains');
+  assert.ok(/fs\.writeFileSync\(fd,/.test(src));
+  const { la } = setup();
+  la.setSharedWith(ALIAS_SAM, ['u1']);
+  const real = fs.writeFileSync;
+  fs.writeFileSync = function (f, ...a) { if (typeof f === 'number') throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); return real.call(this, f, ...a); };
+  try {
+    assert.throws(() => la.setSharedWith(ALIAS_SAM, ['u1', 'u2']), { code: 'save_failed' });
+  } finally { fs.writeFileSync = real; }
+  assert.deepEqual(la.sharedWith(ALIAS_SAM), ['u1'], 'memory kept the old list');
+  la.setSharedWith(ALIAS_SAM, ['u1', 'u2']);   // and the write works again
+  assert.deepEqual(la.sharedWith(ALIAS_SAM), ['u1', 'u2']);
+});
+
 test('a permission change that cannot be written throws save_failed and leaves memory unchanged', () => {
   const { la, dataFile } = setup();
   la.setSharedWith(ALIAS_SAM, ['u1']);

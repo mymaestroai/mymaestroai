@@ -75,6 +75,9 @@ function setup({ rec, may, over, shared } = {}) {
   try { fs.unlinkSync(convFile()); } catch { /* none */ }
   return { la, m };
 }
+// review r2 #1: a consult whose chain cannot be followed is refused, so a coordinator that asks needs a (hub-started) turn of its own
+function hubTurn(...names) { for (const n of names) sdk.__turn.turnRegistry.set(n, { turnId: n + '-t', origin: { kind: 'user' }, abortController: new AbortController(), personKey: null }); }
+function hubTurnDone(...names) { for (const n of names) sdk.__turn.turnRegistry.delete(n); }
 const chat = (res, body = {}, ctx = person) => sdk.handleChatStream({ agent: ALIAS, message: 'Hi Pip', ...body }, res, ctx);
 
 test('streamed deltas reach the page, the final answer is fetched and the rest sent; logs, context and busy follow', async () => {
@@ -112,11 +115,14 @@ test('streamed deltas reach the page, the final answer is fetched and the rest s
 });
 
 test('a consult labels the caller agent:<name>', async () => {
+  hubTurn('owner_lead');
+  try {
   const { m } = setup();
   const res = fakeRes(); const p = chat(res, { consulted_by: 'owner_lead' }, { service: true }); await tick();
   assert.equal(m.sent[0].caller, 'agent:owner_lead');
   m.emit('remote-update', state('completed')); await p;
   assert.equal(res.text(), 'Hello there');
+  } finally { hubTurnDone('owner_lead'); }
 });
 
 test('pictures are refused for a linked agent (images and image_files), nothing is sent', async () => {
@@ -153,6 +159,8 @@ test('an unbound messenger is refused at once', async () => {
 });
 
 test('a protected caller is refused with the words; mayAsk allows it', async () => {
+  hubTurn('iso_agent');
+  try {
   let s = setup();
   let res = fakeRes();
   await chat(res, { consulted_by: 'iso_agent' }, { service: true });
@@ -166,9 +174,12 @@ test('a protected caller is refused with the words; mayAsk allows it', async () 
   assert.equal(s.m.sent[0].allowProtected, true, 'mayAsk passes allowProtected to the send');
   assert.equal(s.m.sent[0].caller, 'agent:iso_agent');
   s.m.emit('remote-update', state('completed')); await p;
+  } finally { hubTurnDone('iso_agent'); }
 });
 
 test('consultAllowed: a linked target needs a caller that is not protected, unless mayAsk; no stand-in is ever offered', async () => {
+  hubTurn('plain_agent', 'iso_agent');
+  try {
   setup();
   const c = sdk.__consult;
   assert.equal(await c.consultAllowed('plain_agent', ALIAS), true);
@@ -183,6 +194,7 @@ test('consultAllowed: a linked target needs a caller that is not protected, unle
   assert.match(await L.linkedCallerRefusal('iso_agent', record()), /keeps its data on this computer, so it can't ask Pip on peer-a/);
   const out = await c.consultViaHub(ALIAS, 'q', null, null, 'iso_agent', {});
   assert.match(out, /^\[NO ACCESS\] Iso_agent keeps its data on this computer/);
+  } finally { hubTurnDone('plain_agent', 'iso_agent'); }
 });
 
 test('hand_off to a linked agent is refused for now', async () => {
@@ -367,6 +379,8 @@ test('review r1 #1: only the sender whose turn it is may interject; another send
 });
 
 test('review r1 #1: a person typing into a linked turn that is a consultation gets the consultation words (guard runs first)', async () => {
+  hubTurn('owner_lead');
+  try {
   const { m } = setup();
   const res = fakeRes(); const p = chat(res, { consulted_by: 'owner_lead' }, { service: true }); await tick();
   const out = await sdk.handleInterjection({ agent: ALIAS, message: 'hello' }, person);
@@ -376,6 +390,7 @@ test('review r1 #1: a person typing into a linked turn that is a consultation ge
   const ok = await sdk.handleInterjection({ agent: ALIAS, message: 'more' }, { source: 'agent', from: 'owner_lead' });
   assert.equal(ok.success, true, 'the consulting agent itself may add to its own question');
   m.emit('remote-update', state('completed')); await p;
+  } finally { hubTurnDone('owner_lead'); }
 });
 
 test('review r1 #4: an interjection is reported only when the peer accepted it', async () => {
@@ -416,9 +431,9 @@ test('review r1 #2: a consult on behalf of a member who is not in sharedWith is 
     set('plain_agent', { personKey: null, origin: { kind: 'consultation', from: 'owner_lead' }, abortController: ac });
     T.turnLinks.set(ac, { agent: 'plain_agent', parentAgent: 'owner_lead', parentTurnId: 'lead-t', turnId: 'plain_agent-t' });
     assert.match(await L.linkedCallerRefusal('plain_agent', record()), /isn't shared with the person who asked/);
-    // a chain that cannot be followed: allowed for an admin-side coordinator, refused for one that is not
+    // a chain that cannot be followed is refused whoever the coordinator is (review r2 #1)
     set('plain_agent', { personKey: null, origin: { kind: 'consultation', from: 'owner_lead' }, abortController: new AbortController() });
-    assert.equal(await L.linkedCallerRefusal('plain_agent', record()), '', 'admin-side coordinator, chain lost');
+    assert.match(await L.linkedCallerRefusal('plain_agent', record()), /isn't shared with the person who asked/, 'admin-side coordinator, chain lost: refused');
     setup({ shared: [], may: ['sam_agent'] });
     set('sam_agent', { personKey: null, origin: { kind: 'consultation', from: 'owner_lead' }, abortController: new AbortController() });
     assert.match(await L.linkedCallerRefusal('sam_agent', record()), /isn't shared with the person who asked/);
@@ -441,17 +456,76 @@ test('review r1 #5: a completed task whose answer cannot be fetched is not marke
   assert.ok(convLines().some((l) => l.role === 'assistant' && l.linkAnswer === TASK && /The real answer\./.test(l.content)));
 });
 
-test('review r1 #5: a late result that arrives while its own turn still runs is stashed and written when the turn ends without an answer', async () => {
+test('review r2 #2: a late result for a running turn is not reported delivered until it is written (no stash); written once, idempotent', async () => {
   const { m } = setup({ over: { getError: 'unavailable' } });
   const res = fakeRes(); const p = chat(res); await tick();
   const result = { taskId: TASK, state: 'completed', text: 'Stashed answer.', linkName: 'peer-a', slug: 'pip' };
-  await linkTools.deliver({ destination: { agent: ALIAS, linked: true, caller: personLabel('u1') }, result });   // the turn still runs: nothing written yet
+  let delivered = false;
+  const d = linkTools.deliver({ destination: { agent: ALIAS, linked: true, caller: personLabel('u1') }, result }).then(() => { delivered = true; });
+  await tick(50);
+  assert.equal(delivered, false, 'the delivery does not return (the messenger would mark it delivered) while nothing is written');
   assert.ok(!convLines().some((l) => l.linkAnswer === TASK));
   m.emit('remote-update', state('completed'));
   await p;
+  await d;   // returns only after the line is written
   const got = convLines().filter((l) => l.role === 'assistant' && l.linkAnswer === TASK);
   assert.equal(got.length, 1, 'written once');
   assert.match(got[0].content, /Stashed answer\./);
+  assert.equal(L.linkedShown.has(TASK), true);
   await linkTools.deliver({ destination: { agent: ALIAS, linked: true, caller: personLabel('u1') }, result });
   assert.equal(convLines().filter((l) => l.linkAnswer === TASK).length, 1, 'idempotent on the task id');
+  assert.ok(!/lateResult/.test(fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8')), 'no lt.lateResult stash remains');
+});
+
+test('review r2 #2: a turn that wrote the answer tags its line with the task, so a delivery that comes after writes nothing; a shown task is not appended twice by the turn', async () => {
+  const { m } = setup();
+  const res = fakeRes(); const p = chat(res); await tick();
+  m.emit('remote-update', state('completed'));
+  await p;
+  assert.equal(convLines().filter((l) => l.role === 'assistant' && l.linkAnswer === TASK).length, 1);
+  L.linkedShown.clear();   // even with the in-memory set lost, the log line stops a second write
+  await linkTools.deliver({ destination: { agent: ALIAS, linked: true, caller: personLabel('u1') }, result: { taskId: TASK, state: 'completed', text: 'Hello there', linkName: 'peer-a', slug: 'pip' } });
+  assert.equal(convLines().filter((l) => l.role === 'assistant').length, 1);
+  // a write that throws propagates (the messenger leaves the delivery undelivered)
+  setup();
+  fs.mkdirSync(convFile());   // a directory where the log goes: the write fails
+  try {
+    await assert.rejects(() => L.deliverLinkedLate({ destination: { agent: ALIAS }, result: { taskId: 'd'.repeat(32), state: 'completed', text: 'x' } }), { code: 'unavailable' });
+    assert.equal(L.linkedShown.has('d'.repeat(32)), false, 'not marked shown when the write failed');
+  } finally { fs.rmdirSync(convFile()); }
+});
+
+test('review r2 #1: a queued consult uses the person recorded at enqueue time; none recorded is refused; the field is hub-only', async () => {
+  const T = sdk.__turn;
+  try {
+    setup({ shared: ['sam'] });
+    T.turnRegistry.set('plain_agent', { turnId: 'p-t', origin: { kind: 'user' }, abortController: new AbortController(), personKey: 'sam' });
+    assert.deepEqual(L.linkedPersonForQueue(ALIAS, 'plain_agent'), { key: 'sam' }, 'resolved while the chain lives');
+    assert.equal(L.linkedPersonForQueue('plain_agent', 'plain_agent'), undefined, 'not a linked target: nothing recorded');
+    const cq = require(path.join(ISO.lib, 'consult-queue'));
+    const q = new cq.ConsultQueue({ file: path.join(ISO.data, 'cq-r2.json') });
+    const r = q.enqueue({ from: 'plain_agent', to: ALIAS, prompt: 'ask', linkedPerson: L.linkedPersonForQueue(ALIAS, 'plain_agent') });
+    assert.deepEqual(r.job.linkedPerson, { key: 'sam' }, 'stored in the job record');
+    T.turnRegistry.delete('plain_agent');   // the chain has ended when the queued run starts
+    assert.equal(await L.linkedCallerRefusal('plain_agent', record(), r.job.linkedPerson), '', 'a person who may use the alias still gets through');
+    setup({ shared: [] });
+    assert.match(await L.linkedCallerRefusal('plain_agent', record(), r.job.linkedPerson), /isn't shared with the person who asked/, 're-checked at dispatch against the people list');
+    assert.match(await L.linkedCallerRefusal('plain_agent', record(), { broken: true }), /isn't shared/, 'a record with no person is refused, admin-side coordinator or not');
+    assert.match(await L.linkedCallerRefusal('plain_agent', record(), {}), /isn't shared/);
+    // through the turn: only the hub service may carry it
+    const s = setup({ shared: ['sam'] });
+    let res = fakeRes();
+    await chat(res, { consulted_by: 'plain_agent', linked_person: { broken: true } }, { service: true });
+    assert.equal(res.status, 403, 'a service request with a broken record is refused');
+    assert.equal(s.m.sent.length, 0);
+    const s2 = setup({ shared: ['sam'] });
+    res = fakeRes();
+    const p = chat(res, { consulted_by: 'plain_agent', linked_person: { key: 'sam' } }, { service: true }); await tick();
+    assert.equal(s2.m.sent.length, 1, 'the recorded person goes through');
+    s2.m.emit('remote-update', state('completed')); await p;
+    const SRV = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    assert.match(SRV, /HUB_ONLY_CHAT_FIELDS = \[[^\]]*'linked_person'/, 'stripped from every request that is not the hub service');
+    const SDK = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
+    assert.match(SDK, /linkedPerson: job\.linkedPerson \|\| null/, 'the queued run passes the record');
+  } finally { T.turnRegistry.delete('plain_agent'); }
 });

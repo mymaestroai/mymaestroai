@@ -392,7 +392,7 @@ let serverReady = false;
 // Chat body fields the hub sets for its own loopback turns (consults, workers, bridges). A browser or a token may not
 // set them: image_files reads any image on the host, consulted_by/origin forge provenance, override skips the kill
 // switch, ephemeral hides a turn from the transcript (review F08/F35).
-const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn'];   // member_turn: lead-follow-through, set from the session only
+const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn', 'linked_person'];   // member_turn: lead-follow-through, set from the session only
 const ADMIN_ONLY_CHAT_FIELDS = ['override', 'ephemeral', 'tiger_team', 'consultation_depth'];
 function stripHubOnlyChatFields(body, req) {
   if (body && typeof body === 'object' && body.origin && typeof body.origin === 'object') { delete body.origin.forOwner; delete body.origin.forOwnerWhy; }   // lead-follow-through: never from a request, the hub service included
