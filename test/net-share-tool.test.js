@@ -834,3 +834,21 @@ test('one Confirm: level work asks the account check the first time on a link; o
   assert.strictEqual(shares.getLink(LINK.id).workCheckedAt, kept);
   assert.strictEqual(shares.markWorkChecked('nope-nope-nope'), false);
 });
+test('one Confirm: a work-restoring undo that passes the check marks the link checked for work', async () => {
+  fresh(); setup({ agents: [{ agent: 'helper', level: 'work' }] });
+  assert.strictEqual(shares.getLink(LINK.id).workCheckedAt, undefined);
+  const { tool } = makeTool(DOCKER);
+  await tool.run({ action: 'narrow', link: LINK.id, agent: 'helper', level: 'answer' }, ctxWith('x').ctx);
+  const id = logLines()[0].id;
+  const refused = await tool.undo(id, { person: 'p' });
+  assert.strictEqual(refused.ok, false); assert.strictEqual(refused.needsStepUp, true);
+  assert.strictEqual(shares.getLink(LINK.id).workCheckedAt, undefined, 'refused undo records nothing');
+  assert.strictEqual(storedShare().agents[0].level, 'answer');
+  const done = await tool.undo(id, { person: 'p', steppedUp: true });
+  assert.strictEqual(done.ok, true, done.text);
+  assert.strictEqual(storedShare().agents[0].level, 'work');
+  assert.ok(Number.isFinite(Date.parse(shares.getLink(LINK.id).workCheckedAt)), 'recorded on the link when the check was passed for the undo');
+  const w2 = ctxWith('Confirm');
+  await tool.run({ action: 'propose', link: LINK.id, agent: 'scout', level: 'work' }, w2.ctx);
+  assert.strictEqual(w2.asked[0].stepUp, false, 'work turned on again on this link is a plain card');
+});
