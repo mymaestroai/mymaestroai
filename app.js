@@ -8606,25 +8606,10 @@
       if (keyInp?.value) payload.apiKey = keyInp.value;
       if (urlInp?.value) payload.url = urlInp.value;
 
-      try {
-        const r = await fetch('/api/settings/test-provider', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify(payload),
-        });
-        const data = await r.json();
-        if (data.ok) {
-          btn.textContent = data.models ? `OK (${data.models})` : 'OK';
-          btn.className = 'st-test-btn ok';
-        } else {
-          btn.textContent = data.error || `HTTP ${data.status}`;
-          btn.className = 'st-test-btn fail';
-        }
-      } catch (e) {
-        btn.textContent = 'Error';
-        btn.className = 'st-test-btn fail';
-      }
+      // The call and the button words are shared with the first-run page (lib/ui-local-servers).
+      const res = await hubLocalServers.testProvider(payload);
+      btn.textContent = res.text;
+      btn.className = res.ok ? 'st-test-btn ok' : 'st-test-btn fail';
 
       setTimeout(() => { btn.textContent = 'Test'; btn.className = 'st-test-btn'; }, 4000);
     }

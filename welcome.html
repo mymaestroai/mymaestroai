@@ -374,6 +374,12 @@
           <p class="hint" style="margin-bottom:8px">Start LM Studio or Ollama with a model loaded, then look for it.</p>
           <button class="secondary" id="local-find">Look for local models</button>
           <div class="engines" id="engines"></div>
+          <label for="ls-provider">Local server addresses</label>
+          <select id="ls-provider"></select>
+          <label for="ls-url" id="ls-label"></label>
+          <input type="text" id="ls-url" autocomplete="off" spellcheck="false" autocapitalize="off">
+          <div class="hint" id="ls-default"></div>
+          <div class="row"><button class="secondary" id="ls-test" type="button">Test</button></div>
           <div class="msg" id="local-msg"></div>
         </div>
       </div>
@@ -494,6 +500,7 @@
 
 <script src="/ui-restart-wait.js"></script>
 <script src="/ui-provider-guide.js"></script>
+<script src="/ui-local-servers.js"></script>
 <script src="/password-eye.js"></script>
 <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
 <script>
@@ -1216,7 +1223,36 @@
     if (res.body && res.body.ok) { $('k-key').value = ''; say('key-msg', `✓ ${res.body.label} is connected: ${res.body.models.length} models available.`, 'ok'); aiReady(offerModels('key:' + (res.body.provider || ''), `${res.body.label} (API key)`, res.body.models, res.body.suggested)); }
     else say('key-msg', adviceText(res, 'The key did not work.'), 'err', res.body && res.body.detail);
   });
-  $('local-find').addEventListener('click', async () => {
+  // A model server on another computer (LM Studio, Ollama, oMLX): the same address field, Test call and save as Settings > Models >
+  // Local server addresses (lib/ui-local-servers: POST /api/settings/test-provider, POST /api/settings). A good test saves the address
+  // and looks for models again, so the list below shows what that server has.
+  const LS = window.hubLocalServers;
+  const lsDefaults = {};
+  function lsShow() {
+    const s = LS.SERVERS.find(x => x.id === $('ls-provider').value) || LS.SERVERS[0];
+    $('ls-label').textContent = s.label;
+    $('ls-url').placeholder = lsDefaults[s.id] || '';
+    $('ls-default').textContent = 'Default: ' + (lsDefaults[s.id] || '');
+  }
+  LS.SERVERS.forEach(s => { const o = document.createElement('option'); o.value = s.id; o.textContent = s.label; $('ls-provider').appendChild(o); });
+  $('ls-provider').addEventListener('change', lsShow);
+  lsShow();
+  LS.defaults().then(d => { Object.assign(lsDefaults, d); lsShow(); });
+  $('ls-test').addEventListener('click', async () => {
+    const btn = $('ls-test'), provider = $('ls-provider').value, url = $('ls-url').value.trim();
+    btn.disabled = true; btn.textContent = '...';
+    const payload = { provider }; if (url) payload.url = url;
+    const t = await LS.testProvider(payload);
+    btn.disabled = false; btn.textContent = t.text;
+    setTimeout(() => { btn.textContent = 'Test'; }, 4000);
+    if (!t.ok) return say('local-msg', t.text, 'err');
+    if (url) {
+      const saved = await LS.saveAddress(provider, url);
+      if (!saved.ok) return say('local-msg', saved.error, 'err');
+    }
+    await findLocalModels();
+  });
+  async function findLocalModels() {
     $('local-find').disabled = true; busy('local-msg', 'Looking for local models…');
     const res = await api('GET', '/api/welcome/local');
     $('local-find').disabled = false;
@@ -1239,7 +1275,8 @@
       else say('local-msg', errText(res2, 'Could not use that engine.'));
     });
     $('engines').appendChild(use);
-  });
+  }
+  $('local-find').addEventListener('click', findLocalModels);
   // <models-select>
   // A Claude model's plain name: claude-sdk/claude-opus-5-5 is "Opus 5.5", claude-sdk/claude-sonnet-5 is "Sonnet 5"; anything else shows its id.
   function modelName(id) {
