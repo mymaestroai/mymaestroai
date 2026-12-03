@@ -10,12 +10,12 @@ const MSGS = [{ role: 'user', content: 'hi' }];
 
 /** script(h): h = { note(method, params), req(method, params) -> Promise<result>, turnId }; called when turn/start arrives. */
 function stub(script, { startError = null } = {}) {
-  const s = { requests: [], inits: [], closed: 0, cwd: null, replies: [] };
+  const s = { requests: [], inits: [], closed: 0, cwd: null, replies: [], exitWaiters: [] };
   const factory = (opts) => {
     s.opts = opts; s.cwd = opts.cwd;
     return {
       async initialize(v, caps) { s.inits.push(caps); },
-      whenExited() { return new Promise(() => {}); },
+      whenExited() { return new Promise((r) => { s.exitWaiters.push(r); }); },
       close() { s.closed++; },
       async request(method, params) {
         s.requests.push({ method, params });
@@ -23,6 +23,7 @@ function stub(script, { startError = null } = {}) {
         if (method === 'turn/start') {
           setImmediate(() => script({
             turnId: 'tu1',
+            exit: () => { for (const w of s.exitWaiters.splice(0)) w(new Error('codex app-server exited (code 0): no output')); },   // the process ends, code 0
             note: (m, p) => opts.onNotification(m, { threadId: 'th1', turnId: 'tu1', ...p }),
             req: async (m, p) => { const r = await opts.onServerRequest(m, { threadId: 'th1', turnId: 'tu1', ...p }); s.replies.push([m, r]); return r; },
           }));
@@ -119,6 +120,36 @@ test('a text-only answer: deltas through onDelta, no calls', async () => {
   const r = await call(st, { onDelta: (t) => d.push(t) });
   assert.strictEqual(r.text, 'Hello');
   assert.deepStrictEqual(d, ['Hel', 'lo']);
+  assert.deepStrictEqual(r.calls, []);
+});
+
+const DONE = { turn: { id: 'tu1', status: 'completed' } };
+test('text-only answer, then the process exits (code 0) right after turn/completed: the text is the result', async () => {
+  const st = stub((h) => { h.note('item/agentMessage/delta', { itemId: 'm1', delta: 'Hel' }); h.note('item/agentMessage/delta', { itemId: 'm1', delta: 'lo' }); h.note('turn/completed', DONE); setImmediate(h.exit); });
+  const r = await call(st);
+  assert.strictEqual(r.text, 'Hello');
+  assert.deepStrictEqual(r.calls, []);
+});
+
+test('turn/completed and the exit in the same tick: turn/completed wins (either order)', async () => {
+  const a = stub((h) => { h.note('item/agentMessage/delta', { itemId: 'm1', delta: 'Hel' }); h.note('item/agentMessage/delta', { itemId: 'm1', delta: 'lo' }); h.note('turn/completed', DONE); h.exit(); });
+  const ra = await call(a);
+  assert.strictEqual(ra.text, 'Hello'); assert.deepStrictEqual(ra.calls, []);
+  const b = stub((h) => { h.note('item/agentMessage/delta', { itemId: 'm1', delta: 'Hello' }); h.exit(); h.note('turn/completed', DONE); });
+  assert.strictEqual((await call(b)).text, 'Hello');
+});
+
+test('the process exits (code 0) before any turn/completed and with no text: the call fails', async () => {
+  const st = stub((h) => h.exit());
+  await assert.rejects(call(st), /exited \(code 0\)/);
+});
+
+test('agentMessage text only in item/completed (no deltas) is used once', async () => {
+  const st = stub((h) => { h.note('item/completed', { item: { type: 'agentMessage', id: 'm1', text: 'Hello' } }); h.note('turn/completed', DONE); h.exit(); });
+  const d = [];
+  const r = await call(st, { onDelta: (t) => d.push(t) });
+  assert.strictEqual(r.text, 'Hello');
+  assert.deepStrictEqual(d, ['Hello']);
   assert.deepStrictEqual(r.calls, []);
 });
 
