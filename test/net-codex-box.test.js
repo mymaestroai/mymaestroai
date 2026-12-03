@@ -62,7 +62,7 @@ test('the box container argv: read-only, no caps, internal network, tmpfs, one :
   assert.strictEqual(run.filter((a) => a === '-v').length, 1, 'exactly one mount');
   assert.ok(!run.includes('host') && !run.includes('--privileged') && !run.includes('--network=host'));
   assert.strictEqual(lease.bin, 'docker');
-  assert.deepStrictEqual(lease.args, ['exec', '-i', '-w', '/work', lease.name, 'codex', '-c', 'sandbox_mode="danger-full-access"', 'app-server']);
+  assert.deepStrictEqual(lease.args, ['exec', '-i', '-w', '/work', '-e', 'CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED=1', lease.name, 'codex', '-c', 'sandbox_mode="danger-full-access"', '-c', 'features.plugins=false', '-c', 'features.remote_plugin=false', '-c', 'features.plugin_sharing=false', '-c', 'features.apps=false', 'app-server']);
   assert.ok(!('CODEX_HOME' in lease.env) && !('OPENAI_API_KEY' in lease.env));
 });
 
@@ -374,12 +374,60 @@ test('inside the box only: codex app-server starts without its own bubblewrap sa
   const { box } = setup({ env: { PATH: '/bin', HOME: '/h' }, proxyMissing: true });
   const lease = await box.acquire();
   const i = lease.args.indexOf('codex');
-  assert.deepStrictEqual(lease.args.slice(i + 1), ['-c', 'sandbox_mode="danger-full-access"', 'app-server']);
-  assert.deepStrictEqual([...BOX_APP_SERVER_ARGS], ['-c', 'sandbox_mode="danger-full-access"', 'app-server']);
+  assert.deepStrictEqual(lease.args.slice(i + 1), ['-c', 'sandbox_mode="danger-full-access"', '-c', 'features.plugins=false', '-c', 'features.remote_plugin=false', '-c', 'features.plugin_sharing=false', '-c', 'features.apps=false', 'app-server']);
+  assert.deepStrictEqual([...BOX_APP_SERVER_ARGS], ['-c', 'sandbox_mode="danger-full-access"', '-c', 'features.plugins=false', '-c', 'features.remote_plugin=false', '-c', 'features.plugin_sharing=false', '-c', 'features.apps=false', 'app-server']);
   await lease.release();
   const libDir = path.join(__dirname, '..', 'lib');
   const hits = [];
   const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.js$/.test(e.name) && fs.readFileSync(p, 'utf8').includes('sandbox_mode="danger-full-access"')) hits.push(path.relative(libDir, p)); } };
   walk(libDir);
   assert.deepStrictEqual(hits, [path.join('net', 'codex-box', 'index.js')]);
+});
+
+test('inside the box only: plugin sync and remote control are switched off at process start; those strings exist nowhere else in lib', async () => {
+  const { box } = setup({ env: { PATH: '/bin', HOME: '/h' }, proxyMissing: true });
+  const lease = await box.acquire();
+  for (const k of ['features.plugins=false', 'features.remote_plugin=false', 'features.plugin_sharing=false', 'features.apps=false']) {
+    const i = lease.args.indexOf(k);
+    assert.ok(i > 0 && lease.args[i - 1] === '-c', k);
+  }
+  assert.ok(lease.args.includes('CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED=1') && lease.args[lease.args.indexOf('CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED=1') - 1] === '-e');
+  await lease.release();
+  const libDir = path.join(__dirname, '..', 'lib');
+  const hits = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.js$/.test(e.name)) { const t = fs.readFileSync(p, 'utf8'); if (t.includes('features.remote_plugin=false') || t.includes('CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED')) hits.push(path.relative(libDir, p)); } } };
+  walk(libDir);
+  assert.deepStrictEqual(hits, [path.join('net', 'codex-box', 'index.js')]);
+});
+
+test('debug logging never reaches the box: RUST_LOG / RUST_BACKTRACE in the host env are dropped from the docker env and from every argv', async () => {
+  for (const level of ['debug', 'trace']) {
+    const { box, calls, optsSeen } = setup({ env: { PATH: '/bin', HOME: '/h', RUST_LOG: level, RUST_BACKTRACE: 'full' }, proxyMissing: true });
+    const lease = await box.acquire();
+    assert.ok(!('RUST_LOG' in lease.env) && !('RUST_BACKTRACE' in lease.env), level);
+    for (const o of optsSeen) if (o && o.env) assert.ok(!('RUST_LOG' in o.env), level);
+    for (const argv of [...calls, lease.args]) assert.ok(!argv.some((a) => /RUST_(LOG|BACKTRACE)/i.test(String(a))), level + ' ' + argv.join(' '));
+    await lease.release();
+  }
+});
+
+test('an app-server failure carrying a sign-in token in its stderr gives a short error without the token', async () => {
+  const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvd25lciJ9.c2lnbmF0dXJlMTIz';
+  const fb = fakeBox();
+  const bad = [
+    'codex app-server exited (code 1): token ' + jwt,
+    'request failed: Authorization: Bearer abc123SECRETvalue',
+    'sync failed {"refresh_token":"abc123SECRETvalue","id_token":"zzz999"} more',
+    'oops access_token=abc123SECRETvalue',
+  ];
+  for (const msg of bad) {
+    const st = stubClient(() => {});
+    const f = st.factory;
+    st.factory = (opts) => { const c = f(opts); const rq = c.request; c.request = async (m, p) => { if (m === 'turn/start') throw new Error(msg + '\n' + 'x'.repeat(5000)); return rq(m, p); }; return c; };
+    await assert.rejects(chat(st, fb.box), (e) => {
+      assert.ok(e.message.length <= 200, 'short');
+      assert.ok(!/eyJ|abc123SECRET|zzz999/.test(e.message), e.message);
+      return true;
+    });
+  }
 });
