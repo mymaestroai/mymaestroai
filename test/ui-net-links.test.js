@@ -779,7 +779,7 @@ test('link view: Remove asks once, in place, with what removal does; then posts 
   assert.strictEqual(box.hidden, true);
   await press(t.host, 'Remove');
   assert.strictEqual(box.hidden, false);
-  assert.strictEqual(box.querySelector('.nl-remove-text').textContent, 'Removing ends this link at once. Requests from it stop, its keys are destroyed, its conversations are deleted and its own agents are archived. Its usage history is kept. To link again you pair again.');
+  assert.strictEqual(box.querySelector('.nl-remove-text').textContent, 'Removing ends this link at once. Everything shared over it stops: the agents and models you share with them, the agents and models they share with you, and asks in both directions. Its keys are destroyed, its conversations are deleted and its own agents are archived. Its usage history is kept. To link again you pair again.');
   assert.ok(!t.calls.some((c) => c.url.endsWith('/remove')), 'nothing posted before the confirm');
   await press(t.host, 'Keep it');
   assert.strictEqual(box.hidden, true);
