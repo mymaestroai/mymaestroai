@@ -30,11 +30,12 @@ function setup(o = {}) {
     }
     if (a === 'inspect') {
       if (args[3] && args[3].includes('mm-codex-proxy')) return o.proxyMissing ? { stdout: '', stderr: 'No such object', code: 1 } : { stdout: 'true', stderr: '', code: 0 };
-      return !(o.stillThere && /^mm-codex-/.test(args[args.length - 1])) ? { stdout: '', stderr: 'Error: No such object', code: 1 } : { stdout: 'id', stderr: '', code: 0 };
+      const stl = typeof o.stillThere === 'function' ? o.stillThere(args[args.length - 1]) : !!o.stillThere;
+      return !(stl && /^mm-codex-/.test(args[args.length - 1])) ? { stdout: '', stderr: 'Error: No such object', code: 1 } : { stdout: 'id', stderr: '', code: 0 };
     }
-    if (a === 'rm') { const fail = typeof o.rmFails === 'function' ? o.rmFails(args) : o.rmFails; if (!fail) gone.add(args[2]); return { stdout: '', stderr: '', code: fail ? 1 : 0 }; }
+    if (a === 'rm') { const fail = typeof o.rmFails === 'function' ? o.rmFails(args) : o.rmFails; if (!fail) gone.add(args[2]); return { stdout: '', stderr: fail ? 'Error: No such container' : '', code: fail ? 1 : 0 }; }
     if (a === 'ps') return o.psFails ? { stdout: '', stderr: 'daemon', code: 1 } : { stdout: 'aaaa1111\nbbbb2222\n', stderr: '', code: 0 };
-    if (a === 'run') return { stdout: 'cid', stderr: o.runFails ? 'boom' : '', code: o.runFails ? 1 : 0 };
+    if (a === 'run') { const rf = typeof o.runFails === 'function' ? o.runFails(args) : o.runFails; return { stdout: 'cid', stderr: rf ? 'boom' : '', code: rf ? 1 : 0 }; }
     return { stdout: '', stderr: '', code: 0 };
   };
   const box = createCodexBox({ run, image: 'img:codex', installTag: INST, uid: 1000, gid: 1000, authPath: () => AUTH, statFile: () => ({ isFile: () => !o.noAuth }), loginStatus: o.loginStatus === undefined ? async () => ({ loggedIn: true, mode: 'chatgpt' }) : o.loginStatus, refresh: o.refresh || null, hubHome, env: o.env || {}, sleep: async () => {} });
@@ -87,10 +88,11 @@ test('release removes the box, checked; a second release does nothing; a failed 
   await lease.release(); await lease.release();
   assert.strictEqual(calls.filter((c) => c[0] === 'rm' && c[2] === lease.name).length, 1);
   assert.deepStrictEqual(box.liveNames(), []);
-  const f = setup({ rmFails: (a) => /^mm-codex-/.test(a[2]) });
+  const f = setup({ rmFails: (a) => /^mm-codex-/.test(a[2]) });   // rm -f exits non-zero, but the inspect says "No such object"
   const l2 = await f.box.acquire();
-  await assert.rejects(l2.release(), /could not remove/);
-  const s = setup({ stillThere: true });
+  await l2.release();   // a non-zero rm never throws on its own: the inspect is the authority and reports the box gone
+  assert.deepStrictEqual(f.box.pendingNames(), []);
+  const s = setup({ stillThere: true });   // rm exits non-zero AND the inspect says the box still exists
   const l3 = await s.box.acquire();
   await assert.rejects(l3.release(), /still there/);
 });
@@ -99,6 +101,30 @@ test('a failed docker run is removed and reported', async () => {
   const { box, calls } = setup({ runFails: true });
   await assert.rejects(box.acquire(), /could not create the box/);
   assert.ok(calls.some((c) => c[0] === 'rm'));
+});
+
+test('a failed docker run: docker rm -f exits non-zero (never created) but the inspect says "No such object" -> the name is NOT left pending and the next acquire succeeds', async () => {
+  let boxRuns = 0;   // only the first box run fails; the proxy run and later box runs succeed
+  const { box, calls } = setup({ runFails: (a) => { if (a[0] === 'run' && a.includes('sleep')) return boxRuns++ === 0; return false; } });
+  await assert.rejects(box.acquire(), /could not create the box/);
+  const rm = calls.filter((c) => c[0] === 'rm');
+  assert.ok(rm.length >= 1, 'docker rm -f was attempted');
+  assert.deepStrictEqual(box.pendingNames(), [], 'the inspect ("No such object") is the authority: the name is cleared, not pending');
+  const lease = await box.acquire();   // the next acquire succeeds
+  assert.deepStrictEqual(box.pendingNames(), []);
+  await lease.release();
+});
+
+test('a remote Docker is refused before any docker command runs (plain words), a local socket is allowed', async () => {
+  const REM = 'The ChatGPT box needs Docker on this computer; a remote Docker is not used.';
+  for (const e of [{ DOCKER_HOST: 'tcp://198.51.100.7:2376' }, { DOCKER_CONTEXT: 'remote' }]) {
+    const { box, calls } = setup({ env: { PATH: '/bin', HOME: '/h', ...e } });
+    await assert.rejects(box.acquire(), (er) => er.message === REM, JSON.stringify(e));
+    assert.strictEqual(calls.length, 0, JSON.stringify(e));
+  }
+  const ok = setup({ env: { PATH: '/bin', HOME: '/h', DOCKER_HOST: 'unix:///var/run/docker.sock' } });
+  const lease = await ok.box.acquire();
+  await lease.release();
 });
 
 test('the boot sweep removes every mm.codex box of this install, once, before the first box', async () => {
@@ -255,11 +281,11 @@ test('production sign-in checks require paths that exist (../../codex-cli, ../..
   for (const r of rels) assert.doesNotThrow(() => require.resolve(r, { paths: [dir] }), r);
 });
 
-test('release: a failed removal does not mark released; the name stays pending (persisted) and a retry really retries', async () => {
-  let fail = true;
-  const { box, calls, hubHome } = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
+test('release: a removal the inspect does not confirm (still exists) keeps the name pending (persisted) and a retry really retries', async () => {
+  let fail = true, inspects = 0;   // fail: rm -f exits non-zero; the first inspect of the box still says it exists, the next says gone
+  const { box, calls, hubHome } = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]), stillThere: (n) => { if (!/^mm-codex-/.test(n)) return false; const first = inspects++; return first === 0; } });
   const lease = await box.acquire();
-  await assert.rejects(lease.release(), /could not remove/);
+  await assert.rejects(lease.release(), /still there/);
   assert.deepStrictEqual(box.liveNames(), [lease.name]);
   assert.deepStrictEqual(box.pendingNames(), [lease.name]);
   const file = path.join(hubHome, 'data', 'net', 'codex-box-pending.json');
@@ -273,15 +299,15 @@ test('release: a failed removal does not mark released; the name stays pending (
 });
 
 test('pending names are retried on the next acquire (and loaded from the file after a restart); still failing -> refused in plain words', async () => {
-  let fail = true;
-  const a = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
+  let fail = true, stl = true;   // rm -f exits non-zero and the inspect still shows the box existing -> it stays pending
+  const a = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]), stillThere: () => stl });
   const lease = await a.box.acquire();
-  await assert.rejects(lease.release(), /could not remove/);
+  await assert.rejects(lease.release(), /still there/);
   // a new process: same hub home, fresh box object
-  const b = setup({ hubHome: a.hubHome, rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
+  const b = setup({ hubHome: a.hubHome, rmFails: (a) => fail && /^mm-codex-/.test(a[2]), stillThere: () => stl });
   await assert.rejects(b.box.acquire(), (e) => e.message === 'The ChatGPT box could not be cleaned up; try again shortly.');
   assert.ok(!b.calls.some((c) => c[0] === 'run' && c.includes('sleep')), 'no box started while one is still pending');
-  fail = false;
+  fail = false; stl = false;
   const l2 = await b.box.acquire();
   assert.ok(b.calls.some((c) => c[0] === 'rm' && c[2] === lease.name), 'the pending box was removed first');
   assert.deepStrictEqual(b.box.pendingNames(), []);
@@ -292,7 +318,7 @@ test('a sweep with any failure is not cached as done: retried with backoff, then
   let fail = true; let sleeps = 0;
   const calls = []; 
   const base = setup({ rmFails: (a) => fail && /^mm-codex-/.test(a[2]) });
-  const box = createCodexBox({ run: async (a, o) => { return a[0] === 'rm' && fail ? { stdout: '', stderr: 'busy', code: 1 } : (calls.push(a), { stdout: a[0] === 'ps' ? 'aaaa1111\n' : '', stderr: a[0] === 'inspect' ? 'No such object' : '', code: a[0] === 'inspect' ? 1 : 0 }); }, image: 'i', installTag: INST, authPath: () => AUTH, statFile: () => ({ isFile: () => true }), hubHome: base.hubHome, env: {}, sleep: async () => { sleeps++; }, sweepBackoffMs: [1, 2] });
+  const box = createCodexBox({ run: async (a, o) => { if (a[0] === 'rm' && fail) return { stdout: '', stderr: 'busy', code: 1 }; calls.push(a); return { stdout: a[0] === 'ps' ? 'aaaa1111\n' : (a[0] === 'inspect' && fail ? 'id' : ''), stderr: a[0] === 'inspect' && !fail ? 'No such object' : '', code: a[0] === 'inspect' && !fail ? 1 : 0 }; }, image: 'i', installTag: INST, authPath: () => AUTH, statFile: () => ({ isFile: () => true }), hubHome: base.hubHome, env: {}, sleep: async () => { sleeps++; }, sweepBackoffMs: [1, 2] });
   await assert.rejects(box.acquire(), (e) => e.message === 'The ChatGPT box could not be cleaned up; try again shortly.');
   assert.strictEqual(sleeps, 2, 'two backoffs between three tries');
   fail = false;
@@ -321,12 +347,12 @@ test('an existing box network that is not internal, or has no / another install 
 });
 
 test('one Docker environment: every runner call and the exec env carry the same DOCKER_HOST / DOCKER_CONTEXT / DOCKER_CONFIG', async () => {
-  const env = { PATH: '/bin', HOME: '/h', DOCKER_HOST: 'tcp://d:2375', DOCKER_CONTEXT: 'ctx', DOCKER_CONFIG: '/dc', OPENAI_API_KEY: 'sk-x', CODEX_HOME: '/c' };
+  const env = { PATH: '/bin', HOME: '/h', DOCKER_HOST: 'unix:///var/run/docker.sock', DOCKER_CONTEXT: 'default', DOCKER_CONFIG: '/dc', OPENAI_API_KEY: 'sk-x', CODEX_HOME: '/c' };
   const { box, optsSeen } = setup({ env, proxyMissing: true });
   const lease = await box.acquire();
   await lease.release();
   await box.sweep();
-  const want = { PATH: '/bin', HOME: '/h', DOCKER_HOST: 'tcp://d:2375', DOCKER_CONTEXT: 'ctx', DOCKER_CONFIG: '/dc' };
+  const want = { PATH: '/bin', HOME: '/h', DOCKER_HOST: 'unix:///var/run/docker.sock', DOCKER_CONTEXT: 'default', DOCKER_CONFIG: '/dc' };
   assert.ok(optsSeen.length > 8);
   for (const o of optsSeen) assert.deepStrictEqual(o.env, want);
   assert.deepStrictEqual(lease.env, want);
