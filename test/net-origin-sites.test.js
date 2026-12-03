@@ -7,7 +7,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const P1 = /origin\??\.kind|originKind/i;
@@ -25,27 +27,52 @@ const EXTRA = {
   'lib/hub-events.js': /\bTEAM_KINDS\s*=/,
   'lib/chat-history.js': /o !== 'user' && o !== 'interjection'|prompt\.origin === 'build_team'/,
 };
-const SKIP_DIRS = new Set(['node_modules', 'test', '.git', 'vendor', '.client-staging', 'data', 'docs', 'sandbox']);
+// Top-level folders that are never the app's own source: install data, agent workspaces (a workspace can hold a
+// copy of the app's source, which would add phantom sites), and dot-folders (git, staging, caches).
+const SKIP_DIRS = new Set(['node_modules', 'test', '.git', 'vendor', '.client-staging', 'data', 'docs', 'sandbox', 'workspaces', 'hub-home']);
 const isComment = (s) => /^\s*(\/\/|\*|\/\*)/.test(s);
 
-function countSites() {
-  const out = {};
-  (function walk(d) {
-    for (const f of fs.readdirSync(d, { withFileTypes: true })) {
-      if (SKIP_DIRS.has(f.name)) continue;
-      const p = path.join(d, f.name);
-      if (f.isDirectory()) { walk(p); continue; }
-      if (!/\.(js|html)$/.test(f.name)) continue;
-      const rel = path.relative(ROOT, p);
-      const ex = EXTRA[rel];
-      let n = 0;
-      for (const line of fs.readFileSync(p, 'utf8').split('\n')) {
-        if (isComment(line)) continue;
-        if (P1.test(line) || P2.test(line) || (ex && ex.test(line))) n++;
+// List the app's own source files under root: `git ls-files` when root is a git checkout, else a directory walk.
+// In both modes nothing under a SKIP_DIRS top-level folder (or any dot-folder) counts. Takes the root as an
+// argument so a test can call it on a temporary folder (which is not a git checkout, hence the walk).
+function listSourceFiles(root) {
+  let files;
+  try {
+    const out = execFileSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'utf8' });
+    files = out.split('\0').filter(Boolean).map((f) => path.join(root, f));   // git answers paths relative to root
+  } catch {
+    files = [];
+    (function walk(d) {
+      for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, f.name);
+        if (f.isDirectory()) {
+          if (SKIP_DIRS.has(f.name) || f.name.startsWith('.')) continue;
+          walk(p);
+          continue;
+        }
+        if (/\.(js|html)$/.test(f.name)) files.push(p);
       }
-      if (n) out[rel] = n;
+    })(root);
+  }
+  return files.filter((f) => {
+    const rel = path.relative(root, f).split(path.sep).join('/');
+    const top = rel.split('/')[0];
+    return !SKIP_DIRS.has(top) && !top.startsWith('.') && /\.(js|html)$/.test(rel);
+  });
+}
+
+function countSites(root = ROOT) {
+  const out = {};
+  for (const p of listSourceFiles(root)) {
+    const rel = path.relative(root, p).split(path.sep).join('/');
+    const ex = EXTRA[rel];
+    let n = 0;
+    for (const line of fs.readFileSync(p, 'utf8').split('\n')) {
+      if (isComment(line)) continue;
+      if (P1.test(line) || P2.test(line) || (ex && ex.test(line))) n++;
     }
-  })(ROOT);
+    if (n) out[rel] = n;
+  }
   return out;
 }
 
@@ -75,6 +102,19 @@ test('pin: origin.kind reading sites per file', () => {
   const diffs = [];
   for (const f of [...files].sort()) if ((now[f] || 0) !== (PINNED[f] || 0)) diffs.push(`${f}: pinned ${PINNED[f] || 0}, now ${now[f] || 0}`);
   assert.deepStrictEqual(diffs, [], 'a new origin.kind check: decide what a net turn gets there and update origin-sites.md and this pin');
+});
+
+test('listSourceFiles: a workspace copy of the app source is never listed (fallback walk, no git)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-sites-'));
+  const line = "const isPerson = origin.kind === 'user';";   // a P1 site, as the main test counts
+  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'lib', 'a.js'), `// x\n${line}\n`);
+  fs.mkdirSync(path.join(dir, 'workspaces', 'sam', 'copy', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'workspaces', 'sam', 'copy', 'lib', 'b.js'), `// x\n${line}\n`);
+  const files = listSourceFiles(dir).map((f) => path.relative(dir, f));   // not a git checkout: the walk
+  assert.ok(files.includes('lib/a.js'), 'the app file is listed');
+  assert.deepStrictEqual(files.filter((f) => f.startsWith('workspaces/')), [], 'nothing under workspaces/ counts');
+  assert.strictEqual(countSites(dir)['lib/a.js'], 1, 'and it still counts as a site');
 });
 
 const NET = { kind: 'net', linkId: 'link-1', caller: 'sam', taskId: 'tk_x' };
