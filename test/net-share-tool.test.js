@@ -205,6 +205,28 @@ test('list: links, not removed ones; no card', async () => {
 
 // ---- propose ----------------------------------------------------------------------------------------------------
 
+test('card: fromScreen says the owner asked on the Links screen and never mentions the lead; without it the old row stays', () => {
+  const after = norm({ agents: [H] });
+  const on = cardFor({ link: LINK, before: NONE, after, cls: 'confirm', reason: 'Changed on the Links screen', agentLabel: label, fromScreen: true });
+  assert.deepStrictEqual(on.details.at(-1), { label: 'Asked by', value: 'you, on the Links screen' });
+  assert.ok(!JSON.stringify(on).includes('lead'));
+  const off = cardFor({ link: LINK, before: NONE, after, cls: 'confirm', reason: 'Because.', agentLabel: label });
+  assert.deepStrictEqual(off.details.at(-1), { label: 'Asked by', value: '"Because." (the lead\'s own words)' });
+});
+test('propose: ctx.fromScreen puts the Links screen wording on the card; a plain ctx keeps the lead\'s words', async () => {
+  fresh(); setup({});
+  const { tool } = makeTool();
+  const a = ctxWith('Cancel', { fromScreen: true });
+  await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', reason: 'Changed on the Links screen' }, a.ctx);
+  assert.strictEqual(a.asked.length, 1);
+  const rowA = a.asked[0].change.details.find((d) => d.label === 'Asked by');
+  assert.strictEqual(rowA.value, 'you, on the Links screen');
+  assert.ok(!JSON.stringify(a.asked[0]).includes('the lead'));
+  const b = ctxWith('Cancel');
+  await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', reason: 'The owner asked for it.' }, b.ctx);
+  assert.strictEqual(b.asked[0].change.details.find((d) => d.label === 'Asked by').value, '"The owner asked for it." (the lead\'s own words)');
+});
+
 test('propose: card shape, yes applies, log and notify', async () => {
   fresh(); setup({});
   const { tool, notes } = makeTool(); const { ctx, asked } = ctxWith('Confirm');

@@ -2652,6 +2652,8 @@ async function handleHttpRequest(req, res) {
       accountStepUp,   // resuming a link stopped for safety asks for the account check; so does a model share that widens
       // models the Links screen can offer: this computer's own (the route keeps the local ones)
       localModels: () => require('./lib/agents').getAvailableModels(),
+      // which of them cannot load here (a missing model file): the screen greys them out and a share cannot add them
+      modelAvailability: (ids) => require('./lib/net/model-availability').forServer(ids),
       // a fresh look at the account and session, as the share-changes undo route does after reading the body
       sessionLive: (q) => {
         try {

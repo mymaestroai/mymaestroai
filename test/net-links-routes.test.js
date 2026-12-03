@@ -445,12 +445,12 @@ test('one link: models (with effective limits), localModels (local only, no repe
     { id: 'local/qwen3.8-27b', display: 'qwen3.8-27b', limits: { concurrent: 2, tokensPerDay: 2000000, rpm: 60 } },
     { id: 'ollama/gemma-b', display: 'gemma-b', limits: { concurrent: 1, tokensPerDay: 2000000, rpm: 30 } },
   ]);
-  assert.deepStrictEqual(r.body.localModels, [{ id: 'local/qwen3.8-27b', display: 'qwen3.8-27b' }, { id: 'ollama/gemma-b', display: 'gemma-b' }]);
+  assert.deepStrictEqual(r.body.localModels, [{ id: 'local/qwen3.8-27b', display: 'qwen3.8-27b', available: true }, { id: 'ollama/gemma-b', display: 'gemma-b', available: true }]);
   assert.deepStrictEqual(r.body.modelDefaults, { concurrent: 1, tokensPerDay: 2000000, rpm: 30 });
   assert.strictEqual(r.body.share.models, 2, 'the existing count stays');
   // a model list that is fetched (a promise), or that fails, still answers
   const p = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: async () => ['local/m-1'] });
-  assert.deepStrictEqual(p.body.localModels, [{ id: 'local/m-1', display: 'm-1' }]);
+  assert.deepStrictEqual(p.body.localModels, [{ id: 'local/m-1', display: 'm-1', available: true }]);
   const bad = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: async () => { throw new Error('down'); } });
   assert.deepStrictEqual(bad.body.localModels, []);
   assert.deepStrictEqual(call('GET', '/api/net/links/' + KITCHEN.id).body.models.length, 2, 'no localModels dep: empty list, still 200');
@@ -617,4 +617,28 @@ test('one link: the model list awaited, then the session is revoked -> 403 with 
   // still live: answers as before
   const ok = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: async () => ['local/m-1'], sessionLive: () => true });
   assert.strictEqual(ok.status, 200);
+});
+
+test('model availability: GET marks a model that cannot load; adding it is refused (400, nothing run); removing still works; a failing check offers all', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  shares.setShare(KITCHEN.id, { models: ['local/dead-1'] });
+  const modelAvailability = (ids) => new Map(ids.map((i) => [i, i === 'local/dead-1' ? { available: false, why: 'its model file is missing: dead.gguf' } : { available: true }]));
+  const g = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['local/dead-1', 'local/ok-1'], modelAvailability });
+  assert.deepStrictEqual(g.body.localModels, [
+    { id: 'local/dead-1', display: 'dead-1', available: false, why: 'its model file is missing: dead.gguf' },
+    { id: 'local/ok-1', display: 'ok-1', available: true },
+  ]);
+  const boom = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['local/dead-1'], modelAvailability: () => { throw new Error('x'); } });
+  assert.deepStrictEqual(boom.body.localModels, [{ id: 'local/dead-1', display: 'dead-1', available: true }]);
+  let ran = 0;
+  const shareTool = () => ({ run: async () => { ran++; return 'Nothing to change.'; } });
+  const add = await postModels(KITCHEN.id, { models: { add: ['local/dead-1'] } }, { modelAvailability, shareTool });
+  assert.strictEqual(add.status, 400);
+  assert.deepStrictEqual(add.body, { error: 'dead-1 is not available on this computer, so it cannot be shared.' });
+  assert.strictEqual(ran, 0, 'the tool did not run');
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/dead-1'], 'the share is unchanged');
+  const rm = await postModels(KITCHEN.id, { models: { remove: ['local/dead-1'] } }, { modelAvailability, shareTool });
+  assert.strictEqual(rm.status, 200);
+  assert.strictEqual(ran, 1, 'removing reaches the tool');
 });

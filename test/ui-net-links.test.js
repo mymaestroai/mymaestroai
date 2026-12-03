@@ -1796,6 +1796,54 @@ test('models: Share a model lists only the unshared local models, with the defau
   assert.strictEqual(all(t.host, 'input').length, 0);
 });
 
+test('models: each model is one label holding its checkbox and its name, on one line', async () => {
+  const t = setup(modelRoutes());
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  const labels = all(all(t.host, '.nl-models-form')[0], '.nl-model-check');
+  assert.strictEqual(labels.length, 2);
+  for (const l of labels) {
+    assert.strictEqual(l.children.length, 2);
+    assert.strictEqual(l.children[0].getAttribute('type'), 'checkbox');
+    assert.ok(['Small model', 'Tiny model'].includes(l.children[1].textContent));
+  }
+});
+
+test('models: a model that is not available is shown with a disabled box and never sent', async () => {
+  const t = setup(modelRoutes({ localModels: [{ id: 'm-small', display: 'Small model', available: false, why: 'gone' }, { id: 'm-tiny', display: 'Tiny model' }] },
+    { 'POST /api/net/links/ln-1/share-models': { status: 200, body: { needsConfirm: true, card: card0, expect: 'a.b' } } }));
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  const form = all(t.host, '.nl-models-form')[0];
+  const boxes = all(form, 'input').filter((i) => i.getAttribute('type') === 'checkbox');
+  assert.deepStrictEqual(boxes.map((b) => b.disabled === true), [true, false]);
+  assert.ok(form.textContent.includes('Small model (not available on this computer)'));
+  assert.ok(!form.textContent.includes('Tiny model (not available'));
+  boxes[0].checked = true; await boxes[0].click();   // even forced on, it is not sent
+  await press(form, 'Review');
+  assert.strictEqual(smCalls(t).length, 0);
+  assert.ok(t.host.textContent.includes('Choose a model to share.'));
+});
+
+test('models: with a send pending, Share a model does not replace the open panel', async () => {
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': (b) => (b.expect ? { status: 200, body: { ok: true, text: 'Now sharing.' } } : { status: 200, body: { needsConfirm: true, card: card0, expect: 'a.b' } }) }));
+  const gate = holdPost(t);
+  const panel = await openReviewCard(t);
+  gate.hold();
+  const first = btnByText(panel, 'Share').click(); await flush();
+  await btnByText(t.host, 'Share a model').click(); await flush();
+  assert.ok(btnByText(panel, 'Share'), 'the review card is still open');
+  assert.strictEqual(all(panel, 'input').filter((i) => i.getAttribute('type') === 'checkbox').length, 0, 'the form did not come back');
+  gate.release(); await first; await flush();
+});
+
+test('detail: with no agent shared the screen says No agents shared yet.', async () => {
+  const t = setup(modelRoutes({}, { 'GET /api/net/links/ln-1': detail({ state: 'active' }, { share: { agents: [] }, models: MODELS, localModels: LOCALS, modelDefaults: DEFAULTS }) }));
+  await openLink(t);
+  assert.ok(t.host.textContent.includes('No agents shared yet.'));
+  assert.ok(!t.host.textContent.includes('Nothing shared yet.'));
+});
+
 test('models: nothing left to share says so', async () => {
   const t = setup(modelRoutes({ localModels: [{ id: 'm-big', display: 'Big model' }] }));
   await openLink(t);
