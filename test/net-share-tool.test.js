@@ -808,6 +808,29 @@ test('models: many changes become one "N models" row and the card still fits', (
   assert.ok(st.cardFits(c.details));
   assert.strictEqual(c.stepUp, false);
 });
+test('card: a models-only change shows the model wording, not the agent wording', () => {
+  const WNG_MODEL = 'The other side can only send requests to the shared models and get their answers. It cannot reach your agents, files, settings or tools, or run anything on this computer.';
+  const NOTE_MODEL = 'A shared model sees only what the other side sends it, never your agents, Records or files.';
+  const c = cardFor({ link: LINK, before: norm({}), after: norm({ models: [M] }), cls: 'stepup', reason: 'Share the box.', agentLabel: label });
+  const wng = c.details.find((d) => d.label === 'Will not get');
+  const note = c.details.find((d) => d.label === 'Note');
+  assert.strictEqual(wng.value, WNG_MODEL);
+  assert.notStrictEqual(wng.value, WNG);   // the model wording, not the agent wording
+  assert.ok(!/agent\b/.test(wng.value));   // the word "agent" itself (the mandated model wording only ever says "agents")
+  assert.strictEqual(note.value, NOTE_MODEL);
+  assert.deepStrictEqual(c.details.map((d) => d.label).slice(-3), ['Will not get', 'Note', 'Asked by']);
+});
+test('card: a change that adds an agent keeps the old wording exactly', () => {
+  const c = cardFor({ link: LINK, before: norm({}), after: norm({ agents: [H] }), cls: 'stepup', reason: 'Share Helper.', agentLabel: label });
+  const wng = c.details.find((d) => d.label === 'Will not get');
+  const note = c.details.find((d) => d.label === 'Note');
+  assert.strictEqual(wng.value, WNG);
+  assert.strictEqual(note.value, NOTE);
+  // even a models-only card that also adds an agent keeps the old wording
+  const c2 = cardFor({ link: LINK, before: norm({}), after: norm({ agents: [H], models: [M] }), cls: 'stepup', reason: 'x', agentLabel: label });
+  assert.strictEqual(c2.details.find((d) => d.label === 'Will not get').value, WNG);
+  assert.strictEqual(c2.details.find((d) => d.label === 'Note').value, NOTE);
+});
 
 // ---- one Confirm: the account check is only for the first 'work' level on a link ---------------------------------
 
