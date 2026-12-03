@@ -83,18 +83,19 @@ test('item 3 (2): a running linked record with no task id is failed at start() w
 
 test('item 3 (3): findByLinkTask finds only open linked records', () => {
   const h = runnerOn(tmp(), [
-    rec('ho-open', { linkTask: 't-open' }),
-    rec('ho-wait', { state: 'waiting', linkTask: 't-wait' }),
-    rec('ho-done', { state: 'done', linkTask: 't-done' }),
-    rec('ho-plain', { linkTask: 't-plain', linked: undefined }),
+    rec('ho-open', { linkTask: 't-open', linkId: 'link-aaaaaa', linkCaller: 'owner_lead' }),
+    rec('ho-wait', { state: 'waiting', linkTask: 't-wait', linkId: 'link-aaaaaa', linkCaller: 'owner_lead' }),
+    rec('ho-done', { state: 'done', linkTask: 't-done', linkId: 'link-aaaaaa', linkCaller: 'owner_lead' }),
+    rec('ho-plain', { linkTask: 't-plain', linked: undefined, linkId: 'link-aaaaaa', linkCaller: 'owner_lead' }),
   ]);
-  assert.equal(h.findByLinkTask('t-open'), 'ho-open');
-  assert.equal(h.findByLinkTask('t-wait'), 'ho-wait');
-  assert.equal(h.findByLinkTask('t-done'), null);
-  assert.equal(h.findByLinkTask('t-plain'), null);
-  assert.equal(h.findByLinkTask('nope'), null);
-  assert.equal(h.findByLinkTask(''), null);
-  assert.equal(h.findByLinkTask(undefined), null);
+  const w = { linkId: 'link-aaaaaa', caller: 'owner_lead' };
+  assert.equal(h.findByLinkTask('t-open', w), 'ho-open');
+  assert.equal(h.findByLinkTask('t-wait', w), 'ho-wait');
+  assert.equal(h.findByLinkTask('t-done', w), null);
+  assert.equal(h.findByLinkTask('t-plain', w), null);
+  assert.equal(h.findByLinkTask('nope', w), null);
+  assert.equal(h.findByLinkTask('', w), null);
+  assert.equal(h.findByLinkTask(undefined, w), null);
 });
 
 function fakeMessenger() {
@@ -155,7 +156,90 @@ test('item 3 (4b): source check: stopTurn falls back to the saved task, link and
   assert.ok(i > 0);
   const body = src.slice(i, i + 2500);
   assert.match(body, /linkCancelSent/);
-  assert.match(body, /cancelRemote\(r0\.linkId, r0\.linkTask, r0\.linkCaller\)/);
+  assert.match(body, /requestLinkedCancel\(id, r0\.linkId, r0\.linkTask, r0\.linkCaller\)/);
   assert.match(src, /linkTaskKnown\(handOffId, \{ linkId: L\.linkId, taskId: lt\.taskId, caller \}\)/);
-  assert.match(src, /findByLinkTask\(taskId\)/);
+  assert.match(src, /findByLinkTask\(taskId, \{ linkId: result && result\.linkId, caller: destination && destination\.caller \}\)/);
+});
+
+// ---- review r1: a cancel is never lost, a task id that could not be saved says so, a late answer finds only its own hand-off ----
+test('r1 (2): linkTaskKnown returns false (and logs) when the state cannot be saved', () => {
+  const dir = tmp();
+  const logs = [];
+  const h = new HandOffs({ dataDir: dir, log: (...a) => logs.push(a.join(' ')), pollMs: 1000000, now: () => T0 + 1000 });
+  h.items.set('ho-s', rec('ho-s'));
+  const save = h._save; h._save = () => false;
+  try { assert.equal(h.linkTaskKnown('ho-s', { linkId: 'link-aaaaaa', taskId: TASK, caller: 'owner_lead' }), false); } finally { h._save = save; }
+  assert.ok(logs.some((l) => /could not save the linked task id for ho-s/.test(l)), logs.join('|'));
+  assert.equal(h.linkTaskKnown('ho-s', { linkId: 'link-aaaaaa', taskId: TASK, caller: 'owner_lead' }), true);
+});
+
+test('r1 (3): findByLinkTask needs the task, link and caller to match, and exactly one record', () => {
+  const k = (id, o = {}) => rec(id, { linkTask: TASK, linkId: 'link-aaaaaa', linkCaller: 'agent:a', ...o });
+  const h = runnerOn(tmp(), [k('ho-a'), k('ho-b', { linkId: 'link-bbbbbb', linkCaller: 'agent:b' })]);
+  assert.equal(h.findByLinkTask(TASK, { linkId: 'link-aaaaaa', caller: 'agent:a' }), 'ho-a');
+  assert.equal(h.findByLinkTask(TASK, { linkId: 'link-bbbbbb', caller: 'agent:b' }), 'ho-b');
+  assert.equal(h.findByLinkTask(TASK, { linkId: 'link-aaaaaa', caller: 'agent:b' }), null, 'right link, wrong caller');
+  assert.equal(h.findByLinkTask(TASK, { linkId: 'link-cccccc', caller: 'agent:a' }), null);
+  assert.equal(h.findByLinkTask(TASK, { caller: 'agent:a' }), null, 'no link id');
+  assert.equal(h.findByLinkTask(TASK, { linkId: 'link-aaaaaa' }), null, 'no caller');
+  assert.equal(h.findByLinkTask(TASK), null);
+  const two = runnerOn(tmp(), [k('ho-1'), k('ho-2')]);
+  assert.equal(two.findByLinkTask(TASK, { linkId: 'link-aaaaaa', caller: 'agent:a' }), null, 'two matches: ambiguous');
+});
+
+test('r1 (1): a cancel the other install could not get stays pending on the record, is retried by the tick every 30 s, and is cleared on success, on task-not-found, or dropped after the limit', async () => {
+  const rv = { name: ALIAS, display: 'Pip', category: 'linked', linked: { id: 'linked:link-aaaaaa/pip', linkId: 'link-aaaaaa', slug: 'pip', peer: 'peer-a', state: 'idle', level: 'work' } };
+  const la = { list: () => [rv], get: (n) => (n === ALIAS ? rv : null), isLinked: (n) => n === ALIAS, contextFor: () => null, setContext() {}, mayAsk: () => false, sharedWith: () => [], onChange: () => () => {} };
+  const m = new EventEmitter(); m.routeOf = () => null; m.calls = []; m.mode = 'nosession';
+  m.cancelRemote = async (...a) => {
+    m.calls.push(a);
+    if (m.mode === 'nosession') { const e = new Error('no session'); e.code = 'unavailable'; throw e; }
+    if (m.mode === 'gone') { const e = new Error('no such task'); e.code = 'not_found'; throw e; }
+    return {};
+  };
+  L.setTest({ la, messenger: m });
+  const runner = sdk.__followUps.getHandOffRunner();
+  const dir = runner.dataDir;
+  let clock = Date.now();
+  const realNow = runner.now; runner.now = () => clock;
+  const stateOf = (id) => { const d = JSON.parse(fs.readFileSync(path.join(dir, 'hand-offs.json'), 'utf8')); return (d.items.find((x) => x.id === id) || {}); };
+  const mk = (id) => { runner.items.set(id, rec(id, { linkTask: TASK, linkId: 'link-aaaaaa', linkCaller: 'agent:owner_lead', createdAt: clock, startedAt: clock })); };
+  try {
+    // no session: pending, and saved to the state file
+    mk('ho-c1');
+    runner.stopTurn(ALIAS, 'ho-c1'); await tick(30);
+    assert.equal(m.calls.length, 1);
+    assert.ok(runner.get('ho-c1').linkCancel, 'pending mark kept');
+    runner.get('ho-c1').state = 'cancelled'; runner.get('ho-c1').endedAt = clock;   // as cancel() does before stopTurn
+    runner.linkCancelPending('ho-c1');
+    assert.ok(stateOf('ho-c1').linkCancel, 'the pending mark is in the state file');
+    // a tick inside 30 s does not retry
+    await runner.tick(); await tick(20);
+    assert.equal(m.calls.length, 1, 'no retry before 30 s');
+    // after 30 s the tick retries; still no session: stays pending
+    clock += 31000; await runner.tick(); await tick(30);
+    assert.equal(m.calls.length, 2, 'retried by the tick');
+    assert.ok(runner.get('ho-c1').linkCancel);
+    // the link is back: the retry succeeds and the mark is cleared (also on disk)
+    m.mode = 'ok'; clock += 31000; await runner.tick(); await tick(30);
+    assert.equal(m.calls.length, 3);
+    assert.equal(runner.get('ho-c1').linkCancel, undefined, 'cleared when the other install has the cancel');
+    assert.equal(stateOf('ho-c1').linkCancel, undefined);
+    clock += 31000; await runner.tick(); await tick(30);
+    assert.equal(m.calls.length, 3, 'nothing more once cleared');
+    // task not found on the other install: nothing left to cancel
+    m.mode = 'nosession'; m.calls.length = 0; mk('ho-c2');
+    runner.stopTurn(ALIAS, 'ho-c2'); await tick(30);
+    assert.ok(runner.get('ho-c2').linkCancel);
+    m.mode = 'gone'; clock += 31000; await runner.tick(); await tick(30);
+    assert.equal(runner.get('ho-c2').linkCancel, undefined, 'a task-not-found error clears the mark');
+    // after the limit the mark is dropped without another call
+    m.mode = 'nosession'; m.calls.length = 0; mk('ho-c3');
+    runner.stopTurn(ALIAS, 'ho-c3'); await tick(30);
+    assert.ok(runner.get('ho-c3').linkCancel);
+    clock += runner.linkRunTtlMs + 10 * 60 * 1000 + 1000;
+    const n = m.calls.length; await runner.tick(); await tick(30);
+    assert.equal(runner.get('ho-c3').linkCancel, undefined, 'expired');
+    assert.equal(m.calls.length, n, 'no call after the expiry');
+  } finally { runner.now = realNow; runner.items.clear(); L.setTest(null); }
 });
