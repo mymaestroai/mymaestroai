@@ -669,6 +669,27 @@ test('models.list: only shared, local-provider ids the install can list; ascendi
   assert.deepStrictEqual(await e.ms.modelsList({}), { error: 'unavailable' });
 });
 
+test('models.list: a shared claude-sdk/ and API-key id the install can run are listed with their info; unlisted, linked/ and codex-cli/ are not', async () => {
+  const names = ['../lib/gateway-client', '../lib/net/linked-models', '../lib/model-discovery'].map((n) => require.resolve(n));
+  const saved = names.map((n) => require.cache[n]);
+  const SDK = 'claude-sdk/claude-sonnet-5-5', API = 'anthropic/claude-opus-4', GONE = 'claude-sdk/claude-gone-1';
+  const gw = { cachedModels: () => [SDK, 'linked/x/claude-sdk/claude-sonnet-5-5', MODEL] };
+  const disc = { getDiscoveredModels: () => [API, 'codex-cli/gpt-5', 'linked/x/local/y'] };
+  [gw, { list: async () => [] }, disc].forEach((exp, i) => { require.cache[names[i]] = { id: names[i], filename: names[i], loaded: true, exports: exp, children: [], paths: [] }; });
+  try {
+    const e = env();
+    e.s.share.models = [SDK, API, GONE, 'linked/x/claude-sdk/claude-sonnet-5-5', 'linked/x/local/y', 'codex-cli/gpt-5', MODEL];
+    const info = (id) => ({ contextWindow: 200000, vision: id === SDK });
+    const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, deps: Object.assign({}, e.deps, { listModels: undefined, modelInfo: info }) });
+    const out = await ms.modelsList({});
+    assert.deepStrictEqual(out.result.models.map((m) => m.id), [API, SDK, MODEL].sort());
+    const sdk = out.result.models.find((m) => m.id === SDK);
+    assert.deepStrictEqual(sdk, { id: SDK, contextWindow: 200000, tools: true, vision: true, loaded: false, swapMs: 0 });
+    assert.deepStrictEqual(out.result.models.find((m) => m.id === MODEL), { id: MODEL, contextWindow: 200000, tools: true, vision: false, loaded: false, swapMs: 0 });
+    ms.close();
+  } finally { names.forEach((n, i) => { if (saved[i]) require.cache[n] = saved[i]; else delete require.cache[n]; }); }
+});
+
 test('models.list reports the discovered context window when known', async () => {
   const e = env();
   const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, deps: { ...e.deps, modelInfo: (id) => ({ contextWindow: 32768, vision: false }) } });
