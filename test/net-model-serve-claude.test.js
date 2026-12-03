@@ -333,19 +333,15 @@ test('a claude-sdk/ id goes to claudeChat; the answer keeps the parts shape; ONE
   assert.strictEqual(e.s.reserves[0].estCost, 0);
 }));
 
-test('a codex-cli/ id goes to codexChat (never claudeChat or the gateway); plan-billed: paid:false, ONE ledger row, cost 0', allowAll(async () => {
+test('a codex-cli/ id is refused as not shared (Codex sharing is off until the sealed per-call box exists): codexChat, claudeChat and the gateway never run', async () => {
   const model = 'codex-cli/gpt-5.5';
   const seen = [];
-  const e = serveEnv(model, { codexChat: async (a) => { seen.push(a); return { text: 'chatgpt answer', calls: [], usage: { inputTokens: 40, outputTokens: 8, cacheRead: 10, cacheWrite: 0 }, costUsd: null }; } });
-  const row = await runOne(e, model);
-  assert.strictEqual(row.state, 'completed');
-  assert.strictEqual(seen.length, 1); assert.strictEqual(seen[0].model, model);
-  assert.strictEqual(e.s.claude.length, 0); assert.strictEqual(e.s.chats.length, 0);
-  assert.deepStrictEqual(JSON.parse(row.result_json).parts, [{ text: 'chatgpt answer' }]);
-  assert.strictEqual(e.s.ledger.length, 1);
-  assert.strictEqual(e.s.ledger[0].model, model); assert.strictEqual(e.s.ledger[0].inputTokens, 40); assert.strictEqual(e.s.ledger[0].costUsd, null);
-  assert.strictEqual(e.s.reserves[0].paid, false); assert.strictEqual(e.s.reserves[0].estCost, 0);
-}));
+  const e = serveEnv(model, { codexChat: async (a) => { seen.push(a); return { text: 'x', calls: [], usage: {}, costUsd: null }; } });
+  assert.strictEqual(require('../lib/net/model-serve').shareableId(model), false);
+  const r = await e.ms.modelsChat(prm(model), { generation: 1, rpcId: crypto.randomBytes(16).toString('hex') });
+  assert.deepStrictEqual(r, { error: 'not_found' });
+  assert.strictEqual(seen.length, 0); assert.strictEqual(e.s.claude.length, 0); assert.strictEqual(e.s.chats.length, 0); assert.strictEqual(e.rows().length, 0);
+});
 
 test('an API-key model id goes to the gateway chat; budget paid:true with an estimate; one ledger row with the real cost', allowAll(async () => {
   const model = 'anthropic/claude-sonnet-5-5';

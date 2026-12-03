@@ -184,8 +184,11 @@ test('validator: session shape (open xor id, no unknown keys, tail form, turn = 
   const base = { model: MODEL, caller: 'bob', turn: hex(), step: 0, messages: [msg('user', 'hi')], maxTokens: 10 };
   assert.strictEqual(validate.modelsChat({ ...base, session: { open: true } }), '');
   for (const bad of [{ open: false }, {}, { open: true, id: sid }, { id: 'nothex' }, { open: true, x: 1 }, 'open', null]) assert.strictEqual(validate.modelsChat({ ...base, session: bad }), 'invalid_params', JSON.stringify(bad));
-  const tail = { ...base, turn: sid, step: 1, session: { id: sid }, messages: [msg('tool', 'r', 'toolu_a'), msg('user', 'u')] };
+  const tail = { ...base, turn: sid, step: 1, session: { id: sid }, messages: [msg('tool', 'r', 'toolu_a'), msg('tool', 'r2', 'toolu_b')] };
   assert.strictEqual(validate.modelsChat(tail), '');
+  assert.strictEqual(validate.modelsChat({ ...tail, messages: [msg('user', 'u')] }), '', 'exactly one user message');
+  assert.strictEqual(validate.modelsChat({ ...tail, messages: [msg('tool', 'r', 'toolu_a'), msg('user', 'u')] }), 'invalid_params', 'tool results and a user message together');
+  assert.strictEqual(validate.modelsChat({ ...tail, messages: [msg('user', 'u'), msg('user', 'u2')] }), 'invalid_params');
   assert.strictEqual(validate.modelsChat({ ...tail, turn: hex() }), 'invalid_params', 'turn is the session id');
   assert.strictEqual(validate.modelsChat({ ...tail, tools: [] }), 'invalid_params');
   assert.strictEqual(validate.modelsChat({ ...tail, messages: [msg('user', 'u'), msg('tool', 'r', 'toolu_a')] }), 'invalid_params', 'user message only last');
@@ -314,7 +317,7 @@ test('claudeSession alone: parked handler with a tool_use id from the SDK is mat
   s.close();
   // cap: a parked handler is answered with an error after parkMs
   const seen2 = {}; let parkedResult = null;
-  const turns2 = [async function* (_, h) { yield toolUse({ id: 'toolu_x', input: {} }); parkedResult = await h.call('lookup_item', {}); yield text('late'); yield result(0); }];
+  const turns2 = [async function* (_, h) { h.call('lookup_item', {}).then((r) => { parkedResult = r; }); yield toolUse({ id: 'toolu_x', input: {} }); yield text('late'); yield result(0); }];
   const s2 = await claudeSession({ model: MODEL, tools: TOOLS, sdk: fakeSdk(turns2, seen2), env: ENV, quietMs: 10, parkMs: 30 });
   await s2.step({ messages: [{ role: 'user', content: 'go' }] });
   for (let i = 0; i < 100 && !parkedResult; i++) await new Promise((r) => setTimeout(r, 5));
@@ -328,6 +331,111 @@ test('claudeSession alone: parked handler with a tool_use id from the SDK is mat
   await assert.rejects(s3.step({ messages: [{ role: 'user', content: 'go' }] }), /too many model turns/);
   assert.strictEqual(s3.closed, true);
   } finally { clearInterval(keep); }
+});
+
+
+const cwdDirs = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('maestro-link-cwd-'));
+const keepAlive = async (fn) => { const keep = setInterval(() => {}, 50); try { await fn(); } finally { clearInterval(keep); } };
+
+test('step boundary: only a COMPLETE assistant message ends a step with ALL its tool_use blocks; a 300 ms gap in stream events changes nothing', async () => keepAlive(async () => {
+  const turns = [async function* () {
+    yield { type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens: 7 } } } };
+    await new Promise((r) => setTimeout(r, 300));
+    yield { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'x' } } };
+    await new Promise((r) => setTimeout(r, 300));
+    yield toolUse({ id: 'toolu_1', input: { id: '1' } }, { id: 'toolu_2', input: { id: '2' } });
+  }];
+  const s = await claudeSession({ model: MODEL, tools: TOOLS, sdk: fakeSdk(turns), env: ENV });
+  const a = await s.step({ messages: [{ role: 'user', content: 'go' }] });
+  assert.deepStrictEqual(a.calls.map((c) => c.callId), ['toolu_1', 'toolu_2']);
+  s.close();
+}));
+
+test('parked handlers: results that arrive before the handlers park each reach their own handler (same tool, different args, no ids)', async () => keepAlive(async () => {
+  const got = {};
+  const turns = [async function* (_, h) {
+    yield toolUse({ id: 'toolu_a', input: { id: '1' } }, { id: 'toolu_b', input: { id: '2' } });
+    const pb = h.call('lookup_item', { id: '2' }); const pa = h.call('lookup_item', { id: '1' });
+    const [ra, rb] = await Promise.all([pa, pb]);
+    got.a = ra.content[0].text; got.b = rb.content[0].text;
+    yield text('done'); yield result(0.1);
+  }];
+  const s = await claudeSession({ model: MODEL, tools: TOOLS, sdk: fakeSdk(turns), env: ENV });
+  await s.step({ messages: [{ role: 'user', content: 'go' }] });
+  const b = await s.step({ messages: [{ role: 'tool', tool_call_id: 'toolu_a', content: 'RA' }, { role: 'tool', tool_call_id: 'toolu_b', content: 'RB' }] });
+  assert.strictEqual(b.text, 'done');
+  assert.deepStrictEqual(got, { a: 'RA', b: 'RB' });
+  s.close();
+}));
+
+test('parked handlers: two calls with the same tool and the same args and no ids cannot be told apart -> the step fails cleanly (no swap), the session closes', async () => keepAlive(async () => {
+  const got = [];
+  const turns = [async function* (_, h) {
+    yield toolUse({ id: 'toolu_a', input: { id: '1' } }, { id: 'toolu_b', input: { id: '1' } });
+    const ps = [h.call('lookup_item', { id: '1' }), h.call('lookup_item', { id: '1' })];
+    for (const p of ps) p.then((r) => got.push(r.content[0].text));
+    await Promise.all(ps);
+    yield text('never'); yield result(0);
+  }];
+  const s = await claudeSession({ model: MODEL, tools: TOOLS, sdk: fakeSdk(turns), env: ENV, matchMs: 60 });
+  await s.step({ messages: [{ role: 'user', content: 'go' }] });
+  await assert.rejects(s.step({ messages: [{ role: 'tool', tool_call_id: 'toolu_a', content: 'RA' }, { role: 'tool', tool_call_id: 'toolu_b', content: 'RB' }] }), /could not be matched/);
+  assert.strictEqual(s.closed, true);
+  assert.ok(!got.includes('RA') && !got.includes('RB'), 'no result was handed to a handler: ' + JSON.stringify(got));
+  assert.ok(!fs.existsSync(s.cwd));
+}));
+
+test('a name-only match is never made: a handler whose args match no open call stays parked until the step deadline', async () => keepAlive(async () => {
+  const turns = [async function* (_, h) {
+    yield toolUse({ id: 'toolu_a', input: { id: '1' } });
+    await h.call('lookup_item', { id: 'other' });
+    yield text('never'); yield result(0);
+  }];
+  const s = await claudeSession({ model: MODEL, tools: TOOLS, sdk: fakeSdk(turns), env: ENV, matchMs: 50 });
+  await s.step({ messages: [{ role: 'user', content: 'go' }] });
+  await assert.rejects(s.step({ messages: [{ role: 'tool', tool_call_id: 'toolu_a', content: 'RA' }] }), /could not be matched/);
+}));
+
+test('a tail is tool results OR one user message: both together are refused at admission (before any row)', allow(async () => {
+  const e = env(mkSdk(toolTurns()));
+  const o = await send(e, openParams());
+  const sid = sessionIdOf(o.parts).id;
+  const n = e.rows().length;
+  const r = (await send(e, tailParams(sid, 1, [msg('tool', 'ra', 'toolu_a'), msg('tool', 'rb', 'toolu_b'), msg('user', 'x')]))).r;
+  assert.strictEqual(r.error, 'invalid_params');
+  assert.strictEqual(e.rows().length, n, 'no row');
+  const r2 = (await send(e, tailParams(sid, 1, [msg('user', 'x')]))).r;
+  assert.strictEqual(r2.error, 'invalid_params', 'a user message while calls are open');
+  assert.strictEqual(e.rows().length, n);
+}));
+
+test('maxTokens is fixed when the session opens: a continue with another maxTokens is refused before any row; the same one is accepted', allow(async () => {
+  const seen = {}; const e = env(mkSdk(toolTurns(), seen));
+  const o = await send(e, openParams({ maxTokens: 100 }));
+  const sid = sessionIdOf(o.parts).id;
+  const n = e.rows().length;
+  const r = (await send(e, tailParams(sid, 1, [msg('tool', 'ra', 'toolu_a'), msg('tool', 'rb', 'toolu_b')], { maxTokens: 200 }))).r;
+  assert.deepStrictEqual(r, { error: 'invalid_params', reason: 'session_max_tokens' });
+  assert.strictEqual(e.rows().length, n);
+  assert.strictEqual((await send(e, tailParams(sid, 1, [msg('tool', 'ra', 'toolu_a'), msg('tool', 'rb', 'toolu_b')], { maxTokens: 100 }))).row.state, 'completed');
+  assert.strictEqual(e.s.sessions[0].maxTokens, 100);
+}));
+
+test('estimate: a session step adds the last known input tokens of the session to its estimate', allow(async () => {
+  const e = env(mkSdk(toolTurns()));
+  const o = await send(e, openParams());
+  const tail = [msg('tool', 'ra', 'toolu_a'), msg('tool', 'rb', 'toolu_b')];
+  const t = await send(e, tailParams(o.parts && sessionIdOf(o.parts).id, 1, tail));
+  const base = Math.ceil((Buffer.byteLength(JSON.stringify(tail)) + Buffer.byteLength(JSON.stringify([]))) / 3) + 100;
+  assert.strictEqual(e.ledger[0].inputTokens, 10);
+  assert.strictEqual(t.row.est_tokens, base + 10, 'the tail estimate carries the 10 input tokens the session already holds');
+}));
+
+test('claudeSession: a failure while building the query (bad schema) removes the temp folder before rethrowing', async () => {
+  const before = cwdDirs();
+  const sdk = fakeSdk([]); sdk.tool = () => { throw new Error('bad schema'); };
+  await assert.rejects(claudeSession({ model: MODEL, tools: TOOLS, sdk, env: ENV }), /bad schema/);
+  assert.deepStrictEqual(cwdDirs().sort(), before.sort());
 });
 
 test('hello: models2 is offered and negotiated', () => {

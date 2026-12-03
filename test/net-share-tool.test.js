@@ -705,7 +705,7 @@ test('models: a Claude plan or API model shows on the card that its use counts a
   fresh(); setup({ agents: [H] });
   const { tool } = makeTool();
   const lines = [];
-  for (const id of ['claude-sdk/claude-opus-5-5', 'anthropic/claude-x', 'local/m-9', 'codex-cli/gpt-6']) {
+  for (const id of ['claude-sdk/claude-opus-5-5', 'anthropic/claude-x', 'local/m-9']) {
     const { ctx, asked } = ctxWith('Cancel');
     await tool.run({ action: 'propose', link: LINK.id, models: { add: [id] } }, ctx);
     lines.push(JSON.stringify(asked));
@@ -713,8 +713,11 @@ test('models: a Claude plan or API model shows on the card that its use counts a
   assert.match(lines[0], /counts against this computer's Claude plan/);
   assert.match(lines[1], /billed to this computer's API spending/);
   assert.ok(!/Claude plan|API spending/.test(lines[2]));
-  assert.match(lines[3], /counts against this computer's ChatGPT plan/);
-  assert.match(require('../lib/net/share-tool.js').TOOL.parameters.properties.models.description, /ChatGPT subscription \(codex-cli\/\)/);
+  const cx = ctxWith('Cancel');
+  const out = await tool.run({ action: 'propose', link: LINK.id, models: { add: ['codex-cli/gpt-6'] } }, cx.ctx);
+  assert.match(String(out), /ChatGPT subscription models can't be shared yet/);
+  assert.strictEqual(cx.asked.length, 0, 'refused before any card');
+  assert.match(require('../lib/net/share-tool.js').TOOL.parameters.properties.models.description, /codex-cli\/\) can't be shared yet/);
 });
 test('models: a cancelled add changes nothing; a linked model is refused before any card', async () => {
   fresh(); setup({ agents: [H] });
