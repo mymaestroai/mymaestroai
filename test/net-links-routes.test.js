@@ -433,6 +433,7 @@ const PW = 'pw-for-tests';
 const stepUp = (_u, g) => (g && g.password === PW ? null : 'Enter your password.');
 const postModels = (id, body, extra = {}) => callAsync('POST', '/api/net/links/' + id + '/share-models', { readBody: readBodyOf(body), accountStepUp: stepUp, personKey: () => 'owner', ...extra });
 const logLines = () => { try { return fs.readFileSync(path.join(shares.netDir(), 'share-changes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+const pick = (l) => ({ concurrent: l.concurrent, tokensPerDay: l.tokensPerDay, rpm: l.rpm });
 const modelsOf = (id) => (shares.sharesOf(id, { anyState: true }) || {}).models || [];
 
 test('one link: modelUse comes through the dep (today from the start of the local day, week from 7 days back); null when missing or failing', async () => {
@@ -617,6 +618,38 @@ test('share-models: raising a limit needs the card alone; removing a model and l
   assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/m-1']);
   assert.strictEqual(logLines().length, 3);
   assert.strictEqual(logLines()[1].action, 'narrow');
+});
+
+test('share-models: a limits-only change (all three numbers, no add) for a shared model: card with the new limits, confirm applies, lowering applies at once, stale -> 409, not shared -> refused', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  shares.setShare(KITCHEN.id, { models: ['local/m-1'], modelLimits: { 'local/m-1': { concurrent: 2, tokensPerDay: 50000, rpm: 20 } } });
+  const body = { models: { limits: { 'local/m-1': { concurrent: 3, tokensPerDay: 80000, rpm: 40 } } } };
+  const first = await postModels(KITCHEN.id, body);
+  assert.strictEqual(first.status, 200);
+  assert.strictEqual(first.body.needsConfirm, true);
+  assert.strictEqual(first.body.card.stepUp, false, 'no password');
+  const text = JSON.stringify(first.body.card.rows);
+  assert.ok(text.includes('3 at a time') && text.includes('80,000 tokens a day') && text.includes('40'), text);
+  assert.strictEqual(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1').rpm, 20, 'nothing applied by the card');
+  // the share changes elsewhere: the old confirm is stale
+  shares.setShare(KITCHEN.id, { models: ['local/m-1'], modelLimits: { 'local/m-1': { concurrent: 2, tokensPerDay: 50000, rpm: 21 } } });
+  const stale = await postModels(KITCHEN.id, { ...body, expect: first.body.expect });
+  assert.strictEqual(stale.status, 409); assert.strictEqual(stale.body.stale, true);
+  assert.strictEqual(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1').rpm, 21);
+  const card2 = await postModels(KITCHEN.id, body);
+  const done = await postModels(KITCHEN.id, { ...body, expect: card2.body.expect });
+  assert.strictEqual(done.status, 200); assert.strictEqual(done.body.ok, true);
+  assert.deepStrictEqual(pick(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1')), { concurrent: 3, tokensPerDay: 80000, rpm: 40 });
+  // lowering: applied at once, no card
+  const low = await postModels(KITCHEN.id, { models: { limits: { 'local/m-1': { concurrent: 1, tokensPerDay: 5000, rpm: 5 } } } });
+  assert.strictEqual(low.status, 200); assert.match(low.body.text, /^Applied/);
+  assert.deepStrictEqual(pick(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1')), { concurrent: 1, tokensPerDay: 5000, rpm: 5 });
+  // a model that is not shared: plain refusal, nothing stored
+  const no = await postModels(KITCHEN.id, { models: { limits: { 'local/m-9': { concurrent: 2, tokensPerDay: 5000, rpm: 5 } } } });
+  assert.strictEqual(no.status, 400);
+  assert.match(no.body.error, /only for a model that is shared/);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/m-1']);
 });
 
 test('share-models: not an admin, a changed session, a bad body and tool errors', async () => {

@@ -779,7 +779,7 @@ test('link view: Remove asks once, in place, with what removal does; then posts 
   assert.strictEqual(box.hidden, true);
   await press(t.host, 'Remove');
   assert.strictEqual(box.hidden, false);
-  assert.strictEqual(box.querySelector('.nl-remove-text').textContent, 'Removing ends this link at once. Requests from it stop, its keys are destroyed, its conversations are deleted and its own agents are archived. Its usage history is kept. To link again you pair again.');
+  assert.strictEqual(box.querySelector('.nl-remove-text').textContent, 'Removing ends this link at once. Everything shared over it stops: the agents and models you share with them, the agents and models they share with you, and asks in both directions. Its keys are destroyed, its conversations are deleted and its own agents are archived. Its usage history is kept. To link again you pair again.');
   assert.ok(!t.calls.some((c) => c.url.endsWith('/remove')), 'nothing posted before the confirm');
   await press(t.host, 'Keep it');
   assert.strictEqual(box.hidden, true);
@@ -1799,6 +1799,84 @@ test('models: Stop sharing posts the removal and redraws the link', async () => 
   assert.deepStrictEqual(smCalls(t).map((c) => c.body), [{ models: { remove: ['m-big'] } }]);
   assert.ok(linkGets(t) > gets, 'redrawn');
   assert.ok(t.host.textContent.includes('Stopped sharing Big model.'));
+});
+
+test('models: after a confirmed share change the page keeps its place: the scroll comes back and the re-rendered models part is brought into view; no focus steals the scroll', async () => {
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': { status: 200, body: { ok: true, text: 'Stopped sharing Big model.' } } }));
+  t.doc.body.scrollTop = 420;   // the Settings page (or the phone sheet) is scrolled down to this link
+  const focusArgs = [];
+  El.prototype.focus = function (o) { focusArgs.push(o); this.ownerDocument.activeElement = this; };
+  const seenScrolls = [];
+  const orig = El.prototype.scrollIntoView;
+  El.prototype.scrollIntoView = function (o) { seenScrolls.push({ cls: this.className, o }); this.scrolled++; };
+  try {
+    await openLink(t);
+    seenScrolls.length = 0; focusArgs.length = 0;
+    await press(all(t.host, '.nl-model')[0], 'Stop sharing');
+    assert.strictEqual(t.doc.body.scrollTop, 420, 'the page scroll is put back');
+    const head = all(t.host, '.nl-models-h')[0];
+    assert.ok(head && head.scrolled >= 1, 'the re-rendered models part was brought into view');
+    assert.ok(seenScrolls.some((s) => /nl-models-h/.test(s.cls) && s.o && s.o.block === 'nearest'));
+    assert.ok(focusArgs.every((o) => o && o.preventScroll === true), 'every focus() after the change passes preventScroll');
+  } finally { El.prototype.scrollIntoView = orig; delete El.prototype.focus; El.prototype.focus = function () { this.ownerDocument.activeElement = this; }; }
+});
+
+test('models: each shared model row has an Edit limits button; the form is prefilled; Cancel closes it and posts nothing', async () => {
+  const t = setup(modelRoutes());
+  await openLink(t);
+  const row = all(t.host, '.nl-model')[0];
+  assert.ok(btnByText(row, 'Edit limits') && btnByText(row, 'Stop sharing'));
+  await press(row, 'Edit limits');
+  const form = all(t.host, '.nl-models-form')[0];
+  assert.strictEqual(form.hidden, false);
+  const nums = all(form, 'input').filter((i) => i.getAttribute('type') === 'number');
+  assert.deepStrictEqual(nums.map((i) => i.value), ['2', '1500000', '30']);
+  for (const w of ['At a time', 'Tokens a day', 'Calls a minute']) assert.ok(form.textContent.includes(w));
+  assert.ok(btnByText(form, 'Save') && btnByText(form, 'Cancel'));
+  await press(form, 'Cancel');
+  assert.strictEqual(all(t.host, 'input').length, 0);
+  assert.strictEqual(smCalls(t).length, 0);
+});
+
+test('models: Edit limits Save posts a limits-only body, then the review card (Save) confirms with expect', async () => {
+  const seen = [];
+  const card = { title: 'Change limits?', rows: [{ label: 'Model limits', value: 'Limits for m-big: 2 at a time -> 4 at a time' }], stepUp: false };
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': (b) => { seen.push(b); return b.expect ? { status: 200, body: { ok: true, text: 'Limits changed.' } } : { status: 200, body: { needsConfirm: true, card, expect: 'tok-2' } }; } }));
+  await openLink(t);
+  await press(all(t.host, '.nl-model')[0], 'Edit limits');
+  const form = all(t.host, '.nl-models-form')[0];
+  all(form, 'input').filter((i) => i.getAttribute('type') === 'number')[0].value = '4';
+  await press(form, 'Save');
+  assert.deepStrictEqual(seen[0], { models: { limits: { 'm-big': { concurrent: 4, tokensPerDay: 1500000, rpm: 30 } } } });
+  const panel = all(t.host, '.nl-models-form')[0];
+  assert.ok(panel.textContent.includes('Change limits?'));
+  await press(panel, 'Save');
+  assert.strictEqual(seen[1].expect, 'tok-2');
+  assert.deepStrictEqual(seen[1].models, seen[0].models);
+  assert.ok(t.host.textContent.includes('Limits changed.'));
+});
+
+test('models: Edit limits with bad numbers shows a plain message and posts nothing', async () => {
+  const t = setup(modelRoutes());
+  await openLink(t);
+  await press(all(t.host, '.nl-model')[0], 'Edit limits');
+  const bad = [['0', 0], ['9', 0], ['1.5', 0], ['', 0], ['999', 1], ['1000000000', 1], ['601', 2], ['-1', 2]];
+  for (const [v, i] of bad) {
+    const form = all(t.host, '.nl-models-form')[0];
+    const nums = all(form, 'input').filter((x) => x.getAttribute('type') === 'number');
+    nums.forEach((x, k) => { x.value = ['2', '1500000', '30'][k]; });
+    nums[i].value = v;
+    await press(form, 'Save');
+    assert.ok(/must be a whole number from/.test(t.host.textContent), 'message for ' + v);
+  }
+  assert.strictEqual(smCalls(t).length, 0);
+  assert.ok(btnByText(t.host, 'Save'), 'the form stays');
+});
+
+test('models: a paused link has no Edit limits button', async () => {
+  const t = setup(modelRoutes({}, {}, 'paused'));
+  await openLink(t);
+  assert.ok(!btnByText(t.host, 'Edit limits'));
 });
 
 test('models: Share a model lists only the unshared local models, with the defaults filled in', async () => {
