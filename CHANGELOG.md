@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **A model shared by a linked Maestro behaves like your own.** Workers can be given it by its name, for example "qwen3.8-27b on Workshop Maestro", and an agent that uses it shows OFFLINE while the link is paused or the other computer isn't connected; asking it then says so plainly at once.
 - **Turn links on and off yourself.** The Links section of Settings now has its own Turn on links and Turn off links buttons, each asking once to confirm, so a new Maestro with no AI connected yet can switch links on. Asking Maestro still works too. The name row now reads "Office Maestro (the default)" with a space before the bracket.
 - **Local models get one more try when they think too long.** When a model on this computer thinks until it reaches the output limit without answering, your Maestro asks it once more to answer briefly at low effort before giving up. If it still fails, the message says how many tokens it spent thinking and which limit stopped it, and a failed helper now shows how long it really ran instead of 0.0 s.
 - **No terminal steps during setup.** The first-run page no longer has the "For experts: use a terminal" sections; Claude and ChatGPT are connected with the in-page buttons only. After you close the sign-in window early, the page no longer says it is waiting for you.

@@ -3214,7 +3214,7 @@ function agentRowHtml(a, opts) {
         ? `<div class="agent-model working${question ? ' question' : ''}">${esc(busyText(a.name))}</div>`
         : bgN
           ? `<div class="agent-bg-line" role="button" title="${esc(bgLabel)}">${esc(AgentDot.bgLine(bgN))}</div>`
-          : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}</div>`) + jobHtml;
+          : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}${a.modelStatus === 'offline' ? ' <span class="model-offline" style="color:var(--warning);font-size:10px;font-weight:600">OFFLINE</span>' : ''}</div>`) + jobHtml;
   // a member that is replying says what it does after its name, on the same line
   const tmLive = tm && !tmMain && working && !viaWorkers ? `<span class="tm-live">· ${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</span>` : '';
   const nameHtml = tm
