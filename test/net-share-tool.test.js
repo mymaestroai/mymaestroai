@@ -270,9 +270,25 @@ test('propose: refusals without a card', async () => {
   // a share limit the card does not show (the run time) cannot ride along unseen, in propose or beside a narrowing
   assert.match(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper', limits: { runTtlMs: 7200000 } }, ctx), /limits can set only .*\(not runTtlMs\)/);
   assert.match(await tool.run({ action: 'narrow', link: LINK.id, linkLimits: { rpm: 1, runTtlMs: 7200000 } }, ctx), /linkLimits can set only .*\(not runTtlMs\)/);
+  // the call names `agent` (a change field) and it equals the current share, so the answer stays exactly 'Nothing to change.'
   assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctx), 'Nothing to change.');
   assert.strictEqual(asked.length, 0);
   assert.deepStrictEqual(storedShare().agents.map((e) => [e.agent, e.level]), [['helper', 'answer']]);
+});
+test('propose: a call that names no change field explains that it named no change and how to share', async () => {
+  fresh(); setup({ agents: [H] });
+  const { tool } = makeTool(); const { ctx, asked } = ctxWith('Confirm');
+  const out = await tool.run({ action: 'propose', link: LINK.id, reason: 'x' }, ctx);
+  assert.ok(out.startsWith('Nothing to change: this call named no change'), out);
+  assert.ok(out.includes('models: { add'), out);
+  assert.strictEqual(asked.length, 0);
+});
+test('propose: the same change field with the current value keeps the bare "Nothing to change."', async () => {
+  fresh(); setup({ agents: [H], models: [M] });
+  const { tool } = makeTool();
+  // `models` is a change field and the model is already shared, so the answer stays exactly 'Nothing to change.'
+  assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, models: { add: [M] } }, ctxWith('x').ctx), 'Nothing to change.');
+  assert.strictEqual(await tool.run({ action: 'propose', link: LINK.id, agent: 'helper' }, ctxWith('x').ctx), 'Nothing to change.');
 });
 test('propose: a narrowing goes through the narrow path (no card)', async () => {
   fresh(); setup({ agents: [{ agent: 'helper', level: 'look' }] });

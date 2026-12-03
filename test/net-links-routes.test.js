@@ -186,7 +186,7 @@ test('counts: periods and states, text fields ignored, bad lines skipped, no tex
     week: { total: 8, completed: 2, failed: 2, refused: 3 },
   });
   assert.ok(!JSON.stringify(r.body).includes('SECRET'));
-  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'ok', 'share', 'theirs']);
+  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'localModels', 'modelDefaults', 'models', 'ok', 'share', 'theirs']);
 });
 
 test('pause: active -> paused; paused -> 409', async () => {
@@ -425,4 +425,157 @@ test('list: each link carries what the other side shares (theirs), like the one-
   const r = call('GET', '/api/net/links', { net });
   assert.deepStrictEqual(r.body.links[0].theirs, [{ name: 'Guide', state: 'idle' }]);
   assert.deepStrictEqual(call('GET', '/api/net/links').body.links[0].theirs, []);
+});
+
+// ---- models on a link: GET carries them; POST .../share-models goes through the share tool (real tool, real stores in the temp folder) ----
+const readBodyOf = (b) => async () => JSON.stringify(b);
+const PW = 'pw-for-tests';
+const stepUp = (_u, g) => (g && g.password === PW ? null : 'Enter your password.');
+const postModels = (id, body, extra = {}) => callAsync('POST', '/api/net/links/' + id + '/share-models', { readBody: readBodyOf(body), accountStepUp: stepUp, personKey: () => 'owner', ...extra });
+const logLines = () => { try { return fs.readFileSync(path.join(shares.netDir(), 'share-changes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+const modelsOf = (id) => (shares.sharesOf(id, { anyState: true }) || {}).models || [];
+
+test('one link: models (with effective limits), localModels (local only, no repeats, sorted) and modelDefaults', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  shares.setShare(KITCHEN.id, { models: ['local/qwen3.8-27b', 'ollama/gemma-b'], modelLimits: { 'local/qwen3.8-27b': { concurrent: 2, rpm: 60 } } });
+  const r = call('GET', '/api/net/links/' + KITCHEN.id, { localModels: () => ['ollama/gemma-b', 'local/qwen3.8-27b', 'anthropic/sonnet-x', 'local/qwen3.8-27b', 42] });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.body.models, [
+    { id: 'local/qwen3.8-27b', display: 'qwen3.8-27b', limits: { concurrent: 2, tokensPerDay: 2000000, rpm: 60 } },
+    { id: 'ollama/gemma-b', display: 'gemma-b', limits: { concurrent: 1, tokensPerDay: 2000000, rpm: 30 } },
+  ]);
+  assert.deepStrictEqual(r.body.localModels, [{ id: 'local/qwen3.8-27b', display: 'qwen3.8-27b' }, { id: 'ollama/gemma-b', display: 'gemma-b' }]);
+  assert.deepStrictEqual(r.body.modelDefaults, { concurrent: 1, tokensPerDay: 2000000, rpm: 30 });
+  assert.strictEqual(r.body.share.models, 2, 'the existing count stays');
+  // a model list that is fetched (a promise), or that fails, still answers
+  const p = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: async () => ['local/m-1'] });
+  assert.deepStrictEqual(p.body.localModels, [{ id: 'local/m-1', display: 'm-1' }]);
+  const bad = await callAsync('GET', '/api/net/links/' + KITCHEN.id, { localModels: async () => { throw new Error('down'); } });
+  assert.deepStrictEqual(bad.body.localModels, []);
+  assert.deepStrictEqual(call('GET', '/api/net/links/' + KITCHEN.id).body.models.length, 2, 'no localModels dep: empty list, still 200');
+});
+
+test('share-models: widening without expect shows the card and changes nothing; the right expect and password applies it through the tool', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const body = { models: { add: ['local/m-1'] } };
+  const first = await postModels(KITCHEN.id, body);
+  assert.strictEqual(first.status, 200);
+  assert.strictEqual(first.body.needsConfirm, true);
+  assert.strictEqual(typeof first.body.expect, 'string');
+  assert.strictEqual(first.body.expect.length, 32);
+  assert.strictEqual(first.body.card.stepUp, true);
+  assert.ok(first.body.card.title && Array.isArray(first.body.card.rows) && first.body.card.rows.length > 0);
+  assert.deepStrictEqual(Object.keys(first.body.card).sort(), ['rows', 'stepUp', 'title']);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
+  assert.strictEqual(logLines().length, 0);
+  // a wrong expect: the card again, nothing applied
+  const wrong = await postModels(KITCHEN.id, { ...body, expect: 'nope', password: PW });
+  assert.strictEqual(wrong.body.needsConfirm, true);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
+  // the right expect, but no password / a wrong one: 403 stepUp, nothing applied
+  for (const extra of [{}, { password: 'bad' }]) {
+    const no = await postModels(KITCHEN.id, { ...body, expect: first.body.expect, ...extra });
+    assert.strictEqual(no.status, 403);
+    assert.strictEqual(no.body.stepUp, true);
+    assert.ok(no.body.error);
+    assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
+  }
+  assert.strictEqual(logLines().length, 0);
+  // the right expect and password: applied by the tool (setShare, a share-changes record, the page event)
+  const events = [];
+  const ok = await postModels(KITCHEN.id, { ...body, expect: first.body.expect, password: PW }, { onShareDone: (r) => events.push(r) });
+  assert.strictEqual(ok.status, 200);
+  assert.strictEqual(ok.body.ok, true);
+  assert.match(ok.body.text, /^Applied/);
+  assert.ok(!ok.body.text.includes('The owner was notified'), 'the owner made this change on the screen, so the answer does not say the owner was notified: ' + ok.body.text);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/m-1']);
+  const log = logLines();
+  assert.strictEqual(log.length, 1);
+  assert.strictEqual(log[0].action, 'propose');
+  assert.strictEqual(log[0].link, KITCHEN.id);
+  assert.strictEqual(log[0].person, 'owner');
+  assert.strictEqual(events.length, 1);
+  assert.strictEqual(events[0].linkId, KITCHEN.id);
+  // the same change again: nothing to change
+  const same = await postModels(KITCHEN.id, body);
+  assert.strictEqual(same.status, 200);
+  assert.strictEqual(same.body.same, true);
+  assert.strictEqual(same.body.ok, true);
+});
+
+test('share-models: the share changed between the card and the confirm -> the card again, nothing applied', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const first = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] } });
+  shares.setShare(KITCHEN.id, { models: ['local/m-2'], limits: { rpm: 3 } });   // changed elsewhere meanwhile: the card's rows (link limits) differ
+  const again = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] }, expect: first.body.expect, password: PW });
+  assert.strictEqual(again.status, 200);
+  assert.strictEqual(again.body.needsConfirm, true);
+  assert.notStrictEqual(again.body.expect, first.body.expect);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/m-2']);
+  assert.strictEqual(logLines().length, 0);
+});
+
+test('share-models: raising a limit needs the card and password; removing a model and lowering a limit apply at once', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  shares.setShare(KITCHEN.id, { models: ['local/m-1', 'local/m-2'], modelLimits: { 'local/m-1': { concurrent: 2 } } });
+  const raise = await postModels(KITCHEN.id, { models: { limits: { 'local/m-1': { concurrent: 4 } } } });
+  assert.strictEqual(raise.body.needsConfirm, true);
+  assert.strictEqual(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1').concurrent, 2);
+  const lower = await postModels(KITCHEN.id, { models: { limits: { 'local/m-1': { concurrent: 1 } } } });
+  assert.strictEqual(lower.status, 200);
+  assert.match(lower.body.text, /^Applied/);
+  assert.strictEqual(shares.modelLimitsFor(shares.sharesOf(KITCHEN.id), 'local/m-1').concurrent, 1);
+  const rm = await postModels(KITCHEN.id, { models: { remove: ['local/m-2'] } });
+  assert.strictEqual(rm.status, 200);
+  assert.strictEqual(rm.body.ok, true);
+  assert.match(rm.body.text, /Applied at once/);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), ['local/m-1']);
+  assert.strictEqual(logLines().length, 2);
+  assert.strictEqual(logLines()[1].action, 'narrow');
+});
+
+test('share-models: not an admin, a changed session, a bad body and tool errors', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  ADMIN = false;
+  const no = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] } });
+  assert.strictEqual(no.status, 403);
+  ADMIN = true;
+  const gone = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] } }, { sessionLive: () => false });
+  assert.strictEqual(gone.status, 403);
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
+  ON = true;
+  const off = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] } }, { isOn: () => false });
+  assert.strictEqual(off.status, 404);
+  const nobody = await postModels(KITCHEN.id, { nothing: 1 });
+  assert.strictEqual(nobody.status, 400);
+  // a model that is not this computer's own: the tool refuses; so does a removal of one that is not shared, and a bad limit
+  for (const models of [{ add: ['anthropic/sonnet-x'] }, { remove: ['local/never-shared'] }, { add: ['local/m-1'], limits: { 'local/m-1': { concurrent: 0 } } }, { limits: { 'local/not-shared': { rpm: 5 } } }]) {
+    const bad = await postModels(KITCHEN.id, { models });
+    assert.strictEqual(bad.status, 400, JSON.stringify(models));
+    assert.ok(bad.body.error && !bad.body.needsConfirm);
+  }
+  assert.deepStrictEqual(modelsOf(KITCHEN.id), []);
+  const unknown = await callAsync('POST', '/api/net/links/lk-ffffffffffffffff/share-models', { readBody: readBodyOf({ models: {} }) });
+  assert.strictEqual(unknown.status, 404);
+  const wrongMethod = call('GET', '/api/net/links/' + KITCHEN.id + '/share-models');
+  assert.strictEqual(wrongMethod.status, 404);
+});
+
+test('share-models: a paused link answers the tool\'s own rules; the passed share tool and personKey are used', async () => {
+  fresh();
+  shares.saveLink({ ...OFFICE, state: 'removed' });
+  assert.strictEqual((await postModels(OFFICE.id, { models: { add: ['local/m-1'] } })).status, 404);
+  shares.saveLink(KITCHEN);
+  let seen = null;
+  const fake = { run: async (args, ctx) => { seen = { args, ctx }; return 'Applied: x.'; } };
+  const r = await postModels(KITCHEN.id, { models: { add: ['local/m-1'] } }, { shareTool: () => fake, personKey: () => 'sam' });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(seen.args, { action: 'propose', link: KITCHEN.id, models: { add: ['local/m-1'] }, reason: 'Changed on the Links screen' });
+  assert.strictEqual(seen.ctx.personKey, 'sam');
+  assert.strictEqual(seen.ctx.stillOffered(), true);
 });

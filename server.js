@@ -2649,7 +2649,27 @@ async function handleHttpRequest(req, res) {
       pathname, readBody, jsonResponse,
       net: (() => { try { return require('./lib/net').getNet(); } catch { return null; } })(),   // the connection core: live state on the list, pause closes the open connection
       isAdminSession: (q) => require('./lib/access').isAdminSession(q),
-      accountStepUp,   // resuming a link stopped for safety asks for the account check
+      accountStepUp,   // resuming a link stopped for safety asks for the account check; so does a model share that widens
+      // models the Links screen can offer: this computer's own (the route keeps the local ones)
+      localModels: () => require('./lib/agents').getAvailableModels(),
+      // a fresh look at the account and session, as the share-changes undo route does after reading the body
+      sessionLive: (q) => {
+        try {
+          const fresh = hubAuth.getUser(q.hubUser.id);
+          return !!fresh && !fresh.disabled && access.isAdmin(fresh) && !!q.hubSessionId && !!hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id);
+        } catch { return false; }
+      },
+      personKey: (q) => (!hubAuth.hasUsers() ? 'owner' : (q.hubUser && q.hubUser.id != null ? String(q.hubUser.id).slice(0, 64) : null)),   // as /api/ask answers and lib/sdk-chat record the person
+      // the share tool, as the undo route makes it; the notice text names agents by display name
+      shareTool: () => require('./lib/net/share-tool').createShareTool({
+        agentLabel: (n) => { try { const a = (require('./lib/agents').getAgentsSync() || []).find((x) => x && x.name === n); if (a && a.display) return String(a.display); } catch { /* the plain name */ } return String(n); },
+      }),
+      // the same page event the lead's turn publishes after a share change (lib/sdk-chat runNetShare)
+      onShareDone: (r) => {
+        if (!r || typeof r.linkId !== 'string') return;
+        const clean = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '');
+        require('./lib/hub-events').events.publish('net_share_done', { agent: 'owner', requestId: null, linkId: r.linkId, text: clean(r.text, 240), undoId: typeof r.undoId === 'string' ? r.undoId : null }, { keep: false });
+      },
     })) return;
     // ── Claude sign-in (lib/claude-signin-routes): GET is for any signed-in person (members only learn who to ask); the three
     // POSTs are admin routes and refuse anything but an admin's own browser session first (no token, service identity, half-signed-in 2FA). ──

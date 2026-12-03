@@ -728,7 +728,7 @@ test('link view: name, kind, state with its explanation, last connected, the sha
   await all(t.host, '.nl-row')[0].click(); await flush();
   assert.ok(t.calls.some((c) => c.method === 'GET' && c.url === '/api/net/links/ln-1'));
   const text = t.host.textContent;
-  for (const w of ['Kitchen hub', 'Another Maestro', 'Connected', 'Connected since 1 min ago', 'Helper: answer questions and look things up (read-only tools)', 'Cook: answer questions only', 'Ask Maestro to change what is shared.', 'In the last day: 12 requests, 1 failed, 0 refused', 'In the last week: 40 requests, 1 failed, 1 refused']) assert.ok(text.includes(w), w);
+  for (const w of ['Kitchen hub', 'Another Maestro', 'Connected', 'Connected since 1 min ago', 'Helper: answer questions and look things up (read-only tools)', 'Cook: answer questions only', 'Ask Maestro to change which agents are shared.', 'In the last day: 12 requests, 1 failed, 0 refused', 'In the last week: 40 requests, 1 failed, 1 refused']) assert.ok(text.includes(w), w);
   const chip = all(t.host, '.nl-state')[0]; await chip.click();
   assert.ok(all(t.host, '.nl-expl')[0].textContent.includes('working'));
   assert.ok(btnByText(t.host, 'Pause') && btnByText(t.host, 'Remove') && btnByText(t.host, 'Back to links'));
@@ -1290,7 +1290,7 @@ test('link view: an ended-by-peer link says at once what happened, with only Rem
   assert.ok(expl.textContent.includes('removed this link on their Maestro'), expl.textContent);
   assert.ok(btnByText(t.host, 'Remove link'));
   for (const b of ['Pause', 'Resume', 'Resume…', 'Remove', 'Ask Maestro to share an agent']) assert.ok(!btnByText(t.host, b), 'no ' + b);
-  assert.ok(!t.host.textContent.includes('Ask Maestro to change what is shared'), 'no sharing changes for an ended link');
+  assert.ok(!t.host.textContent.includes('Ask Maestro to change which agents are shared'), 'no sharing changes for an ended link');
   assert.ok(!t.host.textContent.includes('right now') && !t.host.textContent.includes('Last connected'), 'an ended link never says when it may connect');
   assert.ok(t.host.textContent.includes('What was shared') && !t.host.textContent.includes('What is shared'));
   await press(t.host, 'Remove link');
@@ -1743,4 +1743,124 @@ test('list row: the state chip and the trailing words never repeat Not connected
   assert.ok(!row.textContent.includes('Not connected right now'));
   const row2 = await rowOf(link({ connected: false, lastConnected: NOW - 600000 }));
   assert.ok(row2.textContent.includes('Last connected 10 min ago'));
+});
+
+// ---- sharing models on a link: list, Stop sharing, the Share a model form, the review card and the account check ----------
+const MODELS = [{ id: 'm-big', display: 'Big model', limits: { concurrent: 2, tokensPerDay: 1500000, rpm: 30 } }];
+const LOCALS = [{ id: 'm-big', display: 'Big model' }, { id: 'm-small', display: 'Small model' }, { id: 'm-tiny', display: 'Tiny model' }];
+const DEFAULTS = { concurrent: 1, tokensPerDay: 100000, rpm: 10 };
+const modelRoutes = (over = {}, extra = {}, state = 'active') => ({
+  'GET /api/net/links': { status: 200, body: { ok: true, links: [link({ state })] } },
+  'GET /api/net/links/ln-1': detail({ state }, { models: MODELS, localModels: LOCALS, modelDefaults: DEFAULTS, ...over }),
+  'GET /api/net/share-changes': { status: 200, body: { entries: [] } },
+  ...extra,
+});
+const SM = '/api/net/links/ln-1/share-models';
+const smCalls = (t) => t.calls.filter((c) => c.method === 'POST' && c.url === SM);
+const tick = async (cb) => { cb.checked = true; await cb.click(); };
+
+test('models: an active link lists each shared model with its limits and a Stop sharing button', async () => {
+  const t = setup(modelRoutes());
+  await openLink(t);
+  const rows = all(t.host, '.nl-model');
+  assert.strictEqual(rows.length, 1);
+  assert.ok(rows[0].textContent.includes('Big model — 2 at a time, 1,500,000 tokens a day, 30 calls a minute'));
+  assert.ok(btnByText(rows[0], 'Stop sharing'));
+  assert.ok(btnByText(t.host, 'Share a model'));
+  assert.ok(btnByText(t.host, 'Ask Maestro to share an agent'), 'the agent button stays');
+});
+
+test('models: Stop sharing posts the removal and redraws the link', async () => {
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': { status: 200, body: { ok: true, text: 'Stopped sharing Big model.' } } }));
+  await openLink(t);
+  const gets = linkGets(t);
+  await press(all(t.host, '.nl-model')[0], 'Stop sharing');
+  assert.deepStrictEqual(smCalls(t).map((c) => c.body), [{ models: { remove: ['m-big'] } }]);
+  assert.ok(linkGets(t) > gets, 'redrawn');
+  assert.ok(t.host.textContent.includes('Stopped sharing Big model.'));
+});
+
+test('models: Share a model lists only the unshared local models, with the defaults filled in', async () => {
+  const t = setup(modelRoutes());
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  const form = all(t.host, '.nl-models-form')[0];
+  const boxes = all(form, 'input').filter((i) => i.getAttribute('type') === 'checkbox');
+  assert.deepStrictEqual(boxes.map((b) => b.getAttribute('aria-label')), ['Small model', 'Tiny model']);
+  const nums = all(form, 'input').filter((i) => i.getAttribute('type') === 'number');
+  assert.strictEqual(nums.length, 6);
+  assert.deepStrictEqual(nums.slice(0, 3).map((i) => i.value), ['1', '100000', '10']);
+  for (const w of ['At a time', 'Tokens a day', 'Calls a minute']) assert.ok(form.textContent.includes(w));
+  assert.ok(btnByText(form, 'Review') && btnByText(form, 'Cancel'));
+  await press(form, 'Cancel');
+  assert.strictEqual(all(t.host, 'input').length, 0);
+});
+
+test('models: nothing left to share says so', async () => {
+  const t = setup(modelRoutes({ localModels: [{ id: 'm-big', display: 'Big model' }] }));
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  assert.ok(t.host.textContent.includes('No local models on this computer to share.'));
+  assert.ok(!btnByText(t.host, 'Review'));
+});
+
+test('models: Review shows the card; with stepUp the password field; Share resends with expect and the password; ok redraws', async () => {
+  const seen = [];
+  const card = { title: 'Share Small model with Kitchen hub?', rows: [{ label: 'Model', value: 'Small model' }, { label: 'At a time', value: '3' }], stepUp: true };
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': (b) => { seen.push(b); return b.expect ? { status: 200, body: { ok: true, text: 'Now sharing Small model.' } } : { status: 200, body: { needsConfirm: true, card, expect: 'tok-1' } }; } }));
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  const form = all(t.host, '.nl-models-form')[0];
+  const boxes = all(form, 'input').filter((i) => i.getAttribute('type') === 'checkbox');
+  await tick(boxes[0]);
+  const nums = all(form, 'input').filter((i) => i.getAttribute('type') === 'number');
+  nums[0].value = '3';
+  await press(form, 'Review');
+  assert.deepStrictEqual(seen[0], { models: { add: ['m-small'], limits: { 'm-small': { concurrent: 3, tokensPerDay: 100000, rpm: 10 } } } });
+  const panel = all(t.host, '.nl-models-form')[0];
+  assert.ok(panel.textContent.includes('Share Small model with Kitchen hub?'));
+  assert.ok(panel.textContent.includes('Model: Small model') && panel.textContent.includes('At a time: 3'));
+  const pw = all(panel, 'input').find((i) => i.type === 'password');
+  assert.ok(pw, 'password field');
+  pw.value = 'secret';
+  const gets = linkGets(t);
+  await press(panel, 'Share');
+  assert.strictEqual(seen[1].expect, 'tok-1');
+  assert.strictEqual(seen[1].password, 'secret');
+  assert.deepStrictEqual(seen[1].models, seen[0].models);
+  assert.strictEqual(pw.value, '', 'emptied after sending');
+  assert.ok(linkGets(t) > gets);
+  assert.ok(t.host.textContent.includes('Now sharing Small model.'));
+});
+
+test('models: 403 stepUp shows the server\'s sentence under the password', async () => {
+  const card = { title: 'Share?', rows: [{ label: 'Model', value: 'Small model' }], stepUp: true };
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': (b) => (b.expect ? { status: 403, body: { error: 'That password is not right.', stepUp: true } } : { status: 200, body: { needsConfirm: true, card, expect: 'tok-1' } }) }));
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  await tick(all(t.host, '.nl-models-form')[0].querySelectorAll('input').find((i) => i.getAttribute('type') === 'checkbox'));
+  await press(t.host, 'Review');
+  await press(all(t.host, '.nl-models-form')[0], 'Share');
+  assert.strictEqual(all(t.host, '.su-error')[0].textContent, 'That password is not right.');
+  assert.ok(all(t.host, '.su-check').length === 1, 'the check stays open');
+});
+
+test('models: a 400 shows its sentence in the form', async () => {
+  const t = setup(modelRoutes({}, { 'POST /api/net/links/ln-1/share-models': { status: 400, body: { error: 'That model is not available.' } } }));
+  await openLink(t);
+  await press(t.host, 'Share a model');
+  await tick(all(t.host, '.nl-models-form')[0].querySelectorAll('input').find((i) => i.getAttribute('type') === 'checkbox'));
+  await press(t.host, 'Review');
+  assert.ok(t.host.textContent.includes('That model is not available.'));
+  assert.ok(btnByText(t.host, 'Review'), 'the form stays');
+});
+
+test('models: a paused link shows its models without any control; a link with none shows no Models part', async () => {
+  const t = setup(modelRoutes({}, {}, 'paused'));
+  await openLink(t);
+  assert.ok(t.host.textContent.includes('Big model — 2 at a time, 1,500,000 tokens a day, 30 calls a minute'));
+  assert.ok(!btnByText(t.host, 'Stop sharing') && !btnByText(t.host, 'Share a model'));
+  const t2 = setup(modelRoutes({ models: [] }, {}, 'paused'));
+  await openLink(t2);
+  assert.ok(!t2.host.textContent.includes('Models'));
 });
