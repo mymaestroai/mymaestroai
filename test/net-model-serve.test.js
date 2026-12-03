@@ -95,6 +95,8 @@ function env(over = {}) {
       })();
     },
   };
+  deps.ledger = { record: (r) => { (s.ledgerRows = s.ledgerRows || []).push(r); return {}; } };   // never the install's own ledger (it would open data/)
+  deps.estimateCost = () => 0.000001;                                                              // never the pricing files under data/
   Object.assign(deps, s.extraDeps || {});   // a test's own claudeChat / ledger stand-ins
   const ms = createModelServe({ linkId: LINK, shares, journal, dataDir, now: () => s.clock, bootId: 'boot1', deps, log: (m) => s.logs.push(m) });
   ms.setSession(session);

@@ -296,6 +296,7 @@ function serveEnv(model, deps) {
     listModels: async () => [model], localInflight: () => 0, setTimer: (fn, ms) => ({ fn, ms, cancel() {} }),
     budget: { reserve: (a) => { s.reserves.push(a); return { ok: true, handle: { id: 'h' } }; }, settle: (h, u) => s.settles.push(u), release() {} },
     ledger: { record: (r) => { s.ledger.push(r); return {}; } },
+    estimateCost: () => 0.000001,   // never the pricing files under data/
     claudeChat: async (a) => { s.claude.push(a); a.onDelta('hi '); return { text: 'hi there', calls: [{ callId: 'toolu_1', name: 'lookup_item', args: { id: '1' } }], usage: { inputTokens: 20, outputTokens: 6, cacheRead: 4, cacheWrite: 0 }, costUsd: 0.05 }; },
     chat: (req) => { s.chats.push(req); return (async function* () { yield { choices: [{ delta: { content: 'api answer' } }] }; yield { choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500 } }; })(); },
     ...deps,
