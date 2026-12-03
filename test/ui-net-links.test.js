@@ -1934,6 +1934,22 @@ test('models: a paused link shows its models without any control; a link with no
   assert.ok(!t2.host.textContent.includes('Models'));
 });
 
+test('models: the use lines (today, last 7 days) with plan and API words; hidden with no calls or no modelUse; shown with nothing shared', async () => {
+  const use = (o) => ({ calls: 0, inputTokens: 0, outputTokens: 0, planUsd: 0, moneyUsd: 0, ...o });
+  const t = setup(modelRoutes({ modelUse: { today: use({ calls: 3, inputTokens: 1000, outputTokens: 234, planUsd: 0.456 }), week: use({ calls: 12, inputTokens: 20000, outputTokens: 5000, planUsd: 1.2, moneyUsd: 0.5 }) } }, {}, 'paused'));
+  await openLink(t);
+  const x = t.host.textContent;
+  assert.ok(x.includes('Use by this link today: 3 calls, 1,234 tokens, about $0.46 of your Claude plan'), x);
+  assert.ok(x.includes('Last 7 days: 12 calls, 25,000 tokens, about $1.20 of your Claude plan, $0.50 billed to your API keys'), x);
+  assert.ok(!x.includes('Claude plan, $'.slice(0, 0) + 'today: 3 calls, 1,234 tokens, about $0.46 of your Claude plan, $'), 'no money part when 0');
+  const t2 = setup(modelRoutes({ modelUse: { today: use({}), week: use({}) } }, {}, 'paused'));
+  await openLink(t2);
+  assert.ok(!t2.host.textContent.includes('Use by this link') && !t2.host.textContent.includes('Last 7 days'));
+  const t3 = setup(modelRoutes({ models: [], modelUse: { today: use({}), week: use({ calls: 2, inputTokens: 5 }) } }, {}, 'paused'));
+  await openLink(t3);
+  assert.ok(t3.host.textContent.includes('Models') && t3.host.textContent.includes('Use by this link today: 0 calls, 0 tokens') && t3.host.textContent.includes('Last 7 days: 2 calls, 5 tokens'));
+});
+
 // a share-models POST held until `release()`: the first answer is given by `answer`
 const holdPost = (t) => {
   const real = t.env.fetch; let release = () => {}; let holding = false;

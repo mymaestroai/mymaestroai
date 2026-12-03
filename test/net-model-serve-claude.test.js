@@ -181,13 +181,37 @@ test('sign-in: no credential copy; the client gets the SAME config folder the ap
   }
 });
 
-test('sign-in: neither a token nor a file -> a plain error before anything starts', async () => {
+test('sign-in: no token and no file (macOS Keychain): the client is still started; a sign-in failure of the client is the plain error', async () => {
   const home = tmp('ms-nohome-');
+  assert.strictEqual(claudeSignedIn({ HOME: home }), false, 'off darwin, neither a token nor a file is seen');
+  // the client is started anyway (the Keychain cannot be checked before the call)
   let started = 0;
-  const sdk = { ...fakeSdk(() => []), query: () => { started++; return (async function* () {})(); } };
-  assert.strictEqual(claudeSignedIn({ HOME: home }), false);
-  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk, env: { HOME: home } }), (e) => e.message === 'Claude is not signed in on this computer.');
-  assert.strictEqual(started, 0);
+  const ok = { ...fakeSdk(() => []), query: () => { started++; return (async function* () { yield asst({ type: 'text', text: 'ok' }); yield result(); })(); } };
+  const r = await claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: ok, env: { HOME: home } });
+  assert.strictEqual(started, 1, 'the client was started');
+  assert.strictEqual(r.text, 'ok');
+  // a sign-in failure of the client -> the plain error, with the usage/cost fields like the other errors
+  const bad = { ...fakeSdk(() => []), query: () => (async function* () { throw new Error('Invalid API key · Please run /login'); })() };
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: bad, env: { HOME: home } }),
+    (e) => e.message === 'Claude is not signed in on this computer.' && e.usage && e.costUsd === null);
+  // a result message that says so is the same error
+  const bad2 = { ...fakeSdk(() => []), query: () => (async function* () { yield result({ is_error: true, result: 'not logged in (run /login)' }); })() };
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: bad2, env: { HOME: home } }),
+    (e) => e.message === 'Claude is not signed in on this computer.');
+  // a non-sign-in error is not turned around
+  await assert.rejects(claudeChat({ model: 'claude-sdk/x', messages: MSGS, tools: [], sdk: { ...fakeSdk(() => []), query: () => (async function* () { throw new Error('upstream died'); })() }, env: { HOME: home } }),
+    (e) => /upstream died/.test(e.message));
+});
+
+test('claudeSignedIn returns true on darwin (the Keychain cannot be checked from here)', () => {
+  const real = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+  try {
+    assert.strictEqual(claudeSignedIn({}), true);
+    assert.strictEqual(claudeSignedIn({ HOME: tmp('ms-darwin-') }), true, 'no token, no file, darwin');
+  } finally {
+    Object.defineProperty(process, 'platform', { value: real, configurable: true });
+  }
 });
 
 test('isolation: account connectors off, ours kept, dontAsk (anything not allow-listed is denied without a prompt)', async () => {
@@ -361,6 +385,31 @@ test('cancel after a streamed delta: ONE ledger row with the usage seen, ok fals
   assert.strictEqual(e.s.settles.length, 1);
   assert.strictEqual(e.s.settles[0].inputTokens, 20);
   assert.strictEqual(e.s.settles[0].outputTokens, 3);
+}));
+
+test('cancel before the final usage: the booked output tokens are at least the streamed-text estimate (max of observed and chars/4)', allowAll(async () => {
+  const model = 'claude-sdk/claude-sonnet-5-5';
+  const e = serveEnv(model, {
+    claudeChat: async (a) => {
+      a.onUsage({ inputTokens: 20, outputTokens: 1, cacheRead: 0, cacheWrite: 0 }, null);   // message_start: the stream first reports 1 output token
+      a.onDelta('y'.repeat(2000));   // a 2,000-character delta: the estimate is 500 tokens, more than the observed 1
+      await waitAbort(a.signal);
+      throw Object.assign(new Error('canceled'), { usage: { inputTokens: 20, outputTokens: 1, cacheRead: 0, cacheWrite: 0 }, costUsd: null });   // no final usage
+    },
+  });
+  const r = await e.ms.modelsChat(prm(model), { generation: 1, rpcId: crypto.randomBytes(16).toString('hex') });
+  const id = r.result.task.id;
+  await untilTrue(() => e.rows()[0] && e.rows()[0].state === 'working');
+  await settleTicks(5);
+  e.ms.cancel(id, 'bob');
+  await untilTrue(() => e.s.ledger.length > 0);
+  await settleTicks();
+  assert.strictEqual(e.s.ledger.length, 1);
+  assert.strictEqual(e.s.ledger[0].ok, false);
+  assert.strictEqual(e.s.ledger[0].inputTokens, 20);
+  assert.ok(e.s.ledger[0].outputTokens >= 500, 'booked output ' + e.s.ledger[0].outputTokens + ' >= ceil(2000/4)');
+  assert.strictEqual(e.s.settles.length, 1);
+  assert.strictEqual(e.s.settles[0].outputTokens, e.s.ledger[0].outputTokens, 'the budget settles the same number');
 }));
 
 test('a provider error after usage: ONE ledger row with that usage, ok false', allowAll(async () => {

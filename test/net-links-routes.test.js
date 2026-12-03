@@ -186,7 +186,7 @@ test('counts: periods and states, text fields ignored, bad lines skipped, no tex
     week: { total: 8, completed: 2, failed: 2, refused: 3 },
   });
   assert.ok(!JSON.stringify(r.body).includes('SECRET'));
-  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'localModels', 'modelDefaults', 'models', 'ok', 'share', 'shareableModels', 'theirs']);
+  assert.deepStrictEqual(Object.keys(r.body).sort(), ['counts', 'link', 'localModels', 'modelDefaults', 'modelUse', 'models', 'ok', 'share', 'shareableModels', 'theirs']);
 });
 
 test('pause: active -> paused; paused -> 409', async () => {
@@ -434,6 +434,19 @@ const stepUp = (_u, g) => (g && g.password === PW ? null : 'Enter your password.
 const postModels = (id, body, extra = {}) => callAsync('POST', '/api/net/links/' + id + '/share-models', { readBody: readBodyOf(body), accountStepUp: stepUp, personKey: () => 'owner', ...extra });
 const logLines = () => { try { return fs.readFileSync(path.join(shares.netDir(), 'share-changes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const modelsOf = (id) => (shares.sharesOf(id, { anyState: true }) || {}).models || [];
+
+test('one link: modelUse comes through the dep (today from the start of the local day, week from 7 days back); null when missing or failing', async () => {
+  fresh();
+  shares.saveLink(KITCHEN);
+  const seen = [];
+  const r = call('GET', '/api/net/links/' + KITCHEN.id, { now: 1800000000000, modelUse: (id, since) => { seen.push([id, since]); return { calls: seen.length, inputTokens: 1, outputTokens: 2, planUsd: 0, moneyUsd: 0 }; } });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.body.modelUse, { today: { calls: 1, inputTokens: 1, outputTokens: 2, planUsd: 0, moneyUsd: 0 }, week: { calls: 2, inputTokens: 1, outputTokens: 2, planUsd: 0, moneyUsd: 0 } });
+  const d = new Date(1800000000000); d.setHours(0, 0, 0, 0);
+  assert.deepStrictEqual(seen, [[KITCHEN.id, d.getTime()], [KITCHEN.id, 1800000000000 - 7 * 86400000]]);
+  assert.strictEqual(call('GET', '/api/net/links/' + KITCHEN.id, {}).body.modelUse, null);
+  assert.strictEqual(call('GET', '/api/net/links/' + KITCHEN.id, { modelUse: () => { throw new Error('x'); } }).body.modelUse, null);
+});
 
 test('one link: models (with effective limits), localModels (shareable ones, no repeats, sorted) and modelDefaults', async () => {
   fresh();

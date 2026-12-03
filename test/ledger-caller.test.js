@@ -140,3 +140,23 @@ test('ledger.available() is true for a database that opened and false for a path
   const realErr = console.error; console.error = () => {};
   try { assert.equal(bad.available(), false); } finally { console.error = realErr; }
 });
+
+test('netModelUse: sums one link\'s _model rows since a time; plan and API cost kept apart; other links, kinds and agents left out', () => {
+  const { l } = mk();
+  const net = (id, model, i, o, usd, extra = {}) => l.record({ agent: '_model', model, inputTokens: i, outputTokens: o, costUsd: usd, callerKind: 'net', callerId: id, ...extra });
+  net('ln-a', 'claude-sdk/claude-sonnet-5-5', 100, 50, 0.25);
+  net('ln-a', 'codex-cli/gpt-x', 10, 5, 0.05);
+  net('ln-a', 'anthropic/claude-sonnet-5-5', 1000, 500, 1.5);
+  net('ln-a', 'local/qwen', 7, 3, 0);
+  net('ln-b', 'anthropic/claude-sonnet-5-5', 5, 5, 9);
+  l.record({ agent: '_model', model: 'anthropic/x', inputTokens: 1, outputTokens: 1, costUsd: 4, callerKind: 'token', callerId: 'ln-a' });
+  l.record({ agent: 'agent-a', model: 'anthropic/x', inputTokens: 1, outputTokens: 1, costUsd: 4, callerKind: 'net', callerId: 'ln-a' });
+  const u = l.netModelUse('ln-a', T0 - 1000);
+  assert.equal(u.calls, 4);
+  assert.equal(u.inputTokens, 1117); assert.equal(u.outputTokens, 558);
+  assert.ok(Math.abs(u.planUsd - 0.3) < 1e-9);
+  assert.ok(Math.abs(u.moneyUsd - 1.5) < 1e-9);
+  assert.deepEqual(l.netModelUse('ln-a', T0 + 1000), { calls: 0, inputTokens: 0, outputTokens: 0, planUsd: 0, moneyUsd: 0 }, 'nothing since a later time');
+  assert.equal(l.netModelUse('nobody', 0).calls, 0);
+  assert.equal(l.netModelUse("x' OR '1'='1", 0).calls, 0, 'the id is a parameter');
+});
