@@ -279,7 +279,7 @@ test('ensureSwept is one shared promise, reset only after a failure', async () =
   psFail = false;
   const z = b.ensureSwept(); assert.notStrictEqual(z, x); assert.strictEqual((await z).failed, 0);
   assert.strictEqual(b.ensureSwept(), z); await b.startTask(ID, TAG); await b.startTask(ID, 'abcd1234ef57');
-  assert.strictEqual(ps, 2, 'startTask reuses the one sweep');
+  assert.strictEqual(ps, 1, 'the boot listing is latched: the retry does not list again, and startTask reuses the one sweep');
 });
 
 test('isGone: only "no such object/container" counts as gone; a timeout or daemon error is unknown and stays pending', async () => {
@@ -356,8 +356,23 @@ test('r4: the boot retry runs the shared sweep again (30 s, doubling) until it i
   psFail = false;
   await timers[1].fn();                                      // clean: no further retry
   assert.strictEqual(timers.length, 2);
-  assert.strictEqual(ps, 3);
+  assert.strictEqual(ps, 1, 'the retries act on the latched boot listing');
   await b.startTask(ID, TAG);
+});
+
+test('r5: the boot cleanup set is latched: a retry never removes a container started meanwhile by another link', async () => {
+  const hubHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-')); const timers = []; const rms = []; let rmFailA = true, ps = 0;
+  const run = async (args) => {
+    if (args[0] === 'ps') { ps++; return { stdout: ps === 1 ? 'aaaa1111\n' : 'aaaa1111\nbbbb2222\n', stderr: '', code: 0 }; }
+    if (args[0] === 'rm') { rms.push(args[2]); return args[2] === 'aaaa1111' && rmFailA ? { stdout: '', stderr: 'busy', code: 1 } : { stdout: '', stderr: '', code: 0 }; }
+    return args[0] === 'inspect' ? { stdout: '', stderr: 'No such object', code: 1 } : { stdout: '', stderr: '', code: 0 };
+  };
+  const b = createLinkBox({ run, image: 'i', hubHome, installTag: INST, sweepOnFirstUse: true, setTimer: (fn, ms) => { timers.push({ fn, ms }); return { unref() {} }; } });
+  assert.strictEqual((await b.ensureSweptWithRetry()).failed, 1);   // link A's leftover stays
+  rmFailA = false; rms.length = 0;
+  await timers[0].fn();                                             // the retry fires (link B's container is now listed by docker)
+  assert.deepStrictEqual(rms, ['aaaa1111'], "A's leftover is retried, B's container is untouched");
+  assert.strictEqual(ps, 1);
 });
 
 test('r4: rm ok but the inspect times out is not a confirmed removal', async () => {

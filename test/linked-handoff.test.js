@@ -348,6 +348,31 @@ test('r4: the send rejects after the turn was aborted, with a task id on the err
   } finally { release(); await finish(); leadDone(); }
 });
 
+test('r5: a late update is tied to the aborted send by its request id, not only by caller and agent', async () => {
+  setup('work'); leadTurn();
+  const res = { writeHead() {}, write() {}, end() {}, on() {}, once() {} };
+  const TIDB = 't4'.repeat(16), TIDA = 't5'.repeat(16);
+  m.routes.set(TIDB, { caller: 'agent:owner_lead', agent: ALIAS });   // hand-off B's task: same caller and alias
+  m.routes.set(TIDA, { caller: 'agent:owner_lead', agent: ALIAS });
+  let release; const gate = new Promise((r) => { release = r; });
+  m.send = async () => { await gate; throw Object.assign(new Error('link dropped'), { code: 'unavailable', requestId: 'req-A' }); };
+  try {
+    const p = sdk.handleChatStream({ agent: ALIAS, message: 'hi', origin: { kind: 'hand_off', from: 'owner_lead', handOff: 'ho-late-A' } }, res, { person: true, userId: 'u1', accounts: true, service: true, handOffId: 'ho-late-A' });
+    await tick();
+    sdk.__turn.turnRegistry.get(ALIAS).abortController.abort();
+    release(); await p; await tick(30);
+    m.emit('remote-update', { linkId: 'link-aaaaaa', requestId: 'req-B', taskId: TIDB, state: 'working' });
+    await tick(30);
+    assert.equal(m.cancelled.length, 0, "B's update (another request id) is not cancelled");
+    m.emit('remote-update', { linkId: 'link-aaaaaa', requestId: 'req-A', taskId: TIDA, state: 'working' });
+    await tick(30);
+    assert.equal(m.cancelled.length, 1); assert.equal(m.cancelled[0][1], TIDA);
+    m.emit('remote-update', { linkId: 'link-aaaaaa', requestId: 'req-A', taskId: TIDA, state: 'working' });
+    await tick(30);
+    assert.equal(m.cancelled.length, 1, 'cancelled once');
+  } finally { await finish(); leadDone(); }
+});
+
 test('late update after abort without a task id: only the route-matching task is cancelled once; a different caller or agent is not', async () => {
   setup('work'); leadTurn();
   const res = { writeHead() {}, write() {}, end() {}, on() {}, once() {} };
@@ -358,7 +383,7 @@ test('late update after abort without a task id: only the route-matching task is
   m.routes.set(TID2, { caller: 'agent:owner_lead', agent: 'ln_other' });   // different agent alias
   m.routes.set(TID3, { caller: 'agent:someone_else', agent: ALIAS });   // different caller
   let release; const gate = new Promise((r) => { release = r; });
-  m.send = async () => { await gate; throw Object.assign(new Error('link dropped'), { code: 'unavailable' }); };
+  m.send = async () => { await gate; throw Object.assign(new Error('link dropped'), { code: 'unavailable', requestId: 'r' }); };
   try {
     // the turn is registered and its send is in flight: abort it so the reject path with no task id records it
     const p = sdk.handleChatStream({ agent: ALIAS, message: 'hi', origin: { kind: 'hand_off', from: 'owner_lead', handOff: 'ho-late-1' } }, res, { person: true, userId: 'u1', accounts: true, service: true, handOffId: 'ho-late-1' });
