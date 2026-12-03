@@ -62,7 +62,7 @@ test('the box container argv: read-only, no caps, internal network, tmpfs, one :
   assert.strictEqual(run.filter((a) => a === '-v').length, 1, 'exactly one mount');
   assert.ok(!run.includes('host') && !run.includes('--privileged') && !run.includes('--network=host'));
   assert.strictEqual(lease.bin, 'docker');
-  assert.deepStrictEqual(lease.args, ['exec', '-i', '-w', '/work', lease.name, 'codex', 'app-server']);
+  assert.deepStrictEqual(lease.args, ['exec', '-i', '-w', '/work', lease.name, 'codex', '-c', 'sandbox_mode="danger-full-access"', 'app-server']);
   assert.ok(!('CODEX_HOME' in lease.env) && !('OPENAI_API_KEY' in lease.env));
 });
 
@@ -367,4 +367,19 @@ test('the daemon is pinned: with neither DOCKER_HOST nor DOCKER_CONTEXT set (a c
   assert.ok(optsSeen.length > 0);
   for (const o of optsSeen) assert.strictEqual(o.env.DOCKER_HOST, 'unix:///var/run/docker.sock');
   assert.strictEqual(lease.env.DOCKER_HOST, 'unix:///var/run/docker.sock');
+});
+
+test('inside the box only: codex app-server starts without its own bubblewrap sandbox; that override exists nowhere else in lib (never for codex on the host)', async () => {
+  const { BOX_APP_SERVER_ARGS } = require('../lib/net/codex-box');
+  const { box } = setup({ env: { PATH: '/bin', HOME: '/h' }, proxyMissing: true });
+  const lease = await box.acquire();
+  const i = lease.args.indexOf('codex');
+  assert.deepStrictEqual(lease.args.slice(i + 1), ['-c', 'sandbox_mode="danger-full-access"', 'app-server']);
+  assert.deepStrictEqual([...BOX_APP_SERVER_ARGS], ['-c', 'sandbox_mode="danger-full-access"', 'app-server']);
+  await lease.release();
+  const libDir = path.join(__dirname, '..', 'lib');
+  const hits = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.js$/.test(e.name) && fs.readFileSync(p, 'utf8').includes('sandbox_mode="danger-full-access"')) hits.push(path.relative(libDir, p)); } };
+  walk(libDir);
+  assert.deepStrictEqual(hits, [path.join('net', 'codex-box', 'index.js')]);
 });
