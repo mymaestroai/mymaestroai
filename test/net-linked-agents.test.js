@@ -393,6 +393,8 @@ test('the singleton is a createLinkedAgents() instance and exposes the factory',
   assert.equal(typeof laMod.createLinkedAgents, 'function');
   assert.equal(typeof laMod.list, 'function');
   assert.equal(typeof laMod.configure, 'function');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-agents-singleton-'));
+  laMod.configure({ dataFile: path.join(dir, 'linked-agents.json'), shares: makeShares([]), isOn: () => true, getSetting: () => null });   // nothing reaches data/
   assert.equal(laMod.list().length, 0, 'fresh singleton: nothing bound, no records');
   assert.equal(laMod.isLinked('ln_0000000000'), false);
 });
