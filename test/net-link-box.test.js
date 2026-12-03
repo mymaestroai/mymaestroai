@@ -399,3 +399,89 @@ test('r4: an unknown-only sweep is not kept: a later clean ensureSwept unblocks 
   assert.ok(!(await z).unknown);
   await b.startTask(ID, 'abcd1234ef57');
 });
+
+test('B starts a work task while A\'s identity is not known yet: A never removes B\'s container', async () => {
+  // two installs on ONE fake docker: one names set, one calls log, shared by both boxes
+  const calls = []; const timersA = [];
+  const names = new Set();       // names of containers that exist (kept in sync with the map)
+  const containers = new Map();  // id -> { name, labels }  (the fake docker's registry)
+  let seq = 0;
+  const newId = () => ('00000000' + (++seq).toString(16)).slice(-8);
+  const run = async (args) => {
+    calls.push(args);
+    const cmd = args[0];
+    if (cmd === 'inspect') {
+      const ref = args[args.length - 1];
+      const there = containers.has(ref) || [...containers.values()].some((c) => c.name === ref);
+      return there ? { stdout: 'id', stderr: '', code: 0 } : { stdout: '', stderr: 'No such object', code: 1 };
+    }
+    if (cmd === 'rm') {   // accepts a name or an id
+      const ref = args[2];
+      for (const [id, c] of containers) if (id === ref || c.name === ref) { containers.delete(id); names.delete(c.name); break; }
+      return { stdout: '', stderr: '', code: 0 };
+    }
+    if (cmd === 'ps') {   // applies every --filter label=k=v (and label=k) it is given
+      const filters = [];
+      for (let i = 1; i < args.length; i++) if (args[i] === '--filter' && args[i + 1].startsWith('label=')) filters.push(args[i + 1].slice(6));
+      const ids = [];
+      for (const [id, c] of containers) {
+        if (filters.every((f) => {
+          const eq = f.indexOf('=');
+          return eq === -1 ? Object.prototype.hasOwnProperty.call(c.labels, f) : c.labels[f.slice(0, eq)] === f.slice(eq + 1);
+        })) ids.push(id);
+      }
+      return { stdout: ids.join('\n') + (ids.length ? '\n' : ''), stderr: '', code: 0 };
+    }
+    if (cmd === 'run') {   // records the container with its --name and every --label k=v
+      const name = args[args.indexOf('--name') + 1];
+      const labels = {};
+      for (let i = 0; i < args.length; i++) if (args[i] === '--label') { const kv = args[++i]; const e = kv.indexOf('='); labels[kv.slice(0, e)] = kv.slice(e + 1); }
+      const id = newId();
+      containers.set(id, { name, labels });
+      names.add(name);
+      return { stdout: 'cid', stderr: '', code: 0 };
+    }
+    return { stdout: 'ok', stderr: '', code: 0 };
+  };
+  const B_ID = 'peer-b-link2', B_TAG = 'feed4321aa00', B_NAME = `mm-link-${INST}-${B_ID}-${B_TAG}`;
+  const bHome = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-b-'));
+  const b = createLinkBox({ run, image: 'img:test', hubHome: bHome, installTag: INST, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  const aBlocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-a-')), 'file'); fs.writeFileSync(aBlocker, 'x');
+  const aHome = path.join(aBlocker, 'home');   // the parent is a file: no realpath, so A's install tag can never be established
+  const a = createLinkBox({ run, image: 'img:test', hubHome: aHome, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  assert.strictEqual(a.installTag(), null);
+  // B starts its task
+  const t = await b.startTask(B_ID, B_TAG);
+  assert.strictEqual(t.name, B_NAME);
+  assert.ok(names.has(B_NAME));
+  // A, whose identity is not known yet: sweep, boot sweep with retry, start and removeLink — all deferred, nothing reaches docker
+  assert.deepStrictEqual(await a.sweepAll(), { removed: 0, failed: 1, deferred: true });
+  assert.deepStrictEqual(await a.ensureSweptWithRetry(), { removed: 0, failed: 1, deferred: true });
+  await assert.rejects(a.startTask(ID, TAG), /not available yet/);
+  await assert.rejects(a.removeLink(ID), (e) => e.deferred === true);
+  await timersA[0].fn(); await timersA[1].fn();   // the boot sweep retries fire, are still deferred and schedule the next one
+  assert.strictEqual(a.installTag(), null);
+  assert.deepStrictEqual(calls.filter(x => x[0] === 'ps'), [], 'A never lists containers while its identity is unknown');
+  assert.deepStrictEqual(calls.filter(x => x[0] === 'rm'), [], 'A never removes while its identity is unknown');
+  assert.ok(names.has(B_NAME));
+  // A's identity becomes known — with a tag different from B's: a new A instance over an established home
+  const aKnown = fs.mkdtempSync(path.join(os.tmpdir(), 'linkbox-ak-'));
+  const a2 = createLinkBox({ run, image: 'img:test', hubHome: aKnown, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  const aTag = a2.installTag();
+  assert.match(aTag, /^[0-9a-f]{8}$/);
+  assert.notStrictEqual(aTag, INST);
+  assert.deepStrictEqual(await a2.sweepAll(), { removed: 0, failed: 0 });   // its own tag: the label filters match nothing, B's container is not listed
+  const r2 = await a2.ensureSweptWithRetry();                              // the latched boot listing is empty now
+  assert.strictEqual(r2.failed, 0); assert.strictEqual(r2.removed, 0);
+  await a2.removeLink(B_ID);                                               // the rest of A's removal machinery
+  fs.mkdirSync(path.join(aKnown, 'data', 'net'), { recursive: true });
+  fs.writeFileSync(path.join(aKnown, 'data', 'net', 'link-box-pending.json'), JSON.stringify({ names: [B_NAME] }));
+  const a3 = createLinkBox({ run, image: 'img:test', hubHome: aKnown, setTimer: (fn, ms) => { timersA.push({ fn, ms }); return { unref() {} }; } });
+  assert.deepStrictEqual(a3.pendingNames(), [], 'B\'s name is not A\'s: it never enters A\'s pending list');
+  assert.deepStrictEqual(calls.filter(x => x[0] === 'rm' && x[2] === B_NAME), [], 'A never issued docker rm for B\'s container');
+  assert.ok([...containers.values()].some((c) => c.name === B_NAME), 'B\'s container still exists in the fake docker');
+  // sanity: B ends its own task and its removal does happen
+  await b.endTask(B_NAME);
+  assert.strictEqual(calls.filter(x => x[0] === 'rm' && x[2] === B_NAME).length, 1);
+  assert.ok(![...containers.values()].some((c) => c.name === B_NAME), 'B ended its own task: the container is gone');
+});
