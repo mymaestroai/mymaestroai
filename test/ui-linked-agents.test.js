@@ -110,8 +110,8 @@ test('desktop: a linked agent is read-only in the chat (canChangeAgent false; th
 
 test('phone: the Linked group, the "on <peer>" marker, modelText and the header name', () => {
   assert.match(mobile, /\{ key: 'linked', title: 'Linked' \}/);
-  const ctx = vm.createContext({ AgentDot, shortModel: (m) => String(m || '').split('/').pop(), a: LINKED });
-  vm.runInContext(fnText(mobile, 'function modelText(a)') + '\n' + fnText(mobile, 'function chatNameText(a, name)'), ctx);
+  const ctx = vm.createContext({ AgentDot, _modelNames: {}, shortModel: (m) => String(m || '').split('/').pop(), a: LINKED });
+  vm.runInContext(fnText(mobile, 'function modelWords(a)') + '\n' + fnText(mobile, 'function modelText(a)') + '\n' + fnText(mobile, 'function chatNameText(a, name)'), ctx);
   assert.strictEqual(vm.runInContext('modelText(a)', ctx), 'on Peer A');
   assert.strictEqual(vm.runInContext('chatNameText(a, "x")', ctx), 'Ledger, on Peer A');
   assert.strictEqual(vm.runInContext('modelText({ model: "claude-sdk/sonnet" })', ctx), 'sonnet');

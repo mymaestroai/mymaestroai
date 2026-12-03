@@ -1285,7 +1285,9 @@ function refusalsPaint() {
     }
   } catch { /* cosmetic */ }
 }
-function modelText(a) { return AgentDot.isLinked(a) ? AgentDot.onPeer(a) : a && a.autoModel ? 'Auto' : shortModel(a?.model); }
+// A model shared by a linked computer: the server's words ('Sonnet 5.5 on Peer's Maestro', as the picker shows), else the plain tail.
+function modelWords(a) { const m = String((a && a.model) || ''); const n = /^linked\//.test(m) ? (a.modelName || _modelNames[m]) : ''; return n ? String(n) : shortModel(m); }
+function modelText(a) { return AgentDot.isLinked(a) ? AgentDot.onPeer(a) : a && a.autoModel ? 'Auto' : modelWords(a); }
 // The chat header's name line: a linked agent reads '<display>, on <peer>'.
 function chatNameText(a, name) { return AgentDot.isLinked(a) ? `${a.display || name}, ${AgentDot.onPeer(a)}` : (a?.display || name); }
 async function fillModelPick() {
@@ -3229,7 +3231,7 @@ function agentRowHtml(a, opts) {
           ? `<div class="agent-bg-line" role="button" title="${esc(bgLabel)}">${esc(AgentDot.bgLine(bgN))}</div>`
           : AgentDot.isLinked(a)
             ? `<div class="agent-model" title="${esc(AgentDot.linkedTip(a.blurb, a))}">${esc(AgentDot.onPeerLevel(a))}${a.blurb ? ' · ' + esc(a.blurb) : ''}</div>`   // the 'on <peer>' marker stands where the model would be
-            : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}</div>`) + jobHtml;
+            : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || modelWords(a))}</div>`) + jobHtml;
   // an agent whose model on another computer cannot be reached: the OFFLINE badge follows the name, whatever the second line says (Teams, Solo and Build team rows too)
   const offlineBadge = a.modelStatus === 'offline' ? ' <span class="model-offline" style="color:var(--warning);font-size:10px;font-weight:600">OFFLINE</span>' : '';
   // a member that is replying says what it does after its name, on the same line
