@@ -358,3 +358,13 @@ test('one Docker environment: every runner call and the exec env carry the same 
   assert.deepStrictEqual(lease.env, want);
   assert.deepStrictEqual(box.dockerEnv(), want);
 });
+
+test('the daemon is pinned: with neither DOCKER_HOST nor DOCKER_CONTEXT set (a context saved by `docker context use` would otherwise win), every call and the exec get the local socket', async () => {
+  const env = { PATH: '/bin', HOME: '/h' };
+  const { box, optsSeen } = setup({ env, proxyMissing: true });
+  const lease = await box.acquire();
+  await lease.release();
+  assert.ok(optsSeen.length > 0);
+  for (const o of optsSeen) assert.strictEqual(o.env.DOCKER_HOST, 'unix:///var/run/docker.sock');
+  assert.strictEqual(lease.env.DOCKER_HOST, 'unix:///var/run/docker.sock');
+});
