@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Restart and Update right under the gear.** The first thing Settings shows is now Restart your Maestro and Check for updates, which reads Update available with the version when one is waiting, on desktop, phone and Simple. When a wallet is set up, the restart question and the update screen say that restarting locks it.
 - **Share a model from the Links screen.** Each active link in Settings, Links now lists the models you share with it, with a Stop sharing button, and a "Share a model" form that lists this computer's local models with their limits filled in. Sharing shows the same change card as when you ask Maestro, and asks for your password and two-factor code.
 - **Maestro can share a model when you ask.** Claude-based agents could not see the models part of the share tool, so asking Maestro to share a model answered "Nothing to change." It now works, and a request that names no change says so in plain words.
 - **A shared agent's dot in the agent list matches its chat.** An agent shared by a linked Maestro now shows a green dot and "Idle" in the list when it is ready, the same as at the top of its chat, and a grey dot with the offline words when the other Maestro is not connected, on the computer and on the phone.

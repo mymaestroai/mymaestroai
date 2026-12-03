@@ -60,7 +60,7 @@ test('the top-bar ⋯ menu is gone: no button, no menu, no CSS, no handler; the 
 });
 
 test('restart and the update dialog work with Settings closed (their button is only in Settings now)', () => {
-  assert.match(fnSrc(app, 'async function restartHub() {'), /getElementById\('restart-hub-btn'\) \|\| document\.createElement\('button'\)/);
+  assert.match(fnSrc(app, 'async function restartHub(btnArg) {'), /getElementById\('restart-hub-btn'\) \|\| document\.createElement\('button'\)/);
   assert.strictEqual((app.match(/getElementById\('restart-hub-btn'\) \|\| document\.createElement\('button'\)/g) || []).length, 3);
   assert.doesNotMatch(app, /Restart it from the ⋯ menu/);
 });

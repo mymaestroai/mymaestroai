@@ -17040,6 +17040,10 @@ async function openUpdateSheet() {
   for (const r of d.querySelectorAll('input[name="upd-channel"]')) r.addEventListener('change', refresh);
   $('upd-close').addEventListener('click', () => d.close());
   go.addEventListener('click', () => runUpdateFromPhone(chosen()));
+  // A wallet set up: say beforehand that the restart locks it (the same sentence as the Restart question)
+  walletIsSetUp().then((has) => {
+    if (has && d.open && $('upd-go') && !$('upd-wallet-hint')) $('upd-go').parentNode.insertAdjacentHTML('beforebegin', `<p class="upd-hint" id="upd-wallet-hint"><small>${esc(WALLET_RESTART_LINE)}</small></p>`);
+  }).catch(() => {});
 }
 
 async function runUpdateFromPhone(channel, force = false, asideOnly = false) {
@@ -17410,6 +17414,22 @@ async function walletLockedNotice(box) {
   } catch (e) { box.checked = !on; walletShowMsg(pkErrorText(e), false); }
 }
 
+// Is a wallet set up? The last wallet status when the Wallet sheet read one, else one quick read (2 s at most); unknown counts as no.
+const WALLET_RESTART_LINE = 'Restarting locks the wallet; unlock it again afterwards.';
+async function walletIsSetUp() {
+  try {
+    let s = walletStatus;
+    if (!s) { const r = await api('/api/wallet/status', { signal: AbortSignal.timeout(2000) }); if (!r.ok) return false; s = await r.json(); }
+    return !!(s && s.keystore && s.keystore.exists);
+  } catch { return false; }
+}
+// Adds the wallet sentence to the open Restart question (and to the Update sheet's button, see openUpdateSheet) when a wallet is set up.
+function restartWalletLine() {
+  walletIsSetUp().then((has) => {
+    const el = $('restart-text');
+    if (has && el && $('restart-confirm').open && !el.textContent.includes(WALLET_RESTART_LINE)) el.textContent += ' ' + WALLET_RESTART_LINE;
+  }).catch(() => {});
+}
 // ── Restart the hub (same POST /api/restart the desktop button uses; the
 // service manager brings the hub back, so the page only has to wait) ─────────
 function confirmRestart() {
@@ -17419,6 +17439,7 @@ function confirmRestart() {
   if (busy.length) text = `${busy.length} agent${busy.length > 1 ? 's are' : ' is'} still working (${busy.map(displayName).join(', ')}). Restarting now cuts ${busy.length > 1 ? 'those turns' : 'that turn'} short. ` + text;
   $('restart-text').textContent = text;
   $('restart-confirm').showModal();
+  restartWalletLine();   // a wallet set up: the question says the restart locks it
 }
 
 async function restartHub() {
@@ -21837,12 +21858,26 @@ async function simpleThemeTap() {
   simpleToggleSync();
   toast('Could not save that');
 }
+// The "Check for updates" row at the top of Simple's Settings: the wording the desktop uses, from this page's own update state (ucState; one read when it has none yet).
+function simpleUpdateLabelPaint(btn) {
+  const paint = () => {
+    const s = isAdmin() ? ucState : null;
+    const ready = !!(s && s.enabled && s.available);
+    const t = btn.querySelector('b') || btn;
+    t.textContent = ready ? 'Update available: ' + (s.latestVersion || 'new version') : 'Check for updates';
+    btn.classList.toggle('st-top-ready', ready);
+  };
+  paint();
+  if (!ucState && typeof refreshUpdateCheck === 'function') refreshUpdateCheck().then(() => { if (btn.isConnected) paint(); }).catch(() => {});
+}
 function simpleSettingsOpen() {
   if (!simpleOn()) return;
   const d = simpleDialog('simple-settings-sheet');
   const name = (hubMe && hubMe.user && (hubMe.user.name || hubMe.user.login)) || '';
   d.setAttribute('aria-label', 'Settings');
   d.innerHTML = '<h3>Settings</h3>' +
+    (hubMe && hubMe.isAdmin === true ? '<button type="button" class="ss-row ss-top" id="ss-top-restart"><b>Restart your Maestro</b></button>' +
+      '<button type="button" class="ss-row ss-top" id="ss-top-update"><b>Check for updates</b></button>' : '') +
     (hubMe && hubMe.isAdmin === true ? '<h4 class="ss-gh" id="ss-g-review">For your review</h4>' +
       '<div class="ss-sec ss-rhint" id="ss-review-line" role="status">Checking…</div>' +
       '<button type="button" class="ss-row" id="ss-review"><b>Review</b></button>' : '') +
@@ -21909,6 +21944,9 @@ function simpleSettingsOpen() {
     paintReviewLine();
     if (!reviewLastResult) reviewRefresh().then(() => { if (d.isConnected) paintReviewLine(); }).catch(() => {});
   }
+  $('ss-top-restart')?.addEventListener('click', () => { d.close(); confirmRestart(); });   // the phone's own Restart question, then restartHub
+  $('ss-top-update')?.addEventListener('click', () => { d.close(); openUpdateSheet(); });   // the phone's own Update sheet
+  if ($('ss-top-update')) simpleUpdateLabelPaint($('ss-top-update'));   // 'Update available: <version>' while one waits
   $('ss-review')?.addEventListener('click', () => { d.close(); settingsSheetOpen('', 'review'); });   // Settings, at For your review
   $('ss-money')?.addEventListener('click', () => { d.close(); settingsSheetOpen('', 'money'); });   // Settings, at Models and money
   $('ss-all')?.addEventListener('click', () => { d.close(); settingsSheetOpen(); });

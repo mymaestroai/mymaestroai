@@ -781,6 +781,8 @@
       overlay.innerHTML =
         '<div class="simple-modal" role="dialog" aria-label="Settings">' +
           '<div class="sm-h"><h2>Settings</h2><button type="button" class="sm-x" aria-label="Close">✕</button></div>' +
+          (me.isAdmin === true ? '<div class="sm-set sm-top"><button type="button" class="sm-plain" id="sm-top-restart" data-act="restart"><div><b>Restart your Maestro</b></div><span aria-hidden="true">›</span></button></div>' +
+            '<div class="sm-set sm-top"><button type="button" class="sm-plain" id="sm-top-update" data-act="update"><div><b>Check for updates</b></div><span aria-hidden="true">›</span></button></div>' : '') +
           (me.isAdmin === true ? '<h3 class="sm-gh" id="sm-g-review">For your review</h3>' +
             '<div class="sm-set sm-review"><span class="sm-lab" id="sm-review-line" role="status">Checking…</span><button type="button" class="sm-plain" data-act="review"><div><b>Review</b></div><span aria-hidden="true">›</span></button></div>' : '') +
           '<div class="sm-set"><button type="button" class="sm-plain" data-act="tasks"><div><b>Tasks</b><span>What your Maestro is working on, and for whom</span></div><span aria-hidden="true">›</span></button></div>' +
@@ -823,6 +825,7 @@
         line.textContent = simpleReviewText(r);
         line.classList.toggle('sm-warn', !!(r && r.count > 0));   // red only: worth-doing items and suggestions do not colour it
       };
+      if (me.isAdmin === true && typeof stTopUpdatePaint === 'function') stTopUpdatePaint(overlay.querySelector('#sm-top-update'));   // 'Update available: <version>' while one waits
       if (me.isAdmin === true) {
         paintReview();
         if (typeof reviewLast === 'undefined' || !reviewLast) { try { reviewRefresh().then(() => { if (overlay.isConnected) paintReview(); }).catch(() => {}); } catch { /* the line stays */ } }
@@ -841,6 +844,8 @@
         }
         const a = e.target.closest('[data-act]');
         if (!a) return;
+        if (a.dataset.act === 'restart' && me.isAdmin === true) { restartHub(a); return; }   // the same restart as Upkeep: its own question, then the wait
+        if (a.dataset.act === 'update' && me.isAdmin === true) { simpleCloseSettings(); openGitSync(); return; }   // the same update dialog as Upkeep
         if (a.dataset.act === 'tasks') { simpleCloseSettings(); openTasksPanel(); }   // the same side panel as the Tasks button
         else if (a.dataset.act === 'review') { simpleCloseSettings(); openSettingsGroup('review'); }   // Settings at For your review
         else if (a.dataset.act === 'money') { simpleCloseSettings(); openSettingsGroup('money'); }   // Settings at Models and money
@@ -1882,9 +1887,21 @@
       return { r, d };
     }
     // ── Restart Hub Button ──
-    async function restartHub() {
+    // Is a wallet set up? One quick read of GET /api/wallet/status (2 s at most); unknown counts as no.
+    const WALLET_RESTART_LINE = 'Restarting locks the wallet; unlock it again afterwards.';
+    async function walletIsSetUp() {
+      try {
+        const r = await fetch('/api/wallet/status', { credentials: 'include', signal: AbortSignal.timeout(2000) });
+        if (!r.ok) return false;
+        const s = await r.json();
+        return !!(s && s.keystore && s.keystore.exists);
+      } catch { return false; }
+    }
+    async function restartHub(btnArg) {
+      const walletNote = (await walletIsSetUp()) ? '\n• ' + WALLET_RESTART_LINE : '';
+      const confirm = (m) => globalThis.confirm(m + walletNote);   // the one question below, with the wallet line when a wallet is set up
       if (!confirm('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output\n• Work your agents are doing right now is interrupted')) return;
-      const btn = document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep
+      const btn = (btnArg && btnArg.nodeType === 1 ? btnArg : null) || document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep (or is the one pressed at the top of Settings)
       btn.classList.add('restarting');
       btn.title = 'Restarting...';
       // The boot id proves a restart: the old server answering /api/health again is a FAILED restart, not success.
@@ -3563,6 +3580,11 @@
       }
       html += `</div>`;
       gsModal(html);
+      // A wallet set up: say beforehand that the restart locks it (the same sentence as the Restart question)
+      if (typeof walletIsSetUp === 'function') walletIsSetUp().then((has) => {
+        const go = document.getElementById('gs-go');
+        if (has && go && go.parentNode && !document.getElementById('gs-wallet-hint')) go.parentNode.insertAdjacentHTML('beforebegin', `<p class="gs-sub" id="gs-wallet-hint">${esc(WALLET_RESTART_LINE)}</p>`);
+      }).catch(() => {});
     }
 
     let gsStatus = null;   // the last /api/git-sync/status, for the channel radios
@@ -4696,6 +4718,9 @@
 
       let html = `<h3>⚙️ Settings</h3><p class="st-sub">Open a group, or search for a setting. Provider keys and agent defaults are kept with Save at the bottom; every other box saves on its own.</p>`;
 
+      // Restart and Update, first under the gear (admins; the same restart and update flows as Upkeep). Not a .st-section: the groups leave it at the top.
+      html += `<div class="st-top-actions" id="st-top-actions"><button type="button" class="st-test-btn st-top-btn" id="st-top-restart" title="Restart My Maestro AI" onclick="restartHub(this)">Restart your Maestro</button><button type="button" class="st-test-btn st-top-btn" id="st-top-update" onclick="openGitSync()">Check for updates</button></div>`;
+
       // Appearance: the look of this device (lib/ui-looks); admins also choose the look new members start with.
       html += `<div class="st-section" id="st-looks-section"><h4>Appearance</h4><div id="st-looks-body"></div>${isHubAdmin() ? sidebarTabsToggleHtml(data) : ''}</div>`;
       setTimeout(() => lookSectionPaint(data), 0);
@@ -5212,6 +5237,7 @@
       stTuningMount(); stNotifyAgentFill();   // the moved tuning controls and the per-agent notification choices
       groupSettings(data);
       stHelpMount();   // the ⓘ help beside each setting, and the words the search also matches (lib/ui-settings-help.js); after the rows are drawn, never inside their markup
+      stTopUpdatePaint(document.getElementById('st-top-update'));   // 'Update available: <version>' while one waits
       paintDesktopPush();
       paintPacingSettings();
       stStopPanelStart();   // Stop all agents: what was stopped, what is finishing, what waits (admins; refreshes while open)
@@ -5883,6 +5909,25 @@
     // a card at the bottom right (Update now / Later) and a chip in the sidebar; the chip stays after Later and brings
     // the card back. "Update now" is the Update dialog's own update and restart, for the current channel. ──
     let ucLast = null;
+    // The "Check for updates" button at the top of Settings (and in Simple): 'Update available: <version>' while an update waits.
+    // With no answer yet (the phone's settings frame never ran paintUpdateCard) it reads /api/update-check once; a failure keeps the plain words.
+    function stTopUpdateLabel(s) {
+      return s && s.enabled && s.available ? 'Update available: ' + (s.latestVersion || 'new version') : 'Check for updates';
+    }
+    async function stTopUpdatePaint(btn) {
+      const paint = () => {
+        const b = btn && btn.isConnected !== false ? btn : null;
+        if (!b) return;
+        const ready = !!(ucLast && ucLast.enabled && ucLast.available);
+        const t = (b.querySelector && b.querySelector('b')) || b;
+        t.textContent = stTopUpdateLabel(ucLast);
+        b.classList.toggle('st-top-ready', ready);
+      };
+      if (!ucLast) {
+        try { const r = await fetch('/api/update-check', { credentials: 'same-origin' }); if (r.ok) ucLast = await r.json(); } catch { /* keep Check for updates */ }
+      }
+      paint();
+    }
     async function paintUpdateCard() {
       const me = window.hubMe;
       const chip = document.getElementById('update-chip');

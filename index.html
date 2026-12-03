@@ -2952,6 +2952,11 @@
       border-radius: 4px; color: var(--text); cursor: pointer;
     }
     .st-test-btn:hover { border-color: var(--accent); }
+    /* Restart and Update, first under the gear (app.js openSettings: #st-top-actions): two buttons side by side, wrapping on a narrow screen */
+    .st-top-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 14px; }
+    .st-top-actions .st-top-btn { flex: 1 1 160px; min-height: 36px; padding: 0 14px; font-size: 0.85rem; }
+    .st-top-actions .st-top-btn.st-top-ready { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .st-modal:has(#st-groups[data-page="group"]) > .st-top-actions { display: none; }   /* a group page on the phone is only its header, as for the sentence above */
     /* the plan-used-up card and the Claude account line (lib/ui-plan-fix.js, lib/ui-claude-account.js): the product's buttons, 36 px */
     button.pf-btn, button.ca-btn { min-height: 36px; padding: 0 14px; font-size: 13px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; color: var(--text); cursor: pointer; }
     button.pf-btn:hover, button.ca-btn:hover { border-color: var(--accent); }
