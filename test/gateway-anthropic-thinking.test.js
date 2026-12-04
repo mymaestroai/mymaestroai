@@ -86,7 +86,8 @@ test('the turn loop: provider errors in the stream, a stall message, room to thi
   const sdk = read('lib/sdk-chat.js');
   assert.match(sdk, /if \(chunk\.error\) \{ streamError = chunk\.error; break; \}/);
   // the call's usage is booked first, then the provider's error is reported in its own words
-  assert.match(sdk, /turnUsage\.costSeen = true; \}\s*\}\s*if \(streamError\) \{\s*const pe = streamError;\s*const status = \{ overloaded_error: 529,[^\n]*\}\[pe\.type\] \|\| Number\(pe\.code\) \|\| 500;\s*const streamErr = new Error\(`Provider \$\{status\}: \$\{JSON\.stringify\(\{ error: pe \}\)\}`\);/);
+  // (a size error in the stream is handled just before this, by the turn budget: lib/turn-budget isContextOverflow)
+  assert.match(sdk, /turnUsage\.costSeen = true; \}\s*\}[\s\S]{0,3000}?if \(streamError\) \{\s*const pe = streamError;\s*const status = \{ overloaded_error: 529,[^\n]*\}\[pe\.type\] \|\| Number\(pe\.code\) \|\| 500;\s*const streamErr = new Error\(`Provider \$\{status\}: \$\{JSON\.stringify\(\{ error: pe \}\)\}`\);/);
   assert.match(sdk, /if \(streamState\.stalled\) throw new Error\(`No data from \$\{prov\} for \$\{Math\.round\(\(streamState\.stallMs \|\| 120000\) \/ 1000\)\} s, not even a keep-alive/);
   assert.match(sdk, /const hubMaxLowered = Number\(global\.__maxCompletionTokens\) > 0 && Number\(global\.__maxCompletionTokens\) < 32000;/);
   assert.match(sdk, /if \(\/\^anthropic\\\/claude-\(\?:fable\|opus\|sonnet\|haiku\)-5\/i\.test\(model\) && !\['low', 'medium'\]\.includes\(turnEffort\) && !\(agentConfig && agentConfig\.maxOutputTokens\) && !hubMaxLowered\) maxTokens = Math\.max\(maxTokens, 64000\);/);

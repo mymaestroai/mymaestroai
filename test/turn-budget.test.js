@@ -416,3 +416,32 @@ describe('isContextOverflow', () => {
     assert.strictEqual(tb.isContextOverflow('rate limit exceeded'), false);
   });
 });
+
+describe('fifth signature: llama.cpp size error, timings calibration, local headroom', () => {
+  test('isContextOverflow: llama.cpp "Context size has been exceeded." on any 4xx/5xx', () => {
+    assert.strictEqual(tb.isContextOverflow('Provider 500: {"error":{"code":500,"message":"Context size has been exceeded.","type":"server_error"}}'), true);
+    assert.strictEqual(tb.isContextOverflow(Object.assign(new Error('Provider 400: CONTEXT SIZE HAS BEEN EXCEEDED'), { status: 400 })), true);
+    assert.strictEqual(tb.isContextOverflow('{"error":{"type":"exceed_context_size_error"}}'), true);
+    assert.strictEqual(tb.isContextOverflow('the context size would exceed the slot'), true);
+    assert.strictEqual(tb.isContextOverflow('Provider 500: {"error":{"message":"Internal error"}}'), false);
+  });
+  test('calibrate: uses timings.prompt_n + cache_n when usage is missing; usage wins when present', () => {
+    assert.strictEqual(tb.calibrate(4, { timings: { prompt_n: 500, cache_n: 500 }, promptChars: 3000 }), 3.5);   // (4 + 3) / 2
+    assert.strictEqual(tb.calibrate(4, { timings: { prompt_n: 1000 }, promptChars: 3000 }), 3.5);
+    assert.strictEqual(tb.calibrate(4, { promptTokensReported: 750, timings: { prompt_n: 1, cache_n: 1 }, promptChars: 3000 }), 4);   // usage 4.0 chars/token
+    assert.strictEqual(tb.calibrate(4, { timings: { prompt_n: 'x' }, promptChars: 3000 }), 4);
+    assert.strictEqual(tb.calibrate(4, { promptChars: 3000 }), 4);
+  });
+  test('localMargin: max(5% of the window, 1024 tokens) replaces a smaller margin, never stacks, keeps a larger one', () => {
+    assert.strictEqual(tb.localMargin(8000, 0.06), 0.128);          // 1024 / 8000 beats 6%
+    assert.strictEqual(tb.localMargin(160000, 0.06), 0.06);         // 5% is smaller than the margin already there
+    assert.strictEqual(tb.localMargin(160000, 0.02), 0.05);         // 5% of the window replaces a smaller margin
+    assert.strictEqual(tb.localMargin(8000, 0.2), 0.2);             // a widened margin (after a refusal) stays
+    const base = { messages: [{ role: 'user', content: 'x'.repeat(4 * 3000) }], turnStart: 0, systemTokens: 0, window: 8000, reserve: 4000, minReserve: 256, charsPerToken: 4 };
+    // prompt 3004 + 4000 = 7004: fits at margin 0.06 (7520), not with the 1024-token headroom (6976)
+    assert.strictEqual(tb.fitTurn({ ...base, margin: 0.06 }).estimate <= 7520, true);
+    assert.strictEqual(tb.fitTurn({ ...base, margin: tb.localMargin(8000, 0.06) }).reserveLowered, undefined);
+    assert.strictEqual(tb.fitTurn({ ...base, margin: tb.localMargin(8000, 0.06) }).reserve < 4000, true);
+    assert.strictEqual(tb.fitTurn({ ...base, margin: 0.06 }).reserve, 4000);
+  });
+});

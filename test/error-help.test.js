@@ -152,3 +152,13 @@ test('a model shared by a linked computer is named like the details line: "Sonne
     assert.strictEqual(help.explain(E('Provider 500: x'), { model: 'claude-sdk/claude-sonnet-5-5' }).title, "claude-sonnet-5-5 couldn't reply.");
   } finally { if (saved) require.cache[lm] = saved; else delete require.cache[lm]; }
 });
+
+test('a local model\'s busy text never points at another provider: pick another local model; hosted keeps its words', () => {
+  const body = 'Provider 500: {"error":{"code":500,"message":"Internal error","type":"server_error"}}';
+  const local = help.explain(new Error(body), { model: 'local/qwen3.8-27b' });
+  assert.strictEqual(local.kind, 'overloaded');
+  assert.match(local.fix, /^Send again in a minute, or pick another local model\./);
+  assert.ok(!/another model for now|another provider/.test(local.fix));
+  const hosted = help.explain(new Error(body), { model: 'openai/gpt-x' });
+  assert.match(hosted.fix, /^Send again in a minute, or switch to another model for now\./);
+});
