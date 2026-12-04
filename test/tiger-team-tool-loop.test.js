@@ -36,6 +36,7 @@ function harness(respond, toolHandlers = {}) {
     carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // ...so nothing to settle
     providerPacing: require('../lib/provider-pacing'),   // the gateway catch emits a typed turn_error for the pacing layer
     errorHelp: require('../lib/error-help'),   // ...and the error in plain words for the reply text
+    turnRecover: require('../lib/turn-recover'), require: (p) => { if (p === './settings') return { getSetting: (k, d) => d }; throw new Error('no require in the harness: ' + p); },   // in-turn recovery, autoRecover on by default
     modelHealth: { record() {} },   // model health marks are a no-op in this sandbox
     tierLib: require('../lib/tier'),   // speed/price tier: pure
     callUsageFallback: require('../lib/call-usage').callUsageFallback,   // usage of a call the provider reported none for: pure

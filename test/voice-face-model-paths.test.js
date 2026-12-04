@@ -110,6 +110,7 @@ function baseExplicit(run, extra) {
     activeResponses: new Map(), turnRegistry: new Map(),
     ledger: { record() {} }, modelHealth: { record() {} },
     callUsageFallback: require('../lib/call-usage').callUsageFallback,
+    turnRecover: require('../lib/turn-recover'),   // the turn's in-turn recovery (the autoRecover setting read falls back to on)
   }, extra);
 }
 function loadInto(ctx, ...sources) {

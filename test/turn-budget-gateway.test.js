@@ -16,7 +16,6 @@ swap('buildAllTools: async () => ({ openaiTools: [], handlers: new Map() })', 'b
 swap('optsSeen.push({ model: opts.model,', 'optsSeen.push({ maxTokens: opts.max_tokens, model: opts.model,');
 swap("{ ephemeral: true })", "{ ephemeral: true })");
 swap('const run = () =>', 'ctx.raceStop = p => p;\n  const run = () =>');
-swap('return { run, requests', 'return { run, ctx, requests');
 const makeHarness = new Function('require', 'source', 'vm', 'lengthStop', 'describeLengthStop', 'fs', 'path', hsrc + '\nreturn harness;')(
   p => require(p.startsWith('.') ? path.join(__dirname, p) : p), fs.readFileSync(path.join(__dirname, '../lib/sdk-chat.js'), 'utf8'), require('node:vm'), require('../lib/length-stop'), require('../lib/length-stop').describeLengthStop, fs, path);
 
@@ -40,6 +39,7 @@ test('a request that cannot fit because of this turn\'s own earlier steps: reply
   const hugeCall = { events: [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'big', arguments: JSON.stringify({ q: 'a'.repeat(30000) }) } }] }, finish_reason: 'tool_calls' }] }] };
   const h = makeHarness('local/qwen3.8-27b', n => (n === 1 ? hugeCall : said('never')), 'coord', { window: 8000, tool: async () => 'ok' });
   h.ctx.compaction.request = (...a) => compactions.push(a);
+  h.ctx.autoRecoverSetting = false;   // pins today's overflow sentence (auto-recovery is off)
   const out = await h.run();
   assert.equal(h.requests.length, 1, 'only the first call went out; the second was not sent');
   assert.ok(out.includes(OVER), out);

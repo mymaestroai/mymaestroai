@@ -95,7 +95,7 @@ test('the turn loop: provider errors in the stream, a stall message, room to thi
   assert.match(sdk, /effectiveOutputTokens\(\{ model, maxTokens,/);
   const i = sdk.indexOf("if (lastFinishReason === 'length') {");
   const block = sdk.slice(i, i + 3200);
-  assert.match(block, /if \(!assistantText && allCalls\.length === 0\) \{[\s\S]*throw new Error\(lengthStop\.describeLengthStop\(/);
+  assert.match(block, /if \(!assistantText && allCalls\.length === 0\) \{[\s\S]*lengthStop\.describeLengthStop\([\s\S]*throw new Error\(lengthText\)/);
   assert.ok(block.indexOf('lengthStop.describeLengthStop') < block.indexOf('lengthContinuations++') || block.indexOf('lengthContinuations++') < 0, 'checked before any continuation');
 });
 

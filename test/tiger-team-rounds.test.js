@@ -59,6 +59,7 @@ function harness(respond, toolHandlers = {}, team = {}) {
     accumulateToolCallDelta: require('../lib/tool-call-deltas').accumulateToolCallDelta,
     ttStore: { append(id, st, ev) { (st.events ||= []).push(ev); }, artifact() { return { hash: 'test-artifact' }; } },
     sendSSEDone() {}, safeEnd: res => res.end(),
+    turnRecover: require('../lib/turn-recover'), require: (p) => { if (p === './settings') return { getSetting: (k, d) => d }; throw new Error('no require in the harness: ' + p); },   // in-turn recovery, autoRecover on by default
     pendingToolConfirms: new Map(),
     // a saved reply's paragraph break after a tool call and its activity (lib/sdk-chat), as the module defines them
     paragraphAfterTool: (t) => (t && !/\n\s*$/.test(t) ? '\n\n' : ''), activityMeta: (agent, text, extra) => extra,

@@ -285,6 +285,7 @@ const CASES = [
   ['imageLocalCommand', { imageLocalCommand: '/opt/pics/edit' }, { imageLocalCommand: 'edit' }, /imageLocalCommand must be the full path of a program/],
   ['imageLocalTimeoutSec', { imageLocalTimeoutSec: 300 }, { imageLocalTimeoutSec: 10 }, /imageLocalTimeoutSec must be a whole number from 30 to 3600/],
   ['imageLocalMembers', { imageLocalMembers: true }, { imageLocalMembers: 'yes' }, /imageLocalMembers must be true or false/],
+  ['autoRecover', { autoRecover: true }, { autoRecover: 'yes' }, /autoRecover must be true or false/],
   ['promptCache', { promptCache: { enabled: true, ttl: '5m' } }, { promptCache: { ttl: '2h' } }, /promptCache\.ttl must be "5m" or "1h"/],
   ['jobMemoryLimitGb', { jobMemoryLimitGb: 0 }, { jobMemoryLimitGb: -2 }, /jobMemoryLimitGb must be a number from 0 to 4096/],
   ['ledger.monthlyUsd', { ledger: { monthlyUsd: 50, monthlyResetDay: 1 } }, { ledger: { monthlyUsd: 'abc' } }, /The monthly cap must be a dollar amount/],
@@ -362,7 +363,7 @@ test('R3: imageModels: a tier sent as null is removed; a service as null, {} or 
 test('R4: every cleaner takes null as "remove the key"; updateSettings deletes the stored key (no null is kept)', () => {
   const nulls = {};
   for (const k of [...Object.keys({ approvalTimeoutMinutes: 1, connectorsUnlockMinutes: 1, filesMaxUploadMb: 1, filesZipMaxMb: 1, filesZipMaxFiles: 1, recordsMaxBytes: 1, sandboxHomeMoveMinutes: 1, compactionAt: 1, jobMemoryLimitGb: 1 }),
-    'compactionMode', 'imageProvider', 'confirmTools', 'hubBrief', 'sandboxMemory', 'sandboxCpus', 'memberDefaultModel', 'memberModels', 'imageModels', 'promptCache', 'updateCheck', 'planFallback']) nulls[k] = null;
+    'compactionMode', 'imageProvider', 'confirmTools', 'hubBrief', 'autoRecover', 'sandboxMemory', 'sandboxCpus', 'memberDefaultModel', 'memberModels', 'imageModels', 'promptCache', 'updateCheck', 'planFallback']) nulls[k] = null;
   const r = clean({ ...nulls });
   assert.deepEqual(r.errors, [], r.errors[0]);
   for (const k of Object.keys(nulls)) assert.equal(r.patch[k], null, k);

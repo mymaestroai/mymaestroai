@@ -72,7 +72,9 @@ function harness(model, respond, agentName = 'coord') {
     retryUnloggedInterjections() {}, activityForFlush: () => undefined,
     sdkInterject: { takeUndelivered: () => [], formatCarried: () => '', carriedImages: () => [], stashUndelivered() {} },
     carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),
-    providerPacing: require('../lib/provider-pacing'), lengthStop, sendReasoning() {},
+    providerPacing: require('../lib/provider-pacing'), lengthStop, sendReasoning() {}, turnRecover: require('../lib/turn-recover'),
+    autoRecoverSetting: true,   // the autoRecover setting the stub below answers with; a test sets ctx.autoRecoverSetting = false BEFORE run() to pin today's behaviour
+    require: (p) => { if (p === './settings') return { getSetting: (k, d) => (k === 'autoRecover' ? ctx.autoRecoverSetting : d) }; throw new Error('no require in the harness: ' + p); },
     errorHelp: { explain: e => ({ message: e.message }), oneLine: i => i.message, format: i => `ERR: ${i.message}`, formatMember: i => `ERR: ${i.message}` },   // the turn's own catch turns a thrown error into the reply text; keep its words
     ttOffered: () => true, stableTrim: (t) => t,
     modelHealth: { record() {} }, tierLib: require('../lib/tier'),
@@ -102,7 +104,7 @@ function harness(model, respond, agentName = 'coord') {
   vm.runInContext(source.slice(hStart, hEnd), ctx);
   vm.runInContext(source.slice(start, end), ctx);
   const run = () => ctx.streamViaGateway(agentName, 'Test prompt', [], { writeHead() {}, end() {}, writableEnded: false, destroyed: false }, { ephemeral: true });
-  return { run, requests, efforts, events, warns, optsSeen };
+  return { run, ctx, requests, efforts, events, warns, optsSeen };
 }
 const thought = () => ({ events: [{ choices: [{ delta: { reasoning_content: 'hmm' }, finish_reason: 'length' }], usage: { prompt_tokens: 41200, completion_tokens: 31840 } }] });
 const said = content => ({ events: [{ choices: [{ delta: { content }, finish_reason: 'stop' }] }] });
@@ -133,6 +135,7 @@ test('a temporary worker that needed two rescues starts with the two-rescue line
 
 test('local model: every call ends on the limit -> the turn fails with the message naming both tries', async () => {
   const h = harness('local/qwen3.8-27b', () => thought());
+  h.ctx.autoRecoverSetting = false;   // pins today's end-of-turn behaviour (auto-recovery is off)
   const out = await h.run();
   assert.match(out, /ERR: local\/qwen3.8-27b spent 31,840 tokens thinking on this call without writing a reply.*Two more tries on the same local model/s);
   assert.equal(h.requests.length, 3);
@@ -186,6 +189,7 @@ test('the gateway turns noThinking into enable_thinking:false for local models o
 
 test('hosted model: no retry, fails at once', async () => {
   const h = harness('openai/gpt-x', () => thought());
+  h.ctx.autoRecoverSetting = false;   // pins today's end-of-turn behaviour (auto-recovery is off)
   const out = await h.run();
   assert.match(out, /ERR: openai\/gpt-x spent 31,840 tokens thinking on this call without writing a reply/);
   assert.doesNotMatch(out, /second try/);
