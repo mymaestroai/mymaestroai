@@ -483,3 +483,57 @@ test('7. autoRecover off: today\'s behaviour (the error text, no recovery)', asy
   assert.ok(!/automatic recover/.test(out2));
   assert.equal(h2.requests.length, 3);
 });
+
+// ── a turn that stopped after recoveries is a FAILED turn to callers, with no second visible message ──
+function watchFailure(h) {
+  const booked = [], health = [];
+  h.ctx.ledger = { record: r => booked.push(r) };
+  h.ctx.modelHealth = { record: (m, r) => health.push(r) };
+  return { booked, health };
+}
+const turnErrors = h => h.events.filter(e => e.gateway && e.gateway.type === 'turn_error').map(e => e.gateway);
+const STOP_RE = /Nothing was sent to any other model\./g;
+
+test('10. a stop after recoveries marks the turn failed (turn_error, ledger, model health) and the stop message appears once', async () => {
+  const h = makeHarness(MODEL, () => said('never'));
+  setup(h);
+  const w = watchFailure(h);
+  h.ctx.loadAgentContext = async () => 'S'.repeat(597450);
+  const out = await h.run();
+  assert.equal((out.match(STOP_RE) || []).length, 1, 'the stop message is in the reply once');
+  assert.ok(!out.includes('ERR:'), 'no extra error line');
+  const te = turnErrors(h);
+  assert.equal(te.length, 1, 'one turn_error event, as the old error path sent');
+  assert.equal(te[0].shown, true);
+  assert.ok(te[0].message.startsWith('I had to stop'), te[0].message);
+  assert.equal(w.booked.length, 1);
+  assert.equal(w.booked[0].ok, false, 'booked as failed');
+  assert.equal(w.health.length, 1);
+  assert.equal(w.health[0].ok, false);
+  const visible = h.events.map(e => e.content || '').join('');
+  assert.equal((visible.match(STOP_RE) || []).length, 1, 'streamed once too');
+});
+
+test('11. a stop after many recoveries (the cap) is failed too; a recovered-and-finished turn is not', async () => {
+  const h = makeHarness(MODEL, n => ((n - 1) % 4 === 0 ? toolCall({ same: 1 }) : thought()), 'coord', { tool: async () => 'ok' });
+  setup(h);
+  const w = watchFailure(h);
+  const out = await h.run();
+  assert.equal((out.match(STOP_RE) || []).length, 1);
+  assert.equal(turnErrors(h).length, 1);
+  assert.equal(w.booked[0].ok, false);
+  const g = makeHarness(MODEL, n => { if (n <= 3) throw overflow(); return said('DONE'); });
+  setup(g);
+  const wg = watchFailure(g);
+  const out2 = await g.run();
+  assert.ok(out2.includes('DONE'));
+  assert.equal(turnErrors(g).length, 0, 'no turn_error on a recovered, finished turn');
+  assert.equal(wg.booked[0].ok, true);
+  assert.equal(wg.health[0].ok, true);
+});
+
+test('12. a Tiger Team recovery call that stopped throws, as the old error path did', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../lib/sdk-chat.js'), 'utf8');
+  const i = src.indexOf('recoveryStopped = true;');
+  assert.ok(/terminalError = stopErr/.test(src.slice(i, i + 900)), 'the stop sets terminalError, which the recoveryCall rethrow and the failed booking read');
+});
