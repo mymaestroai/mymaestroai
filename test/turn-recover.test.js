@@ -25,6 +25,26 @@ function assertPairsWhole(msgs) {
     if (m.role === 'tool') { assert.ok(calls.has(m.tool_call_id), 'a tool result has its call before it: ' + m.tool_call_id); answered.add(m.tool_call_id); }
   }
   for (const id of calls) assert.ok(answered.has(id), 'a call has all its results: ' + id);
+  assertAlternates(msgs);
+}
+// The strict validator: first message user; no two user or two assistant messages in a row (a tool message belongs to the assistant call before it,
+// so an assistant message right after tool results is the normal next step); every tool result answers a call of the assistant right before it; every call has a result.
+function assertAlternates(msgs) {
+  assert.equal(msgs[0].role, 'user', 'the first message is the user\'s');
+  let prev = null, pending = new Set();
+  for (const m of msgs) {
+    if (m.role === 'user') { assert.notEqual(prev, 'user', 'two user messages in a row'); assert.equal(pending.size, 0, 'a user message while calls are unanswered'); }
+    else if (m.role === 'assistant') {
+      assert.notEqual(prev, 'assistant', 'two assistant messages in a row'); assert.equal(pending.size, 0, 'an assistant message while calls are unanswered');
+      pending = new Set((m.tool_calls || []).map(c => c.id));
+    } else if (m.role === 'tool') {
+      assert.ok(prev === 'assistant' || prev === 'tool', 'a tool message directly after its assistant call');
+      assert.ok(pending.has(m.tool_call_id), 'the tool result belongs to the assistant right before: ' + m.tool_call_id);
+      pending.delete(m.tool_call_id);
+    } else assert.fail('unknown role ' + m.role);
+    prev = m.role;
+  }
+  assert.equal(pending.size, 0, 'every call has a result');
 }
 
 test('buildDigest: request, digest, the last 2 exchanges whole, nudge; pairs never split', () => {
@@ -112,8 +132,10 @@ test('buildDigest: a second recovery carries the earlier digest\'s steps forward
     { role: 'assistant', content: null, tool_calls: [call('e', 'e', {})] },
     { role: 'tool', tool_call_id: 'e', content: 're' },
   ];
+  assertAlternates(first.messages);
   const second = tr.buildDigest({ messages: t2, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 100000 });
   assert.ok(second.messages, 'the second digest fits');
+  assertAlternates(second.messages);
   const body = second.messages[1].content;
   const lines = body.split('\n').filter(l => /^\d+\. /.test(l));
   assert.equal(lines.length, 5, 'five steps: ' + lines.join(' | '));
@@ -139,6 +161,7 @@ test('buildDigest: a carried "(earlier steps: 10 calls)" count survives a second
     { role: 'tool', tool_call_id: 'e1', content: 're' },
   ];
   const d = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 100000 });
+  assertAlternates(d.messages);
   const body = d.messages[1].content;
   const m = body.match(/\(earlier steps: (\d+) calls\)/);
   assert.ok(m, 'the earlier-steps line is present: ' + body);
@@ -192,6 +215,122 @@ test('stopMessage: plain words, steps, last tool, local line', () => {
   const m = tr.stopMessage({ total: 3, kinds: ['overflow', 'refused', 'thinking'], steps: 9, lastTool: 'read', local: true });
   assert.equal(m, "I stopped after 3 automatic recoveries (the request no longer fit the model's memory; the model thought too long without answering). Done so far in this reply: 9 steps, last: read. Nothing was sent to any other model. Send continue to pick up from here.");
   assert.ok(!tr.stopMessage({ total: 1, kinds: [], steps: 0, lastTool: null, local: false }).includes('Nothing was sent'));
+});
+
+test('stopMessage: nothing recovered (total 0) has its own wording; total > 0 is unchanged', () => {
+  assert.equal(tr.stopMessage({ total: 0, kinds: ['overflow'], steps: 4, lastTool: 'read', local: true }),
+    "I had to stop: even a short summary of this reply no longer fits the model's memory (the request no longer fit the model's memory). Done so far in this reply: 4 steps, last: read. Nothing was sent to any other model. Send continue to pick up from a fresh start.");
+  assert.equal(tr.stopMessage({ total: 0, kinds: [], steps: 0, lastTool: null, local: false }),
+    "I had to stop: even a short summary of this reply no longer fits the model's memory. Done so far in this reply: 0 steps. Send continue to pick up from a fresh start.");
+});
+
+test('createRecovery: A,B,C,D repeated after every recovery is no progress (the whole interval counts), stops at the in-row cap', () => {
+  const r = tr.createRecovery();
+  const round = () => { for (const a of ['A', 'B', 'C', 'D']) r.noteStep({ toolCalls: [{ name: a, args: '{}' }] }); return r.onFailure('thinking'); };
+  assert.equal(round().action, 'recover');
+  const r2 = round(); assert.deepEqual([r2.action, r2.inRow], ['recover', 2]);
+  const r3 = round(); assert.deepEqual([r3.action, r3.inRow], ['recover', 3]);
+  const r4 = round(); assert.deepEqual([r4.action, r4.inRow], ['stop', 4]);
+});
+
+const IJ_HUB = t => /^(Your previous response was cut off mid-generation|Images from )/.test(t);
+const NUDGES = [tr.RESUME_NUDGE, lengthStop.RESCUE_NUDGE, lengthStop.RESCUE_NUDGE_2];
+
+test('buildDigest: what the person added during the reply is carried into the request, in order; the hub\'s nudges are not', () => {
+  const msgs = [
+    { role: 'user', content: 'Q' },
+    { role: 'assistant', content: null, tool_calls: [call('a', 'read', {})] },
+    { role: 'tool', tool_call_id: 'a', content: 'ra' },
+    { role: 'user', content: '[Alex]: also check the garage' },
+    { role: 'assistant', content: null, tool_calls: [call('b', 'read', {})] },
+    { role: 'tool', tool_call_id: 'b', content: 'rb' },
+    { role: 'user', content: lengthStop.RESCUE_NUDGE },
+    { role: 'user', content: lengthStop.RESCUE_NUDGE_2 },
+    { role: 'user', content: tr.RESUME_NUDGE },
+    { role: 'user', content: 'Your previous response was cut off mid-generation (output token limit reached).  Continue.' },
+    { role: 'user', content: [{ type: 'text', text: 'Images from read: page 1' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+    { role: 'user', content: '[Alex]: and the attic' },
+  ];
+  const d = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 100000, nudges: NUDGES, isHubText: IJ_HUB });
+  assertAlternates(d.messages);
+  assert.equal(d.messages[0].content, 'Q\n\n[Added by the person during this reply]: [Alex]: also check the garage\n\n[Added by the person during this reply]: [Alex]: and the attic');
+  const all = JSON.stringify(d.messages);
+  assert.equal(all.split('Added by the person').length - 1, 2, 'only the two interjections');
+  assert.ok(!all.includes(lengthStop.RESCUE_NUDGE_2) && !all.includes('cut off mid-generation') && !all.includes('Images from'), 'no hub text carried');
+  assert.equal(d.messages.filter(m => m.content === tr.RESUME_NUDGE).length, 1);
+  // the same without the hub's predicate still drops the exact nudges
+  const d2 = tr.buildDigest({ messages: msgs.slice(0, 9), turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 100000, nudges: NUDGES });
+  assert.equal(d2.messages[0].content.split('Added by the person').length - 1, 1);
+  // a multimodal request gets a text part appended
+  const arr = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,BBBB' } }, { type: 'text', text: 'look' }];
+  const d3 = tr.buildDigest({ messages: [{ role: 'user', content: arr }, ...msgs.slice(1)], turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 100000, nudges: NUDGES, isHubText: IJ_HUB });
+  assert.deepEqual(d3.messages[0].content.slice(0, 2), arr);
+  assert.equal(d3.messages[0].content.length, 3);
+  assert.deepEqual(d3.messages[0].content[2], { type: 'text', text: '[Added by the person during this reply]: [Alex]: also check the garage\n\n[Added by the person during this reply]: [Alex]: and the attic' });
+  assertAlternates(d3.messages);
+});
+
+test('buildDigest: a request that fits whole is never cut (even over half the budget); a picture request is never turned into text', () => {
+  const msgs = [{ role: 'user', content: 'Q'.repeat(20000) }, ...transcript(2).slice(1)];   // ~5000 tokens
+  const d = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 8000 });
+  assert.ok(d.messages);
+  assert.equal(d.messages[0].content, msgs[0].content, 'whole');
+  assert.ok(!d.messages[0].content.includes('was cut'));
+  assertAlternates(d.messages);
+  // the digest shrank first: with a tighter budget the request is still whole until the last step
+  const d2 = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: 'v'.repeat(3000), charsPerToken: 4, budgetTokens: 5600 });
+  assert.ok(d2.messages);
+  assert.equal(d2.messages[0].content, msgs[0].content);
+  // the cut note's count is right
+  const big = [{ role: 'user', content: 'Q'.repeat(40000) }, ...transcript(1).slice(1)];
+  const d3 = tr.buildDigest({ messages: big, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 3000 });
+  const note = d3.messages[0].content.match(/\n\[the rest of this request \((\d+) characters\) was cut to make room\]$/);
+  assert.ok(note);
+  assert.equal(d3.messages[0].content.length - note[0].length + parseInt(note[1], 10), 40000);
+  // a picture request: untouched when it fits, the stop path (null) when it cannot
+  const pic = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(40000) } }, { type: 'text', text: 'what is this' }];
+  const pm = [{ role: 'user', content: pic }, ...transcript(1).slice(1)];
+  const ok = tr.buildDigest({ messages: pm, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 30000 });
+  assert.deepEqual(ok.messages[0].content, pic);
+  assert.equal(tr.buildDigest({ messages: pm, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 3000 }).messages, null);
+});
+
+test('buildDigest: roles alternate; the digest rides in the first kept assistant message (its tool_calls stay), a separate message only when none is kept', () => {
+  const msgs = transcript(4);
+  const d = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: 'shown', charsPerToken: 4, budgetTokens: 100000 });
+  assertAlternates(d.messages);
+  assert.deepEqual(d.messages.map(m => m.role), ['user', 'assistant', 'tool', 'tool', 'assistant', 'tool', 'tool', 'user']);
+  assert.ok(d.messages[1].content.startsWith(tr.DIGEST_HEAD));
+  assert.deepEqual(d.messages[1].tool_calls, msgs[7].tool_calls, 'the kept call stays on that message');
+  const none = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 100000, keepVerbatim: 0 });
+  assertAlternates(none.messages);
+  assert.deepEqual(none.messages.map(m => m.role), ['user', 'assistant', 'user']);
+  assert.equal(none.messages[2].content, tr.RESUME_NUDGE);
+  // a second recovery over a kept exchange that already carries a digest does not stack digests, and still alternates
+  const t2 = [...d.messages, { role: 'assistant', content: null, tool_calls: [call('z', 'read', { f: 'z' })] }, { role: 'tool', tool_call_id: 'z', content: 'rz' }];
+  const d2 = tr.buildDigest({ messages: t2, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 100000 });
+  assertAlternates(d2.messages);
+  assert.equal(JSON.stringify(d2.messages).split(tr.DIGEST_HEAD).length - 1, 1, 'one digest only');
+  assert.equal(d2.messages[1].content.split('\n').filter(l => /^\d+\. /.test(l)).length, 9, 'the 8 earlier calls and the new one');
+});
+
+test('buildDigest: one earlier exchange (user + assistant text) comes before the request, and is the first thing dropped when shrinking', () => {
+  const msgs = [{ role: 'user', content: 'earlier question' }, { role: 'assistant', content: 'earlier answer '.repeat(500) }, ...transcript(3)];
+  const full = tr.buildDigest({ messages: msgs, turnStart: 2, visibleText: '', charsPerToken: 4, budgetTokens: 1e9 });
+  assertAlternates(full.messages);
+  assert.deepEqual(full.messages.slice(0, 3).map(m => m.role), ['user', 'assistant', 'user']);
+  assert.equal(full.messages[0].content, 'earlier question');
+  assert.equal(full.messages[2].content, msgs[2].content, 'then the request');
+  // a tool-call assistant before the request is not a text pair
+  const none = tr.buildDigest({ messages: [{ role: 'user', content: 'u' }, { role: 'assistant', content: null, tool_calls: [call('q', 'read', {})] }, { role: 'tool', tool_call_id: 'q', content: 'r' }, ...transcript(1)], turnStart: 3, visibleText: '', charsPerToken: 4, budgetTokens: 1e9 });
+  assert.equal(none.messages[0].content, transcript(1)[0].content);
+  // tighter by a little: only the pair goes (level 1), the verbatim exchanges stay
+  const T = tr.estimate(full.messages, 4);
+  const tight = tr.buildDigest({ messages: msgs, turnStart: 2, visibleText: '', charsPerToken: 4, budgetTokens: T - 200 });
+  assert.equal(tight.level, 1);
+  assertAlternates(tight.messages);
+  assert.equal(tight.messages[0].content, msgs[2].content, 'the pair is gone, the request is first');
+  assert.equal(tight.messages.filter(m => m.role === 'tool').length, full.messages.filter(m => m.role === 'tool').length, 'verbatim exchanges kept');
 });
 
 // ── the loop: the turn-budget-gateway harness ──
@@ -276,7 +415,7 @@ test('5. the digest cannot fit (the system/tools estimate alone is over the budg
   h.ctx.loadAgentContext = async () => 'S'.repeat(597450);   // ~150.3K estimated tokens of system prompt in a 160K window (150.4K usable): the call does not fit and no digest does either
   const out = await h.run();
   assert.ok(!out.includes('ERR:'), out);
-  assert.match(out, /I stopped after 0 automatic recoveries \(the request no longer fit the model's memory\)\. Done so far in this reply: 0 steps\. Nothing was sent to any other model\. Send continue to pick up from here\./);
+  assert.match(out, /I had to stop: even a short summary of this reply no longer fits the model's memory \(the request no longer fit the model's memory\)\. Done so far in this reply: 0 steps\. Nothing was sent to any other model\. Send continue to pick up from a fresh start\./);
   assert.equal(h.requests.length, 0, 'no model call at all');
   assert.equal(compactions.length, 1);
 });
@@ -297,6 +436,32 @@ test('6. the same failing call over and over: stops after the cap, softer settin
   assert.equal(h.optsSeen[12].noThinking, true, 'after the third: thinking off');
   assert.equal(h.optsSeen[12].effort, 'low');
   assert.equal(compactions.length, 1);
+  sameModel(h);
+});
+
+test('8. hosted model thinking runaway: no recovery, one request only, the error text as before', async () => {
+  const h = makeHarness('openai/gpt-x', () => thought());
+  const compactions = setup(h);
+  const out = await h.run();
+  assert.match(out, /ERR: openai\/gpt-x spent 31,840 tokens thinking on this call without writing a reply/);
+  assert.ok(!/automatic recover/.test(out) && !out.includes('I had to stop'), out);
+  assert.equal(h.requests.length, 1);
+  assert.equal(compactions.length, 0);
+  sameModel(h, 'openai/gpt-x');
+});
+
+test('9. effort: after a recovery that lowered it (adapt low), a successful tool call puts the original effort back', async () => {
+  // each refusal is retried twice before a recovery: calls 1-3 -> recovery 1 (adapt none), calls 4-6 -> recovery 2 (adapt low); call 7 runs at low effort and calls a tool; call 8 is back at the original
+  const h = makeHarness(MODEL, n => { if (n <= 6) throw overflow(); return n === 7 ? toolCall({ k: 1 }) : said('DONE'); }, 'coord', { tool: async () => 'ok' });
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  assert.equal(h.requests.length, 8);
+  assert.equal(h.optsSeen[0].effort, 'default');
+  assert.equal(h.optsSeen[6].effort, 'low', 'the recovered call runs at low effort');
+  assert.equal(h.optsSeen[7].effort, 'default', 'the next call is back at the original');
+  assert.equal(h.optsSeen[7].noThinking, false);
+  assertAlternates(h.requests[7]);   // the request after the tool call: request, digest + its call, result... all alternating
   sameModel(h);
 });
 
