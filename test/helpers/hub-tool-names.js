@@ -16,6 +16,7 @@ function hubToolNames(libDir) {
   const specs = (list) => (list || []).map((s) => s.name);
   add(specs(mod('wallet/tools').toolSpecs()));
   add(specs(mod('comms/tools').toolSpecs()));
+  add(specs(mod('agent-mail/tools').toolSpecs()));   // mail_search, mail_read, mail_draft (only for an agent with a mailbox)
   add([mod('team-plan').PLAN_TOOL.name, mod('team-plan').SET_TOOL.name]);
   for (const [f, k] of [['model-offer-switch', 'TOOL'], ['behaviour-switch', 'TOOL'], ['connector-access', 'TOOL'], ['research', 'TOOL'], ['settings-tool', 'TOOL'],
     ['local-model-tool', 'TOOL'], ['net/share-tool', 'TOOL'], ['feature-guide-tool', 'TOOL'], ['project-tool', 'SPEC']]) add(mod(f)[k].name);

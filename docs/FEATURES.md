@@ -50,6 +50,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [Ring cameras](#ring-cameras)
 - [API tokens for programs](#api-tokens-for-programs)
 - [Welcome and help](#welcome-and-help)
+- [A mailbox for an agent](#a-mailbox-for-an-agent)
 
 ## Ask your Maestro what it can do
 
@@ -685,3 +686,16 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **On its screen:** OPT-0690, OPT-0703, OPT-0705
 - **Pages:** /welcome, /help
 - **Added:** 2026-12-02
+
+## A mailbox for an agent
+
+*Give an agent its own Gmail mailbox to read, search and prepare drafts in.*
+
+- **What it does:** An agent can have a Gmail mailbox of its own, connected with your own Google client. You sign the agent in with one button in Settings, Tools and connections, Mail for agents, and each agent gets its own sign-in. The agent can then search and read its mail, save attachments to its Files folder, and write drafts. Draft only is the default: a draft waits in the mailbox for you to read and send yourself. Sending by the agent comes later. Email is written by other people, so what an agent reads there is treated like a web page it fetched.
+- **When it helps:** When you want an agent to keep up with an inbox, find a message or attachment, or prepare replies for you to check.
+- **Cost or risk:** None from your Maestro. Google's own limits for your Google client apply.
+- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Ask your Maestro: "Can you give my assistant its own mailbox so it can draft replies for me?"
+- **Tools:** mail_draft, mail_read, mail_search
+- **Added:** 2026-12-05

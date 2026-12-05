@@ -4588,6 +4588,13 @@
       const focusChange = netLinksChange; netLinksChange = '';   // a notice's change: used once
       Promise.resolve(N.mount(host, { doc: document, fetch: (u, o) => fetch(u, o), ...(focusChange ? { focusChange } : {}) })).catch(() => {});
     }
+    // Settings → Tools and connections → Mail for agents (lib/ui-agent-mail.js): the Google client and each agent's own mailbox.
+    function stAgentMailLoad() {
+      const M = window.hubAgentMail, host = document.getElementById('st-agent-mail-body');
+      if (!M || !host) return;
+      host.textContent = '';
+      Promise.resolve(M.mount(host, { doc: document, fetch: (u, o) => fetch(u, o) })).catch(() => {});
+    }
     // A sharing notice opens /links#<change id>: the server sends it on as /?links=1#<id> (a phone moves to /mobile, whose Settings
     // frame gets ?netchange=<id>). Settings opens at the Links record and the Links screen opens at that change.
     let netLinksChange = '';
@@ -4861,6 +4868,14 @@
         <div id="st-links-body" style="margin-left:0">Loading…</div>
       </div>`;
         setTimeout(stLinksLoad, 0);
+      }
+      // Mail for agents (lib/ui-agent-mail.js): one Gmail mailbox per agent, read and draft; admins only.
+      if (isHubAdmin()) {
+        html += `<div class="st-section" id="st-agent-mail-section"><h4>Mail for agents</h4>
+        <div class="st-hint">Give an agent its own Gmail mailbox. It can read mail and save drafts; nothing is sent until you send it from Gmail.</div>
+        <div id="st-agent-mail-body" style="margin-left:0">Loading…</div>
+      </div>`;
+        setTimeout(stAgentMailLoad, 0);
       }
       setTimeout(loadReadiness, 0);
 

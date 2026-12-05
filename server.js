@@ -2722,6 +2722,18 @@ async function handleHttpRequest(req, res) {
       if (res.destroyed) return;
       if (r) return jsonResponse(res, r.status, r.body);
     }
+    // ── Mail for agents (lib/agent-mail/routes): the Google client and each agent's mailbox sign-in. Admin own browser session
+    // only, on GET too (a member, a token or a service account gets 403); an unknown agent is a 404. ──
+    if (pathname === '/api/agent-mail' || pathname.startsWith('/api/agent-mail/')) {
+      const r = await require('./lib/agent-mail/routes').handle({
+        method: req.method, pathname, req,
+        isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
+        readBody, service: require('./lib/agent-mail').getAgentMail(),
+        agents: () => (require('./lib/agents').getAgentsSync() || []).filter(a => a && typeof a.name === 'string' && !(a.owner && !hubAuth.admins().some(u => String(u.id) === String(a.owner)))).map(a => ({ name: a.name, display: a.display || a.name })),
+      });
+      if (res.destroyed) return;
+      if (r) return jsonResponse(res, r.status, r.body);
+    }
     // ── ChatGPT sign-in (lib/codex-signin-routes): the same shape as the Claude block above. GET tells only an admin's own
     // browser session anything; start and cancel refuse everything else. The device sign-in finishes by itself (nothing is pasted back). ──
     if (pathname === '/api/codex-signin' || pathname.startsWith('/api/codex-signin/')) {
@@ -4870,6 +4882,23 @@ server.listen(PORT, HOST, () => {
   // Scheduled tasks: queue anything that came due while the hub was down (fires once, marked late), start polling.
   try { const st = getScheduledTasks().start(); st.prune(30); console.log(`[sched-tasks] started (${st.list(scheduledTasksLib.OWNER).filter(t => t.status === 'active').length} active, ${st.pending.length} due now)`); }
   catch (e) { console.error('[sched-tasks] failed to start:', e.message); }
+  // Agent mailboxes (lib/agent-mail/watcher): new mail from an agent's approved senders starts a turn (or joins the running one).
+  // The tick reads the store each time, so a mailbox connected later is picked up within one interval; it starts only when one is connected now.
+  try {
+    const am = require('./lib/agent-mail').getAgentMail();
+    const sdkChat = require('./lib/sdk-chat');
+    const watcher = require('./lib/agent-mail/watcher').createWatcher({
+      service: am,
+      startTurn: (agent, text, opts) => sdkChat.startHubTurn(agent, text, opts),   // rejects with err.status 409 (busy; message 'on_voice_call' on a call)
+      interject: (agent, text) => sdkChat.handleInterjection({ agent, message: text }, { source: 'agent', from: 'hub' }),   // { success } for a running turn
+      isBusy: (agent) => isAgentActive(agent),
+      notifyOwner: (agent, text) => require('./lib/push').getPush().notify({ title: 'Possible forged email', body: text.slice(0, 300), url: '/', tag: `mail-forged-${agent}` }, { adminsOnly: true, urgency: 'high', kind: 'security' }),
+      ownerName: () => { try { const o = hubAuth.ownerUser(); return (o && (o.name || o.login)) || 'the owner'; } catch { return 'the owner'; } },
+      agentDisplay: (agent) => { try { const a = require('./lib/agents').getAgentsSync().find((x) => x.name === agent); return (a && (a.display || a.name)) || agent; } catch { return agent; } },
+    });
+    watcher.start();
+    console.log(`[agent-mail] watcher started (${am.store.watchable().length} mailbox(es) to watch now)`);
+  } catch (e) { console.error('[agent-mail] watcher failed to start:', e.message); }
   // Hand-offs (lib/hand-offs): a hand-off whose turn died with the restart is reported to its caller as interrupted.
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
   // MyMaestroNet (off unless settings.net.enabled): removal steps of a removed link that failed earlier run again now (lib/net/removal, ruling R17).
