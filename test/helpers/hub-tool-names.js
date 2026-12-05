@@ -18,7 +18,7 @@ function hubToolNames(libDir) {
   add(specs(mod('comms/tools').toolSpecs()));
   add([mod('team-plan').PLAN_TOOL.name, mod('team-plan').SET_TOOL.name]);
   for (const [f, k] of [['model-offer-switch', 'TOOL'], ['behaviour-switch', 'TOOL'], ['connector-access', 'TOOL'], ['research', 'TOOL'], ['settings-tool', 'TOOL'],
-    ['local-model-tool', 'TOOL'], ['net/share-tool', 'TOOL'], ['feature-guide-tool', 'TOOL'], ['project-tool', 'SPEC']]) add(mod(f)[k].name);
+    ['local-model-tool', 'TOOL'], ['net/share-tool', 'TOOL'], ['feature-guide-tool', 'TOOL'], ['project-tool', 'SPEC'], ['disk-space-tool', 'TOOL']]) add(mod(f)[k].name);
   add(specs(mod('hand-off-tools').TOOL_SPECS));
   add(specs(mod('jobs').TOOL_SPECS));
   add(specs(mod('scheduled-tasks').TOOL_SPECS));

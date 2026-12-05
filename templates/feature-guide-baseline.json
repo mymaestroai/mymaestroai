@@ -1020,6 +1020,7 @@
     "consult_agent",
     "create_agent",
     "deep_research",
+    "disk_space",
     "feature_guide",
     "for_owner",
     "generate_image",

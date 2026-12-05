@@ -2749,9 +2749,13 @@ async function handleHttpRequest(req, res) {
     // ── Health check (lib/system-health): admin-only (the route class above, checked again in the handler). GET the last
     // result, POST /run checks now in the background, PUT /settings saves the systemHealth settings. ──
     if (pathname === '/api/system-health' || pathname.startsWith('/api/system-health/')) {
-      const hlBody = req.method === 'PUT' ? await authJson() : {};
+      const hlBody = req.method === 'PUT' || (req.method === 'POST' && pathname.startsWith('/api/system-health/disk-space')) ? await authJson() : {};
       const r = await require('./lib/system-health/routes').handle({
         method: req.method, pathname, admin: !!req.hubService || (access.isAdmin(req.hubUser) && !req.hubPendingTotp), body: hlBody,
+        // Clear space (lib/disk-space): only a signed-in admin's own session, checked again live (never a service or a token)
+        liveAdmin: () => !req.hubService && !req.hubPendingTotp && liveAdminSession(req),
+        sessionId: req.hubSessionId, by: req.hubUser ? (req.hubUser.login || req.hubUser.id) : null,
+        diskSpace: () => require('./lib/system-health/wire').getDiskSpace(),
         health: () => require('./lib/system-health/wire').getSystemHealth(),
         validateSettings: (o) => require('./lib/system-health').validateSettings(o),
         saveSettings: (v) => hubSettings.updateSettings({ systemHealth: v }),
@@ -4834,6 +4838,7 @@ server.listen(PORT, HOST, () => {
         return { enabled: !!(st.schedule && st.schedule.enabled), lastOkAt: lastOk ? new Date(lastOk).toISOString() : null, setUpAt: st.key.createdAt || null };
       },
       backupFolders: () => (backupService().status().folders || []).map(f => (typeof f === 'string' ? f : f && f.dir)).filter(Boolean),
+      backupSchedule: () => backupService().status().schedule,   // the keep rule Clear space (lib/disk-space) uses for old backups
     }).start();
   } catch (e) { console.warn(`[health] ${e.message}`); }
   // Self-check: real turns on hidden check agents 60 s after start and each night (Settings → Status → Self-check);

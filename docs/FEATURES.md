@@ -29,6 +29,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [Signing in to a subscription](#signing-in-to-a-subscription)
 - [API keys](#api-keys)
 - [Local models](#local-models)
+- [Clear space](#clear-space)
 - [Web search](#web-search)
 - [Data connectors](#data-connectors)
 - [For your review](#for-your-review)
@@ -389,6 +390,19 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Tools:** local_model
 - **Pages:** /local-models
 - **Added:** 2026-12-02
+
+## Clear space
+
+*When the disk is almost full, lists what can be safely removed and clears space.*
+
+- **What it does:** When the disk warning shows on the computer's health check, your Maestro lists the largest items that are safe to remove: local model files already set aside or used by no local model, old backups beyond the keep rule, finished job logs older than 14 days, session files of removed agents and test copies, leftover temporary files, old Maestro log files and download caches, each with its size and age. It also lists the 10 largest folders it will not remove. Nothing in workspaces, Records, conversations, shared folders, medical, legal or user folders is ever offered. You tick the items and confirm a list of every path and the total before anything is deleted, and each removal is logged. The lead agent can do the same with its disk_space tool, always through a confirmation card. It sits on the Health panel on the computer and on the phone (the Clear space button on the disk warning), and the full-in-N-days estimate now shows this week's and this month's rate and leaves out a one-off big write.
+- **When it helps:** When the disk is filling up and you want to free space, and you want to know what can be removed safely before anything is deleted.
+- **Cost or risk:** free
+- **Default:** On a new install: always on. On an install that already existed: always on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Ask your Maestro: "My disk is almost full: what can I safely remove?"
+- **Tools:** disk_space
+- **Added:** 2026-12-04
 
 ## Web search
 

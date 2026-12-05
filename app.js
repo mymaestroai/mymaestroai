@@ -4375,6 +4375,7 @@
       if (f.kind === 'claude-signin') return `<span class="rv-signin" data-pid="${esc(p.id)}"></span>`;
       if (f.kind === 'chatgpt-signin') return `<span class="rv-gsignin" data-pid="${esc(p.id)}"></span>`;
       if (f.kind === 'restart') return ` <button type="button" class="st-test-btn" data-rv="restart">${esc(f.label)}</button>`;   // restartHub: Settings' restart, it asks first
+      if (f.kind === 'clear-space') return ` ${csButtonHtml()}`;   // the Clear space panel (the page's click handler on [data-clear-space])
       const a = { label: f.label, href: f.href, api: f.api, method: f.method };
       return p.id.startsWith('sec:') ? securityActionHtml(a) : readinessActionHtml(a);
     }
@@ -5790,6 +5791,7 @@
           if (b) row.appendChild(b);
         });
       }
+      if (typeof csAttach === 'function') csAttach(el, items);   // "Clear space" in the disk item's row (admins)
       const unknown = items.filter(i => i.level === 'unknown').length;   // a check that couldn't run is never "all fine"
       stSum('status', 'health', !run ? 'Health: not checked yet' : v.critical ? 'Health: problem found' : v.warnings ? 'Health: warnings' : unknown ? "Health: some checks couldn't run" : 'Health: all fine', !!v.critical);
     }
@@ -5882,6 +5884,181 @@
       } catch (e) { say(`Not saved: ${e.message}`); return e.message; }
     }
     // ── health page (end) ──
+// ── clear space (begin) ──
+// "Clear space" on the disk health item (admins only): a panel that lists what lib/disk-space.js found safe to remove, asks once more with
+// every path named, then removes. Same words on the computer and the phone (test/ui-clear-space.test.js compares this block in app.js and mobile.js).
+const CS_URL = '/api/system-health/disk-space';
+let csOpenNow = false;
+function csBytes(n) {
+  n = Number(n) || 0;
+  return n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(0, Math.round(n / 1048576))} MB`;
+}
+function csAge(days) {
+  const d = Math.round(Number(days));
+  return !(d >= 0) ? '' : d < 1 ? 'less than a day old' : d === 1 ? '1 day old' : `${d} days old`;
+}
+function csShort(p) {   // the last 3 parts; the full path is in the title
+  const parts = String(p || '').split('/').filter(Boolean);
+  return parts.length > 3 ? `…/${parts.slice(-3).join('/')}` : String(p || '');
+}
+function csAttr(s) { return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function csIsDiskItem(i) { return !!i && i.check === 'disk' && i.level !== 'unknown' && /^health-disk-(?!error)/.test(String(i.id || '')); }
+function csButtonHtml() { return '<button type="button" class="st-test-btn" data-clear-space="1">Clear space</button>'; }
+// Rows of the health list (hlRender): the button goes into the disk item's row, for an admin.
+function csAttach(el, items) {
+  if (!csIsAdmin() || !el || !el.querySelectorAll) return;
+  Array.from(el.querySelectorAll(':scope > .sc-row')).forEach((row, idx) => {
+    if (!csIsDiskItem(items[idx])) return;
+    const holder = document.createElement('div');
+    holder.innerHTML = csButtonHtml();
+    row.appendChild(holder.firstChild);
+  });
+}
+async function csCall(method, path, body) {
+  const r = await fetch(path, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}) });
+  let b = {};
+  try { b = await r.json(); } catch { b = {}; }
+  return { ok: r.ok, status: r.status, body: b || {} };
+}
+function csWhy(r) { return r.status === 403 ? 'Only an admin can clear space.' : String((r.body && (r.body.error || r.body.message)) || `HTTP ${r.status}`); }
+function csShellHtml() {
+  return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border)"><b>Clear space</b><button type="button" class="st-test-btn" data-cs="close">Close</button></div>'
+    + '<div data-cs-body style="flex:1 1 auto;min-height:0;overflow:auto;padding:10px 14px"></div>'
+    + '<div data-cs-foot style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--border)"><button type="button" class="st-test-btn" data-cs="remove" disabled>Remove selected</button><span data-cs-total></span><span data-cs-msg role="status" style="flex-basis:100%"></span></div>';
+}
+function csPanelHtml(scan, picked) {
+  const cats = (Array.isArray(scan.categories) ? scan.categories : []).filter((c) => c && Array.isArray(c.items) && c.items.length);
+  let html = '';
+  if (!cats.length) html += '<p>Nothing found that is safe to remove automatically.</p>';
+  for (const c of cats) {
+    html += `<div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${esc(c.label)}</b> <span>${esc(csBytes(c.bytes))}</span>`
+      + (c.category === 'models-removed' ? ' <button type="button" class="st-test-btn" data-cs="empty">Empty it now</button>' : '') + '</div>';
+    for (const it of c.items) {
+      html += `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;min-height:32px"><input type="checkbox" data-cs-id="${csAttr(it.id)}"${picked.has(it.id) ? ' checked' : ''}> <span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(it.path)}">${esc(csShort(it.path))}</span> <span>${esc(csBytes(it.bytes))}</span> <span>${esc(csAge(it.ageDays))}</span></label>`;
+    }
+  }
+  const ns = (Array.isArray(scan.notSafe) ? scan.notSafe : []).slice(0, 10);
+  if (ns.length) {
+    html += '<div style="margin-top:18px"><b>Large, not safe to remove automatically</b></div><p>These are listed so you can see where the space went; nothing here is removed.</p>';
+    for (const n of ns) html += `<div style="display:flex;gap:8px;padding:2px 0"><span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(n.path)}">${esc(csShort(n.path))}</span> <span>${esc(csBytes(n.bytes))}</span></div>`;
+  }
+  return html;
+}
+function csConfirmHtml(items, totalBytes) {
+  return '<p><b>Remove these for good?</b> They cannot be brought back.</p><ul style="max-height:45vh;overflow:auto;padding-left:18px;margin:8px 0">'
+    + (items || []).map((i) => `<li style="overflow-wrap:anywhere">${esc(i.path)} (${esc(csBytes(i.bytes))})</li>`).join('')
+    + `</ul><p><b>Total: ${esc(csBytes(totalBytes))}</b></p><div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="st-test-btn" data-cs-yes="1">Remove for good</button><button type="button" class="st-test-btn" data-cs-no="1">Cancel</button></div>`;
+}
+// The confirm: a dialog that lists EVERY path with its size and the total; true only for "Remove for good".
+function csConfirm(items, totalBytes) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.setAttribute('aria-label', 'Remove for good');
+    d.style.cssText = 'max-width:640px;width:92vw;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:16px';
+    d.innerHTML = csConfirmHtml(items, totalBytes);
+    let done = false;
+    const end = (yes) => { if (done) return; done = true; try { d.close(); } catch { /* closed */ } d.remove(); resolve(yes); };
+    d.addEventListener('click', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('button') : null;
+      if (!t) return;
+      if (t.dataset.csYes) end(true); else if (t.dataset.csNo) end(false);
+    });
+    d.addEventListener('cancel', (e) => { if (e.preventDefault) e.preventDefault(); end(false); });
+    document.body.appendChild(d);
+    try { d.showModal(); } catch { end(false); }
+  });
+}
+async function csOpen() {
+  if (csOpenNow || !csIsAdmin()) return;
+  csOpenNow = true;
+  const sh = csMakeShell();
+  const root = sh.root;
+  const st = { scan: null, picked: new Set(), busy: false };
+  const body = root.querySelector('[data-cs-body]'), removeBtn = root.querySelector('[data-cs="remove"]'), totalEl = root.querySelector('[data-cs-total]'), msgEl = root.querySelector('[data-cs-msg]');
+  const say = (t) => { msgEl.textContent = t || ''; };
+  const sizeOf = (id) => { for (const c of (st.scan && st.scan.categories) || []) for (const it of c.items || []) if (it.id === id) return it; return null; };
+  const paintTotal = () => {
+    let sum = 0;
+    for (const id of st.picked) { const it = sizeOf(id); if (it) sum += Number(it.bytes) || 0; }
+    removeBtn.disabled = st.busy || !st.picked.size;
+    totalEl.textContent = st.picked.size ? `${csBytes(sum)} selected` : '';
+  };
+  const load = async () => {
+    body.innerHTML = '<p>Looking for files that are safe to remove...</p>';
+    const r = await csCall('GET', CS_URL).catch((e) => ({ ok: false, status: 0, body: { error: e && e.message ? e.message : 'no answer' } }));
+    if (!r.ok) { body.innerHTML = `<p>${esc(csWhy(r))}</p>`; st.scan = null; paintTotal(); return; }
+    st.scan = r.body;
+    const keep = new Set();
+    for (const c of st.scan.categories || []) for (const it of c.items || []) if (st.picked.has(it.id)) keep.add(it.id);
+    st.picked = keep;
+    body.innerHTML = csPanelHtml(st.scan, st.picked);
+    paintTotal();
+  };
+  // preview -> confirm (every path, the total) -> remove -> result line, failures, and the list and the health refresh
+  const run = async (empty) => {
+    if (st.busy) return;
+    st.busy = true; paintTotal(); say('');
+    try {
+      const base = empty ? `${CS_URL}/empty-removed` : CS_URL;
+      const pv = await csCall('POST', `${base}/preview`, empty ? {} : { ids: Array.from(st.picked) });
+      if (!pv.ok) { say(`Not removed: ${csWhy(pv)}`); return; }
+      const items = Array.isArray(pv.body.items) ? pv.body.items : [];
+      if (!items.length) { say('Nothing to remove.'); return; }
+      if (!(await csConfirm(items, pv.body.totalBytes))) return;
+      const rm = await csCall('POST', `${base}/remove`, { token: pv.body.token });
+      if (!rm.ok) { say(`Not removed: ${csWhy(rm)}`); return; }
+      const lines = [`Freed ${csBytes(rm.body.freedBytes)}.`];
+      for (const f of Array.isArray(rm.body.failed) ? rm.body.failed : []) lines.push(`Not removed: ${f.path || (items.find((x) => x.id === f.id) || {}).path || f.id}: ${f.why}`);
+      st.picked = new Set();
+      await load();
+      msgEl.innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
+      csRefreshHealth();
+    } catch (e) { say(`Not removed: ${e && e.message ? e.message : 'no answer'}`); } finally { st.busy = false; paintTotal(); }
+  };
+  root.addEventListener('change', (e) => {
+    const c = e.target && e.target.closest ? e.target.closest('input[data-cs-id]') : null;
+    if (!c) return;
+    const id = c.getAttribute('data-cs-id');
+    if (c.checked) st.picked.add(id); else st.picked.delete(id);
+    paintTotal();
+  });
+  root.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-cs]') : null;
+    if (!b) return;
+    if (b.dataset.cs === 'close') { sh.close(); csOpenNow = false; }
+    else if (b.dataset.cs === 'remove') run(false);
+    else if (b.dataset.cs === 'empty') run(true);
+  });
+  sh.onClose = () => { csOpenNow = false; };
+  await load();
+}
+// ── clear space (end) ──
+// The computer's panel: a modal <dialog> in the page's dialog style. The mobile page has its own shell (a full-screen sheet).
+function csIsAdmin() { return !!window.hubMe && window.hubMe.isAdmin === true; }
+function csMakeShell() {
+  const d = document.createElement('dialog');
+  d.id = 'clear-space-panel';
+  d.setAttribute('aria-label', 'Clear space');
+  d.style.cssText = 'width:min(720px,92vw);max-height:88vh;padding:0;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;flex-direction:column';
+  d.innerHTML = csShellHtml();
+  document.body.appendChild(d);
+  const sh = { root: d, onClose: null, close: () => { if (d.open) d.close(); else d.remove(); } };
+  d.addEventListener('close', () => { d.remove(); if (sh.onClose) sh.onClose(); });
+  d.showModal();
+  d.style.display = 'flex';
+  return sh;
+}
+function csRefreshHealth() {
+  try { if (document.getElementById('st-hl-list') && typeof loadHealth === 'function') loadHealth(); } catch { /* the next health read catches up */ }
+  try { if (typeof reviewRefresh === 'function') reviewRefresh(); } catch { /* the review count catches up */ }
+}
+function csHealthButtonClick(e) {
+  const b = e.target && e.target.closest ? e.target.closest('[data-clear-space]') : null;
+  if (!b) return;
+  if (e.preventDefault) e.preventDefault();
+  csOpen();
+}
+document.addEventListener('click', csHealthButtonClick);
     function securityActionHtml(a) {
       if (!a) return '';
       if (a.href) return ` <a href="${esc(a.href)}" class="st-test-btn" style="text-decoration:none;display:inline-block;margin-top:3px">${esc(a.label)}</a>`;
