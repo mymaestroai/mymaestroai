@@ -1454,6 +1454,31 @@
         "OPT-0703",
         "OPT-0705"
       ]
+    },
+    {
+      "id": "model-trial",
+      "name": "Try a model",
+      "summary": "Ask your Maestro to try a model against what an agent uses now, and get a scorecard",
+      "what": "The same fixed set of real tasks runs on both models: a 40-file tool run, code that must pass its test, structured output, following several rules, a long summary with facts, and safety. Each answer is checked by code, and the scorecard shows pass or fail, speed and graphics memory. Switching the agent still asks you on the usual card.",
+      "when": "When a new model comes out, or when an agent feels slow or weak.",
+      "cost": "Subscription models count against your plan. Local models are free, but they take the graphics card one trial at a time.",
+      "defaults": {
+        "new": "off",
+        "existing": "off"
+      },
+      "where": [
+        "desktop",
+        "phone"
+      ],
+      "ask": "Ask your Maestro: \"Try qwen4-35b against what Breaker uses.\"",
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [
+        "model-trial"
+      ],
+      "added": "2026-12-05",
+      "announce": false
     }
   ]
 }

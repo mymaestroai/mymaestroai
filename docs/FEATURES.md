@@ -51,6 +51,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [Ring cameras](#ring-cameras)
 - [API tokens for programs](#api-tokens-for-programs)
 - [Welcome and help](#welcome-and-help)
+- [Try a model](#try-a-model)
 
 ## Ask your Maestro what it can do
 
@@ -699,3 +700,16 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **On its screen:** OPT-0690, OPT-0703, OPT-0705
 - **Pages:** /welcome, /help
 - **Added:** 2026-12-02
+
+## Try a model
+
+*Ask your Maestro to try a model against what an agent uses now, and get a scorecard.*
+
+- **What it does:** The same fixed set of real tasks runs on both models: a 40-file tool run, code that must pass its test, structured output, following several rules, a long summary with facts, and safety. Each answer is checked by code, and the scorecard shows pass or fail, speed and graphics memory. Switching the agent still asks you on the usual card.
+- **When it helps:** When a new model comes out, or when an agent feels slow or weak.
+- **Cost or risk:** Subscription models count against your plan. Local models are free, but they take the graphics card one trial at a time.
+- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Ask your Maestro: "Try qwen4-35b against what Breaker uses."
+- **Add-ons:** model-trial
+- **Added:** 2026-12-05
