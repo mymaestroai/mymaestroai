@@ -316,16 +316,16 @@ test('at most 20 notices per sender per hour: the 21st is held, then delivered o
   });
 });
 
-test('the seen list is trimmed to the newest 500 and the wake list to the last hour', async () => {
+test('the seen list is trimmed to the newest 2500 (more than the 2000 ids a check reads) and the wake list to the last hour', async () => {
   await rig(async ({ clk, store }) => {
     const seen = {};
-    for (let i = 1; i <= 600; i++) seen[`id${i}`] = i;
+    for (let i = 1; i <= 2600; i++) seen[`id${i}`] = i;
     store.setWatch(AGENT, { since: T0, seen, wakes: [{ ts: clk.t - 2 * 60 * 60 * 1000, addr: 'sender@example.org' }, { ts: clk.t - 60 * 1000, addr: 'sender@example.org' }] });
     const w = store.watchOf(AGENT);
-    assert.equal(Object.keys(w.seen).length, 500);
+    assert.equal(Object.keys(w.seen).length, 2500);
     assert.equal(w.seen.id100, undefined);
     assert.equal(w.seen.id101, 101);
-    assert.equal(w.seen.id600, 600);
+    assert.equal(w.seen.id2600, 2600);
     assert.equal(w.wakes.length, 1);
   });
 });
@@ -369,15 +369,15 @@ test('30 new messages between two ticks are all handed over: the watcher pages b
   }, { approved: MANY });
 });
 
-test('paging stops at a page that holds only messages already seen (one call per tick when nothing is new)', async () => {
+test('a page of seen ids does not end the paging: the whole query window is listed, and nothing already seen is announced again', async () => {
   await rig(async ({ g, calls, watcher, add }) => {
     for (let i = 1; i <= 30; i++) add(`b${String(i).padStart(2, '0')}`, { from: `s${i % 3}@example.org` });
     await watcher.tick();
     assert.equal(calls.turns.length, 30);
     const before = listCalls(g).length;
     await watcher.tick();
-    assert.equal(listCalls(g).length - before, 1, 'the first page is all seen: no need to go further back');
-    assert.equal(calls.turns.length, 30);
+    assert.equal(listCalls(g).length - before, 2, 'both pages are read, although the first is all seen');
+    assert.equal(calls.turns.length, 30, 'nothing is announced twice');
   }, { approved: MANY });
 });
 
@@ -394,10 +394,11 @@ test('a message held back by the hourly limit stays unseen and arrives later, al
   });
 });
 
-test('one check reads at most 500 ids (20 pages of 25), however long the list is', async () => {
+test('one check lists at most 2000 ids (80 pages of 25) and reads at most 200 of the unseen ones, however long the list is', async () => {
   await rig(async ({ env, watcher: _w }) => {
     const pages = [];
-    const gmail = { getMessage: async () => { throw Object.assign(new Error('x'), { code: 'network' }); }, modifyLabels: async () => {},
+    let reads = 0;
+    const gmail = { getMessage: async () => { reads++; throw Object.assign(new Error('x'), { code: 'network' }); }, modifyLabels: async () => {},
       listIds: async (agent, q, max, token) => {
         pages.push({ max, token });
         const n = token ? Number(token) : 0;
@@ -407,8 +408,9 @@ test('one check reads at most 500 ids (20 pages of 25), however long the list is
       } };
     const w = createWatcher({ service: { store: env.service.store, gmail }, now: () => T0 + 5000, log: () => {}, startTurn: async () => {}, interject: async () => ({ success: true }) });
     await w.tick();
-    assert.equal(pages.length, 20);
+    assert.equal(pages.length, 80);
     assert.ok(pages.every((p) => p.max === 25));
+    assert.equal(reads, 200, 'the work limit');
   });
 });
 

@@ -383,16 +383,19 @@ async function refreshRace(env, g, after) {
     out.fresh = store.readToken('agent-a').access_token;
     after(g);
   };
-  out.got = await gmail.getAccessToken('agent-a');
+  // The operation began with the earlier connection: it ends with "changed"; it is never handed the new connection's token.
+  try { out.got = await gmail.getAccessToken('agent-a'); } catch (e) { out.err = e; }
   return out;
 }
 
-test('a refresh that finishes after a disconnect and a new sign-in does not overwrite the new token', async () => {
+test('a refresh that finishes after a disconnect and a new sign-in does not overwrite the new token, and the operation ends instead of using it', async () => {
   await withEnv(async (env, g) => {
     const out = await refreshRace(env, g, () => {});
     assert.ok(out.fresh, 'the new sign-in happened while the refresh was out');
     assert.equal(env.service.store.readToken('agent-a').access_token, out.fresh, 'the new token is still the stored one');
-    assert.equal(out.got, out.fresh, 'the caller gets the new connection\'s token, not the discarded refresh');
+    assert.equal(out.got, undefined, 'the caller is not given the new connection\'s token');
+    assert.equal(out.err && out.err.code, 'changed');
+    assert.equal(out.err.message, 'The mailbox was changed while this was running; nothing was done. Try again.');
     assert.equal(env.service.store.mailboxPublic('agent-a').status, 'connected');
   });
 });
@@ -402,7 +405,8 @@ test('a refresh that Google refuses after a disconnect and a new sign-in does no
     const out = await refreshRace(env, g, (gg) => { gg.state.refreshRefused = true; });   // the old refresh is refused when Google answers it
     assert.equal(env.service.store.mailboxPublic('agent-a').status, 'connected', 'the refusal belonged to the earlier connection');
     assert.equal(env.service.store.readToken('agent-a').access_token, out.fresh);
-    assert.equal(out.got, out.fresh);
+    assert.equal(out.got, undefined);
+    assert.equal(out.err && out.err.code, 'changed');
   });
 });
 

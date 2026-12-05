@@ -67,7 +67,7 @@ test('a ciphertext cannot be moved to another agent (AAD binds the agent)', asyn
     doc.mailboxes['agent-b'] = { ...doc.mailboxes['agent-a'], address: 'mailbox-b@example.com' };
     fs.writeFileSync(env.file, JSON.stringify(doc));
     const { createStore } = require('../lib/agent-mail/store');
-    const s2 = createStore({ file: env.file, keyFile: env.keyFile });
+    const s2 = createStore({ file: env.file, keyFile: env.keyFile, identityOf: (n) => 'box:' + n });   // strict: a store needs to tell the agents to open a token
     assert.equal(s2.readToken('agent-b'), null);
     assert.equal(s2.readToken('agent-a').refresh_token, TOKEN.refresh_token);
   });
@@ -164,9 +164,14 @@ test('a mailbox is not given to a different agent that carries the same name (id
     assert.deepEqual([store.mailboxPublic('agent-a').status, store.mailboxPublic('agent-a').address], ['none', null]);
     assert.deepEqual(store.watchable(), []);
     await assert.rejects(() => gmail.getAccessToken('agent-a'), (e) => e.code === 'no_mailbox');
-    ids['agent-a'] = null;   // the agent cannot be told (list unreadable): the mailbox is not taken away on a guess
-    assert.equal(store.hasMailbox('agent-a'), true);
-    ids['agent-a'] = 'box:one';
+    ids['agent-a'] = null;   // the agent cannot be told (list unreadable): strict, so the mailbox is not usable just now ...
+    assert.equal(store.hasMailbox('agent-a'), false);
+    assert.equal(store.readToken('agent-a'), null);
+    assert.deepEqual(store.watchable(), []);
+    assert.equal(store.lookupFailed('agent-a'), true, '... and the reason is "could not be looked up", which is retryable');
+    await assert.rejects(() => gmail.getAccessToken('agent-a'), (e) => e.code === 'unavailable' && /could not be looked up just now\. Try again in a moment\./.test(e.message));
+    ids['agent-a'] = 'box:one';   // the list reads again: the mailbox is back, nothing was lost
+    assert.equal(store.lookupFailed('agent-a'), false);
     assert.equal(store.hasMailbox('agent-a'), true);
     // a sign-in started for box:one, finished after the name changed hands
     store.setClient({ clientId: 'client-id-123456', clientSecret: SECRET });

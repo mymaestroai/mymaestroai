@@ -19,14 +19,16 @@ const AGENTS = [{ name: 'agent-a', display: 'Agent A' }, { name: 'agent-b', disp
 
 /** makeEnv(google, { atMachine, lifetimeMs, now }) -> { dir, file, keyFile, service, filesFor(agent), port, cleanup() } */
 // identityOf(agent) -> a string or null: who the agent is now (a test changes what it answers to "make the agent again").
-async function makeEnv(google, { atMachine, lifetimeMs, now, identityOf } = {}) {   // atMachine omitted: the hub's own check (lib/welcome isAtMachine)
+// The mailbox store is strict about identity (a mailbox with no stored identity, or an agent that cannot be told, is not connected),
+// so the default tells every agent apart by its name: 'box:<name>'.
+async function makeEnv(google, { atMachine, lifetimeMs, now, identityOf = (name) => 'box:' + name, pinSupported, hooks } = {}) {   // atMachine omitted: the hub's own check (lib/welcome isAtMachine)
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agent-mail-test-'));
   const file = path.join(dir, 'agent-mail.json');
   const keyFile = path.join(dir, '.key');
   const port = await freePort();
   const filesFor = (agent) => path.join(dir, 'files', agent);
   const service = createAgentMail({
-    file, keyFile, callbackPort: port, lifetimeMs, now, atMachine, identityOf,
+    file, keyFile, callbackPort: port, lifetimeMs, now, atMachine, identityOf, pinSupported, hooks,
     authUrl: google.authUrl, tokenUrl: google.tokenUrl, gmailBase: google.gmailBase,
     filesFolderFor: (agent) => (AGENTS.some((a) => a.name === agent) ? filesFor(agent) : null),
     ownerName: () => 'Owner', agentDisplay: (agent) => (AGENTS.find((a) => a.name === agent) || { display: agent }).display,
