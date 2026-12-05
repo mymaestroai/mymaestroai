@@ -471,7 +471,7 @@ test('safe delete: an item replaced between scan and remove is not deleted (the 
   assert.deepStrictEqual(fs.readdirSync(f.tmpDir), ['hub-read-race00']);
 });
 
-test('safe delete: a swap right after validation (during the move) is put back and reported "changed while removing"', () => {
+test('safe delete: a swap right after validation (during the move) stays in holding and is reported "changed while removing"', () => {
   const f = fixture();
   const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-late00'));
   const ds = f.ds();
@@ -488,8 +488,9 @@ test('safe delete: a swap right after validation (during the move) is put back a
   assert.ok(swapped);
   assert.deepStrictEqual(r.removed, []);
   assert.strictEqual(r.failed[0].why, 'changed while removing');
-  assert.strictEqual(fs.readFileSync(dir, 'utf8'), 'impostor', 'the new file is back where it was');
-  assert.deepStrictEqual(fs.readdirSync(f.tmpDir), ['hub-read-late00']);
+  assert.ok(!fs.existsSync(dir), 'never renamed back');
+  const h = r.failed[0].holding;
+  assert.ok(h && fs.readFileSync(path.join(h, 'x'), 'utf8') === 'impostor', 'the impostor stays in holding');
 });
 
 test('safe delete: an error leaves what remains in the holding folder and reports its path', () => {
@@ -600,7 +601,7 @@ test('snapshot: an old backup whose manifest is rewritten to the same size after
   }
 });
 
-test('snapshot: a change made after the move (before the wipe) is put back and reported "changed since you confirmed it"', () => {
+test('snapshot: a change made after the move (before the wipe) stays in holding and is reported "changed since you confirmed it"', () => {
   const f = fixture();
   const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-snap00'));
   const ds = f.ds();
@@ -611,8 +612,91 @@ test('snapshot: a change made after the move (before the wipe) is put back and r
   try { r = ds.remove([it.id], 'owner'); } finally { fs.renameSync = realRename; }
   assert.deepStrictEqual(r.removed, []);
   assert.strictEqual(r.failed[0].why, 'changed since you confirmed it');
-  assert.ok(fs.existsSync(path.join(dir, 'late')) && fs.existsSync(path.join(dir, 'a')), 'moved back');
-  assert.deepStrictEqual(fs.readdirSync(f.tmpDir), ['hub-read-snap00']);
+  assert.ok(!fs.existsSync(dir), 'never renamed back');
+  const h = r.failed[0].holding;
+  assert.ok(h && fs.existsSync(path.join(h, 'x', 'late')) && fs.existsSync(path.join(h, 'x', 'a')), 'all of it stays in holding');
+});
+
+test('wipe: a file added into a confirmed folder after the move-time check is not deleted; the item fails with its holding path', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-wipe00'));
+  f.make(path.join(dir, 'sub', 'b'), 10, 5); f.age(dir, 5);
+  let hooked = null;
+  const ds = f.ds({ beforeWipe: (moved) => { hooked = moved; fs.writeFileSync(path.join(moved, 'sub', 'late'), 'new'); fs.writeFileSync(path.join(moved, 'late2'), 'new'); } });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.ok(hooked);
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed[0].why, 'changed since you confirmed it');
+  const h = r.failed[0].holding;
+  assert.ok(h && path.dirname(hooked) === h);
+  assert.strictEqual(fs.readFileSync(path.join(h, 'x', 'sub', 'late'), 'utf8'), 'new');
+  assert.strictEqual(fs.readFileSync(path.join(h, 'x', 'late2'), 'utf8'), 'new');
+  assert.ok(!fs.existsSync(path.join(h, 'x', 'a')) && !fs.existsSync(path.join(h, 'x', 'sub', 'b')), 'confirmed entries were deleted');
+  assert.ok(!fs.existsSync(dir), 'never renamed back');
+});
+
+test('wipe: a confirmed file replaced in the window (same name, new content) is not deleted', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-wipe01'));
+  const ds = f.ds({ beforeWipe: (moved) => { fs.writeFileSync(path.join(moved, 'a'), 'grown content'); } });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed[0].why, 'changed since you confirmed it');
+  assert.strictEqual(fs.readFileSync(path.join(r.failed[0].holding, 'x', 'a'), 'utf8'), 'grown content');
+});
+
+test('single file: a log appended to after the scan (same inode, new size) is not deleted and stays in holding', () => {
+  const f = fixture();
+  const log = f.make(path.join(f.hubHome, 'logs', 'old.log'), 100, 30);
+  const ds = f.ds();
+  const it = by(ds.scan(), 'hub-logs')[0];
+  assert.ok(it);
+  const ino = fs.statSync(log).ino;
+  // appended right after the final check, just before the move (the id would otherwise already fail): same inode, new size, same mtime
+  const realRename = fs.renameSync;
+  fs.renameSync = function (x, y) { if (x === log) { fs.appendFileSync(log, 'more'); const t = new Date(NOW - 30 * DAY); fs.utimesSync(log, t, t); } return realRename.call(fs, x, y); };
+  let r;
+  try { r = ds.remove([it.id], 'owner'); } finally { fs.renameSync = realRename; }
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed.length, 1);
+  assert.ok(!fs.existsSync(log), 'never renamed back');
+  const h = r.failed[0].holding;
+  assert.ok(h);
+  const st = fs.statSync(path.join(h, 'x'));
+  assert.strictEqual(st.ino, ino);
+  assert.strictEqual(st.size, 104);
+});
+
+test('single file: a log changed in the window after the move (new size) is not deleted', () => {
+  const f = fixture();
+  const log = f.make(path.join(f.hubHome, 'logs', 'old2.log'), 100, 30);
+  const ds = f.ds();
+  const it = by(ds.scan(), 'hub-logs')[0];
+  assert.ok(it);
+  const realRename = fs.renameSync;
+  fs.renameSync = function (a, b) { const r = realRename.call(fs, a, b); if (a === log) { fs.appendFileSync(b, 'x'); const t = new Date(NOW - 30 * DAY); fs.utimesSync(b, t, t); } return r; };
+  let r;
+  try { r = ds.remove([it.id], 'owner'); } finally { fs.renameSync = realRename; }
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed[0].why, 'changed since you confirmed it');
+  assert.strictEqual(fs.statSync(path.join(r.failed[0].holding, 'x')).size, 101);
+});
+
+test('snapshot: a post-move snapshot over a small injected limit is refused and stays in holding', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-big000'));
+  for (const n of ['b', 'c', 'd']) f.make(path.join(dir, n), 10, 5);
+  f.age(dir, 5);
+  const ds = f.ds({ snapMaxEntries: 2 });
+  const it = by(ds.scan(), 'temp')[0];
+  assert.ok(it);
+  const r = ds.remove([it.id], 'owner');
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed[0].why, 'too large to check again');
+  assert.ok(!fs.existsSync(dir), 'never renamed back');
+  assert.ok(fs.existsSync(path.join(r.failed[0].holding, 'x', 'a')), 'nothing deleted');
 });
 
 test('descriptor delete: a normal tree is removed, a link inside is unlinked and its target stays', () => {
