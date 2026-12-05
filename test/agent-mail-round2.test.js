@@ -83,6 +83,36 @@ test('1. the folder is swapped for a link after it was opened: the file still la
   }, { hooks });
 });
 
+test('1. the folder is renamed (still inside the Files folder) after it was opened: the returned path is where the file really is', async () => {
+  const hooks = {};
+  await withEnv(async (env, g) => {
+    await connectMailbox(env, AGENT);
+    fs.mkdirSync(env.filesFor(AGENT), { recursive: true });
+    const root = fs.realpathSync(env.filesFor(AGENT));
+    const dir = path.join(root, 'mail-attachments');
+    fs.mkdirSync(dir, { recursive: true });
+    hooks.afterPin = (d) => fs.renameSync(d, path.join(root, 'renamed-attachments'));
+    const shown = await env.service.gmail.saveAttachment(...attachmentFixture(g, 'a.txt', 'moved'));
+    assert.equal(shown, path.join(root, 'renamed-attachments', 'a.txt'));
+    assert.equal(fs.readFileSync(shown, 'utf8'), 'moved', 'the returned path exists on disk');
+  }, { hooks });
+});
+
+test('1. the folder is moved outside the Files folder after it was opened: only the plain mail-attachments/<name> is returned', async () => {
+  const hooks = {};
+  await withEnv(async (env, g) => {
+    await connectMailbox(env, AGENT);
+    fs.mkdirSync(env.filesFor(AGENT), { recursive: true });
+    const root = fs.realpathSync(env.filesFor(AGENT));
+    fs.mkdirSync(path.join(root, 'mail-attachments'), { recursive: true });
+    const elsewhere = path.join(env.dir, 'elsewhere');
+    hooks.afterPin = (d) => fs.renameSync(d, elsewhere);
+    const shown = await env.service.gmail.saveAttachment(...attachmentFixture(g, 'a.txt', 'out'));
+    assert.equal(shown, path.join('mail-attachments', 'a.txt'));
+    assert.ok(!path.isAbsolute(shown), 'no path outside the Files folder is shown');
+  }, { hooks });
+});
+
 test('1. a normal save works and returns the path in the folder; a taken name gets the next free one', async () => {
   await withEnv(async (env, g) => {
     await connectMailbox(env, AGENT);
@@ -181,7 +211,7 @@ test('2. a mailbox record without a stored identity is not connected (no token, 
     const doc = JSON.parse(fs.readFileSync(env.file, 'utf8'));
     doc.mailboxes[AGENT].identity = null;
     fs.writeFileSync(env.file, JSON.stringify(doc));
-    const store = createStore({ file: env.file, keyFile: env.keyFile, identityOf: (n) => `box:${n}` });
+    const store = createStore({ file: env.file, keyFile: env.keyFile, identityOf: (n) => `box:${n}`, zoneFor: () => 'UTC' });
     assert.equal(store.hasMailbox(AGENT), false);
     assert.equal(store.statusOf(AGENT), 'none');
     assert.equal(store.readToken(AGENT), null);
@@ -321,6 +351,68 @@ async function rig(fn, { approved = ['sender@example.org'], ids = { 'agent-a': '
 const MANY = ['s0@example.org', 's1@example.org', 's2@example.org'];
 
 // ── 4. the watcher's retry map, paging and work limit ──
+// A watcher over a stand-in Gmail whose list has `total` ids (25 a page, a next page while any are left); every read says "gone".
+function cappedWatcher({ env, clk, total, logs, notices, failNotice }) {
+  const gmail = {
+    getMessage: async () => { throw Object.assign(new Error('gone'), { code: 'not_found' }); },
+    modifyLabels: async () => {},
+    listIds: async (agent, q, max, token) => {
+      const at = token ? Number(token) : 0;
+      const out = Array.from({ length: Math.max(0, Math.min(max, total.n - at)) }, (_, i) => ({ id: `c${at + i}`, threadId: 't' }));
+      out.nextPageToken = at + max < total.n ? String(at + max) : null;
+      return out;
+    },
+  };
+  return createWatcher({
+    service: { store: env.service.store, gmail }, now: () => clk.t, log: (m) => logs.push(m),
+    startTurn: async () => ({ done: Promise.resolve('') }), interject: async () => ({ success: true }),
+    notifyOwner: async (agent, text, opts) => { if (failNotice && failNotice.on) throw new Error('phone down'); notices.push({ agent, text, opts }); },
+  });
+}
+
+test('4. a capped window (2001 ids, a next page left): one log line and one notice per day; none for exactly 2000; a new one the next day; no sender address or subject in either', async () => {
+  await rig(async ({ env, clk, store }) => {
+    const logs = []; const notices = []; const total = { n: 2001 };
+    const w = cappedWatcher({ env, clk, total, logs, notices });
+    const address = store.addressOf(AGENT);
+    await w.tick();
+    const capLogs = () => logs.filter((l) => /more than 2000 messages/.test(l));
+    assert.equal(capLogs().length, 1, 'one log line');
+    assert.equal(notices.length, 1, 'one notice');
+    assert.equal(notices[0].text, `More than 2,000 messages arrived in ${address} in 2 days; some older ones weren't checked.`);
+    for (const s of MANY) { assert.ok(!notices[0].text.includes(s) && !logs.join('\n').includes(s), 'no sender address'); }
+    assert.ok(!notices[0].text.includes(SECRET) && !logs.join('\n').includes(SECRET), 'no subject or body');
+    assert.match(store.watchOf(AGENT).cappedNotice, /^\d{4}-\d{2}-\d{2}$/, 'the day is remembered in the watch state');
+    clk.t += 15000;
+    await w.tick();
+    assert.equal(notices.length, 1, 'a second check the same day sends no second notice');
+    assert.equal(capLogs().length, 1);
+    clk.t += 25 * 60 * 60 * 1000;
+    await w.tick();
+    assert.equal(notices.length, 2, 'the next day: a new notice');
+    // exactly 2000 ids and no next page: nothing
+    total.n = 2000;
+    clk.t += 25 * 60 * 60 * 1000;
+    await w.tick();
+    assert.equal(notices.length, 2, 'exactly 2000 with no next page: no notice');
+  }, { approved: MANY });
+});
+
+test('4. a capped-window notice that fails is not marked sent: it is tried again at the next check the same day', async () => {
+  await rig(async ({ env, clk, store }) => {
+    const logs = []; const notices = []; const total = { n: 2500 }; const failNotice = { on: true };
+    const w = cappedWatcher({ env, clk, total, logs, notices, failNotice });
+    await w.tick();
+    assert.equal(notices.length, 0);
+    assert.equal(store.watchOf(AGENT).cappedNotice, '', 'not marked sent');
+    failNotice.on = false;
+    clk.t += 15000;
+    await w.tick();
+    assert.equal(notices.length, 1, 'tried again and sent');
+    assert.ok(store.watchOf(AGENT).cappedNotice);
+  }, { approved: MANY });
+});
+
 test('4. a message whose read failed is read again at the next check and delivered, although the first page is all seen', async () => {
   await rig(async ({ g, clk, calls, watcher, add, store, failing, logs }) => {
     for (let i = 1; i <= 25; i++) add(`n${String(i).padStart(2, '0')}`, { from: `s${i % 3}@example.org` });   // 25 newer ones fill the first page

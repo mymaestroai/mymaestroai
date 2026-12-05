@@ -4911,7 +4911,10 @@ server.listen(PORT, HOST, () => {
       interject: (agent, text) => sdkChat.handleInterjection({ agent, message: text }, { source: 'agent', from: 'hub' }),   // { success } for a running turn
       isBusy: (agent) => isAgentActive(agent),
       onVoiceCall: (agent) => { try { return require('./lib/voice/call').onCall(agent) === true; } catch { return true; } },   // nothing is delivered to an agent on a call (an unreadable call state counts as on a call)
-      notifyOwner: (agent, text) => require('./lib/push').getPush().notify({ title: 'Possible forged email', body: text.slice(0, 300), url: '/', tag: `mail-forged-${agent}` }, { adminsOnly: true, urgency: 'high', kind: 'security' }),
+      // opts.capped: the notice that a mailbox's 2-day window was too big to check in full (not a forgery notice)
+      notifyOwner: (agent, text, opts) => (opts && opts.capped
+        ? require('./lib/push').getPush().notify({ title: 'Email window too big', body: text.slice(0, 300), url: '/', tag: `mail-capped-${agent}` }, { adminsOnly: true, urgency: 'normal', kind: 'other' })
+        : require('./lib/push').getPush().notify({ title: 'Possible forged email', body: text.slice(0, 300), url: '/', tag: `mail-forged-${agent}` }, { adminsOnly: true, urgency: 'high', kind: 'security' })),
       ownerName: () => { try { const o = hubAuth.ownerUser(); return (o && (o.name || o.login)) || 'the owner'; } catch { return 'the owner'; } },
       agentDisplay: (agent) => { try { const a = require('./lib/agents').getAgentsSync().find((x) => x.name === agent); return (a && (a.display || a.name)) || agent; } catch { return agent; } },
     });

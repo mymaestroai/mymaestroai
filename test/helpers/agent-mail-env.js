@@ -21,8 +21,9 @@ const AGENTS = [{ name: 'agent-a', display: 'Agent A' }, { name: 'agent-b', disp
 // identityOf(agent) -> a string or null: who the agent is now (a test changes what it answers to "make the agent again").
 // The mailbox store is strict about identity (a mailbox with no stored identity, or an agent that cannot be told, is not connected),
 // so the default tells every agent apart by its name: 'box:<name>'.
-// zoneFor(agent) -> a time zone name: the owner's zone for the daily send limit; omitted: the owner's zone.
-async function makeEnv(google, { atMachine, lifetimeMs, now, identityOf = (name) => 'box:' + name, zoneFor, pinSupported, hooks } = {}) {   // atMachine omitted: the hub's own check (lib/welcome isAtMachine)
+// zoneFor(agent) -> a time zone name: the owner's zone for the daily send limit and the owner's day; omitted: 'UTC' (a test must
+// never fall back to the owner's real zone, which reads the install's data/ folder).
+async function makeEnv(google, { atMachine, lifetimeMs, now, identityOf = (name) => 'box:' + name, zoneFor = () => 'UTC', pinSupported, hooks } = {}) {   // atMachine omitted: the hub's own check (lib/welcome isAtMachine)
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agent-mail-test-'));
   const file = path.join(dir, 'agent-mail.json');
   const keyFile = path.join(dir, '.key');
