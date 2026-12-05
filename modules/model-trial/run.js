@@ -4,6 +4,7 @@
 // Env (tests): MODEL_TRIAL_STUB=1 (scripted stand-in models, no network), MODEL_TRIAL_POLL_MS, MODEL_TRIAL_WAIT_MS.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { runTrial } = require('./lib/runner');
 const { scorecardText } = require('./lib/scorecard');
 const providers = require('./lib/providers');
@@ -35,20 +36,34 @@ function pidGone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return true;
   try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
 }
+const LOCK_JUNK_MS = 60 * 1000;
+function readLockInfo(file) {
+  try { const info = JSON.parse(fs.readFileSync(file, 'utf8')); return info && typeof info === 'object' ? info : null; } catch { return null; }
+}
+// A lock with no readable pid is HELD (its writer may be mid-write) unless the file is older than a minute: then it is re-read
+// once and, still unreadable, treated as stale. A missing file is stale (nothing to wait for).
 function lockIsStale(file) {
-  let info = null;
-  try { info = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* unreadable */ }
-  if (!info) return true;   // unreadable lock: no pid to protect
-  return pidGone(info.pid);
+  let info = readLockInfo(file);
+  if (info) return pidGone(info.pid);
+  let st;
+  try { st = fs.statSync(file); } catch { return true; }
+  if (Date.now() - st.mtimeMs < LOCK_JUNK_MS) return false;
+  info = readLockInfo(file);
+  return info ? pidGone(info.pid) : true;
+}
+// Create the lock atomically WITH its content: write a temp file in the same folder, hard-link it to the lock name (EEXIST when
+// held), then drop the temp name. A reader never sees an empty lock.
+function createLock(file) {
+  const tmp = file + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex');
+  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, start: Date.now() }), { mode: 0o600, flag: 'wx' });
+  try { fs.linkSync(tmp, file); } finally { try { fs.unlinkSync(tmp); } catch { /* gone */ } }
 }
 // -> release function, or null when another live trial holds the lock.
 function tryLock(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const fd = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
-      fs.writeSync(fd, JSON.stringify({ pid: process.pid, start: Date.now() }));
-      fs.closeSync(fd);
+      createLock(file);
       let released = false;
       return () => {
         if (released) return; released = true;
@@ -57,7 +72,9 @@ function tryLock(file) {
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       if (!lockIsStale(file)) return null;
-      try { fs.unlinkSync(file); } catch { /* someone else took it over */ }
+      // dead holder: remove it, then loop to the same link-based create; if that link fails, someone else took it (stale check -> wait)
+      // (re-checked right before the unlink so a lock another contender just took over is not removed)
+      try { if (lockIsStale(file)) fs.unlinkSync(file); else return null; } catch { /* someone else took it over */ }
     }
   }
   return null;

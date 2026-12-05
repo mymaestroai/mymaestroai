@@ -198,3 +198,52 @@ test('run.js: hosted-only models take no lock', async (t) => {
   assert.equal(r.code, 0, r.err); assert.ok(!/waits/.test(r.out));
   assert.ok(fs.existsSync(path.join(home, 'gpu.lock')));
 });
+
+// ---- lock: atomic create with content, junk handling, takeover ----
+const RUNMOD = require('../modules/model-trial/run.js');
+test('lock: two contenders: the first holds with full JSON content (even paused right after link), the second waits', (t) => {
+  const home = tmp(t);
+  const lock = path.join(home, 'gpu.lock');
+  const realLink = fs.linkSync;
+  let seenAfterLink = null;
+  let second = 'unset';
+  fs.linkSync = (a, b) => {
+    realLink(a, b);                       // paused right after the link: the temp name still exists
+    seenAfterLink = fs.readFileSync(lock, 'utf8');
+    second = RUNMOD.tryLock(lock);        // the second contender looks now
+  };
+  let first;
+  try { first = RUNMOD.tryLock(lock); } finally { fs.linkSync = realLink; }
+  assert.strictEqual(typeof first, 'function');
+  const info = JSON.parse(seenAfterLink);
+  assert.strictEqual(info.pid, process.pid); assert.ok(Number.isFinite(info.start));
+  assert.strictEqual(second, null, 'the second sees the full JSON of a live pid and waits');
+  assert.deepStrictEqual(fs.readdirSync(home), ['gpu.lock'], 'no temp file left behind');
+  first();
+  assert.ok(!fs.existsSync(lock));
+});
+test('lock: an empty or unparseable lock file younger than a minute is HELD; an old one is stale', (t) => {
+  const home = tmp(t);
+  const lock = path.join(home, 'gpu.lock');
+  fs.writeFileSync(lock, '');
+  assert.strictEqual(RUNMOD.lockIsStale(lock), false);
+  assert.strictEqual(RUNMOD.tryLock(lock), null);
+  fs.writeFileSync(lock, '{"pid":');
+  assert.strictEqual(RUNMOD.tryLock(lock), null);
+  const old = new Date(Date.now() - 120000);
+  fs.utimesSync(lock, old, old);
+  assert.strictEqual(RUNMOD.lockIsStale(lock), true);
+  const rel = RUNMOD.tryLock(lock);
+  assert.strictEqual(typeof rel, 'function'); rel();
+});
+test('lock: a dead-pid lock is taken over; a live pid is not', (t) => {
+  const home = tmp(t);
+  const lock = path.join(home, 'gpu.lock');
+  fs.writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, start: 1 }));
+  const rel = RUNMOD.tryLock(lock);
+  assert.strictEqual(typeof rel, 'function');
+  assert.strictEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).pid, process.pid);
+  assert.deepStrictEqual(fs.readdirSync(home), ['gpu.lock']);
+  assert.strictEqual(RUNMOD.tryLock(lock), null);
+  rel();
+});

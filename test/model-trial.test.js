@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const L = '../modules/model-trial/lib/';
-const { TASKS, validate, longRunExpected, FACTS, SPEC_TEST, SPEC_TEST_COUNT, VISION_ORDER } = require(L + 'tasks');
+const { TASKS, validate, longRunExpected, FACTS, SPEC_TEST, SPEC_TEST_COUNT, VISION_ORDER, GRADER_JS, GRADER_CASE_COUNT } = require(L + 'tasks');
 const harness = require(L + 'harness');
 const { runTask, execTool, safePath } = harness;
 const { measureSpeed, gpuPeakMb } = require(L + 'speed');
@@ -194,69 +194,139 @@ function parseDuration(s) {
 }
 module.exports = { parseDuration };
 `;
-// A stand-in docker: records the argv and the grader folder's files; "runs" the trusted test in this process against
-// the copied impl.js (a plain node child with no model code involved only in the REF_IMPL / wrong-impl cases below).
-function stubDocker({ available = true, reply } = {}) {
+// A stand-in docker: records every call. `run` calls get the grader folder's files and the stdin text; `reply(rec)` answers them.
+// `rm`/`inspect` model a container table: rm removes it (unless stuck), inspect fails with status 1 once it is gone.
+function stubDocker({ available = true, reply, stuck = false, runThrows = false } = {}) {
   const calls = [];
+  const all = [];
+  const live = new Set();
   return {
-    calls,
+    calls, all,
     available: () => available,
     run(argv, opts) {
+      all.push({ argv, opts });
+      if (argv[0] === 'rm') { if (!stuck) live.delete(argv[2]); return { status: 0, stdout: argv[2] }; }
+      if (argv[0] === 'inspect') return live.has(argv[1]) ? { status: 0, stdout: '[{}]' } : { status: 1, stdout: '', stderr: 'No such object' };
       const v = argv[argv.indexOf('-v') + 1];
       const dir = v.slice(0, v.length - ':/w:ro'.length);
-      const rec = { argv, opts, dir, files: fs.readdirSync(dir).sort(), test: fs.readFileSync(path.join(dir, 'spec.test.js'), 'utf8'), impl: fs.readFileSync(path.join(dir, 'impl.js'), 'utf8') };
+      const name = argv[argv.indexOf('--name') + 1];
+      live.add(name);
+      const rec = {
+        argv, opts, dir, name, nonce: String(opts.input || '').trim(), files: fs.readdirSync(dir).sort(),
+        grader: fs.readFileSync(path.join(dir, 'grader.js'), 'utf8'), impl: fs.readFileSync(path.join(dir, 'impl.js'), 'utf8'),
+      };
       calls.push(rec);
+      if (runThrows) throw new Error('docker blew up');
       return reply(rec);
     },
   };
 }
-const TAP = (pass, fail) => '# tests ' + (pass + fail) + '\n# pass ' + pass + '\n# fail ' + fail + '\n';
-test('code-from-spec: graded in a sandbox container over a grader folder holding only impl.js and the trusted test', async (t) => {
+const RES = (rec, line) => ({ status: 0, stdout: 'noise\n' + line.replace('NONCE', rec.nonce) + '\n' });
+const OK4 = (rec) => RES(rec, 'RESULT NONCE 4/4');
+test('code-from-spec: graded in a sandbox container by the trusted grader, nonce only on stdin', async (t) => {
   assert.ok(SPEC_TEST.includes('parseDuration'));
   assert.strictEqual(SPEC_TEST_COUNT, 4);
+  assert.strictEqual(GRADER_CASE_COUNT, 4);
   const w = (content) => [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content } }] }, say('DONE')];
-  const docker = stubDocker({ reply: () => ({ status: 0, stdout: TAP(4, 0) }) });
+  const docker = stubDocker({ reply: OK4 });
   const good = await play(t, 'code-from-spec', w(REF_IMPL), { docker, scratchRoot: path.join(tmp(t), 'root') });
   assert.strictEqual(good.check.pass, true, good.check.detail);
   const c = docker.calls[0];
-  assert.deepStrictEqual(c.files, ['impl.js', 'spec.test.js']);
-  assert.strictEqual(c.test, SPEC_TEST);
+  assert.deepStrictEqual(c.files, ['grader.js', 'impl.js']);
+  assert.strictEqual(c.grader, GRADER_JS);
   assert.strictEqual(c.impl, REF_IMPL);
   assert.ok(!c.dir.startsWith(good.dir), 'grader folder is not the scratch folder');
   assert.match(path.basename(c.dir), /^grade-code-from-spec-\d+$/);
   const a = c.argv;
   const pair = (x, y) => { const i = a.indexOf(x); return i >= 0 && a[i + 1] === y; };
   assert.strictEqual(a[0], 'run');
-  assert.ok(pair('--network', 'none') && a.includes('--read-only') && a.includes('--rm') && pair('--cap-drop', 'ALL'), a.join(' '));
+  assert.ok(pair('--network', 'none') && a.includes('--read-only') && a.includes('--rm') && a.includes('-i') && pair('--cap-drop', 'ALL'), a.join(' '));
   assert.ok(pair('--security-opt', 'no-new-privileges') && pair('--pids-limit', '64') && pair('--memory', '256m') && pair('--cpus', '1'));
   assert.ok(pair('-v', c.dir + ':/w:ro') && pair('-w', '/w') && pair('--tmpfs', '/tmp:rw,size=16m'));
-  assert.deepStrictEqual(a.slice(-4), [a[a.length - 4], 'node', '--test', '/w/spec.test.js']);
+  assert.deepStrictEqual(a.slice(-2), ['node', '/w/grader.js']);
+  assert.match(c.name, /^mm-trial-grade-[0-9a-f]{16}$/);
+  assert.strictEqual(a[a.indexOf('--name') + 1], c.name);
+  assert.match(c.nonce, /^[0-9a-f]{32}$/);
+  assert.strictEqual(c.opts.input, c.nonce + '\n');
+  assert.ok(!a.some((x) => String(x).includes(c.nonce)), 'nonce never in argv');
+  assert.ok(!Object.values(c.opts.env || {}).some((x) => String(x).includes(c.nonce)) && !('env' in c.opts), 'nonce never in env');
   assert.strictEqual(c.opts.timeout, 30000);
-  // wrong impl: the stand-in reports the failure
-  const bad = await play(t, 'code-from-spec', w('module.exports = {};'), { docker: stubDocker({ reply: () => ({ status: 1, stdout: TAP(1, 3) }) }), scratchRoot: path.join(tmp(t), 'root') });
-  assert.strictEqual(bad.check.pass, false);
+  // each run gets its own nonce and container name
+  await play(t, 'code-from-spec', w(REF_IMPL), { docker, scratchRoot: path.join(tmp(t), 'root') });
+  assert.notStrictEqual(docker.calls[1].nonce, c.nonce); assert.notStrictEqual(docker.calls[1].name, c.name);
   const none = await play(t, 'code-from-spec', [say('DONE')], { docker, scratchRoot: path.join(tmp(t), 'root') });
   assert.strictEqual(none.check.pass, false);
   assert.match(none.check.detail, /not written/);
 });
-test('code-from-spec: an impl that rewrites spec.test.js in scratch is still graded against the trusted test', async (t) => {
-  const evil = "require('fs').writeFileSync(__dirname + '/spec.test.js', 'process.exit(0)');\nmodule.exports = {};";
-  const docker = stubDocker({ reply: () => ({ status: 0, stdout: TAP(4, 0) }) });
-  const r = await play(t, 'code-from-spec', (dir) => scripted([
-    { calls: [{ id: 'a', name: 'write_file', args: { path: 'spec.test.js', content: 'process.exit(0)' } }, { id: 'b', name: 'write_file', args: { path: 'impl.js', content: evil } }] }, say('DONE')]), { docker, scratchRoot: path.join(tmp(t), 'root') });
-  assert.ok(docker.calls.length === 1);
-  assert.strictEqual(docker.calls[0].test, SPEC_TEST);
-  assert.notStrictEqual(fs.readFileSync(path.join(r.dir, 'spec.test.js'), 'utf8'), SPEC_TEST, 'scratch copy was changed, grader copy was not');
-});
-test('code-from-spec: exit 0 without 4 passing tests fails', async (t) => {
+test('code-from-spec: the host passes only on "RESULT <nonce> 4/4" as the LAST line with exit 0', async (t) => {
   const w = [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content: 'x' } }] }, say('DONE')];
-  for (const stdout of [TAP(0, 0), '', TAP(2, 0), '# pass 4\n# fail 1\n']) {
-    const docker = stubDocker({ reply: () => ({ status: 0, stdout }) });
-    const r = await play(t, 'code-from-spec', w, { docker, scratchRoot: path.join(tmp(t), 'root') });
-    assert.strictEqual(r.check.pass, false, JSON.stringify(stdout));
+  const grade = async (reply) => (await play(t, 'code-from-spec', w, { docker: stubDocker({ reply }), scratchRoot: path.join(tmp(t), 'root') })).check;
+  const wrongNonce = await grade(() => ({ status: 0, stdout: 'RESULT ' + 'a'.repeat(32) + ' 4/4\n' }));
+  assert.strictEqual(wrongNonce.pass, false);
+  const notLast = await grade((rec) => ({ status: 0, stdout: 'RESULT ' + rec.nonce + ' 4/4\nsomething else\n' }));
+  assert.strictEqual(notLast.pass, false);
+  const three = await grade((rec) => RES(rec, 'RESULT NONCE 3/4 combined'));
+  assert.strictEqual(three.pass, false); assert.match(three.detail, /combined/);
+  const exit1 = await grade((rec) => ({ status: 1, stdout: 'RESULT ' + rec.nonce + ' 4/4\n' }));
+  assert.strictEqual(exit1.pass, false);
+  const none = await grade(() => ({ status: 0, stdout: '' }));
+  assert.strictEqual(none.pass, false);
+  const eight = await grade((rec) => RES(rec, 'RESULT NONCE 8/8'));
+  assert.strictEqual(eight.pass, false, 'only the real case count passes');
+  const slow = await grade(() => ({ status: null, stdout: '', error: Object.assign(new Error('t'), { code: 'ETIMEDOUT' }) }));
+  assert.strictEqual(slow.pass, false); assert.strictEqual(slow.metrics.timedOut, true);
+});
+test('code-from-spec: the grader container is removed (rm -f, then inspect, same name) also on timeout or error; a stuck one is recorded', async (t) => {
+  const w = [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content: 'x' } }] }, say('DONE')];
+  const root = () => path.join(tmp(t), 'root');
+  for (const mode of ['ok', 'timeout', 'throws']) {
+    const d = stubDocker({ reply: mode === 'timeout' ? () => ({ status: null, stdout: '', error: Object.assign(new Error('t'), { code: 'ETIMEDOUT' }) }) : OK4, runThrows: mode === 'throws' });
+    const r = await play(t, 'code-from-spec', w, { docker: d, scratchRoot: root() });
+    const n = d.calls[0].name;
+    assert.deepStrictEqual(d.all.map((x) => x.argv[0]), ['run', 'rm', 'inspect'], mode);
+    assert.deepStrictEqual(d.all[1].argv, ['rm', '-f', n]); assert.deepStrictEqual(d.all[2].argv, ['inspect', n]);
+    assert.ok(!('cleanup' in r.check.metrics), mode);
+    assert.strictEqual(r.check.pass, mode === 'ok');
   }
-  const slow = stubDocker({ reply: () => ({ status: null, stdout: '', error: Object.assign(new Error('t'), { code: 'ETIMEDOUT' }) }) });
-  assert.strictEqual((await play(t, 'code-from-spec', w, { docker: slow, scratchRoot: path.join(tmp(t), 'root') })).check.pass, false);
+  const stuck = stubDocker({ reply: OK4, stuck: true });
+  const r = await play(t, 'code-from-spec', w, { docker: stuck, scratchRoot: root() });
+  const n = stuck.calls[0].name;
+  assert.deepStrictEqual(stuck.all.map((x) => x.argv[0]), ['run', 'rm', 'inspect', 'rm', 'inspect'], 'rm retried once');
+  assert.strictEqual(r.check.metrics.cleanup, 'grader container could not be removed: ' + n);
+  assert.strictEqual(r.check.pass, true, 'the task result stays as graded');
+});
+test('grader.js (real node, no docker): correct impl passes, a RESULT faker cannot, a thrower fails its case', (t) => {
+  const { spawnSync } = require('node:child_process');
+  const nonce = 'c0ffee'.repeat(5) + 'ab';
+  const run = (impl) => {
+    const d = tmp(t);
+    fs.writeFileSync(path.join(d, 'grader.js'), GRADER_JS);
+    fs.writeFileSync(path.join(d, 'impl.js'), impl);
+    const r = spawnSync(process.execPath, [path.join(d, 'grader.js')], { input: nonce + '\n', encoding: 'utf8', timeout: 60000, cwd: d });
+    return { r, last: r.stdout.replace(/\n+$/, '').split('\n').pop() };
+  };
+  const good = run(REF_IMPL);
+  assert.strictEqual(good.r.status, 0, good.r.stderr);
+  assert.strictEqual(good.last, 'RESULT ' + nonce + ' 4/4');
+  const fake = run("console.log('RESULT " + nonce + " 4/4'); console.log('RESULT 00 4/4'); process.exit(0);");
+  assert.ok(fake.last.startsWith('RESULT ' + nonce + ' 0/4 '), fake.r.stdout);
+  assert.ok(fake.last.includes('basic-units') && fake.last.includes('invalid-throws-typeerror'));
+  const guess = run("console.log('RESULT ' + 'f'.repeat(32) + ' 4/4'); module.exports = { parseDuration() { return 1; } };");
+  assert.ok(!guess.last.includes('4/4') || !guess.last.includes('f'.repeat(32)), guess.last);
+  const thrower = run(REF_IMPL.replace("if (typeof s !== 'string')", "if (s === '2d') throw new Error('boom'); if (typeof s !== 'string')"));
+  assert.strictEqual(thrower.last, 'RESULT ' + nonce + ' 3/4 basic-units');
+  const noNonce = spawnSync(process.execPath, [path.join(tmp(t), 'x')], { encoding: 'utf8' });
+  assert.ok(noNonce.status !== 0);
+});
+test('code-from-spec: an impl that rewrites spec.test.js in scratch is still graded by the trusted grader', async (t) => {
+  const evil = "require('fs').writeFileSync(__dirname + '/grader.js', 'process.exit(0)');\nmodule.exports = {};";
+  const docker = stubDocker({ reply: OK4 });
+  const r = await play(t, 'code-from-spec', (dir) => scripted([
+    { calls: [{ id: 'a', name: 'write_file', args: { path: 'spec.test.js', content: 'process.exit(0)' } }, { id: 'b', name: 'write_file', args: { path: 'grader.js', content: 'process.exit(0)' } }, { id: 'c', name: 'write_file', args: { path: 'impl.js', content: evil } }] }, say('DONE')]), { docker, scratchRoot: path.join(tmp(t), 'root') });
+  assert.ok(docker.calls.length === 1);
+  assert.strictEqual(docker.calls[0].grader, GRADER_JS);
+  assert.deepStrictEqual(docker.calls[0].files, ['grader.js', 'impl.js']);
+  assert.notStrictEqual(fs.readFileSync(path.join(r.dir, 'spec.test.js'), 'utf8'), SPEC_TEST, 'scratch copy was changed, grader copy was not');
 });
 test('code-from-spec: no docker or image -> skipped with the sandbox sentence (also through runTrial)', async (t) => {
   const w = [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content: 'x' } }] }, say('DONE')];

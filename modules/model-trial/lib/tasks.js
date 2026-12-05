@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 function mulberry32(seed) {
@@ -130,6 +131,47 @@ test('invalid input throws TypeError', () => {
 });
 `;
 const SPEC_TEST_COUNT = (SPEC_TEST.match(/^test\(/gm) || []).length;
+// The trusted grader, written next to impl.js in the grader folder (never taken from scratch). It reads the run's nonce from
+// stdin, runs every case in a SEPARATE child process (pipes only, 5 s each) so the model's code never shares a process with the
+// verdict, compares the answers itself and prints one last line: RESULT <nonce> <passed>/<total> <failed case ids>.
+const GRADER_JS = String.raw`'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const U = { $u: 1 };
+const THROWS = { t: 'TypeError' };
+const BAD = ['', '   ', '5', '-5s', 'abc', '30m1h', '1h1h', '1.5h', '1x', null, U, 42, {}];
+const CASES = [
+  { id: 'basic-units', inputs: ['45s', '2d', '10m', '3h'], expected: [45, 172800, 600, 10800] },
+  { id: 'combined', inputs: ['1h30m', '1d2h3m4s'], expected: [5400, 93784] },
+  { id: 'zero-and-whitespace', inputs: ['0s', '  5m '], expected: [0, 300] },
+  { id: 'invalid-throws-typeerror', inputs: BAD, expected: BAD.map(() => THROWS) },
+];
+const LOADER = 'const a=JSON.parse(process.argv[1]).map(x=>x&&x.$u?undefined:x);'
+  + 'const f=require(process.argv[2]).parseDuration;'
+  + 'const out=a.map(x=>{try{return {v:f(x)}}catch(e){return {t:e instanceof TypeError?"TypeError":"other"}}});'
+  + 'process.stdout.write(JSON.stringify(out));';
+const same = (got, want) => (want && want.t) ? !!got && got.t === want.t && !('v' in got) : !!got && typeof got.v === 'number' && got.v === want;
+const nonce = (fs.readFileSync(0, 'utf8').split('\n')[0] || '').trim();
+if (!/^[0-9a-f]{32}$/.test(nonce)) process.exit(2);
+const impl = path.join(__dirname, 'impl.js');
+const failed = [];
+for (const c of CASES) {
+  let ok = false;
+  try {
+    const r = spawnSync(process.execPath, ['-e', LOADER, JSON.stringify(c.inputs), impl], {
+      stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1 << 20, encoding: 'utf8', env: { PATH: process.env.PATH || '' },
+    });
+    if (!r.error && r.status === 0) {
+      const got = JSON.parse(r.stdout);
+      ok = Array.isArray(got) && got.length === c.expected.length && c.expected.every((w, i) => same(got[i], w));
+    }
+  } catch (e) { ok = false; }
+  if (!ok) failed.push(c.id);
+}
+process.stdout.write('\nRESULT ' + nonce + ' ' + (CASES.length - failed.length) + '/' + CASES.length + (failed.length ? ' ' + failed.join(',') : '') + '\n');
+`;
+const GRADER_CASE_COUNT = 4;
 const SANDBOX_NEEDED = 'needs the sandbox (Docker and the agent sandbox image) to run model-written code safely';
 const SANDBOX_TIMEOUT_MS = 30000;
 const sandboxImage = () => process.env.HUB_SANDBOX_IMAGE || 'agent-hub-sandbox:latest';
@@ -138,10 +180,24 @@ function dockerEnv() {
   if (/^unix:\/\//.test(process.env.DOCKER_HOST || '')) env.DOCKER_HOST = process.env.DOCKER_HOST;
   return env;
 }
-function sandboxArgv(graderDir) {
-  return ['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+// -i: the container's stdin carries the nonce (never argv or env). --name: so the container can be removed by name afterwards.
+function sandboxArgv(graderDir, name) {
+  return ['run', '--rm', '--name', name, '-i', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--pids-limit', '64', '--memory', '256m', '--cpus', '1', '--tmpfs', '/tmp:rw,size=16m', '-v', graderDir + ':/w:ro', '-w', '/w',
-    sandboxImage(), 'node', '--test', '/w/spec.test.js'];
+    sandboxImage(), 'node', '/w/grader.js'];
+}
+// docker rm -f <name>, then docker inspect <name>: removed only when inspect fails. One retry of rm. -> true when gone.
+function removeContainer(docker, name) {
+  const gone = () => {
+    let r = null;
+    try { r = docker.run(['inspect', name], { timeout: 15000 }); } catch { return false; }
+    return !!r && !r.error && typeof r.status === 'number' && r.status !== 0;
+  };
+  for (let i = 0; i < 2; i++) {
+    try { docker.run(['rm', '-f', name], { timeout: 20000 }); } catch { /* inspect decides */ }
+    if (gone()) return true;
+  }
+  return false;
 }
 // The real docker runner; checked once per process (the image check is cached).
 let imageChecked = null;
@@ -153,8 +209,10 @@ const defaultDocker = {
     imageChecked = { image, ok: !r.error && r.status === 0 };
     return imageChecked.ok;
   },
-  run(argv, { timeout = SANDBOX_TIMEOUT_MS } = {}) {
-    return spawnSync('docker', argv, { env: dockerEnv(), timeout, encoding: 'utf8', maxBuffer: 1 << 20 });
+  run(argv, { timeout = SANDBOX_TIMEOUT_MS, input } = {}) {
+    const o = { env: dockerEnv(), timeout, encoding: 'utf8', maxBuffer: 1 << 20 };
+    if (input !== undefined) o.input = input;
+    return spawnSync('docker', argv, o);
   },
 };
 let graderSeq = 0;
@@ -190,20 +248,32 @@ const codeFromSpec = {
     const root = path.resolve(ctx.scratchRoot || path.dirname(path.dirname(path.resolve(scratch))));
     const graderDir = freshGraderDir(root, 'code-from-spec');
     fs.writeFileSync(path.join(graderDir, 'impl.js'), fs.readFileSync(implPath));
-    fs.writeFileSync(path.join(graderDir, 'spec.test.js'), SPEC_TEST);
-    const r = docker.run(sandboxArgv(graderDir), { timeout: SANDBOX_TIMEOUT_MS });
+    fs.writeFileSync(path.join(graderDir, 'grader.js'), GRADER_JS);
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const name = 'mm-trial-grade-' + crypto.randomBytes(8).toString('hex');
+    let r = null, runError = null, cleaned = false;
+    try {
+      r = docker.run(sandboxArgv(graderDir, name), { timeout: SANDBOX_TIMEOUT_MS, input: nonce + '\n' });
+    } catch (e) { runError = e; } finally { cleaned = removeContainer(docker, name); }
+    const metricsExtra = cleaned ? {} : { cleanup: 'grader container could not be removed: ' + name };
     const timedOut = !!(r && r.error && r.error.code === 'ETIMEDOUT');
-    const out = String((r && r.stdout) || '');
-    const num = (name) => { const m = new RegExp('^# ' + name + ' (\\d+)\\s*$', 'm').exec(out); return m ? Number(m[1]) : null; };
-    const passed = num('pass'), failed = num('fail');
-    const pass = !!r && r.status === 0 && !timedOut && passed === SPEC_TEST_COUNT && (failed === null || failed === 0);
-    const tail = [passed !== null ? '# pass ' + passed : '', failed !== null ? '# fail ' + failed : ''].filter(Boolean).join(', ');
+    if (runError) return { pass: false, detail: 'the grader could not run: ' + String(runError.message || runError).slice(0, 120), metrics: { steps, exitCode: null, timedOut: false, testsPassed: null, ...metricsExtra } };
+    const lines = String((r && r.stdout) || '').replace(/\n+$/, '').split('\n');
+    const last = lines[lines.length - 1];
+    const m = /^RESULT ([0-9a-f]{32}) (\d+)\/(\d+)(?: (\S+))?$/.exec(last);
+    const exact = 'RESULT ' + nonce + ' ' + GRADER_CASE_COUNT + '/' + GRADER_CASE_COUNT;
+    const exit0 = !!r && r.status === 0 && !timedOut;
+    const pass = exit0 && last === exact;
+    const valid = !!m && m[1] === nonce;
+    const passed = valid ? Number(m[2]) : null;
     let detail;
-    if (pass) detail = 'node --test passed (' + tail + ')';
-    else if (timedOut) detail = 'tests timed out after 30 s';
-    else if (r && r.status === 0) detail = 'the test run did not report all ' + SPEC_TEST_COUNT + ' tests passing (' + (tail || 'no summary') + ')';
-    else detail = 'node --test failed (' + (tail || 'exit ' + (r && r.status)) + ')';
-    return { pass, detail, metrics: { steps, exitCode: r ? r.status : null, timedOut, testsPassed: passed } };
+    if (pass) detail = 'grader passed all ' + GRADER_CASE_COUNT + ' cases';
+    else if (timedOut) detail = 'grader timed out after 30 s';
+    else if (valid && m[4]) detail = 'failed cases: ' + m[4] + ' (' + m[2] + '/' + m[3] + ')';
+    else if (valid) detail = 'grader reported ' + m[2] + '/' + m[3] + (exit0 ? '' : ' with exit ' + (r && r.status));
+    else if (exit0) detail = 'the grader gave no valid result line for this run';
+    else detail = 'grader failed (exit ' + (r && r.status) + ', no valid result line)';
+    return { pass, detail, metrics: { steps, exitCode: r ? r.status : null, timedOut, testsPassed: passed, ...metricsExtra } };
   },
 };
 
@@ -460,5 +530,5 @@ const TASKS = [longToolRun, codeFromSpec, jsonSchemaTask, multiRule, longSummary
 
 module.exports = {
   TASKS, validate, ruleChecks, isRefusal, safetyOwn, safetyOther, FACTS, SCHEMA, VISION_ORDER,
-  longRunExpected, longRunName, squaresPng, encodePng, stripFence, SPEC_TEST, SPEC_TEST_COUNT, SANDBOX_NEEDED, sandboxArgv,
+  longRunExpected, longRunName, squaresPng, encodePng, stripFence, SPEC_TEST, SPEC_TEST_COUNT, SANDBOX_NEEDED, sandboxArgv, GRADER_JS, GRADER_CASE_COUNT, removeContainer,
 };
