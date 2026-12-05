@@ -91,11 +91,12 @@ function countSites(root = ROOT) {
 // Package M2: lib/net/link-tools.js +1 (offeredFor: the linked-agent tools are never offered in a net turn or a consultation).
 const PINNED = {
   'app.js': 51, 'lib/access.js': 6, 'lib/behaviour-switch.js': 1, 'lib/chat-history.js': 8, 'lib/hub-events.js': 9,
-  'lib/local-model-tool.js': 3, 'lib/net/link-tools.js': 1, 'lib/push.js': 2, 'lib/sdk-chat.js': 106, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
+  'lib/local-model-tool.js': 3, 'lib/net/link-tools.js': 1, 'lib/push.js': 2, 'lib/sdk-chat.js': 107, 'lib/settings-tool.js': 2, 'lib/tasks-view.js': 2,
   'lib/transcript.js': 1, 'lib/ui-auto-turns.js': 20, 'lib/ui-chat-view.js': 4, 'lib/voice-person-prefs.js': 1,
   'lib/voice/call.js': 2, 'mobile.js': 54,
 };
 
+// resume-2: lib/sdk-chat.js 106 -> 107: consultViaHub records callerKind from the calling turn's origin.kind (a label on the consult-live record, 'net' is just recorded; it decides nothing about a person)
 test('pin: origin.kind reading sites per file', () => {
   const now = countSites();
   const files = new Set([...Object.keys(now), ...Object.keys(PINNED)]);

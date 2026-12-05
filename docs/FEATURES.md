@@ -536,7 +536,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 
 *A main agent hands a long job to another agent and stays free to talk.*
 
-- **What it does:** A main agent can hand a long job, such as development or a long piece of writing, to another agent and be free to talk with you at once. The job shows on one line above the message box; the other agent keeps a status note next to the brief and its report comes back to your agent when it is done. You can open the job from that line to see who is on it, its state, and the status or the brief itself. A job cut short by a restart of your Maestro or by the plan's usage limit resumes by itself, up to 3 times, on the same agent and model.
+- **What it does:** A main agent can hand a long job, such as development or a long piece of writing, to another agent and be free to talk with you at once. The job shows on one line above the message box; the other agent keeps a status note next to the brief and its report comes back to your agent when it is done. You can open the job from that line to see who is on it, its state, and the status or the brief itself. A job cut short by a restart of your Maestro or by the plan's usage limit resumes by itself, up to 3 times, on the same agent and model, and so do scheduled tasks and questions one agent was answering for another that a restart cut short.
 - **When it helps:** When you ask for a long piece of work and do not want to wait, and you still want to talk to your main agent while it goes on.
 - **Cost or risk:** The other agent uses your plan or money while it works, and the handing agent may start follow-ups after the job ends.
 - **Default:** On a new install: on. On an install that already existed: off until you switch it on.
