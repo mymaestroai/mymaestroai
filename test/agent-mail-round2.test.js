@@ -96,6 +96,73 @@ test('1. a normal save works and returns the path in the folder; a taken name ge
   });
 });
 
+test('1. a write that fails empties the file through its own descriptor and never unlinks by name: another file put at that name meanwhile survives', async () => {
+  const hooks = {};
+  const realUnlink = fs.unlinkSync;
+  let unlinks = 0;
+  fs.unlinkSync = (...a) => { unlinks++; return realUnlink(...a); };
+  try {
+    await withEnv(async (env, g) => {
+      await connectMailbox(env, AGENT);
+      const dir = path.join(env.filesFor(AGENT), 'mail-attachments');
+      hooks.beforeWrite = (fd, name, d) => {
+        fs.writeSync(fd, Buffer.from('partial data'));                            // some data is already in the file ...
+        fs.renameSync(path.join(d, name), path.join(d, 'moved-away.txt'));        // ... then the entry is moved away and another file takes the name
+        fs.writeFileSync(path.join(d, name), 'someone else\'s file');
+        throw new Error('disk full');
+      };
+      await assert.rejects(() => env.service.gmail.saveAttachment(...attachmentFixture(g, 'a.txt', 'zz')), (e) => e.code === 'write' && e.message === 'The attachment could not be saved.');
+      assert.equal(unlinks, 0, 'nothing was unlinked by name');
+      assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'someone else\'s file', 'the other file is untouched');
+      assert.equal(fs.statSync(path.join(dir, 'moved-away.txt')).size, 0, 'the file that was made holds no data any more');
+    }, { hooks });
+  } finally { fs.unlinkSync = realUnlink; }
+});
+
+test('1. a write that fails leaves no data in the file that was made, and the error is the plain one', async () => {
+  const hooks = {};
+  await withEnv(async (env, g) => {
+    await connectMailbox(env, AGENT);
+    const dir = path.join(env.filesFor(AGENT), 'mail-attachments');
+    hooks.beforeWrite = (fd) => { fs.writeSync(fd, Buffer.from('partial data')); throw new Error('disk full'); };
+    await assert.rejects(() => env.service.gmail.saveAttachment(...attachmentFixture(g, 'a.txt', 'zz')), (e) => e.code === 'write');
+    for (const n of fs.readdirSync(dir)) assert.equal(fs.statSync(path.join(dir, n)).size, 0, `${n} holds no data`);
+  }, { hooks });
+});
+
+// ── 1b. the mailbox or the agent changes while the attachment is downloaded ──
+test('1. the agent is replaced (its identity changes) while the attachment downloads: MailError changed, nothing is written in the Files folder', async () => {
+  const ids = { [AGENT]: `box:${AGENT}` };
+  await withEnv(async (env, g) => {
+    await connectMailbox(env, AGENT);
+    const args = attachmentFixture(g);
+    let hit = 0;
+    g.state.onRequest = (rec) => { if (/\/attachments\//.test(rec.path)) { hit++; ids[AGENT] = 'box:another-agent-with-the-same-name'; } };
+    await assert.rejects(() => env.service.gmail.saveAttachment(...args), (e) => e.code === 'changed' && /changed while this was running/.test(e.message));
+    assert.equal(hit, 1, 'the identity changed during the download');
+    assert.equal(fs.existsSync(path.join(env.filesFor(AGENT), 'mail-attachments')), false, 'no folder, no file');
+  }, { identityOf: (a) => ids[a] || null });
+});
+
+test('1. the mailbox is reconnected (a new sign-in) while the attachment downloads: MailError changed, nothing is written in the Files folder', async () => {
+  await withEnv(async (env, g) => {
+    await connectMailbox(env, AGENT);
+    const args = attachmentFixture(g);
+    const { store, oauth, gmail } = env.service;
+    let done = false;
+    g.state.onRequest = async (rec) => {
+      if (done || !/\/attachments\//.test(rec.path)) return;
+      done = true;
+      store.disconnect(AGENT);
+      const s2 = await oauth.start({ agent: AGENT, local: false });
+      await oauth.paste(AGENT, s2.id, callbackFor(env, s2));
+    };
+    await assert.rejects(() => gmail.saveAttachment(...args), (e) => e.code === 'changed');
+    assert.equal(done, true);
+    assert.equal(fs.existsSync(path.join(env.filesFor(AGENT), 'mail-attachments')), false, 'no folder, no file');
+  });
+});
+
 test('1. where the folder cannot be held (no /proc/self/fd), saving is refused with a plain answer and nothing is fetched or written', async () => {
   await withEnv(async (env, g) => {
     await connectMailbox(env, AGENT);
@@ -232,7 +299,12 @@ async function rig(fn, { approved = ['sender@example.org'], ids = { 'agent-a': '
     const counts = { reads: 0 };
     const logs = [];
     const real = env.service.gmail;
-    const gmail = { ...real, getMessage: async (agent, id, o) => { if (failing.has(id)) { counts.reads++; throw Object.assign(new Error(`could not read ${SECRET}`), { code: 'network' }); } return real.getMessage(agent, id, o); } };
+    const gone = new Set();   // ids Gmail answers 404 for
+    const gmail = { ...real, getMessage: async (agent, id, o) => {
+      if (gone.has(id)) { counts.reads++; throw Object.assign(new Error(`no such message ${SECRET}`), { code: 'not_found' }); }
+      if (failing.has(id)) { counts.reads++; throw Object.assign(new Error(`could not read ${SECRET}`), { code: 'network' }); }
+      return real.getMessage(agent, id, o);
+    } };
     const watcher = createWatcher({
       service: { store: env.service.store, gmail }, now, pollMs: 15000, log: (m) => logs.push(m),
       startTurn: async (agent, text, opts) => { calls.turns.push({ agent, text, opts }); return { done: Promise.resolve('') }; },
@@ -243,14 +315,14 @@ async function rig(fn, { approved = ['sender@example.org'], ids = { 'agent-a': '
     const modifies = () => g.state.requests.filter((r) => r.method === 'POST' && /\/modify$/.test(r.path));
     await watcher.tick();   // the first check: records since
     clk.t += 1000;
-    await fn({ g, env, clk, calls, watcher, add, modifies, store: env.service.store, failing, counts, logs });
+    await fn({ g, env, clk, calls, watcher, add, modifies, store: env.service.store, failing, gone, counts, logs });
   } finally { env.cleanup(); await g.close(); }
 }
 const MANY = ['s0@example.org', 's1@example.org', 's2@example.org'];
 
 // ── 4. the watcher's retry map, paging and work limit ──
 test('4. a message whose read failed is read again at the next check and delivered, although the first page is all seen', async () => {
-  await rig(async ({ g, calls, watcher, add, store, failing, logs }) => {
+  await rig(async ({ g, clk, calls, watcher, add, store, failing, logs }) => {
     for (let i = 1; i <= 25; i++) add(`n${String(i).padStart(2, '0')}`, { from: `s${i % 3}@example.org` });   // 25 newer ones fill the first page
     add('old', { from: 's0@example.org' });                                                                  // the older one is on page 2
     failing.add('old');
@@ -260,6 +332,7 @@ test('4. a message whose read failed is read again at the next check and deliver
     assert.equal(store.watchOf(AGENT).retry.old.tries, 1, 'the failed read is remembered');
     assert.equal(logs.some((l) => l.includes(SECRET)), false, 'no content in the log');
     failing.clear();
+    clk.t += 15000;   // its first wait (15 s) is over
     await watcher.tick();
     assert.equal(calls.turns.length, 26);
     assert.equal(idOf(calls.turns[25]), 'old');
@@ -269,28 +342,101 @@ test('4. a message whose read failed is read again at the next check and deliver
   }, { approved: MANY });
 });
 
-test('4. a message that keeps failing is given up after 20 tries (and not found again as new); another after 2 days', async () => {
+test('4. a message that keeps failing is not given up after any number of tries (the waits grow), only after 2 days (and is not found again as new)', async () => {
   await rig(async ({ clk, calls, watcher, add, store, failing, counts, logs }) => {
     add('stuck');
     failing.add('stuck');
-    for (let i = 0; i < 19; i++) await watcher.tick();
-    assert.equal(store.watchOf(AGENT).retry.stuck.tries, 19);
+    for (let i = 0; i < 40; i++) { await watcher.tick(); clk.t += 15000; }   // 10 minutes of ticks, all failing
+    const e = store.watchOf(AGENT).retry.stuck;
+    assert.ok(e, 'still waiting to be read');
+    assert.ok(e.tries >= 5 && e.tries < 20, `the waits grow, so far fewer tries than ticks: ${e.tries}`);
+    assert.equal(counts.reads, e.tries);
+    assert.equal(store.watchOf(AGENT).seen.stuck, undefined, 'not given up');
     assert.equal(logs.some((l) => /gave up/.test(l)), false);
-    await watcher.tick();   // the 20th try
-    assert.deepEqual(store.watchOf(AGENT).retry, {});
-    assert.ok(store.watchOf(AGENT).seen.stuck, 'not found again as a new message');
-    assert.equal(logs.filter((l) => /gave up reading a message of agent-a after 20 tries/.test(l)).length, 1);
-    const reads = counts.reads;
-    await watcher.tick();
-    assert.equal(counts.reads, reads, 'not read any more');
-    add('slow');
-    failing.add('slow');
-    await watcher.tick();
-    assert.equal(store.watchOf(AGENT).retry.slow.tries, 1);
     clk.t += 2 * 24 * 60 * 60 * 1000 + 60000;
     await watcher.tick();
     assert.deepEqual(store.watchOf(AGENT).retry, {});
-    assert.ok(store.watchOf(AGENT).seen.slow);
+    assert.ok(store.watchOf(AGENT).seen.stuck, 'not found again as a new message');
+    assert.equal(logs.filter((l) => /gave up reading a message of agent-a/.test(l)).length, 1);
+    const reads = counts.reads;
+    await watcher.tick();
+    assert.equal(counts.reads, reads, 'not read any more');
+    assert.equal(calls.turns.length, 0);
+    assert.equal(logs.some((l) => l.includes(SECRET)), false);
+  });
+});
+
+test('4. a Gmail outage of more than 10 minutes (every check fails) and then recovery: the message is still delivered, once', async () => {
+  await rig(async ({ clk, calls, watcher, add, store, failing, logs }) => {
+    add('m1');
+    failing.add('m1');
+    for (let i = 0; i < 45; i++) { await watcher.tick(); clk.t += 15000; }   // 11 minutes, 45 checks, all failing (the old limit of 20 would have given up)
+    assert.equal(calls.turns.length, 0);
+    assert.ok(store.watchOf(AGENT).retry.m1, 'still remembered');
+    assert.equal(store.watchOf(AGENT).seen.m1, undefined);
+    failing.clear();   // Gmail is back
+    clk.t += 30 * 60 * 1000;   // the longest wait there is
+    await watcher.tick();
+    assert.equal(calls.turns.length, 1);
+    assert.equal(idOf(calls.turns[0]), 'm1');
+    assert.ok(store.watchOf(AGENT).seen.m1);
+    assert.deepEqual(store.watchOf(AGENT).retry, {});
+    await watcher.tick();
+    assert.equal(calls.turns.length, 1, 'once');
+    assert.equal(logs.some((l) => /gave up/.test(l) || l.includes(SECRET)), false);
+  });
+});
+
+test('4. the backoff: no attempt before nextTs; each failure doubles the wait from 15 s, up to 30 minutes', async () => {
+  await rig(async ({ clk, watcher, add, store, failing, counts }) => {
+    add('m1');
+    failing.add('m1');
+    await watcher.tick();
+    assert.equal(counts.reads, 1);
+    assert.equal(store.watchOf(AGENT).retry.m1.nextTs, clk.t + 15000, 'first failure: 15 s');
+    clk.t += 14000;
+    await watcher.tick();
+    assert.equal(counts.reads, 1, 'too early: not read');
+    assert.equal(store.watchOf(AGENT).retry.m1.tries, 1);
+    clk.t += 1000;
+    await watcher.tick();
+    assert.equal(counts.reads, 2, 'due: read');
+    assert.equal(store.watchOf(AGENT).retry.m1.tries, 2);
+    assert.equal(store.watchOf(AGENT).retry.m1.nextTs, clk.t + 30000, 'second failure: 30 s');
+    clk.t += 29999;
+    await watcher.tick();
+    assert.equal(counts.reads, 2);
+    clk.t += 1;
+    await watcher.tick();
+    assert.equal(counts.reads, 3);
+    assert.equal(store.watchOf(AGENT).retry.m1.nextTs, clk.t + 60000, 'third failure: 60 s');
+    for (let i = 0; i < 15; i++) { clk.t = store.watchOf(AGENT).retry.m1.nextTs; await watcher.tick(); }
+    assert.equal(store.watchOf(AGENT).retry.m1.nextTs, clk.t + 30 * 60 * 1000, 'never longer than 30 minutes');
+  });
+});
+
+test('4. Gmail answers 404 for a message: it is dropped at once (not kept, not read again, not found again as new)', async () => {
+  await rig(async ({ clk, calls, watcher, add, store, failing, gone, counts, logs }) => {
+    add('g1');
+    gone.add('g1');
+    await watcher.tick();
+    assert.equal(counts.reads, 1);
+    assert.deepEqual(store.watchOf(AGENT).retry, {});
+    assert.ok(store.watchOf(AGENT).seen.g1);
+    // one that failed earlier for another reason and is then gone
+    add('g2');
+    failing.add('g2');
+    await watcher.tick();
+    assert.ok(store.watchOf(AGENT).retry.g2);
+    failing.clear(); gone.add('g2');
+    clk.t += 15000;
+    const reads = counts.reads;
+    await watcher.tick();
+    assert.equal(counts.reads, reads + 1);
+    assert.deepEqual(store.watchOf(AGENT).retry, {});
+    assert.ok(store.watchOf(AGENT).seen.g2);
+    await watcher.tick();
+    assert.equal(counts.reads, reads + 1, 'not read again');
     assert.equal(calls.turns.length, 0);
     assert.equal(logs.some((l) => l.includes(SECRET)), false);
   });

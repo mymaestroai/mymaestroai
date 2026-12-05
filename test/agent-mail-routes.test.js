@@ -89,7 +89,7 @@ test('the list: client (masked), mailboxes, agents; no secret anywhere', async (
     assert.equal(r.body.client.set, true);
     assert.equal(r.body.client.clientId, ID.slice(-6));
     assert.equal(r.body.mailboxes.length, 1);
-    assert.deepEqual(r.body.mailboxes[0], { agent: 'agent-a', display: 'Agent A', address: 'mailbox-a@example.com', mode: 'draft', approved: [], cc: [], status: 'connected', connectedAt: r.body.mailboxes[0].connectedAt });
+    assert.deepEqual(r.body.mailboxes[0], { agent: 'agent-a', display: 'Agent A', address: 'mailbox-a@example.com', mode: 'draft', approved: [], arcSenders: [], cc: [], cap: 50, status: 'connected', connectedAt: r.body.mailboxes[0].connectedAt });
     const shown = JSON.stringify(r.body);
     for (const secret of [SECRET, 'at-1', 'rt-1', 'good-code']) assert.ok(!shown.includes(secret));
     assert.ok(!/secretEnc|tokenEnc|verifier/.test(shown));

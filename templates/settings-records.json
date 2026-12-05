@@ -31712,6 +31712,148 @@
      "selector": "#st-p5c-autoRecover"
     }
    ]
+  },
+  {
+   "id": "OPT-1115",
+   "kind": "setting",
+   "name": "Agent mailbox: draft or send",
+   "labels": [
+    "Draft only",
+    "Send directly to approved senders"
+   ],
+   "what": "Whether an agent's own Gmail mailbox only saves drafts, or may also send. Draft only: the agent writes drafts and you send them from Gmail. Send directly to approved senders: the agent may send email to the addresses on its approved list, at most the daily limit (50 a day unless you change it). An address that is not on the list still needs your card for that one message.",
+   "when": "Leave it on Draft only until you trust what the agent writes. Switch to sending when you want an agent to answer the people you approved without you opening Gmail each time.",
+   "risk": "A mailbox that sends can email real people in your name; each message carries a line saying it comes from an AI agent. It can be switched on only when at least one address is approved. The agent itself can never change this setting.",
+   "def": "Default: Draft only. We recommend leaving it there until you have read a few of the agent's drafts.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "agent mailbox",
+    "mailbox mode",
+    "draft only",
+    "send directly",
+    "agent sends email",
+    "gmail drafts"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].mode (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setMode (draft or send; send refused while no address is approved); lib/agent-mail/tools.js mail_send reads it (draft: refused, no card); written by POST /api/agent-mail/<agent>/settings (an admin's own browser session) and by the lead's change_setting after the owner's Confirm (lib/settings-apply kind agent-mail). No agent tool changes it. No restart."
+  },
+  {
+   "id": "OPT-1116",
+   "kind": "setting",
+   "name": "Agent mailbox: approved senders",
+   "labels": [
+    "Approved senders"
+   ],
+   "what": "The email addresses an agent's mailbox trusts: new mail from them wakes the agent, and (when the mailbox sends directly) the agent may send to them without asking. One address per line, up to 100. Taking an address off the list also switches off its forwarded-mail (ARC) setting.",
+   "when": "Add the people you want this agent to work with by email, such as yourself or a colleague. Remove an address when you no longer want the agent to act on mail from it.",
+   "risk": "Mail from an approved address can start the agent working, so approve only addresses you trust. Anyone who can write as that address could try to steer the agent. The agent itself can never change this list.",
+   "def": "Default: empty, so no mail wakes the agent and nothing is sent directly.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "approved senders",
+    "trusted senders",
+    "allowed email addresses",
+    "agent email addresses",
+    "mailbox senders"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].approved (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setApproved (lower-case addr-specs, at most 100; prunes arcSenders; an empty list puts a sending mailbox back to Draft only); read by lib/agent-mail/watcher.js (who wakes the agent) and tools.js mail_send (who needs no card). Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm. No agent tool changes it."
+  },
+  {
+   "id": "OPT-1117",
+   "kind": "setting",
+   "name": "Agent mailbox: always copy",
+   "labels": [
+    "Always CC"
+   ],
+   "what": "Addresses that get a copy (CC) of every email this agent sends or drafts from its mailbox, for example your own address. One address per line, up to 10.",
+   "when": "Use it to keep yourself in the loop on everything an agent writes.",
+   "risk": "Every message the agent sends or drafts is copied to these addresses, including anything private in it. The agent itself can never change this list.",
+   "def": "Default: empty, so no one is copied.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "always cc",
+    "copy me",
+    "cc every email",
+    "mailbox copy",
+    "agent email copy"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].cc (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setCc (at most 10); lib/agent-mail/compose.js adds them as Cc to every draft and every sent message, de-duplicated against the recipients; mail_send does not ask a card for an always-CC address in cc. Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm."
+  },
+  {
+   "id": "OPT-1118",
+   "kind": "setting",
+   "name": "Agent mailbox: forwarded mail (ARC) per sender",
+   "labels": [
+    "Accept forwarded mail checked by the sender's mail filter (ARC)"
+   ],
+   "what": "Which approved senders of an agent's mailbox may have their mail accepted when it arrives through a forwarding service, which would otherwise make Gmail's own checks fail. The list holds the addresses with the switch on; each one must also be on the approved senders list.",
+   "when": "Switch it on for one approved address only when you know its mail reaches this mailbox through a forwarder and you trust that forwarder. Leave it off if you are not sure.",
+   "risk": "An address with this switch on is trusted on the forwarder's word about who really sent the message, so a mistake here lets a forged message wake the agent. The agent itself can never change this list.",
+   "def": "Default: empty, so no address has the switch on.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "arc",
+    "forwarded mail",
+    "forwarding service",
+    "mailbox sender filter",
+    "agent mailbox forwarding"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].arcSenders (POST /api/agent-mail/<agent>/settings field arc)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setArc (an approved address only; kept sorted; taking an address off the approved list removes it); read by lib/agent-mail/verdict.js and watcher.js (who wakes the agent). Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm (lib/agent-mail/settings writeWithHistory: one change-history line, Undo for 24 hours). No agent tool changes it."
+  },
+  {
+   "id": "OPT-1119",
+   "kind": "setting",
+   "name": "Agent mailbox: daily send limit",
+   "labels": [
+    "Daily limit"
+   ],
+   "what": "How many emails an agent's mailbox may send in one day (the owner's own day, from midnight). A whole number from 1 to 200. When the limit is reached the agent is told and uses drafts until midnight.",
+   "when": "Lower it while you are still learning how much an agent writes; raise it for an agent that answers many people each day.",
+   "risk": "A higher limit lets a mailbox that sends directly email more real people in your name before it is stopped. The agent itself can never change this setting.",
+   "def": "Default: 50 a day.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "daily limit",
+    "send limit",
+    "emails per day",
+    "mailbox cap",
+    "agent email limit"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].cap (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js capOf and setCap (a whole number 1 to 200, default 50); lib/agent-mail/tools.js mail_send reads it (the day is the owner's local day: store sentToday and nextReset). Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm; each change is one change-history line with Undo. No agent tool changes it."
   }
  ]
 }

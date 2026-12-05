@@ -1444,11 +1444,18 @@
         "phone"
       ],
       "ask": "Ask your Maestro: \"Can you give my assistant its own mailbox so it can draft replies for me?\"",
-      "settings": [],
+      "settings": [
+        "OPT-1115",
+        "OPT-1116",
+        "OPT-1117",
+        "OPT-1118",
+        "OPT-1119"
+      ],
       "tools": [
         "mail_draft",
         "mail_read",
-        "mail_search"
+        "mail_search",
+        "mail_send"
       ],
       "pages": [],
       "modules": [],

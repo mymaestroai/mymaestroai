@@ -181,7 +181,7 @@ test('client set: the line with the last six, Change, and an agent row with the 
   const rows = all(t.host, '.am-agent');
   assert.strictEqual(rows.length, 3);
   assert.ok(rows[0].textContent.includes('scout@x.com') && rows[0].textContent.includes('Connected') && rows[0].textContent.includes('Draft only'));
-  assert.deepStrictEqual(all(rows[0], 'button').map((b) => b.textContent), ['Disconnect']);
+  assert.deepStrictEqual(all(rows[0], 'button').map((b) => b.textContent), ['Settings', 'Disconnect']);
   assert.ok(rows[1].textContent.includes('Needs sign in'));
   assert.deepStrictEqual(all(rows[1], 'button').map((b) => b.textContent), ['Sign in again', 'Disconnect']);
   assert.ok(rows[2].textContent.includes('No mailbox'));
@@ -292,4 +292,104 @@ test('wiring: served, loaded by index.html, mounted in an admin-only Settings se
   assert.strictEqual(tools[tools.indexOf('st-links-section') + 1], 'st-agent-mail-section');
   const src = read('lib/ui-agent-mail.js');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML/.test(src.replace(/^\s*\/\/.*$/gm, '').replace(/^\s*\*.*$/gm, '')));
+});
+
+// ---- piece 3: the inline Settings editor of a connected mailbox ---------------------------------------------------------------
+const MB = { agent: 'scout', display: 'Scout', address: 'scout@x.com', mode: 'draft', approved: ['a@example.org', 'b@example.org'], arcSenders: ['b@example.org'], cc: ['c@example.org'], status: 'connected' };
+const SET_POST = 'POST /api/agent-mail/scout/settings';
+const radios = (host) => all(host, 'input').filter((i) => i.getAttribute('type') === 'radio');
+const checks = (host) => all(host, 'input').filter((i) => i.getAttribute('type') === 'checkbox');
+
+test('Settings is on a connected mailbox only; it opens the editor: two mode choices with their one line, approved senders, the ARC list with its help, always-CC, Save', async () => {
+  const t = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB, { ...MB, agent: 'guide', display: 'Guide', status: 'needs_signin' }]) } });
+  await t.mount();
+  assert.strictEqual(all(t.host, 'textarea').length, 0, 'closed at first');
+  const rows = all(t.host, '.am-agent');
+  assert.ok(btn(rows[0], 'Settings') && !btn(rows[1], 'Settings') && !btn(rows[2], 'Settings'), 'only the connected one');
+  await press(t.host, 'Settings');
+  const r = radios(t.host);
+  assert.deepStrictEqual(r.map((x) => x.getAttribute('aria-label')), ['Draft only: the agent writes drafts, you send them from Gmail.', 'Send directly to approved senders: the agent may send to the addresses below.']);
+  assert.deepStrictEqual(r.map((x) => x.checked), [true, false], 'Draft only is the mode now');
+  const [approved, cc] = all(t.host, 'textarea');
+  assert.strictEqual(approved.getAttribute('aria-label'), 'Approved senders (one address per line)');
+  assert.strictEqual(approved.value, 'a@example.org\nb@example.org');
+  assert.strictEqual(cc.getAttribute('aria-label'), 'Always CC (one address per line)');
+  assert.strictEqual(cc.value, 'c@example.org');
+  const text = t.host.textContent;
+  assert.ok(text.includes("Accept forwarded mail checked by the sender's mail filter (ARC)"));
+  assert.ok(text.includes('Leave it off if you are not sure.'), 'the one-line help');
+  assert.deepStrictEqual(checks(t.host).map((c) => c.checked), [false, true], 'one box per approved address; the stored ARC switch is on');
+  assert.ok(checks(t.host)[1].getAttribute('aria-label').endsWith('b@example.org'));
+  assert.ok(btn(t.host, 'Close'));
+  await press(t.host, 'Close');
+  assert.strictEqual(all(t.host, 'textarea').length, 0, 'closed again');
+});
+
+test('Save posts mode, approved (lower-case), arc and cc to the mailbox\'s settings route, then redraws with "Saved."; the ARC boxes follow the approved list as it is typed', async () => {
+  const t = setup({
+    'GET /api/agent-mail': { status: 200, body: withClient([MB]) },
+    [SET_POST]: { status: 200, body: { ok: true } },
+  });
+  await t.mount();
+  await press(t.host, 'Settings');
+  const [send] = [radios(t.host)[1]];
+  send.checked = true; radios(t.host)[0].checked = false;
+  let [approved, cc] = all(t.host, 'textarea');
+  approved.value = 'a@example.org\nNew@Example.org\nb@example.org';
+  for (const fn of approved.listeners.input) await fn({ type: 'input', target: approved });
+  assert.deepStrictEqual(checks(t.host).map((c) => c.getAttribute('aria-label').split(': ').pop()), ['a@example.org', 'new@example.org', 'b@example.org']);
+  assert.deepStrictEqual(checks(t.host).map((c) => c.checked), [false, false, true], 'b keeps its switch');
+  const first = checks(t.host)[0]; first.checked = true;
+  for (const fn of first.listeners.change) await fn({ type: 'change', target: first });
+  cc.value = 'c@example.org, d@example.org';
+  await press(t.host, 'Save');
+  const post = t.calls.find((c) => c.method === 'POST' && c.url === '/api/agent-mail/scout/settings');
+  assert.ok(post, 'posted to the mailbox\'s route');
+  assert.deepStrictEqual(post.body, { mode: 'send', approved: ['a@example.org', 'new@example.org', 'b@example.org'], arc: ['a@example.org', 'b@example.org'], cc: ['c@example.org', 'd@example.org'], cap: 50 }, 'the daily limit rides along (50 when the mailbox has none yet)');
+  assert.ok(all(t.host, '.am-agent')[0].textContent.includes('Saved.'));
+  assert.strictEqual(all(t.host, 'textarea').length, 0, 'the editor closes after a save');
+});
+
+test('the daily limit field: a number box from 1 to 200 with the mailbox\'s own value; Save posts it as cap; a value outside 1..200 is refused on the page, nothing is posted', async () => {
+  const t = setup({
+    'GET /api/agent-mail': { status: 200, body: withClient([{ ...MB, cap: 12 }]) },
+    [SET_POST]: { status: 200, body: { ok: true } },
+  });
+  await t.mount();
+  await press(t.host, 'Settings');
+  const num = all(t.host, 'input').filter((i) => i.getAttribute('type') === 'number');
+  assert.strictEqual(num.length, 1, 'one number box');
+  assert.strictEqual(num[0].getAttribute('min'), '1');
+  assert.strictEqual(num[0].getAttribute('max'), '200');
+  assert.strictEqual(num[0].value, '12', 'the mailbox\'s own limit');
+  for (const bad of ['0', '201', '', 'ten', '2.5', '-3']) {
+    num[0].value = bad;
+    await press(t.host, 'Save');
+    assert.ok(all(t.host, '[role=alert]').some((a) => a.textContent === 'The daily limit must be a whole number from 1 to 200.'), `refused: ${bad}`);
+    assert.ok(!t.calls.some((c) => c.method === 'POST'), `nothing posted for ${bad}`);
+  }
+  num[0].value = '200';
+  await press(t.host, 'Save');
+  const post = t.calls.find((c) => c.method === 'POST' && c.url === '/api/agent-mail/scout/settings');
+  assert.ok(post);
+  assert.strictEqual(post.body.cap, 200);
+});
+
+test('a refused save keeps the editor and shows the server\'s words as an alert; a 403 says to sign in as an admin; a send-mode mailbox says so in its row', async () => {
+  const t = setup({
+    'GET /api/agent-mail': { status: 200, body: withClient([{ ...MB, mode: 'send' }]) },
+    [SET_POST]: { status: 400, body: { ok: false, error: 'Add at least one approved sender before switching to "Send directly to approved senders".' } },
+  });
+  await t.mount();
+  assert.ok(all(t.host, '.am-agent')[0].textContent.includes('Sends to approved senders'));
+  await press(t.host, 'Settings');
+  assert.deepStrictEqual(radios(t.host).map((x) => x.checked), [false, true]);
+  await press(t.host, 'Save');
+  const a = all(t.host, '[role=alert]');
+  assert.strictEqual(a.length, 1);
+  assert.ok(a[0].textContent.startsWith('Add at least one approved sender'));
+  assert.strictEqual(all(t.host, 'textarea').length, 2, 'the editor stays open');
+  const u = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB]) }, [SET_POST]: { status: 403, body: { error: 'x' } } });
+  await u.mount(); await press(u.host, 'Settings'); await press(u.host, 'Save');
+  assert.ok(u.host.textContent.includes('Sign in with an admin account in your browser to do this.'));
 });

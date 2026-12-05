@@ -284,6 +284,17 @@ function liveAdminSession(req) {
   const u = hubAuth.getUser(req.hubUser.id);
   return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req) && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id);
 }
+/** The person at their own browser session NOW (for the agent mailbox's "waiting for your OK" list): { id, isAdmin } when a signed-in, enabled,
+ *  non-link account holds a live session (a program's token or a service account never counts); on a hub without accounts the one person ('owner').
+ *  null otherwise. The id is the one the mail card was addressed to (lib/sdk-chat mailCardPerson). */
+function livePersonSession(req) {
+  if (!req || req.hubToken || req.hubService) return null;
+  if (!hubAuth.hasUsers()) return { id: 'owner', isAdmin: true };
+  if (!req.hubUser || !req.hubSessionId || req.hubPendingTotp || req.hubIdentKind !== 'user') return null;
+  const u = hubAuth.getUser(req.hubUser.id);
+  if (!u || u.disabled || hubAuth.isLinkUser(u) || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return null;
+  return { id: String(u.id), isAdmin: u.role === 'admin' };
+}
 /** The step-up: this signed-in account's password (and two-factor code when the account has it) from a request body.
  *  Returns null when right, else the message to show. Used by the backup routes and the module permission routes. */
 function accountStepUp(user, b, ip) {
@@ -2728,7 +2739,9 @@ async function handleHttpRequest(req, res) {
       const r = await require('./lib/agent-mail/routes').handle({
         method: req.method, pathname, req,
         isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
+        personSession: livePersonSession,   // the two outbox routes (messages waiting for the owner's OK) are for the person signed in, not only admins
         readBody, service: require('./lib/agent-mail').getAgentMail(),
+        actorUser: req.hubUser && !req.hubPendingTotp ? req.hubUser.id : null,   // the change history's "who" for a settings change
         agents: () => (require('./lib/agents').getAgentsSync() || []).filter(a => a && typeof a.name === 'string' && !(a.owner && !hubAuth.admins().some(u => String(u.id) === String(a.owner)))).map(a => ({ name: a.name, display: a.display || a.name })),
       });
       if (res.destroyed) return;

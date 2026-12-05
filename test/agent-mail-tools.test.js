@@ -1,7 +1,7 @@
 'use strict';
 // The three mailbox tools against the stand-in Google: offered only with a connected mailbox, search and read map the stand-in's data,
 // attachments land in the agent's own Files folder under safe names, the draft carries plain + html, the disclosure line, the
-// always-CC addresses and In-Reply-To, and every result with email text starts with the data line. There is no send tool.
+// always-CC addresses and In-Reply-To, and every result with email text starts with the data line. mail_send is tested in agent-mail-send.test.js.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -63,10 +63,10 @@ test('the tools are offered only to an agent with a connected mailbox, on its ow
   } finally { env.cleanup(); await g.close(); }
 });
 
-test('the tool list is exactly search, read, draft: there is no send tool', async () => {
+test('the tool list is exactly search, read, draft, send; no tool changes a mailbox\'s mode or lists', async () => {
   const specs = mailTools.toolSpecs(() => null);
-  assert.deepEqual(specs.map((s) => s.name), ['mail_search', 'mail_read', 'mail_draft']);
-  assert.ok(!specs.some((s) => /send/i.test(s.name)));
+  assert.deepEqual(specs.map((s) => s.name), ['mail_search', 'mail_read', 'mail_draft', 'mail_send']);
+  assert.ok(!specs.some((s) => /mode|approved|setting|_arc$|_cc$/i.test(s.name)));
   for (const s of specs) assert.ok(s.description && s.parameters.type === 'object' && typeof s.zod === 'function' && typeof s.run === 'function');
 });
 

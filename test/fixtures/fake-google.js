@@ -2,7 +2,7 @@
 // A stand-in for Google's token endpoint and the Gmail REST API, for the agent-mail tests: an http server on 127.0.0.1 (port 0),
 // nothing else. It records what it received (the .requests list) and answers from what the test put in .messages, .threads,
 // .attachments. Endpoints: POST /token, GET /auth (only a link target), and under /gmail/v1/users/me: profile, messages (list, get),
-// messages/<id>/attachments/<att>, threads/<id>, drafts (create).
+// messages/<id>/attachments/<att>, threads/<id>, drafts (create), messages/send (recorded in .sent with the decoded raw MIME).
 const http = require('http');
 
 const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
@@ -41,6 +41,8 @@ async function startFakeGoogle() {
     grantedScope: SCOPE,
     expiresIn: 3600,
     tokenCount: 0,
+    sent: [],                // messages/send: { id, raw (the decoded MIME), threadId }
+    sendStatus: 200,         // another status makes messages/send fail with it
   };
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -104,6 +106,14 @@ async function startFakeGoogle() {
           return ids ? send(200, { id: decodeURIComponent(m[1]), messages: ids.map((i) => state.messages[i]) }) : send(404, { error: { code: 404 } });
         }
         if (req.method === 'POST' && rest === 'drafts') return send(200, { id: 'draft-1', message: { id: 'dm-1' } });
+        if (req.method === 'POST' && rest === 'messages/send') {
+          // record the raw message (decoded) and any thread id; answer like Gmail: the new message's id and thread
+          if (state.sendStatus && state.sendStatus !== 200) return send(state.sendStatus, { error: { code: state.sendStatus } });
+          const rawMime = rec.json && typeof rec.json.raw === 'string' ? Buffer.from(rec.json.raw, 'base64url').toString('utf8') : '';
+          const id = `sent-${state.sent.length + 1}`;
+          state.sent.push({ id, raw: rawMime, threadId: (rec.json && rec.json.threadId) || null });
+          return send(200, { id, threadId: (rec.json && rec.json.threadId) || `t-${id}`, labelIds: ['SENT'] });
+        }
       }
       send(404, { error: 'not found' });
     });

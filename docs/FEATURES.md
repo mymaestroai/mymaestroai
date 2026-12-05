@@ -697,5 +697,6 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Can you give my assistant its own mailbox so it can draft replies for me?"
-- **Tools:** mail_draft, mail_read, mail_search
+- **Settings:** OPT-1115, OPT-1116, OPT-1117, OPT-1118, OPT-1119
+- **Tools:** mail_draft, mail_read, mail_search, mail_send
 - **Added:** 2026-12-05

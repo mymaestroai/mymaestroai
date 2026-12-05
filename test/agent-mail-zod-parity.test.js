@@ -32,6 +32,8 @@ test('zod accepts a normal call and refuses a missing required key', () => {
   assert.ok(by.mail_read.safeParse({ threadId: 't1' }).success);
   assert.ok(by.mail_draft.safeParse({ to: ['a@example.org'], cc: [], subject: 's', text: 't', html: '<p>t</p>', replyToId: 'm1' }).success);
   assert.ok(!by.mail_draft.safeParse({ to: ['a@example.org'], subject: 's' }).success);
+  assert.ok(by.mail_send.safeParse({ to: ['a@example.org'], cc: [], subject: 's', text: 't', html: '<p>t</p>', replyToId: 'm1' }).success);
+  assert.ok(!by.mail_send.safeParse({ to: ['a@example.org'], subject: 's' }).success);
 });
 
 test('lib/sdk-chat registers the mail tools in its three places', () => {
@@ -46,6 +48,6 @@ test('lib/sdk-chat registers the mail tools in its three places', () => {
   assert.ok(cat, 'the mail category exists');
   const re = new RegExp(cat[1]);
   for (const s of specs) assert.ok(re.test(s.name), `${s.name} is in the mail category`);
-  assert.ok(!re.test('mail_send') && !re.test('wallet_swap'));
+  assert.ok(re.test('mail_send') && !re.test('wallet_swap') && !re.test('mail_set_mode'));
   assert.match(src, /const ALWAYS_INCLUDE = \[[^\]]*'mail'[^\]]*\]/);
 });
