@@ -9,6 +9,7 @@ const childProcess = require('child_process');
 const { runTrial } = require('./lib/runner');
 const { scorecardText } = require('./lib/scorecard');
 const providers = require('./lib/providers');
+const rules = require('./lib/rules');
 
 const HOME = () => process.env.HOME || require('os').homedir();
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
@@ -79,6 +80,18 @@ function readSamples(file) {
   try { const a = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.trim()).slice(0, 5).map((x) => x.slice(0, 4000)) : []; } catch { return []; }
 }
 
+// The samples file holds the owner's own words: it is deleted as soon as it has been read (and again when the run ends).
+function removeSamples(file) { if (!file) return; try { fs.unlinkSync(file); } catch { /* already gone */ } }
+
+// The rule is checked again here, right before the first sample is replayed: what the plan saw may have changed since (the agent's
+// model, keep-on-box, a team folder). -> plain reason when the samples must be dropped, else null. Same files, same lookup as index.js.
+function recheckSamples(agentName, models, env = process.env) {
+  const f = rules.dataFiles(env, __dirname);
+  let agents = null, settings = null;
+  try { agents = rules.readJson(f.agentsFile()); settings = rules.readJson(f.settingsFile()); } catch { /* unreadable */ }
+  return rules.samplesBlockedReason({ agentName, baseline: models[0], models, agents, settings });
+}
+
 // ---- stub (tests) -----------------------------------------------------------------------------------
 // Scripted stand-in: a model id containing 'err' fails every step; any other answers with short plain text.
 function stubStep(modelId) {
@@ -91,6 +104,11 @@ function stubStep(modelId) {
 
 // deps (tests): { spawn, spawnSync } stand-ins for child_process.
 async function main(argv, log = (s) => console.log(s), deps = {}) {
+  let samplesFile = null;
+  try { samplesFile = parseArgs(argv).samples; } catch { /* parseArgs below reports it */ }
+  try { return await run(argv, log, deps); } finally { removeSamples(samplesFile); }
+}
+async function run(argv, log, deps) {
   const args = parseArgs(argv);
   const home = HOME();
   const stub = process.env.MODEL_TRIAL_STUB === '1';
@@ -102,7 +120,13 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
     });
     return code;
   }
-  const samples = readSamples(args.samples);
+  let samples = readSamples(args.samples);
+  removeSamples(args.samples);
+  let samplesSkipped = null;
+  if (samples.length) {
+    samplesSkipped = recheckSamples(args.agent, args.models);
+    if (samplesSkipped) { samples = []; log('Real requests were not used: ' + samplesSkipped + '.'); }
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outFile = args.out || path.join(home, 'trials', stamp + '.json');
   const scratchRoot = path.join(home, 'scratch');
@@ -123,7 +147,9 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
         log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)' + (status === 'pass' || !detail ? '' : ' - ' + String(detail).slice(0, 120)));
       },
     });
-    if (args.agent) { results.agent = args.agent; fs.writeFileSync(outFile, JSON.stringify(results, null, 2)); }
+    if (args.agent) results.agent = args.agent;
+    if (samplesSkipped) results.samplesSkipped = samplesSkipped;
+    if (args.agent || samplesSkipped) fs.writeFileSync(outFile, JSON.stringify(results, null, 2));
     for (const m of results.models) if (m.error) log('model ' + m.id + ': ' + m.error);
     log('RESULTS: ' + outFile);
     log(scorecardText(results));
@@ -134,7 +160,7 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, runLocked, stubStep, readSamples };
+module.exports = { main, parseArgs, runLocked, stubStep, readSamples, recheckSamples };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error('Trial failed: ' + ((e && e.message) || e)); process.exit(1); });

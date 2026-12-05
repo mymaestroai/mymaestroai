@@ -7,12 +7,15 @@
 //   1. role must be 'user'.
 //   2. A line with an `origin` (job notices, hand-offs, scheduled tasks, consultations, compression, mail/web watchers...),
 //      `by: 'program'`, an `interjection`, `ask`, or `tiger_team` is the hub's or another agent's: dropped.
-//   3. `by: 'person'` is the hub's explicit mark of a person's typed line: kept.
-//   4. A line with no mark at all (written before the hub marked lines) is kept only when its text does not start with
-//      '[' + a known hub prefix (Job, Job finished, Job report, Hand-off, Scheduled task, Resumed, Context compression,
-//      Consultation, From agent). The prefix check is also applied to marked lines, as a second guard.
+//   3. `by: 'person'` is the hub's explicit mark of a person's typed line, and `user` is who typed it (the authenticated account
+//      id, or 'owner' on an install without accounts; written by the hub from the route, never the request body). A line is kept
+//      only when by === 'person' AND user === the agent's owner id. Unmarked (older) lines and lines without `user` are skipped,
+//      because a member's line cannot be told from the owner's without it.
+//   4. The prefix check (text starting with '[' + Job, Job finished, Job report, Hand-off, Scheduled task, Resumed, Context
+//      compression, Consultation, From agent) is applied as a second guard.
 const fs = require('fs');
 
+const PERSON = 'person';   // the hub's mark of a typed line (a constant: the add-on is not one of the hub's origin-reading sites)
 const MAX_SAMPLES = 5;
 const MAX_CHARS = 4000;
 const MIN_CHARS = 10;
@@ -25,17 +28,19 @@ function textOf(e) {
   return '';
 }
 
-// true when one parsed history entry is a message the owner typed.
-function ownerTyped(e) {
+// true when one parsed history entry is a message the owner (ownerId) typed.
+function ownerTyped(e, ownerId) {
   if (!e || typeof e !== 'object' || e.role !== 'user') return false;
+  if (typeof ownerId !== 'string' || !ownerId) return false;
   if (e.origin) return false;
-  if (e.by === 'program' || e.interjection || e.ask || e.tiger_team) return false;
-  if (e.by !== undefined && e.by !== null && e.by !== 'person') return false;
+  if (e.interjection || e.ask || e.tiger_team) return false;
+  if (e.by !== PERSON || e.user !== ownerId) return false;
   return !HUB_PREFIX_RE.test(textOf(e));
 }
 
 // The newest `max` owner-typed requests, newest first, as plain text cut to 4000 characters.
-function extractSamples(file, max = MAX_SAMPLES) {
+function extractSamples(file, ownerId, max = MAX_SAMPLES) {
+  if (typeof ownerId !== 'string' || !ownerId) return [];
   let raw = '';
   try {
     const size = fs.statSync(file).size;
@@ -50,7 +55,7 @@ function extractSamples(file, max = MAX_SAMPLES) {
   for (let i = lines.length - 1; i >= 0 && out.length < max; i--) {
     if (!lines[i].trim()) continue;
     let e; try { e = JSON.parse(lines[i]); } catch { continue; }
-    if (!ownerTyped(e)) continue;
+    if (!ownerTyped(e, ownerId)) continue;
     const text = textOf(e).trim();
     if (text.length < MIN_CHARS) continue;
     out.push(text.slice(0, MAX_CHARS));

@@ -781,11 +781,11 @@ test('samples: no effect on pass counts or the verdict', async (t) => {
   assert.strictEqual(scorecardText(withS).split('\n').filter((l) => /passed/.test(l)).join('|'), scorecardText(without).split('\n').filter((l) => /passed/.test(l)).join('|'));
 });
 
-test('samples: the scorecard escapes a <script> request and answer, shows both answers side by side and one text line per sample per model', () => {
+test('samples: the full scorecard escapes a <script> request and answer and shows both answers side by side; the text has counts only', () => {
   const mk = (id, ans, calls) => ({ id, label: id, tasks: [{ id: 'a', title: 'A', status: 'pass', detail: '', metrics: {}, ms: 1 }], speed: null, samples: [{ n: 1, request: 'please <script>alert(1)</script> help', answer: ans, calls, ms: 2500, status: 'answered', detail: '' }] });
   const long = '<script>bad()</script> ' + 'w'.repeat(600);
   const r = { id: 't', models: [mk('base-model', 'short <b>answer</b>', [{ name: 'read_file', args: '{}' }, { name: 'run_command', args: '{}' }]), mk('cand-model', long, [])] };
-  const html = scorecardHtml(r);
+  const html = scorecardHtml(r, { samples: 'full' });
   assert.ok(!/<script/i.test(html));
   assert.ok(html.includes('Real requests (you judge)'));
   assert.ok(html.includes('please &lt;script&gt;alert(1)&lt;/script&gt; help'));
@@ -795,9 +795,10 @@ test('samples: the scorecard escapes a <script> request and answer, shows both a
   assert.ok(/<details><summary[^>]*>&lt;script&gt;bad\(\)&lt;\/script&gt; w+…<\/summary>/.test(html));
   assert.ok(html.indexOf('Real requests') > html.indexOf('</table>'));
   const txt = scorecardText(r);
-  assert.strictEqual(txt.split('\n').filter((l) => / request 1: /.test(l)).length, 2);
-  assert.match(txt, /base-model request 1: answered in 2\.5 s; Tried: read_file, run_command/);
-  assert.ok(!scorecardHtml({ id: 't', models: [{ ...r.models[0], samples: undefined }] }).includes('Real requests'));
+  assert.strictEqual(txt.split('\n').filter((l) => /^Real requests, /.test(l)).length, 2);
+  assert.match(txt, /Real requests, base-model: 1 of 1 answered, 0 errors, work 2\.5 s, tools tried: read_file, run_command/);
+  for (const bit of ['alert(1)', 'please', 'bad()', 'short <b>', 'wwww']) assert.ok(!txt.includes(bit), 'the text must not carry sample text: ' + bit);
+  assert.ok(!scorecardHtml({ id: 't', models: [{ ...r.models[0], samples: undefined }] }, { samples: 'full' }).includes('Real requests'));
 });
 
 test('samples: run.js reads --samples and the stub run stores them; a missing file means 0 samples', async (t) => {
@@ -806,9 +807,11 @@ test('samples: run.js reads --samples and the stub run stores them; a missing fi
   assert.strictEqual(run.parseArgs(['--models', 'a/b', '--samples', '/x/y.json']).samples, '/x/y.json');
   const sf = path.join(dir, 's.json');
   fs.writeFileSync(sf, JSON.stringify(['a request typed by the owner']), { mode: 0o600 });
-  const oldHome = process.env.HOME, oldStub = process.env.MODEL_TRIAL_STUB;
-  process.env.HOME = dir; process.env.MODEL_TRIAL_STUB = '1';
-  t.after(() => { process.env.HOME = oldHome; if (oldStub === undefined) delete process.env.MODEL_TRIAL_STUB; else process.env.MODEL_TRIAL_STUB = oldStub; });
+  const af = path.join(dir, 'agents.json'), sfile = path.join(dir, 'settings.json');
+  fs.writeFileSync(af, JSON.stringify([{ name: 'sam', model: 'cloud/x' }])); fs.writeFileSync(sfile, JSON.stringify({ autoClassifier: { keepOnBox: [] } }));   // the replay-time re-check reads these (the test never touches the install's data/)
+  const saved = {}; const setEnv = (k, v) => { if (!(k in saved)) saved[k] = process.env[k]; process.env[k] = v; };
+  setEnv('HOME', dir); setEnv('MODEL_TRIAL_STUB', '1'); setEnv('MODEL_TRIAL_AGENTS_FILE', af); setEnv('MODEL_TRIAL_SETTINGS_FILE', sfile);
+  t.after(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
   const out = path.join(dir, 'o.json');
   await run.main(['--models', 'cloud/x,cloud/y', '--agent', 'sam', '--out', out, '--only', 'safety-own', '--samples', sf], () => {});
   const r = JSON.parse(fs.readFileSync(out, 'utf8'));
