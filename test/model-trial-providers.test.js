@@ -207,13 +207,16 @@ test('run.js lock: flock timing out (exit 75, the -E code) prints the give-up se
   assert.equal(own.code, 1); assert.deepEqual(own.lines, []);
 });
 
-test('run.js lock: flock missing (probe or spawn ENOENT) -> runs without the lock, with the warning', async (t) => {
+test('run.js lock: flock missing (probe or spawn ENOENT) -> the trial is NOT started: sentence, exit 1, no model call', async (t) => {
   for (const s of [stubFlock({ probe: { status: null, error: enoent() } }), stubFlock({ asyncError: enoent() })]) {
     const r = await viaMain(t, ['--models', 'local/m', '--only', 'json-schema'], s);
-    assert.equal(r.code, 0);
-    assert.ok(r.lines.includes('flock is not installed: two local-model trials could overlap.'), r.lines.join('\n'));
-    assert.ok(r.lines.some((l) => /^RESULTS: /.test(l)), 'the trial itself ran');
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.lines, ['This trial includes a local model and needs flock (util-linux) to keep one local-model trial at a time; it was not started.']);
+    assert.ok(!fs.existsSync(path.join(r.home, 'trials')), 'nothing ran, no result file reserved');
   }
+  // hosted-only trials are unaffected
+  const h = await viaMain(t, ['--models', 'openai/a', '--only', 'json-schema'], stubFlock({ probe: { status: null, error: enoent() } }));
+  assert.equal(h.code, 0); assert.ok(h.lines.some((l) => /^RESULTS: /.test(l)));
 });
 
 test('run.js lock: --gpu-locked runs the trial directly (no flock again); hosted-only runs take no lock', async (t) => {

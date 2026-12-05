@@ -200,20 +200,22 @@ function removeContainer(docker, name) {
   }
   return false;
 }
-// Names of grader containers that could not be confirmed removed: <scratchRoot>/../leftover-graders.txt, one per line.
-const leftoverFile = (root) => path.join(path.dirname(root), 'leftover-graders.txt');
-function readLeftovers(file) {
-  try { return fs.readFileSync(file, 'utf8').split('\n').map((s) => s.trim()).filter((s) => /^mm-trial-grade-[0-9a-f]+$/.test(s)); } catch { return []; }
+// Grader containers that could not be confirmed removed: one marker file per container, named exactly the container name,
+// in <scratchRoot>/../leftover-graders/. Markers are only ever created, or deleted once removal is confirmed (never rewritten).
+const LEFTOVER_NAME = /^mm-trial-grade-[0-9a-f]{16}$/;
+const leftoverDir = (root) => path.join(path.dirname(root), 'leftover-graders');
+function addLeftover(dir, name) {
+  if (!LEFTOVER_NAME.test(name)) return;
+  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), '', { flag: 'wx' }); } catch { /* EEXIST or best effort */ }
 }
-function addLeftover(file, name) {
-  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, name + '\n'); } catch { /* best effort */ }
-}
-// A later run: try to remove every listed container first; keep only those still not confirmed removed.
-function sweepLeftovers(docker, file) {
-  const names = readLeftovers(file);
-  if (!names.length) return;
-  const keep = names.filter((n) => !removeContainer(docker, n));
-  try { fs.writeFileSync(file, keep.map((n) => n + '\n').join('')); } catch { /* best effort */ }
+// A later run: try to remove every marked container first; delete only the markers whose removal is confirmed.
+function sweepLeftovers(docker, dir) {
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((n) => LEFTOVER_NAME.test(n)); } catch { return; }
+  for (const n of names) {
+    if (!removeContainer(docker, n)) continue;
+    try { fs.unlinkSync(path.join(dir, n)); } catch { /* another trial confirmed it first */ }
+  }
 }
 // The real docker runner; checked once per process (the image check is cached).
 let imageChecked = null;
@@ -262,7 +264,7 @@ const codeFromSpec = {
     const docker = ctx.docker || defaultDocker;
     if (!docker.available()) return { skipped: true, detail: SANDBOX_NEEDED, metrics: { steps } };
     const root = path.resolve(ctx.scratchRoot || path.dirname(path.dirname(path.resolve(scratch))));
-    const leftovers = leftoverFile(root);
+    const leftovers = leftoverDir(root);
     sweepLeftovers(docker, leftovers);
     const graderDir = freshGraderDir(root, 'code-from-spec');
     fs.writeFileSync(path.join(graderDir, 'impl.js'), fs.readFileSync(implPath));

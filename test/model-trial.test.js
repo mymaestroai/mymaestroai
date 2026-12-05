@@ -300,7 +300,8 @@ test('code-from-spec: the grader container is removed (rm -f, then inspect, same
   assert.deepStrictEqual(down.all.map((x) => x.argv[0]), ['run', 'rm', 'inspect', 'rm', 'inspect'], 'rm + inspect retried once');
   assert.strictEqual(r.check.pass, false); assert.strictEqual(r.check.error, true);
   assert.strictEqual(r.check.detail, sentence(n));
-  assert.strictEqual(fs.readFileSync(path.join(base, 'leftover-graders.txt'), 'utf8'), n + '\n');
+  assert.deepStrictEqual(fs.readdirSync(path.join(base, 'leftover-graders')), [n]);
+  assert.strictEqual(fs.readFileSync(path.join(base, 'leftover-graders', n), 'utf8'), '');
   // a container that is still there (inspect exits 0) is the same
   const stuck = stubDocker({ reply: OK4, stuck: true });
   const r2 = await play(t, 'code-from-spec', w, { docker: stuck, scratchRoot: root() });
@@ -311,25 +312,30 @@ test('code-from-spec: the grader container is removed (rm -f, then inspect, same
   assert.strictEqual(res.models[0].tasks[0].status, 'error');
   assert.match(res.models[0].tasks[0].detail, /^grade incomplete: the grader container mm-trial-grade-[0-9a-f]{16} could not be confirmed removed$/);
 });
-test('code-from-spec: leftover-graders.txt: the next grading run removes the listed containers first and drops the confirmed ones', async (t) => {
+test('code-from-spec: leftover-graders/: a sweep removes only confirmed markers; a marker added meanwhile survives; invalid names are ignored', async (t) => {
   const w = [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content: 'x' } }] }, say('DONE')];
   const base = tmp(t);
-  const list = path.join(base, 'leftover-graders.txt');
-  const a = 'mm-trial-grade-' + 'a'.repeat(16); const b = 'mm-trial-grade-' + 'b'.repeat(16);
-  fs.writeFileSync(list, a + '\n' + b + '\n');
-  // a is removable, b stays (the stub keeps containers named in `keep` alive)
+  const dir = path.join(base, 'leftover-graders');
+  fs.mkdirSync(dir);
+  const nm = (c) => 'mm-trial-grade-' + c.repeat(16);
+  const a = nm('a'), b = nm('b'), c = nm('c');
+  for (const n of [a, b]) fs.writeFileSync(path.join(dir, n), '');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), ''); fs.writeFileSync(path.join(dir, 'mm-trial-grade-zz'), '');
+  // a is removable, b stays (still there); while a is inspected, "another trial" adds marker c
   const d = stubDocker({ reply: OK4 });
   const run = d.run;
   d.run = (argv, opts) => {
     if (argv[0] === 'rm' && argv[2] === b) { d.all.push({ argv, opts }); return { status: 0 }; }
     if (argv[0] === 'inspect' && argv[1] === b) { d.all.push({ argv, opts }); return { status: 0, stdout: '[{}]' }; }
+    if (argv[0] === 'inspect' && argv[1] === a) fs.writeFileSync(path.join(dir, c), '');
     return run(argv, opts);
   };
   const r = await play(t, 'code-from-spec', w, { docker: d, scratchRoot: path.join(base, 'root') });
   const firsts = d.all.map((x) => x.argv.join(' '));
   assert.deepStrictEqual(firsts.slice(0, 2), ['rm -f ' + a, 'inspect ' + a], 'a is removed before any grading');
   assert.ok(firsts.indexOf('rm -f ' + b) < firsts.findIndex((x) => x.startsWith('run ')), 'b tried before the run too');
-  assert.strictEqual(fs.readFileSync(list, 'utf8'), b + '\n', 'only the confirmed one is dropped');
+  assert.ok(!firsts.some((x) => x.includes('notes.txt') || x.includes('grade-zz')), 'invalid names never reach docker');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), [b, c, 'mm-trial-grade-zz', 'notes.txt'].sort(), 'only the confirmed marker is gone; the late one survives');
   assert.strictEqual(r.check.pass, true, r.check.detail);
 });
 test('grader.js (real node, no docker): correct impl passes, a RESULT faker cannot, a thrower fails its case', (t) => {

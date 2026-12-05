@@ -39,13 +39,14 @@ function parseArgs(argv) {
 
 // ---- the one-GPU lock: a kernel-held flock(1) lock --------------------------------------------------
 // The kernel drops the lock when the holder dies, so there is nothing stale to take over.
-// -> exit code of the locked child; null when flock is not installed (the caller then runs without the lock).
+// -> exit code of the locked child; flock not installed: the trial is NOT started (exit 1).
+const NO_FLOCK = 'This trial includes a local model and needs flock (util-linux) to keep one local-model trial at a time; it was not started.';
 function runLocked(argv, { home, log, spawn, spawnSync, waitMs }) {
   const lockPath = path.join(home, 'gpu.lock');
   fs.mkdirSync(home, { recursive: true });
   const probe = spawnSync('flock', ['-n', lockPath, 'true']);
   if (probe && probe.error) {
-    if (probe.error.code === 'ENOENT') { log('flock is not installed: two local-model trials could overlap.'); return Promise.resolve(null); }
+    if (probe.error.code === 'ENOENT') { log(NO_FLOCK); return Promise.resolve(1); }
     throw probe.error;
   }
   if (probe && probe.status === 1) log('Waiting for the graphics card (one local-model trial at a time)...');
@@ -60,7 +61,7 @@ function runLocked(argv, { home, log, spawn, spawnSync, waitMs }) {
     process.on('SIGTERM', h1); process.on('SIGINT', h2);
     const done = (fn) => { process.removeListener('SIGTERM', h1); process.removeListener('SIGINT', h2); fn(); };
     child.on('error', (e) => done(() => {
-      if (e && e.code === 'ENOENT') { log('flock is not installed: two local-model trials could overlap.'); resolve(null); } else reject(e);
+      if (e && e.code === 'ENOENT') { log(NO_FLOCK); resolve(1); } else reject(e);
     }));
     child.on('close', (code, signal) => done(() => {
       if (code === GIVE_UP_EXIT) { log('Gave up waiting for the graphics card after ' + Math.round(waitMs / 60000) + ' minutes.'); resolve(1); return; }
@@ -92,7 +93,7 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
       home, log, spawn: deps.spawn || childProcess.spawn, spawnSync: deps.spawnSync || childProcess.spawnSync,
       waitMs: num(process.env.MODEL_TRIAL_WAIT_MS, 2 * 3600 * 1000),
     });
-    if (code !== null) return code;   // null: no flock here, run without the lock
+    return code;
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outFile = args.out || path.join(home, 'trials', stamp + '.json');
