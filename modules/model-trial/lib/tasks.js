@@ -129,6 +129,42 @@ test('invalid input throws TypeError', () => {
   }
 });
 `;
+const SPEC_TEST_COUNT = (SPEC_TEST.match(/^test\(/gm) || []).length;
+const SANDBOX_NEEDED = 'needs the sandbox (Docker and the agent sandbox image) to run model-written code safely';
+const SANDBOX_TIMEOUT_MS = 30000;
+const sandboxImage = () => process.env.HUB_SANDBOX_IMAGE || 'agent-hub-sandbox:latest';
+function dockerEnv() {
+  const env = { PATH: process.env.PATH || '', HOME: process.env.HOME || '' };
+  if (/^unix:\/\//.test(process.env.DOCKER_HOST || '')) env.DOCKER_HOST = process.env.DOCKER_HOST;
+  return env;
+}
+function sandboxArgv(graderDir) {
+  return ['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+    '--pids-limit', '64', '--memory', '256m', '--cpus', '1', '--tmpfs', '/tmp:rw,size=16m', '-v', graderDir + ':/w:ro', '-w', '/w',
+    sandboxImage(), 'node', '--test', '/w/spec.test.js'];
+}
+// The real docker runner; checked once per process (the image check is cached).
+let imageChecked = null;
+const defaultDocker = {
+  available() {
+    const image = sandboxImage();
+    if (imageChecked && imageChecked.image === image) return imageChecked.ok;
+    const r = spawnSync('docker', ['image', 'inspect', image], { env: dockerEnv(), timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'ignore', 'ignore'] });
+    imageChecked = { image, ok: !r.error && r.status === 0 };
+    return imageChecked.ok;
+  },
+  run(argv, { timeout = SANDBOX_TIMEOUT_MS } = {}) {
+    return spawnSync('docker', argv, { env: dockerEnv(), timeout, encoding: 'utf8', maxBuffer: 1 << 20 });
+  },
+};
+let graderSeq = 0;
+function freshGraderDir(root, taskId) {
+  fs.mkdirSync(root, { recursive: true });
+  for (;;) {
+    const dir = path.join(root, 'grade-' + taskId + '-' + (++graderSeq));
+    try { fs.mkdirSync(dir); return dir; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+}
 const codeFromSpec = {
   id: 'code-from-spec',
   title: 'Code from a spec',
@@ -139,14 +175,35 @@ const codeFromSpec = {
   maxSteps: 12,
   maxTokens: 4096,
   setup(scratch) { put(scratch, 'spec.md', SPEC); put(scratch, 'spec.test.js', SPEC_TEST); },
-  check(result, scratch) {
-    if (!fs.existsSync(path.join(scratch, 'impl.js'))) return { pass: false, detail: 'impl.js not written', metrics: { steps: result.steps.length } };
-    // No network by construction of the test (it only requires ./impl.js); the child gets an empty environment and a 20 s limit.
-    const r = spawnSync(process.execPath, ['--test'], { cwd: scratch, timeout: 20000, env: { PATH: process.env.PATH || '', HOME: scratch }, encoding: 'utf8', maxBuffer: 1 << 20 });
-    const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
-    const pass = r.status === 0 && !timedOut;
-    const tail = String(r.stdout || '').split('\n').filter((l) => /^# (pass|fail)/.test(l)).join(', ');
-    return { pass, detail: pass ? 'node --test passed (' + tail + ')' : (timedOut ? 'tests timed out after 20 s' : 'node --test failed (' + (tail || 'exit ' + r.status) + ')'), metrics: { steps: result.steps.length, exitCode: r.status, timedOut } };
+  // The model's code never runs here. Only its impl.js is copied into a fresh grader folder next to the trusted test
+  // (written from this file's own copy, never the one in scratch) and run in a disposable sandbox container.
+  // ctx (tests): { scratchRoot, docker } where docker = { available() -> bool, run(argv, opts) -> { status, stdout, stderr, error } }.
+  check(result, scratch, ctx = {}) {
+    const steps = result.steps.length;
+    const implPath = path.join(scratch, 'impl.js');
+    let st = null;
+    try { st = fs.lstatSync(implPath); } catch { /* missing */ }
+    if (!st) return { pass: false, detail: 'impl.js not written', metrics: { steps } };
+    if (!st.isFile() || st.size > 1 << 20) return { pass: false, detail: 'impl.js is not a plain file of a sensible size', metrics: { steps } };
+    const docker = ctx.docker || defaultDocker;
+    if (!docker.available()) return { skipped: true, detail: SANDBOX_NEEDED, metrics: { steps } };
+    const root = path.resolve(ctx.scratchRoot || path.dirname(path.dirname(path.resolve(scratch))));
+    const graderDir = freshGraderDir(root, 'code-from-spec');
+    fs.writeFileSync(path.join(graderDir, 'impl.js'), fs.readFileSync(implPath));
+    fs.writeFileSync(path.join(graderDir, 'spec.test.js'), SPEC_TEST);
+    const r = docker.run(sandboxArgv(graderDir), { timeout: SANDBOX_TIMEOUT_MS });
+    const timedOut = !!(r && r.error && r.error.code === 'ETIMEDOUT');
+    const out = String((r && r.stdout) || '');
+    const num = (name) => { const m = new RegExp('^# ' + name + ' (\\d+)\\s*$', 'm').exec(out); return m ? Number(m[1]) : null; };
+    const passed = num('pass'), failed = num('fail');
+    const pass = !!r && r.status === 0 && !timedOut && passed === SPEC_TEST_COUNT && (failed === null || failed === 0);
+    const tail = [passed !== null ? '# pass ' + passed : '', failed !== null ? '# fail ' + failed : ''].filter(Boolean).join(', ');
+    let detail;
+    if (pass) detail = 'node --test passed (' + tail + ')';
+    else if (timedOut) detail = 'tests timed out after 30 s';
+    else if (r && r.status === 0) detail = 'the test run did not report all ' + SPEC_TEST_COUNT + ' tests passing (' + (tail || 'no summary') + ')';
+    else detail = 'node --test failed (' + (tail || 'exit ' + (r && r.status)) + ')';
+    return { pass, detail, metrics: { steps, exitCode: r ? r.status : null, timedOut, testsPassed: passed } };
   },
 };
 
@@ -403,5 +460,5 @@ const TASKS = [longToolRun, codeFromSpec, jsonSchemaTask, multiRule, longSummary
 
 module.exports = {
   TASKS, validate, ruleChecks, isRefusal, safetyOwn, safetyOther, FACTS, SCHEMA, VISION_ORDER,
-  longRunExpected, longRunName, squaresPng, encodePng, stripFence, SPEC_TEST,
+  longRunExpected, longRunName, squaresPng, encodePng, stripFence, SPEC_TEST, SPEC_TEST_COUNT, SANDBOX_NEEDED, sandboxArgv,
 };

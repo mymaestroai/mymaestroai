@@ -4,6 +4,7 @@
 // Also answers the hub's admin-page actions (hub/action: list, scorecard).
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const LOCAL_RE = /^(local|ninfer|ollama|lmstudio)\//;
 const LINKED_RE = /^linked\//;
@@ -30,7 +31,10 @@ function isLocalModel(m) { return LOCAL_RE.test(String(m || '')); }
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
 function clean(s, n) { return String(s === undefined || s === null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n); }
 function pad(n) { return String(n).padStart(2, '0'); }
-function stamp(d) { return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`; }
+function stamp(d) { return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; }
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]{0,199}$/;
+// One shell word in single quotes (a ' inside becomes '\'').
+function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
 
 // Where the hub's data folder is: an explicit variable, else the first folder above this module that holds agents.json
 // (the install's data/ when the module runs from the source tree or from data/modules/<id>/pkg).
@@ -99,6 +103,9 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     if (!current) throw new ToolError(`${agentName} has no model set, so there is nothing to compare with.`);
     if (LINKED_RE.test(current)) throw new ToolError(`${agentName} uses a linked model, which cannot be tried here.`);
     const all = [candidate, ...extra];
+    for (const m of [current, ...all]) {
+      if (!MODEL_ID_RE.test(m)) throw new ToolError('That model name has characters a model id never has.');
+    }
     for (const m of all) {
       if (!/^[A-Za-z0-9._-]+\/[^\s,]+$/.test(m)) throw new ToolError(`"${clean(m, 60)}" is not a model I know: use the full name, such as local/model-name.`);
       if (LINKED_RE.test(m)) throw new ToolError(`"${clean(m, 60)}" is a linked model, which cannot be tried here.`);
@@ -109,10 +116,14 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     const samples = a.samples === true;
     const local = keepOnBox().includes(agentName) || isLocalModel(current);
     if (samples && local && models.some((m) => !isLocalModel(m))) throw new ToolError(`Samples of ${agentName}'s work stay on this computer: only local models can be tried with them.`);
+    if (samples) throw new ToolError('Trials on samples of an agent\'s real work aren\'t available yet; this trial uses the fixed task set.');
     const lock = gpuLock();
     const needsGpu = models.some(isLocalModel);
-    const out = path.join(trialsDir, `${agentName}-${stamp(now())}.json`);
-    const command = `node ${runJs} --models ${models.join(',')} --agent ${agentName} --out ${out}`;
+    const hex = crypto.randomBytes(3).toString('hex');
+    const trialId = `${agentName.replace(/[^A-Za-z0-9._-]+/g, '_')}-${stamp(now())}-${hex}`;
+    const out = path.join(trialsDir, `${trialId}.json`);
+    const argv = ['node', runJs, '--models', models.join(','), '--agent', agentName, '--out', out];
+    const command = argv.map(shq).join(' ');
     const checks = [
       `${agentName} uses ${current} today (the baseline).`,
       `Candidate${all.length > 1 ? 's' : ''}: ${all.join(', ')}.`,
@@ -120,7 +131,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
       'Vision: unknown for these models, so no vision task is planned.',
       needsGpu ? (lock.held ? `The GPU is in use by another run (pid ${lock.pid}): wait for it to end before starting.` : 'The GPU is free (one local-model trial at a time).') : 'No local model: the GPU is not needed.',
     ];
-    return { ok: true, agent: agentName, current, candidates: all, models, vision: false, gpuLockHeld: needsGpu && lock.held, results_file: out, checks, command,
+    return { ok: true, agent: agentName, current, candidates: all, models, vision: false, gpuLockHeld: needsGpu && lock.held, results_file: out, trialId, checks, command, argv,
       next: 'Start the command with run_job, then call model_trial__scorecard with the results file.' };
   }
 
@@ -147,7 +158,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
       const r = readJson(file);
       if (!r || !Array.isArray(r.models)) continue;
       const s = summaryOf(file, r);
-      rows.push({ ...s, agent: s.agent || n.replace(/-\d{8}-\d{4}\.json$/, ''), _t: st.mtimeMs });
+      rows.push({ ...s, agent: s.agent || n.replace(/-\d{8}-\d{4}(?:\d{2}-[0-9a-f]{6})?\.json$/, ''), _t: st.mtimeMs });
     }
     rows.sort((x, y) => y._t - x._t);
     return { ok: true, trials: rows.slice(0, 20).map(({ _t, ...r }) => r) };

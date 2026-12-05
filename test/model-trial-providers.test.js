@@ -165,7 +165,7 @@ test('run.js lock: gives up after the wait limit (exit 1) and leaves the other l
   assert.ok(fs.existsSync(lock));
 });
 
-test('run.js lock: stale locks (dead pid, or older than the limit) are taken over', async (t) => {
+test('run.js lock: only a dead pid is taken over; a live pid keeps the lock however old', async (t) => {
   const home = tmp(t);
   const lock = path.join(home, 'gpu.lock');
   const env = { HOME: home, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_POLL_MS: '50', MODEL_TRIAL_WAIT_MS: '2000' };
@@ -173,10 +173,22 @@ test('run.js lock: stale locks (dead pid, or older than the limit) are taken ove
   fs.writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, start: Date.now() }));
   let r = await runJs(['--models', 'lmstudio/m', '--only', 'json-schema'], env, t);
   assert.equal(r.code, 0, r.err); assert.ok(!/waits/.test(r.out)); assert.ok(!fs.existsSync(lock));
-  // live pid but older than the stale limit
+  // live pid, 4 hours old: NOT taken over
   fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, start: Date.now() - 4 * 3600 * 1000 }));
-  r = await runJs(['--models', 'ninfer/m', '--only', 'json-schema'], env, t);
-  assert.equal(r.code, 0, r.err); assert.ok(!/waits/.test(r.out)); assert.ok(!fs.existsSync(lock));
+  r = await runJs(['--models', 'ninfer/m', '--only', 'json-schema'], { ...env, MODEL_TRIAL_WAIT_MS: '150', MODEL_TRIAL_POLL_MS: '30' }, t);
+  assert.equal(r.code, 1); assert.match(r.err, /Gave up waiting/); assert.match(r.out, /waits/);
+  assert.ok(fs.existsSync(lock));
+});
+
+test('run.js refuses to overwrite an existing --out file', async (t) => {
+  const home = tmp(t);
+  const out = path.join(home, 'trials', 'x.json');
+  fs.mkdirSync(path.dirname(out));
+  fs.writeFileSync(out, '{"keep":1}');
+  const r = await runJs(['--models', 'stub/a', '--only', 'json-schema', '--out', out], { HOME: home, MODEL_TRIAL_STUB: '1' }, t);
+  assert.equal(r.code, 1);
+  assert.ok(r.err.includes('A trial result with this name already exists: ' + out), r.err);
+  assert.strictEqual(fs.readFileSync(out, 'utf8'), '{"keep":1}');
 });
 
 test('run.js: hosted-only models take no lock', async (t) => {

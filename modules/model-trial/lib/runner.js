@@ -21,7 +21,7 @@ function freshDir(scratchRoot, ...parts) {
 // models: [{ id, label, vision }]; step: (modelId) => stepFn; only: task id or list of ids (optional).
 // onTask: optional callback ({ model, task, status, ms, detail }) called right after each task finishes.
 // opts for tests: now() (ms), sampler (GPU sampler), gpuIntervalMs, tasks (override task list), skipSpeed.
-async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false }) {
+async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker }) {
   const onlySet = only ? new Set([].concat(only)) : null;
   const results = { id: 'trial-' + now(), startedAt: new Date(now()).toISOString(), finishedAt: null, models: [] };
   const clock = { now };
@@ -53,8 +53,8 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
             rec.steps = Array.isArray(res.stepLog) ? res.stepLog.slice(0, 200) : [];
             if (res.error) { rec.status = 'error'; rec.detail = res.error; rec.metrics = { steps: res.steps.length }; }
             else {
-              const c = await task.check(res, scratch);
-              rec.status = c.pass ? 'pass' : 'fail';
+              const c = await task.check(res, scratch, { scratchRoot, docker });
+              rec.status = c.skipped ? 'skipped' : c.pass ? 'pass' : 'fail';
               rec.detail = c.detail || '';
               rec.metrics = c.metrics || {};
               if (res.stoppedAtMax) rec.metrics.stoppedAtMax = true;

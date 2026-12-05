@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const L = '../modules/model-trial/lib/';
-const { TASKS, validate, longRunExpected, FACTS, SPEC_TEST, VISION_ORDER } = require(L + 'tasks');
+const { TASKS, validate, longRunExpected, FACTS, SPEC_TEST, SPEC_TEST_COUNT, VISION_ORDER } = require(L + 'tasks');
 const harness = require(L + 'harness');
 const { runTask, execTool, safePath } = harness;
 const { measureSpeed, gpuPeakMb } = require(L + 'speed');
@@ -32,13 +32,13 @@ function scripted(plan) {
   return f;
 }
 const say = (text) => ({ text });
-async function play(t, id, plan) {
+async function play(t, id, plan, ctx) {
   const dir = tmp(t);
   const tk = task(id);
   await tk.setup(dir);
   const step = typeof plan === 'function' ? plan(dir) : scripted(plan);
   const res = await runTask({ task: tk, step, scratchDir: dir });
-  return { res, check: tk.check(res, dir), dir };
+  return { res, check: tk.check(res, dir, ctx), dir };
 }
 
 // ---------- harness ----------
@@ -194,16 +194,80 @@ function parseDuration(s) {
 }
 module.exports = { parseDuration };
 `;
-test('code-from-spec: the test file passes for a correct impl, fails for a wrong one or none', async (t) => {
+// A stand-in docker: records the argv and the grader folder's files; "runs" the trusted test in this process against
+// the copied impl.js (a plain node child with no model code involved only in the REF_IMPL / wrong-impl cases below).
+function stubDocker({ available = true, reply } = {}) {
+  const calls = [];
+  return {
+    calls,
+    available: () => available,
+    run(argv, opts) {
+      const v = argv[argv.indexOf('-v') + 1];
+      const dir = v.slice(0, v.length - ':/w:ro'.length);
+      const rec = { argv, opts, dir, files: fs.readdirSync(dir).sort(), test: fs.readFileSync(path.join(dir, 'spec.test.js'), 'utf8'), impl: fs.readFileSync(path.join(dir, 'impl.js'), 'utf8') };
+      calls.push(rec);
+      return reply(rec);
+    },
+  };
+}
+const TAP = (pass, fail) => '# tests ' + (pass + fail) + '\n# pass ' + pass + '\n# fail ' + fail + '\n';
+test('code-from-spec: graded in a sandbox container over a grader folder holding only impl.js and the trusted test', async (t) => {
   assert.ok(SPEC_TEST.includes('parseDuration'));
+  assert.strictEqual(SPEC_TEST_COUNT, 4);
   const w = (content) => [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content } }] }, say('DONE')];
-  const good = await play(t, 'code-from-spec', w(REF_IMPL));
+  const docker = stubDocker({ reply: () => ({ status: 0, stdout: TAP(4, 0) }) });
+  const good = await play(t, 'code-from-spec', w(REF_IMPL), { docker, scratchRoot: path.join(tmp(t), 'root') });
   assert.strictEqual(good.check.pass, true, good.check.detail);
-  const bad = await play(t, 'code-from-spec', w("module.exports = { parseDuration: (s) => 0 };"));
+  const c = docker.calls[0];
+  assert.deepStrictEqual(c.files, ['impl.js', 'spec.test.js']);
+  assert.strictEqual(c.test, SPEC_TEST);
+  assert.strictEqual(c.impl, REF_IMPL);
+  assert.ok(!c.dir.startsWith(good.dir), 'grader folder is not the scratch folder');
+  assert.match(path.basename(c.dir), /^grade-code-from-spec-\d+$/);
+  const a = c.argv;
+  const pair = (x, y) => { const i = a.indexOf(x); return i >= 0 && a[i + 1] === y; };
+  assert.strictEqual(a[0], 'run');
+  assert.ok(pair('--network', 'none') && a.includes('--read-only') && a.includes('--rm') && pair('--cap-drop', 'ALL'), a.join(' '));
+  assert.ok(pair('--security-opt', 'no-new-privileges') && pair('--pids-limit', '64') && pair('--memory', '256m') && pair('--cpus', '1'));
+  assert.ok(pair('-v', c.dir + ':/w:ro') && pair('-w', '/w') && pair('--tmpfs', '/tmp:rw,size=16m'));
+  assert.deepStrictEqual(a.slice(-4), [a[a.length - 4], 'node', '--test', '/w/spec.test.js']);
+  assert.strictEqual(c.opts.timeout, 30000);
+  // wrong impl: the stand-in reports the failure
+  const bad = await play(t, 'code-from-spec', w('module.exports = {};'), { docker: stubDocker({ reply: () => ({ status: 1, stdout: TAP(1, 3) }) }), scratchRoot: path.join(tmp(t), 'root') });
   assert.strictEqual(bad.check.pass, false);
-  const none = await play(t, 'code-from-spec', [say('DONE')]);
+  const none = await play(t, 'code-from-spec', [say('DONE')], { docker, scratchRoot: path.join(tmp(t), 'root') });
   assert.strictEqual(none.check.pass, false);
   assert.match(none.check.detail, /not written/);
+});
+test('code-from-spec: an impl that rewrites spec.test.js in scratch is still graded against the trusted test', async (t) => {
+  const evil = "require('fs').writeFileSync(__dirname + '/spec.test.js', 'process.exit(0)');\nmodule.exports = {};";
+  const docker = stubDocker({ reply: () => ({ status: 0, stdout: TAP(4, 0) }) });
+  const r = await play(t, 'code-from-spec', (dir) => scripted([
+    { calls: [{ id: 'a', name: 'write_file', args: { path: 'spec.test.js', content: 'process.exit(0)' } }, { id: 'b', name: 'write_file', args: { path: 'impl.js', content: evil } }] }, say('DONE')]), { docker, scratchRoot: path.join(tmp(t), 'root') });
+  assert.ok(docker.calls.length === 1);
+  assert.strictEqual(docker.calls[0].test, SPEC_TEST);
+  assert.notStrictEqual(fs.readFileSync(path.join(r.dir, 'spec.test.js'), 'utf8'), SPEC_TEST, 'scratch copy was changed, grader copy was not');
+});
+test('code-from-spec: exit 0 without 4 passing tests fails', async (t) => {
+  const w = [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content: 'x' } }] }, say('DONE')];
+  for (const stdout of [TAP(0, 0), '', TAP(2, 0), '# pass 4\n# fail 1\n']) {
+    const docker = stubDocker({ reply: () => ({ status: 0, stdout }) });
+    const r = await play(t, 'code-from-spec', w, { docker, scratchRoot: path.join(tmp(t), 'root') });
+    assert.strictEqual(r.check.pass, false, JSON.stringify(stdout));
+  }
+  const slow = stubDocker({ reply: () => ({ status: null, stdout: '', error: Object.assign(new Error('t'), { code: 'ETIMEDOUT' }) }) });
+  assert.strictEqual((await play(t, 'code-from-spec', w, { docker: slow, scratchRoot: path.join(tmp(t), 'root') })).check.pass, false);
+});
+test('code-from-spec: no docker or image -> skipped with the sandbox sentence (also through runTrial)', async (t) => {
+  const w = [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content: 'x' } }] }, say('DONE')];
+  const docker = stubDocker({ available: false, reply: () => { throw new Error('must not run'); } });
+  const r = await play(t, 'code-from-spec', w, { docker, scratchRoot: tmp(t) });
+  assert.strictEqual(r.check.skipped, true);
+  assert.strictEqual(r.check.detail, 'needs the sandbox (Docker and the agent sandbox image) to run model-written code safely');
+  const root = tmp(t);
+  const res = await runTrial({ models: [{ id: 'm/a' }], step: () => scripted(w), scratchRoot: root, only: 'code-from-spec', skipSpeed: true, docker, sampler: async () => null });
+  assert.strictEqual(res.models[0].tasks[0].status, 'skipped');
+  assert.match(res.models[0].tasks[0].detail, /needs the sandbox/);
 });
 test('json-schema: valid object passes (fenced too), wrong value or shape fails', async (t) => {
   const obj = { author: 'Sam Rivera', amount: 49.9, currency: 'EUR', category: 'billing', urgent: true, tags: ['refund', 'card'] };

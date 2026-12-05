@@ -57,14 +57,53 @@ test('plan refuses the bad cases in plain sentences', () => {
   assert.throws(() => t.plan({ agent: 'sam', candidate: 'claude-sdk/default' }), /already uses/);
   assert.throws(() => t.plan({ agent: 'locy', candidate: 'claude-sdk/default', samples: true }), /Samples of locy's work stay on this computer: only local models can be tried with them\./);
   assert.throws(() => t.plan({ agent: 'locy', candidate: 'local/b', also: ['claude-sdk/x'], samples: true }), /stay on this computer/);
-  assert.doesNotThrow(() => t.plan({ agent: 'locy', candidate: 'local/b', samples: true }));
+});
+
+test('plan refuses samples: true with the plain sentence', () => {
+  const { t } = fixture({ keepOnBox: ['locy'] });
+  const sentence = /Trials on samples of an agent's real work aren't available yet; this trial uses the fixed task set\./;
+  assert.throws(() => t.plan({ agent: 'locy', candidate: 'local/b', samples: true }), sentence);
+  assert.throws(() => t.plan({ agent: 'sam', candidate: 'local/new', samples: true }), sentence);
+  assert.doesNotThrow(() => t.plan({ agent: 'sam', candidate: 'local/new', samples: false }));
+});
+
+test('plan quotes every argument and refuses ids with shell characters', () => {
+  const { t, dir } = fixture({ agents: [{ name: "o'brien sam", model: 'claude-sdk/default' }] });
+  const p = t.plan({ agent: "o'brien sam", candidate: 'local/new' });
+  assert.deepStrictEqual(p.argv.slice(2, 4), ['--models', 'claude-sdk/default,local/new']);
+  assert.strictEqual(p.argv[p.argv.indexOf('--agent') + 1], "o'brien sam");
+  assert.ok(p.command.includes("'--agent' 'o'\\''brien sam'"), p.command);
+  assert.ok(p.command.startsWith("'node' '"));
+  assert.ok(p.argv.every((a) => p.command.includes("'" + a.replace(/'/g, "'\\''") + "'")));
+  // a data folder with a space is quoted as one word
+  const sp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt space '));
+  fs.mkdirSync(path.join(sp, 'trials'));
+  fs.writeFileSync(path.join(sp, 'agents.json'), JSON.stringify([{ name: 'sam', model: 'claude-sdk/default' }]));
+  const t2 = createTrial({ env: { HOME: sp, MODEL_TRIAL_AGENTS_FILE: path.join(sp, 'agents.json'), MODEL_TRIAL_SETTINGS_FILE: path.join(sp, 'none.json') } });
+  const p2 = t2.plan({ agent: 'sam', candidate: 'local/new' });
+  assert.ok(p2.command.includes("'" + path.join(sp, 'trials') + path.sep + 'sam-'), p2.command);
+  const sentence = /That model name has characters a model id never has\./;
+  for (const bad of ['local/a;rm', 'local/$(id)', 'local/a b', 'local/`x`', 'local/a|b', "local/a'b", 'local/a&b']) {
+    assert.throws(() => t.plan({ agent: "o'brien sam", candidate: bad }), sentence, bad);
+  }
+  assert.throws(() => t.plan({ agent: "o'brien sam", candidate: 'local/ok', also: ['claude-sdk/x;y'] }), sentence);
+  assert.ok(dir);
+});
+
+test('two plans in the same second get different trial ids and files', () => {
+  const { t } = fixture();
+  const a = t.plan({ agent: 'sam', candidate: 'local/new' });
+  const b = t.plan({ agent: 'sam', candidate: 'local/new' });
+  assert.notStrictEqual(a.results_file, b.results_file);
+  assert.notStrictEqual(a.trialId, b.trialId);
+  assert.match(a.trialId, /^sam-\d{8}-\d{6}-[0-9a-f]{6}$/);
 });
 
 test('plan returns the exact command for a good case', () => {
   const { t, dir } = fixture();
   const p = t.plan({ agent: 'sam', candidate: 'local/new' });
-  assert.match(p.command, /^node .*modules[\\/]model-trial[\\/]run\.js --models claude-sdk\/default,local\/new --agent sam --out /);
-  assert.ok(p.command.includes(path.join(dir, 'trials', 'sam-')) && /sam-\d{8}-\d{4}\.json$/.test(p.command));
+  assert.match(p.command, /^'node' '.*modules[\\/]model-trial[\\/]run\.js' '--models' 'claude-sdk\/default,local\/new' '--agent' 'sam' '--out' /);
+  assert.ok(p.command.includes(path.join(dir, 'trials', 'sam-')) && /sam-\d{8}-\d{6}-[0-9a-f]{6}\.json'$/.test(p.command));
   assert.strictEqual(p.gpuLockHeld, false);
   assert.strictEqual(p.vision, false);
 });
