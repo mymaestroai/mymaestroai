@@ -34,7 +34,7 @@ function fixture(over = {}) {
     if (st.isSymbolicLink()) fs.lutimesSync(p, t, t); else fs.utimesSync(p, t, t);
   };
   f.ds = (extra = {}) => createDiskSpace({
-    hubHome: f.hubHome, dataDir: f.dataDir, homeDir: f.homeDir, tmpDir: f.tmpDir, modelsFolder: f.models, now: () => NOW, log: () => {}, literalTmp: f.tmpDir,
+    hubHome: f.hubHome, dataDir: f.dataDir, homeDir: f.homeDir, tmpDir: f.tmpDir, modelsFolder: f.models, now: () => NOW, log: () => {},
     agentsList: () => [{ name: 'helper' }], sessionIds: () => [], modelUsage: () => [], backupKeep: (n) => new Set(n), jobsList: () => [],
     ...over, ...extra,
   });
@@ -53,7 +53,10 @@ test('every category is found, with its size, age, label and a stable 16-hex id'
   f.make(path.join(f.hubHome, 'backups', 'old-1.zip'), 400, 50);
   f.make(path.join(f.hubHome, 'backups', 'new-1.zip'), 400, 1);
   jobDir(f, 'job-a');
-  f.make(path.join(f.homeDir, '.claude', 'projects', '-tmp-anvil-space', 's.jsonl'), 700, 20); f.age(path.join(f.homeDir, '.claude', 'projects', '-tmp-anvil-space'), 20);
+  const tmpProj = path.join(f.homeDir, '.claude', 'projects', '-tmp-anvil-space');
+  f.make(path.join(tmpProj, 's.jsonl'), 700, 20); f.age(tmpProj, 20);
+  const goneWs = mangle(path.join(f.hubHome, 'workspaces')) + '-gone';
+  f.make(path.join(f.homeDir, '.claude', 'projects', goneWs, 's.jsonl'), 900, 20);
   f.make(path.join(f.tmpDir, 'hub-read-fetch1', 'x.pdf'), 300, 3); f.age(path.join(f.tmpDir, 'hub-read-fetch1'), 3);
   f.make(path.join(f.tmpDir, 'voice.part'), 150, 3);   // the bare *.part rule is gone: this is not proposed
   f.make(path.join(f.hubHome, 'logs', 'server.log.1'), 250, 20);
@@ -70,7 +73,8 @@ test('every category is found, with its size, age, label and a stable 16-hex id'
   assert.deepStrictEqual(one('models-unused').map((i) => [path.basename(i.path), i.bytes]), [['spare.gguf', 2000]]);
   assert.deepStrictEqual(one('backups-old').map((i) => [path.basename(i.path), i.bytes]), [['old-1.zip', 400]]);
   assert.deepStrictEqual(one('job-logs').map((i) => [path.basename(i.path), i.bytes]), [['job-a', 500]]);
-  assert.deepStrictEqual(one('claude-sessions').map((i) => [path.basename(i.path), i.bytes]), [['-tmp-anvil-space', 700]]);
+  assert.deepStrictEqual(one('claude-sessions').map((i) => [path.basename(i.path), i.bytes]), [[goneWs, 900]], 'only the removed-agent folder; the -tmp- folder is never proposed');
+  assert.ok(s.notSafe.some((n) => n.path === tmpProj), 'the -tmp- folder is in the not-safe list');
   assert.deepStrictEqual(one('temp').map((i) => path.basename(i.path)).sort(), ['hub-read-fetch1']);
   assert.deepStrictEqual(one('hub-logs').map((i) => [path.basename(i.path), i.bytes]), [['server.log.1', 250]]);
   assert.deepStrictEqual(one('caches').map((i) => [i.path.slice(f.homeDir.length), i.bytes]).sort(), [['/.cache/pip', 650], ['/.npm/_cacache', 600]]);
@@ -107,18 +111,19 @@ test('young items, jobs still running or ended recently, and used model files ar
   assert.deepStrictEqual(s2.items.map((i) => path.basename(i.path)).sort(), ['.client-staging', 'c.log']);
 });
 
-test('claude sessions: folders of removed agents go, current agents and other folders stay', () => {
+test('claude sessions: folders of removed agents go, current agents and other folders stay, -tmp- folders are never proposed', () => {
   const f = fixture();
-  // the fixture lives under /tmp, so its own folder names start with -tmp-: the workspaces folder is a made-up path that is never touched
-  const ws = '/srv/maestro/workspaces';
+  const ws = f.hubHome + '/workspaces';
   const proj = path.join(f.homeDir, '.claude', 'projects');
   f.make(path.join(proj, mangle(path.join(ws, 'helper')), 'a.jsonl'), 10);
   f.make(path.join(proj, mangle(path.join(ws, 'gone')), 'a.jsonl'), 20);
   f.make(path.join(proj, '-home-owner-other', 'a.jsonl'), 30);
-  f.make(path.join(proj, '-tmp-copy', 'a.jsonl'), 40, 20); f.age(path.join(proj, '-tmp-copy'), 20);
+  const tmpCopy = path.join(proj, '-tmp-copy');
+  f.make(path.join(tmpCopy, 'a.jsonl'), 40, 20); f.age(tmpCopy, 20);
   f.make(path.join(proj, 'loose.txt'), 5);
   const s = f.ds({ workspacesDir: ws }).scan();
-  assert.deepStrictEqual(by(s, 'claude-sessions').map((i) => path.basename(i.path)).sort(), [mangle(path.join(ws, 'gone')), '-tmp-copy'].sort());
+  assert.deepStrictEqual(by(s, 'claude-sessions').map((i) => path.basename(i.path)), [mangle(path.join(ws, 'gone'))], 'only the removed-agent folder; the -tmp- and other folders are not proposed');
+  assert.ok(s.notSafe.some((n) => n.path === tmpCopy), 'the -tmp- folder is in the not-safe list');
 });
 
 test('a symlink as the top entry is refused, in scan and in remove', () => {
@@ -307,27 +312,29 @@ test('sizes do not follow links, and a capped walk says approx', () => {
   const it = f.ds().scan().items[0];
   assert.ok(it.bytes < 1000, `counted ${it.bytes}`);
   assert.ok(!it.approx);
-  // an age-gated item (temp) is dropped when its walk is capped; an item with no age rule (caches) is kept and says approx
+  // a capped walk proposes nothing, whatever the category (an age rule or not)
   for (let i = 0; i < 30; i++) { f.make(path.join(dir, `n${i}`), 1, 5); f.make(path.join(f.homeDir, '.npm', '_cacache', `n${i}`), 1, 5); }
   f.age(dir, 5);
   const capped = f.ds().scan({ maxEntries: 5 });
   assert.deepStrictEqual(by(capped, 'temp'), []);
-  assert.strictEqual(by(capped, 'caches')[0].approx, true);
+  assert.deepStrictEqual(by(capped, 'caches'), []);
   assert.strictEqual(capped.approx, true);
 });
 
-test('claude sessions fail closed: no agent list (throws or empty) proposes no removed-agent folder; the -tmp- rule still applies', () => {
+test('claude sessions fail closed: no agent list (throws or empty) proposes no removed-agent folder; the -tmp- folder is never proposed', () => {
   const f = fixture();
   const ws = '/srv/maestro/workspaces';
   const proj = path.join(f.homeDir, '.claude', 'projects');
   f.make(path.join(proj, mangle(path.join(ws, 'gone')), 'a.jsonl'), 20);
   f.make(path.join(proj, mangle(path.join(ws, 'helper')), 'a.jsonl'), 10);
-  f.make(path.join(proj, '-tmp-copy', 'a.jsonl'), 40, 20); f.age(path.join(proj, '-tmp-copy'), 20);
+  const tmpCopy = path.join(proj, '-tmp-copy');
+  f.make(path.join(tmpCopy, 'a.jsonl'), 40, 20); f.age(tmpCopy, 20);
   const names = (s) => by(s, 'claude-sessions').map((i) => path.basename(i.path));
-  assert.deepStrictEqual(names(f.ds({ workspacesDir: ws, agentsList: () => [] }).scan()), ['-tmp-copy'], 'empty list');
-  assert.deepStrictEqual(names(f.ds({ workspacesDir: ws, agentsList: () => { throw new Error('agents file unreadable'); } }).scan()), ['-tmp-copy'], 'throws');
+  assert.deepStrictEqual(names(f.ds({ workspacesDir: ws, agentsList: () => [] }).scan()), [], 'empty list');
+  assert.deepStrictEqual(names(f.ds({ workspacesDir: ws, agentsList: () => { throw new Error('agents file unreadable'); } }).scan()), [], 'throws');
   const ok = f.ds({ workspacesDir: ws, agentsList: () => [{ name: 'helper' }] });
-  assert.deepStrictEqual(names(ok.scan()).sort(), [mangle(path.join(ws, 'gone')), '-tmp-copy'].sort(), 'a real list still works');
+  assert.deepStrictEqual(names(ok.scan()), [mangle(path.join(ws, 'gone'))], 'a real list still works');
+  assert.ok(ok.scan().notSafe.some((n) => n.path === tmpCopy), 'the -tmp- folder is in the not-safe list');
   // remove() works from the same candidates: nothing of a removed agent is deleted on a failed list
   const bad = f.ds({ workspacesDir: ws, agentsList: () => { throw new Error('x'); } });
   const id = ok.scan().items.find((i) => path.basename(i.path) === mangle(path.join(ws, 'gone'))).id;
@@ -384,27 +391,20 @@ test('remove refuses a list with duplicate ids, all of it', () => {
   assert.ok(fs.existsSync(a) && fs.existsSync(b));
 });
 
-test('claude -tmp- folders: old with its source gone is proposed; old with the source still in tmpDir, and young, are not', () => {
+test('claude -tmp- folders are never proposed (old, young, source alive or not) and are in the not-safe list when big enough to rank', () => {
   const f = fixture();
   const proj = path.join(f.homeDir, '.claude', 'projects');
-  const mk = (name, days) => { f.make(path.join(proj, name, 's.jsonl'), 10, days); f.age(path.join(proj, name), days); };
+  const mk = (name, bytes, days) => { f.make(path.join(proj, name, 's.jsonl'), bytes, days); f.age(path.join(proj, name), days); };
   // folder names are the mangled path of the source, as the Claude client builds them
-  const alive = mangle(path.join(f.tmpDir, 'copy-alive')), gone = mangle(path.join(f.tmpDir, 'copy-gone'));
-  mk(alive, 30); mk(alive + '-sub', 30); mk(gone, 30); mk(mangle(path.join(f.tmpDir, 'copy-young')), 2);
+  const alive = mangle(path.join(f.tmpDir, 'copy-alive')), gone = mangle(path.join(f.tmpDir, 'copy-gone')), young = mangle(path.join(f.tmpDir, 'copy-young'));
+  mk(alive, 10, 30); mk(alive + '-sub', 10, 30); mk(gone, 10, 30); mk(young, 10, 2);
   fs.mkdirSync(path.join(f.tmpDir, 'copy-alive'));
   fs.mkdirSync(path.join(f.tmpDir, 'copy-young'));
+  const big = path.join(proj, '-tmp-big');
+  f.make(path.join(big, 's.jsonl'), 20000, 30); f.age(big, 30);
   const s = f.ds().scan();
-  assert.deepStrictEqual(by(s, 'claude-sessions').map((i) => path.basename(i.path)), [gone]);
-});
-
-test('claude -tmp- folder: a capped walk is not proposed', () => {
-  const f = fixture();
-  const proj = path.join(f.homeDir, '.claude', 'projects');
-  const name = '-tmp-bigcopy';
-  for (let i = 0; i < 10; i++) f.make(path.join(proj, name, `s${i}`), 1, 30);
-  f.age(path.join(proj, name), 30);
-  assert.strictEqual(by(f.ds().scan(), 'claude-sessions').length, 1);
-  assert.strictEqual(by(f.ds().scan({ maxEntries: 3 }), 'claude-sessions').length, 0);
+  assert.deepStrictEqual(by(s, 'claude-sessions'), [], 'no -tmp- folder is proposed');
+  assert.ok(s.notSafe.some((n) => n.path === big), 'the big -tmp- folder ranks in the not-safe list');
 });
 
 test('temp and logs: a capped walk is not proposed (age rules need the whole folder); a bare *.part is never proposed', () => {
@@ -499,7 +499,7 @@ test('safe delete: an error leaves what remains in the holding folder and report
   const ds = f.ds();
   const it = by(ds.scan(), 'temp')[0];
   const realUnlink = fs.unlinkSync;
-  fs.unlinkSync = function (p) { if (String(p).endsWith(path.join('sub', 'b'))) throw new Error('EPERM: pretend'); return realUnlink.call(fs, p); };
+  fs.unlinkSync = function (p) { if (String(p).startsWith('/proc/self/fd/') && String(p).endsWith('/b')) throw new Error('EPERM: pretend'); return realUnlink.call(fs, p); };
   let r;
   try { r = ds.remove([it.id], 'owner'); } finally { fs.unlinkSync = realUnlink; }
   assert.deepStrictEqual(r.removed, []);
@@ -566,11 +566,81 @@ test('mounts: a mount point inside the item (or equal to it) refuses it and dele
   const it = by(ds.scan(), 'models-unused')[0];
   assert.strictEqual(ds.remove([it.id], 'owner').failed[0].why, 'a mounted folder is inside');
   assert.ok(fs.existsSync(path.join(sp, 'x.gguf')));
-  // unreadable mountinfo: today's checks only
+  // unreadable mountinfo: a folder item is refused, a file item still goes
   const h = f.ds({ mountInfo: () => { throw new Error('no /proc'); } });
   const d2 = oldDir(f, path.join(f.tmpDir, 'hub-read-mnt002'));
-  assert.strictEqual(h.remove([by(h.scan(), 'temp')[0].id], 'owner').removed.length, 1);
-  assert.ok(!fs.existsSync(d2));
+  const lg = f.make(path.join(f.hubHome, 'logs', 'old.log'), 10, 20);
+  const sc = h.scan();
+  const r2 = h.remove([by(sc, 'temp')[0].id, by(sc, 'hub-logs')[0].id], 'owner');
+  assert.strictEqual(r2.failed[0].why, 'mounted folders could not be checked');
+  assert.deepStrictEqual(r2.removed.map((x) => x.category), ['hub-logs']);
+  assert.ok(fs.existsSync(path.join(d2, 'a')));
+  assert.ok(!fs.existsSync(lg));
+});
+
+// ── review round 3 ────────────────────────────────────────────────────────────────────────────────────
+test('snapshot: an old backup whose manifest is rewritten to the same size after the scan fails (new mtime, new file; identical size and mtime cannot be seen by any stat snapshot), nothing deleted', () => {
+  for (const variant of ['new-mtime', 'new-file']) {
+    const f = fixture();
+    const dir = path.join(f.hubHome, 'backups', 'b1');
+    f.make(path.join(dir, 'manifest.json'), 50, 20); f.make(path.join(dir, 'sub', 'data'), 30, 20); f.age(dir, 20);
+    const ds = f.ds({ backupKeep: () => new Set(['keep']) });
+    const it = by(ds.scan(), 'backups-old')[0];
+    assert.ok(it, variant);
+    const mf = path.join(dir, 'manifest.json');
+    if (variant === 'new-file') { fs.writeFileSync(path.join(dir, 'extra'), 'x'); }
+    else {
+      fs.writeFileSync(mf, Buffer.alloc(50, 9));                       // same length
+      const t = new Date(NOW - 3 * DAY); fs.utimesSync(mf, t, t);
+    }
+    const r = ds.remove([it.id], 'owner');
+    assert.deepStrictEqual(r.removed, [], variant);
+    assert.ok(r.failed.length === 1, variant);
+    assert.ok(fs.existsSync(mf) && fs.existsSync(path.join(dir, 'sub', 'data')), variant);
+  }
+});
+
+test('snapshot: a change made after the move (before the wipe) is put back and reported "changed since you confirmed it"', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-snap00'));
+  const ds = f.ds();
+  const it = by(ds.scan(), 'temp')[0];
+  const realRename = fs.renameSync;
+  fs.renameSync = function (a, b) { const r = realRename.call(fs, a, b); if (a === dir) fs.writeFileSync(path.join(b, 'late'), 'new'); return r; };
+  let r;
+  try { r = ds.remove([it.id], 'owner'); } finally { fs.renameSync = realRename; }
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed[0].why, 'changed since you confirmed it');
+  assert.ok(fs.existsSync(path.join(dir, 'late')) && fs.existsSync(path.join(dir, 'a')), 'moved back');
+  assert.deepStrictEqual(fs.readdirSync(f.tmpDir), ['hub-read-snap00']);
+});
+
+test('descriptor delete: a normal tree is removed, a link inside is unlinked and its target stays', () => {
+  const f = fixture();
+  const outside = path.join(f.root, 'precious'); f.make(path.join(outside, 'data.txt'), 50);
+  const dir = path.join(f.tmpDir, 'hub-read-fd0000');
+  f.make(path.join(dir, 'a', 'b', 'c'), 10, 5); f.make(path.join(dir, 'top'), 5, 5);
+  fs.symlinkSync(outside, path.join(dir, 'a', 'lnk'));
+  f.age(dir, 5);
+  const ds = f.ds({ procFd: true });
+  const r = ds.remove([by(ds.scan(), 'temp')[0].id], 'owner');
+  assert.strictEqual(r.removed.length, 1);
+  assert.ok(!fs.existsSync(dir));
+  assert.strictEqual(fs.readFileSync(path.join(outside, 'data.txt')).length, 50);
+  assert.deepStrictEqual(fs.readdirSync(f.tmpDir), []);
+});
+
+test('descriptor delete: where /proc/self/fd is not usable a folder item is refused and a file item is removed', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-nofd00'));
+  const lg = f.make(path.join(f.hubHome, 'logs', 'old.log'), 10, 20);
+  const ds = f.ds({ procFd: false });
+  const sc = ds.scan();
+  const r = ds.remove([by(sc, 'temp')[0].id, by(sc, 'hub-logs')[0].id], 'owner');
+  assert.strictEqual(r.failed[0].why, 'folders can only be cleared on Linux');
+  assert.deepStrictEqual(r.removed.map((x) => x.category), ['hub-logs']);
+  assert.ok(fs.existsSync(path.join(dir, 'a')));
+  assert.ok(!fs.existsSync(lg));
 });
 
 test('ids bind size and newest change: a file rewritten in place after the preview fails its old id and stays intact', () => {
@@ -594,15 +664,19 @@ test('ids bind size and newest change: a file rewritten in place after the previ
   function old(p, d) { const t = new Date(NOW - d * DAY); fs.utimesSync(p, t, t); }
 });
 
-test('claude -tmp- folders: the literal /tmp is checked as well as the temp folder, once when they are the same', () => {
+test('claude -tmp- folders: a -tmp- folder named after anything (a temp-folder source or a made-up source) is never proposed; the category label names removed agents only', () => {
   const f = fixture();
-  const lit = path.join(f.root, 'literal'); fs.mkdirSync(path.join(lit, 'copy-alive'), { recursive: true });
   const proj = path.join(f.homeDir, '.claude', 'projects');
-  const alive = mangle(path.join(lit, 'copy-alive')), gone = mangle(path.join(lit, 'copy-gone'));
+  // folder names are the mangled path of the source, as the Claude client builds them: one that still exists in the temp folder, one that does not
+  const alive = mangle(path.join(f.tmpDir, 'copy-alive')), gone = mangle(path.join(f.tmpDir, 'copy-gone'));
+  fs.mkdirSync(path.join(f.tmpDir, 'copy-alive'));
   for (const n of [alive, gone]) { f.make(path.join(proj, n, 's.jsonl'), 10, 30); f.age(path.join(proj, n), 30); }
-  assert.deepStrictEqual(by(f.ds({ literalTmp: lit }).scan(), 'claude-sessions').map((i) => path.basename(i.path)), [gone]);
-  assert.deepStrictEqual(by(f.ds({ literalTmp: f.tmpDir }).scan(), 'claude-sessions').map((i) => path.basename(i.path)).sort(), [alive, gone].sort());
-  assert.strictEqual(f.ds().scan().categories.find((c) => c.category === 'claude-sessions').label, 'Claude session files of removed agents and of test copies in /tmp (check the names)');
+  const ws = '/srv/maestro/workspaces';
+  f.make(path.join(proj, mangle(path.join(ws, 'gone')), 'a.jsonl'), 20);
+  const s = f.ds({ workspacesDir: ws }).scan();
+  assert.deepStrictEqual(by(s, 'claude-sessions').map((i) => path.basename(i.path)), [mangle(path.join(ws, 'gone'))], 'only the removed-agent folder; no -tmp- folder is proposed');
+  assert.ok(s.notSafe.some((n) => n.path === path.join(proj, alive)) && s.notSafe.some((n) => n.path === path.join(proj, gone)), 'both -tmp- folders take part in the not-safe list');
+  assert.strictEqual(s.categories.find((c) => c.category === 'claude-sessions').label, 'Claude session files of removed agents');
 });
 
 test('temp: only the exact folder names this program makes; hub-migration is not proposed, a real prefix + 6 characters is (when old)', () => {
