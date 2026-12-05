@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model trial</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Model trial</h1>
+  <p class="muted">Past trials of a candidate model against the model an agent uses today. Pick one to see its scorecard.</p>
+  <p id="msg" class="muted" role="status"></p>
+  <table id="trials">
+    <thead><tr><th>Date</th><th>Agent</th><th>Models</th><th>Verdict</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <section id="card" hidden>
+    <h2>Scorecard</h2>
+    <p id="verdict"></p>
+    <pre id="summary"></pre>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

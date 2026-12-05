@@ -1,0 +1,13 @@
+{
+  "id": "model-trial", "name": "Model trial", "icon": "🧪", "category": "Models",
+  "summary": "Tries a candidate model against the model an agent uses today, on a fixed set of tasks, and shows a scorecard. It never switches a model by itself: it can only propose a switch for the owner to approve.",
+  "purpose": "compare a candidate model with an agent's current model before switching",
+  "risk": "write",
+  "server": { "type": "mcp-stdio", "script": "index.js" },
+  "proposeModel": true,
+  "ui": { "page": "ui/index.html", "actions": ["list", "scorecard"] },
+  "tools": {
+    "plan": "read", "scorecard": "read", "list": "read",
+    "offer": "write"
+  }
+}

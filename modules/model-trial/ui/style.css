@@ -1,0 +1,11 @@
+/* System colour keywords only: the page follows the browser's own light or dark scheme. */
+:root { color-scheme: light dark; }
+body { margin: 0; font-family: system-ui, sans-serif; background: Canvas; color: CanvasText; }
+main { max-width: 960px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.4rem; margin: 0 0 4px 0; }
+h2 { font-size: 1.1rem; }
+.muted { color: GrayText; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th, td { text-align: left; padding: 8px; border-top: 1px solid GrayText; vertical-align: top; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+button { font: inherit; }
