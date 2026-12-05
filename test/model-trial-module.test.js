@@ -735,3 +735,38 @@ test('sealed: plan makes the keypair on first need (private 0600 in a 0700 folde
   assert.throws(() => sealLib.unseal(priv, { ...doc, data: Buffer.from('x').toString('base64') }, 'id1'));
   assert.deepStrictEqual(sealLib.ensureKeypair(m.dir).publicPem, pub, 'a second call keeps the same keys');
 });
+
+test('every action the page sends is listed in module.json ui.actions', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(MOD, 'module.json'), 'utf8'));
+  const js = fs.readFileSync(path.join(MOD, 'ui', 'app.js'), 'utf8');
+  const sent = new Set([...js.matchAll(/\bcall\(\s*'([a-z][a-zA-Z0-9_-]*)'/g)].map(x => x[1]));
+  assert.ok(sent.size >= 3, 'found the actions the page sends: ' + [...sent].join(','));
+  for (const name of sent) assert.ok(m.ui.actions.includes(name), `ui.actions must list "${name}"`);
+});
+
+test('walking the setup steps leaves a connector linked to the module (command and module id set)', async () => {
+  // lib/ from a throwaway copy of the install, so nothing under the real data/ is read
+  const ISO = require('./helpers/isolated-install').makeIsolatedInstall('mt-setup-iso-');
+  const { createModules } = require(path.join(ISO.lib, 'modules'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-setup-'));
+  try {
+    const root = path.join(dir, 'modules');
+    fs.cpSync(MOD, path.join(root, 'model-trial'), { recursive: true });
+    const store = [];
+    const cx = {
+      list: () => ({ connectors: store }),
+      upsert: (spec) => { const i = store.findIndex(c => c.id === spec.id); const rec = { secretNames: [], agents: [], enabled: false, ...(i >= 0 ? store[i] : {}), ...spec }; if (i >= 0) store[i] = rec; else store.push(rec); return rec; },
+      stop() {}, remove() {},
+    };
+    const mods = createModules({
+      root, addonsRoot: path.join(dir, 'none'), dataDir: path.join(dir, 'data'), stateFile: path.join(dir, 'modules.json'), connectorsFile: path.join(dir, 'connectors.json'),
+      connectors: cx, listAgents: () => [{ name: 'sam' }], publish: () => {}, log: () => {}, runNpm: async () => 'ok',
+    });
+    const steps = JSON.parse(fs.readFileSync(path.join(MOD, 'setup.json'), 'utf8')).steps;
+    for (const st of steps) await mods.runStep('model-trial', st.id, { confirmed: true });
+    const c = store.find(x => x.id === 'model-trial');
+    assert.ok(c, 'a connector exists');
+    assert.ok(c.command, 'the connector has a command');
+    assert.strictEqual(c.module, 'model-trial', 'the connector is linked to the module');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -5,7 +5,7 @@
   "risk": "write",
   "server": { "type": "mcp-stdio", "script": "index.js" },
   "proposeModel": true,
-  "ui": { "page": "ui/index.html", "actions": ["list", "scorecard"] },
+  "ui": { "page": "ui/index.html", "actions": ["list", "scorecard", "dismiss"] },
   "tools": {
     "plan": "read", "scorecard": "read", "list": "read",
     "offer": "write"

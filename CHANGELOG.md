@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Try a model keeps your requests sealed.** The requests and answers a model trial replays are stored sealed, are shown only on the Try a model page, and go away when you press Dismiss or after a week. Switching the add-on on through its setup steps now works on a fresh install.
+
 - **Try a model on your own recent requests.** A model trial can also replay up to five requests you recently typed to the agent on both models, with the agent's tools switched off, and show the two answers side by side for you to judge. Requests to an agent that keeps its work on this computer are only ever tried on local models.
 
 - **A quiet line when a model reasoned but its provider kept the reasoning back.** Some providers, OpenAI among them on some accounts, report that a model spent tokens reasoning but send none of the reasoning itself. Your Maestro now says so where the reasoning would be ("This model reasoned (N tokens) but its provider didn't share the reasoning."), on the desktop, the phone and Simple view, and the line stays after a reload.
