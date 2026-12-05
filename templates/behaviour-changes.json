@@ -101,6 +101,17 @@
       "off": "Agents run work in parallel only when they decide to or are asked, as before."
     },
     {
+      "id": "batch-work",
+      "leadMay": true,
+      "title": "Small changes are checked once per batch; risky ones keep full checks",
+      "changes": "When a primary agent has several small changes made to the same work (code, documents or a setup) by builders or helpers, it collects them into one batch and checks the batch once: one full test run, one reviewer reading the whole batch for blockers and real bugs, and one look at changed screens on a computer and a phone, then one list of corrections per builder. Builders hand in each change with its own tests and send no progress messages in between. A change that touches pairing with other computers, keys or sign-in, permissions, money, data leaving the computer, stopping processes or deleting data keeps its own review and proof each time.",
+      "benefits": "Many small changes finish sooner and cost less, because the slow checks run once per batch instead of once per change, and you hear one clear result instead of a stream of reports.",
+      "costs": "About 243 words more in each primary agent's instructions. A mistake in one change is found when the batch is checked rather than right away, so a batch can come back with several corrections at once.",
+      "check": "Whether agents here make many small changes to the same code, documents or setup, how long their checks take for each change, and how much of their work is on the careful list (pairing, sign-in and keys, permissions, money, data leaving the computer, stopping processes, deleting data).",
+      "on": "Small changes to the same work are checked once per batch; changes on the careful list keep full checks each time.",
+      "off": "Each change is checked on its own, as before."
+    },
+    {
       "id": "own-code-guidance",
       "leadMay": true,
       "title": "Your lead leaves your Maestro's code alone",
