@@ -956,6 +956,14 @@
     dialog .btns button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); }
     dialog .btns button.go { background: var(--error-fill); color: var(--on-error); }
     dialog .btns button.go.accent { background: var(--accent-fill); color: var(--on-accent); }
+    /* The Clear space panel and its confirm (mobile.js csOpen / csConfirm): the page has no .st-test-btn rule, so .cs-btn gives
+       "Empty it now", "Remove selected" and the confirm's buttons the phone's normal sheet-button look (#settings-sheet .ssh-btns).
+       The confirm is a centred modal (the page's dialog rule already centres and dims it). */
+    #clear-space-sheet .cs-btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); font-size: 16px; font: inherit; }
+    #clear-space-sheet .cs-btn[disabled] { opacity: 0.55; }
+    .cs-confirm { margin: auto; }
+    .cs-confirm::backdrop { background: var(--overlay-bg); }
+    .cs-confirm .cs-btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--border); color: var(--text); font-size: 16px; font: inherit; }
     #update-sheet h3 { margin: 0 0 6px; font-size: 17px; }
     #update-sheet .upd-ch { display: block; margin: 10px 0; line-height: 1.35; }
     #update-sheet .upd-ch small { color: var(--text-dim); }

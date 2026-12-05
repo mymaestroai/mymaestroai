@@ -39,7 +39,15 @@ function makeEnv({ admin = true, esc, routes = {}, ask = true } = {}) {
   root.querySelector = (s) => (s === '[data-cs-body]' ? parts.body : s === '[data-cs="remove"]' ? parts.remove : s === '[data-cs-total]' ? parts.total : s === '[data-cs-msg]' ? parts.msg : null);
   const document = {
     body: { appendChild(d) { dialogs.push(d); } },
-    createElement: () => ({ style: {}, setAttribute() {}, innerHTML: '', listeners: {}, addEventListener(t, f) { this.listeners[t] = f; }, showModal() {}, close() {}, remove() {}, querySelectorAll: () => [] }),
+    createElement: () => {
+      const d = { style: {}, attrs: {}, listeners: {}, innerHTML: '', showModalCalls: 0, showCalls: 0, cancelFocused: null,
+        setAttribute(k, v) { d.attrs[k] = v; }, getAttribute(k) { return k in d.attrs ? d.attrs[k] : null; },
+        addEventListener(t, f) { d.listeners[t] = f; }, showModal() { d.showModalCalls++; }, show() { d.showCalls++; },
+        close() {}, remove() {}, querySelectorAll: () => [],
+        querySelector: (s) => (s === '[data-cs-no]' ? { focus() { d.cancelFocused = true; } } : null),
+      };
+      return d;
+    },
     addEventListener(t, f) { handlers[t] = f; },
   };
   const fetch = async (url, init = {}) => {
@@ -188,6 +196,61 @@ test('Cancel in the confirm removes nothing', async () => {
   env.dialogs[env.dialogs.length - 1].listeners.click({ target: { closest: () => ({ dataset: { csNo: '1' } }) } });
   await flush();
   assert.ok(!env.calls.some((c) => c.key.endsWith('/remove')));
+});
+
+test('the confirm opens with showModal (not show), centred, and the keyboard starts on Cancel', async () => {
+  const routes = {
+    'GET /api/system-health/disk-space': { status: 200, body: SCAN },
+    'POST /api/system-health/disk-space/preview': { status: 200, body: { token: 'tok', items: [{ id: 'b2', path: '/data/jobs/x', bytes: 1 }], totalBytes: 1 } },
+  };
+  const env = makeEnv({ esc: ESC_APP, routes });
+  await env.S.csOpen();
+  env.root.listeners.change({ target: { closest: () => ({ getAttribute: () => 'b2', checked: true }) } });
+  env.root.listeners.click({ target: { closest: () => ({ dataset: { cs: 'remove' } }) } });
+  await flush();
+  const dlg = env.dialogs[env.dialogs.length - 1];
+  assert.strictEqual(dlg.showModalCalls, 1, 'opened with showModal');
+  assert.strictEqual(dlg.showCalls, 0, 'not with the plain show()');
+  assert.ok(dlg.style.cssText.includes('margin:auto'), 'centred: margin auto');
+  assert.strictEqual(dlg.getAttribute('class'), 'cs-confirm', 'the centring and backdrop rules hang off .cs-confirm');
+  assert.ok(dlg.cancelFocused, 'Cancel has the keyboard focus on open');
+});
+
+test('the confirm is a centred modal on both pages: margin:auto and a dimmed ::backdrop', () => {
+  const index = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const mobileHtml = fs.readFileSync(path.join(__dirname, '..', 'mobile.html'), 'utf8');
+  for (const [src, name] of [[index, 'index.html'], [mobileHtml, 'mobile.html']]) {
+    assert.ok(src.includes('.cs-confirm { margin: auto; }'), `${name}: centred by margin auto`);
+    assert.ok(/\.cs-confirm::backdrop\s*\{[^}]*background:\s*var\(--overlay/.test(src), `${name}: dimmed backdrop`);
+  }
+});
+
+test('Escape (the dialog cancel event) closes the confirm and removes nothing', async () => {
+  const routes = {
+    'GET /api/system-health/disk-space': { status: 200, body: SCAN },
+    'POST /api/system-health/disk-space/preview': { status: 200, body: { token: 'tok', items: [{ id: 'b2', path: '/data/jobs/x', bytes: 1 }], totalBytes: 1 } },
+  };
+  const env = makeEnv({ esc: ESC_APP, routes });
+  await env.S.csOpen();
+  env.root.listeners.change({ target: { closest: () => ({ getAttribute: () => 'b2', checked: true }) } });
+  env.root.listeners.click({ target: { closest: () => ({ dataset: { cs: 'remove' } }) } });
+  await flush();
+  const dlg = env.dialogs[env.dialogs.length - 1];
+  dlg.listeners.cancel({ preventDefault() {} });
+  await flush();
+  assert.ok(!env.calls.some((c) => c.key.endsWith('/remove')), 'Escape removes nothing');
+});
+
+test('the phone styles Empty it now and Remove selected (and the confirm buttons) as real buttons, with the same words as the computer', () => {
+  const mobileHtml = fs.readFileSync(path.join(__dirname, '..', 'mobile.html'), 'utf8');
+  // the phone page has no .st-test-btn rule; .cs-btn gives the phone's normal sheet-button look to these controls
+  assert.ok(/#clear-space-sheet \.cs-btn \{[^}]*min-height:\s*44px[^}]*border:/.test(mobileHtml), 'the sheet buttons get the phone button look');
+  assert.ok(/#clear-space-sheet \.cs-btn\[disabled\] \{[^}]*opacity/.test(mobileHtml), 'the disabled state still reads as a button');
+  assert.ok(/\.cs-confirm \.cs-btn \{[^}]*min-height:\s*44px[^}]*border:/.test(mobileHtml), 'the confirm buttons get the phone button look');
+  // the words sit on classed buttons in the shared block, the same on both pages
+  assert.ok(APP.includes('class="st-test-btn cs-btn" data-cs="empty">Empty it now</button>'), 'app.js: Empty it now is a button');
+  assert.ok(APP.includes('class="st-test-btn cs-btn" data-cs="remove" disabled>Remove selected</button>'), 'app.js: Remove selected is a button');
+  assert.strictEqual(APP, MOBILE, 'both pages share the same block, so the phone has the same words');
 });
 
 test('Empty it now uses the empty-removed routes with the same confirm', async () => {

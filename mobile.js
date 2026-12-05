@@ -19307,7 +19307,7 @@ function csWhy(r) { return r.status === 403 ? 'Only an admin can clear space.' :
 function csShellHtml() {
   return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border)"><b>Clear space</b><button type="button" class="st-test-btn" data-cs="close">Close</button></div>'
     + '<div data-cs-body style="flex:1 1 auto;min-height:0;overflow:auto;padding:10px 14px"></div>'
-    + '<div data-cs-foot style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--border)"><button type="button" class="st-test-btn" data-cs="remove" disabled>Remove selected</button><span data-cs-total></span><span data-cs-msg role="status" style="flex-basis:100%"></span></div>';
+    + '<div data-cs-foot style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--border)"><button type="button" class="st-test-btn cs-btn" data-cs="remove" disabled>Remove selected</button><span data-cs-total></span><span data-cs-msg role="status" style="flex-basis:100%"></span></div>';
 }
 function csPanelHtml(scan, picked) {
   const cats = (Array.isArray(scan.categories) ? scan.categories : []).filter((c) => c && Array.isArray(c.items) && c.items.length);
@@ -19315,7 +19315,7 @@ function csPanelHtml(scan, picked) {
   if (!cats.length) html += '<p>Nothing found that is safe to remove automatically.</p>';
   for (const c of cats) {
     html += `<div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${esc(c.label)}</b> <span>${esc(csBytes(c.bytes))}</span>`
-      + (c.category === 'models-removed' ? ' <button type="button" class="st-test-btn" data-cs="empty">Empty it now</button>' : '') + '</div>';
+      + (c.category === 'models-removed' ? ' <button type="button" class="st-test-btn cs-btn" data-cs="empty">Empty it now</button>' : '') + '</div>';
     for (const it of c.items) {
       html += `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;min-height:32px"><input type="checkbox" data-cs-id="${csAttr(it.id)}"${picked.has(it.id) ? ' checked' : ''}> <span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(it.path)}">${esc(csShort(it.path))}</span> <span>${esc(csBytes(it.bytes))}</span> <span>${esc(csAge(it.ageDays))}</span></label>`;
     }
@@ -19331,14 +19331,18 @@ function csPanelHtml(scan, picked) {
 function csConfirmHtml(items, totalBytes) {
   return '<p><b>Remove these for good?</b> They cannot be brought back.</p><ul style="max-height:45vh;overflow:auto;padding-left:18px;margin:8px 0">'
     + (items || []).map((i) => `<li style="overflow-wrap:anywhere">${esc(i.path)} (${esc(csBytes(i.bytes))})</li>`).join('')
-    + `</ul><p><b>Total: ${esc(csBytes(totalBytes))}</b></p><div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="st-test-btn" data-cs-yes="1">Remove for good</button><button type="button" class="st-test-btn" data-cs-no="1">Cancel</button></div>`;
+    + `</ul><p><b>Total: ${esc(csBytes(totalBytes))}</b></p><div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="st-test-btn cs-btn" data-cs-yes="1">Remove for good</button><button type="button" class="st-test-btn cs-btn" data-cs-no="1">Cancel</button></div>`;
 }
-// The confirm: a dialog that lists EVERY path with its size and the total; true only for "Remove for good".
+// The confirm: a centred modal dialog that lists EVERY path with its size and the total; true only for "Remove for good".
+// showModal gives it a dimmed backdrop (.cs-confirm::backdrop on both pages); margin:auto re-centres it (the computer page's
+// "* { margin: 0 }" reset would otherwise leave it at the top-left); the keyboard starts on Cancel, and Escape (the dialog's
+// 'cancel' event) resolves as Cancel so nothing is removed.
 function csConfirm(items, totalBytes) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.setAttribute('aria-label', 'Remove for good');
-    d.style.cssText = 'max-width:640px;width:92vw;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:16px';
+    d.setAttribute('class', 'cs-confirm');
+    d.style.cssText = 'max-width:640px;width:92vw;margin:auto;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:16px';
     d.innerHTML = csConfirmHtml(items, totalBytes);
     let done = false;
     const end = (yes) => { if (done) return; done = true; try { d.close(); } catch { /* closed */ } d.remove(); resolve(yes); };
@@ -19349,7 +19353,11 @@ function csConfirm(items, totalBytes) {
     });
     d.addEventListener('cancel', (e) => { if (e.preventDefault) e.preventDefault(); end(false); });
     document.body.appendChild(d);
-    try { d.showModal(); } catch { end(false); }
+    try {
+      if (typeof d.showModal === 'function') d.showModal(); else d.show();
+      const cancelBtn = typeof d.querySelector === 'function' ? d.querySelector('[data-cs-no]') : null;
+      if (cancelBtn && cancelBtn.focus) { try { cancelBtn.focus(); } catch { /* focus is best-effort */ } }
+    } catch { end(false); }
   });
 }
 async function csOpen() {

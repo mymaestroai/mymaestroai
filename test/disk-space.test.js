@@ -857,3 +857,82 @@ test('holding folders are never offered and are listed as recovery entries in no
   assert.ok(rec.every((n) => n.id === undefined));
   assert.ok(s.notSafe.filter((n) => !n.recovery).every((n) => !n.path.includes('.mm-clear-')));
 });
+
+test('recovery list: when the hook for an entry runs, recovery.json already maps that entry and every earlier one', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-map001'));
+  f.make(path.join(dir, 'b'), 10, 5); f.make(path.join(dir, 'sub', 'c'), 10, 5); f.age(dir, 5);
+  let moved = null;
+  const seen = [], snaps = [];
+  const hook = (rel) => {
+    seen.push(rel);
+    const rec = JSON.parse(fs.readFileSync(path.join(path.dirname(moved), 'recovery.json'), 'utf8'));
+    snaps.push(rec.entries.map((e) => e.was));
+    assert.strictEqual(rec.item, path.join(f.tmpDir, 'hub-read-map001'));
+    assert.match(rec.note, /move these back by hand/);
+    assert.ok(rec.entries.some((e) => e.staged === 'x' && e.was === '.'), 'the top item is mapped');
+    for (const w of seen) assert.ok(rec.entries.some((e) => e.was === w && /^staged\/\d+$/.test(e.staged)), `${w} is mapped when its hook runs`);
+  };
+  const ds = f.ds({ beforeWipe: (m) => { moved = m; }, beforeLeaf: hook, beforeDir: hook });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.strictEqual(r.removed.length, 1, JSON.stringify(r.failed));
+  assert.deepStrictEqual(seen.slice().sort(), ['a', 'b', 'sub', 'sub/c']);
+  assert.ok(snaps.length === 4 && snaps.every((s, i) => s.length === i + 2), 'the list grows by one entry before each move');
+  assert.ok(!fs.existsSync(path.dirname(moved)), 'success leaves no holding folder');
+});
+
+test('recovery list: a crash after the first staging leaves recovery.json on disk mapping the staged name to its original path', (t) => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) return t.skip('root ignores folder permissions');
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-crash0'));
+  f.make(path.join(dir, 'b'), 10, 5); f.age(dir, 5);
+  let moved = null, calls = 0, holdingDir = null;
+  const ds = f.ds({ beforeWipe: (m) => { moved = m; holdingDir = path.dirname(m); }, beforeLeaf: (rel) => {
+    calls++;
+    if (calls === 2) { fs.chmodSync(holdingDir, 0o500); throw new Error('simulated stop'); }   // nothing more can be written afterwards
+  } });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  fs.chmodSync(holdingDir, 0o700);
+  assert.deepStrictEqual(r.removed, []);
+  const rec = JSON.parse(fs.readFileSync(path.join(holdingDir, 'recovery.json'), 'utf8'));
+  // the first entry was staged (and deleted after its check) before the stop: its staged name is mapped to its original path
+  assert.ok(rec.entries.some((e) => e.staged === 'x' && e.was === '.'));
+  const st = rec.entries.filter((e) => e.staged !== 'x');
+  assert.deepStrictEqual(st.map((e) => e.staged), ['staged/1', 'staged/2']);
+  assert.deepStrictEqual(st.map((e) => e.was).sort(), ['a', 'b']);
+});
+
+test('recovery list: a mapping write that fails means no rename and the item fails with the recovery message', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-nowri1'));
+  const ds = f.ds({ writeRecovery: () => { throw new Error('disk full'); } });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed[0].why, 'the recovery list could not be written');
+  assert.ok(fs.existsSync(path.join(dir, 'a')), 'the item was not moved');
+  assert.ok(!fs.existsSync(path.join(r.failed[0].holding, 'x')));
+
+  // the second write (first staging) fails: the top item is in holding, nothing was staged, nothing deleted
+  const dir2 = oldDir(f, path.join(f.tmpDir, 'hub-read-nowri2'));
+  let n = 0, h = null;
+  const ds2 = f.ds({ beforeWipe: (m) => { h = path.dirname(m); }, writeRecovery: (hd, obj) => { if (++n === 2) throw new Error('disk full'); fs.writeFileSync(path.join(hd, 'recovery.json'), JSON.stringify(obj)); } });
+  const it2 = by(ds2.scan(), 'temp').find((i) => i.path === dir2);
+  const r2 = ds2.remove([it2.id], 'owner');
+  assert.strictEqual(r2.failed[0].why, 'the recovery list could not be written');
+  assert.ok(fs.existsSync(path.join(r2.failed[0].holding, 'x', 'a')), 'the file was not staged or deleted');
+  assert.ok(!fs.existsSync(path.join(r2.failed[0].holding, 'staged', '1')));
+});
+
+test('recovery list: a fully successful removal leaves no holding folder, recovery files included', () => {
+  const f = fixture();
+  oldDir(f, path.join(f.tmpDir, 'hub-read-clean0'));
+  f.make(path.join(f.tmpDir, 'hub-read-clean0', 'd', 'e'), 10, 5); f.age(path.join(f.tmpDir, 'hub-read-clean0'), 5);
+  const ds = f.ds();
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.strictEqual(r.removed.length, 1, JSON.stringify(r.failed));
+  assert.deepStrictEqual(fs.readdirSync(f.tmpDir).filter((n) => n.startsWith('.mm-clear-')), []);
+});
