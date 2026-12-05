@@ -187,3 +187,16 @@ test('classifyRoute: share links are session routes, /s/ is never public, tokens
     assert.equal(X.tokenAllows(token, p, m, { agent: 'a' }).ok, false, `${m} ${p}`);
   }
 });
+
+test('classifyRoute: the two outbox routes of the agent mailbox (email sends waiting for the owner\'s OK) are session routes; the rest of Mail for agents stays admin-only; tokens cannot call them', () => {
+  assert.deepStrictEqual(X.classifyRoute('/api/agent-mail/outbox', 'GET'), { kind: 'session' });
+  assert.deepStrictEqual(X.classifyRoute('/api/agent-mail/outbox/0123456789abcdef', 'POST'), { kind: 'session' });
+  // a malformed id, another path under it and the mailbox pages themselves are not session routes (the default for an /api path is admin-only)
+  for (const p of ['/api/agent-mail/outbox/xyz', '/api/agent-mail/outbox/0123456789abcdef/x', '/api/agent-mail', '/api/agent-mail/client', '/api/agent-mail/agent-a/settings', '/api/agent-mail/agent-a/disconnect']) {
+    assert.deepStrictEqual(X.classifyRoute(p, 'POST'), { kind: 'admin' }, p);
+  }
+  const token = { scopes: ['chat', 'interject', 'status', 'wallet-executor', 'openai-api'], agents: ['a'] };
+  for (const [m, p] of [['GET', '/api/agent-mail/outbox'], ['POST', '/api/agent-mail/outbox/0123456789abcdef']]) {
+    assert.equal(X.tokenAllows(token, p, m, { agent: 'a' }).ok, false, `${m} ${p}`);
+  }
+});

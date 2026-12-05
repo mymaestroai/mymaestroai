@@ -52,6 +52,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [API tokens for programs](#api-tokens-for-programs)
 - [Welcome and help](#welcome-and-help)
 - [Try a model](#try-a-model)
+- [A mailbox for an agent](#a-mailbox-for-an-agent)
 
 ## Ask your Maestro what it can do
 
@@ -712,4 +713,18 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Where:** the desktop screens, the phone
 - **Ask:** Ask your Maestro: "Try qwen4-35b against what Breaker uses."
 - **Add-ons:** model-trial
+- **Added:** 2026-12-05
+
+## A mailbox for an agent
+
+*Give an agent its own Gmail mailbox to read, search, draft and, if you allow, send.*
+
+- **What it does:** An agent can have a Gmail mailbox of its own, connected with your own Google client. You sign the agent in with one button in Settings, Tools and connections, Mail for agents, and each agent gets its own sign-in. The agent can then search and read its mail, save attachments to its Files folder, and write drafts. Draft only is the default: a draft waits in the mailbox for you to read and send yourself. In Send mode the agent may send to the people on its approved list; a message to anyone new waits for your OK, on a card or in the Waiting for your OK list, and is dropped after 24 hours. A daily limit applies, and every mailbox setting change can be undone. Email is written by other people, so what an agent reads there is treated like a web page it fetched.
+- **When it helps:** When you want an agent to keep up with an inbox, find a message or attachment, or prepare replies for you to check.
+- **Cost or risk:** None from your Maestro. Google's own limits for your Google client apply.
+- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Ask your Maestro: "Can you give my assistant its own mailbox so it can draft replies for me?"
+- **Settings:** OPT-1115, OPT-1116, OPT-1117, OPT-1118, OPT-1119
+- **Tools:** mail_draft, mail_read, mail_search, mail_send
 - **Added:** 2026-12-05
