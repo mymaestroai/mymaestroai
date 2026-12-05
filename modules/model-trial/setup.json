@@ -1,5 +1,6 @@
 { "steps": [
   { "id": "about", "type": "explain", "title": "What this does",
     "body": "Lets the lead agent try a candidate model against the model another agent uses today, on a fixed set of tasks, and show a scorecard.\n\nIt needs no secrets. It never switches a model by itself: after a good result it can only propose the switch, and you decide.\n\nOnly the lead agent can use it." },
+  { "id": "install", "type": "install", "title": "Install" },
   { "id": "done", "type": "finish", "title": "Finish" }
 ] }

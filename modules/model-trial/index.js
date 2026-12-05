@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { extractSamples } = require('./lib/samples');
 const rules = require('./lib/rules');
+const seal = require('./lib/seal');
 const { isLocalModel, readJson, teamFolderOf, ownerIdOf } = rules;
 
 const LINKED_RE = /^linked\//;
@@ -118,6 +119,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
       if (found.length) {
         samplesFile = path.join(trialsDir, `${trialId}.samples.json`);
         fs.mkdirSync(trialsDir, { recursive: true });
+        try { seal.ensureKeypair(home); } catch { /* run.js then finds no usable public key and replays nothing */ }
         const doc = { v: 1, trialId, agent: agentName, ownerId, baseline: current, models, fingerprint: rules.agentFingerprint(ag, keepOnBox().includes(agentName)), texts: found };
         fs.writeFileSync(samplesFile, JSON.stringify(doc), { mode: 0o600 });
         fs.chmodSync(samplesFile, 0o600);
@@ -148,15 +150,52 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
 
   // The tool's answer goes to the lead agent (which may run on a cloud model): per model counts only, never a request or an answer.
   // The add-on's own page (an admin's browser, over the hub's own secure route) asks for the full side-by-side samples with page: true.
+  // The sealed requests and answers of one trial (<trialId>.samples.sealed next to the results file), opened with the server's private key.
+  // Only the page route calls this; the lead's scorecard tool never opens the file. -> the opened secret, or null (gone, expired, unreadable).
+  function sealedOf(real) {
+    const file = seal.sealedPathOf(trialsDir, path.basename(real, '.json'));
+    try {
+      const st = fs.lstatSync(file);
+      if (!st.isFile() || st.size > MAX_FILE_BYTES) return { file, secret: null };
+      const priv = seal.readPrivateKey(home);
+      if (!priv) return { file, secret: null };
+      return { file, secret: seal.unseal(priv, JSON.parse(fs.readFileSync(file, 'utf8')), path.basename(real, '.json')) };
+    } catch { return { file, secret: null }; }
+  }
+  const hasSamples = (r) => r.models.some((m) => Array.isArray(m.samples) && m.samples.length);
+
   function scorecard(a = {}, { page = false } = {}) {
+    seal.sweepSealed(trialsDir, now().getTime());
     const { real, results } = loadResults(a.file);
     const lib = scorecardLib();
-    const out = { ok: true, file: real, html: '```html\n' + lib.scorecardHtml(results, { agentLabel: results.agent || undefined, samples: page ? 'full' : 'summary' }) + '\n```', summary: lib.scorecardText(results), verdict: lib.verdict(results).text };
-    if (page) out.samples = lib.samplesData(results);
+    let shown = results;
+    let removed = false;
+    if (page && hasSamples(results)) {
+      const { secret } = sealedOf(real);
+      if (secret) shown = seal.mergeSamples(results, secret); else removed = true;
+    }
+    const full = page && !removed;
+    const out = { ok: true, file: real, html: '```html\n' + lib.scorecardHtml(shown, { agentLabel: results.agent || undefined, samples: full ? 'full' : 'summary' }) + '\n```', summary: lib.scorecardText(results), verdict: lib.verdict(results).text };
+    if (page) {
+      out.samples = full ? lib.samplesData(shown) : [];
+      out.canDismiss = full && out.samples.length > 0;
+      if (removed) out.samplesNote = seal.REMOVED_TEXT;
+    }
     return out;
   }
 
+  // Page only: delete the sealed requests and answers of one trial (the results file stays).
+  function dismiss(a = {}) {
+    const real = insideTrials(a.file);
+    if (/\.samples\.json$/.test(real)) throw new ToolError('That file is not a trial result.');
+    const file = seal.sealedPathOf(trialsDir, path.basename(real, '.json'));
+    let removed = false;
+    try { if (fs.lstatSync(file).isFile()) { fs.unlinkSync(file); removed = true; } } catch { /* nothing to remove */ }
+    return { ok: true, removed, samplesNote: seal.REMOVED_TEXT };
+  }
+
   function list() {
+    seal.sweepSealed(trialsDir, now().getTime());
     let names = [];
     try { names = fs.readdirSync(trialsDir).filter((n) => /\.json$/.test(n) && !/\.samples\.json$/.test(n)); } catch { return { ok: true, trials: [] }; }
     const rows = [];
@@ -222,6 +261,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
   async function action(p = {}) {
     if (p.name === 'list') return list();
     if (p.name === 'scorecard') return scorecard(p.args || {}, { page: true });
+    if (p.name === 'dismiss') return dismiss(p.args || {});
     throw new ToolError('Unknown action.');
   }
 
@@ -252,7 +292,8 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     if (hub.onMessage(msg)) return;
     handle(msg).then((r) => { if (r) out(JSON.stringify(r) + '\n'); }).catch(() => {});
   }
-  return { plan, scorecard, list, offer, callTool, action, handle, onLine, hub, paths: { home, dataDir, trialsDir, lockFile, runJs } };
+  seal.sweepSealed(trialsDir, now().getTime());   // on start: sealed requests and answers older than 7 days are removed (only inside the trials folder)
+  return { plan, scorecard, list, offer, dismiss, callTool, action, handle, onLine, hub, paths: { home, dataDir, trialsDir, lockFile, runJs } };
 }
 
 function main() {

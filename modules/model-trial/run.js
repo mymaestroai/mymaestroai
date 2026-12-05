@@ -10,6 +10,7 @@ const { runTrial } = require('./lib/runner');
 const { scorecardText } = require('./lib/scorecard');
 const providers = require('./lib/providers');
 const rules = require('./lib/rules');
+const seal = require('./lib/seal');
 
 const HOME = () => process.env.HOME || require('os').homedir();
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
@@ -91,12 +92,16 @@ function parsePlanned(raw) {
 // <data>/modules/<id>/home, lib/modules/mcp-guard.js:39 home = DATA/<id>/home, which the server gets as HOME), from the data folder
 // found by findDataDir; never from this process's HOME or from the command's paths. null when that cannot be worked out.
 const MODULE_ID = 'model-trial';
-function trustedTrialsDir(env = process.env) {
+function trustedHome(env = process.env) {
   try {
     const dd = rules.findDataDir(env, __dirname);
     if (!dd || !path.isAbsolute(path.resolve(dd))) return null;
-    return path.join(path.resolve(dd), 'modules', MODULE_ID, 'home', 'trials');
+    return path.join(path.resolve(dd), 'modules', MODULE_ID, 'home');
   } catch { return null; }
+}
+function trustedTrialsDir(env = process.env) {
+  const h = trustedHome(env);
+  return h ? path.join(h, 'trials') : null;
 }
 
 // The only samples file this run may touch: <trusted trials>/<trialId>.samples.json, where --out is <trusted trials>/<trialId>.json.
@@ -181,6 +186,8 @@ async function run(argv, log, deps) {
   let samples = [];
   let samplesSkipped = null;
   let plan = null;
+  let publicPem = null;
+  let sealedFile = null;
   if (args.samples) {
     // Only the process that runs the trial (the --gpu-locked child when a local model is involved) claims the file.
     const planned = plannedSamplesPath(args.samples, args.out);
@@ -188,7 +195,15 @@ async function run(argv, log, deps) {
     else {
       const doc = claimSamples(planned);
       if (!doc) { samplesSkipped = NOT_PLANNED; log('Real requests were not used: ' + samplesSkipped + '.'); }
-      else { samples = doc.texts; plan = { trialId: planned.trialId, doc }; }
+      else {
+        // The text of the requests and answers is sealed with the add-on's PUBLIC key (<trusted home>/keys/samples-public.pem) and written to
+        // <trusted trials>/<trialId>.samples.sealed; the results file keeps counts only. No usable public key: nothing is replayed, nothing is written in plain.
+        // (The plain input file <trialId>.samples.json lived only from the plan until the claim above, and is already removed.)
+        const home = trustedHome();
+        publicPem = home ? seal.readPublicKey(home) : null;
+        if (!publicPem) { samplesSkipped = seal.SKIPPED_TEXT; log('Real requests were not used: ' + samplesSkipped + '.'); }
+        else { samples = doc.texts; plan = { trialId: planned.trialId, doc }; sealedFile = seal.sealedPathOf(planned.trusted, planned.trialId); }
+      }
     }
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -206,7 +221,8 @@ async function run(argv, log, deps) {
   try {
     const base = stub ? stubStep : (id) => providers.stepFor(id);
     const results = await runTrial({
-      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, samples, beforeSample: () => recheckSamples(args.agent, args.models, plan), now: () => Date.now(),
+      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, samples, beforeSample: () => recheckSamples(args.agent, args.models, plan),
+      sealSamples: plan ? (secret) => seal.writeSealed(sealedFile, publicPem, plan.trialId, secret) : undefined, now: () => Date.now(),
       onTask({ model, task, status, ms }) {
         log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)');
       },
@@ -224,7 +240,7 @@ async function run(argv, log, deps) {
   }
 }
 
-module.exports = { main, parseArgs, runLocked, stubStep, recheckSamples, plannedSamplesPath, claimSamples, trustedTrialsDir };
+module.exports = { main, parseArgs, runLocked, stubStep, recheckSamples, plannedSamplesPath, claimSamples, trustedTrialsDir, trustedHome };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error('Trial failed: ' + ((e && e.message) || e)); process.exit(1); });

@@ -7,6 +7,7 @@ const { runTask } = require('./harness');
 const { measureSpeed, gpuPeakMb } = require('./speed');
 const providers = require('./providers');
 const { SAMPLE_TOOLS, makeRecorder, MAX_SAMPLE_STEPS } = require('./samples');
+const { splitSamples, SKIPPED_TEXT } = require('./seal');
 
 // A picture the model would not take: the adapter cannot send images, an HTTP 400/422 that names images, or a reply that says so.
 const IMAGE_ERR = /images can't be sent|(\b(400|422)\b[\s\S]*(image|vision|multimodal))|((image|vision|multimodal)[\s\S]*\b(400|422)\b)/i;
@@ -30,7 +31,7 @@ function freshDir(scratchRoot, ...parts) {
 // opts for tests: now() (ms), sampler (GPU sampler), gpuIntervalMs, tasks (override task list), skipSpeed,
 // loaderFor(modelId) -> { ensure(warm) } | null (default: providers.loadGuard, which asks the local proxy's /running).
 // samples: [text] real requests of the owner, replayed after the tasks (see lib/samples.js); never counted in passes or the verdict.
-async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker, samples = [], beforeSample, loaderFor = (id) => providers.loadGuard(id) }) {
+async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker, samples = [], beforeSample, sealSamples, loaderFor = (id) => providers.loadGuard(id) }) {
   const onlySet = only ? new Set([].concat(only)) : null;
   const results = { id: 'trial-' + now(), startedAt: new Date(now()).toISOString(), finishedAt: null, models: [] };
   const clock = { now };
@@ -148,11 +149,21 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
   }
   if (sampleStop) results.samplesSkipped = sampleStop;
   results.finishedAt = new Date(now()).toISOString();
+  // sealSamples(secret): given by run.js. The text of the samples (request, answer, detail, call arguments) is handed to it to be sealed and
+  // the returned/written results keep only counts, status, times and tool names. Without it (direct use, tests) the results keep everything.
+  let out = results;
+  if (typeof sealSamples === 'function') {
+    const { plain, secret } = splitSamples(results);
+    out = plain;
+    if (secret) {
+      try { sealSamples(secret); } catch { out = { ...plain, samplesSkipped: SKIPPED_TEXT }; }
+    }
+  }
   if (outFile) {
     fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
-    fs.writeFileSync(outFile, JSON.stringify(results, null, 2));
+    fs.writeFileSync(outFile, JSON.stringify(out, null, 2));
   }
-  return results;
+  return out;
 }
 
 module.exports = { runTrial };

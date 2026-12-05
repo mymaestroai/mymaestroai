@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Try a model keeps your requests sealed.** The requests and answers a model trial replays are stored sealed, are shown only on the Try a model page, and go away when you press Dismiss or after a week. Switching the add-on on through its setup steps now works on a fresh install.
+
 - **Try a model on your own recent requests.** A model trial can also replay up to five requests you recently typed to the agent on both models, with the agent's tools switched off, and show the two answers side by side for you to judge. Requests to an agent that keeps its work on this computer are only ever tried on local models.
 
 - **Scheduled tasks and questions between agents resume after a restart.** A scheduled task or a question one agent was answering for another that a restart of your Maestro cut short now runs again by itself on the same agent and model, at most 3 times, and a recurring task never fires twice.
