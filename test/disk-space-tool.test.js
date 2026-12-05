@@ -216,9 +216,17 @@ test('empty_removed: the card lists only the set-aside files; Confirm empties th
   assert.equal(r.cards.length, 1);
   assert.equal(row(r.cards[0], 'Remove'), '/m/models/.removed/old.gguf (3.00 GB)');
   assert.equal(row(r.cards[0], 'Total'), '3.00 GB');
-  assert.deepEqual(r.ds.calls.emptyRemoved, [admin.id]);
-  assert.equal(r.ds.calls.remove.length, 0);
-  assert.match(r.out, /^Freed 1 kB: removed \d+ items?\./);
+  // finding 2: Confirm always removes the ids shown on the card, never "everything in the folder"
+  assert.deepEqual(r.ds.calls.emptyRemoved, []);
+  assert.deepEqual(r.ds.calls.remove, [{ ids: ['aaaa1111aaaa1111'], by: admin.id }]);
+  assert.match(r.out, /^Freed 4\.24 GB: removed \d+ items?\./);
+});
+
+test('a removal log error from the module is passed on in the reply', async () => {
+  const ds = stub(ITEMS);
+  ds.remove = (ids) => ({ removed: ids.map((id) => ({ id })), failed: [], freedBytes: 5, logError: 'the removal log could not be written' });
+  const r = await run({ action: 'remove', ids: ['bbbb2222bbbb2222'] }, { ds });
+  assert.match(r.out, /the removal log could not be written/);
 });
 
 test('empty_removed: when the folder holds something new after the card, only what was shown is removed', async () => {
