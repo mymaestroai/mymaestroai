@@ -17,13 +17,13 @@ function freePort() {
 
 const AGENTS = [{ name: 'agent-a', display: 'Agent A' }, { name: 'agent-b', display: 'Agent B' }];
 
-/** makeEnv(google, { atMachine, lifetimeMs, now, identityOf, zoneFor, pinSupported, hooks }) -> { dir, file, keyFile, service, filesFor(agent), port, journal (a throwaway settings journal), cleanup() } */
+/** makeEnv(google, { atMachine, lifetimeMs, now, identityOf, zoneFor, pinSupported, hooks, installClient (default true; false: no client) }) -> { dir, file, keyFile, service, filesFor(agent), port, journal (a throwaway settings journal), cleanup() } */
 // identityOf(agent) -> a string or null: who the agent is now (a test changes what it answers to "make the agent again").
 // The mailbox store is strict about identity (a mailbox with no stored identity, or an agent that cannot be told, is not connected),
 // so the default tells every agent apart by its name: 'box:<name>'.
 // zoneFor(agent) -> a time zone name: the owner's zone for the daily send limit and the owner's day; omitted: 'UTC' (a test must
 // never fall back to the owner's real zone, which reads the install's data/ folder).
-async function makeEnv(google, { atMachine, lifetimeMs, now, identityOf = (name) => 'box:' + name, zoneFor = () => 'UTC', pinSupported, hooks } = {}) {   // atMachine omitted: the hub's own check (lib/welcome isAtMachine)
+async function makeEnv(google, { atMachine, lifetimeMs, now, identityOf = (name) => 'box:' + name, zoneFor = () => 'UTC', pinSupported, hooks, installClient = true } = {}) {   // installClient: false = no Google client at all (a token held with no client counts as needs_signin, so a test that writes a token straight into the store needs one); atMachine omitted: the hub's own check (lib/welcome isAtMachine)
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agent-mail-test-'));
   const file = path.join(dir, 'agent-mail.json');
   const keyFile = path.join(dir, '.key');
@@ -35,6 +35,8 @@ async function makeEnv(google, { atMachine, lifetimeMs, now, identityOf = (name)
     filesFolderFor: (agent) => (AGENTS.some((a) => a.name === agent) ? filesFor(agent) : null),
     ownerName: () => 'Owner', agentDisplay: (agent) => (AGENTS.find((a) => a.name === agent) || { display: agent }).display,
   });
+  // an install client BEFORE any mailbox gets a token, so the tokens carry its id (tokenClientId); a test replaces it with setClient (no token is bound yet)
+  if (installClient) service.store.setClient({ clientId: 'test-install-client-id', clientSecret: 'test-install-secret' });
   // a throwaway change history for the mailbox settings (the install's own journal is never written by a test)
   const journal = require('../../lib/settings-journal').createJournal({ file: path.join(dir, 'settings-journal.jsonl') });
   return {

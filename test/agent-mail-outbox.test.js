@@ -36,6 +36,7 @@ function makeBox({ approved = ['sender@example.org'], mode = 'send' } = {}) {
   const who = { [AGENT]: 'box:agent-a', 'agent-b': 'box:agent-b' };
   const keyFile = path.join(dir, '.key');
   const store = createStore({ file, keyFile, now: () => clock.t, zoneFor: () => 'UTC', identityOf: (a) => who[a] || null });
+  store.setClient({ clientId: 'test-install-client-id', clientSecret: 'test-install-secret' });   // a token with no Google client at all counts as needs_signin
   const signIn = () => store.connect(AGENT, { address: 'mailbox-a@example.com', token: { access_token: 'tok-1', refresh_token: 'r-1' }, scope: 'x' });
   signIn();
   if (approved.length) store.setApproved(AGENT, approved);

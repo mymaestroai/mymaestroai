@@ -12,7 +12,7 @@ const ID = 'client-id-123456.apps.example.test';
 
 async function withEnv(fn) {
   const g = await startFakeGoogle();
-  const env = await makeEnv(g);
+  const env = await makeEnv(g, { installClient: false });   // these tests assert clientPublic() before and after setup
   try { await fn(env, g); } finally { env.cleanup(); await g.close(); }
 }
 function caller(env, { admin = true, local = false } = {}) {
@@ -89,7 +89,7 @@ test('the list: client (masked), mailboxes, agents; no secret anywhere', async (
     assert.equal(r.body.client.set, true);
     assert.equal(r.body.client.clientId, ID.slice(-6));
     assert.equal(r.body.mailboxes.length, 1);
-    assert.deepEqual(r.body.mailboxes[0], { agent: 'agent-a', display: 'Agent A', address: 'mailbox-a@example.com', mode: 'draft', approved: [], arcSenders: [], cc: [], cap: 50, status: 'connected', connectedAt: r.body.mailboxes[0].connectedAt });
+    assert.deepEqual(r.body.mailboxes[0], { agent: 'agent-a', display: 'Agent A', address: 'mailbox-a@example.com', mode: 'draft', approved: [], arcSenders: [], cc: [], cap: 50, status: 'connected', connectedAt: r.body.mailboxes[0].connectedAt, client: { own: false, clientId: '' } });
     const shown = JSON.stringify(r.body);
     for (const secret of [SECRET, 'at-1', 'rt-1', 'good-code']) assert.ok(!shown.includes(secret));
     assert.ok(!/secretEnc|tokenEnc|verifier/.test(shown));

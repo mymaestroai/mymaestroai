@@ -62,6 +62,7 @@ function makeDoc() {
   const doc = new El('#document', null);
   doc.ownerDocument = doc;
   doc.createElement = (t) => new El(t, doc);
+  doc.createElementNS = (ns, t) => { const el = new El(t, doc); el.namespace = ns; return el; };
   doc.documentElement = new El('html', doc); doc.body = new El('body', doc);
   doc.appendChild(doc.documentElement); doc.documentElement.appendChild(doc.body);
   return doc;
@@ -106,26 +107,132 @@ const withClient = (mailboxes) => ({ client: { set: true, clientId: '123456789-a
 const GOOD_URL = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s';
 const CLIENT_POST = 'POST /api/agent-mail/client';
 
-test('no client: the seven steps, the two boxes, the file button, a picture slot per step', async () => {
+const WS = 'Google Workspace (my own domain)', GM = 'A gmail.com account';
+const OTHER = 'Other ways (if neither of these is offered, or other people\'s accounts must sign in)';
+const hrefs = (host) => all(host, 'a').map((a) => a.getAttribute('href'));
+const otherBtn = (host) => all(host, 'button').find((b) => b.textContent.includes(OTHER));
+
+test('no client: the question with two choices first and no steps; then the two boxes, the file button, the folded section and the 6-month line', async () => {
   const t = setup(NOCLIENT); await t.mount();
   const text = t.host.textContent;
   assert.ok(text.includes('Connect Google once'));
-  const steps = all(t.host, '.am-step');
-  assert.strictEqual(steps.length, 7);
-  assert.strictEqual(all(t.host, '.am-step-pic').length, 7);
-  assert.ok(steps[0].textContent.includes('Open Google Cloud Console'));
-  assert.ok(all(t.host, 'a').some((a) => a.getAttribute('href') === 'https://console.cloud.google.com'));
-  assert.ok(steps[1].textContent.includes('"Select a project" > "New project" > name "My Maestro" > "Create".'));
-  assert.ok(steps[2].textContent.includes('"Gmail API" > "Enable".'));
-  assert.ok(steps[4].textContent.includes('"Publish app" > "Confirm"'));
-  assert.ok(steps[5].textContent.includes('type "Desktop app" > "Create".'));
-  assert.ok(steps[6].textContent.includes('"Download JSON"'));
+  assert.ok(text.includes('Is this mailbox on your own domain through Google Workspace, or a regular gmail.com account?'));
+  assert.deepStrictEqual(all(t.host, '.am-choice button').map((b) => b.textContent), [WS, GM]);
+  assert.strictEqual(all(t.host, '.am-step').length, 0, 'no steps before a choice');
   assert.ok(!text.includes('19877/callback'), 'the redirect address is not asked for');
   assert.ok(inputBy(t.host, 'Client ID')); assert.ok(inputBy(t.host, 'Client secret'));
   assert.ok(text.includes('Or use a downloaded file'));
   assert.ok(btn(t.host, 'Choose the downloaded file'));
   assert.ok(all(t.host, 'input').some((i) => i.getAttribute('type') === 'file' && i.getAttribute('accept').includes('.json')));
-  assert.ok(btn(t.host, 'Copy'), 'a Copy button for a value to type');
+  assert.ok(otherBtn(t.host), 'the folded section is there');
+  assert.ok(text.includes('Google deletes a client that has not been used for 6 months, and emails you 30 days before. If that happens, make a new one the same way.'));
+});
+
+test('route choice: Google Workspace shows its nine steps, a gmail.com account its eight; Choose-again style swap keeps one list', async () => {
+  const t = setup(NOCLIENT); await t.mount();
+  await press(t.host, GM);
+  let steps = all(t.host, '.am-step');
+  assert.strictEqual(steps.length, 8);
+  assert.strictEqual(all(t.host, '.am-step-pic').length, 8, 'a picture slot per step');
+  assert.strictEqual(steps[0].textContent.replace(/^1/, ''), 'Sign in to Google with the gmail.com account this agent will use.');
+  assert.ok(steps[1].textContent.includes('Open the Personal mode page.'));
+  assert.ok(steps[2].textContent.includes('Under "Personal mode project", keep the suggested project or choose "Create a new project".'));
+  assert.ok(steps[3].textContent.includes('Under "Application type", choose "Desktop app".'));
+  assert.ok(steps[4].textContent.includes('Tick the box to accept the Terms of Service, then press "Continue".'));
+  assert.ok(steps[5].textContent.includes('In "OAuth client created", press "Download JSON". Google shows the secret only once, so keep this file.'));
+  assert.ok(steps[6].textContent.includes('Open the Gmail API page and press "Enable".'));
+  assert.ok(steps[7].textContent.includes('Below, press "Choose the downloaded file" (or paste the Client ID and Client secret).'));
+  assert.ok(t.host.textContent.includes('Only this Google account can sign in with this client. Each agent mailbox on another gmail.com account needs its own client: make one the same way and give it to that mailbox under its Settings.'));
+  await press(t.host, WS);
+  steps = all(t.host, '.am-step');
+  assert.strictEqual(steps.length, 9);
+  assert.ok(steps[0].textContent.includes('Sign in to Google with an account in your organisation.'));
+  assert.ok(steps[1].textContent.includes('Open "Create project", name it "My Maestro", press "Create", and pick it in the project list at the top.'));
+  assert.ok(steps[3].textContent.includes('Open Google Auth platform and press "Get started".'));
+  assert.ok(steps[4].textContent.includes('App name "My Maestro", choose your email as support email, press "Next".'));
+  assert.ok(steps[5].textContent.includes('Audience: choose "Internal", press "Next".'));
+  assert.ok(steps[6].textContent.includes('Contact information: your email, press "Next", tick the agreement, press "Continue", then "Create".'));
+  assert.ok(steps[7].textContent.includes('Open "Clients", press "Create client", Application type "Desktop app", name "My Maestro", press "Create".'));
+  assert.ok(steps[8].textContent.includes('Press "Download JSON" (the secret is shown only once), then below press "Choose the downloaded file".'));
+  assert.ok(!t.host.textContent.includes('Only this Google account can sign in'), 'the gmail.com note is not shown on the Workspace route');
+  assert.ok(all(t.host, '.am-step').length === 9 && all(t.host, 'ol').length === 1, 'the other route\'s list is gone');
+});
+
+test('every console page is an "Open this page" link that opens in a new tab and points exactly to the URL of its step', async () => {
+  const t = setup(NOCLIENT); await t.mount();
+  await press(t.host, GM);
+  assert.deepStrictEqual(hrefs(t.host), ['https://console.cloud.google.com/auth/overview/personal', 'https://console.cloud.google.com/apis/library/gmail.googleapis.com']);
+  await press(t.host, WS);
+  assert.deepStrictEqual(hrefs(t.host), ['https://console.cloud.google.com/projectcreate', 'https://console.cloud.google.com/apis/library/gmail.googleapis.com', 'https://console.cloud.google.com/auth/overview', 'https://console.cloud.google.com/auth/clients']);
+  for (const a of all(t.host, 'a')) {
+    assert.strictEqual(a.textContent, 'Open this page');
+    assert.strictEqual(a.getAttribute('target'), '_blank');
+    assert.ok(/noopener/.test(a.getAttribute('rel')));
+    assert.ok(a.classList.contains('am-btn'), 'drawn as a button');
+  }
+  const steps = all(t.host, '.am-step');
+  assert.strictEqual(all(steps[1], 'a').length, 1, 'the link sits on its own step');
+});
+
+test('Copy buttons only on values the owner types or pastes (My Maestro, the Gmail permission): never on a choice like Desktop app', async () => {
+  const copied = [];
+  const t = setup(NOCLIENT, { copy: async (v) => { copied.push(v); } }); await t.mount();
+  const copyBtns = () => all(t.host, 'button').filter((b) => b.textContent.startsWith('Copy '));
+  await press(t.host, GM);
+  assert.strictEqual(copyBtns().length, 0, 'the gmail.com route: no Copy button (the Application type is chosen, not typed)');
+  assert.ok(!copyBtns().some((b) => b.getAttribute('aria-label') === 'Copy Desktop app'), 'no Copy button is offered for Desktop app');
+  assert.ok(t.host.textContent.includes('Under "Application type", choose "Desktop app".'), 'the step still says it');
+  await press(t.host, WS);
+  const list = copyBtns();
+  assert.deepStrictEqual(list.map((b) => b.getAttribute('aria-label')), ['Copy My Maestro', 'Copy My Maestro', 'Copy My Maestro']);
+  for (const b of list) { await b.click(); await flush(); }
+  assert.deepStrictEqual(copied, ['My Maestro', 'My Maestro', 'My Maestro']);
+  copied.length = 0;
+  await press(t.host, OTHER_BTN_TEXT());
+  assert.ok(!all(t.host, 'button').some((b) => b.getAttribute('aria-label') === 'Copy Desktop app'), 'no Copy button is offered for Desktop app on the Other ways route either');
+  const scope = all(t.host, 'button').find((b) => b.getAttribute('aria-label') === 'Copy https://www.googleapis.com/auth/gmail.modify');
+  assert.ok(scope);
+  copied.length = 0; await scope.click(); await flush();
+  assert.deepStrictEqual(copied, ['https://www.googleapis.com/auth/gmail.modify']);
+  assert.strictEqual(all(t.host, 'button').some((b) => b.textContent === 'Copied'), true, 'the button says Copied for a moment');
+});
+function OTHER_BTN_TEXT() { return '▸ ' + OTHER; }
+
+test('the folded "Other ways": closed at first, opens on a press, shows the External route with its links, the permission to paste and the "isn\'t verified" line', async () => {
+  const t = setup(NOCLIENT); await t.mount();
+  assert.ok(!t.host.textContent.includes('Audience: choose "External"'));
+  assert.strictEqual(otherBtn(t.host).getAttribute('aria-expanded'), 'false');
+  await press(t.host, '▸ ' + OTHER);
+  assert.strictEqual(otherBtn(t.host).getAttribute('aria-expanded'), 'true');
+  const steps = all(t.host, '.am-step');
+  assert.strictEqual(steps.length, 11);
+  assert.ok(steps[5].textContent.includes('Audience: choose "External", press "Next".'));
+  assert.ok(steps[7].textContent.includes('Open "Data Access", press "Add or remove scopes", paste the permission below, press "Add to table", then "Update", then "Save".'));
+  assert.ok(steps[8].textContent.includes('Open "Audience", press "Publish app", then "Confirm".'));
+  assert.deepStrictEqual(hrefs(t.host), ['https://console.cloud.google.com/projectcreate', 'https://console.cloud.google.com/apis/library/gmail.googleapis.com', 'https://console.cloud.google.com/auth/overview', 'https://console.cloud.google.com/auth/scopes', 'https://console.cloud.google.com/auth/audience', 'https://console.cloud.google.com/auth/clients']);
+  assert.ok(t.host.textContent.includes('When you sign in, Google says "This app isn\'t verified". That is your own app: press "Advanced", then "Go to My Maestro (unsafe)".'));
+  await press(t.host, '▾ ' + OTHER);
+  assert.strictEqual(all(t.host, '.am-step').length, 0, 'folded again');
+});
+
+test('step pictures: a drawing of the Personal mode form and of "OAuth client created", built as SVG nodes with an aria-label each and said to be a drawing', async () => {
+  const t = setup(NOCLIENT); await t.mount();
+  await press(t.host, GM);
+  const svgs = all(t.host, 'svg');
+  assert.strictEqual(svgs.length, 2);
+  assert.ok(svgs.every((s) => s.namespace === 'http://www.w3.org/2000/svg' && s.getAttribute('role') === 'img' && s.getAttribute('aria-label')));
+  assert.ok(svgs[0].getAttribute('aria-label').includes('Desktop app') && svgs[0].getAttribute('aria-label').includes('Continue'));
+  assert.ok(svgs[1].getAttribute('aria-label').includes('Client ID') && svgs[1].getAttribute('aria-label').includes('Download JSON'));
+  assert.ok(svgs[0].querySelectorAll('rect').length >= 3 && svgs[0].querySelectorAll('polygon').length === 1, 'boxes and an arrow');
+  assert.ok(svgs[1].textContent.includes('Client secret') && svgs[1].textContent.includes('Download JSON'));
+  assert.strictEqual(all(t.host, '.am-pic-note').length, 2, 'each says it is a drawing');
+  assert.ok(all(t.host, '.am-pic-note')[0].textContent.includes('This is a drawing, not a screenshot.'));
+  assert.ok(all(all(t.host, '.am-step')[3], 'svg').length === 1 && all(all(t.host, '.am-step')[5], 'svg').length === 1, 'on the Application type step and the OAuth client created step');
+  await press(t.host, WS);
+  assert.strictEqual(all(t.host, 'svg').length, 1, 'the Workspace route has the one for the downloaded file');
+  const noSvg = setup(NOCLIENT); noSvg.doc.createElementNS = undefined; await noSvg.mount(); await press(noSvg.host, GM);
+  assert.strictEqual(all(noSvg.host, 'svg').length, 0, 'no drawing where SVG cannot be made, the steps still show');
+  assert.strictEqual(all(noSvg.host, '.am-step').length, 8);
 });
 
 test('the secret box is a password box, and it is cleared after Save', async () => {
@@ -183,9 +290,9 @@ test('client set: the line with the last six, Change, and an agent row with the 
   assert.ok(rows[0].textContent.includes('scout@x.com') && rows[0].textContent.includes('Connected') && rows[0].textContent.includes('Draft only'));
   assert.deepStrictEqual(all(rows[0], 'button').map((b) => b.textContent), ['Settings', 'Disconnect']);
   assert.ok(rows[1].textContent.includes('Needs sign in'));
-  assert.deepStrictEqual(all(rows[1], 'button').map((b) => b.textContent), ['Sign in again', 'Disconnect']);
+  assert.deepStrictEqual(all(rows[1], 'button').map((b) => b.textContent), ['Sign in again', 'Google client', 'Disconnect'], 'a row without a Settings editor reaches the mailbox\'s own client from its row');
   assert.ok(rows[2].textContent.includes('No mailbox'));
-  assert.deepStrictEqual(all(rows[2], 'button').map((b) => b.textContent), ['Connect a mailbox']);
+  assert.deepStrictEqual(all(rows[2], 'button').map((b) => b.textContent), ['Connect a mailbox', 'Google client']);
   await press(t.host, 'Change');
   assert.ok(inputBy(t.host, 'Client secret'), 'Change shows the boxes again');
 });
@@ -392,4 +499,202 @@ test('a refused save keeps the editor and shows the server\'s words as an alert;
   const u = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB]) }, [SET_POST]: { status: 403, body: { error: 'x' } } });
   await u.mount(); await press(u.host, 'Settings'); await press(u.host, 'Save');
   assert.ok(u.host.textContent.includes('Sign in with an admin account in your browser to do this.'));
+});
+
+// ---- piece 4: the ⓘ help beside each mailbox setting ---------------------------------------------------------------------------
+function fakeHelp() {
+  const log = { loads: 0, opens: [] };
+  return { log, load: async () => { log.loads++; return {}; }, open: (id, b) => { log.opens.push({ id, b }); return null; } };
+}
+const infos = (host) => all(host, 'button').filter((b) => b.classList.contains('st-info'));
+
+test('Settings: an ⓘ button (class st-info, aria-label "About ...") beside each of the five settings; pressing one loads the help and opens its record', async () => {
+  const help = fakeHelp();
+  const t = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB]) } }, { help }); await t.mount();
+  assert.strictEqual(infos(t.host).length, 0, 'nothing in the closed row');
+  await press(t.host, 'Settings');
+  const list = infos(t.host);
+  assert.deepStrictEqual(list.map((b) => b.getAttribute('aria-label')), ['About Draft or send', 'About Approved senders', 'About Forwarded mail (ARC)', 'About Always CC', 'About Daily limit']);
+  assert.ok(list.every((b) => b.getAttribute('type') === 'button'));
+  const ids = [];
+  for (const b of list) { await b.click(); await flush(); ids.push(help.log.opens[help.log.opens.length - 1]); assert.strictEqual(ids[ids.length - 1].b, b, 'opened from its own button'); }
+  assert.deepStrictEqual(ids.map((x) => x.id), ['OPT-1115', 'OPT-1116', 'OPT-1118', 'OPT-1117', 'OPT-1119']);
+  assert.strictEqual(help.log.loads, 5, 'load() is awaited before each open');
+});
+
+test('pressing the label words of a setting opens the same help as its ⓘ', async () => {
+  const help = fakeHelp();
+  const t = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB]) } }, { help }); await t.mount();
+  await press(t.host, 'Settings');
+  const labs = all(t.host, '.am-lab');
+  assert.deepStrictEqual(labs.map((l) => l.textContent), ['Draft or send', 'Approved senders (one address per line)', "Accept forwarded mail checked by the sender's mail filter (ARC)", 'Always CC (one address per line)', 'Daily limit (emails this mailbox may send in one day, 1 to 200)']);
+  for (const l of labs) { await l.click(); await flush(); }
+  assert.deepStrictEqual(help.log.opens.map((o) => o.id), ['OPT-1115', 'OPT-1116', 'OPT-1118', 'OPT-1117', 'OPT-1119']);
+  assert.ok(help.log.opens.every((o) => o.b.classList.contains('st-info')), 'anchored on the label\'s ⓘ');
+});
+
+test('without the help module no ⓘ is drawn and the settings still work', async () => {
+  const t = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB]) } }, { help: null }); await t.mount();
+  await press(t.host, 'Settings');
+  assert.strictEqual(infos(t.host).length, 0);
+  assert.strictEqual(all(t.host, 'textarea').length, 2);
+  assert.ok(btn(t.host, 'Save'));
+});
+
+test('the help ids are the five records of the settings file', () => {
+  const recs = JSON.parse(read('templates/settings-records.json'));
+  const list = Array.isArray(recs) ? recs : recs.records;
+  for (const id of Object.values(M.HELP).map((x) => x.id)) assert.ok(list.some((r) => r.id === id), id + ' exists');
+  assert.deepStrictEqual(Object.values(M.HELP).map((x) => x.id), ['OPT-1115', 'OPT-1116', 'OPT-1117', 'OPT-1118', 'OPT-1119']);
+});
+
+// ---- piece 4: the mailbox's own Google client ---------------------------------------------------------------------------------
+const OWN_URL = '/api/agent-mail/scout/client';
+test('own client: a mailbox on the client of this Maestro says so; "Give it its own client" posts the boxes to its client route, then the list is read again', async () => {
+  let own = false;
+  const t = setup({
+    'GET /api/agent-mail': () => ({ status: 200, body: withClient([{ ...MB, status: own ? 'needs_signin' : 'connected', client: own ? { own: true, clientId: 'zz-own999' } : { own: false, clientId: '' } }]) }),
+    ['POST ' + OWN_URL]: () => { own = true; return { status: 200, body: { ok: true } }; },
+  });
+  await t.mount();
+  await press(t.host, 'Settings');
+  assert.ok(t.host.textContent.includes("This mailbox's own Google client (optional)"));
+  assert.ok(t.host.textContent.includes('Uses the client for this Maestro'));
+  assert.ok(!btn(t.host, 'Use the client for this Maestro'), 'nothing to go back to');
+  assert.ok(!inputBy(t.host, 'Client secret'), 'the boxes come on a press');
+  await press(t.host, 'Give it its own client');
+  const sec = inputBy(t.host, 'Client secret');
+  assert.strictEqual(sec.getAttribute('type'), 'password');
+  assert.ok(btn(t.host, 'Choose the downloaded file'));
+  inputBy(t.host, 'Client ID').value = ' own.apps.googleusercontent.com '; sec.value = 'GOCSPX-own';
+  await press(t.host, 'Save client');
+  const post = t.calls.find((c) => c.method === 'POST' && c.url === OWN_URL);
+  assert.deepStrictEqual(post.body, { clientId: 'own.apps.googleusercontent.com', clientSecret: 'GOCSPX-own' });
+  assert.strictEqual(sec.value, '', 'the secret is cleared');
+  const row = all(t.host, '.am-agent')[0];
+  assert.ok(row.textContent.includes('Needs sign in'), 'the row says Needs sign in after the change');
+  assert.ok(!row.textContent.includes('GOCSPX'), 'the secret is never shown');
+});
+
+test('own client: the downloaded file is posted as {json}; a refusal is shown as an alert; empty boxes post nothing', async () => {
+  const t = setup({
+    'GET /api/agent-mail': { status: 200, body: withClient([MB]) },
+    ['POST ' + OWN_URL]: { status: 400, body: { error: 'That client ID does not look right.' } },
+  }, { readFile: async (f) => f.text });
+  await t.mount();
+  await press(t.host, 'Settings'); await press(t.host, 'Give it its own client');
+  await press(t.host, 'Save client');
+  assert.ok(!t.calls.some((c) => c.method === 'POST'));
+  assert.ok(all(t.host, '[role=alert]').some((a) => a.textContent === 'Fill in both the Client ID and the Client secret.'));
+  const file = all(t.host, 'input').find((i) => i.getAttribute('type') === 'file');
+  file.files = [{ text: '{"installed":{"client_id":"a","client_secret":"b"}}' }];
+  for (const fn of file.listeners.change) await fn({ type: 'change', target: file });
+  await flush();
+  const post = t.calls.find((c) => c.method === 'POST' && c.url === OWN_URL);
+  assert.deepStrictEqual(post.body, { json: '{"installed":{"client_id":"a","client_secret":"b"}}' });
+  assert.ok(all(t.host, '[role=alert]').some((a) => a.textContent === 'That client ID does not look right.'));
+  await press(t.host, 'Cancel');
+  assert.ok(!inputBy(t.host, 'Client secret'), 'Cancel closes the boxes');
+});
+
+test('own client: "Show the steps" shows the gmail.com steps with their Open buttons and no Copy (nothing to type there)', async () => {
+  const t = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB]) } }); await t.mount();
+  await press(t.host, 'Settings'); await press(t.host, 'Give it its own client');
+  assert.strictEqual(all(t.host, '.am-step').length, 0);
+  await press(t.host, 'Show the steps');
+  assert.strictEqual(all(t.host, '.am-step').length, 8);
+  assert.ok(t.host.textContent.includes('Under "Application type", choose "Desktop app".'));
+  await press(t.host, 'Hide the steps');
+  assert.strictEqual(all(t.host, '.am-step').length, 0);
+});
+
+test('own client: a mailbox with its own client shows its last six; "Use the client for this Maestro" asks once, Cancel sends nothing, Confirm sends DELETE and the list is read again', async () => {
+  let own = true;
+  const t = setup({
+    'GET /api/agent-mail': () => ({ status: 200, body: withClient([{ ...MB, status: own ? 'connected' : 'needs_signin', client: own ? { own: true, clientId: 'abc-123456' } : { own: false, clientId: '' } }]) }),
+    ['DELETE ' + OWN_URL]: () => { own = false; return { status: 200, body: { ok: true } }; },
+  });
+  await t.mount();
+  await press(t.host, 'Settings');
+  assert.ok(t.host.textContent.includes('Uses its own client (…123456)'));
+  assert.ok(btn(t.host, 'Change its client'));
+  assert.ok(!btn(t.host, 'Give it its own client'));
+  await press(t.host, 'Use the client for this Maestro');
+  assert.ok(t.host.textContent.includes('It will need to sign in again.'));
+  assert.ok(!t.calls.some((c) => c.method === 'DELETE'), 'nothing is sent before the confirmation');
+  const own1 = all(t.host, '.am-own-box')[0];
+  await press(own1, 'Cancel');
+  assert.ok(!t.host.textContent.includes('It will need to sign in again.'));
+  assert.ok(!t.calls.some((c) => c.method === 'DELETE'));
+  await press(t.host, 'Use the client for this Maestro'); await press(t.host, 'Confirm');
+  const del = t.calls.filter((c) => c.method === 'DELETE');
+  assert.strictEqual(del.length, 1); assert.strictEqual(del[0].url, OWN_URL); assert.strictEqual(del[0].body, undefined);
+  assert.ok(all(t.host, '.am-agent')[0].textContent.includes('Needs sign in'));
+});
+
+test('own client: a refused DELETE keeps the question and shows the words as an alert', async () => {
+  const t = setup({
+    'GET /api/agent-mail': { status: 200, body: withClient([{ ...MB, client: { own: true, clientId: 'abc-123456' } }]) },
+    ['DELETE ' + OWN_URL]: { status: 403, body: { error: 'x' } },
+  });
+  await t.mount();
+  await press(t.host, 'Settings'); await press(t.host, 'Use the client for this Maestro'); await press(t.host, 'Confirm');
+  assert.ok(t.host.textContent.includes('Sign in with an admin account in your browser to do this.'));
+  assert.ok(t.host.textContent.includes('It will need to sign in again.'));
+});
+
+test('own client on a row with no connected mailbox: a "Google client" button opens the same section; it can give the mailbox a client before it connects', async () => {
+  const t = setup({
+    'GET /api/agent-mail': { status: 200, body: withClient([{ agent: 'guide', display: 'Guide', address: 'g@x.com', mode: 'draft', status: 'needs_signin', client: { own: true, clientId: 'q-654321' } }]) },
+    'POST /api/agent-mail/nora/client': { status: 200, body: { ok: true } },
+  });
+  await t.mount();
+  const rows = all(t.host, '.am-agent');
+  const guide = rows.find((r) => r.textContent.includes('Guide')), nora = rows.find((r) => r.textContent.includes('Nora'));
+  assert.ok(guide && nora);
+  await press(guide, 'Google client');
+  assert.ok(guide.textContent.includes('Uses its own client (…654321)'));
+  await press(guide, 'Google client');
+  assert.ok(!guide.textContent.includes('own Google client (optional)'), 'pressing again closes it');
+  await press(nora, 'Google client');
+  assert.ok(nora.textContent.includes('Uses the client for this Maestro'));
+  await press(nora, 'Give it its own client');
+  inputBy(nora, 'Client ID').value = 'n.apps.googleusercontent.com'; inputBy(nora, 'Client secret').value = 's';
+  await press(nora, 'Save client');
+  assert.ok(t.calls.some((c) => c.method === 'POST' && c.url === '/api/agent-mail/nora/client'));
+});
+
+test('agents are listed even before a client for this Maestro is set (a gmail.com mailbox may use only its own client)', async () => {
+  const t = setup(NOCLIENT); await t.mount();
+  assert.strictEqual(all(t.host, '.am-agent').length, 3);
+});
+
+// ---- piece 4: the phone ------------------------------------------------------------------------------------------------------
+test('phone CSS (<= 480px): no blanket full-width .am-btn, Send and Cancel share one line in halves, every button 40 px high, inputs 16 px, steps put their buttons on their own line', () => {
+  const css = M.CSS;
+  assert.ok(!/@media \(max-width:480px\)\{\.am-btn\{width:100%\}/.test(css), 'the old blanket rule is gone');
+  const media = css.slice(css.indexOf('@media (max-width:480px)'));
+  assert.ok(media.length > 20);
+  assert.ok(/\.am-root \.am-btn\{min-height:40px;width:auto\}/.test(media), 'every button at least 40 px, not forced to full width');
+  assert.ok(/\.am-wait-actions\{display:flex;flex:0 0 100%;flex-wrap:nowrap;gap:8px;width:100%\}/.test(media), 'the pair stays on one line');
+  assert.ok(/\.am-wait-actions \.am-btn\{flex:1 1 0;width:auto;min-width:0\}/.test(media), 'each half width');
+  assert.ok(/\.am-choice \.am-btn[^{]*\{width:100%\}/.test(media), 'the route choices are full width, stacked');
+  assert.ok(/\.am-field input\{min-height:40px;font-size:16px/.test(media), 'inputs 40 px high, 16 px font');
+  assert.ok(/\.am-editor textarea\{font-size:16px\}/.test(media));
+  assert.ok(/\.am-step-actions\{flex:0 0 100%/.test(media), 'Copy and Open this page on their own line under the text');
+  assert.ok(/\.am-root button\.st-info\{width:40px;height:40px\}/.test(media), 'the ⓘ is a 40 px tap area');
+  assert.ok(/\.am-step-text\{flex:1 1 220px;min-width:0;overflow-wrap:anywhere\}/.test(css), 'long words wrap instead of scrolling sideways');
+  assert.ok(/\.am-btn\{[^}]*min-height:36px/.test(css), 'desktop buttons are at least 36 px');
+  assert.ok(/\.am-choice \.am-btn,\.am-big\{min-height:40px/.test(css), 'the route choice buttons are 40 px high on every screen');
+});
+
+test('the Waiting row keeps Send and Cancel together in one actions box', async () => {
+  const t = setup({
+    ...NOCLIENT,
+    'GET /api/agent-mail/outbox': { status: 200, body: { outbox: [{ id: 'o1', agent: 'scout', display: 'Scout', to: ['a@example.org'], cc: [], subject: 'Hello', createdAt: 1, expiresAt: 2, mine: true }] } },
+  });
+  await t.mount();
+  const acts = all(t.host, '.am-wait-actions');
+  assert.strictEqual(acts.length, 1);
+  assert.deepStrictEqual(all(acts[0], 'button').map((b) => b.textContent), ['Send', 'Cancel']);
 });

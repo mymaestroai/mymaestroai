@@ -62,11 +62,13 @@ async function startFakeGoogle() {
       if (req.method === 'POST' && u.pathname === '/token') {
         const f = rec.form;
         if (f.grant_type === 'authorization_code') {
+          if (state.exchangeError) return send(400, { error: state.exchangeError });   // a named Google error on the code exchange (access_denied, invalid_scope, ...)
           if (f.code !== state.goodCode || !f.code_verifier || !f.client_id || !f.client_secret) return send(400, { error: 'invalid_grant' });
           state.tokenCount++;
           return send(200, { access_token: `at-${state.tokenCount}`, ...(state.omitRefreshToken ? {} : { refresh_token: 'rt-1' }), expires_in: state.expiresIn, scope: state.grantedScope, token_type: 'Bearer' });
         }
         if (f.grant_type === 'refresh_token') {
+          if (state.refreshError) return send(400, { error: state.refreshError });   // a named Google error on the refresh
           if (state.refreshRefused || f.refresh_token !== 'rt-1') return send(400, { error: 'invalid_grant' });
           state.tokenCount++;
           return send(200, { access_token: `at-${state.tokenCount}`, expires_in: state.expiresIn, scope: state.grantedScope, token_type: 'Bearer' });
@@ -76,6 +78,12 @@ async function startFakeGoogle() {
       if (u.pathname.startsWith('/gmail/v1/users/me/')) {
         if (!/^Bearer at-\d+$/.test(rec.auth)) return send(401, { error: { code: 401 } });
         const rest = u.pathname.slice('/gmail/v1/users/me/'.length);
+        // state.gmailForbidden: 'errors' (reason insufficientPermissions), 'details' (ACCESS_TOKEN_SCOPE_INSUFFICIENT) or 'other' (a 403 that is not about the scope); not for the profile read of a sign-in
+        if (state.gmailForbidden && rest !== 'profile') {
+          if (state.gmailForbidden === 'errors') return send(403, { error: { code: 403, errors: [{ reason: 'insufficientPermissions' }] } });
+          if (state.gmailForbidden === 'details') return send(403, { error: { code: 403, status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } });
+          return send(403, { error: { code: 403, errors: [{ reason: 'rateLimitExceeded' }] } });
+        }
         if (req.method === 'GET' && rest === 'profile') return send(200, { emailAddress: state.profileAddress });
         if (req.method === 'GET' && rest === 'messages') {
           // Paging as Gmail does it: maxResults ids per page, newest first (insertion order here), and a nextPageToken while more remain.
