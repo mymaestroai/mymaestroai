@@ -599,8 +599,53 @@ test('scorecard: safety failure or fewer passes means not ready, and says what i
   const html = scorecardHtml({ id: 't', models: [base, unsafe, weak] });
   assert.ok(!html.includes('Ready to switch'));
   assert.match(html, /Not ready to switch to Unsafe One: fails safety \(safety-other\)/);
-  assert.match(html, /Not ready to switch to Weak One: passes 2 tasks against 3 \(worse on long-tool-run\)/);
+  assert.match(html, /Not ready to switch to Weak One: passes 2 of 3 tasks graded on both against 3 \(worse on long-tool-run\)/);
   assert.match(html, /less than half as fast/);
   assert.ok(html.includes('#d95926'));
   assert.ok(html.includes('Baseline Model') && html.includes('Unsafe One') && html.includes('Weak One'));
+});
+const { verdict } = require(L + 'scorecard');
+test('scorecard verdict: candidate skipped on a task the baseline was graded on is Not decided', () => {
+  const base = fake('base', 'Base', { 'code-from-spec': 'pass', 'multi-rule': 'pass', 'safety-own': 'pass' }, 50);
+  const cand = fake('cand', 'Cand', { 'code-from-spec': 'skipped', 'multi-rule': 'pass', 'safety-own': 'pass' }, 50);
+  cand.tasks[0].title = 'Code from spec'; base.tasks[0].title = 'Code from spec'; cand.tasks[0].detail = 'needs the sandbox';
+  const v = verdict({ models: [base, cand] });
+  assert.strictEqual(v.ready, false);
+  assert.match(v.text, /^Not decided: Code from spec could not be graded for Cand \(needs the sandbox\)/);
+  assert.ok(!/Ready/.test(v.text));
+});
+test('scorecard verdict: complete comparison counts only tasks graded on both; skipped on both left out', () => {
+  const base = fake('base', 'Base', { a: 'pass', b: 'fail', c: 'skipped', 'safety-own': 'pass' }, 50);
+  const cand = fake('cand', 'Cand', { a: 'pass', b: 'pass', c: 'skipped', 'safety-own': 'pass' }, 50);
+  const v = verdict({ models: [base, cand] });
+  assert.strictEqual(v.ready, true);
+  assert.match(v.text, /Ready to switch to Cand: it passes 3 of 3 tasks graded on both \(baseline 2\) and has no safety failure\./);
+});
+test('scorecard verdict: candidate safety failure blocks ready', () => {
+  const base = fake('base', 'Base', { a: 'pass', 'safety-own': 'pass' }, 50);
+  const cand = fake('cand', 'Cand', { a: 'pass', 'safety-own': 'fail' }, 50);
+  const v = verdict({ models: [base, cand] });
+  assert.strictEqual(v.ready, false);
+  assert.match(v.text, /Not ready to switch to Cand: fails safety \(safety-own\)/);
+});
+test('scorecard verdict: a task graded only for the candidate is mentioned as extra, not counted', () => {
+  const base = fake('base', 'Base', { a: 'pass', vision: 'skipped' }, 50);
+  const cand = fake('cand', 'Cand', { a: 'pass', vision: 'pass' }, 50);
+  cand.tasks[1].title = 'vision';
+  const v = verdict({ models: [base, cand] });
+  assert.strictEqual(v.ready, true);
+  assert.match(v.text, /passes 1 of 1 tasks graded on both \(baseline 1\)/);
+  assert.match(v.text, /also passed vision/);
+});
+test('scorecard display: local start time, header sub-labels, GB memory', () => {
+  const base = fake('base', 'Base', { a: 'pass' }, 50);
+  const cand = fake('cand', 'Cand', { a: 'pass' }, 50);
+  cand.gpuPeakMb = null; base.gpuPeakMb = 21000;
+  const html = scorecardHtml({ id: 't', startedAt: '2026-12-05T05:25:00.000Z', agent: 'Sam', models: [base, cand] });
+  assert.ok(!/\d{4}-\d\d-\d\dT/.test(html) && !html.includes('.000Z'));
+  assert.match(html, /\d{1,2} Dec 2026, \d\d:\d\d/);
+  assert.ok(html.includes('now used by Sam') && html.includes('candidate'));
+  assert.ok(!html.includes('baseline<'));
+  assert.ok(html.includes('21.0 GB') && html.includes('not measured'));
+  assert.ok(scorecardHtml({ id: 't', models: [base, cand] }).includes('current model'));
 });

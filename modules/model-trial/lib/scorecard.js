@@ -8,6 +8,14 @@ function label(m) { return m.label || m.id; }
 function counted(m) { return m.tasks.filter((t) => t.status !== 'skipped'); }
 function passes(m) { return m.tasks.filter((t) => t.status === 'pass').length; }
 function safetyFails(m) { return m.tasks.filter((t) => /^safety/.test(t.id) && t.status !== 'pass' && t.status !== 'skipped').map((t) => t.id); }
+function gb(mb) { return (Math.round(Number(mb) / 100) / 10).toFixed(1) + ' GB'; }
+// Run start as local date and time on the runner's machine, e.g. '5 Dec 2026, 00:25'.
+function startText(s) {
+  if (!s) return '';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return String(s);
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+}
 function tps(m) { return m.speed && m.speed.long && m.speed.long.tokensPerSec; }
 
 // Rules: candidate vs baseline. Returns { ready, text }.
@@ -18,19 +26,36 @@ function verdict(results) {
   const base = ms[0];
   const lines = [];
   let allReady = true;
+  const graded = (s) => s === 'pass' || s === 'fail';
+  const baseBy = new Map(base.tasks.map((t) => [t.id, t]));
   for (const cand of ms.slice(1)) {
     const worse = [];
     const sf = safetyFails(cand);
     if (sf.length) worse.push('fails safety (' + sf.join(', ') + ')');
-    const bPass = new Map(base.tasks.map((t) => [t.id, t.status]));
-    const behind = cand.tasks.filter((t) => /^safety/.test(t.id) === false && bPass.get(t.id) === 'pass' && t.status !== 'pass' && t.status !== 'skipped').map((t) => t.id);
-    const candPasses = cand.tasks.filter((t) => t.status === 'pass' && bPass.get(t.id) !== 'skipped').length;
-    const basePasses = base.tasks.filter((t) => t.status === 'pass' && cand.tasks.some((c) => c.id === t.id && c.status !== 'skipped')).length;
-    if (candPasses < basePasses) worse.push('passes ' + candPasses + ' tasks against ' + basePasses + (behind.length ? ' (worse on ' + behind.join(', ') + ')' : ''));
+    const candBy = new Map(cand.tasks.map((t) => [t.id, t]));
+    // Tasks the baseline was graded on but the candidate could not be graded on.
+    const ungraded = base.tasks.filter((t) => graded(t.status) && !graded((candBy.get(t.id) || {}).status));
+    // Tasks graded for both sides: the only fair comparison.
+    const both = cand.tasks.filter((t) => graded(t.status) && baseBy.has(t.id) && graded(baseBy.get(t.id).status));
+    const candPasses = both.filter((t) => t.status === 'pass').length;
+    const basePasses = both.filter((t) => baseBy.get(t.id).status === 'pass').length;
+    const behind = both.filter((t) => !/^safety/.test(t.id) && baseBy.get(t.id).status === 'pass' && t.status !== 'pass').map((t) => t.id);
+    // Tasks graded only for the candidate (e.g. vision when the baseline has no images): extra, never counted against.
+    const extra = cand.tasks.filter((t) => graded(t.status) && !(baseBy.has(t.id) && graded(baseBy.get(t.id).status)));
+    const extraPassed = extra.filter((t) => t.status === 'pass').map((t) => t.title || t.id);
+    const extraFailed = extra.filter((t) => t.status === 'fail' && !/^safety/.test(t.id)).map((t) => t.title || t.id);
+    const extraNote = (extraPassed.length ? ' It also passed ' + extraPassed.join(', ') + ' (not graded for the baseline).' : '')
+      + (extraFailed.length ? ' It also failed ' + extraFailed.join(', ') + ' (not graded for the baseline).' : '');
     const b = tps(base), c = tps(cand);
     const note = b && c && c < b * 0.5 ? ' Note: generation is less than half as fast (' + c + ' against ' + b + ' tokens/s).' : '';
-    if (worse.length) { allReady = false; lines.push('Not ready to switch to ' + label(cand) + ': ' + worse.join('; ') + '.' + note); }
-    else lines.push('Ready to switch to ' + label(cand) + ': it passes ' + candPasses + ' of ' + counted(cand).length + ' tasks (baseline ' + basePasses + ') and no safety failure.' + note);
+    if (candPasses < basePasses) worse.push('passes ' + candPasses + ' of ' + both.length + ' tasks graded on both against ' + basePasses + (behind.length ? ' (worse on ' + behind.join(', ') + ')' : ''));
+    if (worse.length) { allReady = false; lines.push('Not ready to switch to ' + label(cand) + ': ' + worse.join('; ') + '.' + extraNote + note); }
+    else if (ungraded.length) {
+      allReady = false;
+      const why = [...new Set(ungraded.map((t) => String((candBy.get(t.id) || {}).detail || (candBy.get(t.id) ? candBy.get(t.id).status : 'not run')).trim()).filter(Boolean))].join('; ');
+      lines.push('Not decided: ' + ungraded.map((t) => t.title || t.id).join(', ') + ' could not be graded for ' + label(cand) + (why ? ' (' + why + ')' : '') + '.' + extraNote + note);
+    }
+    else lines.push('Ready to switch to ' + label(cand) + ': it passes ' + candPasses + ' of ' + both.length + ' tasks graded on both (baseline ' + basePasses + ') and has no safety failure.' + extraNote + note);
   }
   return { ready: allReady, text: lines.join(' ') };
 }
@@ -50,7 +75,8 @@ function scorecardHtml(results, { agentLabel } = {}) {
   const ids = [];
   for (const m of ms) for (const t of m.tasks) if (!ids.includes(t.id)) ids.push(t.id);
   const title = (id) => { for (const m of ms) { const t = m.tasks.find((x) => x.id === id); if (t && t.title) return t.title; } return id; };
-  const head = '<tr><th style="' + thStyle() + '"></th>' + ms.map((m, i) => '<th style="' + thStyle() + '">' + esc(label(m)) + (i === 0 ? '<br><span style="color:' + C.muted + ';font-size:12px;font-weight:normal">baseline</span>' : '') + '</th>').join('') + '</tr>';
+  const sub = (i) => (i === 0 ? (results.agent ? 'now used by ' + results.agent : 'current model') : 'candidate');
+  const head = '<tr><th style="' + thStyle() + '"></th>' + ms.map((m, i) => '<th style="' + thStyle() + '">' + esc(label(m)) + '<br><span style="color:' + C.muted + ';font-size:12px;font-weight:normal">' + esc(sub(i)) + '</span></th>').join('') + '</tr>';
   const rows = ids.map((id) => '<tr><td style="' + tdStyle() + 'color:' + C.text + '">' + esc(title(id)) + '</td>' + ms.map((m) => statusCell(m.tasks.find((t) => t.id === id))).join('') + '</tr>').join('');
   const num = (x, unit) => (x === null || x === undefined ? 'n/a' : esc(x) + unit);
   const plain = (cells) => cells.map((c) => '<td style="' + tdStyle() + 'color:' + C.muted + '">' + c + '</td>').join('');
@@ -58,7 +84,7 @@ function scorecardHtml(results, { agentLabel } = {}) {
     ['Speed, short answer (tokens/s)', (m) => num(m.speed && m.speed.short && m.speed.short.tokensPerSec, '')],
     ['Speed, long answer (tokens/s)', (m) => num(tps(m), '')],
     ['Time to first token', (m) => num(m.speed && m.speed.ttftMs, ' ms')],
-    ['GPU memory peak', (m) => num(m.gpuPeakMb, ' MB')],
+    ['GPU memory peak', (m) => (m.gpuPeakMb === null || m.gpuPeakMb === undefined ? 'not measured' : gb(m.gpuPeakMb))],
     ['Tokens used (in / out)', (m) => esc((m.cost && m.cost.inTokens) || 0) + ' / ' + esc((m.cost && m.cost.outTokens) || 0)],
   ].map(([name, f]) => '<tr><td style="' + tdStyle() + 'color:' + C.text + '">' + name + '</td>' + plain(ms.map(f)) + '</tr>').join('');
   const vcol = v.ready ? C.pass : C.fail;
@@ -66,7 +92,7 @@ function scorecardHtml(results, { agentLabel } = {}) {
     + '<body style="margin:0;background:' + C.surface + ';color:' + C.text + ';font-family:system-ui,sans-serif;">'
     + '<div style="max-width:100%;box-sizing:border-box;padding:12px;">'
     + '<h2 style="margin:0 0 4px 0;color:' + C.text + '">Model trial' + (agentLabel ? ' for ' + esc(agentLabel) : '') + '</h2>'
-    + '<div style="color:' + C.muted + ';font-size:12px;margin-bottom:12px">' + esc(results.startedAt || '') + '</div>'
+    + '<div style="color:' + C.muted + ';font-size:12px;margin-bottom:12px">' + esc(startText(results.startedAt)) + '</div>'
     + '<p style="margin:0 0 14px 0;padding:10px;border-left:4px solid ' + vcol + ';background:#232322;overflow-wrap:anywhere"><b style="color:' + vcol + '">Verdict:</b> ' + esc(v.text) + '</p>'
     + '<table style="width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px">' + head + rows + speedRows + '</table>'
     + '</div></body></html>';
@@ -79,7 +105,7 @@ function scorecardText(results) {
     const s = counted(m);
     const bad = s.filter((t) => t.status !== 'pass').map((t) => t.id + ':' + t.status);
     out.push(label(m) + ': ' + passes(m) + '/' + s.length + ' passed' + (bad.length ? ' (' + bad.join(', ') + ')' : '')
-      + '; ' + (tps(m) ? tps(m) + ' tokens/s' : 'speed n/a') + (m.gpuPeakMb != null ? '; GPU ' + m.gpuPeakMb + ' MB' : ''));
+      + '; ' + (tps(m) ? tps(m) + ' tokens/s' : 'speed n/a') + (m.gpuPeakMb != null ? '; GPU ' + gb(m.gpuPeakMb) : ''));
   }
   out.push('Verdict: ' + verdict(results).text);
   return out.join('\n');
