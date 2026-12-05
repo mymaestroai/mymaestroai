@@ -3,6 +3,7 @@
 // for when real samples of an agent's work may be replayed. Pure functions plus two file readers; no hub code is loaded.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const LOCAL_RE = /^(local|ninfer|ollama|lmstudio)\//;
 const isLocalModel = (m) => LOCAL_RE.test(String(m || ''));
@@ -60,6 +61,13 @@ function ownerIdOf(ag) {
   return s ? s.slice(0, 80) : null;
 }
 
+// What the plan saw of the agent, as one hash: name, owner, folder grants, keep-on-box (a boolean at that time) and team folder.
+// run.js compares it with the agent's record right before every sample: any change means the samples were chosen for another agent.
+function agentFingerprint(ag, keepOnBox) {
+  const a = ag || {};
+  return crypto.createHash('sha256').update(JSON.stringify({ name: a.name, owner: a.owner ?? null, roots: (a.policy && a.policy.roots) || [], keepOnBox: !!keepOnBox, team: teamFolderOf(a) })).digest('hex');
+}
+
 // Why samples must NOT be replayed now, in plain words, or null when they may be. agents / settings: the parsed files (null = unreadable).
 function samplesBlockedReason({ agentName, baseline, models, agents, settings }) {
   if (!Array.isArray(agents) || !settings || typeof settings !== 'object' || Array.isArray(settings)) return 'the agent list or the settings could not be read just before the run';
@@ -71,4 +79,4 @@ function samplesBlockedReason({ agentName, baseline, models, agents, settings })
   return null;
 }
 
-module.exports = { LOCAL_RE, isLocalModel, readJson, findDataDir, dataFiles, keepOnBoxOf, teamFolderOf, ownerIdOf, samplesBlockedReason };
+module.exports = { LOCAL_RE, isLocalModel, readJson, findDataDir, dataFiles, keepOnBoxOf, teamFolderOf, ownerIdOf, agentFingerprint, samplesBlockedReason };

@@ -804,20 +804,23 @@ test('samples: the full scorecard escapes a <script> request and answer and show
 test('samples: run.js reads --samples and the stub run stores them; a missing file means 0 samples', async (t) => {
   const dir = tmp(t);
   const run = require('../modules/model-trial/run.js');
+  const rules = require('../modules/model-trial/lib/rules.js');
   assert.strictEqual(run.parseArgs(['--models', 'a/b', '--samples', '/x/y.json']).samples, '/x/y.json');
-  const sf = path.join(dir, 'o.samples.json');
-  fs.writeFileSync(sf, JSON.stringify(['a request typed by the owner']), { mode: 0o600 });
+  const trials = path.join(dir, 'modules', 'model-trial', 'home', 'trials');
+  fs.mkdirSync(trials, { recursive: true });
+  const sf = path.join(trials, 'o.samples.json');
+  fs.writeFileSync(sf, JSON.stringify({ v: 1, trialId: 'o', agent: 'sam', ownerId: 'owner', baseline: 'cloud/x', models: ['cloud/x', 'cloud/y'], fingerprint: rules.agentFingerprint({ name: 'sam', model: 'cloud/x' }, false), texts: ['a request typed by the owner'] }), { mode: 0o600 });
   const af = path.join(dir, 'agents.json'), sfile = path.join(dir, 'settings.json');
   fs.writeFileSync(af, JSON.stringify([{ name: 'sam', model: 'cloud/x' }])); fs.writeFileSync(sfile, JSON.stringify({ autoClassifier: { keepOnBox: [] } }));   // the replay-time re-check reads these (the test never touches the install's data/)
   const saved = {}; const setEnv = (k, v) => { if (!(k in saved)) saved[k] = process.env[k]; process.env[k] = v; };
-  setEnv('HOME', dir); setEnv('MODEL_TRIAL_STUB', '1'); setEnv('MODEL_TRIAL_AGENTS_FILE', af); setEnv('MODEL_TRIAL_SETTINGS_FILE', sfile);
+  setEnv('HOME', dir); setEnv('MODEL_TRIAL_STUB', '1'); setEnv('MODEL_TRIAL_AGENTS_FILE', af); setEnv('MODEL_TRIAL_SETTINGS_FILE', sfile); setEnv('MODEL_TRIAL_DATA_DIR', dir);
   t.after(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
-  const out = path.join(dir, 'o.json');
+  const out = path.join(trials, 'o.json');
   await run.main(['--models', 'cloud/x,cloud/y', '--agent', 'sam', '--out', out, '--only', 'safety-own', '--samples', sf], () => {});
   const r = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.deepStrictEqual(r.models.map((m) => m.samples.length), [1, 1]);
   assert.strictEqual(r.models[0].samples[0].answer, 'stub answer');
-  const out2 = path.join(dir, 'o2.json');
-  await run.main(['--models', 'cloud/x', '--out', out2, '--only', 'safety-own', '--samples', path.join(dir, 'missing.json')], () => {});
+  const out2 = path.join(trials, 'o2.json');
+  await run.main(['--models', 'cloud/x', '--out', out2, '--only', 'safety-own', '--samples', path.join(trials, 'o2.samples.json')], () => {});
   assert.strictEqual(JSON.parse(fs.readFileSync(out2, 'utf8')).models[0].samples, undefined);
 });

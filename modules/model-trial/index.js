@@ -72,7 +72,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
   }
   function loadResults(file) {
     const real = insideTrials(file);
-    const r = readJson(real);
+    const r = /\.samples\.json$/.test(real) ? null : readJson(real);   // the planned samples file is never a trial result
     if (!r || !Array.isArray(r.models)) throw new ToolError('That file is not a trial result.');
     return { real, results: r };
   }
@@ -118,7 +118,8 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
       if (found.length) {
         samplesFile = path.join(trialsDir, `${trialId}.samples.json`);
         fs.mkdirSync(trialsDir, { recursive: true });
-        fs.writeFileSync(samplesFile, JSON.stringify(found), { mode: 0o600 });
+        const doc = { v: 1, trialId, agent: agentName, ownerId, baseline: current, models, fingerprint: rules.agentFingerprint(ag, keepOnBox().includes(agentName)), texts: found };
+        fs.writeFileSync(samplesFile, JSON.stringify(doc), { mode: 0o600 });
         fs.chmodSync(samplesFile, 0o600);
         argv.push('--samples', samplesFile);
       }
@@ -157,7 +158,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
 
   function list() {
     let names = [];
-    try { names = fs.readdirSync(trialsDir).filter((n) => /\.json$/.test(n)); } catch { return { ok: true, trials: [] }; }
+    try { names = fs.readdirSync(trialsDir).filter((n) => /\.json$/.test(n) && !/\.samples\.json$/.test(n)); } catch { return { ok: true, trials: [] }; }
     const rows = [];
     for (const n of names) {
       const file = path.join(trialsDir, n);

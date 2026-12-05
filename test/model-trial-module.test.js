@@ -98,7 +98,12 @@ test('plan with samples picks only owner-typed requests, newest first, at most 5
   const { dir, t } = sampleFixture({ lines });
   const p = t.plan({ agent: 'sam', candidate: 'local/new', samples: true });
   assert.strictEqual(p.samples, 5);
-  const got = JSON.parse(fs.readFileSync(p.samples_file, 'utf8'));
+  const doc = JSON.parse(fs.readFileSync(p.samples_file, 'utf8'));
+  assert.ok(!Array.isArray(doc));
+  assert.deepStrictEqual([doc.v, doc.trialId, doc.agent, doc.ownerId, doc.baseline, doc.models], [1, p.trialId, 'sam', 'owner', 'claude-sdk/default', ['claude-sdk/default', 'local/new']]);
+  assert.strictEqual(doc.fingerprint, require(path.join(MOD, 'lib', 'rules.js')).agentFingerprint({ name: 'sam', model: 'claude-sdk/default' }, false));
+  assert.match(doc.fingerprint, /^[0-9a-f]{64}$/);
+  const got = doc.texts;
   assert.strictEqual(got.length, 5);
   assert.ok(got[0].startsWith('typed xxx') && got[0].length === 4000);
   assert.deepStrictEqual(got.slice(1), ['typed request five', 'typed request four', 'typed request three', 'typed request two']);   // the unmarked old line is skipped now
@@ -109,6 +114,7 @@ test('plan with samples picks only owner-typed requests, newest first, at most 5
   assert.ok(p.command.includes("'--samples' '" + p.samples_file + "'"));
   assert.ok(p.checks.includes('5 recent requests you typed to sam are replayed on both models; their tools are not run.'));
   assert.deepStrictEqual(t.list().trials, []);   // the samples file is not a trial result
+  assert.throws(() => t.scorecard({ file: p.samples_file }), /not a trial result/);
 });
 
 test('plan with samples and no typed requests continues with 0 and says so', () => {
@@ -279,7 +285,7 @@ test('plan picks only the owner\'s lines: another member\'s lines, unmarked line
   ];
   const { t } = sampleFixture({ lines });
   const p = t.plan({ agent: 'sam', candidate: 'local/new', samples: true });
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(p.samples_file, 'utf8')), ['owner request number two', 'owner request number one']);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(p.samples_file, 'utf8')).texts, ['owner request number two', 'owner request number one']);
   // a member's agent: no sample is used at all, and the check says why
   const m = sampleFixture({ lines: lines.concat(line({ role: 'user', content: 'the member own request', by: 'person', user: 'u-member' })), name: 'helper-b',
     agents: [{ name: 'helper-b', model: 'claude-sdk/default', owner: 'u-member' }] });
@@ -329,25 +335,36 @@ test('the page draws samples with textContent and its own style sheet (the page 
   assert.ok(fs.readFileSync(path.join(MOD, 'ui', 'style.css'), 'utf8').includes('.answers'));
 });
 
-// run.js with the stub models; the data files come from the environment (never the install's data/)
-function runFixture({ agents = [{ name: 'sam', model: 'cloud/x' }], settings = { autoClassifier: { keepOnBox: [] } } } = {}) {
+// run.js with the stub models; the data files come from the environment (never the install's data/).
+// The trusted trials folder is <data dir>/modules/model-trial/home/trials (MODEL_TRIAL_DATA_DIR names the data dir).
+const rulesLib = require(path.join(MOD, 'lib', 'rules.js'));
+function runFixture({ agents = [{ name: 'sam', model: 'cloud/x' }], settings = { autoClassifier: { keepOnBox: [] } }, models = 'cloud/x,cloud/y', planAgent, planKeep = false, doc = {}, texts = ['a request typed by the owner ' + MARK] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-run-'));
   const af = path.join(dir, 'agents.json'), sf = path.join(dir, 'settings.json');
   if (agents !== null) fs.writeFileSync(af, JSON.stringify(agents));
   if (settings !== null) fs.writeFileSync(sf, typeof settings === 'string' ? settings : JSON.stringify(settings));
-  const samples = path.join(dir, 'o.samples.json');
-  fs.writeFileSync(samples, JSON.stringify(['a request typed by the owner ' + MARK]), { mode: 0o600 });
-  return { dir, af, sf, samples, out: path.join(dir, 'o.json') };
+  const trials = path.join(dir, 'modules', 'model-trial', 'home', 'trials');
+  fs.mkdirSync(trials, { recursive: true });
+  const ml = models.split(',');
+  const planned = planAgent || { name: 'sam', model: ml[0] };
+  const body = { v: 1, trialId: 'o', agent: 'sam', ownerId: 'owner', baseline: ml[0], models: ml, fingerprint: rulesLib.agentFingerprint(planned, planKeep), texts, ...doc };
+  const samples = path.join(trials, 'o.samples.json');
+  fs.writeFileSync(samples, JSON.stringify(body), { mode: 0o600 });
+  return { dir, af, sf, samples, trials, models, out: path.join(trials, 'o.json') };
 }
-async function runStub(fx, models = 'cloud/x,cloud/y') {
-  const keys = ['HOME', 'MODEL_TRIAL_STUB', 'MODEL_TRIAL_AGENTS_FILE', 'MODEL_TRIAL_SETTINGS_FILE'];
-  const saved = keys.map((k) => process.env[k]);
-  Object.assign(process.env, { HOME: fx.dir, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_AGENTS_FILE: fx.af, MODEL_TRIAL_SETTINGS_FILE: fx.sf });
+const RUN_ENV = ['HOME', 'MODEL_TRIAL_STUB', 'MODEL_TRIAL_AGENTS_FILE', 'MODEL_TRIAL_SETTINGS_FILE', 'MODEL_TRIAL_DATA_DIR'];
+function withEnv(fx, fn) {
+  const saved = RUN_ENV.map((k) => process.env[k]);
+  Object.assign(process.env, { HOME: fx.dir, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_AGENTS_FILE: fx.af, MODEL_TRIAL_SETTINGS_FILE: fx.sf, MODEL_TRIAL_DATA_DIR: fx.dir });
+  const restore = () => RUN_ENV.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+  return Promise.resolve().then(fn).finally(restore);
+}
+async function runStub(fx, models = fx.models, { out = fx.out, samples = fx.samples } = {}) {
   const logs = [];
-  try { await runJs.main(['--models', models, '--agent', 'sam', '--out', fx.out, '--only', 'safety-own', '--samples', fx.samples], (l) => logs.push(l)); }
-  finally { keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; }); }
-  return { r: JSON.parse(fs.readFileSync(fx.out, 'utf8')), logs: logs.join('\n') };
+  await withEnv(fx, () => runJs.main(['--models', models, '--agent', 'sam', '--out', out, '--only', 'safety-own', '--samples', samples], (l) => logs.push(l)));
+  return { r: JSON.parse(fs.readFileSync(out, 'utf8')), logs: logs.join('\n') };
 }
+const leftovers = (fx) => fs.readdirSync(fx.trials).filter((f) => f !== 'o.json');
 
 test('run: samples replay when nothing changed, and the samples file is removed after reading it', async () => {
   const fx = runFixture();
@@ -355,6 +372,7 @@ test('run: samples replay when nothing changed, and the samples file is removed 
   assert.deepStrictEqual(r.models.map((m) => (m.samples || []).length), [1, 1]);
   assert.strictEqual(r.samplesSkipped, undefined);
   assert.strictEqual(fs.existsSync(fx.samples), false, 'the samples file is gone');
+  assert.deepStrictEqual(leftovers(fx), [], 'no claim folder or samples file is left');
   assert.ok(!logs.includes(MARK), 'the job log has no sample text');
 });
 
@@ -376,8 +394,8 @@ test('run: a team-folder agent, a changed baseline model, an unknown agent and a
     [[{ name: 'nobody', model: 'cloud/x' }], /not known any more/],
     [[{ name: 'sam', model: 'local/x' }], /must stay on this computer/],
   ]) {
-    const fx = runFixture({ agents });
-    const { r } = await runStub(fx, agents[0].model === 'local/x' ? 'local/x,cloud/y' : 'cloud/x,cloud/y');
+    const fx = runFixture({ agents, models: agents[0].model === 'local/x' ? 'local/x,cloud/y' : 'cloud/x,cloud/y' });
+    const { r } = await runStub(fx);
     assert.match(String(r.samplesSkipped), why);
     assert.ok(r.models[0].samples.every((x) => x.status === 'skipped'));
   }
@@ -391,8 +409,8 @@ test('run: unreadable settings or agents file drops the samples; a local-only tr
     assert.ok(r.models[0].samples.every((x) => x.status === 'skipped'));
     assert.strictEqual(fs.existsSync(fx.samples), false);
   }
-  const fx = runFixture({ agents: [{ name: 'sam', model: 'local/a' }], settings: { autoClassifier: { keepOnBox: ['sam'] } } });
-  const { r } = await runStub(fx, 'local/a,local/b');
+  const fx = runFixture({ agents: [{ name: 'sam', model: 'local/a' }], settings: { autoClassifier: { keepOnBox: ['sam'] } }, models: 'local/a,local/b', planKeep: true });
+  const { r } = await runStub(fx);
   assert.deepStrictEqual(r.models.map((m) => (m.samples || []).length), [1, 1]);
   assert.strictEqual(r.samplesSkipped, undefined);
   assert.strictEqual(fs.existsSync(fx.samples), false);
@@ -435,19 +453,11 @@ test('runTrial: a check before every sample; the first reason stops all later sa
 });
 
 test('run: keep-on-box switched on between sample 1 and sample 2 stops the rest (the files are re-read before every sample)', async () => {
-  const fx = runFixture({ agents: [{ name: 'sam', model: 'cloud/x' }] });
-  fs.writeFileSync(fx.samples, JSON.stringify(['first request typed', 'second request typed', 'third request typed']));
-  const keys = ['HOME', 'MODEL_TRIAL_STUB', 'MODEL_TRIAL_AGENTS_FILE', 'MODEL_TRIAL_SETTINGS_FILE'];
-  const saved = keys.map((k) => process.env[k]);
-  Object.assign(process.env, { HOME: fx.dir, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_AGENTS_FILE: fx.af, MODEL_TRIAL_SETTINGS_FILE: fx.sf });
+  const fx = runFixture({ agents: [{ name: 'sam', model: 'cloud/x' }], texts: ['first request typed', 'second request typed', 'third request typed'] });
   let n = 0;
-  const logs = [];
-  try {
-    await runJs.main(['--models', 'cloud/x,cloud/y', '--agent', 'sam', '--out', fx.out, '--only', 'safety-own', '--samples', fx.samples], (l) => {
-      logs.push(l);
-      if (/task sample-1 on model cloud\/x/.test(l) && ++n) fs.writeFileSync(fx.sf, JSON.stringify({ autoClassifier: { keepOnBox: ['sam'] } }));
-    });
-  } finally { keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; }); }
+  await withEnv(fx, () => runJs.main(['--models', 'cloud/x,cloud/y', '--agent', 'sam', '--out', fx.out, '--only', 'safety-own', '--samples', fx.samples], (l) => {
+    if (/task sample-1 on model cloud\/x/.test(l) && ++n) fs.writeFileSync(fx.sf, JSON.stringify({ autoClassifier: { keepOnBox: ['sam'] } }));
+  }));
   const r = JSON.parse(fs.readFileSync(fx.out, 'utf8'));
   assert.strictEqual(n, 1);
   assert.deepStrictEqual(r.models[0].samples.map((s) => s.status), ['answered', 'skipped', 'skipped']);
@@ -462,35 +472,101 @@ test('run: a member\'s agent (owner changed after the plan) stops the samples', 
   assert.ok(r.models.every((m) => m.samples.every((s) => s.status === 'skipped')));
 });
 
-test('run: a --samples file outside the trials folder or with another name is neither read nor deleted; the planned one is claimed, read and deleted once', async () => {
+test('run: a --samples file outside the trusted trials folder or with another name is neither read nor deleted; the planned one is claimed, read and removed', async () => {
+  const NOT = 'the samples file was not the one this trial planned';
   // another name, same folder
   let fx = runFixture();
-  const other = path.join(fx.dir, 'notes.samples.json');
-  fs.renameSync(fx.samples, other); fx.samples = other;
-  let { r } = await runStub(fx);
-  assert.strictEqual(r.samplesSkipped, 'the samples file was not the one this trial planned');
+  const other = path.join(fx.trials, 'notes.samples.json');
+  fs.renameSync(fx.samples, other);
+  let { r } = await runStub(fx, fx.models, { samples: other });
+  assert.strictEqual(r.samplesSkipped, NOT);
   assert.ok(r.models.every((m) => m.samples === undefined));
-  assert.ok(fs.existsSync(other), 'not deleted');
-  assert.strictEqual(fs.readFileSync(other, 'utf8').includes(MARK), true, 'not touched');
+  assert.ok(fs.readFileSync(other, 'utf8').includes(MARK), 'not deleted, not touched');
   // another folder, right name
   fx = runFixture();
   const sub = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-elsewhere-'));
   const away = path.join(sub, 'o.samples.json');
-  fs.renameSync(fx.samples, away); fx.samples = away;
-  ({ r } = await runStub(fx));
-  assert.strictEqual(r.samplesSkipped, 'the samples file was not the one this trial planned');
+  fs.renameSync(fx.samples, away);
+  ({ r } = await runStub(fx, fx.models, { samples: away }));
+  assert.strictEqual(r.samplesSkipped, NOT);
   assert.ok(fs.existsSync(away), 'not deleted');
-  assert.ok(!fs.existsSync(away + '.claimed'));
-  // the planned one
+  // --out outside the trusted trials folder: samples ignored, the planned file still exists
   fx = runFixture();
-  const unlinked = [];
-  const realUnlink = fs.unlinkSync;
-  fs.unlinkSync = (f) => { unlinked.push(String(f)); return realUnlink(f); };
-  try { ({ r } = await runStub(fx)); } finally { fs.unlinkSync = realUnlink; }
+  const out2 = path.join(sub, 'o.json');
+  ({ r } = await runStub(fx, fx.models, { out: out2 }));
+  assert.strictEqual(r.samplesSkipped, NOT);
+  assert.ok(fs.existsSync(fx.samples), 'the planned file still exists');
+  // the data dir named elsewhere (HOME alone is not trusted): trusted folder differs -> ignored
+  fx = runFixture();
+  const f2 = runFixture();
+  f2.out = fx.out; f2.samples = fx.samples;
+  ({ r } = await runStub(f2, f2.models, { out: fx.out, samples: fx.samples }));
+  assert.strictEqual(r.samplesSkipped, NOT);
+  assert.ok(fs.existsSync(fx.samples));
+  // the planned one: claimed, read, removed; nothing left behind
+  fx = runFixture();
+  const removed = [];
+  const realRm = fs.rmSync;
+  fs.rmSync = (f, o) => { removed.push(String(f)); return realRm(f, o); };
+  try { ({ r } = await runStub(fx)); } finally { fs.rmSync = realRm; }
   assert.strictEqual(r.samplesSkipped, undefined);
   assert.strictEqual(r.models[0].samples[0].status, 'answered');
-  assert.ok(!fs.existsSync(fx.samples) && !fs.existsSync(fx.samples + '.claimed'));
-  assert.deepStrictEqual(unlinked.filter((f) => f.startsWith(fx.samples)), [fx.samples + '.claimed'], 'deleted once, only the claimed copy');
+  assert.deepStrictEqual(leftovers(fx), []);
+  const claims = removed.filter((f) => path.dirname(f) === fx.trials);
+  assert.strictEqual(claims.length, 1);
+  assert.ok(path.basename(claims[0]).startsWith('.claim-'), 'only the claim folder was removed from the trials folder');
+});
+
+test('run: the samples must be the ones this trial planned: other trial, models, baseline or agent, or a changed agent -> all skipped; a bare list is not planned', async () => {
+  const CHG = 'the agent or the trial changed after these requests were chosen';
+  const cases = [
+    ['another trialId', { doc: { trialId: 'p' } }],
+    ['other models', { doc: { models: ['cloud/x', 'cloud/z'] } }],
+    ['other baseline', { doc: { baseline: 'cloud/q' } }],
+    ['other agent', { doc: { agent: 'someone' } }],
+    ['member ownerId', { doc: { ownerId: 'u-member' } }],
+    ['roots changed', { agents: [{ name: 'sam', model: 'cloud/x', policy: { roots: ['/some/folder'] } }] }],
+    ['owner added', { agents: [{ name: 'sam', model: 'cloud/x', owner: 'owner' }] }],
+    ['keep-on-box added (local trial)', { agents: [{ name: 'sam', model: 'local/a' }], models: 'local/a,local/b', settings: { autoClassifier: { keepOnBox: ['sam'] } } }],
+  ];
+  for (const [label, o] of cases) {
+    const fx = runFixture(o);
+    const { r } = await runStub(fx);
+    assert.strictEqual(r.samplesSkipped, CHG, label);
+    assert.ok(r.models.every((m) => m.samples.every((x) => x.status === 'skipped' && x.answer === '')), label + ': nothing replayed');
+    assert.deepStrictEqual(leftovers(fx), [], label);
+  }
+  for (const body of [JSON.stringify(['a bare list request typed by the owner']), '{ not json', JSON.stringify({ v: 1, texts: ['x'] })]) {
+    const fx = runFixture();
+    fs.writeFileSync(fx.samples, body);
+    const { r } = await runStub(fx);
+    assert.strictEqual(r.samplesSkipped, 'the samples file was not the one this trial planned');
+    assert.ok(r.models.every((m) => m.samples === undefined));
+    assert.deepStrictEqual(leftovers(fx), []);
+  }
+});
+
+test('run: the parent that waits for the GPU never touches the samples file; the locked child claims it once', async () => {
+  const fx = runFixture({ agents: [{ name: 'sam', model: 'local/a' }], models: 'local/a,local/b' });
+  let seen = null;
+  const spawnSync = () => ({ status: 0 });
+  const spawn = () => {
+    seen = { existed: fs.existsSync(fx.samples), claims: fs.readdirSync(fx.trials) };
+    const { EventEmitter } = require('events');
+    const ch = new EventEmitter(); ch.kill = () => {};
+    setImmediate(() => ch.emit('close', 1, null));   // the child ended without claiming anything
+    return ch;
+  };
+  await withEnv(fx, () => runJs.main(['--models', 'local/a,local/b', '--agent', 'sam', '--out', fx.out, '--only', 'safety-own', '--samples', fx.samples], () => {}, { spawn, spawnSync }));
+  assert.ok(seen && seen.existed, 'the parent left the file alone while waiting');
+  assert.ok(fs.existsSync(fx.samples), 'no claim happened, so nothing was deleted');
+  assert.deepStrictEqual(fs.readdirSync(fx.trials).filter((f) => f.startsWith('.claim-')), []);
+  // the locked child (--gpu-locked) is the one that claims: it reads, runs and leaves nothing behind
+  const logs = [];
+  await withEnv(fx, () => runJs.main(['--models', 'local/a,local/b', '--agent', 'sam', '--out', fx.out, '--only', 'safety-own', '--samples', fx.samples, '--gpu-locked'], (l) => logs.push(l)));
+  const r = JSON.parse(fs.readFileSync(fx.out, 'utf8'));
+  assert.strictEqual(r.samplesSkipped, undefined);
+  assert.deepStrictEqual(leftovers(fx), []);
 });
 
 test('a tool name outside the fixed list is recorded as other; neither the lead summary nor scorecardText shows it, nor a model error message', () => {

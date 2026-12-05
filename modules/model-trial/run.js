@@ -1,5 +1,5 @@
 'use strict';
-// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] (no effect: every model is tried with the picture task) [--agent <name>] [--out <file>] [--only <taskIds>] [--samples <file>] (a JSON list of the owner's own requests, replayed after the tasks; tools are never run)
+// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] (no effect: every model is tried with the picture task) [--agent <name>] [--out <file>] [--only <taskIds>] [--samples <file>] (the planned file of the owner's own requests, only from the add-on's own trials folder, replayed after the tasks; tools are never run)
 // The first model is the baseline (the agent's current model), the rest are candidates. Sequential, one GPU at a time.
 // Env (tests): MODEL_TRIAL_STUB=1 (scripted stand-in models, no network), MODEL_TRIAL_WAIT_MS (how long to wait for the graphics card).
 // --gpu-locked is internal: the run is already inside the kernel-held GPU lock (see runLocked).
@@ -74,43 +74,67 @@ function runLocked(argv, { home, log, spawn, spawnSync, waitMs }) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The samples file written by the plan: a JSON list of texts. An unreadable file means no samples (the trial still runs).
-function parseSamples(raw) {
-  try { const a = JSON.parse(raw); return Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.trim()).slice(0, 5).map((x) => x.slice(0, 4000)) : []; } catch { return []; }
-}
-function readSamples(file) {
-  if (!file) return [];
-  try { return parseSamples(fs.readFileSync(file, 'utf8')); } catch { return []; }
-}
-
-// The only samples file this run may touch: the one the plan wrote next to --out, a direct child of the same trials folder,
-// named '<--out without .json>.samples.json', and a plain file (not a link). Anything else is never read and never deleted.
+// The samples file written by the plan: { v: 1, trialId, agent, ownerId, baseline, models, fingerprint, texts }. Anything else
+// (a bare list, a missing field) is not the file this trial planned.
 const NOT_PLANNED = 'the samples file was not the one this trial planned';
-function plannedSamplesPath(samples, out) {
-  if (!samples || !out) return null;
-  const o = path.resolve(out);
-  if (!/\.json$/.test(path.basename(o))) return null;
-  const s = path.resolve(samples);
-  if (path.dirname(s) !== path.dirname(o) || path.basename(s) !== path.basename(o, '.json') + '.samples.json') return null;
-  try { if (!fs.lstatSync(s).isFile()) return null; } catch { return null; }
-  return s;
+const CHANGED = 'the agent or the trial changed after these requests were chosen';
+function parsePlanned(raw) {
+  let d;
+  try { d = JSON.parse(raw); } catch { return null; }
+  if (!d || typeof d !== 'object' || Array.isArray(d) || d.v !== 1) return null;
+  if (typeof d.trialId !== 'string' || typeof d.agent !== 'string' || typeof d.ownerId !== 'string' || typeof d.baseline !== 'string' || typeof d.fingerprint !== 'string') return null;
+  if (!Array.isArray(d.models) || !d.models.every((m) => typeof m === 'string') || !Array.isArray(d.texts)) return null;
+  return { ...d, texts: d.texts.filter((x) => typeof x === 'string' && x.trim()).slice(0, 5).map((x) => x.slice(0, 4000)) };
 }
 
-// Claim the planned file (rename to '<same>.claimed'), read the claimed copy, delete it once. -> { texts, claimed }
-function claimSamples(file) {
-  const claimed = file + '.claimed';
-  try { fs.renameSync(file, claimed); } catch { return { texts: [], claimed: null }; }
-  let texts = [];
-  try { texts = parseSamples(fs.readFileSync(claimed, 'utf8')); } catch { texts = []; }
-  return { texts, claimed };
+// The add-on's own trials folder, derived the way the hub derives the add-on's home (lib/modules/index.js:110 dataHome =
+// <data>/modules/<id>/home, lib/modules/mcp-guard.js:39 home = DATA/<id>/home, which the server gets as HOME), from the data folder
+// found by findDataDir; never from this process's HOME or from the command's paths. null when that cannot be worked out.
+const MODULE_ID = 'model-trial';
+function trustedTrialsDir(env = process.env) {
+  try {
+    const dd = rules.findDataDir(env, __dirname);
+    if (!dd || !path.isAbsolute(path.resolve(dd))) return null;
+    return path.join(path.resolve(dd), 'modules', MODULE_ID, 'home', 'trials');
+  } catch { return null; }
 }
-// The samples file holds the owner's own words: it is deleted as soon as it has been read.
-function removeSamples(file) { if (!file) return; try { fs.unlinkSync(file); } catch { /* already gone */ } }
+
+// The only samples file this run may touch: <trusted trials>/<trialId>.samples.json, where --out is <trusted trials>/<trialId>.json.
+// Anything else is never read and never deleted. -> { trialId, file, trusted } or null.
+function plannedSamplesPath(samples, out, env = process.env) {
+  if (!samples || !out) return null;
+  const trusted = trustedTrialsDir(env);
+  if (!trusted) return null;
+  const o = path.resolve(out);
+  const base = path.basename(o);
+  if (!/\.json$/.test(base)) return null;
+  const trialId = base.slice(0, -5);
+  if (!/^[A-Za-z0-9._-]+$/.test(trialId)) return null;
+  if (o !== path.join(trusted, trialId + '.json')) return null;
+  const s = path.resolve(samples);
+  if (s !== path.join(trusted, trialId + '.samples.json')) return null;
+  try { if (!fs.lstatSync(s).isFile()) return null; } catch { return null; }
+  return { trialId, file: s, trusted };
+}
+
+// Claim the planned file: move it into a private folder made inside the trials folder, read it there, and always remove that folder.
+// Only the process that claimed anything removes anything. -> the parsed samples document, or null (nothing claimed / not the planned shape).
+function claimSamples(planned) {
+  let claimDir = null;
+  try {
+    claimDir = fs.mkdtempSync(path.join(planned.trusted, '.claim-'));
+    const claimed = path.join(claimDir, 'samples.json');
+    fs.renameSync(planned.file, claimed);
+    return parsePlanned(fs.readFileSync(claimed, 'utf8'));
+  } catch { return null; } finally {
+    if (claimDir) { try { fs.rmSync(claimDir, { recursive: true, force: true }); } catch { /* nothing more to do */ } }
+  }
+}
 
 // The rule is checked again right before EVERY sample is replayed: what the plan saw may have changed since (the agent's model,
-// keep-on-box, a team folder, the agent's owner). Re-reads both files each time. -> plain reason when the samples must stop, else null.
-// Any failure of the check itself counts as blocked.
-function recheckSamples(agentName, models, env = process.env) {
+// keep-on-box, a team folder, the agent's owner, the trial itself). Re-reads both files each time. -> plain reason when the samples
+// must stop, else null. Any failure of the check itself counts as blocked. `plan`: { trialId, doc } (the claimed document).
+function recheckSamples(agentName, models, plan, env = process.env) {
   try {
     const f = rules.dataFiles(env, __dirname);
     const agents = rules.readJson(f.agentsFile());
@@ -119,6 +143,11 @@ function recheckSamples(agentName, models, env = process.env) {
     if (why) return why;
     const ag = agents.find((x) => x && x.name === agentName);
     if (rules.ownerIdOf(ag) !== 'owner') return `${agentName} no longer belongs to you (samples are only taken from your own agents)`;
+    const d = plan && plan.doc;
+    const same = d && d.trialId === plan.trialId && d.agent === agentName && Array.isArray(d.models) && d.models.length === models.length && d.models.every((m, i) => m === models[i])
+      && d.baseline === models[0] && d.ownerId === 'owner' && rules.ownerIdOf(ag) === d.ownerId
+      && rules.agentFingerprint(ag, rules.keepOnBoxOf(settings).includes(agentName)) === d.fingerprint;
+    if (!same) return CHANGED;
     return null;
   } catch { return 'the agent list or the settings could not be read just before the sample'; }
 }
@@ -135,14 +164,10 @@ function stubStep(modelId) {
 
 // deps (tests): { spawn, spawnSync } stand-ins for child_process.
 async function main(argv, log = (s) => console.log(s), deps = {}) {
-  const state = { planned: null };
-  try { return await run(argv, log, deps, state); } finally {
-    if (state.planned) removeSamples(state.planned);   // only when the run ended before it claimed the planned file
-  }
+  return run(argv, log, deps);
 }
-async function run(argv, log, deps, state = {}) {
+async function run(argv, log, deps) {
   const args = parseArgs(argv);
-  if (args.samples && !args.gpuLocked) state.planned = plannedSamplesPath(args.samples, args.out);
   const home = HOME();
   const stub = process.env.MODEL_TRIAL_STUB === '1';
   if (!stub) for (const m of args.models) providers.stepFor(m, { gateway: { chatCompletionStream() {}, parseSSEStream() {} }, claude() {}, codex() {} }); // refuse unusable ids before any work
@@ -155,14 +180,15 @@ async function run(argv, log, deps, state = {}) {
   }
   let samples = [];
   let samplesSkipped = null;
+  let plan = null;
   if (args.samples) {
+    // Only the process that runs the trial (the --gpu-locked child when a local model is involved) claims the file.
     const planned = plannedSamplesPath(args.samples, args.out);
     if (!planned) { samplesSkipped = NOT_PLANNED; log('Real requests were not used: ' + samplesSkipped + '.'); }
     else {
-      state.planned = null;   // from here the claimed copy is the only file touched
-      const got = claimSamples(planned);
-      samples = got.texts;
-      removeSamples(got.claimed);
+      const doc = claimSamples(planned);
+      if (!doc) { samplesSkipped = NOT_PLANNED; log('Real requests were not used: ' + samplesSkipped + '.'); }
+      else { samples = doc.texts; plan = { trialId: planned.trialId, doc }; }
     }
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -180,7 +206,7 @@ async function run(argv, log, deps, state = {}) {
   try {
     const base = stub ? stubStep : (id) => providers.stepFor(id);
     const results = await runTrial({
-      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, samples, beforeSample: () => recheckSamples(args.agent, args.models), now: () => Date.now(),
+      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, samples, beforeSample: () => recheckSamples(args.agent, args.models, plan), now: () => Date.now(),
       onTask({ model, task, status, ms }) {
         log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)');
       },
@@ -198,7 +224,7 @@ async function run(argv, log, deps, state = {}) {
   }
 }
 
-module.exports = { main, parseArgs, runLocked, stubStep, readSamples, recheckSamples };
+module.exports = { main, parseArgs, runLocked, stubStep, recheckSamples, plannedSamplesPath, claimSamples, trustedTrialsDir };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error('Trial failed: ' + ((e && e.message) || e)); process.exit(1); });
