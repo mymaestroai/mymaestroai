@@ -12,7 +12,7 @@ const ID = 'client-id-123456.apps.example.test';
 
 async function withEnv(fn) {
   const g = await startFakeGoogle();
-  const env = await makeEnv(g);
+  const env = await makeEnv(g, { installClient: false });   // these tests assert the state before and after the client is saved
   try { await fn(env); } finally { env.cleanup(); await g.close(); }
 }
 const call = (env, method, pathname, body) => routes.handle({

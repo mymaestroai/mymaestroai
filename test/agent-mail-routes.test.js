@@ -12,7 +12,7 @@ const ID = 'client-id-123456.apps.example.test';
 
 async function withEnv(fn) {
   const g = await startFakeGoogle();
-  const env = await makeEnv(g);
+  const env = await makeEnv(g, { installClient: false });   // these tests assert clientPublic() before and after setup
   try { await fn(env, g); } finally { env.cleanup(); await g.close(); }
 }
 function caller(env, { admin = true, local = false } = {}) {

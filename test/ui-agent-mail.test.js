@@ -174,26 +174,27 @@ test('every console page is an "Open this page" link that opens in a new tab and
   assert.strictEqual(all(steps[1], 'a').length, 1, 'the link sits on its own step');
 });
 
-test('every Copy button copies its value: Desktop app, My Maestro, and the Gmail permission', async () => {
+test('Copy buttons only on values the owner types or pastes (My Maestro, the Gmail permission): never on a choice like Desktop app', async () => {
   const copied = [];
   const t = setup(NOCLIENT, { copy: async (v) => { copied.push(v); } }); await t.mount();
   const copyBtns = () => all(t.host, 'button').filter((b) => b.textContent.startsWith('Copy '));
   await press(t.host, GM);
-  assert.deepStrictEqual(copyBtns().map((b) => b.getAttribute('aria-label')), ['Copy Desktop app']);
-  await copyBtns()[0].click(); await flush();
-  assert.deepStrictEqual(copied, ['Desktop app']);
-  assert.strictEqual(copyBtns().length === 0 && all(t.host, 'button').some((b) => b.textContent === 'Copied'), true, 'the button says Copied for a moment');
-  copied.length = 0;
+  assert.strictEqual(copyBtns().length, 0, 'the gmail.com route: no Copy button (the Application type is chosen, not typed)');
+  assert.ok(!copyBtns().some((b) => b.getAttribute('aria-label') === 'Copy Desktop app'), 'no Copy button is offered for Desktop app');
+  assert.ok(t.host.textContent.includes('Under "Application type", choose "Desktop app".'), 'the step still says it');
   await press(t.host, WS);
   const list = copyBtns();
-  assert.deepStrictEqual(list.map((b) => b.getAttribute('aria-label')), ['Copy My Maestro', 'Copy My Maestro', 'Copy Desktop app', 'Copy My Maestro']);
+  assert.deepStrictEqual(list.map((b) => b.getAttribute('aria-label')), ['Copy My Maestro', 'Copy My Maestro', 'Copy My Maestro']);
   for (const b of list) { await b.click(); await flush(); }
-  assert.deepStrictEqual(copied, ['My Maestro', 'My Maestro', 'Desktop app', 'My Maestro']);
+  assert.deepStrictEqual(copied, ['My Maestro', 'My Maestro', 'My Maestro']);
+  copied.length = 0;
   await press(t.host, OTHER_BTN_TEXT());
+  assert.ok(!all(t.host, 'button').some((b) => b.getAttribute('aria-label') === 'Copy Desktop app'), 'no Copy button is offered for Desktop app on the Other ways route either');
   const scope = all(t.host, 'button').find((b) => b.getAttribute('aria-label') === 'Copy https://www.googleapis.com/auth/gmail.modify');
   assert.ok(scope);
   copied.length = 0; await scope.click(); await flush();
   assert.deepStrictEqual(copied, ['https://www.googleapis.com/auth/gmail.modify']);
+  assert.strictEqual(all(t.host, 'button').some((b) => b.textContent === 'Copied'), true, 'the button says Copied for a moment');
 });
 function OTHER_BTN_TEXT() { return '▸ ' + OTHER; }
 
@@ -596,7 +597,7 @@ test('own client: the downloaded file is posted as {json}; a refusal is shown as
   assert.ok(!inputBy(t.host, 'Client secret'), 'Cancel closes the boxes');
 });
 
-test('own client: "Show the steps" shows the gmail.com steps with their Copy and Open buttons', async () => {
+test('own client: "Show the steps" shows the gmail.com steps with their Open buttons and no Copy (nothing to type there)', async () => {
   const t = setup({ 'GET /api/agent-mail': { status: 200, body: withClient([MB]) } }); await t.mount();
   await press(t.host, 'Settings'); await press(t.host, 'Give it its own client');
   assert.strictEqual(all(t.host, '.am-step').length, 0);

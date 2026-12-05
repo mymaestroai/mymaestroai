@@ -31750,7 +31750,7 @@
    ],
    "what": "Whether an agent's own Gmail mailbox only saves drafts, or may also send. Draft only: the agent writes drafts and you send them from Gmail. Send directly to approved senders: the agent may send email to the addresses on its approved list, at most the daily limit (50 a day unless you change it). An address that is not on the list still needs your card for that one message.",
    "when": "Leave it on Draft only until you trust what the agent writes. Switch to sending when you want an agent to answer the people you approved without you opening Gmail each time.",
-   "risk": "A mailbox that sends can email real people in your name; each message carries a line saying it comes from an AI agent. It can be switched on only when at least one address is approved. The agent itself can never change this setting.",
+   "risk": "A mailbox that sends can email real people from the agent's mailbox; each message carries a line saying it comes from an AI agent working for you. It can be switched on only when at least one address is approved. The agent itself can never change this setting.",
    "def": "Default: Draft only. We recommend leaving it there until you have read a few of the agent's drafts.",
    "restart": false,
    "danger": "care",

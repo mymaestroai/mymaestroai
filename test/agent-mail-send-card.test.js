@@ -55,6 +55,7 @@ let boxCount = 0;
 function realService({ sent = [] } = {}) {
   const n = ++boxCount;
   const store = createStore({ file: path.join(inst.data, `am-card-${n}.json`), keyFile: path.join(inst.data, '.am-card-key'), zoneFor: () => 'UTC', identityOf: (a) => 'box:' + a });
+  store.setClient({ clientId: 'test-install-client-id', clientSecret: 'test-install-secret' });   // a token with no Google client at all counts as needs_signin
   store.connect('agent-a', { address: 'mailbox-a@example.com', token: { access_token: 'tok-1', refresh_token: 'r-1' }, scope: 'x' });
   store.setApproved('agent-a', ['sender@example.org']);
   assert.equal(store.setMode('agent-a', 'send'), true);

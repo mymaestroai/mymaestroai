@@ -457,3 +457,128 @@ test('Gmail 403 insufficientPermissions / ACCESS_TOKEN_SCOPE_INSUFFICIENT is the
     assert.equal(store.mailboxPublic('agent-a').status, 'connected', 'an ordinary 403 does not mark the mailbox');
   });
 });
+
+// ── piece 4 part A review fixes ──
+const hold = (store, agent) => store.outboxAdd({ agent, identity: 'box:' + agent, gen: store.genOf(agent), to: ['mailbox-a@example.com'], cc: [], subject: 'Hello', text: 'Body', forUser: 'owner', forName: 'Owner' });
+const holdersOf = (store) => store.outboxList().map((e) => e.agent).sort();
+
+test('removing the install client: a mailbox with its own client keeps its gen, waiting sign-in and queued send; a default-dependent one loses all three', async () => {
+  await withEnv(async (env) => {
+    const { store, oauth } = env.service;
+    store.setMailboxClient('agent-b', OWN);
+    assert.equal((await signIn(env, 'agent-a')).ok, true);
+    assert.equal((await signIn(env, 'agent-b')).ok, true);
+    const sa = await oauth.start({ agent: 'agent-a', local: false });
+    const sb = await oauth.start({ agent: 'agent-b', local: false });
+    assert.ok(hold(store, 'agent-a').id);
+    assert.ok(hold(store, 'agent-b').id);
+    const genA = store.genOf('agent-a'); const genB = store.genOf('agent-b');
+    store.clearClient();
+    assert.equal(store.genOf('agent-b'), genB, 'own client: same gen');
+    assert.notEqual(store.genOf('agent-a'), genA, 'default-dependent: new gen');
+    assert.notEqual(store.pendingFor(sb.id), null, 'own client: the waiting sign-in stays');
+    assert.equal(store.pendingFor(sa.id), null, 'default-dependent: the waiting sign-in is dropped');
+    assert.deepEqual(holdersOf(store), ['agent-b'], 'only the own-client mailbox keeps its queued send');
+    assert.equal(store.mailboxPublic('agent-b').status, 'connected');
+  });
+});
+
+test('no client at all (own client cleared, no install client): the held token is needs_signin and getAccessToken throws needs_signin without asking Google', async () => {
+  await withEnv(async (env, g) => {
+    const { store, gmail } = env.service;
+    store.clearClient();
+    store.setMailboxClient('agent-a', OWN);
+    assert.equal((await signIn(env)).ok, true);
+    assert.equal(store.mailboxPublic('agent-a').status, 'connected');
+    assert.ok(store.readToken('agent-a').expiry_date > Date.now() + 60000, 'the access token is still fresh (cached)');
+    assert.equal(store.clearMailboxClient('agent-a'), true);
+    assert.equal(store.mailboxPublic('agent-a').status, 'needs_signin');
+    const before = g.state.requests.length;
+    await assert.rejects(() => gmail.getAccessToken('agent-a'), (e) => e.code === 'needs_signin');
+    assert.equal(g.state.requests.length, before, 'no request reached Google');
+  });
+});
+
+test('a token without tokenClientId is bound to the old install client when it is replaced or removed: needs_signin afterwards', async () => {
+  const strip = (env) => {
+    const doc = JSON.parse(fs.readFileSync(env.file, 'utf8'));
+    delete doc.mailboxes['agent-a'].tokenClientId;
+    fs.writeFileSync(env.file, JSON.stringify(doc));
+    return createAgentMail({ file: env.file, keyFile: env.keyFile, identityOf: (n) => 'box:' + n, zoneFor: () => 'UTC' });
+  };
+  await withEnv(async (env) => {
+    assert.equal((await signIn(env)).ok, true);
+    const again = strip(env);
+    assert.equal(again.store.mailboxPublic('agent-a').status, 'connected', 'the current install client made it');
+    again.store.setClient({ clientId: 'replacement-install-id-777', clientSecret: 'replacement-secret' });
+    assert.equal(again.store.mailboxPublic('agent-a').status, 'needs_signin', 'replaced: not made with the new client');
+    assert.equal(JSON.parse(fs.readFileSync(env.file, 'utf8')).mailboxes['agent-a'].tokenClientId, INST_ID, 'bound to the old client in the same write');
+  });
+  await withEnv(async (env) => {
+    assert.equal((await signIn(env)).ok, true);
+    const again = strip(env);
+    again.store.clearClient();
+    assert.equal(JSON.parse(fs.readFileSync(env.file, 'utf8')).mailboxes['agent-a'].tokenClientId, INST_ID, 'removed: bound to the old client');
+    again.store.setClient({ clientId: 'replacement-install-id-777', clientSecret: 'replacement-secret' });
+    assert.equal(again.store.mailboxPublic('agent-a').status, 'needs_signin', 'a different client set after the removal');
+  });
+});
+
+test('a refresh in flight when the install client is replaced commits nothing and the operation ends changed', async () => {
+  await withEnv(async (env, g) => {
+    const { store, gmail } = env.service;
+    assert.equal((await signIn(env)).ok, true);
+    expireToken(store);
+    const oldToken = store.readToken('agent-a').access_token;
+    g.state.onRequest = async (rec) => { if (rec.path === '/token' && rec.form.grant_type === 'refresh_token') { g.state.onRequest = null; store.setClient({ clientId: 'replacement-install-id-777', clientSecret: 'replacement-secret' }); } };
+    await assert.rejects(() => gmail.getAccessToken('agent-a'), (e) => e.code === 'changed');
+    assert.equal(store.readToken('agent-a').access_token, oldToken, 'the refreshed token was not written');
+    assert.equal(store.mailboxPublic('agent-a').status, 'needs_signin');
+  });
+  await withEnv(async (env, g) => {
+    const { store, gmail } = env.service;
+    assert.equal((await signIn(env)).ok, true);
+    expireToken(store);
+    const oldToken = store.readToken('agent-a').access_token;
+    g.state.onRequest = async (rec) => { if (rec.path === '/token' && rec.form.grant_type === 'refresh_token') { g.state.onRequest = null; store.clearClient(); } };
+    await assert.rejects(() => gmail.getAccessToken('agent-a'), (e) => e.code === 'changed');
+    assert.equal(store.readToken('agent-a').access_token, oldToken, 'removed client: the refreshed token was not written');
+  });
+});
+
+test('own-client set: an agent replaced under the same name while the body is read gives 404 and stores nothing; an agent that cannot be looked up gives 409', async () => {
+  await withEnv(async (env) => {
+    let version = 1;
+    const service = createAgentMail({ file: env.file, keyFile: env.keyFile, identityOf: (n) => `box:${n}:${version}`, zoneFor: () => 'UTC' });
+    const r = await routes.handle({ method: 'POST', pathname: '/api/agent-mail/agent-a/client', req: {}, isAdminSession: () => true, readBody: async () => { version = 2; return JSON.stringify(OWN); }, service, agents: () => AGENTS });
+    assert.equal(r.status, 404);
+    assert.equal(r.body.error, 'No such agent.');
+    assert.equal(service.store.mailboxClientPublic('agent-a').own, false, 'no client stored');
+    assert.equal(service.store.genOf('agent-a'), 0);
+    // not found at all before the body: 409, and the body is not even read
+    const gone = createAgentMail({ file: env.file, keyFile: env.keyFile, identityOf: () => null, zoneFor: () => 'UTC' });
+    let read = false;
+    const r2 = await routes.handle({ method: 'POST', pathname: '/api/agent-mail/agent-a/client', req: {}, isAdminSession: () => true, readBody: async () => { read = true; return JSON.stringify(OWN); }, service: gone, agents: () => AGENTS });
+    assert.equal(r2.status, 409);
+    assert.equal(r2.body.error, 'This agent could not be looked up just now.');
+    assert.equal(read, false);
+    assert.equal(gone.store.mailboxClientPublic('agent-a').own, false);
+    const r3 = await routes.handle({ method: 'DELETE', pathname: '/api/agent-mail/agent-a/client', req: {}, isAdminSession: () => true, readBody: async () => '', service: gone, agents: () => AGENTS });
+    assert.equal(r3.status, 409);
+  });
+});
+
+test('own-client delete when the mailbox has no own client: { ok: true, changed: false } and its waiting sign-in is left alone', async () => {
+  await withEnv(async (env) => {
+    const { store, oauth } = env.service;
+    const s = await oauth.start({ agent: 'agent-a', local: false });
+    const gen = store.genOf('agent-a');
+    const r = await caller(env)('DELETE', '/api/agent-mail/agent-a/client');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    assert.equal(r.body.changed, false);
+    assert.notEqual(store.pendingFor(s.id), null, 'the sign-in still waits');
+    assert.notEqual(oauth.status('agent-a', s.id).state, 'failed', 'and the page that polls is not told it was cancelled');
+    assert.equal(store.genOf('agent-a'), gen);
+  });
+});
