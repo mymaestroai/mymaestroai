@@ -5937,10 +5937,11 @@ function csPanelHtml(scan, picked) {
       html += `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;min-height:32px"><input type="checkbox" data-cs-id="${csAttr(it.id)}"${picked.has(it.id) ? ' checked' : ''}> <span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(it.path)}">${esc(csShort(it.path))}</span> <span>${esc(csBytes(it.bytes))}</span> <span>${esc(csAge(it.ageDays))}</span></label>`;
     }
   }
-  const ns = (Array.isArray(scan.notSafe) ? scan.notSafe : []).slice(0, 10);
+  const nsAll = Array.isArray(scan.notSafe) ? scan.notSafe : [];
+  const ns = [...nsAll.filter((n) => !(n && n.recovery)).slice(0, 10), ...nsAll.filter((n) => n && n.recovery)];
   if (ns.length) {
     html += '<div style="margin-top:18px"><b>Large, not safe to remove automatically</b></div><p>These are listed so you can see where the space went; nothing here is removed.</p>';
-    for (const n of ns) html += `<div style="display:flex;gap:8px;padding:2px 0"><span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(n.path)}">${esc(csShort(n.path))}</span> <span>${esc(csBytes(n.bytes))}</span></div>`;
+    for (const n of ns) html += `<div style="display:flex;gap:8px;padding:2px 0"><span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(n.path)}">${esc(csShort(n.path))}${n.recovery ? ' <i>kept aside after a refused removal; look before deleting by hand</i>' : ''}</span> <span>${esc(csBytes(n.bytes))}</span></div>`;
   }
   return html;
 }

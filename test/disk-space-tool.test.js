@@ -242,3 +242,10 @@ test('empty_removed with nothing set aside says so and asks nothing', async () =
   assert.match(r.out, /empty/);
   assert.equal(r.cards.length, 0);
 });
+
+test('a failure with a holding folder says where it is kept', async () => {
+  const ds = stub(ITEMS);
+  ds.remove = (ids) => ({ removed: [], failed: [{ id: ids[0], path: '/tmp/hub-x', why: 'changed since you confirmed it', holding: '/tmp/.mm-clear-abc' }], freedBytes: 0 });
+  const r = await run({ action: 'remove', ids: ['aaaa1111aaaa1111'] }, { ds });
+  assert.match(r.out, /\/tmp\/hub-x \(changed since you confirmed it, kept in \/tmp\/\.mm-clear-abc\)/);
+});

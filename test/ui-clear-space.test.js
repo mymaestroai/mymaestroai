@@ -240,3 +240,9 @@ test('the review mapping gives the fix to the disk item only', () => {
   assert.deepStrictEqual(disk.fix, { label: 'Clear space', kind: 'clear-space' });
   assert.ok(!mem.fix);
 });
+
+test('a recovery entry in the not-safe list carries the words about the refused removal', () => {
+  const { S } = makeEnv({ esc: ESC_APP });
+  const html = S.csPanelHtml({ categories: [], notSafe: [{ path: '/t/.mm-clear-abcd', bytes: 5, recovery: true }] }, new Set());
+  assert.ok(html.includes('kept aside after a refused removal; look before deleting by hand'));
+});

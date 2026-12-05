@@ -500,7 +500,7 @@ test('safe delete: an error leaves what remains in the holding folder and report
   const ds = f.ds();
   const it = by(ds.scan(), 'temp')[0];
   const realUnlink = fs.unlinkSync;
-  fs.unlinkSync = function (p) { if (String(p).startsWith('/proc/self/fd/') && String(p).endsWith('/b')) throw new Error('EPERM: pretend'); return realUnlink.call(fs, p); };
+  fs.unlinkSync = function (p) { if (String(p).startsWith('/proc/self/fd/') && fs.lstatSync(p).size === 10) throw new Error('EPERM: pretend'); return realUnlink.call(fs, p); };
   let r;
   try { r = ds.remove([it.id], 'owner'); } finally { fs.unlinkSync = realUnlink; }
   assert.deepStrictEqual(r.removed, []);
@@ -508,7 +508,7 @@ test('safe delete: an error leaves what remains in the holding folder and report
   assert.match(r.failed[0].why, /pretend/);
   const holding = r.failed[0].holding;
   assert.ok(holding && path.dirname(holding) === f.tmpDir && path.basename(holding).startsWith('.mm-clear-'));
-  assert.ok(fs.existsSync(path.join(holding, 'x', 'sub', 'b')));
+  assert.ok(fs.readdirSync(path.join(holding, 'staged')).some((n) => fs.statSync(path.join(holding, 'staged', n)).size === 10), 'the file stays staged in holding');
   assert.strictEqual(fs.statSync(holding).mode & 0o777, 0o700);
   const l = doneLines(ds);
   assert.strictEqual(l[l.length - 1].ok, false);
@@ -771,4 +771,39 @@ test('temp: only the exact folder names this program makes; hub-migration is not
   oldDir(f, path.join(f.tmpDir, 'hub-read-young1'), 100, 0.1);
   assert.deepStrictEqual(by(f.ds().scan(), 'temp').map((i) => path.basename(i.path)).sort(),
     ['hub-read-aB3dE9', 'maestro-link-codex-123456', 'maestro-link-cwd-Zz9Y8x', 'mm-localimg-1000-0123456789ab'].sort());
+});
+
+test('leaf staging: a confirmed file replaced by an atomic rename between the check and the move is not deleted', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-stage0'));
+  let moved = null;
+  const ds = f.ds({ beforeWipe: (m) => { moved = m; }, beforeLeaf: (rel) => {
+    if (rel !== 'a') return;
+    fs.writeFileSync(path.join(path.dirname(moved), 'new-a'), 'impostor');
+    fs.renameSync(path.join(path.dirname(moved), 'new-a'), path.join(moved, 'a'));
+  } });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.deepStrictEqual(r.removed, []);
+  assert.strictEqual(r.failed[0].why, 'changed since you confirmed it');
+  const h = r.failed[0].holding;
+  assert.ok(h);
+  const staged = fs.readdirSync(path.join(h, 'staged'));
+  assert.strictEqual(staged.length, 1);
+  assert.strictEqual(fs.readFileSync(path.join(h, 'staged', staged[0]), 'utf8'), 'impostor');
+  assert.ok(!fs.existsSync(dir));
+});
+
+test('holding folders are never offered and are listed as recovery entries in notSafe', () => {
+  const f = fixture();
+  f.make(path.join(f.models, '.removed', 'old.gguf'), 1000, 3);
+  f.make(path.join(f.models, '.removed', '.mm-clear-xxxx', 'x', 'left.bin'), 500, 3);
+  f.make(path.join(f.tmpDir, '.mm-clear-yyyy', 'x', 'left.bin'), 500, 3);
+  const s = f.ds().scan();
+  assert.deepStrictEqual(s.items.map((i) => path.basename(i.path)), ['old.gguf']);
+  assert.ok(!s.items.some((i) => i.path.includes('.mm-clear-')));
+  const rec = s.notSafe.filter((n) => n.recovery === true);
+  assert.deepStrictEqual(rec.map((n) => path.basename(n.path)).sort(), ['.mm-clear-xxxx', '.mm-clear-yyyy']);
+  assert.ok(rec.every((n) => n.id === undefined));
+  assert.ok(s.notSafe.filter((n) => !n.recovery).every((n) => !n.path.includes('.mm-clear-')));
 });
