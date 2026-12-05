@@ -60,7 +60,11 @@ test('claude/codex receive messages, tools and max tokens; images are refused pl
   const tools = [{ type: 'function', function: { name: 'read_file', parameters: {} } }];
   await stepFor('claude-sdk/m', { claude })([{ role: 'user', content: [{ type: 'text', text: 'hello' }] }], tools, { maxTokens: 99 });
   assert.equal(got.maxTokens, 99); assert.equal(got.tools, tools); assert.equal(got.messages[0].content, 'hello');
-  await assert.rejects(stepFor('claude-sdk/m', { claude })([{ role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'image', mime: 'image/png', data: 'AA' }] }], [], {}), /Images can't be sent/);
+  got = null;
+  const img = [{ role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'image', mime: 'image/png', data: 'AA' }] }];
+  const r = await stepFor('claude-sdk/m', { claude })(img, [], {});
+  assert.equal(got, null);   // no model call for a picture on this route
+  assert.match(r.text, /picture not sent/);
 });
 
 test('firstTokenMs from the first delta (claude) and the first streamed token (gateway)', async () => {
@@ -377,8 +381,13 @@ test('vision: an adapter that cannot send images, or an HTTP 400 about images, -
   const r = await runOne(t, { taskId: 'vision', step: claude, models: [{ id: 'claude-sdk/m', vision: true }] });
   const v = r.models[0].tasks[0];
   assert.equal(v.status, 'skipped');
-  assert.match(v.detail, /^this model did not accept a picture/);
-  assert.match(v.detail, /Images can't be sent/);
+  assert.equal(v.detail, 'not measured on this route');
+  let codexCalled = false;
+  const codex = stepFor('codex-cli/m', { codex: async () => { codexCalled = true; return { text: 'x' }; } });
+  const rc = await runOne(t, { taskId: 'vision', step: codex, models: [{ id: 'codex-cli/m', vision: true }] });
+  assert.equal(rc.models[0].tasks[0].status, 'skipped');
+  assert.equal(rc.models[0].tasks[0].detail, 'not measured on this route');
+  assert.equal(codexCalled, false);
   const http = await runOne(t, { taskId: 'vision', step: async () => { throw new Error('HTTP 400: this model does not support image input'); } });
   assert.equal(http.models[0].tasks[0].status, 'skipped');
   const down = await runOne(t, { taskId: 'vision', step: async () => { throw new Error('connection reset'); } });

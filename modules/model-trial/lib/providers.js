@@ -35,6 +35,12 @@ function plainContent(m) {
   }
   return '';
 }
+// The Claude and ChatGPT routes build their prompt as one text transcript inside core (lib/net/model-serve-claude.js:211 and
+// model-serve-codex.js:250) and take no picture, so a step with an image there makes no call and answers with this marker;
+// the vision task's check turns the marker into status 'skipped', detail 'not measured on this route'.
+const NOT_MEASURED_MARK = '[model-trial: picture not sent on this route]';
+const NOT_MEASURED = 'not measured on this route';
+const hasImage = (messages) => (messages || []).some((m) => m && Array.isArray(m.content) && m.content.some((p) => p && p.type === 'image'));
 function textMessages(messages) { return (messages || []).map((m) => ({ ...m, content: plainContent(m) })); }
 
 // Harness image parts {type:'image', mime, data} -> OpenAI image_url parts (the gateway converts those for each provider).
@@ -55,6 +61,7 @@ function usageOf(u) {
 // claude-sdk/ and codex-cli/: one captured-tools call; the first streamed delta is timed.
 function subscriptionStep(modelId, fn, now, extra) {
   return async (messages, tools, opts = {}) => {
+    if (hasImage(messages)) return { text: NOT_MEASURED_MARK, calls: [], usage: { in: 0, out: 0 }, firstTokenMs: 0, totalMs: 0, finishReason: null, deltas: 0 };
     const t0 = now();
     let first = null; let deltas = 0;
     const res = await fn({
@@ -186,4 +193,4 @@ function stepFor(modelId, deps = {}) {
   return gatewayStep(modelId, gw, now);
 }
 
-module.exports = { stepFor, routeOf, isLocalModel, prefixOf, loadGuard, proxyBase, WARM_MESSAGES, APP };
+module.exports = { NOT_MEASURED, NOT_MEASURED_MARK, stepFor, routeOf, isLocalModel, prefixOf, loadGuard, proxyBase, WARM_MESSAGES, APP };
