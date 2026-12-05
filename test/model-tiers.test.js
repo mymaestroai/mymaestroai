@@ -327,3 +327,12 @@ test('a top-tier-only subscription plus a local model: all three workers on the 
   for (const r of ['scout', 'builder', 'researcher']) { assert.strictEqual(t[r].model, 'lmstudio/qwen-3-7b-instruct', r); assert.strictEqual(t[r].note, null, r); }
   assert.ok(!t.notes.some(n => /below the top tier/.test(n)));
 });
+
+test('pickTeam never chooses a model on another computer (linked/), not even as the lead', () => {
+  const L1 = 'linked/lk-6fb9da798e24c0ae/local/qwen3.8-27b';
+  const t = mt.pickTeam({ available: [L1, 'claude-sdk/claude-sonnet-5-5', 'claude-sdk/claude-haiku-5-5'], lead: 'claude-sdk/claude-sonnet-5-5' });
+  for (const r of ['challenger', 'scout', 'builder', 'researcher']) assert.ok(!String(t[r].model).startsWith('linked/'), r);
+  const only = mt.pickTeam({ available: [L1], lead: L1 });
+  for (const r of ['challenger', 'scout', 'builder', 'researcher']) assert.strictEqual(only[r].model, null, r);
+  assert.strictEqual(mt.usable(L1), false);
+});

@@ -114,7 +114,7 @@ test('signed out, good code: the steps, the done sentence, exit 0, credentials c
   assert.deepStrictEqual(prompts, ['> ']);
   assert.ok(t.said.includes(S().WORDS.signedOut));
   assert.ok(t.said.includes(S().WORDS.openLink));
-  assert.ok(t.said.includes('  https://claude.example/oauth/authorize?code=true&state=standin'));
+  assert.ok(t.said.includes('  https://claude.com/cai/oauth/authorize?code=true&state=standin'));
   assert.ok(t.said.includes('Paste the code below and press Enter. It is not shown as you paste it.'));
   assert.ok(t.said.includes(S().WORDS.checking) && saidDone(t.said));
   assert.ok(!t.said.includes(S().WORDS.done), 'the page\'s sentence is not used by the command');

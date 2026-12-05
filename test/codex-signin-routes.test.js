@@ -57,11 +57,16 @@ test('POST start/cancel: non-admin is refused with a plain sentence and no effec
     for (const p of ['/api/codex-signin/start', '/api/codex-signin/cancel']) {
       const r = await call(e, who, 'POST', p, { id: 'x' });
       assert.strictEqual(r.status, 403, `${who} ${p}`);
-      assert.match(r.body.error, /admin account/);
+      assert.strictEqual(r.body.error, R.NOT_ADMIN, `${who} ${p}`);
     }
   }
   assert.strictEqual(e.kids.length, 0);
   assert.strictEqual(e.si.state().state, 'idle');
+});
+
+test('NOT_ADMIN is a plain sentence: no command, no terminal, no backticks', () => {
+  assert.strictEqual(R.NOT_ADMIN, 'Ask an admin of this Maestro to sign ChatGPT in.');
+  assert.doesNotMatch(R.NOT_ADMIN, /mymaestro|terminal|`/);
 });
 
 test('start -> attempt with link and code; busy; cancel with the id; 400 malformed, 409 stale', async () => {
@@ -73,10 +78,10 @@ test('start -> attempt with link and code; busy; cancel with the id; 400 malform
   assert.strictEqual(s.body.attempt.state, 'starting');
   const id = s.body.id;
   await flush();
-  e.kids[0].stdout.emit('data', 'Open https://auth.example.com/device\nenter this one-time code: ABCD-EFGH\n');
+  e.kids[0].stdout.emit('data', 'Open https://auth.openai.com/codex/device\nenter this one-time code: ABCD-EFGH\n');
   const g = await call(e, 'admin', 'GET', '/api/codex-signin', null, { signedIn: async () => { throw new Error('not asked while running'); } });
   assert.strictEqual(g.body.signedIn, false);
-  assert.deepStrictEqual({ ...g.body.attempt, startedAt: 0 }, { state: 'link', id, reason: null, message: null, startedAt: 0, link: 'https://auth.example.com/device', userCode: 'ABCD-EFGH', mode: 'remote', finishesByItself: false });
+  assert.deepStrictEqual({ ...g.body.attempt, startedAt: 0 }, { state: 'link', id, reason: null, message: null, startedAt: 0, link: 'https://auth.openai.com/codex/device', userCode: 'ABCD-EFGH', mode: 'remote', finishesByItself: false });
   const b = await call(e, 'admin', 'POST', '/api/codex-signin/start');
   assert.strictEqual(b.body.ok, false);
   assert.strictEqual(b.body.reason, 'busy');
@@ -140,4 +145,41 @@ test('access class and server wiring', () => {
   assert.ok(claude > 0 && codex > claude, 'the ChatGPT block follows the Claude block');
   assert.match(src.slice(codex, codex + 1500), /isAdminSession/);
   assert.match(src.slice(codex, codex + 1500), /onDone/);
+});
+
+test('the admin session is checked again after the body is read: start and cancel do nothing for a session that ended meanwhile', async () => {
+  for (const p of ['/api/codex-signin/start', '/api/codex-signin/cancel']) {
+    const e = engine();
+    let calls = 0;
+    const started = [];
+    const origStart = e.si.start, origCancel = e.si.cancel;
+    e.si.start = (...a) => { started.push('start'); return origStart(...a); };
+    e.si.cancel = (...a) => { started.push('cancel'); return origCancel(...a); };
+    const r = await R.handle({
+      method: 'POST', pathname: p, req: asks.admin,
+      isAdminSession: () => (++calls === 1),   // admin at the top, not any more once the body is in
+      readBody: async () => JSON.stringify({ id: 'x' }), signIn: () => e.si,
+    });
+    assert.strictEqual(r.status, 403, p);
+    assert.strictEqual(r.body.error, R.NOT_ADMIN, p);
+    assert.deepStrictEqual(started, [], p + ' must not reach the engine');
+    assert.strictEqual(e.kids.length, 0);
+  }
+});
+
+test('server.js: the ChatGPT routes ask the CURRENT account (liveAdminSession), not the role captured on the request', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const m = src.match(/function liveAdminSession\(req\) \{[\s\S]*?\n\}\n/);
+  assert.ok(m, 'liveAdminSession exists in server.js');
+  const codex = src.indexOf("pathname === '/api/codex-signin'");
+  assert.match(src.slice(codex, codex + 600), /isAdminSession: liveAdminSession\b/, 'the codex routes get it as their callback');
+  const make = (user, valid) => new Function('hubAuth', 'access', m[0] + '\nreturn liveAdminSession;')({
+    getUser: () => user, isLinkUser: () => false, sessionStillValid: () => valid,
+  }, access);
+  const req = { hubIdentKind: 'user', hubUser: ADMIN, hubSessionId: 's1' };
+  assert.strictEqual(make({ ...ADMIN }, true)(req), true, 'still an admin');
+  assert.strictEqual(make({ ...ADMIN }, false)(req), false, 'the session ended meanwhile');
+  assert.strictEqual(make({ ...ADMIN, role: 'member' }, true)(req), false, 'demoted meanwhile');
+  assert.strictEqual(make({ ...ADMIN, disabled: true }, true)(req), false, 'disabled meanwhile');
+  assert.strictEqual(make(null, true)(req), false, 'account gone');
 });

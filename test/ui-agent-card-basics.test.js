@@ -110,7 +110,7 @@ function setup(over = {}) {
     if (state.fail[failKey]) return resp(state.fail[failKey].status || 400, { error: state.fail[failKey].error });
     if (url === '/api/agents' && method === 'GET') return resp(200, JSON.parse(JSON.stringify(state.agents)));
     if (url === '/api/models' && state.modelGate) await state.modelGate;   // a test holds the model list back
-    if (url === '/api/models') return resp(200, { models: state.models, billing: {}, health: { 'ninfer/qwen3': { state: 'warn', short: 'slow lately' } } });
+    if (url === '/api/models') return resp(200, { models: state.models, billing: over.billing || {}, health: { 'ninfer/qwen3': { state: 'warn', short: 'slow lately' } } });
     if (url === '/api/faces') return resp(200, { packs: [{ id: 'fox', name: 'Fox' }], available: [{ id: 'owl', name: 'Owl', size: 4000000 }] });
     if (url === '/api/voice/tts' && method === 'POST') {
       if (over.ttsGate) await over.ttsGate();   // a test holds the sample back
@@ -213,6 +213,23 @@ test('Model: the options are the chat header\'s (Auto, then each model with who 
   await pick(sel, 'openai/gpt-6-astra');
   assert.deepStrictEqual(writes(t).map((c) => [c.method, c.url, c.body]), [['POST', '/api/agents/harbor/model', { model: 'openai/gpt-6-astra' }]]);
   assert.strictEqual(t.state.agents[1].model, 'openai/gpt-6-astra');
+});
+
+test('Model, a linked model: one plain line names the other computer (from the display name, or "another computer"); the option uses the display name; local and Claude models get no line', async () => {
+  const L1 = 'linked/lk-6fb9da798e24c0ae/local/qwen3.8-27b'; const L2 = 'linked/lk-6fb9da798e24c0ae/local/other-9b';
+  const over = { models: [...MODELS, L1, L2], billing: { [L1]: { name: 'qwen3.8-27b on Workshop Maestro' } } };
+  const noteOf = (t) => rowOf(t.card.el(), 'OPT-0047').textContent;
+  const withName = await opened(Object.assign({ tweak: (l) => { l[1].model = L1; } }, over));
+  assert.match(noteOf(withName), /Prompts to this model go to Workshop Maestro's computer over your link\./);
+  const labels = all(all(rowOf(withName.card.el(), 'OPT-0047'), 'select')[0], 'option').map((o) => o.textContent);
+  assert.ok(labels.includes('qwen3.8-27b on Workshop Maestro · Linked'), labels.join(' | '));
+  assert.ok(labels.includes('lk-6fb9da798e24c0ae/local/other-9b · Linked'), labels.join(' | '));
+  const noName = await opened(Object.assign({ tweak: (l) => { l[1].model = L2; } }, over));
+  assert.match(noteOf(noName), /Prompts to this model go to another computer over your link\./);
+  for (const m of ['claude-sdk/claude-sonnet-4-6', 'ninfer/qwen3']) {
+    const t = await opened(Object.assign({ tweak: (l) => { l[1].model = m; } }, over));
+    assert.ok(!/Prompts to this model go to/.test(noteOf(t)), m);
+  }
 });
 
 test('Model: a model missing from the list reads "<words> · not offered right now" and the help line says who is not offering it; two options with the same words get their model id', async () => {

@@ -364,7 +364,7 @@ function desktopReal({ admin = false, auto = false } = {}) {
   Object.assign(d.base, {
     // setChatAuto: settled by the test (autos[i].release() / .fail()); a release turns Auto off on the hub only when hubFollows.
     setChatAuto: async (chat, on) => { d.calls.push(`autoModel ${on}`); const g = gate(); autos.push(g); await g.p; if (autos.hubFollows) hub.autoModel = on; chat.autoModel = on; },
-    isHubAdmin: () => admin, agentStateFromHub: async () => ({ ...hub }), orPickView: null,
+    isHubAdmin: () => admin, canChangeAgent: () => true, ownerOnlyPaint: () => {}, OWNER_ONLY_TEXT: "Only this agent's owner or an admin can change it.", hubWhyRefused: (b, st) => (b && (b.error || b.detail || b.message)) || `HTTP ${st}`, agentStateFromHub: async () => ({ ...hub }), orPickView: null,
     testBeforeSwitch: () => { const g = gate(); tests.push(g); return g.p; },
     fetch: (url, o = {}) => {
       d.calls.push(`${o.method || 'GET'} ${url}`);
@@ -486,7 +486,7 @@ function phoneReal({ admin = false, auto = false } = {}) {
   Object.assign(p.base, {
     // setAgentAuto: settled by the test (autos[i].release() / .fail()); a release turns Auto off on the hub only when hubFollows.
     setAgentAuto: async (name, on) => { p.calls.push(`autoModel ${on}`); const g = gate(); autos.push(g); await g.p; if (autos.hubFollows) hub.autoModel = on; },
-    isAdmin: () => admin, orSheetView: null, _modelListCache: null,
+    isAdmin: () => admin, canChangeAgent: () => true, OWNER_ONLY_TEXT: "Only this agent's owner or an admin can change it.", hubWhyRefused: (b, st) => (b && (b.error || b.detail || b.message)) || `HTTP ${st}`, orSheetView: null, _modelListCache: null,
     loadAgents: async () => { const a = p.base.agentByName('bob'); a.model = hub.model; a.autoModel = hub.autoModel; },
     hubList: () => [{ name: 'bob', model: hub.model, autoModel: hub.autoModel }],
     testBeforeSwitch: () => { const g = gate(); tests.push(g); return g.p; },

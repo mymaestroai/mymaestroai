@@ -122,7 +122,7 @@ test('start routes: { useCode: true } forces remote at the machine; it can never
 // ── the capture ──
 test('capture picks a provider address or a redirect to localhost, and ignores others', () => {
   for (const u of [
-    'https://claude.ai/oauth/authorize?x=1', 'https://console.anthropic.com/oauth', 'https://platform.claude.com/a', 'https://auth.openai.com/oauth/authorize',
+    'https://claude.com/cai/oauth/authorize?x=1', 'https://console.anthropic.com/oauth', 'https://platform.claude.com/a', 'https://auth.openai.com/oauth/authorize',
     'https://chatgpt.com/x', 'https://sub.openai.com/x', 'https://anthropic.com/',
     'https://example.org/oauth?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback',
     'https://example.org/oauth?redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback',
@@ -155,10 +155,10 @@ test('capture: private folder with executable openers, first address written dow
   execFileSync(path.join(cap.dir, 'xdg-open'), ['--new-window', 'https://example.org/noise', 'https://ignored.example/second']);   // first http(s) argument only
   await sleep(80);
   assert.strictEqual(got, null, 'an address that is not the provider is not the link');
-  execFileSync(path.join(cap.dir, 'open'), ['https://claude.ai/oauth/authorize?a=1']);
+  execFileSync(path.join(cap.dir, 'open'), ['https://claude.com/cai/oauth/authorize?a=1']);
   await until(() => got, 'captured link', 3000);
-  assert.strictEqual(got, 'https://claude.ai/oauth/authorize?a=1');
-  assert.deepStrictEqual(fs.readFileSync(cap.file, 'utf8').split('\n').filter(Boolean), ['https://example.org/noise', 'https://claude.ai/oauth/authorize?a=1']);
+  assert.strictEqual(got, 'https://claude.com/cai/oauth/authorize?a=1');
+  assert.deepStrictEqual(fs.readFileSync(cap.file, 'utf8').split('\n').filter(Boolean), ['https://example.org/noise', 'https://claude.com/cai/oauth/authorize?a=1']);
   cap.stop();
   assert.strictEqual(fs.existsSync(cap.dir), false, 'the folder is removed');
 });
@@ -188,8 +188,8 @@ test('Claude, local: the captured address is the link; requesting its callback f
     link = s.link;
     assert.strictEqual(s.mode, 'local');
     assert.strictEqual(s.finishesByItself, true);
-    assert.strictEqual(new URL(link).hostname, 'claude.ai');
-    assert.notStrictEqual(link, 'https://claude.example/oauth/authorize?code=true&state=standin', 'not the printed (manual) address');
+    assert.strictEqual(new URL(link).hostname, 'claude.com');
+    assert.notStrictEqual(link, 'https://claude.com/cai/oauth/authorize?code=true&state=standin', 'not the printed (manual) address');
     assert.strictEqual(await get(callbackOf(link)), 200);
     await until(() => t.si.state().state === 'done', 'done');
   });
@@ -198,7 +198,7 @@ test('Claude, local: the captured address is the link; requesting its callback f
   assert.strictEqual(t.spy.made.length, 1);
   await until(() => !fs.existsSync(t.spy.made[0]), 'the capture folder to go');
   assert.deepStrictEqual(logged, []);
-  assert.ok(!logged.join('').includes('claude.ai'));
+  assert.ok(!logged.join('').includes('claude.com'));
 });
 
 test('Claude, local: the printed address is kept as attempt.manualLink, and a pasted code is accepted in local mode too', async () => {
@@ -206,7 +206,7 @@ test('Claude, local: the printed address is kept as attempt.manualLink, and a pa
   await t.si.start({ mode: 'local' });
   const s = await until(() => { const x = t.si.state(); return x.state === 'link' && x.manualLink && x; }, 'local link with the manual address');
   assert.strictEqual(s.mode, 'local');
-  assert.strictEqual(s.manualLink, 'https://claude.example/oauth/authorize?code=true&state=standin');
+  assert.strictEqual(s.manualLink, 'https://claude.com/cai/oauth/authorize?code=true&state=standin');
   assert.notStrictEqual(s.link, s.manualLink);
   // remote attempts have no separate manual link (their link is the manual one)
   assert.deepStrictEqual(t.si.submitCode('GOOD-CODE-12345'), { ok: true });
@@ -228,7 +228,7 @@ test('Claude, local: nothing captured -> after the wait the manual link (paste a
   await sleep(100);
   assert.strictEqual(t.si.state().state, 'starting', 'it waits for the captured address first');
   const s = await until(() => { const x = t.si.state(); return x.state === 'link' && x; }, 'manual link');
-  assert.strictEqual(s.link, 'https://claude.example/oauth/authorize?code=true&state=standin');
+  assert.strictEqual(s.link, 'https://claude.com/cai/oauth/authorize?code=true&state=standin');
   assert.strictEqual(s.mode, 'remote');
   assert.strictEqual(s.finishesByItself, false);
   assert.deepStrictEqual(t.si.submitCode('GOOD-CODE-12345'), { ok: true });
@@ -309,4 +309,47 @@ test('ChatGPT, local: cancelling removes the capture folder', async () => {
   await until(() => t.si.state().state === 'link', 'link');
   t.si.cancel();
   assert.strictEqual(fs.existsSync(t.spy.made[0]), false);
+});
+
+// ── local: the code way is always reachable, and only Claude's own page is published ──
+test('Claude, local: the captured address wins before the printed manual one -> link first, then manualLink arrives', async () => {
+  const t = claudeSetup({ mode: 'latemanual' });
+  await t.si.start({ mode: 'local' });
+  const s = await until(() => { const x = t.si.state(); return x.state === 'link' && x; }, 'link');
+  assert.strictEqual(s.mode, 'local');
+  assert.strictEqual(s.manualLink, undefined, 'the manual address is not printed yet');
+  const m = await until(() => { const x = t.si.state(); return x.state === 'link' && x.manualLink && x; }, 'manual link', 4000);
+  assert.strictEqual(m.manualLink, 'https://claude.com/cai/oauth/authorize?code=true&state=standin');
+  assert.strictEqual(m.link, s.link, 'the link itself did not change');
+  t.si.cancel();
+});
+
+test('Claude, local: a late manual address that is not Claude\'s page is never published as manualLink', async () => {
+  const t = claudeSetup({ mode: 'evilmanual-late' });
+  await t.si.start({ mode: 'local' });
+  await until(() => t.si.state().state === 'link', 'link');
+  await sleep(1200);
+  const s = t.si.state();
+  assert.strictEqual(s.state, 'link');
+  assert.strictEqual(s.manualLink, undefined);
+  assert.ok(!JSON.stringify(s).includes('evil'));
+  t.si.cancel();
+});
+
+test('Claude, local: a captured address that is not Claude\'s page is not published; the manual one is used when it passes', async () => {
+  const bad = { start: () => ({ env: (e) => e, poll: (cb) => cb('https://claude.com.evil.example/cai/oauth/authorize?x=1'), stop() {} }) };
+  const t = claudeSetup({ captureWaitMs: 200, spy: bad });
+  await t.si.start({ mode: 'local' });
+  const s = await until(() => { const x = t.si.state(); return x.state === 'link' && x; }, 'link');
+  assert.strictEqual(s.link, 'https://claude.com/cai/oauth/authorize?code=true&state=standin');
+  assert.strictEqual(s.mode, 'remote');
+  t.si.cancel();
+});
+
+test('Claude, local: a captured address that is refused and a manual one that is refused -> the attempt fails, nothing published', async () => {
+  const bad = { start: () => ({ env: (e) => e, poll: (cb) => cb('http://claude.com/cai/oauth/authorize?x=1'), stop() {} }) };
+  const t = claudeSetup({ mode: 'evilmanual', captureWaitMs: 200, spy: bad });
+  await t.si.start({ mode: 'local' });
+  const s = await until(() => { const x = t.si.state(); return x.state === 'failed' && x; }, 'failed');
+  assert.strictEqual(s.link, undefined);
 });

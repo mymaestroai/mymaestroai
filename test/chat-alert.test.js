@@ -44,6 +44,7 @@ function loadAlertModule() {
     codexSteerChannels: new Map(),
     activeResponses: new Map(),
     pendingChatRequests: new Set(),
+    linkedTurns: new Map(),   // handleInterjection and isAgentActive look here for a linked agent's turn (none in these tests)
     // queueInterjection writes the interjection's history line when it is sent (and journals it in the hub's turn view)
     appendConversationLog: (...a) => { convLog.push(a); return true; },
     hubEvents: { events: { noteInterjection: (agent, ij) => { noted.push([agent, ij]); return null; } } },
@@ -343,6 +344,7 @@ function loadRealWakeAndIdentity({ caller = { kind: 'user', id: 'user-a' } } = {
     voiceCall: calls,
     facePacks: { getPack: () => ({ manifest: { clips: [{ name: 'r', state: 'reaction' }] } }) },
     consulted_by: null,
+    module: { exports: {} },   // the sliced span now holds the linked-agents block, which sets module.exports.__linked
   });
   vm.runInContext([
     slice('function wakeAgent(', '\n// A hub-started turn an admin asked for'),

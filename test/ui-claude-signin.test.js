@@ -21,6 +21,7 @@ class Node {
     this.id = '';
     this.value = '';
     this.hidden = false;
+    this.disabled = false;
     this._text = '';
     this.style = {};
   }
@@ -132,12 +133,12 @@ async function noticeFor(opts) {
 }
 
 // ---- the notice ----
-test('admin notice: the sentence, a Sign in again button and the terminal line', async () => {
+test('admin notice: the sentence and a Sign in again button, no terminal line', async () => {
   const { card } = await noticeFor({ detail: 'Not logged in' });
   assert.match(card.className, /cs-notice/);
   assert.match(card.textContent, /Claude is signed out on the computer that runs your Maestro\./);
   assert.ok(byLabel('Sign in again'));
-  assert.match(card.textContent, /Or on that computer, in a terminal: mymaestro connect claude/);
+  assert.doesNotMatch(card.textContent, /terminal|mymaestro connect claude/i);
 });
 
 test('member notice: names the admin, no button', async () => {
@@ -203,20 +204,20 @@ test('panel: starts, shows the link, takes the code, checks, is done, and sends 
   assert.ok(dlg, 'a dialog');
   assert.equal(dlg.getAttribute('aria-modal'), 'true');
   const labelId = dlg.getAttribute('aria-labelledby');
-  assert.equal(doc.getElementById(labelId).textContent, 'Sign in to Claude again');
+  assert.equal(doc.getElementById(labelId).textContent, 'Sign in to Claude');
   assert.ok(await until(() => calls.some((c) => c.url === '/api/claude-signin/start')), 'POST start');
   assert.match(bodyText(), /Starting…/);
 
   // the server reaches the link state
-  hub.attempt = { state: 'link', link: 'https://claude.ai/oauth/authorize?code=true&x=1' };
+  hub.attempt = { state: 'link', link: 'https://claude.com/cai/oauth/authorize?code=true&x=1' };
   assert.ok(await until(() => byLabel('Open the sign-in page')), 'the link button shows');
   const open = byLabel('Open the sign-in page');
-  assert.equal(open.getAttribute('href'), 'https://claude.ai/oauth/authorize?code=true&x=1');
+  assert.equal(open.getAttribute('href'), 'https://claude.com/cai/oauth/authorize?code=true&x=1');
   assert.equal(open.getAttribute('target'), '_blank');
   assert.equal(open.getAttribute('rel'), 'noopener noreferrer');
-  assert.ok(byLabel('Copy link'));
-  assert.match(bodyText(), new RegExp(WORDS.openLink.slice(0, 30)));
-  assert.match(bodyText(), new RegExp(WORDS.pasteCode.slice(0, 30)));
+  assert.equal(byLabel('Copy link'), undefined, 'no Copy link button');
+  assert.match(bodyText(), /Open the sign-in page, sign in, then paste the code it shows here\./);
+  assert.doesNotMatch(bodyText(), /Open this link on any computer or phone/);
   const input = all().find((n) => n.tagName === 'INPUT');
   assert.equal(input.getAttribute('autocomplete'), 'off');
   assert.equal(input.getAttribute('autocapitalize'), 'off');
@@ -245,8 +246,51 @@ test('panel: starts, shows the link, takes the code, checks, is done, and sends 
   assert.equal(doc.listenerCount('keydown'), 0);
 });
 
+test('panel: the default title is "Sign in to Claude"', async () => {
+  resetHub({ startAttempt: { state: 'done' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude');
+});
+
+test('panel: openPanel({ again: true }) titles it "Sign in to Claude again"', async () => {
+  resetHub({ startGate: new Promise(() => {}) });
+  CS.openPanel({ again: true, pollMs: 5 });
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude again');
+  doc.key('Escape');
+});
+
+test('the notice "Sign in again" and the healthButton open the panel with the "again" title', async () => {
+  const { card } = await noticeFor({});
+  const noticeBtn = card.all().find((n) => n.tagName === 'BUTTON' && n.textContent === 'Sign in again');
+  assert.ok(noticeBtn, 'the notice button');
+  noticeBtn.click();
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude again');
+  doc.key('Escape');
+
+  const hb = CS.healthButton({ id: 'h', action: 'claude-signin' });
+  doc.body.appendChild(hb);
+  hb.click();
+  assert.ok(await until(() => dialog()));
+  assert.equal(doc.getElementById('cs-title').textContent, 'Sign in to Claude again');
+  doc.key('Escape');
+});
+
+test('the injected CSS gives .cs-btn-link a tap height of at least 36 px', () => {
+  const src = read('lib/ui-claude-signin.js');
+  const i = src.indexOf('.cs-btn-link{');
+  assert.ok(i >= 0, 'the .cs-btn-link rule');
+  const rule = src.slice(i, src.indexOf('}', i) + 1);
+  assert.ok(rule.includes('min-height:36px'), 'min-height:36px');
+  assert.ok(rule.includes('display:inline-flex'), 'inline-flex');
+  assert.ok(rule.includes('align-items:center'), 'centered');
+  assert.ok(rule.includes('padding:0 6px'), 'the padding');
+});
+
 test('panel: Enter submits the code', async () => {
-  resetHub({ startAttempt: { state: 'link', link: 'https://claude.ai/x' } });
+  resetHub({ startAttempt: { state: 'link', link: 'https://claude.com/cai/oauth/authorize?k=x' } });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => all().some((n) => n.tagName === 'INPUT')));
   const input = all().find((n) => n.tagName === 'INPUT');
@@ -266,7 +310,7 @@ test('panel: a javascript: link is not rendered as a link and the error sentence
 });
 
 test('panel: a code that is not whole shows the inline line and stays', async () => {
-  resetHub({ startAttempt: { state: 'link', link: 'https://claude.ai/x' }, codeAnswer: { ok: false, reason: 'format', attempt: { state: 'link', link: 'https://claude.ai/x' } } });
+  resetHub({ startAttempt: { state: 'link', link: 'https://claude.com/cai/oauth/authorize?k=x' }, codeAnswer: { ok: false, reason: 'format', attempt: { state: 'link', link: 'https://claude.com/cai/oauth/authorize?k=x' } } });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => all().some((n) => n.tagName === 'INPUT')));
   const input = all().find((n) => n.tagName === 'INPUT');
@@ -290,7 +334,7 @@ test('panel: failed shows the message and Start again posts start again', async 
 });
 
 test('panel: closing while the link shows posts cancel and stops polling; Escape closes too', async () => {
-  resetHub({ startAttempt: { state: 'link', link: 'https://claude.ai/x' } });
+  resetHub({ startAttempt: { state: 'link', link: 'https://claude.com/cai/oauth/authorize?k=x' } });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => byLabel('Open the sign-in page')));
   assert.ok(await until(() => calls.filter((c) => c.method === 'GET').length >= 3), 'polling');
@@ -302,7 +346,7 @@ test('panel: closing while the link shows posts cancel and stops polling; Escape
   assert.equal(calls.length, n, 'no requests after the panel closed');
 
   // Escape
-  resetHub({ startAttempt: { state: 'link', link: 'https://claude.ai/x' } });
+  resetHub({ startAttempt: { state: 'link', link: 'https://claude.com/cai/oauth/authorize?k=x' } });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => byLabel('Open the sign-in page')));
   doc.key('Escape');
@@ -314,7 +358,7 @@ test('panel: the attempt id from the start answer and the polls goes with /code 
   resetHub({ startAttempt: { state: 'starting', id: 'att-1' } });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => calls.some((c) => c.url === '/api/claude-signin/start')));
-  hub.attempt = { state: 'link', id: 'att-1', link: 'https://claude.ai/oauth/authorize?x=1' };
+  hub.attempt = { state: 'link', id: 'att-1', link: 'https://claude.com/cai/oauth/authorize?x=1' };
   assert.ok(await until(() => byLabel('Open the sign-in page')));
   const input = all().find((n) => n.tagName === 'INPUT');
   input.value = 'SECRET-CODE-123#state';
@@ -322,7 +366,7 @@ test('panel: the attempt id from the start answer and the polls goes with /code 
   assert.ok(await until(() => calls.some((c) => c.url === '/api/claude-signin/code')));
   assert.deepEqual(calls.find((c) => c.url === '/api/claude-signin/code').body, { code: 'SECRET-CODE-123#state', id: 'att-1' });
   // back to a link state (a fresh poll), then close: the cancel names the attempt
-  hub.attempt = { state: 'link', id: 'att-1', link: 'https://claude.ai/oauth/authorize?x=1' };
+  hub.attempt = { state: 'link', id: 'att-1', link: 'https://claude.com/cai/oauth/authorize?x=1' };
   assert.ok(await until(() => byLabel('Close') && byLabel('Open the sign-in page')));
   byLabel('Close').click();
   assert.ok(await until(() => calls.some((c) => c.url === '/api/claude-signin/cancel')));
@@ -331,12 +375,12 @@ test('panel: the attempt id from the start answer and the polls goes with /code 
 });
 
 test('panel: a stale answer (409) does not adopt the other attempt: the panel says so, offers Start again, and a close cancels nothing', async () => {
-  resetHub({ startAttempt: { state: 'link', id: 'att-1', link: 'https://claude.ai/first' } });
+  resetHub({ startAttempt: { state: 'link', id: 'att-1', link: 'https://claude.com/cai/oauth/authorize?k=first' } });
   CS.openPanel({ pollMs: 100000 });
   assert.ok(await until(() => byLabel('Open the sign-in page')));
-  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), 'https://claude.ai/first');
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), 'https://claude.com/cai/oauth/authorize?k=first');
   // another admin started a new attempt meanwhile
-  hub.attempt = { state: 'link', id: 'att-2', link: 'https://claude.ai/second' };
+  hub.attempt = { state: 'link', id: 'att-2', link: 'https://claude.com/cai/oauth/authorize?k=second' };
   all().find((n) => n.tagName === 'INPUT').value = 'SECRET-CODE-123#state';
   byLabel('Continue').click();
   assert.ok(await until(() => /ended or was replaced/.test(bodyText())), 'the lost attempt is said');
@@ -369,11 +413,11 @@ test('panel: closed while /start is in flight, the late answer is cancelled once
 });
 
 test('panel: a poll that returns another attempt while a code is typed: the box goes, no code reaches the other attempt, no cancel of it on close', async () => {
-  resetHub({ startAttempt: { state: 'link', id: 'att-A', link: 'https://claude.ai/a' } });
+  resetHub({ startAttempt: { state: 'link', id: 'att-A', link: 'https://claude.com/cai/oauth/authorize?k=a' } });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => all().some((n) => n.tagName === 'INPUT')));
   all().find((n) => n.tagName === 'INPUT').value = 'SECRET-CODE-123#state';   // typed, not sent
-  hub.attempt = { state: 'link', id: 'att-B', link: 'https://claude.ai/b' };   // somebody else's attempt B replaced A
+  hub.attempt = { state: 'link', id: 'att-B', link: 'https://claude.com/cai/oauth/authorize?k=b' };   // somebody else's attempt B replaced A
   assert.ok(await until(() => /ended or was replaced/.test(bodyText())));
   assert.equal(all().filter((n) => n.tagName === 'INPUT').length, 0, 'the box disappeared');
   assert.equal(byLabel('Open the sign-in page'), undefined);
@@ -394,7 +438,7 @@ test('panel: a /start answer that is busy or has no id binds nothing and cancels
     const method = (init && init.method) || 'GET';
     calls.push({ url, method, body: init && init.body ? JSON.parse(init.body) : null });
     if (method === 'GET') return json(200, Object.assign({}, hub.me, { attempt: { state: 'idle' } }));
-    if (url.endsWith('/start')) return json(200, { ok: false, reason: 'busy', attempt: { state: 'link', id: 'att-B', link: 'https://claude.ai/b' } });
+    if (url.endsWith('/start')) return json(200, { ok: false, reason: 'busy', attempt: { state: 'link', id: 'att-B', link: 'https://claude.com/cai/oauth/authorize?k=b' } });
     return json(404, {});
   };
   try {
@@ -415,7 +459,7 @@ test('panel: installing shows that Claude Code is being installed, keeps polling
   assert.ok(await until(() => /Installing Claude Code on that computer…/.test(bodyText())), 'the installing sentence');
   assert.deepEqual(buttons().map((b) => b.textContent), ['Close']);
   // it goes on to the link when the install is done
-  hub.attempt = { state: 'link', id: 'att-1', link: 'https://claude.ai/oauth/authorize?x=1' };
+  hub.attempt = { state: 'link', id: 'att-1', link: 'https://claude.com/cai/oauth/authorize?x=1' };
   assert.ok(await until(() => byLabel('Open the sign-in page')));
   assert.doesNotMatch(bodyText(), /Installing Claude Code/);
   // an open panel that finds an installing attempt resumes it (no second start)
@@ -431,7 +475,7 @@ test('panel: installing shows that Claude Code is being installed, keeps polling
 });
 
 test('panel: reopening while an attempt runs resumes it (no second start)', async () => {
-  resetHub({ attempt: { state: 'link', link: 'https://claude.ai/x' } });
+  resetHub({ attempt: { state: 'link', link: 'https://claude.com/cai/oauth/authorize?k=x' } });
   CS.openPanel({ pollMs: 5 });
   assert.ok(await until(() => byLabel('Open the sign-in page')));
   assert.equal(calls.filter((c) => c.url === '/api/claude-signin/start').length, 0);
@@ -455,7 +499,7 @@ test('panel: a member who opens it is told whom to ask', async () => {
 });
 
 test('only one panel at a time', async () => {
-  resetHub({ startAttempt: { state: 'link', link: 'https://claude.ai/x' } });
+  resetHub({ startAttempt: { state: 'link', link: 'https://claude.com/cai/oauth/authorize?k=x' } });
   CS.openPanel({ pollMs: 5 });
   CS.openPanel({ pollMs: 5 });
   assert.equal(all().filter((n) => n.getAttribute('role') === 'dialog').length, 1);
@@ -513,8 +557,441 @@ test('both pages load /ui-claude-signin.js before their own script, and the file
   assert.match(read('lib/static-files.js'), /\['ui-claude-signin\.js', 'lib\/ui-claude-signin\.js'\]/);
 });
 
+test('the panel announces mm:claude-signed-in once when the sign-in ends signed in, and never throws without a window', async () => {
+  resetHub({ startAttempt: { state: 'done' } });
+  const seen = [];
+  global.window = { dispatchEvent: (e) => { seen.push(e.type); return true; } };
+  try {
+    const b = CS.healthButton({ action: 'claude-signin' });
+    doc.body.appendChild(b);
+    b.click();
+    assert.ok(await until(() => /Signed in\. Claude answers again/.test(bodyText())));
+    await sleep(30);
+    assert.deepEqual(seen, ['mm:claude-signed-in']);
+    byLabel('Close').click();
+  } finally { delete global.window; }
+  resetHub({ startAttempt: { state: 'done' } });
+  const b2 = CS.healthButton({ action: 'claude-signin' });
+  doc.body.appendChild(b2);
+  b2.click();   // no window at all: nothing throws
+  assert.ok(await until(() => /Signed in\. Claude answers again/.test(bodyText())));
+  byLabel('Close').click();
+});
+
 test('the script keeps server text out of markup and has no variation selector', () => {
   const src = read('lib/ui-claude-signin.js');
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|outerHTML/);
   assert.equal(src.includes('\uFE0F'), false);
+});
+
+// ---- one click: the tab opens inside the click ----
+function fakeTab() { return { closed: false, location: { href: 'about:blank' }, close() { this.closed = true; }, opener: {} }; }
+function fakeWindow(ret) {
+  const w = { opened: [], tab: ret === undefined ? fakeTab() : ret };
+  w.open = (u, t) => { w.opened.push({ u, t, at: calls.length }); return w.tab; };
+  global.window = w;
+  return w;
+}
+const inputs = () => all().filter((n) => n.tagName === 'INPUT');
+const LINK = 'https://claude.com/cai/oauth/authorize?code=true&x=1';
+const LOCAL = { state: 'link', link: 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=standin', mode: 'local', finishesByItself: true, manualLink: 'https://claude.com/cai/oauth/authorize?code=true&manual=1' };
+const REMOTE = { state: 'link', link: LINK, mode: 'remote', finishesByItself: false };
+test.afterEach(() => { delete global.window; CS._reset(); });
+
+test('panel: the waiting line shows in the same-computer view without a code box, not in the code version, and not in starting or failed', async () => {
+  const WAITING = 'Waiting for you to finish signing in\u2026';
+  const re = new RegExp(WAITING.replace('…', '\\u2026'));
+  const waitingNodes = () => all().filter((n) => n.className && n.className.split(' ').includes('cs-small') && n.textContent === WAITING);
+  // local, tab open, no code box: the waiting line is under the instruction
+  const w = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /It finishes here by itself\./.test(bodyText())));
+  assert.equal(waitingNodes().length, 1, 'one waiting line with the small class');
+  assert.equal(inputs().length, 0, 'no code box');
+  CS._reset();
+
+  // local code version (after "Use a code instead"): the waiting line is dropped
+  const wc = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  byLabel('Use a code instead').click();
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(waitingNodes().length, 0, 'no waiting line in the code version');
+  CS._reset();
+
+  // remote (the code version): the waiting line is dropped too
+  const w2 = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(waitingNodes().length, 0, 'no waiting line in the code version');
+  CS._reset();
+
+  // starting: no waiting line
+  fakeWindow();
+  resetHub({ startGate: new Promise(() => {}), startAttempt: { state: 'starting' } });
+  CS.openPanel({ pollMs: 5 });
+  await sleep(10);
+  assert.match(bodyText(), /Starting…/);
+  assert.doesNotMatch(bodyText(), re);
+  byLabel('Close').click();
+
+  // failed: no waiting line
+  CS._reset();
+  fakeWindow();
+  resetHub({ startAttempt: { state: 'failed', message: 'Claude could not start.' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /Claude could not start\./.test(bodyText())));
+  assert.doesNotMatch(bodyText(), re);
+});
+
+test('panel: the code input has a visible label above it with matching for/id', async () => {
+  fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  const inp = inputs()[0];
+  assert.equal(inp.id, 'cs-code');
+  const label = all().find((n) => n.tagName === 'LABEL');
+  assert.ok(label, 'a label element');
+  assert.equal(label.textContent, "Code from Claude's page");
+  assert.equal(label.getAttribute('for'), 'cs-code');
+  assert.equal(inp.getAttribute('aria-label'), null, 'the label covers it');
+  assert.ok(inp.parentNode.children.indexOf(label) >= 0 && inp.parentNode.children.indexOf(label) < inp.parentNode.children.indexOf(inp), 'the label is above the input');
+});
+
+test('one click (a): openPanel opens the tab synchronously, before any request, and unsets its opener (g)', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.equal(w.opened.length, 1, 'opened inside the call');
+  assert.equal(w.opened[0].at, 0, 'before the first fetch');
+  assert.equal(w.opened[0].u, 'about:blank');
+  assert.equal(w.tab.opener, null, 'opener unset');
+  assert.ok(await until(() => inputs().length === 1));
+});
+
+test('one click (b): local attempt: the tab goes to the link, no code box, a line that it finishes by itself, Use a code instead reveals one', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /It finishes here by itself\./.test(bodyText())));
+  assert.equal(w.tab.location.href, LOCAL.link);
+  assert.match(bodyText(), /Sign in on the Claude page that just opened\. It finishes here by itself\./);
+  assert.equal(inputs().length, 0, 'no code box');
+  assert.equal(byLabel('Open the sign-in page'), undefined, 'no anchor when the tab opened');
+  byLabel('Use a code instead').click();
+  assert.equal(inputs().length, 1);
+  const a = byLabel('Open the code page');
+  assert.ok(a);
+  assert.equal(a.getAttribute('href'), LOCAL.manualLink);
+  assert.ok(a.className.includes('cs-btn-secondary'), 'the code page anchor is the outlined (secondary) button');
+  assert.ok(!a.className.includes('cs-btn-main'), 'not the bright primary button');
+  const cont = byLabel('Continue');
+  assert.ok(cont);
+  assert.equal(cont.disabled, true, 'Continue is disabled while the box is empty');
+  assert.ok(cont.className.includes('cs-btn-secondary'), 'Continue looks secondary while the box is empty');
+  assert.ok(!cont.className.includes('cs-btn-main'));
+  assert.equal(all().some((n) => n.className && String(n.className).includes('cs-small') && n.textContent === 'Waiting for you to finish signing in\u2026'), false, 'no waiting line in the code version');
+});
+
+test('one click (b2): local and blocked: the fallback anchor and its line', async () => {
+  fakeWindow(null);
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Open the sign-in page')));
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), LOCAL.link);
+  assert.match(bodyText(), /Open the sign-in page, then sign in\. It finishes here by itself\./);
+  assert.equal(inputs().length, 0);
+});
+
+test('one click (c): remote attempt: the tab goes to the link, one code box, no Copy link, no old line', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tab.location.href, LINK);
+  assert.match(bodyText(), /Sign in on the page that opened, then paste the code it shows here\./);
+  assert.equal(byLabel('Copy link'), undefined);
+  assert.doesNotMatch(bodyText(), /Open this link on any computer or phone/);
+  assert.ok(byLabel('Continue') && byLabel('Close'));
+});
+
+test('one click (d): window.open returns null: the fallback anchor with the link', async () => {
+  fakeWindow(null);
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Open the sign-in page')));
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), LINK);
+  assert.equal(byLabel('Open the sign-in page').getAttribute('target'), '_blank');
+  assert.equal(byLabel('Open the sign-in page').getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(inputs().length, 1);
+  assert.match(bodyText(), /Open the sign-in page, sign in, then paste the code it shows here\./);
+});
+
+test('one click (e): a failure before the link closes the tab that was never used', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: { state: 'failed', message: 'Claude could not start.' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /Claude could not start\./.test(bodyText())));
+  assert.equal(w.tab.closed, true);
+  assert.equal(w.tab.location.href, 'about:blank');
+});
+
+test('one click (e2): Close before the link closes the tab; after it was pointed the tab stays', async () => {
+  const w = fakeWindow();
+  resetHub({ startGate: new Promise(() => {}) });
+  CS.openPanel({ pollMs: 5 });
+  await sleep(10);
+  byLabel('Close').click();
+  assert.equal(w.tab.closed, true);
+  CS._reset();
+  const w2 = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  byLabel('Close').click();
+  assert.equal(w2.tab.closed, false, 'the sign-in page stays open');
+});
+
+test('one click: openPanel({ tab }) uses the tab it is given and opens none; openTab is exported', async () => {
+  const w = fakeWindow();
+  const mine = fakeTab();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5, tab: mine });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.opened.length, 0);
+  assert.equal(mine.location.href, LINK);
+  assert.equal(typeof CS.openTab, 'function');
+  assert.equal(CS.openTab(), w.tab);
+  assert.equal(w.tab.opener, null);
+});
+
+// ---- fresh one-click start, the anchor for a closed tab, and the always-there code way ----
+function fakeTabs() {
+  const w = { opened: [], tabs: [] };
+  w.open = (u, t) => { const tab = fakeTab(); w.tabs.push(tab); w.opened.push({ u, t, at: calls.length }); return tab; };
+  global.window = w;
+  return w;
+}
+
+test('Start again after a failure is a fresh one-click start: a NEW tab opens inside the click and gets the new attempt\'s link', async () => {
+  const w = fakeTabs();
+  resetHub({ startAttempt: { state: 'failed', message: 'Claude could not start.' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Start again')));
+  assert.equal(w.opened.length, 1);
+  assert.equal(w.tabs[0].closed, true, 'the never-used tab was closed');
+  hub.startAttempt = { ...REMOTE, id: 'att-2' };
+  const before = calls.length;
+  byLabel('Start again').click();
+  assert.equal(w.opened.length, 2, 'window.open ran inside the click');
+  assert.equal(w.opened[1].at, before, 'before the new start request');
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tabs[1].location.href, LINK, 'the new tab was pointed at the new link');
+  assert.equal(byLabel('Open the sign-in page'), undefined);
+});
+
+test('remote attempt with a printed claude.ai/oauth/authorize link: the tab is pointed at it', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: { ...REMOTE, link: 'https://claude.ai/oauth/authorize?x=1' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tab.location.href, 'https://claude.ai/oauth/authorize?x=1');
+  assert.equal(byLabel('Open the sign-in page'), undefined);
+});
+
+test('a pointed tab that the person closed: the fallback anchor shows', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tab.location.href, LINK);
+  assert.equal(byLabel('Open the sign-in page'), undefined);
+  w.tab.closed = true;
+  assert.ok(await until(() => byLabel('Open the sign-in page')));
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), LINK);
+});
+
+test('the panel never points the tab at a link that is not Claude\'s own page and shows no anchor for it', async () => {
+  for (const bad of [
+    'http://claude.com/cai/oauth/authorize?x=1', 'https://claude.com.evil.example/cai/oauth/authorize?x=1', 'https://example.com/cai/oauth/authorize',
+    'https://user:pw@claude.com/cai/oauth/authorize', 'https://claude.com:444/cai/oauth/authorize', 'https://claude.com/other', 'javascript:alert(1)',
+  ]) {
+    CS._reset();
+    const w = fakeWindow();
+    resetHub({ startAttempt: { ...REMOTE, link: bad } });
+    CS.openPanel({ pollMs: 5 });
+    assert.ok(await until(() => /link didn't look right/.test(bodyText())), bad);
+    assert.equal(w.tab.location.href, 'about:blank', bad);
+    assert.equal(all().filter((n) => n.getAttribute('href')).length, 0, bad);
+  }
+  // a refused manual link in local mode is not offered either: the code way goes through a new attempt instead
+  CS._reset();
+  fakeWindow();
+  resetHub({ startAttempt: { ...LOCAL, manualLink: 'https://claude.com.evil.example/cai/oauth/authorize' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  byLabel('Use a code instead').click();
+  assert.equal(all().filter((n) => n.getAttribute('href') && /evil/.test(n.getAttribute('href'))).length, 0);
+});
+
+test('local: "Use a code instead" with a valid manual link reveals the code page anchor and one code box (no new attempt)', async () => {
+  fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  const n = calls.length;
+  byLabel('Use a code instead').click();
+  assert.equal(inputs().length, 1);
+  assert.equal(byLabel('Open the code page').getAttribute('href'), LOCAL.manualLink);
+  assert.equal(calls.length, n, 'no request');
+});
+
+test('local: with no manual link "Use a code instead" is still there: it cancels, waits for the 200, then starts with { useCode: true } in a new tab opened inside the click', async () => {
+  const w = fakeTabs();
+  const noManual = { ...LOCAL }; delete noManual.manualLink;
+  resetHub({ startAttempt: noManual });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  assert.equal(w.tabs[0].location.href, noManual.link);
+  hub.startAttempt = { ...REMOTE, id: 'att-2' };
+  const n = calls.length;
+  byLabel('Use a code instead').click();
+  assert.equal(w.opened.length, 2, 'the new tab opened inside the click');
+  assert.equal(w.opened[1].at, n, 'before any request');
+  assert.ok(await until(() => inputs().length === 1));
+  const sent = calls.slice(n).filter((c) => c.method === 'POST');
+  assert.equal(sent[0].url, '/api/claude-signin/cancel');
+  assert.deepEqual(sent[0].body, { id: 'att-1' });
+  assert.equal(sent[1].url, '/api/claude-signin/start');
+  assert.deepEqual(sent[1].body, { useCode: true });
+  assert.equal(w.tabs[1].location.href, LINK);
+});
+
+test('reopen line (1): local attempt with an opened tab shows "Didn\'t open?" plus a plain link-style reopen anchor, not a button', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /It finishes here by itself\./.test(bodyText())));
+  assert.equal(w.tab.location.href, LOCAL.link, 'the tab was pointed');
+  assert.match(bodyText(), /Didn't open\? /);
+  const a = byLabel("Open Claude's sign-in page");
+  assert.ok(a, 'the reopen anchor');
+  assert.equal(a.tagName, 'A');
+  assert.equal(a.getAttribute('href'), LOCAL.link);
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(a.className.includes('cs-link'), 'the anchor has the link class');
+  assert.ok(!a.className.includes('cs-btn-main'), 'no primary button class');
+  assert.ok(!a.className.includes('cs-btn'), 'no button class at all: it is not a button-looking anchor');
+  assert.equal(byLabel('Open the sign-in page'), undefined, 'no fallback anchor: no duplicate');
+  assert.equal(inputs().length, 0, 'no code box');
+});
+
+test('reopen line (2): remote attempt with an opened tab shows the reopen line and still exactly one code input', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => inputs().length === 1));
+  assert.equal(w.tab.location.href, LINK, 'the tab was pointed');
+  assert.match(bodyText(), /Didn't open\? /);
+  const a = byLabel("Open Claude's sign-in page");
+  assert.ok(a, 'the reopen anchor');
+  assert.equal(a.getAttribute('href'), LINK);
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(a.className.includes('cs-link'), 'the anchor has the link class');
+  assert.ok(!a.className.includes('cs-btn-main'), 'no primary button class');
+  assert.ok(!a.className.includes('cs-btn'), 'no button class at all');
+  assert.equal(byLabel('Open the sign-in page'), undefined, 'no fallback anchor: no duplicate');
+  assert.equal(inputs().length, 1, 'exactly one code input');
+});
+
+test('code version: "Open the code page" is the outlined button; Continue is disabled and secondary while empty and becomes enabled and primary on input', async () => {
+  fakeWindow();
+  resetHub({ startAttempt: LOCAL });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  byLabel('Use a code instead').click();
+  assert.ok(await until(() => inputs().length === 1));
+  const open = byLabel('Open the code page');
+  assert.ok(open, 'the code page anchor');
+  assert.ok(open.className.includes('cs-btn-secondary'), 'outlined (secondary) button');
+  assert.ok(!open.className.includes('cs-btn-main'), 'not the bright primary button');
+  const cont = byLabel('Continue');
+  assert.equal(cont.disabled, true, 'disabled while the box is empty');
+  assert.ok(cont.className.includes('cs-btn-secondary'), 'secondary while the box is empty');
+  assert.ok(!cont.className.includes('cs-btn-main'));
+  const inp = inputs()[0];
+  inp.value = 'ABC#123';
+  inp.dispatch('input');
+  assert.equal(cont.disabled, false, 'enabled after the input event');
+  assert.ok(cont.className.includes('cs-btn-main'), 'primary after the input event');
+  assert.ok(!cont.className.includes('cs-btn-secondary'));
+  inp.value = '   ';
+  inp.dispatch('input');
+  assert.equal(cont.disabled, true, 'back to disabled for whitespace only');
+  assert.ok(cont.className.includes('cs-btn-secondary'));
+});
+
+test('the CSS gives .cs-code-label a 12 px gap above it and .cs-link the plain link look', () => {
+  const src = read('lib/ui-claude-signin.js');
+  const i = src.indexOf('.cs-code-label{');
+  assert.ok(i >= 0, 'the .cs-code-label rule');
+  const rule = src.slice(i, src.indexOf('}', i) + 1);
+  assert.ok(rule.includes('margin-top:12px'), 'margin-top:12px');
+  const j = src.indexOf('.cs-link{');
+  assert.ok(j >= 0, 'the .cs-link rule');
+  const link = src.slice(j, src.indexOf('}', j) + 1);
+  assert.ok(link.includes('color:inherit'), 'color:inherit');
+  assert.ok(link.includes('text-decoration:underline'), 'underlined');
+  assert.ok(link.includes('background:none'), 'no background');
+  assert.ok(link.includes('border:0'), 'no border');
+  assert.ok(link.includes('padding:0'), 'no padding');
+  assert.ok(link.includes('font:inherit'), 'inherited font');
+  assert.ok(link.includes('min-height:auto'), 'no tap height');
+});
+
+test('reopen line (3): window.open returns null -> no "Didn\'t open?" line, only the existing fallback anchor', async () => {
+  fakeWindow(null);
+  resetHub({ startAttempt: REMOTE });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Open the sign-in page')));
+  assert.equal(byLabel('Open the sign-in page').getAttribute('href'), LINK);
+  assert.doesNotMatch(bodyText(), /Didn't open\? /);
+  assert.equal(byLabel("Open Claude's sign-in page"), undefined, 'no reopen anchor');
+  assert.equal(inputs().length, 1);
+});
+
+test('reopen line (4): an attempt whose link fails okLink shows no reopen anchor', async () => {
+  const w = fakeWindow();
+  resetHub({ startAttempt: { ...REMOTE, link: 'https://claude.com/other' } });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => /link didn't look right/.test(bodyText())));
+  assert.doesNotMatch(bodyText(), /Didn't open\? /);
+  assert.equal(byLabel("Open Claude's sign-in page"), undefined, 'no reopen anchor');
+  assert.equal(all().filter((n) => n.getAttribute('href')).length, 0, 'no anchor at all');
+});
+
+test('local: the code request waits for the cancel to answer 200 before it starts', async () => {
+  fakeWindow();
+  const noManual = { ...LOCAL }; delete noManual.manualLink;
+  resetHub({ startAttempt: noManual });
+  CS.openPanel({ pollMs: 5 });
+  assert.ok(await until(() => byLabel('Use a code instead')));
+  const realFetch = global.fetch;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  global.fetch = async (url, init) => { if (String(url).endsWith('/cancel')) await gate; return realFetch(url, init); };
+  try {
+    hub.startAttempt = { ...REMOTE, id: 'att-2' };
+    byLabel('Use a code instead').click();
+    await sleep(40);
+    assert.ok(!calls.some((c) => c.url.endsWith('/start') && c.method === 'POST' && c.body && c.body.useCode), 'no start yet');
+    release();
+    assert.ok(await until(() => calls.some((c) => c.url.endsWith('/start') && c.body && c.body.useCode === true)));
+  } finally { global.fetch = realFetch; }
 });

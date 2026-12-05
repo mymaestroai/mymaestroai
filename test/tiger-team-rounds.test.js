@@ -24,7 +24,7 @@ function harness(respond, toolHandlers = {}, team = {}) {
     setInterval: () => 1, clearInterval() {}, setTimeout: cb => { cb(); return 1; },
     INCREMENTAL_SAVE_INTERVAL_MS: 3000, HEARTBEAT_INTERVAL_MS: 15000,
     makeProgressTicker: () => 1, sendSSEHeartbeat() {},
-    contextBudget: require('../lib/context-budget'), effectiveOutputTokens: require('../lib/output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 }, compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },   // elastic context + compression are no-ops here
+    contextBudget: require('../lib/context-budget'), turnBudget: require('../lib/turn-budget'), effectiveOutputTokens: require('../lib/output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 }, compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },   // elastic context + compression are no-ops here
     trimConversation: x => x, annotateForContext: x => x, capOutputTokens: () => 500,
     gate: { check: async () => ({ allowed: true }) }, ledger: { record() {} },   // tool policy + ledger are no-ops in this sandbox
     sendSSE: (res, event) => events.push(event), makeChunk: (content, model, gateway) => ({ content, model, gateway }),
@@ -38,6 +38,7 @@ function harness(respond, toolHandlers = {}, team = {}) {
     errorHelp: require('../lib/error-help'),   // ...and the error in plain words for the reply text
     modelHealth: { record() {} },   // model health marks are a no-op in this sandbox
     tierLib: require('../lib/tier'),   // speed/price tier: pure
+    callUsageFallback: require('../lib/call-usage').callUsageFallback,   // usage of a call the provider reported none for: pure
     chatCompletionStream: async (messages, opts) => {
       requests.push(structuredClone(messages));
       assert.equal(opts.noRetries, true);
@@ -58,6 +59,7 @@ function harness(respond, toolHandlers = {}, team = {}) {
     accumulateToolCallDelta: require('../lib/tool-call-deltas').accumulateToolCallDelta,
     ttStore: { append(id, st, ev) { (st.events ||= []).push(ev); }, artifact() { return { hash: 'test-artifact' }; } },
     sendSSEDone() {}, safeEnd: res => res.end(),
+    turnRecover: require('../lib/turn-recover'), require: (p) => { if (p === './settings') return { getSetting: (k, d) => d }; throw new Error('no require in the harness: ' + p); },   // in-turn recovery, autoRecover on by default
     pendingToolConfirms: new Map(),
     // a saved reply's paragraph break after a tool call and its activity (lib/sdk-chat), as the module defines them
     paragraphAfterTool: (t) => (t && !/\n\s*$/.test(t) ? '\n\n' : ''), activityMeta: (agent, text, extra) => extra,

@@ -29,6 +29,7 @@ const ALLOWED = [
   /\.hub\b/g, /\bhub:/g, /\bS\.hub\b/g,      // object members (the call state's hub map)
   /\bhub\s*=>/g,
   /startsWith\('\[[^']*\bhub\b[^']*'\)/g,    // the server's own turn labels, matched, never shown
+  /\[Hub notice\] From the linked Maestro /g, // the heading of an answer from a linked Maestro, matched to draw it as plain text
 ];
 function visibleHubLines() {
   const out = [];

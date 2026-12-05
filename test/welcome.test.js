@@ -119,7 +119,8 @@ test('a failed Claude turn caused by the sign-in gets the fix in plain words; ot
   for (const t of ['Invalid API key · Please run /login', 'Failed to authenticate: OAuth session expired and could not be refreshed', 'Login expired · Please run /login', 'Not logged in · Please run /login']) {
     const fix = claudeAuth.signInFixText(t);
     assert.match(fix, /Claude is signed out on the computer that runs your Maestro/, t);
-    assert.match(fix, /mymaestro connect claude/, t);
+    assert.doesNotMatch(fix, /mymaestro connect|terminal/i, t);
+    assert.match(fix, /An admin can press \*\*Sign in again\*\* \(under this message, in the banner at the top, or in Settings → Status\) and follow the steps on the page\./, t);
     assert.match(fix, /No restart is needed/, t);
     assert.doesNotMatch(fix, /CLAUDE_CODE_OAUTH_TOKEN|setup-token|`\/exit`|type `claude`/, t);
     assert.strictEqual(fix, claudeAuth.SIGN_IN_HELP, 'one text for every caller');
@@ -209,7 +210,7 @@ test('Claude counts as ready only when really signed in or a Welcome check passe
 test('the Welcome page checks Claude by itself when Claude Code is found (no Check press needed)', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8');
   assert.match(page, /if \(p\.claude\) \{[\s\S]{0,400}claudeCheck\('Claude Code is on this computer: checking that it is signed in…', true\);/);
-  assert.ok(page.includes("$('claude-check').addEventListener('click', () => claudeCheck());"), 'the button passes no event as the message');
+  assert.ok(!page.includes("$('claude-check').addEventListener"), 'the Check button is gone from the first-run page: the check runs by itself');
   assert.ok(!page.includes('Press Check to confirm it is signed in'), 'the old "press Check" note is gone');
   // The Claude check's advice goes through checkAdvice (no commands on this page; it points to the card's button), the raw text under Details.
   assert.ok(page.includes("say('claude-msg', checkAdvice(res, 'Claude', 'Claude did not answer.')") && page.includes("say('key-msg', adviceText(res, 'The key did not work.')"), 'a failed check shows the advice, the raw text under Details');
@@ -308,7 +309,7 @@ test('Claude check: offers the models the client lists (default first, no duplic
   let discovered = 0;
   const w = claudeWelcome({ deps: { sdkModels: async () => [{ id: 'opus' }, { id: 'default' }, { id: 'opus' }, { id: 'claude-opus-5-5' }], runDiscovery: () => { discovered++; } } });
   const r = await w.checkClaude({ timeoutMs: 5000 });
-  assert.deepStrictEqual(r, { ok: true, state: 'ready', model: 'claude-sdk/default', suggested: 'claude-sdk/default', models: ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5'] });
+  assert.deepStrictEqual(r, { ok: true, state: 'ready', model: 'claude-sdk/default', suggested: 'claude-sdk/claude-opus-5-5', models: ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5'] });
   assert.strictEqual(discovered, 1);
   const w2 = claudeWelcome({ deps: { sdkModels: async () => [{ id: 'default' }, { id: 'opus' }, { id: 'claude-opus-5-5' }], runDiscovery: () => {} } });
   assert.deepStrictEqual((await w2.checkClaude({ timeoutMs: 5000 })).models, ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5']);

@@ -81,7 +81,7 @@ test('every POST refuses with 403 for no session, a member, a token, the service
       const r = await t.call(who, 'POST', p, { code: 'ABCDEFGH12345' });
       assert.strictEqual(r.status, 403, `${who} ${p}`);
       assert.strictEqual(r.body.ok, false);
-      assert.strictEqual(r.body.error, 'Sign in with an admin account in your browser to do this. On the computer that runs your Maestro you can also type `mymaestro connect claude` in a terminal.');
+      assert.strictEqual(r.body.error, 'Sign in with an admin account in your browser to do this.');
       assert.strictEqual(t.si.state().state, 'idle', `${who} ${p} changed nothing`);
       assert.strictEqual(t.kids.length, 0, `${who} ${p} started no client`);
       assert.strictEqual(t.readBodies.length, 0, `${who} ${p}: the body is not even read`);
@@ -105,7 +105,7 @@ test('an admin session starts, submits a code, and cancels; the code never comes
     assert.strictEqual(r.status, 200); assert.strictEqual(r.body.ok, true);
     const id = r.body.id;
     await until(() => t.kids.length === 1);
-    t.kids[0].stdout.emit('data', 'Opening browser. If it does not open, visit: https://claude.ai/oauth/authorize?x=1 \n');
+    t.kids[0].stdout.emit('data', 'Opening browser. If it does not open, visit: https://claude.com/cai/oauth/authorize?x=1 \n');
     await until(() => t.si.state().state === 'link');
     r = await t.call('admin', 'POST', '/api/claude-signin/code', { code: 'short', id }); bodies.push(r.body);
     assert.deepStrictEqual([r.body.ok, r.body.reason], [false, 'format']);
@@ -133,7 +133,7 @@ test('a code body over 8 KB is refused before it reaches the client', async () =
   const t = setup();
   await t.call('admin', 'POST', '/api/claude-signin/start');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   const r = await t.call('admin', 'POST', '/api/claude-signin/code', JSON.stringify({ code: 'A'.repeat(9000) }));
   assert.strictEqual(r.status, 413);
@@ -155,7 +155,7 @@ test('GET: a member gets canSignIn false, the admin\'s display name (never a log
   const t = setup();
   await t.call('admin', 'POST', '/api/claude-signin/start');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   const r = await t.call('member', 'GET', '/api/claude-signin');
   assert.strictEqual(r.status, 200);
@@ -170,7 +170,7 @@ test('GET: a member gets canSignIn false, the admin\'s display name (never a log
   assert.strictEqual(a.body.canSignIn, true);
   assert.strictEqual(a.body.adminName, null);
   assert.strictEqual(a.body.attempt.state, 'link');
-  assert.match(a.body.attempt.link, /^https:\/\/claude\.ai\/oauth/);
+  assert.match(a.body.attempt.link, /^https:\/\/claude\.com\/cai\/oauth/);
   // a token or the service identity is not an admin session: they read like a member
   for (const who of ['token', 'service']) assert.strictEqual((await t.call(who, 'GET', '/api/claude-signin')).body.canSignIn, false, who);
 });
@@ -223,7 +223,7 @@ test('the attempt id: start answers with it, /code and /cancel pass it through, 
   assert.match(id, /^[A-Za-z0-9_-]{12}$/);
   assert.strictEqual(r.body.attempt.id, id, 'the attempt carries the id too');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   assert.strictEqual((await t.call('admin', 'GET', '/api/claude-signin')).body.attempt.id, id);
   // a wrong id: refused, nothing reaches the client, the answer shows the current attempt
@@ -251,7 +251,7 @@ test('/code and /cancel need the attempt id: an empty body, malformed JSON, or a
   const t = setup();
   const started = await t.call('admin', 'POST', '/api/claude-signin/start');
   await until(() => t.kids.length === 1);
-  t.kids[0].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   await until(() => t.si.state().state === 'link');
   const bad = [
     ['/api/claude-signin/code', {}], ['/api/claude-signin/code', '{not json'], ['/api/claude-signin/code', { code: 'ABCDEFGH12345' }],
@@ -290,6 +290,93 @@ test('wiring: GET is a session route, the POSTs are admin routes, and server.js 
   assert.ok(read('lib/claude-signin-routes.js').includes("if (post && !admin) return { status: 403"));
 });
 
+// ── the admin session is looked at again right before each change (it may have ended while the body was read) ──
+function liveSetup() {
+  const { si, kids } = fakeEngine();
+  const signOuts = [];
+  const call = (isAdmin, method, pathname, body) => R.handle({
+    method, pathname, req: asks.admin, isAdminSession: isAdmin,
+    readBody: async () => (typeof body === 'string' ? body : JSON.stringify(body || {})),
+    auth: AUTH, signIn: () => si, words: S.WORDS, hasSignIn: () => false, onDone: () => {},
+    signOut: async () => { signOuts.push(1); return { ok: true }; },
+  });
+  return { si, kids, signOuts, call };
+}
+// A session that was admin when the request began but is not any more once the body is in: the first check is true,
+// the re-check right before the change is false.
+const firstOnly = () => { let n = 0; return () => (++n === 1); };
+test('start, code, cancel, signout and use-token re-check the CURRENT admin session right before they change anything', async () => {
+  // /start: the session ends while the body is read; the start never reaches the engine.
+  let t = liveSetup();
+  let r = await t.call(firstOnly(), 'POST', '/api/claude-signin/start', '{}');
+  assert.strictEqual(r.status, 403, 'start');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(t.si.state().state, 'idle');
+  assert.strictEqual(t.kids.length, 0, 'start: no client started');
+  // /code and /cancel: the body is read and well formed, then the session is looked at again before the engine is touched.
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/code', '{"id":"a1","code":"x"}');
+  assert.strictEqual(r.status, 403, 'code');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(t.si.state().state, 'idle');
+  assert.strictEqual(t.kids.length, 0, 'code: nothing reached the client');
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/cancel', '{"id":"a1"}');
+  assert.strictEqual(r.status, 403, 'cancel');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(t.si.state().state, 'idle');
+  assert.strictEqual(t.kids.length, 0, 'cancel: nothing reached the client');
+  // /signout: refused before the sign-out runs.
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/signout');
+  assert.strictEqual(r.status, 403, 'signout');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.deepStrictEqual(t.signOuts, [], 'signout: nothing ran');
+  // /use-token: refused before the token is given back.
+  t = liveSetup();
+  r = await t.call(firstOnly(), 'POST', '/api/claude-signin/use-token');
+  assert.strictEqual(r.status, 403, 'use-token');
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+});
+
+// The engine re-looks at the admin session after its own drain wait: a session gone by then is a 403, and no attempt is started.
+test('start: the engine looks at the admin session again after its drain wait; gone by then is a 403 not_admin', async () => {
+  let engineCalls = 0;
+  const fake = {
+    state: () => ({ state: 'idle', id: null, link: null, reason: null, message: null, startedAt: null }),
+    start: ({ allowed } = {}) => { engineCalls++; return allowed() ? { ok: true, id: 'x' } : { ok: false, reason: 'not_admin' }; },
+  };
+  let adminChecks = 0;
+  const r = await R.handle({
+    method: 'POST', pathname: '/api/claude-signin/start', req: asks.admin, res: new EventEmitter(),
+    // the route checks it at the top, after the body read, and then the engine's allowed callback checks it again (call 3: false)
+    isAdminSession: () => { adminChecks++; return adminChecks <= 2; },
+    readBody: async () => '{}',
+    auth: AUTH, signIn: () => fake, words: S.WORDS, hasSignIn: () => false, onDone: () => {},
+  });
+  assert.strictEqual(r.status, 403);
+  assert.strictEqual(r.body.error, R.NOT_ADMIN);
+  assert.strictEqual(engineCalls, 1, 'the engine was asked once and refused the start');
+  assert.strictEqual(adminChecks, 3, 'looked at at the top, after the body read, and inside allowed');
+  // while still allowed the same engine answers ok with its id
+  let adminChecks2 = 0;
+  const ok = await R.handle({
+    method: 'POST', pathname: '/api/claude-signin/start', req: asks.admin, res: new EventEmitter(),
+    isAdminSession: () => { adminChecks2++; return true; },
+    readBody: async () => '{}',
+    auth: AUTH, signIn: () => fake, words: S.WORDS, hasSignIn: () => false, onDone: () => {},
+  });
+  assert.strictEqual(ok.status, 200);
+  assert.deepStrictEqual([ok.body.ok, ok.body.id], [true, 'x']);
+});
+
+test('server.js: the Claude routes ask the CURRENT account (liveAdminSession), not the role captured on the request', () => {
+  const src = read('server.js');
+  const i = src.indexOf("require('./lib/claude-signin-routes').handle({");
+  assert.ok(i >= 0, 'the claude-signin block is called in server.js');
+  assert.match(src.slice(i, i + 600), /isAdminSession: liveAdminSession\b/, 'the claude routes get it as their callback');
+});
+
 // ── health ──
 const HOUR = 3600000, T0 = Date.parse('2026-11-17T12:00:00Z');
 let seq = 0;
@@ -317,7 +404,8 @@ test('health: a sign-in failure in the self-check is the signed-out item with th
   assert.strictEqual(it.level, 'critical');
   assert.strictEqual(it.title, "Claude is signed out on this computer: agents on Claude can't answer");
   assert.ok(it.detail.startsWith('Failed to authenticate') && it.detail.length <= 200);
-  assert.match(it.fix, /Sign in again.*`mymaestro connect claude`.*No restart is needed\./);
+  assert.match(it.fix, /Sign in again.*follow the steps on the page\. No restart is needed\./);
+  assert.ok(!/mymaestro connect|terminal/i.test(it.fix));
   assert.ok(!b.some(i => /Agents couldn't run in the self-check/.test(i.title)));
   assert.ok(h.readinessItems().some(i => i.id === 'health-claude-signedout' && i.action === 'claude-signin'));
   assert.strictEqual(h.view().items.find(i => i.id === 'health-claude-signedout').action, 'claude-signin');
@@ -380,7 +468,7 @@ test('health: provider provenance decides the signed-out item', async () => {
 });
 
 test('health: the signed-out item\'s detail carries no link, address or long token', async () => {
-  const note = 'Failed to authenticate: open https://claude.example/oauth/authorize?code=true&state=abcdefghijklmnopqrstuvwxyz and ask sam.example@mail.example';
+  const note = 'Failed to authenticate: open https://claude.com/cai/oauth/authorize?code=true&state=abcdefghijklmnopqrstuvwxyz and ask sam.example@mail.example';
   const h = health({ sc: run('sc-d', { lead: note }, CLAUDE_MODEL) });
   await h.run({ trigger: 'manual', full: false });
   const it = h.bannerItems().find(i => i.id === 'health-claude-signedout');
@@ -418,7 +506,7 @@ test('health: the sign-in probe saying Claude is signed out also puts the banner
 });
 
 // ── readiness and the lead's help ──
-test('readiness: the claude-signin fix names the button and `mymaestro connect claude`, and does not say to restart', async () => {
+test('readiness: the claude-signin fix names the button and never a terminal command, and does not say to restart', async () => {
   for (const platform of ['darwin', 'linux']) {
     const r = await createReadiness({
       platform, hasUsers: () => true, setupNeeded: () => false, hasSdkCredentials: () => false,
@@ -430,9 +518,10 @@ test('readiness: the claude-signin fix names the button and `mymaestro connect c
     assert.ok(it, platform);
     assert.ok(!/restart the hub/i.test(it.fix), platform);
     assert.match(it.fix, /Sign in again in Settings → Status/);
-    assert.match(it.fix, /`mymaestro connect claude`/);
+    assert.ok(!/mymaestro connect/i.test(it.fix), platform);
+    assert.ok(!/terminal/i.test(it.fix), platform);
+    assert.match(it.fix, /follow the steps on the page\./);
     assert.match(it.fix, /No restart is needed\./);
-    assert.match(it.fix, platform === 'darwin' ? /in Terminal on this Mac/ : /as the user that runs your Maestro/);
   }
 });
 
@@ -440,7 +529,82 @@ test('the lead\'s setup help tells how to sign Claude in again', () => {
   const t = read('templates/workspaces/maestro/SETUP-INTERVIEW.md');
   assert.match(t, /Claude is signed out/);
   assert.match(t, /Sign in again/);
-  assert.match(t, /`mymaestro connect claude`/);
+  assert.doesNotMatch(t, /mymaestro connect claude/);
+  assert.match(t, /Never tell anyone to open a terminal or type a command to sign in: the page does it\./);
+  assert.match(t, /Sign in with a different account/);
   assert.match(t, /Members ask an admin/);
   assert.match(t, /No restart is needed/);
+});
+
+// ── the health check is told when a sign-in succeeds ──
+test('a sign-in that reaches done notes the sign-in once; start, cancel and a refused code do not', async () => {
+  const noted = [];
+  const t = setup();
+  const call = (m, p, body) => R.handle({
+    method: m, pathname: p, req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => JSON.stringify(body || {}),
+    auth: AUTH, signIn: () => t.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: () => noted.push(1),
+  });
+  const r = await call('POST', '/api/claude-signin/start');
+  await until(() => t.kids.length === 1);
+  t.kids[0].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
+  await until(() => t.si.state().state === 'link');
+  await call('POST', '/api/claude-signin/code', { code: 'short', id: r.body.id });
+  await call('GET', '/api/claude-signin');
+  assert.strictEqual(noted.length, 0, 'start and a refused code note nothing');
+  await call('POST', '/api/claude-signin/cancel', { id: r.body.id });
+  assert.strictEqual(noted.length, 0, 'cancel notes nothing');
+  const t2 = setup();
+  const call2 = (m, p) => R.handle({
+    method: m, pathname: p, req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => '{}',
+    auth: AUTH, signIn: () => t2.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: () => noted.push(2),
+  });
+  await call2('POST', '/api/claude-signin/start');
+  await until(() => t2.kids.length === 1);
+  t2.kids[0].stdout.emit('data', 'Login successful.\n');
+  await until(() => t2.si.state().state === 'done');
+  await call2('GET', '/api/claude-signin');
+  await call2('GET', '/api/claude-signin');
+  assert.deepStrictEqual(noted, [2], 'exactly once, at done');
+});
+
+test('a note that throws never changes the route answer', async () => {
+  const t = setup();
+  await t.call('admin', 'POST', '/api/claude-signin/start');
+  await until(() => t.kids.length === 1);
+  t.kids[0].stdout.emit('data', 'Login successful.\n');
+  await until(() => t.si.state().state === 'done');
+  const r = await R.handle({
+    method: 'GET', pathname: '/api/claude-signin', req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => '',
+    auth: AUTH, signIn: () => t.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: () => { throw new Error('boom'); },
+  });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.attempt.state, 'done');
+});
+
+test('source: the success point notes before onDone with the engine finish time; use-token does not note', () => {
+  const src = read('lib/claude-signin-routes.js');
+  assert.ok(src.indexOf('noteSignedIn(noteSignedInFn, Number.isFinite(a.finishedAt)') < src.indexOf('try { onDone(); }'));
+  const useToken = src.slice(src.indexOf("if (p.endsWith('/use-token')) {"), src.indexOf('if (typeof signOut'));
+  assert.doesNotMatch(useToken, /noteSignedIn/);
+});
+
+test('the noted time is the engine finish time, even when the first request that sees done comes later', async () => {
+  let clock = 5000;
+  const t = setup();
+  const noted = [];
+  const call = (m, p) => R.handle({
+    method: m, pathname: p, req: asks.admin, isAdminSession: access.isAdminSession, readBody: async () => '{}',
+    auth: AUTH, signIn: () => t.si, words: S.WORDS, hasSignIn: () => false, onDone: () => {}, noteSignedIn: (at) => noted.push(at),
+  });
+  await call('POST', '/api/claude-signin/start');
+  await until(() => t.kids.length === 1);
+  t.kids[0].stdout.emit('data', 'Login successful.\n');
+  await until(() => t.si.state().state === 'done');
+  const fin = t.si.state().finishedAt;
+  assert.ok(Number.isFinite(fin), 'the engine state carries finishedAt');
+  await new Promise((r) => setTimeout(r, 30));
+  await call('GET', '/api/claude-signin');
+  assert.deepStrictEqual(noted, [fin]);
+  assert.ok(Date.now() - fin >= 25, 'the observing request came later');
+  void clock;
 });

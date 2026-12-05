@@ -92,7 +92,7 @@ test('read aloud: speaker button on assistant bubbles, TTS sentence by sentence,
   assert.match(b, /new SpeechSynthesisUtterance\(/);
   assert.match(b, /window\.speechSynthesis\.speak\(u\)/);
   assert.match(b, /voicePlay\.btn === b\) \{ voiceStopPlayback\(\)/, 'tap again stops');
-  assert.match(app, /function stopAgentTurn\(agentName\) \{\s*try \{ voiceStopPlayback\(\); \} catch \{\}/);
+  assert.match(app, /function stopAgentTurn\(agentName, target\) \{\s*try \{ voiceStopPlayback\(\); \} catch \{\}/);
   assert.match(app, /if \(!retryCount\) \{ chat\.voiceTurn = !!chat\.voiceDictated; chat\.voiceDictated = false; \}/);
   assert.match(app, /if \(!partial && chat\.voiceTurn\) \{ chat\.voiceTurn = false; voiceAutoRead\(chat, msgId, fullResponse\); \}/);
   assert.match(b, /if \(!voicePrefsNow\(\)\.readAloud \|\| /);

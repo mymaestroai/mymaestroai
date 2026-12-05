@@ -38,7 +38,7 @@ function setup(extra = {}) {
     agents: [{ name: 'hazel', display: 'Hazel', icon: 'H' }, { name: 'forge', display: 'Forge' }, { name: 'maestro', display: 'Maestro' }],
     displayName: (n) => ({ hazel: 'Hazel', forge: 'Forge', maestro: 'Maestro' }[n] || n),
     isBusy: (n) => !!(ctx.live[n] && (ctx.live[n].busy || ctx.live[n].pendingQuestion)),
-    busyText: () => '⏳ replying', shortModel: (m) => m || '', activeJobTitle: () => '', activeJobLead: () => '', activeJobTail: () => '',
+    busyText: () => '⏳ replying', shortModel: (m) => m || '', modelWords: (a) => (a && a.model) || '', activeJobTitle: () => '', activeJobLead: () => '', activeJobTail: () => '',
     $: (id) => (id === 'bg-chip' ? chip : null),
     HandOffCard: hoc, window: { HandOffCard: hoc },
     navigate: (s, a) => calls.navigate.push([s, a]),

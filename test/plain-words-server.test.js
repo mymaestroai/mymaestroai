@@ -24,7 +24,7 @@ const ROWS = [
   ['lib/push.js', ['wants to change hub data'], ["wants to change your Maestro's data"]],
   ['lib/service-manager.js', ['Start the hub with'], ['Start your Maestro with: mymaestro start']],
   ['lib/sdk-chat.js', ['this hub has no Anthropic API key', "add the hub\\'s user to the docker group", 'full host access on this hub', 'on the hub machine to sign', 'the hub stopped it so the turn', "'The hub gave no answer", 'so the hub closed the connection'],
-    ['your Maestro has no Anthropic API key', 'the user your Maestro runs as to the docker group', 'full host access on your Maestro', 'on the computer your Maestro runs on to sign', 'your Maestro stopped it so the turn', "'Your Maestro gave no answer", 'so your Maestro closed the connection']],
+    ['your Maestro has no Anthropic API key', 'the user your Maestro runs as to the docker group', 'full host access on your Maestro', 'your Maestro stopped it so the turn', "'Your Maestro gave no answer", 'so your Maestro closed the connection']],
   ['lib/error-help.js', ["the hub\\'s privacy setting", 'so the hub closed the connection', "The hub couldn't reach"], ["your Maestro\\'s privacy setting", 'so your Maestro closed the connection', "Your Maestro couldn't reach"]],
   ['lib/memory-health.js', ["The hub didn't start"], ["Your Maestro didn't start"]],
   ['lib/records.js', ['the hub can\\\'t open', "the hub can't follow", "the hub won\\'t follow"], ['your Maestro can\\\'t open', "your Maestro can't follow", "your Maestro won\\'t follow"]],

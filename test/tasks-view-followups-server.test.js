@@ -39,7 +39,7 @@ const OTHER_ADMIN = { key: 'acc-other', isAdmin: true, isOwner: false };
 const SAM = { key: 'sam', isAdmin: false };
 const OTHER_MEMBER = { key: 'patient-a', isAdmin: false };
 const member = (over = {}) => deps({ isAdmin: false, ...over });
-const ho = (id, o = {}) => ({ id, caller: 'lead', target: 'helper', topic: `topic ${id}`, folder: `/f/${id}`, state: 'running', createdAt: NOW - HOUR, startedAt: NOW - HOUR, endedAt: null, ...o });
+const ho = (id, o = {}) => ({ id, caller: 'lead', target: 'helper', topic: `topic ${id}`, folder: `/f/${id}`, state: 'running', createdAt: NOW - HOUR, startedAt: NOW - HOUR, progressAt: NOW - MIN, endedAt: null, ...o });   // progressAt: a running hand-off with a sign of life in the last 15 minutes (tasks-view liveness)
 const jb = (id, o = {}) => ({ id, name: `job ${id}`, owner: 'helper', status: 'running', startedAt: new Date(NOW - 10 * MIN).toISOString(), endedAt: null, handOff: null, exitCode: null, note: null, ...o });
 const proj = (id, o = {}) => ({ id, title: `Project ${id}`, summary: `What ${id} is.`, person: { key: 'sam', words: 'please do it', at: NOW - 2 * HOUR, ref: null }, lead: 'lead', createdAt: NOW - 2 * HOUR, updatedAt: NOW - HOUR, state: null, decision: null, result: null, eta: null, ...o });
 const build = (viewer, d) => tv.buildProjects({ viewer, deps: d });

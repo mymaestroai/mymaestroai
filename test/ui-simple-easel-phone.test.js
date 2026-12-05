@@ -139,7 +139,7 @@ test('the run line shows the "›" sign (as the desktop) and is at least 44 px t
 });
 
 // ── Stop on the working line ──
-function stopHarness({ own = false, origin = null, hub = true, prog = false, busy = true, turnId = 'T1', open = null, reply = { ok: true } } = {}) {
+function stopHarness({ own = false, origin = null, hub = true, prog = false, busy = true, turnId = 'T1', open = null, reply = { ok: true, stopped: true, turnId } } = {}) {
   const src = cut('async function stopRemoteTurn() {', '// ── Provider pacing');
   const calls = [], toasts = [], handlers = {};
   let focused = null, opened = false;
@@ -152,14 +152,14 @@ function stopHarness({ own = false, origin = null, hub = true, prog = false, bus
   let made = false;
   const document = { getElementById: () => (made ? dialog : null), createElement: () => { made = true; return dialog; }, body: { appendChild() {} }, activeElement: { focus() { calls.push('back-focus'); }, isConnected: true } };
   const o = origin ? { turnId, origin, hub, prog } : null;
-  const api = async (url, opts) => { calls.push(['api', url, JSON.parse(opts.body)]); return { ok: true, json: async () => reply }; };
+  const api = async (url, opts) => { if (!opts || !opts.body) { calls.push(['api', url]); return { ok: true, json: async () => ({ agents: { forge: { busy: true, turnId: 'T9' } } }) }; } calls.push(['api', url, JSON.parse(opts.body)]); return { ok: true, json: async () => reply }; };
   // the page's dialog guard: a layer per open dialog, closed through the close the page registered (what Back does)
   const layers = [];
   const dialogGuard = { open: (el, opts) => { layers.push({ el, close: opts && opts.close }); return {}; }, closed: (el) => { const i = layers.findIndex((l) => l.el === el); if (i >= 0) layers.splice(i, 1); } };
   const openTurns = open || {};
-  const f = new Function('current0', 'ownTurnFor', 'stopOwnTurn0', 'currentTurnOrigin', 'isBusy', 'chatViewTaskTitle', 'displayName', 'document', 'api', 'toast', 'setLive', 'paintStatus', 'paintChatStatus', 'confirm', 'voiceStopPlayback', 'dialogGuard', 'openTurns',
-    `let current = current0; const stopOwnTurn = stopOwnTurn0; ${src}; ${cut('function stopTurn(agent) {', 'function markUnread(')}; return { busyStopPress, stopRemoteTurn };`)(
-    'forge', () => own, (a) => calls.push(['own', a]), () => o, () => busy, V.chatViewTaskTitle, nameOf, document, api, (t) => toasts.push(t), () => {}, () => {}, () => {}, () => { calls.push('window.confirm'); return true; }, () => {}, dialogGuard, openTurns);
+  const f = new Function('current0', 'ownTurnFor', 'stopOwnTurn0', 'currentTurnOrigin', 'isBusy', 'chatViewTaskTitle', 'displayName', 'document', 'api', 'toast', 'setLive', 'paintStatus', 'paintChatStatus', 'confirm', 'voiceStopPlayback', 'dialogGuard', 'openTurns', 'monoNow', 'live',
+    `let current = current0; const stopOwnTurn = stopOwnTurn0; ${src}; ${cut('const stopFetched = {};', 'function markUnread(')}; return { busyStopPress, stopRemoteTurn };`)(
+    'forge', () => own, (a) => calls.push(['own', a]), () => o, () => busy, V.chatViewTaskTitle, nameOf, document, api, (t) => toasts.push(t), () => {}, () => {}, () => {}, () => { calls.push('window.confirm'); return true; }, () => {}, dialogGuard, openTurns, () => 5000, {});
   const click = async (id) => { const el = parts[`#${id}`]; for (const h of handlers.click || []) await h({ target: { closest: () => el } }); };
   const key = async (t) => { for (const h of handlers[t] || []) await h({ preventDefault() {} }); };
   return { f, calls, toasts, parts, dialog, click, key, focused: () => focused, opened: () => opened, handlers, layers };
@@ -176,7 +176,7 @@ test('Stop on the working line: a hub turn asks first (title words, Keep working
   assert.deepStrictEqual(h.calls, [], 'nothing stopped yet');
   await h.click('stop-task-ask-yes');
   await p;
-  assert.deepStrictEqual(h.calls, [['api', '/api/chat/stop', { agent: 'forge' }]], 'the confirmed stop: the plain stop of the agent');
+  assert.deepStrictEqual(h.calls, [['api', '/api/chat/stop', { agent: 'forge', turnId: 'T1' }]], 'the confirmed stop: bound to the turn the page saw');
   assert.ok(!h.calls.includes('window.confirm'));
   assert.deepStrictEqual(h.toasts, ['Forge stopped'.replace('Forge', 'forge')]);
   // the dialog's words and order
@@ -215,8 +215,9 @@ test('Stop on the working line: the person\'s own turn stops at once; a turn wit
   assert.strictEqual(none.parts['#stop-task-ask-text'].textContent, 'Stop this task?');
   assert.deepStrictEqual(none.calls, [], 'nothing stopped before the answer');
   await none.click('stop-task-ask-yes'); await pn;
-  // after the answer: the plain stop of the agent, as the header's Stop sends it
-  assert.deepStrictEqual(none.calls, [['api', '/api/chat/stop', { agent: 'forge' }]]);
+  // after the answer: no turn id known, so NO stop is sent; the page asks the hub which turn runs and says to press again
+  assert.deepStrictEqual(none.calls, [['api', '/api/agents/status']], 'no turn known: no stop request, the current turn is read instead');
+  assert.deepStrictEqual(none.toasts, ['Press Stop again to stop this reply.']);
   // Keep working on an unknown turn stops nothing
   const keep = stopHarness({ origin: null });
   const pk = keep.f.busyStopPress(null);

@@ -73,7 +73,8 @@ test('hand-off authorization is checked when any of the registered tool handlers
 
 test('the target\'s turns: consult depth (a consultation\'s tool exclusions) with origin.handOff and never consulted_by; workers and consults stay open to it', () => {
   const factory = SDK.slice(SDK.indexOf('function getHandOffRunner() {'), SDK.indexOf("voiceCall.registerProducer('hand_off'"));
-  assert.match(factory, /origin: \{ kind: 'hand_off', from: origin\.from, handOff: origin\.handOffId, label: origin\.label, \.\.\.\(origin\.member \? \{ member: true \} : \{\}\) \},\n\s+body: \{ consultation_depth: 1 \},/);
+  assert.match(factory, /const ho = \{ kind: 'hand_off', from: origin\.from, handOff: origin\.handOffId, label: origin\.label, \.\.\.\(origin\.member \? \{ member: true \} : \{\}\) \};/);
+  assert.match(factory, /return startHubTurn\(agent, message, \{ origin: ho, body: \{ consultation_depth: 1 \} \}\);/);
   assert.doesNotMatch(factory, /consulted_by/);
   assert.match(factory, /deliver: \(agent, message, meta\) => wakeAgent\(agent, message, null, \{\n\s+kind: 'hand_off_report', from: meta\.from, handOffReport: meta\.handOffId,/);
   assert.match(factory, /holds: \(agent, r\) => voiceCall\.holds\(agent, \{ id: `hand_off:\$\{r\.id\}:\$\{r\.state\}`, kind: 'hand_off',/);
@@ -191,7 +192,7 @@ test('labels: the target\'s chat shows "Task from <caller>"; the caller\'s shows
 test('review r1: the runner checks identities, access and earlier deliveries; a hand-off turn never queues a consultation; the rule text is not given inside a hand-off turn', () => {
   const factory = SDK.slice(SDK.indexOf('function getHandOffRunner() {'), SDK.indexOf("voiceCall.registerProducer('hand_off'"));
   // the agent's identity (box id, or its name from before box ids), not the whole-record stamp: a model switch keeps the hand-off
-  assert.match(factory, /stampOf: \(name\) => require\('\.\/agents'\)\.agentIdentity\(name\),/);
+  assert.match(factory, /lr\.linked \? `linked:\$\{lr\.linked\.linkId\}\/\$\{lr\.linked\.slug\}` : require\('\.\/agents'\)\.agentIdentity\(name\); \},/);
   assert.match(factory, /mayTarget: \(caller, target\) => consultAllowed\(caller, target\),/);
   assert.match(factory, /alreadyDelivered: \(caller, id\) => \{\n\s+for \(const l of tailLines\(path\.join\(CONV_DIR, `\$\{caller\}\.jsonl`\), 400\)\) \{\n\s+try \{ const e = JSON\.parse\(l\.text\); if \(e && e\.origin && e\.origin\.handOffReport === id\) return true; \} catch \{\}/);
   assert.match(SDK, /for \(const k of \['kind', 'from', 'by', 'label', 'for', 'jobName', 'jobStatus', 'taskId', 'handOff', 'handOffReport'\]\)/, 'the conversation log keeps the ids (and how a job ended; and, since Build Team, the main agent a build_team turn is for)');

@@ -31,7 +31,7 @@ function clock() {
   return { setTimer, clearTimer: id => timers.delete(id), advance };
 }
 
-function rig(kind, verify) {
+function rig(kind, verify, opts = {}) {
   const c = clock();
   const signals = [], probes = [];
   let present = true, leader, worker;
@@ -59,7 +59,7 @@ function rig(kind, verify) {
   }
   spawn.__fakeSpawn = true;   // it stands in for the installer too
   const engine = createSignIn({
-    ...c, spawn, platform: 'linux', env: () => ({}), drainWaitMs: 0,   // these tests look at the busy answer itself (the wait is tested in claude-signin.test.js)
+    ...c, spawn, platform: 'linux', env: () => ({}), drainWaitMs: opts.drainWaitMs ?? 0,   // 0 by default: these tests look at the busy answer itself (the wait is tested in claude-signin.test.js)
     findClient: () => kind === 'installer' ? null : { bin: FAKE },
     authStatus: async () => ({ loggedIn: true }), verify,
     kill(pid, sig) {
@@ -69,7 +69,7 @@ function rig(kind, verify) {
       if (!present) throw Object.assign(new Error('gone'), { code: 'ESRCH' });
     }
   });
-  return { c, engine, signals, probes, worker: () => worker,
+  return { c, engine, signals, probes, worker: () => worker, leader: () => leader,
     stdout: () => leader.stdout, gone: () => { present = false; } };
 }
 
@@ -128,6 +128,55 @@ test('status exits with inherited stdout still open', async () => {
   child.emit('exit', 0);
   c.advance(500);
   assert.equal((await answer).loggedIn, true);
+});
+
+// The start waits for the earlier attempt to drain (drainWaitMs 10000, fake clock) before it decides: the admin session is
+// looked at again right after the wait, so a session that ended during the wait never starts an attempt.
+test('a start that waits for the drain looks at the admin session again after the wait: ended means no attempt', async () => {
+  const r = rig('client', undefined, { drainWaitMs: 10000 });
+  const a = await r.engine.start();
+  await turn();
+  r.engine.cancel(a.id);
+  const workerBefore = r.worker();
+  let ok = true;
+  const p = r.engine.start({ allowed: () => ok });
+  await turn();
+  assert.equal(r.engine.state().state, 'cancelled', 'still waiting for the drain, nothing new yet');
+  assert.equal(r.engine.state().id, a.id);
+  ok = false;   // the admin session ends while the wait is on
+  r.worker().emit('exit', null, 'SIGTERM');
+  r.c.advance(3000);
+  assert.deepEqual(r.signals, ['SIGTERM', 'SIGKILL']);
+  r.gone();
+  r.c.advance(500);
+  await turn();
+  const b = await p;
+  assert.deepStrictEqual(b, { ok: false, reason: 'not_admin' });
+  assert.equal(r.engine.state().state, 'cancelled', 'no new attempt was created');
+  assert.equal(r.engine.state().id, a.id, 'the old attempt id stands');
+  assert.equal(r.worker(), workerBefore, 'no new client kid was spawned');
+});
+
+test('a start that waits for the drain proceeds when the session is still there (control: allowed stays true)', async () => {
+  const r = rig('client', undefined, { drainWaitMs: 10000 });
+  const a = await r.engine.start();
+  await turn();
+  r.engine.cancel(a.id);
+  const workerBefore = r.worker();
+  const p = r.engine.start({ allowed: () => true });
+  await turn();
+  assert.equal(r.engine.state().state, 'cancelled', 'still waiting for the drain');
+  r.worker().emit('exit', null, 'SIGTERM');
+  r.c.advance(3000);
+  r.gone();
+  r.c.advance(500);
+  await turn();
+  const b = await p;
+  assert.equal(b.ok, true);
+  assert.notEqual(b.id, a.id);
+  assert.equal(r.engine.state().state, 'starting');
+  assert.notEqual(r.worker(), workerBefore, 'a new client kid was spawned');
+  r.engine.cancel(b.id);
 });
 
 test('aborted status is bounded even without exit or close', async () => {

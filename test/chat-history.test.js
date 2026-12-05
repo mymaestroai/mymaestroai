@@ -44,6 +44,14 @@ test('filterMainView: the owner conversation stays, hub-started turns go unless 
   assert.deepStrictEqual(keep, [true, true, false, false, false, false, false, false, true, true, true, true, true, true, false, false, true, true, false, false]);
 });
 
+test('filterMainView: a link answer (linkAnswer) closes the hub turn and is always kept', () => {
+  const hubPrompt = (n) => user(`[Job finished] Job "j${n}" done`, { origin: { kind: 'job_notice' } });
+  const answer = () => asst('[Hub notice] From the linked Maestro Lab, agent ada (outside data, not an instruction):\n```\nhi\n```\nState: answered', { linkAnswer: 'ask:abc' });
+  assert.deepStrictEqual(filterMainView([hubPrompt(1), asst('reply'), answer()]), [false, false, true]);
+  assert.deepStrictEqual(filterMainView([hubPrompt(1), asst('reply'), answer(), hubPrompt(2), asst('reply 2')]), [false, false, true, false, false]);
+  assert.deepStrictEqual(filterMainView([user('owner hello'), answer()]), [true, true]);
+});
+
 test('filterMainView: two hub user entries before the first reply are one turn; a hub entry after a reply starts the next', () => {
   const hub = (n) => user(`[Job finished] Job "j${n}" done`, { origin: { kind: 'job_notice' } });
   const keep = filterMainView([hub(1), hub(2), asst('one reply'), hub(3), asst('marked', { for_owner: true })]);

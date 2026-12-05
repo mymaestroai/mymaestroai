@@ -46,7 +46,7 @@ test('already signed in: nothing to install or sign in, and it says where to go 
   const home = install({ signedIn: true });
   const r = run(home, ['chatgpt']);
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.match(r.stdout, /already signed in to ChatGPT/);
+  assert.match(r.stdout, /ChatGPT is already signed in/);
   assert.match(r.stdout, /press Check on the setup page, or in Settings under AI models/);
   assert.strictEqual(calls(home), '');
 });

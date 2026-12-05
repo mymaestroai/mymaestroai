@@ -188,6 +188,7 @@ test('every place that starts a Claude client routes its options through client-
   const SITES = {
     'lib/sdk-chat.js': 1,
     'lib/model-discovery.js': 2,
+    'lib/net/model-serve-claude.js': 2,   // a shared-model call (claudeChat) and its session (claudeSession): each builds its options with the isolation at the query
     'lib/plan-usage.js': 1,
     'lib/welcome.js': 1,
     'scripts/diagnose-models.js': 1,

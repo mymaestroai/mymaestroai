@@ -45,11 +45,11 @@ function padL(b) {
 // ── the real phone / desktop renderers on a small company ──
 const slice = (src, a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i + a.length); assert.ok(i >= 0 && j > i, a); return src.slice(i, j); };
 function phoneHtml(agents, open) {
-  const names = ['esc', 'hubTeams', 'window', 'isAdmin', 'agents', 'live', 'unread', 'statusKnown', 'isBusy', 'busyText', 'shortModel', 'workingFilter', 'AgentDot', 'bgStateOf', 'bgCountOf', 'loadJson', 'saveJson', 'localStorage', 'document', 'screen', 'renderAgents', 'renderBgChip', 'buildingTeam', 'activeBusyNow', 'activeLine'];
+  const names = ['esc', 'hubTeams', 'window', 'isAdmin', 'agents', 'live', 'unread', 'statusKnown', 'isBusy', 'busyText', 'shortModel', 'workingFilter', 'AgentDot', 'bgStateOf', 'bgCountOf', 'loadJson', 'saveJson', 'localStorage', 'document', 'screen', 'renderAgents', 'renderBgChip', 'buildingTeam', 'activeBusyNow', 'activeLine', 'modelWords'];
   const store = { 'hub-teams-open': JSON.stringify(open) };
   const vals = [esc, hubTeams, { hubTeams }, () => true, agents, {}, {}, true, () => false, () => '', (m) => String(m), false, require('../lib/ui-agent-dot.js'), () => 'free', () => 0,
     (k, d) => { try { return JSON.parse(store[k]) ?? d; } catch { return d; } }, (k, v) => { store[k] = JSON.stringify(v); },
-    { getItem: (k) => (k in store ? store[k] : null), setItem() {} }, { querySelectorAll: () => [] }, 'agents', () => {}, () => {}, () => false, () => ({}), () => ({ count: 0, shown: [], rest: [] })];   // nobody working: no "⚡ Working" line
+    { getItem: (k) => (k in store ? store[k] : null), setItem() {} }, { querySelectorAll: () => [] }, 'agents', () => {}, () => {}, () => false, () => ({}), () => ({ count: 0, shown: [], rest: [] }), (a) => String(a.model)];   // nobody working: no "⚡ Working" line
   const src = slice(mjs, '// ── Teams view of the agent list', '// One row of the agent list') + '\n' + slice(mjs, 'function agentRowHtml(', '// The Active section at the top') +
     '\nreturn teamsListHtml();';
   return new Function(...names, src)(...vals);

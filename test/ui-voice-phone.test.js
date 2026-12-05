@@ -69,7 +69,7 @@ test('read aloud: speaker on assistant bubbles, sentence by sentence TTS with pr
   assert.match(js, /function voiceStopPlayback\(\) \{\n\s*voicePlay\.token\+\+/);
   assert.match(js, /function voiceSpeak\(markdown, agent, el\) \{\n\s*voiceStopPlayback\(\)|async function voiceSpeak\(markdown, agent, el\) \{\n\s*voiceStopPlayback\(\)/, 'a new playback stops the old one');
   assert.match(js, /if \(voicePlay\.el === msgEl\) \{ voiceStopPlayback\(\); return; \}/, 'tap again stops');
-  const stopTurn = js.slice(js.indexOf('function stopTurn(agent)'), js.indexOf('function markUnread'));
+  const stopTurn = js.slice(js.indexOf('function stopTurn(agent, target)'), js.indexOf('function markUnread'));
   assert.match(stopTurn, /voiceStopPlayback\(\)/);
   assert.match(html, /\.msg \.speak \{/);
 });

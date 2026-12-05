@@ -405,7 +405,7 @@ test('Claude: a client that was found but cannot start is installed again in the
   silentExit(t.kids[0]); await flush();
   assert.strictEqual(installs, 1, 'it could not start: installed again');
   assert.strictEqual(t.kids.length, 2, 'and started again');
-  t.kids[1].stdout.emit('data', 'visit: https://claude.ai/oauth/authorize?x=1 \n');
+  t.kids[1].stdout.emit('data', 'visit: https://claude.com/cai/oauth/authorize?x=1 \n');
   assert.strictEqual(t.si.state().state, 'link', 'the press carried on');
   assert.strictEqual(finds, 2);
 });

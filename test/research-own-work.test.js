@@ -1491,6 +1491,27 @@ test('H1: no sub_questions, or invalid ones: the hub\'s two (the question; "Rece
   await L.call('sam-agent', { action: 'offer', question: 'q'.repeat(900) });
   assert.ok(L.started[0].subQuestions.every((x) => x.length <= 500));
 });
+test('H1: the stored choice becomes Never while the card waits: on silence nothing starts, answered like a stored Never', async () => {
+  let L;
+  L = load({ askAnswer: () => { L.prefs.setChoice('u_sam', 'never'); return 'TIMEOUT'; } });
+  assert.equal(L.prefs.choiceOf('u_sam'), 'ask', 'the stored choice starts as ask');
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.equal(L.prefs.choiceOf('u_sam'), 'never', 'the switch happened while the card was open');
+  assert.equal(L.started.length, 0, 'the run the card promised now does not start');
+  assert.equal(out, 'The person chose never to be asked about deep research. Answer normally (what you know, plus a quick search if needed). Do not offer research.', 'the stored-Never answer, same as researchLib.offerText');
+  assert.equal(L.ctx.capsToday().today.install, 0, 'nothing counted');
+  assert.match(await startQ(L), /^Ask first/, 'no approval left behind');
+});
+test('H1: the stored choice still ask while the card waits: on silence the quick run starts as before', async () => {
+  let L;
+  L = load({ askAnswer: () => { assert.equal(L.prefs.choiceOf('u_sam'), 'ask'); return 'TIMEOUT'; } });
+  L.turn('sam-agent');
+  const out = await L.call('sam-agent', { action: 'offer', question: Q, sub_questions: SUBS });
+  assert.equal(out, STARTED_2M, 'today\'s behaviour, unchanged');
+  assert.equal(L.started.length, 1);
+  assert.equal(L.started[0].startedBy, 'no-answer');
+});
 test('H1: the tool\'s description and the guidance tell the agent to pass sub_questions with the offer', () => {
   assert.match(research.TOOL.parameters.properties.sub_questions.description, /For offer: your plan of 2 to 8, used if a quick run starts because nobody answered/);
   const L = load();
