@@ -526,3 +526,27 @@ test('google: an endpoint that refuses the switch is asked again with the origin
     assert.strictEqual(r.text, 'x');
   } finally { s.server.close(); }
 });
+
+// ── openai /responses with an empty reasoning summary: the token count still reaches the hub's decision ─────────────────────────
+// test/fixtures/openai-responses-empty-summary.sse: a reasoning item with summary [] (no summary text events), the answer, and a
+// usage with output_tokens_details.reasoning_tokens 37. The page then says "reasoned (37 tokens) but not shared" (reasoning-hidden.test.js).
+test('openai real stream: an empty reasoning summary gives no reasoning text, the answer stays clean, and usage carries 37 reasoning tokens to the hub\'s "not shared" decision', async () => {
+  const sse = fs.readFileSync(path.join(__dirname, 'fixtures', 'openai-responses-empty-summary.sse'), 'utf8');
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => { sent.push({ url: String(url), body: JSON.parse(init.body) }); return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }); };
+  try {
+    settings.updateSettings({ providers: { openai: { url: 'http://127.0.0.1:9/v1', apiKey: 'fake-key-not-real' } } });
+    const res = await gw.chatCompletionStream([{ role: 'user', content: 'hello' }], { model: 'openai/gpt-5.5', noRetries: true, max_tokens: 20000, reasoningPanel: true });
+    const chunks = [];
+    for await (const c of gw.parseSSEStream(res, {})) chunks.push(c);
+    const delta = (k) => chunks.map(c => c.choices && c.choices[0] && c.choices[0].delta && c.choices[0].delta[k]).filter(v => typeof v === 'string').join('');
+    assert.ok(sent[0].url.endsWith('/responses'), sent[0].url);
+    assert.strictEqual(delta('reasoning'), '', 'no reasoning text came');
+    assert.strictEqual(delta('content'), 'The answer is 52.');
+    const usage = chunks.map(c => c.usage).filter(Boolean).pop();
+    assert.strictEqual(usage.completion_tokens_details.reasoning_tokens, 37);
+    const sdkChat = require(path.join(ISO.lib, 'sdk-chat'));
+    assert.strictEqual(sdkChat.reasoningHiddenTokens(usage), 37, 'the place the hub reads it for the reasoning_hidden event');
+  } finally { globalThis.fetch = realFetch; }
+});

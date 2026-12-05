@@ -9390,6 +9390,29 @@ async function rereadHistory(agent, attempt = 0) {
   histGen++;
   return true;   // chatHistory was replaced
 }
+// "This model reasoned (N tokens) but its provider didn't share the reasoning.": one quiet line where the panel would be, when the
+// usage reports reasoning tokens and no reasoning text came (the hub sends reasoning_hidden and saves reasoningHidden with the
+// reply). Never next to a real panel. Same words as the computer's page and Simple (where the line is not hidden).
+function hiddenReasoningText(n) { return `This model reasoned (${Math.floor(n).toLocaleString('en-US')} tokens) but its provider didn't share the reasoning.`; }
+function reasoningHiddenSet(holder, tokens) {
+  const n = Math.floor(Number(tokens));
+  if (!holder || !(n > 0)) return;
+  holder.rsnHidden = n;
+  paintHiddenReasoning(holder);
+}
+function paintHiddenReasoning(holder) {
+  const el = holder && holder.bubble && holder.bubble.el;
+  if (!el || !el.isConnected) return;
+  const n = holder.rsnHidden;
+  let line = el.querySelector(':scope > .rsn-hidden');
+  if (!(n > 0) || (holder.rsn && holder.rsn.total > 0)) { if (line) line.remove(); return; }   // real reasoning is here: the panel is the answer
+  if (!line) {
+    line = document.createElement('div');
+    line.className = 'rsn-hidden';
+    el.insertBefore(line, el.querySelector(':scope > .tsn') || (holder.bubble.body && holder.bubble.body.parentNode === el ? holder.bubble.body : el.firstChild));
+  }
+  line.textContent = hiddenReasoningText(n);
+}
 function reasoningEnd(holder) {
   if (typeof simpleThinkEnd === 'function') simpleThinkEnd(holder, false);   // Simple: the Thinking box goes with the reasoning
   const r = holder && holder.rsn;
@@ -9475,6 +9498,7 @@ function paintReasoning(holder) {
   const el = holder && holder.bubble && holder.bubble.el;
   if (!r || !el || !el.isConnected) return;
   if (typeof simpleThinkPaint === 'function') simpleThinkPaint(holder);   // Simple: the Thinking box (the .rsn panel is hidden there)
+  if (holder.rsnHidden) paintHiddenReasoning(holder);   // text arrived: the "not shared" line goes
   let box = el.querySelector(':scope > .rsn');
   if (!box) {
     box = document.createElement('div');
@@ -9655,6 +9679,7 @@ function renderEntry(m, time = '') {
     const b = addAssistantBubble(saved ? undefined : m.content);
     if (saved) paintSaved(b, m);
     if (typeof m.reasoning === 'string' && m.reasoning) reasoningSet({ agent: current, bubble: b }, m.reasoning, { total: Number(m.reasoningChars) });
+    else if (Number(m.reasoningHidden) > 0) reasoningHiddenSet({ agent: current, bubble: b }, m.reasoningHidden);
     setBubbleTime(b.el, time);
     attachFileCards(b.el, b.body);   // a saved reply: download cards for the files it names
     if (m.claudeSignin === true) {   // "Claude is signed out": the same notice as the live one; "Send my message again" only on the chat's newest reply
@@ -10216,6 +10241,7 @@ async function openChat(name) {
     r._blocks = null; r._sig = null;
     r.painted = null;
     if (r.rsn) paintReasoning(r);
+    else if (r.rsnHidden) paintHiddenReasoning(r);
     paintReattach(r, reattachLine(r));
     reattachCheck(r);
     catchUpReattach(r);
@@ -10249,6 +10275,7 @@ function attachStreamBubble(rec) {
     if (!feed.ijs.has(x.id)) feed.ijs.set(x.id, { kind: 'ij', id: x.id, text: x.text, emergency: false, images: x.images || [], at: x.at, ijId: x.ijId || null });
   }
   if (rec.rsn) paintReasoning(rec);
+  else if (rec.rsnHidden) paintHiddenReasoning(rec);
   catchUpOwnInterjections(rec, b);   // the ones sent from another device, which only the hub's turn view has
   if (!rec.gotAny) { b.body.innerHTML = '<span style="opacity:.6">⏳ Thinking…</span>'; return; }
   paintReply(rec, rec.full);   // text and activity rows in the order they happened
@@ -11942,6 +11969,7 @@ async function catchUpReattach(ra) {
   }
   applyTurnFeed(ra, turn);
   if (typeof turn.reasoning === 'string' && turn.reasoning) reasoningSet(ra, turn.reasoning, { live: !turn.ended, total: Number(turn.reasoningChars), onlyIfLonger: true });
+  else if (Number(turn.reasoningHidden) > 0) reasoningHiddenSet(ra, turn.reasoningHidden);
   if (!turn.ended) applyTurnProgress(ra.agent, turn, ra);
   // The turn is waiting on a question asked before this phone joined (the app was closed, or opened mid-turn).
   if (!turn.ended && turn.question && turn.question.request_id) {
@@ -11980,6 +12008,7 @@ async function catchUpOpenAgent() {
     applyTurnNotify(agent, d.turn);
     applyTurnFeed(entry[1], d.turn);
     if (typeof d.turn.reasoning === 'string' && d.turn.reasoning) reasoningSet(entry[1], d.turn.reasoning, { live: !d.turn.ended, total: Number(d.turn.reasoningChars), onlyIfLonger: true });
+    else if (Number(d.turn.reasoningHidden) > 0) reasoningHiddenSet(entry[1], d.turn.reasoningHidden);
     if (d.turn.text) setReplyText(entry[1], d.turn.text);
     if (!d.turn.ended) applyTurnProgress(agent, d.turn, entry[1]);
     if (d.turn.question && d.turn.question.request_id && !d.turn.ended) showQuestion(d.turn.question);
@@ -16090,7 +16119,7 @@ function enterReattach(agent, text, bubble, partialHtml, partial, since = null, 
   const ra = { agent, text, sentAt, bubble, line: null, partial: partial || '', partialHtml, since, startedAt: Date.now(), turnId: null, feed: null, painted: null };
   // A stream this phone lost: its bubble keeps the text and activity rows painted so far.
   const rec = streams.get(agent);
-  if (rec && rec.bubble === bubble) { ra.feed = rec.feed; ra._blocks = rec._blocks; ra._sig = rec._sig; ra.replyText = rec.full; ra.rsn = rec.rsn; if (!ra.partial) ra.partial = rec.full; }
+  if (rec && rec.bubble === bubble) { ra.feed = rec.feed; ra._blocks = rec._blocks; ra._sig = rec._sig; ra.replyText = rec.full; ra.rsn = rec.rsn; ra.rsnHidden = rec.rsnHidden; if (!ra.partial) ra.partial = rec.full; }
   reattaches.set(agent, ra);
   if (!partialHtml && bubbleLive(ra)) clearPlaceholder(bubble.body);
   paintReattach(ra, text ? `⟳ Connection lost; ${displayName(agent)} is still working on the server…` : `⟳ ${displayName(agent)} is working on the server; the reply will appear here…`);
@@ -16255,6 +16284,7 @@ async function reattachCheck(ra) {
       } else {
         if (chatOpenFor(ra.agent)) { chatHistory = hist; histGen++; }
         if (typeof reply.reasoning === 'string' && reply.reasoning) reasoningSet(ra, reply.reasoning, { total: Number(reply.reasoningChars), onlyIfLonger: true });
+        else if (Number(reply.reasoningHidden) > 0) reasoningHiddenSet(ra, reply.reasoningHidden);
         finishReattach(ra, reply.content, true);
         return;
       }
@@ -16367,6 +16397,7 @@ async function readStream(response, rec) {
         feedUpsert(rec, { kind: 'worker', id: `w:${g.worker_id}`, workerId: g.worker_id, status: g.type === 'worker_completed' ? 'completed' : 'failed', error: g.error, cancelled: g.cancelled === true });
         break;
       case 'interjection_deferred': interjectionDeferredNotes(rec, g); break;   // the turn could not take it in: its note says when it will reach the agent
+      case 'reasoning_hidden': reasoningHiddenSet(rec, g.tokens); break;   // usage says it reasoned, no text came: one line where the panel would be
       case 'reasoning': reasoningAdd(rec, g.text); break;   // the panel above the reply (painted only while the chat is open)
       case 'session_interrupted': if (visible()) addNote('⚠ Session interrupted'); break;
       case 'plan_refused':   // the Claude plan is used up: the card with the three choices under this reply (kept on the record for a redraw)

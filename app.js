@@ -12044,6 +12044,7 @@
               }
               if (msg.role === 'assistant' && Array.isArray(msg.activity) && msg.activity.length) paintSavedActivity(hid, msg);
               if (msg.role === 'assistant' && typeof msg.reasoning === 'string' && msg.reasoning) setReasoning(hid, msg.reasoning, { total: Number(msg.reasoningChars) });
+              else if (msg.role === 'assistant' && Number(msg.reasoningHidden) > 0) setReasoningHidden(hid, msg.reasoningHidden);
               setMessageTime(document.getElementById(hid), times[i]);
               if (heldView) document.getElementById(hid)?.classList.add('message-outside');   // an outside message is not drawn as the person's own
               if (msg.role === 'assistant' && msg.claudeSignin === true) {   // "Claude is signed out": the same notice as the live one; "Send my message again" only on the chat's newest reply
@@ -14581,7 +14582,7 @@
       for (const w of turn.workers || []) if (w && w.id) turnWorkerUpsert(chatId, t, w);
       if (typeof turn.reasoning === 'string' && turn.reasoning) {
         setReasoning(ra ? ra.msgId : t.msgId, turn.reasoning, { live: !turn.ended, total: Number(turn.reasoningChars), onlyIfLonger: true });
-      }
+      } else if (Number(turn.reasoningHidden) > 0) setReasoningHidden(ra ? ra.msgId : t.msgId, turn.reasoningHidden);
       if (!turn.ended) applyTurnProgress(chatId, ra ? ra.msgId : t.msgId, turn);
       if (turn.question && turn.question.request_id && !turn.ended) showQuestionModal(turn.question, chatId).catch(() => {});
       if (ra) {
@@ -16662,6 +16663,7 @@
         }
         if (reply) {
           if (typeof reply.reasoning === 'string' && reply.reasoning) setReasoning(ra.msgId, reply.reasoning, { total: Number(reply.reasoningChars), onlyIfLonger: true });
+          else if (Number(reply.reasoningHidden) > 0) setReasoningHidden(ra.msgId, reply.reasoningHidden);
           finishReattach(chatId, reply.content);
           return;
         }
@@ -18380,6 +18382,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
                 appendReasoning(msgId, chatId, oc);
                 continue;
               }
+              if (oc.type === 'reasoning_hidden') {
+                setReasoningHidden(msgId, oc.tokens);
+                continue;
+              }
               if (oc.type === 'tool_start') {
                 displayContent += `\n⚡ ${oc.tool}`;
                 if (isSynthesis) {
@@ -18630,6 +18636,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
                 appendReasoning(msgId, chatId, oc2);
                 continue;
               }
+              if (oc2.type === 'reasoning_hidden') {
+                setReasoningHidden(msgId, oc2.tokens);
+                continue;
+              }
               if (oc2.type === 'tool_start') {
                 toolActivity.push({ type: 'call', tool: oc2.tool, input: '' });
                 const currentStep = steps[steps.length - 1];
@@ -18845,6 +18855,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               }
               if (oc3.type === 'reasoning') {
                 appendReasoning(msgId, chatId, oc3);
+                continue;
+              }
+              if (oc3.type === 'reasoning_hidden') {
+                setReasoningHidden(msgId, oc3.tokens);
                 continue;
               }
               if (oc3.type === 'tool_start') {
@@ -26622,6 +26636,20 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       st.v++;
       rsnSchedule(msgId);
     }
+    // "This model reasoned (N tokens) but its provider didn't share the reasoning.": one quiet line where the panel would be, when the
+    // usage reports reasoning tokens and no reasoning text came (the hub sends reasoning_hidden, and saves reasoningHidden with the
+    // reply). Never next to a real panel. Same words on the phone page and in Simple (the line is not hidden there).
+    function hiddenReasoningText(n) { return `This model reasoned (${Math.floor(n).toLocaleString('en-US')} tokens) but its provider didn't share the reasoning.`; }
+    function setReasoningHidden(msgId, tokens) {
+      const n = Math.floor(Number(tokens));
+      const host = msgId && document.getElementById(msgId);
+      if (!host || !(n > 0)) return;
+      const st = reasonState.get(msgId);
+      if (st && st.total > 0) return;   // reasoning text arrived: the panel is the answer
+      let line = host.querySelector(':scope > .reason-hidden');
+      if (!line) { line = document.createElement('div'); line.className = 'reason-hidden'; placeReasoningPanel(host, line); }
+      line.textContent = hiddenReasoningText(n);
+    }
     function finishReasoning(msgId) {
       const st = msgId && reasonState.get(msgId);
       if (!st || !st.live) return;
@@ -26640,6 +26668,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const kept = [tools, el.querySelector(':scope > .reason-stream')].find(n => n && n.contains(document.activeElement));
       const focused = kept ? document.activeElement : null;   // a reader on a panel's header or row stays there
       const box = el.querySelector(':scope > .reason-stream');
+      const hiddenLine = el.querySelector(':scope > .reason-hidden');
       // Taking a node out of the document resets its scroll position: note where each kept scrolling body was
       // (a following reasoning body, and a body at its end, go back to the end) and put it back after.
       const rb = box && box.querySelector('.rs-body'), tb = tools && tools.querySelector('.ts-body');
@@ -26649,6 +26678,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }));
       el.innerHTML = html;
       if (box) placeReasoningPanel(el, box);
+      if (hiddenLine) placeReasoningPanel(el, hiddenLine);
       if (tools) placeToolPanel(el, tools);
       for (const s of saved) { const top = s.end ? s.b.scrollHeight : s.top; if (s.b.scrollTop !== top) rsnPut(s.b, top); }
       if (focused && focused.isConnected) focused.focus({ preventScroll: true });
@@ -26660,6 +26690,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       st.raf = 0;
       const host = document.getElementById(msgId);
       if (!host) { reasonState.delete(msgId); return; }
+      host.querySelector(':scope > .reason-hidden')?.remove();   // real reasoning is here: no "not shared" line
       let box = host.querySelector(':scope > .reason-stream');
       if (!box) {
         box = document.createElement('div');
