@@ -50,14 +50,14 @@ function findDataDir(env, here) {
   return path.join(path.resolve(here, '..', '..'), 'data');
 }
 
-function createTrial({ env = process.env, here = __dirname, now = () => new Date(), write = (line) => process.stdout.write(line), alive } = {}) {
+function createTrial({ env = process.env, here = __dirname, now = () => new Date(), write = (line) => process.stdout.write(line), spawnSync } = {}) {
   const home = env.HOME || require('os').homedir();
   let dataDirCache = null;
   const dataDir = () => dataDirCache || (dataDirCache = findDataDir(env, here));   // looked up only when a file is not given by the environment
   const trialsDir = path.join(home, 'trials');
   const lockFile = path.join(home, 'gpu.lock');
   const runJs = path.join(here, 'run.js');
-  const pidAlive = alive || ((pid) => { try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); } });
+  const runSync = spawnSync || require('child_process').spawnSync;
   const scorecardLib = () => require('./lib/scorecard');
 
   function agents() { const a = readJson(env.MODEL_TRIAL_AGENTS_FILE || path.join(dataDir(), 'agents.json')); return Array.isArray(a) ? a : []; }
@@ -66,12 +66,12 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     const k = s.autoClassifier && s.autoClassifier.keepOnBox;
     return Array.isArray(k) ? k.map(String) : [];
   }
+  // The GPU lock is a kernel-held flock(1) lock: `flock -n <lock> true` exits 0 when free, 1 when held. No flock -> unknown.
   function gpuLock() {
-    let raw;
-    try { raw = fs.readFileSync(lockFile, 'utf8'); } catch { return { held: false }; }
-    let pid = parseInt(raw, 10);
-    if (!Number.isInteger(pid)) { const j = readJson(lockFile); pid = j && Number.isInteger(j.pid) ? j.pid : NaN; }
-    return Number.isInteger(pid) && pid > 0 && pidAlive(pid) ? { held: true, pid } : { held: false };
+    let r;
+    try { r = runSync('flock', ['-n', lockFile, 'true']); } catch { return { held: false, unknown: true }; }
+    if (!r || r.error) return { held: false, unknown: true };
+    return { held: r.status === 1, unknown: r.status !== 0 && r.status !== 1 };
   }
 
   function insideTrials(file) {
@@ -129,9 +129,9 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
       `Candidate${all.length > 1 ? 's' : ''}: ${all.join(', ')}.`,
       samples ? 'Real samples of the agent\'s work are included.' : 'No real samples of the agent\'s work are used.',
       'Vision: unknown for these models, so no vision task is planned.',
-      needsGpu ? (lock.held ? `The GPU is in use by another run (pid ${lock.pid}): wait for it to end before starting.` : 'The GPU is free (one local-model trial at a time).') : 'No local model: the GPU is not needed.',
+      needsGpu ? (lock.held ? 'The GPU is in use by another run: the trial waits for it to end.' : lock.unknown ? 'Whether the GPU is in use is unknown here (flock is missing).' : 'The GPU is free (one local-model trial at a time).') : 'No local model: the GPU is not needed.',
     ];
-    return { ok: true, agent: agentName, current, candidates: all, models, vision: false, gpuLockHeld: needsGpu && lock.held, results_file: out, trialId, checks, command, argv,
+    return { ok: true, agent: agentName, current, candidates: all, models, vision: false, gpuLockHeld: needsGpu && lock.held, gpuLockUnknown: needsGpu && !!lock.unknown, results_file: out, trialId, checks, command, argv,
       next: 'Start the command with run_job, then call model_trial__scorecard with the results file.' };
   }
 

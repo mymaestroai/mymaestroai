@@ -54,7 +54,7 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
             if (res.error) { rec.status = 'error'; rec.detail = res.error; rec.metrics = { steps: res.steps.length }; }
             else {
               const c = await task.check(res, scratch, { scratchRoot, docker });
-              rec.status = c.skipped ? 'skipped' : c.pass ? 'pass' : 'fail';
+              rec.status = c.skipped ? 'skipped' : c.error ? 'error' : c.pass ? 'pass' : 'fail';
               rec.detail = c.detail || '';
               rec.metrics = c.metrics || {};
               if (res.stoppedAtMax) rec.metrics.stoppedAtMax = true;

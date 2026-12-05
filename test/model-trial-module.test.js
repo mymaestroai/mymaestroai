@@ -11,7 +11,7 @@ const MOD = path.join(ROOT, 'modules', 'model-trial');
 const { validateManifest } = require(path.join(ROOT, 'lib', 'modules', 'manifest'));
 const { createTrial } = require(path.join(MOD, 'index.js'));
 
-function fixture({ keepOnBox = [], agents } = {}) {
+function fixture({ keepOnBox = [], agents, flock = { status: 0 } } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-mod-'));
   fs.mkdirSync(path.join(dir, 'trials'));
   const agentsFile = path.join(dir, 'agents.json');
@@ -23,7 +23,7 @@ function fixture({ keepOnBox = [], agents } = {}) {
   ]));
   fs.writeFileSync(settingsFile, JSON.stringify({ autoClassifier: { keepOnBox } }));
   const sent = [];
-  const t = createTrial({ env: { HOME: dir, MODEL_TRIAL_AGENTS_FILE: agentsFile, MODEL_TRIAL_SETTINGS_FILE: settingsFile }, write: (l) => sent.push(JSON.parse(l)), alive: () => false });
+  const t = createTrial({ env: { HOME: dir, MODEL_TRIAL_AGENTS_FILE: agentsFile, MODEL_TRIAL_SETTINGS_FILE: settingsFile }, write: (l) => sent.push(JSON.parse(l)), spawnSync: () => flock });
   return { dir, t, sent };
 }
 const task = (id, status) => ({ id, title: id, status, detail: '', metrics: {}, ms: 1 });
@@ -108,13 +108,20 @@ test('plan returns the exact command for a good case', () => {
   assert.strictEqual(p.vision, false);
 });
 
-test('plan reports a held GPU lock', () => {
-  const { dir } = fixture();
+test('plan reports the GPU lock as held / free / unknown from flock -n (status 1 / 0 / missing)', () => {
+  const calls = [];
   const f = fixture();
-  fs.writeFileSync(path.join(f.dir, 'gpu.lock'), String(process.pid));
-  const t = createTrial({ env: { HOME: f.dir, MODEL_TRIAL_AGENTS_FILE: path.join(f.dir, 'agents.json'), MODEL_TRIAL_SETTINGS_FILE: path.join(f.dir, 'settings.json') } });
-  assert.strictEqual(t.plan({ agent: 'sam', candidate: 'local/new' }).gpuLockHeld, true);
-  assert.ok(dir);
+  const withFlock = (flock) => createTrial({ env: { HOME: f.dir, MODEL_TRIAL_AGENTS_FILE: path.join(f.dir, 'agents.json'), MODEL_TRIAL_SETTINGS_FILE: path.join(f.dir, 'settings.json') }, spawnSync: (c, a) => { calls.push([c, a]); return flock; } });
+  const held = withFlock({ status: 1 }).plan({ agent: 'sam', candidate: 'local/new' });
+  assert.strictEqual(held.gpuLockHeld, true); assert.strictEqual(held.gpuLockUnknown, false);
+  assert.deepStrictEqual(calls[0], ['flock', ['-n', path.join(f.dir, 'gpu.lock'), 'true']]);
+  const free = withFlock({ status: 0 }).plan({ agent: 'sam', candidate: 'local/new' });
+  assert.strictEqual(free.gpuLockHeld, false); assert.strictEqual(free.gpuLockUnknown, false);
+  const unk = withFlock({ status: null, error: Object.assign(new Error('x'), { code: 'ENOENT' }) }).plan({ agent: 'sam', candidate: 'local/new' });
+  assert.strictEqual(unk.gpuLockHeld, false); assert.strictEqual(unk.gpuLockUnknown, true);
+  assert.match(unk.checks.join(' '), /unknown/);
+  // hosted-only: the GPU is not needed whatever flock says
+  assert.strictEqual(withFlock({ status: 1 }).plan({ agent: 'sam', candidate: 'openai/gpt-x' }).gpuLockHeld, false);
 });
 
 test('scorecard refuses a path outside trials/ and returns an html block inside', () => {

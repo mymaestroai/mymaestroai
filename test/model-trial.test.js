@@ -196,7 +196,7 @@ module.exports = { parseDuration };
 `;
 // A stand-in docker: records every call. `run` calls get the grader folder's files and the stdin text; `reply(rec)` answers them.
 // `rm`/`inspect` model a container table: rm removes it (unless stuck), inspect fails with status 1 once it is gone.
-function stubDocker({ available = true, reply, stuck = false, runThrows = false } = {}) {
+function stubDocker({ available = true, reply, stuck = false, runThrows = false, daemonDown = false } = {}) {
   const calls = [];
   const all = [];
   const live = new Set();
@@ -206,7 +206,10 @@ function stubDocker({ available = true, reply, stuck = false, runThrows = false 
     run(argv, opts) {
       all.push({ argv, opts });
       if (argv[0] === 'rm') { if (!stuck) live.delete(argv[2]); return { status: 0, stdout: argv[2] }; }
-      if (argv[0] === 'inspect') return live.has(argv[1]) ? { status: 0, stdout: '[{}]' } : { status: 1, stdout: '', stderr: 'No such object' };
+      if (argv[0] === 'inspect') {
+        if (daemonDown) return { status: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' };
+        return live.has(argv[1]) ? { status: 0, stdout: '[{}]' } : { status: 1, stdout: '', stderr: 'Error: No such object: ' + argv[1] };
+      }
       const v = argv[argv.indexOf('-v') + 1];
       const dir = v.slice(0, v.length - ':/w:ro'.length);
       const name = argv[argv.indexOf('--name') + 1];
@@ -288,12 +291,46 @@ test('code-from-spec: the grader container is removed (rm -f, then inspect, same
     assert.ok(!('cleanup' in r.check.metrics), mode);
     assert.strictEqual(r.check.pass, mode === 'ok');
   }
+  // inspect failing for a reason other than "No such object" (daemon unreachable) is NOT a confirmation: retried, then the task is an error
+  const sentence = (n) => 'grade incomplete: the grader container ' + n + ' could not be confirmed removed';
+  const down = stubDocker({ reply: OK4, daemonDown: true });
+  const base = tmp(t);
+  const r = await play(t, 'code-from-spec', w, { docker: down, scratchRoot: path.join(base, 'root') });
+  const n = down.calls[0].name;
+  assert.deepStrictEqual(down.all.map((x) => x.argv[0]), ['run', 'rm', 'inspect', 'rm', 'inspect'], 'rm + inspect retried once');
+  assert.strictEqual(r.check.pass, false); assert.strictEqual(r.check.error, true);
+  assert.strictEqual(r.check.detail, sentence(n));
+  assert.strictEqual(fs.readFileSync(path.join(base, 'leftover-graders.txt'), 'utf8'), n + '\n');
+  // a container that is still there (inspect exits 0) is the same
   const stuck = stubDocker({ reply: OK4, stuck: true });
-  const r = await play(t, 'code-from-spec', w, { docker: stuck, scratchRoot: root() });
-  const n = stuck.calls[0].name;
-  assert.deepStrictEqual(stuck.all.map((x) => x.argv[0]), ['run', 'rm', 'inspect', 'rm', 'inspect'], 'rm retried once');
-  assert.strictEqual(r.check.metrics.cleanup, 'grader container could not be removed: ' + n);
-  assert.strictEqual(r.check.pass, true, 'the task result stays as graded');
+  const r2 = await play(t, 'code-from-spec', w, { docker: stuck, scratchRoot: root() });
+  assert.strictEqual(r2.check.detail, sentence(stuck.calls[0].name)); assert.strictEqual(r2.check.pass, false);
+  // through runTrial the task status is 'error'
+  const rt = path.join(tmp(t), 'root');
+  const res = await runTrial({ models: [{ id: 'm/a' }], step: () => scripted(w), scratchRoot: rt, only: 'code-from-spec', skipSpeed: true, docker: stubDocker({ reply: OK4, daemonDown: true }), sampler: async () => null });
+  assert.strictEqual(res.models[0].tasks[0].status, 'error');
+  assert.match(res.models[0].tasks[0].detail, /^grade incomplete: the grader container mm-trial-grade-[0-9a-f]{16} could not be confirmed removed$/);
+});
+test('code-from-spec: leftover-graders.txt: the next grading run removes the listed containers first and drops the confirmed ones', async (t) => {
+  const w = [{ calls: [{ id: 'w', name: 'write_file', args: { path: 'impl.js', content: 'x' } }] }, say('DONE')];
+  const base = tmp(t);
+  const list = path.join(base, 'leftover-graders.txt');
+  const a = 'mm-trial-grade-' + 'a'.repeat(16); const b = 'mm-trial-grade-' + 'b'.repeat(16);
+  fs.writeFileSync(list, a + '\n' + b + '\n');
+  // a is removable, b stays (the stub keeps containers named in `keep` alive)
+  const d = stubDocker({ reply: OK4 });
+  const run = d.run;
+  d.run = (argv, opts) => {
+    if (argv[0] === 'rm' && argv[2] === b) { d.all.push({ argv, opts }); return { status: 0 }; }
+    if (argv[0] === 'inspect' && argv[1] === b) { d.all.push({ argv, opts }); return { status: 0, stdout: '[{}]' }; }
+    return run(argv, opts);
+  };
+  const r = await play(t, 'code-from-spec', w, { docker: d, scratchRoot: path.join(base, 'root') });
+  const firsts = d.all.map((x) => x.argv.join(' '));
+  assert.deepStrictEqual(firsts.slice(0, 2), ['rm -f ' + a, 'inspect ' + a], 'a is removed before any grading');
+  assert.ok(firsts.indexOf('rm -f ' + b) < firsts.findIndex((x) => x.startsWith('run ')), 'b tried before the run too');
+  assert.strictEqual(fs.readFileSync(list, 'utf8'), b + '\n', 'only the confirmed one is dropped');
+  assert.strictEqual(r.check.pass, true, r.check.detail);
 });
 test('grader.js (real node, no docker): correct impl passes, a RESULT faker cannot, a thrower fails its case', (t) => {
   const { spawnSync } = require('node:child_process');

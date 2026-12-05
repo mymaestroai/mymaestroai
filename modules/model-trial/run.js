@@ -1,19 +1,25 @@
 'use strict';
 // node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] [--agent <name>] [--out <file>] [--only <taskIds>]
 // The first model is the baseline (the agent's current model), the rest are candidates. Sequential, one GPU at a time.
-// Env (tests): MODEL_TRIAL_STUB=1 (scripted stand-in models, no network), MODEL_TRIAL_POLL_MS, MODEL_TRIAL_WAIT_MS.
+// Env (tests): MODEL_TRIAL_STUB=1 (scripted stand-in models, no network), MODEL_TRIAL_WAIT_MS (how long to wait for the graphics card).
+// --gpu-locked is internal: the run is already inside the kernel-held GPU lock (see runLocked).
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
+const childProcess = require('child_process');
 const { runTrial } = require('./lib/runner');
 const { scorecardText } = require('./lib/scorecard');
 const providers = require('./lib/providers');
 
 const HOME = () => process.env.HOME || require('os').homedir();
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
+const GPU_LOCKED = '--gpu-locked';
+// flock -E 75: "could not get the lock in time" (told apart from the trial's own exit 1).
+// flock -F: no fork, so flock is REPLACED by the trial: a signal sent to the child reaches the trial itself (flock 2.39 otherwise forks and
+// a killed flock leaves the trial running, still holding the lock).
+const GIVE_UP_EXIT = 75;
 
 function parseArgs(argv) {
-  const o = { models: [], labels: [], vision: [], agent: null, out: null, only: null };
+  const o = { models: [], labels: [], vision: [], agent: null, out: null, only: null, gpuLocked: false };
   const list = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -24,73 +30,46 @@ function parseArgs(argv) {
     else if (a === '--agent') o.agent = v();
     else if (a === '--out') o.out = v();
     else if (a === '--only') o.only = list(v());
+    else if (a === GPU_LOCKED) o.gpuLocked = true;
     else throw new Error('unknown option ' + a);
   }
   if (!o.models.length) throw new Error('--models needs at least one model id');
   return o;
 }
 
-// ---- the one-GPU lock -------------------------------------------------------------------------------
-// pid is alive unless process.kill(pid, 0) fails with ESRCH; a live pid keeps the lock however old it is.
-function pidGone(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return true;
-  try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
-}
-const LOCK_JUNK_MS = 60 * 1000;
-function readLockInfo(file) {
-  try { const info = JSON.parse(fs.readFileSync(file, 'utf8')); return info && typeof info === 'object' ? info : null; } catch { return null; }
-}
-// A lock with no readable pid is HELD (its writer may be mid-write) unless the file is older than a minute: then it is re-read
-// once and, still unreadable, treated as stale. A missing file is stale (nothing to wait for).
-function lockIsStale(file) {
-  let info = readLockInfo(file);
-  if (info) return pidGone(info.pid);
-  let st;
-  try { st = fs.statSync(file); } catch { return true; }
-  if (Date.now() - st.mtimeMs < LOCK_JUNK_MS) return false;
-  info = readLockInfo(file);
-  return info ? pidGone(info.pid) : true;
-}
-// Create the lock atomically WITH its content: write a temp file in the same folder, hard-link it to the lock name (EEXIST when
-// held), then drop the temp name. A reader never sees an empty lock.
-function createLock(file) {
-  const tmp = file + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex');
-  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, start: Date.now() }), { mode: 0o600, flag: 'wx' });
-  try { fs.linkSync(tmp, file); } finally { try { fs.unlinkSync(tmp); } catch { /* gone */ } }
-}
-// -> release function, or null when another live trial holds the lock.
-function tryLock(file) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
+// ---- the one-GPU lock: a kernel-held flock(1) lock --------------------------------------------------
+// The kernel drops the lock when the holder dies, so there is nothing stale to take over.
+// -> exit code of the locked child; null when flock is not installed (the caller then runs without the lock).
+function runLocked(argv, { home, log, spawn, spawnSync, waitMs }) {
+  const lockPath = path.join(home, 'gpu.lock');
+  fs.mkdirSync(home, { recursive: true });
+  const probe = spawnSync('flock', ['-n', lockPath, 'true']);
+  if (probe && probe.error) {
+    if (probe.error.code === 'ENOENT') { log('flock is not installed: two local-model trials could overlap.'); return Promise.resolve(null); }
+    throw probe.error;
+  }
+  if (probe && probe.status === 1) log('Waiting for the graphics card (one local-model trial at a time)...');
+  const waitSeconds = Math.max(1, Math.ceil(waitMs / 1000));
+  return new Promise((resolve, reject) => {
+    let child;
     try {
-      createLock(file);
-      let released = false;
-      return () => {
-        if (released) return; released = true;
-        try { const cur = JSON.parse(fs.readFileSync(file, 'utf8')); if (cur.pid === process.pid) fs.unlinkSync(file); } catch { /* already gone */ }
-      };
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      if (!lockIsStale(file)) return null;
-      // dead holder: remove it, then loop to the same link-based create; if that link fails, someone else took it (stale check -> wait)
-      // (re-checked right before the unlink so a lock another contender just took over is not removed)
-      try { if (lockIsStale(file)) fs.unlinkSync(file); else return null; } catch { /* someone else took it over */ }
-    }
-  }
-  return null;
+      child = spawn('flock', ['-F', '-E', String(GIVE_UP_EXIT), '-w', String(waitSeconds), lockPath, process.execPath, __filename, ...argv, GPU_LOCKED], { stdio: 'inherit' });
+    } catch (e) { reject(e); return; }
+    const fwd = (sig) => () => { try { child.kill(sig); } catch { /* gone */ } };
+    const h1 = fwd('SIGTERM'); const h2 = fwd('SIGINT');
+    process.on('SIGTERM', h1); process.on('SIGINT', h2);
+    const done = (fn) => { process.removeListener('SIGTERM', h1); process.removeListener('SIGINT', h2); fn(); };
+    child.on('error', (e) => done(() => {
+      if (e && e.code === 'ENOENT') { log('flock is not installed: two local-model trials could overlap.'); resolve(null); } else reject(e);
+    }));
+    child.on('close', (code, signal) => done(() => {
+      if (code === GIVE_UP_EXIT) { log('Gave up waiting for the graphics card after ' + Math.round(waitMs / 60000) + ' minutes.'); resolve(1); return; }
+      resolve(code === null ? (signal === 'SIGINT' ? 130 : 143) : code);
+    }));
+  });
 }
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function acquireLock(file, { pollMs, waitMs, log }) {
-  const t0 = Date.now();
-  let told = false;
-  for (;;) {
-    const rel = tryLock(file);
-    if (rel) return rel;
-    if (!told) { log('Another trial of a local model is running; this one waits.'); told = true; }
-    if (Date.now() - t0 + pollMs > waitMs) throw new Error('Gave up waiting for the other trial of a local model to finish.');
-    await sleep(pollMs);
-  }
-}
 
 // ---- stub (tests) -----------------------------------------------------------------------------------
 // Scripted stand-in: a model id containing 'err' fails every step; any other answers with short plain text.
@@ -102,16 +81,24 @@ function stubStep(modelId) {
   };
 }
 
-async function main(argv, log = (s) => console.log(s)) {
+// deps (tests): { spawn, spawnSync } stand-ins for child_process.
+async function main(argv, log = (s) => console.log(s), deps = {}) {
   const args = parseArgs(argv);
   const home = HOME();
+  const stub = process.env.MODEL_TRIAL_STUB === '1';
+  if (!stub) for (const m of args.models) providers.stepFor(m, { gateway: { chatCompletionStream() {}, parseSSEStream() {} }, claude() {}, codex() {} }); // refuse unusable ids before any work
+  if (!args.gpuLocked && args.models.some((id) => providers.isLocalModel(id))) {
+    const code = await runLocked(argv, {
+      home, log, spawn: deps.spawn || childProcess.spawn, spawnSync: deps.spawnSync || childProcess.spawnSync,
+      waitMs: num(process.env.MODEL_TRIAL_WAIT_MS, 2 * 3600 * 1000),
+    });
+    if (code !== null) return code;   // null: no flock here, run without the lock
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outFile = args.out || path.join(home, 'trials', stamp + '.json');
   const scratchRoot = path.join(home, 'scratch');
   const visionSet = new Set(args.vision);
   const models = args.models.map((id, i) => ({ id, label: args.labels[i] || id, vision: visionSet.has(id) }));
-  const stub = process.env.MODEL_TRIAL_STUB === '1';
-  if (!stub) for (const m of models) providers.stepFor(m.id, { gateway: { chatCompletionStream() {}, parseSSEStream() {} }, claude() {}, codex() {} }); // refuse unusable ids before any work
   // Never overwrite a finished result: reserve the name now (exclusive create).
   fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
   try { fs.closeSync(fs.openSync(outFile, 'wx')); } catch (e) {
@@ -119,22 +106,10 @@ async function main(argv, log = (s) => console.log(s)) {
     throw e;
   }
   let finished = false;
-
-  let release = null;
-  const onSignal = (code) => () => { if (release) release(); process.exit(code); };
-  const h1 = onSignal(143); const h2 = onSignal(130);
-  process.on('SIGTERM', h1); process.on('SIGINT', h2);
   try {
-    if (models.some((m) => providers.isLocalModel(m.id))) {
-      release = await acquireLock(path.join(home, 'gpu.lock'), {
-        pollMs: num(process.env.MODEL_TRIAL_POLL_MS, 30000), waitMs: num(process.env.MODEL_TRIAL_WAIT_MS, 2 * 3600 * 1000),
-        log,
-      });
-    }
-    const clock = () => Date.now();
     const base = stub ? stubStep : (id) => providers.stepFor(id);
     const results = await runTrial({
-      models, step: base, outFile, scratchRoot, only: args.only || undefined, now: clock,
+      models, step: base, outFile, scratchRoot, only: args.only || undefined, now: () => Date.now(),
       onTask({ model, task, status, ms, detail }) {
         log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)' + (status === 'pass' || !detail ? '' : ' - ' + String(detail).slice(0, 120)));
       },
@@ -147,12 +122,10 @@ async function main(argv, log = (s) => console.log(s)) {
     return 0;
   } finally {
     if (!finished) { try { if (fs.statSync(outFile).size === 0) fs.unlinkSync(outFile); } catch { /* nothing to clean */ } }
-    if (release) release();
-    process.removeListener('SIGTERM', h1); process.removeListener('SIGINT', h2);
   }
 }
 
-module.exports = { main, parseArgs, tryLock, acquireLock, lockIsStale, stubStep };
+module.exports = { main, parseArgs, runLocked, stubStep };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error('Trial failed: ' + ((e && e.message) || e)); process.exit(1); });

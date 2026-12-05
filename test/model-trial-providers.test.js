@@ -139,45 +139,121 @@ test('run.js: a missing --models or an unusable id is a run error (exit 1)', asy
   assert.equal(r.code, 1); assert.match(r.err, /can't be tried here/);
 });
 
-test('run.js lock: a live lock makes a local trial wait, then it runs once the lock is gone, and releases', async (t) => {
-  const home = tmp(t);
-  const lock = path.join(home, 'gpu.lock');
-  // a live holder: this very test process
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, start: Date.now() }));
-  const env = { HOME: home, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_POLL_MS: '50', MODEL_TRIAL_WAIT_MS: '10000' };
-  const p = runJs(['--models', 'local/m', '--only', 'json-schema'], env, t);
-  await new Promise((r) => setTimeout(r, 400));
-  fs.unlinkSync(lock);
-  const r = await p;
-  assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /Another trial of a local model is running; this one waits\./);
-  assert.match(r.out, /RESULTS: /);
-  assert.ok(!fs.existsSync(lock), 'lock released');
+// ---- the GPU lock: kernel-held flock(1); main() takes stand-in spawn / spawnSync, so no real flock runs in these ----
+const RUNMOD = require('../modules/model-trial/run.js');
+const { EventEmitter } = require('node:events');
+function stubFlock({ probe = { status: 0 }, close = [0, null], spawnThrows = null, asyncError = null } = {}) {
+  const calls = { spawnSync: [], spawn: [], kills: [] };
+  return {
+    calls,
+    spawnSync(cmd, args) { calls.spawnSync.push([cmd, args]); return probe; },
+    spawn(cmd, args, opts) {
+      calls.spawn.push([cmd, args, opts]);
+      if (spawnThrows) throw spawnThrows;
+      const c = new EventEmitter();
+      c.kill = (sig) => { calls.kills.push(sig); };
+      if (close || asyncError) setImmediate(() => { if (asyncError) c.emit('error', asyncError); else c.emit('close', ...close); });
+      return c;
+    },
+  };
+}
+const enoent = () => Object.assign(new Error('spawn flock ENOENT'), { code: 'ENOENT' });
+async function viaMain(t, argv, stub, env = {}) {
+  const home = tmp(t); const lines = [];
+  const old = { HOME: process.env.HOME, W: process.env.MODEL_TRIAL_WAIT_MS, S: process.env.MODEL_TRIAL_STUB };
+  process.env.HOME = home; process.env.MODEL_TRIAL_STUB = '1';
+  if (env.wait) process.env.MODEL_TRIAL_WAIT_MS = env.wait; else delete process.env.MODEL_TRIAL_WAIT_MS;
+  try {
+    const code = await RUNMOD.main(argv, (s) => lines.push(s), { spawn: stub.spawn, spawnSync: stub.spawnSync });
+    return { code, lines, home };
+  } finally {
+    process.env.HOME = old.HOME; if (old.W === undefined) delete process.env.MODEL_TRIAL_WAIT_MS; else process.env.MODEL_TRIAL_WAIT_MS = old.W;
+    if (old.S === undefined) delete process.env.MODEL_TRIAL_STUB; else process.env.MODEL_TRIAL_STUB = old.S;
+  }
+}
+
+test('run.js lock: a local-model run re-execs itself under flock -w with --gpu-locked and returns the child\'s exit code', async (t) => {
+  for (const code of [0, 3]) {
+    const s = stubFlock({ close: [code, null] });
+    const argv = ['--models', 'claude-sdk/x,local/m', '--only', 'json-schema'];
+    const r = await viaMain(t, argv, s);
+    assert.equal(r.code, code);
+    assert.equal(s.calls.spawn.length, 1);
+    const [cmd, args, opts] = s.calls.spawn[0];
+    const lock = path.join(r.home, 'gpu.lock');
+    assert.equal(cmd, 'flock'); assert.deepEqual(opts, { stdio: 'inherit' });
+    const w = args.indexOf('-w');
+    assert.ok(w >= 0 && args[w + 1] === String(2 * 3600), 'default wait is 2 h');
+    assert.deepEqual(args.slice(args.indexOf(lock)), [lock, process.execPath, RUN, ...argv, '--gpu-locked']);
+    assert.ok(!r.lines.some((l) => /Waiting for the graphics card/.test(l)), 'free lock: no waiting line');
+  }
 });
 
-test('run.js lock: gives up after the wait limit (exit 1) and leaves the other lock alone', async (t) => {
-  const home = tmp(t);
-  const lock = path.join(home, 'gpu.lock');
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, start: Date.now() }));
-  const r = await runJs(['--models', 'ollama/m', '--only', 'json-schema'], { HOME: home, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_POLL_MS: '30', MODEL_TRIAL_WAIT_MS: '150' }, t);
+test('run.js lock: the waiting line is printed only when flock -n says the lock is held (exit 1)', async (t) => {
+  const s = stubFlock({ probe: { status: 1 } });
+  const r = await viaMain(t, ['--models', 'ollama/m'], s);
+  assert.deepEqual(s.calls.spawnSync[0], ['flock', ['-n', path.join(r.home, 'gpu.lock'), 'true']]);
+  assert.deepEqual(r.lines, ['Waiting for the graphics card (one local-model trial at a time)...']);
+});
+
+test('run.js lock: flock timing out (exit 75, the -E code) prints the give-up sentence and exits 1; a trial\'s own exit 1 passes through silently', async (t) => {
+  const s = stubFlock({ close: [75, null] });
+  const r = await viaMain(t, ['--models', 'lmstudio/m'], s, { wait: '120000' });
   assert.equal(r.code, 1);
-  assert.match(r.err, /Gave up waiting/);
-  assert.ok(fs.existsSync(lock));
+  assert.deepEqual(r.lines, ['Gave up waiting for the graphics card after 2 minutes.']);
+  assert.ok(s.calls.spawn[0][1].includes('-E') && s.calls.spawn[0][1][s.calls.spawn[0][1].indexOf('-E') + 1] === '75');
+  assert.equal(s.calls.spawn[0][1][s.calls.spawn[0][1].indexOf('-w') + 1], '120');
+  const own = await viaMain(t, ['--models', 'lmstudio/m'], stubFlock({ close: [1, null] }));
+  assert.equal(own.code, 1); assert.deepEqual(own.lines, []);
 });
 
-test('run.js lock: only a dead pid is taken over; a live pid keeps the lock however old', async (t) => {
-  const home = tmp(t);
-  const lock = path.join(home, 'gpu.lock');
-  const env = { HOME: home, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_POLL_MS: '50', MODEL_TRIAL_WAIT_MS: '2000' };
-  // dead pid
-  fs.writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, start: Date.now() }));
-  let r = await runJs(['--models', 'lmstudio/m', '--only', 'json-schema'], env, t);
-  assert.equal(r.code, 0, r.err); assert.ok(!/waits/.test(r.out)); assert.ok(!fs.existsSync(lock));
-  // live pid, 4 hours old: NOT taken over
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, start: Date.now() - 4 * 3600 * 1000 }));
-  r = await runJs(['--models', 'ninfer/m', '--only', 'json-schema'], { ...env, MODEL_TRIAL_WAIT_MS: '150', MODEL_TRIAL_POLL_MS: '30' }, t);
-  assert.equal(r.code, 1); assert.match(r.err, /Gave up waiting/); assert.match(r.out, /waits/);
-  assert.ok(fs.existsSync(lock));
+test('run.js lock: flock missing (probe or spawn ENOENT) -> runs without the lock, with the warning', async (t) => {
+  for (const s of [stubFlock({ probe: { status: null, error: enoent() } }), stubFlock({ asyncError: enoent() })]) {
+    const r = await viaMain(t, ['--models', 'local/m', '--only', 'json-schema'], s);
+    assert.equal(r.code, 0);
+    assert.ok(r.lines.includes('flock is not installed: two local-model trials could overlap.'), r.lines.join('\n'));
+    assert.ok(r.lines.some((l) => /^RESULTS: /.test(l)), 'the trial itself ran');
+  }
+});
+
+test('run.js lock: --gpu-locked runs the trial directly (no flock again); hosted-only runs take no lock', async (t) => {
+  const s = stubFlock();
+  const r1 = await viaMain(t, ['--models', 'local/m', '--only', 'json-schema', '--gpu-locked'], s);
+  assert.equal(r1.code, 0); assert.ok(r1.lines.some((l) => /^RESULTS: /.test(l)));
+  const r2 = await viaMain(t, ['--models', 'openai/a', '--only', 'json-schema'], s);
+  assert.equal(r2.code, 0);
+  assert.deepEqual([s.calls.spawn.length, s.calls.spawnSync.length], [0, 0]);
+});
+
+test('run.js lock: SIGTERM / SIGINT sent to the parent are forwarded to the flock child', async (t) => {
+  const s = stubFlock({ close: null });   // the child never ends on its own
+  const origSpawn = s.spawn;
+  s.spawn = (...a) => { const c = origSpawn(...a); setImmediate(() => { process.emit('SIGTERM'); process.emit('SIGINT'); c.emit('close', null, 'SIGTERM'); }); return c; };
+  const before = [process.listenerCount('SIGTERM'), process.listenerCount('SIGINT')];
+  const r = await viaMain(t, ['--models', 'local/m'], s);
+  assert.deepEqual(s.calls.kills, ['SIGTERM', 'SIGINT']);
+  assert.equal(r.code, 143);
+  assert.deepEqual([process.listenerCount('SIGTERM'), process.listenerCount('SIGINT')], before, 'handlers removed afterwards');
+});
+
+const hasFlock = require('node:child_process').spawnSync('flock', ['--version']).error === undefined;
+test('real flock: a held lock is reported held by flock -n, and a -w 0 attempt fails fast', { skip: !hasFlock && 'flock is not installed' }, async (t) => {
+  const { spawnSync } = require('node:child_process');
+  const lock = path.join(tmp(t), 'gpu.lock');
+  const holder = spawn('flock', ['-F', lock, 'sleep', '3'], { stdio: 'ignore' });   // -F: killing the holder kills the sleep too
+  t.after(() => { try { holder.kill(); } catch { /* gone */ } });
+  let held = false;
+  for (let i = 0; i < 50 && !held; i++) { held = spawnSync('flock', ['-n', lock, 'true']).status === 1; if (!held) await new Promise((r) => setTimeout(r, 50)); }
+  assert.ok(held, 'flock -n exits 1 while the lock is held');
+  const t0 = Date.now();
+  for (let i = 0; i < 2; i++) {
+    const r = spawnSync('flock', ['-F', '-E', '75', '-w', '0', lock, process.execPath, '-e', 'process.exit(0)']);
+    assert.equal(r.status, 75, 'could not get the lock: not run');
+  }
+  assert.ok(Date.now() - t0 < 2000, 'failed fast');
+  holder.kill();
+  await new Promise((r) => holder.on('close', r));
+  assert.equal(spawnSync('flock', ['-n', lock, 'true']).status, 0, 'free once the holder is gone (the kernel released it)');
 });
 
 test('run.js refuses to overwrite an existing --out file', async (t) => {
@@ -191,59 +267,5 @@ test('run.js refuses to overwrite an existing --out file', async (t) => {
   assert.strictEqual(fs.readFileSync(out, 'utf8'), '{"keep":1}');
 });
 
-test('run.js: hosted-only models take no lock', async (t) => {
-  const home = tmp(t);
-  fs.writeFileSync(path.join(home, 'gpu.lock'), JSON.stringify({ pid: process.pid, start: Date.now() }));
-  const r = await runJs(['--models', 'openai/a', '--only', 'json-schema'], { HOME: home, MODEL_TRIAL_STUB: '1' }, t);
-  assert.equal(r.code, 0, r.err); assert.ok(!/waits/.test(r.out));
-  assert.ok(fs.existsSync(path.join(home, 'gpu.lock')));
-});
 
-// ---- lock: atomic create with content, junk handling, takeover ----
-const RUNMOD = require('../modules/model-trial/run.js');
-test('lock: two contenders: the first holds with full JSON content (even paused right after link), the second waits', (t) => {
-  const home = tmp(t);
-  const lock = path.join(home, 'gpu.lock');
-  const realLink = fs.linkSync;
-  let seenAfterLink = null;
-  let second = 'unset';
-  fs.linkSync = (a, b) => {
-    realLink(a, b);                       // paused right after the link: the temp name still exists
-    seenAfterLink = fs.readFileSync(lock, 'utf8');
-    second = RUNMOD.tryLock(lock);        // the second contender looks now
-  };
-  let first;
-  try { first = RUNMOD.tryLock(lock); } finally { fs.linkSync = realLink; }
-  assert.strictEqual(typeof first, 'function');
-  const info = JSON.parse(seenAfterLink);
-  assert.strictEqual(info.pid, process.pid); assert.ok(Number.isFinite(info.start));
-  assert.strictEqual(second, null, 'the second sees the full JSON of a live pid and waits');
-  assert.deepStrictEqual(fs.readdirSync(home), ['gpu.lock'], 'no temp file left behind');
-  first();
-  assert.ok(!fs.existsSync(lock));
-});
-test('lock: an empty or unparseable lock file younger than a minute is HELD; an old one is stale', (t) => {
-  const home = tmp(t);
-  const lock = path.join(home, 'gpu.lock');
-  fs.writeFileSync(lock, '');
-  assert.strictEqual(RUNMOD.lockIsStale(lock), false);
-  assert.strictEqual(RUNMOD.tryLock(lock), null);
-  fs.writeFileSync(lock, '{"pid":');
-  assert.strictEqual(RUNMOD.tryLock(lock), null);
-  const old = new Date(Date.now() - 120000);
-  fs.utimesSync(lock, old, old);
-  assert.strictEqual(RUNMOD.lockIsStale(lock), true);
-  const rel = RUNMOD.tryLock(lock);
-  assert.strictEqual(typeof rel, 'function'); rel();
-});
-test('lock: a dead-pid lock is taken over; a live pid is not', (t) => {
-  const home = tmp(t);
-  const lock = path.join(home, 'gpu.lock');
-  fs.writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, start: 1 }));
-  const rel = RUNMOD.tryLock(lock);
-  assert.strictEqual(typeof rel, 'function');
-  assert.strictEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).pid, process.pid);
-  assert.deepStrictEqual(fs.readdirSync(home), ['gpu.lock']);
-  assert.strictEqual(RUNMOD.tryLock(lock), null);
-  rel();
-});
+

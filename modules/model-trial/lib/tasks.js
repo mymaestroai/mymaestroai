@@ -186,18 +186,34 @@ function sandboxArgv(graderDir, name) {
     '--pids-limit', '64', '--memory', '256m', '--cpus', '1', '--tmpfs', '/tmp:rw,size=16m', '-v', graderDir + ':/w:ro', '-w', '/w',
     sandboxImage(), 'node', '/w/grader.js'];
 }
-// docker rm -f <name>, then docker inspect <name>: removed only when inspect fails. One retry of rm. -> true when gone.
+// docker rm -f <name>, then docker inspect <name>: removal is confirmed ONLY when inspect exits non-zero AND says the container does
+// not exist. Any other failure (daemon unreachable, spawn error, timeout) is not a confirmation. One retry of rm + inspect.
 function removeContainer(docker, name) {
   const gone = () => {
     let r = null;
     try { r = docker.run(['inspect', name], { timeout: 15000 }); } catch { return false; }
-    return !!r && !r.error && typeof r.status === 'number' && r.status !== 0;
+    return !!r && !r.error && typeof r.status === 'number' && r.status !== 0 && /No such (container|object)/i.test(String(r.stderr || ''));
   };
   for (let i = 0; i < 2; i++) {
     try { docker.run(['rm', '-f', name], { timeout: 20000 }); } catch { /* inspect decides */ }
     if (gone()) return true;
   }
   return false;
+}
+// Names of grader containers that could not be confirmed removed: <scratchRoot>/../leftover-graders.txt, one per line.
+const leftoverFile = (root) => path.join(path.dirname(root), 'leftover-graders.txt');
+function readLeftovers(file) {
+  try { return fs.readFileSync(file, 'utf8').split('\n').map((s) => s.trim()).filter((s) => /^mm-trial-grade-[0-9a-f]+$/.test(s)); } catch { return []; }
+}
+function addLeftover(file, name) {
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, name + '\n'); } catch { /* best effort */ }
+}
+// A later run: try to remove every listed container first; keep only those still not confirmed removed.
+function sweepLeftovers(docker, file) {
+  const names = readLeftovers(file);
+  if (!names.length) return;
+  const keep = names.filter((n) => !removeContainer(docker, n));
+  try { fs.writeFileSync(file, keep.map((n) => n + '\n').join('')); } catch { /* best effort */ }
 }
 // The real docker runner; checked once per process (the image check is cached).
 let imageChecked = null;
@@ -246,6 +262,8 @@ const codeFromSpec = {
     const docker = ctx.docker || defaultDocker;
     if (!docker.available()) return { skipped: true, detail: SANDBOX_NEEDED, metrics: { steps } };
     const root = path.resolve(ctx.scratchRoot || path.dirname(path.dirname(path.resolve(scratch))));
+    const leftovers = leftoverFile(root);
+    sweepLeftovers(docker, leftovers);
     const graderDir = freshGraderDir(root, 'code-from-spec');
     fs.writeFileSync(path.join(graderDir, 'impl.js'), fs.readFileSync(implPath));
     fs.writeFileSync(path.join(graderDir, 'grader.js'), GRADER_JS);
@@ -255,7 +273,11 @@ const codeFromSpec = {
     try {
       r = docker.run(sandboxArgv(graderDir, name), { timeout: SANDBOX_TIMEOUT_MS, input: nonce + '\n' });
     } catch (e) { runError = e; } finally { cleaned = removeContainer(docker, name); }
-    const metricsExtra = cleaned ? {} : { cleanup: 'grader container could not be removed: ' + name };
+    if (!cleaned) {
+      addLeftover(leftovers, name);
+      return { error: true, pass: false, detail: 'grade incomplete: the grader container ' + name + ' could not be confirmed removed', metrics: { steps, cleanup: 'grader container could not be removed: ' + name } };
+    }
+    const metricsExtra = {};
     const timedOut = !!(r && r.error && r.error.code === 'ETIMEDOUT');
     if (runError) return { pass: false, detail: 'the grader could not run: ' + String(runError.message || runError).slice(0, 120), metrics: { steps, exitCode: null, timedOut: false, testsPassed: null, ...metricsExtra } };
     const lines = String((r && r.stdout) || '').replace(/\n+$/, '').split('\n');
