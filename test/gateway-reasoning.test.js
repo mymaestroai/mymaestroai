@@ -16,6 +16,7 @@ const ISO = makeIsolatedInstall('gateway-reasoning-iso-');
 fs.writeFileSync(path.join(ISO.data, 'openrouter-models.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), models: [
   { id: 'acme/think-1', name: 'Think', tools: true, reasoning: true },
   { id: 'acme/plain-1', name: 'Plain', tools: true, reasoning: false },
+  { id: 'x-ai/grok-4.7', name: 'Grok 4.7', tools: true, reasoning: true },
 ] }));
 
 const log = console.log, warn = console.warn, error = console.error;
@@ -477,6 +478,39 @@ test('google: the refusal retry is exactly the request sent before the thoughts 
   const bn = { model: 'gemini-4-carbon', messages: [] };
   gr.google(bn, 'google', 'gemini-4-carbon');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(gr.without(bn, 'google'))), { model: 'gemini-4-carbon', messages: [] });
+});
+
+// ── openrouter/: a recorded chat-completions stream with reasoning + reasoning_details (fetch stubbed) ──
+// test/fixtures/openrouter-grok-reasoning.sse: three chunks carry delta.reasoning text (x-ai/grok-4.7) each alongside a
+// reasoning_details:[{type:'reasoning.text', text:<same>}] that must NOT be counted a second time; then the answer; then
+// finish_reason stop with a usage chunk; then data: [DONE].
+const OPENROUTER_SSE = fs.readFileSync(path.join(__dirname, 'fixtures', 'openrouter-grok-reasoning.sse'), 'utf8');
+
+async function runStubbedOpenRouter(model, options, sse = OPENROUTER_SSE) {
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  try {
+    settings.updateSettings({ providers: { openrouter: { url: 'http://127.0.0.1:9/api/v1', apiKey: 'fake-key-not-real' } } });
+    const res = await gw.chatCompletionStream([{ role: 'user', content: 'hello' }], { model, noRetries: true, max_tokens: 20000, ...options });
+    const chunks = [];
+    for await (const c of gw.parseSSEStream(res, {})) chunks.push(c);
+    const delta = (k) => chunks.map(c => c.choices && c.choices[0] && c.choices[0].delta && c.choices[0].delta[k]).filter(v => typeof v === 'string').join('');
+    return { sent, chunks, text: delta('content'), reasoning: delta('reasoning') + delta('reasoning_content') };
+  } finally { globalThis.fetch = realFetch; }
+}
+
+test('openrouter stand-in stream: grok-4.7 reasoning deltas reach the reasoning text, the answer stays clean', async () => {
+  const r = await runStubbedOpenRouter('openrouter/x-ai/grok-4.7', { reasoningPanel: true });
+  assert.strictEqual(r.sent.length, 1);
+  assert.deepStrictEqual(r.sent[0].reasoning, { enabled: true }, 'reasoning.enabled true, no effort');
+  assert.strictEqual(r.sent[0].reasoning.effort, undefined);
+  assert.strictEqual(r.reasoning, 'Step one: list the remainders. Step two: combine them. Step three: check.', 'the deltas, not doubled by reasoning_details');
+  assert.strictEqual(r.text, 'The answer is 52.');
 });
 
 test('google: an endpoint that refuses the switch is asked again with the original reasoning_effort and the model is remembered', async () => {

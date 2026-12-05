@@ -1,0 +1,14 @@
+data: {"id":"gen-1","object":"chat.completion.chunk","created":1764000000,"model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"Step one: list the remainders."},"finish_reason":null,"reasoning_details":[{"type":"reasoning.text","text":"Step one: list the remainders.","format":"unknown","index":0}]}]}
+
+data: {"id":"gen-1","object":"chat.completion.chunk","created":1764000001,"model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":" Step two: combine them."},"finish_reason":null,"reasoning_details":[{"type":"reasoning.text","text":" Step two: combine them.","format":"unknown","index":0}]}]}
+
+data: {"id":"gen-1","object":"chat.completion.chunk","created":1764000002,"model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":" Step three: check."},"finish_reason":null,"reasoning_details":[{"type":"reasoning.text","text":" Step three: check.","format":"unknown","index":0}]}]}
+
+data: {"id":"gen-1","object":"chat.completion.chunk","created":1764000003,"model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"role":"assistant","content":"The answer is "},"finish_reason":null}]}
+
+data: {"id":"gen-1","object":"chat.completion.chunk","created":1764000004,"model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"role":"assistant","content":"52."},"finish_reason":null}]}
+
+data: {"id":"gen-1","object":"chat.completion.chunk","created":1764000005,"model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":30,"total_tokens":50,"cost":0.0001}}
+
+data: [DONE]
+
