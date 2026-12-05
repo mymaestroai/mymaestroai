@@ -630,9 +630,12 @@ test('wipe: a file added into a confirmed folder after the move-time check is no
   assert.strictEqual(r.failed[0].why, 'changed since you confirmed it');
   const h = r.failed[0].holding;
   assert.ok(h && path.dirname(hooked) === h);
-  assert.strictEqual(fs.readFileSync(path.join(h, 'x', 'sub', 'late'), 'utf8'), 'new');
+  const rec = JSON.parse(fs.readFileSync(path.join(h, 'recovery.json'), 'utf8'));
+  const subEntry = rec.entries.find((e) => e.was === 'sub');
+  assert.ok(subEntry, 'the folder is kept in staged and listed');
+  assert.strictEqual(fs.readFileSync(path.join(h, subEntry.staged, 'late'), 'utf8'), 'new');
   assert.strictEqual(fs.readFileSync(path.join(h, 'x', 'late2'), 'utf8'), 'new');
-  assert.ok(!fs.existsSync(path.join(h, 'x', 'a')) && !fs.existsSync(path.join(h, 'x', 'sub', 'b')), 'confirmed entries were deleted');
+  assert.ok(!fs.existsSync(path.join(h, 'x', 'a')) && !fs.existsSync(path.join(h, subEntry.staged, 'b')), 'confirmed entries were deleted');
   assert.ok(!fs.existsSync(dir), 'never renamed back');
 });
 
@@ -792,6 +795,53 @@ test('leaf staging: a confirmed file replaced by an atomic rename between the ch
   assert.strictEqual(staged.length, 1);
   assert.strictEqual(fs.readFileSync(path.join(h, 'staged', staged[0]), 'utf8'), 'impostor');
   assert.ok(!fs.existsSync(dir));
+});
+
+test('dir staging: a confirmed empty folder swapped for a new empty one right before it is staged is not removed', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-dirsw0'));
+  fs.mkdirSync(path.join(dir, 'empty'));
+  f.age(dir, 5);
+  let moved = null;
+  const ds = f.ds({ beforeWipe: (m) => { moved = m; }, beforeDir: (rel) => {
+    if (rel !== 'empty') return;
+    fs.renameSync(path.join(moved, 'empty'), path.join(path.dirname(moved), 'away'));
+    fs.mkdirSync(path.join(moved, 'empty'));
+  } });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.deepStrictEqual(r.removed, []);
+  const h = r.failed[0].holding;
+  assert.ok(h, 'failure names the holding folder');
+  assert.ok(fs.statSync(path.join(h, 'away')).isDirectory(), 'the renamed-away folder is untouched');
+  const staged = fs.readdirSync(path.join(h, 'staged'));
+  assert.strictEqual(staged.length, 1);
+  assert.ok(fs.statSync(path.join(h, 'staged', staged[0])).isDirectory(), 'the new folder survives');
+  const rec = JSON.parse(fs.readFileSync(path.join(h, 'recovery.json'), 'utf8'));
+  assert.deepStrictEqual(rec.entries.filter((e) => e.was === 'empty'), [{ staged: 'staged/' + staged[0], was: 'empty' }]);
+});
+
+test('recovery.json: two changed files kept in staged are mapped back to their original relative paths', () => {
+  const f = fixture();
+  const dir = oldDir(f, path.join(f.tmpDir, 'hub-read-recov0'));
+  f.make(path.join(dir, 'b'), 10, 5); f.age(dir, 5);
+  let moved = null;
+  const ds = f.ds({ beforeWipe: (m) => { moved = m; }, beforeLeaf: (rel) => {
+    if (rel === 'a' || rel === 'b') fs.writeFileSync(path.join(moved, rel), 'changed content that is longer');
+  } });
+  const it = by(ds.scan(), 'temp')[0];
+  const r = ds.remove([it.id], 'owner');
+  assert.deepStrictEqual(r.removed, []);
+  const h = r.failed[0].holding;
+  const file = path.join(h, 'recovery.json');
+  assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.strictEqual(rec.item, it.path);
+  assert.match(rec.note, /move these back by hand/);
+  const a = rec.entries.find((e) => e.was === 'a'), b = rec.entries.find((e) => e.was === 'b');
+  assert.ok(a && b);
+  assert.strictEqual(fs.readFileSync(path.join(h, a.staged), 'utf8'), 'changed content that is longer');
+  assert.strictEqual(fs.readFileSync(path.join(h, b.staged), 'utf8'), 'changed content that is longer');
 });
 
 test('holding folders are never offered and are listed as recovery entries in notSafe', () => {
