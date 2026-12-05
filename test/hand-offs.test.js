@@ -459,7 +459,7 @@ test('restart sweep: running -> interrupted with a pending report; queued and wa
   env.h.get(a.id).state = 'running';
   env.h._save();
 
-  const env2 = setup({ dataDir: env.dataDir });
+  const env2 = setup({ dataDir: env.dataDir, autoResume: () => false });   // the old restart rule: interrupted
   env2.h.start();
   env2.h.stop();
   const ra = env2.h.get(a.id);
@@ -1149,7 +1149,7 @@ test('review r1: a restart during the job-notice turn: the interrupted notice st
   await flush();
   env.h.turnStarted(v.id);                   // the job-notice turn is running when the hub restarts
   assert.strictEqual(env.h.get(v.id).state, 'running');
-  const h2 = new HandOffs(env.opts);
+  const h2 = new HandOffs({ ...env.opts, autoResume: () => false });
   h2.start(); h2.stop();
   const r = h2.get(v.id);
   assert.strictEqual(r.state, 'interrupted');
@@ -1160,7 +1160,7 @@ test('review r1: a restart during the job-notice turn: the interrupted notice st
   const env2 = setup();
   const v2 = await mk(env2);
   await env2.h.tick();
-  const h3 = new HandOffs(env2.opts);
+  const h3 = new HandOffs({ ...env2.opts, autoResume: () => false });
   h3.start(); h3.stop();
   assert.ok(!reportMessage(h3.get(v2.id)).includes('What it had replied'));
 });

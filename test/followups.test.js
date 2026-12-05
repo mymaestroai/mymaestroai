@@ -344,7 +344,7 @@ test('hand-off records: reportToOwner and ownerPersonKey are kept on the saved r
   assert.equal('ownerPersonKey' in env.h.get(plain.id), false);
   // restart: the running one comes back interrupted, and its report still carries the flag
   await env.h.tick();
-  const after = hoSetup({ dataDir: env.dataDir, files: env.files, filesFolderFor: env.opts.filesFolderFor });
+  const after = hoSetup({ dataDir: env.dataDir, files: env.files, filesFolderFor: env.opts.filesFolderFor, autoResume: () => false });
   assert.equal(after.h.get(v.id).reportToOwner, true, 'on the record after a restart');
   after.h.start();
   await after.h.tick();

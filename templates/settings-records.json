@@ -31743,6 +31743,41 @@
    "storedAs": "behaviour:batch-work",
    "anchors": [],
    "facts": "Behaviour change id batch-work templates/behaviour-changes.json (after parallel-work); on a new install it starts on, on an install with agents it starts pending lib/behaviour-changes.js:3, 101-114; read per turn lib/sdk-chat.js workPracticesTextFor (const batch = bc.isOn('batch-work')), text lib/work-practices.js batchText (primary agents; after the parallel section, before follow-through). Costs text from the manifest (about 243 words). No restart."
+ },
+ {
+   "id": "OPT-1113",
+   "kind": "setting",
+   "name": "Resume interrupted work by itself",
+   "labels": [
+    "autoResume"
+   ],
+   "what": "A job handed to another agent that is cut short by a restart of your Maestro or by the subscription plan's usage limit continues by itself, up to 3 times, on the same agent and model.",
+   "when": "Leave it on so long jobs carry on after a restart or after the plan resets.",
+   "risk": "A resumed job keeps working, so it draws on your subscription or API account again. With it off, an interrupted job stops and its caller is told.",
+   "def": "Default: on. We recommend leaving it on.",
+   "restart": false,
+   "danger": "everyday",
+   "who": "admin",
+   "lead": "apply",
+   "words": [
+    "resume",
+    "auto resume",
+    "interrupted",
+    "restart",
+    "plan limit",
+    "usage limit",
+    "hand-off",
+    "continue by itself"
+   ],
+   "scope": "install",
+   "home": "Settings > Upkeep > More > Expert values",
+   "storedAs": "settings.autoResume",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#st-p5c-autoResume"
+    }
+   ]
   }
  ]
 }

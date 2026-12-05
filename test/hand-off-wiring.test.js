@@ -74,7 +74,7 @@ test('hand-off authorization is checked when any of the registered tool handlers
 test('the target\'s turns: consult depth (a consultation\'s tool exclusions) with origin.handOff and never consulted_by; workers and consults stay open to it', () => {
   const factory = SDK.slice(SDK.indexOf('function getHandOffRunner() {'), SDK.indexOf("voiceCall.registerProducer('hand_off'"));
   assert.match(factory, /const ho = \{ kind: 'hand_off', from: origin\.from, handOff: origin\.handOffId, label: origin\.label, \.\.\.\(origin\.member \? \{ member: true \} : \{\}\) \};/);
-  assert.match(factory, /return startHubTurn\(agent, message, \{ origin: ho, body: \{ consultation_depth: 1 \} \}\);/);
+  assert.match(factory, /return startHubTurn\(agent, message, \{ origin: ho, body: \{ consultation_depth: 1 \}, expectModel \}\);/);
   assert.doesNotMatch(factory, /consulted_by/);
   assert.match(factory, /deliver: \(agent, message, meta\) => wakeAgent\(agent, message, null, \{\n\s+kind: 'hand_off_report', from: meta\.from, handOffReport: meta\.handOffId,/);
   assert.match(factory, /holds: \(agent, r\) => voiceCall\.holds\(agent, \{ id: `hand_off:\$\{r\.id\}:\$\{r\.state\}`, kind: 'hand_off',/);
@@ -146,7 +146,7 @@ test('the hub starts the runner at start-up (a hand-off whose turn died is repor
   const server = read('server.js');
   assert.match(server, /try \{ require\('\.\/lib\/sdk-chat'\)\.getHandOffRunner\(\)\.start\(\); \} catch \(e\) \{ console\.error\('\[hand-offs\] could not start:'/);
   assert.match(server, /const handOffs = await require\('\.\/lib\/sdk-chat'\)\.getHandOffRunner\(\)\.listShown\(name, \{ includeDone: false, withStatus: false \}\);/);   // review r2
-  assert.match(read('lib/hand-offs.js'), /r\.report = \{ kind: 'interrupted', state: 'pending', attempts: 0, deliveredAt: null \};\n\s+\/\/ its scheduled continuations[^\n]*\n\s+try \{ this\.cancelContinuations\(r\.id\); \}/);
+  assert.match(read('lib/hand-offs.js'), /r\.report = \{ kind: 'interrupted', state: 'pending', attempts: 0, deliveredAt: null \};\n(?:\s+if \(!r\.endNotified[^\n]*r\.report\.line =[^\n]*\n)?\s+\/\/ its scheduled continuations[^\n]*\n\s+try \{ this\.cancelContinuations\(r\.id\); \}/);
 });
 
 test('long waits: recorded only for a primary agent on its own turn past the setting, never a lead, a worker or a temporary one; both tools on both paths', () => {
