@@ -6,6 +6,7 @@ const { TASKS } = require('./tasks');
 const { runTask } = require('./harness');
 const { measureSpeed, gpuPeakMb } = require('./speed');
 const providers = require('./providers');
+const { SAMPLE_TOOLS, makeRecorder, MAX_SAMPLE_STEPS } = require('./samples');
 
 // A picture the model would not take: the adapter cannot send images, an HTTP 400/422 that names images, or a reply that says so.
 const IMAGE_ERR = /images can't be sent|(\b(400|422)\b[\s\S]*(image|vision|multimodal))|((image|vision|multimodal)[\s\S]*\b(400|422)\b)/i;
@@ -28,7 +29,8 @@ function freshDir(scratchRoot, ...parts) {
 // onTask: optional callback ({ model, task, status, ms, detail }) called right after each task finishes.
 // opts for tests: now() (ms), sampler (GPU sampler), gpuIntervalMs, tasks (override task list), skipSpeed,
 // loaderFor(modelId) -> { ensure(warm) } | null (default: providers.loadGuard, which asks the local proxy's /running).
-async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker, loaderFor = (id) => providers.loadGuard(id) }) {
+// samples: [text] real requests of the owner, replayed after the tasks (see lib/samples.js); never counted in passes or the verdict.
+async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker, samples = [], loaderFor = (id) => providers.loadGuard(id) }) {
   const onlySet = only ? new Set([].concat(only)) : null;
   const results = { id: 'trial-' + now(), startedAt: new Date(now()).toISOString(), finishedAt: null, models: [] };
   const clock = { now };
@@ -104,6 +106,26 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
         cur = null;
         rec.ms = Math.max(0, now() - t0 - (rec.loadMs || 0));   // work time: model load is shown on its own
         if (typeof onTask === 'function') onTask({ model: model.id, task: task.id, status: rec.status, ms: rec.ms, detail: rec.detail });
+      }
+      // Real-work samples: replayed after the fixed tasks, same loop and same step function, every tool call recorded and not run. Never graded.
+      if (samples.length) entry.samples = [];
+      for (let i = 0; i < samples.length; i++) {
+        const t0 = now();
+        const rec = { n: i + 1, request: String(samples[i]).slice(0, 300), answer: '', calls: [], ms: 0, status: 'error', detail: '' };
+        entry.samples.push(rec);
+        cur = rec;
+        const recorder = makeRecorder();
+        try {
+          const res = await runTask({ task: { prompt: String(samples[i]), toolDefs: SAMPLE_TOOLS, exec: recorder.exec, maxSteps: MAX_SAMPLE_STEPS, maxTokens: 8192 }, step: stepFn, scratchDir: scratchRoot, clock });
+          rec.answer = String(res.finalText || '').slice(0, 6000);
+          rec.calls = recorder.calls;
+          if (res.error) rec.detail = res.error;
+          else { rec.status = 'answered'; rec.detail = res.stoppedAtMax ? 'stopped after ' + MAX_SAMPLE_STEPS + ' steps' : !rec.answer.trim() ? 'no text answer' : ''; }
+        } catch (e) { rec.detail = (e && e.message) || String(e); rec.calls = recorder.calls; }
+        cur = null;
+        rec.ms = Math.max(0, now() - t0 - (rec.loadMs || 0));
+        delete rec.loadMs; delete rec.reloads;
+        if (typeof onTask === 'function') onTask({ model: model.id, task: 'sample-' + rec.n, status: rec.status, ms: rec.ms, detail: rec.detail });
       }
       if (!skipSpeed && (!onlySet || onlySet.has('speed'))) entry.speed = await measureSpeed(stepFn);
     };

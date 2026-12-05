@@ -59,12 +59,81 @@ test('plan refuses the bad cases in plain sentences', () => {
   assert.throws(() => t.plan({ agent: 'locy', candidate: 'local/b', also: ['claude-sdk/x'], samples: true }), /stay on this computer/);
 });
 
-test('plan refuses samples: true with the plain sentence', () => {
-  const { t } = fixture({ keepOnBox: ['locy'] });
-  const sentence = /Trials on samples of an agent's real work aren't available yet; this trial uses the fixed task set\./;
-  assert.throws(() => t.plan({ agent: 'locy', candidate: 'local/b', samples: true }), sentence);
-  assert.throws(() => t.plan({ agent: 'sam', candidate: 'local/new', samples: true }), sentence);
-  assert.doesNotThrow(() => t.plan({ agent: 'sam', candidate: 'local/new', samples: false }));
+// ---- real-work samples ----
+const line = (o) => JSON.stringify({ ts: '2026-12-01T10:00:00.000Z', ...o });
+function history(dir, name, lines) {
+  const d = path.join(dir, 'conv'); fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, name + '.jsonl'), lines.join('\n') + '\n');
+  return d;
+}
+function sampleFixture({ keepOnBox = [], agents, lines = [], name = 'sam' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-smp-'));
+  fs.mkdirSync(path.join(dir, 'trials'));
+  fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify(agents || [{ name: 'sam', model: 'claude-sdk/default' }, { name: 'locy', model: 'local/old-model' }, { name: 'helper-a', model: 'claude-sdk/default', policy: { roots: ['/x/medical'] } }]));
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ autoClassifier: { keepOnBox } }));
+  const conv = history(dir, name, lines);
+  const t = createTrial({ env: { HOME: dir, MODEL_TRIAL_AGENTS_FILE: path.join(dir, 'agents.json'), MODEL_TRIAL_SETTINGS_FILE: path.join(dir, 'settings.json'), MODEL_TRIAL_HISTORY_DIR: conv }, spawnSync: () => ({ status: 0 }) });
+  return { dir, t };
+}
+
+test('plan with samples picks only owner-typed requests, newest first, at most 5, writes a 0600 file and passes --samples', () => {
+  const lines = [
+    line({ role: 'user', content: 'oldest typed request one', by: 'person' }),
+    line({ role: 'user', content: 'typed request two', by: 'person' }),
+    line({ role: 'user', content: '[Job finished] Job "x" (id 1) finished' }),
+    line({ role: 'user', content: '[Hand-off from agent "helper-a"] do it', origin: { kind: 'hand_off' } }),
+    line({ role: 'user', content: 'a notice by the hub without a prefix', by: 'program' }),
+    line({ role: 'user', content: 'scheduled thing', origin: { kind: 'schedule' }, by: 'person' }),
+    line({ role: 'user', content: '[Consultation from agent "helper-a"]\n\nhelp', tiger_team: true, by: 'program' }),
+    line({ role: 'user', content: 'interjected', interjection: { id: '1' } }),
+    line({ role: 'user', content: 'an old unmarked typed request', }),
+    line({ role: 'user', content: '[Scheduled task] old unmarked hub line' }),
+    line({ role: 'user', content: 'short', by: 'person' }),
+    line({ role: 'assistant', content: 'an answer of the agent, long enough' }),
+    line({ role: 'user', content: 'typed request three', by: 'person' }),
+    line({ role: 'user', content: 'typed request four', by: 'person' }),
+    line({ role: 'user', content: 'typed request five', by: 'person' }),
+    line({ role: 'user', content: 'typed ' + 'x'.repeat(5000), by: 'person' }),
+  ];
+  const { dir, t } = sampleFixture({ lines });
+  const p = t.plan({ agent: 'sam', candidate: 'local/new', samples: true });
+  assert.strictEqual(p.samples, 5);
+  const got = JSON.parse(fs.readFileSync(p.samples_file, 'utf8'));
+  assert.strictEqual(got.length, 5);
+  assert.ok(got[0].startsWith('typed xxx') && got[0].length === 4000);
+  assert.deepStrictEqual(got.slice(1), ['typed request five', 'typed request four', 'typed request three', 'an old unmarked typed request']);
+  assert.strictEqual(fs.statSync(p.samples_file).mode & 0o777, 0o600);
+  assert.strictEqual(p.samples_file, path.join(dir, 'trials', p.trialId + '.samples.json'));
+  const i = p.argv.indexOf('--samples');
+  assert.ok(i > 0 && p.argv[i + 1] === p.samples_file);
+  assert.ok(p.command.includes("'--samples' '" + p.samples_file + "'"));
+  assert.ok(p.checks.includes('5 recent requests you typed to sam are replayed on both models; their tools are not run.'));
+  assert.deepStrictEqual(t.list().trials, []);   // the samples file is not a trial result
+});
+
+test('plan with samples and no typed requests continues with 0 and says so', () => {
+  const { t } = sampleFixture({ lines: [line({ role: 'user', content: '[Job finished] done', by: 'program' })] });
+  const p = t.plan({ agent: 'sam', candidate: 'local/new', samples: true });
+  assert.strictEqual(p.samples, 0);
+  assert.ok(!p.argv.includes('--samples'));
+  assert.ok(p.checks.some((c) => /No recent requests you typed to sam were found.*0 samples/.test(c)));
+});
+
+test('plan refuses samples for a keep-on-box agent with a cloud candidate, and for a medical-folder agent', () => {
+  const { t } = sampleFixture({ keepOnBox: ['sam'] });
+  assert.throws(() => t.plan({ agent: 'sam', candidate: 'claude-sdk/other', samples: true }), /Samples of sam's work stay on this computer: only local models can be tried with them\./);
+  assert.throws(() => t.plan({ agent: 'sam', candidate: 'local/a', also: ['claude-sdk/other'], samples: true }), /stay on this computer/);
+  assert.throws(() => t.plan({ agent: 'helper-a', candidate: 'local/a', samples: true }), /Samples of helper-a's work stay/);
+  assert.doesNotThrow(() => t.plan({ agent: 'sam', candidate: 'claude-sdk/other', samples: false }));
+});
+
+test('plan refuses samples for a local-model agent with a cloud candidate; local to local is allowed, also for keep-on-box', () => {
+  const { t } = sampleFixture({ keepOnBox: ['locy'] });
+  assert.throws(() => t.plan({ agent: 'locy', candidate: 'claude-sdk/default', samples: true }), /Samples of locy's work stay on this computer/);
+  const p = t.plan({ agent: 'locy', candidate: 'local/b', samples: true });
+  assert.strictEqual(p.ok, true);
+  const q = sampleFixture({ keepOnBox: ['locy'] }).t.plan({ agent: 'locy', candidate: 'ollama/c', samples: true });
+  assert.strictEqual(q.ok, true);
 });
 
 test('plan quotes every argument and refuses ids with shell characters', () => {

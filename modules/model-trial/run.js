@@ -1,5 +1,5 @@
 'use strict';
-// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] (no effect: every model is tried with the picture task) [--agent <name>] [--out <file>] [--only <taskIds>]
+// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] (no effect: every model is tried with the picture task) [--agent <name>] [--out <file>] [--only <taskIds>] [--samples <file>] (a JSON list of the owner's own requests, replayed after the tasks; tools are never run)
 // The first model is the baseline (the agent's current model), the rest are candidates. Sequential, one GPU at a time.
 // Env (tests): MODEL_TRIAL_STUB=1 (scripted stand-in models, no network), MODEL_TRIAL_WAIT_MS (how long to wait for the graphics card).
 // --gpu-locked is internal: the run is already inside the kernel-held GPU lock (see runLocked).
@@ -19,7 +19,7 @@ const GPU_LOCKED = '--gpu-locked';
 const GIVE_UP_EXIT = 75;
 
 function parseArgs(argv) {
-  const o = { models: [], labels: [], vision: [], agent: null, out: null, only: null, gpuLocked: false };
+  const o = { models: [], labels: [], vision: [], agent: null, out: null, only: null, samples: null, gpuLocked: false };
   const list = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -30,6 +30,7 @@ function parseArgs(argv) {
     else if (a === '--agent') o.agent = v();
     else if (a === '--out') o.out = v();
     else if (a === '--only') o.only = list(v());
+    else if (a === '--samples') o.samples = v();
     else if (a === GPU_LOCKED) o.gpuLocked = true;
     else throw new Error('unknown option ' + a);
   }
@@ -72,6 +73,12 @@ function runLocked(argv, { home, log, spawn, spawnSync, waitMs }) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The samples file written by the plan: a JSON list of texts. An unreadable file means no samples (the trial still runs).
+function readSamples(file) {
+  if (!file) return [];
+  try { const a = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.trim()).slice(0, 5).map((x) => x.slice(0, 4000)) : []; } catch { return []; }
+}
+
 // ---- stub (tests) -----------------------------------------------------------------------------------
 // Scripted stand-in: a model id containing 'err' fails every step; any other answers with short plain text.
 function stubStep(modelId) {
@@ -95,6 +102,7 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
     });
     return code;
   }
+  const samples = readSamples(args.samples);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outFile = args.out || path.join(home, 'trials', stamp + '.json');
   const scratchRoot = path.join(home, 'scratch');
@@ -110,7 +118,7 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
   try {
     const base = stub ? stubStep : (id) => providers.stepFor(id);
     const results = await runTrial({
-      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, now: () => Date.now(),
+      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, samples, now: () => Date.now(),
       onTask({ model, task, status, ms, detail }) {
         log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)' + (status === 'pass' || !detail ? '' : ' - ' + String(detail).slice(0, 120)));
       },
@@ -126,7 +134,7 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, runLocked, stubStep };
+module.exports = { main, parseArgs, runLocked, stubStep, readSamples };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error('Trial failed: ' + ((e && e.message) || e)); process.exit(1); });

@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { extractSamples } = require('./lib/samples');
 
 const LOCAL_RE = /^(local|ninfer|ollama|lmstudio)\//;
 const LINKED_RE = /^linked\//;
@@ -66,6 +67,17 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     const k = s.autoClassifier && s.autoClassifier.keepOnBox;
     return Array.isArray(k) ? k.map(String) : [];
   }
+  // The agent's chat file folder (data/conversations); MODEL_TRIAL_HISTORY_DIR for tests.
+  function historyDir() { return env.MODEL_TRIAL_HISTORY_DIR || path.join(dataDir(), 'conversations'); }
+  // Sensitive = the agent record's own folder grants include a medical/ or legal/ team folder (the hub's rule: lib/tool-policy.js
+  // teamFolderOf reads policy.roots against the hub home). Here a root whose last segment is medical or legal counts, as does a
+  // team / teamFolder / category field that says so. Conservative: a false "sensitive" only keeps samples on local models.
+  function teamFolderOf(ag) {
+    const roots = ag && ag.policy && Array.isArray(ag.policy.roots) ? ag.policy.roots : [];
+    for (const r of roots) { const m = /(?:^|[\\/])(medical|legal)[\\/]*$/i.exec(String(r)); if (m) return m[1].toLowerCase(); }
+    for (const f of [ag && ag.teamFolder, ag && ag.team, ag && ag.category]) { const m = /^(medical|legal)$/i.exec(String(f || '').trim()); if (m) return m[1].toLowerCase(); }
+    return /\b(medical|legal)\b/i.test(String((ag && ag.name) || '')) ? 'name' : null;
+  }
   // The GPU lock is a kernel-held flock(1) lock: `flock -n <lock> true` exits 0 when free, 1 when held. No flock -> unknown.
   function gpuLock() {
     let r;
@@ -114,24 +126,38 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     if (new Set(all).size !== all.length) throw new ToolError('The same model is named twice.');
     const models = [current, ...all];
     const samples = a.samples === true;
-    const local = keepOnBox().includes(agentName) || isLocalModel(current);
-    if (samples && local && models.some((m) => !isLocalModel(m))) throw new ToolError(`Samples of ${agentName}'s work stay on this computer: only local models can be tried with them.`);
-    if (samples) throw new ToolError('Trials on samples of an agent\'s real work aren\'t available yet; this trial uses the fixed task set.');
+    const sensitive = keepOnBox().includes(agentName) || teamFolderOf(ag) !== null;
+    if (samples && (sensitive || isLocalModel(current)) && models.some((m) => !isLocalModel(m))) throw new ToolError(`Samples of ${agentName}'s work stay on this computer: only local models can be tried with them.`);
     const lock = gpuLock();
     const needsGpu = models.some(isLocalModel);
     const hex = crypto.randomBytes(3).toString('hex');
     const trialId = `${agentName.replace(/[^A-Za-z0-9._-]+/g, '_')}-${stamp(now())}-${hex}`;
     const out = path.join(trialsDir, `${trialId}.json`);
     const argv = ['node', runJs, '--models', models.join(','), '--agent', agentName, '--out', out];
+    let sampleCount = 0;
+    let samplesFile = null;
+    if (samples) {
+      const found = extractSamples(path.join(historyDir(), `${path.basename(agentName)}.jsonl`));
+      sampleCount = found.length;
+      if (found.length) {
+        samplesFile = path.join(trialsDir, `${trialId}.samples.json`);
+        fs.mkdirSync(trialsDir, { recursive: true });
+        fs.writeFileSync(samplesFile, JSON.stringify(found), { mode: 0o600 });
+        fs.chmodSync(samplesFile, 0o600);
+        argv.push('--samples', samplesFile);
+      }
+    }
     const command = argv.map(shq).join(' ');
     const checks = [
       `${agentName} uses ${current} today (the baseline).`,
       `Candidate${all.length > 1 ? 's' : ''}: ${all.join(', ')}.`,
-      samples ? 'Real samples of the agent\'s work are included.' : 'No real samples of the agent\'s work are used.',
+      !samples ? 'No real samples of the agent\'s work are used.'
+        : sampleCount ? `${sampleCount} recent request${sampleCount === 1 ? '' : 's'} you typed to ${agentName} ${sampleCount === 1 ? 'is' : 'are'} replayed on ${models.length === 2 ? 'both' : 'all'} models; their tools are not run.`
+          : `No recent requests you typed to ${agentName} were found, so the run continues with 0 samples.`,
       'Vision: tried in the trial for every model; a model that does not accept a picture is shown as skipped.',
       needsGpu ? (lock.held ? 'The GPU is in use by another run: the trial waits for it to end.' : lock.unknown ? 'Whether the GPU is in use is unknown here (flock is missing).' : 'The GPU is free (one local-model trial at a time).') : 'No local model: the GPU is not needed.',
     ];
-    return { ok: true, agent: agentName, current, candidates: all, models, vision: 'tried in the trial', gpuLockHeld: needsGpu && lock.held, gpuLockUnknown: needsGpu && !!lock.unknown, results_file: out, trialId, checks, command, argv,
+    return { ok: true, agent: agentName, current, candidates: all, models, samples: sampleCount, samples_file: samplesFile, vision: 'tried in the trial', gpuLockHeld: needsGpu && lock.held, gpuLockUnknown: needsGpu && !!lock.unknown, results_file: out, trialId, checks, command, argv,
       next: 'Start the command with run_job, then call model_trial__scorecard with the results file.' };
   }
 
