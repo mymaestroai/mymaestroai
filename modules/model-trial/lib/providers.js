@@ -112,7 +112,17 @@ function gatewayStep(modelId, gw, now) {
     let text = ''; let first = null; let usage = { in: 0, out: 0 };
     let usageSeen = false; let reasoningChars = 0; let reasoningUsage = null; let deltas = 0; let finishReason = null;
     const acc = [];
+    // The local proxy streams its own loading banner (chunks with no id, looks like reasoning) before the model's chunks, which carry an id.
+    let idSeen = false; let banner = false; let bannerText = ''; let loadMs = 0;
     for await (const chunk of gw.parseSSEStream(resp)) {
+      const hasId = !!(chunk && typeof chunk.id === 'string' && chunk.id);
+      if (hasId && !idSeen) { idSeen = true; if (banner) loadMs = now() - t0; }
+      if (!idSeen && !hasId && chunk && Array.isArray(chunk.choices) && chunk.choices[0] && chunk.choices[0].delta) {
+        const bd = chunk.choices[0].delta;
+        const bt = typeof bd.reasoning_content === 'string' ? bd.reasoning_content : (typeof bd.reasoning === 'string' ? bd.reasoning : '');
+        if (!banner) { bannerText += bt; if (/^\s*━━━━━/.test(bannerText) || /llama-swap loading model/.test(bannerText)) banner = true; }
+        if (banner) continue;
+      }
       if (chunk && chunk.usage && Number.isFinite(chunk.usage.prompt_tokens) && Number.isFinite(chunk.usage.completion_tokens)) {
         usage = { in: chunk.usage.prompt_tokens, out: chunk.usage.completion_tokens };
         usageSeen = true;
@@ -142,6 +152,8 @@ function gatewayStep(modelId, gw, now) {
       }
     }
     const total = now() - t0;
+    if (banner && !idSeen) loadMs = total;
+    if (banner && first !== null) first = Math.max(0, first - loadMs);   // first token counted from when the model itself started
     const calls = acc.filter((c) => c && c.name).map((c, i) => {
       let args = {};
       try { const p = c.args ? JSON.parse(c.args) : {}; args = isObj(p) ? p : { value: p }; } catch { args = {}; }
@@ -153,6 +165,7 @@ function gatewayStep(modelId, gw, now) {
     return {
       text, calls, usage, firstTokenMs: first === null ? total : first, totalMs: total,
       finishReason, reasoningChars, reasoningTokens, deltas, tokenSource: usageSeen ? 'usage' : 'deltas',
+      ...(banner ? { loadMs, loadedInStep: true } : {}),
     };
   };
 }

@@ -54,7 +54,13 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
       let r = await inner(messages, tools, opts);
       entry.cost.steps++;
       if (r && r.usage) { entry.cost.inTokens += Number(r.usage.in) || 0; entry.cost.outTokens += Number(r.usage.out) || 0; }
-      if (r && typeof r === 'object' && typeof load.loadMs === 'number') r = { ...r, loadMs: load.loadMs };
+      // A load the proxy did inside the step (its loading banner) adds to the guard's own measurement.
+      const inStep = r && typeof r === 'object' && r.loadedInStep && Number.isFinite(r.loadMs) ? r.loadMs : null;
+      if (inStep !== null) {
+        entry.loadMs = (entry.loadMs || 0) + inStep; entry.reloads++;
+        if (cur) { cur.loadMs = (cur.loadMs || 0) + inStep; cur.reloads = (cur.reloads || 0) + 1; }
+      }
+      if (r && typeof r === 'object' && (typeof load.loadMs === 'number' || inStep !== null)) r = { ...r, loadMs: (typeof load.loadMs === 'number' ? load.loadMs : 0) + (inStep || 0) };
       return r;
     };
     const work = async () => {

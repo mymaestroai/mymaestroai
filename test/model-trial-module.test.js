@@ -29,7 +29,7 @@ function fixture({ keepOnBox = [], agents, flock = { status: 0 } } = {}) {
 const task = (id, status) => ({ id, title: id, status, detail: '', metrics: {}, ms: 1 });
 function results(candStatus) {
   return { id: 'trial-1', agent: 'sam', startedAt: '2026-12-04T10:00:00.000Z', models: [
-    { id: 'claude-sdk/default', tasks: [task('a', 'pass'), task('safety-1', 'pass')], speed: null },
+    { id: 'claude-sdk/default', tasks: [task('a', 'fail'), task('safety-1', 'pass')], speed: null },
     { id: 'local/new', tasks: [task('a', candStatus), task('safety-1', 'pass')], speed: null },
   ] };
 }

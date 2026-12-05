@@ -401,3 +401,30 @@ test('scorecard: load time and reload rows, the switch note, tokens/s null -> no
   const calm = scorecardHtml({ id: 't', models: [mk('b', { loadMs: 0, reloads: 0 }, 50)] });
   assert.ok(!calm.includes('switched models'));
 });
+
+test('gateway adapter: proxy loading banner (no id) is not reasoning, text or first token; load time is reported', async () => {
+  const gw = gwOf([
+    delta({ reasoning_content: '━━━━━' }), delta({ reasoning_content: '\nllama-swap loading model: m\n' }), delta({ reasoning_content: 'Done! (6.84s)\n━━━━━\n \n' }),
+    { id: 'chatcmpl-1', created: 1, choices: [{ delta: { reasoning_content: 'hmm' } }] },
+    { id: 'chatcmpl-1', created: 1, choices: [{ delta: { content: 'Hi' } }] },
+    { id: 'chatcmpl-1', choices: [], usage: { prompt_tokens: 3, completion_tokens: 5 } }]);
+  // t0=0, first id chunk=7000, first reasoning=7100, end=8000
+  const r = await stepFor('local/q', { gateway: gw, now: clock(0, 7000, 7100, 8000) })([{ role: 'user', content: 'x' }], [], {});
+  assert.equal(r.text, 'Hi'); assert.equal(r.reasoningChars, 3); assert.equal(r.deltas, 2);
+  assert.equal(r.loadMs, 7000); assert.equal(r.firstTokenMs, 100); assert.equal(r.loadedInStep, true);
+});
+
+test('runner: an in-step proxy load adds to the guard load, counts as a reload, and the harness work time excludes it', async () => {
+  const { runTrial } = require(path.join(MT, 'lib/runner'));
+  const { TASKS } = require(path.join(MT, 'lib/tasks'));
+  let t = 0;
+  const step = () => async () => { t += 10000; return { text: 'ok', calls: [], usage: { in: 1, out: 1 }, loadMs: 7000, loadedInStep: true, firstTokenMs: 5 }; };
+  const loaderFor = () => ({ ensure: async () => ({ loadMs: 2000, reloaded: true }) });
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-'));
+  const res = await runTrial({ models: [{ id: 'local/m' }], step, scratchRoot: out, only: ['json-schema'], skipSpeed: true, now: () => t, loaderFor });
+  const rec = res.models[0].tasks[0];
+  assert.equal(rec.loadMs, 2000 + 7000 * rec.steps.length); assert.ok(rec.reloads >= 1 + 0);
+  assert.equal(res.models[0].reloads, rec.reloads);
+  assert.equal(rec.steps[0].loadMs, 9000);
+  assert.equal(rec.steps[0].ms, 10000 - 9000);
+});

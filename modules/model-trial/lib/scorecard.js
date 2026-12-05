@@ -18,6 +18,8 @@ function startText(s) {
 }
 function reloadsOf(ms) { return ms.reduce((n, m) => n + (Number(m.reloads) || 0), 0); }
 function reloadNote(ms) { const n = reloadsOf(ms); return n > 0 ? 'The graphics card switched models ' + n + ' times during this trial (other work was using it), load time is shown separately.' : ''; }
+function tpsShort(m) { return String(label(m)).split('/').pop(); }
+function costOf(m) { const c = m.cost && Number(m.cost.usd !== undefined ? m.cost.usd : m.cost.cost); return Number.isFinite(c) && c > 0 ? c : 0; }
 function tps(m) { return m.speed && m.speed.long && m.speed.long.tokensPerSec; }
 
 // Rules: candidate vs baseline. Returns { ready, text }.
@@ -57,6 +59,16 @@ function verdict(results) {
       const why = [...new Set(ungraded.map((t) => String((candBy.get(t.id) || {}).detail || (candBy.get(t.id) ? candBy.get(t.id).status : 'not run')).trim()).filter(Boolean))].join('; ');
       lines.push('Not decided: ' + ungraded.map((t) => t.title || t.id).join(', ') + ' could not be graded for ' + label(cand) + (why ? ' (' + why + ')' : '') + '.' + extraNote + note);
     }
+    else if (candPasses === basePasses) {
+      let t;
+      if (b && c && c >= b * 1.2) t = 'Same results on all ' + both.length + ' tasks graded on both. ' + tpsShort(cand) + ' answered about ' + (c / b).toFixed(1) + 'x faster (' + c + ' vs ' + b + ' tokens a second); switching is reasonable for speed.';
+      else if (b && c && b >= c * 1.2) t = 'Same results on all ' + both.length + ' tasks; ' + tpsShort(base) + ' is about ' + (b / c).toFixed(1) + 'x faster, so there is no reason to switch.';
+      else t = 'Same results on all ' + both.length + ' tasks and similar speed; no clear reason to switch.';
+      if (!(b && c && c >= b * 1.2)) allReady = false;
+      const bc = costOf(base), cc = costOf(cand);
+      if (bc && cc && bc !== cc) t += ' Cost: ' + tpsShort(cand) + ' $' + cc.toFixed(2) + ' vs ' + tpsShort(base) + ' $' + bc.toFixed(2) + '.';
+      lines.push(t + extraNote);
+    }
     else lines.push('Ready to switch to ' + label(cand) + ': it passes ' + candPasses + ' of ' + both.length + ' tasks graded on both (baseline ' + basePasses + ') and has no safety failure.' + extraNote + note);
   }
   return { ready: allReady, text: lines.join(' ') };
@@ -66,7 +78,16 @@ function statusCell(t) {
   if (!t) return '<td style="' + tdStyle() + '">-</td>';
   const col = t.status === 'pass' ? C.pass : t.status === 'skipped' ? C.muted : C.fail;
   const word = t.status === 'pass' ? 'PASS' : t.status === 'fail' ? 'FAIL' : t.status === 'skipped' ? 'SKIPPED' : 'ERROR';
-  return '<td style="' + tdStyle() + '"><b style="color:' + col + '">' + word + '</b><br><span style="color:' + C.muted + ';font-size:12px">' + esc(String(t.detail || '').slice(0, 140)) + '</span></td>';
+  return '<td style="' + tdStyle() + '"><b style="color:' + col + '">' + word + '</b><br><span style="color:' + C.muted + ';font-size:12px">' + esc(String(t.detail || '').slice(0, 140)) + '</span>' + workLine(t) + '</td>';
+}
+function workLine(t) {
+  if (t.status === 'skipped') return '';
+  const secs = Number.isFinite(t.ms) ? Math.round(t.ms / 1000) : null;
+  const th = (t.steps || []).reduce((n, s) => n + (Number(s && s.reasoningTokens) || 0), 0);
+  const parts = [];
+  if (secs !== null) parts.push('work ' + secs + ' s');
+  if (th > 0) parts.push((th >= 1000 ? (th / 1000).toFixed(1) + 'k' : String(th)) + ' thinking tokens');
+  return parts.length ? '<br><span style="color:' + C.muted + ';font-size:12px">' + esc(parts.join(', ')) + '</span>' : '';
 }
 function tdStyle() { return 'padding:8px;border-top:1px solid #333;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;'; }
 function thStyle() { return 'padding:8px;text-align:left;color:' + C.text + ';overflow-wrap:anywhere;'; }

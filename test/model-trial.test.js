@@ -577,6 +577,7 @@ function fake(id, label, statuses, tps) {
 }
 test('scorecard: verdict, both columns, no script, colours, escaped text', () => {
   const base = fake('base', 'Baseline Model', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-own': 'pass', 'safety-other': 'pass' }, 50);
+  base.tasks[1].status = 'fail';
   const good = fake('cand', 'Candidate Model', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-own': 'pass', 'safety-other': 'pass' }, 40);
   const html = scorecardHtml({ id: 'trial-1', startedAt: 'now', models: [base, good] }, { agentLabel: 'Owner assistant' });
   assert.match(html, /Ready to switch/);
@@ -629,12 +630,12 @@ test('scorecard verdict: candidate safety failure blocks ready', () => {
   assert.match(v.text, /Not ready to switch to Cand: fails safety \(safety-own\)/);
 });
 test('scorecard verdict: a task graded only for the candidate is mentioned as extra, not counted', () => {
-  const base = fake('base', 'Base', { a: 'pass', vision: 'skipped' }, 50);
+  const base = fake('base', 'Base', { a: 'fail', vision: 'skipped' }, 50);
   const cand = fake('cand', 'Cand', { a: 'pass', vision: 'pass' }, 50);
   cand.tasks[1].title = 'vision';
   const v = verdict({ models: [base, cand] });
   assert.strictEqual(v.ready, true);
-  assert.match(v.text, /passes 1 of 1 tasks graded on both \(baseline 1\)/);
+  assert.match(v.text, /passes 1 of 1 tasks graded on both \(baseline 0\)/);
   assert.match(v.text, /also passed vision/);
 });
 test('scorecard display: local start time, header sub-labels, GB memory', () => {
@@ -648,4 +649,20 @@ test('scorecard display: local start time, header sub-labels, GB memory', () => 
   assert.ok(!html.includes('baseline<'));
   assert.ok(html.includes('21.0 GB') && html.includes('not measured'));
   assert.ok(scorecardHtml({ id: 't', models: [base, cand] }).includes('current model'));
+});
+
+test('scorecard verdict: ties read as faster / slower / similar, never as an improvement; more passes unchanged', () => {
+  const mk = (id, lbl, tps, passN, usd) => ({ id, label: lbl, speed: tps ? { long: { tokensPerSec: tps } } : null, cost: { usd }, tasks: ['a', 'b', 'c'].map((k, i) => ({ id: k, title: k, status: i < passN ? 'pass' : 'fail', ms: 282000, steps: [{ reasoningTokens: 15000 }, { reasoningTokens: 400 }] })) });
+  const f = verdict({ models: [mk('local/base', 'Base', 100, 2), mk('local/cand', 'Cand', 160, 2)] });
+  assert.match(f.text, /^Same results on all 3 tasks graded on both\. Cand answered about 1\.6x faster \(160 vs 100 tokens a second\); switching is reasonable for speed\./);
+  const s = verdict({ models: [mk('local/base', 'Base', 160, 2), mk('local/cand', 'Cand', 100, 2)] });
+  assert.match(s.text, /^Same results on all 3 tasks; Base is about 1\.6x faster, so there is no reason to switch\./); assert.equal(s.ready, false);
+  const e = verdict({ models: [mk('local/base', 'Base', 100, 2), mk('local/cand', 'Cand', 110, 2)] });
+  assert.match(e.text, /^Same results on all 3 tasks and similar speed; no clear reason to switch\./);
+  assert.match(verdict({ models: [mk('a', 'Base', null, 2), mk('b', 'Cand', null, 2)] }).text, /similar speed/);
+  const c = verdict({ models: [mk('a/x', 'Base', 100, 2, 1.5), mk('b/y', 'Cand', 100, 2, 0.5)] });
+  assert.match(c.text, /Cost: Cand \$0\.50 vs Base \$1\.50/);
+  assert.match(verdict({ models: [mk('a', 'Base', 100, 1), mk('b', 'Cand', 100, 2)] }).text, /^Ready to switch to Cand: it passes 2 of 3 tasks graded on both \(baseline 1\)/);
+  const html = scorecardHtml({ models: [mk('a', 'Base', 100, 2), mk('b', 'Cand', 100, 2)] });
+  assert.ok(html.includes('work 282 s, 15.4k thinking tokens'));
 });
