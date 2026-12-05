@@ -21190,8 +21190,9 @@ async function init() {
   // changes.
   if ('serviceWorker' in navigator) {
     let reloading = false;
+    const hadController = !!navigator.serviceWorker.controller;   // none at load = the first install: this page is already the new build, nothing is stale, so no reload (it closed open panels)
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloading || !navigator.serviceWorker.controller) return;
+      if (reloading || !hadController || !navigator.serviceWorker.controller) return;
       reloading = true;
       const since = Date.now();
       const busy = () => streams.size || reattaches.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists();
