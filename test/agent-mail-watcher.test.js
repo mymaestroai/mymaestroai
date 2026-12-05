@@ -28,13 +28,13 @@ async function rig(fn, { approved = ['sender@example.org'] } = {}) {
     await connectMailbox(env, AGENT);
     env.service.store.setApproved(AGENT, approved);
     const calls = { turns: [], inter: [], owner: [] };
-    const h = { busy: false, voice: false, turnError: null, interjectOk: true };
+    const h = { busy: false, voice: false, turnError: null, interjectOk: true, ownerFail: false };
     const watcher = createWatcher({
       service: env.service, now, pollMs: 15000, log: () => {},
       startTurn: async (agent, text, opts) => { calls.turns.push({ agent, text, opts }); if (h.turnError) { const e = h.turnError; h.turnError = null; calls.turns.pop(); throw e; } return { done: Promise.resolve('') }; },
       interject: async (agent, text) => { calls.inter.push({ agent, text }); return { success: h.interjectOk }; },
       isBusy: () => h.busy, onVoiceCall: () => h.voice,
-      notifyOwner: async (agent, text) => { calls.owner.push({ agent, text }); },
+      notifyOwner: async (agent, text) => { calls.owner.push({ agent, text }); if (h.ownerFail) throw new Error('the phone service is down'); },
       ownerName: () => 'Owner', agentDisplay: () => 'Agent A',
     });
     // add a message that arrives now (after "since")
@@ -345,6 +345,196 @@ test('a failed check of one mailbox is logged without content and does not stop 
     assert.equal(logs.join('').includes(SECRET), false);
     assert.match(logs[0], /check of agent-a failed \(network\)/);
   } finally { env.cleanup(); await g.close(); }
+});
+
+// ── a burst: Gmail's list is read page after page ──
+const MANY = ['s0@example.org', 's1@example.org', 's2@example.org'];
+const listCalls = (g) => g.state.requests.filter((r) => r.method === 'GET' && r.path === '/gmail/v1/users/me/messages');
+
+test('30 new messages between two ticks are all handed over: the watcher pages back through the list (25 per page)', async () => {
+  await rig(async ({ g, calls, watcher, add, store }) => {
+    for (let i = 1; i <= 30; i++) add(`b${String(i).padStart(2, '0')}`, { from: `s${i % 3}@example.org` });   // 10 from each approved sender: under the 20-an-hour limit
+    const before = listCalls(g).length;
+    await watcher.tick();
+    const ids = calls.turns.map((t) => /message id (\S+)\)/.exec(t.text)[1]);
+    assert.equal(ids.length, 30, 'every message was announced, none was left behind the first 25');
+    assert.equal(new Set(ids).size, 30);
+    assert.equal(Object.keys(store.watchOf(AGENT).seen).length, 30);
+    const lists = listCalls(g).slice(before);
+    assert.equal(lists.length, 2, 'two pages');
+    assert.equal(new URL(lists[0].query, 'http://x').searchParams.get('pageToken'), null);
+    assert.ok(new URL(lists[1].query, 'http://x').searchParams.get('pageToken'), 'the second call carries the first answer\'s nextPageToken');
+    // oldest first: the page-2 ids (the oldest in Gmail's order) come out before the newer ones
+    assert.deepEqual(ids.slice(0, 5), ['b30', 'b29', 'b28', 'b27', 'b26']);
+  }, { approved: MANY });
+});
+
+test('paging stops at a page that holds only messages already seen (one call per tick when nothing is new)', async () => {
+  await rig(async ({ g, calls, watcher, add }) => {
+    for (let i = 1; i <= 30; i++) add(`b${String(i).padStart(2, '0')}`, { from: `s${i % 3}@example.org` });
+    await watcher.tick();
+    assert.equal(calls.turns.length, 30);
+    const before = listCalls(g).length;
+    await watcher.tick();
+    assert.equal(listCalls(g).length - before, 1, 'the first page is all seen: no need to go further back');
+    assert.equal(calls.turns.length, 30);
+  }, { approved: MANY });
+});
+
+test('a message held back by the hourly limit stays unseen and arrives later, also when the list has several pages', async () => {
+  await rig(async ({ calls, clk, watcher, add, store }) => {
+    for (let i = 1; i <= 30; i++) add(`c${String(i).padStart(2, '0')}`);   // 30 from ONE sender: only 20 notices an hour
+    await watcher.tick();
+    assert.equal(calls.turns.length, 20);
+    assert.equal(Object.keys(store.watchOf(AGENT).seen).length, 20);
+    clk.t += 61 * 60 * 1000;
+    await watcher.tick();
+    assert.equal(calls.turns.length, 30, 'the ten that were held come once the hour has passed');
+    assert.equal(new Set(calls.turns.map((t) => /message id (\S+)\)/.exec(t.text)[1])).size, 30);
+  });
+});
+
+test('one check reads at most 500 ids (20 pages of 25), however long the list is', async () => {
+  await rig(async ({ env, watcher: _w }) => {
+    const pages = [];
+    const gmail = { getMessage: async () => { throw Object.assign(new Error('x'), { code: 'network' }); }, modifyLabels: async () => {},
+      listIds: async (agent, q, max, token) => {
+        pages.push({ max, token });
+        const n = token ? Number(token) : 0;
+        const out = Array.from({ length: max }, (_, i) => ({ id: `x${n + i}`, threadId: 't' }));
+        out.nextPageToken = String(n + max);
+        return out;
+      } };
+    const w = createWatcher({ service: { store: env.service.store, gmail }, now: () => T0 + 5000, log: () => {}, startTurn: async () => {}, interject: async () => ({ success: true }) });
+    await w.tick();
+    assert.equal(pages.length, 20);
+    assert.ok(pages.every((p) => p.max === 25));
+  });
+});
+
+// ── the list of approved senders and the ARC switches are read again before a message is moved and before its notice ──
+test('the sender is removed from the approved list while Gmail is being asked: nothing is moved and no notice goes out', async () => {
+  await rig(async ({ g, calls, watcher, add, modifies, store }) => {
+    add('m1', { labels: ['SPAM'] });
+    g.state.onRequest = async (rec) => { if (rec.method === 'GET' && /\/messages\/m1$/.test(rec.path)) store.setApproved(AGENT, ['someone-else@example.org']); };
+    await watcher.tick();
+    assert.equal(modifies().length, 0, 'not moved out of Spam');
+    assert.deepEqual(g.state.messages.m1.labelIds, ['SPAM']);
+    assert.equal(calls.turns.length + calls.inter.length, 0, 'no notice');
+    assert.ok(store.watchOf(AGENT).seen.m1, 'marked seen: it is not looked at again');
+  });
+});
+
+test('the sender is removed while the message is being moved out of Spam: no notice goes out', async () => {
+  await rig(async ({ g, calls, watcher, add, modifies, store }) => {
+    add('m1', { labels: ['SPAM'] });
+    g.state.onRequest = async (rec) => { if (rec.method === 'POST' && /\/modify$/.test(rec.path)) store.setApproved(AGENT, ['someone-else@example.org']); };
+    await watcher.tick();
+    assert.equal(modifies().length, 1, 'the move was already under way');
+    assert.equal(calls.turns.length + calls.inter.length, 0);
+    assert.ok(store.watchOf(AGENT).seen.m1);
+  });
+});
+
+test('the mailbox is disconnected while Gmail is being asked: nothing is moved, announced or saved', async () => {
+  await rig(async ({ g, calls, watcher, add, modifies, store }) => {
+    add('m1', { labels: ['SPAM'] });
+    add('m2');
+    g.state.onRequest = async (rec) => { if (rec.method === 'GET' && /\/messages\/m[12]$/.test(rec.path)) store.disconnect(AGENT); };
+    await watcher.tick();
+    assert.equal(modifies().length, 0);
+    assert.equal(calls.turns.length + calls.inter.length, 0);
+    assert.equal(store.watchOf(AGENT), null, 'no watch state was written back for a disconnected mailbox');
+    assert.equal(store.mailboxPublic(AGENT).status, 'none');
+  });
+});
+
+test('the ARC switch of the sender is turned off while Gmail is being asked: the verdict is made again (not moved, a forged-mail warning)', async () => {
+  const ARC_ONLY = 'mx.google.com; dkim=none; spf=softfail smtp.mailfrom=sender@example.org; dmarc=fail header.from=example.org; arc=pass (i=1 spf=pass spfdomain=example.org dkim=pass dkdomain=example.org dmarc=pass fromdomain=example.org)';
+  await rig(async ({ g, calls, watcher, add, modifies, store }) => {
+    assert.equal(store.setArc(AGENT, 'sender@example.org', true), true);
+    add('m1', { labels: ['SPAM'], authResults: ARC_ONLY });
+    g.state.onRequest = async (rec) => { if (rec.method === 'GET' && /\/messages\/m1$/.test(rec.path)) store.setArc(AGENT, 'sender@example.org', false); };
+    await watcher.tick();
+    assert.equal(modifies().length, 0, 'an unverified message is never moved');
+    assert.equal(calls.turns.length, 1);
+    assert.equal(calls.turns[0].text, FORGED('m1'));
+    // and with the switch left on, the same message is verified and moved
+    store.setArc(AGENT, 'sender@example.org', true);
+    g.state.onRequest = null;
+    add('m2', { labels: ['SPAM'], authResults: ARC_ONLY });
+    await watcher.tick();
+    assert.equal(modifies().length, 1);
+    assert.equal(calls.turns[1].text, TURN('m2'));
+  });
+});
+
+// ── a voice call holds both kinds of notice; a phone notice that failed is tried again ──
+test('during a voice call a busy agent gets no interjection either; the notice waits until the call is over', async () => {
+  await rig(async ({ calls, h, watcher, add, store }) => {
+    h.busy = true; h.voice = true;
+    add('m1');
+    await watcher.tick();
+    assert.equal(calls.inter.length, 0, 'no interjection into a call');
+    assert.equal(calls.turns.length, 0);
+    assert.equal(store.watchOf(AGENT).seen.m1, undefined, 'not marked seen');
+    h.voice = false;
+    await watcher.tick();
+    assert.equal(calls.inter.length, 1);
+    assert.equal(calls.inter[0].text, BRIEF('m1'));
+    assert.ok(store.watchOf(AGENT).seen.m1);
+  });
+});
+
+test('a failed phone notice for forged mail is tried again at later checks, three tries in all, never with message text', async () => {
+  await rig(async ({ calls, h, watcher, add, store }) => {
+    h.ownerFail = true;
+    add('m1', { authResults: BAD, subject: 'Wire the money' });
+    await watcher.tick();
+    assert.equal(calls.turns.length, 1, 'the agent was told once');
+    assert.equal(calls.owner.length, 1);
+    assert.deepEqual(store.watchOf(AGENT).owed, [{ from: 'sender@example.org', why: 'Gmail found no passing signature for example.org', tries: 1 }]);
+    await watcher.tick();
+    assert.equal(calls.owner.length, 2, 'second try');
+    assert.equal(store.watchOf(AGENT).owed[0].tries, 2);
+    await watcher.tick();
+    assert.equal(calls.owner.length, 3, 'third try');
+    assert.deepEqual(store.watchOf(AGENT).owed, [], 'given up after three');
+    await watcher.tick();
+    assert.equal(calls.owner.length, 3, 'no fourth try');
+    assert.equal(calls.turns.length, 1, 'the agent is not told again');
+    for (const c of calls.owner) { assert.equal(c.text, calls.owner[0].text); assert.equal(c.text.includes(SECRET), false); assert.equal(c.text.includes('Wire the money'), false); }
+    assert.match(calls.owner[0].text, /forged/i);
+    assert.equal(JSON.stringify(store.watchOf(AGENT)).includes(SECRET), false);
+  });
+});
+
+test('a phone notice that failed and then works is sent once more and cleared; the owed list is kept on disk', async () => {
+  await rig(async ({ env, calls, h, watcher, add, store }) => {
+    h.ownerFail = true;
+    add('m1', { authResults: BAD });
+    await watcher.tick();
+    assert.equal(JSON.parse(require('node:fs').readFileSync(env.file, 'utf8')).mailboxes[AGENT].watch.owed.length, 1);
+    h.ownerFail = false;
+    await watcher.tick();
+    assert.equal(calls.owner.length, 2);
+    assert.deepEqual(store.watchOf(AGENT).owed, []);
+    await watcher.tick();
+    assert.equal(calls.owner.length, 2, 'cleared: not sent again');
+  });
+});
+
+// ── the From line is read as one mailbox (the same parser as the verdict) ──
+test('From: a trailing comment does not change who sent it; two addresses in the From line are not taken for the approved one', async () => {
+  await rig(async ({ calls, watcher, add, store }) => {
+    add('m1', { from: 'Sender <sender@example.org> (via <evil@evil.example>)' });
+    add('m2', { from: 'sender@example.org, other@example.org', authResults: GOOD });
+    add('m3', { from: 'Team: sender@example.org;', authResults: GOOD });
+    await watcher.tick();
+    assert.deepEqual(calls.turns.map((t) => /message id (\S+)\)/.exec(t.text)[1]), ['m1']);
+    assert.match(calls.turns[0].text, /from sender@example\.org,/);
+    assert.ok(store.watchOf(AGENT).seen.m2 && store.watchOf(AGENT).seen.m3, 'skipped and marked seen');
+  });
 });
 
 test('start() sets an unref\'d interval of pollMs, stop() clears it, and the interval runs a tick', async () => {

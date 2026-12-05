@@ -165,6 +165,50 @@ test('an agent without a Files folder gets a plain error for an attachment, not 
   });
 });
 
+test('a mail-attachments link (or file) planted in the Files folder is refused: nothing is written through it', async () => {
+  await withMailbox(async ({ g, env }) => {
+    const files = env.filesFor('agent-a');
+    fs.mkdirSync(files, { recursive: true });
+    const outside = path.join(env.dir, 'outside');
+    fs.mkdirSync(outside);
+    g.state.messages.at3 = makeMessage({ id: 'at3', text: 'x', attachments: [{ id: 'l1', filename: 'a.txt' }] });
+    g.state.attachments['at3/l1'] = Buffer.from('zz');
+    const gm = env.service.gmail;
+    // a link to a folder elsewhere
+    fs.symlinkSync(outside, path.join(files, 'mail-attachments'));
+    await assert.rejects(() => gm.saveAttachment('agent-a', 'at3', 'l1', 'a.txt'), (e) => e.code === 'write');
+    assert.deepEqual(fs.readdirSync(outside), [], 'nothing was written through the link');
+    // a link to a folder inside the Files folder is a link too
+    fs.unlinkSync(path.join(files, 'mail-attachments'));
+    fs.mkdirSync(path.join(files, 'real'));
+    fs.symlinkSync(path.join(files, 'real'), path.join(files, 'mail-attachments'));
+    await assert.rejects(() => gm.saveAttachment('agent-a', 'at3', 'l1', 'a.txt'), (e) => e.code === 'write');
+    assert.deepEqual(fs.readdirSync(path.join(files, 'real')), []);
+    // a plain file with that name
+    fs.unlinkSync(path.join(files, 'mail-attachments'));
+    fs.writeFileSync(path.join(files, 'mail-attachments'), 'not a folder');
+    await assert.rejects(() => gm.saveAttachment('agent-a', 'at3', 'l1', 'a.txt'), (e) => e.code === 'write');
+    assert.equal(fs.readFileSync(path.join(files, 'mail-attachments'), 'utf8'), 'not a folder');
+  });
+});
+
+test('a link planted INSIDE mail-attachments under the file name is not followed: the next free name is used', async () => {
+  await withMailbox(async ({ g, env }) => {
+    const dir = path.join(env.filesFor('agent-a'), 'mail-attachments');
+    fs.mkdirSync(dir, { recursive: true });
+    const outside = path.join(env.dir, 'outside');
+    fs.mkdirSync(outside);
+    fs.symlinkSync(path.join(outside, 'target.txt'), path.join(dir, 'a.txt'));   // a dangling link under the name the attachment will ask for
+    g.state.messages.at4 = makeMessage({ id: 'at4', text: 'x', attachments: [{ id: 'l2', filename: 'a.txt' }] });
+    g.state.attachments['at4/l2'] = Buffer.from('zz');
+    const saved = await env.service.gmail.saveAttachment('agent-a', 'at4', 'l2', 'a.txt');
+    assert.equal(saved, path.join(dir, 'a-1.txt'));
+    assert.equal(fs.readFileSync(saved, 'utf8'), 'zz');
+    assert.equal(fs.statSync(saved).mode & 0o777, 0o600);
+    assert.deepEqual(fs.readdirSync(outside), [], 'the link was not followed');
+  });
+});
+
 test('safeFileName: no path, no control characters, no leading dot, bounded length', () => {
   assert.equal(safeFileName('../../x'), 'x');
   assert.equal(safeFileName('..\\..\\x.txt'), 'x.txt');

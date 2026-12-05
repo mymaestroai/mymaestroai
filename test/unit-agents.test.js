@@ -783,6 +783,29 @@ test('deleteAgent keeps everything the agent left in one bundle; its name is fre
   assert.strictEqual(a.bundles().length, 1);
 });
 
+test('deleteAgent removes the agent\'s mailbox record, and a new agent of that name starts without one (also one left behind earlier)', async () => {
+  const a = load({ agents: [{ name: 'maestro' }, { name: 'scout', display: 'Scout', model: 'claude-sdk/x' }] });
+  chatStandIn(a);
+  fs.mkdirSync(a.ws('scout'), { recursive: true }); fs.writeFileSync(path.join(a.ws('scout'), 'SOUL.md'), 's');
+  const am = require(path.join(a.hub, 'lib', 'agent-mail')).getAgentMail();
+  am.store.setApproved('scout', ['sender@example.org']);
+  am.store.setCc('scout', ['copy@example.org']);
+  am.store.setApproved('maestro', ['other@example.org']);
+  const keys = () => Object.keys(JSON.parse(fs.readFileSync(am.store.file, 'utf8')).mailboxes).sort();
+  assert.deepStrictEqual(keys(), ['maestro', 'scout']);
+  const r = await a.ag.deleteAgent('scout');
+  assert.strictEqual(r.success, true, JSON.stringify(r));
+  assert.deepStrictEqual(keys(), ['maestro'], 'the deleted agent\'s mailbox record is gone; another agent\'s stays');
+  assert.deepStrictEqual(am.store.mailboxPublic('maestro').approved, ['other@example.org']);
+  // a record left under the name by an older version is dropped when an agent is made with that name
+  am.store.setApproved('scout', ['leftover@example.org']);
+  const again = await a.ag.createAgent('scout', undefined, '', null, null, null, { files: { 'SOUL.md': 'new scout\n' } });
+  assert.strictEqual(again.success, true, JSON.stringify(again));
+  assert.deepStrictEqual(keys(), ['maestro']);
+  const mb = am.store.mailboxPublic('scout');
+  assert.deepStrictEqual([mb.status, mb.address, mb.approved, mb.cc], ['none', null, [], []]);
+});
+
 test('deleteAgent: an agent at work is not deleted', async () => {
   const a = load({ agents: [{ name: 'busy', display: 'Busy Bee' }] });
   chatStandIn(a, { busy: new Set(['busy']) });

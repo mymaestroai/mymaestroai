@@ -301,3 +301,150 @@ test('refresh refused by Google: the mailbox is marked needs_signin and stays th
     assert.equal(store.mailboxPublic('agent-a').status, 'connected');
   });
 });
+
+// ── a sign-in or a refresh that was under way when the mailbox changed commits nothing (the mailbox's gen) ──
+test('Disconnect while a sign-in is waiting: completing the sign-in afterwards does not connect the mailbox', async () => {
+  await withEnv(async (env, g) => {
+    const { store, oauth } = env.service;
+    const s = await oauth.start({ agent: 'agent-a', local: false });
+    const state = stateOf(s.url);
+    store.disconnect('agent-a');   // the store alone (no route): the waiting sign-in must not survive it
+    const r = await oauth.paste('agent-a', s.id, addr(env, state));
+    assert.equal(r.ok, false);
+    assert.equal(store.mailboxPublic('agent-a').status, 'none');
+    assert.equal(tokenCalls(g).length, 0, 'nothing was exchanged with Google');
+  });
+});
+
+test('the Disconnect route also ends the waiting sign-in: the page that polls hears "failed" and the loopback listener closes', async () => {
+  await withEnv(async (env) => {
+    const routes = require('../lib/agent-mail/routes');
+    const s = await env.service.oauth.start({ agent: 'agent-a', local: true });
+    assert.equal(env.service.oauth.listening(), true);
+    const r = await routes.handle({ method: 'POST', pathname: '/api/agent-mail/agent-a/disconnect', req: {}, isAdminSession: () => true, readBody: async () => '', service: env.service, agents: () => [{ name: 'agent-a' }] });
+    assert.equal(r.status, 200);
+    assert.equal(env.service.oauth.listening(), false);
+    assert.equal(env.service.oauth.status('agent-a', s.id).state, 'failed');
+  }, { atMachine: () => true });
+});
+
+test('Disconnect (or a removed client, or another connection) while Google is answering: the sign-in ends as failed and connects nothing', async () => {
+  const cases = {
+    'disconnect': (store) => store.disconnect('agent-a'),
+    'client removed': (store) => store.clearClient(),
+    'another connection': (store) => store.connect('agent-a', { address: 'other-box@example.com', token: { access_token: 'at-9', refresh_token: 'rt-1', expiry_date: Date.now() + 3600000 } }),
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    await withEnv(async (env, g) => {
+      const { store, oauth } = env.service;
+      const s = await oauth.start({ agent: 'agent-a', local: false });
+      let hit = 0;
+      g.state.onRequest = async (rec) => { if (rec.path === '/token' && !hit++) change(store); };   // Google is asked for the code: the mailbox changes meanwhile
+      const r = await oauth.paste('agent-a', s.id, addr(env, stateOf(s.url)));
+      assert.equal(r.ok, false, name);
+      assert.equal(oauth.status('agent-a', s.id).state, 'failed', name);
+      assert.match(oauth.status('agent-a', s.id).error, /nothing was connected/, name);
+      if (name === 'another connection') assert.equal(store.mailboxPublic('agent-a').address, 'other-box@example.com', 'the other connection is kept');
+      else assert.equal(store.mailboxPublic('agent-a').status, 'none', name);
+    });
+  }
+});
+
+test('the loopback page of a sign-in cancelled by Disconnect connects nothing either', async () => {
+  await withEnv(async (env, g) => {
+    const { store, oauth } = env.service;
+    const s = await oauth.start({ agent: 'agent-a', local: true });
+    assert.equal(s.finishesByItself, true);
+    const state = stateOf(s.url);
+    g.state.onRequest = async (rec) => { if (rec.path === '/token') store.disconnect('agent-a'); };
+    const page = await get(env.port, `/callback?state=${state}&code=good-code`);
+    assert.equal(page.status, 200);
+    assert.match(page.body, /Mailbox not connected/);
+    assert.equal(store.mailboxPublic('agent-a').status, 'none');
+  }, { atMachine: () => true });
+});
+
+// Sets the world up as "a refresh for agent-a is on its way to Google": the stored token is inside the 60 s margin, and while Google
+// answers the refresh the mailbox is disconnected and signed in again (a new token, valid for an hour). after(g) runs last in that hook.
+async function refreshRace(env, g, after) {
+  const { store, oauth, gmail } = env.service;
+  g.state.expiresIn = 1;
+  const s = await oauth.start({ agent: 'agent-a', local: false });
+  assert.equal((await oauth.paste('agent-a', s.id, addr(env, stateOf(s.url)))).ok, true);
+  const out = { fresh: null };
+  let done = false;
+  g.state.onRequest = async (rec) => {
+    if (rec.path !== '/token' || !rec.form || rec.form.grant_type !== 'refresh_token' || done) return;
+    done = true;
+    g.state.expiresIn = 3600;
+    store.disconnect('agent-a');
+    const s2 = await oauth.start({ agent: 'agent-a', local: false });
+    assert.equal((await oauth.paste('agent-a', s2.id, addr(env, stateOf(s2.url)))).ok, true);
+    out.fresh = store.readToken('agent-a').access_token;
+    after(g);
+  };
+  out.got = await gmail.getAccessToken('agent-a');
+  return out;
+}
+
+test('a refresh that finishes after a disconnect and a new sign-in does not overwrite the new token', async () => {
+  await withEnv(async (env, g) => {
+    const out = await refreshRace(env, g, () => {});
+    assert.ok(out.fresh, 'the new sign-in happened while the refresh was out');
+    assert.equal(env.service.store.readToken('agent-a').access_token, out.fresh, 'the new token is still the stored one');
+    assert.equal(out.got, out.fresh, 'the caller gets the new connection\'s token, not the discarded refresh');
+    assert.equal(env.service.store.mailboxPublic('agent-a').status, 'connected');
+  });
+});
+
+test('a refresh that Google refuses after a disconnect and a new sign-in does not mark the new mailbox as needing sign-in', async () => {
+  await withEnv(async (env, g) => {
+    const out = await refreshRace(env, g, (gg) => { gg.state.refreshRefused = true; });   // the old refresh is refused when Google answers it
+    assert.equal(env.service.store.mailboxPublic('agent-a').status, 'connected', 'the refusal belonged to the earlier connection');
+    assert.equal(env.service.store.readToken('agent-a').access_token, out.fresh);
+    assert.equal(out.got, out.fresh);
+  });
+});
+
+test('a pending sign-in of an agent that was deleted is gone with it (forgetAgent), and completing it connects nothing', async () => {
+  await withEnv(async (env, g) => {
+    const { store, oauth } = env.service;
+    const s = await oauth.start({ agent: 'agent-a', local: true });
+    assert.equal(oauth.listening(), true);
+    const state = stateOf(s.url);
+    assert.equal(env.service.forgetAgent('agent-a'), true);
+    assert.equal(oauth.listening(), false, 'the loopback listener closed');
+    assert.equal(store.pendingFor(s.id), null);
+    const r = await oauth.paste('agent-a', s.id, addr(env, state));
+    assert.equal(r.ok, false);
+    assert.equal(store.mailboxPublic('agent-a').status, 'none');
+    assert.equal(tokenCalls(g).length, 0);
+  }, { atMachine: () => true });
+});
+
+test('a sign-in started for one agent cannot connect a different agent that took its name (the agent\'s identity is checked at the save)', async () => {
+  const ids = { 'agent-a': 'box:one' };
+  await withEnv(async (env, g) => {
+    const { store, oauth } = env.service;
+    const s = await oauth.start({ agent: 'agent-a', local: false });
+    ids['agent-a'] = 'box:two';
+    const r = await oauth.paste('agent-a', s.id, addr(env, stateOf(s.url)));
+    assert.equal(r.ok, false);
+    assert.equal(store.mailboxPublic('agent-a').status, 'none');
+    assert.equal(store.readToken('agent-a'), null);
+    void g;
+  }, { identityOf: (a) => ids[a] || null });
+});
+
+test('the identity of the agent is stored with its mailbox when it connects', async () => {
+  const ids = { 'agent-a': 'box:one' };
+  await withEnv(async (env) => {
+    const { store, oauth } = env.service;
+    const s = await oauth.start({ agent: 'agent-a', local: false });
+    assert.equal((await oauth.paste('agent-a', s.id, addr(env, stateOf(s.url)))).ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(env.file, 'utf8')).mailboxes['agent-a'].identity, 'box:one');
+    assert.equal(store.hasMailbox('agent-a'), true);
+    ids['agent-a'] = 'box:two';
+    assert.equal(store.hasMailbox('agent-a'), false);
+  }, { identityOf: (a) => ids[a] || null });
+});

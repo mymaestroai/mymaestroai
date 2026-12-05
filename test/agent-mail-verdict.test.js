@@ -1,10 +1,11 @@
 'use strict';
 // Gmail's own authentication verdict for an incoming email (lib/agent-mail/verdict): only the first Authentication-Results header
-// from mx.google.com counts; dmarc, dkim and Google Workspace's signing domain verify; SPF alone, an ARC header, a header a sender
-// added lower down, a look-alike domain and a display name never do.
+// counts, and only when its server name is exactly mx.google.com; dmarc, dkim and Google Workspace's signing domain verify; SPF alone,
+// an ARC header, a header a sender added lower down, a look-alike domain, a look-alike server name and a display name never do.
+// The From line must be exactly one mailbox (comments and quoted names are not addresses).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { verdict, isAutoReply, addressOf } = require('../lib/agent-mail/verdict');
+const { verdict, isAutoReply, addressOf, parseFrom } = require('../lib/agent-mail/verdict');
 
 const H = (...pairs) => pairs.map(([name, value]) => ({ name, value }));
 const AR = (v) => ['Authentication-Results', v];
@@ -49,8 +50,65 @@ test('a lower Authentication-Results header added by the sender is ignored; only
   const real = AR('mx.google.com; dmarc=fail header.from=example.org; spf=pass');
   assert.equal(verdict(H(real, fake), 'sender@example.org').verified, false);     // Gmail's came first and says fail
   assert.equal(verdict(H(AR('mail.evil.example; dmarc=pass header.from=example.org')), 'sender@example.org').why, NONE);   // not from mx.google.com
-  assert.equal(verdict(H(AR('mail.evil.example; dmarc=pass header.from=example.org'), real), 'sender@example.org').verified, false);   // a foreign one above Gmail's is skipped, Gmail's decides
+  assert.equal(verdict(H(AR('mail.evil.example; dmarc=pass header.from=example.org'), real), 'sender@example.org').verified, false);   // a foreign one above Gmail's: no Gmail verdict (see the multiple-headers test below)
   assert.equal(verdict(H(['Subject', 'x']), 'sender@example.org').why, NONE);
+});
+
+test('the authentication server must be exactly mx.google.com: a look-alike name is not Gmail', () => {
+  const rest = '; dmarc=pass header.from=example.org';
+  for (const id of ['mx.google.com.evil.example', 'mx.google.community', 'xmx.google.com', 'mx.google.com.', 'mx.google.com:evil', 'mx.google.comevil']) {
+    const r = verdict(H(AR(id + rest)), 'sender@example.org');
+    assert.deepEqual(r, { verified: false, why: NONE }, id);
+  }
+  assert.equal(verdict(H(AR('mx.google.com' + rest)), 'sender@example.org').verified, true);
+  assert.equal(verdict(H(AR('  MX.Google.COM ' + rest)), 'sender@example.org').verified, true, 'letters and spaces around the name do not matter');
+});
+
+test('several Authentication-Results headers: only the first counts, and it must be mx.google.com\'s', () => {
+  const pass = AR('mx.google.com; dmarc=pass header.from=example.org');
+  const foreign = AR('mail.evil.example; dmarc=pass header.from=example.org');
+  const lookalike = AR('mx.google.com.evil.example; dmarc=pass header.from=example.org');
+  assert.deepEqual(verdict(H(foreign, pass), 'sender@example.org'), { verified: false, why: NONE }, 'a foreign first header: no Gmail verdict, even with a passing one below');
+  assert.deepEqual(verdict(H(lookalike, pass), 'sender@example.org'), { verified: false, why: NONE });
+  assert.equal(verdict(H(pass, foreign), 'sender@example.org').verified, true);
+  assert.equal(verdict(H(AR('mx.google.com; dmarc=fail header.from=example.org'), pass), 'sender@example.org').verified, false, 'a passing one below Gmail\'s own failing one is ignored');
+  assert.equal(verdict(H(AR('mx.google.com; dmarc=fail header.from=example.org'), lookalike), 'sender@example.org').verified, false);
+});
+
+test('From is read as exactly one mailbox: comments are dropped, quoted names are ignored, the last <> group is not trusted', () => {
+  const ok = [
+    ['Sam <sam@example.org>', 'sam@example.org'],
+    ['sam@example.org', 'sam@example.org'],
+    ['  SAM@Example.ORG ', 'sam@example.org'],
+    ['Sam <sam@example.org> (via <x@evil.example>)', 'sam@example.org'],
+    ['Sam (the <x@evil.example> one) <sam@example.org>', 'sam@example.org'],
+    ['sam@example.org (Sam <x@evil.example>)', 'sam@example.org'],
+    ['Sam (nested (comment <a@b.example>)) <sam@example.org>', 'sam@example.org'],
+    ['"Sam <x@evil.example>" <sam@example.org>', 'sam@example.org'],
+    ['"a \\" <x@evil.example>" <sam@example.org>', 'sam@example.org'],
+    ['"<owner@example.org>" <attacker@evil.example>', 'attacker@evil.example'],
+  ];
+  for (const [from, want] of ok) assert.equal(addressOf(from), want, from);
+  assert.deepEqual(parseFrom('Sam <sam@example.org>'), { ok: true, address: 'sam@example.org' });
+  const bad = [
+    'Sam <sam@example.org>, Other <x@example.org>', 'Sam <sam@example.org> <x@example.org>', '<sam@example.org> <x@example.org>', '<<sam@example.org>>',
+    'sam@example.org, x@example.org', 'Team: sam@example.org, x@example.org;', 'Team: <sam@example.org>;',
+    'sam@example.org <x@example.org>', 'Sam <sam@example.org', 'Sam sam@example.org>', 'Sam (unbalanced <sam@example.org>', 'Sam) <sam@example.org>',
+    '"Sam <sam@example.org>', 'Sam <sam@example.org> trailing', 'Sam Smith sam@example.org', 'Sam <>', 'Sam', '', '   ',
+  ];
+  const h = H(AR('mx.google.com; dmarc=pass header.from=example.org'));
+  for (const from of bad) {
+    assert.equal(addressOf(from), '', from);
+    assert.equal(parseFrom(from).ok, false, from);
+    assert.deepEqual(verdict(h, from), { verified: false, why: 'the From line could not be read as one address' }, from);
+  }
+});
+
+test('a trailing comment cannot pick the mailbox that Gmail checked: "Sam <sam@example.org> (via <x@evil.example>)" is sam@example.org', () => {
+  const forEvil = H(AR('mx.google.com; dmarc=pass header.from=evil.example'));   // Gmail checked evil.example, not example.org
+  assert.equal(verdict(forEvil, 'Sam <sam@example.org> (via <x@evil.example>)').verified, false);
+  const forSam = H(AR('mx.google.com; dmarc=pass header.from=example.org'));
+  assert.equal(verdict(forSam, 'Sam <sam@example.org> (via <x@evil.example>)').verified, true);
 });
 
 test('a look-alike domain does not pass: d.evil.example is not d', () => {

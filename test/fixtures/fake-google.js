@@ -45,7 +45,7 @@ async function startFakeGoogle() {
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
+    req.on('end', async () => {
       const u = new URL(req.url, 'http://127.0.0.1');
       const raw = Buffer.concat(chunks).toString('utf8');
       const rec = { method: req.method, path: u.pathname, query: u.search, auth: req.headers.authorization || '' };
@@ -53,6 +53,9 @@ async function startFakeGoogle() {
       else if (raw) { try { rec.json = JSON.parse(raw); } catch { rec.raw = raw; } }
       state.requests.push(rec);
       const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      // A test may set state.onRequest = async (rec) => {...}: it runs (and is awaited) before the request is answered, so a test
+      // can change the world "while Google is answering" (disconnect a mailbox, change the approved list, connect another one).
+      if (state.onRequest) await state.onRequest(rec);
 
       if (req.method === 'POST' && u.pathname === '/token') {
         const f = rec.form;
@@ -73,8 +76,12 @@ async function startFakeGoogle() {
         const rest = u.pathname.slice('/gmail/v1/users/me/'.length);
         if (req.method === 'GET' && rest === 'profile') return send(200, { emailAddress: state.profileAddress });
         if (req.method === 'GET' && rest === 'messages') {
-          const ids = Object.keys(state.messages).slice(0, Number(u.searchParams.get('maxResults')) || 100);
-          return send(200, { messages: ids.map((id) => ({ id, threadId: state.messages[id].threadId })), resultSizeEstimate: ids.length });
+          // Paging as Gmail does it: maxResults ids per page, newest first (insertion order here), and a nextPageToken while more remain.
+          const all = Object.keys(state.messages);
+          const size = Number(u.searchParams.get('maxResults')) || 100;
+          const start = /^p\d+$/.test(u.searchParams.get('pageToken') || '') ? Number(u.searchParams.get('pageToken').slice(1)) : 0;
+          const ids = all.slice(start, start + size);
+          return send(200, { messages: ids.map((id) => ({ id, threadId: state.messages[id].threadId })), resultSizeEstimate: all.length, ...(start + size < all.length ? { nextPageToken: `p${start + size}` } : {}) });
         }
         let m = rest.match(/^messages\/([^/]+)\/attachments\/([^/]+)$/);
         if (req.method === 'GET' && m) {
