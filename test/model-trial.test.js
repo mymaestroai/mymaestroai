@@ -808,6 +808,8 @@ test('samples: run.js reads --samples and the stub run stores them; a missing fi
   assert.strictEqual(run.parseArgs(['--models', 'a/b', '--samples', '/x/y.json']).samples, '/x/y.json');
   const trials = path.join(dir, 'modules', 'model-trial', 'home', 'trials');
   fs.mkdirSync(trials, { recursive: true });
+  const home = path.join(dir, 'modules', 'model-trial', 'home');
+  require('../modules/model-trial/lib/seal.js').ensureKeypair(home);   // the add-on server makes this keypair at plan time
   const sf = path.join(trials, 'o.samples.json');
   fs.writeFileSync(sf, JSON.stringify({ v: 1, trialId: 'o', agent: 'sam', ownerId: 'owner', baseline: 'cloud/x', models: ['cloud/x', 'cloud/y'], fingerprint: rules.agentFingerprint({ name: 'sam', model: 'cloud/x' }, false), texts: ['a request typed by the owner'] }), { mode: 0o600 });
   const af = path.join(dir, 'agents.json'), sfile = path.join(dir, 'settings.json');
@@ -819,7 +821,10 @@ test('samples: run.js reads --samples and the stub run stores them; a missing fi
   await run.main(['--models', 'cloud/x,cloud/y', '--agent', 'sam', '--out', out, '--only', 'safety-own', '--samples', sf], () => {});
   const r = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.deepStrictEqual(r.models.map((m) => m.samples.length), [1, 1]);
-  assert.strictEqual(r.models[0].samples[0].answer, 'stub answer');
+  assert.strictEqual(r.models[0].samples[0].answer, undefined, 'the answer is not in the results file');
+  const sealed = require('../modules/model-trial/lib/seal.js');
+  const opened = sealed.unseal(sealed.readPrivateKey(home), JSON.parse(fs.readFileSync(path.join(trials, 'o.samples.sealed'), 'utf8')), 'o');
+  assert.strictEqual(opened.models[0][0].answer, 'stub answer');
   const out2 = path.join(trials, 'o2.json');
   await run.main(['--models', 'cloud/x', '--out', out2, '--only', 'safety-own', '--samples', path.join(trials, 'o2.samples.json')], () => {});
   assert.strictEqual(JSON.parse(fs.readFileSync(out2, 'utf8')).models[0].samples, undefined);

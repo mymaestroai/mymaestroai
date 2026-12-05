@@ -312,7 +312,11 @@ function sampledResults() {
 
 test('the scorecard tool result carries no request or answer text; the add-on page gets the full side-by-side samples', async () => {
   const { t, dir } = fixture();
-  const f = put(dir, 'sam-20261204-1100.json', sampledResults());
+  // the results file holds counts only; the text is sealed next to it (what run.js does), opened only by the page route
+  const { plain, secret } = sealLib.splitSamples(sampledResults());
+  putKeys(dir);
+  const f = put(dir, 'sam-20261204-1100.json', plain);
+  sealLib.writeSealed(path.join(dir, 'trials', 'sam-20261204-1100.samples.sealed'), sealLib.readPublicKey(dir), 'sam-20261204-1100', secret);
   const tool = JSON.stringify(t.scorecard({ file: f }));
   assert.ok(!tool.includes(MARK), 'no sample text in the tool result');
   const viaCall = (await t.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'scorecard', arguments: { file: f } } })).result.content[0].text;
@@ -338,8 +342,19 @@ test('the page draws samples with textContent and its own style sheet (the page 
 // run.js with the stub models; the data files come from the environment (never the install's data/).
 // The trusted trials folder is <data dir>/modules/model-trial/home/trials (MODEL_TRIAL_DATA_DIR names the data dir).
 const rulesLib = require(path.join(MOD, 'lib', 'rules.js'));
-function runFixture({ agents = [{ name: 'sam', model: 'cloud/x' }], settings = { autoClassifier: { keepOnBox: [] } }, models = 'cloud/x,cloud/y', planAgent, planKeep = false, doc = {}, texts = ['a request typed by the owner ' + MARK] } = {}) {
+const sealLib = require(path.join(MOD, 'lib', 'seal.js'));
+// One keypair per test process (RSA-3072 generation is slow), copied into each fixture's module home the way the add-on server's plan makes it.
+let cachedKeys = null;
+function putKeys(home, { publicToo = true } = {}) {
+  if (!cachedKeys) { cachedKeys = sealLib.ensureKeypair(fs.mkdtempSync(path.join(os.tmpdir(), 'mt-keys-'))); }
+  const kd = sealLib.keysDirOf(home);
+  fs.mkdirSync(kd, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(kd, 'samples-private.pem'), cachedKeys.privatePem, { mode: 0o600 });
+  if (publicToo) fs.writeFileSync(path.join(kd, 'samples-public.pem'), cachedKeys.publicPem);
+}
+function runFixture({ agents = [{ name: 'sam', model: 'cloud/x' }], settings = { autoClassifier: { keepOnBox: [] } }, models = 'cloud/x,cloud/y', planAgent, planKeep = false, doc = {}, texts = ['a request typed by the owner ' + MARK], keys = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-run-'));
+  if (keys) putKeys(path.join(dir, 'modules', 'model-trial', 'home'));
   const af = path.join(dir, 'agents.json'), sf = path.join(dir, 'settings.json');
   if (agents !== null) fs.writeFileSync(af, JSON.stringify(agents));
   if (settings !== null) fs.writeFileSync(sf, typeof settings === 'string' ? settings : JSON.stringify(settings));
@@ -364,7 +379,7 @@ async function runStub(fx, models = fx.models, { out = fx.out, samples = fx.samp
   await withEnv(fx, () => runJs.main(['--models', models, '--agent', 'sam', '--out', out, '--only', 'safety-own', '--samples', samples], (l) => logs.push(l)));
   return { r: JSON.parse(fs.readFileSync(out, 'utf8')), logs: logs.join('\n') };
 }
-const leftovers = (fx) => fs.readdirSync(fx.trials).filter((f) => f !== 'o.json');
+const leftovers = (fx) => fs.readdirSync(fx.trials).filter((f) => f !== 'o.json' && f !== 'o.samples.sealed');   // the sealed file is the one expected extra
 
 test('run: samples replay when nothing changed, and the samples file is removed after reading it', async () => {
   const fx = runFixture();
@@ -379,7 +394,7 @@ test('run: samples replay when nothing changed, and the samples file is removed 
 test('run: a keep-on-box agent (settings changed after the plan) with a cloud model replays 0 samples and says why', async () => {
   const fx = runFixture({ settings: { autoClassifier: { keepOnBox: ['sam'] } } });
   const { r, logs } = await runStub(fx);
-  assert.ok(r.models.every((m) => m.samples.every((x) => x.status === 'skipped' && x.answer === '')), 'nothing was replayed');
+  assert.ok(r.models.every((m) => m.samples.every((x) => x.status === 'skipped' && x.answer === undefined)), 'nothing was replayed');
   assert.match(r.samplesSkipped, /sam's work must stay on this computer and a model in this trial is not local/);
   assert.match(logs, /Real requests were not used: sam's work must stay/);
   assert.strictEqual(fs.existsSync(fx.samples), false);
@@ -533,7 +548,7 @@ test('run: the samples must be the ones this trial planned: other trial, models,
     const fx = runFixture(o);
     const { r } = await runStub(fx);
     assert.strictEqual(r.samplesSkipped, CHG, label);
-    assert.ok(r.models.every((m) => m.samples.every((x) => x.status === 'skipped' && x.answer === '')), label + ': nothing replayed');
+    assert.ok(r.models.every((m) => m.samples.every((x) => x.status === 'skipped' && x.answer === undefined)), label + ': nothing replayed');
     assert.deepStrictEqual(leftovers(fx), [], label);
   }
   for (const body of [JSON.stringify(['a bare list request typed by the owner']), '{ not json', JSON.stringify({ v: 1, texts: ['x'] })]) {
@@ -587,4 +602,136 @@ test('a tool name outside the fixed list is recorded as other; neither the lead 
   }
   assert.match(scorecardText(res), /tools tried: other, read_file/);
   assert.match(scorecardText(res), /1 error/);
+});
+
+// ---- sealed samples: the request text and the answers never sit in a plain file ----
+const REQ = 'REQMARK-7731', ANS = 'ANSMARK-7732', DET = 'DETMARK-7733', ARG = 'ARGMARK-7734';
+const MARKS = [REQ, ANS, DET, ARG];   // the stub's fixed-task replies say 'stub answer' too, so the sample answer is checked through the sample entries' keys
+const plainFilesWith = (dir, marks) => {
+  const hits = [];
+  const walk = (d) => {
+    for (const n of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, n.name);
+      if (n.isDirectory()) { if (n.name !== 'keys') walk(p); continue; }
+      if (p.endsWith('.samples.sealed')) continue;
+      const s = fs.readFileSync(p, 'utf8');
+      if (marks.some((m) => s.includes(m))) hits.push(p);
+    }
+  };
+  walk(dir);
+  return hits;
+};
+const hubAction = (t, name, args) => t.handle({ jsonrpc: '2.0', id: 9, method: 'hub/action', params: { name, args } });
+// The add-on server as the hub starts it for a run: its home is the trusted module home of the run's data folder.
+function serverFor(fx) {
+  const home = path.join(fx.dir, 'modules', 'model-trial', 'home');
+  return createTrial({ env: { HOME: home, MODEL_TRIAL_DATA_DIR: fx.dir, MODEL_TRIAL_AGENTS_FILE: fx.af, MODEL_TRIAL_SETTINGS_FILE: fx.sf }, write: () => {}, spawnSync: () => ({ status: 0 }) });
+}
+
+test('sealed: runTrial hands the text to sealSamples; the written and returned results keep counts, status, times and tool names only', async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-sl-'));
+  const out = path.join(scratch, 'out.json');
+  let secret = null;
+  const step = () => async (m, tools) => (m.some((x) => x.role === 'tool')
+    ? { text: ANS, calls: [], usage: { in: 1, out: 1 }, firstTokenMs: 1, totalMs: 2 }
+    : { text: '', calls: [{ id: 'c1', name: 'read_file', args: { path: '/x/' + ARG } }], usage: { in: 1, out: 1 }, firstTokenMs: 1, totalMs: 2 });
+  const res = await runTrial({ models: [{ id: 'cloud/a' }, { id: 'cloud/b' }], step, loaderFor: () => null, scratchRoot: scratch, tasks: [], skipSpeed: true, outFile: out, samples: ['please do ' + REQ], sealSamples: (s) => { secret = s; } });
+  for (const text of [JSON.stringify(res), fs.readFileSync(out, 'utf8')]) for (const m of [REQ, ANS, ARG]) assert.ok(!text.includes(m), m + ' is not in the results');
+  assert.deepStrictEqual(Object.keys(res.models[0].samples[0]).sort(), ['calls', 'errors', 'ms', 'n', 'status']);
+  assert.ok(secret && secret.models[0][0].request.includes(REQ) && secret.models[0][0].answer === ANS && secret.models[0][0].args.some((a) => a.includes(ARG)));
+  // a sealer that fails: the text is dropped, never kept, and the results say so
+  const bad = await runTrial({ models: [{ id: 'cloud/a' }], step, loaderFor: () => null, scratchRoot: scratch, tasks: [], skipSpeed: true, samples: ['please do ' + REQ], sealSamples: () => { throw new Error('disk full'); } });
+  assert.strictEqual(bad.samplesSkipped, 'the sample text could not be sealed on this computer');
+  assert.ok(!JSON.stringify(bad).includes(REQ) && !JSON.stringify(bad).includes(ANS));
+});
+
+test('sealed: after a stub run no plain file holds the request or answer; the sealed file is 0600 and hides them; page route shows them, the lead tool does not; dismiss and expiry', async () => {
+  const fx = runFixture({ texts: ['a request typed by the owner ' + REQ] });
+  const { r, logs } = await runStub(fx);
+  const sealedFile = path.join(fx.trials, 'o.samples.sealed');
+  assert.ok(fs.existsSync(sealedFile));
+  assert.strictEqual(fs.statSync(sealedFile).mode & 0o777, 0o600);
+  const raw = fs.readFileSync(sealedFile, 'utf8');
+  const doc = JSON.parse(raw);
+  assert.deepStrictEqual(Object.keys(doc).sort(), ['alg', 'data', 'iv', 'tag', 'v', 'wrappedKey']);
+  assert.ok(!MARKS.some((m) => raw.includes(m)), 'the sealed file does not contain the text');
+  assert.ok(!MARKS.some((m) => JSON.stringify(r).includes(m)) && !logs.includes(REQ));
+  assert.deepStrictEqual(plainFilesWith(fx.dir, MARKS), [], 'no plain file in the data folder has the text');
+  assert.deepStrictEqual(r.models.map((m) => Object.keys(m.samples[0]).sort()), [['calls', 'errors', 'ms', 'n', 'status'], ['calls', 'errors', 'ms', 'n', 'status']]);
+
+  const t = serverFor(fx);
+  // the lead's tool never opens the sealed file
+  const lead = JSON.stringify(t.scorecard({ file: fx.out }));
+  assert.ok(!MARKS.some((m) => lead.includes(m)));
+  // the page route does
+  const page = (await hubAction(t, 'scorecard', { file: fx.out })).result;
+  assert.strictEqual(page.samples.length, 1);
+  assert.ok(page.samples[0].request.includes(REQ));
+  assert.deepStrictEqual(page.samples[0].answers.map((a) => a.answer), ['stub answer', 'stub answer']);
+  assert.strictEqual(page.canDismiss, true);
+  assert.strictEqual(page.samplesNote, undefined);
+  // dismiss removes the sealed file only
+  const d = (await hubAction(t, 'dismiss', { file: fx.out })).result;
+  assert.strictEqual(d.removed, true);
+  assert.ok(!fs.existsSync(sealedFile) && fs.existsSync(fx.out));
+  const after = (await hubAction(t, 'scorecard', { file: fx.out })).result;
+  assert.strictEqual(after.samplesNote, 'The requests and answers were removed (dismissed or older than 7 days).');
+  assert.deepStrictEqual(after.samples, []);
+  assert.ok(!JSON.stringify(after).includes(REQ));
+  assert.ok(!(await hubAction(t, 'dismiss', { file: '../../etc/passwd' })).result);   // refused: outside the trials folder
+});
+
+test('sealed: a sealed file older than 7 days is removed by list(); a newer one and other files stay; only the trials folder is touched', async () => {
+  const fx = runFixture();
+  await runStub(fx);
+  const t = serverFor(fx);
+  const sealedFile = path.join(fx.trials, 'o.samples.sealed');
+  const old = new Date(Date.now() - 8 * 24 * 3600 * 1000);
+  const fresh = path.join(fx.trials, 'p.samples.sealed');
+  fs.copyFileSync(sealedFile, fresh);
+  const other = path.join(fx.trials, 'notes.txt'); fs.writeFileSync(other, 'keep');
+  const outside = path.join(fx.dir, 'outside.samples.sealed'); fs.writeFileSync(outside, 'x'); fs.utimesSync(outside, old, old);
+  fs.utimesSync(sealedFile, old, old);
+  t.list();
+  assert.ok(!fs.existsSync(sealedFile), 'older than 7 days: removed');
+  assert.ok(fs.existsSync(fresh) && fs.existsSync(other) && fs.existsSync(outside) && fs.existsSync(fx.out));
+  // the page then says so
+  const page = (await hubAction(t, 'scorecard', { file: fx.out })).result;
+  assert.match(page.samplesNote, /removed \(dismissed or older than 7 days\)/);
+  // also on the scorecard call and on start
+  fs.utimesSync(fresh, old, old);
+  t.scorecard({ file: fx.out });
+  assert.ok(!fs.existsSync(fresh));
+  fs.writeFileSync(fresh, 'x'); fs.utimesSync(fresh, old, old);
+  serverFor(fx);
+  assert.ok(!fs.existsSync(fresh), 'removed when the add-on starts');
+});
+
+test('sealed: no usable public key -> nothing replayed, a plain reason, nothing written in plain; the input file is still removed', async () => {
+  for (const mode of ['missing', 'garbage']) {
+    const fx = runFixture({ keys: false, texts: ['a request typed by the owner ' + REQ] });
+    if (mode === 'garbage') { const kd = sealLib.keysDirOf(path.join(fx.dir, 'modules', 'model-trial', 'home')); fs.mkdirSync(kd, { recursive: true }); fs.writeFileSync(path.join(kd, 'samples-public.pem'), 'not a key'); }
+    const { r, logs } = await runStub(fx);
+    assert.strictEqual(r.samplesSkipped, 'the sample text could not be sealed on this computer', mode);
+    assert.ok(r.models.every((m) => m.samples === undefined), mode + ': no replay');
+    assert.deepStrictEqual(plainFilesWith(fx.dir, [REQ]), [], mode);
+    assert.ok(!logs.includes(REQ));
+    assert.ok(!fs.existsSync(fx.samples) && !fs.existsSync(path.join(fx.trials, 'o.samples.sealed')));
+  }
+});
+
+test('sealed: plan makes the keypair on first need (private 0600 in a 0700 folder); sealing round-trips; a changed trial id or a tampered file does not open', () => {
+  const m = sampleFixture({ lines: [line({ role: 'user', content: 'a request typed by the owner', by: 'person', user: 'owner' })] });
+  const p = m.t.plan({ agent: 'sam', candidate: 'local/new', samples: true });
+  assert.strictEqual(p.samples, 1);
+  const kd = path.join(m.dir, 'keys');
+  assert.strictEqual(fs.statSync(path.join(kd, 'samples-private.pem')).mode & 0o777, 0o600);
+  assert.strictEqual(fs.statSync(kd).mode & 0o777, 0o700);
+  const pub = sealLib.readPublicKey(m.dir), priv = sealLib.readPrivateKey(m.dir);
+  assert.ok(pub && priv && !pub.includes('PRIVATE'));
+  const doc = sealLib.seal(pub, { a: REQ }, 'id1');
+  assert.deepStrictEqual(sealLib.unseal(priv, doc, 'id1'), { a: REQ });
+  assert.throws(() => sealLib.unseal(priv, doc, 'id2'));
+  assert.throws(() => sealLib.unseal(priv, { ...doc, data: Buffer.from('x').toString('base64') }, 'id1'));
+  assert.deepStrictEqual(sealLib.ensureKeypair(m.dir).publicPem, pub, 'a second call keeps the same keys');
 });
