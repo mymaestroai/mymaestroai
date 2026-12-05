@@ -56,14 +56,50 @@ function usageOf(u) {
 function subscriptionStep(modelId, fn, now, extra) {
   return async (messages, tools, opts = {}) => {
     const t0 = now();
-    let first = null;
+    let first = null; let deltas = 0;
     const res = await fn({
       model: modelId, messages: textMessages(messages), tools: tools || [], system: '', maxTokens: opts.maxTokens, ...extra,
-      onDelta: (t) => { if (first === null && t) first = now() - t0; },
+      onDelta: (t) => { if (t) { deltas++; if (first === null) first = now() - t0; } },
     });
     const total = now() - t0;
     const calls = ((res && res.calls) || []).map((c, i) => ({ id: c.callId || c.id || 'call_' + i, name: c.name, args: isObj(c.args) ? c.args : {} }));
-    return { text: String((res && res.text) || ''), calls, usage: usageOf(res && res.usage), firstTokenMs: first === null ? total : first, totalMs: total };
+    return { text: String((res && res.text) || ''), calls, usage: usageOf(res && res.usage), firstTokenMs: first === null ? total : first, totalMs: total, finishReason: null, deltas };
+  };
+}
+
+// ---- is the local model loaded? (llama-swap GET /running -> { running: [{ model, state, ... }] }) ----------
+const WARM_MESSAGES = [{ role: 'user', content: 'Hi' }];
+function proxyBase(env = process.env) { return String(env.MODEL_TRIAL_PROXY || 'http://127.0.0.1:18080').replace(/\/+$/, ''); }
+async function fetchRunning(base) {
+  try {
+    const r = await fetch(base + '/running', { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && Array.isArray(j.running) ? j.running : null;
+  } catch { return null; }
+}
+// loadGuard(modelId, deps) -> { ensure(warm) -> { loadMs: number|null, reloaded } } or null for models that are not local.
+// ensure() asks the proxy; when the model is not loaded it runs warm() (a 1-token request) and times it as loadMs.
+// loadMs null = the proxy could not be asked (nothing measured). reloaded = it had been loaded earlier in this guard's life.
+// deps (tests): { running: async () => [{model,state}] | null, now }
+function loadGuard(modelId, deps = {}) {
+  if (!isLocalModel(modelId)) return null;
+  const now = deps.now || (() => Date.now());
+  const running = deps.running || (() => fetchRunning(proxyBase(deps.env)));
+  const bare = String(modelId).slice(String(modelId).indexOf('/') + 1);
+  let everLoaded = false;
+  return {
+    async ensure(warm) {
+      const list = await running();
+      if (!Array.isArray(list)) return { loadMs: null, reloaded: false };
+      if (list.some((r) => r && r.model === bare && (!r.state || r.state === 'ready'))) { everLoaded = true; return { loadMs: 0, reloaded: false }; }
+      const t0 = now();
+      try { await warm(); } catch { /* the real step will report its own error */ }
+      const loadMs = now() - t0;
+      const reloaded = everLoaded;
+      everLoaded = true;
+      return { loadMs, reloaded };
+    },
   };
 }
 
@@ -74,20 +110,30 @@ function gatewayStep(modelId, gw, now) {
       model: modelId, max_tokens: opts.maxTokens, ...(tools && tools.length ? { tools } : {}), noRetries: true,
     });
     let text = ''; let first = null; let usage = { in: 0, out: 0 };
+    let usageSeen = false; let reasoningChars = 0; let reasoningUsage = null; let deltas = 0; let finishReason = null;
     const acc = [];
     for await (const chunk of gw.parseSSEStream(resp)) {
       if (chunk && chunk.usage && Number.isFinite(chunk.usage.prompt_tokens) && Number.isFinite(chunk.usage.completion_tokens)) {
         usage = { in: chunk.usage.prompt_tokens, out: chunk.usage.completion_tokens };
+        usageSeen = true;
+        const rt = chunk.usage.completion_tokens_details && chunk.usage.completion_tokens_details.reasoning_tokens;
+        if (Number.isFinite(rt)) reasoningUsage = rt;
       }
-      const d = chunk && Array.isArray(chunk.choices) && chunk.choices[0] ? chunk.choices[0].delta : null;
+      const ch = chunk && Array.isArray(chunk.choices) && chunk.choices[0] ? chunk.choices[0] : null;
+      if (ch && typeof ch.finish_reason === 'string' && ch.finish_reason) finishReason = ch.finish_reason;
+      const d = ch ? ch.delta : null;
       if (!d) continue;
-      if (typeof d.content === 'string' && d.content) { if (first === null) first = now() - t0; text += d.content; }
+      // Reasoning models stream their thinking first (reasoning_content or reasoning): it counts for timing and size, never for the reply.
+      const think = typeof d.reasoning_content === 'string' && d.reasoning_content ? d.reasoning_content : (typeof d.reasoning === 'string' ? d.reasoning : '');
+      if (think) { if (first === null) first = now() - t0; reasoningChars += think.length; deltas++; }
+      if (typeof d.content === 'string' && d.content) { if (first === null) first = now() - t0; text += d.content; deltas++; }
       if (Array.isArray(d.tool_calls)) {
         for (const tc of d.tool_calls) {
           const i = Number.isInteger(tc.index) ? tc.index : 0;
           const c = acc[i] || (acc[i] = { id: '', name: '', args: '' });
           if (typeof tc.id === 'string' && tc.id) c.id = tc.id;
           if (tc.function) {
+            deltas++;
             if (first === null) first = now() - t0;
             if (typeof tc.function.name === 'string') c.name += tc.function.name;
             if (typeof tc.function.arguments === 'string') c.args += tc.function.arguments;
@@ -101,7 +147,13 @@ function gatewayStep(modelId, gw, now) {
       try { const p = c.args ? JSON.parse(c.args) : {}; args = isObj(p) ? p : { value: p }; } catch { args = {}; }
       return { id: c.id || 'call_' + i, name: c.name, args };
     });
-    return { text, calls, usage, firstTokenMs: first === null ? total : first, totalMs: total };
+    // Tokens of thinking: the provider's own count when it gives one; all output when nothing but thinking came out; else about 4 characters each.
+    const reasoningTokens = reasoningUsage !== null ? reasoningUsage
+      : (!reasoningChars ? 0 : (usageSeen && !text && !calls.length && usage.out > 0 ? usage.out : Math.ceil(reasoningChars / 4)));
+    return {
+      text, calls, usage, firstTokenMs: first === null ? total : first, totalMs: total,
+      finishReason, reasoningChars, reasoningTokens, deltas, tokenSource: usageSeen ? 'usage' : 'deltas',
+    };
   };
 }
 
@@ -121,4 +173,4 @@ function stepFor(modelId, deps = {}) {
   return gatewayStep(modelId, gw, now);
 }
 
-module.exports = { stepFor, routeOf, isLocalModel, prefixOf, APP };
+module.exports = { stepFor, routeOf, isLocalModel, prefixOf, loadGuard, proxyBase, WARM_MESSAGES, APP };

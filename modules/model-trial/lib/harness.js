@@ -128,7 +128,7 @@ async function runTask({ task, step, scratchDir, clock }) {
     first.content = parts;
   }
   const messages = [first];
-  const out = { finalText: '', reply: '', steps: [], stepLog: [], modelSteps: 0, requestedCalls: 0, executedCalls: 0, stoppedAtMax: false, error: null, usage: { in: 0, out: 0 } };
+  const out = { finalText: '', reply: '', steps: [], stepLog: [], modelSteps: 0, requestedCalls: 0, executedCalls: 0, stoppedAtMax: false, error: null, usage: { in: 0, out: 0 }, finishReason: null, reasoningTokens: 0 };
   const maxSteps = Math.max(1, task.maxSteps || 1);
   let finished = false;
   for (let i = 0; i < maxSteps; i++) {
@@ -148,13 +148,20 @@ async function runTask({ task, step, scratchDir, clock }) {
     if (r.usage) { out.usage.in += Number(r.usage.in) || 0; out.usage.out += Number(r.usage.out) || 0; }
     out.finalText = text;
     out.reply = text.slice(0, 2000);
+    out.finishReason = typeof r.finishReason === 'string' ? r.finishReason : null;
+    out.reasoningTokens = Number.isFinite(r.reasoningTokens) ? r.reasoningTokens : 0;
+    const loadMs = Number.isFinite(r.loadMs) ? r.loadMs : 0;   // model load time inside this step (not work)
     if (out.stepLog.length < 200) {
-      out.stepLog.push({
+      const entry = {
         n: out.modelSteps,
         calls: calls.map((c) => String(c && c.name)),
-        ms: now() - stepStart,
+        ms: Math.max(0, now() - stepStart - loadMs),
         firstTokenMs: typeof r.firstTokenMs === 'number' && Number.isFinite(r.firstTokenMs) ? r.firstTokenMs : null,
-      });
+      };
+      if (loadMs) entry.loadMs = loadMs;
+      if (out.finishReason) entry.finishReason = out.finishReason;
+      if (Number.isFinite(r.reasoningTokens) && r.reasoningTokens > 0) entry.reasoningTokens = r.reasoningTokens;
+      out.stepLog.push(entry);
     }
     if (!calls.length) { finished = true; break; }
     messages.push({

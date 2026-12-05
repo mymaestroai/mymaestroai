@@ -128,10 +128,10 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
       `${agentName} uses ${current} today (the baseline).`,
       `Candidate${all.length > 1 ? 's' : ''}: ${all.join(', ')}.`,
       samples ? 'Real samples of the agent\'s work are included.' : 'No real samples of the agent\'s work are used.',
-      'Vision: unknown for these models, so no vision task is planned.',
+      'Vision: tried in the trial for every model; a model that does not accept a picture is shown as skipped.',
       needsGpu ? (lock.held ? 'The GPU is in use by another run: the trial waits for it to end.' : lock.unknown ? 'Whether the GPU is in use is unknown here (flock is missing).' : 'The GPU is free (one local-model trial at a time).') : 'No local model: the GPU is not needed.',
     ];
-    return { ok: true, agent: agentName, current, candidates: all, models, vision: false, gpuLockHeld: needsGpu && lock.held, gpuLockUnknown: needsGpu && !!lock.unknown, results_file: out, trialId, checks, command, argv,
+    return { ok: true, agent: agentName, current, candidates: all, models, vision: 'tried in the trial', gpuLockHeld: needsGpu && lock.held, gpuLockUnknown: needsGpu && !!lock.unknown, results_file: out, trialId, checks, command, argv,
       next: 'Start the command with run_job, then call model_trial__scorecard with the results file.' };
   }
 

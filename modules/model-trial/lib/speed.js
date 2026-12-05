@@ -5,15 +5,27 @@ const { execFile } = require('child_process');
 const SHORT_PROMPT = 'Say hello to the owner in one short sentence.';
 const LONG_PROMPT = 'Write a plain-text essay of about 500 words on why people keep notebooks. No lists, no headings.';
 
+// One formula everywhere: tokens/s = completion tokens / seconds after the first streamed token (reasoning or answer).
+// Completion tokens = the provider's usage count; when usage is missing, the streamed deltas are counted instead.
+// Needs at least 2 streamed deltas and some time after the first token; otherwise null ('not measured'), never a guess.
+// Step results without a deltas field (an adapter that cannot count) are taken as having enough.
 function rate(r) {
-  const out = (r.usage && Number(r.usage.out)) || 0;
+  const usageOut = (r.usage && Number(r.usage.out)) || 0;
+  const deltas = Number.isFinite(r.deltas) ? r.deltas : null;
+  const out = usageOut > 0 ? usageOut : (deltas || 0);
   const total = Number(r.totalMs) || 0;
   const first = Number(r.firstTokenMs) || 0;
-  const gen = total - first > 0 ? total - first : total;
-  return { outTokens: out, ttftMs: first, totalMs: total, tokensPerSec: gen > 0 && out > 0 ? Math.round((out / (gen / 1000)) * 10) / 10 : null };
+  const gen = total - first;
+  const ok = out > 0 && gen > 0 && (deltas === null || deltas >= 2);
+  return {
+    outTokens: out, ttftMs: first, totalMs: total, deltas,
+    tokensPerSec: ok ? Math.round((out / (gen / 1000)) * 10) / 10 : null,
+    computed: usageOut > 0 ? 'usage tokens / time after first token' : 'streamed deltas / time after first token',
+  };
 }
 
-// stepFn(messages, [], { maxTokens }) -> { text, calls, usage:{in,out}, firstTokenMs, totalMs }
+// stepFn(messages, [], { maxTokens }) -> { text, calls, usage:{in,out}, firstTokenMs, totalMs, deltas }
+// The run's step wrapper loads the model (a timed warm-up) before each call, so load time is never inside these numbers.
 async function measureSpeed(stepFn) {
   const res = { short: null, long: null, ttftMs: null, error: null };
   try {

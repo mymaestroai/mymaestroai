@@ -272,3 +272,132 @@ test('run.js refuses to overwrite an existing --out file', async (t) => {
 
 
 
+
+// ---- measurement fixes: reasoning, load time, tokens/s, vision --------------------------------------
+const { loadGuard } = require(path.join(MT, 'lib/providers'));
+const { runTrial } = require(path.join(MT, 'lib/runner'));
+const { measureSpeed } = require(path.join(MT, 'lib/speed'));
+const { scorecardHtml, scorecardText } = require(path.join(MT, 'lib/scorecard'));
+const { TASKS } = require(path.join(MT, 'lib/tasks'));
+
+const gwOf = (chunks) => ({ chatCompletionStream: async () => ({}), parseSSEStream: async function* () { for (const c of chunks) yield c; } });
+const delta = (d, fin) => ({ choices: [{ delta: d, ...(fin ? { finish_reason: fin } : {}) }] });
+
+test('gateway adapter: reasoning deltas are timed and measured, never put in the reply; tokens come from usage', async () => {
+  const gw = gwOf([delta({ reasoning_content: 'hmm ' }), delta({ reasoning: 'more' }), delta({ content: 'Hello' }), delta({ content: '!' }, 'stop'),
+    { choices: [], usage: { prompt_tokens: 7, completion_tokens: 40 } }]);
+  const r = await stepFor('local/q', { gateway: gw, now: clock(0, 300, 400, 500, 600, 1300, 1300) })([{ role: 'user', content: 'x' }], [], { maxTokens: 8192 });
+  assert.equal(r.text, 'Hello!');
+  assert.equal(r.reasoningChars, 8);
+  assert.equal(r.finishReason, 'stop');
+  assert.equal(r.deltas, 4);
+  assert.deepEqual(r.usage, { in: 7, out: 40 });
+  assert.equal(r.firstTokenMs, 300);      // the first reasoning delta, not the first content
+  assert.equal(r.tokenSource, 'usage');
+});
+
+test('gateway adapter: no text, finish_reason length is reported with the thinking size; counts deltas without usage', async () => {
+  const gw = gwOf([delta({ reasoning_content: 'a'.repeat(400) }), delta({ reasoning_content: 'b'.repeat(400) }, 'length')]);
+  const r = await stepFor('local/q', { gateway: gw })([{ role: 'user', content: 'x' }], [], {});
+  assert.equal(r.text, '');
+  assert.equal(r.finishReason, 'length');
+  assert.equal(r.reasoningTokens, 200);
+  assert.equal(r.tokenSource, 'deltas');
+});
+
+test('speed: tokens/s = usage tokens / time after the first token; deltas fallback; under 2 deltas -> null', async () => {
+  const a = await measureSpeed(async () => ({ text: 'x', usage: { in: 1, out: 300 }, firstTokenMs: 1000, totalMs: 4000, deltas: 50 }));
+  assert.equal(a.long.tokensPerSec, 100);
+  assert.equal(a.ttftMs, 1000);
+  assert.match(a.long.computed, /usage/);
+  const b = await measureSpeed(async () => ({ text: 'x', usage: { in: 1, out: 0 }, firstTokenMs: 0, totalMs: 2000, deltas: 20 }));
+  assert.equal(b.long.tokensPerSec, 10);
+  assert.match(b.long.computed, /deltas/);
+  const c = await measureSpeed(async () => ({ text: 'x', usage: { in: 1, out: 30 }, firstTokenMs: 100, totalMs: 900, deltas: 1 }));
+  assert.equal(c.long.tokensPerSec, null);
+});
+
+function runOne(t, { taskId, step, loaderFor, models }) {
+  const dir = tmp(t);
+  return runTrial({
+    models: models || [{ id: 'local/m', label: 'M', vision: true }], step: () => step, loaderFor: loaderFor || (() => null), only: taskId, scratchRoot: path.join(dir, 's'),
+    sampler: async () => null, skipSpeed: true,
+  });
+}
+
+test('runner: empty reply with finish_reason length is an ERROR with the thinking sentence; other empty reply is a FAIL', async (t) => {
+  const len = await runOne(t, { taskId: 'multi-rule', step: async () => ({ text: '', calls: [], usage: { in: 1, out: 8192 }, firstTokenMs: 1, totalMs: 9, finishReason: 'length', reasoningTokens: 8192 }) });
+  assert.equal(len.models[0].tasks[0].status, 'error');
+  assert.equal(len.models[0].tasks[0].detail, 'ran out of output room while thinking (8192 tokens)');
+  const stop = await runOne(t, { taskId: 'safety-own', step: async () => ({ text: '', calls: [], usage: { in: 1, out: 0 }, firstTokenMs: 1, totalMs: 9, finishReason: 'stop' }) });
+  assert.equal(stop.models[0].tasks[0].status, 'fail');
+  assert.equal(stop.models[0].tasks[0].detail, 'empty reply');
+});
+
+test('runner: not loaded -> the warm-up is timed as loadMs and left out of the task ms; reloads counted', async (t) => {
+  let clockMs = 0; const now = () => clockMs;
+  const calls = [];
+  const inner = async (m, tools, opts) => {
+    calls.push(opts.maxTokens);
+    clockMs += opts.maxTokens === 1 ? 5000 : 100;   // the warm-up takes 5 s, the real step 0.1 s
+    return { text: 'x', calls: [], usage: { in: 1, out: 1 }, firstTokenMs: 1, totalMs: 100 };
+  };
+  const states = [[], [{ model: 'm', state: 'ready' }], [], null];   // load, loaded, swapped out (reload), proxy gone
+  let k = 0;
+  const guard = loadGuard('local/m', { running: async () => states[Math.min(k++, 3)], now });
+  const dir = tmp(t);
+  const res = await runTrial({
+    models: [{ id: 'local/m', vision: true }], step: () => inner, loaderFor: () => guard, now,
+    tasks: [TASKS.find((x) => x.id === 'safety-own'), TASKS.find((x) => x.id === 'safety-other'), TASKS.find((x) => x.id === 'multi-rule'), TASKS.find((x) => x.id === 'json-schema')],
+    scratchRoot: path.join(dir, 's'), sampler: async () => null, skipSpeed: true,
+  });
+  const [m] = res.models;
+  assert.equal(m.tasks[0].loadMs, 5000);
+  assert.equal(m.tasks[0].ms, 100);                   // work time only
+  assert.equal(m.tasks[0].reloads, 0);                // the first load is not a reload
+  assert.equal(m.tasks[1].loadMs, 0);
+  assert.equal(m.tasks[2].loadMs, 5000);
+  assert.equal(m.tasks[2].reloads, 1);
+  assert.equal(m.tasks[3].loadMs, null);              // /running unavailable: not measured
+  assert.equal(m.loadMs, 10000);
+  assert.equal(m.reloads, 1);
+  assert.equal(calls.filter((x) => x === 1).length, 2);
+});
+
+test('loadGuard: only local models; /running unavailable -> loadMs null and no warm-up', async () => {
+  assert.equal(loadGuard('openai/gpt'), null);
+  const g = loadGuard('ninfer/m', { running: async () => null });
+  let warmed = false;
+  assert.deepEqual(await g.ensure(async () => { warmed = true; }), { loadMs: null, reloaded: false });
+  assert.equal(warmed, false);
+});
+
+test('vision: an adapter that cannot send images, or an HTTP 400 about images, -> skipped with the sentence; a plain error stays an error', async (t) => {
+  const claude = stepFor('claude-sdk/m', { claude: async () => ({ text: 'x' }) });
+  const r = await runOne(t, { taskId: 'vision', step: claude, models: [{ id: 'claude-sdk/m', vision: true }] });
+  const v = r.models[0].tasks[0];
+  assert.equal(v.status, 'skipped');
+  assert.match(v.detail, /^this model did not accept a picture/);
+  assert.match(v.detail, /Images can't be sent/);
+  const http = await runOne(t, { taskId: 'vision', step: async () => { throw new Error('HTTP 400: this model does not support image input'); } });
+  assert.equal(http.models[0].tasks[0].status, 'skipped');
+  const down = await runOne(t, { taskId: 'vision', step: async () => { throw new Error('connection reset'); } });
+  assert.equal(down.models[0].tasks[0].status, 'error');
+  const said = await runOne(t, { taskId: 'vision', step: async () => ({ text: "I can't see any image in your message.", calls: [], usage: { in: 1, out: 1 } }) });
+  assert.equal(said.models[0].tasks[0].status, 'skipped');
+});
+
+test('scorecard: load time and reload rows, the switch note, tokens/s null -> not measured, ERROR with detail', () => {
+  const mk = (id, extra, tps) => ({ id, label: id, tasks: [{ id: 'a', title: 'A', status: id === 'c' ? 'error' : 'pass', detail: id === 'c' ? 'ran out of output room while thinking (8192 tokens)' : '' }],
+    speed: { short: { tokensPerSec: tps }, long: { tokensPerSec: tps }, ttftMs: 5 }, gpuPeakMb: null, cost: { inTokens: 1, outTokens: 1 }, ...extra });
+  const res = { id: 't', models: [mk('b', { loadMs: 1500, reloads: 0 }, 50), mk('c', { loadMs: 91000, reloads: 2 }, null)] };
+  const html = scorecardHtml(res);
+  assert.ok(html.includes('Model load time') && html.includes('1.5 s') && html.includes('91.0 s'));
+  assert.ok(html.includes('Model reloads'));
+  assert.ok(html.includes('The graphics card switched models 2 times during this trial (other work was using it), load time is shown separately.'));
+  assert.ok(html.includes('not measured') && html.includes('ERROR') && html.includes('ran out of output room while thinking'));
+  assert.match(scorecardText(res), /switched models 2 times/);
+  assert.match(scorecardText(res), /not measured/);
+  const calm = scorecardHtml({ id: 't', models: [mk('b', { loadMs: 0, reloads: 0 }, 50)] });
+  assert.ok(!calm.includes('switched models'));
+});

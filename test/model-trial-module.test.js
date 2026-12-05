@@ -105,7 +105,7 @@ test('plan returns the exact command for a good case', () => {
   assert.match(p.command, /^'node' '.*modules[\\/]model-trial[\\/]run\.js' '--models' 'claude-sdk\/default,local\/new' '--agent' 'sam' '--out' /);
   assert.ok(p.command.includes(path.join(dir, 'trials', 'sam-')) && /sam-\d{8}-\d{6}-[0-9a-f]{6}\.json'$/.test(p.command));
   assert.strictEqual(p.gpuLockHeld, false);
-  assert.strictEqual(p.vision, false);
+  assert.strictEqual(p.vision, 'tried in the trial');
 });
 
 test('plan reports the GPU lock as held / free / unknown from flock -n (status 1 / 0 / missing)', () => {

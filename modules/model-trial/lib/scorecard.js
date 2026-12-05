@@ -16,6 +16,8 @@ function startText(s) {
   if (isNaN(d.getTime())) return String(s);
   return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 }
+function reloadsOf(ms) { return ms.reduce((n, m) => n + (Number(m.reloads) || 0), 0); }
+function reloadNote(ms) { const n = reloadsOf(ms); return n > 0 ? 'The graphics card switched models ' + n + ' times during this trial (other work was using it), load time is shown separately.' : ''; }
 function tps(m) { return m.speed && m.speed.long && m.speed.long.tokensPerSec; }
 
 // Rules: candidate vs baseline. Returns { ready, text }.
@@ -78,12 +80,14 @@ function scorecardHtml(results, { agentLabel } = {}) {
   const sub = (i) => (i === 0 ? (results.agent ? 'now used by ' + results.agent : 'current model') : 'candidate');
   const head = '<tr><th style="' + thStyle() + '"></th>' + ms.map((m, i) => '<th style="' + thStyle() + '">' + esc(label(m)) + '<br><span style="color:' + C.muted + ';font-size:12px;font-weight:normal">' + esc(sub(i)) + '</span></th>').join('') + '</tr>';
   const rows = ids.map((id) => '<tr><td style="' + tdStyle() + 'color:' + C.text + '">' + esc(title(id)) + '</td>' + ms.map((m) => statusCell(m.tasks.find((t) => t.id === id))).join('') + '</tr>').join('');
-  const num = (x, unit) => (x === null || x === undefined ? 'n/a' : esc(x) + unit);
+  const num = (x, unit, none = 'n/a') => (x === null || x === undefined ? none : esc(x) + unit);
   const plain = (cells) => cells.map((c) => '<td style="' + tdStyle() + 'color:' + C.muted + '">' + c + '</td>').join('');
   const speedRows = [
-    ['Speed, short answer (tokens/s)', (m) => num(m.speed && m.speed.short && m.speed.short.tokensPerSec, '')],
-    ['Speed, long answer (tokens/s)', (m) => num(tps(m), '')],
+    ['Speed, short answer (tokens/s)', (m) => num(m.speed && m.speed.short && m.speed.short.tokensPerSec, '', 'not measured')],
+    ['Speed, long answer (tokens/s)', (m) => num(tps(m), '', 'not measured')],
     ['Time to first token', (m) => num(m.speed && m.speed.ttftMs, ' ms')],
+    ['Model load time (not in the task times)', (m) => (typeof m.loadMs === 'number' ? esc((m.loadMs / 1000).toFixed(1)) + ' s' : 'not measured')],
+    ['Model reloads', (m) => (typeof m.loadMs === 'number' ? esc(m.reloads || 0) : 'not measured')],
     ['GPU memory peak', (m) => (m.gpuPeakMb === null || m.gpuPeakMb === undefined ? 'not measured' : gb(m.gpuPeakMb))],
     ['Tokens used (in / out)', (m) => esc((m.cost && m.cost.inTokens) || 0) + ' / ' + esc((m.cost && m.cost.outTokens) || 0)],
   ].map(([name, f]) => '<tr><td style="' + tdStyle() + 'color:' + C.text + '">' + name + '</td>' + plain(ms.map(f)) + '</tr>').join('');
@@ -94,6 +98,7 @@ function scorecardHtml(results, { agentLabel } = {}) {
     + '<h2 style="margin:0 0 4px 0;color:' + C.text + '">Model trial' + (agentLabel ? ' for ' + esc(agentLabel) : '') + '</h2>'
     + '<div style="color:' + C.muted + ';font-size:12px;margin-bottom:12px">' + esc(startText(results.startedAt)) + '</div>'
     + '<p style="margin:0 0 14px 0;padding:10px;border-left:4px solid ' + vcol + ';background:#232322;overflow-wrap:anywhere"><b style="color:' + vcol + '">Verdict:</b> ' + esc(v.text) + '</p>'
+    + (reloadNote(ms) ? '<p style="margin:0 0 14px 0;color:' + C.muted + ';font-size:13px">' + esc(reloadNote(ms)) + '</p>' : '')
     + '<table style="width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px">' + head + rows + speedRows + '</table>'
     + '</div></body></html>';
 }
@@ -105,8 +110,9 @@ function scorecardText(results) {
     const s = counted(m);
     const bad = s.filter((t) => t.status !== 'pass').map((t) => t.id + ':' + t.status);
     out.push(label(m) + ': ' + passes(m) + '/' + s.length + ' passed' + (bad.length ? ' (' + bad.join(', ') + ')' : '')
-      + '; ' + (tps(m) ? tps(m) + ' tokens/s' : 'speed n/a') + (m.gpuPeakMb != null ? '; GPU ' + gb(m.gpuPeakMb) : ''));
+      + '; ' + (tps(m) ? tps(m) + ' tokens/s' : 'speed not measured') + (m.gpuPeakMb != null ? '; GPU ' + gb(m.gpuPeakMb) : ''));
   }
+  if (reloadNote(ms)) out.push(reloadNote(ms));
   out.push('Verdict: ' + verdict(results).text);
   return out.join('\n');
 }

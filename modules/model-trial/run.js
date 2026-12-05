@@ -1,5 +1,5 @@
 'use strict';
-// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] [--agent <name>] [--out <file>] [--only <taskIds>]
+// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] (no effect: every model is tried with the picture task) [--agent <name>] [--out <file>] [--only <taskIds>]
 // The first model is the baseline (the agent's current model), the rest are candidates. Sequential, one GPU at a time.
 // Env (tests): MODEL_TRIAL_STUB=1 (scripted stand-in models, no network), MODEL_TRIAL_WAIT_MS (how long to wait for the graphics card).
 // --gpu-locked is internal: the run is already inside the kernel-held GPU lock (see runLocked).
@@ -98,8 +98,8 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outFile = args.out || path.join(home, 'trials', stamp + '.json');
   const scratchRoot = path.join(home, 'scratch');
-  const visionSet = new Set(args.vision);
-  const models = args.models.map((id, i) => ({ id, label: args.labels[i] || id, vision: visionSet.has(id) }));
+  // The vision task is tried for every model (--vision is accepted and does nothing): a model that cannot take a picture is shown as skipped.
+  const models = args.models.map((id, i) => ({ id, label: args.labels[i] || id, vision: true }));
   // Never overwrite a finished result: reserve the name now (exclusive create).
   fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
   try { fs.closeSync(fs.openSync(outFile, 'wx')); } catch (e) {
@@ -110,7 +110,7 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
   try {
     const base = stub ? stubStep : (id) => providers.stepFor(id);
     const results = await runTrial({
-      models, step: base, outFile, scratchRoot, only: args.only || undefined, now: () => Date.now(),
+      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, now: () => Date.now(),
       onTask({ model, task, status, ms, detail }) {
         log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)' + (status === 'pass' || !detail ? '' : ' - ' + String(detail).slice(0, 120)));
       },
