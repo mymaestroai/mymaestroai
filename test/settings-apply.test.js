@@ -115,7 +115,6 @@ test('check(): a normal value is accepted and cleaned exactly as the route\'s cl
   assert.equal(same('OPT-0384', 'researchReminderDays', '30'), 30);             // "30" -> 30
   assert.equal(same('OPT-1104', 'autoContinueLimit', '10'), 10);                 // "10" -> 10
   assert.equal(same('OPT-1104', 'autoContinueLimit', 0), 0);                     // 0 = off
-  assert.equal(same('OPT-0382', 'showReasoning', 'whatever'), true);             // on unless false
   assert.equal(same('OPT-0287', 'sidebarTeams', false), false);
   // refused the way the route refuses it
   const r = apply.check({ record: rec('OPT-0384'), value: 999, user: admin, isAdmin: true });
@@ -286,7 +285,7 @@ test('POST /api/settings: a mixed patch gives the saved result the old route gav
   // What the old route (server.js, before the extraction) did to this patch, written out by hand from reading it:
   //  - backup, walletAgents, walletOwner, requireAdmin2fa and receiverAliases are deleted (with a warning)
   //  - memberPolicy -> sanitizeGrants; approvalClasses -> only known class names, once each
-  //  - showReasoning / modelOffers / subscriptionUsage / walletLockedNotice / buildPartnerNotice / sidebarTeams: true unless exactly false
+  //  - modelOffers / subscriptionUsage / walletLockedNotice / buildPartnerNotice / sidebarTeams: true unless exactly false
   //  - sidebarTigerTeam / sidebarGuide: true only for a real true
   //  - researchReminderDays: Number, 0..365; researchOfferWaitSeconds: a whole number 0..600 (digits in a string are read)
   //  - researchAgentCaps / researchThorough: each field in its range, merged onto the stored value
@@ -300,7 +299,7 @@ test('POST /api/settings: a mixed patch gives the saved result the old route gav
     const patch = {
       backup: { folders: ['/'] }, walletAgents: ['mallory'], walletOwner: '0xabc', requireAdmin2fa: false, receiverAliases: { a: '/b' },
       memberPolicy: {}, approvalClasses: ['sudo', 'bogus', 'sudo', 'money'],
-      showReasoning: 'no', modelOffers: false, subscriptionUsage: 0, walletLockedNotice: false, buildPartnerNotice: false, sidebarTeams: false,
+      modelOffers: false, subscriptionUsage: 0, walletLockedNotice: false, buildPartnerNotice: false, sidebarTeams: false,
       sidebarTigerTeam: 'yes', sidebarGuide: true,
       researchReminderDays: '7', researchOfferWaitSeconds: ' 30 ',
       researchAgentCaps: { perAgent: '5' }, researchThorough: { maxSources: '12', pdf: true, engine: 'pipeline' },
@@ -317,7 +316,7 @@ test('POST /api/settings: a mixed patch gives the saved result the old route gav
   for (const k of ['backup', 'walletAgents', 'walletOwner', 'requireAdmin2fa', 'receiverAliases']) assert.ok(!(k in s), `${k} is not saved`);
   const expected = {
     memberPolicy: {}, approvalClasses: ['sudo', 'money'],
-    showReasoning: true, modelOffers: false, subscriptionUsage: true, walletLockedNotice: false, buildPartnerNotice: false, sidebarTeams: false,
+    modelOffers: false, subscriptionUsage: true, walletLockedNotice: false, buildPartnerNotice: false, sidebarTeams: false,
     sidebarTigerTeam: false, sidebarGuide: true,
     researchReminderDays: 7, researchOfferWaitSeconds: 30,
     researchAgentCaps: { install: 7, perAgent: 5 }, researchThorough: { maxSources: 12, pdf: true, engine: 'pipeline' },

@@ -71,7 +71,7 @@ test('moved rows: Agent Defaults dissolves; every row keeps an element id that o
   const app = read('app.js'), idx = read('index.html'), src = app;
   const to = (sel) => G.groupOfRow(sel);
   assert.deepStrictEqual([to('#st-maxTokens').group, to('#st-maxTokens').more, to('#st-maxContext').group, to('#st-maxContext').more], ['money', true, 'money', true]);
-  assert.deepStrictEqual([to('#st-reasoning').group, to('#st-reasoning').more], ['you', false]);
+  assert.strictEqual(to('#st-reasoning'), null, 'the Reasoning switch is gone');
   assert.strictEqual(to('#st-model-offers').group, 'money');
   for (const s of ['#st-research-remind', '#st-research-ownwork', '#st-research-thorough']) assert.strictEqual(to(s).group, 'tools', s);
   for (const s of ['#st-sidebar-teams', '#st-notify-agent']) assert.strictEqual(to(s).group, 'agents', s);
@@ -84,7 +84,7 @@ test('moved rows: Agent Defaults dissolves; every row keeps an element id that o
     assert.ok(r.part && r.partTitle, `${r.selector}: names its small section`);
     assert.ok(G.groupOfSection(G.movedId(r)).group === r.to, `${r.selector}: its small section follows the table`);
   }
-  assert.ok(app.includes("id=\"st-research-ownwork\"") && app.includes('id="st-research-thorough"') && app.includes('id="st-reasoning"') && app.includes('id="st-maxTokens"'));
+  assert.ok(app.includes("id=\"st-research-ownwork\"") && app.includes('id="st-research-thorough"') && !app.includes('id="st-reasoning"') && app.includes('id="st-maxTokens"'));
   assert.ok(app.includes('function stPlaceRows()') && app.includes('setTimeout(stPlaceRows, 0)'), 'rows are placed after drawing, and again for the one painted a tick later');
 });
 

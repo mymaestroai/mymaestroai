@@ -11346,45 +11346,6 @@
    "facts": "settings.maxContextMessages default 40 lib/settings.js:296, server.js:149, lib/sdk-chat.js:1050,1296; POST /api/max_context_messages accepts 5-200 server.js:2146-2152 and applies at once; no restart"
   },
   {
-   "id": "OPT-0382",
-   "kind": "setting",
-   "name": "Show the agent's thinking",
-   "labels": [
-    "Reasoning"
-   ],
-   "what": "Shows the model's thinking in a panel above each reply, for models that think before they answer. You can open or close it, drag its edge to resize it, or open it full window.",
-   "when": "Leave it on to see how the agent got to an answer. Turn it off for a cleaner chat.",
-   "risk": "None. It only shows more text. It starts with the next reply.",
-   "def": "Default: on. We recommend leaving it on.",
-   "restart": false,
-   "danger": "everyday",
-   "who": "admin",
-   "lead": "apply",
-   "words": [
-    "reasoning",
-    "thinking",
-    "show thinking",
-    "panel",
-    "thoughts",
-    "chain of thought",
-    "hide"
-   ],
-   "scope": "install",
-   "home": "Settings > You and this device",
-   "storedAs": "settings.showReasoning",
-   "anchors": [
-    {
-     "surface": "desktop",
-     "label": "Reasoning"
-    },
-    {
-     "surface": "desktop",
-     "selector": "#st-reasoning"
-    }
-   ],
-   "facts": "settings.showReasoning, on unless set to false lib/sdk-chat.js:1911-1913; with it on, summarized thinking is asked for lib/sdk-chat.js:6144; per page text it starts with the next reply; no restart"
-  },
-  {
    "id": "OPT-0383",
    "kind": "setting",
    "name": "Model suggestions",

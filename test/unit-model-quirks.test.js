@@ -189,7 +189,7 @@ test('fallbacks never ping-pong: a fallback never points back at the model it re
 
 test('listRules mirrors the rule table, including minOut', () => {
   const rules = Q.listRules();
-  assert.strictEqual(rules.length, 27);
+  assert.strictEqual(rules.length, 28);
   const codex = rules.find(r => r.pattern === 'codex');
   assert.deepStrictEqual(codex, { pattern: 'codex', maxOutput: 128000, minOut: 0, schema: 'openai', api: 'responses', drop: ['temperature', 'top_p'], rename: null, reasoning: true });
   const opus = rules.find(r => r.pattern === 'opus');

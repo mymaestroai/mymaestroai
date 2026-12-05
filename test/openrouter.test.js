@@ -161,7 +161,7 @@ test('wiring: settings, discovery, requests, effort, ledger, context window, wor
   const d = read('lib/model-discovery.js');
   assert.ok(d.includes('result.openrouter = or.chosen();') && d.includes('models.push(`openrouter/${m}`)'));
   const g = read('lib/gateway-client.js');
-  assert.ok((g.match(/if \(provider === 'openrouter'\) openRouterExtras\(body, modelId\);/g) || []).length === 2, 'stream and non-stream');
+  assert.ok((g.match(/if \(provider === 'openrouter'\) openRouterExtras\(body, modelId(?:, [A-Za-z]+)?\);/g) || []).length === 2, 'stream and non-stream');
   assert.ok(g.includes("...(provider === 'openrouter' ? require('./openrouter').ATTRIBUTION : {}),"));
   assert.ok(g.includes("if (provider === 'openrouter') { try { const m = require('./openrouter').getOpenRouter().info(model); if (m) return !!m.images; }"));
   assert.ok(read('lib/effort.js').includes("return { route: reasons ? 'openrouter-api' : 'none', name };"));
