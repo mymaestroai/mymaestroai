@@ -1850,6 +1850,7 @@
       try {
         await bkApi('/api/backups/restore/confirm', { id, confirm: document.getElementById('bk-c-word').value.trim(), password: document.getElementById('bk-c-pw').value, code: (document.getElementById('bk-c-code') || {}).value || '' });
       } catch (e) { msg.textContent = e.message; go.disabled = false; return; }
+      hubPageRestartAt = Date.now();   // the restore was accepted: the restart that follows is this page's own
       bkRestarting('Restoring the backup… My Maestro restarts and comes back in a minute or two.', before);
     }
     async function bkBootId() { try { return (await (await fetch('/api/health', { credentials: 'include' })).json()).bootId || null; } catch { return null; } }
@@ -1884,6 +1885,7 @@
         r = await fetch('/api/restart', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: (d.jobs || []).map((j) => j.id) }) });
         d = await r.json().catch(() => null);
       }
+      if (r.ok) hubPageRestartAt = Date.now();   // this page asked for it and the hub said yes: a lost connection after this is the restart
       return { r, d };
     }
     // ── Restart Hub Button ──
@@ -15072,7 +15074,7 @@ document.addEventListener('click', csHealthButtonClick);
     // ── The update bar: the hub updates a client by itself ("hub_update" on the event stream) ──
     // One slim line at the top, the same words on every page. After "restarting" it stays until the server answers again
     // with a NEW boot id (GET /api/health); then it goes and the existing reconnect (the hello event) carries on.
-    const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.' };
+    const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.', unreachable: "Can't reach your Maestro. Check this device's connection (Wi-Fi, mobile data or Tailscale). Trying again…" };
     let hubUpdateBarEl = null, hubUpdatePoll = null, hubUpdateHideTimer = null;
     function hubUpdateShow(text) {
       if (hubUpdateHideTimer) { clearTimeout(hubUpdateHideTimer); hubUpdateHideTimer = null; }
@@ -15197,7 +15199,7 @@ document.addEventListener('click', csHealthButtonClick);
     function hubUpdateOnEvent(ev) {
       if (!ev) return;
       if (ev.phase === 'updating') { hubUpdateShow(ev.what === 'codex' ? HUB_UPDATE_WORDS.codex : HUB_UPDATE_WORDS.claude); }
-      else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
+      else if (ev.phase === 'restarting') { hubAnnouncedAt = Date.now(); hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
       else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
     }
     // The page loaded (or its event stream broke) while My Maestro is away: the same bar says "Restarting… this takes a few seconds."
@@ -15206,11 +15208,27 @@ document.addEventListener('click', csHealthButtonClick);
     // changed on purpose (restart pick-up review): only the page-start check (reloadWhenBack) that FOUND My Maestro away reloads; a later stream break never does
     // (a healthy, fully loaded page keeps its unsaved Settings edits and its running turn; the hello/boot-id reload handles a real restart). Same busy test as that reload.
     let hubAwayWatcher = null;
+    // Restarting, or just out of reach? Same function as lib/ui-restart-wait.js (hubAwayKind): 'restarting' only when this page started a restart or update
+    // (hubPageRestartAt), the hub announced one on the stream (hubAnnouncedAt, 2 minutes), or the health probe got a 502/503/504; otherwise the unreachable words.
+    function hubAwayKind(s) {
+      s = s || {};
+      const now = Number.isFinite(s.now) ? s.now : Date.now();
+      const p = s.lastProbe || {};
+      if (s.online === false) return 'unreachable';
+      const st = Number(p.status);
+      if (st === 502 || st === 503 || st === 504) return 'restarting';
+      if (p.error && Number.isFinite(s.errorSince) && now - s.errorSince > 60000) return 'unreachable';
+      if (s.pageStarted === true) return 'restarting';
+      if (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000) return 'restarting';
+      return 'unreachable';
+    }
+    let hubAnnouncedAt = 0, hubPageRestartAt = 0;
+    function hubAwayState() { const t = Date.now(); return { pageStarted: hubPageRestartAt > 0 && t - hubPageRestartAt < 180000, announcedAt: hubAnnouncedAt }; }
     function hubAwayBusy() { return Object.values(chats).some(c => c && c.controller) || dialogGuard.hasChanges() || hubDraftExists(); }
     function hubAwayWatch(reloadWhenBack) {
       const RW = window.HubRestartWait;
       if (!RW) return;
-      if (!hubAwayWatcher) hubAwayWatcher = RW.awayWatcher({ show: hubUpdateShow, hide: () => { hubUpdateHide(); hubResendKept(); } });
+      if (!hubAwayWatcher) hubAwayWatcher = RW.awayWatcher({ show: hubUpdateShow, hide: () => { hubUpdateHide(); hubResendKept(); }, kindOf: hubAwayKind, state: hubAwayState });
       hubAwayWatcher.check().then((wasAway) => {
         if (!wasAway || !reloadWhenBack) return;
         // the page loaded while away: it loads again by itself once back, but never while a reply streams, a dialog holds changes or a draft exists

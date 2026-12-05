@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **"Restarting" only when your Maestro really is restarting.** When a phone or computer loses its connection to your Maestro (Wi-Fi, mobile data or Tailscale off), the page now says "Can't reach your Maestro. Check this device's connection (Wi-Fi, mobile data or Tailscale). Trying again…" instead of claiming a restart, and still reconnects by itself. "Restarting…" shows when you started the restart or update yourself, when your Maestro announced it, or when the connection in front of it reports it down.
 - **Try a model keeps your requests sealed.** The requests and answers a model trial replays are stored sealed, are shown only on the Try a model page, and go away when you press Dismiss or after a week. Switching the add-on on through its setup steps now works on a fresh install.
 
 - **Try a model on your own recent requests.** A model trial can also replay up to five requests you recently typed to the agent on both models, with the agent's tools switched off, and show the two answers side by side for you to judge. Requests to an agent that keeps its work on this computer are only ever tried on local models.
