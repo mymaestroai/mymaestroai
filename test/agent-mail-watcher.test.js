@@ -164,6 +164,43 @@ test('a voice call (409 on_voice_call, or the call check) is retried at the next
   });
 });
 
+test('a hub error starting the turn (500 or a throw) is retried at the next tick, not marked seen, and later mail waits', async () => {
+  const logs = [];
+  const g = await startFakeGoogle();
+  const clk = { t: T0 };
+  const env = await makeEnv(g, { now: () => clk.t });
+  try {
+    await connectMailbox(env, AGENT);
+    env.service.store.setApproved(AGENT, ['sender@example.org']);
+    const calls = { turns: [], inter: [] };
+    const h = { turnError: null };
+    const w = createWatcher({
+      service: env.service, now: () => clk.t, pollMs: 15000, log: (m) => logs.push(m),
+      startTurn: async (agent, text, opts) => { if (h.turnError) { const e = h.turnError; h.turnError = null; throw e; } calls.turns.push({ agent, text, opts }); return { done: Promise.resolve('') }; },
+      interject: async (agent, text) => { calls.inter.push({ agent, text }); return { success: true }; },
+      isBusy: () => false, onVoiceCall: () => false,
+    });
+    await w.tick();   // the first check: records since
+    clk.t += 1000;
+    // the stand-in lists in insertion order, so put the newer m2 first as Gmail lists newest first; the watcher reverses to oldest first
+    g.state.messages.m2 = makeMessage({ id: 'm2', text: SECRET, labels: ['INBOX'], internalDate: clk.t, authResults: GOOD });
+    g.state.messages.m1 = makeMessage({ id: 'm1', text: SECRET, labels: ['INBOX'], internalDate: clk.t - 60 * 1000, authResults: GOOD });
+    h.turnError = Object.assign(new Error('the hub started the turn but it died (500)'), { status: 500 });
+    await w.tick();   // the oldest, m1, cannot get a turn: it is not marked seen and the later m2 waits behind it
+    assert.equal(calls.turns.length, 0);
+    assert.equal(calls.inter.length, 0);
+    assert.equal(env.service.store.watchOf(AGENT).seen.m1, undefined);
+    assert.equal(env.service.store.watchOf(AGENT).seen.m2, undefined);
+    assert.equal(logs.some((l) => l.includes('will retry')), true, 'the failed delivery is logged as a retry: ' + logs.join(' | ').slice(0, 200));
+    await w.tick();   // the hub starts turns again: both notices go out, oldest first, and both are marked seen
+    assert.deepEqual(calls.turns.map((t) => /message id (\S+)\)/.exec(t.text)[1]), ['m1', 'm2']);
+    assert.equal(calls.turns[0].text, TURN('m1'));
+    assert.equal(calls.turns[1].text, TURN('m2'));
+    assert.ok(env.service.store.watchOf(AGENT).seen.m1);
+    assert.ok(env.service.store.watchOf(AGENT).seen.m2);
+  } finally { env.cleanup(); await g.close(); }
+});
+
 test('a delivery failure retries at the next tick and is announced once', async () => {
   await rig(async ({ calls, h, watcher, add, store }) => {
     h.turnError = new Error('the hub refused the turn (503)');
