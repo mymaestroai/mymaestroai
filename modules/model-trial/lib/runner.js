@@ -30,10 +30,11 @@ function freshDir(scratchRoot, ...parts) {
 // opts for tests: now() (ms), sampler (GPU sampler), gpuIntervalMs, tasks (override task list), skipSpeed,
 // loaderFor(modelId) -> { ensure(warm) } | null (default: providers.loadGuard, which asks the local proxy's /running).
 // samples: [text] real requests of the owner, replayed after the tasks (see lib/samples.js); never counted in passes or the verdict.
-async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker, samples = [], loaderFor = (id) => providers.loadGuard(id) }) {
+async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker, samples = [], beforeSample, loaderFor = (id) => providers.loadGuard(id) }) {
   const onlySet = only ? new Set([].concat(only)) : null;
   const results = { id: 'trial-' + now(), startedAt: new Date(now()).toISOString(), finishedAt: null, models: [] };
   const clock = { now };
+  let sampleStop = null;   // first reason a sample was not allowed to go out; once set, no sample is sent on any model
   for (const model of models) {
     const entry = { id: model.id, label: model.label || model.id, vision: !!model.vision, tasks: [], speed: null, gpuPeakMb: null, cost: { inTokens: 0, outTokens: 0, steps: 0 }, loadMs: null, reloads: 0 };
     results.models.push(entry);
@@ -113,6 +114,15 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
         const t0 = now();
         const rec = { n: i + 1, request: String(samples[i]).slice(0, 300), answer: '', calls: [], ms: 0, status: 'error', detail: '' };
         entry.samples.push(rec);
+        // Checked right before EVERY sample goes out (an exception in the check counts as blocked).
+        if (!sampleStop && typeof beforeSample === 'function') {
+          try { sampleStop = beforeSample({ model: model.id, n: i + 1 }) || null; } catch { sampleStop = 'the check just before the sample could not be completed'; }
+        }
+        if (sampleStop) {
+          rec.status = 'skipped'; rec.detail = sampleStop;
+          if (typeof onTask === 'function') onTask({ model: model.id, task: 'sample-' + rec.n, status: 'skipped', ms: 0, detail: sampleStop });
+          continue;
+        }
         cur = rec;
         const recorder = makeRecorder();
         try {
@@ -136,6 +146,7 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
       entry.error = (e && e.message) || String(e);
     }
   }
+  if (sampleStop) results.samplesSkipped = sampleStop;
   results.finishedAt = new Date(now()).toISOString();
   if (outFile) {
     fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });

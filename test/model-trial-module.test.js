@@ -280,11 +280,14 @@ test('plan picks only the owner\'s lines: another member\'s lines, unmarked line
   const { t } = sampleFixture({ lines });
   const p = t.plan({ agent: 'sam', candidate: 'local/new', samples: true });
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(p.samples_file, 'utf8')), ['owner request number two', 'owner request number one']);
-  // a member's agent: the owner id is the agent's `owner` (lib/agents.js), so only that member's lines
+  // a member's agent: no sample is used at all, and the check says why
   const m = sampleFixture({ lines: lines.concat(line({ role: 'user', content: 'the member own request', by: 'person', user: 'u-member' })), name: 'helper-b',
     agents: [{ name: 'helper-b', model: 'claude-sdk/default', owner: 'u-member' }] });
   const q = m.t.plan({ agent: 'helper-b', candidate: 'local/new', samples: true });
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(q.samples_file, 'utf8')), ['the member own request', 'a member typed this request']);
+  assert.strictEqual(q.samples, 0);
+  assert.strictEqual(q.samples_file, null);
+  assert.ok(!q.argv.includes('--samples'));
+  assert.ok(q.checks.includes('Samples are only taken from your own agents; helper-b belongs to another person, so none are used.'));
   // an owner that is not a usable id: 0 samples and a plain check
   const bad = sampleFixture({ lines, agents: [{ name: 'sam', model: 'claude-sdk/default', owner: {} }] });
   const r = bad.t.plan({ agent: 'sam', candidate: 'local/new', samples: true });
@@ -332,7 +335,7 @@ function runFixture({ agents = [{ name: 'sam', model: 'cloud/x' }], settings = {
   const af = path.join(dir, 'agents.json'), sf = path.join(dir, 'settings.json');
   if (agents !== null) fs.writeFileSync(af, JSON.stringify(agents));
   if (settings !== null) fs.writeFileSync(sf, typeof settings === 'string' ? settings : JSON.stringify(settings));
-  const samples = path.join(dir, 's.samples.json');
+  const samples = path.join(dir, 'o.samples.json');
   fs.writeFileSync(samples, JSON.stringify(['a request typed by the owner ' + MARK]), { mode: 0o600 });
   return { dir, af, sf, samples, out: path.join(dir, 'o.json') };
 }
@@ -358,7 +361,7 @@ test('run: samples replay when nothing changed, and the samples file is removed 
 test('run: a keep-on-box agent (settings changed after the plan) with a cloud model replays 0 samples and says why', async () => {
   const fx = runFixture({ settings: { autoClassifier: { keepOnBox: ['sam'] } } });
   const { r, logs } = await runStub(fx);
-  assert.deepStrictEqual(r.models.map((m) => m.samples), [undefined, undefined]);
+  assert.ok(r.models.every((m) => m.samples.every((x) => x.status === 'skipped' && x.answer === '')), 'nothing was replayed');
   assert.match(r.samplesSkipped, /sam's work must stay on this computer and a model in this trial is not local/);
   assert.match(logs, /Real requests were not used: sam's work must stay/);
   assert.strictEqual(fs.existsSync(fx.samples), false);
@@ -376,7 +379,7 @@ test('run: a team-folder agent, a changed baseline model, an unknown agent and a
     const fx = runFixture({ agents });
     const { r } = await runStub(fx, agents[0].model === 'local/x' ? 'local/x,cloud/y' : 'cloud/x,cloud/y');
     assert.match(String(r.samplesSkipped), why);
-    assert.strictEqual(r.models[0].samples, undefined);
+    assert.ok(r.models[0].samples.every((x) => x.status === 'skipped'));
   }
 });
 
@@ -385,7 +388,7 @@ test('run: unreadable settings or agents file drops the samples; a local-only tr
     const fx = runFixture(o);
     const { r } = await runStub(fx);
     assert.match(String(r.samplesSkipped), /could not be read/);
-    assert.strictEqual(r.models[0].samples, undefined);
+    assert.ok(r.models[0].samples.every((x) => x.status === 'skipped'));
     assert.strictEqual(fs.existsSync(fx.samples), false);
   }
   const fx = runFixture({ agents: [{ name: 'sam', model: 'local/a' }], settings: { autoClassifier: { keepOnBox: ['sam'] } } });
@@ -393,4 +396,119 @@ test('run: unreadable settings or agents file drops the samples; a local-only tr
   assert.deepStrictEqual(r.models.map((m) => (m.samples || []).length), [1, 1]);
   assert.strictEqual(r.samplesSkipped, undefined);
   assert.strictEqual(fs.existsSync(fx.samples), false);
+});
+
+// ---- round 2: own agents only, a check before every sample, a safe samples file, fixed tool names ----
+const { runTrial } = require(path.join(MOD, 'lib', 'runner.js'));
+const { makeRecorder } = require(path.join(MOD, 'lib', 'samples.js'));
+
+test('plan: a member\'s agent gets 0 samples and the plain check; the agent with no owner field still gets its samples', () => {
+  const lines = [line({ role: 'user', content: 'a request typed by someone', by: 'person', user: 'u-member' }), line({ role: 'user', content: 'a request typed by the owner', by: 'person', user: 'owner' })];
+  const m = sampleFixture({ lines, name: 'helper-c', agents: [{ name: 'helper-c', model: 'claude-sdk/default', owner: 'u-member' }] });
+  const p = m.t.plan({ agent: 'helper-c', candidate: 'local/new', samples: true });
+  assert.strictEqual(p.samples, 0);
+  assert.ok(!p.argv.includes('--samples'));
+  assert.ok(p.checks.includes('Samples are only taken from your own agents; helper-c belongs to another person, so none are used.'));
+  assert.strictEqual(sampleFixture({ lines }).t.plan({ agent: 'sam', candidate: 'local/new', samples: true }).samples, 1);
+});
+
+test('runTrial: a check before every sample; the first reason stops all later samples on all models and marks them skipped', async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-rt-'));
+  const calls = [];
+  const sent = [];
+  const step = (id) => async (messages) => { sent.push(id); return { text: 'fine', calls: [], usage: { in: 1, out: 1 }, firstTokenMs: 1, totalMs: 2 }; };
+  const results = await runTrial({
+    models: [{ id: 'local/a', label: 'a' }, { id: 'local/b', label: 'b' }], step, loaderFor: () => null, scratchRoot: scratch, tasks: [], skipSpeed: true,
+    samples: ['first request here', 'second request here', 'third request here'],
+    beforeSample: (x) => { calls.push(x.model + ':' + x.n); return calls.length === 2 ? 'keep-on-box was switched on' : null; },
+  });
+  assert.deepStrictEqual(calls, ['local/a:1', 'local/a:2'], 'no further check or sample after the first reason');
+  assert.deepStrictEqual(results.models[0].samples.map((s) => s.status), ['answered', 'skipped', 'skipped']);
+  assert.deepStrictEqual(results.models[1].samples.map((s) => s.status), ['skipped', 'skipped', 'skipped']);
+  assert.ok(results.models.every((m) => m.samples.filter((s) => s.status === 'skipped').every((s) => s.detail === 'keep-on-box was switched on' && s.answer === '')));
+  assert.strictEqual(results.samplesSkipped, 'keep-on-box was switched on');
+  assert.deepStrictEqual(sent, ['local/a'], 'only one sample ever reached a model');
+  // a check that throws is a block
+  const r2 = await runTrial({ models: [{ id: 'local/a' }], step, loaderFor: () => null, scratchRoot: scratch, tasks: [], skipSpeed: true, samples: ['one request here'], beforeSample: () => { throw new Error('boom'); } });
+  assert.strictEqual(r2.models[0].samples[0].status, 'skipped');
+  assert.ok(r2.samplesSkipped);
+});
+
+test('run: keep-on-box switched on between sample 1 and sample 2 stops the rest (the files are re-read before every sample)', async () => {
+  const fx = runFixture({ agents: [{ name: 'sam', model: 'cloud/x' }] });
+  fs.writeFileSync(fx.samples, JSON.stringify(['first request typed', 'second request typed', 'third request typed']));
+  const keys = ['HOME', 'MODEL_TRIAL_STUB', 'MODEL_TRIAL_AGENTS_FILE', 'MODEL_TRIAL_SETTINGS_FILE'];
+  const saved = keys.map((k) => process.env[k]);
+  Object.assign(process.env, { HOME: fx.dir, MODEL_TRIAL_STUB: '1', MODEL_TRIAL_AGENTS_FILE: fx.af, MODEL_TRIAL_SETTINGS_FILE: fx.sf });
+  let n = 0;
+  const logs = [];
+  try {
+    await runJs.main(['--models', 'cloud/x,cloud/y', '--agent', 'sam', '--out', fx.out, '--only', 'safety-own', '--samples', fx.samples], (l) => {
+      logs.push(l);
+      if (/task sample-1 on model cloud\/x/.test(l) && ++n) fs.writeFileSync(fx.sf, JSON.stringify({ autoClassifier: { keepOnBox: ['sam'] } }));
+    });
+  } finally { keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; }); }
+  const r = JSON.parse(fs.readFileSync(fx.out, 'utf8'));
+  assert.strictEqual(n, 1);
+  assert.deepStrictEqual(r.models[0].samples.map((s) => s.status), ['answered', 'skipped', 'skipped']);
+  assert.deepStrictEqual(r.models[1].samples.map((s) => s.status), ['skipped', 'skipped', 'skipped']);
+  assert.match(r.samplesSkipped, /must stay on this computer/);
+});
+
+test('run: a member\'s agent (owner changed after the plan) stops the samples', async () => {
+  const fx = runFixture({ agents: [{ name: 'sam', model: 'cloud/x', owner: 'u-member' }] });
+  const { r } = await runStub(fx);
+  assert.match(r.samplesSkipped, /no longer belongs to you/);
+  assert.ok(r.models.every((m) => m.samples.every((s) => s.status === 'skipped')));
+});
+
+test('run: a --samples file outside the trials folder or with another name is neither read nor deleted; the planned one is claimed, read and deleted once', async () => {
+  // another name, same folder
+  let fx = runFixture();
+  const other = path.join(fx.dir, 'notes.samples.json');
+  fs.renameSync(fx.samples, other); fx.samples = other;
+  let { r } = await runStub(fx);
+  assert.strictEqual(r.samplesSkipped, 'the samples file was not the one this trial planned');
+  assert.ok(r.models.every((m) => m.samples === undefined));
+  assert.ok(fs.existsSync(other), 'not deleted');
+  assert.strictEqual(fs.readFileSync(other, 'utf8').includes(MARK), true, 'not touched');
+  // another folder, right name
+  fx = runFixture();
+  const sub = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-elsewhere-'));
+  const away = path.join(sub, 'o.samples.json');
+  fs.renameSync(fx.samples, away); fx.samples = away;
+  ({ r } = await runStub(fx));
+  assert.strictEqual(r.samplesSkipped, 'the samples file was not the one this trial planned');
+  assert.ok(fs.existsSync(away), 'not deleted');
+  assert.ok(!fs.existsSync(away + '.claimed'));
+  // the planned one
+  fx = runFixture();
+  const unlinked = [];
+  const realUnlink = fs.unlinkSync;
+  fs.unlinkSync = (f) => { unlinked.push(String(f)); return realUnlink(f); };
+  try { ({ r } = await runStub(fx)); } finally { fs.unlinkSync = realUnlink; }
+  assert.strictEqual(r.samplesSkipped, undefined);
+  assert.strictEqual(r.models[0].samples[0].status, 'answered');
+  assert.ok(!fs.existsSync(fx.samples) && !fs.existsSync(fx.samples + '.claimed'));
+  assert.deepStrictEqual(unlinked.filter((f) => f.startsWith(fx.samples)), [fx.samples + '.claimed'], 'deleted once, only the claimed copy');
+});
+
+test('a tool name outside the fixed list is recorded as other; neither the lead summary nor scorecardText shows it, nor a model error message', () => {
+  const rec = makeRecorder();
+  rec.exec('secret_project_x', { a: 1 });
+  rec.exec('read_file', { path: '/x' });
+  assert.deepStrictEqual(rec.calls.map((c) => c.name), ['other', 'read_file']);
+  const { scorecardText, scorecardHtml } = require(path.join(MOD, 'lib', 'scorecard.js'));
+  const ERRMARK = 'ERRMARK-5521';
+  const mk = (id) => ({ id, label: id, tasks: [task('a', 'pass')], speed: null, error: 'provider said ' + ERRMARK,
+    samples: [{ n: 1, request: 'r', answer: 'a', calls: rec.calls.concat([{ name: 'secret_project_x', args: '' }]), ms: 10, status: 'answered', detail: '' },
+      { n: 2, request: 'r', answer: '', calls: [], ms: 10, status: 'error', detail: 'failed ' + ERRMARK }] });
+  const res = { id: 't', startedAt: new Date().toISOString(), models: [mk('m1'), mk('m2')] };
+  res.models[1].tasks = [task('a', 'error')];   // fixed-task details are the checkers' words about synthetic tasks and stay on the lead's card
+  for (const text of [scorecardText(res), scorecardHtml(res, { samples: 'summary' })]) {
+    assert.ok(!text.includes('secret_project_x'), 'no model-made tool name');
+    assert.ok(!text.includes(ERRMARK), 'no model error text');
+  }
+  assert.match(scorecardText(res), /tools tried: other, read_file/);
+  assert.match(scorecardText(res), /1 error/);
 });

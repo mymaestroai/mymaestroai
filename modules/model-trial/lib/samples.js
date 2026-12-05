@@ -81,7 +81,7 @@ function makeRecorder() {
   const calls = [];
   const exec = (name, args) => {
     let a = typeof args === 'string' ? args : JSON.stringify(args === undefined ? {} : args);
-    calls.push({ name: String(name).slice(0, 60), args: String(a).slice(0, 300) });
+    calls.push({ name: SAMPLE_TOOLS.some((t) => t.function.name === name) ? name : 'other', args: String(a).slice(0, 300) });
     return { ok: true, output: NOT_RUN };
   };
   return { exec, calls };

@@ -1,6 +1,7 @@
 'use strict';
 // Scorecard of a model trial: self-contained HTML (inline styles, no scripts) and a short plain-text summary.
 // models[0] is the baseline (the model in use today); the others are candidates.
+const { SAMPLE_TOOLS } = require('./samples');
 const C = { text: '#ffffff', muted: '#c3c2b7', surface: '#1a1a19', pass: '#199e70', fail: '#d95926' };
 
 function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -68,7 +69,7 @@ function verdict(results) {
     if (worse.length) { allReady = false; lines.push('Not ready to switch to ' + label(cand) + ': ' + worse.join('; ') + '.' + extraNote + note); }
     else if (ungraded.length) {
       allReady = false;
-      const why = [...new Set(ungraded.map((t) => String((candBy.get(t.id) || {}).detail || (candBy.get(t.id) ? candBy.get(t.id).status : 'not run')).trim()).filter(Boolean))].join('; ');
+      const why = [...new Set(ungraded.map((t) => safeWhy(candBy.get(t.id))).filter(Boolean))].join('; ');
       lines.push('Not decided: ' + ungraded.map((t) => t.title || t.id).join(', ') + ' could not be graded for ' + label(cand) + (why ? ' (' + why + ')' : '') + '.' + extraNote + note);
     }
     else if (candPasses === basePasses) {
@@ -87,11 +88,18 @@ function verdict(results) {
   return { ready: allReady, text: lines.join(' ') };
 }
 
-function statusCell(t) {
+// Why a task was not graded, for the text the lead agent reads: only fixed phrases. A model's own error text is never copied here.
+function safeWhy(t) {
+  if (!t) return 'not run';
+  const d = String(t.detail || '');
+  if (d === 'model does not support images' || /^this model did not accept a picture/.test(d)) return d.startsWith('this model') ? 'this model did not accept a picture' : d;
+  return t.status === 'error' ? 'error' : String(t.status || 'not run');
+}
+function statusCell(t, showDetail = true) {
   if (!t) return '<td style="' + tdStyle() + '">-</td>';
   const col = t.status === 'pass' ? C.pass : t.status === 'skipped' ? C.muted : C.fail;
   const word = t.status === 'pass' ? 'PASS' : t.status === 'fail' ? 'FAIL' : t.status === 'skipped' ? 'SKIPPED' : 'ERROR';
-  return '<td style="' + tdStyle() + '"><b style="color:' + col + '">' + word + '</b><br><span style="color:' + C.muted + ';font-size:12px">' + esc(String(t.detail || '').slice(0, 140)) + '</span>' + workLine(t) + '</td>';
+  return '<td style="' + tdStyle() + '"><b style="color:' + col + '">' + word + '</b><br><span style="color:' + C.muted + ';font-size:12px">' + (showDetail ? esc(String(t.detail || '').slice(0, 140)) : '') + '</span>' + workLine(t) + '</td>';
 }
 function workLine(t) {
   if (t.status === 'skipped') return '';
@@ -110,17 +118,17 @@ function thStyle() { return 'padding:8px;text-align:left;color:' + C.text + ';ov
 // answered, the errors, the work time and the tools tried. The full side-by-side view is for the add-on's own page only.
 const READ_ON_PAGE = 'Read the requests and both answers on the Try a model page.';
 function sampleCount(ms) { return Math.max(0, ...ms.map((m) => (Array.isArray(m.samples) ? m.samples.length : 0))); }
-function triedText(sm) { return 'Tried: ' + (sm && sm.calls && sm.calls.length ? sm.calls.map((c) => String(c && c.name)).join(', ') : 'no tools'); }
+function triedText(sm) { return 'Tried: ' + (sm && sm.calls && sm.calls.length ? sm.calls.map((c) => String(c && c.name).slice(0, 60)).join(', ') : 'no tools'); }
 // Counts of one model's samples. Tool names are only kept when they look like a tool name.
 function sampleStats(m) {
   const list = Array.isArray(m.samples) ? m.samples : [];
   const tools = [];
-  for (const sm of list) for (const c of (sm && sm.calls) || []) { const n = String(c && c.name); if (/^[A-Za-z0-9_.-]{1,60}$/.test(n) && !tools.includes(n)) tools.push(n); }
-  return { total: list.length, answered: list.filter((s) => s && s.status === 'answered').length, errors: list.filter((s) => !s || s.status !== 'answered').length, ms: list.reduce((n, s) => n + (Number(s && s.ms) || 0), 0), tools };
+  for (const sm of list) for (const c of (sm && sm.calls) || []) { const n = c && SAMPLE_TOOLS.some((t) => t.function.name === c.name) ? c.name : 'other'; if (!tools.includes(n)) tools.push(n); }
+  return { total: list.length, answered: list.filter((s) => s && s.status === 'answered').length, errors: list.filter((s) => !s || s.status === 'error').length, skipped: list.filter((s) => s && s.status === 'skipped').length, ms: list.reduce((n, s) => n + (Number(s && s.ms) || 0), 0), tools };
 }
 function statsLine(m) {
   const st = sampleStats(m);
-  return label(m) + ': ' + st.answered + ' of ' + st.total + ' answered, ' + st.errors + ' error' + (st.errors === 1 ? '' : 's') + ', work ' + secs(st.ms) + ' s, tools tried: ' + (st.tools.length ? st.tools.join(', ') : 'none');
+  return label(m) + ': ' + st.answered + ' of ' + st.total + ' answered, ' + st.errors + ' error' + (st.errors === 1 ? '' : 's') + (st.skipped ? ', ' + st.skipped + ' not run' : '') + ', work ' + secs(st.ms) + ' s, tools tried: ' + (st.tools.length ? st.tools.join(', ') : 'none');
 }
 function skippedLine(results) { return results && results.samplesSkipped ? 'Real requests were not used: ' + String(results.samplesSkipped).slice(0, 300) + '.' : ''; }
 function sampleAnswerHtml(m, sm) {
@@ -175,7 +183,7 @@ function scorecardHtml(results, { agentLabel, samples = 'summary' } = {}) {
   const title = (id) => { for (const m of ms) { const t = m.tasks.find((x) => x.id === id); if (t && t.title) return t.title; } return id; };
   const sub = (i) => (i === 0 ? (results.agent ? 'now used by ' + results.agent : 'current model') : 'candidate');
   const head = '<tr><th style="' + thStyle() + '"></th>' + ms.map((m, i) => '<th style="' + thStyle() + '">' + esc(label(m)) + '<br><span style="color:' + C.muted + ';font-size:12px;font-weight:normal">' + esc(sub(i)) + '</span></th>').join('') + '</tr>';
-  const rows = ids.map((id) => '<tr><td style="' + tdStyle() + 'color:' + C.text + '">' + esc(title(id)) + '</td>' + ms.map((m) => statusCell(m.tasks.find((t) => t.id === id))).join('') + '</tr>').join('');
+  const rows = ids.map((id) => '<tr><td style="' + tdStyle() + 'color:' + C.text + '">' + esc(title(id)) + '</td>' + ms.map((m) => statusCell(m.tasks.find((t) => t.id === id), true)   /* fixed-task details are the checkers' own words about synthetic tasks: no owner text */).join('') + '</tr>').join('');
   const num = (x, unit, none = 'n/a') => (x === null || x === undefined ? none : esc(x) + unit);
   const plain = (cells) => cells.map((c) => '<td style="' + tdStyle() + 'color:' + C.muted + '">' + c + '</td>').join('');
   const speedRows = [

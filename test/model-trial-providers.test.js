@@ -400,7 +400,7 @@ test('scorecard: load time and reload rows, the switch note, tokens/s null -> no
   const mk = (id, extra, tps) => ({ id, label: id, tasks: [{ id: 'a', title: 'A', status: id === 'c' ? 'error' : 'pass', detail: id === 'c' ? 'ran out of output room while thinking (8192 tokens)' : '' }],
     speed: { short: { tokensPerSec: tps }, long: { tokensPerSec: tps }, ttftMs: 5 }, gpuPeakMb: null, cost: { inTokens: 1, outTokens: 1 }, ...extra });
   const res = { id: 't', models: [mk('b', { loadMs: 1500, reloads: 0 }, 50), mk('c', { loadMs: 91000, reloads: 2 }, null)] };
-  const html = scorecardHtml(res);
+  const html = scorecardHtml(res, { samples: 'full' });
   assert.ok(html.includes('Model load time') && html.includes('1.5 s') && html.includes('91.0 s'));
   assert.ok(html.includes('Model reloads'));
   assert.ok(html.includes('The graphics card switched models 2 times during this trial (other work was using it), load time is shown separately.'));

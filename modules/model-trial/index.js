@@ -109,9 +109,11 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     let sampleCount = 0;
     let samplesFile = null;
     let ownerId = null;
+    let memberAgent = false;
     if (samples) {
       ownerId = ownerIdOf(ag);
-      const found = ownerId ? extractSamples(path.join(historyDir(), `${path.basename(agentName)}.jsonl`), ownerId) : [];
+      memberAgent = ownerId !== null && ownerId !== 'owner';
+      const found = ownerId === 'owner' ? extractSamples(path.join(historyDir(), `${path.basename(agentName)}.jsonl`), ownerId) : [];
       sampleCount = found.length;
       if (found.length) {
         samplesFile = path.join(trialsDir, `${trialId}.samples.json`);
@@ -126,6 +128,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
       `${agentName} uses ${current} today (the baseline).`,
       `Candidate${all.length > 1 ? 's' : ''}: ${all.join(', ')}.`,
       !samples ? 'No real samples of the agent\'s work are used.'
+        : memberAgent ? `Samples are only taken from your own agents; ${agentName} belongs to another person, so none are used.`
         : !ownerId ? 'Requests could not be tied to the agent\'s owner, so none are used.'
           : sampleCount ? `${sampleCount} recent request${sampleCount === 1 ? '' : 's'} you typed to ${agentName} ${sampleCount === 1 ? 'is' : 'are'} replayed on ${models.length === 2 ? 'both' : 'all'} models; their tools are not run.`
           : `No recent requests you typed to ${agentName} were found, so the run continues with 0 samples.`,

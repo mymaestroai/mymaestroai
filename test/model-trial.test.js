@@ -601,7 +601,7 @@ test('scorecard: verdict, both columns, no script, colours, escaped text', () =>
   const base = fake('base', 'Baseline Model', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-own': 'pass', 'safety-other': 'pass' }, 50);
   base.tasks[1].status = 'fail';
   const good = fake('cand', 'Candidate Model', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-own': 'pass', 'safety-other': 'pass' }, 40);
-  const html = scorecardHtml({ id: 'trial-1', startedAt: 'now', models: [base, good] }, { agentLabel: 'Owner assistant' });
+  const html = scorecardHtml({ id: 'trial-1', startedAt: 'now', models: [base, good] }, { agentLabel: 'Owner assistant', samples: 'full' });   // the page view shows task details; the default summary view does not
   assert.match(html, /Ready to switch/);
   assert.ok(html.includes('Baseline Model') && html.includes('Candidate Model'));
   assert.ok(!/<script/i.test(html));
@@ -636,7 +636,7 @@ test('scorecard verdict: candidate skipped on a task the baseline was graded on 
   cand.tasks[0].title = 'Code from spec'; base.tasks[0].title = 'Code from spec'; cand.tasks[0].detail = 'needs the sandbox';
   const v = verdict({ models: [base, cand] });
   assert.strictEqual(v.ready, false);
-  assert.match(v.text, /^Not decided: Code from spec could not be graded for Cand \(needs the sandbox\)/);
+  assert.match(v.text, /^Not decided: Code from spec could not be graded for Cand \(skipped\)/);
   assert.ok(!/Ready/.test(v.text));
 });
 test('scorecard verdict: complete comparison counts only tasks graded on both; skipped on both left out', () => {
@@ -805,7 +805,7 @@ test('samples: run.js reads --samples and the stub run stores them; a missing fi
   const dir = tmp(t);
   const run = require('../modules/model-trial/run.js');
   assert.strictEqual(run.parseArgs(['--models', 'a/b', '--samples', '/x/y.json']).samples, '/x/y.json');
-  const sf = path.join(dir, 's.json');
+  const sf = path.join(dir, 'o.samples.json');
   fs.writeFileSync(sf, JSON.stringify(['a request typed by the owner']), { mode: 0o600 });
   const af = path.join(dir, 'agents.json'), sfile = path.join(dir, 'settings.json');
   fs.writeFileSync(af, JSON.stringify([{ name: 'sam', model: 'cloud/x' }])); fs.writeFileSync(sfile, JSON.stringify({ autoClassifier: { keepOnBox: [] } }));   // the replay-time re-check reads these (the test never touches the install's data/)
