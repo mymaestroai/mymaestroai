@@ -20,7 +20,17 @@ function reloadsOf(ms) { return ms.reduce((n, m) => n + (Number(m.reloads) || 0)
 function reloadNote(ms) { const n = reloadsOf(ms); return n > 0 ? 'The graphics card switched models ' + n + ' times during this trial (other work was using it), load time is shown separately.' : ''; }
 function tpsShort(m) { return String(label(m)).split('/').pop(); }
 function costOf(m) { const c = m.cost && Number(m.cost.usd !== undefined ? m.cost.usd : m.cost.cost); return Number.isFinite(c) && c > 0 ? c : 0; }
-function tps(m) { return m.speed && m.speed.long && m.speed.long.tokensPerSec; }
+// A speed figure is unreliable when time to first token is 0 with time passed (old files: a model load inside the probe
+// was not subtracted), unless the figure carries a load time (new files, corrected).
+function speedOk(r) { return !!r && !(r.ttftMs === 0 && Number(r.totalMs) > 0 && !(Number(r.loadMs) > 0)); }
+function tpsOf(r) { return speedOk(r) && r.tokensPerSec ? r.tokensPerSec : null; }
+function tps(m) { return tpsOf(m.speed && m.speed.long); }
+// Total work time (ms) of a model over the given task ids; the task times already leave model loading out.
+function workTime(m, ids) {
+  const set = new Set(ids);
+  return m.tasks.filter((t) => set.has(t.id)).reduce((n, t) => n + (Number(t.ms) || 0), 0);
+}
+function secs(ms) { return (ms / 1000).toFixed(1); }
 
 // Rules: candidate vs baseline. Returns { ready, text }.
 function verdict(results) {
@@ -51,7 +61,9 @@ function verdict(results) {
     const extraNote = (extraPassed.length ? ' It also passed ' + extraPassed.join(', ') + ' (not graded for the baseline).' : '')
       + (extraFailed.length ? ' It also failed ' + extraFailed.join(', ') + ' (not graded for the baseline).' : '');
     const b = tps(base), c = tps(cand);
-    const note = b && c && c < b * 0.5 ? ' Note: generation is less than half as fast (' + c + ' against ' + b + ' tokens/s).' : '';
+    const bothIds = both.map((t) => t.id);
+    const wb = workTime(base, bothIds), wc = workTime(cand, bothIds);
+    const note = wb > 0 && wc > wb * 2 ? ' Note: it took more than twice as long (' + secs(wc) + 's against ' + secs(wb) + 's of work).' : '';
     if (candPasses < basePasses) worse.push('passes ' + candPasses + ' of ' + both.length + ' tasks graded on both against ' + basePasses + (behind.length ? ' (worse on ' + behind.join(', ') + ')' : ''));
     if (worse.length) { allReady = false; lines.push('Not ready to switch to ' + label(cand) + ': ' + worse.join('; ') + '.' + extraNote + note); }
     else if (ungraded.length) {
@@ -61,10 +73,11 @@ function verdict(results) {
     }
     else if (candPasses === basePasses) {
       let t;
-      if (b && c && c >= b * 1.2) t = 'Same results on all ' + both.length + ' tasks graded on both. ' + tpsShort(cand) + ' answered about ' + (c / b).toFixed(1) + 'x faster (' + c + ' vs ' + b + ' tokens a second); switching is reasonable for speed.';
-      else if (b && c && b >= c * 1.2) t = 'Same results on all ' + both.length + ' tasks; ' + tpsShort(base) + ' is about ' + (b / c).toFixed(1) + 'x faster, so there is no reason to switch.';
-      else t = 'Same results on all ' + both.length + ' tasks and similar speed; no clear reason to switch.';
-      if (!(b && c && c >= b * 1.2)) allReady = false;
+      const candFaster = wb > 0 && wc > 0 && wb >= wc * 1.2;
+      if (candFaster) t = 'Same results on all ' + both.length + ' tasks graded on both. ' + tpsShort(cand) + ' finished them about ' + (wb / wc).toFixed(1) + 'x faster (' + secs(wc) + 's vs ' + secs(wb) + 's of work, model loading left out); switching is reasonable for speed.' + (b && c ? ' Generation speed: ' + c + ' vs ' + b + ' tokens a second.' : '');
+      else if (wb > 0 && wc > 0 && wc >= wb * 1.2) t = 'Same results on all ' + both.length + ' tasks graded on both; ' + tpsShort(base) + ' finished them about ' + (wc / wb).toFixed(1) + 'x faster (' + secs(wb) + 's vs ' + secs(wc) + 's of work, model loading left out), so there is no reason to switch.';
+      else t = 'Same results on all ' + both.length + ' tasks graded on both and similar work time (' + secs(wc) + 's vs ' + secs(wb) + 's); no clear reason to switch.';
+      if (!candFaster) allReady = false;
       const bc = costOf(base), cc = costOf(cand);
       if (bc && cc && bc !== cc) t += ' Cost: ' + tpsShort(cand) + ' $' + cc.toFixed(2) + ' vs ' + tpsShort(base) + ' $' + bc.toFixed(2) + '.';
       lines.push(t + extraNote);
@@ -104,9 +117,10 @@ function scorecardHtml(results, { agentLabel } = {}) {
   const num = (x, unit, none = 'n/a') => (x === null || x === undefined ? none : esc(x) + unit);
   const plain = (cells) => cells.map((c) => '<td style="' + tdStyle() + 'color:' + C.muted + '">' + c + '</td>').join('');
   const speedRows = [
-    ['Speed, short answer (tokens/s)', (m) => num(m.speed && m.speed.short && m.speed.short.tokensPerSec, '', 'not measured')],
+    ['Work time, all graded tasks (model loading left out)', (m) => esc(secs(m.tasks.filter((t) => t.status === 'pass' || t.status === 'fail').reduce((n, t) => n + (Number(t.ms) || 0), 0))) + ' s'],
+    ['Speed, short answer (tokens/s)', (m) => num(tpsOf(m.speed && m.speed.short), '', 'not measured')],
     ['Speed, long answer (tokens/s)', (m) => num(tps(m), '', 'not measured')],
-    ['Time to first token', (m) => num(m.speed && m.speed.ttftMs, ' ms')],
+    ['Time to first token', (m) => (m.speed && m.speed.short && !speedOk(m.speed.short) ? 'not measured' : num(m.speed && m.speed.ttftMs, ' ms'))],
     ['Model load time (not in the task times)', (m) => (typeof m.loadMs === 'number' ? esc((m.loadMs / 1000).toFixed(1)) + ' s' : 'not measured')],
     ['Model reloads', (m) => (typeof m.loadMs === 'number' ? esc(m.reloads || 0) : 'not measured')],
     ['GPU memory peak', (m) => (m.gpuPeakMb === null || m.gpuPeakMb === undefined ? 'not measured' : gb(m.gpuPeakMb))],
@@ -131,6 +145,7 @@ function scorecardText(results) {
     const s = counted(m);
     const bad = s.filter((t) => t.status !== 'pass').map((t) => t.id + ':' + t.status);
     out.push(label(m) + ': ' + passes(m) + '/' + s.length + ' passed' + (bad.length ? ' (' + bad.join(', ') + ')' : '')
+      + '; work time ' + secs(m.tasks.filter((t) => t.status === 'pass' || t.status === 'fail').reduce((n, t) => n + (Number(t.ms) || 0), 0)) + ' s'
       + '; ' + (tps(m) ? tps(m) + ' tokens/s' : 'speed not measured') + (m.gpuPeakMb != null ? '; GPU ' + gb(m.gpuPeakMb) : ''));
   }
   if (reloadNote(ms)) out.push(reloadNote(ms));

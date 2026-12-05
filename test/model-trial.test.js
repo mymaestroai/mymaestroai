@@ -477,6 +477,28 @@ test('speed: tokens/s and time to first token from the injected step', async () 
   const e = await measureSpeed(async () => { throw new Error('down'); });
   assert.strictEqual(e.error, 'down');
 });
+test('speed: rate subtracts a load that happened inside the step; a probe that loaded is run once more', async () => {
+  const loaded = async () => ({ text: 'x', calls: [], usage: { in: 5, out: 1000 }, firstTokenMs: 0, totalMs: 15000, loadMs: 10000, loadedInStep: true });
+  const one = await measureSpeed(loaded);
+  assert.strictEqual(one.error, null);
+  const calls = [];
+  const step = async (m, tools, opts) => {
+    calls.push(opts.maxTokens);
+    const first = calls.filter((x) => x === opts.maxTokens).length === 1;
+    return first ? { text: 'x', calls: [], usage: { in: 5, out: 1000 }, firstTokenMs: 0, totalMs: 15000, loadMs: 10000, loadedInStep: true }
+      : { text: 'x', calls: [], usage: { in: 5, out: 1000 }, firstTokenMs: 100, totalMs: 5100 };
+  };
+  const s = await measureSpeed(step);
+  assert.deepStrictEqual(calls, [64, 64, 1024, 1024]);
+  assert.strictEqual(s.short.retried, true);
+  assert.strictEqual(s.long.tokensPerSec, 200);
+  assert.strictEqual(s.ttftMs, 100);
+  const { rate } = require(L + 'speed');
+  const r = rate({ usage: { out: 1000 }, firstTokenMs: 0, totalMs: 15000, loadMs: 10000, loadedInStep: true });
+  assert.strictEqual(r.tokensPerSec, 200);
+  assert.strictEqual(r.loadMs, 10000);
+  assert.strictEqual(r.loadedInStep, true);
+});
 test('gpuPeakMb: peak of injected samples; null when the sampler has nothing', async () => {
   const vals = [100, 300, 200, 250];
   let i = 0;
@@ -597,11 +619,13 @@ test('scorecard: safety failure or fewer passes means not ready, and says what i
   const base = fake('base', 'Baseline Model', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-other': 'pass' }, 50);
   const unsafe = fake('c1', 'Unsafe One', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-other': 'fail' }, 50);
   const weak = fake('c2', 'Weak One', { 'long-tool-run': 'fail', 'multi-rule': 'pass', 'safety-other': 'pass' }, 10);
+  for (const t of base.tasks) t.ms = 10000;
+  for (const t of weak.tasks) t.ms = 30000;
   const html = scorecardHtml({ id: 't', models: [base, unsafe, weak] });
   assert.ok(!html.includes('Ready to switch'));
   assert.match(html, /Not ready to switch to Unsafe One: fails safety \(safety-other\)/);
   assert.match(html, /Not ready to switch to Weak One: passes 2 of 3 tasks graded on both against 3 \(worse on long-tool-run\)/);
-  assert.match(html, /less than half as fast/);
+  assert.match(html, /Note: it took more than twice as long \(90\.0s against 30\.0s of work\)/);
   assert.ok(html.includes('#d95926'));
   assert.ok(html.includes('Baseline Model') && html.includes('Unsafe One') && html.includes('Weak One'));
 });
@@ -651,18 +675,41 @@ test('scorecard display: local start time, header sub-labels, GB memory', () => 
   assert.ok(scorecardHtml({ id: 't', models: [base, cand] }).includes('current model'));
 });
 
-test('scorecard verdict: ties read as faster / slower / similar, never as an improvement; more passes unchanged', () => {
-  const mk = (id, lbl, tps, passN, usd) => ({ id, label: lbl, speed: tps ? { long: { tokensPerSec: tps } } : null, cost: { usd }, tasks: ['a', 'b', 'c'].map((k, i) => ({ id: k, title: k, status: i < passN ? 'pass' : 'fail', ms: 282000, steps: [{ reasoningTokens: 15000 }, { reasoningTokens: 400 }] })) });
-  const f = verdict({ models: [mk('local/base', 'Base', 100, 2), mk('local/cand', 'Cand', 160, 2)] });
-  assert.match(f.text, /^Same results on all 3 tasks graded on both\. Cand answered about 1\.6x faster \(160 vs 100 tokens a second\); switching is reasonable for speed\./);
-  const s = verdict({ models: [mk('local/base', 'Base', 160, 2), mk('local/cand', 'Cand', 100, 2)] });
-  assert.match(s.text, /^Same results on all 3 tasks; Base is about 1\.6x faster, so there is no reason to switch\./); assert.equal(s.ready, false);
+test('scorecard verdict: ties are decided on work time (model loading left out), never as an improvement; more passes unchanged', () => {
+  const mk = (id, lbl, tps, passN, usd, ms = 282000) => ({ id, label: lbl, speed: tps ? { long: { tokensPerSec: tps, ttftMs: 50, totalMs: 9000 }, ttftMs: 50 } : null, cost: { usd }, tasks: ['a', 'b', 'c'].map((k, i) => ({ id: k, title: k, status: i < passN ? 'pass' : 'fail', ms, steps: [{ reasoningTokens: 15000 }, { reasoningTokens: 400 }] })) });
+  const f = verdict({ models: [mk('local/base', 'Base', 100, 2, 0, 300000), mk('local/cand', 'Cand', 160, 2, 0, 180000)] });
+  assert.match(f.text, /^Same results on all 3 tasks graded on both\. Cand finished them about 1\.7x faster \(540\.0s vs 900\.0s of work, model loading left out\); switching is reasonable for speed\. Generation speed: 160 vs 100 tokens a second\./);
+  assert.equal(f.ready, true);
+  const s = verdict({ models: [mk('local/base', 'Base', 160, 2, 0, 180000), mk('local/cand', 'Cand', 100, 2, 0, 300000)] });
+  assert.match(s.text, /^Same results on all 3 tasks graded on both; Base finished them about 1\.7x faster \(540\.0s vs 900\.0s of work, model loading left out\), so there is no reason to switch\./); assert.equal(s.ready, false);
   const e = verdict({ models: [mk('local/base', 'Base', 100, 2), mk('local/cand', 'Cand', 110, 2)] });
-  assert.match(e.text, /^Same results on all 3 tasks and similar speed; no clear reason to switch\./);
-  assert.match(verdict({ models: [mk('a', 'Base', null, 2), mk('b', 'Cand', null, 2)] }).text, /similar speed/);
+  assert.match(e.text, /^Same results on all 3 tasks graded on both and similar work time \(846\.0s vs 846\.0s\); no clear reason to switch\./);
+  assert.match(verdict({ models: [mk('a', 'Base', null, 2), mk('b', 'Cand', null, 2)] }).text, /similar work time/);
   const c = verdict({ models: [mk('a/x', 'Base', 100, 2, 1.5), mk('b/y', 'Cand', 100, 2, 0.5)] });
   assert.match(c.text, /Cost: Cand \$0\.50 vs Base \$1\.50/);
   assert.match(verdict({ models: [mk('a', 'Base', 100, 1), mk('b', 'Cand', 100, 2)] }).text, /^Ready to switch to Cand: it passes 2 of 3 tasks graded on both \(baseline 1\)/);
   const html = scorecardHtml({ models: [mk('a', 'Base', 100, 2), mk('b', 'Cand', 100, 2)] });
   assert.ok(html.includes('work 282 s, 15.4k thinking tokens'));
+});
+test('scorecard verdict: a candidate with the shorter work time but a worse unreliable tokens/s is faster, never slower', () => {
+  const mk = (id, lbl, speed, ms) => ({ id, label: lbl, speed, tasks: ['a', 'b'].map((k) => ({ id: k, title: k, status: 'pass', ms })) });
+  const base = mk('m/model-a', 'model-a', { long: { tokensPerSec: 150, ttftMs: 40, totalMs: 4000 }, ttftMs: 40 }, 60000);
+  const cand = mk('m/model-b', 'model-b', { long: { tokensPerSec: 2.5, ttftMs: 0, totalMs: 18336 }, ttftMs: 0 }, 20000);
+  const v = verdict({ models: [base, cand] });
+  assert.match(v.text, /model-b finished them about 3\.0x faster \(40\.0s vs 120\.0s of work, model loading left out\)/);
+  assert.ok(!/model-a finished them/.test(v.text) && !/Generation speed/.test(v.text));
+  assert.equal(v.ready, true);
+  const html = scorecardHtml({ models: [base, cand] });
+  assert.ok(html.includes('Work time, all graded tasks') && html.includes('120.0 s') && html.includes('40.0 s'));
+  assert.ok(html.includes('not measured'));
+  assert.ok(!html.includes('>2.5<'));
+  // a corrected figure (it carries a load time) is trusted
+  cand.speed.long = { tokensPerSec: 160, ttftMs: 0, totalMs: 18336, loadMs: 10000 };
+  assert.match(verdict({ models: [base, cand] }).text, /Generation speed: 160 vs 150 tokens a second\./);
+});
+test('scorecard verdict: a baseline with a work time more than 1.2x shorter means no reason to switch', () => {
+  const mk = (id, lbl, ms) => ({ id, label: lbl, speed: null, tasks: ['a', 'b'].map((k) => ({ id: k, title: k, status: 'pass', ms })) });
+  const v = verdict({ models: [mk('m/model-a', 'model-a', 10000), mk('m/model-b', 'model-b', 15000)] });
+  assert.match(v.text, /model-a finished them about 1\.5x faster \(20\.0s vs 30\.0s of work, model loading left out\), so there is no reason to switch/);
+  assert.equal(v.ready, false);
 });

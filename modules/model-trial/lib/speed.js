@@ -15,10 +15,12 @@ function rate(r) {
   const out = usageOut > 0 ? usageOut : (deltas || 0);
   const total = Number(r.totalMs) || 0;
   const first = Number(r.firstTokenMs) || 0;
-  const gen = total - first;
+  const loadedInStep = !!r.loadedInStep;
+  const load = loadedInStep ? (Number(r.loadMs) || 0) : 0;
+  const gen = total - load - first;
   const ok = out > 0 && gen > 0 && (deltas === null || deltas >= 2);
   return {
-    outTokens: out, ttftMs: first, totalMs: total, deltas,
+    outTokens: out, ttftMs: first, totalMs: total, deltas, loadMs: load, loadedInStep,
     tokensPerSec: ok ? Math.round((out / (gen / 1000)) * 10) / 10 : null,
     computed: usageOut > 0 ? 'usage tokens / time after first token' : 'streamed deltas / time after first token',
   };
@@ -29,8 +31,15 @@ function rate(r) {
 async function measureSpeed(stepFn) {
   const res = { short: null, long: null, ttftMs: null, error: null };
   try {
-    res.short = rate(await stepFn([{ role: 'user', content: SHORT_PROMPT }], [], { maxTokens: 64, stepNo: 0 }));
-    res.long = rate(await stepFn([{ role: 'user', content: LONG_PROMPT }], [], { maxTokens: 1024, stepNo: 0 }));
+    // A probe that had to load the model inside the call is run once more now that the model is loaded.
+    const probe = async (prompt, maxTokens) => {
+      const msgs = [{ role: 'user', content: prompt }];
+      let r = await stepFn(msgs, [], { maxTokens, stepNo: 0 });
+      if (r && r.loadedInStep) return { ...rate(await stepFn(msgs, [], { maxTokens, stepNo: 0 })), retried: true };
+      return rate(r);
+    };
+    res.short = await probe(SHORT_PROMPT, 64);
+    res.long = await probe(LONG_PROMPT, 1024);
     res.ttftMs = res.short.ttftMs;
   } catch (e) {
     res.error = (e && e.message) || String(e);
@@ -75,4 +84,4 @@ async function gpuPeakMb(fn, { sample = nvidiaSample, intervalMs = 500 } = {}) {
   } finally { clearInterval(timer); }
 }
 
-module.exports = { measureSpeed, gpuPeakMb, nvidiaSample, SHORT_PROMPT, LONG_PROMPT };
+module.exports = { rate, measureSpeed, gpuPeakMb, nvidiaSample, SHORT_PROMPT, LONG_PROMPT };
