@@ -239,7 +239,8 @@ test('google: include_thoughts in extra_body.google.thinking_config, no effort a
     await run('google/gemini-2.5-pro', { showReasoning: false });
     assert.deepStrictEqual(s.seen[1].body.extra_body, { google: { thinking_config: { include_thoughts: true } } });
     await run('google/gemini-2.5-pro', { showReasoning: true, effort: 'low' });
-    assert.strictEqual(s.seen[2].body.reasoning_effort, 'low', 'the set effort is kept');
+    assert.strictEqual(s.seen[2].body.reasoning_effort, undefined, 'never both: the set effort moves into thinking_config');
+    assert.deepStrictEqual(s.seen[2].body.extra_body, { google: { thinking_config: { include_thoughts: true, thinking_budget: 1024 } } });
     await run('google/gemini-2.0-flash', { showReasoning: true });   // does not think
     assert.strictEqual(s.seen[3].body.extra_body, undefined);
     await run('google/gemini-2.5-pro', {});                           // no panel
@@ -380,4 +381,114 @@ test('no setting any more: the Claude client, Codex and the gateway ask uncondit
   assert.ok(!/billed as reply tokens/.test(fs.readFileSync(path.join(root, 'app.js'), 'utf8')), 'no settings help text any more');
   const log = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
   assert.ok(/billed as reply tokens/.test(log.slice(0, log.indexOf('## [', log.indexOf('## [Unreleased]') + 5))), 'the Unreleased entry carries the cost note');
+});
+
+// ── google/: the recorded real stream, end to end (fetch stubbed) ─────────
+// test/fixtures/gemini-compat-thoughts.sse is a real capture of the OpenAI-compatible endpoint with include_thoughts on:
+// chunk 1 opens '<thought>' and carries extra_content.google.thought:true, later thought chunks carry the flag with NO tag,
+// the chunk that ends the thoughts starts '</thought>' with the answer in the same chunk and has no flag.
+const GEMINI_SSE = fs.readFileSync(path.join(__dirname, 'fixtures', 'gemini-compat-thoughts.sse'), 'utf8');
+const TOOLS56 = Array.from({ length: 56 }, (_, i) => ({ type: 'function', function: { name: `tool_${i}`, description: 'x', parameters: { type: 'object', properties: { a: { type: 'string' } } } } }));
+
+async function runStubbed(model, options, sse = GEMINI_SSE) {
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  try {
+    settings.updateSettings({ providers: { google: { url: 'http://127.0.0.1:9/v1beta/openai', apiKey: 'fake-key-not-real' } } });
+    const res = await gw.chatCompletionStream([{ role: 'user', content: 'hello' }], { model, noRetries: true, max_tokens: 20000, ...options });
+    const chunks = [];
+    for await (const c of gw.parseSSEStream(res, {})) chunks.push(c);
+    const delta = (k) => chunks.map(c => c.choices && c.choices[0] && c.choices[0].delta && c.choices[0].delta[k]).filter(v => typeof v === 'string').join('');
+    return { sent, chunks, text: delta('content'), reasoning: delta('reasoning') };
+  } finally { globalThis.fetch = realFetch; }
+}
+
+test('google real stream: gemini-4-carbon with 56 tools and the panel asks include_thoughts (no reasoning_effort) and the thoughts become reasoning, the answer stays clean', async () => {
+  const r = await runStubbed('google/gemini-4-carbon', { reasoningPanel: true, tools: TOOLS56 });
+  assert.strictEqual(r.sent.length, 1);
+  assert.strictEqual(r.sent[0].tools.length, 56);
+  assert.strictEqual(r.sent[0].extra_body.google.thinking_config.include_thoughts, true);
+  assert.strictEqual(r.sent[0].reasoning_effort, undefined);
+  assert.match(r.reasoning, /Deciphering the Logic/);
+  assert.match(r.reasoning, /Unveiling the Strategy/);
+  assert.ok(r.text.startsWith('Draw one fruit'), `answer starts wrong: ${JSON.stringify(r.text.slice(0, 60))}`);
+  assert.doesNotMatch(r.text, /<\/?thought>|Deciphering|Unveiling/);
+  assert.doesNotMatch(r.reasoning, /<\/?thought>|Draw one fruit/);
+});
+
+test('google real stream: the thought flag (extra_content.google.thought) classifies tagless chunks, even when the tag is split or missing', async () => {
+  const c = (delta) => `data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`;
+  const T = { google: { thought: true } };
+  const sse = c({ content: '<tho', extra_content: T }) + c({ content: 'ught>First idea.', extra_content: T }) + c({ content: ' Second idea, no tag.', extra_content: T })
+    + c({ content: 'Third, flagged only.', extra_content: T }) + c({ content: '</thou' }) + c({ content: 'ght>The answer.' }) + 'data: [DONE]\n\n';
+  const r = await runStubbed('google/gemini-4-carbon', { reasoningPanel: true }, sse);
+  assert.strictEqual(r.reasoning, 'First idea. Second idea, no tag.Third, flagged only.');
+  assert.strictEqual(r.text, 'The answer.');
+  // flag only, no tags at all
+  const r2 = await runStubbed('google/gemini-4-carbon', { reasoningPanel: true }, c({ content: 'Only flagged thinking.', extra_content: T }) + c({ content: 'Plain answer.' }) + 'data: [DONE]\n\n');
+  assert.strictEqual(r2.reasoning, 'Only flagged thinking.');
+  assert.strictEqual(r2.text, 'Plain answer.');
+});
+
+// ── google/: an agent effort level and the thoughts switch never travel together ────
+test('google: with an effort level the body carries thinking_config {thinking_level, include_thoughts} and no reasoning_effort (gemini 3/4); gemini-2.5 gets thinking_budget', async () => {
+  const sse = `data: ${JSON.stringify(chat({ content: 'x' }))}\n\ndata: [DONE]\n\n`;
+  const want = { minimal: 'low', low: 'low', medium: 'medium', high: 'high' };
+  for (const [effortIn, level] of Object.entries({ low: 'low', medium: 'medium', high: 'high' })) {
+    const r = await runStubbed('google/gemini-4-carbon', { reasoningPanel: true, effort: effortIn, tools: TOOLS56 }, sse);
+    assert.strictEqual(r.sent[0].reasoning_effort, undefined, effortIn);
+    assert.deepStrictEqual(r.sent[0].extra_body.google.thinking_config, { include_thoughts: true, thinking_level: level }, effortIn);
+  }
+  assert.strictEqual(gr.googleThinkingLevel('minimal', 'gemini-4-carbon'), want.minimal);
+  assert.strictEqual(gr.googleThinkingLevel('xhigh', 'gemini-4-carbon'), 'high');
+  assert.strictEqual(gr.googleThinkingLevel('xhigh', 'gemini-4-neon'), 'xhigh');
+  assert.strictEqual(gr.googleThinkingLevel('xhigh', 'gemini-4-hydrogen'), 'xhigh');
+  const budgets = { low: 1024, medium: 8192, high: 24576 };
+  for (const [effortIn, b] of Object.entries(budgets)) {
+    const r = await runStubbed('google/gemini-2.5-pro', { reasoningPanel: true, effort: effortIn }, sse);
+    assert.strictEqual(r.sent[0].reasoning_effort, undefined);
+    assert.deepStrictEqual(r.sent[0].extra_body.google.thinking_config, { include_thoughts: true, thinking_budget: b });
+  }
+  const none = await runStubbed('google/gemini-4-carbon', { reasoningPanel: true }, sse);   // no level: nothing to move
+  assert.deepStrictEqual(none.sent[0].extra_body.google.thinking_config, { include_thoughts: true });
+  const noPanel = await runStubbed('google/gemini-4-carbon', { effort: 'high' }, sse);      // no panel: the old request, untouched
+  assert.strictEqual(noPanel.sent[0].reasoning_effort, 'high');
+  assert.strictEqual(noPanel.sent[0].extra_body, undefined);
+});
+
+test('google: the refusal retry is exactly the request sent before the thoughts switch (reasoning_effort back, no thinking_config)', () => {
+  const before = { model: 'gemini-4-carbon', messages: [{ role: 'user', content: 'hi' }], stream: true, reasoning_effort: 'medium', tools: [{ type: 'function', function: { name: 't' } }] };
+  const body = JSON.parse(JSON.stringify(before));
+  assert.strictEqual(gr.google(body, 'google', 'gemini-4-carbon'), true);
+  assert.strictEqual(body.reasoning_effort, undefined);
+  assert.strictEqual(body.extra_body.google.thinking_config.thinking_level, 'medium');
+  const copy = { ...body };   // the gateway copies the body when it drops stream_options
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(gr.without(copy, 'google'))), before);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(gr.without(body, 'google'))), before);
+  // gemini-2.5, and a body with no effort
+  const b25 = { model: 'gemini-2.5-pro', messages: [], reasoning_effort: 'high' }; const o25 = JSON.parse(JSON.stringify(b25));
+  gr.google(b25, 'google', 'gemini-2.5-pro');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(gr.without(b25, 'google'))), o25);
+  const bn = { model: 'gemini-4-carbon', messages: [] };
+  gr.google(bn, 'google', 'gemini-4-carbon');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(gr.without(bn, 'google'))), { model: 'gemini-4-carbon', messages: [] });
+});
+
+test('google: an endpoint that refuses the switch is asked again with the original reasoning_effort and the model is remembered', async () => {
+  const s = await standIn((b) => b.extra_body ? { status: 400, message: 'Expected one of either reasoning_effort or custom thinking_config; found both.' } : [chat({ content: 'x' }), ...CHAT_DONE]);
+  point('google', s);
+  try {
+    const r = await run('google/gemini-4-carbon', { showReasoning: true, effort: 'medium' });
+    assert.strictEqual(s.seen.length, 2);
+    assert.strictEqual(s.seen[0].body.reasoning_effort, undefined);
+    assert.strictEqual(s.seen[0].body.extra_body.google.thinking_config.thinking_level, 'medium');
+    assert.strictEqual(s.seen[1].body.reasoning_effort, 'medium');
+    assert.strictEqual(s.seen[1].body.extra_body, undefined);
+    assert.strictEqual(r.text, 'x');
+  } finally { s.server.close(); }
 });
