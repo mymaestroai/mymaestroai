@@ -50,6 +50,9 @@ function loadAlertModule() {
     hubEvents: { events: { noteInterjection: (agent, ij) => { noted.push([agent, ij]); return null; } } },
     sdkInterject,
     hubHalt: { getHubHalt: () => ({ isHalted: () => false, status: () => ({ halted: false }), refusal: () => null }) },
+    // resume-2: the real wakeAgent (run in this VM) reads planLimitLib / providerPacing from the module top, not through require()
+    planLimitLib: { createLimitTracker: () => ({ note() {}, limit: () => null }) },
+    providerPacing: { classify() {} },
     wakeAgent: async () => { throw new Error('wakeAgent should be stubbed via opts.runTurn'); },
     handleChatStream: null,
   };

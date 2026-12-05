@@ -179,7 +179,7 @@ test('sdk-chat: consults and workers, queued consults, their delivery turn, sche
   assert.match(SDK, /enqueue\(\{ from: coordinatorName, to: agentName, prompt, depth, turnId: callerTurn \? callerTurn\.turnId : null, member: consultMember(?:, linkedPerson: [^}]*)? \}\)/);
   assert.match(SDK, /holdConsultForCall\(agentName, prompt, coordinatorName, \{ depth, turnId: callerTurn \? callerTurn\.turnId : null, member: consultMember, linkedSnap \}\)/);
   assert.match(SDK, /q\.enqueue\(\{ from: coordinatorName, to: agentName, prompt, depth, turnId, member: member === true(?:, linkedPerson: .*)? \}\)/);
-  assert.match(SDK, /queuedRun: true, queuedTurnId: job\.turnId \|\| null, member: job\.member === true(?:, linkedPerson: job\.linkedPerson \|\| null)? \}/);
+  assert.match(SDK, /queuedRun: true, queuedTurnId: job\.turnId \|\| null, member: job\.member === true(?:, linkedPerson: job\.linkedPerson \|\| null)?(?:, \.\.\.\(job\.expectModel \? \{ expectModel: job\.expectModel \} : \{\}\))? \}/);   // resume-2: a queued consult may also carry expectModel
   assert.match(SDK, /wakeAgent\(owner, DELIVERY_NOTE, null, \{ kind: 'consult_reply', from: 'hub', \.\.\.\(q\.mailboxHasMember\(owner\) \? \{ member: true \} : \{\}\) \}\)/);
   // hand-offs added handOff and handOffReport after member (test/hand-off-wiring.test.js)
   assert.match(SDK, /\.\.\.\(meta\?\.label \? \{ label: meta\.label \} : \{\}\), \.\.\.\(meta\?\.member === true \? \{ member: true \} : \{\}\), \.\.\.\(handOff \? \{ handOff \} : \{\}\)/);

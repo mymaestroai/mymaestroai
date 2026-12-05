@@ -31712,8 +31712,8 @@
    "labels": [
     "autoResume"
    ],
-   "what": "A job handed to another agent that is cut short by a restart of your Maestro or by the subscription plan's usage limit continues by itself, up to 3 times, on the same agent and model.",
-   "when": "Leave it on so long jobs carry on after a restart or after the plan resets.",
+   "what": "Work cut short by a restart of your Maestro or by the subscription plan's usage limit continues by itself, up to 3 times, on the same agent and model: jobs handed to another agent, scheduled tasks, and questions one agent was answering for another.",
+   "when": "Leave it on so long jobs, scheduled tasks and questions between agents carry on after a restart or after the plan resets.",
    "risk": "A resumed job keeps working, so it draws on your subscription or API account again. With it off, an interrupted job stops and its caller is told.",
    "def": "Default: on. We recommend leaving it on.",
    "restart": false,

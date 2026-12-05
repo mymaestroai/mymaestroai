@@ -1480,7 +1480,8 @@ test('restart (B): wakeAgent hands the reply callback ok false for a stopped tur
   assert.deepEqual(seen, [false, true]);
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /if \(res && typeof res\.hubTurnEnded === 'function'\) \{ try \{ res\.hubTurnEnded\(!turnError && !stopped\);/);
-  assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk\)/);
+  // resume-2: wakeAgent also passes { limit } (the plan's usage limit this turn hit) as a third argument; ok is still admitted && turnEndedOk
+  assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk, \{ limit: planLimit\.limit\(\) \}\)/);
   setTestStreamer(null);
 });
 

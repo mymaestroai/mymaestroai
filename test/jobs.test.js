@@ -332,10 +332,12 @@ describe('run_job: hub wiring', () => {
   });
   it('the wake-up is a real saved turn for the notified agent, and the runner starts with the server', () => {
     // hand-offs: a wake-up that is part of a hand-off runs at consult depth (test/hand-off-wiring.test.js)
-    assert.match(src, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
+    // resume-2: wakeCtx also carries expectModel (a resumed scheduled task; in process only, 409 when the model changed)
+    assert.match(src, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\), \.\.\.\(typeof meta\?\.expectModel === 'string' && meta\.expectModel \? \{ expectModel: meta\.expectModel \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
     assert.match(src, /notify: wakeAgent,\s*isAgentActive,/);
     // hand-offs: the reply callback goes through wakeAgent's once-only guard (test/hand-off-wiring.test.js runs it)
-    assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk\)/, 'the woken agent\'s reply is captured for the hand-back');
+    // resume-2: wakeAgent also passes { limit } as a third argument to the reply callback
+    assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk, \{ limit: planLimit\.limit\(\) \}\)/, 'the woken agent\'s reply is captured for the hand-back');
     assert.match(src, /consulted_by: coordinatorName \|\| undefined/, 'consultations carry the master');
     assert.equal((src.match(/consultedBy: consulted_by \|\| null/g) || []).length, 3, 'threaded to all three stream paths (gateway, Claude SDK, Codex CLI)');
     // member origin (test/member-origin.test.js): what a member's turn starts carries member
