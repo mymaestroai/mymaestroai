@@ -293,9 +293,12 @@ test('bad input is refused before any card or send: no recipient, bad address, l
 
 test('a failure at Gmail is a plain sentence and nothing is logged as sent', async () => {
   await withSend(async ({ g, store, run }) => {
-    g.state.sendStatus = 500;
+    g.state.sendStatus = 429;
     const out = await run(GOOD, noCard());
-    assert.equal(out, '[MAIL ERROR] Gmail answered with an error (500).');
+    assert.equal(out, '[MAIL ERROR] Gmail answered with an error (429).');
+    assert.equal(store.sentToday(AGENT), 0);
+    g.state.sendStatus = 500;   // a 5xx after the request: delivery unknown, never "a failure"
+    assert.match(await run(GOOD, noCard()), /^Delivery unknown/);
     assert.equal(store.sentToday(AGENT), 0);
     g.state.sendStatus = 200;
     assert.match(await run(GOOD, noCard()), /^Sent from/);
@@ -810,15 +813,19 @@ test('2. the owner removes the approved address while the token is being refresh
   });
 });
 
-test('3. a Gmail failure gives the reserved place back; a success turns it into the log line (real Gmail path)', async () => {
+test('3. a Gmail refusal (4xx) gives the reserved place back, a 5xx keeps it held ("delivery unknown"); a success turns it into the log line (real Gmail path)', async () => {
   await withSend(async ({ g, store, run }) => {
-    g.state.sendStatus = 500;
+    g.state.sendStatus = 429;
     await run(GOOD, noCard());
     assert.equal(store.reservedCount(AGENT), 0);
     assert.equal(store.sentToday(AGENT), 0);
+    g.state.sendStatus = 500;
+    await run(GOOD, noCard());
+    assert.equal(store.reservedCount(AGENT), 1, 'a 5xx after the request: the place stays held');
+    assert.equal(store.sentToday(AGENT), 0);
     g.state.sendStatus = 200;
     assert.match(await run(GOOD, noCard()), /^Sent from/);
-    assert.equal(store.reservedCount(AGENT), 0);
+    assert.equal(store.reservedCount(AGENT), 1, 'only the earlier unknown send is still held');
     assert.equal(store.sentToday(AGENT), 1);
   });
 });

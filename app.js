@@ -4872,7 +4872,7 @@
       // Mail for agents (lib/ui-agent-mail.js): one Gmail mailbox per agent, read and draft; admins only.
       if (isHubAdmin()) {
         html += `<div class="st-section" id="st-agent-mail-section"><h4>Mail for agents</h4>
-        <div class="st-hint">Give an agent its own Gmail mailbox. It can read mail and save drafts; nothing is sent until you send it from Gmail.</div>
+        <div class="st-hint">Give an agent its own Gmail mailbox. It reads mail from people you approve. In Draft only mode you send its drafts from Gmail; in Send mode it sends to approved people itself, and anyone new waits for your OK.</div>
         <div id="st-agent-mail-body" style="margin-left:0">Loading…</div>
       </div>`;
         setTimeout(stAgentMailLoad, 0);

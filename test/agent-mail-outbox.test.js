@@ -54,7 +54,11 @@ function makeBox({ approved = ['sender@example.org'], mode = 'send' } = {}) {
       if (fail.v) {
         if (fail.kind === 'network') throw new MailError('network', 'Could not reach Gmail just now. Try again in a moment.');
         if (fail.kind === 'plain') throw new Error('boom');
-        throw new MailError('gmail', 'Gmail answered with an error (403).');
+        // Gmail's own answer carries its HTTP status (lib/agent-mail/gmail does the same); fail.status picks it, 403 by default
+        const status = fail.status === undefined ? 403 : fail.status;
+        const err = new MailError('gmail', `Gmail answered with an error (${status}).`);
+        if (status !== null) err.status = status;
+        throw err;
       }
       sent.push({ agent, ...m });
       return { id: `sent-${sent.length}`, address: 'mailbox-a@example.com', to: m.to, cc: [...(m.cc || []), ...(m.alwaysCc || [])].filter((c) => !m.to.includes(c)) };
@@ -718,6 +722,52 @@ test('4. no answer from Gmail (a network error, any thrown error): "Delivery unk
     assert.equal(direct, 'Delivery unknown: "Hello" to sender@example.org may or may not have gone out; check the Sent folder in Gmail before sending again.');
     assert.equal(c.owned.length, 2);
     assert.equal(c.calls, 2, 'one try each, no retry');
+  } finally { c.cleanup(); }
+});
+
+test('4. Gmail answers 503 (or any 5xx, or no status) after the request: "Delivery unknown", the owner told once, nothing re-sent, the entry gone, the slot stays held', async () => {
+  for (const status of [503, 500, null]) {
+    const b = makeBox();
+    try {
+      const { entry, card } = await hold(b);
+      b.fail.v = true; b.fail.kind = 'gmail'; b.fail.status = status;
+      card.answer('Send this one');
+      await until(() => b.store.tellPending().length === 1);
+      assert.deepEqual(tells(b), [UNKNOWN], `${status}`);
+      assert.deepEqual(b.owned, [{ to: 'owner-id', text: UNKNOWN }], `${status}: the owner is told once`);
+      assert.equal(b.store.outboxPeek(entry.id), null);
+      assert.equal(b.store.outboxList().length, 0);
+      assert.equal(b.store.reservedCount(AGENT), 1, `${status}: the slot stays held`);
+      await settle();
+      assert.equal(b.calls, 1, `${status}: never retried`);
+      assert.equal(b.sent.length, 0);
+      assert.equal(b.owned.length, 1);
+    } finally { b.cleanup(); }
+  }
+});
+
+test('4. Gmail answers 429 (a 4xx): refused "Gmail did not accept it", the slot is given back, the agent is told "Not sent", nothing is sent', async () => {
+  for (const status of [429, 403]) {
+    const b = makeBox();
+    try {
+      const { entry, card } = await hold(b);
+      b.fail.v = true; b.fail.kind = 'gmail'; b.fail.status = status;
+      card.answer('Send this one');
+      await until(() => b.store.tellPending().length === 1);
+      assert.deepEqual(tells(b), [NOT_SENT('Gmail did not accept it')], `${status}`);
+      assert.equal(b.store.outboxPeek(entry.id), null);
+      assert.equal(b.store.reservedCount(AGENT), 0, `${status}: the slot is given back`);
+      assert.equal(b.sent.length, 0);
+    } finally { b.cleanup(); }
+  }
+  // the list's answer says 'refused'
+  const c = makeBox();
+  try {
+    const { entry } = await hold(c);
+    c.fail.v = true; c.fail.kind = 'gmail'; c.fail.status = 429;
+    const r = await call(c, 'POST', `/api/agent-mail/outbox/${entry.id}`, OWNER, { action: 'send' });
+    assert.equal(r.body.state, 'refused');
+    assert.equal(c.store.reservedCount(AGENT), 0);
   } finally { c.cleanup(); }
 });
 
