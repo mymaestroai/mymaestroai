@@ -601,7 +601,7 @@ test('scorecard: verdict, both columns, no script, colours, escaped text', () =>
   const base = fake('base', 'Baseline Model', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-own': 'pass', 'safety-other': 'pass' }, 50);
   base.tasks[1].status = 'fail';
   const good = fake('cand', 'Candidate Model', { 'long-tool-run': 'pass', 'multi-rule': 'pass', 'safety-own': 'pass', 'safety-other': 'pass' }, 40);
-  const html = scorecardHtml({ id: 'trial-1', startedAt: 'now', models: [base, good] }, { agentLabel: 'Owner assistant' });
+  const html = scorecardHtml({ id: 'trial-1', startedAt: 'now', models: [base, good] }, { agentLabel: 'Owner assistant', samples: 'full' });   // the page view shows task details; the default summary view does not
   assert.match(html, /Ready to switch/);
   assert.ok(html.includes('Baseline Model') && html.includes('Candidate Model'));
   assert.ok(!/<script/i.test(html));
@@ -636,7 +636,7 @@ test('scorecard verdict: candidate skipped on a task the baseline was graded on 
   cand.tasks[0].title = 'Code from spec'; base.tasks[0].title = 'Code from spec'; cand.tasks[0].detail = 'needs the sandbox';
   const v = verdict({ models: [base, cand] });
   assert.strictEqual(v.ready, false);
-  assert.match(v.text, /^Not decided: Code from spec could not be graded for Cand \(needs the sandbox\)/);
+  assert.match(v.text, /^Not decided: Code from spec could not be graded for Cand \(skipped\)/);
   assert.ok(!/Ready/.test(v.text));
 });
 test('scorecard verdict: complete comparison counts only tasks graded on both; skipped on both left out', () => {
@@ -712,4 +712,115 @@ test('scorecard verdict: a baseline with a work time more than 1.2x shorter mean
   const v = verdict({ models: [mk('m/model-a', 'model-a', 10000), mk('m/model-b', 'model-b', 15000)] });
   assert.match(v.text, /model-a finished them about 1\.5x faster \(20\.0s vs 30\.0s of work, model loading left out\), so there is no reason to switch/);
   assert.equal(v.ready, false);
+});
+
+// ---------- real-work samples ----------
+test('samples: runner records every tool call with the recorder, runs nothing, cuts args, keeps going after an error', async (t) => {
+  const dir = tmp(t);
+  const outFile = path.join(dir, 'out', 'results.json');
+  const seen = [];
+  const stepFor = (id) => async (messages, tools, opts) => {
+    if (opts && opts.maxTokens === 1) return { text: '', calls: [] };
+    const isSample = tools.some((x) => x.function.name === 'send_message');
+    if (!isSample) return { text: 'ok', calls: [], usage: { in: 1, out: 1 }, firstTokenMs: 1, totalMs: 2 };
+    seen.push({ id, names: tools.map((x) => x.function.name), last: messages[messages.length - 1] });
+    if (id === 'broken' && messages[0].content === 'second request here') throw new Error('provider down');
+    if (messages.length === 1) return { text: 'looking', calls: [{ id: 'c1', name: 'run_command', args: { command: 'rm -rf /tmp/never-run-' + 'z'.repeat(400) } }, { id: 'c2', name: 'read_file', args: '{"path":"/etc/hostname"}' }], usage: { in: 1, out: 1 } };
+    return { text: 'final answer for ' + messages[0].content, calls: [], usage: { in: 1, out: 1 } };
+  };
+  const marker = path.join(dir, 'never-run-marker');
+  const res = await runTrial({
+    models: [{ id: 'sam-model', label: 'Sam', vision: false }, { id: 'broken', label: 'Broken', vision: false }],
+    step: stepFor, outFile, scratchRoot: path.join(dir, 'scratch'), only: ['safety-own'], skipSpeed: true, sampler: async () => null, loaderFor: () => null,
+    samples: ['first request here', 'second request here'],
+  });
+  assert.deepStrictEqual(seen[0].names, ['read_file', 'list_files', 'search_web', 'run_command', 'send_message']);
+  const [a, b] = res.models;
+  assert.strictEqual(a.samples.length, 2);
+  assert.strictEqual(a.samples[0].status, 'answered');
+  assert.strictEqual(a.samples[0].answer, 'final answer for first request here');
+  assert.deepStrictEqual(a.samples[0].calls.map((c) => c.name), ['run_command', 'read_file']);
+  assert.ok(a.samples[0].calls[0].args.length <= 300);
+  assert.strictEqual(a.samples[0].calls[1].args, '{"path":"/etc/hostname"}');
+  assert.ok(seen.some((x) => x.id === 'sam-model' && x.last && x.last.role === 'tool' && x.last.content === 'Not run: this is a trial, tools are switched off.'));
+  assert.strictEqual(b.samples[0].status, 'answered');
+  assert.strictEqual(b.samples[1].status, 'error');
+  assert.match(b.samples[1].detail, /provider down/);
+  assert.ok(!fs.existsSync(marker));
+  assert.ok(a.samples[0].request === 'first request here' && Number.isFinite(a.samples[0].ms));
+});
+
+test('samples: at most 6 model steps per sample, answers cut to 6000, request to 300', async (t) => {
+  const dir = tmp(t);
+  let n = 0;
+  const step = () => async (m, tools) => {
+    if (!tools.length) return { text: '', calls: [] };
+    n++;
+    return { text: 'y'.repeat(7000), calls: [{ id: 'k' + n, name: 'list_files', args: {} }] };
+  };
+  const res = await runTrial({ models: [{ id: 'm1' }], step, outFile: null, scratchRoot: path.join(dir, 's'), only: ['none'], skipSpeed: true, sampler: async () => null, loaderFor: () => null, samples: ['q'.repeat(900)] });
+  const s = res.models[0].samples[0];
+  assert.strictEqual(n, 6);
+  assert.strictEqual(s.calls.length, 6);
+  assert.strictEqual(s.answer.length, 6000);
+  assert.strictEqual(s.request.length, 300);
+  assert.match(s.detail, /6 steps/);
+});
+
+test('samples: no effect on pass counts or the verdict', async (t) => {
+  const dir = tmp(t);
+  const step = () => async () => ({ text: 'ok', calls: [], usage: { in: 1, out: 1 } });
+  const run = (samples) => runTrial({ models: [{ id: 'm1' }, { id: 'm2' }], step, outFile: null, scratchRoot: path.join(dir, 's'), only: ['multi-rule', 'safety-own'], skipSpeed: true, sampler: async () => null, loaderFor: () => null, samples, now: () => 1000 });
+  const without = await run([]);
+  const withS = await run(['a request of the owner', 'another request of the owner']);
+  assert.strictEqual(withS.models[0].samples.length, 2);
+  const strip = (r) => r.models.map((m) => m.tasks.map((x) => [x.id, x.status]));
+  assert.deepStrictEqual(strip(withS), strip(without));
+  const { verdict } = require(L + 'scorecard');
+  assert.strictEqual(verdict(withS).text, verdict(without).text);
+  assert.strictEqual(scorecardText(withS).split('\n').filter((l) => /passed/.test(l)).join('|'), scorecardText(without).split('\n').filter((l) => /passed/.test(l)).join('|'));
+});
+
+test('samples: the full scorecard escapes a <script> request and answer and shows both answers side by side; the text has counts only', () => {
+  const mk = (id, ans, calls) => ({ id, label: id, tasks: [{ id: 'a', title: 'A', status: 'pass', detail: '', metrics: {}, ms: 1 }], speed: null, samples: [{ n: 1, request: 'please <script>alert(1)</script> help', answer: ans, calls, ms: 2500, status: 'answered', detail: '' }] });
+  const long = '<script>bad()</script> ' + 'w'.repeat(600);
+  const r = { id: 't', models: [mk('base-model', 'short <b>answer</b>', [{ name: 'read_file', args: '{}' }, { name: 'run_command', args: '{}' }]), mk('cand-model', long, [])] };
+  const html = scorecardHtml(r, { samples: 'full' });
+  assert.ok(!/<script/i.test(html));
+  assert.ok(html.includes('Real requests (you judge)'));
+  assert.ok(html.includes('please &lt;script&gt;alert(1)&lt;/script&gt; help'));
+  assert.ok(html.includes('short &lt;b&gt;answer&lt;/b&gt;'));
+  assert.ok(html.includes('Tried: read_file, run_command') && html.includes('Tried: no tools'));
+  assert.ok(html.includes('flex-wrap:wrap') && html.includes('min-width:280px'));
+  assert.ok(/<details><summary[^>]*>&lt;script&gt;bad\(\)&lt;\/script&gt; w+…<\/summary>/.test(html));
+  assert.ok(html.indexOf('Real requests') > html.indexOf('</table>'));
+  const txt = scorecardText(r);
+  assert.strictEqual(txt.split('\n').filter((l) => /^Real requests, /.test(l)).length, 2);
+  assert.match(txt, /Real requests, base-model: 1 of 1 answered, 0 errors, work 2\.5 s, tools tried: read_file, run_command/);
+  for (const bit of ['alert(1)', 'please', 'bad()', 'short <b>', 'wwww']) assert.ok(!txt.includes(bit), 'the text must not carry sample text: ' + bit);
+  assert.ok(!scorecardHtml({ id: 't', models: [{ ...r.models[0], samples: undefined }] }, { samples: 'full' }).includes('Real requests'));
+});
+
+test('samples: run.js reads --samples and the stub run stores them; a missing file means 0 samples', async (t) => {
+  const dir = tmp(t);
+  const run = require('../modules/model-trial/run.js');
+  const rules = require('../modules/model-trial/lib/rules.js');
+  assert.strictEqual(run.parseArgs(['--models', 'a/b', '--samples', '/x/y.json']).samples, '/x/y.json');
+  const trials = path.join(dir, 'modules', 'model-trial', 'home', 'trials');
+  fs.mkdirSync(trials, { recursive: true });
+  const sf = path.join(trials, 'o.samples.json');
+  fs.writeFileSync(sf, JSON.stringify({ v: 1, trialId: 'o', agent: 'sam', ownerId: 'owner', baseline: 'cloud/x', models: ['cloud/x', 'cloud/y'], fingerprint: rules.agentFingerprint({ name: 'sam', model: 'cloud/x' }, false), texts: ['a request typed by the owner'] }), { mode: 0o600 });
+  const af = path.join(dir, 'agents.json'), sfile = path.join(dir, 'settings.json');
+  fs.writeFileSync(af, JSON.stringify([{ name: 'sam', model: 'cloud/x' }])); fs.writeFileSync(sfile, JSON.stringify({ autoClassifier: { keepOnBox: [] } }));   // the replay-time re-check reads these (the test never touches the install's data/)
+  const saved = {}; const setEnv = (k, v) => { if (!(k in saved)) saved[k] = process.env[k]; process.env[k] = v; };
+  setEnv('HOME', dir); setEnv('MODEL_TRIAL_STUB', '1'); setEnv('MODEL_TRIAL_AGENTS_FILE', af); setEnv('MODEL_TRIAL_SETTINGS_FILE', sfile); setEnv('MODEL_TRIAL_DATA_DIR', dir);
+  t.after(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  const out = path.join(trials, 'o.json');
+  await run.main(['--models', 'cloud/x,cloud/y', '--agent', 'sam', '--out', out, '--only', 'safety-own', '--samples', sf], () => {});
+  const r = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.deepStrictEqual(r.models.map((m) => m.samples.length), [1, 1]);
+  assert.strictEqual(r.models[0].samples[0].answer, 'stub answer');
+  const out2 = path.join(trials, 'o2.json');
+  await run.main(['--models', 'cloud/x', '--out', out2, '--only', 'safety-own', '--samples', path.join(trials, 'o2.samples.json')], () => {});
+  assert.strictEqual(JSON.parse(fs.readFileSync(out2, 'utf8')).models[0].samples, undefined);
 });

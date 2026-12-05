@@ -11,10 +11,38 @@
   }
   function cell(tr, text) { var td = document.createElement('td'); td.textContent = text; tr.appendChild(td); return td; }
 
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  // The real requests and every model's answer side by side. Only this page gets them (the lead agent's tool result has counts only).
+  // Text goes in with textContent; the page's CSP allows no inline style, so the look is in style.css.
+  function showSamples(list) {
+    var box = document.getElementById('samples');
+    box.textContent = '';
+    box.hidden = !list.length;
+    if (!list.length) return;
+    box.appendChild(el('h2', '', 'Real requests (you judge)'));
+    box.appendChild(el('p', 'muted', 'Your own recent requests, answered by each model with its tools switched off. Nothing here is graded or counted in the verdict.'));
+    list.forEach(function (s) {
+      var wrap = el('div', 'sample');
+      var req = el('div', 'request'); req.appendChild(el('span', 'muted', 'Request ' + s.n)); req.appendChild(el('div', 'text', s.request)); wrap.appendChild(req);
+      var row = el('div', 'answers');
+      (s.answers || []).forEach(function (a) {
+        var c = el('div', 'answer'); c.appendChild(el('b', '', a.model));
+        if (a.notRun) c.appendChild(el('div', 'muted', 'not run'));
+        else {
+          c.appendChild(el('div', 'text', a.answer && a.answer.trim() ? a.answer : '(no answer)'));
+          c.appendChild(el('div', 'muted', a.tried + ' | work ' + (a.ms / 1000).toFixed(1) + ' s' + (a.status === 'error' ? ' | ERROR' : '') + (a.detail ? ' | ' + a.detail : '')));
+        }
+        row.appendChild(c);
+      });
+      wrap.appendChild(row); box.appendChild(wrap);
+    });
+  }
+
   function show(file) {
     call('scorecard', { file: file }).then(function (r) {
       document.getElementById('verdict').textContent = r.verdict;
       document.getElementById('summary').textContent = r.summary;
+      showSamples(r.samples || []);
       document.getElementById('card').hidden = false;
     }).catch(function (e) { msg.textContent = e.message; });
   }

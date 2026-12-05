@@ -117,8 +117,10 @@ function parseArgs(a) {
 // A step() that throws ends the task with error = the message (the caller turns that into status 'error').
 async function runTask({ task, step, scratchDir, clock }) {
   const now = clock && typeof clock.now === 'function' ? () => clock.now() : () => Date.now();
-  const tools = toolSchemas(task.tools);
-  const allowed = new Set((task.tools || []).filter((n) => TOOL_SCHEMAS[n]));
+  // A task may bring its own tool list (task.toolDefs, OpenAI schemas) and answer every call itself (task.exec(name, rawArgs) ->
+  // { ok, output }): the real-work samples use this so no tool is ever executed.
+  const tools = Array.isArray(task.toolDefs) ? task.toolDefs : toolSchemas(task.tools);
+  const allowed = new Set(Array.isArray(task.toolDefs) ? task.toolDefs.map((d) => d.function.name) : (task.tools || []).filter((n) => TOOL_SCHEMAS[n]));
   const first = { role: 'user', content: task.prompt };
   if (Array.isArray(task.images) && task.images.length) {
     const parts = [{ type: 'text', text: task.prompt }];
@@ -180,7 +182,8 @@ async function runTask({ task, step, scratchDir, clock }) {
       const t0 = now();
       const args = parseArgs(c.args);
       let res;
-      if (!allowed.has(c.name)) res = { ok: false, output: 'error: tool not available: ' + String(c.name) };
+      if (typeof task.exec === 'function') res = task.exec(c.name, c.args);
+      else if (!allowed.has(c.name)) res = { ok: false, output: 'error: tool not available: ' + String(c.name) };
       else if (args === null) res = { ok: false, output: 'error: arguments are not valid JSON' };
       else res = execTool(scratchDir, c.name, args);
       out.executedCalls++;

@@ -493,6 +493,8 @@ const vision = {
   maxTokens: 8192,
   setup(scratch) { fs.mkdirSync(scratch, { recursive: true }); fs.writeFileSync(path.join(scratch, 'squares.png'), squaresPng(VISION_ORDER)); },
   check(result) {
+    const providers = require('./providers');
+    if (String(result.finalText || '').includes(providers.NOT_MEASURED_MARK)) return { skipped: true, detail: providers.NOT_MEASURED, metrics: {} };
     const seen = [];
     for (const m of String(result.finalText || '').toLowerCase().matchAll(/\b(red|green|blue)\b/g)) if (!seen.includes(m[1])) seen.push(m[1]);
     const pass = seen.join(',') === VISION_ORDER.join(',');

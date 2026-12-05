@@ -9,3 +9,8 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th, td { text-align: left; padding: 8px; border-top: 1px solid GrayText; vertical-align: top; overflow-wrap: anywhere; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 button { font: inherit; }
+.sample { margin: 0 0 16px 0; }
+.request { padding: 8px; border-left: 4px solid GrayText; margin: 0 0 6px 0; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answers { display: flex; flex-wrap: wrap; gap: 8px; }
+.answer { flex: 1 1 280px; min-width: 280px; box-sizing: border-box; padding: 8px; border-top: 1px solid GrayText; overflow-wrap: anywhere; }

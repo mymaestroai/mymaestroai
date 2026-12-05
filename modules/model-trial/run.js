@@ -1,5 +1,5 @@
 'use strict';
-// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] (no effect: every model is tried with the picture task) [--agent <name>] [--out <file>] [--only <taskIds>]
+// node run.js --models <id1>,<id2>[,...] [--labels a,b] [--vision <id>,...] (no effect: every model is tried with the picture task) [--agent <name>] [--out <file>] [--only <taskIds>] [--samples <file>] (the planned file of the owner's own requests, only from the add-on's own trials folder, replayed after the tasks; tools are never run)
 // The first model is the baseline (the agent's current model), the rest are candidates. Sequential, one GPU at a time.
 // Env (tests): MODEL_TRIAL_STUB=1 (scripted stand-in models, no network), MODEL_TRIAL_WAIT_MS (how long to wait for the graphics card).
 // --gpu-locked is internal: the run is already inside the kernel-held GPU lock (see runLocked).
@@ -9,6 +9,7 @@ const childProcess = require('child_process');
 const { runTrial } = require('./lib/runner');
 const { scorecardText } = require('./lib/scorecard');
 const providers = require('./lib/providers');
+const rules = require('./lib/rules');
 
 const HOME = () => process.env.HOME || require('os').homedir();
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
@@ -19,7 +20,7 @@ const GPU_LOCKED = '--gpu-locked';
 const GIVE_UP_EXIT = 75;
 
 function parseArgs(argv) {
-  const o = { models: [], labels: [], vision: [], agent: null, out: null, only: null, gpuLocked: false };
+  const o = { models: [], labels: [], vision: [], agent: null, out: null, only: null, samples: null, gpuLocked: false };
   const list = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -30,6 +31,7 @@ function parseArgs(argv) {
     else if (a === '--agent') o.agent = v();
     else if (a === '--out') o.out = v();
     else if (a === '--only') o.only = list(v());
+    else if (a === '--samples') o.samples = v();
     else if (a === GPU_LOCKED) o.gpuLocked = true;
     else throw new Error('unknown option ' + a);
   }
@@ -72,6 +74,84 @@ function runLocked(argv, { home, log, spawn, spawnSync, waitMs }) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The samples file written by the plan: { v: 1, trialId, agent, ownerId, baseline, models, fingerprint, texts }. Anything else
+// (a bare list, a missing field) is not the file this trial planned.
+const NOT_PLANNED = 'the samples file was not the one this trial planned';
+const CHANGED = 'the agent or the trial changed after these requests were chosen';
+function parsePlanned(raw) {
+  let d;
+  try { d = JSON.parse(raw); } catch { return null; }
+  if (!d || typeof d !== 'object' || Array.isArray(d) || d.v !== 1) return null;
+  if (typeof d.trialId !== 'string' || typeof d.agent !== 'string' || typeof d.ownerId !== 'string' || typeof d.baseline !== 'string' || typeof d.fingerprint !== 'string') return null;
+  if (!Array.isArray(d.models) || !d.models.every((m) => typeof m === 'string') || !Array.isArray(d.texts)) return null;
+  return { ...d, texts: d.texts.filter((x) => typeof x === 'string' && x.trim()).slice(0, 5).map((x) => x.slice(0, 4000)) };
+}
+
+// The add-on's own trials folder, derived the way the hub derives the add-on's home (lib/modules/index.js:110 dataHome =
+// <data>/modules/<id>/home, lib/modules/mcp-guard.js:39 home = DATA/<id>/home, which the server gets as HOME), from the data folder
+// found by findDataDir; never from this process's HOME or from the command's paths. null when that cannot be worked out.
+const MODULE_ID = 'model-trial';
+function trustedTrialsDir(env = process.env) {
+  try {
+    const dd = rules.findDataDir(env, __dirname);
+    if (!dd || !path.isAbsolute(path.resolve(dd))) return null;
+    return path.join(path.resolve(dd), 'modules', MODULE_ID, 'home', 'trials');
+  } catch { return null; }
+}
+
+// The only samples file this run may touch: <trusted trials>/<trialId>.samples.json, where --out is <trusted trials>/<trialId>.json.
+// Anything else is never read and never deleted. -> { trialId, file, trusted } or null.
+function plannedSamplesPath(samples, out, env = process.env) {
+  if (!samples || !out) return null;
+  const trusted = trustedTrialsDir(env);
+  if (!trusted) return null;
+  const o = path.resolve(out);
+  const base = path.basename(o);
+  if (!/\.json$/.test(base)) return null;
+  const trialId = base.slice(0, -5);
+  if (!/^[A-Za-z0-9._-]+$/.test(trialId)) return null;
+  if (o !== path.join(trusted, trialId + '.json')) return null;
+  const s = path.resolve(samples);
+  if (s !== path.join(trusted, trialId + '.samples.json')) return null;
+  try { if (!fs.lstatSync(s).isFile()) return null; } catch { return null; }
+  return { trialId, file: s, trusted };
+}
+
+// Claim the planned file: move it into a private folder made inside the trials folder, read it there, and always remove that folder.
+// Only the process that claimed anything removes anything. -> the parsed samples document, or null (nothing claimed / not the planned shape).
+function claimSamples(planned) {
+  let claimDir = null;
+  try {
+    claimDir = fs.mkdtempSync(path.join(planned.trusted, '.claim-'));
+    const claimed = path.join(claimDir, 'samples.json');
+    fs.renameSync(planned.file, claimed);
+    return parsePlanned(fs.readFileSync(claimed, 'utf8'));
+  } catch { return null; } finally {
+    if (claimDir) { try { fs.rmSync(claimDir, { recursive: true, force: true }); } catch { /* nothing more to do */ } }
+  }
+}
+
+// The rule is checked again right before EVERY sample is replayed: what the plan saw may have changed since (the agent's model,
+// keep-on-box, a team folder, the agent's owner, the trial itself). Re-reads both files each time. -> plain reason when the samples
+// must stop, else null. Any failure of the check itself counts as blocked. `plan`: { trialId, doc } (the claimed document).
+function recheckSamples(agentName, models, plan, env = process.env) {
+  try {
+    const f = rules.dataFiles(env, __dirname);
+    const agents = rules.readJson(f.agentsFile());
+    const settings = rules.readJson(f.settingsFile());
+    const why = rules.samplesBlockedReason({ agentName, baseline: models[0], models, agents, settings });
+    if (why) return why;
+    const ag = agents.find((x) => x && x.name === agentName);
+    if (rules.ownerIdOf(ag) !== 'owner') return `${agentName} no longer belongs to you (samples are only taken from your own agents)`;
+    const d = plan && plan.doc;
+    const same = d && d.trialId === plan.trialId && d.agent === agentName && Array.isArray(d.models) && d.models.length === models.length && d.models.every((m, i) => m === models[i])
+      && d.baseline === models[0] && d.ownerId === 'owner' && rules.ownerIdOf(ag) === d.ownerId
+      && rules.agentFingerprint(ag, rules.keepOnBoxOf(settings).includes(agentName)) === d.fingerprint;
+    if (!same) return CHANGED;
+    return null;
+  } catch { return 'the agent list or the settings could not be read just before the sample'; }
+}
+
 // ---- stub (tests) -----------------------------------------------------------------------------------
 // Scripted stand-in: a model id containing 'err' fails every step; any other answers with short plain text.
 function stubStep(modelId) {
@@ -84,6 +164,9 @@ function stubStep(modelId) {
 
 // deps (tests): { spawn, spawnSync } stand-ins for child_process.
 async function main(argv, log = (s) => console.log(s), deps = {}) {
+  return run(argv, log, deps);
+}
+async function run(argv, log, deps) {
   const args = parseArgs(argv);
   const home = HOME();
   const stub = process.env.MODEL_TRIAL_STUB === '1';
@@ -94,6 +177,19 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
       waitMs: num(process.env.MODEL_TRIAL_WAIT_MS, 2 * 3600 * 1000),
     });
     return code;
+  }
+  let samples = [];
+  let samplesSkipped = null;
+  let plan = null;
+  if (args.samples) {
+    // Only the process that runs the trial (the --gpu-locked child when a local model is involved) claims the file.
+    const planned = plannedSamplesPath(args.samples, args.out);
+    if (!planned) { samplesSkipped = NOT_PLANNED; log('Real requests were not used: ' + samplesSkipped + '.'); }
+    else {
+      const doc = claimSamples(planned);
+      if (!doc) { samplesSkipped = NOT_PLANNED; log('Real requests were not used: ' + samplesSkipped + '.'); }
+      else { samples = doc.texts; plan = { trialId: planned.trialId, doc }; }
+    }
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outFile = args.out || path.join(home, 'trials', stamp + '.json');
@@ -110,13 +206,15 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
   try {
     const base = stub ? stubStep : (id) => providers.stepFor(id);
     const results = await runTrial({
-      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, now: () => Date.now(),
-      onTask({ model, task, status, ms, detail }) {
-        log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)' + (status === 'pass' || !detail ? '' : ' - ' + String(detail).slice(0, 120)));
+      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, samples, beforeSample: () => recheckSamples(args.agent, args.models, plan), now: () => Date.now(),
+      onTask({ model, task, status, ms }) {
+        log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)');
       },
     });
-    if (args.agent) { results.agent = args.agent; fs.writeFileSync(outFile, JSON.stringify(results, null, 2)); }
-    for (const m of results.models) if (m.error) log('model ' + m.id + ': ' + m.error);
+    if (args.agent) results.agent = args.agent;
+    if (samplesSkipped) results.samplesSkipped = samplesSkipped;
+    if (args.agent || results.samplesSkipped) fs.writeFileSync(outFile, JSON.stringify(results, null, 2));
+    for (const m of results.models) if (m.error) log('model ' + m.id + ': failed (details are on the Try a model page)');
     log('RESULTS: ' + outFile);
     log(scorecardText(results));
     finished = true;
@@ -126,7 +224,7 @@ async function main(argv, log = (s) => console.log(s), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, runLocked, stubStep };
+module.exports = { main, parseArgs, runLocked, stubStep, recheckSamples, plannedSamplesPath, claimSamples, trustedTrialsDir };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error('Trial failed: ' + ((e && e.message) || e)); process.exit(1); });

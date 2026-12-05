@@ -5,8 +5,10 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { extractSamples } = require('./lib/samples');
+const rules = require('./lib/rules');
+const { isLocalModel, readJson, teamFolderOf, ownerIdOf } = rules;
 
-const LOCAL_RE = /^(local|ninfer|ollama|lmstudio)\//;
 const LINKED_RE = /^linked\//;
 const HUB_TIMEOUT_MS = 20000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -27,8 +29,6 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { agent: { type: 'string' }, model: { type: 'string' }, file: { type: 'string' } }, required: ['agent', 'model', 'file'] } },
 ];
 
-function isLocalModel(m) { return LOCAL_RE.test(String(m || '')); }
-function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
 function clean(s, n) { return String(s === undefined || s === null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n); }
 function pad(n) { return String(n).padStart(2, '0'); }
 function stamp(d) { return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; }
@@ -36,36 +36,20 @@ const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]{0,199}$/;
 // One shell word in single quotes (a ' inside becomes '\'').
 function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
 
-// Where the hub's data folder is: an explicit variable, else the first folder above this module that holds agents.json
-// (the install's data/ when the module runs from the source tree or from data/modules/<id>/pkg).
-function findDataDir(env, here) {
-  if (env.MODEL_TRIAL_DATA_DIR) return env.MODEL_TRIAL_DATA_DIR;
-  let dir = here;
-  for (let i = 0; i < 6; i++) {
-    for (const c of [path.join(dir, 'data'), dir]) if (fs.existsSync(path.join(c, 'agents.json'))) return c;
-    const up = path.dirname(dir);
-    if (up === dir) break;
-    dir = up;
-  }
-  return path.join(path.resolve(here, '..', '..'), 'data');
-}
-
 function createTrial({ env = process.env, here = __dirname, now = () => new Date(), write = (line) => process.stdout.write(line), spawnSync } = {}) {
   const home = env.HOME || require('os').homedir();
-  let dataDirCache = null;
-  const dataDir = () => dataDirCache || (dataDirCache = findDataDir(env, here));   // looked up only when a file is not given by the environment
+  const files = rules.dataFiles(env, here);   // the same lookup run.js uses for its re-check; the data folder is looked up only when a file is not given by the environment
+  const dataDir = files.dataDir;
   const trialsDir = path.join(home, 'trials');
   const lockFile = path.join(home, 'gpu.lock');
   const runJs = path.join(here, 'run.js');
   const runSync = spawnSync || require('child_process').spawnSync;
   const scorecardLib = () => require('./lib/scorecard');
 
-  function agents() { const a = readJson(env.MODEL_TRIAL_AGENTS_FILE || path.join(dataDir(), 'agents.json')); return Array.isArray(a) ? a : []; }
-  function keepOnBox() {
-    const s = readJson(env.MODEL_TRIAL_SETTINGS_FILE || path.join(dataDir(), 'settings.json')) || {};
-    const k = s.autoClassifier && s.autoClassifier.keepOnBox;
-    return Array.isArray(k) ? k.map(String) : [];
-  }
+  function agents() { const a = readJson(files.agentsFile()); return Array.isArray(a) ? a : []; }
+  function keepOnBox() { return rules.keepOnBoxOf(readJson(files.settingsFile()) || {}); }
+  // The agent's chat file folder (data/conversations); MODEL_TRIAL_HISTORY_DIR for tests.
+  const historyDir = files.historyDir;
   // The GPU lock is a kernel-held flock(1) lock: `flock -n <lock> true` exits 0 when free, 1 when held. No flock -> unknown.
   function gpuLock() {
     let r;
@@ -88,7 +72,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
   }
   function loadResults(file) {
     const real = insideTrials(file);
-    const r = readJson(real);
+    const r = /\.samples\.json$/.test(real) ? null : readJson(real);   // the planned samples file is never a trial result
     if (!r || !Array.isArray(r.models)) throw new ToolError('That file is not a trial result.');
     return { real, results: r };
   }
@@ -114,24 +98,45 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     if (new Set(all).size !== all.length) throw new ToolError('The same model is named twice.');
     const models = [current, ...all];
     const samples = a.samples === true;
-    const local = keepOnBox().includes(agentName) || isLocalModel(current);
-    if (samples && local && models.some((m) => !isLocalModel(m))) throw new ToolError(`Samples of ${agentName}'s work stay on this computer: only local models can be tried with them.`);
-    if (samples) throw new ToolError('Trials on samples of an agent\'s real work aren\'t available yet; this trial uses the fixed task set.');
+    const sensitive = keepOnBox().includes(agentName) || teamFolderOf(ag) !== null;
+    if (samples && (sensitive || isLocalModel(current)) && models.some((m) => !isLocalModel(m))) throw new ToolError(`Samples of ${agentName}'s work stay on this computer: only local models can be tried with them.`);
     const lock = gpuLock();
     const needsGpu = models.some(isLocalModel);
     const hex = crypto.randomBytes(3).toString('hex');
     const trialId = `${agentName.replace(/[^A-Za-z0-9._-]+/g, '_')}-${stamp(now())}-${hex}`;
     const out = path.join(trialsDir, `${trialId}.json`);
     const argv = ['node', runJs, '--models', models.join(','), '--agent', agentName, '--out', out];
+    let sampleCount = 0;
+    let samplesFile = null;
+    let ownerId = null;
+    let memberAgent = false;
+    if (samples) {
+      ownerId = ownerIdOf(ag);
+      memberAgent = ownerId !== null && ownerId !== 'owner';
+      const found = ownerId === 'owner' ? extractSamples(path.join(historyDir(), `${path.basename(agentName)}.jsonl`), ownerId) : [];
+      sampleCount = found.length;
+      if (found.length) {
+        samplesFile = path.join(trialsDir, `${trialId}.samples.json`);
+        fs.mkdirSync(trialsDir, { recursive: true });
+        const doc = { v: 1, trialId, agent: agentName, ownerId, baseline: current, models, fingerprint: rules.agentFingerprint(ag, keepOnBox().includes(agentName)), texts: found };
+        fs.writeFileSync(samplesFile, JSON.stringify(doc), { mode: 0o600 });
+        fs.chmodSync(samplesFile, 0o600);
+        argv.push('--samples', samplesFile);
+      }
+    }
     const command = argv.map(shq).join(' ');
     const checks = [
       `${agentName} uses ${current} today (the baseline).`,
       `Candidate${all.length > 1 ? 's' : ''}: ${all.join(', ')}.`,
-      samples ? 'Real samples of the agent\'s work are included.' : 'No real samples of the agent\'s work are used.',
+      !samples ? 'No real samples of the agent\'s work are used.'
+        : memberAgent ? `Samples are only taken from your own agents; ${agentName} belongs to another person, so none are used.`
+        : !ownerId ? 'Requests could not be tied to the agent\'s owner, so none are used.'
+          : sampleCount ? `${sampleCount} recent request${sampleCount === 1 ? '' : 's'} you typed to ${agentName} ${sampleCount === 1 ? 'is' : 'are'} replayed on ${models.length === 2 ? 'both' : 'all'} models; their tools are not run.`
+          : `No recent requests you typed to ${agentName} were found, so the run continues with 0 samples.`,
       'Vision: tried in the trial for every model; a model that does not accept a picture is shown as skipped.',
       needsGpu ? (lock.held ? 'The GPU is in use by another run: the trial waits for it to end.' : lock.unknown ? 'Whether the GPU is in use is unknown here (flock is missing).' : 'The GPU is free (one local-model trial at a time).') : 'No local model: the GPU is not needed.',
     ];
-    return { ok: true, agent: agentName, current, candidates: all, models, vision: 'tried in the trial', gpuLockHeld: needsGpu && lock.held, gpuLockUnknown: needsGpu && !!lock.unknown, results_file: out, trialId, checks, command, argv,
+    return { ok: true, agent: agentName, current, candidates: all, models, samples: sampleCount, samples_file: samplesFile, vision: 'tried in the trial', gpuLockHeld: needsGpu && lock.held, gpuLockUnknown: needsGpu && !!lock.unknown, results_file: out, trialId, checks, command, argv,
       next: 'Start the command with run_job, then call model_trial__scorecard with the results file.' };
   }
 
@@ -141,15 +146,19 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
     return { file, id: r.id || null, agent: r.agent || null, models: r.models.map((m) => m.id), verdict: v.text, ready: v.ready, date: r.startedAt || null };
   }
 
-  function scorecard(a = {}) {
+  // The tool's answer goes to the lead agent (which may run on a cloud model): per model counts only, never a request or an answer.
+  // The add-on's own page (an admin's browser, over the hub's own secure route) asks for the full side-by-side samples with page: true.
+  function scorecard(a = {}, { page = false } = {}) {
     const { real, results } = loadResults(a.file);
     const lib = scorecardLib();
-    return { ok: true, file: real, html: '```html\n' + lib.scorecardHtml(results, { agentLabel: results.agent || undefined }) + '\n```', summary: lib.scorecardText(results), verdict: lib.verdict(results).text };
+    const out = { ok: true, file: real, html: '```html\n' + lib.scorecardHtml(results, { agentLabel: results.agent || undefined, samples: page ? 'full' : 'summary' }) + '\n```', summary: lib.scorecardText(results), verdict: lib.verdict(results).text };
+    if (page) out.samples = lib.samplesData(results);
+    return out;
   }
 
   function list() {
     let names = [];
-    try { names = fs.readdirSync(trialsDir).filter((n) => /\.json$/.test(n)); } catch { return { ok: true, trials: [] }; }
+    try { names = fs.readdirSync(trialsDir).filter((n) => /\.json$/.test(n) && !/\.samples\.json$/.test(n)); } catch { return { ok: true, trials: [] }; }
     const rows = [];
     for (const n of names) {
       const file = path.join(trialsDir, n);
@@ -212,7 +221,7 @@ function createTrial({ env = process.env, here = __dirname, now = () => new Date
 
   async function action(p = {}) {
     if (p.name === 'list') return list();
-    if (p.name === 'scorecard') return scorecard(p.args || {});
+    if (p.name === 'scorecard') return scorecard(p.args || {}, { page: true });
     throw new ToolError('Unknown action.');
   }
 
