@@ -7768,8 +7768,8 @@ async function voiceOpenMicStream(nav, o) {
         throw first;
       }
     }
-    // A refusal on the plain try is the news (the first try may have failed only on its constraints): it is thrown, not the first error.
-    try { return { stream: await md.getUserMedia({ audio: true }), fallback: true }; } catch (last) { const n = last && last.name; throw n === 'NotAllowedError' || n === 'SecurityError' ? last : first; }
+    // The plain try's own error is what stands (a refusal, a busy or missing microphone): the first try may have failed only on its constraints.
+    return { stream: await md.getUserMedia({ audio: true }), fallback: true };
   }
 }
 // Is a device label a Bluetooth / car / hands-free device? Chrome's Android labels: "Bluetooth headset", "Speakerphone", "Wired headset", "Headset earpiece", "USB audio".
@@ -12957,7 +12957,16 @@ const VOICE_HANGUP_SVG = '<svg class="hang" viewBox="0 0 24 24" width="22" heigh
 const SIMPLE_CALL_WAVE_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"></path></svg>';
 const voiceRec = { state: 'idle', handle: null, chunks: [], t0: 0, tick: null, agent: null, guard: voiceMicGuard() };
 const voicePlay = { token: 0, audio: null, url: null, el: null, cancel: null, told: false };
-const voiceErr = (e) => { try { console.warn('[voice] microphone:', voiceMicTroubleDetail(e)); } catch { /* no console */ } return voiceMicTroubleText(e); };   // the same plain message as the computer's page (lib/ui-voice.js)
+// The errors getUserMedia itself rejects with (a TypeError is left out: it means a bad request, and a page without the API is caught by voiceMicNoApi).
+const VOICE_MIC_ERROR_NAMES = ['NotAllowedError', 'SecurityError', 'NotFoundError', 'NotReadableError', 'OverconstrainedError', 'AbortError'];
+function voiceMicNoApi() { try { return !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function'; } catch { return true; } }
+// The microphone's plain guidance (lib/ui-voice.js, the same as the computer's page) for a microphone error or no microphone API at all; any other error
+// (an audio context, a device list) keeps its own words, as before: a sound problem must not read "The microphone is blocked".
+const voiceErr = (e) => {
+  if (!voiceMicNoApi() && !(e && VOICE_MIC_ERROR_NAMES.includes(e.name))) return (e && e.message) || 'The microphone did not start';
+  try { console.warn('[voice] microphone:', voiceMicTroubleDetail(e)); } catch { /* no console */ }
+  return voiceMicTroubleText(e);
+};
 function voicePrefsNow() { try { return voiceDevicePrefs(voiceLoadPrefs(localStorage), voiceIsIOS()); } catch { return { micLevel: 50, interruptSensitivity: 50, mode: 'tap', readAloud: false, deviceVoiceFallback: true }; } }
 function voiceEndPauseNow() { const v = Number(voicePrefsNow().endPause); return VOICE_END_PAUSES.includes(v) ? v : 1200; }
 function voiceSpeedNow() { const v = voicePrefsNow().voiceSpeed; return voiceCleanSpeed(v == null ? 1 : v); }
@@ -15248,7 +15257,9 @@ function voiceRouteStop() {   // the sheet or panel closed, a call started, the 
 async function voiceRouteDevices() {
   if (voiceCall && voiceCall.vad && typeof voiceCall.vad.routes === 'function') return voiceCall.vad.routes();
   const md = navigator.mediaDevices;
-  if (!md || typeof md.enumerateDevices !== 'function') return voiceAudioRoutes([], null);
+  if (!md || typeof md.enumerateDevices !== 'function') {   // no list at all (plain http, a browser without it): said, never an empty list with the Nearby devices hint
+    const e = new Error('This browser cannot list its sound devices.'); e.name = 'NotSupportedError'; throw e;
+  }
   let list = await md.enumerateDevices();
   const noLabels = (l) => !(l || []).some((d) => d && d.kind === 'audioinput' && d.label);
   if (noLabels(list)) {
@@ -15284,12 +15295,20 @@ async function voiceRouteList(root) {
   try {
     const routes = await voiceRouteDevices();
     if (voiceRoute.gen === my) voiceRoutePaint(root, routes);
-  } catch (e) { if (out) out.textContent = ''; toast(voiceErr(e), 10000); }
+  } catch (e) { if (voiceRoute.gen === my) { if (out) out.textContent = ''; toast(voiceErr(e), 10000); } }   // a closed picker says nothing (a newer notice stays)
   finally { if (voiceRoute.gen === my) voiceRoute.busy = false; if (btn) btn.disabled = false; }
 }
 async function voiceRouteUse(root, id, label) {
   voicePrefsSave({ micDevice: id ? { id, label: String(label || '') } : null });
-  if (voiceCall && voiceCall.vad && typeof voiceCall.vad.useMic === 'function') { try { await Promise.resolve(voiceCall.vad.useMic(id || null)); } catch { /* the call keeps its microphone */ } }
+  const vc = voiceCall;
+  if (vc && vc.vad && typeof vc.vad.useMic === 'function') {
+    let ok = true;
+    try { ok = await Promise.resolve(vc.vad.useMic(id || null)); } catch { ok = false; }
+    if (ok === false && voiceCall === vc) {   // the chosen microphone did not open: the reason, as the start and the retry give it (the same call only)
+      const err = vc.call && typeof vc.call.micError === 'function' ? vc.call.micError() : null;
+      if (err) toast(voiceErr(err), 10000);
+    }
+  }
   if (voiceCall) { voiceRoute.busy = false; await voiceRouteList(root); }
   else voiceRoutePaint(root, voiceRoute.last);
 }

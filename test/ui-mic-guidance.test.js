@@ -156,10 +156,10 @@ test('the real opener: a refusal on the plain second try wins over the first try
   caught = null;
   try { await C.voiceOpenMicStream(nav([err('OverconstrainedError', 'x'), err('SecurityError', 'insecure')])); } catch (e) { caught = e; }
   assert.strictEqual(caught && caught.name, 'SecurityError');
-  // Any other second failure: the first error is still the news (as before)
+  // Any other second failure: the plain try's own error is the news (the first was about constraints that try dropped)
   caught = null;
   try { await C.voiceOpenMicStream(nav([err('OverconstrainedError', 'first'), err('NotFoundError', 'second')])); } catch (e) { caught = e; }
-  assert.strictEqual(caught && caught.message, 'first');
+  assert.strictEqual(caught && caught.message, 'second');
   // A refusal on the first try ends it at once
   caught = null;
   try { await C.voiceOpenMicStream(nav([err('NotAllowedError', 'no')])); } catch (e) { caught = e; }
@@ -172,7 +172,9 @@ test('the real opener: a refusal on the plain second try wins over the first try
 test('every path uses it: the computer\'s page, the phone\'s page and the calls on both (source text)', () => {
   assert.match(app, /function voiceMicError\(e\) \{ try \{ console\.warn\('\[voice\] microphone:', voiceMicTroubleDetail\(e\)\); \} catch \{[^}]*\} return voiceMicTroubleText\(e\); \}/);
   assert.ok((app.match(/voiceMicError\((e|err)\)/g) || []).length >= 9, 'every desktop path and the retry');
-  assert.match(mob, /const voiceErr = \(e\) => \{ try \{ console\.warn\('\[voice\] microphone:', voiceMicTroubleDetail\(e\)\); \} catch \{[^}]*\} return voiceMicTroubleText\(e\); \};/);
+  const voiceErrSrc = mob.slice(mob.indexOf('const voiceErr = (e) => {'), mob.indexOf('function voicePrefsNow()'));
+  assert.match(voiceErrSrc, /console\.warn\('\[voice\] microphone:', voiceMicTroubleDetail\(e\)\)/);
+  assert.match(voiceErrSrc, /return voiceMicTroubleText\(e\);/);
   assert.doesNotMatch(app, /microphone is blocked: allow it for this site in the browser, then tap again/);
   assert.doesNotMatch(mob, /allow it for this site in the browser settings/);
   const failLine = "return fail(typeof voiceMicTroubleText === 'function' ? voiceMicTroubleText(vadErr) : 'Could not start the microphone: ' + (vadErr.message || vadErr), true);";

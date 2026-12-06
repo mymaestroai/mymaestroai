@@ -203,6 +203,28 @@ test('Use saves micDevice and calls useMic during a call; Automatic saves none',
   assert.strictEqual(e.prefs().micDevice, undefined); assert.strictEqual(e.prefs().mode, 'tap');
 });
 
+test('Use during a call: a refused device change shows the reason for 10 s at once (PR #170 review); not when it opened or the call ended', async () => {
+  const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  const routes = async () => ({ inputs: [], outputs: [], bluetoothInput: null });
+  const d = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => false, routes } });
+  await d.api.voiceRouteUse('dev-1', 'Bluetooth headset');
+  assert.deepStrictEqual(d.toasts, ['mic error'], 'voiceMicError(the call\'s micError())');
+  const th = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { throw new Error('boom'); }, routes } });
+  await th.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(th.toasts, ['mic error']);
+  const ok = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => true, routes } });
+  await ok.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(ok.toasts, []);
+  const none = makeDom({ call: { micError: () => null }, vad: { useMic: async () => false, routes } });
+  await none.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(none.toasts, []);
+  let gone = null;
+  gone = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { gone.S.call = { micError: () => refused }; return false; }, routes } });
+  await gone.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(gone.toasts, [], 'another call now');
+  assert.match(app, /if \(err\) hubToast\(voiceMicError\(err\), 10000\);/, 'the 10-second guidance');
+});
+
 test('the list: Automatic first, in use / Bluetooth / chosen marks, the Nearby devices line only without a Bluetooth input', async () => {
   assert.strictEqual(typeof LL.voiceAudioRoutes, 'function', 'the library has voiceAudioRoutes');
   const routes = LL.voiceAudioRoutes([{ kind: 'audioinput', deviceId: 'default', label: 'Default' }, { kind: 'audioinput', deviceId: 's', label: 'Speakerphone' }, { kind: 'audioinput', deviceId: 'b', label: 'Bluetooth headset' }, { kind: 'audiooutput', deviceId: 'default', label: 'Default' }], 's');

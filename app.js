@@ -21816,8 +21816,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             throw first;
           }
         }
-        // A refusal on the plain try is the news (the first try may have failed only on its constraints): it is thrown, not the first error.
-        try { return { stream: await md.getUserMedia({ audio: true }), fallback: true }; } catch (last) { const n = last && last.name; throw n === 'NotAllowedError' || n === 'SecurityError' ? last : first; }
+        // The plain try's own error is what stands (a refusal, a busy or missing microphone): the first try may have failed only on its constraints.
+        return { stream: await md.getUserMedia({ audio: true }), fallback: true };
       }
     }
     // Is a device label a Bluetooth / car / hands-free device? Chrome's Android labels: "Bluetooth headset", "Speakerphone", "Wired headset", "Headset earpiece", "USB audio".
@@ -25578,7 +25578,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (id) prefs.micDevice = { id, label: String(label || '').slice(0, 120) }; else delete prefs.micDevice;
       voiceSavePrefs(localStorage, prefs); voicePrefsCache = prefs;
       const S = voiceCallS;
-      if (S.call && S.vad && typeof S.vad.useMic === 'function') { try { await S.vad.useMic(id || null); } catch { /* the call keeps its microphone */ } }
+      if (S.call && S.vad && typeof S.vad.useMic === 'function') {
+        const c = S.call;
+        let ok = true;
+        try { ok = await S.vad.useMic(id || null); } catch { ok = false; }
+        if (ok === false && voiceCallS.call === c) {   // the chosen microphone did not open: the reason, as the start and the retry give it (the same call only)
+          const err = typeof c.micError === 'function' ? c.micError() : null;
+          if (err) hubToast(voiceMicError(err), 10000);
+        }
+      }
       voiceRoutePaint();
       if (S.call && S.vad && typeof S.vad.routes === 'function') { try { voiceRouteUi.routes = await S.vad.routes(); voiceRoutePaint(); } catch { /* the list stays */ } }
     }
