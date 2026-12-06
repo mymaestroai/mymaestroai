@@ -21385,7 +21385,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       function onMicChange(ev) {
         if (ended || !ev) return;
-        micError = ev.ok === false ? (ev.error || null) : null;   // why the microphone is not there (micError()): the page's plain guidance on a retry that fails
+        micError = ev.ok === false ? voiceMicMark(ev.error || null) : null;   // why the microphone is not there (micError()): the page's plain guidance on a retry that fails
         if (ev.ok === false) {
           if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
           log('mic.lost', { reason: voiceMicReason(ev.reason) });
@@ -21784,13 +21784,19 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The constraint ladder that opens the microphone (the VAD adapter and the Car or Bluetooth check use it): echo cancellation, noise suppression and
     // auto gain first, exactly as ever. A refusal by the person or the browser (NotAllowedError, SecurityError, AbortError) ends it; any other failure
     // (OverconstrainedError, NotReadableError, TypeError, NotSupportedError, NotFoundError: some Bluetooth and car inputs cannot do those) gets ONE more
-    // try with plain { audio: true }; when that fails too, the FIRST error is thrown. -> Promise of { stream, fallback }.
+    // try with plain { audio: true }; when that fails too, that try's own error is thrown. -> Promise of { stream, fallback }.
+    // Every error out of the opener is marked as the capture call's own (voiceMicMark): the pages give the microphone guidance only to those.
     // o.unprocessed (a call whose voice is recorded, mic 'unprocessed'): the first try asks for echo cancellation, noise suppression and auto gain OFF; the ladder is the same after that.
     // o.deviceId (a string): the choice of microphone. On Android Chrome the microphone opened with processing is also the call's "communication device", and the
     // sound output follows it. The ladder with a deviceId: (1) processing plus deviceId { exact }; (2) a refusal throws at once; (3) any other failure tries { deviceId: { exact } }
     // alone (the browser's default processing: fallback true, deviceFallback false); (4) when that fails too (a refusal throws) the ladder above starts again WITHOUT deviceId and the
     // result has deviceFallback: true; (5) when all of it fails the FIRST error is thrown. With a deviceId the result always has deviceFallback.
     async function voiceOpenMicStream(nav, o) {
+      try { return await voiceOpenMicTry(nav, o); } catch (e) { throw voiceMicMark(e); }
+    }
+    // voiceMicMark(e): e, marked as an error of the microphone capture itself (e.voiceMicCapture); a frozen error is left as it is. -> e
+    function voiceMicMark(e) { try { if (e && typeof e === 'object') e.voiceMicCapture = true; } catch { /* frozen */ } return e; }
+    async function voiceOpenMicTry(nav, o) {
       const md = nav.mediaDevices, on = !(o && o.unprocessed);
       const dev = o && typeof o.deviceId === 'string' && o.deviceId ? o.deviceId : '';
       const audio = { echoCancellation: on, noiseSuppression: on, autoGainControl: on };
@@ -25515,7 +25521,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const VOICE_ROUTE_NEARBY_LINE = 'No car or Bluetooth microphone is visible to the browser. If one is connected: Android Settings → Apps → Chrome → Permissions → Nearby devices → Allow, then start the call again.';
     const VOICE_ROUTE_FOLLOWS_LINE = 'On Android the call\'s sound follows the microphone chosen here.';
     const VOICE_ROUTE_TEST_AFTER = 'Where did you hear it? In the car: calls will be heard there too. On the phone: choose the car above, or check Nearby devices.';
-    const voiceRouteUi = { routes: null, busy: false };
+    const voiceRouteUi = { routes: null, busy: false, gen: 0 };   // gen: the latest Use (a late result of an older one is dropped)
+    // Is a Sound route block on screen (Settings, or the chat's voice panel)? A late Use result for a closed one is not shown.
+    function voiceRouteShown() {
+      return [...document.querySelectorAll('.voice-route-list')].some((b) => !!b && b.isConnected !== false
+        && (typeof b.checkVisibility === 'function' ? b.checkVisibility() : !(typeof b.closest === 'function' && b.closest('[hidden]'))));
+    }
     function voiceRouteBlockHtml() {
       return `<div class="voice-route"><button type="button" class="st-test-btn" data-route="list">Sound devices</button> <button type="button" class="st-test-btn" data-route="test">Test sound</button> <span class="st-hint voice-route-out" aria-live="polite" style="margin:0"></span>
         <div class="voice-route-list" style="margin-top:6px"></div>
@@ -25577,18 +25588,22 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const prefs = { ...voicePrefsNow() };
       if (id) prefs.micDevice = { id, label: String(label || '').slice(0, 120) }; else delete prefs.micDevice;
       voiceSavePrefs(localStorage, prefs); voicePrefsCache = prefs;
-      const S = voiceCallS;
-      if (S.call && S.vad && typeof S.vad.useMic === 'function') {
-        const c = S.call;
+      const S = voiceCallS, c = S.call, my = ++voiceRouteUi.gen;
+      // the same call, the latest Use, and a Sound route block still on screen: otherwise a late result says and paints nothing
+      const same = () => voiceCallS.call === c && voiceRouteUi.gen === my && voiceRouteShown();
+      if (c && S.vad && typeof S.vad.useMic === 'function') {
         let ok = true;
         try { ok = await S.vad.useMic(id || null); } catch { ok = false; }
-        if (ok === false && voiceCallS.call === c) {   // the chosen microphone did not open: the reason, as the start and the retry give it (the same call only)
+        if (!same()) return;
+        if (ok === false) {   // the chosen microphone did not open: the reason, as the start and the retry give it
           const err = typeof c.micError === 'function' ? c.micError() : null;
           if (err) hubToast(voiceMicError(err), 10000);
         }
       }
       voiceRoutePaint();
-      if (S.call && S.vad && typeof S.vad.routes === 'function') { try { voiceRouteUi.routes = await S.vad.routes(); voiceRoutePaint(); } catch { /* the list stays */ } }
+      if (c && S.vad && typeof S.vad.routes === 'function') {
+        try { const routes = await S.vad.routes(); if (same()) { voiceRouteUi.routes = routes; voiceRoutePaint(); } } catch { /* the list stays */ }
+      }
     }
     // Test sound: the microphone is opened with processing first (that is what a call does), THEN a new audio context plays two beeps (440 Hz, 660 Hz, 0.25 s each, -12 dBFS).
     async function voiceRouteTest() {

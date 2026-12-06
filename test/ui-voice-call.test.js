@@ -194,6 +194,7 @@ test('the microphone lost and tried again: the call keeps the reason (micError) 
   const busy = Object.assign(new Error('Could not start audio source'), { name: 'NotReadableError' });
   h.vadHandlers.onMicChange({ ok: false, reason: 'frames', error: busy });
   assert.strictEqual(c.micError(), busy);
+  assert.strictEqual(busy.voiceMicCapture, true, 'marked as the capture\'s own: the phone gives it the microphone guidance');
   assert.strictEqual(await c.retryMic(), false);
   assert.strictEqual(c.micError(), busy, 'still the reason after a retry that failed');
   const denied = Object.assign(new Error('denied'), { name: 'NotAllowedError' });

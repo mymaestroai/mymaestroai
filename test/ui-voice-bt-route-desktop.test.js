@@ -203,6 +203,36 @@ test('Use saves micDevice and calls useMic during a call; Automatic saves none',
   assert.strictEqual(e.prefs().micDevice, undefined); assert.strictEqual(e.prefs().mode, 'tap');
 });
 
+test('Use during a call: the Sound route block closed while the permission was pending, the same call goes on, refused: no toast, no routes published', async () => {
+  const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  let listed = 0;
+  const routes = async () => { listed++; return { inputs: [{ id: 'x', label: 'X' }], outputs: [], bluetoothInput: null }; };
+  let d = null;
+  d = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { d.boxes[0].isConnected = false; return false; }, routes } });   // Settings closed
+  await d.api.voiceRouteUse('dev-1', 'Bluetooth headset');
+  assert.deepStrictEqual(d.toasts, []);
+  assert.strictEqual(listed, 0, 'no refresh started');
+  assert.strictEqual(d.api.voiceRouteUi.routes, null);
+  // closed while the refreshed list was being read: it is not published
+  let e = null;
+  const slow = async () => { e.boxes[0].isConnected = false; return { inputs: [{ id: 'y', label: 'Y' }], outputs: [], bluetoothInput: null }; };
+  e = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => true, routes: slow } });
+  await e.api.voiceRouteUse('dev-1', 'x');
+  assert.strictEqual(e.api.voiceRouteUi.routes, null);
+  // a hidden voice panel counts as closed
+  let h = null;
+  h = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { h.boxes[0].closest = (s) => (s === '[hidden]' ? {} : null); return false; }, routes } });
+  await h.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(h.toasts, []);
+  // a second Use while the first is pending: only the latest speaks
+  let resolveFirst = null;
+  const two = makeDom({ call: { micError: () => refused }, vad: { useMic: (id) => (id === 'a' ? new Promise((r) => { resolveFirst = r; }) : Promise.resolve(false)), routes } });
+  const first = two.api.voiceRouteUse('a', 'A');
+  await two.api.voiceRouteUse('b', 'B');
+  resolveFirst(false); await first;
+  assert.deepStrictEqual(two.toasts, ['mic error'], 'one notice, from the latest Use');
+});
+
 test('Use during a call: a refused device change shows the reason for 10 s at once (PR #170 review); not when it opened or the call ended', async () => {
   const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
   const routes = async () => ({ inputs: [], outputs: [], bluetoothInput: null });
