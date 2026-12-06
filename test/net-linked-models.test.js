@@ -236,6 +236,7 @@ test('errors become plain sentences, no fallback to another model', async () => 
     [{ throws: 'result_too_large' }, 'the answer was too large to come back over the link.'],
     [{ state: 'rejected', reason: 'busy' }, 'it is busy, try again later.'],
     [{ state: 'rejected', reason: 'quota' }, "today's limit for this link is used up."],
+    [{ state: 'rejected', reason: 'budget_estimate-over-limit_188_100_model' }, "One request to this model is estimated at $1.88, more than this link's daily limit of $1.00; the other install's owner can raise the limit."],
     [{ state: 'failed', reason: 'run_timeout' }, 'it took too long to answer.'],
     [{ state: 'failed' }, 'the other computer could not finish it.'],
   ];

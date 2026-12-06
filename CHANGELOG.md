@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Shared Gemini agents work on the first request.** Your Maestro now knows the prices of the current Gemini models, so a link's daily limit no longer refuses them before anything is spent. When one request really is estimated above a link's whole daily limit, both sides now say so plainly, with the two amounts, instead of calling the limit used up.
+
 - **"Restarting" only when your Maestro really is restarting.** When a phone or computer loses its connection to your Maestro (Wi-Fi, mobile data or Tailscale off), the page now says "Can't reach your Maestro. Check this device's connection (Wi-Fi, mobile data or Tailscale). Trying again…" instead of claiming a restart, and still reconnects by itself. "Restarting…" shows when you started the restart or update yourself, when your Maestro announced it, or when the connection in front of it reports it down.
 - **Try a model keeps your requests sealed.** The requests and answers a model trial replays are stored sealed, are shown only on the Try a model page, and go away when you press Dismiss or after a week. Switching the add-on on through its setup steps now works on a fresh install.
 
