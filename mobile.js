@@ -7337,7 +7337,7 @@ function voiceCreateCall(deps) {
   }
   function onMicChange(ev) {
     if (ended || !ev) return;
-    micError = ev.ok === false ? voiceMicMark(ev.error || null) : null;   // why the microphone is not there (micError()): the page's plain guidance on a retry that fails
+    micError = ev.ok === false ? (ev.error || null) : null;   // why the microphone is not there (micError()): the page's plain guidance on a retry that fails
     if (ev.ok === false) {
       if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
       log('mic.lost', { reason: voiceMicReason(ev.reason) });
@@ -12964,7 +12964,7 @@ const SIMPLE_CALL_WAVE_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fi
 const voiceRec = { state: 'idle', handle: null, chunks: [], t0: 0, tick: null, agent: null, guard: voiceMicGuard() };
 const voicePlay = { token: 0, audio: null, url: null, el: null, cancel: null, told: false };
 // The microphone's plain guidance (lib/ui-voice.js, the same as the computer's page) only for an error of the capture itself: marked (voiceMicMark) where
-// it is raised, by the opener (voiceOpenMicStream, voiceMicOpen), the call's micError() and "no microphone or device list here". Any other error (an audio
+// it is raised, by the opener (voiceOpenMicStream, voiceMicOpen; the call's micError() passes them on unchanged) and "no microphone here". Any other error (an audio
 // context, playback, a device list) keeps its own words, as before: a sound problem must not read "The microphone is blocked", whatever its name.
 const voiceErr = (e) => {
   if (!(e && e.voiceMicCapture === true)) return (e && e.message) || 'The microphone did not start';

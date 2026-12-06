@@ -50,7 +50,7 @@ test('5 (i): with no capture API (plain http) an audio error keeps its words; on
   assert.strictEqual(t.voiceErr(mark(new Error('This browser cannot use the microphone here (it needs https)'))), 'GUIDE:Error');
 });
 
-test('5: where the marks come from: the opener (lib and both copies; the car check and Test sound use it), the call\'s micError, the phone\'s own opener', async () => {
+test('5: where the marks come from: the opener (lib and both copies; the car check, Test sound and the call use it), the phone\'s own opener; micError adds none', async () => {
   const gum = (e) => ({ mediaDevices: { getUserMedia: async () => { throw e; } } });
   for (const e of [err('NotAllowedError'), err('NotReadableError')]) {
     let caught = null;
@@ -67,7 +67,7 @@ test('5: where the marks come from: the opener (lib and both copies; the car che
   for (const src of [js, app]) {
     assert.ok(src.includes('try { return await voiceOpenMicTry(nav, o); } catch (e) { throw voiceMicMark(e); }'));
     assert.ok(src.includes("function voiceMicMark(e) { try { if (e && typeof e === 'object') e.voiceMicCapture = true; } catch { /* frozen */ } return e; }"));
-    assert.ok(src.includes('micError = ev.ok === false ? voiceMicMark(ev.error || null) : null;'));
+    assert.ok(src.includes('micError = ev.ok === false ? (ev.error || null) : null;'), 'micError passes the error on as it is: no mark of its own');
   }
   // The phone's own opener (tap to talk, Test mic, room check): no capture API and a refused getUserMedia are marked; no AudioContext is not
   const openSrc = sliceBetween('async function voiceMicOpen(gainValue, onChunk) {', '\n}\n') + '\n}';

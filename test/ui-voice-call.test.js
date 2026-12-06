@@ -186,6 +186,34 @@ test('a microphone that will not start: the call shows the plain guidance, asked
   assert.ok(warned.some(w => /NotAllowedError: The request is not allowed/.test(w)), 'the error itself goes to the console for support');
 });
 
+test('Retry microphone: capture works but the detector restart is refused -> its own words; the capture itself refused -> the microphone guidance (phone)', async () => {
+  const mob = read('mobile.js');
+  const a = mob.indexOf('// The microphone\'s plain guidance (lib/ui-voice.js, the same'), b = mob.indexOf('function voicePrefsNow()', a);
+  const voiceErr = new Function('voiceMicTroubleText', 'voiceMicTroubleDetail', 'console', mob.slice(a, b) + '\nreturn voiceErr;')(
+    (e) => 'GUIDE:' + e.name, () => ({}), { warn() {} });
+  // 1. the stream opens; MicVAD.start() (openOnce's detector restart) rejects: reported through onMicChange like every reopen failure
+  const h = harness();
+  const detector = Object.assign(new Error('The AudioContext was not allowed to start'), { name: 'NotAllowedError' });
+  h.vad.reopen = async () => { h.vadHandlers.onMicChange({ ok: false, reason: 'retry', error: detector }); return false; };
+  const c = voiceCreateCall(h.deps);
+  await c.start();
+  assert.strictEqual(await c.retryMic(), false);
+  assert.strictEqual(c.micError(), detector);
+  assert.strictEqual(voiceErr(c.micError()), 'The AudioContext was not allowed to start', 'not "The microphone is blocked"');
+  await c.hangUp();
+  // 2. the capture itself is refused: the opener's own (marked) error comes through unchanged
+  let refused = null;
+  try { await C.voiceOpenMicStream({ mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }); } } }); } catch (e) { refused = e; }
+  const h2 = harness();
+  h2.vad.reopen = async () => { h2.vadHandlers.onMicChange({ ok: false, reason: 'retry', error: refused }); return false; };
+  const c2 = voiceCreateCall(h2.deps);
+  await c2.start();
+  assert.strictEqual(await c2.retryMic(), false);
+  assert.strictEqual(c2.micError(), refused);
+  assert.strictEqual(voiceErr(c2.micError()), 'GUIDE:NotAllowedError');
+  await c2.hangUp();
+});
+
 test('the microphone lost and tried again: the call keeps the reason (micError) until the microphone is back', async () => {
   const h = harness();
   h.vad.reopen = async () => false;
@@ -194,7 +222,7 @@ test('the microphone lost and tried again: the call keeps the reason (micError) 
   const busy = Object.assign(new Error('Could not start audio source'), { name: 'NotReadableError' });
   h.vadHandlers.onMicChange({ ok: false, reason: 'frames', error: busy });
   assert.strictEqual(c.micError(), busy);
-  assert.strictEqual(busy.voiceMicCapture, true, 'marked as the capture\'s own: the phone gives it the microphone guidance');
+  assert.strictEqual(busy.voiceMicCapture, undefined, 'passed on as it is: only the capture opener marks its own errors');
   assert.strictEqual(await c.retryMic(), false);
   assert.strictEqual(c.micError(), busy, 'still the reason after a retry that failed');
   const denied = Object.assign(new Error('denied'), { name: 'NotAllowedError' });

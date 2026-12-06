@@ -21385,7 +21385,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       function onMicChange(ev) {
         if (ended || !ev) return;
-        micError = ev.ok === false ? voiceMicMark(ev.error || null) : null;   // why the microphone is not there (micError()): the page's plain guidance on a retry that fails
+        micError = ev.ok === false ? (ev.error || null) : null;   // why the microphone is not there (micError()): the page's plain guidance on a retry that fails
         if (ev.ok === false) {
           if (micLost) return;   // already said: a burst of device events while it is lost is not announced again
           log('mic.lost', { reason: voiceMicReason(ev.reason) });
@@ -25329,6 +25329,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         ${voiceWakeRowsHtml(chatId)}${links.bottom}`;
     }
     function voicePopClose() {
+      try { voiceRouteUi.gen++; } catch { /* the Sound route code is not set up yet: no Use is pending */ }   // a pending Use from the closed panel says nothing
       for (const p of document.querySelectorAll('.voice-pop:not([hidden])')) p.hidden = true;
       for (const b of document.querySelectorAll('.voice-set-btn')) b.setAttribute('aria-expanded', 'false');
     }
@@ -25523,10 +25524,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const VOICE_ROUTE_TEST_AFTER = 'Where did you hear it? In the car: calls will be heard there too. On the phone: choose the car above, or check Nearby devices.';
     const voiceRouteUi = { routes: null, busy: false, gen: 0 };   // gen: the latest Use (a late result of an older one is dropped)
     // Is a Sound route block on screen (Settings, or the chat's voice panel)? A late Use result for a closed one is not shown.
-    function voiceRouteShown() {
-      return [...document.querySelectorAll('.voice-route-list')].some((b) => !!b && b.isConnected !== false
-        && (typeof b.checkVisibility === 'function' ? b.checkVisibility() : !(typeof b.closest === 'function' && b.closest('[hidden]'))));
+    function voiceRouteBlockShown(b) {
+      return !!b && b.isConnected !== false && (typeof b.checkVisibility === 'function' ? b.checkVisibility() : !(typeof b.closest === 'function' && b.closest('[hidden]')));
     }
+    function voiceRouteShown() { return [...document.querySelectorAll('.voice-route-list')].some(voiceRouteBlockShown); }
     function voiceRouteBlockHtml() {
       return `<div class="voice-route"><button type="button" class="st-test-btn" data-route="list">Sound devices</button> <button type="button" class="st-test-btn" data-route="test">Test sound</button> <span class="st-hint voice-route-out" aria-live="polite" style="margin:0"></span>
         <div class="voice-route-list" style="margin-top:6px"></div>
@@ -25584,13 +25585,14 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       finally { if (held) voiceRoom.active = false; voiceRouteUi.busy = false; }
     }
     // Use / Automatic: saved on this device (micDevice { id, label }; Automatic removes it) and, in a call, applied at once (the microphone is opened again).
-    async function voiceRouteUse(id, label) {
+    async function voiceRouteUse(id, label, from) {
       const prefs = { ...voicePrefsNow() };
       if (id) prefs.micDevice = { id, label: String(label || '').slice(0, 120) }; else delete prefs.micDevice;
       voiceSavePrefs(localStorage, prefs); voicePrefsCache = prefs;
       const S = voiceCallS, c = S.call, my = ++voiceRouteUi.gen;
-      // the same call, the latest Use, and a Sound route block still on screen: otherwise a late result says and paints nothing
-      const same = () => voiceCallS.call === c && voiceRouteUi.gen === my && voiceRouteShown();
+      // the same call, the latest Use, and the Sound route block it was used in still on screen: Settings and the voice panel build a new block each time they
+      // open (and closing the panel advances gen), so a late result never lands in a reopened picker
+      const same = () => voiceCallS.call === c && voiceRouteUi.gen === my && (from ? voiceRouteBlockShown(from) : voiceRouteShown());
       if (c && S.vad && typeof S.vad.useMic === 'function') {
         let ok = true;
         try { ok = await S.vad.useMic(id || null); } catch { ok = false; }
@@ -25638,7 +25640,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const t = e.target && e.target.closest ? e.target.closest('[data-route]') : null;
       if (!t || !t.closest('.voice-route')) return;
       if (t.dataset.route === 'list') voiceRouteList();
-      else if (t.dataset.route === 'use') voiceRouteUse(t.dataset.id || '', t.dataset.label || '');
+      else if (t.dataset.route === 'use') voiceRouteUse(t.dataset.id || '', t.dataset.label || '', t.closest('.voice-route'));
       else if (t.dataset.route === 'test') voiceRouteTest();
     });
 
