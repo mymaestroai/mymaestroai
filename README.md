@@ -316,7 +316,7 @@ question entirely.
 | Issue | Fix |
 |-------|-----|
 | The page won't load | `mymaestro status`, then `mymaestro restart`; `mymaestro logs` shows why it stopped |
-| A Claude agent says "not signed in", "authentication" or "expired" | In a terminal: `claude`, sign in, `/exit`. Send the message again; no restart. `mymaestro doctor` tests the sign-in |
+| A Claude agent says "not signed in", "authentication" or "expired" | An admin presses **Sign in again** (under the message, in the banner, or in Settings → Status) and follows the steps on the page; Settings → Subscriptions has **Sign in with a different account**. Send the message again; no restart |
 | "Usage limit reached" | Wait for the plan to reset, or switch the agent's model from the chat header |
 | An API key is refused | Settings → LLM Providers: paste a fresh key |
 | Lost the phone with the two-factor app | Sign in with a recovery code, or `mymaestro reset-2fa you@example.com` on the hub's computer |

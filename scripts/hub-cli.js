@@ -478,7 +478,7 @@ const commands = {
     }
     const before = await codex.loginStatus({ bin, env });
     if (before.loggedIn && before.mode === 'chatgpt') {
-      out('Codex is already signed in to ChatGPT.');
+      out('ChatGPT is already signed in.');
     } else {
       // No desktop here (an SSH session, a server): the browser sign-in has nothing to open, so sign in with a code.
       const noDesktop = !!process.env.SSH_CONNECTION || (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);

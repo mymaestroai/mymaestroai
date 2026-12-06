@@ -250,10 +250,10 @@ for (const [name, src] of [['app.js', app], ['mobile.js', mjs]]) {
   test(`${name}: codexPendingBadge says "reading…" while one is awaited, "no reading" with the reason after a failure`, () => {
     assert.strictEqual(C.codexPendingBadge(null).text, 'ChatGPT: reading…');
     assert.strictEqual(C.codexPendingBadge({ readAt: null, error: null }).text, 'ChatGPT: reading…');
-    assert.strictEqual(C.codexPendingBadge({ error: "Codex isn't signed in to ChatGPT.", reading: true }).text, 'ChatGPT: reading…', 'a read under way');
-    const f = C.codexPendingBadge({ error: "Codex isn't signed in to ChatGPT.", reading: false });
+    assert.strictEqual(C.codexPendingBadge({ error: "ChatGPT isn't signed in.", reading: true }).text, 'ChatGPT: reading…', 'a read under way');
+    const f = C.codexPendingBadge({ error: "ChatGPT isn't signed in.", reading: false });
     assert.strictEqual(f.text, 'ChatGPT: no reading');
-    assert.match(f.title, /Codex isn't signed in to ChatGPT\./);
+    assert.match(f.title, /ChatGPT isn't signed in\./);
   });
   test(`${name}: codexShouldRead: loaded and on, nothing running, missing or older than 30 minutes, once a minute per page`, () => {
     assert.strictEqual(C.codexShouldRead(null, NOW, 0), false, 'not loaded yet: the GET comes first');
@@ -302,8 +302,8 @@ for (const [name, src] of [['app.js', app], ['mobile.js', mjs]]) {
     // a good answer replaces; the hub's own stored reason is kept as it is; nothing loaded and no snapshot: unchanged
     const good = { ...empty, readAt: iso(0) };
     assert.strictEqual(C.codexAfterAsk(empty, { ok: true, snapshot: good }), good);
-    const own = { ...empty, error: "Codex isn't signed in to ChatGPT." };
-    assert.strictEqual(C.codexAfterAsk(empty, { ok: false, error: "Codex isn't signed in to ChatGPT.", snapshot: own }).error, "Codex isn't signed in to ChatGPT.");
+    const own = { ...empty, error: "ChatGPT isn't signed in." };
+    assert.strictEqual(C.codexAfterAsk(empty, { ok: false, error: "ChatGPT isn't signed in.", snapshot: own }).error, "ChatGPT isn't signed in.");
     assert.strictEqual(C.codexAfterAsk(null, { ok: false, error: 'x' }), null);
   });
 }

@@ -107,7 +107,7 @@ test('sdk-chat: hook in SDK query options, gate in the gateway pre-step, Codex b
   assert.ok(sdk.includes("beforeCall: (name, args) => { noteToolForSettings(agentName, name); return readOnlyHelper && name === 'Bash' ? { allowed: true } : gate.check({ agentName, tool: name, input: args"), 'Codex bridge gated');
   assert.ok(sdk.includes("onServerRequest: (method, params) => gate.codexServerRequest("), 'Codex approvals handled');
   assert.ok(sdk.includes("approvalPolicy: codexCli.approvalPolicyFor()"));
-  assert.strictEqual((sdk.match(/ledger\.record\(\{/g) || []).length, 3, 'SDK, Codex and gateway turns are recorded');
+  assert.strictEqual((sdk.match(/ledger\.record\(\{/g) || []).length, 4, 'SDK, Codex and gateway turns are recorded, and every call through the API-key proxy (lib/key-proxy book)');
   assert.ok(sdk.includes("try { approvals.cancelFor(agent); } catch {}"));
   assert.ok(sdk.includes("hubEvents.events.setApprovalsProvider(() => approvals.list())"));
   assert.strictEqual((sdk.match(/      origin: turnOrigin,\n/g) || []).length, 3, 'origin reaches all three stream paths');

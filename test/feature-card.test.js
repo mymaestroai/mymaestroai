@@ -251,7 +251,8 @@ test('sdk-chat wiring: the tool is also offered in the hub review turn only for 
   const body = sdk.match(/async function runBehaviourSwitch\([\s\S]*?\n\}/)[0];
   assert.match(body, /behaviourReviewTurn\(agentName, consultationDepth\)/);
   assert.match(body, /runTool\(behaviourSwitchLib\.getBehaviourSwitch\(\), args, agentName, confirm, stillAllowed, /);
-  assert.ok(read('server.js').includes("const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn']"), 'a browser can never send an origin');
+  // pinned text now includes 'linked_person' (hub records the queued consult's person for a linked agent); origin is still hub-only
+  assert.ok(read('server.js').includes("const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn', 'linked_person']"), 'a browser can never send an origin');
 });
 
 // ── journal ──

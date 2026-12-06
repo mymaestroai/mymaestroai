@@ -67,11 +67,12 @@ test('the setup interview offers a security check; the review only looks, and th
 test('Welcome: a ChatGPT subscription is a first-class choice, with one command, a real check, and its models for Maestro', () => {
   assert.ok(welcome.includes('id="o-chatgpt"'));
   assert.match(welcome, /<span class="t">A ChatGPT subscription<\/span>/);
-  assert.match(welcome, /<code>mymaestro connect chatgpt<\/code><button class="secondary" data-copy="mymaestro connect chatgpt">Copy<\/button>/);
+  assert.ok(!welcome.includes('mymaestro connect chatgpt'), 'no terminal command on the first-run page');
   assert.ok(welcome.indexOf('id="o-claude"') < welcome.indexOf('id="o-chatgpt"') && welcome.indexOf('id="o-chatgpt"') < welcome.indexOf('id="o-key"'), 'between Claude and the API keys');
   assert.match(welcome, /api\('POST', '\/api\/welcome\/chatgpt-check', \{\}\)/);
   assert.match(welcome, /chatgptOk = true; say\('chatgpt-msg', [^;]*\); aiReady\(offerModels\('chatgpt', 'ChatGPT \(subscription\)', res\.body\.models, res\.body\.suggested\)\)/, 'the Meet step offers its models, the suggested one first');
-  assert.match(welcome, /\} else if \(p\.chatgpt\) \{\s*\n\s*\$\('o-chatgpt'\)\.classList\.add\('open'\);\s*\n\s*chatgptCheck\(/, 'Codex already here: the card opens and checks; Claude Code keeps priority');
+  assert.match(welcome, /\$\('o-claude'\)\.classList\.add\('open'\);\s*\n\s*if \(p\.claude\) \{/, 'the Claude card always opens first');
+  assert.ok(!welcome.includes("$('o-chatgpt').classList.add('open')"), 'the ChatGPT card never opens by itself');
   assert.match(welcome, /cardOpen\('o-claude'\) && \$\('c-flow'\)\.hidden \? claudeCheck : cardOpen\('o-chatgpt'\) && \$\('g-flow'\)\.hidden \? chatgptCheck : null/, 'coming back from the sign-in checks by itself, on either card');
   const access = require('../lib/access');
   for (const [p, m] of [['/api/welcome/chatgpt-check', 'POST'], ['/api/welcome/chatgpt-status', 'GET']]) assert.strictEqual(access.classifyRoute(p, m).kind, 'admin', p);
@@ -79,7 +80,8 @@ test('Welcome: a ChatGPT subscription is a first-class choice, with one command,
 
 test('Settings: the ChatGPT subscription has its own row, with the same command and a real check', () => {
   assert.match(app, /<label>ChatGPT subscription<\/label>/);
-  assert.match(app, /run <code>mymaestro connect chatgpt<\/code> in a terminal on this computer, then press Check/);
+  assert.match(app, /Press Sign in to ChatGPT; the sign-in page asks you to enter a code\./);
+  assert.doesNotMatch(app, /run <code>mymaestro connect chatgpt<\/code> in a terminal/);
   assert.match(app, /setTimeout\(loadChatGPTRow, 0\)/);
   assert.match(app, /fetch\('\/api\/welcome\/chatgpt-status', \{ credentials: 'include' \}\)/);
   assert.match(app, /fetch\('\/api\/welcome\/chatgpt-check', \{ method: 'POST'/);
@@ -98,7 +100,8 @@ test('Help: the ? button opens it beside the chat; phone menu and sign-in page l
 test('Help covers the common tasks, the phone app, and what to do when the hub or the Claude sign-in fails', () => {
   for (const id of ['agents', 'models', 'work', 'family', 'phone', 'trouble', 'terminal']) assert.ok(help.includes(`id="${id}"`), id);
   assert.match(help, /The quickest way: ask Maestro\./);
-  assert.match(help, /type <code>claude<\/code> and press Enter, sign in, then type <code>\/exit<\/code>/);
+  assert.match(help, /An admin presses <b>Sign in again<\/b> \(under the message, in the banner at the top, or in Settings → Status\) and follows the steps on the page\. To use a different Claude account, open Settings → Subscriptions and press <b>Sign in with a different account<\/b>\. Send your message again\. No restart is needed\./);
+  assert.doesNotMatch(help, /mymaestro connect claude|type <code>claude<\/code> and press Enter/);
   assert.match(help, /<code>mymaestro status<\/code>, then <code>mymaestro restart<\/code>/);
   assert.match(help, /bash scripts\/tailscale-setup\.sh/);
   assert.match(help, /mymaestro reset-2fa you@example\.com/);

@@ -31,7 +31,8 @@ test('the consulted turn\'s typed turn_error becomes a typed rejection the pacin
 
 test('every agent path emits turn_error: SDK result is_error, SDK crash, gateway failure, Codex stop and Codex crash', () => {
   const sites = sdk.match(/type: 'turn_error'/g) || [];
-  assert.strictEqual(sites.length, 5, `expected 5 turn_error emitters, found ${sites.length}`);
+  // 6: the gateway's in-turn recovery that gives up (lib/turn-recover) is a failed turn too
+  assert.strictEqual(sites.length, 6, `expected 6 turn_error emitters, found ${sites.length}`);
   assert.ok(sdk.includes("if (msg.is_error || (msg.subtype && msg.subtype !== 'success')) {"), 'SDK result error flag is honoured');
 });
 

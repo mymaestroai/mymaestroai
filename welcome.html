@@ -20,6 +20,7 @@
   .card { width: 100%; max-width: 580px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 26px 26px 22px; align-self: flex-start; }
   .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
   .brand .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .brand img.logo { background: none; object-fit: cover; }
   .brand h1 { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
   .steps { display: flex; gap: 6px; margin: 0 0 22px; font-size: 12px; color: var(--text-dim); }
   .steps span { flex: 1; padding: 6px 8px; border-radius: 6px; background: var(--bg-soft); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -70,8 +71,7 @@
   .so-qr { text-align: center; } .so-qr .box { background: #fff; border-radius: 8px; padding: 6px; line-height: 0; display: inline-block; } .so-qr .box:empty { display: none; }
   .so-code { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .so-code input { flex: 1; min-width: 160px; }
   .so-usercode { font-family: ui-monospace, Menlo, monospace; font-size: 26px; font-weight: 700; letter-spacing: 3px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); }
-  .so-hand { margin-top: 14px; font-size: 13px; color: var(--text-dim); } .so-hand summary { cursor: pointer; }
-  .so-term { margin-top: 10px; } .so-term[hidden], .so-termline[hidden] { display: none; } .so-termline { margin-top: 6px; }
+
   .so-flow [hidden] { display: none; }
   section > [hidden] { display: none !important; }   /* showSignInOnly: the step keeps only its heading, the sentence and Sign in */
   .body:has(> .so-flow:not([hidden])) > .so-lead { display: none; }
@@ -157,7 +157,7 @@
 </head>
 <body>
 <div class="card">
-  <div class="brand"><div class="logo">🧠</div><h1>My Maestro AI</h1></div>
+  <div class="brand"><img class="logo" src="/icons/hub-192.png" alt="My Maestro AI" width="30" height="30"><h1>My Maestro AI</h1></div>
   <div class="steps" id="steps" hidden><span data-s="1">1 · Your account</span><span data-s="2">2 · Your AI</span><span data-s="3">3 · Meet Maestro</span></div>
   <p class="resume" id="resume" hidden>If this page gets closed, open the <b>My Maestro AI</b> shortcut on your Desktop, or go to <b class="origin">your Maestro's address</b> again. Setup carries on where you left off.</p>
   <div id="loading" class="sub"><span class="spin"></span>Loading…</div>
@@ -214,7 +214,7 @@
   <section id="s-account">
     <h2>Create your account</h2>
     <p class="sub">You will be the administrator. You sign in to My Maestro AI with your email address and this password.</p>
-    <form id="f-account" autocomplete="on">
+    <form id="f-account" autocomplete="on" novalidate>
       <label for="a-name">Your name</label><input type="text" id="a-name" autocomplete="name" required>
       <label for="a-email">Email (your login)</label><input type="email" id="a-email" autocomplete="username" required>
       <label for="a-pass">Password (at least 12 characters)</label><input type="password" id="a-pass" autocomplete="new-password" data-eye minlength="12" required>
@@ -285,7 +285,7 @@
           <div class="msg" id="claude-msg"></div>
           <div class="so-flow" id="c-flow" hidden>
             <div id="c-blocked" hidden>
-              <p class="so-step">Your browser did not open the sign-in window by itself.</p>
+              <p class="so-step" id="c-blocked-text">Your browser did not open the sign-in window by itself.</p>
               <button class="primary so-big" id="c-open" type="button">Open the sign-in window</button>
             </div>
             <ol class="so-steps" id="c-steps">
@@ -313,16 +313,7 @@
             </details>
             <div class="row"><button class="secondary" id="c-retry" type="button" hidden>Try again</button><button class="link" id="c-cancel" type="button">Cancel</button></div>
           </div>
-          <details class="so-hand"><summary>For experts: use a terminal</summary>
-            <div class="so-term" hidden><button class="secondary so-termbtn" type="button">Open a terminal</button><p class="hint so-termline" hidden>A terminal opened over this screen. Type exit or press Alt+Home to come back.</p></div>
-            <ol class="how">
-              <li>Install Claude Code on this computer:
-                <div class="cmd"><code>curl -fsSL https://claude.ai/install.sh | bash</code><button class="secondary" data-copy="curl -fsSL https://claude.ai/install.sh | bash">Copy</button></div></li>
-              <li>Open a <b>new</b> terminal window, type <code>claude</code> and press Enter. Choose your Claude account, sign in in the browser, then type <code>/exit</code>.</li>
-              <li>Press Check. My Maestro AI asks Claude a one-word question to confirm it works.</li>
-            </ol>
-            <button class="secondary" id="claude-check">Check</button>
-          </details>
+          <div class="pg-slot" data-pg-id="claude"></div>
         </div>
       </div>
       <div class="option" id="o-chatgpt">
@@ -333,7 +324,7 @@
           <div class="msg" id="chatgpt-msg"></div>
           <div class="so-flow" id="g-flow" hidden>
             <div id="g-blocked" hidden>
-              <p class="so-step">Your browser did not open the sign-in window by itself.</p>
+              <p class="so-step" id="g-blocked-text">Your browser did not open the sign-in window by itself.</p>
               <button class="primary so-big" id="g-open" type="button">Open the sign-in window</button>
             </div>
             <ol class="so-steps" id="g-steps">
@@ -361,16 +352,7 @@
             </details>
             <div class="row"><button class="secondary" id="g-retry" type="button" hidden>Try again</button><button class="link" id="g-cancel" type="button">Cancel</button></div>
           </div>
-          <details class="so-hand"><summary>For experts: use a terminal</summary>
-            <div class="so-term" hidden><button class="secondary so-termbtn" type="button">Open a terminal</button><p class="hint so-termline" hidden>A terminal opened over this screen. Type exit or press Alt+Home to come back.</p></div>
-            <ol class="how">
-              <li>Open a <b>new</b> terminal window on this computer and run:
-                <div class="cmd"><code>mymaestro connect chatgpt</code><button class="secondary" data-copy="mymaestro connect chatgpt">Copy</button></div></li>
-              <li>It installs Codex, then asks you to sign in to ChatGPT in your browser.</li>
-              <li>Press Check. My Maestro AI asks ChatGPT a one-word question to confirm it works.</li>
-            </ol>
-            <button class="secondary" id="chatgpt-check">Check</button>
-          </details>
+          <div class="pg-slot" data-pg-id="chatgpt"></div>
         </div>
       </div>
       <div class="option" id="o-key">
@@ -379,6 +361,7 @@
           <label for="k-provider">Provider</label>
           <select id="k-provider"><option value="anthropic">Anthropic (Claude API)</option><option value="openai">OpenAI (GPT API)</option><option value="google">Google (Gemini API)</option><option value="openrouter">OpenRouter (many vendors, one key)</option></select>
           <div class="hint">Get a key: <a id="k-where" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. The key is stored on this computer only.</div>
+          <div id="k-guide" class="pg-slot" data-pg-id="anthropic"></div>
           <label for="k-key">API key</label>
           <input type="password" id="k-key" autocomplete="off" spellcheck="false">
           <button class="secondary" id="k-go" style="margin-top:10px">Connect</button>
@@ -391,6 +374,12 @@
           <p class="hint" style="margin-bottom:8px">Start LM Studio or Ollama with a model loaded, then look for it.</p>
           <button class="secondary" id="local-find">Look for local models</button>
           <div class="engines" id="engines"></div>
+          <label for="ls-provider">Local server addresses</label>
+          <select id="ls-provider"></select>
+          <label for="ls-url" id="ls-label"></label>
+          <input type="text" id="ls-url" autocomplete="off" spellcheck="false" autocapitalize="off">
+          <div class="hint" id="ls-default"></div>
+          <div class="row"><button class="secondary" id="ls-test" type="button">Test</button></div>
           <div class="msg" id="local-msg"></div>
         </div>
       </div>
@@ -410,15 +399,8 @@
         <div class="sr-line">Best results in our tests. About $5 per 1,000 searches.</div>
         <div class="sr-reuse" hidden><button class="primary sr-btn" type="button" data-act="reuse">Use my Perplexity key for web search</button></div>
         <div class="sr-entry">
-          <a class="sr-get" href="https://www.perplexity.ai/account/api/keys" target="_blank" rel="noopener">Get a key</a>
-          <ol class="sr-steps">
-            <li>Press Get a key. Perplexity's page opens.</li>
-            <li>Make an account there and buy some credits under Billing. You pay Perplexity, not My Maestro.</li>
-            <li>Press API keys, then + Generate API Key, then copy the key.</li>
-            <li class="sr-step-paste">Come back to this page and press Paste.</li>
-            <li>Press Test and save.</li>
-          </ol>
           <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Perplexity key">
+          <div class="pg-slot" data-pg-id="perplexity"></div>
           <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
         </div>
         <div class="sr-done" hidden></div>
@@ -428,15 +410,8 @@
         <div class="sr-head"><span class="t">Brave Search</span></div>
         <div class="sr-line">Has a free plan.</div>
         <div class="sr-entry">
-          <a class="sr-get" href="https://brave.com/search/api/" target="_blank" rel="noopener">Get a key</a>
-          <ol class="sr-steps">
-            <li>Press Get a key. Brave's page opens.</li>
-            <li>Make an account there and choose the free plan.</li>
-            <li>Create an API key there, then copy it.</li>
-            <li class="sr-step-paste">Come back to this page and press Paste.</li>
-            <li>Press Test and save.</li>
-          </ol>
           <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Brave Search key">
+          <div class="pg-slot" data-pg-id="brave"></div>
           <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
         </div>
         <div class="sr-done" hidden></div>
@@ -446,15 +421,8 @@
         <div class="srow" data-service="serper" data-name="Serper">
           <div class="sr-head"><span class="t">Serper</span></div>
           <div class="sr-entry">
-            <a class="sr-get" href="https://serper.dev/api-key" target="_blank" rel="noopener">Get a key</a>
-            <ol class="sr-steps">
-              <li>Press Get a key. Serper's page opens.</li>
-              <li>Make an account there.</li>
-              <li>Copy the API key it shows you.</li>
-              <li class="sr-step-paste">Come back to this page and press Paste.</li>
-              <li>Press Test and save.</li>
-            </ol>
             <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Serper key">
+            <div class="pg-slot" data-pg-id="serper"></div>
             <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
           </div>
           <div class="sr-done" hidden></div>
@@ -463,15 +431,8 @@
         <div class="srow" data-service="tavily" data-name="Tavily">
           <div class="sr-head"><span class="t">Tavily</span></div>
           <div class="sr-entry">
-            <a class="sr-get" href="https://app.tavily.com/home" target="_blank" rel="noopener">Get a key</a>
-            <ol class="sr-steps">
-              <li>Press Get a key. Tavily's page opens.</li>
-              <li>Make an account there.</li>
-              <li>Copy the API key it shows you.</li>
-              <li class="sr-step-paste">Come back to this page and press Paste.</li>
-              <li>Press Test and save.</li>
-            </ol>
             <input type="password" class="sr-key" autocomplete="off" spellcheck="false" aria-label="Tavily key">
+            <div class="pg-slot" data-pg-id="tavily"></div>
             <div class="sr-btns"><button class="secondary sr-btn" type="button" data-act="paste">Paste</button><button class="secondary sr-btn sr-save" type="button" data-act="save">Test and save</button></div>
           </div>
           <div class="sr-done" hidden></div>
@@ -538,6 +499,8 @@
 </div>
 
 <script src="/ui-restart-wait.js"></script>
+<script src="/ui-provider-guide.js"></script>
+<script src="/ui-local-servers.js"></script>
 <script src="/password-eye.js"></script>
 <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
 <script>
@@ -879,8 +842,19 @@
   });
 
   // ── Step 1a: the account ──
+  // The browser's own tooltip ("Please fill out this field") must not appear before the person has tried anything:
+  // the form is novalidate, so nothing reports on load or on the auto-focus. A field is "touched" when it is blurred
+  // after it held text — only a touched field reports on blur, and on submit every field is reported (the checks stay).
+  const accountFields = ['a-name', 'a-email', 'a-pass', 'a-pass2'].map((id) => $(id));
+  const touched = new WeakSet();
+  for (const f of accountFields) {
+    f.addEventListener('input', () => { if (f.value !== '') touched.add(f); });
+    f.addEventListener('blur', () => { if (touched.has(f) && !f.checkValidity()) f.reportValidity(); });
+  }
   $('f-account').addEventListener('submit', async (e) => {
     e.preventDefault(); clear('account-msg');
+    const bad = accountFields.find((f) => !f.checkValidity());
+    if (bad) return bad.reportValidity();   // the checks stay: on submit an empty or short field is reported
     const name = $('a-name').value.trim(), login = $('a-email').value.trim(), password = $('a-pass').value;
     if (password !== $('a-pass2').value) return say('account-msg', 'The two passwords do not match.');
     const btn = e.submitter || $('f-account').querySelector('button'); btn.disabled = true;
@@ -1002,13 +976,14 @@
   function startAi() {
     show('s-ai', 2);
     const p = (state && state.providers) || {};
+    // The Claude subscription card comes first and is always the one open; the ChatGPT card stays closed.
+    $('o-claude').classList.add('open');
     if (p.claude) {
       // Claude Code is on this computer: find out right away whether it is signed in (one tiny question) instead of
       // asking the owner to press Check. Signed out, the answer says what to do; coming back re-checks by itself.
-      $('o-claude').classList.add('open');
       claudeCheck('Claude Code is on this computer: checking that it is signed in…', true);
     } else if (p.chatgpt) {
-      $('o-chatgpt').classList.add('open');
+      // ChatGPT's client is on this computer: check it quietly without opening its card.
       chatgptCheck('ChatGPT is on this computer: checking that it is signed in…', true);
     }
     claudeSignIn.resume(); chatgptSignIn.resume();
@@ -1024,53 +999,64 @@
   let claudeOk = false, claudeBusy = false, leftForSignIn = false;
   async function claudeCheck(note, quiet) {
     if (claudeBusy || claudeOk) return;
-    claudeBusy = true; $('claude-check').disabled = true;
+    claudeBusy = true; const b = $('claude-check'); if (b) b.disabled = true;
     busy('claude-msg', note || 'Asking Claude a one-word question… this can take up to a minute the first time.');
     const res = await api('POST', '/api/welcome/claude-check', {});
-    claudeBusy = false; $('claude-check').disabled = false;
+    claudeBusy = false; if (b) b.disabled = false;
     if (res.body && res.body.ok) { claudeOk = true; say('claude-msg', '✓ Claude is connected through your subscription.', 'ok'); aiReady(offerModels('claude', 'Claude (subscription)', res.body.models || [res.body.model || 'claude-sdk/default'], res.body.suggested || res.body.model || 'claude-sdk/default')); }
     else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('claude-msg');
     else say('claude-msg', checkAdvice(res, 'Claude', 'Claude did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
   }
-  $('claude-check').addEventListener('click', () => claudeCheck());
   let chatgptOk = false, chatgptBusy = false;
   async function chatgptCheck(note, quiet) {
     if (chatgptBusy || chatgptOk) return;
-    chatgptBusy = true; $('chatgpt-check').disabled = true;
+    chatgptBusy = true; const b = $('chatgpt-check'); if (b) b.disabled = true;
     busy('chatgpt-msg', note || 'Asking ChatGPT a one-word question… this can take up to a minute the first time.');
     const res = await api('POST', '/api/welcome/chatgpt-check', {});
-    chatgptBusy = false; $('chatgpt-check').disabled = false;
+    chatgptBusy = false; if (b) b.disabled = false;
     if (res.body && res.body.ok) { chatgptOk = true; say('chatgpt-msg', '✓ ChatGPT is connected through your subscription.', 'ok'); aiReady(offerModels('chatgpt', 'ChatGPT (subscription)', res.body.models, res.body.suggested)); }
     else if (quiet && res.body && ['missing', 'signed-out'].includes(res.body.state)) clear('chatgpt-msg');
     else say('chatgpt-msg', checkAdvice(res, 'ChatGPT', 'ChatGPT did not answer.'), res.body && res.body.state === 'limit' ? 'warn' : 'err', res.body && res.body.detail);
   }
-  $('chatgpt-check').addEventListener('click', () => chatgptCheck());
 
   // ── The one-button sign-ins (Claude: /api/claude-signin/*, ChatGPT: /api/codex-signin/*) ──
   // One press starts it on the server, this page polls every 1.5 s and draws the attempt: every server string goes in with
   // textContent. The pasted Claude code is cleared from the field the moment it is sent and never kept.
   function oneButton(o) {
     const el = (s) => $(o.p + '-' + s);
-    let polling = 0, gen = 0, attemptId = null, shownLink = null, win = null, winLink = null;
+    let polling = 0, gen = 0, attemptId = null, shownLink = null, win = null, winLink = null, winEverOpened = false;
     const flowText = (t) => { el('status').textContent = t; };
     const safeLink = (l) => (typeof l === 'string' && (/^https:\/\//i.test(l) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(l))) ? l : null;
     // The second window on this same screen. It is opened inside the person's own press (so it is not blocked), shows a short plain page,
     // and is sent to the sign-in link when the link arrives. null when the browser blocked it.
+    // The browser blocks the pop-up only when window.open comes back with nothing (or throws); a window object that came back and is
+    // not closed is open even in an app window, so the blocked notice must not show for it.
+    function signinWindowBlocked(w) {
+      if (w === null || w === undefined) return true;
+      if (w.closed === true) return true;
+      return false;
+    }
     function openWin() {
       let w = null;
       try { w = window.open('', 'mm-signin', 'popup,width=560,height=760'); } catch { w = null; }
       if (!w) { win = null; winLink = null; return false; }
-      win = w; winLink = null;
+      if (signinWindowBlocked(w)) { win = null; winLink = null; return false; }
+      win = w; winLink = null; winEverOpened = true;
       try { w.document.open(); w.document.write('<!doctype html><meta charset="utf-8"><title>Sign in</title><body style="font:20px system-ui,sans-serif;margin:32px">Opening ' + o.name + '\'s sign-in…</body>'); w.document.close(); } catch { /* a page we cannot write to is still a window */ }
       return true;
     }
-    const winOpen = () => { try { return !!(win && !win.closed); } catch { return false; } };
+    const winOpen = () => (win === null ? false : !signinWindowBlocked(win));
+    // The blocked box's words: the browser never opened the window, or the window opened (winEverOpened) and is now closed.
+    function blockedWords() {
+      if (winEverOpened) { el('blocked-text').textContent = 'The sign-in window was closed before you finished.'; el('open').textContent = 'Open the sign-in window again'; }
+      else { el('blocked-text').textContent = 'Your browser did not open the sign-in window by itself.'; el('open').textContent = 'Open the sign-in window'; }
+    }
     function closeWin() { try { if (win && !win.closed) win.close(); } catch { /* already gone */ } win = null; winLink = null; }
     function sendWin(link) {
       if (!winOpen() || !safeLink(link) || winLink === link) return;
       try { win.location.href = link; winLink = link; } catch { /* the window cannot be steered: the button below opens it again */ }
     }
-    function reset() { gen++; clearTimeout(polling); closeWin(); attemptId = null; shownLink = null; el('flow').hidden = true; el('start').hidden = false; el('start').disabled = false; el('linkbox').hidden = true; el('blocked').hidden = true; el('steps').hidden = false; el('other').hidden = true; el('otherrow').hidden = true; el('other').open = false; el('retry').hidden = true; el('cancel').hidden = false; }
+    function reset() { gen++; clearTimeout(polling); closeWin(); winEverOpened = false; blockedWords(); attemptId = null; shownLink = null; el('flow').hidden = true; el('start').hidden = false; el('start').disabled = false; el('linkbox').hidden = true; el('blocked').hidden = true; el('steps').hidden = false; el('other').hidden = true; el('otherrow').hidden = true; el('other').open = false; el('retry').hidden = true; el('cancel').hidden = false; }
     async function paintLink(link) {
       if (shownLink === link) return;
       shownLink = link;
@@ -1096,13 +1082,13 @@
       el('linkbox').hidden = !manual;
       // The window: sent to the link when it arrives; if there is none (blocked or closed), one big button opens it from that press.
       if (a.state === 'link' && link) sendWin(link);
-      el('blocked').hidden = !waiting || winOpen();
+      el('blocked').hidden = !waiting || winOpen(); blockedWords();
       // The collapsed "didn't work / another computer" details: there in every mode while an attempt runs (and after it fails).
       // The link and QR inside it (for another device) only for an attempt another device can finish.
       el('other').hidden = false;
       el('otherrow').hidden = !(a.state === 'link' && link && a.finishesByItself !== true);
       if (a.state === 'link' && link) {
-        clear(o.msg); flowText(manual ? '' : 'Waiting for you to finish signing in…');
+        clear(o.msg); flowText(manual || !el('blocked').hidden ? '' : 'Waiting for you to finish signing in…');
         paintLink(link);
         if (manual && o.userCode) { el('usercode').textContent = typeof a.userCode === 'string' ? a.userCode : ''; el('copy').dataset.copy = typeof a.userCode === 'string' ? a.userCode : ''; }
       } else if (a.state === 'checking') {
@@ -1150,7 +1136,7 @@
       const oldId = useCode ? attemptId : null;
       clear(o.msg); gen++; const mine = gen; clearTimeout(polling);
       el('start').disabled = true; el('retry').disabled = true;
-      el('flow').hidden = false; el('start').hidden = true; el('linkbox').hidden = true; el('other').hidden = false; el('otherrow').hidden = true; el('steps').hidden = false; el('blocked').hidden = opened; el('retry').hidden = true; el('cancel').hidden = false; flowText(o.getting);
+      el('flow').hidden = false; el('start').hidden = true; el('linkbox').hidden = true; el('other').hidden = false; el('otherrow').hidden = true; el('steps').hidden = false; el('blocked').hidden = opened; blockedWords(); el('retry').hidden = true; el('cancel').hidden = false; flowText(o.getting);
       if (oldId) await api('POST', o.base + '/cancel', { id: oldId });
       if (mine !== gen) return;
       const res = await api('POST', o.base + '/start', useCode ? { useCode: true } : {});
@@ -1203,21 +1189,7 @@
     document.querySelectorAll('.so-kiosk').forEach((el) => { el.hidden = false; });
     $('resume').textContent = 'If this page ever disappears, press Back to My Maestro.';
   }
-  // MaestroOS: when its browser allows a terminal on this screen it sets data-maestroos-terminal="1" on <html> (possibly after this
-  // script ran, so it is watched). The expert sections then show "Open a terminal"; the kiosk opens it on the event (no request here).
-  function maestroosTerminal() {
-    const root = document.documentElement;
-    const allowed = () => root.getAttribute('data-maestroos-terminal') === '1';
-    const paint = () => { const on = allowed(); document.querySelectorAll('.so-term').forEach((el) => { el.hidden = !on; }); };
-    document.querySelectorAll('.so-termbtn').forEach((b) => b.addEventListener('click', () => {
-      if (!allowed()) return;
-      document.dispatchEvent(new CustomEvent('maestroos-open-terminal'));
-      const line = b.parentNode.querySelector('.so-termline'); if (line) line.hidden = false;
-    }));
-    paint();
-    if (typeof MutationObserver === 'function') new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-maestroos-terminal'] });
-  }
-  maestroosTerminal();
+
   // Coming back to this page with a card open re-checks by itself, except while that card's own sign-in is still running (it finishes on its own).
   const cardOpen = (id) => $('s-ai').classList.contains('on') && $(id).classList.contains('open');
   const checkForOpenCard = () => cardOpen('o-claude') && $('c-flow').hidden ? claudeCheck : cardOpen('o-chatgpt') && $('g-flow').hidden ? chatgptCheck : null;
@@ -1229,7 +1201,21 @@
   window.addEventListener('blur', () => { if (checkForOpenCard()) leftForSignIn = true; });
   window.addEventListener('focus', cameBack);
   const KEY_URLS = { anthropic: ['https://console.anthropic.com/settings/keys', 'console.anthropic.com'], openai: ['https://platform.openai.com/api-keys', 'platform.openai.com'], google: ['https://aistudio.google.com/apikey', 'aistudio.google.com'], openrouter: ['https://openrouter.ai/keys', 'openrouter.ai/keys'] };
-  $('k-provider').addEventListener('change', () => { const [u, t] = KEY_URLS[$('k-provider').value]; $('k-where').href = u; $('k-where').textContent = t; });
+  // The "Get a key" link and the sign-up guide follow the provider chosen (lib/ui-provider-guide, templates/provider-guides.json); KEY_URLS is the fallback if the guide file is missing.
+  function showKeyGuide() {
+    const id = $('k-provider').value;
+    const g = window.hubProviderGuide;
+    const guideHtml = g ? window.hubProviderGuide.html(id) : '';
+    const slot = $('k-guide');   // the shared renderer fills the slot (no innerHTML on this page)
+    slot.textContent = '';
+    slot.setAttribute('data-pg-id', id);
+    if (g) g.fill(slot.parentNode);
+    const fromGuide = guideHtml ? (((window.__pgData || {}).providers || []).find(p => p.id === id) || null) : null;
+    const [u, t] = fromGuide && /^https:\/\//.test(fromGuide.url) ? [fromGuide.url, fromGuide.urlLabel] : (KEY_URLS[id] || KEY_URLS.anthropic);
+    $('k-where').href = u; $('k-where').textContent = t;
+  }
+  $('k-provider').addEventListener('change', showKeyGuide);
+  if (window.hubProviderGuide) window.hubProviderGuide.load().then(d => { window.__pgData = d; showKeyGuide(); });
   $('k-go').addEventListener('click', async () => {
     $('k-go').disabled = true; busy('key-msg', 'Checking the key…');
     const res = await api('POST', '/api/welcome/api-key', { provider: $('k-provider').value, apiKey: $('k-key').value });
@@ -1237,7 +1223,36 @@
     if (res.body && res.body.ok) { $('k-key').value = ''; say('key-msg', `✓ ${res.body.label} is connected: ${res.body.models.length} models available.`, 'ok'); aiReady(offerModels('key:' + (res.body.provider || ''), `${res.body.label} (API key)`, res.body.models, res.body.suggested)); }
     else say('key-msg', adviceText(res, 'The key did not work.'), 'err', res.body && res.body.detail);
   });
-  $('local-find').addEventListener('click', async () => {
+  // A model server on another computer (LM Studio, Ollama, oMLX): the same address field, Test call and save as Settings > Models >
+  // Local server addresses (lib/ui-local-servers: POST /api/settings/test-provider, POST /api/settings). A good test saves the address
+  // and looks for models again, so the list below shows what that server has.
+  const LS = window.hubLocalServers;
+  const lsDefaults = {};
+  function lsShow() {
+    const s = LS.SERVERS.find(x => x.id === $('ls-provider').value) || LS.SERVERS[0];
+    $('ls-label').textContent = s.label;
+    $('ls-url').placeholder = lsDefaults[s.id] || '';
+    $('ls-default').textContent = 'Default: ' + (lsDefaults[s.id] || '');
+  }
+  LS.SERVERS.forEach(s => { const o = document.createElement('option'); o.value = s.id; o.textContent = s.label; $('ls-provider').appendChild(o); });
+  $('ls-provider').addEventListener('change', lsShow);
+  lsShow();
+  LS.defaults().then(d => { Object.assign(lsDefaults, d); lsShow(); });
+  $('ls-test').addEventListener('click', async () => {
+    const btn = $('ls-test'), provider = $('ls-provider').value, url = $('ls-url').value.trim();
+    btn.disabled = true; btn.textContent = '...';
+    const payload = { provider }; if (url) payload.url = url;
+    const t = await LS.testProvider(payload);
+    btn.disabled = false; btn.textContent = t.text;
+    setTimeout(() => { btn.textContent = 'Test'; }, 4000);
+    if (!t.ok) return say('local-msg', t.text, 'err');
+    if (url) {
+      const saved = await LS.saveAddress(provider, url);
+      if (!saved.ok) return say('local-msg', saved.error, 'err');
+    }
+    await findLocalModels();
+  });
+  async function findLocalModels() {
     $('local-find').disabled = true; busy('local-msg', 'Looking for local models…');
     const res = await api('GET', '/api/welcome/local');
     $('local-find').disabled = false;
@@ -1260,8 +1275,14 @@
       else say('local-msg', errText(res2, 'Could not use that engine.'));
     });
     $('engines').appendChild(use);
-  });
+  }
+  $('local-find').addEventListener('click', findLocalModels);
   // <models-select>
+  // A Claude model's plain name: claude-sdk/claude-opus-5-5 is "Opus 5.5", claude-sdk/claude-sonnet-5 is "Sonnet 5"; anything else shows its id.
+  function modelName(id) {
+    const r = /^claude-sdk\/claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?$/.exec(String(id || ''));
+    return r ? r[1][0].toUpperCase() + r[1].slice(1) + ' ' + r[2] + (r[3] ? '.' + r[3] : '') : id;
+  }
   // Every connected provider's models, one group each; Claude (the recommended lead model) keeps the default once connected.
   let manualPick = '';         // the model the person chose in #m-model themselves
   const offered = new Map();   // 'claude' | 'chatgpt' | 'key:<provider>' | 'local' -> { label, models, selected }
@@ -1277,7 +1298,7 @@
       const group = document.createElement('optgroup'); group.label = g.label;
       for (const m of g.models) {
         if (seen.has(m)) continue; seen.add(m);
-        const o = document.createElement('option'); o.value = m; o.textContent = m; if (m === pick) o.selected = true; group.appendChild(o);
+        const o = document.createElement('option'); o.value = m; o.textContent = modelName(m); if (m === pick) o.selected = true; group.appendChild(o);
       }
       if (group.children.length) sel.appendChild(group);
     }
@@ -1285,7 +1306,7 @@
   }
   $('m-model').addEventListener('change', () => { const v = $('m-model').value; manualPick = v; chosenModel = v; });
   function addModelOnTop(model) {
-    const sel = $('m-model'); const o = document.createElement('option'); o.value = model; o.textContent = model; o.selected = true;
+    const sel = $('m-model'); const o = document.createElement('option'); o.value = model; o.textContent = modelName(model); o.selected = true;
     sel.insertBefore(o, sel.firstChild);
   }
   // </models-select>

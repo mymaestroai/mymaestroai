@@ -17,6 +17,7 @@ function el(id) {
   return {
     id, textContent: '', hidden: false,
     classList: { toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }, contains: (c) => classes.has(c), add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
+    querySelector: () => null,
     setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null),
   };
 }
@@ -42,6 +43,7 @@ function world(o = {}) {
     ownTurnFor(n) { return ctx.streams.has(n); },
     busyText(n) { const s = ctx.live[n] || {}; return s.pendingQuestion ? '❓ waiting for your answer · 2m' : `⏳ ${s.activity || 'working'} · 2m`; },
     turnOrigins: {}, openTurns: {}, turnSteps: {}, chatViewStepsNewest: require('../lib/ui-chat-view').chatViewStepsNewest, chatViewWaiting: require('../lib/ui-chat-view').chatViewWaiting, chatViewStep: require('../lib/ui-chat-view').chatViewStep, chatViewBusyText: require('../lib/ui-chat-view').chatViewBusyText, turnOriginFetch() {},
+    stopping: new Set(),
     elapsed: (since) => (since ? '2m' : ''),
     chatViewElapsed(since, t) { return `${Math.floor((t - since) / 60000)} min`; },
     toast(text, ms) { toasts.push({ text, ms }); },

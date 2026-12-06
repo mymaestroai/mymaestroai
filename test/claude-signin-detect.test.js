@@ -59,7 +59,7 @@ test('the client\'s expired-token and authentication-error wordings are sign-in 
 });
 
 test('sanitizeSignInDetail: no link, no address, no long token; whitespace collapsed; at most 300', () => {
-  const raw = 'Failed to authenticate: please visit https://claude.example/oauth/authorize?code=abc&state=xyz or ask sam.example@mail.example about  \n  token sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 now';
+  const raw = 'Failed to authenticate: please visit https://claude.com/cai/oauth/authorize?code=abc&state=xyz or ask sam.example@mail.example about  \n  token sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 now';
   const clean = auth.sanitizeSignInDetail(raw);
   assert.doesNotMatch(clean, /https?:|@|oauth|sk-ant|AbCdEf/);
   assert.match(clean, /^Failed to authenticate: please visit or ask about token now$/);
@@ -77,7 +77,8 @@ test('isSignInFailure: the SDK mark counts, so does the text, ordinary text does
 
 test('the help words: plain, no token or /exit instructions', () => {
   assert.match(auth.SIGN_IN_HELP, /Claude is signed out on the computer that runs your Maestro/);
-  assert.match(auth.SIGN_IN_HELP, /mymaestro connect claude/);
+  assert.doesNotMatch(auth.SIGN_IN_HELP, /mymaestro connect claude|terminal/);
+  assert.match(auth.SIGN_IN_HELP, /Sign in again/);
   assert.doesNotMatch(auth.SIGN_IN_HELP, /CLAUDE_CODE_OAUTH_TOKEN|setup-token|\/exit|type `claude`/);
 });
 
@@ -281,7 +282,7 @@ test('turn: a sign-in crash sends the claude_signin event and the help only (no 
 });
 
 test('turn: the detail in the event and the saved row carries no link, address or long token', async () => {
-  const text = 'Failed to authenticate: sign in at https://claude.example/oauth/authorize?code=true&state=abcdefghijklmnopqrstuvwxyz as sam.example@mail.example';
+  const text = 'Failed to authenticate: sign in at https://claude.com/cai/oauth/authorize?code=true&state=abcdefghijklmnopqrstuvwxyz as sam.example@mail.example';
   const msg = { type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text }] } };
   const s = sdkRun({ messages: [msg] });
   await s.exec();

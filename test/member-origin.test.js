@@ -176,10 +176,10 @@ test('sdk-chat: a member\'s turn (typed by a member, or with origin.member, or s
 test('sdk-chat: consults and workers, queued consults, their delivery turn, scheduled tasks, jobs and queued tasks all carry it', () => {
   assert.match(SDK, /const consultMember = opts\.member !== undefined \? opts\.member === true : isMemberTurn\(coordinatorName\);/);
   assert.match(SDK, /origin: \{ kind: opts\.temporal \? 'task' : 'consultation', from: coordinatorName \|\| null, \.\.\.\(consultMember \? \{ member: true \} : \{\}\) \}/);
-  assert.match(SDK, /enqueue\(\{ from: coordinatorName, to: agentName, prompt, depth, turnId: callerTurn \? callerTurn\.turnId : null, member: consultMember \}\)/);
-  assert.match(SDK, /holdConsultForCall\(agentName, prompt, coordinatorName, \{ depth, turnId: callerTurn \? callerTurn\.turnId : null, member: consultMember \}\)/);
-  assert.match(SDK, /q\.enqueue\(\{ from: coordinatorName, to: agentName, prompt, depth, turnId, member: member === true \}\)/);
-  assert.match(SDK, /queuedRun: true, queuedTurnId: job\.turnId \|\| null, member: job\.member === true \}/);
+  assert.match(SDK, /enqueue\(\{ from: coordinatorName, to: agentName, prompt, depth, turnId: callerTurn \? callerTurn\.turnId : null, member: consultMember(?:, linkedPerson: [^}]*)? \}\)/);
+  assert.match(SDK, /holdConsultForCall\(agentName, prompt, coordinatorName, \{ depth, turnId: callerTurn \? callerTurn\.turnId : null, member: consultMember, linkedSnap \}\)/);
+  assert.match(SDK, /q\.enqueue\(\{ from: coordinatorName, to: agentName, prompt, depth, turnId, member: member === true(?:, linkedPerson: .*)? \}\)/);
+  assert.match(SDK, /queuedRun: true, queuedTurnId: job\.turnId \|\| null, member: job\.member === true(?:, linkedPerson: job\.linkedPerson \|\| null)? \}/);
   assert.match(SDK, /wakeAgent\(owner, DELIVERY_NOTE, null, \{ kind: 'consult_reply', from: 'hub', \.\.\.\(q\.mailboxHasMember\(owner\) \? \{ member: true \} : \{\}\) \}\)/);
   // hand-offs added handOff and handOffReport after member (test/hand-off-wiring.test.js)
   assert.match(SDK, /\.\.\.\(meta\?\.label \? \{ label: meta\.label \} : \{\}\), \.\.\.\(meta\?\.member === true \? \{ member: true \} : \{\}\), \.\.\.\(handOff \? \{ handOff \} : \{\}\)/);
@@ -198,7 +198,7 @@ test('sdk-chat: the effort and speed caps come from the same memberOrigin (Codex
 
 test('review r1 (GPT-6): the early hold for a voice call in consultViaHub carries the member origin', () => {
   const body = grab('async function consultViaHub(');
-  assert.match(body, /holdConsultForCall\(agentName, prompt, coordinatorName, \{ depth: opts\.consultationDepth !== undefined \? opts\.consultationDepth : 1, turnId: parentTurn \? parentTurn\.turnId : null, member: opts\.member !== undefined \? opts\.member === true : isMemberTurn\(coordinatorName\) \}\)/);
+  assert.match(body, /holdConsultForCall\(agentName, prompt, coordinatorName, \{ depth: opts\.consultationDepth !== undefined \? opts\.consultationDepth : 1, turnId: parentTurn \? parentTurn\.turnId : null, member: opts\.member !== undefined \? opts\.member === true : isMemberTurn\(coordinatorName\), linkedSnap: entrySnap \}\)/);
   // every call of holdConsultForCall passes member
   const calls = SDK.match(/await holdConsultForCall\([^\n]*/g) || [];
   assert.equal(calls.length, 2);

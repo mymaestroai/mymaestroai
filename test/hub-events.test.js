@@ -152,7 +152,7 @@ test('wiring: chat handler taps hub-initiated turns and every hub caller tags it
   const chat = read('lib/sdk-chat.js');
   assert.match(chat, /const hubEvents = require\('\.\/hub-events'\)/);
   assert.match(chat, /consulted_by, origin, turn_link(, owner_turn)?(, voice)? \} = body;/);
-  assert.match(chat, /hubEvents\.events\.tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt, images: uploadedPaths, by: liveBy \}\)/);   // changed: the hub's own by mark rides on the live turn (test/simple-program-turn.test.js)
+  assert.match(chat, /hubEvents\.events\.tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt, images: uploadedPaths, by: liveBy(, starter)? \}\)/);   // changed: the hub's own by mark rides on the live turn (test/simple-program-turn.test.js); changed on purpose (MyMaestroNet package A: starter on every turn)
   assert.match(chat, /tap\.finish\(!turnError && !stopped, turnError \? turnError\.message : stopped \? 'stopped' : null\)/);
   // member origin (test/member-origin.test.js): what a member's turn starts carries member
   assert.match(chat, /origin: \{ kind: opts\.temporal \? 'task' : 'consultation', from: coordinatorName \|\| null, \.\.\.\(consultMember \? \{ member: true \} : \{\}\) \}/);

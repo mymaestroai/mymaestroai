@@ -84,7 +84,7 @@ test('restart pending: code newer than the process start is named', async () => 
 
 test('wiring: the three prompt sites append the brief after the pictures note; the server passes port and exposure; the map documents the setting', () => {
   const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
-  assert.strictEqual((sdk.match(/\(await hubBriefTextFor\(agentName\)\)/g) || []).length, 3, 'gateway, Claude client and Codex paths');
+  assert.strictEqual((sdk.match(/await hubBriefTextFor\(agentName\)\)/g) || []).length, 3, 'gateway (not on a slim local turn), Claude client and Codex paths');
   assert.ok(sdk.includes("require('./hub-map').getHubMap().briefFor(agentName)"));
   const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   assert.ok(server.includes("require('./lib/hub-map').getHubMap().init({ port: PORT, host: HOST, exposed: () => !!BIND.exposed, setupNeeded: () => isSetupNeeded() })"));

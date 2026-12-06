@@ -135,6 +135,17 @@ describe('temporal workers: running', () => {
     assert.strictEqual(tw.listVirtual().filter(v => v.parent === 'm').length, 0, 'failed worker is released too');
   });
 
+  it('a job the limiter gives up on reports its real wall time, not 0', async () => {
+    // The stub limiter runs the attempt (which itself took ~120 ms and failed) and then
+    // throws a non-transient error, so runWorkers' outer catch builds the fallback result.
+    const gaveUp = { run: async (p, attempt) => { await attempt(); const e = new Error('limiter gave up'); e.pacing = { kind: 'down', transient: false, final: true, attempts: 1 }; throw e; } };
+    const res = await tw.runWorkers([job(1, 'openai')], { parent: 'm', limiter: gaveUp,
+      runOne: async () => { await sleep(120); throw new Error('provider exploded'); } });
+    assert.strictEqual(res[0].ok, false);
+    assert.match(res[0].text, /\[FAILED\]/);
+    assert.ok(res[0].secs >= 0.1, `failed job that ran ~120 ms must report its wall time, got ${res[0].secs}`);
+  });
+
   it('caps concurrency per provider: a local server runs one at a time, hosted ones overlap', async () => {
     let localNow = 0, localPeak = 0, hostedNow = 0, hostedPeak = 0;
     const jobs = [job(1, 'lmstudio'), job(2, 'lmstudio'), job(3, 'lmstudio'), job(4, 'openai'), job(5, 'openai'), job(6, 'openai')];

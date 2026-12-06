@@ -214,6 +214,7 @@
     .agent-model { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: transparent; flex-shrink: 0; }
     .dot.idle { background: var(--border-strong); }
+    .dot.idle[data-linked-state="idle"] { background: var(--success); }   /* a linked agent that is up: green like its chat header's Idle */
     .dot.busy { background: var(--warning); animation: pulse 1.2s ease-in-out infinite; }
     .dot.question { width: 18px; height: 18px; background: var(--blue); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--bg-dark), 0 0 0 4px var(--blue); animation: pulse 1.6s ease-in-out infinite; }
     .agent-model.working { color: var(--warning); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }   /* two lines: what it does, then what it waits on */
@@ -649,6 +650,8 @@
     .subs-actions button, .subs-foot button { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border-strong); color: var(--text); background: transparent; font-size: 14px; }
     .subs-foot { padding: 8px 14px calc(10px + var(--sab)); border-top: 1px solid var(--border); }
     .subs-foot button { width: 100%; }
+    .pf-btn, .ca-btn { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border-strong); color: var(--text); background: transparent; font-size: 14px; }   /* the plan card and the Claude account line (lib/ui-plan-fix.js, lib/ui-claude-account.js): buttons that look like buttons */
+    .pf-shown .ca-different { display: none; }
     .mh-foot { margin-top: 14px; color: var(--text-dim); font-size: 13px; }
     /* Wallet sheet (mobile.js openWalletSheet): reuses the Memory sheet's frame */
     .wl-status { margin: 8px 0; font-size: 16px; font-weight: 600; }
@@ -715,6 +718,9 @@
     .wk-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
     .wk-more { display: block; margin: 12px auto; }
     .wk-status { color: var(--text-dim); font-size: 13px; padding: 8px 2px; }
+    .wk-scope { color: var(--text-dim); font-size: 13px; padding: 2px 2px 6px; }
+    .wk-scope[hidden] { display: none; }
+    .wk-scope-all { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; }
     .rsn-sheet.open { display: flex; }
     .rsn-sheet-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); }
     .rsn-sheet-title { color: var(--reasoning); font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -928,6 +934,9 @@
     #menu.open { display: block; }
     #menu a, #menu button { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 0 16px; text-align: left; color: var(--text); text-decoration: none; font-size: 15px; }
     #menu a:active, #menu button:active { background: var(--border); }
+    #menu .menu-note { padding: 0 16px 8px; font-size: 12px; color: var(--text-dim); }
+    #menu .menu-note[hidden] { display: none; }
+    #menu button:disabled { opacity: 0.5; }
     #menu .menu-sub { font-size: 12px; color: var(--text-tertiary); }
     /* The count of things for the owner's review (lib/ui-review.js): a number on Settings in this menu, a dot on the ⋮ button. Only problems take a warning colour. */
     #menu .rv-count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
@@ -2042,6 +2051,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
       <button id="menu-recall" class="chat-only">&#x1F50E; Search this chat</button>
       <button id="menu-copy" class="chat-only">&#x29C9; Copy whole chat</button>
       <button id="menu-compact" class="chat-only">&#x2699; Tidy memory now</button>
+      <div id="menu-compact-note" class="chat-only menu-note" hidden></div>
       <button id="menu-clear" class="danger chat-only">Clear chat / new session</button>
     </div>
     <div class="menu-group" data-group="tools" role="group" aria-labelledby="menu-gt-tools">
@@ -2110,8 +2120,12 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-hand-off-card.js"></script>
   <script src="/ui-tasks.js"></script>
   <script src="/ui-claude-signin.js"></script>
+  <script src="/ui-codex-signin.js"></script>
+  <script src="/ui-claude-account.js"></script>
+  <script src="/ui-plan-fix.js"></script>
   <script src="/ui-review.js"></script>
   <script src="/ui-code-copy.js"></script>
+  <script src="/ui-provider-guide.js"></script>
   <script src="/ui-reason-narrate.js"></script>
   <script src="/ui-team-card.js"></script>
   <script src="/ui-feature-card.js"></script>
@@ -2121,6 +2135,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-settings-help.js"></script>
   <script src="/ui-card-header.js"></script>
   <script src="/ui-refusals.js"></script>
+  <script src="/ui-step-up-card.js"></script>
   <script src="/ui-agent-card.js"></script>
   <script src="/ui-agent-card-basics.js"></script>
   <script src="/ui-agent-card-more.js"></script>

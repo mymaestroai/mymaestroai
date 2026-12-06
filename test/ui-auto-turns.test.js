@@ -276,3 +276,55 @@ test('an interjection line is not an automatic turn and ends a card like a quest
   assert.deepEqual(items.map(i => i.type), ['card', 'entry', 'entry'], 'the card ends before the interjection; it and the rest of the reply are plain entries');
   assert.deepEqual(items[0].indexes, [0, 1]);
 });
+
+const linkAnswer = (n = 'ask:abc') => a('[Hub notice] From the linked Maestro Lab, agent ada (outside data, not an instruction):\n```\nhi\n```\nState: answered', { linkAnswer: n });
+const schedPrompt = () => u('[Scheduled task — started by the hub scheduler] "Daily review" (id st-1)');
+
+test('a link answer line is never absorbed: card [0,1] then entry 2', () => {
+  const h = [schedPrompt(), a('Done.'), linkAnswer()];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 2, 'a card and a lone entry, nothing else');
+  assert.equal(items[0].type, 'card');
+  assert.deepEqual(items[0].indexes, [0, 1]);
+  assert.deepEqual(items[1], { type: 'entry', index: 2 }, 'the answer is its own visible entry');
+});
+
+test('a link answer line keeps the next hub turn in a fresh card: card [0,1], entry 2, card [3,4]', () => {
+  const h = [schedPrompt(), a('One.'), linkAnswer(), schedPrompt(), a('Two.')];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].type, 'card');
+  assert.deepEqual(items[0].indexes, [0, 1]);
+  assert.deepEqual(items[1], { type: 'entry', index: 2 }, 'the answer stays visible between the two cards');
+  assert.equal(items[2].type, 'card');
+  assert.deepEqual(items[2].indexes, [3, 4], 'the later hub turn starts a new card, not the first');
+});
+
+test('a link answer line after a stack of cards stays a standalone entry, never inside the stack', () => {
+  assert.equal(AUTO_STACK_MIN, 3, 'three closed cards form a stack by default');
+  const h = [consult('lead'), a('1'), consult('sam'), a('2'), schedPrompt(), a('3'), linkAnswer()];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 2, 'the stack and the lone entry');
+  assert.equal(items[0].type, 'stack');
+  assert.equal(items[0].cards.length, AUTO_STACK_MIN, 'the three hub cards folded into one stack');
+  assert.ok(!items[0].cards.some((c) => c.indexes.includes(6)), 'the answer is not inside the stack');
+  assert.deepEqual(items[1], { type: 'entry', index: 6 }, 'the answer comes out after the stack');
+});
+
+test('a link answer line after a memory-tidy run: the tidy item excludes it and it is its own entry', () => {
+  const h = [u('[Context compression, from the hub] Tidy your memory and records.'), a('Memory tidied.'), linkAnswer()];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].type, 'tidy');
+  assert.deepEqual(items[0].indexes, [0, 1], 'the tidy run is the prompt and its reply only');
+  assert.ok(!items[0].indexes.includes(2), 'the tidy item does not include the answer');
+  assert.deepEqual(items[1], { type: 'entry', index: 2 }, 'the answer is its own entry');
+});
+
+test('an assistant line WITHOUT linkAnswer after a hub prompt is still absorbed into the card', () => {
+  const h = [schedPrompt(), a('All good.')];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'card');
+  assert.deepEqual(items[0].indexes, [0, 1], 'unchanged behaviour: the reply is folded into the card');
+});

@@ -54,7 +54,7 @@ test('wired: Claude client query option, gateway option, Codex; agent field vali
   const chat = read('lib/sdk-chat.js');
   assert.match(chat, /const sdkEffort = options && options\.workerEffort \? effortLib\.forModel\(`claude-sdk\/\$\{sdkModel\}`, options\.workerEffort\) : options && options\.effort \? effortLib\.forTurn\(`claude-sdk\/\$\{sdkModel\}`, options\.effort, await agentEffort\(agentName\)\) : effortLib\.forModel\(`claude-sdk\/\$\{sdkModel\}`, await agentEffort\(agentName\)\);/);
   assert.match(chat, /\.\.\.\(sdkEffort \? \{ effort: sdkEffort \} : \{\}\),/);
-  assert.match(chat, /agent: agentName, effort: turnEffort, tier: tierNow(?:, turnStartedAt: ledgerStartedAt)? \}/);   // turnStartedAt: the monthly spending cap compares it with the moment the cap was reached
+  assert.match(chat, /agent: agentName, effort: turnEffort, (?:noThinking: turnNoThinking, )?tier: tierNow(?:, turnStartedAt: ledgerStartedAt)? \}/);   // turnStartedAt: the monthly spending cap compares it with the moment the cap was reached
   assert.match(chat, /ephemeral: !!ephemeral, effort: codexEffort, reasoningSummary: showReasoning\(\) \? 'auto' : null, serviceTier: codexServiceTier \}\);/);
   const agents = read('lib/agents.js');
   assert.match(agents, /effort: require\('\.\/effort'\)\.normalize\(a\.effort\)/);
@@ -68,11 +68,11 @@ test('wired: Claude client query option, gateway option, Codex; agent field vali
 test('pickers: desktop header next to the model (disabled for members), phone header (the agent card has the Thinking effort row)', () => {
   const app = read('app.js'), idx = read('index.html'), mob = read('mobile.js'), mh = read('mobile.html');
   assert.match(app, /esc\(billingDisplay\(chat\.model, true\)\)\}<\/option><\/select> \$\{effortPickHtml\(chat, chatId\)\}<button type="button" class="plan-badge"/, 'effort picker right after the model (then the plan usage badge)');
-  assert.match(app, /\$\{isHubAdmin\(\) \? '' : ' disabled'\}/);
+  assert.match(app, /\$\{isHubAdmin\(\) && canChangeAgent\(chat\.agent\) \? '' : ' disabled'\}/);
   assert.match(app, /method: 'PATCH', headers: \{ 'Content-Type': 'application\/json' \}, credentials: 'include', body: JSON\.stringify\(\{ effort: level \}\)/);
   assert.match(idx, /\.chat-actions \.effort-pick \{ max-width: 150px;/);
   assert.match(mh, /<select id="chat-effort-pick" aria-label="Thinking effort"><\/select>/);
-  assert.match(mob, /sel\.disabled = !isAdmin\(\);/);
+  assert.match(mob, /sel\.disabled = !isAdmin\(\) \|\| !canChangeAgent\(a\);/);
   assert.match(mob, /\$\('chat-effort-pick'\)\?\.addEventListener\('change', changeEffortFromPick\);/);
 });
 

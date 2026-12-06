@@ -42,7 +42,8 @@ const req = (user, body, extra = {}) => { if (user) liveSessions.set(`s-${user.i
 // the stream route also tells the handler whether the caller is a person (a browser session) or a program (owner queue)
 // and both routes say whether it came from a browser (no API token, not the hub service): the accountless owner's own turn for report_to_owner
 // both routes also say whether a program's API token sent it (token: a message it sends during an update restart is held for it)
-const withPerson = (label, ctx, person) => (label === '/api/chat/stream' ? { ...ctx, person, token: false, browser: person } : { ...ctx, token: false, browser: person });
+// changed on purpose (MyMaestroNet package A): both routes also pass the API token's id (tokenId; null for anyone else) so the turn records who started it
+const withPerson = (label, ctx, person) => (label === '/api/chat/stream' ? { ...ctx, person, token: false, tokenId: null, browser: person } : { ...ctx, token: false, tokenId: null, browser: person });
 for (const [label, route, url, ret] of [['/api/chat/stream', streamRoute, '/api/chat/stream', 'streamed'], ['/api/chat', chatRoute, '/api/chat', 'chatted']]) {
   describe(`POST ${label} identity`, () => {
     it('passes each signed-in account its own id, not a service caller, with accounts present', async () => {

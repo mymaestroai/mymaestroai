@@ -843,6 +843,7 @@
     .agent-btn .agent-status.error { background: var(--error); }
     /* Live status from /api/events: grey idle, pulsing amber busy, blue "?" when the agent waits for the user */
     .agent-btn .agent-status.live-idle { background: var(--border-strong); }
+    .agent-btn .agent-status.live-idle.live-linked-idle { background: var(--success); }   /* a linked agent that is up: green like its chat header's Idle */
     .agent-btn .agent-status.live-busy { background: var(--warning); animation: pulse 1s infinite; }
     .agent-btn .agent-status.live-question {
       width: 13px; height: 13px; top: 4px; left: 4px; background: var(--blue);
@@ -1099,6 +1100,8 @@
     .wh-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
     .wh-more { align-self: center; margin: 10px 0; }
     .wh-status { color: var(--text-dim); font-size: 0.82rem; }
+    .wh-scope { color: var(--text-secondary); font-size: 0.82rem; margin: 2px 0 6px; }
+    .wh-scope-all { background: none; border: none; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; font: inherit; }
     .worker-tabs-bar .worker-bar-label {
       font-size: 0.7rem; color: var(--text-dim); margin-right: 6px;
       text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap;
@@ -2313,6 +2316,7 @@
       width: 8px; height: 8px; border-radius: 50%;
     }
     .status-bar .status-dot.idle { background: var(--success); }
+    .status-bar .status-dot.idle.offline { background: var(--border-strong); }   /* a linked agent whose install is away */
     .status-bar .status-dot.thinking { background: var(--warning); animation: pulse 1s infinite; }
     .status-bar .status-dot.paused { background: var(--chat-tab-status-paused-bg); animation: pulse 2s infinite; }
     .status-bar .status-dot.error { background: var(--accent); }
@@ -2360,7 +2364,8 @@
       padding: 5px 6px; font-size: 0.85rem; max-width: 320px; cursor: pointer;
       min-width: 7rem; flex: 0 1 auto; text-overflow: ellipsis;
     }
-    .chat-actions .model-pick:hover { border-color: var(--accent); }
+    .chat-actions .model-pick:not(:disabled):hover { border-color: var(--accent); }
+    .chat-actions .model-pick:disabled { color: var(--text-dim); border-color: var(--border); cursor: default; opacity: .75; }
     .chat-actions .effort-pick { max-width: 150px; margin-left: 4px; min-width: 0; }
     .chat-actions .effort-pick:disabled { cursor: default; opacity: .75; }
     .chat-actions .effort-pick[hidden] { display: none; }
@@ -2947,6 +2952,21 @@
       border-radius: 4px; color: var(--text); cursor: pointer;
     }
     .st-test-btn:hover { border-color: var(--accent); }
+    /* Restart and Update, first under the gear (app.js openSettings: #st-top-actions): two buttons side by side, wrapping on a narrow screen */
+    .st-top-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 14px; }
+    .st-top-actions .st-top-btn { flex: 1 1 160px; min-height: 36px; padding: 0 14px; font-size: 0.85rem; }
+    .st-top-actions .st-top-btn.st-top-ready { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .st-modal:has(#st-groups[data-page="group"]) > .st-top-actions { display: none; }   /* a group page on the phone is only its header, as for the sentence above (app.js sets data-page on the phone only) */
+    /* Desktop: the dialog itself is the scroll container, and opening a group (the gear's For your review, a door link) scrolls it down to the section, which carried the title, the sentence and this row out of sight. The row sticks to the top of the dialog, above both panes, whichever group is open; the list of groups and scrolled-to sections clear it. */
+    html:not(.mm-settings-only) .st-modal:has(.st-panes) { scroll-padding-top: 60px; }
+    html:not(.mm-settings-only) .st-modal > .st-top-actions { position: sticky; top: 0; z-index: 5; margin: -6px 0 8px; padding: 8px 0; background: var(--bg-card); }
+    html:not(.mm-settings-only) .st-modal:has(.st-panes) .st-glist { top: 60px; }
+    /* the plan-used-up card and the Claude account line (lib/ui-plan-fix.js, lib/ui-claude-account.js): the product's buttons, 36 px */
+    button.pf-btn, button.ca-btn { min-height: 36px; padding: 0 14px; font-size: 13px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; color: var(--text); cursor: pointer; }
+    button.pf-btn:hover, button.ca-btn:hover { border-color: var(--accent); }
+    button.pf-btn:disabled, button.ca-btn:disabled { opacity: .6; cursor: default; }
+    #st-subs-section.pf-shown .ca-different { display: none; }
+    .st-key-steps a { color: var(--accent); text-decoration: underline; }
     .st-test-btn.ok { border-color: var(--success); color: var(--success); }
     .st-test-btn.fail { border-color: var(--error); color: var(--error); }
     .st-hint {
@@ -3439,6 +3459,8 @@
     /* Context compression line under a chat's toolbar (see compactionRefresh in app.js) */
     .compaction-line { padding: 3px 20px; font-size: 0.72rem; color: var(--text-dim); border-bottom: 1px solid var(--border); background: var(--compaction-line-bg); }
     .compaction-line.hot { color: var(--warning); }
+    .owner-only-line { padding: 3px 20px; font-size: 0.72rem; color: var(--text-dim); border-bottom: 1px solid var(--border); }
+    .owner-only-line[hidden] { display: none; }
     /* Recall panel (docked transcript search, see openRecallPanel in app.js) */
     #recall-panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
     #recall-panel .recall-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
@@ -3667,6 +3689,7 @@
     html.mm-simple .agent-btn .lead-badge, html.mm-simple .agent-btn .agent-busy-line, html.mm-simple .agent-btn .agent-job-line, html.mm-simple .agent-btn .agent-bg-line,
     html.mm-simple .chat-container .status-bar, html.mm-simple .chat-container .thinking-panel,
     html.mm-simple .chat-container .compaction-line,
+    html.mm-simple .chat-container .owner-only-line,
     html.mm-simple .chat-actions > :not([id^="cancel-"]):not(.agent-name),
     html.mm-simple .chat-actions .agent-name > :not(.agent-name-text),
     html.mm-simple .message .tool-stream, html.mm-simple .message .reason-stream, html.mm-simple #rsn-full,
@@ -4061,7 +4084,7 @@
   <div class="sidebar" id="sidebar">
     <div class="sidebar-header">
       <div class="sidebar-header-text">
-        <h1>🟦 My Maestro AI</h1>
+        <h1><img src="icons/hub-192.png" alt="" aria-hidden="true" width="15" height="15" style="vertical-align: -2px">My Maestro AI</h1>
         <button type="button" id="hub-version" class="hub-version" hidden onclick="openAboutDialog()"></button>
         <p>Multi-agent chat · Multi-provider LLM</p>
         <span id="agents-working" onclick="toggleBusyFilter()" title="Agents busy right now (this counts agents, not the projects in Tasks). Click to show only the agents that are working"></span><button type="button" id="agents-tasks" aria-label="Open Tasks: what your agents are working on" onclick="openTasksPanel()">Tasks &rarr;</button><span id="spend-today" onclick="openSettingsAt('st-spend-section')" title="Pay-per-use spend today (API keys and paid cloud voices); click for caps"></span><span id="credit-meter" onclick="openSettingsAt('st-spend-section')"></span><span id="update-chip" onclick="showUpdateCard()" title="An update is ready"></span><span id="plan-warn" onclick="openPlanSettings()"></span>
@@ -4176,7 +4199,12 @@
   <script src="/ui-hand-off-card.js"></script>
   <script src="/ui-tasks.js"></script>
   <script src="/ui-claude-signin.js"></script>
+  <script src="/ui-codex-signin.js"></script>
+  <script src="/ui-claude-account.js"></script>
+  <script src="/ui-plan-fix.js"></script>
   <script src="/ui-code-copy.js"></script>
+  <script src="/ui-provider-guide.js"></script>
+  <script src="/ui-local-servers.js"></script>
   <script src="/ui-reason-narrate.js"></script>
   <script src="/ui-team-card.js"></script>
   <script src="/ui-feature-card.js"></script>
@@ -4186,6 +4214,8 @@
   <script src="/ui-settings-help.js"></script>
   <script src="/ui-card-header.js"></script>
   <script src="/ui-refusals.js"></script>
+  <script src="/ui-step-up-card.js"></script>
+  <script src="/ui-net-links.js"></script>
   <script src="/ui-settings-groups.js"></script>
   <script src="/ui-review.js"></script>
   <script src="/ui-settings-expert.js"></script>

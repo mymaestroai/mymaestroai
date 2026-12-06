@@ -107,7 +107,7 @@ test('(d) the agent list row text: agents say what they do now, workers and ques
 // The header: cut paintChatStatus / chatStatusFull and run them on a fake element.
 function headerHarness({ live, turnOrigins = {}, openTurns = {}, now = Date.now() }) {
   const el = { textContent: '', hidden: true, label: '', classList: { toggle() {} }, setAttribute(k, v) { if (k === 'aria-label') this.label = v; } };
-  const stub = { classList: { toggle() {} }, set textContent(v) {}, hidden: false };
+  const stub = { classList: { toggle() {} }, set textContent(v) {}, hidden: false, querySelector: () => null, setAttribute() {} };
   const base = harness({ live, turnOrigins, openTurns, elapsed: undefined });
   const elapsedSrc = cut('function elapsed(iso)', 'function setLive(name, patch)');
   const src = cut('function currentTurnOrigin(agent)', 'let busyCardEl = null');
@@ -116,11 +116,11 @@ function headerHarness({ live, turnOrigins = {}, openTurns = {}, now = Date.now(
   const fullSrc = cut('function chatStatusFull(name)', 'function showChatStatus');
   const paintSrc = cut('function paintChatStatus()', '// ── "Notify me when done"');
   const S = { current: 'casework' };
-  const mod = new Function('S', 'live', 'turnOrigins', 'openTurns', 'chatViewBusyText', 'chatViewIsHubOrigin', 'chatViewElapsed', 'chatViewWaiting', 'chatViewStep', 'displayName', 'api', 'AbortSignal', 'paintBusyCard', 'viewNow', 'ownTurnFor', 'streams', 'screen', 'renderAgents', '$', 'agentByName', 'modelText', 'isBusy', 'paintNotifyBtn', 'setSendMode', ...STEP_NAMES,
+  const mod = new Function('S', 'live', 'turnOrigins', 'openTurns', 'chatViewBusyText', 'chatViewIsHubOrigin', 'chatViewElapsed', 'chatViewWaiting', 'chatViewStep', 'displayName', 'api', 'AbortSignal', 'paintBusyCard', 'viewNow', 'ownTurnFor', 'streams', 'screen', 'renderAgents', '$', 'agentByName', 'modelText', 'isBusy', 'paintNotifyBtn', 'setSendMode', 'stopping', ...STEP_NAMES,
     `${V.chatViewActivityWord}; const current = S.current; ${elapsedSrc}; ${noteSrc}; ${src}; ${busySrc}; ${fullSrc}; ${paintSrc}; return { paintChatStatus, chatStatusFull, noteTurnStep, turnOriginFetch, chatBusyDetail };`)(
     S, live, turnOrigins, openTurns, V.chatViewBusyText, V.chatViewIsHubOrigin, V.chatViewElapsed, V.chatViewWaiting, V.chatViewStep, displayName, async () => ({ ok: false }), { timeout: () => ({}) },
     () => {}, () => 'main', () => false, new Set(), 'chat', () => {},
-    (id) => (id === 'chat-busy' ? el : id === 'chat-model' ? { textContent: '' } : stub), () => ({}), () => 'model', (n) => !!(live[n] && live[n].busy), () => {}, () => {}, ...stepArgs(base.turnSteps));
+    (id) => (id === 'chat-busy' ? el : id === 'chat-model' ? { textContent: '' } : stub), () => ({}), () => 'model', (n) => !!(live[n] && live[n].busy), () => {}, () => {}, new Set(), ...stepArgs(base.turnSteps));
   return { mod, el, base };
 }
 const minsAgo = (m) => new Date(Date.now() - m * 60000).toISOString();

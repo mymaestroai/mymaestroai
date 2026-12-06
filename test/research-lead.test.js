@@ -528,6 +528,13 @@ test('a source the lead read itself counts as read; a source opened and never re
   assert.ok(e.prompts[2].indexOf('Helper 1 found a table.') < e.prompts[2].indexOf('RESULTS OF YOUR LAST ACTIONS'));
 });
 
+test('chooseLeadModels never offers a model on another computer as lead, reader or reviewer; an agent on one keeps every role on it', () => {
+  const L1 = 'linked/lk-6fb9da798e24c0ae/local/qwen3.8-27b';
+  const m = L.chooseLeadModels({ own: 'claude-sdk/claude-sonnet-5-5', allowed: [L1, 'claude-sdk/claude-sonnet-5-5', 'claude-sdk/claude-opus-5-5'], overrides: { leadModel: L1, leadReaderModel: L1 } });
+  for (const x of [m.lead, m.reader, m.readerTop, ...m.reviewers.map((r) => r.model)]) assert.ok(!x.startsWith('linked/'), x);
+  const k = L.chooseLeadModels({ own: L1, allowed: ['claude-sdk/claude-opus-5-5', 'openai/gpt-5.6-sol'] });
+  for (const x of [k.lead, k.reader, k.readerTop, ...k.reviewers.map((r) => r.model)]) assert.strictEqual(x, L1);
+});
 test('chooseLeadModels: the strongest of the own service leads, readers one tier below (never fast), reviewers from another vendor and the own service; kept and local stay on the own model', () => {
   const allowed = ['claude-sdk/claude-opus-5-5', 'claude-sdk/claude-haiku-5-5', 'claude-sdk/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'openai/gpt-5.6-sol', 'openai/gpt-5.4-mini', 'codex-cli/gpt-6.2-sol', 'codex-cli/gpt-6.2-astra', 'local/hearthfire-24b'];
   let m = L.chooseLeadModels({ own: 'claude-sdk/claude-sonnet-5-5', allowed });

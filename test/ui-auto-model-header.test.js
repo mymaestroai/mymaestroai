@@ -58,7 +58,7 @@ function desktop(hub, { admin = true, chat: c = {} } = {}) {
   const sel = select(); sel.value = chat.autoModel ? '__auto__' : chat.model;
   const alerts = [], toasts = [];
   const ctx = {
-    chats: { c1: chat }, fetch: hub.fetch, testBeforeSwitch: hub.test, isHubAdmin: () => admin,
+    chats: { c1: chat }, fetch: hub.fetch, testBeforeSwitch: hub.test, isHubAdmin: () => admin, canChangeAgent: () => true, ownerOnlyPaint: () => {}, OWNER_ONLY_TEXT: "Only this agent's owner or an admin can change it.", hubWhyRefused: (b, st) => (b && (b.error || b.detail || b.message)) || `HTTP ${st}`,
     alert: (t) => alerts.push(t), hubToast: (t) => toasts.push(t), billingDisplay: (m) => m, refreshEffortPick: () => {}, openOrPicker: () => {},
     holdModelChange: () => () => {},   // the OpenRouter window's send hold (test/model-switch-send-wait.test.js covers it)
     expectAutoAfter: () => null,   // the Auto state a send waits for (test/model-switch-send-wait.test.js covers it)
@@ -155,7 +155,7 @@ test('desktop (e): the Auto group is offered to admins, and to a member only as 
     const sel = select(); let html = '';
     Object.defineProperty(sel, 'innerHTML', { set: (h) => { html = h; } });
     const ctx = {
-      chats: { c1: { id: 'c1', agent: 'compass', model: 'claude-sdk/a', autoModel } }, isHubAdmin: () => admin,
+      chats: { c1: { id: 'c1', agent: 'compass', model: 'claude-sdk/a', autoModel } }, isHubAdmin: () => admin, canChangeAgent: () => true, ownerOnlyPaint: () => {},
       document: { getElementById: () => sel }, modelList: async () => ({ models: ['claude-sdk/a'], billing: {}, health: {} }),
       groupModels: (ms) => [['Anthropic', ms]], esc: (s) => String(s), billingDisplay: (m) => m, healthNote: () => '', refreshEffortPick: () => {}, console,
     };
@@ -223,7 +223,7 @@ function phone(hub, { admin = true } = {}) {
   const sel = select(); sel.dataset.agent = 'compass'; sel.value = hub.state.autoModel ? '__auto__' : hub.state.model;
   const toasts = []; const els = { 'chat-model-pick': sel, 'or-sheet': { dataset: { agent: 'compass' }, close() {} }, 'ors-msg': { textContent: '' } };
   const ctx = {
-    agents: [], current: 'compass', api: hub.fetch, testBeforeSwitch: hub.test, isAdmin: () => admin, toast: (t) => toasts.push(t),
+    agents: [], current: 'compass', api: hub.fetch, testBeforeSwitch: hub.test, isAdmin: () => admin, canChangeAgent: () => true, OWNER_ONLY_TEXT: "Only this agent's owner or an admin can change it.", hubWhyRefused: (b, st) => (b && (b.error || b.detail || b.message)) || `HTTP ${st}`, toast: (t) => toasts.push(t),
     $: (id) => els[id], mpLabel: (m) => m, paintChatStatus: () => {}, fillEffortPick: () => {}, fillModelPick: () => {}, openOrSheet: () => {},
     modelChanged: (a, n, m) => toasts.push(`now ${m}`), orSheetView: { view: { chosen: ['x'] } }, _modelListCache: null,
     holdModelChange: () => () => {},   // the OpenRouter sheet's send hold (test/model-switch-send-wait.test.js covers it)

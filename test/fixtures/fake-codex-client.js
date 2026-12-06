@@ -13,7 +13,7 @@ if (args[0] === 'login' && args[1] === 'status') {
   process.exit(0);
 }
 if (args[0] === 'login' && args[1] === '--device-auth') {
-  process.stdout.write('Open https://auth.example.com/device in your browser and enter this one-time code: ABCD-EFGH\n');
+  process.stdout.write('Open https://auth.openai.com/codex/device in your browser and enter this one-time code: ABCD-EFGH\n');
   const wait = Number(process.env.FAKE_CODEX_WAIT_MS);
   setTimeout(() => process.exit(0), Number.isFinite(wait) && wait >= 0 ? wait : 300);
 } else if (args[0] === 'login' && args.length === 1) {

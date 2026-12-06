@@ -52,7 +52,7 @@ test('a Mac with a member and no Docker: critical, with the consequence spelled 
   assert.strictEqual(byId(r, 'supervisor').level, 'ok');
 });
 
-test('Docker present but no image: a one-click build action; sign-in missing for Claude agents is critical with the login command', async () => {
+test('Docker present but no image: a one-click build action; sign-in missing for Claude agents is critical with the button sentence and no command', async () => {
   const r = await createReadiness({
     platform: 'linux', hasUsers: () => true, listUsers: () => [{ login: 'a', role: 'admin', totpEnabled: false }],
     agents: async () => [{ name: 'w', model: 'claude-sdk/claude-sonnet-5-5', sandbox: 'container' }], hasSdkCredentials: () => false,
@@ -61,7 +61,8 @@ test('Docker present but no image: a one-click build action; sign-in missing for
   assert.strictEqual(byId(r, 'sandbox-image').level, 'critical');
   assert.deepStrictEqual(byId(r, 'sandbox-image').action, { label: 'Build the sandbox image', api: '/api/sandbox/build', method: 'POST' });
   assert.strictEqual(byId(r, 'claude-signin').level, 'critical');
-  assert.match(byId(r, 'claude-signin').fix, /`mymaestro connect claude`/);
+  assert.match(byId(r, 'claude-signin').fix, /Press Sign in again in Settings → Status and follow the steps on the page\. No restart is needed\./);
+  assert.doesNotMatch(byId(r, 'claude-signin').fix, /mymaestro connect|terminal/i);
   assert.strictEqual(byId(r, 'totp').level, 'warn');
   assert.match(byId(r, 'supervisor').title, /Supervised by systemd/);
   assert.strictEqual(r.critical, 2);
@@ -108,7 +109,9 @@ test('agents on ChatGPT with Codex signed out: critical, with the command that f
   const out = await createReadiness({ ...base, agents, hasCodexSignIn: async () => false }).check();
   assert.strictEqual(byId(out, 'chatgpt-signin').level, 'critical');
   assert.match(byId(out, 'chatgpt-signin').title, /1 agent uses ChatGPT through Codex/);
-  assert.match(JSON.stringify(byId(out, 'chatgpt-signin')), /mymaestro connect chatgpt/);
+  assert.strictEqual(byId(out, 'chatgpt-signin').action, 'chatgpt-signin');
+  assert.strictEqual(byId(out, 'chatgpt-signin').fix, 'Press Sign in to ChatGPT and follow the steps on the page. No restart is needed.');
+  assert.doesNotMatch(JSON.stringify(byId(out, 'chatgpt-signin')), /mymaestro|terminal/);
   assert.strictEqual(byId(await createReadiness({ ...base, agents, hasCodexSignIn: async () => true }).check(), 'chatgpt-signin'), undefined);
   assert.strictEqual(byId(await createReadiness({ ...base, agents: async () => [{ name: 'a', model: 'claude-sdk/x' }], hasCodexSignIn: () => false }).check(), 'chatgpt-signin'), undefined);
 });
@@ -121,7 +124,9 @@ test('agents on ChatGPT with Codex itself missing (a Node.js update took it): cr
   const item = byId(out, 'chatgpt-signin');
   assert.strictEqual(item.level, 'critical');
   assert.match(item.title, /2 agents use ChatGPT through Codex but Codex is not installed/);
-  assert.match(JSON.stringify(item), /mymaestro connect chatgpt/);
+  assert.strictEqual(item.action, 'chatgpt-signin');
+  assert.strictEqual(item.fix, 'Press Sign in to ChatGPT and follow the steps on the page. No restart is needed.');
+  assert.doesNotMatch(JSON.stringify(item), /mymaestro|terminal/);
   assert.strictEqual(asked, 0, 'the sign-in is not asked of a program that is not there');
   assert.strictEqual(byId(await createReadiness({ ...base, agents: async () => [{ name: 'a', model: 'claude-sdk/x' }], hasCodexBinary: () => false }).check(), 'chatgpt-signin'), undefined, 'no ChatGPT agents: quiet');
 });

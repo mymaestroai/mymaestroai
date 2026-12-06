@@ -29,7 +29,7 @@ test('the reported error: a free OpenRouter model refused by the privacy setting
   assert.match(x.fix, /Turning privacy off in Settings → OpenRouter would also work, but the free server could then train on what this agent sends\./);
   assert.strictEqual(x.detail, 'OpenRouter 404: No endpoints found matching your data policy (Free model training). Configure: https://openrouter.ai/settings/privacy');
   const t = help.text(E(REPORTED), { model: 'openrouter/nvidia/nemotron-3.5-super-vl:free' });
-  assert.match(t, /^⚠️ \*\*Nemotron 3\.5 Super VL \(free\) couldn't reply\.\*\* This free version/);
+  assert.match(t, /^\u26a0\ufe0f \*\*Nemotron 3\.5 Super VL \(free\) couldn't reply\.\*\* This free version/);
   assert.match(t, /\n\n\*\*What to do:\*\* Switch to the paid version/);
   assert.match(t, /\n\nDetails: OpenRouter 404: No endpoints found matching your data policy/);
   assert.doesNotMatch(t, /routing_funnel|\{"error"/, 'no raw JSON');
@@ -122,7 +122,7 @@ test('nothing from the provider can turn into markdown or markup', () => {
   const t = help.text(E('Provider 500: {"error":{"message":"**boom** _x_ `y` <script>alert(1)</script> [link](http://e.x) | # h"}}'), { model: 'openrouter/evil/model' });
   const details = t.split('\n\nDetails: ')[1];
   assert.doesNotMatch(details, /[*_`<>[\]|#]/);
-  assert.match(t, /^⚠️ \*\*Bold tick b x \/b couldn't reply\.\*\*/, 'catalogue names are cleaned too');
+  assert.match(t, /^\u26a0\ufe0f \*\*Bold tick b x \/b couldn't reply\.\*\*/, 'catalogue names are cleaned too');
 });
 
 test('wired into the replies: the API route and the OpenAI Responses failure; raw provider text stays in the log', () => {
@@ -130,12 +130,35 @@ test('wired into the replies: the API route and the OpenAI Responses failure; ra
   const chat = fs.readFileSync(path.join(root, 'lib/sdk-chat.js'), 'utf8');
   const gw = fs.readFileSync(path.join(root, 'lib/gateway-client.js'), 'utf8');
   assert.match(chat, /turnErrorInfo = errorHelp\.explain\(e, \{ model \}\);/);
-  assert.match(chat, /const explained = ttMember \? errorHelp\.formatMember\(turnErrorInfo\) : errorHelp\.format\(turnErrorInfo\);\n\s*sendSSE\(res, makeChunk\(`\\n\\n\$\{explained\}`, model\)\);/);
-  assert.match(chat, /fullResponse \+= \(fullResponse \? '\\n\\n' : ''\) \+ explained;/, 'saved with the reply: a reload or another device shows why there was no answer');
+  assert.match(chat, /const explained = ttMember \? errorHelp\.formatMember\(turnErrorInfo\) : errorHelp\.format\(turnErrorInfo\);\n(?:.*\n)*?\s*sendSSE\(res, makeChunk\(`\\n\\n\$\{shownText\}`, model\)\);/);   // shownText = explained, or the plain turn-budget overflow sentence
+  assert.match(chat, /const shownText = e\.tbOverflow \? .* : explained;/);
+  assert.match(chat, /fullResponse \+= \(fullResponse \? '\\n\\n' : ''\) \+ shownText;/, 'saved with the reply: a reload or another device shows why there was no answer');
   assert.match(chat, /if \(!terminalError\) writeAutoMemory\(agentName, userMessage, fullResponse\)/, 'a failed reply is not written to the agent\'s session notes');
   assert.doesNotMatch(chat, /\[Error: \$\{e\.message\}\]|Network error occurred/, 'the raw texts are gone from replies');
   assert.match(chat, /console\.error\(`\[chat\] \$\{agentName\}: stream error:`, e\.message\);/);
   assert.match(gw, /err\.status = response\.status;/);
   assert.match(gw, /content: `\\n\\n\$\{require\('\.\/error-help'\)\.text\(errMsg, \{ provider: 'openai' \}\)\}`/);
   assert.doesNotMatch(gw, /\[Error: \$\{errMsg\}\]/);
+});
+
+test('a model shared by a linked computer is named like the details line: "Sonnet 5.5 on <peer>" in the heading; a plain model is unchanged', () => {
+  const lm = require.resolve('../lib/net/linked-models');
+  const saved = require.cache[lm];
+  require.cache[lm] = { id: lm, filename: lm, loaded: true, exports: { displayOf: () => "Sonnet 5.5 on Peer's Maestro" } };
+  try {
+    const x = help.explain(E('link paused'), { model: 'linked/lnk1/claude-sdk/claude-sonnet-5-5' });
+    assert.strictEqual(x.title, "Sonnet 5.5 on Peer's Maestro couldn't reply.");
+    assert.match(help.format(x), /^\u26a0\ufe0f \*\*Sonnet 5\.5 on Peer's Maestro couldn't reply\.\*\*/);
+    assert.strictEqual(help.explain(E('Provider 500: x'), { model: 'claude-sdk/claude-sonnet-5-5' }).title, "claude-sonnet-5-5 couldn't reply.");
+  } finally { if (saved) require.cache[lm] = saved; else delete require.cache[lm]; }
+});
+
+test('a local model\'s busy text never points at another provider: pick another local model; hosted keeps its words', () => {
+  const body = 'Provider 500: {"error":{"code":500,"message":"Internal error","type":"server_error"}}';
+  const local = help.explain(new Error(body), { model: 'local/qwen3.8-27b' });
+  assert.strictEqual(local.kind, 'overloaded');
+  assert.match(local.fix, /^Send again in a minute, or pick another local model\./);
+  assert.ok(!/another model for now|another provider/.test(local.fix));
+  const hosted = help.explain(new Error(body), { model: 'openai/gpt-x' });
+  assert.match(hosted.fix, /^Send again in a minute, or switch to another model for now\./);
 });

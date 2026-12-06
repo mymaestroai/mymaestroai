@@ -515,8 +515,10 @@ test('in-flight local requests: counted from the send until the answer is over; 
   for await (const _ of gw.parseSSEStream(b.res, {})) break;   // abandoned
   assert.equal(b.ended(), 1);
   const src = fs.readFileSync(path.join(inst.lib, 'gateway-client.js'), 'utf8');
-  assert.match(src, /provider === 'local' \? localInflight\.begin\(\)/, 'counted for the local provider');
-  assert.equal((src.match(/provider === 'local' \? localInflight\.begin\(\)/g) || []).length, 2, 'the plain call and the stream');
+  // counted per local engine (local, ninfer, ollama, lmstudio) since model sharing; count() with no provider is still the 'local' count
+  assert.match(src, /LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/, 'counted for the local engines');
+  assert.equal((src.match(/LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/g) || []).length, 2, 'the plain call and the stream');
+  assert.ok(/LOCAL_INFLIGHT_PROVIDERS = new Set\(\[[^\]]*'local'/.test(src), "the 'local' provider is among them");
 });
 
 test('the build command: the button\'s command is built from the same build part the update uses; the llama.cpp argument builder is one function', () => {
@@ -781,6 +783,8 @@ test('running build: the newer "version: 1.1.0-dev (build 12864, commit 2924a0e2
 test('an unfinished build of an earlier try is replaced only when this hub made it: in the manifest, a real folder, not in use, not waiting to be switched', () => {
   const dd = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-engine-dd-'));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-engine-root-'));
+  let target;
+  try {
   const dir = path.join(root, 'llama.cpp-b12000');
   fs.mkdirSync(dir);
   assert.equal(engine.unfinishedBuild(dd, dir), false, 'not in the manifest: never');
@@ -791,13 +795,18 @@ test('an unfinished build of an earlier try is replaced only when this hub made 
   assert.equal(engine.unfinishedBuild(dd, dir), false, 'a build waiting to be switched');
   engine.clearReady(dd);
   const other = path.join(root, 'llama.cpp-b12001');
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-engine-target-'));
+  target = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-engine-target-'));
   fs.symlinkSync(target, other);
   engine.addToManifest(dd, other);
   assert.equal(engine.unfinishedBuild(dd, other), false, 'a link: never');
   // the script removes the folder only for such a build, and only when the confirmed card said so (spec.replace)
   const src = fs.readFileSync(path.join(inst.lib, 'engine-update.js'), 'utf8');
   assert.match(src, /if \(!\(spec\.replace === true && spec\.dataDir && unfinishedBuild\(spec\.dataDir, dir, \{ inUse: spec\.inUse \|\| '' \}\)\)\) throw new Error/);
+  } finally {
+    fs.rmSync(dd, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+    if (target) fs.rmSync(target, { recursive: true, force: true });
+  }
 });
 
 test('after Undo, asking again switches back to the kept build (a switch-only card, no rebuild): its llama-server reports exactly the release', async () => {

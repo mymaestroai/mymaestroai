@@ -36,7 +36,7 @@ function oldRow(a, env) {
 function rowEnv(over) {
   const env = {
     unread: { carol: 120, dave: 3 }, live: { bob: { busy: true }, erin: { busy: true, pendingQuestion: true } },
-    AgentDot: require('../lib/ui-agent-dot.js'), bgCountOf: () => 0, bgStateOf: () => 'free', isBusy: (n) => n === 'bob' || n === 'erin', statusKnown: true, busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m, esc,
+    AgentDot: require('../lib/ui-agent-dot.js'), bgCountOf: () => 0, bgStateOf: () => 'free', isBusy: (n) => n === 'bob' || n === 'erin', statusKnown: true, busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m, modelWords: (a) => 'm:' + (a && a.model), esc,
   };
   Object.assign(env, over || {});
   const names = Object.keys(env);
@@ -99,7 +99,7 @@ function renderEnv(over) {
   const env = {
     $: (id) => (id === 'agents-list' ? list : null), renderWorkingChip() {}, renderBgChip() {}, AgentDot: require('../lib/ui-agent-dot.js'), bgCountOf: () => 0, bgStateOf: () => 'free', agents: o.agents || [], GROUPS: [{ key: 'worker', title: 'Workers' }],
     esc, collapsed: o.collapsed || {}, workingFilter: !!o.workingFilter, isBusy: (n) => !!(o.busy || []).includes(n),
-    live: o.live || {}, streams: new Map(), unread: {}, statusKnown: true, busyText: () => 'busy', shortModel: (m) => m,
+    live: o.live || {}, streams: new Map(), unread: {}, statusKnown: true, busyText: () => 'busy', shortModel: (m) => m, modelWords: (a) => a && a.model,
     activeInitial: () => ({ rows: [] }), activeBusyFrom: (l, s, v) => { env.calls.push(['busyFrom', l, s, v]); return {}; },
     activeStep: (st, inp) => { env.calls.push(['step', inp]); return o.state || { rows: [] }; }, activeTitle: (s) => 'Active ' + s.rows.length,
     activeTopOn: () => true, screen: 'agents', matchMedia: () => ({ matches: false }), setInterval: () => 1, clearInterval() {},

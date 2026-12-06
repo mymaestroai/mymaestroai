@@ -87,9 +87,9 @@ test('names are escaped (the shown name and the data attribute); an agent with n
 
 // ── the Teams list ──
 function teamsList(busy) {
-  const names = ['esc', 'hubTeams', 'window', 'isAdmin', 'agents', 'live', 'unread', 'statusKnown', 'isBusy', 'busyText', 'shortModel', 'workingFilter', 'AgentDot', 'bgStateOf', 'bgCountOf', 'loadJson', 'saveJson', 'localStorage', 'document', 'screen', 'renderAgents', 'renderBgChip', 'buildingTeam', 'activeBusyNow', 'activeLine'];
+  const names = ['esc', 'hubTeams', 'window', 'isAdmin', 'agents', 'live', 'unread', 'statusKnown', 'isBusy', 'busyText', 'shortModel', 'workingFilter', 'AgentDot', 'bgStateOf', 'bgCountOf', 'loadJson', 'saveJson', 'localStorage', 'document', 'screen', 'renderAgents', 'renderBgChip', 'buildingTeam', 'activeBusyNow', 'activeLine', 'modelWords'];
   const vals = [esc, hubTeams, { hubTeams }, () => true, AGENTS, {}, {}, true, () => false, () => '', (m) => String(m), false, require('../lib/ui-agent-dot.js'), () => 'free', () => 0,
-    (k, d) => d, () => {}, { getItem: () => null, setItem() {} }, { querySelectorAll: () => [] }, 'agents', () => {}, () => {}, () => false, () => busy, lib.activeLine];
+    (k, d) => d, () => {}, { getItem: () => null, setItem() {} }, { querySelectorAll: () => [] }, 'agents', () => {}, () => {}, () => false, () => busy, lib.activeLine, (a) => String(a.model)];
   const src = slice('// ── Teams view of the agent list', '// One row of the agent list') + '\n' + slice('function agentRowHtml(', '// The Active section at the top') + '\nreturn teamsListHtml();';
   return run(names, vals, src);
 }

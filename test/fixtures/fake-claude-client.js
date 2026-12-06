@@ -57,7 +57,7 @@ function listenAndOpen(dir) {
   server.listen(0, '127.0.0.1', () => {
     const port = server.address().port;
     const redirect = encodeURIComponent(`http://127.0.0.1:${port}/callback`);
-    const url = `https://claude.ai/oauth/authorize?client_id=standin&redirect_uri=${redirect}&state=standin`;
+    const url = `https://claude.com/cai/oauth/authorize?client_id=standin&redirect_uri=${redirect}&state=standin`;
     const opener = process.env.BROWSER || 'xdg-open';
     try { require('child_process').execFile(opener, [url], () => {}); } catch { /* no opener */ }
   });
@@ -84,9 +84,15 @@ function main() {
       setInterval(() => {}, 1000);
     } else {
       process.stdout.write('Opening browser to sign in…\n');
-      process.stdout.write("If the browser didn't open, visit:\n");
-      process.stdout.write('https://claude.example/oauth/authorize?code=true&state=standin\n');
-      process.stdout.write('Paste code here if prompted > ');
+      // FAKE_CLAUDE_MODE=latemanual: the manual address is printed 600 ms late (the captured one wins first);
+      // evilmanual: it is a look-alike host; evilmanual-late: the same, late.
+      const manual = /^evilmanual/.test(mode) ? 'https://claude.com.evil.example/cai/oauth/authorize?code=true&state=standin' : 'https://claude.com/cai/oauth/authorize?code=true&state=standin';
+      const printManual = () => {
+        process.stdout.write("If the browser didn't open, visit:\n");
+        process.stdout.write(manual + '\n');
+        process.stdout.write('Paste code here if prompted > ');
+      };
+      if (/late$/.test(mode) || mode === 'latemanual') setTimeout(printManual, 600); else printManual();
       // Like the real client: when a browser opener is named ($BROWSER, else xdg-open from PATH) it also listens on a local
       // address and finishes by itself once that address is requested. FAKE_CLAUDE_MODE=nocapture: it never calls the opener.
       if (process.env.BROWSER && mode !== 'nocapture') listenAndOpen(dir);

@@ -7,6 +7,7 @@ const GROUPS = [
   { key: 'specialist', title: 'Specialist' },
   { key: 'worker', title: 'Worker' },
   { key: 'experimental', title: 'Experimental' },
+  { key: 'linked', title: 'Linked' },   // agents another install shares with this one (record.virtual === 'linked')
 ];
 
 let agents = [];
@@ -74,6 +75,23 @@ async function api(path, opts = {}) {
 const OWNER_VIEW_KEY = 'hub-owner-view';
 let hubMe = null;
 function isAdmin() { return !hubMe || hubMe.isAdmin !== false; }
+// May this person change this agent (its files, Records, name, icon, model, settings, compression) or delete it? The hub's own rule
+// (lib/access.js mayChangeAgent): an admin, or the member who owns it; a member it is only shared with may not (the hub answers 403).
+// Takes the agent record or its name. A page that does not know who is signed in, a hub without accounts, or an agent the page has not
+// listed yet gets everything drawn: the hub decides. EVERY control that sends one of those requests asks this (and shows OWNER_ONLY_TEXT).
+const OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change it.";
+const MODEL_OWNER_ONLY_TEXT = "Only this agent's owner or an admin can change its model.";
+function canChangeAgent(agent) {
+  const rec0 = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
+  if (rec0 && rec0.virtual === 'linked') return false;   // an agent shared by another install: it is changed there, by nobody here
+  if (!hubMe || hubMe.accounts === false || hubMe.isAdmin === true) return true;
+  const rec = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
+  if (!rec) return true;
+  const id = hubMe.user && hubMe.user.id != null ? String(hubMe.user.id) : '';
+  return !!id && rec.owner != null && rec.owner !== '' && String(rec.owner) === id;
+}
+// A refused change shows the hub's own sentence (body.error, else body.detail), not a bare status.
+function hubWhyRefused(body, status) { return (body && (body.error || body.detail || body.message)) || `HTTP ${status}`; }
 function ownerView() { return localStorage.getItem(OWNER_VIEW_KEY) || 'mine'; }
 
 function esc(s) {
@@ -996,6 +1014,11 @@ if (window.MutationObserver && document.body) {
 }
 
 function formatContent(content) {
+  // An answer from a linked Maestro (lib/net/link-tools.js buildMessage, fixed heading) holds text from another install: it is
+  // drawn as plain escaped text, never as markdown, thinking, links or visuals. A look-alike line is only drawn plainer.
+  if (typeof content === 'string' && content.startsWith('[Hub notice] From the linked Maestro ')) {
+    return `<pre class="link-answer" style="white-space:pre-wrap;word-break:break-word;font-family:inherit;margin:0">${content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</pre>`;
+  }
   const { thinking, response } = parseThinking(content);
   const thinkHtml = thinking ? `<div class="thinking">${esc(thinking)}</div>` : '';
   if (!response) return thinkHtml || '<span style="opacity:.5">...</span>';
@@ -1150,7 +1173,19 @@ function mpRoute(model, full = false) {
   if (['lmstudio', 'ollama', 'omlx', 'ninfer', 'local'].includes(p)) return 'Local';
   return '?';
 }
-function mpLabel(model) { const m = String(model || ''); const name = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m; const r = mpRoute(m, true); return `${name} · ${r === 'API $' ? 'API $' : r.startsWith('Subscription') ? 'Subscription' : r}`; }
+// While Claude agents run on the API key (the plan used up, the fallback on): '<model> · API key until <when>' for the current model (lib/ui-plan-fix.js keyLabel).
+function mpKeyLabel(model) { try { return (typeof PlanFix !== 'undefined' && PlanFix.keyLabel(model, planUsageLast, Date.now())) || ''; } catch { return ''; } }
+// The current model's option in the chat-header picker: the key label while on the key, the usual one otherwise.
+function mpRelabelPick() {
+  try {
+    const a = agentByName(current); const model = String((a && a.model) || '');
+    const ps = $('chat-model-pick'); const po = ps && model && !a.autoModel && ps.options ? [...ps.options].find(o => o.value === model && /^claude-sdk\//.test(model)) : null;
+    const pk = po ? mpKeyLabel(model) : '';
+    if (po && pk) po.textContent = pk; else if (po && / · API key/.test(po.textContent)) po.textContent = mpLabel(model);
+  } catch { /* cosmetic */ }
+}
+let _modelNames = {};   // linked model id -> "qwen3.8-27b on Workshop Maestro" (billing.name of /api/models)
+function mpLabel(model) { const m = String(model || ''); const name = (m.startsWith('linked/') && _modelNames[m]) || (m.includes('/') ? m.slice(m.indexOf('/') + 1) : m); const r = mpRoute(m, true); return `${name} · ${r === 'API $' ? 'API $' : r.startsWith('Subscription') ? 'Subscription' : r}`; }
 function mpGroups(models) {
   const groups = new Map();
   for (const m of models) {
@@ -1171,6 +1206,7 @@ async function mpModelList() {
   const d = await r.json();
   _modelListCache = { at: Date.now(), models: d.models || [] };
   _modelHealth = d.health || {};
+  _modelNames = {}; for (const m of _modelListCache.models) { const b = d.billing && d.billing[m]; if (String(m).startsWith('linked/') && b && b.name) _modelNames[m] = String(b.name); }
   return _modelListCache.models;
 }
 // " — ⚠ blocked by the privacy setting" after a model's name when its last reply or test failed for a reason that
@@ -1249,24 +1285,30 @@ function refusalsPaint() {
     }
   } catch { /* cosmetic */ }
 }
-function modelText(a) { return a && a.autoModel ? 'Auto' : shortModel(a?.model); }
+// A model shared by a linked computer: the server's words ('Sonnet 5.5 on Peer's Maestro', as the picker shows), else the plain tail.
+function modelWords(a) { const m = String((a && a.model) || ''); const n = /^linked\//.test(m) ? (a.modelName || _modelNames[m]) : ''; return n ? String(n) : shortModel(m); }
+function modelText(a) { return AgentDot.isLinked(a) ? AgentDot.onPeer(a) : a && a.autoModel ? 'Auto' : modelWords(a); }
+// The chat header's name line: a linked agent reads '<display>, on <peer>'.
+function chatNameText(a, name) { return AgentDot.isLinked(a) ? `${a.display || name}, ${AgentDot.onPeer(a)}` : (a?.display || name); }
 async function fillModelPick() {
   const sel = $('chat-model-pick'); const wrap = sel && sel.parentElement;
   if (!sel) return;
   const a = agentByName(current);
-  if (!a || !isAdmin()) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }
+  const nameEl = $('chat-model'); if (nameEl) { if (a && AgentDot.isLinked(a)) nameEl.title = 'Lives ' + AgentDot.onPeer(a) + '. Change it there.'; else if (a && !canChangeAgent(a)) nameEl.title = MODEL_OWNER_ONLY_TEXT; else nameEl.removeAttribute('title'); }
+  if (!a || !isAdmin() || !canChangeAgent(a)) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }   // the model picker: an admin, or the agent's owner (canChangeAgent)
   try {
     const models = await mpModelList();
     if (agentByName(current) !== a) return;   // the user moved on while the list loaded
     const cur = String(a.model || '');
     // "Auto" first: it turns the agent's Auto setting on; any real model turns it off (as on the desktop).
     let html = isAdmin() || a.autoModel ? `<optgroup label="Auto"><option value="${AUTO_PICK}">Auto</option></optgroup>` : '';
-    if (cur && !a.autoModel && !models.includes(cur)) html += `<option value="${esc(cur)}">${esc(mpLabel(cur))} (current)</option>`;
+    if (cur && !a.autoModel && !models.includes(cur)) html += `<option value="${esc(cur)}">${esc(mpKeyLabel(cur) || mpLabel(cur))} (current)</option>`;
     // The OpenRouter group ends with a search over OpenRouter's whole catalogue (the picker lists only the ticked models).
     for (const [label, rows] of mpGroups(models)) html += `<optgroup label="${esc(label)}">` + rows.map(m => `<option value="${esc(m)}">${esc(mpLabel(m) + healthNote(_modelHealth[m]))}</option>`).join('') + (label.startsWith('OpenRouter') ? `<option value="${OR_MORE}">🔎 More OpenRouter models…</option>` : '') + '</optgroup>';
     if (html && typeof window !== 'undefined' && window.hubAgentCard) html += `<optgroup label="Settings"><option value="${CARD_PICK}">${esc(agentCardLastLine(a.name))}</option></optgroup>`;   // the last line opens the card at its Model row (P3-8)
     sel.innerHTML = html; sel.value = a.autoModel ? AUTO_PICK : cur; sel.dataset.agent = a.name;
     sel.hidden = !html; wrap && wrap.classList.toggle('pickable', !!html);
+    mpRelabelPick();   // on the API key: '<model> · API key until <when>'
   } catch (e) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); }
 }
 // Reasoning effort next to the model (lib/effort): admins pick it for any agent, members see what their admin set.
@@ -1313,19 +1355,20 @@ function fillEffortPick() {
   const cardLine = window.hubAgentCard && isAdmin();   // the last line opens the card at its Thinking effort row (P3-8)
   const wantOptions = (ultraOk ? 7 : 6) + (cardLine ? 1 : 0);
   if (sel.options.length !== wantOptions) sel.innerHTML = Object.entries(EFFORT_LABEL).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('') + (ultraOk ? `<option value="ultra">${esc(EFFORT_ULTRA_OPTION)}</option>` : '') + (cardLine ? `<option value="${CARD_PICK}">${esc(agentCardLastLine(a.name))}</option>` : '');
-  sel.value = level; sel.dataset.agent = a.name; sel.disabled = !isAdmin();
+  sel.value = level; sel.dataset.agent = a.name; sel.disabled = !isAdmin() || !canChangeAgent(a); if (sel.disabled && !canChangeAgent(a)) sel.title = OWNER_ONLY_TEXT;
   txt.textContent = level === 'ultra' ? 'Ultra effort' : (EFFORT_LABEL[level] || level);
-  wrap.classList.toggle('pickable', isAdmin());
+  wrap.classList.toggle('pickable', isAdmin() && canChangeAgent(a));
   wrap.hidden = false;
 }
 async function changeEffortFromPick() {
   const sel = $('chat-effort-pick'); const name = sel.dataset.agent; const a = agentByName(name); const level = sel.value;
   if (level === '__card__') { if (a) { sel.value = a.effort === 'ultra' && a.effortUltra !== true ? 'max' : (a.effort || 'default'); openAgentCard(name, 'OPT-0057'); } return; }
   if (!a || level === (a.effort || 'default')) return;
+  if (!canChangeAgent(a)) { sel.value = a.effort || 'default'; toast(OWNER_ONLY_TEXT); return; }
   try {
     const r = await api(`/api/agents/${encodeURIComponent(name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effort: level }) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok || d.success === false) { sel.value = a.effort || 'default'; toast(`Could not change the effort: ${d.error || r.status}`); return; }
+    if (!r.ok || d.success === false) { sel.value = a.effort || 'default'; toast(`Could not change the effort: ${hubWhyRefused(d, r.status)}`); return; }
     a.effort = level; fillEffortPick();
     toast(`${a.display || name}: ${EFFORT_LABEL[level] || 'Ultra effort'}${isBusy(name) || streams.has(name) ? ' from the next reply' : ''}`);
   } catch (e) { sel.value = a.effort || 'default'; toast(`Could not change the effort: ${e.message}`); }
@@ -1772,6 +1815,7 @@ function planChooserOpen(badge) {
 function paintPlan() {
   const el = $('chat-plan'); if (!el) return;
   const d = planUsageLast; const a = agentByName(current); const model = String((a && a.model) || '');
+  if (typeof mpRelabelPick === 'function') mpRelabelPick();   // the model picker's current label follows the plan reading
   if (/^codex-cli\//.test(model)) {   // a ChatGPT-plan agent: the ChatGPT reading (when the setting is on and one exists)
     let b = subsEnabled() ? codexBadge(codexUsageLast, null, Date.now()) : null;
     // An admin with a Codex chat open: a missing or old reading is asked for (no turn spent), and until one exists the
@@ -1794,6 +1838,9 @@ function paintPlan() {
   if (!view) { if (planChooser && planChooser.badge === el) planChooserClose(false); el.hidden = true; el.textContent = ''; el.removeAttribute('aria-label'); return; }
   el.textContent = planBadgeText(view, levels);
   el.className = 'sub' + (view.cls ? ' ' + view.cls : '');
+  // Claude agents on the API key (this chat's family used up): "On your API key until <when>" in the plain style.
+  const keyChip = typeof PlanFix !== 'undefined' && typeof PlanFix.keyChipWords === 'function' ? PlanFix.keyChipWords(model, d, Date.now()) : null;
+  if (keyChip) { el.textContent = keyChip; el.className = 'sub'; }
   el.title = planBadgeHover(view, levels);
   if (planChooser && planChooser.badge === el) planChooserRefresh(view, levels);
   el.setAttribute('aria-haspopup', 'listbox');
@@ -1874,7 +1921,7 @@ if (typeof window !== 'undefined') window.hubHoldModelChange = (name, target, op
 async function setAgentAuto(name, on) {   // the agent's Auto setting, as the agent settings page sets it (admins only)
   const r = await api(`/api/agents/${encodeURIComponent(name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoModel: on }) });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || d.success === false) throw new Error(d.error || `HTTP ${r.status}`);
+  if (!r.ok || d.success === false) throw new Error(hubWhyRefused(d, r.status));
 }
 async function applyModelChange(name, choice, opts, stale) {
   const a = agentByName(name);
@@ -1882,6 +1929,7 @@ async function applyModelChange(name, choice, opts, stale) {
   const label = a.display || name;
   const say = opts.say || toast;
   try {
+    if (!canChangeAgent(a)) { say(OWNER_ONLY_TEXT); return false; }   // a stale or scripted pick: the hub would refuse it (403) anyway
     if (stale()) return false;   // a newer choice came while this one waited: it sends nothing
     if (choice === AUTO_PICK) {
       if (a.autoModel || !isAdmin()) return false;
@@ -1898,7 +1946,7 @@ async function applyModelChange(name, choice, opts, stale) {
       try {
         const r = await api(`/api/agents/${encodeURIComponent(name)}/model`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok || !d.success) { say(`Could not change the model: ${d.error || r.status}`); return false; }
+        if (!r.ok || !d.success) { say(`Could not change the model: ${hubWhyRefused(d, r.status)}`); return false; }
       } catch (e) { say(`Could not change the model: ${e.message}`); return false; }
       switched = true;
     }
@@ -2138,6 +2186,7 @@ function applySnapshot(map, repaint = true, opts = {}) {
       if (namedOnly && !(k in s)) continue;
       patch[k] = k === 'worker' ? busyIsWorker(name, s) : (s[k] || null);
     }
+    for (const k of ['offline', 'linked']) { if (namedOnly && !(k in s)) continue; patch[k] = s[k] || null; }   // a linked agent's status keys (own loop: the list above is pinned)
     setLive(name, patch);
     if (!patch.busy) delete openTurns[name];   // the hub says idle: a turn whose end this page missed is not open any more
   }
@@ -2234,7 +2283,7 @@ async function onAgentUpdated(ev) {
   await loadAgents();
   if (screen === 'agents') renderAgents();
   const idle = () => !isBusy(current) && !streams.has(current) && !reattaches.has(current);
-  const apply = () => { const a = agentByName(current); if (!a) return; $('chat-icon').textContent = a.icon || '🤖'; $('chat-name').textContent = a.display || current; paintChatStatus(); fillModelPick(); fillEffortPick(); paintPlan(); };
+  const apply = () => { const a = agentByName(current); if (!a) return; $('chat-icon').textContent = a.icon || '🤖'; $('chat-name').textContent = a.display || current; if (AgentDot.isLinked(a)) $('chat-name').textContent = chatNameText(a, current); paintChatStatus(); fillModelPick(); fillEffortPick(); paintPlan(); };
   if (current !== ev.agent) return;
   if (idle()) { apply(); return; }
   if (_agentUpdateTimer) clearInterval(_agentUpdateTimer);
@@ -2242,6 +2291,21 @@ async function onAgentUpdated(ev) {
     if (current !== ev.agent) { clearInterval(_agentUpdateTimer); _agentUpdateTimer = null; return; }
     if (idle()) { clearInterval(_agentUpdateTimer); _agentUpdateTimer = null; apply(); }
   }, 1000);
+}
+
+// The agent LIST changed elsewhere (created, deleted, renamed, shared): re-fetch it. The payload carries no
+// names; a burst of these events is one fetch. The list keeps its scroll position through the redraw.
+let _agentsChangedTimer = null;
+async function onAgentsChanged() {
+  if (_agentsChangedTimer) return;
+  _agentsChangedTimer = setTimeout(async () => {
+    _agentsChangedTimer = null;
+    const list = $('agents-list');
+    const scroll = list ? list.scrollTop : 0;
+    await loadAgents().catch(() => {});
+    if (screen === 'agents') renderAgents();
+    if (list) list.scrollTop = scroll;
+  }, 400);
 }
 
 // What the agent is doing in full words, for a tap on the name or the status under it (on a narrow phone the line under
@@ -2254,7 +2318,8 @@ function chatStatusFull(name) {
   if (s.pendingQuestion) return `${who} is waiting for your answer${took(since)}`;
   const o = currentTurnOrigin(name);
   const detail = chatBusyDetail(name);
-  return `${who}: ${chatBusyWords(name)}${took(o ? o.since : since)}${detail ? ` · ${detail}` : ''}`;
+  const words = chatBusyWords(name);
+  return `${who}: ${words}${/^Busy on /.test(words) ? '' : took(o ? o.since : since)}${detail ? ` · ${detail}` : ''}`;   // busy on the other install: no timer from this side
 }
 function showChatStatus() {
   if (!current || !isBusy(current) || ownTurnFor(current)) return;
@@ -2275,9 +2340,10 @@ function paintChatStatus() {
     const question = working && !!(live[current] && live[current].pendingQuestion);
     const e = working ? elapsed((live[current] && live[current].busySince) || null) : '';
     const detail = working && !question ? chatBusyDetail(current) : '';
-    busy.textContent = working ? `${question ? '❓' : '⏳'} ${chatBusyWords(current)}${e ? ` · ${e}` : ''}${detail ? ` · ${detail}` : ''}` : '';
+    const linkedOff = !working && a && typeof AgentDot !== 'undefined' && AgentDot.linkedState(a, live[current], statusKnown) === 'offline' ? AgentDot.linkedWords(a, live[current], statusKnown) : '';   // a linked agent whose install is away: the header says what its list row says
+    busy.textContent = working ? `${question ? '❓' : '⏳'} ${chatBusyWords(current)}${e ? ` · ${e}` : ''}${detail ? ` · ${detail}` : ''}` : linkedOff;
     if (working && !question && !currentTurnOrigin(current)) turnOriginFetch(current);
-    busy.hidden = !working;
+    busy.hidden = !working && !linkedOff;
     busy.classList.toggle('question', question);
     busy.setAttribute('aria-label', working ? chatStatusFull(current) : '');
   }
@@ -2286,7 +2352,15 @@ function paintChatStatus() {
   // (e.g. launched on the laptop; the hub keeps turns running through disconnects) and for one
   // this device is streaming. The send button is then Interject rather than Stop.
   const stopBtn = $('chat-stop-btn');
-  if (stopBtn) stopBtn.hidden = !working && !own;
+  if (stopBtn) {
+    stopBtn.hidden = !working && !own;
+    if (live[current] && live[current].offline) stopBtn.hidden = true;   // a linked agent that is offline never shows Stop
+    const wait = stopping.has(current);
+    stopBtn.disabled = wait;
+    const lbl = stopBtn.querySelector('.stop-label');
+    if (lbl) lbl.textContent = wait ? ' Stopping…' : ' Stop';
+    stopBtn.setAttribute('aria-label', wait ? 'Stopping' : 'Stop this agent');
+  }
   // The 🔔 opens this agent's notification sheet: shown whenever a chat is open (its first item, "Notify me when this
   // reply is done", only while a reply runs).
   const bell = $('chat-notify-btn');
@@ -2702,31 +2776,56 @@ function presenceStart() {
 
 // Stop for a reply this device is streaming (or re-attaching) for the given agent only;
 // other agents' streams keep running in their own chats.
-function stopOwnTurn(agent) {
+// The stream stays attached ('Stopping…') until the hub answers stopped:true for the very turn this device's stream belongs to; a
+// reply that ended before its answer arrived (its stream is gone, or the hub says it had already finished) counts as finished, not
+// failed; any other answer leaves the stream and the working state as they were and says why in a plain line.
+const stopping = new Set();   // agents whose own reply has a Stop waiting for the hub's answer
+async function stopOwnTurn(agent) {
+  if (stopping.has(agent)) return;
   const running = streams.get(agent);
-  if (running) { stopTurn(agent); running.controller.abort(); return; }
-  const ra = reattaches.get(agent);
-  if (ra) stopReattach(ra);
+  const ra = running ? null : reattaches.get(agent);
+  if (!running && !ra) return;
+  const target = stopTargetFor(agent);
+  stopping.add(agent);
+  paintChatStatus();
+  const ans = await stopTurn(agent, target);
+  stopping.delete(agent);
+  const owns = ans.stopped === true && !!target.turnId && ans.turnId === target.turnId && (running ? streams.get(agent) === running : reattaches.get(agent) === ra);
+  if (owns) { if (running) running.controller.abort(); else stopReattach(ra, true); return; }
+  paintChatStatus();
+  // The reply ended before the answer arrived: this device's stream is already gone (torn down when the reply ended, or replaced
+  // by a new one), so nothing is left to stop. The hub's plain line (when it has one) is shown — never an error claim.
+  const stillHere = running ? streams.get(agent) === running : reattaches.get(agent) === ra;
+  if (stillHere) { toast(ans.message || `${displayName(agent)} could not be stopped`); return; }
+  if (ans && typeof ans.message === 'string' && ans.message) toast(ans.message);
 }
 
 async function stopRemoteTurn() {
   if (!current) return;
-  if (ownTurnFor(current)) { stopOwnTurn(current); return; }
-  if (!confirm(`Stop ${displayName(current)}'s current turn?`)) return;
-  const r = await stopTurn(current);
-  toast(r && r.ok ? `${displayName(current)} stopped` : `${displayName(current)} was not running`);
-  setLive(current, { busy: false });
-  paintStatus();
-  paintChatStatus();
+  if (ownTurnFor(current)) return stopOwnTurn(current);
+  const agent = current;
+  const target = stopTargetFor(agent);   // the turn this question is about, captured as it opens
+  if (!confirm(`Stop ${displayName(agent)}'s current turn?`)) return;
+  return stopRemoteRun(agent, target);
 }
-// The stop itself (POST /api/chat/stop { agent } through stopTurn), after any question was answered.
-async function stopRemoteRun() {
-  if (!current) return;
-  const r = await stopTurn(current);
-  toast(r && r.ok ? `${displayName(current)} stopped` : `${displayName(current)} was not running`);
-  setLive(current, { busy: false });
-  paintStatus();
-  paintChatStatus();
+// The stop itself (POST /api/chat/stop { agent, turnId } through stopTurn), after any question was answered. agent and target are
+// what the press (or the question) captured, never read again from `current` after the await. Only a body that says stopped === true is a
+// stop; a stale, failed or cut-off answer says so in a toast and leaves the busy state alone, and a turn the page no longer shows as
+// running (a later one began) is never cleared by it.
+async function stopRemoteRun(agent, target) {
+  if (!agent) return;
+  const ans = await stopTurn(agent, target || stopTargetFor(agent));
+  if (ans.stopped !== true) {
+    // The reply ended before the answer arrived: this page no longer shows it running (its end is already painted), so nothing
+    // is said — never an error claim. While the page still shows the turn running, the hub's plain line (when it has one) is shown.
+    const shownNow = ownTurnFor(agent) || isBusy(agent);
+    if (shownNow) { toast(ans.message || `${displayName(agent)} could not be stopped`); return; }
+    return;
+  }
+  toast(`${displayName(agent)} stopped`);
+  if (!stopAnswerOwnsRun(agent, ans)) return;
+  setLive(agent, { busy: false });
+  if (current === agent) { paintStatus(); paintChatStatus(); }
 }
 // Simple: the working line's Stop. The person's own turn stops at once; anything else (a hub turn, a program's folded turn, an origin
 // not known yet) first asks in an in-page dialog. The same stop as the header's Stop (stopOwnTurn / stopRemoteRun).
@@ -2780,13 +2879,14 @@ function stopTaskAsk(title, back) {
 async function busyStopPress(btn) {
   const agent = current;
   if (!agent) return;
-  if (ownTurnFor(agent)) { stopOwnTurn(agent); return; }
+  if (ownTurnFor(agent)) return stopOwnTurn(agent);
   const o = currentTurnOrigin(agent);
+  const target = stopTargetFor(agent);   // the turn the question is about, captured as it opens: kept however long the question stays open
   if (!o || o.hub || o.prog) {   // not positively the person's own (an unknown origin too): ask first
     if (!(await stopTaskAsk(o && o.origin ? chatViewTaskTitle(o.origin) : '', btn))) return;
     if (current !== agent || !isBusy(agent)) return;   // it ended, or the chat moved on, while the question was open
   }
-  return stopRemoteRun();
+  return stopRemoteRun(agent, target);
 }
 
 // ── Provider pacing: slim amber bar under the header of every screen while a provider runs
@@ -3094,7 +3194,9 @@ function agentRowHtml(a, opts) {
   const s = live[a.name];
   const question = !done && !!(s && (s.pendingQuestion || (s.offerPending && isAdmin())));   // the Set up teams offer waiting in the lead's chat: the same "waiting for your answer" marker
   const working = !done && (isBusy(a.name) || viaWorkers);
-  const dotCls = question ? ' question' : working ? ' busy' : statusKnown ? ' idle' : '';
+  const offlineWords = !done ? AgentDot.offlineWords(a, s) : '';   // a linked agent whose install is away
+  const linkedDot = !done && !question && !working && !offlineWords && AgentDot.linkedState(a, s, statusKnown) === 'idle';   // a linked agent reads like its chat header: green, 'Idle'
+  const dotCls = offlineWords ? ' idle offline' : question ? ' question' : working ? ' busy' : statusKnown ? ' idle' : '';
   const bgState = done || viaWorkers ? 'free' : bgStateOf(a.name, working, question);
   const bgN = bgState === 'background' ? bgCountOf(a.name) : 0;
   const bgLabel = bgN ? AgentDot.dotLabel(bgState, { background: bgN, name: a.name }) : '';
@@ -3119,18 +3221,24 @@ function agentRowHtml(a, opts) {
       ? '<div class="agent-model agent-build-sub agent-solo-sub">Solo</div>'   // every solo agent starts its second line with 'Solo': a recorded works-alone one reads just 'Solo' (no link, the lead decided)
     : opts && typeof opts.sub === 'string'
       ? `<div class="agent-model" title="${esc(opts.sub)}">${esc(opts.sub)}</div>`
+    : offlineWords
+      ? `<div class="agent-model agent-offline" title="${esc(offlineWords)}">${esc(offlineWords)}</div>`
     : viaWorkers
       ? '<div class="agent-model working">⏳ working</div>'
       : working
         ? `<div class="agent-model working${question ? ' question' : ''}">${esc(busyText(a.name))}</div>`
         : bgN
           ? `<div class="agent-bg-line" role="button" title="${esc(bgLabel)}">${esc(AgentDot.bgLine(bgN))}</div>`
-          : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || shortModel(a.model))}</div>`) + jobHtml;
+          : AgentDot.isLinked(a)
+            ? `<div class="agent-model" title="${esc(AgentDot.linkedTip(a.blurb, a))}">${esc(AgentDot.onPeerLevel(a))}${a.blurb ? ' · ' + esc(a.blurb) : ''}</div>`   // the 'on <peer>' marker stands where the model would be
+            : `<div class="agent-model" title="${esc(a.blurb || '')}">${esc(a.blurb || modelWords(a))}</div>`) + jobHtml;
+  // an agent whose model on another computer cannot be reached: the OFFLINE badge follows the name, whatever the second line says (Teams, Solo and Build team rows too)
+  const offlineBadge = a.modelStatus === 'offline' ? ' <span class="model-offline" style="color:var(--warning);font-size:10px;font-weight:600">OFFLINE</span>' : '';
   // a member that is replying says what it does after its name, on the same line
   const tmLive = tm && !tmMain && working && !viaWorkers ? `<span class="tm-live">· ${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</span>` : '';
   const nameHtml = tm
-    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${tm.pill || ''}${tmLive}</div>`
-    : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}</div>`;
+    ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}${tm.pill || ''}${tmLive}</div>`
+    : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}</div>`;
   const tag = tm && tm.hasPill ? 'div' : 'button';   // the pill is a button: it may not sit inside one
   // A Teams row's title and aria-label carry the full status words when it is replying or has background work (nothing is cut short, even where the words are not drawn); idle rows, and the All Agents / Active rows, are as before.
   const statusWords = done || !tm ? '' : working ? (viaWorkers ? 'working' : busyText(a.name).replace(/^⏳\s*/, '')) : bgN ? `Free · ${bgN === 1 ? '1 thing' : bgN + ' things'} in the background` : '';
@@ -3138,7 +3246,7 @@ function agentRowHtml(a, opts) {
   return `<${tag} ${tag === 'div' ? 'role="button" tabindex="0" ' : ''}class="agent-row${working ? ' is-busy' : ''}${done ? ' active-done' : ''}" data-agent="${esc(a.name)}"${rowTip}>` +
     `<span class="agent-icon">${esc(a.icon || '🤖')}</span>` +
     `<span class="agent-meta">${nameHtml}${sub}</span>` +
-    `<span class="dot${dotCls}${bgN ? ' ' + AgentDot.CLASS.background : ''}" title="${esc(bgN ? bgLabel : working && !viaWorkers ? busyText(a.name) : '')}"${bgN ? ` aria-label="${esc(bgLabel)}"` : ''}>${question ? '?' : ''}</span>` +
+    `<span class="dot${dotCls}${bgN ? ' ' + AgentDot.CLASS.background : ''}"${linkedDot ? ' data-linked-state="idle"' : ''} title="${esc(bgN ? bgLabel : working && !viaWorkers ? busyText(a.name) : linkedDot ? AgentDot.linkedWords(a, s, statusKnown) : '')}"${bgN ? ` aria-label="${esc(bgLabel)}"` : ''}>${question ? '?' : ''}</span>` +
     (n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : '') +
     `</${tag}>`;
 }
@@ -3335,6 +3443,7 @@ function searchCardHtml() {
       r += `<a class="search-getkey" href="${esc(s.keyUrl)}" target="_blank" rel="noopener">Get a key</a>`
         + `<ol class="search-steps">${searchSetupSteps(s, false).map((t) => `<li>${esc(t)}</li>`).join('')}</ol>`
         + `<input type="password" class="search-key" data-search-key="${s.id}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${esc(s.name)} key">`
+        + `<div class="pg-slot" data-pg-id="${esc(s.id)}">${typeof hubProviderGuide !== 'undefined' ? hubProviderGuide.html(s.id) : ''}</div>`   // the shared sign-up guide (lib/ui-provider-guide)
         + `<div class="search-svc-act"><button type="button" class="search-btn" data-search-paste="${s.id}"${dis}>Paste</button>`
         + `<button type="button" class="search-btn search-test" data-search-test="${s.id}"${dis}>${busy === s.id ? 'Testing…' : 'Test and save'}</button></div>`;
     }
@@ -4222,6 +4331,10 @@ function chatViewBusyText(origin, activity, nameOf) {
   if (m) return m[1] ? `Working on a task from ${who(m[1])}` : 'Working on a task';
   if (/^replying to you$/i.test(a)) return 'Replying to your message';
   if (/^alert$/i.test(a)) return 'Handling a monitor alert';
+  m = /^busy on (.+)$/i.exec(a);   // a linked agent busy on the OTHER install: not a task of ours (and its line carries no timer)
+  if (m) return `Busy on ${m[1]}`;
+  m = /^waiting for (.+)$/i.exec(a);   // a linked turn started here that the other install is answering
+  if (m) return `Waiting for ${m[1]}`;
   return 'Working on a Maestro task';
 }
 // The status feed's short word for what an agent does, as the pages show it: the hub's hand-off words read "task".
@@ -4720,6 +4833,7 @@ function autoTidyRun(history, i, { simple = false } = {}) {
     if (x.inProgress) { running = true; continue; }
     // an outside message held while the agent tidied is saved when it arrives, between the prompt and the reply: it is its own message after the line
     if (x.role === 'user' && x.interjection && x.interjection.transport === 'after-compression') { held.push(j); continue; }
+    if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line after the run
     if (x.role === 'assistant' && x.ask !== true) { indexes.push(j); replied = true; continue; }
     if (x.role === 'user' && x.ask !== true && !x.interjection) { const xi = autoPageInfoOf(x, { simple }); if (xi && xi.tidy === true) { indexes.push(j); continue; } }
     break;
@@ -4750,6 +4864,7 @@ function autoGroupHistory(history, from = 0, { stackMin = AUTO_STACK_MIN, simple
       if (!x) break;
       if (x.inProgress) continue;
       if (x.ask === true || x.interjection) break;
+      if (x.role === 'assistant' && x.linkAnswer) break;   // an answer from a linked Maestro is its own line, never inside a run
       if (x.role === 'assistant') { hasAsst = true; indexes.push(j); continue; }
       if (x.role !== 'user' || hasAsst) break;
       const xi = autoPageInfoOf(x, { simple });
@@ -7036,7 +7151,16 @@ function voiceCreateCall(deps) {
     if (voiceIsStopCommand(t)) {
       if (bgWords.length || (!awaitingReply && bgBusy())) { bgDrop(); bgUnsay(); cancelSpeaking(); settle(); return; }   // waiting for the background work, or only a hub-started turn runs: the kept words are dropped, nothing more is said and the work itself is not stopped
       cancelSpeaking(); cutSkip = true; awaitingReply = false; stopThinking(); clearStill();
-      quiet(() => d.stop()); enqueue('Stopped.', 'stop'); settle();
+      let stopRes = null; try { stopRes = d.stop(); } catch { stopRes = Promise.reject(new Error('stop threw')); }   // a throwing stop is a failure, never a claim of 'Stopped.'   // the page's stop helper: a promise of the hub's answer ({ stopped: true, turnId } or { stopped: false, message? }) or nothing on an older page
+      if (stopRes && typeof stopRes.then === 'function') {
+        enqueue('Stopping…', 'stop');   // said at once; the answer decides what follows (an awaited answer never holds the call: d.stop() resolves, never rejects)
+        let ans = null; try { ans = await stopRes; } catch { ans = null; }   // a rejecting stop (it never should): the failure is said, never a claim of 'Stopped.'
+        if (ended) return;
+        if (ans && ans.stopped === true) { enqueue('Stopped.', 'stop'); settle(); return; }   // the same as before: the reply-skip flags are already set, settle() as today
+        if (ans && ans.stopped === false && ((typeof ans.message === 'string' && /already (finished|ended|done)/.test(ans.message)) || ans.reason === 'ended')) { enqueue('That reply had already finished.', 'stop'); settle(); return; }   // the reply had already ended: do not claim it was stopped
+        enqueue('Could not stop that reply.', 'stop'); settle(); return;   // any other answer or failure: never say 'Stopped.'
+      }
+      enqueue('Stopped.', 'stop'); settle();   // an older page's stop says nothing back: keep today's behaviour
       return;
     }
     if (pendingAnnounce && ann != null && pendingAnnounce.id === ann) {   // only the announcement pending when the speech began
@@ -9640,6 +9764,16 @@ function paintAutoContinueButton(bubbleEl, active) {
 
 // "Claude is signed out" (lib/ui-claude-signin.js): the notice goes right under the reply bubble, once per bubble.
 // again: the text of the message this reply answered; "Send my message again" sends it as a new message to the same agent.
+// The Claude plan is used up (lib/ui-plan-fix.js): a card under the reply with three choices: sign in with a different Claude
+// account, use an API key instead (the phone's Settings at the Anthropic key), or wait for the reset. Once per bubble.
+function paintPlanFix(bubbleEl) {
+  if (typeof PlanFix === 'undefined' || !bubbleEl || !bubbleEl.parentNode || bubbleEl.dataset.planFix) return;
+  bubbleEl.dataset.planFix = '1';
+  const wrap = document.createElement('div');
+  wrap.className = 'plan-fix-wrap';
+  bubbleEl.after(wrap);
+  PlanFix.mount(wrap, { doc: document, totp: () => !!(hubMe && hubMe.user && hubMe.user.totpEnabled === true), openKey: () => { location.hash = '#settings-for=OPT-0340'; }, onClose: () => wrap.remove() });   // hubMe is this script's own
+}
 function paintClaudeSigninNotice(bubbleEl, detail, again) {
   if (!window.ClaudeSignin || !bubbleEl || !bubbleEl.parentNode || bubbleEl.dataset.claudeSignin) return;
   bubbleEl.dataset.claudeSignin = '1';
@@ -10096,6 +10230,7 @@ async function openChat(name) {
   $('chat-icon').textContent = a?.icon || '🤖';
   $('chat-name').textContent = a?.display || name;
   if (typeof refusalsPaint === 'function') refusalsPaint();   // the header's red "!" for the chat just opened (the list load painted the previous one)
+  if (AgentDot.isLinked(a)) $('chat-name').textContent = chatNameText(a, name);   // a linked agent: '<display>, on <peer>'
   $('chat-model').textContent = modelText(a);
   fillModelPick(); fillEffortPick();
   paintCtx(); refreshCtx(name); paintPlan();
@@ -10188,6 +10323,7 @@ function attachStreamBubble(rec) {
   if (!rec.gotAny) { b.body.innerHTML = '<span style="opacity:.6">⏳ Thinking…</span>'; return; }
   paintReply(rec, rec.full);   // text and activity rows in the order they happened
   if (rec.claudeSignin) paintClaudeSigninNotice(b.el, rec.claudeSignin.detail, rec.text);   // the signed-out notice, on this new bubble (once per bubble)
+  if (rec.planRefused) paintPlanFix(b.el);   // the plan-used-up card, on this new bubble
   if (Number.isInteger(rec.autoContinueStopped)) paintAutoContinueButton(b.el, true);   // the Continue button, on this new bubble (once per bubble)
   if (rec.question) showQuestion(rec.question, () => { rec.question = null; });
   const pq = pendingQuestionsByAgent.get(rec.agent);
@@ -11579,12 +11715,15 @@ async function wkJson(url) {
 }
 function wkHistoryShow() {
   const body = $('wk-sheet').querySelector('.wk-body');
-  if (!wkHist.caller || (wkHist.caller !== '*' && !agentByName(wkHist.caller))) wkHist.caller = current || (isAdmin() ? '*' : ((agents[0] || {}).name || '*'));
+  // Whose workers is chosen again at every opening (a choice made inside the open sheet holds until it closes, also across
+  // Back from an old run): an admin sees every agent's workers; anyone else the agent in front (or the first agent).
+  const back = !!(wkView && wkView.keep) && (wkHist.items.length > 0 || wkHist.loading);
+  if (!back || !wkHist.caller || (wkHist.caller !== '*' && !agentByName(wkHist.caller))) wkHist.caller = isAdmin() ? '*' : (current || ((agents[0] || {}).name || '*'));
   const q = wkEl('input', 'wk-q');
   q.type = 'search'; q.placeholder = 'Search briefs and results…'; q.autocomplete = 'off'; q.enterKeyHint = 'search'; q.value = wkHist.q;
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); wkHist.q = q.value.trim(); q.blur(); wkLoad(true); } });
   const chips = wkEl('div', 'wk-filters');
-  for (const [v, label] of [['all', 'All'], ['named', 'Named agents'], ['temporary', 'Temporary'], ['failed', 'Failed']]) {
+  for (const [v, label] of [['all', 'All kinds'], ['named', 'Named agents'], ['temporary', 'Temporary'], ['failed', 'Failed']]) {
     const c = wkEl('button', 'wk-chip-f' + (wkHist.filter === v ? ' on' : ''), label);
     c.type = 'button';
     c.addEventListener('click', () => { wkHist.filter = v; chips.querySelectorAll('.wk-chip-f').forEach(x => x.classList.toggle('on', x === c)); wkLoad(true); });
@@ -11596,13 +11735,39 @@ function wkHistoryShow() {
   for (const [v, label] of opts) { const o = wkEl('option', null, label); o.value = v; pick.appendChild(o); }
   pick.value = opts.some(o => o[0] === wkHist.caller) ? wkHist.caller : (opts[0] || [''])[0];
   wkHist.caller = pick.value;
-  pick.addEventListener('change', () => { wkHist.caller = pick.value; wkLoad(true); });
+  pick.addEventListener('change', () => { wkHist.caller = pick.value; wkScope(); wkLoad(true); });
   chips.appendChild(pick);
-  body.append(q, chips, wkEl('div', 'wk-hlist'), wkEl('div', 'wk-status'));
+  const scope = wkEl('div', 'wk-scope');
+  scope.id = 'wk-scope';
+  body.append(q, chips, scope, wkEl('div', 'wk-hlist'), wkEl('div', 'wk-status'));
+  wkScope();
   body.querySelector('.wk-hlist').id = 'wk-hlist';
   body.querySelector('.wk-status').id = 'wk-hstatus';
   if (wkView.keep && (wkHist.items.length || wkHist.loading)) { wkHistoryRender(); body.scrollTop = wkView.scroll || 0; }   // Back from an old run: the list as it was
   else wkLoad(true);   // any other opening loads it afresh
+}
+// One plain line above the list while it shows one agent's workers, with "Show all" for an admin (same words as the desktop).
+function wkScope() {
+  const line = $('wk-scope');
+  if (!line) return;
+  line.textContent = '';
+  const caller = wkHist.caller;
+  line.hidden = !caller || caller === '*';
+  if (line.hidden) return;
+  const a = agentByName(caller);
+  line.appendChild(document.createTextNode(`Showing workers called by ${(a && (a.display || a.name)) || caller}.`));
+  if (isAdmin()) {
+    const all = wkEl('button', 'wk-scope-all', 'Show all');
+    all.type = 'button';
+    all.addEventListener('click', () => {
+      wkHist.caller = '*';
+      const pick = $('wk-sheet') && $('wk-sheet').querySelector('.wk-caller');
+      if (pick) pick.value = '*';
+      wkScope();
+      wkLoad(true);
+    });
+    line.append(' ', all);
+  }
 }
 async function wkLoad(reset) {
   if (!reset && (wkHist.loading || !wkHist.next)) return;
@@ -12663,13 +12828,62 @@ function interjectionDeferredNotes(rec, g) {
 }
 
 // The hub no longer stops a turn when the browser goes away, so Stop has to say so explicitly.
-function stopTurn(agent) {
+// Every Stop of this page names the EXACT turn: the id turn_start gave (turnOrigins / openTurns), or one read from the hub's status
+// (stopFetched) when this page never saw the turn start. A page with no id sends NO stop: it asks the hub which turn runs, remembers
+// that id and says 'Press Stop again to stop this reply.' so the next press carries it. No time guess stands in for an id.
+const stopFetched = {};   // agent -> the running turn's id as /api/agents/status said it (used only when no turn_start id is known)
+function stopTargetFor(agent) {
+  const o = agent ? currentTurnOrigin(agent) : null;
+  const ids = agent ? openTurns[agent] : null;
+  const id = (o && o.turnId) || (ids && ids.length ? ids[ids.length - 1] : null) || (agent ? stopFetched[agent] : null);
+  return { agent, turnId: typeof id === 'string' && id ? id : null };
+}
+// The turn this page still shows as running for the agent (its id), or null.
+function shownTurnId(agent) {
+  const o = currentTurnOrigin(agent);
+  const ids = openTurns[agent];
+  return (o && o.turnId) || (ids && ids.length ? ids[ids.length - 1] : null);
+}
+// After a Stop answer: the busy state changes only when the hub stopped the turn this page is still showing as running.
+function stopAnswerOwnsRun(agent, ans) {
+  return !!(ans && ans.stopped === true && ans.turnId && shownTurnId(agent) === ans.turnId);
+}
+// The turn running now for the agent, from the hub's status answer: its id, '' when nothing runs, null when it could not be read.
+async function runningTurnIdOf(agent) {
+  try {
+    const r = await api('/api/agents/status', { signal: AbortSignal.timeout(8000) });
+    if (!r || !r.ok) return null;
+    const d = await r.json();
+    const e = d && d.agents && d.agents[agent];
+    if (!e || !e.busy) return '';
+    return typeof e.turnId === 'string' ? e.turnId : null;
+  } catch { return null; }
+}
+// Resolves (never rejects) { stopped: true, turnId } only for a 200 answer whose parsed body says stopped === true; a cut-off or unparsable
+// body, a non-200, stopped:false, or no turn id known yet (needTurn: nothing is sent) is { stopped: false, message?, failed? }.
+async function stopTurn(agent, target) {
   try { voiceStopPlayback(); } catch { /* nothing playing */ }
-  return api('/api/chat/stop', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ agent }),
-  }).then(r => r.json().catch(() => ({ ok: r.ok }))).catch(() => null);
+  const tg = target || stopTargetFor(agent);
+  if (!tg.turnId) {
+    const id = await runningTurnIdOf(agent);
+    if (id) { stopFetched[agent] = id; return { stopped: false, needTurn: true, message: 'Press Stop again to stop this reply.' }; }
+    return { stopped: false, needTurn: true, message: id === '' ? 'That reply had already finished.' : 'Could not stop that reply. Try again.' };
+  }
+  try {
+    const r = await api('/api/chat/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent: tg.agent, turnId: tg.turnId }),
+    });
+    let d = null;
+    try { d = r && r.ok ? await r.json() : null; } catch { d = null; }
+    if (stopFetched[agent] === tg.turnId) delete stopFetched[agent];   // spent either way: the next press reads a fresh one
+    if (d && d.stopped === true) return { stopped: true, turnId: typeof d.turnId === 'string' ? d.turnId : null };
+    // The hub's reason ('ended' = the reply had already finished, 'other-turn' = a different turn runs now) comes with it: the stop
+    // paths (stopOwnTurn, stopRemoteRun) read an 'ended' answer as finished, not failed.
+    return { stopped: false, ...(d && typeof d.reason === 'string' && d.reason ? { reason: d.reason } : {}),
+      ...(d && typeof d.message === 'string' && d.message ? { message: d.message } : { failed: true }) };
+  } catch { return { stopped: false, failed: true }; }
 }
 
 function markUnread(agent) {
@@ -14150,7 +14364,7 @@ async function voiceCallAnswerAsk(vc, requestId, answer) {
   const question = vc.asks.get(requestId) || '';
   try {
     const r = await voiceCallPost('/api/ask_response', { agent: vc.agent, request_id: requestId, answers: { [question]: answer } });
-    if (!r.ok) toast('Could not send the answer');
+    if (!r.ok) { let j = {}; try { j = await r.json(); } catch { /* no body */ } toast(r.status === 403 && j && typeof j.error === 'string' && j.error ? j.error : 'Could not send the answer'); }   // refused (a card that needs the password): the hub's sentence
   } catch { toast('Could not send the answer'); }
 }
 
@@ -14838,6 +15052,7 @@ function voiceCallTurnReadFull(ev) {   // turn_read_full { agent, turnId }: only
 function voiceCallAsk(ev) {
   const vc = voiceCall; if (!vc || !ev || ev.agent !== vc.agent || !ev.request_id) return;
   if (Array.isArray(ev.questions) && ev.questions.length > 1) { toast('Answer these questions on screen'); return; }   // several questions: no voice answer, no partial answer
+  if (typeof window !== 'undefined' && window.hubStepUpCard && !window.hubStepUpCard.offerByVoice(ev)) { toast(window.hubStepUpCard.VOICE_TEXT); return; }   // a card that needs the password is answered on screen only
   const q0 = Array.isArray(ev.questions) && ev.questions[0] ? ev.questions[0] : {};
   const question = String(ev.question || q0.question || '');
   vc.asks.set(ev.request_id, question);
@@ -15703,6 +15918,25 @@ function callPanelCompactPaint() {
 }
 // Tight mode and the visible height. --vvh (on <html>) is the visual viewport's height, so the CSS fits the page, the slot's cap and the box's cap to
 // the visible area when the keyboard is up; tight = the box has focus or the visible height is under 560 px (the class composer-tight on #composer).
+// iOS Safari / WebKit keeps the layout viewport at full height when the keyboard opens and instead scrolls the page to reveal the focused box, so
+// the visual viewport ends up offsetTop px down the document while the body (now --vvh tall, from the top of the document) is above it: a blank
+// screen. With the visual viewport offset (and not pinch-zoomed) the document is scrolled back to the top AND the body is shifted down by the offset
+// so it covers exactly the visible area; the chat stays at the bottom if it was there. Android Chrome (layout viewport shrinks, offsetTop 0) never
+// takes this path, and the offset going back to 0 (keyboard closed) removes the shift.
+function composerViewportPin() {
+  const vv = window.visualViewport, b = document.body;
+  if (!vv || !b || !b.style) return;
+  const zoomed = !!(vv.scale && vv.scale >= 1.01);
+  const off = !zoomed && vv.offsetTop > 1 ? Math.round(vv.offsetTop) : 0;
+  const had = !!composerViewportPin.on;
+  if (!off && !had) return;
+  composerViewportPin.on = off > 0;
+  if (off) {
+    try { window.scrollTo(0, 0); } catch { /* no scrolling here */ }
+    b.style.transform = `translateY(${off}px)`;
+  } else b.style.transform = '';
+  if (typeof scrollChat === 'function') scrollChat();   // keeps a reader who was at the bottom at the bottom (it checks stick)
+}
 function composerTightPaint() {
   const c = $('composer'), i = $('msg-input'); if (!c) return;
   const vv = window.visualViewport;
@@ -15712,6 +15946,7 @@ function composerTightPaint() {
     if (h > 0 && (!vv || !vv.scale || vv.scale < 1.01)) root.style.setProperty('--vvh', `${Math.round(h)}px`);   // a pinch-zoomed page keeps the CSS fallback
     else root.style.removeProperty('--vvh');
   }
+  if (typeof composerViewportPin === 'function') composerViewportPin();
   const tight = (!!i && document.activeElement === i) || h < 560;
   c.classList.toggle('composer-tight', tight);
   teamSetupTight(tight);
@@ -16027,9 +16262,9 @@ function ownEntryIndex(hist, text, sentAt, hubDate, now = Date.now()) {
   return -1;
 }
 
-function stopReattach(ra) {
+function stopReattach(ra, acknowledged) {
   if (!ra) return;
-  stopTurn(ra.agent);
+  if (!acknowledged) { stopOwnTurn(ra.agent); return; }   // the hub's stopped:true comes first (stopOwnTurn calls this again with it)
   const partial = ra.partial || '';
   finishReattach(ra, partial ? `${partial}\n\n(stopped)` : '(stopped)', true, 'maybe');
 }
@@ -16223,6 +16458,10 @@ async function readStream(response, rec) {
       case 'interjection_deferred': interjectionDeferredNotes(rec, g); break;   // the turn could not take it in: its note says when it will reach the agent
       case 'reasoning': reasoningAdd(rec, g.text); break;   // the panel above the reply (painted only while the chat is open)
       case 'session_interrupted': if (visible()) addNote('⚠ Session interrupted'); break;
+      case 'plan_refused':   // the Claude plan is used up: the card with the three choices under this reply (kept on the record for a redraw)
+        rec.planRefused = true;
+        if (visible()) paintPlanFix(rec.bubble.el);
+        break;
       case 'claude_signin':   // Claude is signed out on the computer: the notice under this reply (kept on the record for a redraw after a chat switch)
         rec.claudeSignin = { detail: g.detail };
         if (visible()) paintClaudeSigninNotice(rec.bubble.el, g.detail, rec.text);
@@ -16327,6 +16566,35 @@ function closeQuestion(requestId, how, waitedSeconds, stopped) {
   retireSoon(box);
   if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // gone: the suggestion card unfolds
 }
+// A card whose yes button needs the account check (stepUp, lib/ui-step-up-card.js): the first press opens the password (and
+// two-factor code) in place above the buttons; the next press sends the answer with them. A refused check keeps the box, the fields
+// and the hub's sentence; the password is emptied after every send and never kept. The box says it was answered only once the hub took it.
+function questionStepUpWire(box, acts, confirm, data, yesWords, yesAnswer, suLib, onAnswered) {
+  const request_id = data.request_id;
+  let check = null, busy = false;
+  const sendNow = async () => {
+    if (busy || !check) return;
+    const given = check.read();
+    check.clear();
+    busy = true; confirm.disabled = true; check.showError('');
+    const agent = data.agent || (typeof current === 'string' && current) || '';
+    const r = await suLib.send(api, suLib.withStepUp({ request_id, answers: { '0': yesAnswer }, ...(agent ? { agent } : {}) }, given));
+    busy = false; confirm.disabled = false;
+    if (!r.ok) { if (box.isConnected) check.failed(r); return; }   // the box stays open (a 403 with stepUp: the fields stay)
+    if (onAnswered) onAnswered();
+    box.innerHTML = `<div class="done">Answered: ${esc(yesWords)}</div>`;
+    questionBoxes.delete(request_id);
+    retireSoon(box);
+    if (typeof questionCardFoldSync === 'function') questionCardFoldSync();
+  };
+  confirm.addEventListener('click', () => {
+    if (check) return sendNow();
+    suLib.ensureStyle(document);
+    check = suLib.mount(document, box, { totp: suLib.totpOn(hubMe), then: suLib.thenLine(data), onSubmit: sendNow });
+    box.insertBefore(check.el, acts);   // above the buttons
+    check.focus();
+  });
+}
 function showQuestion(data, onAnswered) {
   const { request_id, questions } = data;
   if (!request_id || !Array.isArray(questions)) return;
@@ -16389,7 +16657,9 @@ function showQuestion(data, onAnswered) {
     const confirm = document.createElement('button');
     confirm.type = 'button'; confirm.className = 'qsubmit'; confirm.textContent = words.yes;
     if (data.change && data.change.yesDanger === true) confirm.classList.add('qdanger');   // Stop all's yes is red
-    confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
+    const suLib = typeof window !== 'undefined' ? window.hubStepUpCard : null;
+    if (suLib && suLib.needsCheck(data, pick('Confirm'))) questionStepUpWire(box, acts, confirm, data, words.yes, pick('Confirm'), suLib, onAnswered);   // the yes button gives access (a share): the account check first (lib/ui-step-up-card.js)
+    else confirm.addEventListener('click', () => submit({ '0': pick('Confirm') }, words.yes));
     grp.appendChild(cancel); grp.appendChild(confirm);
     acts.appendChild(grp);
     box.appendChild(acts);
@@ -16580,7 +16850,7 @@ function cardHeaderLookup(name) {
 // The header's fields of an ask_user event (the rest of the event is not the card's).
 function cardHeaderFields(ev) {
   const out = {};
-  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
   return out;
 }
 function questionCardOf(data) {
@@ -16861,6 +17131,10 @@ async function openUpdateSheet() {
   for (const r of d.querySelectorAll('input[name="upd-channel"]')) r.addEventListener('change', refresh);
   $('upd-close').addEventListener('click', () => d.close());
   go.addEventListener('click', () => runUpdateFromPhone(chosen()));
+  // A wallet set up: say beforehand that the restart locks it (the same sentence as the Restart question)
+  walletIsSetUp().then((has) => {
+    if (has && d.open && $('upd-go') && !$('upd-wallet-hint')) $('upd-go').parentNode.insertAdjacentHTML('beforebegin', `<p class="upd-hint" id="upd-wallet-hint"><small>${esc(WALLET_RESTART_LINE)}</small></p>`);
+  }).catch(() => {});
 }
 
 async function runUpdateFromPhone(channel, force = false, asideOnly = false) {
@@ -17231,6 +17505,22 @@ async function walletLockedNotice(box) {
   } catch (e) { box.checked = !on; walletShowMsg(pkErrorText(e), false); }
 }
 
+// Is a wallet set up? The last wallet status when the Wallet sheet read one, else one quick read (2 s at most); unknown counts as no.
+const WALLET_RESTART_LINE = 'Restarting locks the wallet; unlock it again afterwards.';
+async function walletIsSetUp() {
+  try {
+    let s = walletStatus;
+    if (!s) { const r = await api('/api/wallet/status', { signal: AbortSignal.timeout(2000) }); if (!r.ok) return false; s = await r.json(); }
+    return !!(s && s.keystore && s.keystore.exists);
+  } catch { return false; }
+}
+// Adds the wallet sentence to the open Restart question (and to the Update sheet's button, see openUpdateSheet) when a wallet is set up.
+function restartWalletLine() {
+  walletIsSetUp().then((has) => {
+    const el = $('restart-text');
+    if (has && el && $('restart-confirm').open && !el.textContent.includes(WALLET_RESTART_LINE)) el.textContent += ' ' + WALLET_RESTART_LINE;
+  }).catch(() => {});
+}
 // ── Restart the hub (same POST /api/restart the desktop button uses; the
 // service manager brings the hub back, so the page only has to wait) ─────────
 function confirmRestart() {
@@ -17240,6 +17530,7 @@ function confirmRestart() {
   if (busy.length) text = `${busy.length} agent${busy.length > 1 ? 's are' : ' is'} still working (${busy.map(displayName).join(', ')}). Restarting now cuts ${busy.length > 1 ? 'those turns' : 'that turn'} short. ` + text;
   $('restart-text').textContent = text;
   $('restart-confirm').showModal();
+  restartWalletLine();   // a wallet set up: the question says the restart locks it
 }
 
 async function restartHub() {
@@ -17543,7 +17834,90 @@ function connectEvents() {
   on('compaction_start', onCompactionStart);
   on('compaction_progress', onCompactionProgress);
   on('compaction_end', onCompactionEnd);
+  // a line saved outside a turn (an answer from a linked Maestro): the open chat of that agent reads its history again
+  on('chat_line', (ev) => {
+    if (!ev || !ev.agent || current !== ev.agent || streams.has(ev.agent) || reattaches.has(ev.agent)) return;
+    const hg = histGen;
+    const key = (e) => `${e && e.ts}|${e && e.role}|${e && e.content}|${e && e.last_ts}|${e && e.turns}`;
+    const before = chatHistory.map(key).join('\n');
+    rereadHistory(ev.agent).then(replaced => {   // read back, then redraw only when something new came (as for a marked reply)
+      if (replaced && hg !== histGen && chatHistory.map(key).join('\n') !== before && chatOpenFor(ev.agent) && !streams.has(ev.agent) && !reattaches.has(ev.agent)) {
+        const s = $('chat-scroll'), atBottom = !s || s.scrollHeight - s.scrollTop - s.clientHeight < 40, top = s ? s.scrollTop : 0;
+        renderHistory();
+        if (s && !atBottom) s.scrollTop = top; else scrollChat();
+      }
+    });
+  });
   on('agent_updated', onAgentUpdated);
+  // The agent list itself changed (created, deleted, renamed, shared): re-fetch it (bursts coalesced in onAgentsChanged).
+  on('agents_changed', onAgentsChanged);
+  // A link formed, changed or was removed (admins only). The Settings sheet's frame has no stream: it is told, and its Links screen
+  // updates; with no sheet open, a new link says so in a toast that opens Settings at Links.
+  on('links_changed', (ev) => {
+    if (!ev || typeof ev !== 'object' || !(ev.kind === 'linked' || ev.kind === 'removed' || ev.kind === 'changed' || ev.kind === 'peer_shared')) return;
+    // peer_shared: the names added or removed, texts from another install (each at most 80 characters, at most 20)
+    const names = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.length <= 80).slice(0, 20) : []);
+    const shared = ev.kind === 'peer_shared' ? { added: names(ev.added), removed: names(ev.removed) } : {};
+    const peerName = typeof ev.peerName === 'string' ? ev.peerName.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 80) : '';
+    const s = settingsSheet;
+    if (s && s.ready && !s.away && s.frame && s.frame.contentWindow) {
+      try { s.frame.contentWindow.postMessage({ type: 'mm-links-changed', ev: { kind: ev.kind, linkId: typeof ev.linkId === 'string' ? ev.linkId.slice(0, 200) : '', peerName, role: typeof ev.role === 'string' ? ev.role.slice(0, 40) : '', ...shared } }, location.origin); } catch { /* the frame is going away */ }
+      return;
+    }
+    if (ev.kind === 'peer_shared') {   // the same words as on the Links screen, from the same helper
+      const clean = (x) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+      const list = (a) => { const c = a.map(clean).filter(Boolean); return c.length <= 1 ? c.join('') : c.slice(0, -1).join(', ') + ' and ' + c[c.length - 1]; };
+      const who = peerName || 'the other Maestro', add = list(shared.added), gone = list(shared.removed);
+      const words = add ? who + ' shared ' + add + ' with you: ' + (ev.level === 'look' ? 'answer questions and read shared files' : 'answer questions only') + '. You can talk to it under Linked in your agent list.' : gone ? who + ' stopped sharing ' + gone + ' with you.' : '';
+      if (words) toast(words, 6000, () => settingsSheetOpen('OPT-1110'));
+      return;
+    }
+    if (ev.kind === 'linked') toast('Linked with ' + (peerName || 'the other Maestro') + '. Choose what to share in Settings, Links.', 6000, () => settingsSheetOpen('OPT-1110'));
+  });
+  // A share card was confirmed and applied: the result in the agent's open chat as a small note, else a strip that stays until closed;
+  // with Undo when there is an undoId. The Settings frame (no stream) is told to re-read its Links screen. Same words as the desktop page.
+  on('net_share_done', (ev) => {
+    if (!ev || typeof ev !== 'object' || typeof ev.text !== 'string') return;
+    const text = ev.text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!text) return;
+    const undoId = typeof ev.undoId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(ev.undoId) ? ev.undoId : '';
+    const linkId = typeof ev.linkId === 'string' ? ev.linkId.slice(0, 200) : '';
+    const s = settingsSheet;
+    if (s && s.ready && !s.away && s.frame && s.frame.contentWindow) {
+      try { s.frame.contentWindow.postMessage({ type: 'mm-links-changed', ev: { kind: 'changed', linkId, peerName: '', role: '' } }, location.origin); } catch { /* the frame is going away */ }
+    }
+    let box = null, strip = false;
+    if (typeof ev.agent === 'string' && chatOpenFor(ev.agent)) { try { box = addNote(text); } catch { box = null; } }
+    if (!box) {
+      strip = true;
+      document.getElementById('net-share-strip')?.remove();
+      box = document.createElement('div'); box.id = 'net-share-strip'; box.setAttribute('role', 'status');
+      box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:12px;z-index:100000;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:var(--bg-card);color:var(--text);border:1px solid var(--border);box-shadow:0 4px 18px var(--shadow-color)';
+      document.body.appendChild(box);
+    }
+    box.textContent = '';
+    const words = document.createElement('span'); words.textContent = text; box.appendChild(words);
+    const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'margin-left:8px;cursor:pointer'; b.addEventListener('click', fn); box.appendChild(b); return b; };
+    if (undoId) {
+      const undo = mk('Undo', async () => {
+        undo.disabled = true;
+        let say = 'Could not undo.';
+        try {
+          const r = await fetch('/api/net/share-changes/undo', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: undoId }) });
+          let j = null; try { j = await r.json(); } catch { j = null; }
+          if (r.ok) say = 'Undone.';
+          else if (r.status === 403 && j && j.stepUp === true) {   // this undo needs the account check: Settings, Links, at that change
+            settingsNetChangeNext = undoId;
+            settingsSheetOpen('OPT-1110');
+            undo.disabled = false;
+            return;
+          } else if (j && typeof j.error === 'string' && j.error) say = j.error.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 300) || say;
+        } catch { /* the words above */ }
+        words.textContent = say; undo.remove();
+      });
+    }
+    if (strip) { const c = mk('Close', () => box.remove()); c.setAttribute('aria-label', 'Close this notice'); }
+  });
   // The agent card (lib/ui-agent-card.js) follows the same events through this page's stream, not one of its own.
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
   on('agent_renamed', (ev) => { agentCardEmit('agent_renamed', ev); });
@@ -17911,6 +18285,7 @@ function onCompactionEnd(ev) {
 }
 async function compressNow() {
   if (!current) { toast('Open an agent\'s chat first'); return; }
+  if (!canChangeAgent(current)) { $('menu').classList.remove('open'); toast(OWNER_ONLY_TEXT); return; }
   $('menu').classList.remove('open');
   const agent = current;
   let mode = 'off';
@@ -17929,7 +18304,7 @@ async function compressNow() {
   try { r = await api(`/api/agents/${encodeURIComponent(agent)}/compaction/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
   catch (e) { toast(`Could not start: ${e.message}`); return; }
   try { d = await r.json(); } catch {}
-  if (!r.ok || !d || d.ok === false) { toast(`Could not start: ${(d && d.error) || `HTTP ${r.status}`}`); return; }
+  if (!r.ok || !d || d.ok === false) { toast(`Could not start: ${hubWhyRefused(d, r.status)}`); return; }
   toast(`Memory tidying started (${compactionModeLabel(d.mode || mode)})`);
 }
 
@@ -18076,7 +18451,8 @@ function paintBusyCard() {
   const simple = typeof simpleOn === 'function' && simpleOn();   // Simple: a quiet plain line, only who it waits on, never a tool's name or input
   const waiting = simple ? chatViewWaiting(current, live, Date.now(), displayName) : '';
   const detail = simple ? (typeof waiting === 'string' && /^waiting on /.test(waiting) ? waiting : '') : chatBusyDetail(current);   // the desktop's '^waiting on' filter
-  const busyWords = `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${simple ? chatViewElapsed(info.since, Date.now()).replace(/ /g, '\xa0') : chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
+  const peerBusy = /^Busy on /.test(info.text);   // busy on the other install: no timer from this side
+  const busyWords = peerBusy ? `${simple ? '' : '\u23F3 '}${info.text}` : `${simple ? '' : '\u23F3 '}${info.text} \u00B7 ${simple ? chatViewElapsed(info.since, Date.now()).replace(/ /g, '\xa0') : chatViewElapsed(info.since, Date.now())}${detail ? ` \u00B7 ${detail}` : ''}`;   // as the header: words, time, detail
   if (!simple) busyCardEl.textContent = busyWords;
   else {
     // Simple: the words are a button that opens Tasks at the task, and "Stop" (red, 44 px) ends the line; built once, so a repaint keeps the focus
@@ -18733,6 +19109,8 @@ function wire() {
   input.addEventListener('focus', composerTightPaint);
   input.addEventListener('blur', () => { composerTightPaint(); setTimeout(composerTightPaint, 300); });
   if (vvPaint) vvPaint.addEventListener('resize', composerTightPaint);
+  if (vvPaint) vvPaint.addEventListener('scroll', composerViewportPin);   // iOS pans the visual viewport after the resize (and while typing): the body follows
+  window.addEventListener('scroll', () => { if (window.visualViewport && window.visualViewport.offsetTop > 1) composerViewportPin(); });
   window.addEventListener('resize', composerTightPaint);
   // The offer slot's room: the box growing (this listener runs after the one above that sizes the box), the visual viewport moving (iOS scrolls it
   // with the keyboard up), and any other part of the composer or the chat header changing size. The slot itself is not observed (its cap is the output).
@@ -18832,6 +19210,22 @@ function wire() {
 // Admins only. Read when the page loads, every 5 minutes, after a settings_changed event and when the page comes back to the front.
 let reviewSeq = 0;
 let reviewLastResult = null;   // the last answer reviewPaint drew: Simple's For your review line reads it
+// A Claude sign-in just worked: the hub queues its own quick health run; wait until no run is going, then refresh the banner.
+let rvSignedInBusy = false;
+async function rvAfterSignIn() {
+  if (rvSignedInBusy) return;
+  rvSignedInBusy = true;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const running = async () => { const r = await fetch('/api/system-health', { credentials: 'same-origin' }); if (!r.ok) throw new Error('HTTP ' + r.status); const v = await r.json(); return !!(v && v.running); };
+  const waitEnd = async (until) => { while (Date.now() < until) { await sleep(2000); if (!(await running())) return; } };
+  try {
+    const until = Date.now() + 300000;
+    await sleep(1000);   // the server queues its own quick run as the sign-in finishes
+    await waitEnd(until);
+  } catch { /* the refresh below still happens */ }
+  rvSignedInBusy = false;
+  try { await reviewRefresh(); } catch { /* the next refresh catches up */ }
+}
 async function reviewRefresh() {
   const RV = window.hubReview, seq = ++reviewSeq;
   let r = null;
@@ -18902,7 +19296,7 @@ function reviewPaintBanner(r) {
   }
   const f = b.fix;
   bar.innerHTML = `<span class="rvb-text">${esc(b.title)}${b.more > 0 ? ` (and ${b.more} more to fix)` : ''}.</span> <a href="#" class="rvb-open">Open For your review</a>`
-    + (f && f.href ? ` <a href="${esc(f.href)}" class="rvb-fix">${esc(f.label)}</a>` : f && f.api ? ` <button type="button" class="rvb-fix" data-api="${esc(f.api)}" data-method="${esc(f.method || 'POST')}">${esc(f.label)}</button>` : f && f.kind === 'claude-signin' ? ' <span class="rvb-signin"></span>' : f && f.kind === 'restart' ? ' <button type="button" class="rvb-fix rvb-restart">Restart your Maestro</button>' : '');
+    + (f && f.href ? ` <a href="${esc(f.href)}" class="rvb-fix">${esc(f.label)}</a>` : f && f.api ? ` <button type="button" class="rvb-fix" data-api="${esc(f.api)}" data-method="${esc(f.method || 'POST')}">${esc(f.label)}</button>` : f && f.kind === 'claude-signin' ? ' <span class="rvb-signin"></span>' : f && f.kind === 'chatgpt-signin' ? ' <span class="rvb-gsignin"></span>' : f && f.kind === 'restart' ? ' <button type="button" class="rvb-fix rvb-restart">Restart your Maestro</button>' : '');
   const open = bar.querySelector('.rvb-open');
   if (open) open.addEventListener('click', (e) => { if (e.preventDefault) e.preventDefault(); settingsSheetOpen('', 'review'); });
   // the restart fix (a Health item that says "Press Restart your Maestro"): the same confirm as the menu's Restart
@@ -18916,6 +19310,8 @@ function reviewPaintBanner(r) {
   });
   const slot = bar.querySelector('.rvb-signin');
   if (slot) { const s = typeof ClaudeSignin !== 'undefined' ? ClaudeSignin.healthButton({ action: 'claude-signin' }) : null; if (s) slot.appendChild(s); }
+  const gslot = bar.querySelector('.rvb-gsignin');   // ChatGPT: the same, with the ChatGPT panel's button
+  if (gslot) { const s = typeof CodexSignin !== 'undefined' ? CodexSignin.healthButton({ action: 'chatgpt-signin' }) : null; if (s) gslot.appendChild(s); }
   if (!hadCached && wasHidden) { bar.classList.add('mm-rvb-enter'); setTimeout(() => bar.classList.remove('mm-rvb-enter'), 300); }   // newly appearing: slides in once
   bar.hidden = false;
   html.classList.remove('mm-rvb-cached');
@@ -18923,6 +19319,12 @@ function reviewPaintBanner(r) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) reviewRefresh().catch(() => {}); });
 setInterval(() => reviewRefresh().catch(() => {}), 5 * 60 * 1000);
+if (typeof window.addEventListener === 'function') window.addEventListener('mm:claude-signed-in', () => {
+  rvAfterSignIn().catch(() => {});   // health re-run, wait, then the banner (see rvAfterSignIn)
+});   // a Claude sign-in just worked: the banner clears without a reload
+if (typeof window.addEventListener === 'function') window.addEventListener('mm:chatgpt-signed-in', () => {
+  rvAfterSignIn().catch(() => {});   // the ChatGPT twin: health re-run, wait, then the banner
+});
 // ── review count (end) ──
 
 // ── Multi-user: owner switcher, account menu, Profile and Security sheets ──────
@@ -19096,6 +19498,14 @@ function reloadArrowClick() {
 }
 
 
+// "Tidy memory now" changes the agent: for a member it is only shared with, it is disabled and ONE line says why.
+function menuCompactPaint() {
+  const b = $('menu-compact'); const note = $('menu-compact-note');
+  const locked = !!current && !canChangeAgent(current);
+  if (b) { b.disabled = locked; b.title = locked ? OWNER_ONLY_TEXT : ''; }
+  if (note) { note.hidden = !locked; note.textContent = locked ? OWNER_ONLY_TEXT : ''; }
+  if (typeof menuGroupsSync === 'function') menuGroupsSync();
+}
 function toggleMenu(e) {
   e.stopPropagation();
   const menu = $('menu');
@@ -19103,6 +19513,7 @@ function toggleMenu(e) {
   menu.classList.toggle('open');
   if (menu.classList.contains('open')) paintMenuCredit();
   if (menu.classList.contains('open')) paintVersionLabel();
+  if (menu.classList.contains('open')) menuCompactPaint();
   if (menu.classList.contains('open')) refreshMemoryHealth();
   if (menu.classList.contains('open') && typeof menuOnOpen === 'function') menuOnOpen();
 }
@@ -19294,6 +19705,8 @@ function openSubsSheet() {
   $('menu').classList.remove('open');
   const sh = subsSheet();
   if (!sh.classList.contains('open')) { sh.classList.add('open'); dialogGuard.open(sh, { close: sh.closeSheet }); }
+  subsClaudeAccount(sh);
+  subsChatgptRow(sh);
   paintSubsSheet();
   (async () => {
     if (!planUsageLast) { try { const r = await api('/api/plan-usage'); if (r.ok) planUsageLast = await r.json(); } catch { /* shown as no reading */ } }
@@ -19303,20 +19716,81 @@ function openSubsSheet() {
     if (subsOnFlag && (!Number.isFinite(t) || Date.now() - t > 30 * 60000)) subsReadNow('codex');   // the hub allows one read a minute
   })();
 }
+// Claude signed in or out on this computer, with Sign out and Sign in with a different account (lib/ui-claude-account.js; admins only)
+function subsClaudeAccount(sh) {
+  const body = sh && sh.querySelector('.subs-body');
+  if (!body || typeof ClaudeAccount === 'undefined') return;
+  let host = sh.querySelector('.subs-claude-account');
+  if (!host) { host = document.createElement('div'); host.className = 'subs-claude-account'; host.style.padding = '12px 14px 4px'; body.insertBefore(host, body.firstChild); }   // inside the scrolling body, so a keyboard never hides it
+  ClaudeAccount.mount(host, { doc: document });
+  // How do I get a Claude subscription? The shared guide (lib/ui-provider-guide), right under the account line.
+  if (window.hubProviderGuide && !sh.querySelector('.subs-claude-guide')) {
+    const g = document.createElement('div'); g.className = 'subs-claude-guide pg-slot'; g.setAttribute('data-pg-id', 'claude'); g.style.padding = '0 14px 4px';
+    g.innerHTML = hubProviderGuide.html('claude');
+    host.parentNode.insertBefore(g, host.nextSibling);
+  }
+  // the plan used up: the card with the three choices at the top of the sheet too (draws nothing otherwise)
+  if (typeof PlanFix !== 'undefined') {
+    let pf = sh.querySelector('.subs-plan-fix');
+    if (!pf) { pf = document.createElement('div'); pf.className = 'subs-plan-fix'; pf.style.padding = '0 14px'; host.parentNode.insertBefore(pf, host); }
+    PlanFix.mount(pf, { doc: document, openKey: () => { sh.closeSheet && sh.closeSheet(); location.hash = '#settings-for=OPT-0340'; }, onClose: () => { pf.textContent = ''; }, subscriptions: true, totp: () => !!(hubMe && hubMe.user && hubMe.user.totpEnabled === true), onShown: (on) => { sh.classList.toggle('pf-shown', !!on); } });
+  }
+}
+// ChatGPT signed in or not on this computer, with a Sign in to ChatGPT button (lib/ui-codex-signin.js); after the Claude account line
+function subsChatgptRow(sh) {
+  const body = sh && sh.querySelector('.subs-body');
+  if (!body) return;
+  let host = sh.querySelector('.subs-chatgpt-account');
+  if (!host) {
+    host = document.createElement('div'); host.className = 'subs-chatgpt-account'; host.style.padding = '4px 14px';
+    const after = sh.querySelector('.subs-claude-guide') || sh.querySelector('.subs-claude-account');
+    if (after && after.parentNode === body) body.insertBefore(host, after.nextSibling); else body.insertBefore(host, body.firstChild);
+  }
+  // How do I get a ChatGPT subscription? The shared guide (lib/ui-provider-guide), right under the ChatGPT line.
+  if (window.hubProviderGuide && !sh.querySelector('.subs-chatgpt-guide')) {
+    const g = document.createElement('div'); g.className = 'subs-chatgpt-guide pg-slot'; g.setAttribute('data-pg-id', 'chatgpt'); g.style.padding = '0 14px 4px';
+    g.innerHTML = hubProviderGuide.html('chatgpt');
+    host.parentNode.insertBefore(g, host.nextSibling);
+  }
+  host.textContent = '';
+  const line = document.createElement('span'); line.className = 'subs-chatgpt-state'; line.textContent = 'ChatGPT: checking…';
+  host.appendChild(line);
+  let signBtn = null;
+  if (typeof CodexSignin !== 'undefined' && CodexSignin.healthButton) {
+    const b = CodexSignin.healthButton({ action: 'chatgpt-signin' });
+    if (b) { b.style.marginLeft = '8px'; host.appendChild(b); signBtn = b; }
+  }
+  const paint = async () => {
+    try {
+      const r = await api('/api/welcome/chatgpt-status');
+      const d = r && r.ok ? await r.json() : null;
+      host.hidden = !d;   // not an admin (or no answer): nothing to sign in from here
+      const acct = d && d.signedIn && d.account && typeof d.account.email === 'string' && d.account.email ? d.account : null;
+      if (signBtn) signBtn.hidden = !!(d && d.signedIn);   // the Sign in button is only for a ChatGPT that is not signed in
+      line.textContent = acct ? 'ChatGPT: signed in as ' + acct.email + (acct.plan ? ' (' + acct.plan + ')' : '') : !d ? 'ChatGPT: could not read its status.' : d.signedIn ? 'ChatGPT: signed in' : d.installed ? "ChatGPT isn't signed in." : 'ChatGPT: not connected';
+    } catch { line.textContent = 'ChatGPT: could not read its status.'; }
+  };
+  paint();
+  if (window.__subsChatgptSignedIn) window.removeEventListener('mm:chatgpt-signed-in', window.__subsChatgptSignedIn);
+  window.__subsChatgptSignedIn = () => { if (host.isConnected !== false) paint(); };   // signed in: the line asks again
+  window.addEventListener('mm:chatgpt-signed-in', window.__subsChatgptSignedIn);
+}
 function paintSubsSheet(msg) {
   const sh = $('subs-sheet');
   if (!sh || !sh.classList.contains('open')) return;
-  const body = sh.querySelector('.subs-body');
+  const scroller = sh.querySelector('.subs-body');   // the sheet's scrolling body: the plan card and the Claude account line sit at its top
+  let body = scroller.querySelector(':scope > .subs-figs');   // the usage figures, repainted here (never the card above them)
+  if (!body) { body = document.createElement('div'); body.className = 'subs-figs'; scroller.appendChild(body); }
   const keep = body.querySelector('.subs-msg');
   const text = msg !== undefined ? msg : (keep ? keep.textContent : '');
   const codexAgents = (typeof agents !== 'undefined' && Array.isArray(agents) ? agents : []).some(a => a && /^codex-cli\//.test(String(a.model || '')));
-  const scroll = body.scrollTop;
+  const scroll = scroller.scrollTop;
   body.innerHTML = `<label class="subs-switch"><input type="checkbox" id="subs-on" ${subsOnFlag ? 'checked' : ''}> <span>Subscription usage</span></label>` +
     `<div class="subs-hint">${escapeHtml("Shows how much of each subscription's allowance is used, in Settings, the chat header and your lead's notes. Free: no turns are spent to read it.")}</div>` +
     (subsOnFlag ? subsWindowsHtml(planUsageLast, codexUsageLast, { now: Date.now(), codexAgents }) +
       '<div class="subs-actions"><button type="button" data-subs-read="claude">Read now (Claude)</button><button type="button" data-subs-read="codex">Read now (ChatGPT)</button></div>' : '') +
     `<div class="subs-msg subs-err">${escapeHtml(text)}</div>`;
-  body.scrollTop = scroll;
+  scroller.scrollTop = scroll;
 }
 async function subsReadNow(which) {
   paintSubsSheet('Reading...');
@@ -19503,14 +19977,64 @@ function settingsSheetLoad() {
   s.el.querySelector('.ssh-stuck').hidden = true;
   clearTimeout(s.timer);
   s.timer = setTimeout(settingsSheetFailed, SETTINGS_SHEET_WAIT_MS);
+  if (settingsNetChangeNext) { s.netChange = settingsNetChangeNext; settingsNetChangeNext = ''; }   // a sharing notice's change: the frame opens Links at it
   // the chat this phone has open: Settings → Notifications → "For an agent" starts on it
   // a door (/mobile#settings-for=OPT-xxxx) goes on to the frame as its hash: Settings opens at that record
   s.frame.src = SETTINGS_SHEET_URL + (typeof current === 'string' && current ? '&agent=' + encodeURIComponent(current) : '') + (s.door ? '#settings-for=' + s.door : s.group ? '#settings-group=' + s.group : '');
+  if (s.netChange) s.frame.src = s.frame.src.replace('?', '?netchange=' + s.netChange + '&');   // a sharing notice's change (12 hex): Links opens at it (set in the same task: one load)
 }
+let settingsNetChangeNext = '';   // a sharing notice's change id, for the Settings sheet's next load
+// read when the script loads: the start-up routing reads the hash as a route before the Settings door runs
+// kept for a minute across one reload (the page reloads once when a new build's service worker takes over, after the address was
+// already tidied): sessionStorage, this tab only, cleared when used
+const NET_CHANGE_KEY = 'mm-net-change';
+function netChangeKept() {
+  try {
+    const j = JSON.parse(sessionStorage.getItem(NET_CHANGE_KEY) || 'null');
+    sessionStorage.removeItem(NET_CHANGE_KEY);
+    return j && /^[0-9a-f]{12}$/.test(String(j.id)) && Number.isFinite(j.at) && Date.now() - j.at >= 0 && Date.now() - j.at < 60000 ? String(j.id) : '';
+  } catch { return ''; }
+}
+let netChangeLoadUrl = (typeof location !== 'undefined') ? netChangeFromLocation(location.search, location.hash) : '';   // from the address at load
+let netChangeAtLoad = netChangeLoadUrl || ((typeof location !== 'undefined') ? netChangeKept() : '');
+// The change id of a sharing notice's address (/mobile?links=1#<12 hex>), or '' (the same rule as lib/ui-net-links.js changeFromLocation).
+function netChangeFromLocation(search, hash) {
+  let on = false;
+  try { on = new URLSearchParams(search || '').get('links') === '1'; } catch { on = false; }
+  const m = /^#([0-9a-f]{12})$/.exec(String(hash || ''));
+  return on && m ? m[1] : '';
+}
+// /mobile?planfix=1 (the plan-used-up push notice): the Subscriptions sheet opens with the card and the Claude account line.
+// Read when the script loads and kept for a minute, so the page's one reload when its service worker takes over keeps it.
+const PLAN_FIX_KEY = 'mm-planfix';
+let planFixAtLoad = (() => {
+  try {
+    if (new URLSearchParams(location.search).get('planfix') === '1') { sessionStorage.setItem(PLAN_FIX_KEY, String(Date.now())); return true; }
+    const at = Number(sessionStorage.getItem(PLAN_FIX_KEY));
+    return Number.isFinite(at) && Date.now() - at < 60000;
+  } catch { return false; }
+})();
 // /mobile#settings-for=OPT-xxxx: the Settings sheet opens at that record (the frame does the finding); the address goes back to what it was.
 function settingsDoorPhone() {
   const H = window.hubSettingsHelp;
   const run = () => {
+    if (planFixAtLoad) {
+      planFixAtLoad = false;
+      // the marker is not cleared: the page's one reload when its service worker takes over must open the sheet again; it lapses a minute after the tap
+      try { window.history.replaceState(window.history.state, '', location.pathname + location.hash); } catch { /* the address stays */ }
+      if (typeof openSubsSheet === 'function') { openSubsSheet(); return; }
+    }
+    // a sharing notice (/links#<change id>, sent on as /mobile?links=1#<id>): Settings opens at Links, at that change
+    const fromUrl = netChangeFromLocation(location.search, location.hash) || netChangeLoadUrl;   // a kept id (after the reload) is not kept again
+    const netChange = fromUrl || netChangeAtLoad;
+    netChangeAtLoad = ''; netChangeLoadUrl = '';   // used once
+    if (netChange) {
+      try { window.history.replaceState(window.history.state, '', location.pathname); } catch { /* the address stays */ }
+      if (fromUrl) { try { sessionStorage.setItem(NET_CHANGE_KEY, JSON.stringify({ id: fromUrl, at: Date.now() })); } catch { /* no storage: a reload loses it */ } }
+      settingsNetChangeNext = netChange;   // taken by the sheet's next load (settingsSheetLoad)
+      settingsSheetOpen('OPT-1110');
+      return;
+    }
     const d = H && H.parseDoorHash(location.hash, 'settings-for');
     if (!d) return;
     try { window.history.replaceState(window.history.state, '', location.pathname + location.search); } catch { /* the hash stays */ }
@@ -21427,12 +21951,26 @@ async function simpleThemeTap() {
   simpleToggleSync();
   toast('Could not save that');
 }
+// The "Check for updates" row at the top of Simple's Settings: the wording the desktop uses, from this page's own update state (ucState; one read when it has none yet).
+function simpleUpdateLabelPaint(btn) {
+  const paint = () => {
+    const s = isAdmin() ? ucState : null;
+    const ready = !!(s && s.enabled && s.available);
+    const t = btn.querySelector('b') || btn;
+    t.textContent = ready ? 'Update available: ' + (s.latestVersion || 'new version') : 'Check for updates';
+    btn.classList.toggle('st-top-ready', ready);
+  };
+  paint();
+  if (!ucState && typeof refreshUpdateCheck === 'function') refreshUpdateCheck().then(() => { if (btn.isConnected) paint(); }).catch(() => {});
+}
 function simpleSettingsOpen() {
   if (!simpleOn()) return;
   const d = simpleDialog('simple-settings-sheet');
   const name = (hubMe && hubMe.user && (hubMe.user.name || hubMe.user.login)) || '';
   d.setAttribute('aria-label', 'Settings');
   d.innerHTML = '<h3>Settings</h3>' +
+    (hubMe && hubMe.isAdmin === true ? '<button type="button" class="ss-row ss-top" id="ss-top-restart"><b>Restart your Maestro</b></button>' +
+      '<button type="button" class="ss-row ss-top" id="ss-top-update"><b>Check for updates</b></button>' : '') +
     (hubMe && hubMe.isAdmin === true ? '<h4 class="ss-gh" id="ss-g-review">For your review</h4>' +
       '<div class="ss-sec ss-rhint" id="ss-review-line" role="status">Checking…</div>' +
       '<button type="button" class="ss-row" id="ss-review"><b>Review</b></button>' : '') +
@@ -21499,6 +22037,9 @@ function simpleSettingsOpen() {
     paintReviewLine();
     if (!reviewLastResult) reviewRefresh().then(() => { if (d.isConnected) paintReviewLine(); }).catch(() => {});
   }
+  $('ss-top-restart')?.addEventListener('click', () => { d.close(); confirmRestart(); });   // the phone's own Restart question, then restartHub
+  $('ss-top-update')?.addEventListener('click', () => { d.close(); openUpdateSheet(); });   // the phone's own Update sheet
+  if ($('ss-top-update')) simpleUpdateLabelPaint($('ss-top-update'));   // 'Update available: <version>' while one waits
   $('ss-review')?.addEventListener('click', () => { d.close(); settingsSheetOpen('', 'review'); });   // Settings, at For your review
   $('ss-money')?.addEventListener('click', () => { d.close(); settingsSheetOpen('', 'money'); });   // Settings, at Models and money
   $('ss-all')?.addEventListener('click', () => { d.close(); settingsSheetOpen(); });

@@ -54,7 +54,7 @@ test('health: an item with action "restart" gets the "Restart your Maestro" fix;
   const app = read('app.js');
   assert.match(app, /if \(f\.kind === 'restart'\) return ` <button type="button" class="st-test-btn" data-rv="restart">\$\{esc\(f\.label\)\}<\/button>`;/);
   assert.match(app, /else if \(t\.dataset\.rv === 'restart'\) restartHub\(\);/);
-  assert.match(app, /async function restartHub\(\) \{\s*if \(!confirm\(/, 'the same restart as Settings, which asks to confirm');
+  assert.match(app, /async function restartHub\(btnArg\) \{[^]*?if \(!confirm\(/, 'the same restart as Settings, which asks to confirm');   // gear-top-actions: it takes the button pressed (the top of Settings) and reads the wallet first
 });
 
 test('security: critical is Fix now, warn is Worth doing and never counts (amber does not colour the gear), no-accounts has its own line', () => {
