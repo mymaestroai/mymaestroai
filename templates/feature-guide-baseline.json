@@ -1004,7 +1004,8 @@
     "OPT-1109",
     "OPT-1110",
     "OPT-1112",
-    "OPT-1114"
+    "OPT-1114",
+    "OPT-1120"
   ],
   "tools": [
     "append_memory",

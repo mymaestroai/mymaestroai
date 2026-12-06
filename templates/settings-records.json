@@ -31881,6 +31881,41 @@
    "storedAs": "agent-mail.json mailboxes[<agent>].cap (POST /api/agent-mail/<agent>/settings)",
    "anchors": [],
    "facts": "lib/agent-mail/store.js capOf and setCap (a whole number 1 to 200, default 50); lib/agent-mail/tools.js mail_send reads it (the day is the owner's local day: store sentToday and nextReset). Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm; each change is one change-history line with Undo. No agent tool changes it."
+  },
+  {
+   "id": "OPT-1120",
+   "kind": "setting",
+   "name": "Address others use to reach your Maestro",
+   "labels": [
+    "publicUrl"
+   ],
+   "what": "The web address you want people to open when you invite them, like https://maestro.example.ts.net. The invite link you copy from People starts with it. Give the name (and a port if it needs one) only, with no path.",
+   "when": "Set it when you make invites from the computer your Maestro runs on, or when your Maestro can be reached on more than one address and you want one of them used. Leave it empty and your Maestro looks for a Tailscale address by itself.",
+   "risk": "A wrong address gives people a link that does not open. Your Maestro does not check that the address works.",
+   "def": "Default: empty. Your Maestro then uses the address you are on, or a Tailscale address it finds.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "invite link",
+    "public address",
+    "public url",
+    "share address",
+    "tailscale address",
+    "link for others",
+    "localhost invite"
+   ],
+   "scope": "install",
+   "home": "Settings > People and safety > More",
+   "storedAs": "settings.publicUrl",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#st-p5c-publicUrl"
+    }
+   ],
+   "facts": "lib/share-address.js cleanPublicUrl (http or https, host and optional port, no path, query or user name; stored as an origin; empty removes it) via lib/settings-apply cleanSettingsPatch; read by lib/share-address shareAddresses for the invite link (POST /api/users with invite); read per invite, no restart."
   }
  ]
 }

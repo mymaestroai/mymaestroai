@@ -1129,8 +1129,9 @@ async function handleHttpRequest(req, res) {
       if (b.invite) {
         const r = hubAuth.createInvite({ login: b.login, name: b.name, role: b.role, by: req.hubUser.id });
         if (!r.ok) return jsonResponse(res, 400, r);
-        const base = `${(String(req.headers['x-forwarded-proto'] || '').split(',')[0] || (req.socket.encrypted ? 'https' : 'http'))}://${req.headers.host}`;
-        return jsonResponse(res, 200, { ok: true, login: r.login, expiresAt: r.expiresAt, link: `${base}/invite?token=${r.token}` });
+        // The link starts with the address others can reach (lib/share-address): the Settings address, a Tailscale address, or the one this request came in on; loopback only when nothing else is found.
+        const shared = await require('./lib/share-address').shareAddresses({ req, publicUrl: hubSettings.getSetting('publicUrl'), port: PORT, bindHost: HOST });
+        return jsonResponse(res, 200, { ok: true, login: r.login, expiresAt: r.expiresAt, link: `${shared.addresses[0].url}/invite?token=${r.token}`, addresses: shared.addresses, localOnly: shared.localOnly, addressSetting: '/#settings-for=OPT-1120' });
       }
       const r = hubAuth.createUser({ login: b.login, name: b.name, role: b.role, password: b.password });
       if (r.ok && r.user.role === 'member') require('./lib/teams').createDefaultAssistant(hubAuth.getUser(r.user.id)).then(a => { if (!a || !a.ok) console.error('[users] default assistant not made:', a && a.error); }, e => console.error('[users] default assistant:', e.message));

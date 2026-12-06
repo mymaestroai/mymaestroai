@@ -152,6 +152,9 @@
     <div id="invite-result" style="display:none;">
       <div class="linkbox"><input type="text" id="invite-link" readonly><button id="invite-copy">Copy</button></div>
       <div class="hint" id="invite-expires"></div>
+      <div class="hint" id="invite-open-with"></div>
+      <div id="invite-address-wrap" style="display:none;" class="hint"><label class="dim" for="invite-address-select">The link points at</label> <select id="invite-address-select"></select></div>
+      <div class="hint" id="invite-local-warning" style="display:none;border-left:3px solid #d95926;padding-left:10px"></div>
     </div>
 
     <h2 style="margin-top:16px;">Pending invites</h2>
@@ -545,9 +548,46 @@
     if (!out) return;
     $('invite-link').value = out.link || '';
     $('invite-expires').textContent = `Invite for ${out.login || body.login}${out.expiresAt ? `, expires ${when(out.expiresAt)}` : ''}. Send this link to them.`;
+    renderInviteAddresses(out);
     $('invite-result').style.display = 'block';
     $('invite-login').value = ''; $('invite-name').value = '';
     $('invite-link').focus(); $('invite-link').select();
+  });
+  // The server may send the addresses the invitee can reach (Part B of the invite-url spec).
+  // The token is the same for every address; the select only swaps the base of the shown link.
+  let inviteSuffix = '';
+  function inviteLinkFor(base) {
+    return (String(base || '').replace(/\/+$/, '')) + (inviteSuffix || '');
+  }
+  function renderInviteAddresses(out) {
+    const ow = $('invite-open-with'), wrap = $('invite-address-wrap'), sel = $('invite-address-select'), warn = $('invite-local-warning');
+    ow.textContent = ''; wrap.style.display = 'none'; warn.style.display = 'none'; sel.innerHTML = '';
+    const link = out.link || ''; if (!link) return;
+    let suffix = '';
+    try {
+      const u = new URL(link, location.origin); suffix = u.pathname + u.search;
+      ow.innerHTML = `The person you invite will open: ${esc(u.origin)}`;
+    } catch { suffix = link; ow.textContent = `The person you invite will open: ${link}`; }
+    inviteSuffix = suffix;
+    if (out.localOnly === true) {
+      const to = out.addressSetting || '/?settings=1';
+      warn.innerHTML = `This link only works on this computer. Open My Maestro from the address others use (for example your Tailscale address) and make the invite there, or set that address in <a href="${esc(to)}">Settings</a>.`;
+      warn.style.display = 'block';
+    }
+    const addresses = Array.isArray(out.addresses) ? out.addresses.filter(a => a && a.url) : [];
+    if (addresses.length > 1) {
+      sel.innerHTML = addresses.map((a, i) => `<option value="${esc(a.url)}"${i === 0 ? ' selected' : ''}>${esc(a.label || a.url)}: ${esc(a.url)}</option>`).join('');
+      wrap.style.display = 'block';
+    }
+  }
+  $('invite-address-select').addEventListener('change', (e) => {
+    const base = e.target.value; if (!base) return;
+    const next = inviteLinkFor(base);
+    try {
+      const u = new URL(next, location.origin);
+      $('invite-open-with').innerHTML = `The person you invite will open: ${esc(u.origin)}`;
+      $('invite-link').value = u.href;
+    } catch { $('invite-link').value = next; }
   });
   $('invite-copy').addEventListener('click', async () => {
     const text = $('invite-link').value; if (!text) return;
