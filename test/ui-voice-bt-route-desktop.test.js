@@ -253,9 +253,28 @@ test('Use during a call: its picker closed AND reopened (a new block) before eit
   await o.api.voiceRouteUse('dev-1', 'x', o.boxes[0]);
   assert.deepStrictEqual(o.toasts, ['mic error']);
   assert.ok(o.api.voiceRouteUi.routes && o.api.voiceRouteUi.routes.inputs.length === 1);
-  // wiring: the click passes the block it came from; closing the voice panel advances the Use generation
+  // wiring: the click passes the block it came from
   assert.ok(app.includes("voiceRouteUse(t.dataset.id || '', t.dataset.label || '', t.closest('.voice-route'))"));
-  assert.match(between('function voicePopClose() {', 'function voicePopToggle('), /voiceRouteUi\.gen\+\+/);
+});
+
+// voicePopClose() runs on any click outside a voice panel (and on Escape), also in Settings with no panel open: it must not cancel a pending Use.
+function popClose(d) {
+  const src = between('function voicePopClose() {', 'function voicePopToggle(');
+  const doc = { querySelectorAll: () => [] };
+  return new Function('voiceRouteUi', 'document', src + '\nreturn voicePopClose;')(d.api.voiceRouteUi, doc);
+}
+test('Use in still-open Settings, then a click elsewhere in Settings before the microphone change settles: the refusal notice still shows', async () => {
+  const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  let d = null;
+  d = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { popClose(d)(); return false; }, routes: async () => ({ inputs: [], outputs: [] }) } });
+  await d.api.voiceRouteUse('dev-1', 'Bluetooth headset', d.boxes[0]);
+  assert.deepStrictEqual(d.toasts, ['mic error']);
+});
+test('Use in still-open Settings, then a click elsewhere in Settings before the refreshed list settles: the list is still painted', async () => {
+  let d = null;
+  d = makeDom({ call: { micError: () => null }, vad: { useMic: async () => true, routes: async () => { popClose(d)(); return { inputs: [{ id: 'z', label: 'Z' }], outputs: [] }; } } });
+  await d.api.voiceRouteUse('dev-1', 'x', d.boxes[0]);
+  assert.ok(d.api.voiceRouteUi.routes && d.api.voiceRouteUi.routes.inputs.length === 1);
 });
 
 test('Use during a call: a refused device change shows the reason for 10 s at once (PR #170 review); not when it opened or the call ended', async () => {

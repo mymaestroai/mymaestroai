@@ -25329,7 +25329,6 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         ${voiceWakeRowsHtml(chatId)}${links.bottom}`;
     }
     function voicePopClose() {
-      try { voiceRouteUi.gen++; } catch { /* the Sound route code is not set up yet: no Use is pending */ }   // a pending Use from the closed panel says nothing
       for (const p of document.querySelectorAll('.voice-pop:not([hidden])')) p.hidden = true;
       for (const b of document.querySelectorAll('.voice-set-btn')) b.setAttribute('aria-expanded', 'false');
     }
@@ -25591,7 +25590,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceSavePrefs(localStorage, prefs); voicePrefsCache = prefs;
       const S = voiceCallS, c = S.call, my = ++voiceRouteUi.gen;
       // the same call, the latest Use, and the Sound route block it was used in still on screen: Settings and the voice panel build a new block each time they
-      // open (and closing the panel advances gen), so a late result never lands in a reopened picker
+      // open (a closed panel hides its block), so a late result never lands in a closed or reopened picker
       const same = () => voiceCallS.call === c && voiceRouteUi.gen === my && (from ? voiceRouteBlockShown(from) : voiceRouteShown());
       if (c && S.vad && typeof S.vad.useMic === 'function') {
         let ok = true;
