@@ -214,3 +214,61 @@ test('3: processing refused (OverconstrainedError), then the plain try finds the
   assert.ok(lib.includes(line) && js.includes(line) && app.includes('    ' + line));
   assert.doesNotMatch(lib + js + app, /throw n === 'NotAllowedError' \|\| n === 'SecurityError' \? last : first;/);
 });
+
+// ── 5 (computer): the desktop page's own formatter gives the guidance only to errors of the capture itself ──
+function desktopVoice(o = {}) {
+  const a = app.indexOf('    // Tap to talk, the Settings microphone test, calls and the microphone choice: one plain message');
+  const b = app.indexOf('    // Tap-to-talk. Tap 1 opens the mic', a);
+  assert.ok(a > 0 && b > a, 'desktop voiceMicError .. voiceOpenMic');
+  const text = o.text || ((e) => 'GUIDE:' + ((e && e.name) || ''));
+  return new Function('navigator', 'window', 'voiceMicTroubleText', 'voiceMicTroubleDetail', 'voiceMicMark', 'voiceGainFromSlider', 'console',
+    app.slice(a, b) + '\nreturn { voiceMicError, voiceOpenMic };')(o.nav || MIC_NAV, o.win || {}, text, () => ({}), mark, () => 1, { warn() {} });
+}
+const stream = () => ({ getTracks: () => [{ stop() {} }] });
+class OkAC { constructor() { this.state = 'running'; this.sampleRate = 48000; } createMediaStreamSource() { return { connect() {}, disconnect() {} }; } createGain() { return { gain: {}, connect() {}, disconnect() {} }; } createScriptProcessor() { return { connect() {}, disconnect() {} }; } close() {} get destination() { return {}; } }
+
+test('5 (computer, 1): microphone test: capture works, then AudioContext.resume() is refused -> its own words, not the microphone guidance', async () => {
+  class SuspendedAC extends OkAC { constructor() { super(); this.state = 'suspended'; } resume() { return Promise.reject(err('NotAllowedError', 'The AudioContext was not allowed to start.')); } }
+  const d = desktopVoice({ nav: { mediaDevices: { getUserMedia: async () => stream() } }, win: { AudioContext: SuspendedAC } });
+  const e = await d.voiceOpenMic(50, () => {}).catch((x) => x);
+  assert.strictEqual(e.name, 'NotAllowedError');
+  assert.strictEqual(d.voiceMicError(e), 'Microphone: The AudioContext was not allowed to start.', 'the words the computer\'s page used before this PR');
+  // the Settings microphone test hands its failure to voiceMicError (source)
+  assert.match(app, /catch \(e\) \{ voiceTest\.guard\.fail\(\); if \(token === voiceTest\.guard\.gen\) hubToast\(voiceMicError\(e\), 10000\); return; \}/);
+});
+
+test('5 (computer, 2): car or Bluetooth check: an audio-graph setup error after the microphone opened -> its own words', async () => {
+  const ctx = { state: 'running', sampleRate: 48000, currentTime: 0, createMediaStreamSource() { throw err('InvalidStateError', 'Failed to execute createMediaStreamSource'); } };
+  const rec = C.voiceCarRecord({ ctx, nav: { mediaDevices: { getUserMedia: async () => stream() } }, chirp: new Float32Array(4), micLevel: 50, setTimer: (f) => setTimeout(f, 0), clearTimer: (h) => clearTimeout(h), now: Date.now });
+  const e = await rec.done.catch((x) => x);
+  assert.strictEqual(e.name, 'InvalidStateError');
+  assert.strictEqual(desktopVoice().voiceMicError(e), 'Microphone: Failed to execute createMediaStreamSource');
+  // and the car check's catch hands it to voiceMicError (source)
+  assert.match(app, /else \{ hubToast\(voiceMicError\(e\), 10000\); say\(voiceMicError\(e\)\); \}/);
+});
+
+test('5 (computer, 3): a real getUserMedia refusal in the microphone test -> the guidance', async () => {
+  const d = desktopVoice({ nav: { mediaDevices: { getUserMedia: async () => { throw err('NotAllowedError', 'Permission denied'); } } }, win: { AudioContext: OkAC } });
+  const e = await d.voiceOpenMic(50, () => {}).catch((x) => x);
+  assert.strictEqual(e.voiceMicCapture, true);
+  assert.strictEqual(d.voiceMicError(e), 'GUIDE:NotAllowedError');
+});
+
+test('5 (computer, 4): no microphone API (plain http) -> the secure-address guidance', async () => {
+  const d = desktopVoice({ nav: {}, win: { AudioContext: OkAC }, text: (e) => V.voiceMicTroubleText(e, { nav: {}, app: false, installed: false, secure: false }) });
+  const e = await d.voiceOpenMic(50, () => {}).catch((x) => x);
+  assert.strictEqual(e.voiceMicCapture, true);
+  assert.match(d.voiceMicError(e), /^The microphone only works when My Maestro is open at a secure address/);
+});
+
+test('5 (computer, 5): a refused Use during a call still shows the guidance: the opener\'s mark reaches micError() unchanged', async () => {
+  let refused = null;
+  try { await C.voiceOpenMicStream({ mediaDevices: { getUserMedia: async () => { throw err('NotAllowedError', 'Permission denied'); } } }, { deviceId: 'bt-1' }); } catch (e) { refused = e; }
+  assert.strictEqual(refused.voiceMicCapture, true);
+  assert.strictEqual(desktopVoice().voiceMicError(refused), 'GUIDE:NotAllowedError');
+  // the Use path gives c.micError() to voiceMicError (source); micError passes it on as it is (ui-voice-call)
+  assert.match(app, /if \(err\) hubToast\(voiceMicError\(err\), 10000\);/);
+  // anything not from the capture keeps its words, whatever its name; nothing at all keeps the old fallback
+  assert.strictEqual(desktopVoice().voiceMicError(err('NotAllowedError', 'play() failed')), 'Microphone: play() failed');
+  assert.strictEqual(desktopVoice().voiceMicError(null), 'Microphone: could not open it');
+});

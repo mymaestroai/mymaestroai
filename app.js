@@ -23458,14 +23458,21 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       voiceWakeRecheck();   // the recognizer check can have changed
       return voiceStatus;
     }
-    // Tap to talk, the Settings microphone test, calls and the microphone choice: one plain message (lib/ui-voice.js).
-    function voiceMicError(e) { try { console.warn('[voice] microphone:', voiceMicTroubleDetail(e)); } catch { /* no console */ } return voiceMicTroubleText(e); }   // shown for 10 s: it names the steps to take
+    // Tap to talk, the Settings microphone test, calls and the microphone choice: one plain message (lib/ui-voice.js), only for an error of the capture
+    // itself, marked where it is raised (voiceMicMark: voiceOpenMicStream, voiceOpenMic). Any other error (an audio context, the car check's sound graph)
+    // keeps the words this page used before: a sound problem must not read "The microphone is blocked", whatever its name.
+    function voiceMicError(e) {
+      if (!(e && e.voiceMicCapture === true)) return 'Microphone: ' + ((e && e.message) || 'could not open it');
+      try { console.warn('[voice] microphone:', voiceMicTroubleDetail(e)); } catch { /* no console */ }
+      return voiceMicTroubleText(e);
+    }   // shown for 10 s: it names the steps to take
 
     // Open the microphone: echo cancellation, noise suppression and auto gain on; the signal goes through a GainNode set from
     // the Mic level slider, then a ScriptProcessor hands each block of samples (Float32, already after the gain) to onChunk.
     async function voiceOpenMic(micLevel, onChunk) {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser cannot open the microphone here (it needs https or localhost)');
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw voiceMicMark(new Error('this browser cannot open the microphone here (it needs https or localhost)'));
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) { throw voiceMicMark(e); }
       let ctx = null;
       const release = () => { try { stream.getTracks().forEach(t => t.stop()); } catch {} try { if (ctx) ctx.close(); } catch {} };
       try {

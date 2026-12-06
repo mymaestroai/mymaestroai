@@ -170,7 +170,10 @@ test('the real opener: a refusal on the plain second try wins over the first try
 // durations the pages pass, and the in-call retry tap. The call controller's own failure and retry are run for real in
 // test/ui-voice-call.test.js.
 test('every path uses it: the computer\'s page, the phone\'s page and the calls on both (source text)', () => {
-  assert.match(app, /function voiceMicError\(e\) \{ try \{ console\.warn\('\[voice\] microphone:', voiceMicTroubleDetail\(e\)\); \} catch \{[^}]*\} return voiceMicTroubleText\(e\); \}/);
+  const micErrSrc = app.slice(app.indexOf('function voiceMicError(e) {'), app.indexOf('async function voiceOpenMic('));
+  assert.match(micErrSrc, /if \(!\(e && e\.voiceMicCapture === true\)\) return 'Microphone: '/, 'only the capture\'s own errors (test/ui-mic-review-fixes)');
+  assert.match(micErrSrc, /console\.warn\('\[voice\] microphone:', voiceMicTroubleDetail\(e\)\)/);
+  assert.match(micErrSrc, /return voiceMicTroubleText\(e\);/);
   assert.ok((app.match(/voiceMicError\((e|err)\)/g) || []).length >= 9, 'every desktop path and the retry');
   const voiceErrSrc = mob.slice(mob.indexOf('const voiceErr = (e) => {'), mob.indexOf('function voicePrefsNow()'));
   assert.match(voiceErrSrc, /console\.warn\('\[voice\] microphone:', voiceMicTroubleDetail\(e\)\)/);
