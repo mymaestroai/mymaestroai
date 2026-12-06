@@ -14,7 +14,7 @@ function npmDoc(map) { return { time: { created: ago(9999), modified: ago(1), ..
 const CODEX_URL = 'https://registry.npmjs.org/@openai%2fcodex';
 const CLAUDE_URL = 'https://registry.npmjs.org/@anthropic-ai%2fclaude-agent-sdk';
 const SWAP_URL = 'https://api.github.com/repos/mostlygeek/llama-swap/releases/latest';
-const CPP_URL = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30';   // the release list: build releases are prereleases, "latest" has another name
+const CPP_URL = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5';   // the newest releases: build releases are prereleases, "latest" has another name
 
 // The quiet-hub and Claude client dependencies, injected in every watch built here: a check otherwise reads this install's own
 // data/ (settings.json, agents) and loads the real client staging. 'off' keeps the automatic restart out of these tests.
@@ -475,8 +475,11 @@ test('r5: Update Codex now needs a check that reached the registry, and waits fo
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('llama.cpp: the newest build tag of the release list (drafts and differently named releases skipped); an engine update build counts as the hub build', () => {
+test('llama.cpp: the newest build tag of the release list (tag_name; a newer non-build release first is skipped), highest by number (b10000 > b9999); an engine update build counts as the hub build', () => {
   const { newestBuildTag, hubBuild } = require(path.join(__dirname, '..', 'lib', 'component-watch.js'));
+  // a newer non-build release first still yields the highest bNNNNN; by number, not string order
+  assert.equal(newestBuildTag([{ tag_name: 'v1.2.0', prerelease: false }, { tag_name: 'b9999', prerelease: true }, { tag_name: 'b10000', prerelease: true }, { tag_name: 'b9998', prerelease: true }]), 'b10000');
+  assert.equal(newestBuildTag([{ tag_name: 'v1.2.0' }, { tag_name: 'b12859' }]), 'b12859');
   assert.equal(newestBuildTag([{ tag_name: 'v1.1.0' }, { tag_name: 'b12900', draft: true }, { tag_name: 'b12864', prerelease: true }, { tag_name: 'b12859', prerelease: true }]), 'b12864');
   assert.equal(newestBuildTag([{ tag_name: 'v1.1.0' }]), null);
   assert.equal(newestBuildTag(null), null);

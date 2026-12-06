@@ -92,17 +92,16 @@ const server = http.createServer((req, res) => {
   const json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
   if (API.fail) { res.statusCode = API.fail; return res.end('{}'); }
   const p = '/repos/ggml-org/llama.cpp';
-  // as GitHub answers it: the build releases are prereleases, "latest" is a differently named release, and a draft may carry a higher number
-  if (req.url === `${p}/releases?per_page=30`) {
+  // as GitHub answers it (newest first): a non-build release, a draft with a higher number, the build release, an older one
+  if (req.url === `${p}/releases?per_page=5`) {
     const n = Number(String(API.tag).slice(1));
     return json([
-      { tag_name: 'v1.1.0', name: 'v1.1.0', prerelease: false, draft: false },
-      { tag_name: Number.isFinite(n) ? `b${n + 5}` : 'b99999', name: 'draft', prerelease: true, draft: true },
-      { tag_name: API.tag, name: API.tag, prerelease: true, draft: false },
-      { tag_name: Number.isFinite(n) ? `b${n - 1}` : 'b1', name: 'older', prerelease: true, draft: false },
+      { tag_name: 'v1.1.0', draft: false, prerelease: false },
+      { tag_name: Number.isFinite(n) ? `b${n + 5}` : 'b99999', draft: true, prerelease: true },
+      { tag_name: API.tag, draft: false, prerelease: true },
+      { tag_name: Number.isFinite(n) ? `b${n - 1}` : 'b1', draft: false, prerelease: true },
     ].filter((r) => /^b\d+$/.test(String(API.tag)) || r.tag_name === API.tag || r.tag_name === 'v1.1.0'));
   }
-  if (req.url === `${p}/releases/latest`) return json({ tag_name: 'v1.1.0', name: 'v1.1.0' });
   if (req.url === `${p}/git/ref/tags/${API.tag}`) return json({ object: API.annotated ? { type: 'tag', sha: TAGSHA } : { type: 'commit', sha: API.commit } });
   if (req.url === `${p}/git/tags/${TAGSHA}`) return json({ object: { type: 'commit', sha: API.commit } });
   res.statusCode = 404; res.end('{}');
@@ -176,7 +175,7 @@ test('the card: question, rows (running build, newest release and commit, folder
   assert.equal(t.jobs.length, 0);
   assert.equal(fs.existsSync(path.join(env.data, 'engine-update')), false, 'nothing written without Confirm');
   assert.equal(fs.existsSync(path.join(env.root, 'llama.cpp-b12000')), false);
-  assert.deepEqual(API.seen.map((x) => x.url), ['/repos/ggml-org/llama.cpp/releases?per_page=30', '/repos/ggml-org/llama.cpp/git/ref/tags/b12000']);   // the newest non-draft build tag of the list, never "latest" (a differently named release there)
+  assert.deepEqual(API.seen.map((x) => x.url), ['/repos/ggml-org/llama.cpp/releases?per_page=5', '/repos/ggml-org/llama.cpp/git/ref/tags/b12000']);   // the newest releases, then the tag's commit; never "latest" or the tags list
   assert.ok(API.seen.every((x) => x.ua === 'engine-update/1.0' && x.auth === null), 'unauthenticated, named User-Agent');
   assert.equal(engine.MIN_FREE_BYTES, 4 * 1024 * 1024 * 1024);
 });
@@ -195,6 +194,36 @@ test('the card: an annotated tag is followed to its commit; the expected time is
   const cuda = makeTool(env, { buildPart: buildPart(12001, { cuda: true }) });
   r = await call(cuda, {}, { answer: 'Cancel' });
   assert.equal(row(r.cards[0], 'Expected build time'), 'about 20 to 40 minutes');
+});
+
+test('latestRelease: releases (b9999, b10000, a draft, a non-build release) give the highest by NUMBER (b10000 > b9999); the requests are releases?per_page=5, then git/ref/tags/b10000', async () => {
+  API.tag = 'b10000';   // the stand-in answers the releases with v1.1.0, a draft b10005, b10000 and b9999
+  const r = await engine.latestRelease({ base: apiBase, allowHttp: true });
+  assert.deepEqual(r, { tag: 'b10000', number: 10000, commit: C1 });
+  assert.deepEqual(API.seen.map((x) => x.url), ['/repos/ggml-org/llama.cpp/releases?per_page=5', '/repos/ggml-org/llama.cpp/git/ref/tags/b10000']);
+  API.tag = 'b12000';
+});
+
+test('getJson: a header sent and then one byte every 200 ms (longer than the overall deadline) is cut off with the request timed out; a quick complete answer is not', async () => {
+  // a stand-in that answers the headers and then trickles: one byte every 200 ms
+  let drip = null;
+  const dripServer = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.write('[');
+    const iv = setInterval(() => { try { res.write('1'); } catch { /* destroyed by the deadline */ } }, 200);
+    res.on('close', () => clearInterval(iv));
+  });
+  await new Promise((r) => dripServer.listen(0, '127.0.0.1', r));
+  drip = `http://127.0.0.1:${dripServer.address().port}/drip`;
+  try {
+    const t0 = Date.now();
+    await assert.rejects(engine.getJson(drip, { allowHttp: true, timeout: 1000 }), (e) => e.message === 'the request timed out' && Date.now() - t0 < 1500, 'the overall deadline cuts the trickle well before an idle socket would');
+    // an answer that finishes in time is read normally
+    const ok = await new Promise((r) => { const s = http.createServer((req, res2) => { res2.setHeader('content-type', 'application/json'); res2.end('{"x":1}'); }); s.listen(0, '127.0.0.1', () => { engine.getJson(`http://127.0.0.1:${s.address().port}/ok`, { allowHttp: true, timeout: 1000 }).then((v) => { s.close(); r(v); }); }); });
+    assert.deepEqual(ok, { x: 1 });
+  } finally {
+    dripServer.close();
+  }
 });
 
 test('refusals before any card: same build running, a newer build running, too little space, an API error, a bad tag, a missing reason, a folder already there, no llama-server', async () => {
