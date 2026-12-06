@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **The chat stays in view when you type on an iPhone.** Tapping the message box on an iPhone (Safari or Chrome) no longer scrolls the chat away to a blank screen: your Maestro keeps the header, the latest messages and the message box in view right above the keyboard. Android phones and the home-screen app are unchanged.
 - **Long replies carry on when the model runs out of room.** When a reply no longer fits the model's memory, or the model keeps thinking without answering, your Maestro clears its working memory, keeps a summary of what the reply already did and carries on with the same model, a little more carefully each time. After three tries without progress it stops and says plainly what it did; work on a local model is never sent to any other model. Settings has a switch for it (on).
 - **Local models no longer stop when a long job fills their memory.** Before every step your Maestro fits the request into the model's real window, trimming the oldest tool results of the current reply first, then older history. If the engine still refuses, your Maestro retries that step tighter and, only after that, ends with a plain sentence that everything is kept and "continue" picks up from there.
 - **Smaller prompts for local agents.** A local agent that is not a lead (or any agent on a window of 64K or less) gets shorter tool descriptions and leaves out team and lead guidance, so more of its window is free for the work. Every tool can still be called.

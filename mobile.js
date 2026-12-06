@@ -15849,6 +15849,25 @@ function callPanelCompactPaint() {
 }
 // Tight mode and the visible height. --vvh (on <html>) is the visual viewport's height, so the CSS fits the page, the slot's cap and the box's cap to
 // the visible area when the keyboard is up; tight = the box has focus or the visible height is under 560 px (the class composer-tight on #composer).
+// iOS Safari / WebKit keeps the layout viewport at full height when the keyboard opens and instead scrolls the page to reveal the focused box, so
+// the visual viewport ends up offsetTop px down the document while the body (now --vvh tall, from the top of the document) is above it: a blank
+// screen. With the visual viewport offset (and not pinch-zoomed) the document is scrolled back to the top AND the body is shifted down by the offset
+// so it covers exactly the visible area; the chat stays at the bottom if it was there. Android Chrome (layout viewport shrinks, offsetTop 0) never
+// takes this path, and the offset going back to 0 (keyboard closed) removes the shift.
+function composerViewportPin() {
+  const vv = window.visualViewport, b = document.body;
+  if (!vv || !b || !b.style) return;
+  const zoomed = !!(vv.scale && vv.scale >= 1.01);
+  const off = !zoomed && vv.offsetTop > 1 ? Math.round(vv.offsetTop) : 0;
+  const had = !!composerViewportPin.on;
+  if (!off && !had) return;
+  composerViewportPin.on = off > 0;
+  if (off) {
+    try { window.scrollTo(0, 0); } catch { /* no scrolling here */ }
+    b.style.transform = `translateY(${off}px)`;
+  } else b.style.transform = '';
+  if (typeof scrollChat === 'function') scrollChat();   // keeps a reader who was at the bottom at the bottom (it checks stick)
+}
 function composerTightPaint() {
   const c = $('composer'), i = $('msg-input'); if (!c) return;
   const vv = window.visualViewport;
@@ -15858,6 +15877,7 @@ function composerTightPaint() {
     if (h > 0 && (!vv || !vv.scale || vv.scale < 1.01)) root.style.setProperty('--vvh', `${Math.round(h)}px`);   // a pinch-zoomed page keeps the CSS fallback
     else root.style.removeProperty('--vvh');
   }
+  if (typeof composerViewportPin === 'function') composerViewportPin();
   const tight = (!!i && document.activeElement === i) || h < 560;
   c.classList.toggle('composer-tight', tight);
   teamSetupTight(tight);
@@ -19020,6 +19040,8 @@ function wire() {
   input.addEventListener('focus', composerTightPaint);
   input.addEventListener('blur', () => { composerTightPaint(); setTimeout(composerTightPaint, 300); });
   if (vvPaint) vvPaint.addEventListener('resize', composerTightPaint);
+  if (vvPaint) vvPaint.addEventListener('scroll', composerViewportPin);   // iOS pans the visual viewport after the resize (and while typing): the body follows
+  window.addEventListener('scroll', () => { if (window.visualViewport && window.visualViewport.offsetTop > 1) composerViewportPin(); });
   window.addEventListener('resize', composerTightPaint);
   // The offer slot's room: the box growing (this listener runs after the one above that sizes the box), the visual viewport moving (iOS scrolls it
   // with the keyboard up), and any other part of the composer or the chat header changing size. The slot itself is not observed (its cap is the output).
