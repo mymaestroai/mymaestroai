@@ -180,7 +180,7 @@ test('every path uses it: the computer\'s page, the phone\'s page and the calls 
   assert.match(voiceErrSrc, /return voiceMicTroubleText\(e\);/);
   assert.doesNotMatch(app, /microphone is blocked: allow it for this site in the browser, then tap again/);
   assert.doesNotMatch(mob, /allow it for this site in the browser settings/);
-  const failLine = "return fail(typeof voiceMicTroubleText === 'function' ? voiceMicTroubleText(vadErr) : 'Could not start the microphone: ' + (vadErr.message || vadErr), true);";
+  const failLine = "return fail(capture ? voiceMicTroubleText(vadErr) : 'Could not start the microphone: ' + (vadErr.message || vadErr), true);";   // capture: only the opener's own (marked) errors (test/ui-voice-call)
   for (const [name, src] of [['lib/ui-voice-call.js', call], ['app.js', app], ['mobile.js', mob]]) assert.ok(src.includes(failLine), name);
 });
 
