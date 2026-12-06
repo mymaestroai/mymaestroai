@@ -3196,6 +3196,35 @@ async function handleHttpRequest(req, res) {
       } catch (e) { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
     }
 
+    // A question waiting for the person that needs no answer (lib/tasks-view notNeeded): signed in; the project is looked at the way the
+    // Tasks view lists it (an admin any, a member their own). 200 { ok:true } | 404 unknown | 403 not theirs.
+    {
+      const nm = pathname.match(/^\/api\/projects\/(pj-[0-9a-f]{8})\/not-needed$/);
+      if (nm && req.method === 'POST') {
+        if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+        let tvAgents;
+        try { tvAgents = await getAgents(); } catch { return jsonResponse(res, 500, { error: 'Could not do that just now.' }); }
+        let tvUser = req.hubUser;
+        if (req.hubUser && !req.hubService && hubAuth.hasUsers()) {
+          let fresh = null;
+          try { if (req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) fresh = hubAuth.getUser(req.hubUser.id); } catch { fresh = null; }
+          if (!fresh || fresh.disabled) return jsonResponse(res, 403, { error: 'Sign in first.' });
+          tvUser = fresh;
+        }
+        const tvAdmin = !!req.hubService || access.isAdmin(tvUser);
+        if (!tvAdmin && !tvUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+        try {
+          const tvKey = hubAuth.hasUsers() ? (tvUser && tvUser.id != null ? String(tvUser.id) : '') : 'owner';
+          const tvOwner = !!tvUser && !req.hubService && hubAuth.isOwner(tvUser);
+          const tasksLib = require('./lib/tasks-view');
+          const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(tvUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+          const out = tasksLib.notNeeded({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps, id: nm[1] });
+          if (out.status === 200) tasksLib.poke('not-needed');
+          return jsonResponse(res, out.status, out.body);
+        } catch (e) { return jsonResponse(res, 500, { error: 'Could not do that just now.' }); }
+      }
+    }
+
     // Background work of one agent (lib/background-work): hand-offs it gave, its jobs (named for admins only), its temporary
     // workers, and the next check. Access is the route's (lib/access AGENT_PATH): an admin any agent, a member their own or shared.
     {

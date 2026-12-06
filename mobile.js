@@ -4057,6 +4057,7 @@ function show(name) {
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
   if (typeof TasksView !== 'undefined') { if (name === 'tasks') { TasksView.open($('tasks-body'), { phone: true, heading: false, ...(tasksFocus ? { focus: tasksFocus } : {}), viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner'), openChat: (agent) => { if (agent && agentByName(agent)) navigate('chat', agent); }, restart: () => confirmRestart(), isAdmin: () => !!hubMe && isAdmin() }); if (tasksFocus && tasksWasOpen && typeof TasksView.focus === 'function') TasksView.focus(tasksFocus); } else TasksView.close(); }   // Tasks: live only while its screen shows; "Answer →" and "Open chat" open that agent's chat
+  if (typeof TasksView !== 'undefined' && name === 'tasks' && typeof TasksView.host === 'function') TasksView.host({ openChat: tasksOpenChatAt, answer: tasksAnswer });   // Go to the question and Send: the same chat actions as the desktop
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
 }
@@ -9658,6 +9659,45 @@ function copyWholeChat() {
   copyText(md);
 }
 
+// ── Tasks: Go to the question and Send (a waiting item). The chat opens, then the question is found in it (TasksView.showQuestion) or the answer goes out through sendMessage(). ──
+let askWanted = null;   // { agent, req, text, at }: what to do once that agent's chat has drawn its history
+const ASK_WANTED_MS = 20000;
+function tasksOpenChatAt(agent, req) {
+  if (!agent || !agentByName(agent)) return;
+  askWanted = { agent, req: req && typeof req === 'object' ? req : null, text: '', at: Date.now() };
+  navigate('chat', agent);
+  askWantedSoon(agent);
+}
+function tasksAnswer(agent, text) {
+  if (!agent || !agentByName(agent) || !text) return;
+  askWanted = { agent, req: null, text, at: Date.now() };
+  navigate('chat', agent);
+  askWantedSoon(agent);
+}
+// openChat leaves early when the chat's own reply is still painting (nothing is redrawn): the wish is carried out from here then
+function askWantedSoon(agent) {
+  setTimeout(() => { if (askWanted && askWanted.agent === agent && current === agent && screen === 'chat' && (streams.has(agent) || reattaches.has(agent))) askWantedApply(agent); }, 1500);
+}
+function askWantedApply(name) {
+  const w = askWanted;
+  if (!w || w.agent !== name) return;
+  askWanted = null;
+  if (Date.now() - w.at > ASK_WANTED_MS) return;
+  if (w.text) { const input = $('msg-input'); if (input) { input.value = w.text; sendMessage(); } return; }
+  if (!w.req || typeof TasksView === 'undefined' || typeof TasksView.showQuestion !== 'function') return;
+  setTimeout(() => TasksView.showQuestion(chatEl(), w.req, { unfold: (head, body) => { if (body.hidden) head.click(); }, note: (text) => addNote(text) }), 150);   // after the chat's own scroll to the bottom
+}
+// What "Go to the question" looks for: every drawn message carries its time and role; a hub-started turn's prompt (and its card) its turn id.
+function askTag(el, m) {
+  if (!el || !m || !el.setAttribute) return;
+  const t = typeof m.ts === 'number' ? m.ts : Date.parse(m.ts);
+  if (Number.isFinite(t)) el.setAttribute('data-ts', String(t));
+  el.setAttribute('data-role', m.role === 'assistant' ? 'assistant' : 'user');
+  if (!m.turn_id) return;
+  el.setAttribute('data-turn-id', String(m.turn_id));
+  const w = renderTarget && renderTarget.parentNode;
+  if (w && w.classList && w.classList.contains('auto-wrap') && !w.getAttribute('data-turn-id')) w.setAttribute('data-turn-id', String(m.turn_id));
+}
 function renderEntry(m, time = '') {
   if (m.role === 'hidden_run') { renderRunLine(m); return; }   // a run of hub-started turns: one quiet line, not a message
   // Build Team, Set up teams, Optimize team: the hub's own prompt ("Follow TEAM-PLAYBOOK.md…") is never the person's bubble in the main view
@@ -9672,6 +9712,7 @@ function renderEntry(m, time = '') {
     const bubble = addUserBubble(ij ? ij.text : m.content, savedImageUrls(m.images));
     if (held) bubble.classList.add('msg-outside');   // an outside message is not drawn as the person's own
     setBubbleTime(bubble, time);   // the pictures the line was sent with come back as bubble images
+    if (typeof askTag === 'function') askTag(bubble, m);
     if (ij && !held) addNote(ij.emergency ? '🚨 emergency interjection' : '⤵ interjection').classList.add('interject');
     if (ij && !held && typeof simpleOn === 'function' && simpleOn()) { const ijNote = bubbleHost().lastElementChild; if (ijNote && ijNote.classList.contains('interject')) ijNote.classList.add('simple-auto-hide'); }   // Simple: a saved interjection is an ordinary user bubble, no note
   } else if (m.role === 'assistant') {
@@ -9681,6 +9722,7 @@ function renderEntry(m, time = '') {
     if (typeof m.reasoning === 'string' && m.reasoning) reasoningSet({ agent: current, bubble: b }, m.reasoning, { total: Number(m.reasoningChars) });
     else if (Number(m.reasoningHidden) > 0) reasoningHiddenSet({ agent: current, bubble: b }, m.reasoningHidden);
     setBubbleTime(b.el, time);
+    if (typeof askTag === 'function') askTag(b.el, m);
     attachFileCards(b.el, b.body);   // a saved reply: download cards for the files it names
     if (m.claudeSignin === true) {   // "Claude is signed out": the same notice as the live one; "Send my message again" only on the chat's newest reply
       let again = null;
@@ -10258,6 +10300,7 @@ async function openChat(name) {
   if (parked) { pendingQuestionsByAgent.delete(name); showQuestion(parked); }
   paintChatStatus();
   scrollChat(true);
+  if (askWanted) askWantedApply(name);   // a waiting item's Go to the question or Send
 }
 
 function attachStreamBubble(rec) {
