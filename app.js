@@ -3063,6 +3063,28 @@
       window.addEventListener('resize', size);   // a narrower window or a wider sidebar: dock or lie over again
       tasksDockWatch = { mo, ro, size };
     }
+    // Go to the question: the asker's chat opens, then the question is found in it (TasksView.showQuestion: the turn's own card, else the first reply at or after the time).
+    function tasksOpenChatAt(name, req) {
+      const a = AGENTS.find((x) => x.name === name);
+      if (!a) return;
+      const id = startSoloChat(name, a.model || '');
+      const want = req && typeof req === 'object' ? req : null;
+      const chat = chats[id];
+      if (want && chat) Promise.resolve(chat.historyLoaded).then(() => setTimeout(() => soloShowAsked(id, want), 150));   // after the history's own scroll to the bottom
+    }
+    // Send from a waiting item: the chat opens, the words go into its box and out through the chat's own send, as the person.
+    function tasksAnswer(name, text) {
+      const a = AGENTS.find((x) => x.name === name);
+      if (!a || !text) return;
+      const id = startSoloChat(name, a.model || '');
+      Promise.resolve(chats[id] && chats[id].historyLoaded).then(() => {
+        const input = document.getElementById(`input-${id}`);
+        if (!input) return;
+        input.value = text;
+        try { autoGrowTextarea(input); } catch { /* sizing only */ }
+        sendSoloMessage(id);
+      });
+    }
     // focus: a hand-off id (Simple's run line and working line): the panel opens at that task, or moves to it when it is already open.
     function openTasksPanel(focus) {
       if (typeof TasksView === 'undefined') return;
@@ -3076,6 +3098,7 @@
       // "Answer →", "Open chat →" and "Open chat with …" open that agent's chat beside the panel; "All scheduled tasks →" opens the scheduler
       const openChat = (name) => { const a = AGENTS.find((x) => x.name === name); if (a) startSoloChat(name, a.model || ''); };
       if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel(), restart: () => restartHub(), isAdmin: () => isHubAdmin(), ...(focusId ? { focus: focusId } : {}) });
+      if (box && typeof TasksView.host === 'function') TasksView.host({ openChat: tasksOpenChatAt, answer: tasksAnswer });
       tasksDock(overlay);
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
       overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
@@ -12115,6 +12138,23 @@ document.addEventListener('click', csHealthButtonClick);
       return chatId;
     }
 
+    // The question a waiting item points at, found in the drawn chat (shared with the phone: TasksView.showQuestion).
+    function soloShowAsked(chatId, req) {
+      const panel = document.getElementById(`messages-${chatId}`);
+      if (!panel || typeof TasksView === 'undefined' || typeof TasksView.showQuestion !== 'function') return null;
+      return TasksView.showQuestion(panel, req, { unfold: (head, body) => foldToggle(head, body, true), note: (text) => appendSystemNotice(chatId, text) });
+    }
+    // What "Go to the question" looks for: every drawn message carries its time and role; a hub-started turn's prompt (and its card) its turn id.
+    function askTag(el, msg, into) {
+      if (!el || !msg) return;
+      const t = typeof msg.ts === 'number' ? msg.ts : Date.parse(msg.ts);
+      if (Number.isFinite(t)) el.setAttribute('data-ts', String(t));
+      el.setAttribute('data-role', msg.role === 'assistant' ? 'assistant' : 'user');
+      if (!msg.turn_id) return;
+      el.setAttribute('data-turn-id', String(msg.turn_id));
+      const w = into && into.parentNode;
+      if (w && w.classList && w.classList.contains('auto-card') && !w.getAttribute('data-turn-id')) w.setAttribute('data-turn-id', String(msg.turn_id));
+    }
     // ── Main chat view: the person's own conversation (the hub-started turns are the "Agent work" view) ──
     // The newest page of the chat's history in the chosen view; the cursor of the page before it is kept for "Load earlier".
     async function soloHistoryFetch(agentName, view, before) {
@@ -12249,6 +12289,7 @@ document.addEventListener('click', csHealthButtonClick);
               if (msg.role === 'assistant' && typeof msg.reasoning === 'string' && msg.reasoning) setReasoning(hid, msg.reasoning, { total: Number(msg.reasoningChars) });
               else if (msg.role === 'assistant' && Number(msg.reasoningHidden) > 0) setReasoningHidden(hid, msg.reasoningHidden);
               setMessageTime(document.getElementById(hid), times[i]);
+              if (typeof askTag === 'function') askTag(document.getElementById(hid), msg, into);
               if (heldView) document.getElementById(hid)?.classList.add('message-outside');   // an outside message is not drawn as the person's own
               if (msg.role === 'assistant' && msg.claudeSignin === true) {   // "Claude is signed out": the same notice as the live one; "Send my message again" only on the chat's newest reply
                 let again = null;
@@ -14488,6 +14529,7 @@ document.addEventListener('click', csHealthButtonClick);
       if (card) {
         card.msgId = msgId;
         hubTurnCards[ev.turnId] = card;
+        if (card && card.wrap && card.wrap.setAttribute) card.wrap.setAttribute('data-turn-id', String(ev.turnId));   // Go to the question finds this card by its turn
         const ids = Object.keys(hubTurnCards);
         for (const id of ids.slice(0, Math.max(0, ids.length - 50))) delete hubTurnCards[id];
         // A for_owner that arrived while the history loaded: apply it now that the card exists.

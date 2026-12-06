@@ -134,7 +134,7 @@ test('waiting_you: a question of an item\'s agent; the line is the question in f
   assert.equal(p.state, 'waiting_you');
   assert.deepEqual(p.line, { label: 'Needs your answer:', text: long });
   assert.ok(long.length > 200);
-  assert.deepEqual(p.link, { kind: 'question', agent: 'helper', turnId: null, requestId: 'rq-1' });
+  assert.deepEqual(p.link, { kind: 'question', agent: 'helper', at: iso(NOW - 3 * MIN), turnId: null, requestId: 'rq-1' });   // at: when it was asked (the waiting-for-you contract)
   assert.equal(p.waitingSince, NOW - 3 * MIN);
   assert.equal(p.eta, null);
   assert.equal(p.work[0].state, 'waiting_you');
@@ -228,7 +228,7 @@ test('the lead\'s state wins: waiting_you with its decision over working parts; 
   assert.equal(a.state, 'waiting_you');
   assert.deepEqual(a.line, { label: 'Needs your answer:', text: 'Approve step 0?' });
   assert.equal(a.waitingSince, NOW - 4 * MIN);
-  assert.deepEqual(a.link, { kind: 'question', agent: 'lead', turnId: 't-7', requestId: null });
+  assert.deepEqual(a.link, { kind: 'question', agent: 'lead', at: iso(NOW - 4 * MIN), turnId: 't-7', requestId: null });
   const b = P(r, PJ2);
   assert.equal(b.state, 'done');
   assert.deepEqual(b.line, { label: 'Result:', text: 'Plan delivered: 4 steps.' });
