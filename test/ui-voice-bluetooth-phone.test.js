@@ -407,7 +407,17 @@ test('car check: the old method is gone from the page; voiceMicOpen is exactly w
   for (const name of ['voiceCarSlice', 'VOICE_CAR_SLICE', 'VOICE_CAR_WINDOW', 'playbackTime', 'VOICE_CAR_AT', 'VOICE_CAR_END']) assert.ok(!own.includes(name), name + ' is gone from the page code');
   assert.ok(/voiceCarAnalyse\(/.test(own) && /voiceCarRecord\(/.test(own));
   const fn = (s) => { const i = s.indexOf('async function voiceMicOpen('); return s.slice(i, s.indexOf('function voiceMeterPaint', i)); };
-  if (baseJs !== null) assert.strictEqual(fn(js), fn(baseJs));
+  // the microphone guidance marks errors of the capture itself (voiceMicMark): those lines are the only change since the base
+  const marked = [
+    ["  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw voiceMicMark(new Error('This browser cannot use the microphone here (it needs https)'));   // no capture: the guidance\n  if (!AC) throw new Error('This browser cannot use the microphone here (it needs https)');   // no audio: its own words\n",
+     "  if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser cannot use the microphone here (it needs https)');\n"],
+    ["catch (e) { try { ctx.close(); } catch { /* closed */ } throw voiceMicMark(e); }", "catch (e) { try { ctx.close(); } catch { /* closed */ } throw e; }"],
+  ];
+  if (baseJs !== null) {
+    let now = fn(js);
+    for (const [n, o] of marked) { assert.ok(now.includes(n), 'the marked capture lines'); now = now.replace(n, o); }
+    assert.strictEqual(now, fn(baseJs));
+  }
   assert.match(sliceBetween('async function voiceRoomRun()', '// ── Voice sheet (menu, Voice) ──'), /voiceCar\.running/);
   assert.match(sliceBetween('async function voiceTestToggle()', '// ── Car or Bluetooth check'), /voiceCar\.running/);
 });

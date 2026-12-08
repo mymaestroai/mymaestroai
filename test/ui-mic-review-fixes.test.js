@@ -158,7 +158,7 @@ function useEnv(o = {}) {
   const body = 'let voiceCall = __c;\n' + src + '\nreturn { voiceRouteUse, setCall: (c) => { voiceCall = c; } };';
   const names = ['voicePrefsSave', 'voiceRouteList', 'voiceRoutePaint', 'voiceRoute', 'toast', 'voiceErr'];
   const voiceRoute = { busy: false, last: null, gen: 0 };
-  const vals = [() => {}, async () => log.push('list'), () => log.push('paint'), voiceRoute, (t, ms) => log.push(['toast', t, ms]), (e) => 'ERR:' + ((e && e.name) || '')];
+  const vals = [() => {}, o.list ? async () => { log.push('list'); o.list(voiceRoute); } : async () => log.push('list'), () => log.push('paint'), voiceRoute, (t, ms) => log.push(['toast', t, ms]), (e) => 'ERR:' + ((e && e.name) || '')];
   const fns = new Function(...names, '__c', body)(...vals, o.call || null);
   return { fns, log, voiceRoute };
 }
@@ -199,6 +199,17 @@ test('1 (phone): no toast when it opened, when no reason is known, or when the c
   t = useEnv({ call: vc });
   await t.fns.voiceRouteUse({}, 'a', 'A');
   assert.ok(!t.log.some(Array.isArray), 'another call now: its own notices stay');
+});
+
+test('1 (phone): two choices in a row, the older one finishes first: the newer one still says why it failed', async () => {
+  const pending = [];
+  const vc = { vad: { useMic: () => new Promise((resolve) => pending.push(resolve)) }, call: { micError: () => mark(err('NotAllowedError')) } };
+  const t = useEnv({ call: vc, list: (vr) => { vr.gen++; } });   // voiceRouteList takes a new generation, as on the page
+  const a = t.fns.voiceRouteUse({}, 'a', 'A'), b = t.fns.voiceRouteUse({}, 'b', 'B');   // both pending
+  pending[0](true); await a;   // the older one opens; a list refresh it made would bump the generation (voiceRouteList)
+  pending[1](false); await b;   // the newer one is refused
+  assert.deepStrictEqual(t.log.filter((l) => Array.isArray(l)), [['toast', 'ERR:NotAllowedError', 10000]], 'the newer choice says why');
+  assert.ok(t.log.includes('list'), 'the list is refreshed once the newest choice is done');
 });
 
 // ── 3. the default-microphone fallback ──

@@ -15309,7 +15309,7 @@ async function voiceRouteList(root) {
 }
 async function voiceRouteUse(root, id, label) {
   voicePrefsSave({ micDevice: id ? { id, label: String(label || '') } : null });
-  const vc = voiceCall, my = voiceRoute.gen;
+  const vc = voiceCall, my = ++voiceRoute.gen;   // each Use its own generation (as the desktop page): an older Use finishing never silences a newer one
   if (vc && vc.vad && typeof vc.vad.useMic === 'function') {
     let ok = true;
     try { ok = await Promise.resolve(vc.vad.useMic(id || null)); } catch { ok = false; }
