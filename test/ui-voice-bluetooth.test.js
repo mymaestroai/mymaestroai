@@ -270,14 +270,14 @@ test('fallback: the first call is exactly as before and info reports the track',
   await vad.stop();
 });
 
-test('fallback: NotAllowedError, SecurityError and AbortError are not retried; the first error is thrown when both fail', async () => {
+test('fallback: NotAllowedError, SecurityError and AbortError are not retried; the plain try\'s error is thrown when both fail', async () => {
   for (const name of ['NotAllowedError', 'SecurityError', 'AbortError']) {
     const b = browser({ plan: [noErr(name)] }), vad = voiceCreateVad({ win: b.win, loadScript: async () => {} });
     await assert.rejects(() => vad.start({}), (e) => e.name === name);
     assert.strictEqual(b.gums.length, 1, name + ': no second call');
   }
   const b = browser({ plan: [noErr('NotReadableError'), noErr('NotFoundError')] }), vad = voiceCreateVad({ win: b.win, loadScript: async () => {} });
-  await assert.rejects(() => vad.start({}), (e) => e.name === 'NotReadableError');
+  await assert.rejects(() => vad.start({}), (e) => e.name === 'NotFoundError');
   assert.strictEqual(b.gums.length, 2);
 });
 
@@ -816,7 +816,7 @@ test('voiceOpenMicStream: the constraint ladder (same cases as the adapter)', as
     assert.strictEqual(x.gums.length, 1, name + ': no second call');
   }
   const y = browser({ plan: [noErr('NotReadableError'), noErr('NotFoundError')] });
-  await assert.rejects(() => C.voiceOpenMicStream(y.win.navigator), (e) => e.name === 'NotReadableError');
+  await assert.rejects(() => C.voiceOpenMicStream(y.win.navigator), (e) => e.name === 'NotFoundError');
   assert.strictEqual(y.gums.length, 2);
 });
 

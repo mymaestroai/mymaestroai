@@ -203,6 +203,102 @@ test('Use saves micDevice and calls useMic during a call; Automatic saves none',
   assert.strictEqual(e.prefs().micDevice, undefined); assert.strictEqual(e.prefs().mode, 'tap');
 });
 
+test('Use during a call: the Sound route block closed while the permission was pending, the same call goes on, refused: no toast, no routes published', async () => {
+  const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  let listed = 0;
+  const routes = async () => { listed++; return { inputs: [{ id: 'x', label: 'X' }], outputs: [], bluetoothInput: null }; };
+  let d = null;
+  d = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { d.boxes[0].isConnected = false; return false; }, routes } });   // Settings closed
+  await d.api.voiceRouteUse('dev-1', 'Bluetooth headset');
+  assert.deepStrictEqual(d.toasts, []);
+  assert.strictEqual(listed, 0, 'no refresh started');
+  assert.strictEqual(d.api.voiceRouteUi.routes, null);
+  // closed while the refreshed list was being read: it is not published
+  let e = null;
+  const slow = async () => { e.boxes[0].isConnected = false; return { inputs: [{ id: 'y', label: 'Y' }], outputs: [], bluetoothInput: null }; };
+  e = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => true, routes: slow } });
+  await e.api.voiceRouteUse('dev-1', 'x');
+  assert.strictEqual(e.api.voiceRouteUi.routes, null);
+  // a hidden voice panel counts as closed
+  let h = null;
+  h = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { h.boxes[0].closest = (s) => (s === '[hidden]' ? {} : null); return false; }, routes } });
+  await h.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(h.toasts, []);
+  // a second Use while the first is pending: only the latest speaks
+  let resolveFirst = null;
+  const two = makeDom({ call: { micError: () => refused }, vad: { useMic: (id) => (id === 'a' ? new Promise((r) => { resolveFirst = r; }) : Promise.resolve(false)), routes } });
+  const first = two.api.voiceRouteUse('a', 'A');
+  await two.api.voiceRouteUse('b', 'B');
+  resolveFirst(false); await first;
+  assert.deepStrictEqual(two.toasts, ['mic error'], 'one notice, from the latest Use');
+});
+
+test('Use during a call: its picker closed AND reopened (a new block) before either await settles: no old notice, no old list in the new picker', async () => {
+  const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  const reopen = (d) => { const old = d.boxes[0]; old.isConnected = false; d.boxes[0] = { children: [], isConnected: true }; return old; };   // Settings / the panel build a new block
+  // before useMic settles
+  let d = null;
+  d = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { reopen(d); return false; }, routes: async () => ({ inputs: [{ id: 'z', label: 'Z' }], outputs: [] }) } });
+  const from = d.boxes[0];
+  await d.api.voiceRouteUse('dev-1', 'Bluetooth headset', from);
+  assert.deepStrictEqual(d.toasts, []);
+  assert.strictEqual(d.api.voiceRouteUi.routes, null);
+  // before the refreshed list settles
+  let e = null;
+  e = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => true, routes: async () => { reopen(e); return { inputs: [{ id: 'z', label: 'Z' }], outputs: [] }; } } });
+  await e.api.voiceRouteUse('dev-1', 'x', e.boxes[0]);
+  assert.strictEqual(e.api.voiceRouteUi.routes, null);
+  // the same block still open: the notice and the list as before
+  const o = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => false, routes: async () => ({ inputs: [{ id: 'z', label: 'Z' }], outputs: [] }) } });
+  await o.api.voiceRouteUse('dev-1', 'x', o.boxes[0]);
+  assert.deepStrictEqual(o.toasts, ['mic error']);
+  assert.ok(o.api.voiceRouteUi.routes && o.api.voiceRouteUi.routes.inputs.length === 1);
+  // wiring: the click passes the block it came from
+  assert.ok(app.includes("voiceRouteUse(t.dataset.id || '', t.dataset.label || '', t.closest('.voice-route'))"));
+});
+
+// voicePopClose() runs on any click outside a voice panel (and on Escape), also in Settings with no panel open: it must not cancel a pending Use.
+function popClose(d) {
+  const src = between('function voicePopClose() {', 'function voicePopToggle(');
+  const doc = { querySelectorAll: () => [] };
+  return new Function('voiceRouteUi', 'document', src + '\nreturn voicePopClose;')(d.api.voiceRouteUi, doc);
+}
+test('Use in still-open Settings, then a click elsewhere in Settings before the microphone change settles: the refusal notice still shows', async () => {
+  const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  let d = null;
+  d = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { popClose(d)(); return false; }, routes: async () => ({ inputs: [], outputs: [] }) } });
+  await d.api.voiceRouteUse('dev-1', 'Bluetooth headset', d.boxes[0]);
+  assert.deepStrictEqual(d.toasts, ['mic error']);
+});
+test('Use in still-open Settings, then a click elsewhere in Settings before the refreshed list settles: the list is still painted', async () => {
+  let d = null;
+  d = makeDom({ call: { micError: () => null }, vad: { useMic: async () => true, routes: async () => { popClose(d)(); return { inputs: [{ id: 'z', label: 'Z' }], outputs: [] }; } } });
+  await d.api.voiceRouteUse('dev-1', 'x', d.boxes[0]);
+  assert.ok(d.api.voiceRouteUi.routes && d.api.voiceRouteUi.routes.inputs.length === 1);
+});
+
+test('Use during a call: a refused device change shows the reason for 10 s at once (PR #170 review); not when it opened or the call ended', async () => {
+  const refused = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  const routes = async () => ({ inputs: [], outputs: [], bluetoothInput: null });
+  const d = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => false, routes } });
+  await d.api.voiceRouteUse('dev-1', 'Bluetooth headset');
+  assert.deepStrictEqual(d.toasts, ['mic error'], 'voiceMicError(the call\'s micError())');
+  const th = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { throw new Error('boom'); }, routes } });
+  await th.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(th.toasts, ['mic error']);
+  const ok = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => true, routes } });
+  await ok.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(ok.toasts, []);
+  const none = makeDom({ call: { micError: () => null }, vad: { useMic: async () => false, routes } });
+  await none.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(none.toasts, []);
+  let gone = null;
+  gone = makeDom({ call: { micError: () => refused }, vad: { useMic: async () => { gone.S.call = { micError: () => refused }; return false; }, routes } });
+  await gone.api.voiceRouteUse('dev-1', 'x');
+  assert.deepStrictEqual(gone.toasts, [], 'another call now');
+  assert.match(app, /if \(err\) hubToast\(voiceMicError\(err\), 10000\);/, 'the 10-second guidance');
+});
+
 test('the list: Automatic first, in use / Bluetooth / chosen marks, the Nearby devices line only without a Bluetooth input', async () => {
   assert.strictEqual(typeof LL.voiceAudioRoutes, 'function', 'the library has voiceAudioRoutes');
   const routes = LL.voiceAudioRoutes([{ kind: 'audioinput', deviceId: 'default', label: 'Default' }, { kind: 'audioinput', deviceId: 's', label: 'Speakerphone' }, { kind: 'audioinput', deviceId: 'b', label: 'Bluetooth headset' }, { kind: 'audiooutput', deviceId: 'default', label: 'Default' }], 's');
