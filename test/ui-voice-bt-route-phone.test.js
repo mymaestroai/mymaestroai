@@ -207,7 +207,7 @@ function routeEnv(over) {
     voicePrefsSave: (p) => log.push(['save', p]),
     voiceRouteList: async () => { log.push('list'); },
     voiceRoutePaint: () => log.push('paint'),
-    voiceRoute: { busy: false, last: null },
+    voiceRoute: { busy: false, last: null, gen: 0 },   // as on the page (voiceRoute.gen)
     voiceAudioRoutes: (l, id) => ({ inputs: l.map((d) => ({ id: d.deviceId, label: d.label, bluetooth: /bluetooth/i.test(d.label), pseudo: d.deviceId === 'default', inUse: d.deviceId === id })) }),
     voiceMicChoiceId: () => o.chosen || null,
     document: undefined,

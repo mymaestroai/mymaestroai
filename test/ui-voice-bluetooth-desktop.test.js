@@ -403,11 +403,18 @@ test('car check: the old method is gone from the page (slices, playbackTime, ctx
   try { base = execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '5e69a44:app.js'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); }
   catch { return; }
   const fn = (s) => { const i = s.indexOf('async function voiceOpenMic('); return s.slice(i, s.indexOf('// Tap-to-talk.', i)); };
-  assert.strictEqual(fn(app), fn(base), 'voiceOpenMic is exactly what it was at 5e69a44');
+  // the microphone guidance marks errors of the capture itself (voiceMicMark): those lines are the only change since the base
+  const marked = [
+    ["      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw voiceMicMark(new Error('this browser cannot open the microphone here (it needs https or localhost)'));\n      let stream;\n      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) { throw voiceMicMark(e); }\n",
+     "      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser cannot open the microphone here (it needs https or localhost)');\n      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });\n"],
+  ];
+  let now = fn(app);
+  for (const [n, o] of marked) { assert.ok(now.includes(n), 'the marked capture lines'); now = now.replace(n, o); }
+  assert.strictEqual(now, fn(base), 'voiceOpenMic is what it was at 5e69a44, apart from marking capture errors');
 });
 
 test('round 2: the Car or Bluetooth check passes the Mic level to the recorder; a failed Tap to talk says so', () => {
   const run = app.slice(app.indexOf('async function voiceCarCheckRun'), app.indexOf('async function voiceCarCheckRun') + 4000);
   assert.ok(/voiceCarRecord\(\{[^}]*micLevel: voiceMicLevelNow\(\)/.test(run), 'Mic level passed');
-  assert.ok(/data-?\.?vcb === 'retry'[\s\S]{0,200}retryMic\(\)\)\.then\(\(ok\) => \{ if \(!ok\) hubToast\('Still no microphone\.'\)/.test(app) || app.includes("Promise.resolve(c.retryMic()).then((ok) => { if (!ok && voiceCallS.call === c) hubToast('Still no microphone.'); }"), 'failed retry toasts');
+  assert.ok(app.includes("hubToast(err ? voiceMicError(err) : 'Still no microphone.', 10000); };   // the same plain guidance as the start, when the reason is known\n      Promise.resolve(c.retryMic()).then((ok) => { if (!ok) again(); }, again);"), 'a failed retry toasts, with the reason when it is known');
 });

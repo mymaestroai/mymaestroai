@@ -173,6 +173,125 @@ test('voiceReplySentences and voiceJoinOr', () => {
 
 // ---- the controller ----
 
+// Start of a call: the guidance only for an error of the capture itself (marked by voiceOpenMicStream); any other failure of the start
+// (an AudioContext that will not resume, the detector's scripts, the detector) keeps "Could not start the microphone: <message>".
+// Run on the lib and on both pages' copies.
+const startCopies = () => [['lib', voiceCreateCall], ['app.js', new Function(callBlock(read('app.js'), '    ') + '\nreturn voiceCreateCall;')()],
+  ['mobile.js', new Function(callBlock(read('mobile.js'), '') + '\nreturn voiceCreateCall;')()]];
+async function startWith(create, error) {
+  const h = harness({ vad: { start: async () => { throw error; }, stop() {}, setPlaybackActive() {} } });
+  const args = []; h.deps.ui.toast = (m, o) => { args.push([m, o]); h.toasts.push(m); };
+  const warn = console.warn; console.warn = () => {};
+  try { assert.strictEqual(await create(h.deps).start(), false); } finally { console.warn = warn; }
+  assert.strictEqual(args.length, 1);
+  return args[0][0];
+}
+const refusedByCapture = async (nav) => { try { await C.voiceOpenMicStream(nav); } catch (e) { return e; } assert.fail('the opener should fail'); };
+
+test('start of a call (1): capture ok, then AudioContext.resume() is refused (NotAllowedError) -> "Could not start the microphone: ...", no guidance', async () => {
+  const resumeRefused = Object.assign(new Error('The AudioContext was not allowed to start.'), { name: 'NotAllowedError' });
+  // the real adapter passes the refused resume() on as it is (unmarked)
+  class AC { constructor() { this.sampleRate = 48000; this.state = 'suspended'; } resume() { return Promise.reject(resumeRefused); } close() { return Promise.resolve(); } }
+  const vad = voiceCreateVad({ win: { AudioContext: AC, vad: { MicVAD: {} } }, loadScript: async () => {} });
+  await assert.rejects(() => vad.start({}), (e) => e === resumeRefused && e.voiceMicCapture === undefined);
+  for (const [name, create] of startCopies()) {
+    const t = await startWith(create, resumeRefused);
+    assert.strictEqual(t, 'Could not start the microphone: The AudioContext was not allowed to start.', name);
+    assert.doesNotMatch(t, /microphone is blocked/, name);
+  }
+});
+
+test('start of a call (2): the detector\'s scripts or the detector fail -> their own words', async () => {
+  const load = new Error('Failed to load /api/voice/web/bundle.min.js');
+  const vad = voiceCreateVad({ win: { AudioContext: class { constructor() { this.sampleRate = 48000; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } } }, loadScript: async () => { throw load; } });
+  await assert.rejects(() => vad.start({}), (e) => e === load);
+  for (const [name, create] of startCopies()) {
+    assert.strictEqual(await startWith(create, load), 'Could not start the microphone: Failed to load /api/voice/web/bundle.min.js', name);
+    assert.strictEqual(await startWith(create, Object.assign(new Error('no available backend found'), { name: 'Error' })), 'Could not start the microphone: no available backend found', name);
+  }
+});
+
+test('start of a call (3): getUserMedia refused -> the guidance, on both pages', async () => {
+  const refused = await refusedByCapture({ mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }); } } });
+  assert.strictEqual(refused.voiceMicCapture, true);
+  for (const [name, create] of startCopies()) assert.strictEqual(await startWith(create, refused), voiceMicTroubleText(refused), name);
+  assert.match(voiceMicTroubleText(refused, { nav: { mediaDevices: { getUserMedia() {} }, userAgent: 'Mozilla/5.0 (Windows NT 10.0)' }, app: false, installed: false, secure: true }), /^The microphone is blocked/);
+});
+
+test('start of a call (4): no microphone API (plain http) -> the secure-address guidance, on both pages', async () => {
+  const none = await refusedByCapture({});
+  assert.strictEqual(none.voiceMicCapture, true);
+  const savedWin = globalThis.window, savedNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    globalThis.window = { isSecureContext: false, matchMedia: () => ({ matches: false }) };
+    Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Mozilla/5.0 (Linux; Android 16)' }, configurable: true, writable: true });
+    for (const [name, create] of startCopies()) assert.match(await startWith(create, none), /^The microphone only works when My Maestro is open at a secure address/, name);
+  } finally {
+    if (savedWin === undefined) delete globalThis.window; else globalThis.window = savedWin;
+    if (savedNav) Object.defineProperty(globalThis, 'navigator', savedNav); else delete globalThis.navigator;
+  }
+});
+
+test('a microphone that will not start: the call shows the plain guidance, asked to stay long (not the browser\'s raw words)', async () => {
+  const denied = C.voiceMicMark(Object.assign(new Error('The request is not allowed by the user agent or the platform in the current context.'), { name: 'NotAllowedError' }));   // as the opener throws it
+  const h = harness({ vad: { start: async () => { throw denied; }, stop() {}, setPlaybackActive() {} } });
+  const args = []; h.deps.ui.toast = (m, o) => { args.push([m, o]); h.toasts.push(m); };
+  const warn = console.warn; const warned = []; console.warn = (...a) => warned.push(a.join(' '));
+  try { assert.strictEqual(await voiceCreateCall(h.deps).start(), false); } finally { console.warn = warn; }
+  assert.strictEqual(args.length, 1);
+  assert.strictEqual(args[0][0], voiceMicTroubleText(denied));
+  assert.doesNotMatch(args[0][0], /not allowed by the user agent/, 'the raw text is not shown');
+  assert.deepStrictEqual(args[0][1], { long: true }, 'a microphone failure asks for the long toast, whatever its length');
+  assert.ok(warned.some(w => /NotAllowedError: The request is not allowed/.test(w)), 'the error itself goes to the console for support');
+});
+
+test('Retry microphone: capture works but the detector restart is refused -> its own words; the capture itself refused -> the microphone guidance (phone)', async () => {
+  const mob = read('mobile.js');
+  const a = mob.indexOf('// The microphone\'s plain guidance (lib/ui-voice.js, the same'), b = mob.indexOf('function voicePrefsNow()', a);
+  const voiceErr = new Function('voiceMicTroubleText', 'voiceMicTroubleDetail', 'console', mob.slice(a, b) + '\nreturn voiceErr;')(
+    (e) => 'GUIDE:' + e.name, () => ({}), { warn() {} });
+  // 1. the stream opens; MicVAD.start() (openOnce's detector restart) rejects: reported through onMicChange like every reopen failure
+  const h = harness();
+  const detector = Object.assign(new Error('The AudioContext was not allowed to start'), { name: 'NotAllowedError' });
+  h.vad.reopen = async () => { h.vadHandlers.onMicChange({ ok: false, reason: 'retry', error: detector }); return false; };
+  const c = voiceCreateCall(h.deps);
+  await c.start();
+  assert.strictEqual(await c.retryMic(), false);
+  assert.strictEqual(c.micError(), detector);
+  assert.strictEqual(voiceErr(c.micError()), 'The AudioContext was not allowed to start', 'not "The microphone is blocked"');
+  await c.hangUp();
+  // 2. the capture itself is refused: the opener's own (marked) error comes through unchanged
+  let refused = null;
+  try { await C.voiceOpenMicStream({ mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }); } } }); } catch (e) { refused = e; }
+  const h2 = harness();
+  h2.vad.reopen = async () => { h2.vadHandlers.onMicChange({ ok: false, reason: 'retry', error: refused }); return false; };
+  const c2 = voiceCreateCall(h2.deps);
+  await c2.start();
+  assert.strictEqual(await c2.retryMic(), false);
+  assert.strictEqual(c2.micError(), refused);
+  assert.strictEqual(voiceErr(c2.micError()), 'GUIDE:NotAllowedError');
+  await c2.hangUp();
+});
+
+test('the microphone lost and tried again: the call keeps the reason (micError) until the microphone is back', async () => {
+  const h = harness();
+  h.vad.reopen = async () => false;
+  const c = voiceCreateCall(h.deps);
+  await c.start();
+  const busy = Object.assign(new Error('Could not start audio source'), { name: 'NotReadableError' });
+  h.vadHandlers.onMicChange({ ok: false, reason: 'frames', error: busy });
+  assert.strictEqual(c.micError(), busy);
+  assert.strictEqual(busy.voiceMicCapture, undefined, 'passed on as it is: only the capture opener marks its own errors');
+  assert.strictEqual(await c.retryMic(), false);
+  assert.strictEqual(c.micError(), busy, 'still the reason after a retry that failed');
+  const denied = Object.assign(new Error('denied'), { name: 'NotAllowedError' });
+  h.vadHandlers.onMicChange({ ok: false, reason: 'retry', error: denied });
+  assert.strictEqual(c.micError(), denied, 'the latest reason, also while it is already lost');
+  h.vadHandlers.onMicChange({ ok: true, reason: 'retry' });
+  assert.strictEqual(c.micError(), null, 'back: no reason left');
+  await c.hangUp();
+});
+
 test('start: states, server start, heartbeat every 15 s, failures', async () => {
   const h = harness();
   const p = h.call.start();
@@ -186,10 +305,13 @@ test('start: states, server start, heartbeat every 15 s, failures', async () => 
   await h.call.hangUp();
   await h.advance(60000); assert.strictEqual(h.hb, 3, 'no heartbeat after hang-up');
 
-  const bad = harness({ vad: { start: async () => { throw new Error('denied'); }, stop() {}, setPlaybackActive() {} } });
+  const bad = harness({ vad: { start: async () => { throw C.voiceMicMark(new Error('denied')); }, stop() {}, setPlaybackActive() {} } });   // as the capture opener throws it
   assert.strictEqual(await bad.call.start(), false);
-  assert.ok(/microphone: denied/.test(bad.toasts[0]));
+  assert.strictEqual(bad.toasts[0], voiceMicTroubleText(new Error('denied')), 'the plain guidance of lib/ui-voice.js, as tap to talk, not the browser\'s raw message');
   assert.strictEqual(bad.last(), 'ended');
+  const badAudio = harness({ vad: { start: async () => { throw new Error('denied'); }, stop() {}, setPlaybackActive() {} } });   // not from the capture
+  assert.strictEqual(await badAudio.call.start(), false);
+  assert.strictEqual(badAudio.toasts[0], 'Could not start the microphone: denied');
   const badServer = harness(); badServer.deps.server.start = async () => { throw new Error('no hub'); };
   const c2 = voiceCreateCall(badServer.deps);
   assert.strictEqual(await c2.start(), false);
