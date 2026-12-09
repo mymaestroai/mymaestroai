@@ -636,7 +636,7 @@ test('the phone reads the turn id from X-Turn-Id (URL-encoded) of the answer and
   const s = sliceBetween('async function sendMessage(fallback)', 'function enterReattach(');
   const line = s.split('\n').find(l => l.includes('const answerTurnId = '));
   assert.ok(line, 'answerTurnId');
-  assert.match(s, /notify\(null, \{ turnId: tid, noTurn: !tid && answerNoTurn\(r\) \}\);/);
+  assert.match(s, /notify\(null, \{ turnId: tid, noTurn: !tid && answerNoTurn\(r\), \.\.\.\(!tid && answerQueued\(r\) \? \{ queued: true \} : \{\}\) \}\);/);   // changed: + queued (X-Turn-Queued)
   const f = new Function(line.replace('const answerTurnId = ', 'return ') + ';')();
   const R = (v) => ({ headers: { get: (k) => (k === 'X-Turn-Id' ? v : null) } });
   assert.strictEqual(f(R(encodeURIComponent('zé agent-1x-ab/c'))), 'zé agent-1x-ab/c');
@@ -849,7 +849,7 @@ test('queued, then another device\'s T2 within 5 s, then turn_id T1: T1 binds wi
   m.start('T2');
   assert.deepStrictEqual(m.own, [], 'T2 is held');
   m.sent[0].onTurnId('T1');
-  assert.deepStrictEqual(m.own, [['T1', 'tk1'], ['T2', undefined]]);
+  assert.deepStrictEqual(m.own, [['T1', 'tk1']]);   // changed: was [['T1','tk1'],['T2',undefined]]; T2 began before T1's own turn_start, so it is dropped, not reported
 });
 
 test('queued, the released message\'s own turn_start T1 BEFORE its turn_id T1: binds T1 with the token, is not superseded', async () => {
@@ -897,4 +897,68 @@ test('the real readStream: a queued event calls THIS send\'s onQueued only (the 
   assert.deepStrictEqual(seen, ['q']);
   await run(`data: ${JSON.stringify({ type: 'queued' })}\n\n`);   // a typed send: no callback, nothing breaks
   assert.deepStrictEqual(seen, ['q']);
+});
+
+// ---- X-Turn-Queued: a headerless queued answer is marked by the hub; nothing pending is bound by the 5 s heuristic ----
+
+test('X-Turn-Queued in the answer: another device\'s T2 held in pend before the answer is NOT bound with the token; the later turn_id T1 binds T1', async () => {
+  const m = sendWithOpts();
+  const p = m.send('tk1');
+  m.start('T2');   // held in tk.pend (not answered yet)
+  m.sent[0].onSendResult(null, { turnId: '', noTurn: false, queued: true });   // X-Turn-Queued: 1
+  await p;
+  assert.deepStrictEqual(m.own, [], 'T2 stays held: not bound, not reported');
+  assert.strictEqual(m.vc.vtok.waitId, true);
+  m.sent[0].onTurnId('T1');
+  assert.deepStrictEqual(m.own, [['T1', 'tk1']], 'T1 binds; T2 began before it and is dropped');
+});
+
+test('X-Turn-Queued in the answer: a start after the answer is held too', async () => {
+  const m = sendWithOpts();
+  const p = m.send('tk1');
+  m.sent[0].onSendResult(null, { turnId: '', noTurn: false, queued: true });
+  await p;
+  m.start('T2');
+  assert.deepStrictEqual(m.own, []);
+  m.sent[0].onTurnId('T1');
+  assert.deepStrictEqual(m.own, [['T1', 'tk1']]);
+});
+
+test('sendMessage reads X-Turn-Queued and hands it to the ticket as queued', async () => {
+  const s = sliceBetween('async function sendMessage(fallback)', 'function enterReattach(');
+  const line = s.split('\n').find(l => l.includes('const answerQueued = '));
+  assert.ok(line, 'answerQueued');
+  const f = new Function(line.replace('const answerQueued = ', 'return ') + ';')();
+  const R = (v) => ({ headers: { get: (k) => (k === 'X-Turn-Queued' ? v : null) } });
+  assert.strictEqual(f(R('1')), true);
+  assert.strictEqual(f(R(null)), false);
+  assert.strictEqual(f({}), false);
+});
+
+// ---- the id of a queued send arrives before its own turn_start: earlier pending turns are not replayed as newer ----
+
+test('queued; B\'s turn_start held; turn_id A arrives before A\'s own turn_start: A bound with the token, B NOT reported, then A\'s turn_start changes nothing', async () => {
+  const m = sendWithOpts();
+  const p = m.send('tk1');
+  m.sent[0].onSendResult(null, { turnId: '', noTurn: false });
+  await p;
+  m.sent[0].onQueued();
+  m.start('B');
+  assert.deepStrictEqual(m.own, [], 'B held');
+  m.sent[0].onTurnId('A');
+  assert.deepStrictEqual(m.own, [['A', 'tk1']], 'A bound; B is not reported as a newer turn');
+  m.start('A');
+  assert.deepStrictEqual(m.own, [['A', 'tk1']], 'A is not reported again');
+});
+
+test('queued; A\'s own turn_start and a later C held, turn_id A: A bound, C (after A) is reported without the token', async () => {
+  const m = sendWithOpts();
+  const p = m.send('tk1');
+  m.sent[0].onSendResult(null, { turnId: '', noTurn: false });
+  await p;
+  m.sent[0].onQueued();
+  m.start('A');
+  m.start('C');
+  m.sent[0].onTurnId('A');
+  assert.deepStrictEqual(m.own, [['A', 'tk1'], ['C', undefined]]);
 });

@@ -17472,6 +17472,8 @@ document.addEventListener('click', csHealthButtonClick);
       const answerTurnId = (r) => { try { const v = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Turn-Id') : ''; return v ? decodeURIComponent(v) : ''; } catch { return ''; } };
       // True when the hub marked its successful answer as one that starts no turn (X-Turn-None: an interjection, already_sent, a message held for a restart).
       const answerNoTurn = (r) => { try { return !!(r && r.headers && typeof r.headers.get === 'function' && r.headers.get('X-Turn-None')); } catch { return false; } };
+      // True when the hub marked its answer as one that is about to wait (X-Turn-Queued: held behind a consultation; its turn id comes later as a turn_id event).
+      const answerQueued = (r) => { try { return !!(r && r.headers && typeof r.headers.get === 'function' && r.headers.get('X-Turn-Queued')); } catch { return false; } };
       const input = document.getElementById(`input-${chatId}`);
       // A voice send while a model change for this agent is pending: only its words are taken now, before any await (no pictures:
       // every picture in the composer stays there untouched, as with a voice send while a typed message waits); then it waits like a
@@ -17685,7 +17687,7 @@ document.addEventListener('click', csHealthButtonClick);
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);   // not the hub's busy refusal (409, handled above): a proxy's 502/503/504 or a restarting hub may still have taken the message, so delivery is uncertain and a call never resends it
         }
-        { const tid = answerTurnId(response); notify(null, { turnId: tid, noTurn: !tid && answerNoTurn(response) }); }   // the hub took it: its answer names the turn it gave the message, or says it starts none (X-Turn-None)
+        { const tid = answerTurnId(response); notify(null, { turnId: tid, noTurn: !tid && answerNoTurn(response), ...(!tid && answerQueued(response) ? { queued: true } : {}) }); }   // the hub took it: its answer names the turn it gave the message, or says it starts none (X-Turn-None)
 
         // A waiting message (released later) gets its turn id as a turn_id event in this very stream: handed to this send's own ticket (sendOpts.onTurnId), never to another request's.
         // A 'queued' event (held behind a consultation) marks the ticket as waiting for its id (sendOpts.onQueued); the request ending without one releases it (sendOpts.onStreamEnd).
@@ -25609,10 +25611,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // reported with it once the send was refused, once a typed message began meanwhile, or 5 s after the hub took it (an interjection starts no turn).
     function voiceCallTicketAnswer(tk, call, err, info) {
       if (!tk) return;
-      const pend = tk.pend.splice(0), can = !!call && typeof call.onOwnTurn === 'function';
+      const can = !!call && typeof call.onOwnTurn === 'function';
+      const tid = info && typeof info.turnId === 'string' ? info.turnId : '';
+      // The hub said this answer is about to wait (X-Turn-Queued): waitId is set BEFORE anything pending is looked at, so no pending start is bound by the fallback; they stay held until its turn_id arrives (or its end).
+      if (!err && !tid && info && info.noTurn !== true && info.queued === true) { tk.accepted = true; tk.at = Date.now(); if (!tk.id) tk.waitId = true; return; }
+      const pend = tk.pend.splice(0);
       if (err) { tk.rejected = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
       tk.accepted = true; tk.at = Date.now();
-      const tid = info && typeof info.turnId === 'string' ? info.turnId : '';
       // The hub said this answer starts NO turn (X-Turn-None / noNewTurn: an interjection, already_sent, a message held for a restart): the ticket is never bound, neither by id nor by the fallback.
       if (!tid && info && info.noTurn === true) { tk.noTurn = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
       if (!can) return;
@@ -25642,10 +25647,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (!tk || S.vtok !== tk || tk.rejected || tk.noTurn || tk.id || !tk.accepted || typeof id !== 'string' || !id) return;
       if (!call || typeof call.onOwnTurn !== 'function') return;
       tk.id = id; tk.used = true; tk.waitId = false;
-      const pend = tk.pend.splice(0);   // own turns seen while it waited: the send's own with the token, the ones after it (all of them when its own was not seen yet) without
+      const pend = tk.pend.splice(0);   // own turns seen while it waited: the send's own with the token, the ones after it without; when its own was not seen yet, the earlier ones began before the send and are dropped
       call.onOwnTurn(id, tk.token);
       const i = pend.indexOf(id);
-      for (const p of pend.slice(i + 1)) call.onOwnTurn(p);
+      if (i >= 0) for (const p of pend.slice(i + 1)) call.onOwnTurn(p);
     }
     // The request is held behind a consultation (a 'queued' event in its own stream, no X-Turn-Id): its id comes later as a turn_id event, so the 5 s fallback is off for this ticket.
     function voiceCallTicketQueued(S, tk) {

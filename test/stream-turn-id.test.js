@@ -131,6 +131,24 @@ test('(4) a message that waited (queue_behind_consult) and is released: one turn
   await idle();
 });
 
+test('(4b) a queued response carries X-Turn-Queued: 1 in its headers (before any event) and no X-Turn-Id / X-Turn-None; a normal send carries no X-Turn-Queued', async () => {
+  const g = gate('report-4b');
+  sdkChat.wakeAgent(B, 'report-4b', null, { kind: 'hand_off_report', from: A }).catch(() => {});
+  await running('hand_off_report');
+  const c = client({ agent: B, message: 'owner-4b', queue_behind_consult: true, client_id: 'c4b' });
+  await until(() => c.events.some(e => e.type === 'queued'), 'queued');
+  assert.strictEqual(c.headers['x-turn-queued'], '1');
+  assert.ok(!('x-turn-id' in c.headers) && !('x-turn-none' in c.headers));
+  g.open();
+  await until(() => c.ended, 'owner response ended');
+  await idle();
+  const n = client({ agent: B, message: 'plain-4b' });
+  await until(() => n.ended, 'plain ended');
+  assert.ok(!('x-turn-queued' in n.headers));
+  assert.ok(n.header());
+  await idle();
+});
+
 test('(5) the same message again (already sent) starts no turn and carries no id', async () => {
   const c = client({ agent: B, message: 'owner-4', queue_behind_consult: true, client_id: 'c4' });
   await until(() => c.ended, 'ended');
