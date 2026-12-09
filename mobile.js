@@ -6331,7 +6331,8 @@ function voiceCreateCall(deps) {
   let thinkTimer = null, thinkingOn = false, thinkStep = 0, thinkT0 = 0, thinkDueAt = 0, thinkSeed = 0;
   // The last text sent as a NEW turn { text, at, unfinished } until a reply text of it comes (or 60 s): a next piece may complete it (route). merging: that turn is being stopped
   // to be sent again with the next piece: reply text that still comes in meanwhile belongs to the dropped turn and is ignored.
-  let lastFragment = null, merging = false;
+  // ownTurnId: the latest own turn id the page reported (onOwnTurn); fragment.turnId: the turn its send started. mergeBuf: turn A's latest text / done while its stop is pending.
+  let lastFragment = null, merging = false, ownTurnId = null, mergeBuf = null;
   let replyEnded = false;   // the whole reply of this turn was reported once (ui.reply('end'))
   // Hub-started turns (see VOICE_BACKGROUND_LINE): bgWords = what the person said while one runs (kept in order, sent as one message when it is over; d.backgroundBusy()
   // says whether a hub-started turn runs and none of his own), bgTimer = the repeat of the spoken line; cuePending = the cue that waits for the speaking to be over.
@@ -6741,7 +6742,8 @@ function voiceCreateCall(deps) {
   }
   // Reply text so far (markdown) and whether the turn is over: speaks the complete sentences that are new.
   function onReplyText(full, done) {
-    if (ended || merging) return;   // merging: the turn being replaced by a merged message: its late text is never spoken
+    if (ended) return;
+    if (merging) { mergeBuf = { full, done }; return; }   // merging: the turn may be replaced by a merged message: its latest text waits (replayed when the stop is refused, dropped when it is confirmed)
     if (lastFragment && (done || String(full == null ? '' : full).trim())) lastFragment = null;   // the agent began to answer it (or its turn is over): it is no fragment to complete any more
     lastText = String(full == null ? '' : full); lastDone = !!done;
     if (!done) replyRecorded = false;   // a reply is being written: its text is saved once, when complete
@@ -7196,17 +7198,23 @@ function voiceCreateCall(deps) {
     const fragment = () => lastFragment && lastFragment.unfinished && now() - lastFragment.at <= VOICE_CALL_FRAGMENT_MS ? lastFragment : null;
     try {
       const frag = fragment();
-      if (frag && typeof d.stopTurn === 'function' && quiet(() => d.isTurnRunning())) {
-        merging = true;
+      // The automatic Stop is only for the turn the fragment's own send started: its id is known and it is the latest own turn (a later turn B is never stopped).
+      if (frag && frag.turnId && frag.turnId === ownTurnId && typeof d.stopTurn === 'function' && quiet(() => d.isTurnRunning())) {
+        merging = true; mergeBuf = null;
         let stopped = false;
-        try { const r = await d.stopTurn(); stopped = r === true || !!(r && r.stopped === true); } catch { stopped = false; }
-        if (ended) { merging = false; quiet(() => d.keepWords && d.keepWords(joinPieces(frag.text, t))); return; }
+        try { const r = await d.stopTurn(frag.turnId); stopped = r === true || !!(r && r.stopped === true); } catch { stopped = false; }
+        if (ended) { merging = false; mergeBuf = null; quiet(() => d.keepWords && d.keepWords(joinPieces(frag.text, t))); return; }
         if (stopped) {
+          mergeBuf = null;
           cancelSpeaking();   // whatever of the dropped turn was queued (a status line) is not said
-          await sendOwn(joinPieces(frag.text, t));
+          const joined = joinPieces(frag.text, t);
+          try { await sendOwn(joined); }
+          catch { merging = false; sendFailed(); quiet(() => d.keepWords && d.keepWords(joined, 'That did not go through. What you said is in the message box.')); }   // an editable draft, never resent
           return;
         }
         merging = false;
+        const buf = mergeBuf; mergeBuf = null;
+        if (buf) onReplyText(buf.full, buf.done);   // the stop was refused: what turn A said meanwhile is heard now, and the fragment counts as answered
       }
       if (quiet(() => d.isTurnRunning())) {
         if (cutSkip) { cutSkip = false; spokenCount = completeCount(); }
@@ -7214,22 +7222,38 @@ function voiceCreateCall(deps) {
         awaitingReply = true; replyEnded = false; replyRecorded = false; turnAt = now(); stillSaid = false; quiet(() => ui.reply('start')); setState('thinking'); armStill(); armThinking();
         const res = await d.interject(t);
         // The turn had just ended ({ notRunning: true }: the page left the words unsent): they go as a new message, joined to an unfinished fragment that got no answer.
-        if (res && res.notRunning === true) { const f2 = fragment(); await sendOwn(f2 ? joinPieces(f2.text, t) : t); }
+        if (res && res.notRunning === true) {
+          const f2 = fragment(), words = f2 ? joinPieces(f2.text, t) : t;
+          if (ended) { quiet(() => d.keepWords && d.keepWords(words)); return; }   // hung up meanwhile: never sent; the message box keeps them
+          await sendOwn(words);
+        }
       } else await sendOwn(t);
     } catch { merging = false; sendFailed(); }
   }
   // Sends text as a new turn of the person's own. The text is remembered as the last fragment (route may join the next piece to it).
   async function sendOwn(text) {
-    beginOwnTurn(); merging = false;
+    beginOwnTurn(); merging = false; mergeBuf = null;
+    // The fragment candidate exists BEFORE the send: a reply callback that runs before the send settles invalidates it (lastFragment = null), and it is only kept then.
+    const cand = { text, at: now(), unfinished: voiceSoundsUnfinished(text), turnId: null };
+    lastFragment = cand;
     try { await d.send(text); }
     catch (e) {
+      if (lastFragment === cand) lastFragment = null;
       // The hub refused it as busy (a turn it started had just begun and the page had not seen it yet): his words are kept and sent
       // when that work is over, as if he had spoken during it; never dropped.
       if (ended) { quiet(() => d.keepWords && d.keepWords(text)); return; }   // hung up while it was being sent: never dropped, never resent; the message box keeps them
       if (e && e.refused === true) { awaitingReply = false; clearStill(); stopThinking(); quiet(() => ui.activity('')); quiet(() => ui.reply('drop')); bgKeepRefused(text); return; }
       throw e;
     }
-    lastFragment = { text, at: now(), unfinished: voiceSoundsUnfinished(text) };
+    if (lastFragment === cand) cand.at = now();
+  }
+  // The page reports the id of an own turn it learned (the hub's turn_start of the person's own message): the fragment whose send started it is bound to it; a fragment
+  // of an earlier turn is over (a later turn exists, it is never stopped for a merge).
+  function onOwnTurn(turnId) {
+    const id = turnId ? String(turnId) : null;
+    if (!id) return;
+    ownTurnId = id;
+    if (lastFragment) { if (!lastFragment.turnId) lastFragment.turnId = id; else if (lastFragment.turnId !== id) lastFragment = null; }
   }
   // Words the hub refused as busy: kept like words spoken during background work (the line, the state, the 30 s check), whatever the page
   // knows about the agent yet; the check or the idle hook sends them.
@@ -7625,7 +7649,7 @@ function voiceCreateCall(deps) {
   }
   return {
     get pressing() { return pressing; },
-    start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, micError: () => micError, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
+    start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, micError: () => micError, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onOwnTurn, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
     get background() { return bgWords.length > 0; },
     get press() { return press; },
     get state() { return state; }, get callId() { return callId; }, get mode() { return mode; }, get held() { return heldList.map(h => Object.assign({}, h)); },
@@ -14485,17 +14509,28 @@ async function voiceCallInterject(vc, text) {
   toast(`Could not interject: ${error}`);
 }
 // The call's turn is stopped like the Stop button does (the hub is told which turn, this device's stream is ended), to be sent again joined to the next piece
-// (the controller's merge of an unfinished fragment). True only when the hub stopped that very turn; every other answer is false and nothing changes. No toast: the
-// call goes on with the piece interjected. The stopped turn's id is dropped from the call's own turns, so its late text and end are never spoken.
-async function voiceCallStopTurn(vc) {
-  const agent = vc.agent;
+// (the controller's merge of an unfinished fragment). expectedId is the turn the fragment's send started: only that turn is stopped (never a later one). True only when
+// the hub stopped that very turn; every other answer is false and nothing changes. No toast: the call goes on with the piece interjected. The call loses only that turn's
+// id (its late text and end are never spoken); a turn that attached meanwhile, or a newer call, is left alone.
+async function voiceCallStopTurn(vc, expectedId) {
+  if (!expectedId) return false;
+  const agent = vc.agent, seq0 = vc.sendSeq;
   const running = streams.get(agent), ra = running ? null : reattaches.get(agent);
   let target = stopTargetFor(agent);
+  if (target.turnId && target.turnId !== expectedId) return false;   // another turn runs now: never stopped for a merge
   let ans = await stopTurn(agent, target);
-  if (ans && ans.needTurn && stopFetched[agent]) { target = stopTargetFor(agent); ans = await stopTurn(agent, target); }   // the first try only learned the turn's id
-  if (!(ans && ans.stopped === true && target.turnId && ans.turnId === target.turnId)) return false;
-  vc.callTurns.clear(); vc.expecting = false; vc.lastText = '';
-  if (running && streams.get(agent) === running) running.controller.abort();
+  if (ans && ans.needTurn && stopFetched[agent]) {   // the first try only learned the turn's id
+    target = stopTargetFor(agent);
+    if (target.turnId !== expectedId) return false;
+    ans = await stopTurn(agent, target);
+  }
+  if (!(ans && ans.stopped === true && target.turnId && target.turnId === expectedId && ans.turnId === target.turnId)) return false;
+  const same = voiceCall === vc;   // still the same call
+  if (same) {
+    vc.callTurns.delete(expectedId);
+    if (vc.callTurns.size === 0 && vc.sendSeq === seq0) { vc.expecting = false; vc.lastText = ''; }
+  }
+  if (running && streams.get(agent) === running) running.controller.abort();   // still turn A's stream
   else if (ra && reattaches.get(agent) === ra) stopReattach(ra, true);
   if (stopAnswerOwnsRun(agent, ans)) setLive(agent, { busy: false, pendingQuestion: false });
   paintStatus();
@@ -14905,7 +14940,7 @@ function voiceCallDeps(vc) {
     backgroundBusy: () => voiceCallBackgroundBusy(vc),   // a turn the hub started runs and none of his own: his words wait for his own turn
     interject: (text) => voiceCallInterject(vc, text),
     stop: () => stopTurn(agent),
-    stopTurn: () => voiceCallStopTurn(vc),   // an unfinished fragment is stopped and sent again joined to the next piece (the controller's merge)
+    stopTurn: (turnId) => voiceCallStopTurn(vc, turnId),   // an unfinished fragment is stopped and sent again joined to the next piece (the controller's merge)
     speak: (text, opts) => voiceCallSpeak(agent, text, opts),   // opts.onPlaying: called once when the reply is really heard
     speakConfirms: true,   // this page calls opts.onPlaying (the controller shows Speaking only then)
     echoGuard: typeof voiceIsIOS === 'function' && voiceIsIOS(),   // iPhone / iPad: the speaker is close to the microphone, words of the reply heard over it may be its echo (the controller's echo-text guard)
@@ -15100,7 +15135,7 @@ function voiceCallWire() {   // the panel's own buttons
 function voiceCallTurnStart(ev) {
   const vc = voiceCall; if (!vc || !ev || ev.agent !== vc.agent || !ev.turnId) return;
   if (ev.origin && ev.origin.kind === 'user') {
-    vc.callTurns.add(ev.turnId); vc.lastText = ''; if (typeof voiceDisp !== 'undefined') { voiceDisp.turnSeq.set(ev.turnId, vc.sendSeq); if (voiceDisp.turnSeq.size > 64) voiceDisp.turnSeq.delete(voiceDisp.turnSeq.keys().next().value); }
+    vc.callTurns.add(ev.turnId); if (vc.call && typeof vc.call.onOwnTurn === 'function') vc.call.onOwnTurn(ev.turnId); vc.lastText = ''; if (typeof voiceDisp !== 'undefined') { voiceDisp.turnSeq.set(ev.turnId, vc.sendSeq); if (voiceDisp.turnSeq.size > 64) voiceDisp.turnSeq.delete(voiceDisp.turnSeq.keys().next().value); }
     // A new own turn (typed or spoken): a "read in full" flag left for an older reply must not uncap this one.
     const gate = typeof voiceReadFullGate === 'function' ? voiceReadFullGate(vc.readFull, { kind: 'start', turnId: ev.turnId }) : null;
     if (gate) { vc.readFull = gate.state; if (gate.action === 'reset' && vc.call && typeof vc.call.resetReadFull === 'function') vc.call.resetReadFull(); }

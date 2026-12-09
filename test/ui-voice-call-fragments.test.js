@@ -10,7 +10,7 @@ const { voiceCreateCall } = require('../lib/ui-voice-call');
 const tick = async (n = 20) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 
 function harness(over, prefs) {
-  const h = { t: 0, timers: [], nextId: 1, spoken: [], pend: [], sent: [], interjected: [], stops: 0, stopTurns: 0, running: false, heard: [], prefs: Object.assign({ continueWait: 3000 }, prefs) };
+  const h = { t: 0, timers: [], nextId: 1, spoken: [], pend: [], sent: [], interjected: [], stops: 0, stopTurns: 0, stopIds: [], turnN: 0, running: false, heard: [], prefs: Object.assign({ continueWait: 3000 }, prefs) };
   h.setTimer = (fn, ms) => { const id = h.nextId++; h.timers.push({ id, at: h.t + ms, fn }); return id; };
   h.clearTimer = (id) => { h.timers = h.timers.filter(x => x.id !== id); };
   h.advance = async (ms) => {
@@ -28,10 +28,10 @@ function harness(over, prefs) {
     agent: 'a1', now: () => h.t, setTimer: h.setTimer, clearTimer: h.clearTimer, prefs: () => h.prefs,
     vad: { start: async (hd) => { h.handlers = hd; }, stop() {}, setPlaybackActive() {} },
     stt: async (audio) => audio.text, isTurnRunning: () => h.running,
-    send: async (t) => { h.sent.push(t); h.running = true; },
+    send: async (t) => { h.sent.push(t); h.running = true; h.call.onOwnTurn('turn-' + (++h.turnN)); },   // the page learns the turn's id (the hub's turn_start) and tells the controller
     interject: async (t) => { h.interjected.push(t); },
     stop: () => { h.stops++; },
-    stopTurn: async () => { h.stopTurns++; h.running = false; return true; },
+    stopTurn: async (id) => { h.stopTurns++; h.stopIds.push(id); h.running = false; return true; },
     speak: h.speak, cancelSpeech: () => { const r = h.pend.shift(); if (r) r(false); }, answerAsk() {},
     server: { start: async () => ({ callId: 'c1', held: [] }), heartbeat: async () => ({ held: [] }), mode: async () => {}, end: async () => ({ held: [] }), decide: async () => {} },
     ui: { state() {}, heard: (t) => h.heard.push(t), held() {}, toast() {}, summary() {}, level() {}, activity() {} },
@@ -237,4 +237,93 @@ test('speech of the stopped turn that was playing or waiting is cut when the mer
   assert.strictEqual(h.pend.length, 0, 'what was playing was cut');
   await h.advance(5000);
   assert.strictEqual(h.spoken.length, before, 'nothing more of the dropped turn is said');
+});
+
+// ---- review fixes: the fragment is bound to its turn; a pending stop keeps the dropped turn's text; hang-up and failed sends keep the words ----
+
+test('fix 1: the automatic Stop goes to the fragment\'s own turn id, passed to stopTurn', async () => {
+  const h = await started();
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.deepStrictEqual(h.stopIds, ['turn-1']);
+});
+
+test('fix 1: a fragment whose turn id was never learned is never stopped: the old interjection', async () => {
+  const h = await started({ send: async (t) => { h.sent.push(t); h.running = true; } });   // no turn_start seen
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.strictEqual(h.stopTurns, 0);
+  assert.deepStrictEqual(h.interjected, [LONG]);
+});
+
+test('fix 1: a later turn B is running (not the fragment\'s turn A): no Stop, the old interjection', async () => {
+  const h = await started();
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  h.call.onOwnTurn('turn-B');   // another own turn began (typed elsewhere)
+  await h.say(LONG);
+  await h.advance(100);
+  assert.strictEqual(h.stopTurns, 0);
+  assert.deepStrictEqual(h.interjected, [LONG]);
+  assert.deepStrictEqual(h.sent, [FRAGMENT]);
+});
+
+test('fix 3: the stop is refused while turn A\'s final reply came in: the answer is heard and the fragment counts as answered', async () => {
+  let release;
+  const h = await started({ stopTurn: (id) => new Promise((resolve) => { release = () => resolve(false); }) });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  h.call.onReplyText('Here is the answer.', true);   // the final reply arrives while the stop is pending
+  assert.deepStrictEqual(h.spoken, [], 'not yet');
+  h.running = false;
+  release();
+  await h.advance(200);
+  assert.deepStrictEqual(h.spoken, ['Here is the answer.'], 'heard after the refused stop');
+  assert.strictEqual(h.sent.length >= 1 && h.sent[0], FRAGMENT);
+  assert.ok(!h.sent.includes(MERGED), 'no merge: the fragment was answered');
+});
+
+test('fix 4: hang-up while the interjection is pending and it finds the turn over: nothing is sent, the words stay in the message box', async () => {
+  let finish; const kept = [];
+  const h = await started({ stopTurn: undefined, keepWords: (w) => kept.push(w), interject: (t) => new Promise((resolve) => { h.interjected.push(t); finish = () => { h.running = false; resolve({ notRunning: true }); }; }) });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.ok(finish);
+  await h.call.hangUp();
+  finish();
+  await h.advance(100);
+  assert.deepStrictEqual(h.sent, [FRAGMENT], 'no new message after hang-up');
+  assert.deepStrictEqual(kept, [MERGED]);
+});
+
+test('fix 5: the stop worked but the replacement send fails: the joined words become a draft, never resent', async () => {
+  const kept = [];
+  let n = 0;
+  const h = await started({ keepWords: (w) => kept.push(w), send: async (t) => { h.sent.push(t); if (++n === 2) throw new Error('boom'); h.running = true; h.call.onOwnTurn('turn-' + n); } });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(500);
+  assert.strictEqual(h.stopTurns, 1);
+  assert.deepStrictEqual(h.sent, [FRAGMENT, MERGED], 'tried once');
+  assert.deepStrictEqual(kept, [MERGED]);
+});
+
+test('fix 6: a reply that arrives before the send settles keeps the text answered (not a fragment again)', async () => {
+  const h = await started({ send: async (t) => { h.sent.push(t); h.running = true; h.call.onOwnTurn('turn-1'); h.call.onReplyText('On it.', false); await Promise.resolve(); await Promise.resolve(); } });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.strictEqual(h.stopTurns, 0);
+  assert.deepStrictEqual(h.interjected, [LONG]);
+  assert.deepStrictEqual(h.sent, [FRAGMENT]);
 });

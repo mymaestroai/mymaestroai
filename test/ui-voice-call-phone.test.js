@@ -405,3 +405,61 @@ test('the call block in mobile.js is still byte-identical to lib/ui-voice-call.j
   assert.ok(libBlock.length > 1000);
   assert.strictEqual(norm(jsBlock), norm(libBlock));
 });
+
+// ---- the call's automatic Stop (voiceCallStopTurn): only the fragment's own turn, and only that turn's state is changed ----
+function stopTurnEnv(over) {
+  const src = sliceBetween('async function voiceCallStopTurn(', 'async function voiceCallAnswerAsk');
+  const log = { stopped: [], aborted: [], live: 0 };
+  const env = Object.assign({
+    streams: new Map(), reattaches: new Map(), stopFetched: {}, voiceCall: null,
+    stopTargetFor: (agent) => ({ agent, turnId: 'tA' }),
+    stopTurn: async (agent, target) => { log.stopped.push(target.turnId); return { stopped: true, turnId: target.turnId }; },
+    stopReattach() {}, stopAnswerOwnsRun: () => true, setLive: () => { log.live++; }, paintStatus() {},
+  }, over);
+  const names = Object.keys(env);
+  const f = new Function(...names, src + '\nreturn voiceCallStopTurn;');
+  return { log, env, run: (vc, id) => { env.voiceCall = vc; return f(...names.map(n => env[n]))(vc, id); }, make: () => f(...names.map(n => env[n])) };
+}
+
+test('voiceCallStopTurn: only the expected turn is stopped (another running turn: nothing is sent to the hub)', async () => {
+  const t = stopTurnEnv({ stopTargetFor: (agent) => ({ agent, turnId: 'tB' }) });
+  const vc = { agent: 'bob', callTurns: new Set(['tB']), sendSeq: 2, expecting: true, lastText: 'x' };
+  assert.strictEqual(await t.run(vc, 'tA'), false);
+  assert.deepStrictEqual(t.log.stopped, []);
+  assert.deepStrictEqual([...vc.callTurns], ['tB']);
+  assert.strictEqual(await t.run(vc, undefined), false, 'no expected id: no stop');
+});
+
+test('voiceCallStopTurn: a turn B that attached during the stop keeps its id, its text and its stream', async () => {
+  const streams = new Map();
+  const vc = { agent: 'bob', callTurns: new Set(['tA']), sendSeq: 1, expecting: true, lastText: 'a' };
+  const stream = { controller: { abort() { aborted.push('A'); } } };
+  const aborted = [];
+  streams.set('bob', stream);
+  const t = stopTurnEnv({ streams, stopTurn: async (agent, target) => {
+    vc.callTurns.add('tB'); vc.sendSeq = 2; vc.lastText = 'b text';   // turn B started while the stop was on its way
+    streams.set('bob', { controller: { abort() { aborted.push('B'); } } });
+    return { stopped: true, turnId: target.turnId };
+  } });
+  assert.strictEqual(await t.run(vc, 'tA'), true);
+  assert.deepStrictEqual([...vc.callTurns], ['tB'], 'only A\'s id was removed');
+  assert.strictEqual(vc.lastText, 'b text');
+  assert.strictEqual(vc.expecting, true, 'B is still expected');
+  assert.deepStrictEqual(aborted, [], 'B\'s stream is not aborted, A\'s is already replaced');
+});
+
+test('voiceCallStopTurn: the plain case still ends the turn\'s stream and clears its id', async () => {
+  const aborted = [];
+  const streams = new Map([['bob', { controller: { abort() { aborted.push('A'); } } }]]);
+  const vc = { agent: 'bob', callTurns: new Set(['tA']), sendSeq: 1, expecting: true, lastText: 'a' };
+  const t = stopTurnEnv({ streams });
+  assert.strictEqual(await t.run(vc, 'tA'), true);
+  assert.deepStrictEqual([...vc.callTurns], []);
+  assert.strictEqual(vc.expecting, false);
+  assert.deepStrictEqual(aborted, ['A']);
+});
+
+test('the page tells the controller each own turn id and passes the expected id to the Stop', () => {
+  assert.match(js, /vc\.callTurns\.add\(ev\.turnId\); if \(vc\.call && typeof vc\.call\.onOwnTurn === 'function'\) vc\.call\.onOwnTurn\(ev\.turnId\);/);
+  assert.match(js, /stopTurn: \(turnId\) => voiceCallStopTurn\(vc, turnId\),/);
+});

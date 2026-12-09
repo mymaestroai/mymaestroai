@@ -556,3 +556,64 @@ test('room check is refused while a call is up', async () => {
   assert.ok(calls.toasts.includes('The microphone is in use.'));
   assert.strictEqual(calls.micOpened, undefined);
 });
+
+// ---- the call's automatic Stop (voiceCallStopTurn): only the fragment's own turn, and only that turn's state is changed ----
+function stopTurnEnv(over) {
+  const w = wiring();
+  const src = w.slice(w.indexOf('async function voiceCallStopTurn('), w.indexOf('async function voiceCallAnswerAsk('));
+  assert.ok(src.length > 200);
+  const log = { stopped: [], cancelled: [] };
+  const S = { call: { id: 1 }, own: new Map(), expecting: true, sendSeq: 1 };
+  const env = Object.assign({
+    voiceCallS: S, chats: { c1: { controller: { id: 'ctlA' }, reattach: undefined } }, stopFetched: {},
+    stopTargetFor: (agent) => ({ agent, turnId: 'tA' }),
+    stopAgentTurn: async (agent, target) => { log.stopped.push(target.turnId); return { stopped: true, turnId: target.turnId }; },
+    cancelLocal: (id) => { log.cancelled.push(id); },
+  }, over);
+  const names = Object.keys(env);
+  return { log, S, env, run: (id) => new Function(...names, src + '\nreturn voiceCallStopTurn;')(...names.map(n => env[n]))('c1', 'bob', id) };
+}
+
+test('voiceCallStopTurn: only the expected turn is stopped (another running turn: nothing is sent to the hub)', async () => {
+  const t = stopTurnEnv({ stopTargetFor: (agent) => ({ agent, turnId: 'tB' }) });
+  t.S.own.set('tB', '');
+  assert.strictEqual(await t.run('tA'), false);
+  assert.deepStrictEqual(t.log.stopped, []);
+  assert.deepStrictEqual([...t.S.own.keys()], ['tB']);
+  assert.strictEqual(await t.run(undefined), false, 'no expected id: no stop');
+});
+
+test('voiceCallStopTurn: a turn B that attached during the stop keeps its id and its stream (no cancelLocal)', async () => {
+  const chats = { c1: { controller: { id: 'ctlA' } } };
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, chats, stopAgentTurn: async (agent, target) => {
+    S.own.set('tB', ''); S.sendSeq = 2; chats.c1.controller = { id: 'ctlB' };   // B attached while the stop was on its way
+    return { stopped: true, turnId: target.turnId };
+  } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual([...S.own.keys()], ['tB'], 'only A\'s id removed');
+  assert.strictEqual(S.expecting, true);
+  assert.deepStrictEqual(t.log.cancelled, [], 'B\'s stream is not cancelled');
+});
+
+test('voiceCallStopTurn: a call that ended / was replaced during the stop is left alone', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.call = { id: 2 }; S.own.set('tZ', ''); return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual([...S.own.keys()], ['tA', 'tZ'], 'the newer call\'s ids are not touched');
+});
+
+test('voiceCallStopTurn: the plain case clears its id and cancels this page\'s stream', async () => {
+  const t = stopTurnEnv();
+  t.S.own.set('tA', 'x');
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual([...t.S.own.keys()], []);
+  assert.strictEqual(t.S.expecting, false);
+  assert.deepStrictEqual(t.log.cancelled, ['c1']);
+});
+
+test('the page tells the controller each own turn id and passes the expected id to the Stop', () => {
+  const w = wiring();
+  assert.match(w, /S\.own\.set\(ev\.turnId, ''\); if \(typeof call\.onOwnTurn === 'function'\) call\.onOwnTurn\(ev\.turnId\);/);
+  assert.match(w, /stopTurn: \(turnId\) => voiceCallStopTurn\(chatId, agent, turnId\),/);
+});
