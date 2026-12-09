@@ -234,6 +234,11 @@ All notable changes to My Maestro AI are recorded here. The format follows
 - **The command lockbox row explains itself instead of vanishing.** On an agent's settings page an admin always sees the Command lockbox row. When your Maestro can't check the lockbox (an expired sign-in, a version that needs a restart, an error), the row says why and what to do, instead of leaving no trace of the control.
 - **Command lockbox (experimental, off unless you turn it on).** On Linux, your Maestro can run an agent's shell commands inside a lockbox: they can write only in that agent's own folders, can't read your Maestro's secret files or the keys it holds, and can't reach Docker, systemd or other programs running on the computer, however the command is written. Choose Off, Watch (commands run as today, and the agent's settings page lists what the lockbox would have blocked) or Enforce for each agent on its settings page, or for every agent under Settings → Agents.
 - **Work handed between agents is called a task.** While an agent works on something another agent handed to it, its status reads "Working on a task from" that agent (or "Reading a task report from" it when the result comes back), in the chat header, the agent list and its tooltip on desktop and phone. The line above the message box reads "Tasks: 1 running · 1 done", each card says "Task for" the agent doing it, and such turns in the chat history are labelled "Task from…".
+## [5.12.1] - 2026-12-09
+
+A security release. For a Maestro on 5.12.0, this is the only change.
+
+- **Security: Node.js 22.24.0 for new installs, and a warning for older ones.** Node.js issued security fixes on 2026-12-09 (17 issues, the highest rated HIGH), touching HTTP/2, TLS certificate and hostname checks, and reading encrypted key files. New installs now get Node.js 22.24.0 (its checksums taken from nodejs.org's signed list), and the automatic tests run on it. An install made with the one-line installer keeps its own Node.js until the installer runs again: running the same one-line command again updates that install in place to the newest version of its channel, replaces its Node.js and keeps your settings, agents and data (an install that follows experimental adds `bash -s -- --channel experimental`). A Maestro that runs on the computer's own Node.js gets the fix from the system's updates; restart your Maestro afterwards. Once your Maestro has this update, a Node.js older than 22.24.0, 24.24.0 or 26.15.0 turns the security check red, with the exact fix for that install.
 
 ## [5.12.0] - 2026-11-20
 
@@ -1649,7 +1654,8 @@ memory pool, max-length continuations, context footer with category breakdown,
 dream system, Tiger Team enhancements, oMLX provider support, image
 passthrough to local models, and git-sync "Discard Changes & Update".
 
-[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.12.0...dev
+[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.12.1...dev
+[5.12.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.1
 [5.12.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.0
 [5.11.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.11.0
 [5.10.3]: https://github.com/mymaestroai/mymaestroai/tree/v5.10.3
