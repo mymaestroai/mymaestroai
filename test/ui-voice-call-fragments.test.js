@@ -10,7 +10,7 @@ const { voiceCreateCall } = require('../lib/ui-voice-call');
 const tick = async (n = 20) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 
 function harness(over, prefs) {
-  const h = { t: 0, timers: [], nextId: 1, spoken: [], pend: [], sent: [], interjected: [], stops: 0, stopTurns: 0, stopIds: [], turnN: 0, running: false, heard: [], prefs: Object.assign({ continueWait: 3000 }, prefs) };
+  const h = { t: 0, timers: [], nextId: 1, spoken: [], pend: [], sent: [], interjected: [], stops: 0, stopTurns: 0, stopIds: [], tokens: [], turnN: 0, running: false, heard: [], prefs: Object.assign({ continueWait: 3000 }, prefs) };
   h.setTimer = (fn, ms) => { const id = h.nextId++; h.timers.push({ id, at: h.t + ms, fn }); return id; };
   h.clearTimer = (id) => { h.timers = h.timers.filter(x => x.id !== id); };
   h.advance = async (ms) => {
@@ -28,7 +28,7 @@ function harness(over, prefs) {
     agent: 'a1', now: () => h.t, setTimer: h.setTimer, clearTimer: h.clearTimer, prefs: () => h.prefs,
     vad: { start: async (hd) => { h.handlers = hd; }, stop() {}, setPlaybackActive() {} },
     stt: async (audio) => audio.text, isTurnRunning: () => h.running,
-    send: async (t) => { h.sent.push(t); h.running = true; h.call.onOwnTurn('turn-' + (++h.turnN)); },   // the page learns the turn's id (the hub's turn_start) and tells the controller
+    send: async (t, o) => { h.sent.push(t); h.tokens.push(o && o.token); h.running = true; h.call.onOwnTurn('turn-' + (++h.turnN), o && o.token); },   // the page learns the turn's id (the hub's turn_start of THIS send) and tells the controller with the send's token
     interject: async (t) => { h.interjected.push(t); },
     stop: () => { h.stops++; },
     stopTurn: async (id) => { h.stopTurns++; h.stopIds.push(id); h.running = false; return true; },
@@ -307,7 +307,7 @@ test('fix 4: hang-up while the interjection is pending and it finds the turn ove
 test('fix 5: the stop worked but the replacement send fails: the joined words become a draft, never resent', async () => {
   const kept = [];
   let n = 0;
-  const h = await started({ keepWords: (w) => kept.push(w), send: async (t) => { h.sent.push(t); if (++n === 2) throw new Error('boom'); h.running = true; h.call.onOwnTurn('turn-' + n); } });
+  const h = await started({ keepWords: (w) => kept.push(w), send: async (t, o) => { h.sent.push(t); if (++n === 2) throw new Error('boom'); h.running = true; h.call.onOwnTurn('turn-' + n, o && o.token); } });
   await h.say(FRAGMENT);
   await h.advance(7000);
   await h.say(LONG);
@@ -318,7 +318,7 @@ test('fix 5: the stop worked but the replacement send fails: the joined words be
 });
 
 test('fix 6: a reply that arrives before the send settles keeps the text answered (not a fragment again)', async () => {
-  const h = await started({ send: async (t) => { h.sent.push(t); h.running = true; h.call.onOwnTurn('turn-1'); h.call.onReplyText('On it.', false); await Promise.resolve(); await Promise.resolve(); } });
+  const h = await started({ send: async (t, o) => { h.sent.push(t); h.running = true; h.call.onOwnTurn('turn-1', o && o.token); h.call.onReplyText('On it.', false); await Promise.resolve(); await Promise.resolve(); } });
   await h.say(FRAGMENT);
   await h.advance(7000);
   await h.say(LONG);
@@ -326,4 +326,115 @@ test('fix 6: a reply that arrives before the send settles keeps the text answere
   assert.strictEqual(h.stopTurns, 0);
   assert.deepStrictEqual(h.interjected, [LONG]);
   assert.deepStrictEqual(h.sent, [FRAGMENT]);
+});
+
+// ---- review round 3: the fragment binds only to the turn ITS send started; a reply of another turn is never held back by a pending Stop ----
+
+test('round 3 fix 1: a typed turn that starts while the voice send is pending (no token) never binds: no Stop, the old interjection', async () => {
+  let finish;
+  const h = await started({ send: (t, o) => new Promise((resolve) => { h.sent.push(t); h.tokens.push(o && o.token); finish = () => { h.running = true; resolve(); }; }) });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  h.running = true;
+  h.call.onOwnTurn('typed-1');          // a typed message's turn_start while the voice send still awaits (no token: not this send's turn)
+  finish();
+  await h.advance(100);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.strictEqual(h.stopTurns, 0, 'the typed turn is never stopped');
+  assert.deepStrictEqual(h.interjected, [LONG]);
+});
+
+test('round 3 fix 1: a turn reported with ANOTHER send\'s token does not bind either', async () => {
+  const h = await started({ send: async (t, o) => { h.sent.push(t); h.running = true; h.call.onOwnTurn('turn-x', 'send-999'); } });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.strictEqual(h.stopTurns, 0);
+  assert.deepStrictEqual(h.interjected, [LONG]);
+});
+
+test('round 3 fix 1: the turn reported with the send\'s own token binds: that turn (and only it) is stopped', async () => {
+  const h = await started();
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  assert.strictEqual(h.tokens.length, 1);
+  assert.ok(h.tokens[0], 'd.send got a token');
+  await h.say(LONG);
+  await h.advance(100);
+  assert.deepStrictEqual(h.stopIds, ['turn-1']);
+  assert.deepStrictEqual(h.sent, [FRAGMENT, MERGED]);
+  assert.notStrictEqual(h.tokens[0], h.tokens[1], 'every send has its own token');
+});
+
+test('round 3 fix 1: a typed turn that starts AFTER the fragment\'s own turn made it no longer the latest: no Stop', async () => {
+  const h = await started();
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  h.call.onOwnTurn('typed-2');          // no token: a newer own turn
+  await h.say(LONG);
+  await h.advance(100);
+  assert.strictEqual(h.stopTurns, 0);
+  assert.deepStrictEqual(h.interjected, [LONG]);
+});
+
+test('round 3 fix 1: the fragment\'s own token arriving after a typed turn does not bind (that turn is not the latest)', async () => {
+  let tok;
+  const h = await started({ send: async (t, o) => { h.sent.push(t); tok = o.token; } });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  h.running = true;
+  h.call.onOwnTurn('typed-3');
+  h.call.onOwnTurn('turn-late', tok);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.strictEqual(h.stopTurns, 0);
+});
+
+test('round 3 fix 3: turn B\'s reply while A\'s stop is pending is spoken at once; A\'s own text is dropped on a confirmed stop', async () => {
+  let release;
+  const h = await started({ stopTurn: (id) => new Promise((resolve) => { release = () => { h.running = false; resolve(true); }; }) });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  assert.ok(release, 'the stop is pending');
+  h.call.onReplyText('Late words of the dropped turn.', true, 'turn-1');   // A's
+  h.call.onReplyText('B is answered here.', true, 'turn-B');               // another turn's
+  await h.advance(50);
+  assert.deepStrictEqual(h.spoken, ['B is answered here.'], 'B is heard, A is not');
+  release();
+  await h.advance(200);
+  assert.ok(!h.spoken.some(x => /dropped turn/.test(x)), 'A\'s late text is never spoken');
+  assert.deepStrictEqual(h.sent, [FRAGMENT, MERGED]);
+});
+
+test('round 3 fix 3: A\'s reply while the stop is pending is buffered and replayed when the stop is refused', async () => {
+  let release;
+  const h = await started({ stopTurn: (id) => new Promise((resolve) => { release = () => resolve(false); }) });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  h.call.onReplyText('Here is A.', true, 'turn-1');
+  assert.deepStrictEqual(h.spoken, [], 'held while the stop is pending');
+  h.running = false;
+  release();
+  await h.advance(200);
+  assert.deepStrictEqual(h.spoken, ['Here is A.']);
+});
+
+test('round 3 fix 3: a reply whose turn is unknown while merging counts as A\'s (buffered, dropped on a confirmed stop)', async () => {
+  let release;
+  const h = await started({ stopTurn: (id) => new Promise((resolve) => { release = () => { h.running = false; resolve(true); }; }) });
+  await h.say(FRAGMENT);
+  await h.advance(7000);
+  await h.say(LONG);
+  await h.advance(100);
+  h.call.onReplyText('Unknown turn text.', false);
+  assert.deepStrictEqual(h.spoken, []);
+  release();
+  await h.advance(200);
+  assert.ok(!h.spoken.includes('Unknown turn text.'));
 });

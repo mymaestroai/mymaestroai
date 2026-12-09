@@ -124,10 +124,10 @@ function makeEnv(opts = {}) {
     return { ok: true, status: 200, json: async () => ({ success: true }) };
   };
   const fakeCall = {
-    callId: 'c-1', started: 0, hung: 0, replies: [], activities: [], asks: [], askDone: [], held: [], heldDone: [], modes: [], decisions: [],
+    callId: 'c-1', started: 0, hung: 0, replies: [], replyIds: [], own: [], activities: [], asks: [], askDone: [], held: [], heldDone: [], modes: [], decisions: [],
     async start() { fakeCall.started++; return opts.startOk !== false; },
     hangUp() { fakeCall.hung++; return Promise.resolve([]); },
-    onReplyText(t, d) { fakeCall.replies.push([t, d]); }, onActivity(i) { fakeCall.activities.push(i); },
+    onReplyText(t, d, id) { fakeCall.replies.push([t, d]); fakeCall.replyIds.push(id); }, onOwnTurn(id, tok) { fakeCall.own.push([id, tok]); }, onActivity(i) { fakeCall.activities.push(i); },
     onAsk(a) { fakeCall.asks.push(a); }, onAskDone(id) { fakeCall.askDone.push(id); },
     onHeld(i, q) { fakeCall.held.push([i, q]); }, onHeldDone(id, choice) { fakeCall.heldDone.push([id, choice]); },
     owners: 0, bgDone: 0, onHubOwner() { fakeCall.owners++; }, backgroundDone() { fakeCall.bgDone++; },   // hub-started turns (test/ui-voice-hub-turns.test.js): the cue, the kept words released
@@ -154,6 +154,7 @@ function makeEnv(opts = {}) {
       calls.sent.push({ c, n, o: { voice: o.voice }, text: els['input-c1'].value });
       if (opts.sendFails) o.onSendResult(new Error('HTTP 500: Internal'));
       else if (opts.sendOk) o.onSendResult(null);
+      else if (opts.sendHold) calls.hold = o.onSendResult;   // the hub has not answered yet: the test answers it
     },
     voicePrefsNow: () => prefs, voiceEffNow: () => ({ ...require('../lib/ui-voice').VOICE_DEFAULT_PREFS, ...prefs }), voiceSpeedFor: () => prefs.voiceSpeed || 1, voiceFollowLine: () => '', voiceMarkChosen: require('../lib/ui-voice').voiceMarkChosen, voiceIsIOSNav: DEV.voiceIsIOSNav, voiceIsAndroidNav: DEV.voiceIsAndroidNav, voiceEchoHoldOk: DEV.voiceEchoHoldOk, voiceEchoChoices: DEV.voiceEchoChoices, VOICE_DEVICE_DEFAULT_KEYS: DEV.VOICE_DEVICE_DEFAULT_KEYS, voiceMarkDeviceSet: DEV.voiceMarkDeviceSet, voiceDevicePrefs: DEV.voiceDevicePrefs, VOICE_ECHO_HOLD_IOS: DEV.VOICE_ECHO_HOLD_IOS, voiceMarkDeviceChanged: DEV.voiceMarkDeviceChanged, voiceEffectivePrefs: require('../lib/ui-voice').voiceEffectivePrefs, VOICE_AGENT_DEFAULT_KEYS: require('../lib/ui-voice').VOICE_AGENT_DEFAULT_KEYS, VOICE_DEFAULT_PREFS: require('../lib/ui-voice').VOICE_DEFAULT_PREFS, voiceMicLevelNow: () => prefs.micLevel, voiceSensNow: () => prefs.interruptSensitivity,
     // voice fixes 1: pause before done, voice speed (the real ones are in app.js outside the wiring block)
@@ -591,7 +592,7 @@ test('voiceCallStopTurn: a turn B that attached during the stop keeps its id and
     return { stopped: true, turnId: target.turnId };
   } });
   assert.strictEqual(await t.run('tA'), true);
-  assert.deepStrictEqual([...S.own.keys()], ['tB'], 'only A\'s id removed');
+  assert.deepStrictEqual([...S.own.keys()], ['tA', 'tB'], 'a newer own turn attached: nothing is cleaned up at all');
   assert.strictEqual(S.expecting, true);
   assert.deepStrictEqual(t.log.cancelled, [], 'B\'s stream is not cancelled');
 });
@@ -614,6 +615,88 @@ test('voiceCallStopTurn: the plain case clears its id and cancels this page\'s s
 
 test('the page tells the controller each own turn id and passes the expected id to the Stop', () => {
   const w = wiring();
-  assert.match(w, /S\.own\.set\(ev\.turnId, ''\); if \(typeof call\.onOwnTurn === 'function'\) call\.onOwnTurn\(ev\.turnId\);/);
+  assert.match(w, /S\.own\.set\(ev\.turnId, ''\); voiceCallOwnTurn\(S, call, ev\.turnId\);/);
   assert.match(w, /stopTurn: \(turnId\) => voiceCallStopTurn\(chatId, agent, turnId\),/);
+});
+
+// ---- review round 3 ----
+
+test('round 3 fix 2: hang-up and redial during the stop: no cancelLocal, nothing of the new call is touched', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.call = { id: 2 }; S.own = new Map([['tZ', '']]); S.sendSeq = 1; return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true, 'the hub stopped it');
+  assert.deepStrictEqual(t.log.cancelled, [], 'the same chat and stream, but the call changed: no cancel');
+  assert.deepStrictEqual([...S.own.keys()], ['tZ']);
+  assert.strictEqual(S.expecting, true);
+});
+
+test('round 3 fix 2: a new send (sendSeq changed) during the stop: nothing is cleaned up, no cancel', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.sendSeq = 2; return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual(t.log.cancelled, []);
+  assert.deepStrictEqual([...S.own.keys()], ['tA']);
+  assert.strictEqual(S.expecting, true);
+});
+
+test('round 3 fix 2: a newer own turn attached: nothing at all (not even A\'s id)', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.own.set('tB', ''); return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual(t.log.cancelled, []);
+  assert.deepStrictEqual([...S.own.keys()], ['tA', 'tB']);
+  assert.strictEqual(S.expecting, true);
+});
+
+test('round 3 fix 1: the turn_start of the voice send\'s own request is reported with its token; a typed turn that came while it was pending is not', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const deps = e.calls.created[0];
+  const p = deps.send('give me a', { token: 'tk1' });
+  p.catch(() => {});
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'typed-1', origin: { kind: 'user' } });   // a typed message's turn while the hub has not answered the voice send
+  assert.deepStrictEqual(e.fakeCall.own, [], 'not reported yet: it may be this send\'s or somebody else\'s');
+  e.calls.hold(Object.assign(new Error('busy'), { refused: true }));   // the hub refused the voice send: that turn was not its own
+  await assert.rejects(p);
+  assert.deepStrictEqual(e.fakeCall.own, [['typed-1', undefined]], 'a newer own turn, no token');
+});
+
+test('round 3 fix 1: the turn that started while the send was pending and was then taken carries the token (and only the first)', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't1', origin: { kind: 'user' } });
+  e.calls.hold(null);
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't2', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['t1', 'tk1'], ['t2', undefined]]);
+});
+
+test('round 3 fix 1: a turn_start after the hub took the send carries the token; a typed message begun meanwhile or a hub turn does not', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['t1', 'tk1']]);
+  const e2 = makeEnv({ sendOk: true });
+  await e2.api.voiceCallStart('c1');
+  await e2.calls.created[0].send('give me a', { token: 'tk2' });
+  e2.api.voiceCallS.vtok.typed = true;   // what sendSoloMessage does when a typed message begins
+  e2.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't9', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e2.fakeCall.own, [['t9', undefined]]);
+});
+
+test('round 3 fix 1: a send without a token reports no token; a typed send of the page marks the pending voice send', () => {
+  const s = app.slice(app.indexOf('async function sendSoloMessage('), app.indexOf('// Group chat - free flowing'));
+  assert.match(s, /if \(!retryCount && !\(sendOpts && sendOpts\.voice\) && typeof voiceCallS !== 'undefined' && voiceCallS\.vtok\) voiceCallS\.vtok\.typed = true;/);
+  assert.match(wiring(), /send: \(text, o\) => voiceCallSend\(chatId, text, o && o\.token\),/);
+});
+
+test('round 3 fix 3: the page passes each reply\'s turn id to onReplyText', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'tA', origin: { kind: 'user' } });
+  e.api.voiceCallHubEvent('turn_delta', { agent: 'alice', turnId: 'tA', text: 'Hi' });
+  e.api.voiceCallHubEvent('turn_end', { agent: 'alice', turnId: 'tA', ok: true, reply: 'Hi.' });
+  assert.deepStrictEqual(e.fakeCall.replyIds, ['tA', 'tA']);
 });

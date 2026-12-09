@@ -17457,6 +17457,7 @@ document.addEventListener('click', csHealthButtonClick);
     // Solo chat - multi-provider LLM routing (with retry logic)
     async function sendSoloMessage(chatId, retryCount = 0, sendOpts = null) {
       if (!retryCount) tzSentAt = Date.now();   // the person's own send: its request carries this device's zone (zoneHeader)
+      if (!retryCount && !(sendOpts && sendOpts.voice) && typeof voiceCallS !== 'undefined' && voiceCallS.vtok) voiceCallS.vtok.typed = true;   // a typed message began: no own turn is taken for the call's pending voice send any more (voiceCallOwnTurn)
       const chat = chats[chatId];
       // A message that came from a hands-free call goes with voice: true (retries keep it). Read from this send's own copy: a voice send
       // made while a typed message waits for its pictures must not turn that message into a voice send.
@@ -20638,7 +20639,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // The last text sent as a NEW turn { text, at, unfinished } until a reply text of it comes (or 60 s): a next piece may complete it (route). merging: that turn is being stopped
       // to be sent again with the next piece: reply text that still comes in meanwhile belongs to the dropped turn and is ignored.
       // ownTurnId: the latest own turn id the page reported (onOwnTurn); fragment.turnId: the turn its send started. mergeBuf: turn A's latest text / done while its stop is pending.
-      let lastFragment = null, merging = false, ownTurnId = null, mergeBuf = null;
+      let lastFragment = null, merging = false, ownTurnId = null, mergeBuf = null, mergeTurnId = null, sendN = 0;
       let replyEnded = false;   // the whole reply of this turn was reported once (ui.reply('end'))
       // Hub-started turns (see VOICE_BACKGROUND_LINE): bgWords = what the person said while one runs (kept in order, sent as one message when it is over; d.backgroundBusy()
       // says whether a hub-started turn runs and none of his own), bgTimer = the repeat of the spoken line; cuePending = the cue that waits for the speaking to be over.
@@ -21047,9 +21048,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         });
       }
       // Reply text so far (markdown) and whether the turn is over: speaks the complete sentences that are new.
-      function onReplyText(full, done) {
+      // turnId: the turn this text belongs to (the page knows it from the event / stream; undefined when it does not).
+      function onReplyText(full, done, turnId) {
         if (ended) return;
-        if (merging) { mergeBuf = { full, done }; return; }   // merging: the turn may be replaced by a merged message: its latest text waits (replayed when the stop is refused, dropped when it is confirmed)
+        // merging: turn A (the fragment) may be replaced by a merged message: ITS latest text waits (replayed when the stop is refused, dropped when it is confirmed). Text of another
+        // turn is handled normally; text whose turn is unknown counts as A's (A's late text is never spoken).
+        if (merging && (turnId == null || turnId === '' || String(turnId) === mergeTurnId)) { mergeBuf = { full, done, turnId }; return; }
         if (lastFragment && (done || String(full == null ? '' : full).trim())) lastFragment = null;   // the agent began to answer it (or its turn is over): it is no fragment to complete any more
         lastText = String(full == null ? '' : full); lastDone = !!done;
         if (!done) replyRecorded = false;   // a reply is being written: its text is saved once, when complete
@@ -21506,7 +21510,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           const frag = fragment();
           // The automatic Stop is only for the turn the fragment's own send started: its id is known and it is the latest own turn (a later turn B is never stopped).
           if (frag && frag.turnId && frag.turnId === ownTurnId && typeof d.stopTurn === 'function' && quiet(() => d.isTurnRunning())) {
-            merging = true; mergeBuf = null;
+            merging = true; mergeBuf = null; mergeTurnId = frag.turnId;
             let stopped = false;
             try { const r = await d.stopTurn(frag.turnId); stopped = r === true || !!(r && r.stopped === true); } catch { stopped = false; }
             if (ended) { merging = false; mergeBuf = null; quiet(() => d.keepWords && d.keepWords(joinPieces(frag.text, t))); return; }
@@ -21520,7 +21524,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             }
             merging = false;
             const buf = mergeBuf; mergeBuf = null;
-            if (buf) onReplyText(buf.full, buf.done);   // the stop was refused: what turn A said meanwhile is heard now, and the fragment counts as answered
+            if (buf) onReplyText(buf.full, buf.done, buf.turnId);   // the stop was refused: what turn A said meanwhile is heard now, and the fragment counts as answered
           }
           if (quiet(() => d.isTurnRunning())) {
             if (cutSkip) { cutSkip = false; spokenCount = completeCount(); }
@@ -21540,9 +21544,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       async function sendOwn(text) {
         beginOwnTurn(); merging = false; mergeBuf = null;
         // The fragment candidate exists BEFORE the send: a reply callback that runs before the send settles invalidates it (lastFragment = null), and it is only kept then.
-        const cand = { text, at: now(), unfinished: voiceSoundsUnfinished(text), turnId: null };
+        const cand = { text, at: now(), unfinished: voiceSoundsUnfinished(text), turnId: null, token: 'send-' + (++sendN), superseded: false };
         lastFragment = cand;
-        try { await d.send(text); }
+        try { await d.send(text, { token: cand.token }); }   // the page reports onOwnTurn(turnId, token) for the turn this very send started, and only for it
         catch (e) {
           if (lastFragment === cand) lastFragment = null;
           // The hub refused it as busy (a turn it started had just begun and the page had not seen it yet): his words are kept and sent
@@ -21553,13 +21557,18 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         if (lastFragment === cand) cand.at = now();
       }
-      // The page reports the id of an own turn it learned (the hub's turn_start of the person's own message): the fragment whose send started it is bound to it; a fragment
-      // of an earlier turn is over (a later turn exists, it is never stopped for a merge).
-      function onOwnTurn(turnId) {
+      // The page reports the id of an own turn it learned (the hub's turn_start of the person's own message). token: the one d.send was given, passed back ONLY for the turn
+      // that exact send started; typed turns and the turns of other sends come without it. Only a turn with the fragment's own token binds to the fragment (so only that turn is
+      // ever stopped for a merge); any own turn is the latest one (ownTurnId), so a fragment whose turn is no longer the latest is over.
+      function onOwnTurn(turnId, token) {
         const id = turnId ? String(turnId) : null;
         if (!id) return;
         ownTurnId = id;
-        if (lastFragment) { if (!lastFragment.turnId) lastFragment.turnId = id; else if (lastFragment.turnId !== id) lastFragment = null; }
+        const f = lastFragment;
+        if (!f) return;
+        if (token && f.token === token && !f.turnId && !f.superseded) f.turnId = id;
+        else if (f.turnId) { if (f.turnId !== id) lastFragment = null; }
+        else if (!token || f.token !== token) f.superseded = true;   // another turn began first: this fragment's own turn, when it comes, is not the latest
       }
       // Words the hub refused as busy: kept like words spoken during background work (the line, the state, the 30 s check), whatever the page
       // knows about the agent yet; the check or the idle hook sends them.
@@ -24689,24 +24698,26 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // Returns a promise: it rejects when the hub did not take the message (a non-2xx answer or a network error), so the
     // controller can say "That did not go through." and listen again. It does not wait for the reply: the next
     // utterance must not wait for it. A turn_end that never arrives is released 2.5 s after the stream has ended.
-    function voiceCallSend(chatId, text) {
+    function voiceCallSend(chatId, text, token) {
       const input = document.getElementById(`input-${chatId}`);
       if (!input || !chats[chatId]) throw new Error('chat closed');
       const S = voiceCallS, seq = ++S.sendSeq, linkOwner = S.call;
+      const tk = token ? { token, seq, call: linkOwner, accepted: false, rejected: false, typed: false, used: false, cand: null, at: 0 } : null;
+      S.vtok = tk;
       voiceDisplayHook('reply', 'turn', 'seq:' + seq);   // a new turn: the older ones (and their moods) are over
       S.expecting = true;
       const prev = input.value;
       input.value = text;
       let accepted, rejected = false, answered = false;
       // The first answer counts. A rejected send clears the expecting flag at once and its 2.5 s release says nothing: the words spoken next are not taken for the reply of a send that never went out.
-      const result = new Promise((resolve, reject) => { accepted = (err) => { if (answered) return; answered = true; if (err) { rejected = true; if (S.sendSeq === seq) S.expecting = false; if (typeof voiceLinkNetFail === 'function') voiceLinkNetFail(err, linkOwner); reject(err); } else resolve(); }; });   // a network failure on the message marks the link lost
+      const result = new Promise((resolve, reject) => { accepted = (err) => { if (answered) return; answered = true; const c = tk && tk.cand; if (tk) tk.cand = null; if (err) { rejected = true; if (tk) tk.rejected = true; if (c && linkOwner && typeof linkOwner.onOwnTurn === 'function') linkOwner.onOwnTurn(c); if (S.sendSeq === seq) S.expecting = false; if (typeof voiceLinkNetFail === 'function') voiceLinkNetFail(err, linkOwner); reject(err); } else { if (tk) { tk.accepted = true; tk.at = Date.now(); if (c && linkOwner && typeof linkOwner.onOwnTurn === 'function' && !tk.typed) { tk.used = true; linkOwner.onOwnTurn(c, tk.token); } else if (c && linkOwner && typeof linkOwner.onOwnTurn === 'function') linkOwner.onOwnTurn(c); } resolve(); } }; });   // a network failure on the message marks the link lost
       const release = () => {
         setTimeout(() => {
           if (rejected || !S.call || S.sendSeq !== seq || !S.expecting) return;
           S.expecting = false;
-          let last = ''; for (const v of S.own.values()) last = v;
+          let last = '', lastId; for (const [k, v] of S.own) { last = v; lastId = k; }
           S.own.clear();
-          S.call.onReplyText(last, true);
+          S.call.onReplyText(last, true, lastId);
         }, 2500);
       };
       const run = sendSoloMessage(chatId, 0, { voice: true, onSendResult: accepted });
@@ -24760,12 +24771,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         ans = await stopAgentTurn(agent, target);
       }
       if (!(ans && ans.stopped === true && target.turnId && target.turnId === expectedId && ans.turnId === target.turnId)) return false;
-      if (voiceCallS === S && S.call === callAtPress && callAtPress) {   // still the same call
-        S.own.delete(expectedId);
-        if (S.own.size === 0 && S.sendSeq === seq0) S.expecting = false;
+      // Any cleanup only when nothing changed since the press: the same call, no new send, no newer own turn attached. Otherwise the call's state and the stream are left as they are.
+      const unchanged = voiceCallS === S && !!callAtPress && S.call === callAtPress && S.sendSeq === seq0 && ![...S.own.keys()].some(k => k !== expectedId);
+      if (unchanged) {
+        S.own.delete(expectedId); S.expecting = false;
+        const chat1 = chats[chatId];
+        if (chat1 && chat1 === chat0 && chat1.controller === ctl0 && chat1.reattach === ra0) cancelLocal(chatId);   // still turn A's stream
       }
-      const chat1 = chats[chatId];
-      if (chat1 && chat1 === chat0 && chat1.controller === ctl0 && chat1.reattach === ra0 && !(voiceCallS === S && S.call === callAtPress && S.own.size > 0)) cancelLocal(chatId);   // still turn A's stream (none of a later turn)
       return true;
     }
     async function voiceCallAnswerAsk(agent, requestId, answer) {
@@ -25140,7 +25152,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         vad: voiceDispVad(vad),
         stt: (audio) => voiceCallStt(audio, agent),
         isTurnRunning: () => voiceCallRunning(chatId, agent),
-        send: (text) => voiceCallSend(chatId, text),
+        send: (text, o) => voiceCallSend(chatId, text, o && o.token),   // o.token: the controller's id of this send (voiceCallOwnTurn reports the turn it started with it)
         keepWords: (text, note) => voiceCallKeepWords(chatId, text, note),   // the words kept for a hub-started turn, at hang-up: into the message box, never sent
         backgroundBusy: () => voiceCallBackgroundBusy(),   // a turn the hub started runs and none of his own: his words wait for his own turn
         interject: (text) => voiceCallInterject(chatId, text),
@@ -25560,6 +25572,19 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (cue && typeof S.call.onHubOwner === 'function') S.call.onHubOwner();
       if (typeof S.call.backgroundDone === 'function') S.call.backgroundDone();
     }
+    // Which turn did this send start? The hub's answer to the request carries no turn id, so the page correlates: a send's ticket { token, seq, accepted, rejected, typed, cand }
+    // lives in S.vtok. The first own turn_start after the hub TOOK the send (or one that came before the hub said so, kept in cand until it does) is that send's turn, reported
+    // to the controller with the token; nothing is reported with it once the send was refused, once a typed message began meanwhile, or 5 s after the hub took it (an
+    // interjection starts no turn). Every other own turn is reported without a token: it is only 'a newer own turn'.
+    function voiceCallOwnTurn(S, call, turnId) {
+      if (!call || typeof call.onOwnTurn !== 'function') return;
+      const tk = S.vtok;
+      if (tk && tk.call === call && !tk.used && !tk.typed && !tk.rejected && S.sendSeq === tk.seq) {
+        if (!tk.accepted) { if (tk.cand) call.onOwnTurn(tk.cand); tk.cand = turnId; return; }   // the hub has not said yet whether it took the send: reported when it does
+        if (Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }
+      }
+      call.onOwnTurn(turnId);
+    }
     // Hub events of the call's agent -> the controller.
     function voiceCallHubEvent(type, ev) {
       const S = voiceCallS, call = S.call;
@@ -25568,7 +25593,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         case 'turn_start': {
           if (!ev.turnId) return;
           if (ev.origin && ev.origin.kind === 'user') {
-            S.own.set(ev.turnId, ''); if (typeof call.onOwnTurn === 'function') call.onOwnTurn(ev.turnId); voiceDisp.turnSeq.set(ev.turnId, S.sendSeq); if (voiceDisp.turnSeq.size > 64) voiceDisp.turnSeq.delete(voiceDisp.turnSeq.keys().next().value);
+            S.own.set(ev.turnId, ''); voiceCallOwnTurn(S, call, ev.turnId); voiceDisp.turnSeq.set(ev.turnId, S.sendSeq); if (voiceDisp.turnSeq.size > 64) voiceDisp.turnSeq.delete(voiceDisp.turnSeq.keys().next().value);
             // A new own turn (typed or spoken): a "read in full" flag left for an older reply must not uncap this one.
             const g = typeof voiceReadFullGate === 'function' ? voiceReadFullGate(S.readFull, { kind: 'start', turnId: ev.turnId }) : null;
             if (g) { S.readFull = g.state; if (g.action === 'reset' && typeof call.resetReadFull === 'function') call.resetReadFull(); }
@@ -25577,7 +25602,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           return;
         }
         case 'turn_delta': {
-          if (S.own.has(ev.turnId)) { S.own.set(ev.turnId, String(ev.text || '')); call.onReplyText(String(ev.text || ''), false); }
+          if (S.own.has(ev.turnId)) { S.own.set(ev.turnId, String(ev.text || '')); call.onReplyText(String(ev.text || ''), false, ev.turnId); }
           return;
         }
         case 'turn_activity': {
@@ -25585,7 +25610,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           return;
         }
         case 'turn_end': {
-          if (S.own.has(ev.turnId)) { const last = S.own.get(ev.turnId); S.own.delete(ev.turnId); S.expecting = false; S.ownEndedAt = Date.now(); call.onReplyText(ev.reply || last || '', true); }
+          if (S.own.has(ev.turnId)) { const last = S.own.get(ev.turnId); S.own.delete(ev.turnId); S.expecting = false; S.ownEndedAt = Date.now(); call.onReplyText(ev.reply || last || '', true, ev.turnId); }
           else if (S.hub.has(ev.turnId)) {
             // A turn the hub started (a scheduled task, a consultation, a job report ...): its reply and its input are never read aloud and never shown as
             // heard or spoken on the call; they land in the chat. What it may do on the call: the cue when it was marked for the owner (for_owner),

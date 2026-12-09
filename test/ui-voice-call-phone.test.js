@@ -99,10 +99,10 @@ test('events feed the controller; hub events are wired on the same stream', () =
 });
 
 function runEvents(overrides) {
-  const calls = [];
+  const calls = [], replyIds = [], own = [];
   const call = {
     state: 'listening', callId: 'c-1',
-    onReplyText: (t, d) => calls.push(['reply', t, d]), onActivity: (i) => calls.push(['activity', i]),
+    onReplyText: (t, d, id) => { calls.push(['reply', t, d]); replyIds.push(id); }, onOwnTurn: (id, tok) => own.push([id, tok]), onActivity: (i) => calls.push(['activity', i]),
     onAsk: (a) => calls.push(['ask', a]), onAskDone: (id) => calls.push(['askDone', id]),
     onHeld: (i, q) => calls.push(['held', i, q]), onHeldDone: (id, choice) => calls.push(['heldDone', id, choice]),
     owners: 0, bgDone: 0, onHubOwner() { call.owners++; }, backgroundDone() { call.bgDone++; },   // hub-started turns: the cue, the kept words released (not in `calls`: they are not speech)
@@ -113,8 +113,8 @@ function runEvents(overrides) {
   const env = Object.assign({ voiceCall: vc, voiceSentences: C.voiceReplySentences ? require('../lib/ui-voice').voiceSentences : null, voiceSpeechText: require('../lib/ui-voice').voiceSpeechText,
     originLabel: (o) => (o && o.kind) || '', voiceCallHangUp: () => hung.push(1), toast: (t) => toasts.push(t), Date, ownTurnFor: () => false, isBusy: () => false }, overrides || {});
   const names = Object.keys(env);
-  const f = new Function(...names, src + '\nreturn { voiceCallTurnStart, voiceCallTurnDelta, voiceCallTurnActivity, voiceCallTurnEnd, voiceCallAsk, voiceCallAskDone, voiceCallHeld, voiceCallHeldDone, voiceCallState, voiceCallForOwner, voiceCallBackgroundBusy, voiceCallHubIdle };')(...names.map(n => env[n]));
-  return { f, calls, vc, hung, toasts };
+  const f = new Function(...names, src + '\nreturn { voiceCallOwnTurn, voiceCallTurnStart, voiceCallTurnDelta, voiceCallTurnActivity, voiceCallTurnEnd, voiceCallAsk, voiceCallAskDone, voiceCallHeld, voiceCallHeldDone, voiceCallState, voiceCallForOwner, voiceCallBackgroundBusy, voiceCallHubIdle };')(...names.map(n => env[n]));
+  return { f, calls, vc, hung, toasts, replyIds, own };
 }
 
 test('a turn the call started: deltas (cumulative) and the end go to onReplyText, activity to onActivity', () => {
@@ -442,7 +442,7 @@ test('voiceCallStopTurn: a turn B that attached during the stop keeps its id, it
     return { stopped: true, turnId: target.turnId };
   } });
   assert.strictEqual(await t.run(vc, 'tA'), true);
-  assert.deepStrictEqual([...vc.callTurns], ['tB'], 'only A\'s id was removed');
+  assert.deepStrictEqual([...vc.callTurns], ['tA', 'tB'], 'a newer own turn attached: nothing is cleaned up at all');
   assert.strictEqual(vc.lastText, 'b text');
   assert.strictEqual(vc.expecting, true, 'B is still expected');
   assert.deepStrictEqual(aborted, [], 'B\'s stream is not aborted, A\'s is already replaced');
@@ -460,6 +460,95 @@ test('voiceCallStopTurn: the plain case still ends the turn\'s stream and clears
 });
 
 test('the page tells the controller each own turn id and passes the expected id to the Stop', () => {
-  assert.match(js, /vc\.callTurns\.add\(ev\.turnId\); if \(vc\.call && typeof vc\.call\.onOwnTurn === 'function'\) vc\.call\.onOwnTurn\(ev\.turnId\);/);
+  assert.match(js, /vc\.callTurns\.add\(ev\.turnId\); vc\.lastTurnId = ev\.turnId; voiceCallOwnTurn\(vc, ev\.turnId\);/);
   assert.match(js, /stopTurn: \(turnId\) => voiceCallStopTurn\(vc, turnId\),/);
+});
+
+// ---- review round 3 ----
+
+test('round 3 fix 2: hang-up and redial during the stop: the old stream is not aborted, nothing of the new call is touched', async () => {
+  const aborted = [];
+  const streams = new Map([['bob', { controller: { abort() { aborted.push('A'); } } }]]);
+  const vc = { agent: 'bob', callTurns: new Set(['tA']), sendSeq: 1, expecting: true, lastText: 'a' };
+  const vc2 = { agent: 'bob', callTurns: new Set(), sendSeq: 0, expecting: false, lastText: '' };
+  const t = stopTurnEnv({ streams, stopTurn: async (agent, target) => { t.env.voiceCall = vc2; return { stopped: true, turnId: target.turnId }; } });
+  // the page's voiceCall is a variable of the page: the source reads it through env here, so the redial is seen
+  const src = sliceBetween('async function voiceCallStopTurn(', 'async function voiceCallAnswerAsk').replace(/\bvoiceCall\b/g, 'ENV.voiceCall');
+  const names = Object.keys(t.env);
+  t.env.voiceCall = vc;
+  const f = new Function('ENV', ...names, src + '\nreturn voiceCallStopTurn;')(t.env, ...names.map(n => t.env[n]));
+  assert.strictEqual(await f(vc, 'tA'), true);
+  assert.deepStrictEqual(aborted, [], 'the call changed: this device\'s stream is left alone');
+  assert.strictEqual(t.log.live, 0);
+  assert.deepStrictEqual([...vc.callTurns], ['tA'], 'nothing cleaned up at all');
+  assert.strictEqual(vc.expecting, true);
+  assert.strictEqual(vc2.expecting, false);
+});
+
+test('round 3 fix 2: a new send (sendSeq changed) during the stop: nothing is aborted or cleared', async () => {
+  const aborted = [];
+  const streams = new Map([['bob', { controller: { abort() { aborted.push('A'); } } }]]);
+  const vc = { agent: 'bob', callTurns: new Set(['tA']), sendSeq: 1, expecting: true, lastText: 'a' };
+  const t = stopTurnEnv({ streams, stopTurn: async (agent, target) => { vc.sendSeq = 2; return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run(vc, 'tA'), true);
+  assert.deepStrictEqual(aborted, []);
+  assert.deepStrictEqual([...vc.callTurns], ['tA']);
+});
+
+test('round 3 fix 1: the voice send\'s own turn_start is reported with its token; a typed turn during the pending send is not', () => {
+  const mk = () => runEvents();
+  // pending: a turn_start before the hub answered is held; a refusal reports it without the token
+  let r = mk();
+  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: false, rejected: false, typed: false, used: false, cand: null, at: 0 };
+  r.f.voiceCallTurnStart({ agent: 'bob', turnId: 'typed-1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(r.own, [], 'held while the hub has not said whether it took the send');
+  assert.strictEqual(r.vc.vtok.cand, 'typed-1');
+  // taken: the held turn is the send's
+  r = mk();
+  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: true, rejected: false, typed: false, used: false, cand: null, at: Date.now() };
+  r.f.voiceCallTurnStart({ agent: 'bob', turnId: 't1', origin: { kind: 'user' } });
+  r.f.voiceCallTurnStart({ agent: 'bob', turnId: 't2', origin: { kind: 'user' } });
+  assert.deepStrictEqual(r.own, [['t1', 'tk1'], ['t2', undefined]]);
+  // a typed message began: never the token
+  r = mk();
+  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: true, rejected: false, typed: true, used: false, cand: null, at: Date.now() };
+  r.f.voiceCallTurnStart({ agent: 'bob', turnId: 't3', origin: { kind: 'user' } });
+  assert.deepStrictEqual(r.own, [['t3', undefined]]);
+});
+
+test('round 3 fix 1: voiceCallSend gives the hub\'s answer to the ticket; refusal reports the held turn without the token, acceptance with it', async () => {
+  const src = sliceBetween('function voiceCallSend(', '// The words kept for the background work');
+  const mkSend = () => {
+    const own = [], holds = [];
+    const vc = { agent: 'bob', sendSeq: 0, expecting: false, lastText: '', call: { onOwnTurn: (id, tok) => own.push([id, tok]), onReplyText() {} } };
+    const env = { stick: false, addUserBubble: () => ({}), setBubbleTime() {}, msgTimeLabel: () => '', scrollChat() {}, voiceDisplayHook() {}, voiceCall: vc, setTimeout: () => 0,
+      sendMessage: (o) => { holds.push(o.onSendResult); return Promise.resolve(); } };
+    const names = Object.keys(env);
+    return { own, holds, vc, send: new Function(...names, src + '\nreturn voiceCallSend;')(...names.map(n => env[n])) };
+  };
+  let m = mkSend();
+  const p = m.send(m.vc, 'give me a', undefined, 'tk1'); p.catch(() => {});
+  m.vc.vtok.cand = 'typed-1';
+  m.holds[0](Object.assign(new Error('busy'), { refused: true }));
+  await assert.rejects(p);
+  assert.deepStrictEqual(m.own, [['typed-1', undefined]]);
+  m = mkSend();
+  const p2 = m.send(m.vc, 'give me a', undefined, 'tk2');
+  m.vc.vtok.cand = 't1';
+  m.holds[0](null);
+  await p2;
+  assert.deepStrictEqual(m.own, [['t1', 'tk2']]);
+});
+
+test('round 3 fix 1: sendMessage marks the pending voice send when a typed message begins; the send dep passes the token', () => {
+  assert.match(js, /if \(linkOwner && linkOwner\.vtok && !\(fallback && fallback\.voice\)\) linkOwner\.vtok\.typed = true;/);
+  assert.match(js, /send: \(text, o\) => voiceCallSend\(vc, text, undefined, o && o\.token\),/);
+});
+
+test('round 3 fix 3: the phone passes each reply\'s turn id to onReplyText', () => {
+  const r = runEvents();
+  r.f.voiceCallTurnStart({ agent: 'bob', turnId: 'tA', origin: { kind: 'user' } });
+  r.f.voiceCallTurnDelta({ agent: 'bob', turnId: 'tA', text: 'Hi' });
+  r.f.voiceCallTurnEnd({ agent: 'bob', turnId: 'tA', ok: true, reply: 'Hi.' });
+  assert.deepStrictEqual(r.replyIds, ['tA', 'tA']);
 });
