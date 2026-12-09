@@ -499,25 +499,25 @@ test('round 3 fix 1: the voice send\'s own turn_start is reported with its token
   const mk = () => runEvents();
   // pending: a turn_start before the hub answered is held; a refusal reports it without the token
   let r = mk();
-  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: false, rejected: false, typed: false, used: false, cand: null, at: 0 };
+  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: false, rejected: false, typed: false, used: false, pend: [], id: '', at: 0 };
   r.f.voiceCallTurnStart({ agent: 'bob', turnId: 'typed-1', origin: { kind: 'user' } });
   assert.deepStrictEqual(r.own, [], 'held while the hub has not said whether it took the send');
-  assert.strictEqual(r.vc.vtok.cand, 'typed-1');
+  assert.deepStrictEqual(r.vc.vtok.pend, ['typed-1']);
   // taken: the held turn is the send's
   r = mk();
-  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: true, rejected: false, typed: false, used: false, cand: null, at: Date.now() };
+  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: true, rejected: false, typed: false, used: false, pend: [], id: '', at: Date.now() };
   r.f.voiceCallTurnStart({ agent: 'bob', turnId: 't1', origin: { kind: 'user' } });
   r.f.voiceCallTurnStart({ agent: 'bob', turnId: 't2', origin: { kind: 'user' } });
   assert.deepStrictEqual(r.own, [['t1', 'tk1'], ['t2', undefined]]);
   // a typed message began: never the token
   r = mk();
-  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: true, rejected: false, typed: true, used: false, cand: null, at: Date.now() };
+  r.vc.sendSeq = 1; r.vc.vtok = { token: 'tk1', seq: 1, accepted: true, rejected: false, typed: true, used: false, pend: [], id: '', at: Date.now() };
   r.f.voiceCallTurnStart({ agent: 'bob', turnId: 't3', origin: { kind: 'user' } });
   assert.deepStrictEqual(r.own, [['t3', undefined]]);
 });
 
 test('round 3 fix 1: voiceCallSend gives the hub\'s answer to the ticket; refusal reports the held turn without the token, acceptance with it', async () => {
-  const src = sliceBetween('function voiceCallSend(', '// The words kept for the background work');
+  const src = sliceBetween('function voiceCallSend(', '// The words kept for the background work') + '\n' + sliceBetween('function voiceCallTicketAnswer(', 'function voiceCallOwnTurn(');
   const mkSend = () => {
     const own = [], holds = [];
     const vc = { agent: 'bob', sendSeq: 0, expecting: false, lastText: '', call: { onOwnTurn: (id, tok) => own.push([id, tok]), onReplyText() {} } };
@@ -528,20 +528,20 @@ test('round 3 fix 1: voiceCallSend gives the hub\'s answer to the ticket; refusa
   };
   let m = mkSend();
   const p = m.send(m.vc, 'give me a', undefined, 'tk1'); p.catch(() => {});
-  m.vc.vtok.cand = 'typed-1';
+  m.vc.vtok.pend.push('typed-1');
   m.holds[0](Object.assign(new Error('busy'), { refused: true }));
   await assert.rejects(p);
   assert.deepStrictEqual(m.own, [['typed-1', undefined]]);
   m = mkSend();
   const p2 = m.send(m.vc, 'give me a', undefined, 'tk2');
-  m.vc.vtok.cand = 't1';
+  m.vc.vtok.pend.push('t1');
   m.holds[0](null);
   await p2;
   assert.deepStrictEqual(m.own, [['t1', 'tk2']]);
 });
 
 test('round 3 fix 1: sendMessage marks the pending voice send when a typed message begins; the send dep passes the token', () => {
-  assert.match(js, /if \(linkOwner && linkOwner\.vtok && !\(fallback && fallback\.voice\)\) linkOwner\.vtok\.typed = true;/);
+  assert.match(js, /if \(linkOwner && linkOwner\.vtok && !\(fallback && fallback\.voice\) && \(fallback \? fallback\.agent : current\) === linkOwner\.agent\) linkOwner\.vtok\.typed = true;/);   // only the call's agent
   assert.match(js, /send: \(text, o\) => voiceCallSend\(vc, text, undefined, o && o\.token\),/);
 });
 
@@ -551,4 +551,190 @@ test('round 3 fix 3: the phone passes each reply\'s turn id to onReplyText', () 
   r.f.voiceCallTurnDelta({ agent: 'bob', turnId: 'tA', text: 'Hi' });
   r.f.voiceCallTurnEnd({ agent: 'bob', turnId: 'tA', ok: true, reply: 'Hi.' });
   assert.deepStrictEqual(r.replyIds, ['tA', 'tA']);
+});
+
+// ---- the hub's answer names the turn of the send (X-Turn-Id): the id binds, the token + 5 s guess is only the fallback ----
+
+function sendAndEvents(extra = {}) {
+  const own = [], holds = [];
+  const vc = { agent: 'bob', sendSeq: 0, expecting: false, lastText: '', callTurns: new Set(), hubTurns: new Map(), hubOwner: new Set(), hubEnded: new Map(), asks: new Map(), call: { onOwnTurn: (id, tok) => own.push([id, tok]), onReplyText() {} } };
+  const src = sliceBetween('function voiceCallSend(', '// The words kept for the background work') + '\n' + js.slice(js.indexOf('function voiceCallTurnStart(ev)'), js.indexOf('// ── Room check (5 s)'));
+  const env = { stick: false, addUserBubble: () => ({}), setBubbleTime() {}, msgTimeLabel: () => '', scrollChat() {}, voiceDisplayHook() {}, voiceCall: vc, setTimeout: () => 0, Date,
+    originLabel: (o) => (o && o.kind) || '', voiceReadFullGate: undefined,
+    sendMessage: (o) => { holds.push(o.onSendResult); return Promise.resolve(); }, ...extra };   // extra: voiceCallTypedBusy, the page's typed sends in flight
+  const names = Object.keys(env);
+  const f = new Function(...names, src + '\nreturn { voiceCallSend, voiceCallTurnStart };')(...names.map(n => env[n]));
+  const start = (id) => f.voiceCallTurnStart({ agent: 'bob', turnId: id, origin: { kind: 'user' } });
+  return { own, holds, vc, send: (tok) => f.voiceCallSend(vc, 'give me a', undefined, tok), start };
+}
+
+test('turn id in the answer: another device\'s turn_start right after the acceptance is NOT bound; the send\'s own id binds (answer first)', async () => {
+  const m = sendAndEvents();
+  const p = m.send('tk1');
+  m.holds[0](null, { turnId: 'T1' });
+  await p;
+  assert.deepStrictEqual(m.own, [['T1', 'tk1']], 'bound at the answer');
+  m.start('T2');
+  m.start('T1');
+  assert.deepStrictEqual(m.own, [['T1', 'tk1'], ['T2', undefined]]);
+});
+
+test('turn id in the answer: turn_starts first (own T1 then another device\'s T2), the answer after', async () => {
+  const m = sendAndEvents();
+  const p = m.send('tk1');
+  m.start('T1'); m.start('T2');
+  assert.deepStrictEqual(m.own, [], 'held until the hub answers');
+  m.holds[0](null, { turnId: 'T1' });
+  await p;
+  assert.deepStrictEqual(m.own, [['T1', 'tk1'], ['T2', undefined]]);
+});
+
+test('turn id in the answer: the other device\'s T2 first, then T1, then the answer: only T1 binds', async () => {
+  const m = sendAndEvents();
+  const p = m.send('tk1');
+  m.start('T2'); m.start('T1');
+  m.holds[0](null, { turnId: 'T1' });
+  await p;
+  assert.deepStrictEqual(m.own, [['T1', 'tk1']]);
+});
+
+test('turn id in the answer: a typed message begun meanwhile does not stop the binding', async () => {
+  const m = sendAndEvents();
+  const p = m.send('tk1');
+  m.vc.vtok.typed = true;
+  m.start('T9');
+  m.holds[0](null, { turnId: 'T1' });
+  await p;
+  assert.deepStrictEqual(m.own, [['T1', 'tk1']]);
+});
+
+test('no id in the answer (an older hub): the token + first own turn_start after the acceptance still binds', async () => {
+  const m = sendAndEvents();
+  const p = m.send('tk1');
+  m.holds[0](null);
+  await p;
+  m.start('t1'); m.start('t2');
+  assert.deepStrictEqual(m.own, [['t1', 'tk1'], ['t2', undefined]]);
+  const m2 = sendAndEvents();
+  const p2 = m2.send('tk2');
+  m2.start('u1');
+  m2.holds[0](null, {});
+  await p2;
+  assert.deepStrictEqual(m2.own, [['u1', 'tk2']]);
+});
+
+test('a refused send reports the turns that came meanwhile without the token, whatever the answer says', async () => {
+  const m = sendAndEvents();
+  const p = m.send('tk1'); p.catch(() => {});
+  m.start('T2');
+  m.holds[0](Object.assign(new Error('busy'), { refused: true }), { turnId: 'T1' });
+  await assert.rejects(p);
+  assert.deepStrictEqual(m.own, [['T2', undefined]]);
+});
+
+test('the phone reads the turn id from X-Turn-Id (URL-encoded) of the answer and gives it to the send\'s callback', () => {
+  const s = sliceBetween('async function sendMessage(fallback)', 'function enterReattach(');
+  const line = s.split('\n').find(l => l.includes('const answerTurnId = '));
+  assert.ok(line, 'answerTurnId');
+  assert.match(s, /notify\(null, \{ turnId: answerTurnId\(r\) \}\);/);
+  const f = new Function(line.replace('const answerTurnId = ', 'return ') + ';')();
+  const R = (v) => ({ headers: { get: (k) => (k === 'X-Turn-Id' ? v : null) } });
+  assert.strictEqual(f(R(encodeURIComponent('zé agent-1x-ab/c'))), 'zé agent-1x-ab/c');
+  assert.strictEqual(f(R(null)), '');
+  assert.strictEqual(f({}), '');
+  assert.strictEqual(f(R('%E0%A4%A')), '');
+});
+
+// ---- typed sends in flight, per agent (the fallback must never bind a typed turn; a typed message to ANOTHER agent changes nothing) ----
+
+// The real marking line of sendMessage, run on its own against the call (vc), the send's fallback and the open chat's agent.
+function markTyped(vc, fallback, current) {
+  const line = js.split('\n').find(l => l.includes('linkOwner.vtok.typed = true;'));
+  assert.ok(line, 'the marking line is in mobile.js');
+  new Function('linkOwner', 'fallback', 'current', line)(vc, fallback, current);
+}
+// The wrapper around sendMessage (mobile.js, just before init()): the real text, run against a stand-in body.
+function phoneTypedWrapper(current, body) {
+  const a = js.indexOf('const typedSendsInFlight = new Map();'), b = js.indexOf('\ninit();', a);
+  assert.ok(a > 0 && b > a, 'the typed-send wrapper is in mobile.js');
+  return new Function('current', 'sendMessage', js.slice(a, b) + '\nreturn { send: (...x) => sendMessage(...x), busy: voiceCallTypedBusy };')(current, body);
+}
+
+test('typed send in flight to the call\'s agent before the voice ticket exists, no id in the answer, then the typed turn_start: not reported with the token', async () => {
+  const typed = new Set(['bob']);   // a typed message with pictures still preparing: in flight, no ticket yet
+  const m = sendAndEvents({ voiceCallTypedBusy: (a) => typed.has(a) });
+  const p = m.send('tk1');
+  m.holds[0](null);   // an answer without a turn id (an older hub)
+  await p;
+  m.start('typed-1');   // the typed turn starts first
+  assert.deepStrictEqual(m.own, [['typed-1', undefined]]);
+});
+
+test('a typed send begun after the ticket was made but before the hub answered keeps the fallback from binding; once it settled, the fallback binds again', async () => {
+  const typed = new Set();
+  const m = sendAndEvents({ voiceCallTypedBusy: (a) => typed.has(a) });
+  const p = m.send('tk1');
+  typed.add('bob');
+  m.holds[0](null, {});
+  await p;
+  m.start('typed-1');
+  assert.deepStrictEqual(m.own, [['typed-1', undefined]]);
+  typed.clear();
+  const m2 = sendAndEvents({ voiceCallTypedBusy: (a) => typed.has(a) });
+  const p2 = m2.send('tk2');
+  m2.holds[0](null);
+  await p2;
+  m2.start('v1');
+  assert.deepStrictEqual(m2.own, [['v1', 'tk2']]);
+});
+
+test('typed send in flight, but the answer carries the turn id: binding by id is unchanged', async () => {
+  const m = sendAndEvents({ voiceCallTypedBusy: () => true });
+  const p = m.send('tk1');
+  m.holds[0](null, { turnId: 'V1' });
+  await p;
+  m.start('typed-1');
+  assert.deepStrictEqual(m.own, [['V1', 'tk1'], ['typed-1', undefined]]);
+});
+
+test('the wrapper counts typed sends per agent from the call to the settle (also a rejection); a voice send is not counted; a fallback typed send counts for its own agent', async () => {
+  const gates = [];
+  const w = phoneTypedWrapper('bob', () => new Promise((res, rej) => { gates.push({ res, rej }); }));
+  assert.strictEqual(w.busy('bob'), false);
+  const p1 = w.send();   // typed, from the composer of the open chat (bob): counted at once, before the body has awaited anything
+  assert.strictEqual(w.busy('bob'), true);
+  assert.strictEqual(w.busy('amy'), false);
+  const p2 = w.send({ agent: 'amy', text: 'x' });   // an interjection that fell back: its own agent
+  assert.strictEqual(w.busy('amy'), true);
+  const pv = w.send({ agent: 'bob', text: 'y', voice: true });   // a call's own send: not counted
+  gates[0].res(); await p1;
+  assert.strictEqual(w.busy('bob'), false, 'only the voice send to bob is left, and it is not counted');
+  gates[1].rej(new Error('boom')); await assert.rejects(p2);
+  assert.strictEqual(w.busy('amy'), false, 'settled by a rejection too');
+  gates[2].res(); await pv;
+});
+
+test('a typed message marks the pending voice ticket only when it goes to the call\'s agent (the real marking line)', async () => {
+  const vc = { agent: 'bob', vtok: { typed: false } };
+  markTyped(vc, null, 'amy');   // typed in the open chat of ANOTHER agent
+  assert.strictEqual(vc.vtok.typed, false);
+  markTyped(vc, { agent: 'amy', text: 'x' }, 'bob');   // a fallback typed send to another agent
+  assert.strictEqual(vc.vtok.typed, false);
+  markTyped(vc, { agent: 'bob', text: 'x', voice: true }, 'bob');   // the call's own send
+  assert.strictEqual(vc.vtok.typed, false);
+  markTyped(vc, null, 'bob');
+  assert.strictEqual(vc.vtok.typed, true);
+  vc.vtok.typed = false;
+  markTyped(vc, { agent: 'bob', text: 'x' }, 'amy');
+  assert.strictEqual(vc.vtok.typed, true);
+});
+
+test('a typed message to another agent while a voice ticket is pending: the voice turn still binds via the fallback', async () => {
+  const m = sendAndEvents();
+  const p = m.send('tk1');
+  markTyped(m.vc, null, 'amy');
+  m.holds[0](null);
+  await p;
+  m.start('V1');
+  assert.deepStrictEqual(m.own, [['V1', 'tk1']]);
 });

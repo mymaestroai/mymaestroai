@@ -14463,7 +14463,9 @@ function voiceCallSend(vc, text, userEl, token) {
   if (!userEl) { userEl = addUserBubble(text, null); setBubbleTime(userEl, msgTimeLabel(Date.now())); }
   scrollChat(true);
   const seq = ++vc.sendSeq;
-  const tk = token ? { token, seq, accepted: false, rejected: false, typed: false, used: false, cand: null, at: 0 } : null;
+  const tk = token ? { token, seq, accepted: false, rejected: false, typed: false, used: false, pend: [], id: '', at: 0 } : null;
+  const typedBusy = () => typeof voiceCallTypedBusy === 'function' && voiceCallTypedBusy(vc.agent);   // a typed message to this agent is in flight (begun, not settled)
+  if (tk && typedBusy()) tk.typed = true;   // its turn may come first: the token + 5 s fallback must not bind a turn (an id in the hub's answer still binds)
   vc.vtok = tk;
   voiceDisplayHook('reply', 'turn', 'seq:' + seq);   // a new turn: the older ones (and their moods) are over
   vc.expecting = true;
@@ -14474,7 +14476,7 @@ function voiceCallSend(vc, text, userEl, token) {
   // The controller hears whether the hub took the message (not the reply: the next utterance must not wait for it): resolved once it did, rejected when it did not
   // (a 409 for a busy agent, another refusal, a failure before any answer), so the controller can keep the words for the next idle.
   let accepted;
-  const result = new Promise((resolve, reject) => { accepted = (err) => { if (answered) return; answered = true; const c = tk && tk.cand, call = vc.call; if (tk) tk.cand = null; if (err) { rejected = true; if (tk) tk.rejected = true; if (c && call && typeof call.onOwnTurn === 'function') call.onOwnTurn(c); if (vc.sendSeq === seq) vc.expecting = false; reject(err); } else { if (tk) { tk.accepted = true; tk.at = Date.now(); if (c && call && typeof call.onOwnTurn === 'function') { if (tk.typed) call.onOwnTurn(c); else { tk.used = true; call.onOwnTurn(c, tk.token); } } } resolve(); } }; });
+  const result = new Promise((resolve, reject) => { accepted = (err, info) => { if (answered) return; answered = true; if (tk && typedBusy()) tk.typed = true; voiceCallTicketAnswer(tk, vc.call, err, info); if (err) { rejected = true; if (vc.sendSeq === seq) vc.expecting = false; reject(err); } else resolve(); }; });   // info.turnId: the turn the hub gave this send (its answer's X-Turn-Id), when it said
   result.catch(() => {});   // (the caller that awaits it still sees the rejection)
   sendMessage({ agent: vc.agent, text, userEl, noteEl: null, voice: true, onSendResult: accepted }).then(release, release);
   return result;
@@ -15152,17 +15154,36 @@ function voiceCallTurnStart(ev) {
   }
   else vc.hubTurns.set(ev.turnId, String((ev.origin && (ev.origin.label || ev.origin.from)) || originLabel(ev.origin) || 'A task'));
 }
-// Which turn did this send start? The hub's answer to the request carries no turn id, so the phone correlates: a send's ticket { token, seq, accepted, rejected, typed, cand }
-// lives in vc.vtok. The first own turn_start after the hub TOOK the send (or one that came before the hub said so, kept in cand until it does) is that send's turn, reported
-// to the controller with the token; nothing is reported with it once the send was refused, once a typed message began meanwhile, or 5 s after the hub took it (an
-// interjection starts no turn). Every other own turn is reported without a token: it is only 'a newer own turn'.
+// Which turn did this send start? A send's ticket { token, seq, accepted, rejected, typed, pend, id } lives in vc.vtok. The hub's answer to the request carries the id of the
+// turn it gave the message (X-Turn-Id, see sendMessage): the ticket then binds to THAT turn, reported to the controller with the token the moment the answer comes (whether
+// the turn_start was seen before or comes after); an own turn_start with another id is only 'a newer own turn' (reported without the token). Own turns seen before the hub's
+// answer wait in tk.pend and are replayed from the send's own turn on. FALLBACK, only when the answer carries no id (an older hub, a message delivered as an interjection):
+// the first own turn_start after the hub TOOK the send (the latest of those that came before it said so) is taken for that send's turn, reported with the token; nothing is
+// reported with it once the send was refused, once a typed message began meanwhile, or 5 s after the hub took it (an interjection starts no turn).
+function voiceCallTicketAnswer(tk, call, err, info) {
+  if (!tk) return;
+  const pend = tk.pend.splice(0), can = !!call && typeof call.onOwnTurn === 'function';
+  if (err) { tk.rejected = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
+  tk.accepted = true; tk.at = Date.now();
+  if (!can) return;
+  const tid = info && typeof info.turnId === 'string' ? info.turnId : '';
+  if (tid) {
+    tk.id = tid; tk.used = true;
+    call.onOwnTurn(tid, tk.token);
+    const i = pend.indexOf(tid);
+    if (i >= 0) for (const p of pend.slice(i + 1)) call.onOwnTurn(p);   // turns that began after the send's own
+    return;
+  }
+  pend.forEach((p, i) => { if (i === pend.length - 1 && !tk.typed) { tk.used = true; call.onOwnTurn(p, tk.token); } else call.onOwnTurn(p); });
+}
 function voiceCallOwnTurn(vc, turnId) {
   const call = vc && vc.call;
   if (!call || typeof call.onOwnTurn !== 'function') return;
   const tk = vc.vtok;
-  if (tk && !tk.used && !tk.typed && !tk.rejected && vc.sendSeq === tk.seq) {
-    if (!tk.accepted) { if (tk.cand) call.onOwnTurn(tk.cand); tk.cand = turnId; return; }   // the hub has not said yet whether it took the send: reported when it does
-    if (Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }
+  if (tk && !tk.rejected && vc.sendSeq === tk.seq) {
+    if (tk.id) { if (turnId !== tk.id) call.onOwnTurn(turnId); return; }   // the send's own turn was reported (with the token) when the hub's answer came
+    if (!tk.accepted) { tk.pend.push(turnId); return; }   // the hub has not said yet whether it took the send: reported when it does
+    if (!tk.used && !tk.typed && Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }
   }
   call.onOwnTurn(turnId);
 }
@@ -16227,9 +16248,13 @@ function composerPaintAll() { composerTypingPaint(); callPanelCompactPaint(); }
 async function sendMessage(fallback) {
   if (typeof plusSheetShow === 'function') plusSheetShow(false);   // sending closes the + sheet
   const linkOwner = typeof voiceCall !== 'undefined' ? voiceCall : null;   // a failed send is charged only to the call that was up when it was sent
-  if (linkOwner && linkOwner.vtok && !(fallback && fallback.voice)) linkOwner.vtok.typed = true;   // a typed message began: no own turn is taken for the call's pending voice send any more (voiceCallOwnTurn)
+  // A typed message to the CALL'S agent began: no own turn is taken for the call's pending voice send any more (voiceCallOwnTurn). One to another agent changes nothing.
+  // (Typed sends in flight are counted per agent by the wrapper next to voiceCallTypedBusy, which also keeps a voice ticket made while one runs from the fallback binding.)
+  if (linkOwner && linkOwner.vtok && !(fallback && fallback.voice) && (fallback ? fallback.agent : current) === linkOwner.agent) linkOwner.vtok.typed = true;
   // A call's own message asks to hear whether the hub took it (fallback.onSendResult): once with null, or with the error when it did not (409 busy, another refusal, a failure before any answer).
-  const notify = (err) => { const f = fallback && fallback.onSendResult; if (typeof f !== 'function') return; fallback.onSendResult = null; try { f(err); } catch { /* the caller's problem */ } };
+  const notify = (err, info) => { const f = fallback && fallback.onSendResult; if (typeof f !== 'function') return; fallback.onSendResult = null; try { f(err, info); } catch { /* the caller's problem */ } };
+  // The turn id the hub gave this message, from its answer's X-Turn-Id header (URL-encoded); '' when it sent none (an older hub, a held message).
+  const answerTurnId = (r) => { try { const v = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Turn-Id') : ''; return v ? decodeURIComponent(v) : ''; } catch { return ''; } };
   if (!current) { notify(new Error('no agent')); toast('Pick an agent first'); return; }
   const agent = fallback ? fallback.agent : current;
   if (!fallback && sendWaiting) return;   // one waiting send per composer: a second send returns at once, without touching the lock
@@ -16344,7 +16369,7 @@ async function sendMessage(fallback) {
     } else if (!r.ok) {
       throw new Error(`HTTP ${r.status}`);   // not the hub's busy refusal (409, handled above): a proxy's 502/503/504 or a restarting hub may still have taken the message, so delivery is uncertain and a call never resends it
     } else {
-      notify(null);   // the hub took it
+      notify(null, { turnId: answerTurnId(r) });   // the hub took it: its answer names the turn it gave the message
       await readStream(r, rec);
       if (bubbleLive(rec) && !reattaches.has(agent)) setBubbleTime(rec.bubble.el, msgTimeLine(Date.now(), rec.startedAt));
       if (!rec.gotAny && bubbleLive(rec)) rec.bubble.body.innerHTML = '<span style="opacity:.6">[No response]</span>';
@@ -22591,5 +22616,19 @@ if (window.HandOffCard) HandOffCard.track({ getAgent: () => (screen === 'chat' ?
   nameOf: (id) => (agentByName(id) && agentByName(id).display) || '',   // "Handed to <display name>"; the module capitalises an unknown id
   stopJob: (id) => handOffStopJob(id),
   stopWorker: (id, agent) => handOffStopWorker(id, agent) });
+
+// Typed sends (not a call's own) in flight per agent: counted from the moment one begins (even while it still waits for its pictures or a model change, before any request or
+// ticket exists) until it settles. The call's voice ticket made or answered meanwhile for that agent is never bound by the token + 5 s fallback (voiceCallSend).
+// The wrapper sits here, outside sendMessage itself, so that function keeps its single body (nothing takes sendMessage by reference before this line).
+const typedSendsInFlight = new Map();
+function voiceCallTypedBusy(agent) { return !!agent && (typedSendsInFlight.get(agent) || 0) > 0; }
+const sendMessageBody = sendMessage;
+sendMessage = async (fallback) => {
+  const a = !(fallback && fallback.voice) ? (fallback ? fallback.agent : current) || '' : '';
+  if (!a) return sendMessageBody(fallback);
+  typedSendsInFlight.set(a, (typedSendsInFlight.get(a) || 0) + 1);
+  try { return await sendMessageBody(fallback); }
+  finally { const n = (typedSendsInFlight.get(a) || 1) - 1; if (n > 0) typedSendsInFlight.set(a, n); else typedSendsInFlight.delete(a); }
+};
 
 init();

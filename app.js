@@ -17457,15 +17457,19 @@ document.addEventListener('click', csHealthButtonClick);
     // Solo chat - multi-provider LLM routing (with retry logic)
     async function sendSoloMessage(chatId, retryCount = 0, sendOpts = null) {
       if (!retryCount) tzSentAt = Date.now();   // the person's own send: its request carries this device's zone (zoneHeader)
-      if (!retryCount && !(sendOpts && sendOpts.voice) && typeof voiceCallS !== 'undefined' && voiceCallS.vtok) voiceCallS.vtok.typed = true;   // a typed message began: no own turn is taken for the call's pending voice send any more (voiceCallOwnTurn)
       const chat = chats[chatId];
+      // A typed message to the CALL'S agent began: no own turn is taken for the call's pending voice send any more (voiceCallOwnTurn). One to another agent changes nothing.
+      // (Typed sends in flight are counted per agent by the wrapper after voiceCallTypedBusy, which also keeps a voice ticket made while one runs from the fallback binding.)
+      if (!retryCount && !(sendOpts && sendOpts.voice) && chat && typeof voiceCallS !== 'undefined' && voiceCallS.vtok && voiceCallS.agent === chat.agent) voiceCallS.vtok.typed = true;
       // A message that came from a hands-free call goes with voice: true (retries keep it). Read from this send's own copy: a voice send
       // made while a typed message waits for its pictures must not turn that message into a voice send.
       const voiceSend = retryCount ? !!chat.voiceSend : !!(sendOpts && sendOpts.voice);
       if (!retryCount) chat.voiceSend = voiceSend;
       // A hands-free call asks to hear whether the hub took the message: notify(null) once it did, notify(error) when it did not.
       let notified = false;
-      const notify = (err) => { if (notified || !sendOpts || !sendOpts.onSendResult) return; notified = true; try { sendOpts.onSendResult(err); } catch { /* the caller's problem */ } };
+      const notify = (err, info) => { if (notified || !sendOpts || !sendOpts.onSendResult) return; notified = true; try { sendOpts.onSendResult(err, info); } catch { /* the caller's problem */ } };
+      // The turn id the hub gave this message, from its answer's X-Turn-Id header (URL-encoded); '' when it sent none (an older hub, a held message).
+      const answerTurnId = (r) => { try { const v = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Turn-Id') : ''; return v ? decodeURIComponent(v) : ''; } catch { return ''; } };
       const input = document.getElementById(`input-${chatId}`);
       // A voice send while a model change for this agent is pending: only its words are taken now, before any await (no pictures:
       // every picture in the composer stays there untouched, as with a voice send while a typed message waits); then it waits like a
@@ -17679,7 +17683,7 @@ document.addEventListener('click', csHealthButtonClick);
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);   // not the hub's busy refusal (409, handled above): a proxy's 502/503/504 or a restarting hub may still have taken the message, so delivery is uncertain and a call never resends it
         }
-        notify(null);
+        notify(null, { turnId: answerTurnId(response) });   // the hub took it: its answer names the turn it gave the message
 
         const { text: fullResponse, images: responseImages, toolActivity, partial, steps: responseSteps } = await streamResponseSolo(response, msgId, chatId, chat.agent);
         if (typeof simpleThinkClear === 'function') simpleThinkClear(chatId);   // Simple: nothing of the Thinking box stays after the turn
@@ -24406,6 +24410,20 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (voiceRec.chatId) voiceMicStop(true);
     });
 
+    // Typed sends (not a call's own, not a retry) in flight per agent: counted from the moment one begins (even while it still waits for its pictures or a model change, before
+    // any request or ticket exists) until it settles. The call's voice ticket made or answered meanwhile for that agent is never bound by the token + 5 s fallback (voiceCallSend).
+    // The wrapper sits here, outside sendSoloMessage itself, so that function keeps its single body.
+    const typedSendsInFlight = new Map();
+    function voiceCallTypedBusy(agent) { return !!agent && (typedSendsInFlight.get(agent) || 0) > 0; }
+    const sendSoloMessageBody = typeof sendSoloMessage === 'function' ? sendSoloMessage : null;   // a test that loads only part of this file has no sendSoloMessage
+    if (sendSoloMessageBody) sendSoloMessage = async (chatId, retryCount = 0, sendOpts = null) => {
+      const a = !retryCount && !(sendOpts && sendOpts.voice) && chats[chatId] ? chats[chatId].agent : '';
+      if (!a) return sendSoloMessageBody(chatId, retryCount, sendOpts);
+      typedSendsInFlight.set(a, (typedSendsInFlight.get(a) || 0) + 1);
+      try { return await sendSoloMessageBody(chatId, retryCount, sendOpts); }
+      finally { const n = (typedSendsInFlight.get(a) || 1) - 1; if (n > 0) typedSendsInFlight.set(a, n); else typedSendsInFlight.delete(a); }
+    };
+
     // ── Hands-free call (voice phase 2): the controller (voice call block above) wired to this page ──
     // One call at a time. voiceCallS holds it; the call bar sits above the message box of the call's chat.
     const voiceCallS = { call: null, vad: null, active: false, starting: false, chatId: null, agent: null, own: new Map(), hub: new Map(), owner: new Set(), hubEnded: new Map(), asks: new Map(), wake: null, sendSeq: 0, expecting: false, thinking: null, leftChat: null, link: null, linkLost: false, rec: null };   // rec: the recorded call's page side (voiceCreateRecordingSession), only when the agent keeps recordings
@@ -24702,7 +24720,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const input = document.getElementById(`input-${chatId}`);
       if (!input || !chats[chatId]) throw new Error('chat closed');
       const S = voiceCallS, seq = ++S.sendSeq, linkOwner = S.call;
-      const tk = token ? { token, seq, call: linkOwner, accepted: false, rejected: false, typed: false, used: false, cand: null, at: 0 } : null;
+      const tk = token ? { token, seq, call: linkOwner, accepted: false, rejected: false, typed: false, used: false, pend: [], id: '', at: 0 } : null;
+      const typedBusy = () => typeof voiceCallTypedBusy === 'function' && voiceCallTypedBusy(chats[chatId] && chats[chatId].agent);   // a typed message to this agent is in flight (begun, not settled)
+      if (tk && typedBusy()) tk.typed = true;   // its turn may come first: the token + 5 s fallback must not bind a turn (an id in the hub's answer still binds)
       S.vtok = tk;
       voiceDisplayHook('reply', 'turn', 'seq:' + seq);   // a new turn: the older ones (and their moods) are over
       S.expecting = true;
@@ -24710,7 +24730,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       input.value = text;
       let accepted, rejected = false, answered = false;
       // The first answer counts. A rejected send clears the expecting flag at once and its 2.5 s release says nothing: the words spoken next are not taken for the reply of a send that never went out.
-      const result = new Promise((resolve, reject) => { accepted = (err) => { if (answered) return; answered = true; const c = tk && tk.cand; if (tk) tk.cand = null; if (err) { rejected = true; if (tk) tk.rejected = true; if (c && linkOwner && typeof linkOwner.onOwnTurn === 'function') linkOwner.onOwnTurn(c); if (S.sendSeq === seq) S.expecting = false; if (typeof voiceLinkNetFail === 'function') voiceLinkNetFail(err, linkOwner); reject(err); } else { if (tk) { tk.accepted = true; tk.at = Date.now(); if (c && linkOwner && typeof linkOwner.onOwnTurn === 'function' && !tk.typed) { tk.used = true; linkOwner.onOwnTurn(c, tk.token); } else if (c && linkOwner && typeof linkOwner.onOwnTurn === 'function') linkOwner.onOwnTurn(c); } resolve(); } }; });   // a network failure on the message marks the link lost
+      const result = new Promise((resolve, reject) => { accepted = (err, info) => { if (answered) return; answered = true; if (tk && typedBusy()) tk.typed = true; voiceCallTicketAnswer(tk, linkOwner, err, info); if (err) { rejected = true; if (S.sendSeq === seq) S.expecting = false; if (typeof voiceLinkNetFail === 'function') voiceLinkNetFail(err, linkOwner); reject(err); } else resolve(); }; });   // info.turnId: the turn the hub gave this send (its answer's X-Turn-Id), when it said   // a network failure on the message marks the link lost
       const release = () => {
         setTimeout(() => {
           if (rejected || !S.call || S.sendSeq !== seq || !S.expecting) return;
@@ -25572,16 +25592,35 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (cue && typeof S.call.onHubOwner === 'function') S.call.onHubOwner();
       if (typeof S.call.backgroundDone === 'function') S.call.backgroundDone();
     }
-    // Which turn did this send start? The hub's answer to the request carries no turn id, so the page correlates: a send's ticket { token, seq, accepted, rejected, typed, cand }
-    // lives in S.vtok. The first own turn_start after the hub TOOK the send (or one that came before the hub said so, kept in cand until it does) is that send's turn, reported
-    // to the controller with the token; nothing is reported with it once the send was refused, once a typed message began meanwhile, or 5 s after the hub took it (an
-    // interjection starts no turn). Every other own turn is reported without a token: it is only 'a newer own turn'.
+    // Which turn did this send start? A send's ticket { token, seq, accepted, rejected, typed, pend, id } lives in S.vtok. The hub's answer to the request carries the id of the
+    // turn it gave the message (X-Turn-Id, see sendSoloMessage): the ticket then binds to THAT turn, reported to the controller with the token the moment the answer comes (whether
+    // the turn_start was seen before or comes after); an own turn_start with another id is only 'a newer own turn' (reported without the token). Own turns seen before the hub's
+    // answer wait in tk.pend and are replayed from the send's own turn on. FALLBACK, only when the answer carries no id (an older hub, a message delivered as an interjection):
+    // the first own turn_start after the hub TOOK the send (the latest of those that came before it said so) is taken for that send's turn, reported with the token; nothing is
+    // reported with it once the send was refused, once a typed message began meanwhile, or 5 s after the hub took it (an interjection starts no turn).
+    function voiceCallTicketAnswer(tk, call, err, info) {
+      if (!tk) return;
+      const pend = tk.pend.splice(0), can = !!call && typeof call.onOwnTurn === 'function';
+      if (err) { tk.rejected = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
+      tk.accepted = true; tk.at = Date.now();
+      if (!can) return;
+      const tid = info && typeof info.turnId === 'string' ? info.turnId : '';
+      if (tid) {
+        tk.id = tid; tk.used = true;
+        call.onOwnTurn(tid, tk.token);
+        const i = pend.indexOf(tid);
+        if (i >= 0) for (const p of pend.slice(i + 1)) call.onOwnTurn(p);   // turns that began after the send's own
+        return;
+      }
+      pend.forEach((p, i) => { if (i === pend.length - 1 && !tk.typed) { tk.used = true; call.onOwnTurn(p, tk.token); } else call.onOwnTurn(p); });
+    }
     function voiceCallOwnTurn(S, call, turnId) {
       if (!call || typeof call.onOwnTurn !== 'function') return;
       const tk = S.vtok;
-      if (tk && tk.call === call && !tk.used && !tk.typed && !tk.rejected && S.sendSeq === tk.seq) {
-        if (!tk.accepted) { if (tk.cand) call.onOwnTurn(tk.cand); tk.cand = turnId; return; }   // the hub has not said yet whether it took the send: reported when it does
-        if (Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }
+      if (tk && tk.call === call && !tk.rejected && S.sendSeq === tk.seq) {
+        if (tk.id) { if (turnId !== tk.id) call.onOwnTurn(turnId); return; }   // the send's own turn was reported (with the token) when the hub's answer came
+        if (!tk.accepted) { tk.pend.push(turnId); return; }   // the hub has not said yet whether it took the send: reported when it does
+        if (!tk.used && !tk.typed && Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }
       }
       call.onOwnTurn(turnId);
     }
