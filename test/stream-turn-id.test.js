@@ -170,3 +170,73 @@ test('(8) every id differs per message', async () => {
   assert.notStrictEqual(a.header(), b.header());
   await idle();
 });
+
+// ---- every SUCCESSFUL answer that starts no turn says so (X-Turn-None: 1, noNewTurn: true) and never carries an id: the pages never bind a voice fragment to a turn for it ----
+const none = (c) => (c.headers ? c.headers['x-turn-none'] : undefined);
+const fakeRes = () => { const r = { status: null, headers: null, body: '', headersSent: false, writableEnded: false, writeHead(s, h) { r.status = s; r.headers = h; r.headersSent = true; }, write(d) { r.body += d; }, end(d) { if (typeof d === 'string') r.body += d; r.writableEnded = true; } }; return r; };
+const lc = (h) => Object.fromEntries(Object.entries(h || {}).map(([k, v]) => [k.toLowerCase(), v]));
+
+test('(9) an already_sent answer on the stream route (a repeat of a message that ran) carries X-Turn-None and no id, in the header and in the event', async () => {
+  const c = client({ agent: B, message: 'owner-4', queue_behind_consult: true, client_id: 'c4' });
+  await until(() => c.ended, 'ended');
+  const ev = c.events.find(e => e.type === 'already_sent');
+  assert.ok(ev);
+  assert.strictEqual(none(c), '1');   // the mark is the header (an SSE event keeps its shape)
+  assert.strictEqual(c.header(), null);
+  const d = client({ agent: B, message: 'owner-4', client_id: 'c4' });   // the same without queue_behind_consult: the receipt answers too
+  await until(() => d.ended, 'ended');
+  assert.ok(d.events.some(e => e.type === 'already_sent'));
+  assert.strictEqual(none(d), '1');
+  assert.strictEqual(d.header(), null);
+});
+
+test('(10) a message held during a restart (202), its repeat (already held) and a sent one: each carries X-Turn-None, noNewTurn and no id', async () => {
+  const gate = require(path.join(ISO.lib, 'restart')).restartGate;
+  gate.close();
+  try {
+    const c = client({ agent: B, message: 'held-10', client_id: 'c10' });
+    await until(() => c.ended, 'answered');
+    assert.strictEqual(c.status, 202);
+    assert.strictEqual(none(c), '1');
+    assert.strictEqual(c.header(), null);
+    assert.strictEqual(JSON.parse(c.jsonBody).noNewTurn, true);
+    const again = client({ agent: B, message: 'held-10', client_id: 'c10' });   // its 202 was lost: the same held item answers
+    await until(() => again.ended, 'answered again');
+    assert.strictEqual(again.status, 202);
+    assert.strictEqual(none(again), '1');
+    assert.strictEqual(again.header(), null);
+    const sent = client({ agent: B, message: 'owner-4', client_id: 'c4' });   // sent before (ran): already_sent while the hub restarts
+    await until(() => sent.ended, 'already sent');
+    assert.ok(sent.events.some(e => e.type === 'already_sent') || sent.status === 202);
+    assert.strictEqual(none(sent), '1');
+    assert.strictEqual(sent.header(), null);
+  } finally { gate.open(); }
+});
+
+test('(11) /api/chat/interject: a success answers 200 with X-Turn-None and noNewTurn (never an id); a refusal carries neither', () => {
+  const ok = fakeRes();
+  sdkChat.answerInterjection(ok, { success: true, queued: 1, transport: 'sdk', id: 'ij-1' });
+  assert.strictEqual(ok.status, 200);
+  assert.strictEqual(lc(ok.headers)['x-turn-none'], '1');
+  assert.ok(!('x-turn-id' in lc(ok.headers)));
+  assert.deepStrictEqual(JSON.parse(ok.body), { success: true, queued: 1, transport: 'sdk', id: 'ij-1', noNewTurn: true });
+  const no = fakeRes();
+  sdkChat.answerInterjection(no, { success: false, error: 'Agent "x" is not currently processing a request' });
+  assert.strictEqual(no.status, 400);
+  assert.ok(!('x-turn-none' in lc(no.headers)));
+  assert.ok(!/noNewTurn/.test(no.body));
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8'), /return require\('\.\/lib\/sdk-chat'\)\.answerInterjection\(res, result\);/, 'the route answers through it');
+});
+
+test('(12) the non-stream /api/chat passes a held (202) answer through with X-Turn-None and noNewTurn', async () => {
+  const gate = require(path.join(ISO.lib, 'restart')).restartGate;
+  gate.close();
+  try {
+    const res = fakeRes();
+    await sdkChat.handleChat({ agent: B, message: 'held-12', client_id: 'c12' }, res, { service: false, person: true, userId: null, admin: false });
+    assert.strictEqual(res.status, 202);
+    assert.strictEqual(lc(res.headers)['x-turn-none'], '1');
+    assert.ok(!('x-turn-id' in lc(res.headers)));
+    assert.strictEqual(JSON.parse(res.body).noNewTurn, true);
+  } finally { gate.open(); }
+});

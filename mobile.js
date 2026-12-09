@@ -14478,7 +14478,7 @@ function voiceCallSend(vc, text, userEl, token) {
   let accepted;
   const result = new Promise((resolve, reject) => { accepted = (err, info) => { if (answered) return; answered = true; if (tk && typedBusy()) tk.typed = true; voiceCallTicketAnswer(tk, vc.call, err, info); if (err) { rejected = true; if (vc.sendSeq === seq) vc.expecting = false; reject(err); } else resolve(); }; });   // info.turnId: the turn the hub gave this send (its answer's X-Turn-Id), when it said
   result.catch(() => {});   // (the caller that awaits it still sees the rejection)
-  sendMessage({ agent: vc.agent, text, userEl, noteEl: null, voice: true, onSendResult: accepted }).then(release, release);
+  sendMessage({ agent: vc.agent, text, userEl, noteEl: null, voice: true, onSendResult: accepted, onTurnId: (id) => { if (typeof voiceCallTicketTurnId === 'function') voiceCallTicketTurnId(vc, tk, vc.call, id); }, onQueued: () => { if (typeof voiceCallTicketQueued === 'function') voiceCallTicketQueued(vc, tk); }, onStreamEnd: () => { if (typeof voiceCallTicketEnd === 'function') voiceCallTicketEnd(vc, tk, vc.call); } }).then(release, release);
   return result;
 }
 // The words kept for the background work, when the call is hung up before they could go out: never sent (the agent is busy: the hub refuses a message to it), but put in
@@ -15165,8 +15165,10 @@ function voiceCallTicketAnswer(tk, call, err, info) {
   const pend = tk.pend.splice(0), can = !!call && typeof call.onOwnTurn === 'function';
   if (err) { tk.rejected = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
   tk.accepted = true; tk.at = Date.now();
-  if (!can) return;
   const tid = info && typeof info.turnId === 'string' ? info.turnId : '';
+  // The hub said this answer starts NO turn (X-Turn-None / noNewTurn: an interjection, already_sent, a message held for a restart): the ticket is never bound, neither by id nor by the fallback.
+  if (!tid && info && info.noTurn === true) { tk.noTurn = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
+  if (!can) return;
   if (tid) {
     tk.id = tid; tk.used = true;
     call.onOwnTurn(tid, tk.token);
@@ -15182,10 +15184,34 @@ function voiceCallOwnTurn(vc, turnId) {
   const tk = vc.vtok;
   if (tk && !tk.rejected && vc.sendSeq === tk.seq) {
     if (tk.id) { if (turnId !== tk.id) call.onOwnTurn(turnId); return; }   // the send's own turn was reported (with the token) when the hub's answer came
+    if (tk.waitId) { tk.pend.push(turnId); return; }   // a waiting request (queued, its id still to come): never guessed, held until its turn_id (or its end)
     if (!tk.accepted) { tk.pend.push(turnId); return; }   // the hub has not said yet whether it took the send: reported when it does
-    if (!tk.used && !tk.typed && Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }
+    if (!tk.used && !tk.typed && !tk.noTurn && Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }   // (the fallback: only an answer with neither X-Turn-Id nor X-Turn-None, an older hub's)
   }
   call.onOwnTurn(turnId);
+}
+// The turn id of a waiting message that was released (a turn_id event in ITS OWN stream, long after its answer): binds that send's ticket, when it is still the call's current one,
+// was not refused, has no id yet and was not told it starts no turn. Another request's id never comes here (each send's stream reader has its own callback).
+function voiceCallTicketTurnId(vc, tk, call, id) {
+  if (!tk || !vc || vc.vtok !== tk || tk.rejected || tk.noTurn || tk.id || !tk.accepted || typeof id !== 'string' || !id) return;
+  if (!call || typeof call.onOwnTurn !== 'function') return;
+  tk.id = id; tk.used = true; tk.waitId = false;
+  const pend = tk.pend.splice(0);   // own turns seen while it waited: the send's own with the token, the ones after it (all of them when its own was not seen yet) without
+  call.onOwnTurn(id, tk.token);
+  const i = pend.indexOf(id);
+  for (const p of pend.slice(i + 1)) call.onOwnTurn(p);
+}
+// The request is held behind a consultation (a 'queued' event in its own stream, no X-Turn-Id): its id comes later as a turn_id event, so the 5 s fallback is off for this ticket.
+function voiceCallTicketQueued(vc, tk) {
+  if (!tk || !vc || vc.vtok !== tk || tk.rejected || tk.noTurn || tk.id || !tk.accepted) return;
+  tk.waitId = true;
+}
+// The request ended (stream closed, error, refusal): a ticket still waiting for its id stays unbound, the turns held meanwhile are released without the token.
+function voiceCallTicketEnd(vc, tk, call) {
+  if (!tk || !tk.waitId || tk.id) return;
+  tk.waitId = false; tk.noTurn = true;
+  const pend = tk.pend.splice(0);
+  if (call && typeof call.onOwnTurn === 'function') for (const p of pend) call.onOwnTurn(p);
 }
 function voiceCallTurnDelta(ev) {
   const vc = voiceCall; if (!vc || !ev || ev.agent !== vc.agent || !vc.callTurns.has(ev.turnId)) return;
@@ -16255,6 +16281,8 @@ async function sendMessage(fallback) {
   const notify = (err, info) => { const f = fallback && fallback.onSendResult; if (typeof f !== 'function') return; fallback.onSendResult = null; try { f(err, info); } catch { /* the caller's problem */ } };
   // The turn id the hub gave this message, from its answer's X-Turn-Id header (URL-encoded); '' when it sent none (an older hub, a held message).
   const answerTurnId = (r) => { try { const v = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Turn-Id') : ''; return v ? decodeURIComponent(v) : ''; } catch { return ''; } };
+  // True when the hub marked its successful answer as one that starts no turn (X-Turn-None: an interjection, already_sent, a message held for a restart).
+  const answerNoTurn = (r) => { try { return !!(r && r.headers && typeof r.headers.get === 'function' && r.headers.get('X-Turn-None')); } catch { return false; } };
   if (!current) { notify(new Error('no agent')); toast('Pick an agent first'); return; }
   const agent = fallback ? fallback.agent : current;
   if (!fallback && sendWaiting) return;   // one waiting send per composer: a second send returns at once, without touching the lock
@@ -16320,7 +16348,7 @@ async function sendMessage(fallback) {
     rec.bubble.el.remove();   // the person's own message stays on screen
     hubKeepSend({ agent, message: text, images: [...images], userEl: rec.userEl, ts: Date.now(), client_id: sendClientId });
     if (current === agent) addNote(HUB_HELD_WORDS); else toast(HUB_HELD_WORDS);
-    notify(null);
+    notify(null, { noTurn: true });   // held: its own turn comes after the restart
   };
   try {
     const r = fallback && fallback.response ? fallback.response : await api('/api/chat/stream', {   // a waiting message's turn began: its request is already running (fallback.response)
@@ -16363,14 +16391,18 @@ async function sendMessage(fallback) {
       rec.bubble.el.remove();
       const words = (held && typeof held.words === 'string' && held.words) || HUB_HELD_WORDS;
       if (current === agent) addNote(words); else toast(words);
-      notify(null);
+      notify(null, { noTurn: true });   // held (or already sent): no turn id now, never a binding
     } else if (!r.ok && [502, 503, 504].includes(r.status) && canHold()) {
       holdForRestart();
     } else if (!r.ok) {
       throw new Error(`HTTP ${r.status}`);   // not the hub's busy refusal (409, handled above): a proxy's 502/503/504 or a restarting hub may still have taken the message, so delivery is uncertain and a call never resends it
     } else {
-      notify(null, { turnId: answerTurnId(r) });   // the hub took it: its answer names the turn it gave the message
-      await readStream(r, rec);
+      { const tid = answerTurnId(r); notify(null, { turnId: tid, noTurn: !tid && answerNoTurn(r) }); }   // the hub took it: its answer names the turn it gave the message, or says it starts none (X-Turn-None)
+      // A waiting message (released later) gets its turn id as a turn_id event in this very stream: handed to this send's own ticket (fallback.onTurnId), never to another request's.
+      const ownTurnId = fallback && typeof fallback.onTurnId === 'function' ? fallback.onTurnId : null;
+      const ownQueued = fallback && typeof fallback.onQueued === 'function' ? fallback.onQueued : null;
+      try { await readStream(r, rec, ownTurnId, ownQueued); }
+      finally { if (fallback && typeof fallback.onStreamEnd === 'function') { try { fallback.onStreamEnd(); } catch { /* the caller's problem */ } } }   // the request ended: a ticket still waiting for its id is released
       if (bubbleLive(rec) && !reattaches.has(agent)) setBubbleTime(rec.bubble.el, msgTimeLine(Date.now(), rec.startedAt));
       if (!rec.gotAny && bubbleLive(rec)) rec.bubble.body.innerHTML = '<span style="opacity:.6">[No response]</span>';
       if (current === agent) rereadHistory(agent);   // the finished exchange, as the hub saved it
@@ -16623,7 +16655,7 @@ async function onForeground() {
 // Parses the /api/chat/stream SSE the same way app.js streamResponseSolo does. All paint
 // state lives on the stream record so the bubble can be swapped (chat closed, then reopened)
 // while the stream keeps running; nothing is painted while the chat is not open.
-async function readStream(response, rec) {
+async function readStream(response, rec, onTurnId, onQueued) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -16738,6 +16770,8 @@ async function readStream(response, rec) {
         }
         continue;
       }
+      if (parsed.type === 'turn_id') { if (typeof onTurnId === 'function' && typeof parsed.turnId === 'string' && parsed.turnId) onTurnId(parsed.turnId); continue; }   // the turn id of a released waiting message: told to this request's own caller only
+      if (parsed.type === 'queued') { if (typeof onQueued === 'function') onQueued(); continue; }   // held behind a consultation (its turn_id comes later): told to this request's own caller only, so its ticket stops guessing
       if (parsed.context_size) continue;
       if (parsed.type === 'ask_user_question') { handleGateway(parsed); continue; }
       if (parsed.gateway) { handleGateway(parsed.gateway); continue; }

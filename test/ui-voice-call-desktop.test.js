@@ -47,7 +47,7 @@ test('send path: voice: true only for messages that came from a call', () => {
   // The send keeps its own copy of the flag (a voice send made while a typed message waits for its pictures must not change the typed one).
   assert.match(app, /const voiceSend = retryCount \? !!chat\.voiceSend : !!\(sendOpts && sendOpts\.voice\);\s*if \(!retryCount\) chat\.voiceSend = voiceSend;/);
   assert.match(app, /images: imagesToSend,\s*\.\.\.\(voiceSend \? \{ voice: true \} : \{\}\)/);
-  assert.match(wiring(), /sendSoloMessage\(chatId, 0, \{ voice: true, onSendResult: accepted \}\)/);
+  assert.match(wiring(), /sendSoloMessage\(chatId, 0, \{ voice: true, onSendResult: accepted, onTurnId: /);   // changed: + onTurnId, the turn id a waiting message's stream carries (turn_id event)
 });
 
 test('hub events: the call listens to turn, ask and voice events on the one EventSource', () => {
@@ -152,6 +152,8 @@ function makeEnv(opts = {}) {
     stopAgentTurn: (a) => calls.stops.push(a),
     sendSoloMessage: async (c, n, o) => {
       calls.sent.push({ c, n, o: { voice: o.voice }, text: els['input-c1'].value });
+      calls.onQueued = o.onQueued; calls.onStreamEnd = o.onStreamEnd;
+      calls.onTurnId = o.onTurnId;   // the send's own callback for the turn id its stream carries later (a waiting message)
       if (opts.sendFails) o.onSendResult(new Error('HTTP 500: Internal'));
       else if (opts.sendOk) o.onSendResult(null, opts.sendId ? { turnId: opts.sendId } : undefined);   // the hub's answer names the turn (X-Turn-Id) only with sendId
       else if (opts.sendHold) calls.hold = o.onSendResult;   // the hub has not answered yet: the test answers it
@@ -497,7 +499,7 @@ test('P-i: sendSoloMessage tells a voice caller whether the hub took the message
   const s = app.slice(app.indexOf('async function sendSoloMessage('), app.indexOf('// Group chat - free flowing'));
   assert.match(s, /const notify = \(err, info\) => \{ if \(notified \|\| !sendOpts \|\| !sendOpts\.onSendResult\) return;/);
   // changed (voice hub-turns r3): only the hub's busy refusal (409) carries refused: true; any other non-2xx answer (a proxy's 502/503/504 ...) is an uncertain delivery and carries no flag
-  assert.match(s, /throw new Error\(`HTTP \$\{response\.status\}: \$\{response\.statusText\}`\);[^\n]*\s*\}\s*notify\(null, \{ turnId: answerTurnId\(response\) \}\);/, 'accepted');
+  assert.match(s, /throw new Error\(`HTTP \$\{response\.status\}: \$\{response\.statusText\}`\);[^\n]*\s*\}\s*\{ const tid = answerTurnId\(response\); notify\(null, \{ turnId: tid, noTurn: !tid && answerNoTurn\(response\) \}\); \}/, 'accepted');   // changed: + noTurn (X-Turn-None)
   assert.match(s, /\} catch \(err\) \{\s*notify\(err\);/, 'network error or a non-2xx answer');
   assert.match(s, /notify\(Object\.assign\(new Error\('busy'\), \{ refused: true \}\)\);/, 'refused');
 });
@@ -780,7 +782,7 @@ test('the page reads the turn id from X-Turn-Id (URL-encoded) of the answer and 
   const s = app.slice(app.indexOf('async function sendSoloMessage('), app.indexOf('// Group chat - free flowing'));
   assert.match(s, /r\.headers\.get\('X-Turn-Id'\)/);
   assert.match(s, /decodeURIComponent\(v\)/);
-  assert.match(s, /notify\(null, \{ turnId: answerTurnId\(response\) \}\);/);
+  assert.match(s, /notify\(null, \{ turnId: tid, noTurn: !tid && answerNoTurn\(response\) \}\);/);
   const line = s.split('\n').find(l => l.includes('const answerTurnId = '));
   const f = new Function(line.replace('const answerTurnId = ', 'return ') + ';')();
   const R = (v) => ({ headers: { get: (k) => (k === 'X-Turn-Id' ? v : null) } });
@@ -894,4 +896,154 @@ test('a typed message to another agent while a voice ticket is pending: the voic
   await p;
   e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'V1', origin: { kind: 'user' } });
   assert.deepStrictEqual(e.fakeCall.own, [['V1', 'tk1']]);
+});
+
+// ---- a waiting message gets its id as a turn_id event in its own stream; an answer that starts no turn (X-Turn-None) is never bound ----
+
+test('a queued voice send waiting more than 5 s: no header, the turn_id event in its own stream later binds T1; another device\'s T2 does not', async () => {
+  const e = makeEnv({ sendOk: true });   // the answer comes without X-Turn-Id (the waiting message's headers went out when it began to wait)
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallS.vtok.at -= 6000;   // it waited more than 5 s before it was released
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // another device's turn begins meanwhile
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]], 'T2 is not bound (past the 5 s window)');
+  e.calls.onTurnId('T1');   // the released message's turn_id event, read by ITS stream reader
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined], ['T1', 'tk1']], 'the exact id binds the ticket');
+  e.calls.onTurnId('T3');   // (a second event is ignored: the ticket has its id)
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined], ['T1', 'tk1']], 'T1 is not reported again; nothing else binds');
+});
+
+test('a turn_id event of an older send never binds the call\'s newer ticket; a refused send ignores it', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('one', { token: 'tk1' });
+  const stale = e.calls.onTurnId;
+  e.api.voiceCallS.vtok.at -= 6000;
+  await e.calls.created[0].send('two', { token: 'tk2' });
+  e.api.voiceCallS.vtok.at -= 6000;
+  stale('T1');   // the first send's id comes late: its ticket is no longer the call's
+  assert.deepStrictEqual(e.fakeCall.own, []);
+  e.calls.onTurnId('T2');
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', 'tk2']]);
+});
+
+test('an answer that starts no turn (X-Turn-None): another device\'s turn_start within 5 s is NOT bound; a later id event is ignored', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.hold(null, { turnId: '', noTurn: true });   // an interjection / already_sent / held answer
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // the running turn ended, another device began one within 5 s
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]], 'no token: nothing of this call binds');
+  e.calls.onTurnId('T2');
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]]);
+  assert.strictEqual(e.api.voiceCallS.vtok.noTurn, true);
+  assert.strictEqual(e.api.voiceCallS.vtok.used, false);
+});
+
+test('an answer that starts no turn, with own turns that came before it: replayed without the token', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  e.calls.hold(null, { noTurn: true });
+  await p;
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]]);
+});
+
+test('neither X-Turn-Id nor X-Turn-None (an older hub): the token + 5 s fallback still binds', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.hold(null, { turnId: '', noTurn: false });
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['t1', 'tk1']]);
+});
+
+// The real sendSoloMessage + streamResponseSolo against a fake answer: what each reads from the answer and the stream.
+async function realSend(answer, bodyText, opts = {}) {
+  const a = app.indexOf('async function sendSoloMessage(chatId, retryCount = 0, sendOpts = null) {'), z = app.indexOf('// Group chat - free flowing', a);
+  const chunks = [Buffer.from(bodyText)];
+  const response = { status: 200, ok: true, statusText: 'OK', headers: { get: (k) => (answer && answer[k] != null ? answer[k] : null) }, body: { getReader: () => ({ read: async () => (chunks.length ? { done: false, value: new Uint8Array(chunks.shift()) } : { done: true }), cancel() {} }) } };
+  const chat = { agent: 'alice', status: 'idle', messages: [], pendingImages: [], display: 'Alice' };
+  const body = { chats: { c1: chat }, voiceCallS: { agent: 'alice', vtok: null }, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, sentAt: 0,
+    document: { getElementById: (id) => (id === 'input-c1' ? { value: 'hi', style: {}, placeholder: '' } : null) },
+    fetch: async () => response, TextDecoder, AbortController, Date, setInterval: () => 0, clearInterval() {},
+    setStatus() {}, zoneHeader: () => ({}), appendMessage: () => 'm1', appendMessageWithImages() {}, elapsedLabel: () => '', ...opts };
+  const scope = new Proxy(body, { has: (t, k) => typeof k === 'string' && (k in t || !(k in globalThis)), get: (t, k) => (k in t ? t[k] : (typeof k === 'string' ? () => undefined : undefined)), set: (t, k, v) => { t[k] = v; return true; } });
+  const s0 = app.indexOf('async function streamResponseSolo(', z), s1 = app.indexOf('async function streamResponseGroup(', s0);
+  assert.ok(a > 0 && z > a && s0 > z && s1 > s0);
+  return new Function('scope', 'with (scope) { ' + app.slice(a, z) + '\n' + app.slice(s0, s1) + '\nreturn { sendSoloMessage }; }')(scope).sendSoloMessage;
+}
+
+test('the real sendSoloMessage: X-Turn-None in the answer reaches the ticket as noTurn (never an id); an id header as turnId; neither as plain', async () => {
+  for (const [hdrs, want] of [[{ 'X-Turn-None': '1' }, { turnId: '', noTurn: true }], [{ 'X-Turn-Id': 'T7' }, { turnId: 'T7', noTurn: false }], [{}, { turnId: '', noTurn: false }]]) {
+    const got = [];
+    const send = await realSend(hdrs, 'data: [DONE]\n\n');
+    await send('c1', 0, { voice: true, onSendResult: (err, info) => got.push([err, info]) }).catch(() => {});
+    assert.deepStrictEqual(got[0], [null, want], JSON.stringify(hdrs));
+  }
+});
+
+test('the real streamResponseSolo: a turn_id event in the stream goes to THIS send\'s onTurnId only, and no event is no call', async () => {
+  const ids = [], other = [];
+  const send = await realSend({}, `data: ${JSON.stringify({ type: 'turn_id', turnId: 'T1' })}\n\ndata: [DONE]\n\n`);
+  await send('c1', 0, { voice: true, onSendResult() {}, onTurnId: (id) => ids.push(id) }).catch(() => {});
+  assert.deepStrictEqual(ids, ['T1']);
+  const send2 = await realSend({}, 'data: [DONE]\n\n');
+  await send2('c1', 0, { voice: true, onSendResult() {}, onTurnId: (id) => other.push(id) }).catch(() => {});
+  assert.deepStrictEqual(other, []);
+});
+
+// ---- a server-side WAITING request: a 'queued' event first, its id later (turn_id); the 5 s heuristic is off for it ----
+
+test('queued, then another device\'s T2 within 5 s, then turn_id T1: T1 binds with the token, T2 is reported without it (never bound)', async () => {
+  const e = makeEnv({ sendOk: true });   // the answer has neither X-Turn-Id nor X-Turn-None
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();   // the 'queued' event of this request's own stream
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // within 5 s
+  assert.deepStrictEqual(e.fakeCall.own, [], 'T2 is held, not bound with the token and not reported yet');
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1'], ['T2', undefined]], 'T1 binds with the token, T2 follows without');
+});
+
+test('queued, the released message\'s own turn_start T1 BEFORE its turn_id T1: binds T1 with the token, is not superseded', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [], 'held');
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']]);
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T3', origin: { kind: 'user' } });   // a later one is a newer turn
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1'], ['T3', undefined]]);
+});
+
+test('queued, then the stream ends without a turn_id: nothing is bound, the held turns are released without the token', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  e.calls.onStreamEnd();
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]]);
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T4', origin: { kind: 'user' } });   // the 5 s fallback stays off
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined], ['T4', undefined]], 'unbound');
+});
+
+test('the real sendSoloMessage/streamResponseSolo: a queued event calls THIS send\'s onQueued, the end of the request calls onStreamEnd (also on an error)', async () => {
+  const seen = [];
+  const mk = (o) => ({ voice: true, onSendResult() {}, onQueued: () => seen.push('q'), onStreamEnd: () => seen.push('end'), ...o });
+  const send = await realSend({}, `data: ${JSON.stringify({ type: 'queued', position: 1 })}\n\ndata: ${JSON.stringify({ type: 'turn_id', turnId: 'T1' })}\n\ndata: [DONE]\n\n`);
+  await send('c1', 0, mk({ onTurnId: (id) => seen.push(id) })).catch(() => {});
+  assert.deepStrictEqual(seen, ['q', 'T1', 'end']);
+  seen.length = 0;
+  const send2 = await realSend({}, 'data: [DONE]\n\n');
+  await send2('c1', 0, mk({})).catch(() => {});
+  assert.deepStrictEqual(seen, ['end'], 'no queued event, no onQueued');
 });

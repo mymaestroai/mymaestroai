@@ -71,7 +71,7 @@ test('app.js: hook points are in place', () => {
   assert.match(app, /if \(delta\) \{\n\s+if \(typeof simpleOn === 'function' && simpleOn\(\)\) simpleFirstReply\(chatId, msgId\);/);   // first reply text
   assert.match(app, /simpleThinkPaint\(msgId, st\);/);   // paintReasoning
   assert.match(app, /function handleWorkerEvent\(chatId, oc\) \{\n\s+if \(typeof simpleConsultNote === 'function'\) simpleConsultNote\(chatId, oc\);/);   // consult line
-  assert.match(app, /await streamResponseSolo\(response, msgId, chatId, chat\.agent\);\n\s+if \(typeof simpleThinkClear === 'function'\) simpleThinkClear\(chatId\);/);   // turn end
+  assert.match(app, /await streamResponseSolo\(response, msgId, chatId, chat\.agent(?:, [^\n]*)?\);\n\s+if \(typeof simpleThinkClear === 'function'\) simpleThinkClear\(chatId\);/);   // turn end
   assert.match(app, /notify\(err\);[^\n]*\n\s+if \(typeof simpleThinkClear === 'function'\) simpleThinkClear\(chatId\);/);   // error / stop
   assert.match(app, /simpleComposerInit\(chatId\);/);   // composer button
   assert.match(app, /simpleSwitchMode\('simple'\)/);   // Advanced settings: Switch to Simple
