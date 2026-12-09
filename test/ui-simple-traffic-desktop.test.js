@@ -426,7 +426,8 @@ test('live: every bubble the person sends from this page is marked data-own (sen
   assert.ok(app.includes("document.getElementById(appendMessageWithImages(chatId, 'user', content, pendingImages))?.setAttribute('data-own', '1');   // the person's own line: Simple's prefix matching never hides it"), 'sendSoloMessage');
   assert.ok(app.includes("document.getElementById(appendMessageWithImages(chatId, 'user', content, images))?.setAttribute('data-own', '1');"), 'qomQueueMessage');
   assert.match(extract('sendInterjection'), /document\.getElementById\(ijBubbleId\)\?\.setAttribute\('data-own', '1'\)/);
-  assert.match(extract('voiceCallInterject'), /document\.getElementById\(appendMessage\(chatId, 'user', [^\n]*\)\)\?\.setAttribute\('data-own', '1'\)/);
+  // The bubble's id is kept (ijId) so a refused interjection's bubble can be removed when the words go out joined to an unfinished fragment instead.
+  assert.match(extract('voiceCallInterject'), /const ijId = appendMessage\(chatId, 'user', [^\n]*\);\n\s*document\.getElementById\(ijId\)\?\.setAttribute\('data-own', '1'\)/);
   assert.match(extract('onHubTurnStart'), /if \(umId && ev\.origin && ev\.origin\.kind && !chatViewIsHubOrigin\(ev\.origin\)\) document\.getElementById\(umId\)\?\.setAttribute\('data-own', '1'\)/);
   for (const name of ['appendMessageWithImages']) assert.ok(!/data-own/.test(extract(name)), 'not in the shared helper: hub lines go through it too');
   // the live outgoing bubble (as stamped) with that text: shown

@@ -261,13 +261,12 @@ test('deps: send posts with voice: true and keeps the half typed text; interject
   assert.deepStrictEqual(calls.stops, ['alice']);
 });
 
-test('deps: interject finding the turn over is sent as a normal voice message', async () => {
+test('deps: interject finding the turn over is handed back to the controller (nothing sent here: it sends, joined to an unfinished fragment)', async () => {
   const { api, calls } = makeEnv({ fetch: (url) => (url === '/api/chat/interject' ? { ok: false, status: 400, json: async () => ({ error: 'Agent is not currently processing' }) } : null) });
   await api.voiceCallStart('c1');
-  await calls.created[0].interject('late words');
-  assert.strictEqual(calls.sent.length, 1);
-  assert.strictEqual(calls.sent[0].text, 'late words');
-  assert.deepStrictEqual(calls.sent[0].o, { voice: true });
+  const res = await calls.created[0].interject('late words');
+  assert.deepStrictEqual(res, { notRunning: true });
+  assert.strictEqual(calls.sent.length, 0);
 });
 
 test('deps: isTurnRunning follows chat.status and the hub busy flag; stt posts the wav with the agent', async () => {

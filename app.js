@@ -20235,6 +20235,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const VOICE_PRIME_MAX_MS = 1000, VOICE_PRIME_IDLE_MS = 20000;
     const VOICE_CALL_HEARTBEAT_MS = 15000, VOICE_CALL_STATUS_GAP_MS = 10000, VOICE_CALL_PAUSE_MS = 1500, VOICE_CALL_ANSWER_MS = 20000;
     const VOICE_CALL_JOIN_MS = 2000, VOICE_CALL_STILL_MS = 20000, VOICE_CALL_THINK_MS = 1000, VOICE_CALL_CONTINUE_MS = 3000, VOICE_CALL_HOLD_MS = 5000, VOICE_CALL_WAIT_HOLD_MS = 20000;
+    // A piece that sounds unfinished waits twice the 'Wait for me to go on' time (a pause to think), at most VOICE_CALL_UNFINISHED_MAX_MS. The last text sent as a new turn
+    // is remembered for VOICE_CALL_FRAGMENT_MS: a next piece that completes it (while no reply was spoken for it) is sent with it as ONE message (route).
+    const VOICE_CALL_UNFINISHED_MAX_MS = 16000, VOICE_CALL_FRAGMENT_MS = 60000;
     // After 20 s with no reply speech, ONE of these is spoken (never the same one twice in a wait).
     const VOICE_THINKING_LINES = ['I\'m considering what you just said.', 'Still thinking about that.', 'Give me a moment, I\'m working through it.'];
     // A turn the hub started (a scheduled task, a consultation, a job report) is never read aloud on a call. When one needs the person (the page tells the
@@ -20632,6 +20635,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // said since, which lines this wait has used. The thinking sound: its 1 s timer and whether it is playing.
       let lastSpokenAt = null, turnAt = null, stillSaid = false, stillTimer = null, stillUsed = [];
       let thinkTimer = null, thinkingOn = false, thinkStep = 0, thinkT0 = 0, thinkDueAt = 0, thinkSeed = 0;
+      // The last text sent as a NEW turn { text, at, unfinished } until a reply text of it comes (or 60 s): a next piece may complete it (route). merging: that turn is being stopped
+      // to be sent again with the next piece: reply text that still comes in meanwhile belongs to the dropped turn and is ignored.
+      let lastFragment = null, merging = false;
       let replyEnded = false;   // the whole reply of this turn was reported once (ui.reply('end'))
       // Hub-started turns (see VOICE_BACKGROUND_LINE): bgWords = what the person said while one runs (kept in order, sent as one message when it is over; d.backgroundBusy()
       // says whether a hub-started turn runs and none of his own), bgTimer = the repeat of the spoken line; cuePending = the cue that waits for the speaking to be over.
@@ -20679,6 +20685,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const prefs = () => { const p = quiet(() => d.prefs && d.prefs()); return p && typeof p === 'object' ? p : {}; };
       // 'Wait for me to go on': how long a sentence that sounds unfinished waits for the next piece.
       const continueWait = () => { const n = Number(prefs().continueWait); return Number.isFinite(n) && n >= 0 ? n : VOICE_CALL_CONTINUE_MS; };
+      // A piece that sounds unfinished waits twice as long (the person stopped to think), at most 16 s, never less than the setting itself; 0 stays 0.
+      const unfinishedWait = (base) => base > 0 ? Math.max(base, Math.min(base * 2, VOICE_CALL_UNFINISHED_MAX_MS)) : 0;
+      // Two pieces of one message: the earlier one's trailing '...' (what the recognizer writes for a pause) is dropped, one space between.
+      const joinPieces = (a, b) => String(a || '').replace(/\s*(?:\.{3}|…)\s*$/, '').trimEnd() + ' ' + b;
 
       // The thinking clock: ONE scheduler for what is heard and what is shown. When the person's turn was sent (and nothing is being
       // transcribed or asked) it starts: a small silent pulse at once (strength 0.35, visual only), the first full pulse VOICE_CALL_THINK_MS
@@ -21037,7 +21047,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       // Reply text so far (markdown) and whether the turn is over: speaks the complete sentences that are new.
       function onReplyText(full, done) {
-        if (ended) return;
+        if (ended || merging) return;   // merging: the turn being replaced by a merged message: its late text is never spoken
+        if (lastFragment && (done || String(full == null ? '' : full).trim())) lastFragment = null;   // the agent began to answer it (or its turn is over): it is no fragment to complete any more
         lastText = String(full == null ? '' : full); lastDone = !!done;
         if (!done) replyRecorded = false;   // a reply is being written: its text is saved once, when complete
         if (!done && !awaitingReply && !cutSkip) { awaitingReply = true; replyEnded = false; }
@@ -21391,7 +21402,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             const own = nonSpeech || echoed ? '' : raw, n = voiceCallNorm(own);
             const ownOk = !failed && !(n.length < 2 || n.split(' ').every(w => VOICE_CALL_FILLERS.has(w)));
             let t = ownOk ? own : '';
-            if (mine.carry) t = ownOk ? (voiceIsStopCommand(own) || (wakeMode && voiceIsSleepCommand(own)) ? own : mine.carry + ' ' + own) : mine.carry;   // a stop or sleep command in this piece wins over the earlier one
+            if (mine.carry) t = ownOk ? (voiceIsStopCommand(own) || (wakeMode && voiceIsSleepCommand(own)) ? own : joinPieces(mine.carry, own)) : mine.carry;   // a stop or sleep command in this piece wins over the earlier one
             // A real stretch of sound (1 s or more) that the recognizer answered with no words at all: say so, nothing is spoken. A filler ('um'), a failed
             // recognizer (it has its own line), standby, and text carried from an earlier piece stay as they were.
             if (!t && !failed && !dropLong && !echoed && !emptyOver && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
@@ -21425,6 +21436,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             if (!mine.hold && !ended && !atMute && !mutedSince() && !voiceIsStopCommand(t) && !sleepy && !pendingAsk && mine.ann == null && !pendingAnnounce) {
               ms = continueWait();
               if (ms > 0 && await soundsUnfinished(t, audio) && !mutedSince()) {
+                if (voiceSoundsUnfinished(t)) ms = unfinishedWait(ms);   // the words themselves are cut off: a pause to think is longer than a breath (only the end-of-turn model in doubt: the setting)
                 waited = true; waitStart = now();
                 await waitMore(ms);
                 if (ended) return;
@@ -21435,7 +21447,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               // At most 5 s (20 s after a wait for more, which a long next piece may need): a later piece whose end never comes
               // (audio interrupted) must not block this text and every one after it.
               let holdTimer = null, timedOut = false;
-              const next = await Promise.race([mine.hold.promise, new Promise((r) => { holdTimer = d.setTimer(() => { timedOut = true; r(null); }, waited ? VOICE_CALL_WAIT_HOLD_MS : VOICE_CALL_HOLD_MS); })]);
+              const next = await Promise.race([mine.hold.promise, new Promise((r) => { holdTimer = d.setTimer(() => { timedOut = true; r(null); }, Math.max(waited ? VOICE_CALL_WAIT_HOLD_MS : VOICE_CALL_HOLD_MS, ms)); })]);   // never shorter than the wait itself
               if (holdTimer !== null) quiet(() => d.clearTimer(holdTimer));
               if (ended) return;
               if (next) { next.carry = t; if (next.ann == null) next.ann = mine.ann; return; }
@@ -21484,24 +21496,46 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         // A turn the hub started runs and none of his own: his words are kept and sent as his own message when it is over (not interjected into it).
         if (bgWords.length || (!awaitingReply && bgBusy())) { bgKeep(t); return; }
+        // The last text sent as a new turn sounded unfinished (a pause to think) and the agent has not begun to answer it: this piece completes it. While that turn
+        // still runs it is stopped (d.stopTurn, the page's Stop) and ONE message, the fragment and this piece, is sent instead; the fragment gets no reply of its own.
+        // Without a d.stopTurn, or when the stop fails, nothing changes: the piece is interjected as before (and when that finds the turn over, it is merged too).
+        const fragment = () => lastFragment && lastFragment.unfinished && now() - lastFragment.at <= VOICE_CALL_FRAGMENT_MS ? lastFragment : null;
         try {
+          const frag = fragment();
+          if (frag && typeof d.stopTurn === 'function' && quiet(() => d.isTurnRunning())) {
+            merging = true;
+            let stopped = false;
+            try { const r = await d.stopTurn(); stopped = r === true || !!(r && r.stopped === true); } catch { stopped = false; }
+            if (ended) { merging = false; quiet(() => d.keepWords && d.keepWords(joinPieces(frag.text, t))); return; }
+            if (stopped) {
+              cancelSpeaking();   // whatever of the dropped turn was queued (a status line) is not said
+              await sendOwn(joinPieces(frag.text, t));
+              return;
+            }
+            merging = false;
+          }
           if (quiet(() => d.isTurnRunning())) {
             if (cutSkip) { cutSkip = false; spokenCount = completeCount(); }
             doneSeen = false; noteSpoken = false; readFull = false;   // what follows an interjection is a new reply: its done is processed afresh and it says its own note once
             awaitingReply = true; replyEnded = false; replyRecorded = false; turnAt = now(); stillSaid = false; quiet(() => ui.reply('start')); setState('thinking'); armStill(); armThinking();
-            await d.interject(t);
-          } else {
-            beginOwnTurn();
-            try { await d.send(t); }
-            catch (e) {
-              // The hub refused it as busy (a turn it started had just begun and the page had not seen it yet): his words are kept and sent
-              // when that work is over, as if he had spoken during it; never dropped.
-              if (ended) { quiet(() => d.keepWords && d.keepWords(t)); return; }   // hung up while it was being sent: never dropped, never resent; the message box keeps them
-              if (e && e.refused === true) { awaitingReply = false; clearStill(); stopThinking(); quiet(() => ui.activity('')); quiet(() => ui.reply('drop')); bgKeepRefused(t); return; }
-              throw e;
-            }
-          }
-        } catch { sendFailed(); }
+            const res = await d.interject(t);
+            // The turn had just ended ({ notRunning: true }: the page left the words unsent): they go as a new message, joined to an unfinished fragment that got no answer.
+            if (res && res.notRunning === true) { const f2 = fragment(); await sendOwn(f2 ? joinPieces(f2.text, t) : t); }
+          } else await sendOwn(t);
+        } catch { merging = false; sendFailed(); }
+      }
+      // Sends text as a new turn of the person's own. The text is remembered as the last fragment (route may join the next piece to it).
+      async function sendOwn(text) {
+        beginOwnTurn(); merging = false;
+        try { await d.send(text); }
+        catch (e) {
+          // The hub refused it as busy (a turn it started had just begun and the page had not seen it yet): his words are kept and sent
+          // when that work is over, as if he had spoken during it; never dropped.
+          if (ended) { quiet(() => d.keepWords && d.keepWords(text)); return; }   // hung up while it was being sent: never dropped, never resent; the message box keeps them
+          if (e && e.refused === true) { awaitingReply = false; clearStill(); stopThinking(); quiet(() => ui.activity('')); quiet(() => ui.reply('drop')); bgKeepRefused(text); return; }
+          throw e;
+        }
+        lastFragment = { text, at: now(), unfinished: voiceSoundsUnfinished(text) };
       }
       // Words the hub refused as busy: kept like words spoken during background work (the line, the state, the 30 s check), whatever the page
       // knows about the agent yet; the check or the idle hook sends them.
@@ -24671,12 +24705,31 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     async function voiceCallInterject(chatId, text) {
       const chat = chats[chatId];
       if (!chat) throw new Error('chat closed');
-      document.getElementById(appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`))?.setAttribute('data-own', '1');   // Simple: a plain bubble, just the words (the person's own line)
+      const ijId = appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`);
+      document.getElementById(ijId)?.setAttribute('data-own', '1');   // Simple: a plain bubble, just the words (the person's own line)
       try { await voiceCallApi('/api/chat/interject', { agent: chat.agent, message: text }); }
       catch (e) {
-        if (/not currently processing/i.test(String(e.message))) { voiceCallSend(chatId, text); return; }   // the turn had just ended
+        if (/not currently processing/i.test(String(e.message))) {   // the turn had just ended
+          // The words are not sent here: the controller sends them as a new message (joined to an unfinished fragment nobody answered yet), so this interjection's bubble
+          // goes (the new message draws its own).
+          try { document.getElementById(ijId)?.remove(); } catch { /* the bubble stays */ }
+          return { notRunning: true };
+        }
         throw e;
       }
+    }
+    // The call's turn is stopped like the Stop button does (the hub is told which turn, this page's stream is ended), to be sent again joined to the next piece (the
+    // controller's merge of an unfinished fragment). True only when the hub stopped that very turn; every other answer is false and nothing changes. No toast: the call goes
+    // on with the piece interjected. The stopped turn's id is dropped from the call's own turns, so its late text and end are never spoken.
+    async function voiceCallStopTurn(chatId, agent) {
+      let target = stopTargetFor(agent);
+      let ans = await stopAgentTurn(agent, target);
+      if (ans && ans.needTurn && stopFetched[agent]) { target = stopTargetFor(agent); ans = await stopAgentTurn(agent, target); }   // the first try only learned the turn's id
+      if (!(ans && ans.stopped === true && target.turnId && ans.turnId === target.turnId)) return false;
+      const S = voiceCallS;
+      S.own.clear(); S.expecting = false;
+      cancelLocal(chatId);
+      return true;
     }
     async function voiceCallAnswerAsk(agent, requestId, answer) {
       const q = voiceCallS.asks.get(requestId);
@@ -25055,6 +25108,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         backgroundBusy: () => voiceCallBackgroundBusy(),   // a turn the hub started runs and none of his own: his words wait for his own turn
         interject: (text) => voiceCallInterject(chatId, text),
         stop: () => stopAgentTurn(agent),
+        stopTurn: () => voiceCallStopTurn(chatId, agent),   // an unfinished fragment is stopped and sent again joined to the next piece (the controller's merge)
         speak: (text) => voiceCallSpeak(agent, text),
         prefetch: (text) => voicePrefetch(agent, text),   // the next line's first sentence is fetched while this one plays
         cancelSpeech: () => voiceStopPlayback(),

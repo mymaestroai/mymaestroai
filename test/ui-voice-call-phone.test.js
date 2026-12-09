@@ -305,7 +305,7 @@ test('speak resolves false when cut (the token moves), true when played, falls b
   assert.deepStrictEqual((await run({ on: false, fallback: false })).dev, []);
 });
 
-test('interjection that finds the turn over is sent as a new voice message; other errors toast', async () => {
+test('interjection that finds the turn over is handed back to the controller ({ notRunning: true }, nothing sent here: it sends, joined to an unfinished fragment); other errors toast', async () => {
   const src = sliceBetween('async function voiceCallInterject(', 'async function voiceCallAnswerAsk');
   const run = async (resp) => {
     const sent = [], toasts = [], posts = [];
@@ -313,12 +313,13 @@ test('interjection that finds the turn over is sent as a new voice message; othe
     const f = new Function('addUserBubble', 'setBubbleTime', 'msgTimeLabel', 'scrollChat', 'voiceCallPost', 'streams', 'setLive', 'paintStatus', 'toast', 'voiceCallSend', 'state', 'stick',
       src.replace(/\bvoiceCall\b(?!Post|Send|Interject)/g, 'state.voiceCall') + '\nreturn voiceCallInterject;')(
       () => ({ el: 1 }), () => {}, () => '', () => {}, async (u, b) => { posts.push([u, b]); return { json: async () => resp }; }, new Map(), () => {}, () => {}, (t) => toasts.push(t), (v, t, el) => sent.push([t, !!el]), state, true);
-    await f(vc, 'wait stop');
-    return { sent, toasts, posts };
+    const res = await f(vc, 'wait stop');
+    return { sent, toasts, posts, res };
   };
   assert.deepStrictEqual((await run({ success: true })).sent, []);
   const a = await run({ success: false, error: 'Agent is not currently processing a turn' });
-  assert.deepStrictEqual(a.sent, [['wait stop', true]]);
+  assert.deepStrictEqual(a.sent, [], 'the page does not send: the controller decides (merge or a bare new message)');
+  assert.deepStrictEqual(a.res, { notRunning: true });
   assert.deepStrictEqual(a.posts[0], ['/api/chat/interject', { agent: 'bob', message: 'wait stop' }]);
   const b = await run({ success: false, error: 'boom' });
   assert.deepStrictEqual(b.sent, []);
