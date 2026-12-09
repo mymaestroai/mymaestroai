@@ -6,6 +6,12 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.12.1] - 2026-12-09
+
+A security release. For a Maestro on 5.12.0, this is the only change.
+
+- **Security: Node.js 22.24.0 for new installs, and a warning for older ones.** Node.js issued security fixes on 2026-12-09 (17 issues, the highest rated HIGH), touching HTTP/2, TLS certificate and hostname checks, and reading encrypted key files. New installs now get Node.js 22.24.0 (its checksums taken from nodejs.org's signed list), and the automatic tests run on it. An install made with the one-line installer keeps its own Node.js until the installer runs again: running the same one-line command again updates that install in place to the newest version of its channel, replaces its Node.js and keeps your settings, agents and data (an install that follows experimental adds `bash -s -- --channel experimental`). A Maestro that runs on the computer's own Node.js gets the fix from the system's updates; restart your Maestro afterwards. Once your Maestro has this update, a Node.js older than 22.24.0, 24.24.0 or 26.15.0 turns the security check red, with the exact fix for that install.
+
 ## [5.12.0] - 2026-11-20
 
 What's new since 5.11.0: the Broadsheet House and Quiet Page interface styles on every page and in Simple mode; spend figures that count only what you pay per use; handing long work to another agent while you keep talking, with build partners; a nightly health check of the computer your Maestro runs on and protection for its own program files; Tiger Teams on the phone, with approvals, counted rounds and safer pages; how much of your Claude and ChatGPT plans is used; suggestions of newer models; and agents that say what they are doing right now.
@@ -1420,7 +1426,8 @@ memory pool, max-length continuations, context footer with category breakdown,
 dream system, Tiger Team enhancements, oMLX provider support, image
 passthrough to local models, and git-sync "Discard Changes & Update".
 
-[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.12.0...dev
+[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.12.1...dev
+[5.12.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.1
 [5.12.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.0
 [5.11.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.11.0
 [5.10.3]: https://github.com/mymaestroai/mymaestroai/tree/v5.10.3
