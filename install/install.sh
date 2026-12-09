@@ -21,13 +21,13 @@ umask 077
 export LC_ALL=C
 
 PRODUCT="My Maestro AI"
-NODE_VERSION="22.23.5"
-# SHA-256 of the official node-v22.23.5 archives (nodejs.org SHASUMS256.txt, release-key signature checked when this
+NODE_VERSION="22.24.0"
+# SHA-256 of the official node-v22.24.0 archives (nodejs.org SHASUMS256.txt, release-key signature checked when this
 # installer was published).
-NODE_SHA_darwin_arm64="e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d"
-NODE_SHA_darwin_x64="c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422"
-NODE_SHA_linux_arm64="8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3"
-NODE_SHA_linux_x64="c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1"
+NODE_SHA_darwin_arm64="3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b"
+NODE_SHA_darwin_x64="c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741"
+NODE_SHA_linux_arm64="c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85"
+NODE_SHA_linux_x64="041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463"
 # The one place the code's GitHub location is set (owner/name). MM_REPO_SLUG overrides it; --repo takes any git URL.
 REPO_SLUG="${MM_REPO_SLUG:-mymaestroai/mymaestroai}"
 REPO_HTTPS="https://github.com/$REPO_SLUG.git"
