@@ -24,7 +24,6 @@ if (process.env.LM_SRC_FILE) fs.copyFileSync(process.env.LM_SRC_FILE, path.join(
 const BUDGET_400 = { status: 400, body: { error: { code: 'media_budget_exceeded', message: 'vision raw patches exceed processor budget' } } };
 const PIC = (n) => ({ type: 'image_url', image_url: { url: `data:image/png;base64,AAAA${n}` } });
 const DROPPED = "[earlier picture not re-sent: the local model's picture limit]";
-const PLACEHOLDER = 'no description available; open the file again to look';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // A stand-in OpenAI-compatible server; reply(body, n) -> undefined (answer) | { status, body }.
@@ -182,7 +181,7 @@ test('the note cache keeps at most 500 entries (least recently used out)', () =>
   assert.strictEqual(gw.imageNoteCache.get('h500'), 'n500');
 });
 
-test('a failing note call: the main request is still sent, the older picture is the placeholder, nothing is cached', async () => {
+test('a failing note call: the main request is still sent, the older picture stays in full, nothing is cached', async () => {
   gw.noteConfig.describe = async (part) => { describeCalls.push(tag(part)); throw new Error('engine busy'); };
   const s = await standIn();
   process.env.LM_STUDIO_URL = s.url;
@@ -194,14 +193,15 @@ test('a failing note call: the main request is still sent, the older picture is 
     assert.strictEqual(gw.imageNoteCache.map.size, 0, 'a failure caches nothing');
     await ask('lmstudio/vision', loopHistory(2));
     await idle();
-    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['1']);
-    assert.deepStrictEqual(seen(s.bodies[1]), [`[picture seen earlier, file /tmp/shots/cam_0.jpg: ${PLACEHOLDER}]`]);
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['0', '1']);
+    assert.deepStrictEqual(seen(s.bodies[1]), []);
     assert.deepStrictEqual(describeCalls, ['0', '1', '0'], 'the failed picture is tried once more later');
   } finally { s.server.close(); }
 });
 
-test('a note call that never answers is abandoned at its timeout; the conversation never waits for it and gets the placeholder meanwhile', async () => {
-  // changed on purpose: the later request no longer waits (up to the timeout) for the pending note; it uses the placeholder at once
+test('a note call that never answers is abandoned at its timeout; the conversation never waits for it and gets the picture in full meanwhile', async () => {
+  // changed on purpose: the later request no longer waits (up to the timeout) for the pending note; it sends the picture in full at once
   let aborted = false;
   gw.noteConfig.timeoutMs = 60;
   gw.noteConfig.describe = (part, ctx, signal) => { describeCalls.push(tag(part)); signal.addEventListener('abort', () => { aborted = true; }); return new Promise(() => {}); };
@@ -211,33 +211,34 @@ test('a note call that never answers is abandoned at its timeout; the conversati
     await ask('lmstudio/vision', loopHistory(1));   // main request is not held up by the note
     assert.strictEqual(s.bodies.length, 1);
     await ask('lmstudio/vision', loopHistory(2));
-    assert.deepStrictEqual(seen(s.bodies[1]), [`[picture seen earlier, file /tmp/shots/cam_0.jpg: ${PLACEHOLDER}]`]);
-    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['1']);
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(seen(s.bodies[1]), []);
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['0', '1']);
     await idle();
     assert.ok(aborted, 'the call was aborted at its timeout');
     assert.strictEqual(gw.imageNoteCache.map.size, 0);
   } finally { s.server.close(); }
 });
 
-test('a cache miss starts note calls for at most 3 older pictures per request, newest first; the rest get the placeholder', async () => {
+test('a cache miss starts note calls for at most 3 older pictures per request, newest first; pictures without a ready note stay in full', async () => {
   const s = await standIn();
   process.env.LM_STUDIO_URL = s.url;
   try {
     const msgs = loopHistory(8);   // 7 older pictures never seen (e.g. history from before a restart), 1 new
     await ask('lmstudio/vision', msgs);
     const body = s.bodies[0];
-    assert.deepStrictEqual(imgs(body).map(tag), ['7']);
+    // pending note: picture kept in full (ho-1813baa1): the cache misses are noted AFTER the request, so this request carried all 8 pictures in full (8 fit the budget)
+    assert.deepStrictEqual(imgs(body).map(tag), ['0', '1', '2', '3', '4', '5', '6', '7']);
+    assert.strictEqual(seen(body).length, 0);
     await idle();
     assert.deepStrictEqual(describeCalls, ['7', '6', '5', '4'], 'the new one, then 3 older (newest first), one after the other');
-    // changed on purpose: the cache misses are noted AFTER the request, so this request carried the placeholder for all 7 older pictures
-    const sn = seen(body);
-    assert.strictEqual(sn.length, 7);
-    assert.strictEqual(sn.filter(t => t.endsWith(PLACEHOLDER + ']')).length, 7);
-    // the next step finds the notes that were written
+    // the next step finds the notes that were written; the pictures without a note stay in full
     await ask('lmstudio/vision', loopHistory(9));
     const sn2 = seen(s.bodies[1]);
     assert.ok(sn2.includes('[picture seen earlier, file /tmp/shots/cam_6.jpg: note 6]'));
-    assert.ok(sn2.includes(`[picture seen earlier, file /tmp/shots/cam_0.jpg: ${PLACEHOLDER}]`));
+    assert.strictEqual(sn2.length, 4, 'notes for 4..7 only');
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['0', '1', '2', '3', '8']);
   } finally { s.server.close(); }
 });
 
@@ -252,14 +253,16 @@ test('the pictures of the newest user message are sent in full even when an assi
     // an older user message's pictures are old; the newest user message's are new
     const mix = [{ role: 'user', content: [PIC(5)] }, { role: 'assistant', content: 'a' }, { role: 'user', content: [PIC(6)] }, { role: 'assistant', content: 'b' }];
     await ask('lmstudio/vision', mix);
-    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['6']);
-    assert.strictEqual(seen(s.bodies[1]).length, 1);
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['5', '6']);
+    assert.strictEqual(seen(s.bodies[1]).length, 0);
     // many: all kept, beyond the budget of 8
     const many = [{ role: 'user', content: 'x' }, { role: 'assistant', content: [PIC(1)] }, { role: 'user', content: Array.from({ length: 11 }, (_, k) => PIC(200 + k)) }];
     await ask('lmstudio/vision', many);
     const sent = imgs(s.bodies[2]);
     assert.strictEqual(sent.length, 11);
     assert.ok(sent.every(p => Number(tag(p)) >= 200));
+    // PIC(1) was a new picture in the first request, so its note is ready by now: still a note (unchanged expectation)
     assert.strictEqual(seen(s.bodies[2]).length, 1, 'the one older picture is a note');
   } finally { s.server.close(); }
 });
@@ -303,7 +306,7 @@ test('note calls are not turns: no telemetry record, no spend gate call, no imag
 
 // ── the safety net after the note step (newest-N cut, 400 retry) ────────
 
-test('older pictures of a 40-picture history are notes, only the new one goes in full', async () => {
+test('older pictures of a 40-picture history without ready notes: the newest 8 in full, the rest the dropped placeholder', async () => {
   const s = await standIn();
   process.env.LM_STUDIO_URL = s.url;
   try {
@@ -311,9 +314,10 @@ test('older pictures of a 40-picture history are notes, only the new one goes in
     const before = JSON.stringify(msgs);
     await ask('lmstudio/vision', msgs);
     assert.strictEqual(s.bodies.length, 1);
-    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['100']);
-    assert.strictEqual(seen(s.bodies[0]).length, 40);
-    assert.strictEqual(texts(s.bodies[0]).length, 0, 'nothing needed the budget cut');
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['33', '34', '35', '36', '37', '38', '39', '100']);
+    assert.strictEqual(seen(s.bodies[0]).length, 0);
+    assert.strictEqual(texts(s.bodies[0]).length, 33, 'the budget cut dropped the oldest 33');
     assert.strictEqual(JSON.stringify(msgs), before, "the caller's messages are not changed");
   } finally { s.server.close(); }
 });
@@ -335,8 +339,9 @@ test('the streaming path notes and limits pictures the same way (ollama)', async
     // the stand-in answers JSON; the request body is all that is looked at
     try { await gw.chatCompletionStream(history(1), { model: 'ollama/vision', noRetries: true }); } catch { /* the reply is not a stream */ }
     assert.strictEqual(s.bodies.length, 1);
-    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['100']);
-    assert.strictEqual(seen(s.bodies[0]).length, 40);
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['33', '34', '35', '36', '37', '38', '39', '100']);
+    assert.strictEqual(seen(s.bodies[0]).length, 0);
     // many NEW pictures pass the budget cut
     try { await gw.chatCompletionStream(fresh(10), { model: 'ollama/vision', noRetries: true }); } catch { /* not a stream */ }
     assert.strictEqual(imgs(s.bodies[1]).length, 8);
@@ -363,9 +368,15 @@ test('input_image parts are limited as well', async () => {
   assert.strictEqual(out.filter(m => m.content[0] && m.content[0].type === 'input_image').length, 8);
   assert.strictEqual(out.filter(m => m.content[0] && m.content[0].text === DROPPED).length, 4);
   assert.strictEqual(msgs[0].content[0].type, 'input_image', 'the input is not changed');
-  // and noteImages handles them: older ones become text, no mutation
-  const noted = await gw.noteImages(msgs, { model: 'lmstudio/x' });
-  assert.strictEqual(noted.filter(m => Array.isArray(m.content) && m.content[0].type === 'text').length, 12);
+  // and planNotes handles them: no ready note -> same array (pending note: picture kept in full (ho-1813baa1))
+  const ctx = { model: 'lmstudio/x', url: 'http://x' };
+  const plan = gw.planNotes(msgs, ctx);
+  assert.strictEqual(plan.messages, msgs, 'nothing replaced: the same array');
+  assert.strictEqual(plan.jobs.length, 3, 'note jobs are still made for the 3 newest older pictures');
+  // once the notes are ready, those older ones become text, no mutation
+  for (const j of plan.jobs) gw.imageNoteCache.set(j.key, 'a note');
+  const noted = gw.noteImages(msgs, ctx);
+  assert.strictEqual(noted.filter(m => Array.isArray(m.content) && m.content[0].type === 'text').length, 3);
   assert.strictEqual(msgs[0].content[0].type, 'input_image');
 });
 
@@ -540,7 +551,7 @@ test('the same data: picture on two routes (two servers) is two notes', async ()
 });
 
 // A remote picture's bytes are unknown, so its note could never be reused: no note call is made for it at all.
-test('an http(s) picture URL (a camera /latest.jpg) is never reused: no note calls, and later steps carry the placeholder', async () => {
+test('an http(s) picture URL (a camera /latest.jpg) is never reused: no note calls, and later steps carry the picture in full', async () => {
   const calls = recordingDescriber();
   const s = await standIn();
   process.env.LM_STUDIO_URL = s.url;
@@ -554,7 +565,9 @@ test('an http(s) picture URL (a camera /latest.jpg) is never reused: no note cal
     assert.strictEqual(gw.imageNoteCache.map.size, 0, 'nothing cached for a picture whose bytes the hub does not have');
     assert.strictEqual(gw.imageNoteCache.pending.size, 0);
     await ask('lmstudio/vision', nextStep(URLPIC(URL1)));
-    assert.deepStrictEqual(seen(s.bodies[s.bodies.length - 1]), [`[picture seen earlier: ${PLACEHOLDER}]`]);
+    // pending note: picture kept in full (ho-1813baa1): no key, so never a note; the picture stays (within the budget)
+    assert.deepStrictEqual(seen(s.bodies[s.bodies.length - 1]), []);
+    assert.strictEqual(imgs(s.bodies[s.bodies.length - 1]).length, 1);
     await idle();
     assert.strictEqual(calls.length, 0);
   } finally { s.server.close(); }
@@ -604,7 +617,7 @@ test('note calls never overlap on one engine, even across concurrent conversatio
   } finally { s.server.close(); }
 });
 
-test('a pending note at the next step is the placeholder at once: the conversation is not delayed (a describer that never answers)', async () => {
+test('a pending note at the next step: the picture is sent in full at once, the conversation is not delayed (a describer that never answers)', async () => {
   const releases = [];
   gw.noteConfig.timeoutMs = 600;
   gw.noteConfig.describe = (part) => { describeCalls.push(tag(part)); return new Promise(r => releases.push(() => r('late'))); };
@@ -615,7 +628,9 @@ test('a pending note at the next step is the placeholder at once: the conversati
     const t0 = Date.now();
     await ask('lmstudio/vision', loopHistory(2));
     assert.ok(Date.now() - t0 < 250, `the foreground did not wait for the note (${Date.now() - t0} ms)`);
-    assert.deepStrictEqual(seen(s.bodies[1]), [`[picture seen earlier, file /tmp/shots/cam_0.jpg: ${PLACEHOLDER}]`]);
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(seen(s.bodies[1]), []);
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['0', '1']);
     releases.forEach(f => f());
     await idle();
   } finally { s.server.close(); }
@@ -630,8 +645,9 @@ test('older cache misses never hold the conversation up either (describer that n
     const t0 = Date.now();
     await ask('lmstudio/vision', loopHistory(6));
     assert.ok(Date.now() - t0 < 250, `no wait (${Date.now() - t0} ms)`);
-    assert.strictEqual(seen(s.bodies[0]).length, 5);
-    assert.ok(seen(s.bodies[0]).every(t => t.endsWith(PLACEHOLDER + ']')));
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.strictEqual(seen(s.bodies[0]).length, 0);
+    assert.strictEqual(imgs(s.bodies[0]).length, 6);
     await idle();
   } finally { s.server.close(); }
 });
@@ -683,4 +699,43 @@ test('streaming: the note calls start only after the stream has ended', async ()
     assert.ok(firstNote > events.lastIndexOf('chunk'), 'every note call after the last chunk');
     assert.strictEqual(events.filter(e => e === 'note').length, 2);
   } finally { server.close(); }
+});
+
+// ── an older picture without a ready note is sent in full (ho-1813baa1) ─
+
+test('3-step tool loop: picture 1 (note still pending) is sent in full at step 3, not as a placeholder', async () => {
+  const releases = [];
+  gw.noteConfig.timeoutMs = 5000;
+  gw.noteConfig.describe = (part) => { describeCalls.push(tag(part)); return new Promise(r => releases.push(() => r('late ' + tag(part)))); };   // never answers during the loop
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    for (let k = 1; k <= 3; k++) await ask('lmstudio/vision', loopHistory(k));
+    const step3 = s.bodies[2];
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(imgs(step3).map(tag), ['0', '1', '2'], 'all three pictures are image parts at step 3');
+    assert.strictEqual(seen(step3).length, 0, 'no placeholder text');
+    assert.strictEqual(texts(step3).length, 0);
+  } finally { releases.forEach(f => f()); await idle(); s.server.close(); }
+});
+
+test('10 older pictures without notes, budget 8: the 8 newest in full, the 2 oldest the dropped placeholder', async () => {
+  gw.noteConfig.timeoutMs = 600;
+  gw.noteConfig.describe = () => new Promise(() => {});   // never answers
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    // 10 older pictures (tags 0..9), then a text-only newest user message
+    const msgs = [{ role: 'user', content: 'start' }];
+    for (let k = 0; k < 10; k++) msgs.push({ role: k % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: `step ${k}` }, PIC(k)] });
+    msgs.push({ role: 'assistant', content: 'seen' }, { role: 'user', content: 'and?' });
+    await ask('lmstudio/vision', msgs);
+    const body = s.bodies[0];
+    // pending note: picture kept in full (ho-1813baa1)
+    assert.deepStrictEqual(imgs(body).map(tag), ['2', '3', '4', '5', '6', '7', '8', '9'], 'the 8 newest in full');
+    assert.strictEqual(seen(body).length, 0);
+    const dropped = parts(body).filter(p => p.type === 'text' && p.text === gw.DROPPED_IMAGE_TEXT);
+    assert.strictEqual(dropped.length, 2, 'the 2 oldest are the dropped placeholder');
+    assert.strictEqual(body.messages[1].content.find(p => p.type === 'text' && p.text === gw.DROPPED_IMAGE_TEXT).text, DROPPED);
+  } finally { await idle(); s.server.close(); }
 });
