@@ -1,0 +1,414 @@
+'use strict';
+// Pictures to a LOCAL vision engine: look once, note, carry the note.
+//  - A picture is sent in full only on the step it arrives (messages after the last assistant message, and everything in the
+//    newest user message). A short background call to the same model describes it; the note is cached by a hash of the picture.
+//  - Every older picture is replaced by a text part carrying that note (or a placeholder when there is none).
+//  - The newest-N cut (limitImages) and the media_budget_exceeded retry stay as the safety net AFTER that step.
+// Cloud providers always get every picture and no note calls.
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('node:path');
+const fs = require('node:fs');
+const http = require('node:http');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('gateway-local-image-budget-iso-');
+
+// GW_SRC_FILE / LM_SRC_FILE: run the same tests against another version of the two files (the fail-before proof loads HEAD's).
+if (process.env.GW_SRC_FILE) fs.copyFileSync(process.env.GW_SRC_FILE, path.join(ISO.lib, 'gateway-client.js'));
+if (process.env.LM_SRC_FILE) fs.copyFileSync(process.env.LM_SRC_FILE, path.join(ISO.lib, 'local-models.js'));
+
+const BUDGET_400 = { status: 400, body: { error: { code: 'media_budget_exceeded', message: 'vision raw patches exceed processor budget' } } };
+const PIC = (n) => ({ type: 'image_url', image_url: { url: `data:image/png;base64,AAAA${n}` } });
+const DROPPED = "[earlier picture not re-sent: the local model's picture limit]";
+const PLACEHOLDER = 'no description available; open the file again to look';
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// A stand-in OpenAI-compatible server; reply(body, n) -> undefined (answer) | { status, body }.
+function standIn(reply = () => undefined) {
+  const bodies = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', d => { raw += d; });
+    req.on('end', () => {
+      const body = JSON.parse(raw || '{}');
+      bodies.push(body);
+      const r = reply(body, bodies.length);
+      if (r) { res.writeHead(r.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(r.body)); }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: {} }));
+    });
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, bodies, url: `http://127.0.0.1:${server.address().port}` })));
+}
+
+// 40 older messages with a picture each (user/assistant alternating), then a user message with `extra` new pictures.
+function history(extra = 1) {
+  const msgs = [{ role: 'user', content: 'start' }];
+  for (let i = 0; i < 40; i++) msgs.push({ role: i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: `step ${i}` }, PIC(i)] });
+  msgs.push({ role: 'user', content: [{ type: 'text', text: 'now' }, ...Array.from({ length: extra }, (_, k) => PIC(100 + k))] });
+  return msgs;
+}
+// user, assistant tool call, tool result carrying n NEW pictures (tags 300..)
+const fresh = (n) => [{ role: 'user', content: 'look' }, { role: 'assistant', content: 'calling the camera tool' }, { role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: 'ok' }, ...Array.from({ length: n }, (_, k) => PIC(300 + k))] }];
+// the history of a tool loop at step k (1-based): k tool calls, each with a tool result with its own picture (tag s)
+function loopHistory(k) {
+  const msgs = [{ role: 'user', content: 'check the cameras' }];
+  for (let s = 0; s < k; s++) {
+    msgs.push({ role: 'assistant', content: null, tool_calls: [{ id: `c${s}`, type: 'function', function: { name: 'snap', arguments: '{}' } }] });
+    msgs.push({ role: 'tool', tool_call_id: `c${s}`, content: [{ type: 'text', text: `saved /tmp/shots/cam_${s}.jpg` }, PIC(s)] });
+  }
+  return msgs;
+}
+const parts = (body) => body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []);
+const imgs = (body) => parts(body).filter(p => p.type === 'image_url');
+const texts = (body) => parts(body).filter(p => p.type === 'text' && p.text === DROPPED);
+const seen = (body) => parts(body).filter(p => p.type === 'text' && /^\[picture seen earlier/.test(p.text)).map(p => p.text);
+const tag = (p) => p.image_url.url.replace(/^.*AAAA/, '');
+const isNoteRequest = (b) => !!(b && b.messages && b.messages[0] && Array.isArray(b.messages[0].content) && b.messages[0].content[0] && b.messages[0].content[0].text === gw.NOTE_PROMPT);
+
+let gw, settings, lm, telemetry;
+let describeCalls = [];
+const log = console.log, warn = console.warn, error = console.error;
+test.before(() => {
+  console.log = () => {}; console.warn = () => {}; console.error = () => {};
+  gw = require(path.join(ISO.lib, 'gateway-client'));
+  settings = require(path.join(ISO.lib, 'settings'));
+  lm = require(path.join(ISO.lib, 'local-models')).getLocalModels();
+  telemetry = require(path.join(ISO.lib, 'model-telemetry'));
+});
+test.after(() => { console.log = log; console.warn = warn; console.error = error; if (gw.noteConfig) gw.noteConfig.describe = null; });
+// every test starts with an empty note cache and a stand-in describer that answers `note <tag>` (no network)
+test.beforeEach(() => {
+  describeCalls = [];
+  gw.imageNoteCache.reset();
+  gw.noteConfig.timeoutMs = 20000;
+  gw.noteConfig.describe = async (part) => { describeCalls.push(tag(part)); return `note ${tag(part)}`; };
+});
+
+const ask = (model, messages) => gw.chatCompletion(messages, { model, noRetries: true });
+
+// ── the note step ───────────────────────────────────────────────────────
+
+test('40 steps of a tool loop: every picture is sent in full exactly once, later steps carry its note, exactly 40 note calls', async () => {
+  gw.noteConfig.describe = async (part) => { describeCalls.push(tag(part)); await sleep(3); return `note ${tag(part)}`; };
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    for (let k = 1; k <= 40; k++) {
+      const msgs = loopHistory(k);
+      const before = JSON.stringify(msgs);
+      await ask('lmstudio/vision', msgs);
+      assert.strictEqual(JSON.stringify(msgs), before, "the caller's messages are not changed");
+      const body = s.bodies[k - 1];
+      assert.deepStrictEqual(imgs(body).map(tag), [String(k - 1)], `step ${k}: only the new picture is sent in full`);
+      assert.strictEqual(seen(body).length, k - 1, `step ${k}: every older picture is a note`);
+      if (k > 1) {
+        assert.ok(seen(body).includes(`[picture seen earlier, file /tmp/shots/cam_0.jpg: note 0]`), 'name and note are carried');
+        assert.ok(seen(body).includes(`[picture seen earlier, file /tmp/shots/cam_${k - 2}.jpg: note ${k - 2}]`), 'the previous step\'s note is there (awaited when still pending)');
+      }
+    }
+    assert.strictEqual(s.bodies.length, 40, 'note calls are injected here, so the server saw only the 40 main requests');
+    const full = {};
+    for (const b of s.bodies) for (const p of imgs(b)) full[tag(p)] = (full[tag(p)] || 0) + 1;
+    assert.strictEqual(Object.keys(full).length, 40);
+    assert.ok(Object.values(full).every(n => n === 1), 'each picture in full exactly once');
+    assert.strictEqual(describeCalls.length, 40, 'exactly 40 note calls');
+    assert.strictEqual(new Set(describeCalls).size, 40);
+  } finally { s.server.close(); }
+});
+
+test('with the real note call: the server sees the note request (same model, short, temperature 0, no stream) and later requests carry its text', async () => {
+  gw.noteConfig.describe = null;   // the real call
+  const s = await standIn((b) => isNoteRequest(b) ? { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'a red car at a gate, 04:12' } }] } } : undefined);
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    await ask('lmstudio/vision', loopHistory(1));
+    for (let i = 0; i < 100 && !s.bodies.some(isNoteRequest); i++) await sleep(10);
+    const note = s.bodies.find(isNoteRequest);
+    assert.ok(note, 'a note request arrived');
+    assert.strictEqual(note.model, 'vision');
+    assert.strictEqual(note.stream, false);
+    assert.strictEqual(note.temperature, 0);
+    assert.ok(note.max_tokens > 0 && note.max_tokens <= 300);
+    assert.deepStrictEqual(imgs(note).map(tag), ['0'], 'just the one picture');
+    assert.strictEqual(note.messages.length, 1);
+    for (let i = 0; i < 100 && !gw.imageNoteCache.map.size; i++) await sleep(10);
+    await ask('lmstudio/vision', loopHistory(2));
+    const main = s.bodies.filter(b => !isNoteRequest(b));
+    assert.deepStrictEqual(seen(main[1]), ['[picture seen earlier, file /tmp/shots/cam_0.jpg: a red car at a gate, 04:12]']);
+  } finally { s.server.close(); }
+});
+
+test('a repeated identical picture: cache hit, no second note call; in-flight calls are shared', async () => {
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    await ask('lmstudio/vision', fresh(1));
+    await ask('lmstudio/vision', [{ role: 'user', content: 'again' }, { role: 'assistant', content: 'camera again' }, { role: 'tool', tool_call_id: 'c2', content: [PIC(300)] }]);
+    assert.deepStrictEqual(describeCalls, ['300'], 'one call for the same picture');
+    // two requests at once with the same new picture share one call
+    gw.imageNoteCache.reset(); describeCalls = [];
+    gw.noteConfig.describe = async (part) => { describeCalls.push(tag(part)); await sleep(20); return 'slow note'; };
+    await Promise.all([ask('lmstudio/vision', fresh(1)), ask('lmstudio/vision', fresh(1))]);
+    assert.strictEqual(describeCalls.length, 1);
+    // and the picture, now older, is noted from the cache without a call
+    await ask('lmstudio/vision', [...fresh(1), { role: 'assistant', content: 'seen' }, { role: 'user', content: 'and?' }]);
+    assert.strictEqual(describeCalls.length, 1);
+    assert.deepStrictEqual(seen(s.bodies[s.bodies.length - 1]), ['[picture seen earlier: slow note]']);
+  } finally { s.server.close(); }
+});
+
+test('the note cache keeps at most 500 entries (least recently used out)', () => {
+  for (let i = 0; i < 501; i++) gw.imageNoteCache.set(`h${i}`, `n${i}`);
+  assert.strictEqual(gw.imageNoteCache.map.size, 500);
+  assert.strictEqual(gw.imageNoteCache.get('h0'), undefined);
+  assert.strictEqual(gw.imageNoteCache.get('h500'), 'n500');
+});
+
+test('a failing note call: the main request is still sent, the older picture is the placeholder, nothing is cached', async () => {
+  gw.noteConfig.describe = async (part) => { describeCalls.push(tag(part)); throw new Error('engine busy'); };
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    const res = await ask('lmstudio/vision', loopHistory(1));
+    assert.strictEqual(res.choices[0].message.content, 'ok');
+    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['0']);
+    await sleep(5);
+    assert.strictEqual(gw.imageNoteCache.map.size, 0, 'a failure caches nothing');
+    await ask('lmstudio/vision', loopHistory(2));
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['1']);
+    assert.deepStrictEqual(seen(s.bodies[1]), [`[picture seen earlier, file /tmp/shots/cam_0.jpg: ${PLACEHOLDER}]`]);
+    assert.deepStrictEqual(describeCalls, ['0', '1', '0'], 'the failed picture is tried once more later');
+  } finally { s.server.close(); }
+});
+
+test('a note call that never answers is abandoned at its timeout: the later request waits no longer than that, then uses the placeholder', async () => {
+  let aborted = false;
+  gw.noteConfig.timeoutMs = 60;
+  gw.noteConfig.describe = (part, ctx, signal) => { describeCalls.push(tag(part)); signal.addEventListener('abort', () => { aborted = true; }); return new Promise(() => {}); };
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    await ask('lmstudio/vision', loopHistory(1));   // main request is not held up by the note
+    assert.strictEqual(s.bodies.length, 1);
+    const t0 = Date.now();
+    await ask('lmstudio/vision', loopHistory(2));
+    assert.ok(Date.now() - t0 < 1500, 'bounded wait');
+    assert.ok(aborted, 'the call was aborted');
+    assert.deepStrictEqual(seen(s.bodies[1]), [`[picture seen earlier, file /tmp/shots/cam_0.jpg: ${PLACEHOLDER}]`]);
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['1']);
+  } finally { s.server.close(); }
+});
+
+test('a cache miss starts note calls for at most 3 older pictures per request, newest first; the rest get the placeholder', async () => {
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    const msgs = loopHistory(8);   // 7 older pictures never seen (e.g. history from before a restart), 1 new
+    await ask('lmstudio/vision', msgs);
+    const body = s.bodies[0];
+    assert.deepStrictEqual(imgs(body).map(tag), ['7']);
+    assert.deepStrictEqual([...describeCalls].sort(), ['4', '5', '6', '7'], '3 older (newest first) + the new one');
+    const sn = seen(body);
+    assert.strictEqual(sn.length, 7);
+    assert.strictEqual(sn.filter(t => t.endsWith(PLACEHOLDER + ']')).length, 4);
+    assert.ok(sn.includes('[picture seen earlier, file /tmp/shots/cam_6.jpg: note 6]'));
+    assert.ok(sn.includes(`[picture seen earlier, file /tmp/shots/cam_0.jpg: ${PLACEHOLDER}]`));
+  } finally { s.server.close(); }
+});
+
+test('the pictures of the newest user message are sent in full even when an assistant message comes after them, and when there are many', async () => {
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    const msgs = [{ role: 'user', content: [{ type: 'text', text: 'what is this' }, PIC(1), PIC(2)] }, { role: 'assistant', content: 'let me think' }];
+    await ask('lmstudio/vision', msgs);
+    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['1', '2']);
+    assert.strictEqual(seen(s.bodies[0]).length, 0);
+    // an older user message's pictures are old; the newest user message's are new
+    const mix = [{ role: 'user', content: [PIC(5)] }, { role: 'assistant', content: 'a' }, { role: 'user', content: [PIC(6)] }, { role: 'assistant', content: 'b' }];
+    await ask('lmstudio/vision', mix);
+    assert.deepStrictEqual(imgs(s.bodies[1]).map(tag), ['6']);
+    assert.strictEqual(seen(s.bodies[1]).length, 1);
+    // many: all kept, beyond the budget of 8
+    const many = [{ role: 'user', content: 'x' }, { role: 'assistant', content: [PIC(1)] }, { role: 'user', content: Array.from({ length: 11 }, (_, k) => PIC(200 + k)) }];
+    await ask('lmstudio/vision', many);
+    const sent = imgs(s.bodies[2]);
+    assert.strictEqual(sent.length, 11);
+    assert.ok(sent.every(p => Number(tag(p)) >= 200));
+    assert.strictEqual(seen(s.bodies[2]).length, 1, 'the one older picture is a note');
+  } finally { s.server.close(); }
+});
+
+test('cloud model: no note calls, all pictures sent in full', async () => {
+  const s = await standIn();
+  settings.updateSettings({ providers: { openai: { url: s.url, apiKey: 'fake-key-not-real' } } });
+  try {
+    await ask('openai/gpt-4o', history(1));
+    assert.strictEqual(s.bodies.length, 1);
+    assert.strictEqual(imgs(s.bodies[0]).length, 41);
+    assert.strictEqual(texts(s.bodies[0]).length, 0);
+    assert.strictEqual(seen(s.bodies[0]).length, 0);
+    assert.strictEqual(describeCalls.length, 0);
+    assert.strictEqual(gw.imageNoteCache.map.size + gw.imageNoteCache.pending.size, 0);
+  } finally { s.server.close(); }
+});
+
+test('note calls are not turns: no telemetry record, no spend gate call, no image-budget recursion', async () => {
+  gw.noteConfig.describe = null;   // the real call
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  const was = telemetry.recordRequest;
+  let records = 0, gates = 0;
+  telemetry.recordRequest = (...a) => { records++; return was.apply(telemetry, a); };
+  gw.setSpendGate(() => { gates++; return null; });
+  try {
+    await ask('lmstudio/vision', [{ role: 'user', content: 'no picture' }]);
+    const base = { records, gates };
+    await ask('lmstudio/vision', loopHistory(1));
+    for (let i = 0; i < 100 && !s.bodies.some(isNoteRequest); i++) await sleep(10);
+    await sleep(30);
+    assert.ok(s.bodies.some(isNoteRequest), 'the note request did reach the server');
+    assert.strictEqual(s.bodies.length, 3, 'two main requests and one note request');
+    assert.strictEqual(records - base.records, base.records, 'one more turn recorded, not two');
+    assert.strictEqual(gates - base.gates, base.gates, 'the spend gate ran once for that turn, not for the note');
+    const note = s.bodies.find(isNoteRequest);
+    assert.strictEqual(imgs(note).length, 1, 'the note call carries its one picture in full (never re-noted)');
+  } finally { telemetry.recordRequest = was; gw.setSpendGate(null); s.server.close(); }
+});
+
+// ── the safety net after the note step (newest-N cut, 400 retry) ────────
+
+test('older pictures of a 40-picture history are notes, only the new one goes in full', async () => {
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    const msgs = history(1);
+    const before = JSON.stringify(msgs);
+    await ask('lmstudio/vision', msgs);
+    assert.strictEqual(s.bodies.length, 1);
+    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['100']);
+    assert.strictEqual(seen(s.bodies[0]).length, 40);
+    assert.strictEqual(texts(s.bodies[0]).length, 0, 'nothing needed the budget cut');
+    assert.strictEqual(JSON.stringify(msgs), before, "the caller's messages are not changed");
+  } finally { s.server.close(); }
+});
+
+test('limitImages keeps the 8 newest pictures, older ones as a text part (the safety net)', () => {
+  const msgs = history(1);
+  const out = gw.limitImages(msgs, 8);
+  const sent = out.flatMap(m => Array.isArray(m.content) ? m.content : []).filter(p => p.type === 'image_url');
+  assert.strictEqual(sent.length, 8);
+  assert.strictEqual(tag(sent[sent.length - 1]), '100');
+  assert.deepStrictEqual(sent.map(tag).slice(0, 7), ['33', '34', '35', '36', '37', '38', '39']);
+  assert.strictEqual(out.flatMap(m => Array.isArray(m.content) ? m.content : []).filter(p => p.text === DROPPED).length, 33);
+});
+
+test('the streaming path notes and limits pictures the same way (ollama)', async () => {
+  const s = await standIn();
+  process.env.OLLAMA_URL = s.url;
+  try {
+    // the stand-in answers JSON; the request body is all that is looked at
+    try { await gw.chatCompletionStream(history(1), { model: 'ollama/vision', noRetries: true }); } catch { /* the reply is not a stream */ }
+    assert.strictEqual(s.bodies.length, 1);
+    assert.deepStrictEqual(imgs(s.bodies[0]).map(tag), ['100']);
+    assert.strictEqual(seen(s.bodies[0]).length, 40);
+    // many NEW pictures pass the budget cut
+    try { await gw.chatCompletionStream(fresh(10), { model: 'ollama/vision', noRetries: true }); } catch { /* not a stream */ }
+    assert.strictEqual(imgs(s.bodies[1]).length, 8);
+  } finally { s.server.close(); }
+});
+
+test('more new pictures than the budget (tool result with 10): the newest 8 in full, the rest as text', async () => {
+  const s = await standIn();
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    await ask('lmstudio/vision', fresh(10));
+    const sent = imgs(s.bodies[0]);
+    assert.strictEqual(sent.length, 8);
+    assert.strictEqual(tag(sent[7]), '309');
+    assert.strictEqual(texts(s.bodies[0]).length, 2);
+  } finally { s.server.close(); }
+});
+
+test('input_image parts are limited as well', async () => {
+  const msgs = [];
+  for (let i = 0; i < 12; i++) msgs.push({ role: 'assistant', content: [{ type: 'input_image', image_url: `data:image/png;base64,${i}` }] });
+  msgs.push({ role: 'user', content: 'look' });
+  const out = gw.limitImages(msgs, 8);
+  assert.strictEqual(out.filter(m => m.content[0] && m.content[0].type === 'input_image').length, 8);
+  assert.strictEqual(out.filter(m => m.content[0] && m.content[0].text === DROPPED).length, 4);
+  assert.strictEqual(msgs[0].content[0].type, 'input_image', 'the input is not changed');
+  // and noteImages handles them: older ones become text, no mutation
+  const noted = await gw.noteImages(msgs, { model: 'lmstudio/x' });
+  assert.strictEqual(noted.filter(m => Array.isArray(m.content) && m.content[0].type === 'text').length, 12);
+  assert.strictEqual(msgs[0].content[0].type, 'input_image');
+});
+
+test('maxImages on a local-models entry changes the budget', async () => {
+  const s = await standIn();
+  const was = { baseUrl: lm.baseUrl, maxImagesFor: lm.maxImagesFor };
+  lm.baseUrl = () => s.url;
+  lm.maxImagesFor = (id) => (id === 'gemma-vl' ? 3 : 0);
+  try {
+    assert.strictEqual(gw.localImageBudget('local/gemma-vl'), 3);
+    assert.strictEqual(gw.localImageBudget('local/other'), 8);
+    assert.strictEqual(gw.localImageBudget('lmstudio/whatever'), 8);
+    assert.strictEqual(gw.localImageBudget('openai/gpt-4o'), null);
+    await ask('local/gemma-vl', fresh(10));
+    assert.strictEqual(imgs(s.bodies[0]).length, 3);
+    await ask('local/other', fresh(10));
+    assert.strictEqual(imgs(s.bodies[1]).length, 8);
+  } finally { Object.assign(lm, was); s.server.close(); }
+});
+
+test('validateModel keeps maxImages only when set', () => {
+  const { validateModel } = require(path.join(ISO.lib, 'local-models'));
+  assert.strictEqual(validateModel({ id: 'a', path: '/x.gguf', maxImages: '5' }).maxImages, 5);
+  assert.ok(!('maxImages' in validateModel({ id: 'a', path: '/x.gguf' })));
+});
+
+test('400 media_budget_exceeded: exactly one retry with half the pictures; success on the retry is returned', async () => {
+  const s = await standIn((b, n) => n === 1 ? BUDGET_400 : undefined);
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    const res = await ask('lmstudio/vision', fresh(10));
+    assert.strictEqual(res.choices[0].message.content, 'ok');
+    assert.strictEqual(s.bodies.length, 2);
+    assert.strictEqual(imgs(s.bodies[0]).length, 8);
+    assert.strictEqual(imgs(s.bodies[1]).length, 4);
+    assert.strictEqual(tag(imgs(s.bodies[1]).pop()), '309');
+  } finally { s.server.close(); }
+});
+
+test('a second media_budget_exceeded is a plain error naming the number, with the provider error as its cause', async () => {
+  const s = await standIn(() => BUDGET_400);
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    await assert.rejects(() => ask('lmstudio/vision', fresh(10)), (e) => {
+      assert.match(e.message, /This local model can take 4 pictures at a time; older pictures were left out, and it still refused\./);
+      assert.ok(e.cause && /media_budget_exceeded/.test(e.cause.message), 'cause keeps the provider error');
+      return true;
+    });
+    assert.strictEqual(s.bodies.length, 2, 'one retry, no more');
+  } finally { s.server.close(); }
+});
+
+test('a 400 that is not the media budget is not retried', async () => {
+  const s = await standIn(() => ({ status: 400, body: { error: { message: 'context too long' } } }));
+  process.env.LM_STUDIO_URL = s.url;
+  try {
+    await assert.rejects(() => ask('lmstudio/vision', fresh(10)), (e) => e.status === 400 && /context too long/.test(e.message));
+    assert.strictEqual(s.bodies.length, 1);
+  } finally { s.server.close(); }
+});
+
+test('a cloud model that answers media_budget_exceeded is not retried or rewritten', async () => {
+  const s = await standIn(() => BUDGET_400);
+  settings.updateSettings({ providers: { openai: { url: s.url, apiKey: 'fake-key-not-real' } } });
+  try {
+    await assert.rejects(() => ask('openai/gpt-4o', history(1)), (e) => /media_budget_exceeded/.test(e.message));
+    assert.strictEqual(s.bodies.length, 1);
+    assert.strictEqual(imgs(s.bodies[0]).length, 41);
+  } finally { s.server.close(); }
+});
