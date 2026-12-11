@@ -3536,7 +3536,7 @@
       const channelHtml = ch.channels.length ? `<div class="gs-box" id="gs-channels"><h4>Which channel?</h4>${ch.channels.map(c => {
         const note = !c.available ? (c.error || 'not on GitHub')
           : c.current ? (s.behind > 0 ? `${s.behind} new commit${s.behind === 1 ? '' : 's'} available` : 'up to date')
-          : `${c.adds ? `adds ${c.adds} commit${c.adds === 1 ? '' : 's'}` : 'adds nothing'}${c.drops ? `, leaves ${c.drops} of the current commit${c.drops === 1 ? '' : 's'} behind` : ''}`;
+          : (() => { const n = (k) => `${k} newer change${k === 1 ? '' : 's'}`; return c.adds && c.drops ? `${n(c.adds)}, but switching would drop ${c.drops} change${c.drops === 1 ? '' : 's'} you have now` : c.adds ? n(c.adds) : c.drops ? `older than what you run now; switching would drop ${n(c.drops)}` : 'same as now'; })();
         return `<label class="gs-sub" style="display:block;margin:4px 0;cursor:pointer"><input type="radio" data-no-dirty name="gs-channel" value="${esc(c.id)}" ${c.current ? 'checked' : ''} ${c.available ? '' : 'disabled'} onchange="gsChannelChanged()"> <strong>${esc(c.label)}</strong> (${esc(c.branch)})${c.current ? ' — current' : ''}: ${esc(c.blurb)}; ${esc(note)}</label>`;
       }).join('')}</div>` : '';
 
@@ -3557,15 +3557,21 @@
         html += `<div class="gs-blocker"><strong>Update blocked</strong><ul>${
           s.blockers.map(b => `<li>${esc(b)}</li>`).join('')
         }</ul></div>`;
+        const ownBlock = s.behind > 0 && s.ahead > 0 && !s.rewritten;   // the blocker is this copy's own changes (not only changed files)
         if (s.canPutAside) {
           // the changed files and the two choices are in the box below
         } else if (s.localOnly && s.localOnly.length) {
-          html += `<div class="gs-box"><h4>Local commits not on GitHub</h4>${
+          html += `<div class="gs-box"><h4>Changes of its own, not on GitHub</h4>${
             s.localOnly.map(c => `<div class="gs-commit">${esc(c)}</div>`).join('')
-          }</div><p class="gs-sub">These look like your own work: push or save them first — nothing was changed.</p>`;
+          }</div><p class="gs-sub">${ownBlock ? 'Nothing was changed. Ask your Maestro to sort this out before updating.' : 'These look like your own work: push or save them first — nothing was changed.'}</p>`;
+        } else if (ownBlock) {
+          html += `<p class="gs-sub">Nothing was changed. Ask your Maestro to sort this out before updating.</p>`;
         } else {
           html += `<p class="gs-sub">Commit or save these first — nothing was changed.</p>`;
         }
+      }
+      if (s.upToDate && s.ownChanges > 0) {
+        html += `<p class="gs-sub gs-own">This copy has ${s.ownChanges === 1 ? '1 change' : `${s.ownChanges} changes`} of its own that aren't on GitHub yet. Nothing new to get.</p>`;
       }
       // Changed files of the code itself: nothing moves the code over them. Put them aside (git stash) or cancel.
       const gsLocal = s.localChanges || [];

@@ -17385,10 +17385,12 @@ async function openUpdateSheet() {
   const radios = ch.channels.map(c => {
     const note = !c.available ? (c.error || 'not on GitHub')
       : c.current ? (s.behind > 0 ? `${s.behind} new commit${s.behind === 1 ? '' : 's'}` : 'up to date')
-      : `${c.adds ? `adds ${c.adds} commit${c.adds === 1 ? '' : 's'}` : 'adds nothing'}${c.drops ? `, leaves ${c.drops} behind` : ''}`;
+      : (() => { const n = (k) => `${k} newer change${k === 1 ? '' : 's'}`; return c.adds && c.drops ? `${n(c.adds)}, but switching would drop ${c.drops} change${c.drops === 1 ? '' : 's'} you have now` : c.adds ? n(c.adds) : c.drops ? `older than what you run now; switching would drop ${n(c.drops)}` : 'same as now'; })();
     return `<label class="upd-ch"><input type="radio" data-no-dirty name="upd-channel" value="${esc(c.id)}" ${c.current ? 'checked' : ''} ${c.available ? '' : 'disabled'}> <b>${esc(c.label)}</b> (${esc(c.branch)})${c.current ? ' — current' : ''}<br><small>${esc(c.blurb)}; ${esc(note)}</small></label>`;
   }).join('');
-  const blockers = s.blockers && s.blockers.length ? `<p class="upd-err">Update blocked: ${esc(s.blockers.join('; '))}</p>` : '';
+  const ownBlock = s.behind > 0 && s.ahead > 0 && !s.rewritten;   // a blocker that is this copy's own changes (not only changed files)
+  const blockers = s.blockers && s.blockers.length ? `<p class="upd-err">Update blocked: ${esc(s.blockers.join('; '))}${ownBlock ? '<br><small>Nothing was changed. Ask your Maestro to sort this out before updating.</small>' : ''}</p>` : '';
+  const ownNote = s.upToDate && s.ownChanges > 0 ? `<p class="upd-own"><small>This copy has ${s.ownChanges === 1 ? '1 change' : `${s.ownChanges} changes`} of its own that aren't on GitHub yet. Nothing new to get.</small></p>` : '';
   const incoming = s.commits && s.commits.length ? `<details><summary>${s.commits.length} incoming commit${s.commits.length === 1 ? '' : 's'}</summary>${s.commits.map(c => `<div>${esc(c)}</div>`).join('')}</details>` : '';
   const stayLabel = s.canUpdate ? 'Update & restart' : (s.upToDate ? 'Up to date' : 'Blocked');
   // Changed files of the code itself: nothing moves the code over them. Put them aside (git stash) or cancel.
@@ -17398,7 +17400,7 @@ async function openUpdateSheet() {
   const asideOnly = s.upToDate || (!s.canPutAside && !!s.rewritten && lc.length > 0);
   const canAside = s.canPutAside || asideOnly && lc.length > 0;
   const asideLabel = asideOnly ? 'Put my changes aside' : 'Put my changes aside and update';
-  d.innerHTML = `<h3>Update your Maestro</h3><p>Branch <b>${esc(s.branch)}</b>${s.upToDate ? ' — up to date on this channel' : ''}</p><div>${radios}</div>${blockers}${force}${incoming}<div class="btns"><button id="upd-close">Cancel</button>${canAside ? `<button id="upd-force">${asideLabel}</button>` : ''}<button id="upd-go" class="go accent" ${s.canUpdate ? '' : 'disabled'}${lc.length ? ' hidden' : ''}>${stayLabel}</button></div>`;
+  d.innerHTML = `<h3>Update your Maestro</h3><p>Branch <b>${esc(s.branch)}</b>${s.upToDate ? ' — up to date on this channel' : ''}</p>${ownNote}<div>${radios}</div>${blockers}${force}${incoming}<div class="btns"><button id="upd-close">Cancel</button>${canAside ? `<button id="upd-force">${asideLabel}</button>` : ''}<button id="upd-go" class="go accent" ${s.canUpdate ? '' : 'disabled'}${lc.length ? ' hidden' : ''}>${stayLabel}</button></div>`;
   // Putting the changes aside, then updating (the chosen channel, or only putting aside when already up to date).
   if (canAside) $('upd-force').addEventListener('click', () => { if (confirm(`Put these ${lc.length} change${lc.length === 1 ? '' : 's'} aside? Your Maestro won't put them back; you can find them with git stash list.`)) runUpdateFromPhone(asideOnly ? null : chosen(), true, asideOnly); });
   const go = $('upd-go');

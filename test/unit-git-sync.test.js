@@ -97,7 +97,7 @@ test('ahead / diverged: local commit blocks update and force', async () => {
   assert.deepStrictEqual([r.ahead, r.behind], [1, 1]);
   assert.strictEqual(r.canUpdate, false);
   assert.strictEqual(r.canForce, false);
-  assert.match(r.blockers[0], /^1 local commit not pushed/);
+  assert.match(r.blockers[0], /^This copy has 1 change of its own that aren't on GitHub/);
 });
 
 test('dirty parsing: leading-space status column kept, untracked ignored, staged is its own status', async () => {
@@ -175,7 +175,7 @@ test('diverged histories: runUpdate refuses on the ahead blocker before attempti
   s.publish('z.txt', 'z\n', 'up');
   const before = g(s.work, 'rev-parse', 'HEAD');
   const r = await s.sync.runUpdate();
-  assert.strictEqual(r.error, 'Cannot update: 1 local commit not pushed — update would not fast-forward.');
+  assert.strictEqual(r.error, "Cannot update: This copy has 1 change of its own that aren't on GitHub, so the update can't be applied over it.");
   assert.strictEqual(g(s.work, 'rev-parse', 'HEAD'), before);
 });
 
@@ -290,7 +290,7 @@ test('ordinary local work (no rewrite) stays blocked and is listed', async () =>
   assert.match(st.localOnly[0], /my local work$/);
   const r = await s.sync.runRewriteUpdate({ confirmLocalOnly: 1 });
   assert.strictEqual(r.success, false);
-  assert.match(r.error, /local commit not pushed/);
+  assert.match(r.error, /change of its own that aren't on GitHub/);
 });
 
 test('rewritten history with a modified tracked file: recognised but the file must be dealt with first', async () => {
