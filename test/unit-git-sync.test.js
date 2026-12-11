@@ -138,7 +138,7 @@ test('runUpdate fast-forwards, reports HEAD, clears the model cache only when pr
   assert.strictEqual(r.installed, false);
   assert.strictEqual(r.head, g(s.work, 'rev-parse', '--short', 'HEAD'));
   assert.strictEqual(g(s.work, 'rev-parse', 'HEAD'), g(s.other, 'rev-parse', 'HEAD'));
-  assert.strictEqual(r.steps[0], 'Updated to 2 new commits');
+  assert.strictEqual(r.steps[0], 'Updated to 2 new changes');
   // The model list is KEPT and marked stale (deleting it left pages with a short probed list until discovery finished).
   assert.match(r.steps[1], /^Model list marked stale/);
   assert.strictEqual(fs.existsSync(cache), true);
@@ -150,7 +150,7 @@ test('runUpdate fast-forwards, reports HEAD, clears the model cache only when pr
   fs.unlinkSync(cache);   // absent cache: nothing to mark
   s.publish('d.txt', 'd\n', 'fourth');
   const r2 = await s.sync.runUpdate();
-  assert.deepStrictEqual(r2.steps, ['Updated to 1 new commit']);   // no cache file -> no second step
+  assert.deepStrictEqual(r2.steps, ['Updated to 1 new change']);   // no cache file -> no second step
 });
 
 test('runForceUpdate (alias of runPutAsideUpdate) puts tracked edits aside, never discards or re-applies them, then updates; refuses when ahead', async () => {

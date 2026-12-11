@@ -3535,19 +3535,19 @@
       const ch = s.channels || { current: s.channel || null, channels: [] };
       const channelHtml = ch.channels.length ? `<div class="gs-box" id="gs-channels"><h4>Which channel?</h4>${ch.channels.map(c => {
         const note = !c.available ? (c.error || 'not on GitHub')
-          : c.current ? (s.behind > 0 ? `${s.behind} new commit${s.behind === 1 ? '' : 's'} available` : 'up to date')
+          : c.current ? (s.behind > 0 ? `${s.behind} new change${s.behind === 1 ? '' : 's'} available` : 'up to date')
           : (() => { const n = (k) => `${k} newer change${k === 1 ? '' : 's'}`; return c.adds && c.drops ? `${n(c.adds)}, but switching would drop ${c.drops} change${c.drops === 1 ? '' : 's'} you have now` : c.adds ? n(c.adds) : c.drops ? `older than what you run now; switching would drop ${n(c.drops)}` : 'same as now'; })();
         return `<label class="gs-sub" style="display:block;margin:4px 0;cursor:pointer"><input type="radio" data-no-dirty name="gs-channel" value="${esc(c.id)}" ${c.current ? 'checked' : ''} ${c.available ? '' : 'disabled'} onchange="gsChannelChanged()"> <strong>${esc(c.label)}</strong> (${esc(c.branch)})${c.current ? ' — current' : ''}: ${esc(c.blurb)}; ${esc(note)}</label>`;
       }).join('')}</div>` : '';
 
       let html = `<h3>⬇\uFE0F Check for an update</h3>
-        <p class="gs-sub">Branch <strong>${esc(s.branch)}</strong>${s.upToDate ? '' : ` — ${s.behind} new commit${s.behind === 1 ? '' : 's'} available`}</p>${channelHtml}`;
+        <p class="gs-sub">Branch <strong>${esc(s.branch)}</strong>${s.upToDate ? '' : ` — ${s.behind} new change${s.behind === 1 ? '' : 's'} available`}</p>${channelHtml}`;
       if (s.upToDate) html += `<div class="gs-ok">✓ Already up to date on this channel</div>`;
 
       if (s.rewritten) {
-        html += `<div class="gs-box"><h4>GitHub's history was rewritten</h4><p class="gs-sub">The ${s.ahead} commit${s.ahead === 1 ? '' : 's'} this copy has that GitHub does not are the same changes under new ids (GitHub's history was rewritten, for example to remove personal details). Updating moves this copy to GitHub's history. Your data, agents and workspaces are not touched; the old position is kept as a backup branch${s.canRewriteUpdate ? '.' : '. Put the changed files below aside first.'}</p></div>`;
+        html += `<div class="gs-box"><h4>GitHub's history was rewritten</h4><p class="gs-sub">The ${s.ahead} change${s.ahead === 1 ? '' : 's'} this copy has that aren't on GitHub ${s.ahead === 1 ? 'is' : 'are'} already on GitHub under a new name (GitHub's history was rewritten, for example to remove personal details). Updating moves this copy to GitHub's history. Your data, agents and workspaces are not touched; the old position is kept as a backup branch${s.canRewriteUpdate ? '.' : '. Put the changed files below aside first.'}</p></div>`;
         if (s.localOnlyCount > 0) {
-          html += `<div class="gs-blocker"><strong>${s.localOnlyCount} commit${s.localOnlyCount === 1 ? ' has' : 's have'} no copy on GitHub</strong><p class="gs-sub">A rewrite can drop a commit whose only change was removed by it. If one of these is your own work, push it first. Otherwise it stays on the backup branch.</p>${
+          html += `<div class="gs-blocker"><strong>${s.localOnlyCount} change${s.localOnlyCount === 1 ? ' has' : 's have'} no copy on GitHub</strong><p class="gs-sub">A rewrite can drop a change whose content it removed. If one of these is your own work, ask your Maestro to put it on GitHub first. Otherwise it stays on the backup branch.</p>${
             s.localOnly.map(c => `<div class="gs-commit">${esc(c)}</div>`).join('')
           }<label class="gs-sub" style="display:block;margin-top:6px"><input type="checkbox" id="gs-rewrite-ok" onchange="const b=document.getElementById('gs-rewrite'); if (b) b.disabled=!this.checked"> Move on; keep these on the backup branch</label></div>`;
         }
@@ -3563,11 +3563,11 @@
         } else if (s.localOnly && s.localOnly.length) {
           html += `<div class="gs-box"><h4>Changes of its own, not on GitHub</h4>${
             s.localOnly.map(c => `<div class="gs-commit">${esc(c)}</div>`).join('')
-          }</div><p class="gs-sub">${ownBlock ? 'Nothing was changed. Ask your Maestro to sort this out before updating.' : 'These look like your own work: push or save them first — nothing was changed.'}</p>`;
+          }</div><p class="gs-sub">${ownBlock ? 'Nothing was changed. Ask your Maestro to sort this out before updating.' : 'These look like your own work. Nothing was changed. Ask your Maestro to put them on GitHub before updating.'}</p>`;
         } else if (ownBlock) {
           html += `<p class="gs-sub">Nothing was changed. Ask your Maestro to sort this out before updating.</p>`;
         } else {
-          html += `<p class="gs-sub">Commit or save these first — nothing was changed.</p>`;
+          html += `<p class="gs-sub">Nothing was changed. Ask your Maestro to sort out these changed files first.</p>`;
         }
       }
       if (s.upToDate && s.ownChanges > 0) {
@@ -3582,7 +3582,7 @@
       }
 
       if (s.commits.length > 0) {
-        html += `<div class="gs-box"><h4>Incoming commits</h4>${
+        html += `<div class="gs-box"><h4>New changes</h4>${
           s.commits.map(c => `<div class="gs-commit">${esc(c)}</div>`).join('')
         }</div>`;
       }
@@ -3641,7 +3641,7 @@
       const asideOnly = force === 'aside';
       if (force === true || asideOnly) {
         const n = ((gsStatus && gsStatus.localChanges) || []).length;
-        if (!confirm(`Put these ${n} change${n === 1 ? '' : 's'} aside? Your Maestro won't put them back; you can find them with git stash list.`)) return;
+        if (!confirm(`Put these ${n} change${n === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`)) return;
       }
       const btnId = force === 'rewrite' ? 'gs-rewrite' : asideOnly ? 'gs-force' : force ? 'gs-force' : 'gs-go';
       const channel = force === 'rewrite' || asideOnly ? null : gsChosenChannel();
@@ -6182,7 +6182,7 @@ document.addEventListener('click', csHealthButtonClick);
       const notes = (s.titles || []).map(t => `<li>${esc(t)}</li>`).join('') + (s.more ? `<li class="uc-more">and ${s.more} more</li>` : '');
       const have = s.latestVersion && s.latestVersion !== s.currentVersion && s.currentVersion ? `You have ${esc(s.currentVersion)}.` : `You're on ${esc(s.channel || s.branch || 'this channel')}.`;
       const warn = s.blocked
-        ? `<div class="uc-warn">Your Maestro has ${s.ahead ? `${s.ahead} commit${s.ahead === 1 ? '' : 's'} of its own that GitHub doesn't have` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} committed`}, so it can't update by itself. Open Details to choose what to do.</div>`
+        ? `<div class="uc-warn">Your Maestro has ${s.ahead ? `${s.ahead} change${s.ahead === 1 ? '' : 's'} of its own that ${s.ahead === 1 ? "isn't" : "aren't"} on GitHub` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} saved yet`}, so it can't update by itself. Open Details to choose what to do.</div>`
         : busy.length ? `<div class="uc-warn">${busy.length === 1 ? `${esc(agentDisplayName(busy[0]))} is` : `${busy.length} agents are`} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short.</div>` : '';
       card.innerHTML = `<div class="uc-head">⬇️ ${esc(s.headline || 'An update is ready')}</div>
         <div class="uc-sub">${have}${s.security ? ' <span class="uc-sec">Includes a security fix.</span>' : ''} <a href="#" class="uc-details" id="uc-settings" onclick="openSettingsAt('st-updates-section'); return false">Update settings</a></div>
