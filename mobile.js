@@ -6291,6 +6291,7 @@ function voiceCallLogCreate(o) {
     lines.push('speech-to-text: ' + (has(m.stt) ? names(m.stt) : 'unknown'));
     lines.push('text-to-speech: ' + (has(m.tts) ? names(m.tts) : 'unknown'));
     lines.push('origin: ' + (has(m.origin) ? (VOICE_LOG_ORIGIN_RE.test(String(m.origin).trim()) ? String(m.origin).trim() : VOICE_LOG_REMOVED) : 'unknown'));
+    if (has(m.keyboard)) lines.push('Keyboard: ' + (/^[A-Za-z0-9 ,.-]{1,120}$/.test(String(m.keyboard).trim()) ? String(m.keyboard).trim() : VOICE_LOG_REMOVED));   // the phone page's screen numbers (voiceCallLogMeta)
     lines.push('events: ' + events.length + (dropped ? ' (the ' + dropped + ' earliest dropped)' : ''));
     for (const e of events) lines.push('+' + e.t.toFixed(1) + 's ' + e.kind + e.fields.map(f => ' ' + f[0] + '=' + String(f[1])).join(''));
     return lines.join('\n');
@@ -14209,7 +14210,7 @@ function voiceCallLogMeta() {
   let standalone = false;
   try { standalone = (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch { standalone = false; }
   let origin = ''; try { origin = location.origin; } catch { origin = ''; }
-  return { userAgent: (() => { try { return navigator.userAgent; } catch { return ''; } })(), standalone, version: hv && hv.version ? hv.version : '', commit: hv && hv.commit ? String(hv.commit) : '', stt: eng(st.stt), tts: eng(st.tts), origin };
+  return { userAgent: (() => { try { return navigator.userAgent; } catch { return ''; } })(), standalone, version: hv && hv.version ? hv.version : '', commit: hv && hv.commit ? String(hv.commit) : '', stt: eng(st.stt), tts: eng(st.tts), origin, keyboard: typeof composerKeyboardLine === 'function' ? composerKeyboardLine() : '' };
 }
 function voiceCallLogText() { const l = voiceCallLogCurrent(); return l ? l.text(voiceCallLogMeta()) : ''; }
 // The three copy places (call screen, "call ended" bar, Voice sheet). A new call clears them all (voiceCallLogReset), so one call's details are never shown
@@ -16183,24 +16184,57 @@ function callPanelCompactPaint() {
 }
 // Tight mode and the visible height. --vvh (on <html>) is the visual viewport's height, so the CSS fits the page, the slot's cap and the box's cap to
 // the visible area when the keyboard is up; tight = the box has focus or the visible height is under 560 px (the class composer-tight on #composer).
-// iOS Safari / WebKit keeps the layout viewport at full height when the keyboard opens and instead scrolls the page to reveal the focused box, so
-// the visual viewport ends up offsetTop px down the document while the body (now --vvh tall, from the top of the document) is above it: a blank
-// screen. With the visual viewport offset (and not pinch-zoomed) the document is scrolled back to the top AND the body is shifted down by the offset
-// so it covers exactly the visible area; the chat stays at the bottom if it was there. Android Chrome (layout viewport shrinks, offsetTop 0) never
-// takes this path, and the offset going back to 0 (keyboard closed) removes the shift.
-function composerViewportPin() {
+// iOS (Safari and the home-screen app) keeps part or all of the layout viewport at full height when the keyboard opens and scrolls the page to reveal the
+// focused box, so the visible area [vv.offsetTop, vv.offsetTop + vv.height] (client coordinates, the same as getBoundingClientRect) is not where the
+// body (--vvh tall) is. The pin does not assume where iOS left the document: it tries scrollTo(0, 0), then MEASURES the body's real top and moves the
+// body (translateY) by the difference, so its top lands exactly on the visible top and its bottom (the composer) on the keyboard. It runs again in the
+// next frame (iOS applies its own scroll after the event). Android Chrome (layout viewport shrinks, offsetTop 0, body top 0) measures 0 and does nothing.
+function composerViewportAlign() {
   const vv = window.visualViewport, b = document.body;
-  if (!vv || !b || !b.style) return;
-  const zoomed = !!(vv.scale && vv.scale >= 1.01);
-  const off = !zoomed && vv.offsetTop > 1 ? Math.round(vv.offsetTop) : 0;
-  const had = !!composerViewportPin.on;
-  if (!off && !had) return;
-  composerViewportPin.on = off > 0;
-  if (off) {
-    try { window.scrollTo(0, 0); } catch { /* no scrolling here */ }
-    b.style.transform = `translateY(${off}px)`;
-  } else b.style.transform = '';
-  if (typeof scrollChat === 'function') scrollChat();   // keeps a reader who was at the bottom at the bottom (it checks stick)
+  if (!vv || !b || !b.style) return false;
+  const cur = composerViewportPin.shift || 0;
+  const apply = (n) => { composerViewportPin.shift = n; b.style.transform = n ? `translateY(${n}px)` : ''; if (typeof scrollChat === 'function') scrollChat(); };   // scrollChat keeps a reader who was at the bottom at the bottom (it checks stick)
+  if (vv.scale && vv.scale >= 1.01) { if (cur) apply(0); return false; }   // pinch-zoomed: no shift
+  const top = Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+  if (top > 1) { try { window.scrollTo(0, 0); } catch { /* no scrolling here */ } }   // harmless when iOS ignores it: the measurement below follows what really happened
+  // iOS home-screen apps can resize the layout to the keyboard yet still report offsetTop > 0; shifting by that would push the message box
+  // under the keyboard. The visible area can never extend below the bottom of the layout viewport, so align to the clamped value instead.
+  const target = Number.isFinite(window.innerHeight) && Number.isFinite(vv.height) ? Math.max(0, Math.min(top, window.innerHeight - vv.height)) : top;
+  let next = cur;
+  if (typeof b.getBoundingClientRect === 'function') { const r = b.getBoundingClientRect(); if (r && Number.isFinite(r.top)) next = cur + (target - r.top); }
+  next = Math.round(Math.min(Math.max(next, 0), window.innerHeight || next));
+  if (next <= 1) next = 0;
+  if (next !== cur) apply(next);
+  if (vv.height < (window.innerHeight || vv.height) - 100 || top > 1 || next > 0) {   // the keyboard looks open: remember the numbers (Copy call details closes the keyboard first)
+    const n = (v) => Math.round(Number.isFinite(v) ? v : 0);
+    const c = typeof $ === 'function' ? $('composer') : null;
+    const r = c && c.getBoundingClientRect ? c.getBoundingClientRect() : null;
+    composerViewportPin.lastOpen = { inner: n(window.innerHeight), visible: n(vv.height), at: n(vv.offsetTop), scroll: n(window.scrollY), shift: n(next), boxBottom: r ? n(r.bottom) : 0, t: Date.now() };
+  }
+  return top > 1 || next > 0 || (window.scrollY || 0) > 0;   // true: not at rest, so one more look in the next frame
+}
+function composerViewportPin() {
+  const more = composerViewportAlign();
+  if (!more || composerViewportPin.queued) return;
+  composerViewportPin.queued = true;   // one re-run per burst of events; the re-run itself never schedules another, so setting the transform cannot loop
+  const again = () => { composerViewportPin.queued = false; composerViewportAlign(); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(again); else setTimeout(again, 0);
+}
+// The "Keyboard:" line of the copied call details: the last numbers the pin saw while the keyboard was up (composerViewportAlign saved them, because
+// copying closes the keyboard first, so the live numbers would be the keyboard-closed ones); the current numbers when the pin never saw it open.
+function composerKeyboardLine() {
+  try {
+    const vv = window.visualViewport, n = (v) => Math.round(Number.isFinite(v) ? v : 0);
+    if (!vv) return '';
+    const s = composerViewportPin.lastOpen;
+    if (s) {
+      const ago = Math.max(0, Math.floor((Date.now() - s.t) / 1000));
+      return `inner ${s.inner}, visible ${s.visible} at ${s.at}, scroll ${s.scroll}, shift ${s.shift}, box bottom ${s.boxBottom}, seen ${ago} s ago`;
+    }
+    const c = typeof $ === 'function' ? $('composer') : null;
+    const r = c && c.getBoundingClientRect ? c.getBoundingClientRect() : null;
+    return `inner ${n(window.innerHeight)}, visible ${n(vv.height)} at ${n(vv.offsetTop)}, scroll ${n(window.scrollY)}, shift ${n(composerViewportPin.shift)}, box bottom ${r ? n(r.bottom) : 0}`;
+  } catch { return ''; }
 }
 function composerTightPaint() {
   const c = $('composer'), i = $('msg-input'); if (!c) return;
@@ -19411,7 +19445,8 @@ function wire() {
   input.addEventListener('blur', () => { composerTightPaint(); setTimeout(composerTightPaint, 300); });
   if (vvPaint) vvPaint.addEventListener('resize', composerTightPaint);
   if (vvPaint) vvPaint.addEventListener('scroll', composerViewportPin);   // iOS pans the visual viewport after the resize (and while typing): the body follows
-  window.addEventListener('scroll', () => { if (window.visualViewport && window.visualViewport.offsetTop > 1) composerViewportPin(); });
+  window.addEventListener('scroll', composerViewportPin);   // the document itself moved (iOS, even with offsetTop 0): measure the body again
+  input.addEventListener('input', composerViewportPin);   // the box grows while typing (focus goes through composerTightPaint above)
   window.addEventListener('resize', composerTightPaint);
   // The offer slot's room: the box growing (this listener runs after the one above that sizes the box), the visual viewport moving (iOS scrolls it
   // with the keyboard up), and any other part of the composer or the chat header changing size. The slot itself is not observed (its cap is the output).
