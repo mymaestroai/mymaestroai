@@ -1433,6 +1433,7 @@ async function handleHttpRequest(req, res) {
         const r = await files.saveStream(target, req);
         if (!r.ok) return fail(r);
         console.log(`[files] ${who.id} uploaded ${target.rel} (${r.entry && r.entry.size} bytes) to ${own.ownerId === 'mine' ? 'share' : own.ownerId}`);
+        require('./lib/doc-text').enqueue(target.abs);   // a text copy of a PDF or a photo of a document, made later in the background (lib/doc-text)
         return jsonResponse(res, 200, r);
       }
       if (pathname === '/api/files/download' && req.method === 'GET') {
