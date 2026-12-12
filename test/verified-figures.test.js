@@ -155,6 +155,123 @@ test('refusals: official source only, https, dates, keys, values, units; nothing
   assert.strictEqual(vf.record(base({ key: 'k2', value: 'see table', jurisdiction: 'ca-bay' , year: '2026-07-01' }), 'helper-a').status, 'added', 'text value, short code, effective date');
 });
 
+test('source: only official government hosts are accepted (no blanket .us, no look-alikes, no punycode, no credentials)', () => {
+  const SRC = /official government source/;
+  for (const bad of [
+    'https://zoom.us/x', 'https://evil.us/x', 'https://ca.us/x',
+    'https://gov.evil.com/x', 'https://irs.gov.evil.com/x', 'https://irs.gov./x',
+    'http://www.irs.gov/x',
+    'https://user@irs.gov@evil.com/x', 'https://user:pw@irs.gov/x',
+    'https://xn--rs-0ia.gov/x',
+  ]) assert.throws(() => vf.officialSource(bad), SRC, bad);
+  for (const ok of [
+    'https://www.irs.gov/x', 'https://IRS.GOV/x', 'https://www.irs.gov:443/x',
+    'https://www.tax.virginia.gov/x', 'https://www.ssa.gov/x',
+    'https://www.state.va.us/x', 'https://tax.state.ny.us/x',
+    'https://army.mil/x', 'https://www.nist.fed.us/x',
+    'https://www.gov.uk/x', 'https://www.hmrc.gov.uk/x',
+    'https://www.canada.ca/x', 'https://www.cra-arc.gc.ca/x',
+  ]) assert.doesNotThrow(() => vf.officialSource(ok), ok);
+  const f = newFile();
+  assert.match(vf.recordText(base({ source: 'https://zoom.us/2026' }), 'helper-a'), /A figure needs an official government source \(https, \.gov or a state site\)\./);
+  assert.ok(!fs.existsSync(f), 'a refused source writes nothing');
+});
+
+test('lock: a live lock is refused at once and writes nothing; a dead pid is taken over; the code has no busy-wait', () => {
+  const src = fs.readFileSync(path.join(ISO.lib, 'verified-figures.js'), 'utf8');
+  assert.ok(!src.includes('sleep('), 'no sleep() in the source');
+  assert.ok(!src.includes('Atomics.wait'), 'no Atomics.wait in the source');
+  // (a) the lock holds this process's own live pid -> busy, nothing written
+  let f = newFile();
+  const lock = `${f}.lock`;
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(lock, String(process.pid), { mode: 0o600 });
+  assert.throws(() => vf.record(base(), 'helper-a'), /The figures table is busy; try again in a moment\./);
+  assert.ok(!fs.existsSync(f), 'nothing was written');
+  assert.ok(fs.existsSync(lock), 'a live lock is never taken');
+  // (b) the lock holds a dead pid (a finished child) -> the stale lock is removed and the write goes through
+  const dead = require('node:child_process').spawnSync(process.execPath, ['-e', '0']);
+  assert.notStrictEqual(dead.status, null, 'the child really ran and exited');
+  f = newFile();
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(`${f}.lock`, String(dead.pid), { mode: 0o600 });
+  const r = vf.record(base(), 'helper-a');
+  assert.strictEqual(r.status, 'added');
+  assert.ok(fs.existsSync(f), 'the record was saved');
+  assert.ok(!fs.existsSync(`${f}.lock`), 'the stale lock is gone afterwards');
+});
+
+test('save: a short write or a failed rename never replaces the table and leaves no temp file', () => {
+  const realWriteSync = fs.writeSync, realRenameSync = fs.renameSync;
+  const EMPTY = JSON.stringify({ v: 1, figures: [] }, null, 2);
+  try {
+    // (a) the first write of the table buffer returns only part of it: the loop must keep writing until the file is complete
+    const f1 = newFile();
+    let short = false;
+    fs.writeSync = (fd, buf, off, len) => {
+      if (!short && Buffer.isBuffer(buf) && buf.length > 100) { short = true; return realWriteSync(fd, buf, off, 10); }
+      return realWriteSync(fd, buf, off, len);
+    };
+    const r1 = vf.record(base(), 'helper-a');
+    assert.strictEqual(r1.status, 'added');
+    const doc1 = JSON.parse(fs.readFileSync(f1, 'utf8'));
+    assert.strictEqual(doc1.figures[0].value, 24500, 'the loop finished the buffer, so the file is complete');
+    fs.writeSync = realWriteSync;
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(f1)).filter((x) => x.endsWith('.tmp')), [], 'no temp file left');
+    // (b) the table buffer cannot be written at all: the write fails, the old table is untouched, no temp file is left
+    const f2 = newFile();
+    fs.mkdirSync(path.dirname(f2), { recursive: true });
+    fs.writeFileSync(f2, EMPTY);
+    fs.writeSync = (fd, buf, off, len) => {
+      if (Buffer.isBuffer(buf) && buf.length > 100) throw new Error('no room on device');   // the pid in the lock is short: the lock still works
+      return realWriteSync(fd, buf, off, len);
+    };
+    assert.throws(() => vf.record(base(), 'helper-a'), /no room on device/);
+    fs.writeSync = realWriteSync;
+    assert.strictEqual(fs.readFileSync(f2, 'utf8'), EMPTY, 'the old table is unchanged');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(f2)), ['verified-figures.json'], 'the temp file was unlinked, the lock too');
+    // (c) renameSync fails after a full write: same guarantees
+    const f3 = newFile();
+    fs.mkdirSync(path.dirname(f3), { recursive: true });
+    fs.writeFileSync(f3, EMPTY);
+    fs.renameSync = () => { throw new Error('rename failed'); };
+    assert.throws(() => vf.record(base(), 'helper-a'), /rename failed/);
+    fs.renameSync = realRenameSync;
+    assert.strictEqual(fs.readFileSync(f3, 'utf8'), EMPTY, 'the old table is unchanged');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(f3)), ['verified-figures.json'], 'no temp or lock file left');
+  } finally {
+    fs.writeSync = realWriteSync;
+    fs.renameSync = realRenameSync;
+  }
+});
+
+test('conflict: a value that becomes current is dropped from conflicts, the other reported values stay', () => {
+  newFile();
+  vf.record(base({ value: 25000 }), 'helper-a');
+  assert.strictEqual(vf.record(base({ value: 26000 }), 'helper-b').status, 'conflict');
+  assert.strictEqual(vf.record(base({ value: 27000 }), 'helper-c').status, 'conflict');
+  const r = vf.record(base({ value: 26000, update: true }), 'helper-b');
+  assert.strictEqual(r.status, 'updated');
+  assert.strictEqual(r.figure.value, 26000);
+  assert.strictEqual(r.figure.history.length, 1);
+  assert.strictEqual(r.figure.history[0].value, 25000, 'the old current value is in history');
+  assert.deepStrictEqual(r.figure.conflicts.map((c) => c.value), [27000], '26000 is no longer a conflict, 27000 stays');
+  // the same removal happens on a confirm (same value again): a conflict entry at the current value goes away
+  const f = newFile();
+  vf.record(base({ value: 25000 }), 'helper-a');
+  const doc = JSON.parse(fs.readFileSync(f, 'utf8'));
+  doc.figures[0].conflicts.push({ value: 25000, unit: 'USD', source: 'https://www.dol.gov/x', checkedOn: today(), checkedBy: 'helper-b', note: '', at: new Date().toISOString() });
+  fs.writeFileSync(f, JSON.stringify(doc, null, 2));
+  const r2 = vf.record(base({ value: 25000, source: 'https://www.dol.gov/x' }), 'helper-b');
+  assert.strictEqual(r2.status, 'refreshed');
+  assert.deepStrictEqual(r2.figure.conflicts, [], 'the confirmed value is no longer a conflict');
+  // and a refresh does not touch a different reported value
+  const doc3 = JSON.parse(fs.readFileSync(f, 'utf8'));
+  doc3.figures[0].conflicts.push({ value: 27000, unit: 'USD', source: 'https://www.dol.gov/x', checkedOn: today(), checkedBy: 'helper-c', note: '', at: new Date().toISOString() });
+  fs.writeFileSync(f, JSON.stringify(doc3, null, 2));
+  assert.deepStrictEqual(vf.record(base({ value: 25000 }), 'helper-a').figure.conflicts.map((c) => c.value), [27000], 'the refresh keeps the other reported value');
+});
+
 test('checkedBy comes from the trusted caller, never from the arguments', () => {
   newFile();
   const r = vf.record({ ...base(), checkedBy: 'someone-else', checked_by: 'x' }, 'helper-a');
@@ -231,10 +348,18 @@ test('policy: figure_lookup is a read, figure_record a write inside; lookups may
 test('two programs recording at once both keep their rows (lock + atomic write)', async () => {
   const f = newFile();
   const script = path.join(TMP, 'writer.js');
+  // The lock is tried once and never waited on: a live lock is refused at once, so the writer (like the hub) simply
+  // retries until it gets the lock. The rows are all kept because every writer retries.
   fs.writeFileSync(script, `
 const vf = require(process.argv[2]);
 const who = process.argv[3];
-for (let i = 0; i < 25; i++) vf.record({ key: who + '-' + i, value: i, unit: 'USD', year: '2026', jurisdiction: 'federal', source: 'https://www.irs.gov/x', checkedOn: process.argv[4] }, who);
+const nap = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+for (let i = 0; i < 25; i++) {
+  for (;;) {
+    try { vf.record({ key: who + '-' + i, value: i, unit: 'USD', year: '2026', jurisdiction: 'federal', source: 'https://www.irs.gov/x', checkedOn: process.argv[4] }, who); break; }
+    catch (e) { if (String(e.message).includes('busy; try again in a moment')) { nap(5 + Math.floor(Math.random() * 10)); continue; } throw e; }
+  }
+}
 `);
   const run = (who) => new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [script, path.join(ISO.lib, 'verified-figures.js'), who, today()], { env: { ...process.env, VERIFIED_FIGURES_FILE: f }, stdio: ['ignore', 'ignore', 'pipe'] });
