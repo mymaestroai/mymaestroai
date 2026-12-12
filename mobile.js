@@ -10779,7 +10779,7 @@ function tsnDur(ms) {
 }
 // ── tool-result helpers (begin) ──
 function toolResultDenied(output) {
-  return /^\s*(?:PreToolUse:\S+ hook [A-Za-z ]*:\s*)?\[(?:DENIED(?: BY (?:POLICY|OWNER))?|NOT APPROVED)\]/.test(String(output ?? ''));
+  return /^\s*(?:PreToolUse:\S+ hook [A-Za-z ]*:\s*)?\[(?:DENIED(?: BY (?:POLICY(?:: [a-z][a-z-]*)?|OWNER))?|NOT APPROVED)\]/.test(String(output ?? ''));
 }
 // ── tool-result helpers (end) ──
 function tsnFailed(it) {

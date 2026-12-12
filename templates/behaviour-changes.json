@@ -187,6 +187,17 @@
       "check": "Which agents here consult other agents (consult_agent) and whether the answers they get read 'if this, if that' when a detail is missing.",
       "on": "A consulted agent may ask one short question back before answering, and answers with its stated assumptions if no answer comes in time (15 minutes, or 30 when the asking agent was busy).",
       "off": "A consulted agent answers with what it has and lists its assumptions, as before."
+    },
+    {
+      "id": "command-check-by-action",
+      "leadMay": false,
+      "title": "The command checker judges what a command does, not the words in it",
+      "changes": "This is a security setting for the checker that decides whether an agent may run a shell command. Today it also refuses a command that merely contains a risky word, such as kill, mail, nc, reboot or telegram, in a file name, a search pattern or a quoted text (for example reading notes/kill-list.md, or git push origin my-f-branch). With this on, those words count only when they are the program being run (kill 1, sudo reboot, git push --force) or one of its key arguments, so a harmless command that mentions a word is no longer stopped. A few small clean-ups come with it: chmod 600 on the agent's own file is an ordinary write, ssh-keygen -C name@example.com is not treated as a connection, and writing to /dev/stderr is allowed. Anything the checker cannot read with certainty (a program built at run time, code in a string such as bash -c, a command it cannot parse) is still judged by the old word rules, so nothing risky becomes allowed that it caught before except the words inside plain text. Either way every refusal now names the rule that applied.",
+      "benefits": "Agents stop being blocked by harmless commands, so there are fewer refusals to work around and fewer questions to the owner or the lead, while the dangerous actions stay refused.",
+      "costs": "A risky word that only appears in plain text (for example echo kill, or reboot-plan.txt) no longer stops a command on the word alone; what the command really does is still checked, and the program names the checker knows (kill, reboot, mail, nc, git push --force and the rest of its list) are still refused. A program it does not know that runs another command from text it is given is still judged by the old word rules.",
+      "check": "Which agents here run shell commands, and what refusals they have been given for harmless commands (the refusal text now names the rule). This is a security change: read the 'on' text against what your agents do before turning it on.",
+      "on": "Risky words stop a command only when they are the program it runs or one of that program's key arguments; commands that only mention a word run. Code in strings, computed programs and commands the checker cannot read keep the strict word rules.",
+      "off": "The checker keeps stopping any command that contains a risky word, as before. Refusals still name the rule."
     }
   ]
 }

@@ -25,7 +25,7 @@ test('sdkHook({ boxed: true }) refuses the box\'s sign-in file for a worker reco
 
   const boxed = await g.sdkHook({ agentName: 'tw-1', cwd: '/tmp', boxed: true })(pre('mcp__hub__Read', { file_path: CRED }));
   assert.strictEqual(boxed.decision, 'block', 'refused');
-  assert.match(boxed.reason, /^\[DENIED BY POLICY\]/);
+  assert.match(boxed.reason, /^\[DENIED BY POLICY: secret-read\]/);
   assert.match(boxed.reason, /credentials|hub data/);
 
   const plain = await g.sdkHook({ agentName: 'tw-1', cwd: '/tmp', boxed: false })(pre('mcp__hub__Read', { file_path: CRED }));

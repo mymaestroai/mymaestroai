@@ -27408,7 +27408,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // text (escaped), never markup. The panel is one node that message rewrites keep (setMessageHtml).
     // ── tool-result helpers (begin) ──
     function toolResultDenied(output) {
-      return /^\s*(?:PreToolUse:\S+ hook [A-Za-z ]*:\s*)?\[(?:DENIED(?: BY (?:POLICY|OWNER))?|NOT APPROVED)\]/.test(String(output ?? ''));
+      return /^\s*(?:PreToolUse:\S+ hook [A-Za-z ]*:\s*)?\[(?:DENIED(?: BY (?:POLICY(?:: [a-z][a-z-]*)?|OWNER))?|NOT APPROVED)\]/.test(String(output ?? ''));
     }
     // ── tool-result helpers (end) ──
     const TOOLS_HEIGHT_KEY = 'hub-tools-height';

@@ -33,7 +33,7 @@ function assertRefused(d, label) {
   assert.strictEqual(d.decision, 'deny', label);
   assert.strictEqual(d.cls, 'settings_file', label);
   const text = tp.denialText(d);
-  assert.match(text, /^\[DENIED BY POLICY\] Agents do not edit My Maestro's settings files directly \(/, label);
+  assert.match(text, /^\[DENIED BY POLICY: settings-file\] Agents do not edit My Maestro's settings files directly \(/, label);
   assert.match(text, /change_setting tool/, label);
   assert.match(text, /Do not work around it\.$/, label);
 }
@@ -356,7 +356,7 @@ test('the local models folder (data/local-models/: the config.yaml the proxy run
     assert.strictEqual(d.decision, 'deny', label);
     assert.strictEqual(d.cls, 'settings_file', label);
     const text = tp.denialText(d);
-    assert.ok(text.startsWith(`[DENIED BY POLICY] Agents do not edit My Maestro's settings files directly (${file})`), `${label}: ${text}`);
+    assert.ok(text.startsWith(`[DENIED BY POLICY: settings-file] Agents do not edit My Maestro's settings files directly (${file})`), `${label}: ${text}`);
     assert.match(text, /use the local_model tool: it shows the owner a card/, label);
     assert.match(text, /Do not work around it\.$/, label);
   };
