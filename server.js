@@ -4808,6 +4808,7 @@ server.listen(PORT, HOST, () => {
   } catch (e) { console.error('[settings-journal] file watch not started:', e.message); }
   // A change whose file was written but whose commit line was not (a crash, a full disk) is still pending in the journal: it gets its commit
   // line when the live value is the entry's "after", else a failed line (lib/settings-journal reconcile).
+  try { require('./lib/consult-ask-back').getStore().start(); } catch (e) { console.error('[ask-back] waiting questions not restored:', e.message); }   // questions waiting for an answer get their timers back
   try { require('./lib/settings-journal').reconcile(); } catch (e) { console.error('[settings-journal] pending entries not reconciled:', e.message); }
   // MyMaestroNet (lib/net): does nothing while the network switch is off
   try { require('./lib/net').getNet().start().catch((e) => console.error('[mmnet] not started:', e.message)); } catch (e) { console.error('[mmnet] not started:', e.message); }
