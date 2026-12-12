@@ -243,11 +243,48 @@ test('the Files panel listing and the Files folder index hide a .text folder', (
   assert.ok(idx.includes('a.pdf')); assert.ok(!idx.includes('.text') && !idx.includes('page-001'));
 });
 
-test('guidance: the .text hint is in the Files folder section only (not in the boxed line, so it is seen once); the setting defaults on', () => {
+test('hasTextCopies: true for .text at the root or one level down, false for empty, missing, too deep and a file named .text', () => {
+  const { hasTextCopies } = require('../lib/doc-text');
+  const empty = tmp();
+  assert.strictEqual(hasTextCopies(empty), false, 'empty folder');
+  const none = tmp(); fs.mkdirSync(path.join(none, 'x'));
+  assert.strictEqual(hasTextCopies(none), false, 'a subfolder without .text');
+  const mk = (p) => { const parts = []; let acc = p; while (!fs.existsSync(acc)) { parts.push(acc); acc = path.dirname(acc); } parts.reverse().forEach((d) => fs.mkdirSync(d)); };   // the data guard's mkdirSync does not forward recursive
+  const atRoot = tmp(); mk(path.join(atRoot, '.text', 'a.pdf'));
+  assert.strictEqual(hasTextCopies(atRoot), true, '.text directly in the folder');
+  const inSub = tmp(); mk(path.join(inSub, 'sub', '.text', 'a.pdf'));
+  assert.strictEqual(hasTextCopies(inSub), true, '.text one level down');
+  const tooDeep = tmp(); mk(path.join(tooDeep, 'a', 'b', '.text'));
+  assert.strictEqual(hasTextCopies(tooDeep), false, '.text two levels down is not seen (not walked deeper)');
+  assert.strictEqual(hasTextCopies(path.join(tmp(), 'missing')), false, 'missing folder: errors are false');
+  const named = tmp(); fs.writeFileSync(path.join(named, '.text'), 'x');
+  assert.strictEqual(hasTextCopies(named), false, 'a file named .text does not count');
+});
+
+test('hasTextCopies: the answer is cached per folder for 60 s', () => {
+  const { hasTextCopies } = require('../lib/doc-text');
+  const d = tmp();
+  const now = { t: Date.now() };
+  const realNow = Date.now; Date.now = () => now.t;   // a stubbed clock so the TTL can be driven precisely
+  try {
+    assert.strictEqual(hasTextCopies(d), false);
+    fs.mkdirSync(path.join(d, '.text'));
+    now.t += 30 * 1000;
+    assert.strictEqual(hasTextCopies(d), false, 'within 60 s the cached answer is returned, the disk is not re-walked');
+    now.t += 60 * 1000;
+    assert.strictEqual(hasTextCopies(d), true, 'after the TTL the folder is walked again');
+  } finally { Date.now = realNow; }
+});
+
+test('guidance: the .text hint is in the Files folder section only when that folder has text copies, and not in the boxed line; the setting defaults on', () => {
   const { BOX_PDF_LINE, DOC_TEXT_HINT } = require('../lib/box-guidance');
   assert.equal(DOC_TEXT_HINT, 'Uploaded PDFs and photos of documents also get text copies, one file per page, in a .text folder beside them: rg -n "word" .text finds a file and page.');
   assert.ok(!BOX_PDF_LINE.includes(DOC_TEXT_HINT), 'boxed agents get the hint once, via the Files folder section');
-  assert.match(read('lib/agents.js'), /## Files folder[^`]*\$\{require\('\.\/box-guidance'\)\.DOC_TEXT_HINT\}/);
+  // The hint was previously unconditional: every agent was told .text copies exist even when their Files
+  // folder had none. It is now shown only when hasTextCopies(filesRoot) is true (one level down at most,
+  // cached 60 s) — the section must gate the hint on that check, and nothing else in the section changes.
+  assert.match(read('lib/agents.js'), /const hint = require\('\.\/doc-text'\)\.hasTextCopies\(filesRoot\) \? ` \$\{require\('\.\/box-guidance'\)\.DOC_TEXT_HINT\}` : '';/);
+  assert.match(read('lib/agents.js'), /Keep deliverables for the owner here\.\$\{hint\}\\n\\n\$\{fileMentionRule\(filesRoot\)\}/);
   assert.match(read('lib/doc-text.js'), /getSetting\('docTextCopies'\) !== false/);
 });
 
