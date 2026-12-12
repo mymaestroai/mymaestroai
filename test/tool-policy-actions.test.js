@@ -51,7 +51,7 @@ test('every rule id of the plan has a plain reason and alternative; each word ru
     assert.ok(/^[a-z]/.test(tp.RULE_HELP[r].reason) && tp.RULE_HELP[r].reason.length > 10, `${r} reason`);
     assert.ok(/[.]$/.test(tp.RULE_HELP[r].alternative) && tp.RULE_HELP[r].alternative.length > 10, `${r} alternative`);
   }
-  assert.deepStrictEqual(tp.RULES.filter(r => !PLAN_RULES.includes(r)), ['web-access'], 'the one id beyond the plan: web access refused by a role');
+  assert.deepStrictEqual(tp.RULES.filter(r => !PLAN_RULES.includes(r)), ['checker-error', 'web-access'], 'the ids beyond the plan: the checker could not read a command, web access refused by a role');
   assert.strictEqual(tp.DESTROY_RE.length, tp.DESTROY_RULE.length, 'one rule name per destroy word rule');
   assert.strictEqual(tp.SEND_RE.length, tp.SEND_RULE.length, 'one rule name per send word rule');
   for (const r of [...tp.DESTROY_RULE, ...tp.SEND_RULE]) assert.ok(tp.RULE_HELP[r], r);
@@ -489,4 +489,50 @@ test('a NAME=value word keeps the word rules for the quoted text of the segment 
   assert.strictEqual(bash('worker', 'FOO=1 echo "reboot"', true).cls, 'destroy');
   assert.strictEqual(bash('worker', 'env FOO=1 echo "reboot"', true).cls, 'destroy');
   assert.strictEqual(bash('worker', 'echo "reboot"', true).cls, 'read');
+});
+
+// ── options that make a program run another program (by-action ON and OFF) ─────────────────────────────────────────────
+const classifyBoth = (command) => [false, true].map((on) => [on, tp.classifyCommand(command, { cwd: WORKSPACE, roots: [WORKSPACE], byAction: on })]);
+test('rg --pre / --hostname-bin run a program: a known one is judged as that command, anything else is computed', () => {
+  for (const [on, r] of classifyBoth('rg --pre reboot x')) assert.ok(r.cls === 'destroy' && r.rule === 'power', `--pre reboot, byAction ${on}: ${JSON.stringify(r)}`);
+  for (const [on, r] of classifyBoth('rg --pre=reboot x')) assert.ok(r.cls === 'destroy' && r.rule === 'power', `--pre=reboot, byAction ${on}: ${JSON.stringify(r)}`);
+  for (const [on, r] of classifyBoth('rg --hostname-bin reboot x')) assert.ok(r.cls === 'destroy' && r.rule === 'power', `--hostname-bin, byAction ${on}`);
+  for (const c of ['rg --pre /tmp/x.sh p .', 'rg --pre=./evil.sh p .']) {
+    for (const [on, r] of classifyBoth(c)) assert.ok(r.cls === 'admin' && r.rule === 'computed-program', `${c}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
+  for (const c of ["rg --pre-glob '*.gz' p .", 'rg pattern .']) for (const [on, r] of classifyBoth(c)) assert.strictEqual(r.cls, 'read', `${c}, byAction ${on}`);
+});
+test('other options that name a program to run are judged as that program (sweep)', () => {
+  const power = ['git difftool -x reboot', 'git difftool --extcmd=reboot', 'git rebase -x reboot', 'git rebase --exec reboot', 'git grep -Oreboot x', 'git bisect run reboot',
+    'git submodule foreach reboot', 'git filter-branch --tree-filter reboot', 'sort --compress-program=reboot f', 'ssh -o ProxyCommand=reboot h', 'ssh -oLocalCommand=reboot h',
+    'scp -o ProxyCommand=reboot a b:c', 'scp -S reboot a b:c', 'sftp -S reboot h', 'ag --pager reboot x', 'tar --rmt-command=reboot -xf a.tar', 'find . -exec reboot {} ;',
+    'xargs reboot', 'timeout 5 reboot', 'nice reboot', 'nohup reboot', 'env reboot', 'stdbuf -o0 reboot', 'watch reboot'];
+  for (const c of power) for (const [on, r] of classifyBoth(c)) assert.ok(r.cls === 'destroy' && r.rule === 'power', `${c}, byAction ${on}: ${JSON.stringify(r)}`);
+  const computed = ['sort --compress-program /tmp/z f', 'sftp -S /tmp/z h', 'ssh -F cfg h', 'scp -F cfg a b:c', 'curl -K cfg', 'curl --config=cfg u', 'ssh-keygen -D /tmp/l.so', 'ssh-add -s /tmp/l.so'];
+  for (const c of computed) for (const [on, r] of classifyBoth(c)) assert.ok(r.cls === 'admin' && r.rule === 'computed-program', `${c}, byAction ${on}: ${JSON.stringify(r)}`);
+  for (const c of ['git rebase main', 'git difftool', 'git grep x', 'sort f', 'git submodule status']) for (const [on, r] of classifyBoth(c)) assert.strictEqual(r.cls, 'read', `${c}, byAction ${on}`);
+});
+test('words that are names of Object.prototype are plain words, not keys (gh constructor, __proto__, toString)', () => {
+  for (const c of ['gh api constructor --paginate', 'gh __proto__ x', 'gh toString x', 'gh constructor create', 'gh hasOwnProperty x']) {
+    for (const on of [false, true]) {
+      let r;
+      assert.doesNotThrow(() => { r = tp.classifyCommand(c, { cwd: WORKSPACE, roots: [WORKSPACE], byAction: on }); }, `${c}, byAction ${on}`);
+      assert.notStrictEqual(r.rule, 'checker-error', c);
+      assert.doesNotThrow(() => bash('worker', c, on));
+    }
+  }
+  assert.strictEqual(tp.classifyCommand('gh pr create', { cwd: WORKSPACE, roots: [WORKSPACE], byAction: true }).rule, 'account-api');
+});
+test('a classification that throws is a deny-level checker-error, never an exception', () => {
+  const bad = { toString() { throw new Error('boom'); } };   // String(command) throws inside the classifier
+  for (const on of [false, true]) {
+    let r;
+    assert.doesNotThrow(() => { r = tp.classifyCommand(bad, { byAction: on }); });
+    assert.deepStrictEqual([r.cls, r.rule], ['admin', 'checker-error']);
+    assert.strictEqual(r.reason, 'the command checker could not read this command');
+    let d;
+    assert.doesNotThrow(() => { d = bash('worker', bad, on); });
+    assert.ok(d.decision === 'deny' && d.rule === 'checker-error', JSON.stringify(d));
+  }
+  assert.ok(uiDenied && tp.denialText && /could not read/.test(tp.denialText({ rule: 'checker-error', cls: 'admin', decision: 'deny', reason: 'x' }) || ''));
 });
