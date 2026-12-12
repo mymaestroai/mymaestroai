@@ -14,7 +14,7 @@ const sdkChat = L('sdk-chat');
 const workerPolicy = L('worker-policy');
 
 const EXPECTED = ['consult_agent', 'spawn_workers', 'list_agents', 'read_memory', 'read_session_notes', 'read_shared_memory',
-  'search_shared_memory', 'run_job', 'job_status', 'job_cancel', 'list_jobs',
+  'search_shared_memory', 'run_job', 'job_status', 'job_cancel', 'list_jobs', 'figure_lookup',
   'Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];   // the hub's hands: reads and searches in parallel, as Claude Code does
 
 test('the concurrency-safe set is exactly the agreed tools', () => {
@@ -38,7 +38,9 @@ test('buildHubMcpServer takes its readOnlyHint from the module', async () => {
   }
   const names = new Set(server.tools.map(t => t.name));
   const HANDS = new Set(['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);   // served by the "hub" hands server (lib/hub-tools), not agent-hub
-  for (const n of EXPECTED) if (!HANDS.has(n)) assert.ok(names.has(n), n + ' is registered');
+  const ADMIN_SIDE_ONLY = new Set(['figure_lookup']);   // offered to a named admin-side agent only (this agent is unknown): test/verified-figures.test.js
+  for (const n of EXPECTED) if (!HANDS.has(n) && !ADMIN_SIDE_ONLY.has(n)) assert.ok(names.has(n), n + ' is registered');
+  assert.ok(!names.has('figure_lookup') && !names.has('figure_record'), 'an unknown agent gets no verified-figures tools');
 });
 
 test('planBatches groups consecutive safe calls and isolates the rest', () => {

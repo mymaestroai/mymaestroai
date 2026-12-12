@@ -514,6 +514,7 @@ The computer the hub runs on, checked so the operator hears about a filling disk
 | Background and time | `run_job`, `job_status`, `job_cancel`, `list_jobs`, `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task` |
 | Hands | `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebSearch`, `WebFetch` (section 8.2) |
 | Output | `generate_image`; fenced `chart`, `mermaid`, `svg`, `html` blocks render in the chat |
+| Verified figures (admin-side agents only) | `figure_lookup`, `figure_record` (`lib/verified-figures.js`, `data/verified-figures.json`, 0600; official government sources only; a different value for the same key + year + place is a conflict unless `update` is true; checkedBy is the calling agent, never an argument; offered by `figuresOffered` in `lib/sdk-chat.js` on the gateway list, the Claude MCP server and so the Codex bridge, never to a member-owned agent) |
 | Channels | `comms_channels`, `comms_send` (Telegram) |
 | Wallet (wallet agents only) | `wallet_status`, `wallet_balances`, `wallet_quote_swap`, `wallet_swap`, `wallet_send_transaction`, `wallet_read_contract`, Hyperliquid tools |
 | Connectors and modules | tools named `<connector>__<tool>` for granted agents |

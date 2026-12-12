@@ -198,6 +198,17 @@
       "check": "Which agents here run shell commands, and what refusals they have been given for harmless commands (the refusal text now names the rule). This is a security change: read the 'on' text against what your agents do before turning it on.",
       "on": "Risky words stop a command only when they are the program it runs or one of that program's key arguments; commands that only mention a word run. Code in strings, computed programs and commands the checker cannot read keep the strict word rules.",
       "off": "The checker keeps stopping any command that contains a risky word, as before. Refusals still name the rule."
+    },
+    {
+      "id": "verified-figures-guidance",
+      "leadMay": true,
+      "title": "Agents check the table of verified figures before quoting one",
+      "changes": "Agents check the shared table of verified figures (tax limits, rates) before quoting one, and add figures they verify from an official source. Adds one short line to your own agents' instructions, and only once the table holds at least one figure: before quoting a yearly limit, rate or threshold, check the table (figure_lookup); when a figure is verified from an official source, save it (figure_record) with its link and date. Members' agents do not get the line.",
+      "benefits": "Agents quote a limit or rate you can trace to an official source and its date, and a figure checked once does not have to be looked up again by the next agent.",
+      "costs": "About 35 words more in your agents' instructions once the table has a figure, and a quick table lookup before a figure is quoted.",
+      "check": "Whether agents here quote yearly limits, rates or thresholds (tax, benefits, contribution limits) and whether the table of verified figures already holds any.",
+      "on": "Your own agents get the line while the table holds at least one figure.",
+      "off": "No such line; agents quote figures as before."
     }
   ]
 }
