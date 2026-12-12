@@ -1009,6 +1009,7 @@
   ],
   "tools": [
     "append_memory",
+    "ask_back",
     "ask_linked_agent",
     "ask_user",
     "behaviour_change",

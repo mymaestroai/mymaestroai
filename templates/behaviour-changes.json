@@ -176,6 +176,17 @@
       "check": "Whether people here make voice calls, and whether they ask for stories or longer explanations on them or mostly want short answers.",
       "on": "On a call, a story or an explanation of up to about 300 words is read in full; lists, tables and code go to the chat. Anyone can still pick a shorter limit in their voice settings.",
       "off": "On a call, a reply is read up to its first few sentences and about 40 more words; the rest goes to the chat, and saying \"yes\" reads it. Anyone can still pick \"All plain speech\" in their voice settings."
+    },
+    {
+      "id": "consult-ask-back",
+      "leadMay": true,
+      "title": "Consulted agents can ask one question back",
+      "changes": "When one of your agents asks another for help and a key fact is missing, the helper can ask one short question back and get the answer before giving its advice.",
+      "benefits": "Specialists give one firm answer instead of an 'if this, if that' reply, and you avoid the extra rounds of questions that follow.",
+      "costs": "A consultation can take one extra short exchange. If no answer comes within 15 minutes, the helper answers with its stated assumptions.",
+      "check": "Which agents here consult other agents (consult_agent) and whether the answers they get read 'if this, if that' when a detail is missing.",
+      "on": "A consulted agent may ask one short question back before answering, and answers with its stated assumptions if no answer comes within 15 minutes.",
+      "off": "A consulted agent answers with what it has and lists its assumptions, as before."
     }
   ]
 }
