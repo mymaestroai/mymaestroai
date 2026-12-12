@@ -114,7 +114,19 @@ const ttLive = require('./lib/tiger-team-live');
 const ttNewStream = () => new ttLive.TeamStream({ store: ttStore, getState: id => activeTigerTeams.get(id) || null });
 // The sandbox image build as a detached job (the Settings button and the automatic rebuild after an update both start it here).
 // The image name always comes from the sandbox (HUB_SANDBOX_IMAGE or agent-hub-sandbox:latest). Returns the job record.
+// One build at a time: both callers go through the guard, a second ask gets the running job back ({ ...job, alreadyRunning: true }).
+// Created on first use, not at module load: tests that run slices of server.js with their own require cannot resolve './lib/sandbox'.
+let sandboxBuildStarter = null;
+const makeSandboxBuildStarter = () => require('./lib/sandbox').createBuildStarter({
+  runningJob: () => { try { return getJobRunner().list('maestro').find((j) => j.name === SANDBOX_BUILD_JOB && j.status === 'running') || null; } catch { return null; } },
+  launch: (o) => launchSandboxBuildJob(o),
+});
 async function startSandboxBuildJob({ version = '' } = {}) {
+  if (!sandboxBuildStarter) sandboxBuildStarter = makeSandboxBuildStarter();
+  const r = await sandboxBuildStarter({ version });
+  return r.job ? { ...r.job, alreadyRunning: r.alreadyRunning } : r.job;
+}
+async function launchSandboxBuildJob({ version = '' } = {}) {
   const sb = require('./lib/sandbox').getSandbox();
   const runner = getJobRunner();
   const job = await runner.run({ owner: 'maestro', name: SANDBOX_BUILD_JOB, command: sb.buildCommand({ version, root: __dirname }), cwd: __dirname, timeoutMinutes: 30 });
@@ -2640,7 +2652,7 @@ async function handleHttpRequest(req, res) {
         // The image build takes minutes: run it as a detached job so the owner can watch it in the jobs list.
         const b = JSON.parse((await readBody(req)) || '{}');
         const job = await startSandboxBuildJob({ version: b.version });
-        return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null });
+        return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null, ...(job && job.alreadyRunning ? { alreadyRunning: true } : {}) });
       }
       // "Move now" on Settings -> Status (admins only, like every /api/sandbox route): one try of a home move that failed
       const mh = pathname.match(/^\/api\/sandbox\/agents\/([^/]+)\/move-home$/);

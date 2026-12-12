@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 if (!process.env.HUB_HOME) { process.env.HUB_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-pdf-home-')); }
-const { createSandbox, shouldAutoRebuild, maybeAutoRebuild } = require('../lib/sandbox');
+const { createSandbox, createBuildStarter, shouldAutoRebuild, maybeAutoRebuild } = require('../lib/sandbox');
 const { createReadiness } = require('../lib/readiness');
 const { boxToolsNote, BOX_PDF_LINE } = require('../lib/box-guidance');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
@@ -152,7 +152,7 @@ test('guidance: the PDF tools line is given to a boxed agent and not to a host a
   assert.ok(boxToolsNote(true).includes(BOX_PDF_LINE));
   for (const w of ['pdftotext -layout file.pdf -', 'pdfinfo', 'pdftoppm -r 110 -png -f N -l N file.pdf page', 'tesseract image.png -', 'pypdf']) assert.ok(BOX_PDF_LINE.includes(w), w);
   const sdk = read('lib/sdk-chat.js');
-  assert.equal((sdk.match(/\$\{boxToolsNote\(hands\.sandboxed && !hands\.withheld\)\}/g) || []).length, 2);
+  assert.equal((sdk.match(/\$\{boxToolsNote\(hands\.sandboxed && !hands\.withheld && hands\.pdfTools\)\}/g) || []).length, 2);
 });
 
 // ── gateway agents: the same line in the gateway system prompt ──
@@ -172,7 +172,7 @@ test('gateway: buildAllTools gives a boxed agent with a working box the PDF tool
     const path = require('path'); const lib = process.argv[2];
     const sdk = require(path.join(lib, 'sdk-chat')); const sb = require(path.join(lib, 'sandbox')).getSandbox();
     let up = true;
-    sb.isSandboxed = (a) => !!(a && a.name === 'boxed-gw'); sb.available = async () => up; sb.ensure = async () => {}; sb.mountsFor = () => [];
+    sb.isSandboxed = (a) => !!(a && a.name === 'boxed-gw'); sb.available = async () => up; sb.ensure = async () => {}; sb.mountsFor = () => []; sb.boxHasPdfTools = async () => true;
     const fakeRes = { writableEnded: false, destroyed: false, on() {}, write() { return true; } };
     (async () => {
       const note = async (name) => { const r = await sdk.__moduleTurn.buildAllTools(name, fakeRes); return r.handlers.__boxNote; };
@@ -209,6 +209,126 @@ test('gateway: the system prompt carries the PDF tools line for a boxed agent, a
   assert.ok(!(await gatewayPrompt(boxToolsNote(false))).includes(LINE), 'host agent or withheld box (no note)');
   assert.ok(!(await gatewayPrompt(undefined)).includes(LINE), 'no note at all');
   const sdk = read('lib/sdk-chat.js');
-  assert.match(sdk, /handlers\.__boxNote = boxToolsNote\(hands\.sandboxed && !hands\.withheld\);/, 'the same condition as the other two paths');
+  assert.match(sdk, /handlers\.__boxNote = boxToolsNote\(hands\.sandboxed && !hands\.withheld && hands\.pdfTools\);/, 'the same condition as the other two paths');
   assert.match(sdk, /systemPrompt \+= \(handlers && handlers\.__boxNote\) \|\| '';/);
+});
+
+// ── review fixes (piece A) ──
+test('fix 1: the automatic rebuild never touches a custom image without our label; a labelled or default-named image is rebuilt', async () => {
+  const text = 'FROM node:22-bookworm-slim\n';
+  const old = { 'hub.dockerfile': sha('FROM something-older\n') };
+  const decide = async (image, labels) => {
+    const { sb } = rigWith(text, labels, image);
+    const st = await sb.status();
+    let started = 0;
+    await maybeAutoRebuild({ sandbox: { status: async () => st, isSandboxed: () => true }, agents: async () => [{ name: 'a' }], buildRunning: async () => false, start: async () => { started++; }, log: () => {}, state: { tried: false } });
+    return { st, started };
+  };
+  const custom = await decide('my-registry.local:5000/custom-box:v7', {});
+  assert.equal(custom.st.imageStale, true, 'status still shows it out of date');
+  assert.equal(custom.started, 0, 'custom name, no label: no automatic rebuild');
+  assert.equal((await decide('my-registry.local:5000/custom-box:v7', null)).started, 0, 'custom name, image without any labels');
+  assert.equal((await decide('my-registry.local:5000/custom-box:v7', old)).started, 1, 'custom name carrying our label with an old hash: rebuilt');
+  assert.equal((await decide(undefined, {})).started, 1, 'default name, no label: rebuilt');
+  assert.equal(shouldAutoRebuild({ docker: true, anySandboxed: true, imageReady: true, imageStale: true, buildRunning: false, managed: false }), false);
+});
+
+test('fix 2: one build at a time: two quick calls launch once and return the same job; a running build job is returned without a launch', async () => {
+  let launches = 0, list = [];
+  const start = createBuildStarter({ runningJob: async () => list.find((j) => j.status === 'running') || null, launch: async () => { launches++; await new Promise((r) => setTimeout(r, 20)); return { id: 'job-1' }; } });
+  const [a, b] = await Promise.all([start({ version: '' }), start({ version: '' })]);
+  assert.equal(launches, 1);
+  assert.equal(a.job.id, 'job-1'); assert.equal(b.job.id, 'job-1');
+  assert.equal(a.alreadyRunning, false); assert.equal(b.alreadyRunning, true);
+  list = [{ id: 'job-1', status: 'running' }];
+  const c = await start();
+  assert.equal(launches, 1, 'no launch while the job list shows a running build'); assert.equal(c.job.id, 'job-1'); assert.equal(c.alreadyRunning, true);
+  list = [];
+  assert.equal((await start()).job.id, 'job-1'); assert.equal(launches, 2, 'the guard is cleared after the launch ended');
+  // a failed launch clears the guard too
+  let fail = true; const s2 = createBuildStarter({ runningJob: async () => null, launch: async () => { if (fail) throw new Error('boom'); return { id: 'j2' }; } });
+  await assert.rejects(s2()); fail = false; assert.equal((await s2()).job.id, 'j2');
+  const server = read('server.js');
+  assert.match(server, /async function startSandboxBuildJob[\s\S]{0,200}sandboxBuildStarter\(/, 'server.js: both callers go through the guard');
+  assert.match(server, /alreadyRunning: true/);
+});
+
+test('fix 3: a failed docker build fails the job command (bash, pipefail); a good build exits 0', () => {
+  const { spawnSync } = require('child_process');
+  const text = 'FROM node:22-bookworm-slim\n';
+  const { sb } = rigWith(text, sha(text));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-fakebin-')); const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-fakeroot-'));
+  const cmdText = sb.buildCommand({ root });
+  const runWith = (code) => {
+    fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\nif [ "$1" = build ]; then echo building; echo oops >&2; exit ${code}; fi\necho images-ok\n`, { mode: 0o755 });
+    const job = path.join(bin, 'job.sh'); fs.writeFileSync(job, cmdText + '\n');   // the job runner runs the command as `bash job.sh`
+    return spawnSync('bash', [job], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  };
+  assert.notEqual(runWith(1).status, 0, 'docker build failed -> the command fails');
+  assert.equal(runWith(0).status, 0);
+  assert.match(runWith(0).stdout, /images-ok/);
+});
+
+test('fix 4: boxHasPdfTools: the running box must be on an image with our label that is current; errors and old images say no', async () => {
+  const text = 'FROM node:22-bookworm-slim\n';
+  const CUR = 'sha256:' + 'a'.repeat(64), OLD = 'sha256:' + 'b'.repeat(64);
+  const mk = ({ boxImage, labels, failInspect } = {}) => {
+    const calls = [];
+    const run = async (args) => {
+      calls.push(args);
+      if (args[0] === 'inspect') { if (failInspect) throw new Error('No such container'); return { stdout: boxImage + '\n', stderr: '', code: 0 }; }
+      if (args[0] === 'image' && args[1] === 'inspect') {
+        const f = args[args.indexOf('--format') + 1];
+        if (f === '{{.Id}}') return { stdout: CUR + '\n', stderr: '', code: 0 };
+        return { stdout: JSON.stringify(labels(args[args.length - 1])) + '\n', stderr: '', code: 0 };
+      }
+      return { stdout: '', stderr: '', code: 0 };
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-pdf-')); const file = path.join(dir, 'Dockerfile'); fs.writeFileSync(file, text);
+    return { sb: createSandbox({ docker: run, dockerfile: file, dataDir: dir, log: () => {} }), calls };
+  };
+  const agent = { name: 'a' };
+  assert.equal(await mk({ boxImage: CUR, labels: () => ({ 'hub.dockerfile': sha(text) }) }).sb.boxHasPdfTools(agent), true, 'current image with the current label');
+  assert.equal(await mk({ boxImage: OLD, labels: (id) => (id === CUR ? { 'hub.dockerfile': sha(text) } : null) }).sb.boxHasPdfTools(agent), false, 'unlabelled old image');
+  assert.equal(await mk({ boxImage: OLD, labels: () => ({ 'hub.dockerfile': sha('older\n') }) }).sb.boxHasPdfTools(agent), false, 'labelled but another hash and not the current image');
+  assert.equal(await mk({ boxImage: CUR, labels: () => ({ 'hub.dockerfile': sha('older\n') }) }).sb.boxHasPdfTools(agent), true, 'same id as the current image');
+  assert.equal(await mk({ failInspect: true }).sb.boxHasPdfTools(agent), false, 'docker error');
+  // cached: a second ask does not inspect the image again
+  const c = mk({ boxImage: CUR, labels: () => ({ 'hub.dockerfile': sha(text) }) });
+  await c.sb.boxHasPdfTools(agent); const n = c.calls.filter(a => a[0] === 'image').length; await c.sb.boxHasPdfTools(agent);
+  assert.equal(c.calls.filter(a => a[0] === 'image').length, n);
+});
+
+test('fix 4: handsForTurn computes pdfTools only for a sandboxed agent with a box; a host agent makes no docker call and gets no line', () => {
+  const { spawnSync } = require('child_process');
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const ISO = makeIsolatedInstall('sbx-pdf-hands-');
+  fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify([
+    { name: 'boxed-gw', display: 'B', model: 'local/qwen3.8-27b', category: 'worker' },
+    { name: 'host-gw', display: 'H', model: 'local/qwen3.8-27b', category: 'worker' },
+  ]));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-pdf-hands-script-'));
+  const script = path.join(scratch, 'child.js');
+  fs.writeFileSync(script, `
+    const path = require('path'); const lib = process.argv[2];
+    const sdk = require(path.join(lib, 'sdk-chat')); const sb = require(path.join(lib, 'sandbox')).getSandbox();
+    let asked = 0, answer = true;
+    sb.isSandboxed = (a) => !!(a && a.name === 'boxed-gw'); sb.available = async () => true; sb.ensure = async () => {}; sb.mountsFor = () => [];
+    sb.boxHasPdfTools = async () => { asked++; if (answer === 'throw') throw new Error('x'); return answer; };
+    (async () => {
+      const out = {};
+      out.boxed = (await sdk.handsForTurn('boxed-gw')).pdfTools; out.askedAfterBoxed = asked;
+      out.host = (await sdk.handsForTurn('host-gw')).pdfTools; out.askedAfterHost = asked;
+      answer = false; out.old = (await sdk.handsForTurn('boxed-gw')).pdfTools;
+      answer = 'throw'; out.err = (await sdk.handsForTurn('boxed-gw')).pdfTools;
+      process.stdout.write('RESULT' + JSON.stringify(out)); process.exit(0);
+    })().catch(e => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
+  `);
+  const r = spawnSync(process.execPath, [script, ISO.lib], { encoding: 'utf8', timeout: 120000, env: { ...process.env, HUB_HOME: ISO.home, HUB_AUTH_DIR: process.env.HUB_AUTH_DIR || '' } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout.slice(r.stdout.indexOf('RESULT') + 6));
+  assert.equal(out.boxed, true); assert.equal(out.askedAfterBoxed, 1);
+  assert.equal(out.host, false); assert.equal(out.askedAfterHost, 1, 'a host agent: no docker check');
+  assert.equal(out.old, false); assert.equal(out.err, false);
+  assert.equal(boxToolsNote(false && true), '', 'no pdf tools in the running box: no line');
 });
