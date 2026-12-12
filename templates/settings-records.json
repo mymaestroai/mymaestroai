@@ -31916,6 +31916,42 @@
     }
    ],
    "facts": "lib/share-address.js cleanPublicUrl (http or https, host and optional port, no path, query or user name; stored as an origin; empty removes it) via lib/settings-apply cleanSettingsPatch; read by lib/share-address shareAddresses for the invite link (POST /api/users with invite); read per invite, no restart."
+  },
+  {
+   "id": "OPT-1121",
+   "kind": "setting",
+   "name": "Allowances",
+   "labels": [
+    "Allowances",
+    "Scratch folder",
+    "Folder variables",
+    "Files it may add to"
+   ],
+   "what": "Extra things this agent may do: a private scratch folder it may delete in, $SCRATCH judged by where it points, and files it may only add to.",
+   "when": "Give the scratch folder to an agent that makes temporary files and needs to clean them up. Add a file to the add-only list when the agent keeps a log or notes there and must never overwrite them. Leave everything off for any other agent.",
+   "risk": "The agent can create and delete anything inside its scratch folder without asking, and add to the files you list. It cannot overwrite those files, and the hub's own data and secrets can never be listed.",
+   "def": "Default: off. We recommend turning on only what the agent needs.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "allowances",
+    "scratch",
+    "scratch folder",
+    "delete",
+    "rm",
+    "append only",
+    "add to file",
+    "tee -a",
+    "SCRATCH variable"
+   ],
+   "scope": "per-agent",
+   "home": "Agent card > Access",
+   "storedAs": "agents[].allowances",
+   "anchors": [],
+   "facts": "Stored agents[].allowances { scratch?, envPaths?, appendFiles? } lib/agents.js cleanAllowances (admin only, lib/settings-apply); read by lib/tool-policy.js policyFor (never for a member's or a link's agent); the scratch folder is ensureScratch (workspace/scratch, mode 0700, never a link); SCRATCH is set on every shell call from the agent's current record (lib/sdk-chat scratchEnvFn, lib/sandbox exec). No restart.",
+   "leadAgentAccess": true
   }
  ]
 }

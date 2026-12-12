@@ -72,8 +72,7 @@ const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'data-guard-run-'));
 env.MM_DATA_GUARD_REPORT = path.join(reportDir, 'refused.jsonl');
 fs.writeFileSync(env.MM_DATA_GUARD_REPORT, '', { mode: 0o600 });   // made before the run: a report that cannot be read back fails it
 // Only these policy tests need the operator's home pathname.
-const homePolicy = new Set(['test/lockbox-wire.test.js', 'test/tool-policy.test.js',
-  'test/tool-policy-heredoc.test.js']);
+const homePolicy = new Set(['test/lockbox-wire.test.js', 'test/tool-policy.test.js', 'test/tool-policy-heredoc.test.js']);
 const privateHome = path.join(sealRoot, 'home');
 fs.mkdirSync(privateHome, { mode: 0o700 });
 // Arguments: options (starting with '-', given as --name=value) go to both batches; anything else names test files,

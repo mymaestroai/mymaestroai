@@ -732,6 +732,151 @@ test('kept variables: a save sends lockboxEnvIfMatch (the list it was built from
   assert.strictEqual(all(again(t, 'OPT-0055'), 'input')[0].value, '', 'the row shows what the hub has');
 });
 
+// ---- 7. allowances -----------------------------------------------------------------------------------------
+// The Allowances record is not in the template yet (the server side of part 2 adds it); the test supplies it, as the pages'
+// hub will serve it once /api/settings-records learns it.
+const ALLOW_REC = {
+  id: 'OPT-1121', kind: 'setting', name: 'Allowances', labels: ['Allowances'],
+  what: 'Grants this agent a private scratch folder, variables judged by the folder they point to, and files it may add to (append only).',
+  risk: 'Each grant opens something to the agent that was refused before. We recommend granting only what the agent needs.',
+  def: 'Default: nothing is granted.', restart: false, danger: 'dangerous', who: 'admin', lead: 'confirm',
+  words: ['allowances', 'scratch', 'folder variables', 'append', 'append only'],
+  scope: 'per-agent', home: 'Agent card > Access', storedAs: 'agents[].allowances', anchors: [],
+};
+const withAllow = (over = {}) => setup(Object.assign({ records: ACCESS.concat([ALLOW_REC]) }, over));
+const swOf = (row, val) => all(row, 'input[value="' + val + '"]')[0];
+const pathsOf = (row) => all(row, '.ac-allowance-path').map((p) => p.textContent);
+const appendInputs = (row) => all(row, '.ac-allowance-filebox');
+const appendAdd = (row) => all(row, '.ac-allowance-append')[0];
+const removeBtn = (row) => all(row, '.ac-allowance-remove')[0];
+
+test('allowances: an admin sees the two switches, the path under the on one, the file list with a Remove each, and the add box', async () => {
+  const t = withAllow();
+  t.state.agents[1].allowances = { scratch: true, appendFiles: ['/x/team-a/case.md'] };
+  const row = await openAt(t, 'OPT-1121');
+  assert.ok(swOf(row, 'scratch'), 'the scratch switch is drawn');
+  assert.ok(swOf(row, 'envPaths'), 'the folder-variables switch is drawn');
+  assert.strictEqual(swOf(row, 'scratch').checked, true);
+  assert.strictEqual(swOf(row, 'envPaths').checked, false);
+  assert.match(row.textContent, /Scratch folder: a private folder where this agent may create and delete anything\./);
+  assert.match(row.textContent, /workspaces\/hazel\/scratch/, 'the path under the on switch');
+  assert.match(row.textContent, /Folder variables: judge \$SCRATCH and kept variables by the folder they point to\./);
+  assert.match(row.textContent, /Files it may add to \(append only\)/);
+  assert.deepStrictEqual(pathsOf(row), ['/x/team-a/case.md']);
+  assert.strictEqual(all(row, '.ac-allowance-remove').length, 1);
+  assert.strictEqual(appendInputs(row).length, 1);
+  assert.strictEqual(t.writes().length, 0, 'reading changes nothing');
+});
+
+test('allowances: a member-owned agent sees the one line instead of the controls, and nothing is read or sent', async () => {
+  const t = withAllow({ state: { role: 'member' } });
+  const row = await openAt(t, 'OPT-1121');
+  assert.match(row.textContent, /Allowances are not available for this agent\./);
+  assert.strictEqual(all(row, 'input').length, 0, 'no switches or boxes');
+  assert.strictEqual(t.writes().length, 0);
+});
+
+test('allowances: a non-admin never gets the Access section, so the row is not read or sent either', async () => {
+  const t = withAllow({ me: MEMBER });
+  t.state.agents[1].owner = 'sam';
+  await t.card.open('hazel');
+  await flush();
+  assert.strictEqual(all(t.card.el(), '.ac-row[data-ac-row="OPT-1121"]').length, 0);
+  assert.ok(!t.calls.some((c) => /\/api\/(policy|folders|sandbox|lockbox)/.test(c.url)), 'no Access data is read');
+  assert.strictEqual(t.writes().length, 0);
+});
+
+test('allowances: turning a switch on asks first and sends the whole allowances object; declining sends nothing', async () => {
+  const t = withAllow();
+  let row = await openAt(t, 'OPT-1121');
+  t.yes = false; t.calls.length = 0;
+  change(swOf(row, 'scratch'), true);
+  await flush();
+  assert.strictEqual(t.confirms.length, 1);
+  assert.match(t.confirms[0], /^Let Hazel create and delete anything inside its private scratch folder \(workspaces\/hazel\/scratch\)\?$/);
+  assert.strictEqual(t.patches().length, 0, 'declined: no request');
+  assert.strictEqual(swOf(again(t, 'OPT-1121'), 'scratch').checked, false, 'the old state shows again');
+  t.yes = true;
+  change(swOf(again(t, 'OPT-1121'), 'scratch'), true);
+  await flush();
+  assert.deepStrictEqual(t.patches().map((c) => [c.url, c.body]), [['/api/agents/hazel', { allowances: { scratch: true } }]], 'the whole object, built from the fresh read');
+  assert.strictEqual(t.state.agents[1].allowances.scratch, true);
+  // a second grant names both bits in one sentence
+  t.calls.length = 0;
+  change(swOf(again(t, 'OPT-1121'), 'envPaths'), true);
+  await flush();
+  assert.strictEqual(t.confirms.length, 3);
+  assert.match(t.confirms[2], /judge \$SCRATCH and its kept variables by the folder they point to/);
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: { scratch: true, envPaths: true } }], 'the whole object again');
+});
+
+test('allowances: turning a switch off needs no confirm and sends the whole object', async () => {
+  const t = withAllow();
+  t.state.agents[1].allowances = { scratch: true, envPaths: true };
+  const row = await openAt(t, 'OPT-1121');
+  t.calls.length = 0;
+  change(swOf(row, 'envPaths'), false);
+  await flush();
+  assert.strictEqual(t.confirms.length, 0);
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: { scratch: true } }], 'envPaths gone, scratch kept');
+  t.calls.length = 0;
+  change(swOf(again(t, 'OPT-1121'), 'scratch'), false);
+  await flush();
+  assert.strictEqual(t.confirms.length, 0);
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: {} }], 'empty object when nothing is granted');
+  assert.strictEqual(t.state.agents[1].allowances.scratch, undefined);
+});
+
+test('allowances: adding a file asks first and names it; removing needs no confirm; an empty or repeated add sends nothing', async () => {
+  const t = withAllow();
+  t.state.agents[1].allowances = { appendFiles: ['/x/team-a/case.md'] };
+  let row = await openAt(t, 'OPT-1121');
+  // an empty box sends nothing
+  t.calls.length = 0;
+  appendAdd(again(t, 'OPT-1121')).dispatch('click');
+  await flush();
+  assert.strictEqual(t.patches().length, 0);
+  assert.strictEqual(t.confirms.length, 0);
+  t.yes = false; t.calls.length = 0;
+  appendInputs(row)[0].value = '/x/team-a/memo.md';
+  appendAdd(row).dispatch('click');
+  await flush();
+  assert.strictEqual(t.confirms.length, 1);
+  assert.match(t.confirms[0], /^Let Hazel add to \/x\/team-a\/memo\.md \(append only: it can never overwrite or delete them\)\?$/);
+  assert.strictEqual(t.patches().length, 0);
+  t.yes = true;
+  appendInputs(again(t, 'OPT-1121'))[0].value = '/x/team-a/memo.md';
+  appendAdd(again(t, 'OPT-1121')).dispatch('click');
+  await flush();
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: { appendFiles: ['/x/team-a/case.md', '/x/team-a/memo.md'] } }], 'the whole list');
+  // a repeat sends nothing and asks nothing
+  t.calls.length = 0;
+  appendInputs(again(t, 'OPT-1121'))[0].value = '/x/team-a/memo.md';
+  appendAdd(again(t, 'OPT-1121')).dispatch('click');
+  await flush();
+  assert.strictEqual(t.patches().length, 0);
+  assert.strictEqual(t.confirms.length, 2, 'the declined and the accepted add each asked; the repeat asked nothing');
+  // removing needs no confirm and keeps the rest
+  t.calls.length = 0;
+  removeBtn(again(t, 'OPT-1121')).dispatch('click');
+  await flush();
+  assert.strictEqual(t.confirms.length, 2);
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: { appendFiles: ['/x/team-a/memo.md'] } }]);
+  assert.deepStrictEqual(pathsOf(again(t, 'OPT-1121')), ['/x/team-a/memo.md']);
+});
+
+test('allowances: a server refusal shows its own message under the row and the value goes back', async () => {
+  const t = withAllow();
+  const msg = 'That path is one of your files; pick a different one.';
+  const row = await openAt(t, 'OPT-1121');
+  t.state.failRoutes = { '/api/agents/hazel': { status: 400, json: { error: msg }, method: 'PATCH' } };
+  appendInputs(row)[0].value = '/x/team-a/case.md';
+  appendAdd(row).dispatch('click');
+  await flush();
+  assert.match(again(t, 'OPT-1121').textContent, new RegExp(msg.replace(/[.]/g, '\\.')));
+  assert.deepStrictEqual(pathsOf(again(t, 'OPT-1121')), [], 'nothing was added');
+});
+
 // ---- 6. members -----------------------------------------------------------------------------------------------------------------------
 test('members never get the Access section, and nothing of it is read', async () => {
   const t = setup({ me: MEMBER });

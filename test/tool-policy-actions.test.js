@@ -361,7 +361,7 @@ test('denialText: every rule id renders a [DENIED BY POLICY: <rule>] text with i
   const outside = tp.denialText(bash('worker', 'cp a /opt/outside/a', false));
   assert.match(outside, /^\[DENIED BY POLICY: write-outside\] writing outside your allowed folders .*Write inside your workspace, your Files folder or \/tmp, or ask your lead for a folder grant\. Do not work around it.*\nUse absolute paths, or `cd \/abs\/dir && command` \(not `cd dir; command`\)\.$/s);
   const del = tp.denialText(bash('worker', 'rm -rf build', false));
-  assert.match(del, /\[DENIED BY POLICY: delete-recursive\].*deletes files recursively or by force.*Delete single files with plain rm, or ask your lead\./);
+  assert.match(del, /\[DENIED BY POLICY: delete-recursive\].*deletes files recursively or by force.*Delete single files with plain rm, delete inside your scratch folder \(an admin can grant one\), or ask your lead\./);
   const prot = tp.denialText(bash('worker', 'echo x >> ' + path.join(HUB, 'data', 'ledger-x.txt'), false));
   assert.match(prot, /\[DENIED BY POLICY: protected-write\].*touches hub data, keys or credentials.*Settings change through change_setting; anything else needs the owner\./);
 });
