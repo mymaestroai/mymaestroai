@@ -12,12 +12,14 @@ const SRC = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
 // Isolate the /api/sandbox/build route block: from the route's opening `if (...)` line down to the line that answers
 // the request (the jsonResponse with the job id), which is the block's last statement before the next route.
+// The build job body moved out of the route into startSandboxBuildJob (the route and the automatic rebuild after an
+// update both call it), so the block is that function, and the route must still call it.
 function routeBlock() {
-  const startRe = /if \(pathname === '\/api\/sandbox\/build' && req\.method === 'POST'\) \{/;
-  const s = SRC.indexOf('\n') === -1 ? -1 : SRC.search(startRe);
-  assert.ok(s >= 0, '/api/sandbox/build route not found in server.js');
-  const end = SRC.indexOf("job: job && job.id ? job.id : null", s);
-  assert.ok(end >= 0, "route's answer (job id) not found after the route start");
+  const s = SRC.indexOf('async function startSandboxBuildJob(');
+  assert.ok(s >= 0, 'startSandboxBuildJob not found in server.js');
+  const end = SRC.indexOf('  return job;', s);
+  assert.ok(end >= 0, 'end of startSandboxBuildJob not found');
+  assert.match(SRC, /pathname === '\/api\/sandbox\/build' && req\.method === 'POST'\) \{[\s\S]{0,400}?await startSandboxBuildJob\(/, 'the route does not start the build through startSandboxBuildJob');
   return SRC.slice(s, end);
 }
 

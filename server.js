@@ -112,6 +112,34 @@ const ttGetDurableState = id => getTigerTeamState(id);
 // A run writes to its own stream, not to the page that started it: pages attach, drop and replay (lib/tiger-team-live).
 const ttLive = require('./lib/tiger-team-live');
 const ttNewStream = () => new ttLive.TeamStream({ store: ttStore, getState: id => activeTigerTeams.get(id) || null });
+// The sandbox image build as a detached job (the Settings button and the automatic rebuild after an update both start it here).
+// The image name always comes from the sandbox (HUB_SANDBOX_IMAGE or agent-hub-sandbox:latest). Returns the job record.
+async function startSandboxBuildJob({ version = '' } = {}) {
+  const sb = require('./lib/sandbox').getSandbox();
+  const runner = getJobRunner();
+  const job = await runner.run({ owner: 'maestro', name: SANDBOX_BUILD_JOB, command: sb.buildCommand({ version, root: __dirname }), cwd: __dirname, timeoutMinutes: 30 });
+  // The job runner has no per-job exit callback/promise (run() returns the start record; the exit code is only
+  // recorded later by the runner's own poller). So watch the build job's status record in the background: when it
+  // finishes with exit 0, make sure the codex box image is present too. Fire-and-forget; this must never delay or
+  // break the caller, and nothing happens when the build fails.
+  if (job && job.id) {
+    const watch = async () => {
+      let st;
+      for (let i = 0; i < 300; i++) {   // up to ~30 min (the job's own bound), checked every 6 s
+        await new Promise((r) => setTimeout(r, 6000));
+        try { st = runner.status(job.id, 'maestro'); } catch { st = null; break; }   // gone (restart/cleaned): stop
+        if (st.status === 'finished' || st.status === 'failed') break;
+      }
+      if (st && st.status === 'finished' && st.exitCode === 0) {
+        try { Promise.resolve(require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'sandbox-image' })).catch(() => {}); } catch {}
+      }
+    };
+    try { watch().catch(() => {}); } catch {}
+  }
+  return job;
+}
+const SANDBOX_BUILD_JOB = 'build sandbox image';
+
 /** The team a war-room request is about: its tiger_team_id, else the team of the session that started it (older pages). */
 function ttTeamOf(body) {
   if (body && typeof body.tiger_team_id === 'string' && ttValidId(body.tiger_team_id)) return body.tiger_team_id;
@@ -2611,28 +2639,7 @@ async function handleHttpRequest(req, res) {
       if (pathname === '/api/sandbox/build' && req.method === 'POST') {
         // The image build takes minutes: run it as a detached job so the owner can watch it in the jobs list.
         const b = JSON.parse((await readBody(req)) || '{}');
-        const ver = b.version ? String(b.version).replace(/[^0-9A-Za-z.-]/g, '') : '';
-        const runner = getJobRunner();
-        const cmd = `cd ${JSON.stringify(__dirname)} && docker build${ver ? ` --build-arg CLAUDE_CODE_VERSION=${ver}` : ''} -t ${sb.IMAGE} sandbox/ 2>&1 | tail -30 && docker images ${sb.IMAGE.split(':')[0]} --format '{{.Repository}}:{{.Tag}} {{.Size}}'`;
-        const job = await runner.run({ owner: 'maestro', name: 'build sandbox image', command: cmd, cwd: __dirname, timeoutMinutes: 30 });
-        // The job runner has no per-job exit callback/promise (run() returns the start record; the exit code is only
-        // recorded later by the runner's own poller). So watch the build job's status record in the background: when it
-        // finishes with exit 0, make sure the codex box image is present too. Fire-and-forget; this must never delay or
-        // break the route's answer, and nothing happens when the build fails.
-        if (job && job.id) {
-          const watch = async () => {
-            let st;
-            for (let i = 0; i < 300; i++) {   // up to ~30 min (the job's own bound), checked every 6 s
-              await new Promise((r) => setTimeout(r, 6000));
-              try { st = runner.status(job.id, 'maestro'); } catch { st = null; break; }   // gone (restart/cleaned): stop
-              if (st.status === 'finished' || st.status === 'failed') break;
-            }
-            if (st && st.status === 'finished' && st.exitCode === 0) {
-              try { Promise.resolve(require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'sandbox-image' })).catch(() => {}); } catch {}
-            }
-          };
-          try { watch().catch(() => {}); } catch {}
-        }
+        const job = await startSandboxBuildJob({ version: b.version });
         return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null });
       }
       // "Move now" on Settings -> Status (admins only, like every /api/sandbox route): one try of a home move that failed
@@ -4961,6 +4968,20 @@ server.listen(PORT, HOST, () => {
   try { Promise.resolve(require('./lib/net/link-box').getLinkBox().ensureSweptWithRetry()).catch(e => console.error('[net] work box sweep:', e.message)); } catch (e) { console.error('[net] work box sweep:', e.message); }
   // The sealed ChatGPT box image (mm-codex-box:<host Codex version>): built in the background when Docker and the sandbox image are there and it is not. Never blocks start.
   try { const t = setTimeout(() => { try { require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
+  // After an update that changed sandbox/Dockerfile: the sandbox image is rebuilt once, 2 minutes after start, when it exists but is out of date,
+  // Docker answers, an agent works in a box and no build is running. One try per start; a failure leaves the readiness warning.
+  try {
+    const t = setTimeout(() => {
+      const sbLib = require('./lib/sandbox');
+      sbLib.maybeAutoRebuild({
+        sandbox: sbLib.getSandbox(),
+        agents: () => getAgents(),
+        buildRunning: () => { try { return getJobRunner().list('maestro').some((j) => j.name === SANDBOX_BUILD_JOB && j.status === 'running'); } catch { return false; } },
+        start: () => startSandboxBuildJob(),
+      }).catch((e) => console.error('[sandbox] automatic rebuild:', e.message));
+    }, 2 * 60 * 1000);
+    if (t.unref) t.unref();
+  } catch { /* the readiness warning stays */ }
   // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
   try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
   // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.
