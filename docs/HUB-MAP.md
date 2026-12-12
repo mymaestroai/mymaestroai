@@ -715,6 +715,17 @@ A Gmail mailbox for one agent, with the owner's own Google client (a Desktop-app
 - **Release process: the Claude client.** Every My Maestro release bumps `@anthropic-ai/claude-agent-sdk` in `package.json` (and the lockfile) to the newest version that is at least 24 hours old and passes the full suite, so installs that update get the newest models the client unlocks; the component watch tells admins when the update on offer brings a newer client.
 - Versioning: `package.json` version, `CHANGELOG.md` (Keep a Changelog). The running version, channel and commit are on the page (the line under the title, About in the ⋯ menu; section 3) and in `GET /api/version`. The license is PolyForm Noncommercial 1.0.0 (`LICENSE`, `NOTICE` for vendored libraries).
 
+### Throwaway test copy (scripts/test-copy.js)
+
+A developer tool run from a builder's own working copy (not part of `mymaestro`): `node scripts/test-copy.js start|list|stop <id>|clean <id>`.
+- `start [--src DIR] [--minutes N | --seconds N] [--port P] [--owner NAME] [--stand-in URL] [--json]` copies the source (no `data`, `workspaces`, `.git`, `node_modules` (symlinked back), `*.log`, `.env*`, `.client-staging`) to `/tmp/mm-testcopy/<id>/app`, writes a fresh `data/` (example agents, sandbox off, local models off) and runs `server.js` on a free port in 9600-9699 (never 9999, 9971, 9972, 9981, 18080 or a port another copy holds).
+- It runs as the transient user unit `mm-testcopy-<id>` (`systemd-run --user`, clean environment: only PATH, HOME under the copy, PORT, the setup code, `MM_VOICE_NO_AUTO_INSTALL=1`, and `LM_STUDIO_URL` with `--stand-in`; none of the caller's keys). Falls back to a detached `timeout` child when systemd is unavailable.
+- Limits: 20 minutes by default, 1-120 minutes (`--seconds` from 30 for proofs); `RuntimeMaxSec` plus an inner `timeout`.
+- Everything lands under `/tmp/mm-testcopy/<id>/`: `manifest.json`, `server.log`, `home/`, and `out/` with `cookie-header.txt`, `cookie.txt`, `storage-state.json` (Playwright) and `password.txt` for the first admin (owner@example.com).
+- Refused as a source: the live install folder, and any folder with both `data/agents.json` and `.env` (unless `--allow-live-looking`).
+- `stop <id>` stops only that unit (or, detached, the recorded pid while its cwd is still the copy's `app/`). `clean <id>` stops it if running, removes containers labelled `mm-testcopy=<id>` and deletes only the real folder `/tmp/mm-testcopy/<id>` (symlinks and other paths refused).
+- `list` shows copies for the current checkout (`--all`, `--owner` widen it). Test: `test/test-copy.test.js` (fakes only).
+
 ---
 
 ## 12. API quick reference
