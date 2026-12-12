@@ -31,10 +31,15 @@ const contract = (agent) => {
 const realPolicyFor = tp.policyFor;
 tp.policyFor = (a, d) => { const r = realPolicyFor(a, d); return r && r.allowances ? r : { ...r, allowances: contract(a) }; };
 
+// real files for the append-only checks (they must exist, be regular, single-named, ours, behind no link)
+const af = path.join(tmp, 'af'); fs.mkdirSync(af);
+const mk = (n) => { const p = path.join(af, n); fs.writeFileSync(p, 'x'); return p; };
+const CASE = mk('case.md'), LOG = mk('log.txt');
+
 // ── cleanAllowances ──
 test('cleanAllowances: good input is kept and normalised; nothing granted removes the field', () => {
-  const ok = agentsLib.cleanAllowances({ scratch: true, envPaths: true, appendFiles: ['/srv//team-a/./case.md', '/srv/team-a/case.md', '/srv/team-a/log.txt'] });
-  assert.deepEqual(ok, { ok: true, value: { scratch: true, envPaths: true, appendFiles: ['/srv/team-a/case.md', '/srv/team-a/log.txt'] } });
+  const ok = agentsLib.cleanAllowances({ scratch: true, envPaths: true, appendFiles: [af + '//./case.md', CASE, LOG] });
+  assert.deepEqual(ok, { ok: true, value: { scratch: true, envPaths: true, appendFiles: [CASE, LOG] } });
   assert.deepEqual(agentsLib.cleanAllowances({ scratch: false, envPaths: 'yes', appendFiles: [] }), { ok: true, value: undefined });
   assert.deepEqual(agentsLib.cleanAllowances(null), { ok: true, value: undefined });
   assert.deepEqual(agentsLib.cleanAllowances({ scratch: true }).value, { scratch: true });
@@ -49,7 +54,26 @@ test('cleanAllowances: a relative path, a ".." path, a data/ path, a .env path, 
   bad({ appendFiles: Array.from({ length: 21 }, (_, i) => `/srv/team-a/f${i}.md`) });
   bad({ appendFiles: 'x' });
   bad(['a']);
-  assert.equal(agentsLib.cleanAllowances({ appendFiles: Array.from({ length: 20 }, (_, i) => `/srv/team-a/f${i}.md`) }).ok, true, '20 is fine');
+  assert.equal(agentsLib.cleanAllowances({ appendFiles: Array.from({ length: 20 }, (_, i) => mk(`f${i}.md`)) }).ok, true, '20 is fine');
+});
+test('cleanAllowances: a missing file, a hard link, a symlink, a file under a linked folder are refused; a regular file is kept', () => {
+  const why = (p) => agentsLib.cleanAllowances({ appendFiles: [p] });
+  assert.equal(why(CASE).ok, true, 'a regular file');
+  const miss = why(path.join(af, 'nope.md')); assert.equal(miss.ok, false); assert.match(miss.error, /the file must exist/);
+  const base = mk('base.md'); const hard = path.join(af, 'hard.md'); fs.linkSync(base, hard);
+  assert.equal(why(hard).ok, false, 'hard link'); assert.equal(why(base).ok, false, 'its other name too');
+  const sym = path.join(af, 'sym.md'); fs.symlinkSync(CASE, sym);
+  assert.equal(why(sym).ok, false, 'symlink');
+  const linkDir = path.join(tmp, 'linked-dir'); fs.symlinkSync(af, linkDir);
+  assert.equal(why(path.join(linkDir, 'case.md')).ok, false, 'behind a linked folder');
+});
+test('cleanAllowances: an agent in a box cannot have append-only files; scratch and envPaths are fine', () => {
+  const boxedAgent = { name: 'helper-a', sandbox: 'container' };
+  const r = agentsLib.cleanAllowances({ appendFiles: [CASE] }, boxedAgent);
+  assert.equal(r.ok, false); assert.equal(r.error, "append-only files aren't available for agents in a box yet");
+  assert.equal(agentsLib.cleanAllowances({ scratch: true, envPaths: true }, boxedAgent).ok, true);
+  assert.equal(agentsLib.cleanAllowances({ appendFiles: [CASE] }, { name: 'helper-a', sandbox: 'none' }).ok, true);
+  assert.equal(agentsLib.cleanAllowances({ appendFiles: [] }, boxedAgent).ok, true, 'an empty list is nothing');
 });
 test('the record normaliser keeps good allowances and drops bad ones', () => {
   const a = agentsLib.normalizeAgent ? agentsLib.normalizeAgent({ name: 'helper-a', allowances: { scratch: true } }) : null;
@@ -60,9 +84,9 @@ test('updateAgentField: saving replaces the whole object; an empty one removes t
   const file = path.join(inst.data, 'agents.json');
   fs.writeFileSync(file, JSON.stringify([{ name: 'helper-a', model: 'openai/gpt-5.6', display: 'Helper A', category: 'specialist' }]));
   const get = () => JSON.parse(fs.readFileSync(file, 'utf8')).find((x) => x.name === 'helper-a');
-  let r = await agentsLib.updateAgentField('helper-a', { allowances: { scratch: true, appendFiles: ['/srv/team-a/case.md'] } });
+  let r = await agentsLib.updateAgentField('helper-a', { allowances: { scratch: true, appendFiles: [CASE] } });
   assert.equal(r.success, true, JSON.stringify(r));
-  assert.deepEqual(get().allowances, { scratch: true, appendFiles: ['/srv/team-a/case.md'] });
+  assert.deepEqual(get().allowances, { scratch: true, appendFiles: [CASE] });
   r = await agentsLib.updateAgentField('helper-a', { allowances: { envPaths: true } });
   assert.deepEqual(get().allowances, { envPaths: true }, 'replaced, not merged');
   r = await agentsLib.updateAgentField('helper-a', { allowances: { appendFiles: ['/srv/team-a/../x'] } });
@@ -70,6 +94,11 @@ test('updateAgentField: saving replaces the whole object; an empty one removes t
   assert.deepEqual(get().allowances, { envPaths: true }, 'a refusal changes nothing');
   r = await agentsLib.updateAgentField('helper-a', { allowances: {} });
   assert.equal(r.success, true);
+  assert.equal('allowances' in get(), false);
+  // an agent in a box: the save refuses append-only files and writes nothing
+  fs.writeFileSync(file, JSON.stringify([{ name: 'helper-a', model: 'openai/gpt-5.6', display: 'Helper A', category: 'specialist', sandbox: 'container' }]));
+  r = await agentsLib.updateAgentField('helper-a', { allowances: { appendFiles: [CASE] } });
+  assert.equal(r.success, false); assert.match(r.error, /in a box yet/);
   assert.equal('allowances' in get(), false);
 });
 
@@ -91,16 +120,14 @@ test('agentFieldAllowed: an admin may; a member, a service call, a token and no 
 function box(agent, al) {
   return createSandbox({ docker: async () => ({ stdout: '', stderr: '' }), allowancesFor: () => al, workspaceFor: () => path.join(tmp, 'ws', agent.name), rootsFor: () => [] });
 }
-test('mountsFor: an existing append file is mounted at its own path; a missing one and a folder are skipped; isolated too', () => {
+test('mountsFor: no append file is mounted (not available in a box yet), isolated or not', () => {
   const have = path.join(tmp, 'case.md'); fs.writeFileSync(have, 'x');
   const dir = path.join(tmp, 'adir'); fs.mkdirSync(dir);
   const missing = path.join(tmp, 'nope.md');
   const al = { scratch: null, envPaths: {}, appendFiles: [have, missing, dir] };
   for (const agent of [{ name: 'helper-a', owner: 'o1' }, { name: 'helper-a', owner: 'o1', isolated: true }]) {
     const m = box(agent, al).mountsFor(agent);
-    assert.ok(m.includes(have), 'mounted');
-    assert.ok(!m.includes(missing), 'missing skipped');
-    assert.ok(!m.includes(dir), 'not a regular file');
+    assert.ok(!m.includes(have) && !m.includes(missing) && !m.includes(dir), 'no mount is added');
   }
   const none = box({ name: 'helper-a' }, NONE).mountsFor({ name: 'helper-a' });
   assert.ok(!none.includes(have));
@@ -111,18 +138,55 @@ test('mountsFor: an existing append file is mounted at its own path; a missing o
 const sdk = L('sdk-chat').__allowances;
 test('ensureScratch makes the folder 0700, keeps a real one, and never follows a symlink or a file', () => {
   const warns = [];
-  const al = { scratch: path.join(tmp, 'w1', 'scratch'), envPaths: {}, appendFiles: [] };
-  assert.equal(agentsLib.ensureScratch({ name: 'helper-a' }, { allowances: al, warn: (m) => warns.push(m) }), al.scratch);
-  assert.equal(fs.statSync(al.scratch).mode & 0o777, 0o700);
-  assert.equal(agentsLib.ensureScratch({ name: 'helper-a' }, { allowances: al }), al.scratch, 'again: fine');
-  const other = path.join(tmp, 'other'); fs.mkdirSync(other);
-  const link = path.join(tmp, 'w2', 'scratch'); fs.mkdirSync(path.dirname(link)); fs.symlinkSync(other, link);
-  assert.equal(agentsLib.ensureScratch({ name: 'helper-b' }, { allowances: { scratch: link }, warn: (m) => warns.push(m) }), null);
-  assert.ok(fs.lstatSync(link).isSymbolicLink(), 'left as it was');
-  const file = path.join(tmp, 'w3'); fs.writeFileSync(file, 'x');
-  assert.equal(agentsLib.ensureScratch({ name: 'helper-c' }, { allowances: { scratch: path.join(file) }, warn: (m) => warns.push(m) }), null);
-  assert.equal(warns.length, 2);
-  assert.equal(agentsLib.ensureScratch({ name: 'helper-d' }, { allowances: NONE }), null);
+  const wsRoot = path.join(tp.HUB_ROOT, 'workspaces');
+  const sc = (n) => ({ scratch: path.join(wsRoot, n, 'scratch'), envPaths: {}, appendFiles: [] });
+  const names = ['zz-es-a', 'zz-es-b', 'zz-es-c'];
+  try {
+    const al = sc(names[0]);
+    assert.equal(agentsLib.ensureScratch({ name: names[0] }, { allowances: al, warn: (m) => warns.push(m) }), al.scratch);
+    assert.equal(fs.statSync(al.scratch).mode & 0o777, 0o700);
+    assert.equal(agentsLib.ensureScratch({ name: names[0] }, { allowances: al }), al.scratch, 'again: fine');
+    const other = path.join(tmp, 'other'); fs.mkdirSync(other);
+    const link = sc(names[1]).scratch; fs.mkdirSync(path.dirname(link), { recursive: true }); fs.symlinkSync(other, link);
+    assert.equal(agentsLib.ensureScratch({ name: names[1] }, { allowances: { scratch: link }, warn: (m) => warns.push(m) }), null);
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'left as it was');
+    const file = sc(names[2]).scratch; fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'x');
+    assert.equal(agentsLib.ensureScratch({ name: names[2] }, { allowances: { scratch: file }, warn: (m) => warns.push(m) }), null);
+    assert.equal(warns.length, 2);
+    assert.equal(agentsLib.ensureScratch({ name: 'helper-d' }, { allowances: NONE }), null);
+  } finally { for (const n of names) fs.rmSync(path.join(wsRoot, n), { recursive: true, force: true }); }
+});
+test('ensureScratch: a 0755 folder becomes 0700; a folder that is not the hub user\'s is refused', () => {
+  const name = 'zz-es-mode'; const wsRoot = path.join(tp.HUB_ROOT, 'workspaces'); const p = path.join(wsRoot, name, 'scratch');
+  const realUid = process.getuid;
+  try {
+    fs.mkdirSync(p, { recursive: true }); fs.chmodSync(p, 0o755);
+    assert.equal(agentsLib.ensureScratch({ name }, { allowances: { scratch: p } }), p);
+    assert.equal(fs.statSync(p).mode & 0o777, 0o700);
+    const warns = [];
+    process.getuid = () => realUid.call(process) + 1;   // the folder now looks like someone else's
+    try { assert.equal(agentsLib.ensureScratch({ name }, { allowances: { scratch: p }, warn: (m) => warns.push(m) }), null); }
+    finally { process.getuid = realUid; }
+    assert.equal(warns.length, 1);
+  } finally { process.getuid = realUid; fs.rmSync(path.join(wsRoot, name), { recursive: true, force: true }); }
+});
+test('ensureScratch / scratchUsable: a workspace that is a link, or a scratch that is a link, gives no scratch', () => {
+  const wsRoot = path.join(tp.HUB_ROOT, 'workspaces');
+  const real = path.join(tmp, 'elsewhere'); fs.mkdirSync(path.join(real, 'scratch'), { recursive: true });
+  const linkedWs = path.join(wsRoot, 'zz-es-linkws');
+  const linkedSc = path.join(wsRoot, 'zz-es-linksc');
+  const ok = path.join(wsRoot, 'zz-es-ok');
+  try {
+    fs.mkdirSync(wsRoot, { recursive: true });
+    fs.symlinkSync(real, linkedWs);
+    fs.mkdirSync(linkedSc); fs.symlinkSync(path.join(real, 'scratch'), path.join(linkedSc, 'scratch'));
+    assert.equal(tp.scratchUsable('zz-es-linkws'), null);
+    assert.equal(agentsLib.ensureScratch({ name: 'zz-es-linkws' }, { allowances: { scratch: path.join(linkedWs, 'scratch') }, warn: () => {} }), null);
+    assert.equal(tp.scratchUsable('zz-es-linksc'), null);
+    fs.mkdirSync(path.join(ok, 'scratch'), { recursive: true });
+    assert.equal(tp.scratchUsable('zz-es-ok'), path.join(ok, 'scratch'), 'the normal case');
+    assert.equal(tp.scratchUsable('zz-es-missing'), null);
+  } finally { for (const n of [linkedWs, linkedSc, ok]) fs.rmSync(n, { recursive: true, force: true }); }
 });
 test('SCRATCH is decided per shell call from the agent\'s current record', async () => {
   const hubTools = L('hub-tools');

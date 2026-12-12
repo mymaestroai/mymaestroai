@@ -30,7 +30,13 @@ const A = fixture(`${TAG}-a`);
 const OTHER = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alw-other-')));
 test.after(() => { for (const w of made) fs.rmSync(w, { recursive: true, force: true }); fs.rmSync(OTHER, { recursive: true, force: true }); });
 
-const APPEND = '/x/team-a/case.md';
+// The listed files must really exist (regular, one name, ours, behind no link) and sit outside every root (which holds /tmp, and /var/tmp
+// and /dev/shm are the policy's own): a visible folder in the account's real home folder, removed at the end.
+const OUT = (() => { for (const b of [os.userInfo().homedir, '/srv', '/opt']) { try { return fs.realpathSync(fs.mkdtempSync(path.join(b, 'alw-out-'))); } catch { /* next */ } } throw new Error('no folder outside /tmp to test in'); })();
+const TEAM = path.join(OUT, 'team-a'); fs.mkdirSync(TEAM);
+const real = (n) => { const p = path.join(TEAM, n); fs.writeFileSync(p, 'x\n'); return p; };
+test.after(() => fs.rmSync(OUT, { recursive: true, force: true }));
+const APPEND = real('case.md');
 const agentOf = (name, allowances, extra = {}) => ({ name, ...(allowances ? { allowances } : {}), ...extra });
 const worker = (allowances, extra) => agentOf(`${TAG}-a`, allowances, extra);
 const dec = (agent, cmd, o = {}) => tp.decide({ agent, tool: 'Bash', input: { command: cmd }, byAction: o.byAction ?? false, freshShell: o.freshShell === true, ...(o.rest || {}) });
@@ -270,7 +276,9 @@ test('scratch: a link to a folder outside is never followed, with or without a t
 
 test('appendFileRefusal: executables, hub files, hidden home paths and script / settings names are refused; notes files are not', () => {
   const R = tp.appendFileRefusal;
-  const ok = ['/x/team-a/case.md', '/x/team-a/log.txt', path.join(tp.HUB_ROOT, 'workspaces', 'w', 'notes.md')];
+  const wsNote = path.join(tp.HUB_ROOT, 'workspaces', `${TAG}-w`, 'notes.md');
+  fs.mkdirSync(path.dirname(wsNote), { recursive: true }); fs.writeFileSync(wsNote, 'x\n'); made.push(path.dirname(wsNote));
+  const ok = [APPEND, real('log.txt'), wsNote];
   for (const f of ok) assert.strictEqual(R(f), '', f);
   const bad = [
     path.join(tp.HUB_ROOT, 'data', 'notes.md'), path.join(tp.HUB_ROOT, 'lib', 'x.md'),
@@ -284,11 +292,79 @@ test('appendFileRefusal: executables, hub files, hidden home paths and script / 
   assert.match(R(exe), /executable/);
   fs.chmodSync(exe, 0o644);
   assert.strictEqual(R(exe), '');
-  assert.strictEqual(R(path.join(OTHER, 'missing.md')), '');
+  assert.match(R(path.join(OTHER, 'missing.md')), /the file must exist/);
+});
+
+test('appendFileState: a regular file is allowed; a hard link, a symlink, a file behind a linked folder, a folder and a missing file are not', () => {
+  const S = tp.appendFileState;
+  const f = real('state.md');
+  assert.strictEqual(S(f), '');
+  const hard = path.join(TEAM, 'state-hard.md'); fs.linkSync(f, hard);
+  assert.match(S(hard), /hard link/); assert.match(S(f), /hard link/, 'the other name too');
+  const sym = path.join(TEAM, 'state-sym.md'); fs.symlinkSync(real('state2.md'), sym);
+  assert.match(S(sym), /link/);
+  const linkDir = path.join(OUT, 'linked'); fs.symlinkSync(TEAM, linkDir);
+  assert.match(S(path.join(linkDir, 'case.md')), /linked folder/);
+  assert.match(S(TEAM), /regular file/);
+  assert.match(S(path.join(TEAM, 'nope.md')), /must exist/);
+  // someone else's file (the hub user id looks different)
+  const realUid = process.getuid;
+  process.getuid = () => realUid.call(process) + 1;
+  try { assert.match(S(f.replace('state.md', 'state2.md')), /belong/); } finally { process.getuid = realUid; }
+});
+
+test('appendFiles: a hard-linked, symlinked or linked-folder file is not listed at judgement time (write_outside); a regular one is', () => {
+  const f = real('judge.md'), hard = path.join(TEAM, 'judge-hard.md'), sym = path.join(TEAM, 'judge-sym.md');
+  fs.linkSync(f, hard); fs.symlinkSync(APPEND, sym);
+  const linkDir = path.join(OUT, 'linked-j'); fs.symlinkSync(TEAM, linkDir);
+  const g = worker({ appendFiles: [f, hard, sym, path.join(linkDir, 'case.md'), APPEND] });
+  assert.strictEqual(dec(g, `echo n >> ${APPEND}`).rule, 'append-file', 'a regular file');
+  assert.strictEqual(dec(g, `echo n >> ${f}`).cls, 'write_outside', 'now has two names');
+  for (const p of [hard, sym, path.join(linkDir, 'case.md')]) assert.strictEqual(dec(g, `echo n >> ${p}`).cls, 'write_outside', p);
+  fs.unlinkSync(hard);
+  assert.strictEqual(dec(g, `echo n >> ${f}`).rule, 'append-file', 'one name again');
+});
+
+test('appendFiles: an agent in a box has none (the list is ignored when judged boxed)', () => {
+  const g = worker({ appendFiles: [APPEND] });
+  const open = tp.decide({ agent: g, tool: 'Bash', input: { command: `echo n >> ${APPEND}` }, byAction: false });
+  assert.strictEqual(open.rule, 'append-file');
+  const boxed = tp.decide({ agent: g, tool: 'Bash', input: { command: `echo n >> ${APPEND}` }, byAction: false, isBoxed: () => true });
+  assert.notStrictEqual(boxed.rule, 'append-file');
+  assert.strictEqual(boxed.cls, 'write_outside');
+  const viaSandbox = tp.decide({ agent: { ...g, sandbox: 'container' }, tool: 'Bash', input: { command: `echo n | tee -a ${APPEND}` }, byAction: false });
+  assert.strictEqual(viaSandbox.cls, 'write_outside');
+});
+
+test('scratch: a workspace that is a link, or a scratch that is a link, is no scratch (no delete, no $SCRATCH, scratchUsable null); the normal case works', () => {
+  const normal = fixture(`${TAG}-n`);
+  const gn = agentOf(`${TAG}-n`, { scratch: true, envPaths: true });
+  assert.strictEqual(tp.scratchUsable(`${TAG}-n`), normal.scratch);
+  assert.strictEqual(dec(gn, `${RM} -rf ${normal.scratch}/x`).rule, 'scratch-delete');
+  assert.strictEqual(dec(gn, `${RM} -rf $SCRATCH/x`, { freshShell: true }).rule, 'scratch-delete');
+  // the workspace folder is a link to another folder that holds a scratch folder
+  const target = path.join(OTHER, 'ws-target'); fs.mkdirSync(path.join(target, 'scratch'), { recursive: true });
+  const wsLink = path.join(WSROOT, `${TAG}-lw`); fs.symlinkSync(target, wsLink); made.push(wsLink);
+  const gl = agentOf(`${TAG}-lw`, { scratch: true, envPaths: true });
+  assert.strictEqual(tp.scratchUsable(`${TAG}-lw`), null);
+  assert.strictEqual(dec(gl, `${RM} -rf ${path.join(wsLink, 'scratch')}/x`).cls, 'destroy');
+  assert.strictEqual(dec(gl, `${RM} -rf $SCRATCH/x`, { freshShell: true }).cls, 'destroy', 'no substitution');
+  assert.strictEqual(dec(gl, 'echo a > $SCRATCH/f', { freshShell: true }).cls, 'write_outside', 'no substitution');
+  // the scratch folder itself is a link
+  const ws2 = path.join(WSROOT, `${TAG}-ls`); fs.mkdirSync(ws2); made.push(ws2);
+  fs.symlinkSync(path.join(target, 'scratch'), path.join(ws2, 'scratch'));
+  const gs = agentOf(`${TAG}-ls`, { scratch: true, envPaths: true });
+  assert.strictEqual(tp.scratchUsable(`${TAG}-ls`), null);
+  assert.strictEqual(dec(gs, `${RM} -rf ${ws2}/scratch/x`).cls, 'destroy');
+  assert.strictEqual(dec(gs, `${RM} -rf $SCRATCH/x`, { freshShell: true }).cls, 'destroy');
+  // someone else's folder (the hub user id looks different)
+  const realUid = process.getuid;
+  process.getuid = () => realUid.call(process) + 1;
+  try { assert.strictEqual(tp.scratchUsable(`${TAG}-n`), null); assert.strictEqual(dec(gn, `${RM} -rf ${normal.scratch}/x`).cls, 'destroy'); } finally { process.getuid = realUid; }
 });
 
 test('appendFiles: a refused target is not allowed even when listed; a .md and .txt file stay allowed', () => {
-  const good = ['/x/team-a/ok.md', '/x/team-a/ok.txt'];
+  const good = [real('ok.md'), real('ok.txt')];
   const exe = path.join(OTHER, 'exe.md'), script = path.join(OTHER, 'run.sh');
   fs.writeFileSync(exe, 'x\n'); fs.chmodSync(exe, 0o755);
   const g = worker({ appendFiles: [...good, exe, script] });
@@ -312,7 +388,7 @@ test('appendFiles: >> and tee -a onto a listed file outside the roots are allowe
     `echo x > ${APPEND}`, `echo x >| ${APPEND}`, `echo x &> ${APPEND}`, `echo x | tee ${APPEND}`, `echo x | tee -p ${APPEND}`, `cp a ${APPEND}`, `mv a ${APPEND}`,
     `sed -i s/a/b/ ${APPEND}`, `truncate -s 10 ${APPEND}`, `install a ${APPEND}`, `ln -s a ${APPEND}`, `${RM} ${APPEND}`, `touch ${APPEND}`,
     `echo n >> ${APPEND} && cp a ${APPEND}`, `cp a ${APPEND} >> ${APPEND}`, `echo n | tee -a ${APPEND} /x/team-a/other.md`,
-    `echo note >> /x/team-a/other.md`, `echo note >> /x/team-a/../team-a/case.md`, `echo note >> $HOME/case.md`, `echo note | env tee -a ${APPEND}`,
+    `echo note >> /x/team-a/other.md`, `echo note >> ${TEAM}/../team-a/case.md`, `echo note >> $HOME/case.md`, `echo note | env tee -a ${APPEND}`,
   ]) {
     const d = dec(g, cmd);
     assert.strictEqual(d.cls, 'write_outside', cmd);
