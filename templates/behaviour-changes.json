@@ -11,7 +11,9 @@
       "costs": "Your lead reads about 450 more words each turn (about 120 for the short version). Some extra helper or reviewer runs happen where an agent decides a job needs them.",
       "check": "Which agents here already hand out work (consult_agent, spawn_workers) and how; whether their own instructions already cover delegation; which agents would benefit most (usually the primary agents that do long or many-part jobs).",
       "on": "Your lead and agents you create from now on get the section. Agents you already have get it when you switch it on for each one.",
-      "off": "No agent gets the section."
+      "off": "No agent gets the section.",
+      "recommend": "on",
+      "recommendWhy": "Your lead gets better at sharing work and getting a second opinion, and it costs only a little extra reading each turn."
     },
     {
       "id": "starter-team",
@@ -23,7 +25,9 @@
       "costs": "Each new agent uses its model whenever it is given work. If one is paid per use, the card says so before anything is created.",
       "check": "Whether agents with these roles already exist here (a reviewer, a quick helper, a coder, a researcher), which models the workers would get, and whether any would be billed per use.",
       "on": "The Set up your team card appears for an admin. Agents are created only when you press Create on it.",
-      "off": "No card and no starter agents."
+      "off": "No card and no starter agents.",
+      "recommend": "off",
+      "recommendWhy": "This adds four agents that each use a model when given work, so it is better to set up a team once you know which helpers you want."
     },
     {
       "id": "member-worker-models",
@@ -35,7 +39,9 @@
       "costs": "A member's agent that counted on another model for its helpers gets a refusal that names the allowed models. You may need to add a model to the list members can choose from.",
       "check": "Whether this install has members, which models their agents use, what the members' model list holds, and whether members' agents start temporary helpers today. It limits spending; it does not change how the owner's own agents work.",
       "on": "A member's temporary helpers may use only that agent's own model and the models you let members choose.",
-      "off": "A member's temporary helpers may use any model your Maestro can reach."
+      "off": "A member's temporary helpers may use any model your Maestro can reach.",
+      "recommend": "on",
+      "recommendWhy": "It stops family members from spending your money on models you did not allow, and the only cost is adding a model to their list if one is needed."
     },
     {
       "id": "worker-proposals",
@@ -47,7 +53,9 @@
       "costs": "One short turn of your lead each week, and now and then a suggestion for you to read.",
       "check": "How busy this install is, whether the owner wants suggestions, and which agents do repeated work on expensive models.",
       "on": "A weekly look and at most one suggestion at a time. How often is a setting: weekly or off.",
-      "off": "No weekly look and no suggestions."
+      "off": "No weekly look and no suggestions.",
+      "recommend": "off",
+      "recommendWhy": "It adds a weekly suggestion to read, which most households do not need until their agents are busy enough to show a pattern."
     },
     {
       "id": "ask-lead-for-workers",
@@ -59,7 +67,9 @@
       "costs": "Now and then your lead gets a request to answer.",
       "check": "Which primary agents exist here and whether the lead should hear from them.",
       "on": "Your main agents know to ask your lead for a helper they need.",
-      "off": "Your main agents are not told to ask."
+      "off": "Your main agents are not told to ask.",
+      "recommend": "on",
+      "recommendWhy": "Missing helpers get noticed and raised with you instead of an agent struggling alone, at almost no cost."
     },
     {
       "id": "work-check-ins",
@@ -71,7 +81,9 @@
       "costs": "Each check-in is a short turn on the agent's model while work runs, about two an hour per job by default. Your lead reads about 150 more words each turn (about 70 for other main agents). Members' main agents get it too, on the models you allow them.",
       "check": "Whether agents here start long work (projects led by other agents, background jobs, batches of workers), whether they already schedule their own follow-ups, and whether the owner wants fewer or more updates.",
       "on": "Your main agents schedule and run check-ins on their long work.",
-      "off": "Agents follow up on long work only when they decide to on their own."
+      "off": "Agents follow up on long work only when they decide to on their own.",
+      "recommend": "off",
+      "recommendWhy": "Each check-in uses a short run of the agent several times an hour while work goes on, which adds up and is not needed for short jobs."
     },
     {
       "id": "work-suggestions",
@@ -83,7 +95,9 @@
       "costs": "Each main agent reads about 170 more words each turn. Now and then you get a one- or two-line suggestion to answer, at most one per conversation. A yes may add an agent or a scheduled task. Family members' main agents get it too; their suggestions go to an admin to approve.",
       "check": "How the owner uses the primary agents today, whether there are repeated jobs or long projects that a specialist, a project lead or cheaper models would serve better, and whether the owner welcomes suggestions.",
       "on": "Your main agents make short suggestions when they are relevant.",
-      "off": "No suggestions about better ways of working."
+      "off": "No suggestions about better ways of working.",
+      "recommend": "off",
+      "recommendWhy": "The ideas can be useful, but every main agent reads more each turn and you get questions to answer, so it is better once you want that kind of advice."
     },
     {
       "id": "hand-off-guidance",
@@ -95,7 +109,9 @@
       "costs": "Each main agent reads about 150 more words each turn (a few more for your lead). A build partner is one more agent, on a model your lead picks from what you already have, subscriptions before pay-per-use. Each handed-off job uses the partner's time, as the same work would on helpers.",
       "check": "Which primary agents here run long work (development, production, long research) and wait on workers or consultations inside their own turns, whether they already have a build partner or a teammate that can take it, and which model a partner would use.",
       "on": "Your main agents hand long work off, and your lead creates a build partner with each new main agent for long development or creative work.",
-      "off": "Your main agents may still wait on long work themselves, as before. They can still hand work off when they choose to."
+      "off": "Your main agents may still wait on long work themselves, as before. They can still hand work off when they choose to.",
+      "recommend": "on",
+      "recommendWhy": "You can keep talking to your agents while long jobs run, and the extra cost is small."
     },
     {
       "id": "parallel-work",
@@ -107,7 +123,9 @@
       "costs": "Each main agent reads about 220 more words each turn (about 260 for your lead). Parts run at once, each on the model the agent picks, so a job uses more of a plan's allowance or pay-per-use budget at the same time, and some parts are checked twice. A new lead is one more agent, on a model you already have. Members' main agents get it too, within the limits you set for members.",
       "check": "Which primary agents here take on complex, many-part jobs and whether they already run parts in parallel or only when asked, which cheaper models they could use for volume, whether pay-per-use models would be picked for parallel parts, and whether the leads are often busy with work waiting.",
       "on": "Your main agents split complex work into parts that run at once, keep in one piece what splitting would hurt and say why, and check every part.",
-      "off": "Agents run work in parallel only when they decide to or are asked, as before."
+      "off": "Agents run work in parallel only when they decide to or are asked, as before.",
+      "recommend": "off",
+      "recommendWhy": "Jobs finish sooner, but several parts run at once and use more of your plan or pay-per-use budget, so turn it on only if speed matters more than cost."
     },
     {
       "id": "batch-work",
@@ -119,7 +137,9 @@
       "costs": "Each main agent reads about 243 more words each turn. A mistake in one change is found when the batch is checked, not right away, so a batch can come back with several corrections at once.",
       "check": "Whether agents here make many small changes to the same code, documents or setup, how long their checks take for each change, and how much of their work is on the careful list (pairing, sign-in and keys, permissions, money, data leaving the computer, stopping processes, deleting data).",
       "on": "Small changes to the same work are checked once per batch. Changes that touch sign-in, money, permissions, data leaving the computer or deleting data keep full checks each time.",
-      "off": "Each change is checked on its own, as before."
+      "off": "Each change is checked on its own, as before.",
+      "recommend": "on",
+      "recommendWhy": "Many small changes cost less and finish sooner when they are checked together, and risky changes are still checked one by one."
     },
     {
       "id": "own-code-guidance",
@@ -131,7 +151,9 @@
       "costs": "Your lead reads about 120 more words each turn.",
       "check": "Whether your lead has been editing your Maestro's files on this computer, and whether anything here depends on such a local change.",
       "on": "Your lead follows the rule and leaves your Maestro's program files alone.",
-      "off": "Your lead has no such rule."
+      "off": "Your lead has no such rule.",
+      "recommend": "on",
+      "recommendWhy": "It keeps your lead from editing files that your updates replace, so updates keep working, at almost no cost."
     },
     {
       "id": "deep-research",
@@ -143,7 +165,9 @@
       "costs": "Each agent reads about 80 more words each turn. Each run uses several helper runs and one summary run, so it costs several times a normal answer, from your plan's allowance or paid per use. Nothing runs without your yes or an Always yes you chose.",
       "check": "Which agents here answer research questions, which models their helpers may use (a member's agents only the models an admin allows), whether web search works on this install, and how much pay-per-use budget a run could take.",
       "on": "Agents offer deep research on research questions. Each person decides each time, or once for all.",
-      "off": "No agent offers deep research. Agents answer research questions as before."
+      "off": "No agent offers deep research. Agents answer research questions as before.",
+      "recommend": "on",
+      "recommendWhy": "Research questions get far better answers, and nothing runs until you say yes."
     },
     {
       "id": "research-own-work",
@@ -155,7 +179,9 @@
       "costs": "Runs started without your yes use your plan's allowance or pay-per-use budget like any quick run: several times a normal answer each, up to the daily limit (by default 10 a day in all, 3 per agent).",
       "check": "Which agents here run long tasks or scheduled work that would use research, what a quick run costs on their models (plan allowance or pay-per-use), whether the daily limits of 3 per agent and 10 for the install suit this install, and whether two minutes is a fair wait before a question starts a run by itself.",
       "on": "Agents may start quick research for their own work within the daily limits, and an unanswered question starts a quick run after the wait.",
-      "off": "Agents cannot start research for their own work. An unanswered question gets a normal answer with a one-line offer at the end, as before."
+      "off": "Agents cannot start research for their own work. An unanswered question gets a normal answer with a one-line offer at the end, as before.",
+      "recommend": "off",
+      "recommendWhy": "It starts research runs without asking you, and each one costs several times a normal answer, so leave it off unless you want that."
     },
     {
       "id": "lead-follow-through",
@@ -167,7 +193,9 @@
       "costs": "Your lead reads about 220 more words each turn. Each time a handed-off job ends while the follow-up list has items, your lead takes a short turn, up to a daily limit (5 by default). Reports you asked for arrive with a phone notice.",
       "check": "Whether finished work here has waited before you heard about it, whether free agents have sat idle while work waited, and how many notices the owner wants.",
       "on": "You hear about finished work the moment it is done, and free agents get the next waiting job at once. Reports you asked for open in your chat with a phone notice.",
-      "off": "Your lead reports and follows up when it decides to, as before. There is no follow-up list and no reminders."
+      "off": "Your lead reports and follows up when it decides to, as before. There is no follow-up list and no reminders.",
+      "recommend": "on",
+      "recommendWhy": "Finished work reaches you at once and free agents get the next job, with a daily limit on the extra turns."
     },
     {
       "id": "project-titles",
@@ -179,7 +207,9 @@
       "costs": "Your lead reads about 90 more words each turn and takes a few short extra steps per project.",
       "check": "Whether people here use the Tasks view, and whether its titles are clear without the lead's words.",
       "on": "Your lead names its projects and marks what waits for you and what it delivered.",
-      "off": "The Tasks view still groups work into projects, titled from the agents' own topics."
+      "off": "The Tasks view still groups work into projects, titled from the agents' own topics.",
+      "recommend": "on",
+      "recommendWhy": "Your task list reads in everyday words for the price of a few extra lines each turn."
     },
     {
       "id": "calls-read-plain-speech",
@@ -191,7 +221,9 @@
       "costs": "Calls talk longer when a reply is long. Nothing else: no extra model use and no spending.",
       "check": "Whether people here make voice calls, and whether they ask for stories or longer explanations on them or mostly want short answers.",
       "on": "On a call, a story or an explanation of up to about 300 words is read in full. Lists, tables and code go to the chat. Anyone can still pick a shorter limit in their voice settings.",
-      "off": "On a call, a reply is read up to its first few sentences and about 40 more words. The rest goes to the chat, and saying \"yes\" reads it. Anyone can still pick \"All plain speech\" in their voice settings."
+      "off": "On a call, a reply is read up to its first few sentences and about 40 more words. The rest goes to the chat, and saying \"yes\" reads it. Anyone can still pick \"All plain speech\" in their voice settings.",
+      "recommend": "on",
+      "recommendWhy": "A story or explanation on a call is read to the end, and it costs nothing extra."
     },
     {
       "id": "consult-ask-back",
@@ -203,7 +235,9 @@
       "costs": "A request for help can take one extra short exchange. If no answer comes within 15 minutes (30 if the helper was busy and the request had to wait in line), the helper answers anyway and says what it assumed.",
       "check": "Which agents here consult other agents (consult_agent) and whether the answers they get read 'if this, if that' when a detail is missing.",
       "on": "A helper agent may ask one short question back before answering. If no answer comes in time (15 minutes, or 30 if the request waited in line), it answers anyway and says what it assumed.",
-      "off": "A helper agent answers with what it has and lists its assumptions, as before."
+      "off": "A helper agent answers with what it has and lists its assumptions, as before.",
+      "recommend": "on",
+      "recommendWhy": "Helpers can ask one short question instead of guessing, which gives you firmer answers for at most one extra short exchange."
     },
     {
       "id": "command-check-by-action",
@@ -215,7 +249,9 @@
       "costs": "A risky word in a name or a piece of text no longer blocks a command by itself; the action itself is still checked. A command the check can't read with certainty, or that runs other code built from text, is still judged by the old word rules.",
       "check": "Which agents here run shell commands, and what refusals they have been given for harmless commands (the refusal text now names the rule). This is a security change: read the 'on' text against what your agents do before turning it on.",
       "on": "A risky word stops a command only when it is the action being run or an important part of it. Commands that only mention a word go through. Anything the check can't read with certainty keeps the strict word rules.",
-      "off": "The check keeps stopping any command that contains a risky word, as before. Refusals still name the rule."
+      "off": "The check keeps stopping any command that contains a risky word, as before. Refusals still name the rule.",
+      "recommend": "on",
+      "recommendWhy": "Harmless commands stop being blocked by a risky-sounding word, while truly risky actions are still refused."
     },
     {
       "id": "verified-figures-guidance",
@@ -227,7 +263,9 @@
       "costs": "An agent makes a quick look-up before it quotes a figure, and reads about 35 more words each turn. This starts only once the list has at least one figure.",
       "check": "Whether agents here quote yearly limits, rates or thresholds (tax, benefits, contribution limits) and whether the table of verified figures already holds any.",
       "on": "Your own agents look figures up in the list before quoting them, and add the ones they verify, while the list holds at least one figure.",
-      "off": "Agents quote figures as before."
+      "off": "Agents quote figures as before.",
+      "recommend": "on",
+      "recommendWhy": "Your agents quote the same checked figures with their official source and date, for a quick look-up before each quote."
     }
   ]
 }

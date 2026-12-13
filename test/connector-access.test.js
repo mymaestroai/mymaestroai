@@ -220,7 +220,7 @@ test('the handlers re-check the offer and ask the owner through ask_user', () =>
   // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
   // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
   // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[other, yesLabel\], yesLabel, header: 'Data connector access', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'connector_access', reason: args && args\.reason, reasonFrom: 'agent' \}, \{ consultationDepth, signal \}\)/);
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[other, yesLabel\], yesLabel, header: 'Data connector access', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'connector_access', reason: args && args\.reason, reasonFrom: 'agent', recommend: recommendArgsLib\.forCard\(args, \{ yes: yesLabel, no: other, options: \[other, yesLabel\] \}\) \}, \{ consultationDepth, signal \}\)/);   // updated on purpose (recommend cards)
   assert.match(body, /yesLabel === 'Allow' \? "Don't allow" : 'Keep access'/);
   assert.match(body, /answer === yesLabel/);
   assert.match(body, /const stillAllowed = \(\) => connectorAccessOffered\(agentName, consultationDepth\) && !\(signal && signal\.aborted\);/);

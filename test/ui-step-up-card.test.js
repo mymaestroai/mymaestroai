@@ -306,7 +306,7 @@ test('phone: the safe answer and a card without stepUp send at once, with no ste
 
 // ── the card keeps stepUp on every road it arrives by; voice calls cannot confirm it ──
 test('both pages keep stepUp when a card is rebuilt from a hub event (cardHeaderFields)', () => {
-  for (const f of ['app.js', 'mobile.js']) assert.match(read(f), /'about', 'choicesOnly', 'yesLabel', 'stepUp'\]\) if \(ev && ev\[k\] !== undefined\)/, f);
+  for (const f of ['app.js', 'mobile.js']) assert.match(read(f), /'about', 'choicesOnly', 'yesLabel', 'stepUp', 'recommend'\]\) if \(ev && ev\[k\] !== undefined\)/, f);
 });
 
 test('voice calls: a stepUp card is left to the screen, and a refused answer shows the hub\'s sentence', () => {

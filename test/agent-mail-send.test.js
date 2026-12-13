@@ -312,7 +312,7 @@ test('no mail tool can change a mailbox\'s mode, approved list, ARC list or cc l
   const names = mailTools.toolSpecs(() => null).map((s) => s.name);
   assert.deepEqual(names, ['mail_search', 'mail_read', 'mail_draft', 'mail_send']);
   const send = mailTools.toolSpecs(() => null).find((s) => s.name === 'mail_send');
-  assert.deepEqual(Object.keys(send.parameters.properties).sort(), ['cc', 'html', 'replyToId', 'subject', 'text', 'to']);
+  assert.deepEqual(Object.keys(send.parameters.properties).sort(), ['cc', 'html', 'recommend', 'recommend_why', 'replyToId', 'subject', 'text', 'to']);   // updated on purpose (recommend cards)
 });
 
 // ── the store: mode, the log, the owner's day ───────────────────────────────────────────────────────────────

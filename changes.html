@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Changes waiting for your decision</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-recommend.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F;
@@ -116,6 +117,13 @@
     else add('Turn on', 'on', true);
     if (c.id === 'starter-team' && c.state === 'on') {
       const a = document.createElement('a'); a.className = 'link'; a.href = '/?team=setup'; a.textContent = 'Set up your team now'; actions.appendChild(a);
+    }
+    // The advice for a change that waits for a decision (the review's, else the template's): its line above the buttons, the matching button marked
+    if (c.state === 'pending' && typeof hubRecommend !== 'undefined') {
+      const rec = c.recommend === 'on' || c.recommend === 'off' ? { choice: c.recommend, label: c.recommend === 'on' ? 'Turn on' : 'Leave off', why: String(c.recommendWhy || '') } : null;
+      el.appendChild(hubRecommend.el(rec, document));
+      for (const b of btns) b.setAttribute('data-choice', b.textContent === 'Turn on' ? 'on' : 'off');
+      hubRecommend.mark(btns, rec);
     }
     el.appendChild(actions);
     el.appendChild(err);

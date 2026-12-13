@@ -146,3 +146,25 @@ test('Settings > For your review: every shipped entry shows its whole summary an
     assert.strictEqual(f.cost, e.costs.replace(/\s+/g, ' ').trim(), e.id);
   }
 });
+
+// Every entry carries the hub's own advice: recommend 'on' | 'off' and one plain sentence of at most 200 characters (the no-jargon and
+// no-install-name rules above already run over every string field, recommendWhy included).
+test('recommendation: every entry has recommend on|off and a plain recommendWhy of at most 200 characters', () => {
+  for (const e of entries) {
+    assert.ok(['on', 'off'].includes(e.recommend), `${e.id}: recommend is ${e.recommend}`);
+    assert.ok(typeof e.recommendWhy === 'string' && e.recommendWhy.trim().length > 0, `${e.id}: recommendWhy`);
+    assert.ok(e.recommendWhy.length <= 200, `${e.id}: recommendWhy is ${e.recommendWhy.length} characters`);
+    assert.ok(/[.!?]$/.test(e.recommendWhy), `${e.id}: recommendWhy ends as a sentence`);
+    assert.ok(!/\n/.test(e.recommendWhy), `${e.id}: one line`);
+  }
+});
+
+test('recommendation: the shipped defaults reach the card data and the review rows when no review advice is stored', () => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'plain-words-'));
+  try {
+    const r = card.cardState({ stateFile: path.join(dir, 'state.json'), manifestFile: MANIFEST, now: NOW, deps: { leads: () => [], agents: [] } });
+    for (const e of entries) assert.deepStrictEqual(r.entries.find((x) => x.id === e.id).recommendation, { decision: e.recommend, why: e.recommendWhy }, e.id);
+    const rv = R.build({ changes: { changes: entries.map((e) => ({ ...e, state: 'pending' })) }, now: NOW });
+    for (const e of entries) assert.deepStrictEqual(rv.features.find((x) => x.id === e.id).recommendation, { decision: e.recommend, why: e.recommendWhy }, e.id);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -21,6 +21,7 @@ class El {
     this.listeners = {}; this._text = ''; this.style = {}; this.value = ''; this.scrollTop = 0;
   }
   get className() { return this.attrs.class || ''; }
+  set className(v) { this.attrs.class = String(v); }   // lib/ui-recommend.js sets it
   get classList() {
     const el = this;
     const list = () => String(el.attrs.class || '').split(/\s+/).filter(Boolean);
@@ -66,6 +67,7 @@ function makeDoc() {
   const doc = new El('#document', null);
   doc.ownerDocument = doc;
   doc.createElement = (t) => new El(t, doc);
+  doc.createTextNode = (s) => { const n = new El('#text', doc); n.textContent = s; return n; };   // used by lib/ui-recommend.js (the offer's recommendation line)
   doc.documentElement = new El('html', doc); doc.body = new El('body', doc);
   doc.appendChild(doc.documentElement); doc.documentElement.appendChild(doc.body);
   doc.activeElement = null;
@@ -1124,6 +1126,23 @@ test('Recordings storage: a read-only line from GET /api/recordings for this age
 });
 
 const OFFER_FIX = { to: 'claude-sdk/claude-opus-5-5', kind: 'newer', why: 'it answers better', route: 'on your subscription', cost: 'no extra cost' };
+
+test('Model offer with the page renderer loaded: the line carries the offer\'s own why (one sentence), Switch is marked; no why -> the default words', async () => {
+  const RC = require('../lib/ui-recommend.js');
+  const had = Object.prototype.hasOwnProperty.call(global, 'hubRecommend');
+  global.hubRecommend = RC;
+  try {
+    const t = await openRow({}, 'OPT-0048', 'harbor', (x) => { x.state.offer = Object.assign({}, OFFER_FIX, { why: 'It answers better. And it is cheaper.' }); });
+    const row = rowOf(t.card.el(), 'OPT-0048');
+    const line = all(row, '.mm-rec')[0];
+    assert.ok(line, 'the recommendation line is drawn');
+    assert.strictEqual(line.textContent, 'Recommended: Switch. It answers better.');
+    assert.ok(btnOf(row, 'Switch').classList.contains('mm-recommended'));
+    assert.ok(!btnOf(row, 'Not now').classList.contains('mm-recommended'));
+    const d = await openRow({}, 'OPT-0048', 'harbor', (x) => { x.state.offer = Object.assign({}, OFFER_FIX, { why: '' }); });
+    assert.strictEqual(all(rowOf(d.card.el(), 'OPT-0048'), '.mm-rec')[0].textContent, 'Recommended: Switch. ' + RC.DEFAULTS.modelOffer);
+  } finally { if (!had) delete global.hubRecommend; }
+});
 
 test('Model offer: shown only when the hub has one (short words, Switch and Not now); Switch POSTs the model, Not now POSTs the decline, and the row goes', async () => {
   const none = await openRow({}, 'OPT-0048');

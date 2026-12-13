@@ -133,7 +133,7 @@ test('cardFor: the ask_user arguments', () => {
     "Don't ask again. Never offer research. You can change this in Settings.",
   ]);
   assert.equal(c.allow_skip, false);
-  assert.deepEqual(Object.keys(c).sort(), ['allow_skip', 'descriptions', 'header', 'options', 'question']);
+  assert.deepEqual(Object.keys(c).sort(), ['allow_skip', 'descriptions', 'header', 'options', 'question', 'recommend']);   // updated on purpose (recommend cards): the card carries its recommend object
   // the question with a topic (cut to 140 characters), and the asker's name in the No line
   const t = research.cardFor('openai/test-mini', { asker: 'Sam', topic: 'Which judge is best?' });
   assert.equal(t.question, 'Research this in depth? “Which judge is best?”');

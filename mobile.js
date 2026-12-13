@@ -3689,6 +3689,23 @@ function teamSetupUndoHtml() {
   return html;
 }
 // The slot above the message box: the offer card and "Undo this team" rows, only in the lead's chat and only for admins.
+// The hub's suggestion on the two "has a suggestion" cards (Teams offer, search service): one plain line under the text and the yes button marked.
+// The card is built as a string; this runs on the inserted element. Nothing about what a button does changes. Same words as app.js.
+function teamSetupRecommendPaint(slot) {
+  if (typeof hubRecommend === 'undefined' || !slot || !slot.querySelector) return;
+  const card = slot.querySelector('.team-offer-card');
+  if (!card) return;
+  const btns = card.querySelectorAll('[data-team-offer], [data-search-open]');
+  if (!btns.length) return;
+  const teams = !!card.querySelector('[data-team-offer]');
+  const rec = teams
+    ? { choice: 'Show me the proposal', label: 'Show me the proposal', why: hubRecommend.DEFAULTS.teamOffer }
+    : { choice: 'Add a search service', label: 'Add a search service', why: hubRecommend.DEFAULTS.searchOffer };
+  const line = hubRecommend.el(rec, document);
+  const text = card.querySelector('.qt');
+  if (line && text && text.parentNode) text.parentNode.insertBefore(line, text.nextSibling);
+  hubRecommend.mark(btns, rec);
+}
 function teamSetupSlotPaint() {
   const slot = $('team-offer-slot');
   if (!slot) return;
@@ -3704,6 +3721,7 @@ function teamSetupSlotPaint() {
   if (slot.dataset.shown === html) return;
   slot.dataset.shown = html;
   slot.innerHTML = html;
+  if (typeof teamSetupRecommendPaint === 'function') teamSetupRecommendPaint(slot);
   slot.hidden = !html;
   if (typeof teamOfferSlotFit === 'function') teamOfferSlotFit();   // the card fits above the message box (scrolls inside when taller)
 }
@@ -16980,6 +16998,7 @@ function showQuestion(data, onAnswered) {
     acts.appendChild(grp);
     box.appendChild(acts);
     if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);   // who is asking and why, the wait line, What is this? (lib/ui-card-header.js)
+    if (typeof questionRecommend === 'function') { cancel.setAttribute('data-label', 'Cancel'); confirm.setAttribute('data-label', 'Confirm'); questionRecommend(box, data, [cancel, confirm]); }   // data-label = the values the buttons send (their words are the hub's yes / no labels); // the recommendation under the question, the recommended button marked (lib/ui-recommend.js)
     chatEl().appendChild(box);
     scrollChat();
     if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the suggestion card folds, the bar leaves this question out
@@ -17012,6 +17031,7 @@ function showQuestion(data, onAnswered) {
     }
     box.appendChild(optsBox);
     if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);
+    if (typeof questionRecommend === 'function') questionRecommend(box, data, optsBox.querySelectorAll('button.opt'));   // the recommendation under the question, the recommended button marked (lib/ui-recommend.js)
     chatEl().appendChild(box);
     scrollChat();
     if (typeof questionCardFoldSync === 'function') questionCardFoldSync();
@@ -17130,6 +17150,7 @@ function showQuestion(data, onAnswered) {
   box.appendChild(actions);
   refresh();
   if (typeof questionHeaderMount === 'function') questionHeaderMount(box, data);   // who is asking and why, the wait line, What is this? (lib/ui-card-header.js)
+  if (typeof questionRecommend === 'function') questionRecommend(box, data, box.querySelectorAll('button.opt'));   // the recommendation under the question (also a checklist card), the recommended button marked (lib/ui-recommend.js)
   chatEl().appendChild(box);
   scrollChat();
   if (typeof questionCardFoldSync === 'function') questionCardFoldSync();   // the suggestion card folds, the bar leaves this question out
@@ -17166,8 +17187,21 @@ function cardHeaderLookup(name) {
 // The header's fields of an ask_user event (the rest of the event is not the card's).
 function cardHeaderFields(ev) {
   const out = {};
-  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+  for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp', 'recommend']) if (ev && ev[k] !== undefined) out[k] = ev[k];
   return out;
+}
+// The recommendation line under the box's question (or at the top when there is no question text) and the mark on the recommended
+// button (lib/ui-recommend.js). The buttons' values are their data-label (the option text; a button without one gets its <strong> words).
+function questionRecommend(box, data, buttons) {
+  const R = typeof window !== 'undefined' ? window.hubRecommend : null;
+  if (!R || !box) return;
+  const rec = data && data.recommend ? data.recommend : null;
+  const list = Array.prototype.slice.call(buttons || []);
+  for (const b of list) { if (b.getAttribute('data-label') == null) { const s = b.querySelector('strong'); b.setAttribute('data-label', ((s ? s.textContent : b.textContent) || '').trim()); } }
+  const line = R.el(rec, document);
+  const title = box.querySelector('.qt');
+  if (line) { if (title && title.parentNode) title.parentNode.insertBefore(line, title.nextSibling); else box.insertBefore(line, box.firstChild); }
+  R.mark(list, rec);
 }
 function questionCardOf(data) {
   const agent = String((data && data.agent) || (typeof current === 'string' && current) || '');

@@ -225,7 +225,7 @@ test('sdk-chat: behaviour_change is offered only with connector_access (the lead
   // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
   // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
   // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \['Leave as is', yesLabel\], yesLabel, header: 'Changes to how agents behave', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'behaviour_change', reason: args && args\.reason, reasonFrom: 'agent', about \}/);
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \['Leave as is', yesLabel\], yesLabel, header: 'Changes to how agents behave', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'behaviour_change', reason: args && args\.reason, reasonFrom: 'agent', about, recommend: behaviourRecommend\(sw, args, yesLabel\) \}/);   // updated on purpose (recommend cards): the card carries the recommendation
   // updated on purpose (Easel S4/S5): the card carries what the change is, from the switch's own catalogue (never the agent's input),
   // and the question names the lead by its display name
   assert.match(body, /const ab = sw\.aboutOf\(args && args\.id\);/);

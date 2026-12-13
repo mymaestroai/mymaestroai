@@ -4437,7 +4437,7 @@
         h += `<div class="rv-block rv-block-suggest" data-tier="suggest"><button type="button" class="rv-fold" data-rv="fold" aria-expanded="${reviewFoldOpen ? 'true' : 'false'}">${reviewFoldOpen ? '▾' : '▸'} Suggestions (${r.suggestions.length})</button>`
           + `<div class="rv-fold-body"${reviewFoldOpen ? '' : ' hidden'}>${r.suggestions.map((p) => rowOf(p, 'suggest')).join('')}${r.snoozedSuggestions.map((p) => rowOf(p, 'suggest')).join('')}</div></div>`;
       }
-      const shown = r.features.map((f) => ({ id: f.id, title: f.title, text: f.text, cost: f.cost, snoozedUntil: f.snoozedUntil }));
+      const shown = r.features.map((f) => ({ id: f.id, title: f.title, text: f.text, cost: f.cost, snoozedUntil: f.snoozedUntil, recommendation: f.recommendation }));
       for (const id of Object.keys(reviewDecided)) if (!shown.some((f) => f.id === id)) shown.push({ id, title: reviewDecided[id].title, text: '' });
       if (shown.length) {
         h += `<h4>New features</h4>` + shown.map((f) => {
@@ -4445,11 +4445,23 @@
           return `<div class="rv-row rv-feature" data-fid="${esc(f.id)}">
             <div class="rv-main"><div class="rv-title">${esc(f.title)}</div>${f.text ? `<div class="rv-text">${esc(f.text)}</div>` : ''}${f.cost ? `<div class="rv-text rv-cost">${esc('Cost: ' + f.cost)}</div>` : ''}${f.snoozedUntil && !d ? `<div class="rv-text">${esc(RV.askedAgainLine(f.snoozedUntil))}</div>` : ''}
             <div class="rv-result" role="status" aria-live="polite">${d ? esc(d.line) : ''}</div></div>
-            ${d && d.decision !== 'snooze' ? '' : `<div class="rv-acts">${[['on', 'Turn on'], ['off', 'Leave off'], ...(d || f.snoozedUntil ? [] : [['snooze', 'Ask me in a week']])].map(([k, l]) => `<button type="button" class="st-test-btn" data-rv="decide" data-id="${esc(f.id)}" data-decision="${k}">${l}</button>`).join('')}</div>`}</div>`;
+            ${d && d.decision !== 'snooze' ? '' : `<div class="rv-acts">${[['on', 'Turn on'], ['off', 'Leave off'], ...(d || f.snoozedUntil ? [] : [['snooze', 'Ask me in a week']])].map(([k, l]) => `<button type="button" class="st-test-btn" data-choice="${k}" data-rv="decide" data-id="${esc(f.id)}" data-decision="${k}">${l}</button>`).join('')}</div>`}</div>`;
         }).join('');
       }
       if (!r.problems.length && !shown.length && !r.notes.length) h += `<div class="rv-calm">Nothing needs your review.</div>`;
       top.innerHTML = h;
+      // The recommendation on each new-feature row (lib/ui-recommend.js): its line above the result, and the matching button marked
+      if (typeof hubRecommend !== 'undefined') {
+        for (const f of shown) {
+          const row = [...top.querySelectorAll('.rv-feature')].find((e) => e.dataset.fid === f.id);
+          if (!row || reviewDecided[f.id]) continue;
+          const rd = f.recommendation;
+          const rec = rd && (rd.decision === 'on' || rd.decision === 'off') ? { choice: rd.decision, label: rd.decision === 'on' ? 'Turn on' : 'Leave off', why: rd.why || '' } : null;
+          const main = row.querySelector('.rv-main'), res = row.querySelector('.rv-result');
+          if (main) main.insertBefore(hubRecommend.el(rec, document), res);
+          hubRecommend.mark([...row.querySelectorAll('button[data-decision]')], rec);
+        }
+      }
       for (const s of top.querySelectorAll('.rv-signin')) {
         const b = typeof ClaudeSignin !== 'undefined' ? ClaudeSignin.healthButton({ action: 'claude-signin' }) : null;
         if (b) s.appendChild(b);
@@ -10880,6 +10892,23 @@ document.addEventListener('click', csHealthButtonClick);
       }
       return html;
     }
+    // The hub's suggestion on the two "has a suggestion" cards (Teams offer, search service): one plain line under the text and the yes button marked.
+    // The card is built as a string; this runs on the inserted element. Nothing about what a button does changes.
+    function teamSetupRecommendPaint(slot) {
+      if (typeof hubRecommend === 'undefined' || !slot || !slot.querySelector) return;
+      const card = slot.querySelector('.team-offer-card');
+      if (!card) return;
+      const btns = card.querySelectorAll('[data-team-offer], [data-search-open]');
+      if (!btns.length) return;
+      const teams = !!card.querySelector('[data-team-offer]');
+      const rec = teams
+        ? { choice: 'Show me the proposal', label: 'Show me the proposal', why: hubRecommend.DEFAULTS.teamOffer }
+        : { choice: 'Add a search service', label: 'Add a search service', why: hubRecommend.DEFAULTS.searchOffer };
+      const line = hubRecommend.el(rec, document);
+      const text = card.querySelector('.question-text');
+      if (line && text && text.parentNode) text.parentNode.insertBefore(line, text.nextSibling);
+      hubRecommend.mark(btns, rec);
+    }
     function teamSetupChatPaint(chat) {
       const slot = chat && document.getElementById(`team-offer-slot-${chat.id}`);
       if (!slot) return;
@@ -10895,6 +10924,7 @@ document.addEventListener('click', csHealthButtonClick);
       if (!html.includes('data-team-offer-expand')) delete slot.dataset.offerOpen;   // the card went: a later card starts folded-or-full by the room again
       slot.dataset.shown = html;
       slot.innerHTML = html;
+      if (typeof teamSetupRecommendPaint === 'function') teamSetupRecommendPaint(slot);   // (the tests run the paint on its own)
       slot.hidden = !html;
       if (typeof teamOfferSlotFit === 'function') { teamOfferSlotWatch(slot, chat.id); teamOfferSlotFit(chat.id); }   // the card fits above the message box (scrolls inside when taller)
     }
@@ -18367,6 +18397,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
+          if (typeof questionRecommend === 'function') { overlay.querySelector('#question-cancel').setAttribute('data-label', 'Cancel'); overlay.querySelector('#question-submit').setAttribute('data-label', 'Confirm'); questionRecommend(overlay, data, overlay.querySelectorAll('#question-cancel, #question-submit')); }   // data-label = the values the buttons send (their words are the hub's yes / no labels); // the recommendation under the question, the recommended button marked (lib/ui-recommend.js)
           const suLib = typeof window !== 'undefined' ? window.hubStepUpCard : null;
           if (suLib && suLib.needsCheck(data, fixedBtn('Confirm'))) {
             // the yes button gives access (a share): the account check opens in place first, then the same button sends with it (lib/ui-step-up-card.js)
@@ -18388,6 +18419,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             + '</div></div>';
           overlay.innerHTML = html;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);
+          if (typeof questionRecommend === 'function') questionRecommend(overlay, data, overlay.querySelectorAll('.question-option'));   // the recommendation under the question, the recommended button marked (lib/ui-recommend.js)
           overlay.querySelectorAll('.question-option').forEach((btn) => btn.addEventListener('click', () => submitAnswers({ '0': btn.dataset.label })));
           document.body.appendChild(overlay);
           // focus starts on the safe answer ("leave it": the first choice, now listed first; a card with no yesLabel is an older one
@@ -18397,6 +18429,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         overlay.innerHTML = html;
         if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
+        if (typeof questionRecommend === 'function') questionRecommend(overlay, data, overlay.querySelectorAll('.question-option'));   // the recommendation under the question (also a checklist card), the recommended button marked (lib/ui-recommend.js)
 
         function submitAnswers(answers) {
           fetch('/api/ask_response', {
@@ -18515,8 +18548,23 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The header's fields of an ask_user event (the rest of the event is not the card's).
     function cardHeaderFields(ev) {
       const out = {};
-      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp', 'recommend']) if (ev && ev[k] !== undefined) out[k] = ev[k];
       return out;
+    }
+    // The recommendation line under the card's question (or at the top of the scrolling part when there is no question text) and the mark
+    // on the recommended button (lib/ui-recommend.js). The buttons' values are their data-label (the option text).
+    function questionRecommend(overlay, data, buttons) {
+      const R = typeof window !== 'undefined' ? window.hubRecommend : null;
+      const modal = overlay && overlay.querySelector ? overlay.querySelector('.question-modal') : null;
+      if (!R || !modal) return;
+      const rec = data && data.recommend ? data.recommend : null;
+      const list = Array.prototype.slice.call(buttons || []);
+      for (const b of list) { if (b.getAttribute('data-label') == null) { const s = b.querySelector('strong'); b.setAttribute('data-label', ((s ? s.textContent : b.textContent) || '').trim()); } }
+      const line = R.el(rec, document);
+      const title = modal.querySelector('.question-text');
+      const host = modal.querySelector('.question-scroll') || modal;
+      if (line) { if (title && title.parentNode) title.parentNode.insertBefore(line, title.nextSibling); else host.insertBefore(line, host.firstChild); }
+      R.mark(list, rec);
     }
     // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
     function cardHeaderTimers() {

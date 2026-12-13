@@ -39,7 +39,7 @@ test('ask_user is in the SDK tool list, always loaded, with the right parameters
   assert.ok(tool, 'ask_user registered');
   assert.deepStrictEqual(tool.opts, { alwaysLoad: true });
   // updated on purpose (confirm-card context): ask_user now has a required reason, shown to the person on the card
-  assert.deepStrictEqual(Object.keys(tool.shape).sort(), ['allow_skip', 'choose_model', 'descriptions', 'header', 'options', 'question', 'reason']);
+  assert.deepStrictEqual(Object.keys(tool.shape).sort(), ['allow_skip', 'choose_model', 'descriptions', 'header', 'options', 'question', 'reason', 'recommend', 'recommend_why']);   // updated on purpose (recommend cards): required where reason is
   assert.ok(!tool.shape.question.isOptional(), 'question is required');
   assert.ok(!tool.shape.reason.isOptional(), 'reason is required');
   assert.ok(tool.shape.options.isOptional() && tool.shape.header.isOptional() && tool.shape.allow_skip.isOptional());

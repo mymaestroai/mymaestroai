@@ -257,7 +257,7 @@ test('team_set: refused without a reason, nothing asked; reason is required in i
   const out = await svc.runSet({ lines: [{ agent: 'hazel', reports_to: 'maestro' }] }, { lead: 'maestro', turnOf: () => 't1', stillAllowed: () => true, confirm: async () => { asked++; return true; } });
   assert.equal(out, REFUSAL);
   assert.equal(asked, 0);
-  assert.deepEqual(teamPlan.SET_TOOL.parameters.required, ['lines', 'reason']);
+  assert.deepEqual(teamPlan.SET_TOOL.parameters.required, ['lines', 'reason', 'recommend', 'recommend_why']);   // updated on purpose (recommend cards): required where reason is
   assert.match(teamPlan.SET_TOOL.description, /shown to the person on the card/);
 });
 
@@ -275,7 +275,7 @@ test('ask_user: the agent\'s call without a reason is refused before any card; r
   assert.equal(questionsOf(res).length, 0, 'no card');
   assert.equal(pendingQuestions.size, before);
   const src = fs.readFileSync(path.join(inst.lib, 'sdk-chat.js'), 'utf8');
-  assert.match(src, /required: \['question', 'reason'\]/);
+  assert.match(src, /required: \['question', 'reason', 'recommend', 'recommend_why'\]/);   // updated on purpose (recommend cards)
   assert.match(src, /handler: \(args\) => runAgentAskUser\(agentName, sseRes, args, \{ consultationDepth, signal \}\)/);
   // with a reason the card goes out, carrying it; the agent cannot set the hub's own fields
   const p = tool.handler({ question: 'Which?', reason: 'To pick the shed colour.', kind: 'halt', reasonFrom: 'hub', onNoAnswer: 'quick-research' });
