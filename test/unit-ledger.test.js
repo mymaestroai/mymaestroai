@@ -158,7 +158,9 @@ test('approvals: request returns id + pending promise; list/get/pendingFor expos
   assert.match(id, /^ap_[0-9a-z]+_[0-9a-f]{6}$/);
   const v = a.get(id);
   // updated on purpose (confirm-card context): the card's header fields (who asks, the real wait, no answer = denied) are public too
-  assert.deepStrictEqual(Object.keys(v).sort(), ['agent', 'agentDisplay', 'agentIcon', 'allowKey', 'argsHash', 'cls', 'createdAt', 'detail', 'expiresAt', 'id', 'onNoAnswer', 'origin', 'role', 'summary', 'tool', 'waitSeconds']);
+  // recommend added on purpose (recommend cards): the card shows it
+  assert.deepStrictEqual(Object.keys(v).sort(), ['agent', 'agentDisplay', 'agentIcon', 'allowKey', 'argsHash', 'cls', 'createdAt', 'detail', 'expiresAt', 'id', 'onNoAnswer', 'origin', 'recommend', 'role', 'summary', 'tool', 'waitSeconds']);
+  assert.ok(!('secret' in v) && !('input' in v), 'private fields stay out of the public view');
   assert.strictEqual(v.waitSeconds, DEFAULT_TIMEOUT_MS / 1000);
   assert.strictEqual(v.onNoAnswer, 'denied');
   assert.strictEqual(v.argsHash, hashArgs('Bash', { command: 'rm x' }));
