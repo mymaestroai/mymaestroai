@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Agents in boxes can draw diagrams.** The box an agent works in now has Graphviz, so agents can turn a diagram description into a picture for a report. Your Maestro updates the box image by itself after the update.
 - **One shared table of verified figures.** Your Maestro's agents can now look up yearly limits, rates and thresholds in one shared table, and add the ones they check, each with its official government link and the date it was checked. A changed value keeps its history, and two agents finding different values for the same figure are flagged instead of overwriting each other. A new behaviour change tells your agents to check the table first; it arrives off on existing installs until you switch it on.
 
 - **Refusals say which rule stopped a command, and what to do instead.** When your Maestro stops an agent's command, the message now names the rule (for example kill-process or send-mail), says in plain words what the command would have done, and suggests the allowed way to do it.

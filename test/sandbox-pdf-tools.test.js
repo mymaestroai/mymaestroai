@@ -42,6 +42,12 @@ test('Dockerfile installs poppler, tesseract (English) and pypdf from the distro
   assert.doesNotMatch(d, /pip install/);
 });
 
+test('Dockerfile installs graphviz on the same apt line as the PDF packages', () => {
+  const d = read('sandbox/Dockerfile');
+  const line = d.split('\n').find(l => l.includes('poppler-utils')) || '';
+  assert.match(line, /\bgraphviz\b/, 'graphviz is on the apt line with the PDF packages');
+});
+
 test('status: an image without the label, or with another Dockerfile hash, is out of date; the same hash is not', async () => {
   const text = 'FROM node:22-bookworm-slim\n';
   const lab = (h) => ({ 'hub.dockerfile': h });
