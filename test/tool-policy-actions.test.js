@@ -551,6 +551,15 @@ test('other options that name a program to run are judged as that program (sweep
   for (const c of computed) for (const [on, r] of classifyBoth(c)) assert.ok(r.cls === 'admin' && r.rule === 'computed-program', `${c}, byAction ${on}: ${JSON.stringify(r)}`);
   for (const c of ['git rebase main', 'git difftool', 'git grep x', 'sort f', 'git submodule status']) for (const [on, r] of classifyBoth(c)) assert.strictEqual(r.cls, 'read', `${c}, byAction ${on}`);
 });
+test('find -delete anywhere, and find -exec/-execdir/-ok/-okdir rm, are destroy in both readings; other find stays read', () => {
+  const destroys = ['find x -delete', 'find x -exec cat {} \\; -delete', 'find x -delete -exec cat {} \\;', 'find x -exec cat {} + -delete',
+    "find x -exec echo ';' -delete", 'find x -execdir cat {} \\; -delete', 'find x -ok cat {} \\; -delete',
+    'find x -exec rm {} \\;', 'find x -exec rm -f {} +', 'find x -execdir rm {} \\;', 'find x -ok rm {} \\;', 'find x -okdir rm {} \\;', 'find x -exec /bin/rm {} \\;'];
+  for (const c of destroys) for (const [on, r] of classifyBoth(c)) assert.strictEqual(r.cls, 'destroy', `${c}, byAction ${on}: ${JSON.stringify(r)}`);
+  for (const c of ["find x -name '*.log'", 'find x -exec cat {} \\;', 'find x -exec grep -l foo {} +', 'find x -exec cat {} \\; ; ls -delete']) {
+    for (const [on, r] of classifyBoth(c)) assert.strictEqual(r.cls, 'read', `${c}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
+});
 test('words that are names of Object.prototype are plain words, not keys (gh constructor, __proto__, toString)', () => {
   for (const c of ['gh api constructor --paginate', 'gh __proto__ x', 'gh toString x', 'gh constructor create', 'gh hasOwnProperty x']) {
     for (const on of [false, true]) {
