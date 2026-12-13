@@ -518,6 +518,17 @@ test('awk -f with a file name that has spaces is computed; words after -- are no
   }
   for (const [on, r] of classifyBoth("awk '{print}' f")) assert.strictEqual(r.cls, 'read', `byAction ${on}`);
 });
+test('awk and sed options are read in order: an operand of -F / -v / -e may be "--", only a bare "--" ends the options', () => {
+  for (const cmd of ['awk -F -- -f prog.awk x', 'awk -F-- -f p x', 'awk -v x=-- -f p x', 'awk -v x=1 -f p x', 'awk --field-separator -- -f p x', 'awk --assign x=1 --file p x', 'awk -F: -f p x',
+    'sed -e -- -f s.sed x', 'sed -l 5 -f s.sed x', 'sed --line-length 5 -f s.sed x',
+    'awk -E prog.awk x', 'awk -Eprog.awk x', 'awk --exec=p x', "awk -i lib.awk '{print}' x", 'awk --include lib x', 'awk -l ext x', 'awk --load=ext x']) {
+    for (const [on, r] of classifyBoth(cmd)) assert.ok(r.cls === 'admin' && r.rule === 'computed-program', `${cmd}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
+  for (const cmd of ["awk -- '-fnot' x", "awk -F: -- '-fnot' x", "sed -n -- '-fnot' x", "awk -e '{print}' x", "awk -v a=1 '{print}' x"]) {
+    for (const [on, r] of classifyBoth(cmd)) assert.ok(r.rule !== 'computed-program', `${cmd}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
+  for (const [on, r] of classifyBoth("awk -F: '{print}' f")) assert.strictEqual(r.cls, 'read', `byAction ${on}`);
+});
 
 // ── options that make a program run another program (by-action ON and OFF) ─────────────────────────────────────────────
 const classifyBoth = (command) => [false, true].map((on) => [on, tp.classifyCommand(command, { cwd: WORKSPACE, roots: [WORKSPACE], byAction: on })]);

@@ -162,6 +162,29 @@ for (const [label, call] of Object.entries(PATHS)) {
     assert.strictEqual(await call('spawn_workers', 1, NO_WORKERS), depthLib.SPAWN_REFUSAL, 'the hand-off mark is gone with the turn');
   });
 
+  test(`${label}: schedule_task with an agent that is not a name is refused at depth 0 and 1 and never reaches the scheduler; depth 1 passes the caller's own name`, async () => {
+    const st = require(path.join(ISO.lib, 'scheduled-tasks'));
+    const real = st.runTool, seen = [];
+    st.runTool = (...a) => { seen.push(a[3]); return 'stub-ok'; };
+    try {
+      for (const depth of [0, 1]) for (const bad of [['other'], { name: 'other' }, 7]) {
+        const out = await call('schedule_task', depth, { ...BAD_WHEN, agent: bad });
+        // the Codex bridge checks the argument types itself first (its own refusal); the other two paths use the shared words
+        if (label === 'Codex') assert.match(out, new RegExp(`^(${depthLib.SCHEDULE_ARG_REFUSAL.replace(/\./g, '\\.')}|Invalid arguments for schedule_task: agent:)`), `depth ${depth}, ${JSON.stringify(bad)}`);
+        else assert.strictEqual(out, depthLib.SCHEDULE_ARG_REFUSAL, `depth ${depth}, ${JSON.stringify(bad)}`);
+      }
+      assert.strictEqual(depthLib.SCHEDULE_ARG_REFUSAL, 'The agent for a scheduled task must be given as a name.');
+      assert.strictEqual(seen.length, 0, 'the scheduler was never called');
+      assert.strictEqual(await call('schedule_task', 1, { ...BAD_WHEN, agent: CALLER.toUpperCase() }), 'stub-ok');
+      assert.strictEqual(await call('schedule_task', 1, { ...BAD_WHEN }), 'stub-ok');
+      // the scheduler gets no agent argument, so it targets the trusted requester (the caller's exact name), never the raw text
+      for (const a of seen) assert.ok(!('agent' in a) || a.agent === CALLER, `the scheduler's agent is the caller or unset: ${JSON.stringify(a)}`);
+      assert.strictEqual(seen.length, 2);
+      await call('schedule_task', 0, { ...BAD_WHEN, agent: TARGET });
+      assert.strictEqual(seen[2].agent, TARGET, 'depth 0 passes the argument through');
+    } finally { st.runTool = real; }
+  });
+
   test(`${label}: schedule_task at depth 1 refuses another agent, lets its own tasks reach the scheduler; depth 0 and hand-off turns unchanged`, async () => {
     const REF = depthLib.SCHEDULE_REFUSAL;
     assert.strictEqual(await call('schedule_task', 1, { ...BAD_WHEN, agent: TARGET }), REF);
