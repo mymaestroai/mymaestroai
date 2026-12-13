@@ -1006,7 +1006,8 @@
     "OPT-1112",
     "OPT-1114",
     "OPT-1120",
-    "OPT-1121"
+    "OPT-1121",
+    "OPT-1122"
   ],
   "tools": [
     "append_memory",
@@ -1014,6 +1015,13 @@
     "ask_linked_agent",
     "ask_user",
     "behaviour_change",
+    "browser_back",
+    "browser_click",
+    "browser_close",
+    "browser_open",
+    "browser_screenshot",
+    "browser_scroll",
+    "browser_type",
     "cancel_scheduled_task",
     "change_setting",
     "comms_channels",

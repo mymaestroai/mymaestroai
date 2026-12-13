@@ -503,3 +503,20 @@ test('apply(): OPT-1098 follow-up reminders a day is settings.followUpDailyCap, 
   assert.equal(fu.cleanDailyCap('7.4'), 7);
   assert.equal(fu.cleanDailyCap(undefined), 5);
 });
+
+test('afterAgentChange: switching the browser grant on kicks the image build in the background; off or untouched does not', async () => {
+  const before = fs.readFileSync(AGENTS_FILE, 'utf8');
+  try {
+    const list = JSON.parse(before);
+    list[0].browser = true;
+    fs.writeFileSync(AGENTS_FILE, JSON.stringify(list));
+    const calls = [];
+    const browserBox = { ensureForGrants: async (o) => { calls.push(o); } };
+    await apply.afterAgentChange('tester', { browser: true }, { publish: false, browserBox });
+    assert.equal(calls.length, 1, 'granted: one kick');
+    assert.equal(calls[0].reason, 'grant');
+    await apply.afterAgentChange('tester', { blurb: 'x' }, { publish: false, browserBox });
+    await apply.afterAgentChange('other', { browser: false }, { publish: false, browserBox });
+    assert.equal(calls.length, 1, 'another field, or a grant switched off: no kick');
+  } finally { fs.writeFileSync(AGENTS_FILE, before); }
+});

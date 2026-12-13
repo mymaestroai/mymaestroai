@@ -4982,6 +4982,8 @@ server.listen(PORT, HOST, () => {
   try { Promise.resolve(require('./lib/net/link-box').getLinkBox().ensureSweptWithRetry()).catch(e => console.error('[net] work box sweep:', e.message)); } catch (e) { console.error('[net] work box sweep:', e.message); }
   // The sealed ChatGPT box image (mm-codex-box:<host Codex version>): built in the background when Docker and the sandbox image are there and it is not. Never blocks start.
   try { const t = setTimeout(() => { try { require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
+  // The sealed browser image (mm-browser-box) and its networks/proxy: built in the background 10 s after start, only when an agent has the browser grant and Docker answers.
+  try { const t = setTimeout(() => { try { require('./lib/browser-box').ensureForGrants({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
   // After an update that changed sandbox/Dockerfile: the sandbox image is rebuilt once, 2 minutes after start, when it exists but is out of date,
   // Docker answers, an agent works in a box and no build is running. One try per start; a failure leaves the readiness warning.
   try {

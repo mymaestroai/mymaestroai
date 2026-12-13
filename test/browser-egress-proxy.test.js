@@ -1,0 +1,256 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const net = require('net');
+const http = require('http');
+const { createFilteringProxy, classifyIp, isBlockedHost, pickTarget } = require('../lib/browser-box/egress-proxy.js');
+
+const PUBLIC = '93.184.216.34';
+
+test('classifyIp: public addresses pass', () => {
+  for (const ip of ['1.1.1.1', PUBLIC, '8.8.8.8', '172.15.255.255', '172.32.0.1', '100.63.255.255', '100.128.0.1', '2606:4700::1111', '2001:4860:4860::8888', '::ffff:8.8.8.8', '2002:0808:0808::1']) {
+    assert.strictEqual(classifyIp(ip), 'public', ip);
+  }
+});
+
+test('classifyIp: every refused IPv4 range', () => {
+  const bad = ['0.0.0.0', '0.1.2.3', '10.0.0.1', '10.255.255.255', '100.64.0.1', '100.100.100.100', '100.127.255.255', '127.0.0.1', '127.255.0.9',
+    '169.254.169.254', '172.16.0.1', '172.17.0.1', '172.31.255.255', '192.0.0.8', '192.0.2.1', '192.88.99.1', '192.168.77.1',
+    '198.18.0.1', '198.19.255.255', '198.51.100.7', '203.0.113.9', '224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.254', '255.255.255.255'];
+  for (const ip of bad) assert.notStrictEqual(classifyIp(ip), 'public', ip);
+});
+
+test('classifyIp: every refused IPv6 range, including embedded IPv4', () => {
+  const bad = ['::', '::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:192.168.77.1', '64:ff9b::a00:1', '64:ff9b::10.0.0.1',
+    '100::1', '2001:db8::1', '2001:0db8:ffff::1', 'fc00::1', 'fd00::1', 'fdab:cd00:ef12::1', 'fe80::1', 'fe80::1%eth0', 'febf::1', 'ff02::1', 'ff00::',
+    '2002:0a00:0001::', '2002:7f00:1::', '2002:c0a8:101::', '::10.0.0.1', '5f00::1'];
+  for (const ip of bad) assert.notStrictEqual(classifyIp(ip), 'public', ip);
+  assert.match(classifyIp('::ffff:127.0.0.1'), /loopback/);
+  assert.match(classifyIp('fdab:cd00:ef12::1'), /Tailscale/);
+});
+
+test('classifyIp: garbage is refused', () => {
+  for (const x of ['', 'abc', '1.2.3', '1.2.3.256', '1.2.3.4.5', null, undefined, 42, '012.1.1.1x']) assert.notStrictEqual(classifyIp(x), 'public', String(x));
+});
+
+test('isBlockedHost: local-looking names refused, public names pass', () => {
+  for (const h of ['localhost', 'LOCALHOST', 'a.localhost', 'printer.local', 'db.internal', 'nas.lan', 'x.home.arpa', 'box.tail1234.ts.net', 'intranet', 'localhost.', '0x7f.0.0.1', '127.1', '2130706433', '', 'a..b.com']) {
+    assert.ok(isBlockedHost(h), h);
+  }
+  for (const h of ['example.com', 'www.example.co.uk', 'EXAMPLE.com.', 'localhost.example.com', 'internal.example.com', 'local.dev', '1.1.1.1', '2606:4700::1111', '[2606:4700::1111]']) {
+    assert.strictEqual(isBlockedHost(h), null, h);
+  }
+});
+
+test('pickTarget: DNS rebinding - first public address wins, private ones are dropped', async () => {
+  const lookup = async () => [{ address: '10.0.0.5', family: 4 }, { address: PUBLIC, family: 4 }];
+  assert.deepStrictEqual(await pickTarget('rebind.example.com', 443, { lookup }), { ip: PUBLIC, port: 443 });
+});
+
+test('pickTarget: only private answers -> refused', async () => {
+  const r = await pickTarget('evil.example.com', 443, { lookup: async () => [{ address: '127.0.0.1', family: 4 }] });
+  assert.ok(r.refused && !r.ip);
+  const r6 = await pickTarget('evil.example.com', 443, { lookup: async () => [{ address: '::ffff:10.0.0.1', family: 6 }, { address: 'fdab:cd00:ef12::1', family: 6 }] });
+  assert.ok(r6.refused);
+});
+
+test('pickTarget: literal IPs are checked the same way; names are never looked up for refused names or IPs', async () => {
+  let looked = 0;
+  const lookup = async () => { looked++; return [{ address: PUBLIC, family: 4 }]; };
+  assert.deepStrictEqual(await pickTarget('1.1.1.1', 443, { lookup }), { ip: '1.1.1.1', port: 443 });
+  assert.deepStrictEqual(await pickTarget('[2606:4700::1111]', 443, { lookup }), { ip: '2606:4700::1111', port: 443 });
+  assert.ok((await pickTarget('127.0.0.1', 443, { lookup })).refused);
+  assert.ok((await pickTarget('::1', 443, { lookup })).refused);
+  assert.ok((await pickTarget('localhost', 443, { lookup })).refused);
+  assert.ok((await pickTarget('foo.local', 443, { lookup })).refused);
+  assert.strictEqual(looked, 0);
+});
+
+test('pickTarget: ports - default 80/443, ALLOW widens, BLOCK always wins', async () => {
+  const lookup = async () => [{ address: PUBLIC, family: 4 }];
+  assert.ok((await pickTarget('example.com', 22, { lookup })).refused);
+  assert.ok((await pickTarget('example.com', 8080, { lookup })).refused);
+  assert.ok((await pickTarget('example.com', 80, { lookup })).ip);
+  assert.ok((await pickTarget('example.com', 8080, { lookup, allowPorts: '80,443,8080' })).ip);
+  assert.ok((await pickTarget('example.com', 443, { lookup, blockPorts: '443' })).refused);
+  assert.ok((await pickTarget('example.com', 8080, { lookup, allowPorts: [8080], blockPorts: [8080] })).refused);
+});
+
+test('pickTarget: lookup failure is reported as failed, not as a public target', async () => {
+  const r = await pickTarget('nope.example.com', 443, { lookup: async () => { throw new Error('ENOTFOUND'); } });
+  assert.ok(r.refused && r.failed);
+});
+
+// ---------- real proxy on 127.0.0.1:0 ----------
+
+async function startProxy(opts = {}) {
+  const calls = [];
+  const logs = [];
+  const proxy = createFilteringProxy({
+    lookup: opts.lookup || (async () => [{ address: PUBLIC, family: 4 }]),
+    connect: (ip, port) => { calls.push({ ip, port }); return opts.connect ? opts.connect(ip, port) : net.connect(1, '127.0.0.1'); },
+    log: (...a) => logs.push(a.join(' ')),
+    allowPorts: opts.allowPorts, blockPorts: opts.blockPorts,
+  });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  return { proxy, calls, logs, port: proxy.address().port, stop: () => { proxy.closeAll(); proxy.close(); } };
+}
+
+function raw(port, text, { until = 'end', ms = 3000 } = {}) {
+  return new Promise((resolve) => {
+    const s = net.connect(port, '127.0.0.1');
+    let buf = '';
+    const timer = setTimeout(() => { s.destroy(); resolve(buf); }, ms);
+    s.on('data', (d) => { buf += d; if (until !== 'end' && buf.includes(until)) { clearTimeout(timer); s.destroy(); resolve(buf); } });
+    s.on('close', () => { clearTimeout(timer); resolve(buf); });
+    s.on('error', () => {});
+    s.write(text);
+  });
+}
+const status = (txt) => Number((/^HTTP\/1\.\d (\d{3})/.exec(txt) || [])[1] || 0);
+
+test('CONNECT to loopback / private / CGNAT / docker addresses -> 403 and no connect call', async () => {
+  const p = await startProxy();
+  try {
+    for (const t of ['127.0.0.1:9999', '127.0.0.1:443', '192.168.77.1:443', '100.64.1.1:443', '172.17.0.1:443', '10.0.0.1:443', '169.254.169.254:80', '[::1]:443', '[::ffff:127.0.0.1]:443', 'localhost:443', 'box.ts.net:443']) {
+      const out = await raw(p.port, `CONNECT ${t} HTTP/1.1\r\nHost: ${t}\r\n\r\n`);
+      assert.strictEqual(status(out), 403, t + ' -> ' + out);
+    }
+    assert.strictEqual(p.calls.length, 0);
+    assert.ok(p.logs.some((l) => /REFUSE 127\.0\.0\.1 9999/.test(l)));
+  } finally { p.stop(); }
+});
+
+test('CONNECT: port 22 and a BLOCK_PORTS port are refused with no connect call', async () => {
+  const p = await startProxy({ blockPorts: '8443', allowPorts: '80,443,8443' });
+  try {
+    assert.strictEqual(status(await raw(p.port, 'CONNECT example.com:22 HTTP/1.1\r\nHost: x\r\n\r\n')), 403);
+    assert.strictEqual(status(await raw(p.port, 'CONNECT example.com:8443 HTTP/1.1\r\nHost: x\r\n\r\n')), 403);
+    assert.strictEqual(p.calls.length, 0);
+  } finally { p.stop(); }
+});
+
+test('CONNECT: malformed target -> 400', async () => {
+  const p = await startProxy();
+  try { assert.strictEqual(status(await raw(p.port, 'CONNECT example.com HTTP/1.1\r\nHost: x\r\n\r\n')), 400); } finally { p.stop(); }
+});
+
+test('CONNECT: rebinding lookup [10.0.0.5, public] connects to the public address only', async () => {
+  const echo = net.createServer((s) => s.pipe(s));
+  await new Promise((r) => echo.listen(0, '127.0.0.1', r));
+  const p = await startProxy({
+    lookup: async () => [{ address: '10.0.0.5', family: 4 }, { address: PUBLIC, family: 4 }],
+    connect: () => net.connect(echo.address().port, '127.0.0.1'),
+  });
+  try {
+    const out = await raw(p.port, 'CONNECT rebind.example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n', { until: '\r\n\r\n' });
+    assert.strictEqual(status(out), 200);
+    assert.deepStrictEqual(p.calls, [{ ip: PUBLIC, port: 443 }]);
+  } finally { p.stop(); echo.close(); }
+});
+
+test('CONNECT: allowed tunnel carries bytes both ways (data sent right after the headers too)', async () => {
+  const echo = net.createServer((s) => s.pipe(s));
+  await new Promise((r) => echo.listen(0, '127.0.0.1', r));
+  const p = await startProxy({ connect: () => net.connect(echo.address().port, '127.0.0.1') });
+  try {
+    const out = await raw(p.port, 'CONNECT example.com:443 HTTP/1.1\r\nHost: x\r\n\r\nhello-tunnel', { until: 'hello-tunnel' });
+    assert.strictEqual(status(out), 200);
+    assert.ok(out.endsWith('hello-tunnel'));
+    assert.deepStrictEqual(p.calls, [{ ip: PUBLIC, port: 443 }]);
+    assert.ok(p.logs.some((l) => /ALLOW example\.com 443/.test(l)));
+  } finally { p.stop(); echo.close(); }
+});
+
+test('CONNECT: only-private lookup answer -> 403, no connect call', async () => {
+  const p = await startProxy({ lookup: async () => [{ address: '127.0.0.1', family: 4 }] });
+  try {
+    assert.strictEqual(status(await raw(p.port, 'CONNECT evil.example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n')), 403);
+    assert.strictEqual(p.calls.length, 0);
+  } finally { p.stop(); }
+});
+
+test('plain HTTP: absolute URI is forwarded to the pinned IP with Host: example.test, hop-by-hop and Proxy-* stripped', async () => {
+  let seen = null;
+  const up = http.createServer((req, res) => {
+    seen = { method: req.method, url: req.url, headers: req.headers };
+    res.writeHead(200, { 'Content-Type': 'text/plain', 'Proxy-Authenticate': 'x', 'Keep-Alive': 'timeout=5', 'X-Up': '1' });
+    res.end('hello from upstream');
+  });
+  await new Promise((r) => up.listen(0, '127.0.0.1', r));
+  const p = await startProxy({ connect: () => net.connect(up.address().port, '127.0.0.1') });
+  try {
+    const out = await raw(p.port, 'GET http://example.test/a/b?x=1 HTTP/1.1\r\nHost: example.test\r\nProxy-Connection: keep-alive\r\nProxy-Authorization: Basic eA==\r\nX-Keep: yes\r\nConnection: close\r\n\r\n');
+    assert.strictEqual(status(out), 200, out);
+    assert.match(out, /hello from upstream/);
+    assert.match(out, /x-up: 1/i);
+    assert.doesNotMatch(out, /proxy-authenticate/i);
+    assert.doesNotMatch(out, /keep-alive:/i);
+    assert.deepStrictEqual(p.calls, [{ ip: PUBLIC, port: 80 }]);
+    assert.strictEqual(seen.method, 'GET');
+    assert.strictEqual(seen.url, '/a/b?x=1');
+    assert.strictEqual(seen.headers.host, 'example.test');
+    assert.strictEqual(seen.headers['x-keep'], 'yes');
+    assert.ok(!('proxy-connection' in seen.headers) && !('proxy-authorization' in seen.headers));
+  } finally { p.stop(); up.close(); }
+});
+
+test('plain HTTP: POST body is streamed to the upstream; non-default port keeps host:port', async () => {
+  let body = '', host = '';
+  const up = http.createServer((req, res) => { host = req.headers.host; req.on('data', (d) => { body += d; }); req.on('end', () => res.end('ok')); });
+  await new Promise((r) => up.listen(0, '127.0.0.1', r));
+  const p = await startProxy({ allowPorts: '80,443,8080', connect: () => net.connect(up.address().port, '127.0.0.1') });
+  try {
+    const out = await raw(p.port, 'POST http://example.test:8080/p HTTP/1.1\r\nHost: example.test:8080\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde');
+    assert.strictEqual(status(out), 200, out);
+    assert.strictEqual(body, 'abcde');
+    assert.strictEqual(host, 'example.test:8080');
+    assert.deepStrictEqual(p.calls, [{ ip: PUBLIC, port: 8080 }]);
+  } finally { p.stop(); up.close(); }
+});
+
+test('plain HTTP: private targets, rebinding to private, bad ports -> 403 and no connect call', async () => {
+  const p = await startProxy({ lookup: async (h) => (h === 'rebind.test' ? [{ address: '192.168.0.9', family: 4 }] : [{ address: PUBLIC, family: 4 }]) });
+  try {
+    for (const u of ['http://127.0.0.1/', 'http://10.1.2.3/x', 'http://[::1]/', 'http://localhost/', 'http://rebind.test/', 'http://example.test:22/', 'http://169.254.169.254/latest/meta-data/']) {
+      const out = await raw(p.port, `GET ${u} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+      assert.strictEqual(status(out), 403, u + ' -> ' + out);
+    }
+    assert.strictEqual(p.calls.length, 0);
+  } finally { p.stop(); }
+});
+
+test('plain HTTP: relative URI -> 400', async () => {
+  const p = await startProxy();
+  try {
+    assert.strictEqual(status(await raw(p.port, 'GET /relative HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n')), 400);
+    assert.strictEqual(p.calls.length, 0);
+  } finally { p.stop(); }
+});
+
+test('plain HTTP: file:// and ftp:// absolute URIs -> 400', async () => {
+  const p = await startProxy();
+  try {
+    for (const u of ['file:///etc/passwd', 'ftp://example.test/x', 'gopher://example.test/', 'https://example.test/']) {
+      assert.strictEqual(status(await raw(p.port, `GET ${u} HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n`)), 400, u);
+    }
+    assert.strictEqual(p.calls.length, 0);
+  } finally { p.stop(); }
+});
+
+test('upstream that cannot be reached -> 502, not a hang', async () => {
+  const p = await startProxy({ connect: () => net.connect(1, '127.0.0.1') });   // port 1: connection refused
+  try {
+    assert.strictEqual(status(await raw(p.port, 'CONNECT example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n')), 502);
+    assert.strictEqual(status(await raw(p.port, 'GET http://example.test/ HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n')), 502);
+  } finally { p.stop(); }
+});
+
+test('logs never contain headers or bodies', async () => {
+  const p = await startProxy();
+  try {
+    await raw(p.port, 'GET http://127.0.0.1/ HTTP/1.1\r\nHost: x\r\nCookie: secret-cookie\r\nConnection: close\r\n\r\n');
+    assert.ok(p.logs.length >= 1);
+    assert.ok(!p.logs.join('\n').includes('secret-cookie'));
+  } finally { p.stop(); }
+});

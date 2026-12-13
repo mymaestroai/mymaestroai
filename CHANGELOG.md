@@ -7,6 +7,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 ## [Unreleased]
 
 - **An agent answering a question for another agent stays in its lane.** While it answers, it can't start helpers or ask a third agent, on every kind of model, and it can schedule only its own reminders.
+- **A sealed web browser for agents you choose.** An agent you allow (in its settings, or by your Confirm when the lead asks) can open public web pages that need a real browser, read their text and take screenshots. The browser runs in its own locked-down container that can reach only the public internet, never this computer, your home network or your other devices; it keeps nothing between sessions, and anything it downloads is saved as a file and never opened.
 - **Agents in boxes can draw diagrams.** The box an agent works in now has Graphviz, so agents can turn a diagram description into a picture for a report. Your Maestro updates the box image by itself after the update.
 - **One shared table of verified figures.** Your Maestro's agents can now look up yearly limits, rates and thresholds in one shared table, and add the ones they check, each with its official government link and the date it was checked. A changed value keeps its history, and two agents finding different values for the same figure are flagged instead of overwriting each other. A new behaviour change tells your agents to check the table first; it arrives off on existing installs until you switch it on.
 

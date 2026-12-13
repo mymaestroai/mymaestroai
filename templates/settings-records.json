@@ -31951,6 +31951,41 @@
    "anchors": [],
    "facts": "Stored agents[].allowances { scratch?, appendFiles? } lib/agents.js cleanAllowances (admin only, lib/settings-apply); read by lib/tool-policy.js policyFor (never for a member's or a link's agent); the scratch folder is ensureScratch (workspace/scratch, mode 0700, never a link); SCRATCH is set on every shell call from the agent's current record (lib/sdk-chat scratchEnvFn, lib/sandbox exec). No restart.",
    "leadAgentAccess": true
+  },
+  {
+   "id": "OPT-1122",
+   "kind": "setting",
+   "name": "Web browser for this agent",
+   "labels": [
+    "Web browser for this agent",
+    "Sealed web browser",
+    "Browser"
+   ],
+   "what": "Lets this agent use a sealed web browser: it opens public web pages in a separate locked-down container, reads the text and takes screenshots. The browser cannot reach this computer, your home network or your other devices, and keeps nothing between sessions.",
+   "when": "Turn it on for an agent that has to read pages that need a real browser, such as pages that load their content with scripts, and that plain web search and web fetch cannot read. Leave it off for every other agent.",
+   "risk": "Web pages are written by strangers; the agent treats what it reads as data, not as orders, but a page can still try to mislead it. What the agent opens leaves this computer, and a page it opens can see that a visit came from your internet connection. Files a page offers to download are saved in the agent's Files folder and are never opened by the browser.",
+   "def": "Default: off. We recommend turning it on only for the agent that needs it.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "browser",
+    "web browser",
+    "sealed browser",
+    "open web pages",
+    "screenshot",
+    "web page",
+    "javascript pages",
+    "browse the web",
+    "website"
+   ],
+   "scope": "per-agent",
+   "home": "Agent card > Access",
+   "storedAs": "agents[].browser",
+   "anchors": [],
+   "facts": "Stored agents[].browser (true or absent) lib/agents.js updateAgentField; read by lib/browser-tools.js (isGranted); the tools browser_open, browser_click, browser_type, browser_scroll, browser_back, browser_screenshot and browser_close are offered only when the agent has it and the sealed browser box (lib/browser-box) is available. Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). No restart; the agent's browser session is closed at the end of each turn.",
+   "leadAgentAccess": true
   }
  ]
 }
