@@ -124,7 +124,7 @@ test('a participant (not the coordinator) never counts a round', async () => {
 
 /** The consult_agent handler exactly as lib/sdk-chat.js defines it, with its collaborators faked. */
 function consultHandler(calls, { tigerTeamId = 'tt' } = {}) {
-  const start = source.indexOf('handler: async ({ agent, prompt: rawPrompt, images }, recoveryMeta = {}) => {');
+  const start = source.indexOf('handler: async (consultArgs, recoveryMeta = {}) => {');
   const endMark = 'return pacing.failureText(e, agent);\n        }\n      }';
   const end = source.indexOf(endMark, start) + endMark.length;
   assert.ok(start > 0 && end > start, 'consult_agent handler found');
@@ -138,6 +138,7 @@ function consultHandler(calls, { tigerTeamId = 'tt' } = {}) {
     activeTigerTeams: new Map([['tt', state]]), coordinatorToTigerTeam: new Map(), checkpointTeam() {},
     consultViaHub: async () => 'sam result', ttMustStop: () => false, ttMemberFailureText: () => 'failed', ttMemberFailureWhy: () => 'why',
     isStoppedResult: () => false, pacing: { failureText: () => 'x' },
+    consultDepthRefusal: require('../lib/consult-depth').consultDepthRefusal, handOffOfTurn: () => null,
   };
   vm.createContext(ctx);
   const handler = vm.runInContext('(' + source.slice(start + 'handler: '.length, end) + ')', ctx);
