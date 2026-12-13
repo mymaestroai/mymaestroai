@@ -384,18 +384,19 @@ test('lock: a vanished lock (the read throws ENOENT while the path really holds 
   fs.writeFileSync(lock, foreign, { mode: 0o600 });
   // The first read of the lock path throws ENOENT as if the lock had just been released, while the file really exists
   // and is a foreign writer's fresh lock. The waiting writer must not unlink the path (that would delete the foreign lock).
-  const realRead = fs.readFileSync;
+  // The waiter reads the lock through one open for reading (inode and content together): that open is the one that fails.
+  const realOpen = fs.openSync;
   let patched = false;
   const enoent = new Error(`ENOENT: no such file or directory, open '${lock}'`);
   enoent.code = 'ENOENT'; enoent.errno = -2; enoent.syscall = 'open'; enoent.path = lock;
-  fs.readFileSync = (p, ...rest) => {
-    if (!patched && path.resolve(String(p)) === lock) { patched = true; throw enoent; }
-    return realRead.call(fs, p, ...rest);
+  fs.openSync = (p, flags, ...rest) => {
+    if (!patched && typeof p === 'string' && path.resolve(p) === lock && flags === 'r') { patched = true; throw enoent; }
+    return realOpen.call(fs, p, flags, ...rest);
   };
   try {
     assert.throws(() => vf.record(base(), 'helper-a'), /The figures table is busy; try again in a moment\./);
   } finally {
-    fs.readFileSync = realRead;
+    fs.openSync = realOpen;
   }
   assert.ok(patched, 'the patched read was actually reached');
   assert.ok(fs.existsSync(lock), 'the foreign lock file is never unlinked');
