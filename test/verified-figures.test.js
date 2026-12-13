@@ -376,6 +376,81 @@ for (let i = 0; i < 25; i++) {
   assert.deepStrictEqual(fs.readdirSync(path.dirname(f)), ['verified-figures.json'], 'no lock or temp file left');
 });
 
+test('lock: a vanished lock (the read throws ENOENT while the path really holds a foreign lock) is never unlinked', () => {
+  const f = newFile();
+  const lock = `${f}.lock`;
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const foreign = String(process.ppid);   // an alive pid: even an honest read would refuse the lock
+  fs.writeFileSync(lock, foreign, { mode: 0o600 });
+  // The first read of the lock path throws ENOENT as if the lock had just been released, while the file really exists
+  // and is a foreign writer's fresh lock. The waiting writer must not unlink the path (that would delete the foreign lock).
+  const realRead = fs.readFileSync;
+  let patched = false;
+  const enoent = new Error(`ENOENT: no such file or directory, open '${lock}'`);
+  enoent.code = 'ENOENT'; enoent.errno = -2; enoent.syscall = 'open'; enoent.path = lock;
+  fs.readFileSync = (p, ...rest) => {
+    if (!patched && path.resolve(String(p)) === lock) { patched = true; throw enoent; }
+    return realRead.call(fs, p, ...rest);
+  };
+  try {
+    assert.throws(() => vf.record(base(), 'helper-a'), /The figures table is busy; try again in a moment\./);
+  } finally {
+    fs.readFileSync = realRead;
+  }
+  assert.ok(patched, 'the patched read was actually reached');
+  assert.ok(fs.existsSync(lock), 'the foreign lock file is never unlinked');
+  assert.strictEqual(fs.readFileSync(lock, 'utf8'), foreign, 'the foreign lock content is untouched');
+  assert.ok(!fs.existsSync(f), 'nothing was written');
+});
+
+test('lock: a dead lock another waiter moved away first is claimed normally and released (never left held)', () => {
+  const f = newFile();
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const dead = require('node:child_process').spawnSync(process.execPath, ['-e', '0']);
+  fs.writeFileSync(`${f}.lock`, String(dead.pid), { mode: 0o600 });
+  const realRename = fs.renameSync;
+  let hit = 0;
+  // The other waiter wins the move: the lock path is gone by the time our rename runs.
+  fs.renameSync = (from, to) => {
+    if (from === `${f}.lock` && !hit) { hit++; fs.unlinkSync(from); const e = new Error('gone'); e.code = 'ENOENT'; throw e; }
+    return realRename(from, to);
+  };
+  try {
+    assert.strictEqual(vf.record(base(), 'helper-a').status, 'added');
+  } finally { fs.renameSync = realRename; }
+  assert.strictEqual(hit, 1, 'the move race was exercised');
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(f)), ['verified-figures.json'], 'the lock was released, no side file');
+});
+
+test('lock: two waiters of one dead lock both keep their rows, and no lock or .stale- file is left', async () => {
+  const f = newFile();
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const dead = require('node:child_process').spawnSync(process.execPath, ['-e', '0']);
+  assert.notStrictEqual(dead.status, null, 'the child really ran and exited');
+  fs.writeFileSync(`${f}.lock`, String(dead.pid), { mode: 0o600 });
+  const script = path.join(TMP, 'waiter.js');
+  // Each waiter records one row and retries on busy, bounded: at most 200 tries with a 5 ms nap between them.
+  fs.writeFileSync(script, `
+const vf = require(process.argv[2]);
+const who = process.argv[3];
+const nap = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+for (let i = 0; i < 200; i++) {
+  try { vf.record({ key: who + '-row', value: 1, unit: 'USD', year: '2026', jurisdiction: 'federal', source: 'https://www.irs.gov/x', checkedOn: process.argv[4] }, who); process.exit(0); }
+  catch (e) { if (String(e.message).includes('busy; try again in a moment')) { nap(5); continue; } process.exit(2); }
+}
+process.exit(3);
+`);
+  const run = (who) => new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [script, path.join(ISO.lib, 'verified-figures.js'), who, today()], { env: { ...process.env, VERIFIED_FIGURES_FILE: f }, stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = ''; p.stderr.on('data', (d) => { err += d; });
+    p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`waiter ${who} exited ${code}: ${err}`))));
+  });
+  await Promise.all([run('waiter-a'), run('waiter-b')]);
+  const all = JSON.parse(fs.readFileSync(f, 'utf8')).figures;
+  assert.deepStrictEqual(all.map((x) => x.key).sort(), ['waiter-a-row', 'waiter-b-row'], 'both rows land, none lost');
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(f)), ['verified-figures.json'], 'no lock and no .stale- file left');
+});
+
 test('an unreadable file is never overwritten', () => {
   const f = newFile();
   fs.mkdirSync(path.dirname(f), { recursive: true });
