@@ -47,11 +47,96 @@ test('expired, other agent, other turn and other tool give nothing (the card fal
   assert.strictEqual(s.size(), 0, 'expired advice is dropped');
 });
 
-test('a mismatch does not use the advice up; a client prefix on the tool name does not change which tool it is', () => {
+test('a mismatch does not use the advice up; the hub\'s own tools answer to both their names', () => {
   const s = AA.createAdviceStore({ now: clock().now });
   s.record('agent-a', 't1', adv({ tool: 'mcp__hub__Bash' }));
   assert.strictEqual(s.take('agent-a', 't1', 'Write'), null);
   assert.ok(s.take('agent-a', 't1', 'Bash'), 'still waiting for its own tool');
+});
+
+test('tool identity: advice never crosses tool namespaces; only the hub\'s own tools are aliased (table from lib/hub-tools TOOL_NAMES)', () => {
+  const s = AA.createAdviceStore({ now: clock().now });
+  s.record('agent-a', 't1', adv({ tool: 'mcp__alpha__lookup' }));
+  assert.strictEqual(s.take('agent-a', 't1', 'mcp__beta__lookup'), null, 'another server\'s tool of the same name');
+  assert.strictEqual(s.take('agent-a', 't1', 'lookup'), null, 'the bare name is not the same tool');
+  assert.ok(s.take('agent-a', 't1', 'mcp__alpha__lookup'), 'the exact full name');
+  // hub tools: both directions
+  s.record('agent-a', 't1', adv({ tool: 'mcp__hub__Write' }));
+  assert.ok(s.take('agent-a', 't1', 'Write'), 'mcp__hub__Write advice attaches to Write');
+  s.record('agent-a', 't1', adv({ tool: 'Write' }));
+  assert.ok(s.take('agent-a', 't1', 'mcp__hub__Write'), 'Write advice attaches to mcp__hub__Write');
+  // an unknown server's Write is not the hub's Write
+  s.record('agent-a', 't1', adv({ tool: 'mcp__x__Write' }));
+  assert.strictEqual(s.take('agent-a', 't1', 'Write'), null);
+  assert.strictEqual(s.take('agent-a', 't1', 'mcp__hub__Write'), null);
+  const s2 = AA.createAdviceStore({ now: clock().now });
+  s2.record('agent-a', 't1', adv({ tool: 'Write' }));
+  assert.strictEqual(s2.take('agent-a', 't1', 'mcp__x__Write'), null);
+  // the table is the hub's tool list
+  for (const n of L('hub-tools').TOOL_NAMES) assert.strictEqual(AA.toolKey(n), `mcp__hub__${n}`, n);
+  assert.strictEqual(AA.toolKey('mcp__agent-hub__approval_advice'), 'mcp__agent-hub__approval_advice');
+});
+
+test('the turn id is the one captured when the call started: record refuses and take discards once that turn has ended', () => {
+  const s = AA.createAdviceStore({ now: clock().now });
+  const r = s.record('agent-a', 'turn-A', adv(), { current: 'turn-B' });
+  assert.deepStrictEqual(r, { ok: false, error: 'That turn has ended; nothing was noted.' });
+  assert.strictEqual(s.size(), 0, 'nothing kept in either turn');
+  assert.deepStrictEqual(s.record('agent-a', 'turn-A', adv(), { current: 'turn-A' }), { ok: true });
+  assert.strictEqual(s.take('agent-a', 'turn-A', 'Bash', { current: 'turn-B' }), null, 'a delayed gated call from turn A, turn B now running');
+  assert.strictEqual(s.size(), 1, 'discarded, not used up');
+  assert.ok(s.take('agent-a', 'turn-A', 'Bash', { current: 'turn-A' }));
+});
+
+// ── offered ─────────────────────────────────────────────────────────────────────────────────────
+
+test('offered: an own turn of an admin-side agent with cards on; not for member-owned, link turn, cards off, worker, temporary worker, check agent', () => {
+  const on = () => true;
+  const lead = { name: 'agent-a', category: 'primary', lead: true };
+  assert.strictEqual(AA.offered({ agent: lead, approvalsOn: on }), true);
+  assert.strictEqual(AA.offered({ agent: { name: 'agent-b', category: 'primary' }, approvalsOn: on }), true, 'a team head');
+  assert.strictEqual(AA.offered({ agent: lead, approvalsOn: () => false, approvalClasses: () => new Set(['sudo']) }), true, 'cards on for a listed class');
+  assert.strictEqual(AA.offered({ agent: lead, approvalsOn: () => false }), false, 'approvals off');
+  assert.strictEqual(AA.offered({ agent: { ...lead, owner: 'member-1' }, approvalsOn: on, isMemberOwned: () => true }), false, 'member-owned');
+  assert.strictEqual(AA.offered({ agent: { ...lead, netTurn: true }, approvalsOn: on }), false, 'a link turn');
+  assert.strictEqual(AA.offered({ agent: { ...lead, moduleTurn: true }, approvalsOn: on }), false, 'a module turn');
+  assert.strictEqual(AA.offered({ agent: { name: 'agent-c', category: 'worker' }, approvalsOn: on }), false, 'a worker never asks');
+  assert.strictEqual(AA.offered({ agent: lead, approvalsOn: on, virtual: true }), false, 'a temporary worker\'s turn');
+  assert.strictEqual(AA.offered({ agent: lead, approvalsOn: on, selfCheck: true }), false, 'a check agent');
+  assert.strictEqual(AA.offered({ agent: null, approvalsOn: on }), false, 'unknown agent');
+  assert.strictEqual(AA.offered(), false);
+});
+
+test('offered is checked on all three tool lists and again when the tool runs', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
+  assert.strictEqual((src.match(/approvalAdviceOffered\(agentName\) \? \[/g) || []).length, 2, 'gateway list and Claude list (Codex reuses it)');
+  assert.match(src, /function runApprovalAdvice\([^)]*\) \{[^}]*?if \(!approvalAdviceOffered\(agentName\)\) return '/s, 'execute-time refusal');
+  assert.match(src, /startedTurnOf\(agentName\)/, 'turn id captured when the call starts');
+});
+
+test('policy gate: advice for one server\'s tool is not used for another\'s; a turn that ended before the gated call took it gives the default', async () => {
+  const store = AA.createAdviceStore({ now: clock().now });
+  const g = makeGate({ store });
+  store.record('agent-a', 'turn-1', adv({ tool: 'mcp__alpha__Write' }));
+  await g.gate.check({ agentName: 'agent-a', ...ASK, notify: g.notify });
+  assert.strictEqual(g.requests[0].recommend.by, null, 'mcp__alpha__Write advice does not reach mcp__hub__Write');
+  assert.strictEqual(store.size(), 1);
+});
+
+test('policy gate: a gated call that started in turn A and reaches the card in turn B takes no advice (not B\'s either)', async () => {
+  const store = AA.createAdviceStore({ now: clock().now });
+  const turnRef = { id: 'turn-A' };
+  const requests = [];
+  const approvals = { timeoutMs: 1000, request: (spec) => { requests.push(spec); return { id: 'ap_1', promise: Promise.resolve({ decision: 'deny', by: 'owner' }) }; }, get: () => null };
+  const gate = createGate({
+    getAgent: async (name) => { turnRef.id = 'turn-B'; return { name, category: 'primary' }; },   // the turn changes while the call is being judged
+    approvals, approvalsOn: () => true, log: () => {}, turnIdOf: () => turnRef.id, advice: store,
+  });
+  store.record('agent-a', 'turn-A', adv({ tool: 'Write' }));
+  store.record('agent-a', 'turn-B', adv({ tool: 'Write' }));
+  await gate.check({ agentName: 'agent-a', ...ASK });
+  assert.strictEqual(requests[0].recommend.by, null, 'default card');
+  assert.strictEqual(store.size(), 2, 'neither turn\'s advice was used');
 });
 
 test('a bad record is refused with a plain sentence; why is one sentence of at most 200 characters', () => {
@@ -183,8 +268,8 @@ test('the pages draw the line under the description and mark Approve or Deny (ne
 
 test('approval_advice is offered on the gateway tool list and on the Claude / Codex tool list, and the feature-guide check sees it', () => {
   const src = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
-  assert.match(src, /name: approvalAdviceLib\.TOOL\.name,\s*description: approvalAdviceLib\.TOOL\.description,\s*parameters: approvalAdviceLib\.TOOL\.parameters,\s*handler: async \(args\) => runApprovalAdvice\(agentName, args\)/, 'gateway list');
-  assert.match(src, /sdk\.tool\(approvalAdviceLib\.TOOL\.name, approvalAdviceLib\.TOOL\.description, approvalAdviceLib\.zodShape\(z\),\s*async \(args\) => text\(runApprovalAdvice\(agentName, args\)\)/, 'Claude client list (Codex gets the same list through the bridge)');
+  assert.match(src, /name: approvalAdviceLib\.TOOL\.name,\s*description: approvalAdviceLib\.TOOL\.description,\s*parameters: approvalAdviceLib\.TOOL\.parameters,\s*handler: async \(args\) => runApprovalAdvice\(agentName, args, startedTurnOf\(agentName\)\)/, 'gateway list');
+  assert.match(src, /sdk\.tool\(approvalAdviceLib\.TOOL\.name, approvalAdviceLib\.TOOL\.description, approvalAdviceLib\.zodShape\(z\),\s*async \(args\) => text\(runApprovalAdvice\(agentName, args, startedTurnOf\(agentName\)\)\)/, 'Claude client list (Codex gets the same list through the bridge)');
   assert.match(src, /turnIdOf: \(name\) => \{ const t = turnRegistry\.get\(name\)/, 'the gate reads the turn id from the turn registry, as the tool does');
   const { hubToolNames } = require('./helpers/hub-tool-names');
   assert.ok(hubToolNames(ISO.lib).includes('approval_advice'));

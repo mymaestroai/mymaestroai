@@ -3822,7 +3822,8 @@ async function teamSetupUndo(which) {
   const all = !!(which && which.all);
   const ids = which && Array.isArray(which.ids) ? which.ids.map(String) : null;   // "Undo all" in the chat's list: these setups, newest first
   const picked = ids ? teamSetup.setups.filter((s) => ids.includes(String(s.id))) : null;
-  const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter((s) => s.id === (which && which.id)));
+  const whichId = which && which.id;   // the team this press is about, fixed before the card opens
+  const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter((s) => s.id === whichId));
   if (picked && !picked.length) return;
   if (!await confirmCard(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`, 'teamLinesRemove', 'no', { yes: 'Remove them', no: 'Keep them' })) return;
   try {
@@ -3830,7 +3831,7 @@ async function teamSetupUndo(which) {
     // "Undo all" in the chat's list is ONE request { ids } (the server undoes them newest first, so a failure protects the older lines); a server that answers 400 (does not know ids) gets the one-by-one loop
     const have = picked ? ids.filter(id => picked.some(s => String(s.id) === id)) : null;   // the listed setups still on this page, in the order given (newest first)
     const one = have ? have.map(id => ({ id })) : null;
-    const queue = ids ? (have.length <= 50 ? [{ ids: have }] : one) : [all ? { all: true } : { id: which.id }];
+    const queue = ids ? (have.length <= 50 ? [{ ids: have }] : one) : [all ? { all: true } : { id: whichId }];
     while (queue.length) {
       const body = queue.shift();
       const r = await api('/api/team-setup/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -17513,7 +17514,7 @@ async function openUpdateSheet() {
   const asideLabel = asideOnly ? 'Put my changes aside' : 'Put my changes aside and update';
   d.innerHTML = `<h3>Update your Maestro</h3><p>Branch <b>${esc(s.branch)}</b>${s.upToDate ? ' — up to date on this channel' : ''}</p>${ownNote}<div>${radios}</div>${blockers}${force}${incoming}<div class="btns"><button id="upd-close">Cancel</button>${canAside ? `<button id="upd-force">${asideLabel}</button>` : ''}<button id="upd-go" class="go accent" ${s.canUpdate ? '' : 'disabled'}${lc.length ? ' hidden' : ''}>${stayLabel}</button></div>`;
   // Putting the changes aside, then updating (the chosen channel, or only putting aside when already up to date).
-  if (canAside) $('upd-force').addEventListener('click', async () => { if (await confirmCard(`Put these ${lc.length} change${lc.length === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`, 'gitAside', 'yes', { yes: 'Put them aside', no: 'Cancel' })) runUpdateFromPhone(asideOnly ? null : chosen(), true, asideOnly); });
+  if (canAside) $('upd-force').addEventListener('click', async () => { const channel = asideOnly ? null : chosen(); /* the chosen channel is read before the card opens */ if (await confirmCard(`Put these ${lc.length} change${lc.length === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`, 'gitAside', 'yes', { yes: 'Put them aside', no: 'Cancel' })) runUpdateFromPhone(channel, true, asideOnly); });
   const go = $('upd-go');
   const chosen = () => { const sel = d.querySelector('input[name="upd-channel"]:checked'); return sel && sel.value !== ch.current ? sel.value : null; };
   const refresh = () => {
@@ -17948,8 +17949,9 @@ async function restartHub() {
     for (let round = 0; round < 3 && r.status === 409; round++) {
       const d = await r.json().catch(() => null);
       if (!(d && d.needsConfirm)) break;
+      const jobIds = (d.jobs || []).map((j) => j.id);   // the jobs the card names, fixed before it opens
       if (!await confirmCard(d.message, 'restartBusyJobs', 'no', { yes: 'Restart anyway', no: 'Cancel' })) return;
-      r = await api('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: (d.jobs || []).map((j) => j.id) }) });
+      r = await api('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: jobIds }) });
     }
     if (!r.ok) { toast(`Restart refused: HTTP ${r.status}`); return; }
     hubPageRestartAt = Date.now();   // this page asked for it and the hub said yes: a lost connection after this is the restart
@@ -21298,9 +21300,10 @@ function shareLinksListHtml(links, admin) {
 function shareRevokeClick(btn, revoke) {
   if (typeof hubConfirm !== 'undefined') {
     const w = (typeof hubRecommend !== 'undefined' && hubRecommend.DEFAULTS && hubRecommend.DEFAULTS.shareLinkRevoke) || {};
+    const linkId = btn.dataset.id;   // the link this press is about, read before the card opens
     return (async () => {
       if (!await hubConfirm.yesNo('Revoke this link?', { yes: 'Revoke', no: 'Keep it', danger: true, recommend: 'no', why: w.why || '' })) return;
-      btn.disabled = true; return revoke(btn.dataset.id);
+      btn.disabled = true; return revoke(linkId);
     })();
   }
   if (btn.dataset.armed === '1') { clearTimeout(btn._slTimer); btn.dataset.armed = ''; btn.disabled = true; return revoke(btn.dataset.id); }
@@ -21627,9 +21630,11 @@ async function onFilesListClick(e) {
     return;
   }
   if (act === 'delete') {
-    const q = entry.type === 'dir' ? `Delete the folder "${entry.name}" and everything inside it? This cannot be undone.` : `Delete "${entry.name}"? This cannot be undone.`;
+    // The target is fixed before the card opens: after the answer only these values are used, never the panel's state then.
+    const delName = entry.name, delRel = rel;
+    const q = entry.type === 'dir' ? `Delete the folder "${delName}" and everything inside it? This cannot be undone.` : `Delete "${delName}"? This cannot be undone.`;
     if (!await confirmCard(q, 'fileDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
-    try { await filesApi(filesUrl('', { path: rel }), { method: 'DELETE' }); filesMsg(`Deleted "${entry.name}"`, 'ok'); await filesRefresh(); }
+    try { await filesApi(filesUrl('', { path: delRel }), { method: 'DELETE' }); filesMsg(`Deleted "${delName}"`, 'ok'); await filesRefresh(); }
     catch (err) { filesMsg(err.message, 'err'); }
   }
 }
@@ -21644,6 +21649,7 @@ async function filesMkdir() {
 async function filesUpload(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
+  const dir = filesState.path;   // the folder the files go to, fixed before any card opens
   const existing = new Set(filesState.entries.filter(e => e.type === 'file').map(e => e.name));
   let done = 0; const failed = [];
   for (let k = 0; k < files.length; k++) {
@@ -21653,10 +21659,10 @@ async function filesUpload(fileList) {
     if (existing.has(file.name)) { if (!await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) continue; overwrite = true; }
     filesMsg(`Uploading ${file.name} (${k + 1} of ${files.length})…`);
     try {
-      try { await uploadFileToHub(file, filesState.path, overwrite); }
+      try { await uploadFileToHub(file, dir, overwrite); }
       catch (e) {
         if (e.status !== 409 || overwrite || !await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) throw e;
-        await uploadFileToHub(file, filesState.path, true);
+        await uploadFileToHub(file, dir, true);
       }
       done++;
     } catch (e) {

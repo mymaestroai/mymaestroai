@@ -1079,8 +1079,9 @@ async function showAudit(btn) {
   });
 }
 async function removeModule(btn) {
-  if (!await confirmCard(`Remove ${current.name}? Its key is deleted from your Maestro and no agent can use it. The activity log is kept.`, 'moduleRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return;
-  await busy(btn, async () => { try { await api('DELETE', `/api/modules/${current.id}`); closePanel(); loadList(); } catch (e) { setMsg('err', e.message); } });
+  const moduleId = current.id, moduleName = current.name;   // the module this press is about, fixed before the card opens
+  if (!await confirmCard(`Remove ${moduleName}? Its key is deleted from your Maestro and no agent can use it. The activity log is kept.`, 'moduleRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return;
+  await busy(btn, async () => { try { await api('DELETE', `/api/modules/${moduleId}`); closePanel(); loadList(); } catch (e) { setMsg('err', e.message); } });
 }
 
 // Back from the service's sign-in (/oauth/callback/<id> redirects here): show how it went, then drop the query from the address bar.

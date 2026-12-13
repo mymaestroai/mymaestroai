@@ -1604,11 +1604,12 @@
     }
     async function bkFinishRotation(secrets, body, go, msg) {
       const action = (body.querySelector('input[name="bk-rot-act"]:checked') || {}).value || 'reencrypt';
+      const rotOld = secrets.old, rotNewPw = secrets.newBackupPassword, rotAuth = secrets.auth || {};   // read before the card opens
       if (action === 'delete' && !await confirmCard('Delete every backup that uses the old key, on this computer and in your backup folders?', 'backupDeleteOld', 'no', { yes: 'Delete them', no: 'Keep them', danger: true })) return;
       go.disabled = true; msg.textContent = action === 'delete' ? 'Deleting…' : 'Re-encrypting… each new copy is checked before the old file goes.';
       try {
-        const a = secrets.auth || {};
-        const r = await bkApi('/api/backups/rotate/finish', { ...secrets.old, newBackupPassword: secrets.newBackupPassword, action, ...(a.ticket ? { ticket: a.ticket } : { password: a.password, code: a.code }) });
+        const a = rotAuth;
+        const r = await bkApi('/api/backups/rotate/finish', { ...rotOld, newBackupPassword: rotNewPw, action, ...(a.ticket ? { ticket: a.ticket } : { password: a.password, code: a.code }) });
         body.innerHTML = `<h3>${r.retired.length ? '✓ The old backup key is retired' : 'Not finished yet'}</h3><p class="bk-p">${r.reencrypted ? `${r.reencrypted} re-encrypted. ` : ''}${r.deleted ? `${r.deleted} deleted. ` : ''}${r.retired.length ? 'Copies kept anywhere else still open with the old password and the old recovery key: delete them.' : 'Some backups could not be reached or changed. Finish from Settings → Backups when they are back.'}</p>${bkProblems(r)}
           <div class="bk-info">If someone may actually have opened a backup, it held everything: also reset account passwords and two-factor (Security), replace provider keys (Settings → AI models), sign in to Claude and ChatGPT again, and reconnect data connectors.</div>
           <div class="bk-actions"><button class="st-btn" onclick="dialogRequestClose(this)">Done</button></div>`;
@@ -1711,9 +1712,10 @@
     }
     async function bkDecide(i, action, btn) {
       const h = bkState.recovery.held[i];
+      const heldId = h.id;   // the entry this press is about, fixed before the card opens
       if (action === 'run' && !await confirmCard(`Run this now?\n\n${h.agent ? h.agent + ': ' : ''}${h.label || BK_KINDS[h.kind] || h.kind}\n\nIt may already have happened before the backup was restored.`, 'backupRunHistory', 'no', { yes: 'Run it now', no: 'Cancel' })) return;
       btn.disabled = true;
-      try { await bkApi('/api/backups/recovery/decide', { id: h.id, action }); } catch (e) { alert(e.message); }
+      try { await bkApi('/api/backups/recovery/decide', { id: heldId, action }); } catch (e) { alert(e.message); }
       loadBackups();
     }
     // Step-up: the account password and two-factor code, asked again before anything that replaces or exports everything.
@@ -1888,8 +1890,9 @@
       let d = await r.json().catch(() => null);
       // The confirmation names the jobs this question showed: a job that started since gets a fresh question (a few rounds at most).
       for (let round = 0; round < 3 && r.status === 409 && d && d.needsConfirm; round++) {
+        const jobIds = (d.jobs || []).map((j) => j.id);   // the jobs the card names, fixed before it opens
         if (!await confirmCard(d.message, 'restartBusyJobs', 'no', { yes: 'Restart anyway', no: 'Cancel' })) return { r, d, cancelled: true };
-        r = await fetch('/api/restart', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: (d.jobs || []).map((j) => j.id) }) });
+        r = await fetch('/api/restart', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: jobIds }) });
         d = await r.json().catch(() => null);
       }
       if (r.ok) hubPageRestartAt = Date.now();   // this page asked for it and the hub said yes: a lost connection after this is the restart
@@ -2286,9 +2289,12 @@
     }
     async function filesDelete(i) {
       const e = filesState.entries[i]; if (!e) return;
-      const msg = e.type === 'dir' ? `Delete the folder "${e.name}" and everything inside it? This cannot be undone.` : `Delete "${e.name}"? This cannot be undone.`;
+      // The target is fixed before the card opens: what happens after the answer uses only these values, never the panel's state then.
+      const name = e.name, isDir = e.type === 'dir';
+      const targetUrl = filesUrl('', { path: filesJoin(filesState.path, name) });
+      const msg = isDir ? `Delete the folder "${name}" and everything inside it? This cannot be undone.` : `Delete "${name}"? This cannot be undone.`;
       if (!await confirmCard(msg, 'fileDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
-      try { await filesApi(filesUrl('', { path: filesJoin(filesState.path, e.name) }), { method: 'DELETE' }); filesStatus(`Deleted "${e.name}"`, 'ok'); await filesRefresh(); }
+      try { await filesApi(targetUrl, { method: 'DELETE' }); filesStatus(`Deleted "${name}"`, 'ok'); await filesRefresh(); }
       catch (err) { filesStatus(err.message, 'error'); }
     }
     // ── share links (begin): a short link to one file (server: /api/share-links*); this block is the same in app.js and mobile.js ──
@@ -2379,9 +2385,10 @@
     function shareRevokeClick(btn, revoke) {
       if (typeof hubConfirm !== 'undefined') {
         const w = (typeof hubRecommend !== 'undefined' && hubRecommend.DEFAULTS && hubRecommend.DEFAULTS.shareLinkRevoke) || {};
+        const linkId = btn.dataset.id;   // the link this press is about, read before the card opens
         return (async () => {
           if (!await hubConfirm.yesNo('Revoke this link?', { yes: 'Revoke', no: 'Keep it', danger: true, recommend: 'no', why: w.why || '' })) return;
-          btn.disabled = true; return revoke(btn.dataset.id);
+          btn.disabled = true; return revoke(linkId);
         })();
       }
       if (btn.dataset.armed === '1') { clearTimeout(btn._slTimer); btn.dataset.armed = ''; btn.disabled = true; return revoke(btn.dataset.id); }
@@ -3484,17 +3491,17 @@
           const r = await walletApi('executor/token', { passphrase }); return openWalletPanel('New token generated.', { token: r.token });
         }
         if (action === 'create') {
-          const tier = v('w-tier') || 'guarded';
-          if (tier === 'open' && !await confirmCard(`Create an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`, 'walletOpen', 'no', { yes: 'Create the open wallet', no: 'Cancel', danger: true })) return;
-          const r = await walletApi('create', { name: v('w-name'), tier, fundingCapUsd: tier === 'open' ? v('w-cap') : undefined });
+          const tier = v('w-tier') || 'guarded', newName = v('w-name'), newCap = v('w-cap');   // read before the card opens
+          if (tier === 'open' && !await confirmCard(`Create an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${newCap || '?'}.`, 'walletOpen', 'no', { yes: 'Create the open wallet', no: 'Cancel', danger: true })) return;
+          const r = await walletApi('create', { name: newName, tier, fundingCapUsd: tier === 'open' ? newCap : undefined });
           return openWalletPanel(`Created "${r.created.name}" (${r.created.tier === 'open' ? 'OPEN, no signing firewall, cap $' + r.created.fundingCapUsd : 'guarded'}) with a fresh seed phrase. Send ETH on Base to ${r.created.address}. Use "Reveal key" to back up its seed phrase now.`);
         }
         if (action === 'import') {
           const el = document.getElementById('w-import-secret'); const secret = el ? el.value : ''; if (el) el.value = '';
           if (!secret.trim()) return alert('Paste the private key or seed phrase first.');
-          const tier = v('w-tier') || 'guarded';
-          if (tier === 'open' && !await confirmCard(`Import as an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`, 'walletOpen', 'no', { yes: 'Import as an open wallet', no: 'Cancel', danger: true })) return;
-          const r = await walletApi('import', { name: v('w-import-name'), secret, index: v('w-import-index'), tier, fundingCapUsd: tier === 'open' ? v('w-cap') : undefined });
+          const tier = v('w-tier') || 'guarded', impName = v('w-import-name'), impIndex = v('w-import-index'), impCap = v('w-cap');   // read before the card opens
+          if (tier === 'open' && !await confirmCard(`Import as an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${impCap || '?'}.`, 'walletOpen', 'no', { yes: 'Import as an open wallet', no: 'Cancel', danger: true })) return;
+          const r = await walletApi('import', { name: impName, secret, index: impIndex, tier, fundingCapUsd: tier === 'open' ? impCap : undefined });
           return openWalletPanel(`Imported "${r.imported.name}" (${r.imported.source.replace('-', ' ')}${r.imported.tier === 'open' ? ', OPEN, cap $' + r.imported.fundingCapUsd : ''}): ${r.imported.address}`);
         }
         if (action === 'reveal') {
@@ -3654,12 +3661,12 @@
 
     async function runGitSync(force) {
       const asideOnly = force === 'aside';
+      const channel = force === 'rewrite' || asideOnly ? null : gsChosenChannel();   // the chosen channel is read before the card opens
       if (force === true || asideOnly) {
         const n = ((gsStatus && gsStatus.localChanges) || []).length;
         if (!await confirmCard(`Put these ${n} change${n === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`, 'gitAside', 'yes', { yes: 'Put them aside', no: 'Cancel' })) return;
       }
       const btnId = force === 'rewrite' ? 'gs-rewrite' : asideOnly ? 'gs-force' : force ? 'gs-force' : 'gs-go';
-      const channel = force === 'rewrite' || asideOnly ? null : gsChosenChannel();
       for (const id of ['gs-go', 'gs-force', 'gs-rewrite']) {
         const b = document.getElementById(id);
         if (!b) continue;
@@ -11113,7 +11120,8 @@ document.addEventListener('click', csHealthButtonClick);
       const all = !!(which && which.all);
       const ids = which && Array.isArray(which.ids) ? which.ids.map(String) : null;   // "Undo all" in the chat's list: these setups, newest first
       const picked = ids ? teamSetup.setups.filter(s => ids.includes(String(s.id))) : null;
-      const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter(s => s.id === (which && which.id)));
+      const whichId = which && which.id;   // the team this press is about, fixed before the card opens
+      const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter(s => s.id === whichId));
       if (picked && !picked.length) return;
       if (!await confirmCard(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`, 'teamLinesRemove', 'no', { yes: 'Remove them', no: 'Keep them' })) return;
       try {
@@ -11121,7 +11129,7 @@ document.addEventListener('click', csHealthButtonClick);
         // "Undo all" in the chat's list is ONE request { ids } (the server undoes them newest first, so a failure protects the older lines); a server that answers 400 (does not know ids) gets the one-by-one loop
         const have = picked ? ids.filter(id => picked.some(s => String(s.id) === id)) : null;   // the listed setups still on this page, in the order given (newest first)
     const one = have ? have.map(id => ({ id })) : null;
-        const queue = ids ? (have.length <= 50 ? [{ ids: have }] : one) : [all ? { all: true } : { id: which.id }];
+        const queue = ids ? (have.length <= 50 ? [{ ids: have }] : one) : [all ? { all: true } : { id: whichId }];
         while (queue.length) {
           const body = queue.shift();
           const r = await fetch('/api/team-setup/undo', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -15909,11 +15917,12 @@ document.addEventListener('click', csHealthButtonClick);
     async function newSession(chatId) {
       const chat = chats[chatId];
       if (!chat || chat.isGroup) return;
-      if (!await confirmCard(`Start a new session for ${chat.agent}? This clears the agent's conversation history.`, 'newSession', 'no', { yes: 'Start a new session', no: 'Keep the conversation', danger: true })) return;
+      const sessionAgent = chat.agent;   // the agent the card names, fixed before it opens
+      if (!await confirmCard(`Start a new session for ${sessionAgent}? This clears the agent's conversation history.`, 'newSession', 'no', { yes: 'Start a new session', no: 'Keep the conversation', danger: true })) return;
       // Clear server-side session mapping
       let refused = null;   // the hub said no (a reply is still being recorded): nothing is cleared here either
       try {
-        const r = await fetch(`/api/session/${encodeURIComponent(chat.agent)}`, { method: 'DELETE', credentials: 'include' });
+        const r = await fetch(`/api/session/${encodeURIComponent(sessionAgent)}`, { method: 'DELETE', credentials: 'include' });
         if (r && r.status === 409) { let j = null; try { j = await r.json(); } catch { /* the words below */ } refused = (j && typeof j.error === 'string' && j.error) || 'New Session did not go through. Try again in a few seconds.'; }
       } catch (e) {
         console.log('Failed to clear session:', e.message);
@@ -15926,7 +15935,7 @@ document.addEventListener('click', csHealthButtonClick);
       chat.status = 'idle'; // Reset status to unblock input
       delete chat.lastMsgId; // Clear any stale message IDs
       setStatus(chatId, 'idle');
-      setAgentStatus(chat.agent, '');
+      setAgentStatus(sessionAgent, '');
       document.getElementById(`messages-${chatId}`).innerHTML = '';
       const indicator = document.getElementById(`session-indicator-${chatId}`);
       if (indicator) { indicator.textContent = ''; indicator.title = ''; }

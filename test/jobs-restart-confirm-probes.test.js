@@ -78,7 +78,8 @@ describe('J1: a restart confirmation covers exactly the jobs it named', () => {
     assert.match(block, /allowNewJobs\(attempt\)/, 'a failed attempt re-opens only itself');
     for (const f of ['app.js', 'mobile.js']) {
       const src = read(f);
-      assert.match(src, /confirm: true, jobs: \(d\.jobs \|\| \[\]\)\.map\(/, `${f} sends the ids it showed`);
+      // The ids are read from the answer before the card opens (const jobIds) and sent after it: the card is async.
+      assert.match(src, /const jobIds = \(d\.jobs \|\| \[\]\)\.map\(\(j\) => j\.id\);[^\n]*\n\s*if \(!await confirmCard\(d\.message[\s\S]{0,400}confirm: true, jobs: jobIds/, `${f} sends the ids it showed`);
     }
   });
 });

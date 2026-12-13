@@ -168,3 +168,99 @@ test('style: dialog background and colours come from the page theme variables, n
     assert.doesNotMatch(css, /(^|[^-])color:\s*(inherit|CanvasText)\b/i);
   }
 });
+
+// ── the page behind the card is inert; Tab stays in the card; focus comes back ────────────────────────────────────────────────────
+const tabKey = (d, shift) => { let prevented = false; for (const f of (d.listeners.keydown || []).slice()) f({ key: 'Tab', shiftKey: !!shift, preventDefault() { prevented = true; }, stopPropagation() {} }); return prevented; };
+function pageWith(d) {
+  const main = d.createElement('main'), nav = d.createElement('nav'), dlg = d.createElement('dialog');
+  dlg.setAttribute('inert', 'until-found');   // an element that was already inert keeps exactly its own value
+  for (const e of [main, nav, dlg]) d.body.appendChild(e);
+  return { main, nav, dlg };
+}
+
+test('inert: while the card is open every other body child is inert; the card itself is not; closing restores each previous state exactly', async () => {
+  const d = fakeDoc();
+  const { main, nav, dlg } = pageWith(d);
+  const p = HC.yesNo('Delete it?', { yes: 'Delete', no: 'Keep' }, d);
+  const back = d.body.childNodes[d.body.childNodes.length - 1];
+  assert.equal(back.getAttribute('inert'), null, 'the card root is not inert');
+  assert.equal(back.find((e) => e.getAttribute('inert') !== null).length, 0, 'nothing inside the card is inert');
+  assert.equal(main.getAttribute('inert'), '');
+  assert.equal(nav.getAttribute('inert'), '');
+  assert.equal(dlg.getAttribute('inert'), '');
+  buttonsOf(d)[1].click();
+  assert.equal(await p, true);
+  assert.equal(main.getAttribute('inert'), null, 'was not inert before: attribute removed');
+  assert.equal(nav.getAttribute('inert'), null);
+  assert.equal(dlg.getAttribute('inert'), 'until-found', 'was inert before: its own value is back');
+  assert.equal(d.body.childNodes.length, 3);
+});
+
+test('inert: restored on Escape and on a backdrop click as well; a second card restores to the first one\'s state', async () => {
+  const d = fakeDoc();
+  const { main } = pageWith(d);
+  const p1 = HC.yesNo('One?', {}, d);
+  d.key('Escape');
+  assert.equal(await p1, false);
+  assert.equal(main.getAttribute('inert'), null);
+  const p2 = HC.yesNo('Two?', {}, d);
+  assert.equal(main.getAttribute('inert'), '');
+  const back = d.body.childNodes[d.body.childNodes.length - 1];
+  for (const f of back.listeners.click) f({ target: back });
+  assert.equal(await p2, false);
+  assert.equal(main.getAttribute('inert'), null);
+  // stacked: the second card opens over the first (the first one's root becomes inert); closing in order puts everything back
+  const a = HC.yesNo('A?', {}, d);
+  const backA = d.body.childNodes[d.body.childNodes.length - 1];
+  const b = HC.yesNo('B?', {}, d);
+  assert.equal(backA.getAttribute('inert'), '');
+  d.key('Escape');
+  assert.equal(await b, false);
+  assert.equal(backA.getAttribute('inert'), null);
+  assert.equal(main.getAttribute('inert'), '');
+  d.key('Escape');
+  assert.equal(await a, false);
+  assert.equal(main.getAttribute('inert'), null);
+});
+
+test('focus trap: Tab and Shift+Tab cycle through the card\'s buttons and never leave it', async () => {
+  const d = fakeDoc();
+  pageWith(d);
+  const outside = d.createElement('button'); d.body.appendChild(outside);
+  outside.focus();
+  const p = HC.ask({ question: 'Pick', buttons: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }], cancelValue: 'a' }, d);
+  const [a, b, c] = d.body.childNodes[d.body.childNodes.length - 1].find((e) => e.tagName === 'BUTTON');   // the card's own buttons
+  assert.equal(d.activeElement, a, 'focus starts on the safe button');
+  assert.equal(tabKey(d, false), true); assert.equal(d.activeElement, b);
+  tabKey(d, false); assert.equal(d.activeElement, c);
+  tabKey(d, false); assert.equal(d.activeElement, a, 'Tab on the last button wraps to the first');
+  tabKey(d, true); assert.equal(d.activeElement, c, 'Shift+Tab on the first wraps to the last');
+  tabKey(d, true); assert.equal(d.activeElement, b);
+  d.activeElement = outside;   // focus somehow outside the card: Tab pulls it back in
+  tabKey(d, false); assert.equal(d.activeElement, a);
+  d.activeElement = outside;
+  tabKey(d, true); assert.equal(d.activeElement, c);
+  c.click();
+  assert.equal(await p, 'c');
+  assert.equal(d.activeElement, outside, 'focus goes back to the element that had it before');
+  assert.equal((d.listeners.keydown || []).length, 0, 'the key handler is removed on close');
+});
+
+test('focus trap: a card with no buttons keeps focus on the card itself', async () => {
+  const d = fakeDoc();
+  const p = HC.ask({ question: 'Nothing to press', buttons: [], cancelValue: 'x' }, d);
+  const card = backOf(d).childNodes[0];
+  assert.equal(d.activeElement, card);
+  assert.equal(card.getAttribute('tabindex'), '-1');
+  tabKey(d, false); assert.equal(d.activeElement, card);
+  tabKey(d, true); assert.equal(d.activeElement, card);
+  d.key('Escape');
+  assert.equal(await p, 'x');
+});
+
+test('source: the desktop and phone pages both load this one file, so the same inert + trap runs on both', () => {
+  const src = read('lib/ui-confirm.js');
+  assert.match(src, /setAttribute\('inert', ''\)/);
+  assert.match(src, /key === 'Tab'/);
+  for (const f of ['index.html', 'mobile.html']) assert.ok(read(f).includes('/ui-confirm.js'), f);
+});

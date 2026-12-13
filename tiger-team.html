@@ -2576,8 +2576,9 @@
 
     async function reconcileUnknownOutcomes() {
       if (!tigerTeamId || isRunning) { alert('Load a stopped investigation first.'); return; }
+      const sessionId = tigerTeamId;   // the investigation every card below is about, fixed before any card opens
       try {
-        const status = await fetch('/api/tiger-team/status?id=' + encodeURIComponent(tigerTeamId));
+        const status = await fetch('/api/tiger-team/status?id=' + encodeURIComponent(sessionId));
         const data = await status.json();
         if (!status.ok) throw new Error(data.error || 'Status failed');
         if (!data.unresolved?.length) { alert('No uncertain tool outcomes.'); return; }
@@ -2589,7 +2590,7 @@
           if (!result?.trim()) return;
           if (!await confirmCard('Record this verified outcome and allow Resume?\n' + label + '\n' + result, 'tigerRecordOutcome', 'no', { yes: 'Record it', no: 'Cancel' })) return;
           const resp = await fetch('/api/tiger-team/reconcile', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session_id: tigerTeamId, callKey: tool.callKey, toolId: tool.toolId, result, evidence }) });
+            body: JSON.stringify({ session_id: sessionId, callKey: tool.callKey, toolId: tool.toolId, result, evidence }) });
           const saved = await resp.json();
           if (!resp.ok) throw new Error(saved.error || 'Reconciliation failed');
         }
