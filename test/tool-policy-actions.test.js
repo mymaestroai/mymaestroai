@@ -509,6 +509,15 @@ test('computed programs: sed -f, awk -f, gdb -ex / -x, emacs --eval / -l are adm
     for (const [on, r] of classifyBoth(cmd)) assert.strictEqual(r.cls, 'read', `${cmd}, byAction ${on}: ${JSON.stringify(r)}`);
   }
 });
+test('awk -f with a file name that has spaces is computed; words after -- are not options', () => {
+  for (const cmd of ["awk '-fmonthly report.awk' input.txt", "awk -f 'my prog.awk' x", "awk '--file=my prog.awk' x"]) {
+    for (const [on, r] of classifyBoth(cmd)) assert.ok(r.cls === 'admin' && r.rule === 'computed-program', `${cmd}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
+  for (const cmd of ["awk -- '-fnot an option' x", "awk -- '-f' x", "sed -- '-fnot a script' x"]) {
+    for (const [on, r] of classifyBoth(cmd)) assert.ok(r.rule !== 'computed-program', `${cmd}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
+  for (const [on, r] of classifyBoth("awk '{print}' f")) assert.strictEqual(r.cls, 'read', `byAction ${on}`);
+});
 
 // ── options that make a program run another program (by-action ON and OFF) ─────────────────────────────────────────────
 const classifyBoth = (command) => [false, true].map((on) => [on, tp.classifyCommand(command, { cwd: WORKSPACE, roots: [WORKSPACE], byAction: on })]);

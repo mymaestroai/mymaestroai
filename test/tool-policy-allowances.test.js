@@ -485,37 +485,17 @@ test('the refusal text of a recursive delete names the scratch folder', () => {
   assert.match(tp.RULE_HELP['delete-recursive'].alternative, /scratch folder/);
 });
 
-test('find -delete inside scratch: scratch-delete when granted, usable and every start path is literal and inside; otherwise destroy (both reading modes)', () => {
+test('find -delete is destroy even inside a granted scratch folder (no allowance; both reading modes)', () => {
   const B = fixture(`${TAG}-find`);
   const agent = agentOf(`${TAG}-find`, { scratch: true });
   fs.mkdirSync(path.join(B.scratch, 'x'), { recursive: true });
-  const out = path.join(OTHER, 'find-target'); fs.mkdirSync(out, { recursive: true });
-  fs.symlinkSync(out, path.join(B.scratch, 'link'));
   for (const byAction of [false, true]) {
-    const ok = (cmd) => { const d = dec(agent, cmd, { byAction }); assert.strictEqual(d.rule, 'scratch-delete', `${cmd} (${byAction})`); assert.strictEqual(d.decision, 'allow', cmd); assert.strictEqual(d.cls, 'write_inside', cmd); };
-    const bad = (cmd, a = agent) => { const d = dec(a, cmd, { byAction }); assert.strictEqual(d.cls, 'destroy', `${cmd} (${byAction})`); assert.strictEqual(d.decision, 'deny', cmd); };
-    ok(`find ${B.scratch}/x -delete`);
-    ok(`find ${B.scratch}/x -name '*.tmp' -type f -delete`);
-    ok(`find ${B.scratch} -mindepth 1 -delete`);
-    ok(`find ${B.scratch}/x ${B.scratch}/y -delete`);
-    ok(`find ${B.scratch}/x -delete 2>&1`);
-    bad(`find ${out} -delete`);                                  // outside
-    bad(`find ${B.scratch}/x ${out} -delete`);                   // one start outside
-    bad(`find ${B.ws} -delete`);                                 // the workspace, not scratch
-    bad(`find ${B.scratch}/../x -delete`);
-    bad(`find -L ${B.scratch}/x -delete`);
-    bad(`find ${B.scratch}/x -follow -delete`);
-    for (const t of ['-exec', '-execdir', '-ok']) {   // never scratch-delete (the old OFF word rule stops at the ; so the class is not asserted)
-      assert.notStrictEqual(dec(agent, `find ${B.scratch}/x ${t} cat {} \\; -delete`, { byAction }).rule, 'scratch-delete', t);
-      bad(`find ${B.scratch}/x -delete ${t} cat {} +`);
+    for (const cmd of [`find ${B.scratch}/x -delete`, `find ${B.scratch} -name '*.tmp' -delete`]) {
+      const d = dec(agent, cmd, { byAction });
+      assert.strictEqual(d.cls, 'destroy', `${cmd} (${byAction})`);
+      assert.strictEqual(d.decision, 'deny', cmd);
+      assert.notStrictEqual(d.rule, 'scratch-delete', cmd);
     }
-    bad(`find ${B.scratch}/x -fprint ${B.scratch}/list -delete`);
-    bad(`find ${B.scratch}/link/ -delete`);                     // a link inside scratch that points out
-    bad(`find ${B.scratch}/$(echo x) -delete`);
-    bad(`find $SCRATCH/x -delete`);                              // not the fresh shell: computed
-    bad(`find ${B.scratch}/x -delete; find ${out} -delete`);     // a second find is judged on its own
-    bad(`find ${B.scratch}/x -delete`, agentOf(`${TAG}-find`, null));
-    bad(`find ${B.scratch}/x -delete`, agentOf(`${TAG}-find`, { envPaths: true, appendFiles: [APPEND] }));
   }
 });
 
