@@ -332,3 +332,117 @@ test('the tools guidance line appears only while the tools are offered', async (
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.equal((src.match(/browserToolsLib\.guidanceFor\(agentName\)/g) || []).length, 3, 'all three prompt sites');
 });
+
+// ── the right is read fresh, at offer time and at every call ──
+
+const withRecords = (fn) => { const list = JSON.parse(JSON.stringify(BASE)); fn(list); writeAgents(list); L('agents').getAgentsSync(true); };
+const restore = () => { writeAgents(); L('agents').getAgentsSync(true); };
+const OPEN = { url: 'https://example.com' };
+
+for (const [label, names] of Object.entries(PATHS)) {
+  test(`${label} path: a member-owned agent with browser:true is not offered the tools`, async () => {
+    install(fakeBox());
+    withRecords((l) => { l.find((a) => a.name === 'samagent').browser = true; });
+    try { const got = await names('samagent'); for (const n of SEVEN) assert.ok(!got.includes(n), `${label}: ${n}`); } finally { restore(); }
+  });
+  test(`${label} path: a granted agent in a consult turn keeps the browser (the grant is the agent's own)`, async () => {
+    install(fakeBox());
+    const got = label === 'gateway'
+      ? [...(await buildAllTools('researcher', fakeRes(), 1, false, null, null, 'maestro')).handlers.keys()]
+      : (await buildHubMcpServer('researcher', fakeRes(), label === 'codex' ? bridge.collectingSdk : sdkStub, { consultationDepth: 1, consultedBy: 'maestro' })).tools.map((t) => t.name);
+    for (const n of SEVEN) assert.ok(got.includes(n), `${label}: ${n}`);
+  });
+}
+
+test('run refuses a member-owned agent with browser:true, and never touches the box', async () => {
+  const box = fakeBox(); const t = install(box);
+  withRecords((l) => { l.find((a) => a.name === 'samagent').browser = true; });
+  try { assert.equal(await t.run('browser_open', OPEN, 'samagent'), BT.NO_BROWSER); } finally { restore(); }
+  assert.equal(box.calls.length, 0);
+});
+
+test('a team agent (its Files root is its team folder) is refused: offered() false, run refused', async () => {
+  const box = fakeBox();
+  const t = BT.createBrowserTools({ getBox: () => box, teamAgent: (e) => e.name === 'researcher' });
+  assert.equal(await t.prepare('researcher'), false);
+  assert.equal(t.offered('researcher'), false);
+  assert.equal(await t.run('browser_open', OPEN, 'researcher'), BT.NO_BROWSER);
+  assert.equal(box.calls.length, 0);
+});
+
+test('a link (MyMaestroNet) turn is not offered the tools and run refuses, whatever the record says', async () => {
+  const box = fakeBox();
+  const t = BT.createBrowserTools({ getBox: () => box, isNetTurn: (n) => n === 'researcher' });
+  assert.equal(await t.prepare('researcher'), false);
+  assert.equal(t.offered('researcher'), false);
+  assert.equal(await t.run('browser_open', OPEN, 'researcher'), BT.NO_BROWSER);
+  // the caller may also say so itself
+  const t2 = install(fakeBox());
+  await t2.prepare('researcher');
+  assert.equal(t2.offered('researcher'), true);
+  assert.equal(t2.offered('researcher', { net: true }), false);
+  assert.equal(await t2.run('browser_open', OPEN, 'researcher', { net: true }), BT.NO_BROWSER);
+  assert.equal(box.calls.length, 0);
+});
+
+test('a real link turn (a virtual agent with net set) is detected from the turn registry', async () => {
+  const tw = L('temporal-workers');
+  const t = install(fakeBox());
+  const v = tw.createVirtual({ parent: 'researcher', model: 'openai/gpt-5.6', toolScope: 'none', kind: 'module-turn', label: 'link request', moduleTurn: { moduleId: 'net', system: '', history: [], tools: [] }, net: { level: 'ask' } });
+  try {
+    assert.equal(t.isGranted(v.id), false);
+    for (const n of Object.values(PATHS)) { const got = await n(v.id); for (const x of SEVEN) assert.ok(!got.includes(x)); }
+  } finally { tw.releaseVirtual(v.id); }
+});
+
+test('an ungranted agent is refused; a grant removed between offer and call refuses the call; a granted own turn runs', async () => {
+  const box = fakeBox(); const t = install(box);
+  assert.equal(await t.run('browser_open', OPEN, 'plain'), BT.NO_BROWSER);
+  await t.prepare('researcher');
+  assert.equal(t.offered('researcher'), true);
+  assert.match(await t.run('browser_open', OPEN, 'researcher'), /^Web page/);
+  withRecords((l) => { delete l.find((a) => a.name === 'researcher').browser; });
+  try {
+    assert.equal(t.offered('researcher'), false);
+    assert.equal(await t.run('browser_click', { target: 'x' }, 'researcher'), BT.NO_BROWSER);
+  } finally { restore(); }
+  // ownership moved to a member after the offer
+  await t.prepare('researcher');
+  withRecords((l) => { l.find((a) => a.name === 'researcher').owner = sam.id; });
+  try { assert.equal(await t.run('browser_click', { target: 'x' }, 'researcher'), BT.NO_BROWSER); } finally { restore(); }
+});
+
+// ── the session cache ──
+
+test('a session that reports closed is replaced by a new one on the next call', async () => {
+  const sessions = [];
+  const box = { available: async () => true, closeFor: async () => {}, session: (agent) => { const s = { closed: false, n: sessions.length, open: async () => ({ ok: true, url: 'https://example.com/', title: 'T', text: `s${s.n}` }) }; sessions.push(s); return s; } };
+  const t = BT.createBrowserTools({ getBox: () => box });
+  const f = { filesRoot: async () => path.join(ISO.data, 'files-x') };
+  assert.match(await t.run('browser_open', OPEN, 'researcher', f), /s0/);
+  assert.match(await t.run('browser_open', OPEN, 'researcher', f), /s0/);
+  assert.equal(sessions.length, 1);
+  sessions[0].closed = true;
+  assert.match(await t.run('browser_open', OPEN, 'researcher', f), /s1/);
+  assert.equal(sessions.length, 2);
+});
+
+test('a session that answers "browser closed" is evicted, so the next call starts fresh', async () => {
+  let made = 0;
+  const box = { available: async () => true, closeFor: async () => {}, session: () => { const n = made++; return { open: async () => (n === 0 ? { ok: false, error: 'The browser closed; open the page again.' } : { ok: true, url: 'https://example.com/', title: 'T', text: 'fresh' }) }; } };
+  const t = BT.createBrowserTools({ getBox: () => box });
+  const f = { filesRoot: async () => path.join(ISO.data, 'files-x') };
+  assert.match(await t.run('browser_open', OPEN, 'researcher', f), /closed/);
+  assert.match(await t.run('browser_open', OPEN, 'researcher', f), /fresh/);
+  assert.equal(made, 2);
+});
+
+test('a creation that rejected is evicted: the next call retries', async () => {
+  let tries = 0;
+  const box = { available: async () => true, closeFor: async () => {}, session: () => { tries++; if (tries === 1) return Promise.reject(new Error('browser-box: not ready')); return Promise.resolve({ open: async () => ({ ok: true, url: 'https://example.com/', title: 'T', text: 'ok now' }) }); } };
+  const t = BT.createBrowserTools({ getBox: () => box });
+  const f = { filesRoot: async () => path.join(ISO.data, 'files-x') };
+  assert.match(await t.run('browser_open', OPEN, 'researcher', f), /not ready/);
+  assert.match(await t.run('browser_open', OPEN, 'researcher', f), /ok now/);
+  assert.equal(tries, 2);
+});

@@ -7,6 +7,14 @@ const { createFilteringProxy, classifyIp, isBlockedHost, pickTarget } = require(
 
 const PUBLIC = '93.184.216.34';
 
+test('parseHostNets keeps only valid addr / addr/len items', () => {
+  const { parseHostNets } = require('../lib/browser-box/egress-proxy.js');
+  assert.deepStrictEqual(parseHostNets('203.0.113.0/24,,bogus,2001:db8::1'), ['203.0.113.0/24', '2001:db8::1']);
+  assert.deepStrictEqual(parseHostNets('203.0.113.0/33,2001:db8::/129,1.2.3.4/x,198.51.100.1/32'), ['198.51.100.1/32']);
+  assert.deepStrictEqual(parseHostNets(''), []);
+  assert.deepStrictEqual(parseHostNets(undefined), []);
+});
+
 test('classifyIp: public addresses pass', () => {
   for (const ip of ['1.1.1.1', PUBLIC, '8.8.8.8', '172.15.255.255', '172.32.0.1', '100.63.255.255', '100.128.0.1', '2606:4700::1111', '2001:4860:4860::8888', '::ffff:8.8.8.8', '2002:0808:0808::1']) {
     assert.strictEqual(classifyIp(ip), 'public', ip);
@@ -253,4 +261,90 @@ test('logs never contain headers or bodies', async () => {
     assert.ok(p.logs.length >= 1);
     assert.ok(!p.logs.join('\n').includes('secret-cookie'));
   } finally { p.stop(); }
+});
+
+// ---------- this computer and its connected networks ----------
+const { createHostGuard } = require('../lib/browser-box/egress-proxy.js');
+const fakeIfs = (...entries) => () => ({ eth0: entries });
+const v4If = (address, cidr) => ({ address, netmask: '255.255.255.0', family: 'IPv4', internal: false, cidr });
+const v6If = (address, cidr) => ({ address, netmask: 'ffff:ffff:ffff:ffff::', family: 'IPv6', internal: false, cidr });
+
+test('host guard: public IPv4 on an interface refuses itself and its network', async () => {
+  const opts = { getInterfaces: fakeIfs(v4If('203.0.113.10', '203.0.113.10/24')), readRoute: () => '' };
+  for (const ip of ['203.0.113.10', '203.0.113.99']) {
+    const r = await pickTarget(ip, 443, opts);
+    assert.ok(r.refused, ip);
+  }
+  const g = createHostGuard({ getInterfaces: fakeIfs(v4If('203.0.113.10', '203.0.113.10/24')), readRoute: () => '' });
+  assert.match(g.contains('203.0.113.99'), /this computer or its local network/);
+  assert.strictEqual(g.contains('198.51.100.5'), null);
+});
+
+test('host guard: public-range addresses are allowed by pickTarget only outside the host prefixes (public stand-ins)', async () => {
+  // 93.184.216.0/24 plays the role of a LAN that uses public space
+  const opts = { getInterfaces: fakeIfs(v4If('93.184.216.10', '93.184.216.10/24')), readRoute: () => '' };
+  assert.match((await pickTarget('93.184.216.34', 443, opts)).refused, /this computer/);
+  assert.deepStrictEqual(await pickTarget('93.184.217.34', 443, opts), { ip: '93.184.217.34', port: 443 });
+  const viaLookup = await pickTarget('example.com', 443, { ...opts, lookup: async () => [{ address: '93.184.216.10', family: 4 }] });
+  assert.ok(viaLookup.refused && !viaLookup.ip);
+});
+
+test('host guard: public IPv6 prefix math', () => {
+  const g = createHostGuard({ getInterfaces: fakeIfs(v6If('2001:db8:abcd::5', '2001:db8:abcd::5/64')), readRoute: () => '' });
+  assert.ok(g.contains('2001:db8:abcd::77'));
+  assert.ok(g.contains('2001:db8:abcd::5'));
+  assert.strictEqual(g.contains('2001:db8:ffff::1'), null);
+  assert.strictEqual(g.contains('2001:db8:abcd:1::1'), null);
+  const g2 = createHostGuard({ getInterfaces: fakeIfs({ address: '2606:4700:1:2::9', netmask: 'ffff:ffff:ffff:ffff::', family: 'IPv6' }), readRoute: () => '' });   // netmask only, no cidr
+  assert.ok(g2.contains('2606:4700:1:2::1111'));
+  assert.strictEqual(g2.contains('2606:4700:1:3::1'), null);
+});
+
+test('host guard: IPv6 host prefix is enforced by pickTarget', async () => {
+  const opts = { getInterfaces: fakeIfs(v6If('2606:4700:1:2::9', '2606:4700:1:2::9/64')), readRoute: () => '' };
+  assert.ok((await pickTarget('2606:4700:1:2::77', 443, opts)).refused);
+  assert.ok((await pickTarget('[2606:4700:1:2::77]', 443, opts)).refused);
+  assert.ok((await pickTarget('::ffff:8.8.8.8', 443, { ...opts, getInterfaces: fakeIfs(v4If('8.8.8.8', '8.8.8.8/24')) })).refused);   // mapped form of a host address
+  assert.ok((await pickTarget('2606:4700:1:3::1', 443, opts)).ip);
+});
+
+test('host guard: refresh picks up a changed interface list', () => {
+  let ifs = {};
+  const g = createHostGuard({ getInterfaces: () => ifs, readRoute: () => '' });
+  assert.strictEqual(g.contains('203.0.113.99'), null);
+  ifs = { eth0: [v4If('203.0.113.10', '203.0.113.10/24')] };
+  assert.strictEqual(g.contains('203.0.113.99'), null);   // not yet refreshed
+  g.refresh();
+  assert.ok(g.contains('203.0.113.99'));
+  ifs = {};
+  g.refresh();
+  assert.strictEqual(g.contains('203.0.113.99'), null);
+});
+
+test('host guard: createFilteringProxy exposes a refreshing guard, default gateway and extra networks are included', () => {
+  let ifs = {};
+  const srv = createFilteringProxy({
+    getInterfaces: () => ifs,
+    readRoute: () => 'Iface\tDestination\tGateway\tFlags\nbr0\t00000000\t0100FFC6\t0003\nbr0\t0000FFC6\t00000000\t0001\n',   // gateway 198.255.0.1 (little-endian hex)
+    extraHostNetworks: ['203.0.113.64/26'],
+    refreshMs: 20,
+  });
+  assert.ok(srv.hostGuard.contains('198.255.0.1'));
+  assert.strictEqual(srv.hostGuard.contains('198.255.0.2'), null);
+  assert.ok(srv.hostGuard.contains('203.0.113.100'));
+  assert.strictEqual(srv.hostGuard.contains('203.0.113.200'), null);
+  ifs = { eth0: [v4If('192.0.2.10', '192.0.2.10/24')] };
+  return new Promise((resolve) => setTimeout(() => {   // the timer refreshes by itself (and is unref'd, so it cannot hold the process open)
+    assert.ok(srv.hostGuard.contains('192.0.2.77'));
+    resolve();
+  }, 60));
+});
+
+test('classifyIp: embedded IPv4 forms follow the IPv4 rules', () => {
+  for (const ip of ['::ffff:7f00:1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2002:0a00:0001::', '::10.0.0.1', '64:ff9b:1::1', '64:ff9b:1:ffff::a00:1', '2002:c0a8:4d01::']) {
+    assert.notStrictEqual(classifyIp(ip), 'public', ip);
+  }
+  assert.strictEqual(classifyIp('64:ff9b::cb00:7105'), classifyIp('203.0.113.5') === 'public' ? 'public' : classifyIp('64:ff9b::cb00:7105'));
+  assert.match(classifyIp('64:ff9b::cb00:7105'), /documentation 203\.0\.113\.0\/24/);
+  assert.strictEqual(classifyIp('64:ff9b::808:808'), 'public');
 });
