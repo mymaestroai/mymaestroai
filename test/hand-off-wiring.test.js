@@ -90,7 +90,8 @@ test('the target\'s turns: consult depth (a consultation\'s tool exclusions) wit
   assert.match(SDK, /if \(turnOrigin && typeof turnOrigin\.handOff === 'string' && \/\^ho-\[0-9a-f\]\{8\}\$\/\.test\(turnOrigin\.handOff\)\) \{ handOffTurnAgents\.set\(agent, turnOrigin\.handOff\); handOffMarked = turnOrigin\.handOff; \}/);
   assert.match(SDK, /if \(handOffMarked && handOffTurnAgents\.get\(agent\) === handOffMarked\) handOffTurnAgents\.delete\(agent\);/);
   // the gateway's depth guard lets a hand-off turn use workers and consult (it is the target's own work)
-  assert.match(SDK, /if \(consultationDepth >= 1 && !handOffOfTurn\(agentName\)\) return '\[BLOCKED\] Workers cannot spawn further workers/);
+  assert.match(SDK, /const spawnRefusal = spawnDepthRefusal\(\{ depth: consultationDepth, handOff: !!handOffOfTurn\(agentName\) \}\);\n\s+if \(spawnRefusal\) return spawnRefusal;/);
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'consult-depth.js'), 'utf8'), /depth >= 1 && !handOff \? SPAWN_REFUSAL : ''/);
   assert.equal((SDK.match(/consultDepthRefusal\(\{ depth: consultationDepth, handOff: !!handOffOfTurn\(agentName\), input: consultArgs \}\)/g) || []).length, 2, 'both consult_agent handlers apply the depth rule with the turn\'s hand-off');
   // schedule_task and run_job carry the turn's hand-off from the hub's context, on both paths
   assert.equal((SDK.match(/\{ consultedBy, member: isMemberTurn\(agentName\), handOff: handOffOfTurn\(agentName\) \}/g) || []).length, 4);

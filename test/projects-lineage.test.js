@@ -316,7 +316,7 @@ test('the tool schemas offer project, title and summary (and continues on hand_o
   for (const k of ['project', 'title', 'summary']) assert.equal(dr[k].type, 'string', k);
   const src = fs.readFileSync(path.join(ISO.lib, 'sdk-chat.js'), 'utf8');
   assert.match(src, /handler: async \(\{ workers, project, title, summary \}\) =>/, 'spawn_workers (gateway) takes them');
-  assert.match(src, /async \(\{ workers, project, title, summary \}\) => \{ const waitStart/, 'spawn_workers (SDK) takes them');
+  assert.match(src, /async \(\{ workers, project, title, summary \}\) => \{ const spawnRefusal = spawnDepthRefusal\(.*?\); if \(spawnRefusal\) return text\(spawnRefusal\); const waitStart/, 'spawn_workers (SDK) takes them, after the consult-depth check');
   // a temporary worker keeps its project
   const tw = L('temporal-workers');
   const v = tw.createVirtual({ parent: 'lead', model: 'm', handOff: 'ho-000000a1', turnId: 't-1', project: 'pj-12345678' });

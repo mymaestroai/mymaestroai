@@ -106,3 +106,74 @@ test('Codex (bridge): a consulted agent is refused, depth 0 is allowed, the answ
   assert.ok(id);
   assert.strictEqual(await codexCall(CALLER, 1, { agent: TARGET, consult_id: id, answer: '2029' }), 'final: 2029');
 });
+
+// ---- spawn_workers and schedule_task while answering a consult ----
+const toolOf = (name) => (agent, depth) => sdkChat.__forOwner.getWorkspaceTools(agent, null, depth).find(t => t.name === name);
+const mcpToolOf = async (name, agent, depth) => (await sdkChat.__settingsTool.buildHubMcpServer(agent, null, bridge.collectingSdk, { consultationDepth: depth })).tools.find(t => t.name === name);
+async function codexCallTool(name, agent, depth, args) {
+  const tools = (await sdkChat.__settingsTool.buildHubMcpServer(agent, null, bridge.collectingSdk, { consultationDepth: depth })).tools;
+  const reg = bridge.register(agent, tools, { url: 'http://127.0.0.1:1', dir: path.join(ISO.data, 'bridge-test') });
+  try { return (await bridge.callTool(bridge._sessions.get(reg.token), name, args)).content[0].text; } finally { reg.release(); }
+}
+const textOf = (r) => (r && r.content ? r.content[0].text : r);
+const HAND_OFF_ID = 'ho-0123abcd';
+// each path as (name, depth, args) -> the tool's text
+const PATHS = {
+  gateway: async (name, depth, args, agent = CALLER) => textOf(await toolOf(name)(agent, depth).handler(args)),
+  'Claude MCP': async (name, depth, args, agent = CALLER) => textOf(await (await mcpToolOf(name, agent, depth)).handler(args)),
+  Codex: (name, depth, args, agent = CALLER) => codexCallTool(name, agent, depth, args),
+};
+const NO_WORKERS = { workers: [] };                       // reaches spawn_workers' own checks without starting anything
+const BAD_WHEN = { when: 'not a time', prompt: 'x' };       // reaches schedule_task's own parsing, which refuses it
+
+test('the shared spawn check: refuses at depth 1 and more with the gateway words, allows depth 0 and hand-off turns', () => {
+  const { spawnDepthRefusal, SPAWN_REFUSAL } = depthLib;
+  assert.strictEqual(SPAWN_REFUSAL, '[BLOCKED] Workers cannot spawn further workers. Complete the task with the tools you have.');
+  assert.strictEqual(spawnDepthRefusal({ depth: 1 }), SPAWN_REFUSAL);
+  assert.strictEqual(spawnDepthRefusal({ depth: 2, handOff: false }), SPAWN_REFUSAL);
+  assert.strictEqual(spawnDepthRefusal({ depth: 0 }), '');
+  assert.strictEqual(spawnDepthRefusal({ depth: 1, handOff: true }), '');
+  assert.strictEqual(spawnDepthRefusal(), '');
+});
+
+test('the shared schedule check: another agent is refused at depth 1 and more; self, nobody named, depth 0 and hand-off turns are not', () => {
+  const { scheduleDepthRefusal, SCHEDULE_REFUSAL } = depthLib;
+  assert.strictEqual(SCHEDULE_REFUSAL, 'While answering a consult you can schedule only your own tasks.');
+  assert.strictEqual(scheduleDepthRefusal({ depth: 1, caller: 'a', input: { agent: 'b' } }), SCHEDULE_REFUSAL);
+  assert.strictEqual(scheduleDepthRefusal({ depth: 2, caller: 'a', input: { agent: 'b' } }), SCHEDULE_REFUSAL);
+  assert.strictEqual(scheduleDepthRefusal({ depth: 1, caller: 'Agent-A', input: { agent: '  agent-a ' } }), '', 'self, compared case-insensitively after trim');
+  assert.strictEqual(scheduleDepthRefusal({ depth: 1, caller: 'a', input: { agent: '' } }), '');
+  assert.strictEqual(scheduleDepthRefusal({ depth: 1, caller: 'a', input: { agent: '   ' } }), '');
+  assert.strictEqual(scheduleDepthRefusal({ depth: 1, caller: 'a', input: {} }), '');
+  assert.strictEqual(scheduleDepthRefusal({ depth: 1, caller: 'a' }), '');
+  assert.strictEqual(scheduleDepthRefusal({ depth: 0, caller: 'a', input: { agent: 'b' } }), '');
+  assert.strictEqual(scheduleDepthRefusal({ depth: 1, handOff: true, caller: 'a', input: { agent: 'b' } }), '');
+  assert.strictEqual(scheduleDepthRefusal(), '');
+});
+
+for (const [label, call] of Object.entries(PATHS)) {
+  test(`${label}: spawn_workers is refused at depth 1, allowed at depth 0, and in a hand-off turn behaves as at depth 0`, async () => {
+    assert.strictEqual(await call('spawn_workers', 1, NO_WORKERS), depthLib.SPAWN_REFUSAL);
+    assert.strictEqual(await call('spawn_workers', 2, NO_WORKERS), depthLib.SPAWN_REFUSAL);
+    assert.notStrictEqual(await call('spawn_workers', 0, NO_WORKERS), depthLib.SPAWN_REFUSAL);
+    T.handOffTurnAgents.set(CALLER, HAND_OFF_ID);
+    try { assert.notStrictEqual(await call('spawn_workers', 1, NO_WORKERS), depthLib.SPAWN_REFUSAL); }
+    finally { T.handOffTurnAgents.delete(CALLER); }
+    assert.strictEqual(await call('spawn_workers', 1, NO_WORKERS), depthLib.SPAWN_REFUSAL, 'the hand-off mark is gone with the turn');
+  });
+
+  test(`${label}: schedule_task at depth 1 refuses another agent, lets its own tasks reach the scheduler; depth 0 and hand-off turns unchanged`, async () => {
+    const REF = depthLib.SCHEDULE_REFUSAL;
+    assert.strictEqual(await call('schedule_task', 1, { ...BAD_WHEN, agent: TARGET }), REF);
+    assert.strictEqual(await call('schedule_task', 1, { ...BAD_WHEN, agent: `  ${TARGET.toUpperCase()} ` }), REF);
+    for (const own of [{}, { agent: '' }, { agent: CALLER }, { agent: ` ${CALLER.toUpperCase()} ` }]) {
+      const out = await call('schedule_task', 1, { ...BAD_WHEN, ...own });
+      assert.notStrictEqual(out, REF, `own task ${JSON.stringify(own)} is not refused by the depth rule`);
+      assert.match(out, /^\[schedule_task error\]/, 'it reached the scheduler\'s own checks');
+    }
+    assert.notStrictEqual(await call('schedule_task', 0, { ...BAD_WHEN, agent: TARGET }), REF, 'depth 0 is unchanged');
+    T.handOffTurnAgents.set(CALLER, HAND_OFF_ID);
+    try { assert.notStrictEqual(await call('schedule_task', 1, { ...BAD_WHEN, agent: TARGET }), REF, 'a hand-off turn is unchanged'); }
+    finally { T.handOffTurnAgents.delete(CALLER); }
+  });
+}
