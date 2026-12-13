@@ -31924,7 +31924,6 @@
    "labels": [
     "Allowances",
     "Scratch folder",
-    "Folder variables",
     "Files it may add to"
    ],
    "what": "Extra things this agent may do: a private scratch folder it may delete in, $SCRATCH judged by where it points, and files it may only add to.",
@@ -31950,7 +31949,7 @@
    "home": "Agent card > Access",
    "storedAs": "agents[].allowances",
    "anchors": [],
-   "facts": "Stored agents[].allowances { scratch?, envPaths?, appendFiles? } lib/agents.js cleanAllowances (admin only, lib/settings-apply); read by lib/tool-policy.js policyFor (never for a member's or a link's agent); the scratch folder is ensureScratch (workspace/scratch, mode 0700, never a link); SCRATCH is set on every shell call from the agent's current record (lib/sdk-chat scratchEnvFn, lib/sandbox exec). No restart.",
+   "facts": "Stored agents[].allowances { scratch?, appendFiles? } lib/agents.js cleanAllowances (admin only, lib/settings-apply); read by lib/tool-policy.js policyFor (never for a member's or a link's agent); the scratch folder is ensureScratch (workspace/scratch, mode 0700, never a link); SCRATCH is set on every shell call from the agent's current record (lib/sdk-chat scratchEnvFn, lib/sandbox exec). No restart.",
    "leadAgentAccess": true
   }
  ]

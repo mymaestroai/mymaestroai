@@ -26,7 +26,7 @@ const NONE = { scratch: null, envPaths: {}, appendFiles: [] };
 const contract = (agent) => {
   const al = agent && agent.allowances && !agent.owner ? agent.allowances : {};
   const scratch = al.scratch === true ? path.join(tp.HUB_ROOT, 'workspaces', agent.name, 'scratch') : null;
-  return { scratch, envPaths: al.envPaths === true && scratch ? { SCRATCH: scratch } : {}, appendFiles: Array.isArray(al.appendFiles) ? al.appendFiles : [] };
+  return { scratch, envPaths: scratch ? { SCRATCH: scratch } : {}, appendFiles: Array.isArray(al.appendFiles) ? al.appendFiles : [] };
 };
 const realPolicyFor = tp.policyFor;
 tp.policyFor = (a, d) => { const r = realPolicyFor(a, d); return r && r.allowances ? r : { ...r, allowances: contract(a) }; };
@@ -39,8 +39,9 @@ const CASE = mk('case.md'), LOG = mk('log.txt');
 // ── cleanAllowances ──
 test('cleanAllowances: good input is kept and normalised; nothing granted removes the field', () => {
   const ok = agentsLib.cleanAllowances({ scratch: true, envPaths: true, appendFiles: [af + '//./case.md', CASE, LOG] });
-  assert.deepEqual(ok, { ok: true, value: { scratch: true, envPaths: true, appendFiles: [CASE, LOG] } });
+  assert.deepEqual(ok, { ok: true, value: { scratch: true, appendFiles: [CASE, LOG] } }, 'an envPaths key is dropped silently');
   assert.deepEqual(agentsLib.cleanAllowances({ scratch: false, envPaths: 'yes', appendFiles: [] }), { ok: true, value: undefined });
+  assert.deepEqual(agentsLib.cleanAllowances({ envPaths: true }), { ok: true, value: undefined }, 'an old record with only envPaths stays valid');
   assert.deepEqual(agentsLib.cleanAllowances(null), { ok: true, value: undefined });
   assert.deepEqual(agentsLib.cleanAllowances({ scratch: true }).value, { scratch: true });
 });
@@ -87,11 +88,11 @@ test('updateAgentField: saving replaces the whole object; an empty one removes t
   let r = await agentsLib.updateAgentField('helper-a', { allowances: { scratch: true, appendFiles: [CASE] } });
   assert.equal(r.success, true, JSON.stringify(r));
   assert.deepEqual(get().allowances, { scratch: true, appendFiles: [CASE] });
-  r = await agentsLib.updateAgentField('helper-a', { allowances: { envPaths: true } });
-  assert.deepEqual(get().allowances, { envPaths: true }, 'replaced, not merged');
+  r = await agentsLib.updateAgentField('helper-a', { allowances: { appendFiles: [LOG] } });
+  assert.deepEqual(get().allowances, { appendFiles: [LOG] }, 'replaced, not merged');
   r = await agentsLib.updateAgentField('helper-a', { allowances: { appendFiles: ['/srv/team-a/../x'] } });
   assert.equal(r.success, false);
-  assert.deepEqual(get().allowances, { envPaths: true }, 'a refusal changes nothing');
+  assert.deepEqual(get().allowances, { appendFiles: [LOG] }, 'a refusal changes nothing');
   r = await agentsLib.updateAgentField('helper-a', { allowances: {} });
   assert.equal(r.success, true);
   assert.equal('allowances' in get(), false);
@@ -264,8 +265,8 @@ test('the prompt lines are present only when granted', () => {
   assert.equal(agentsLib.allowanceLines(NONE), '');
   assert.equal(agentsLib.allowanceLines(null), '');
   const t = agentsLib.allowanceLines({ scratch: '/w/helper-a/scratch', envPaths: { SCRATCH: '/w/helper-a/scratch' }, appendFiles: ['/srv/team-a/case.md', '/srv/team-a/log.txt'] });
-  assert.match(t, /Your scratch folder is \/w\/helper-a\/scratch \(\$SCRATCH\)\. You may create and delete anything inside it\./);
-  assert.match(t, /\$SCRATCH is judged by the folder it points to\./);
+  assert.match(t, /Your scratch folder is \/w\/helper-a\/scratch \(\$SCRATCH, judged by the folder it points to\)\. You may create and delete anything inside it\./);
+  assert.ok(!/\n\$SCRATCH is judged/.test(t), 'no separate envPaths line');
   assert.match(t, /You may add to these files with >> or tee -a, never overwrite them: \/srv\/team-a\/case\.md, \/srv\/team-a\/log\.txt\./);
   const only = agentsLib.allowanceLines({ scratch: null, envPaths: {}, appendFiles: ['/srv/team-a/case.md'] });
   assert.ok(!/scratch folder/.test(only) && !/judged by/.test(only) && /tee -a/.test(only));

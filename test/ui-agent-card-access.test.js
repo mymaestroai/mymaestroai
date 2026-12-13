@@ -737,10 +737,10 @@ test('kept variables: a save sends lockboxEnvIfMatch (the list it was built from
 // hub will serve it once /api/settings-records learns it.
 const ALLOW_REC = {
   id: 'OPT-1121', kind: 'setting', name: 'Allowances', labels: ['Allowances'],
-  what: 'Grants this agent a private scratch folder, variables judged by the folder they point to, and files it may add to (append only).',
+  what: 'Grants this agent a private scratch folder ($SCRATCH judged by the folder it points to), and files it may add to (append only).',
   risk: 'Each grant opens something to the agent that was refused before. We recommend granting only what the agent needs.',
   def: 'Default: nothing is granted.', restart: false, danger: 'dangerous', who: 'admin', lead: 'confirm',
-  words: ['allowances', 'scratch', 'folder variables', 'append', 'append only'],
+  words: ['allowances', 'scratch', 'append', 'append only'],
   scope: 'per-agent', home: 'Agent card > Access', storedAs: 'agents[].allowances', anchors: [],
 };
 const withAllow = (over = {}) => setup(Object.assign({ records: ACCESS.concat([ALLOW_REC]) }, over));
@@ -750,17 +750,16 @@ const appendInputs = (row) => all(row, '.ac-allowance-filebox');
 const appendAdd = (row) => all(row, '.ac-allowance-append')[0];
 const removeBtn = (row) => all(row, '.ac-allowance-remove')[0];
 
-test('allowances: an admin sees the two switches, the path under the on one, the file list with a Remove each, and the add box', async () => {
+test('allowances: an admin sees the scratch switch (no folder-variables switch), the path under the on one, the file list with a Remove each, and the add box', async () => {
   const t = withAllow();
   t.state.agents[1].allowances = { scratch: true, appendFiles: ['/x/team-a/case.md'] };
   const row = await openAt(t, 'OPT-1121');
   assert.ok(swOf(row, 'scratch'), 'the scratch switch is drawn');
-  assert.ok(swOf(row, 'envPaths'), 'the folder-variables switch is drawn');
+  assert.ok(!swOf(row, 'envPaths'), 'no separate folder-variables switch');
   assert.strictEqual(swOf(row, 'scratch').checked, true);
-  assert.strictEqual(swOf(row, 'envPaths').checked, false);
   assert.match(row.textContent, /Scratch folder: a private folder where this agent may create and delete anything\./);
   assert.match(row.textContent, /workspaces\/hazel\/scratch/, 'the path under the on switch');
-  assert.match(row.textContent, /Folder variables: judge \$SCRATCH and kept variables by the folder they point to\./);
+  assert.ok(!/Folder variables/.test(row.textContent), 'no folder-variables text');
   assert.match(row.textContent, /Files it may add to \(append only\)/);
   assert.deepStrictEqual(pathsOf(row), ['/x/team-a/case.md']);
   assert.strictEqual(all(row, '.ac-allowance-remove').length, 1);
@@ -801,24 +800,20 @@ test('allowances: turning a switch on asks first and sends the whole allowances 
   await flush();
   assert.deepStrictEqual(t.patches().map((c) => [c.url, c.body]), [['/api/agents/hazel', { allowances: { scratch: true } }]], 'the whole object, built from the fresh read');
   assert.strictEqual(t.state.agents[1].allowances.scratch, true);
-  // a second grant names both bits in one sentence
-  t.calls.length = 0;
-  change(swOf(again(t, 'OPT-1121'), 'envPaths'), true);
-  await flush();
-  assert.strictEqual(t.confirms.length, 3);
-  assert.match(t.confirms[2], /judge \$SCRATCH and its kept variables by the folder they point to/);
-  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: { scratch: true, envPaths: true } }], 'the whole object again');
+  assert.strictEqual(t.confirms.length, 2, 'one ask for the declined switch, one for the accepted one');
+  assert.ok(!t.confirms.some((c) => /\$SCRATCH|variables/.test(c)), 'no folder-variables ask');
 });
 
 test('allowances: turning a switch off needs no confirm and sends the whole object', async () => {
   const t = withAllow();
-  t.state.agents[1].allowances = { scratch: true, envPaths: true };
+  t.state.agents[1].allowances = { scratch: true, envPaths: true, appendFiles: ['/x/team-a/case.md'] };   // an old record with the dropped key
   const row = await openAt(t, 'OPT-1121');
   t.calls.length = 0;
-  change(swOf(row, 'envPaths'), false);
+  change(swOf(row, 'scratch'), false);
   await flush();
   assert.strictEqual(t.confirms.length, 0);
-  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: { scratch: true } }], 'envPaths gone, scratch kept');
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ allowances: { appendFiles: ['/x/team-a/case.md'] } }], 'envPaths dropped, the file kept');
+  t.state.agents[1].allowances = { scratch: true, envPaths: true };
   t.calls.length = 0;
   change(swOf(again(t, 'OPT-1121'), 'scratch'), false);
   await flush();

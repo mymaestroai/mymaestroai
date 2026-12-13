@@ -485,10 +485,29 @@ test('the harmless counterparts of hidden commands keep their class', () => {
     assert.notStrictEqual(on.cls, 'admin', command);
   }
 });
-test('a NAME=value word keeps the word rules for the quoted text of the segment with the switch ON (as OFF reads an env command)', () => {
-  assert.strictEqual(bash('worker', 'FOO=1 echo "reboot"', true).cls, 'destroy');
+test('NAME=value: a plain assignment is judged by action with the switch ON; env, a command-holding variable or a computed value keep the word rules', () => {
+  // plain assignment: by action (a read) with ON, the word rules with OFF
+  assert.strictEqual(bash('worker', 'FOO=1 echo "reboot"', true).cls, 'read');
+  assert.strictEqual(bash('worker', 'FOO=1 grep reboot notes.txt', true).cls, 'read');
+  assert.strictEqual(bash('worker', 'FOO=1 grep reboot notes.txt', false).cls, 'destroy');
+  // env as a program, a variable that holds a command, a value that computes something: the word rules stay
   assert.strictEqual(bash('worker', 'env FOO=1 echo "reboot"', true).cls, 'destroy');
+  assert.strictEqual(bash('worker', 'env reboot', true).cls, 'destroy');
+  assert.strictEqual(bash('worker', 'env reboot', false).cls, 'destroy');
+  for (const on of [true, false]) assert.strictEqual(bash('worker', 'PAGER=reboot man ls', on).cls, 'destroy', `PAGER, ${on}`);
+  assert.strictEqual(bash('worker', 'FOO=$(echo x) echo "reboot"', true).cls, 'destroy');
+  assert.strictEqual(bash('worker', 'FOO="a;b" echo "reboot"', true).cls, 'destroy');
   assert.strictEqual(bash('worker', 'echo "reboot"', true).cls, 'read');
+});
+test('computed programs: sed -f, awk -f, gdb -ex / -x, emacs --eval / -l are admin (computed-program); plain sed and awk stay reads', () => {
+  for (const cmd of ['sed -f script.sed x.txt', 'sed --file=script.sed x.txt', 'awk -f prog.awk x.txt', 'gawk --file prog.awk x.txt', 'awk -fprog.awk x.txt',
+    "gdb -ex 'shell id' ./a.out", 'gdb --batch -ex run ./a.out', 'gdb --eval-command=run ./a.out', 'gdb -x cmds.gdb ./a.out',
+    "emacs --eval '(shell-command \"id\")'", 'emacs -l init.el', 'emacs --load init.el', 'emacs -batch -f main']) {
+    for (const [on, r] of classifyBoth(cmd)) assert.ok(r.cls === 'admin' && r.rule === 'computed-program', `${cmd}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
+  for (const cmd of ['sed -n 1p f.txt', "awk '{print}' f.txt", "awk -F: '{print $1}' f.txt", 'gdb --version']) {
+    for (const [on, r] of classifyBoth(cmd)) assert.strictEqual(r.cls, 'read', `${cmd}, byAction ${on}: ${JSON.stringify(r)}`);
+  }
 });
 
 // ── options that make a program run another program (by-action ON and OFF) ─────────────────────────────────────────────

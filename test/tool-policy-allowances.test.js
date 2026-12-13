@@ -50,9 +50,10 @@ test('policyFor: allowances are always present; the scratch path, the SCRATCH va
   assert.deepStrictEqual(p.allowances.envPaths, { SCRATCH: A.scratch });
   assert.deepStrictEqual(p.allowances.appendFiles, [APPEND]);
   assert.ok(!p.roots.includes(A.scratch), 'scratch is not a root of its own');
-  // envPaths without scratch: no SCRATCH; scratch alone: no variables
+  // an old envPaths key alone grants nothing; scratch alone puts SCRATCH in the map (no separate grant)
   assert.deepStrictEqual(tp.policyFor(worker({ envPaths: true })).allowances.envPaths, {});
-  assert.deepStrictEqual(tp.policyFor(worker({ scratch: true })).allowances, { scratch: A.scratch, envPaths: {}, appendFiles: [] });
+  assert.deepStrictEqual(tp.policyFor(worker({ scratch: true })).allowances, { scratch: A.scratch, envPaths: { SCRATCH: A.scratch }, appendFiles: [] });
+  assert.deepStrictEqual(tp.policyFor(worker({ scratch: true, envPaths: false })).allowances.envPaths, { SCRATCH: A.scratch }, 'envPaths is ignored');
   // the list: absolute files only, no `..`, de-duplicated, at most 20
   const many = Array.from({ length: 30 }, (_, i) => `/x/team-a/f${i}.md`);
   const q = tp.policyFor(worker({ appendFiles: ['rel.md', '/x/../etc/x', APPEND, APPEND, ...many] }));
@@ -133,7 +134,8 @@ test('scratch: anything else stays destroy', () => {
   assert.strictEqual(redirected.cls, 'write_outside');
   assert.strictEqual(redirected.decision, 'deny');
   // other deleters stay as they are
-  assert.strictEqual(dec(g, `find ${A.scratch} -delete`).cls, 'destroy');
+  assert.strictEqual(dec(worker(null), `find ${A.scratch} -delete`).cls, 'destroy');
+  assert.strictEqual(dec(g, `find ${A.ws} -delete`).cls, 'destroy');
   assert.strictEqual(dec(g, `shred ${A.scratch}/x`).cls, 'destroy');
 });
 
@@ -184,9 +186,11 @@ test('envPaths: $SCRATCH and ${SCRATCH} are replaced in the fresh shell only', (
   }
   assert.strictEqual(dec(g, `${RM} -rf $SCRATCH/x`).cls, 'destroy');
   assert.strictEqual(dec(g, `${RM} -rf $SCRATCH/x`, { freshShell: false }).cls, 'destroy');
-  // no envPaths grant: nothing is replaced even in the fresh shell
-  assert.strictEqual(dec(worker({ scratch: true }), `${RM} -rf $SCRATCH/x`, { freshShell: true }).cls, 'destroy');
-  assert.strictEqual(dec(worker({ scratch: true }), 'echo a > $SCRATCH/f', { freshShell: true }).cls, 'write_outside');
+  // the scratch grant alone is enough (no separate grant); without it nothing is replaced even in the fresh shell
+  assert.strictEqual(dec(worker({ scratch: true }), `${RM} -rf $SCRATCH/x`, { freshShell: true }).rule, 'scratch-delete');
+  assert.strictEqual(dec(worker({ scratch: true }), 'echo a > $SCRATCH/f', { freshShell: true }).cls, 'write_inside');
+  assert.strictEqual(dec(worker({ envPaths: true }), `${RM} -rf $SCRATCH/x`, { freshShell: true }).cls, 'destroy');
+  assert.strictEqual(dec(worker({ envPaths: true }), 'echo a > $SCRATCH/f', { freshShell: true }).cls, 'write_outside');
   // a name that is not in the map behaves as today
   assert.strictEqual(dec(g, 'echo a > $OTHER_DIR/f', { freshShell: true }).cls, 'write_outside');
   assert.strictEqual(dec(g, `${RM} -rf $OTHER_DIR/x`, { freshShell: true }).cls, 'destroy');
@@ -235,8 +239,8 @@ test('envPaths: only SCRATCH is in the map; an envKeep variable is never substit
     assert.deepStrictEqual(tp.policyFor(agent).allowances.envPaths, { SCRATCH: A.scratch });
     // inside the workspace by its value, but not known to be the shell's value: judged as written
     assert.strictEqual(dec(agent, `echo a > $${keepIn}/f`, { freshShell: true }).cls, 'write_outside');
-    // envPaths not granted: the map is empty
-    assert.deepStrictEqual(tp.policyFor(worker({ scratch: true }, { envKeep: [keepIn] })).allowances.envPaths, {});
+    // scratch alone: SCRATCH only
+    assert.deepStrictEqual(tp.policyFor(worker({ scratch: true }, { envKeep: [keepIn] })).allowances.envPaths, { SCRATCH: A.scratch });
     // no scratch grant: no SCRATCH either
     assert.deepStrictEqual(tp.policyFor(worker({ envPaths: true }, { envKeep: [keepIn] })).allowances.envPaths, {});
   } finally { delete process.env[keepIn]; }
@@ -479,4 +483,51 @@ test('the refusal text of a recursive delete names the scratch folder', () => {
   assert.strictEqual(d.rule, 'delete-recursive');
   assert.match(tp.denialText(d), /delete inside your scratch folder \(an admin can grant one\), or ask your lead/);
   assert.match(tp.RULE_HELP['delete-recursive'].alternative, /scratch folder/);
+});
+
+test('find -delete inside scratch: scratch-delete when granted, usable and every start path is literal and inside; otherwise destroy (both reading modes)', () => {
+  const B = fixture(`${TAG}-find`);
+  const agent = agentOf(`${TAG}-find`, { scratch: true });
+  fs.mkdirSync(path.join(B.scratch, 'x'), { recursive: true });
+  const out = path.join(OTHER, 'find-target'); fs.mkdirSync(out, { recursive: true });
+  fs.symlinkSync(out, path.join(B.scratch, 'link'));
+  for (const byAction of [false, true]) {
+    const ok = (cmd) => { const d = dec(agent, cmd, { byAction }); assert.strictEqual(d.rule, 'scratch-delete', `${cmd} (${byAction})`); assert.strictEqual(d.decision, 'allow', cmd); assert.strictEqual(d.cls, 'write_inside', cmd); };
+    const bad = (cmd, a = agent) => { const d = dec(a, cmd, { byAction }); assert.strictEqual(d.cls, 'destroy', `${cmd} (${byAction})`); assert.strictEqual(d.decision, 'deny', cmd); };
+    ok(`find ${B.scratch}/x -delete`);
+    ok(`find ${B.scratch}/x -name '*.tmp' -type f -delete`);
+    ok(`find ${B.scratch} -mindepth 1 -delete`);
+    ok(`find ${B.scratch}/x ${B.scratch}/y -delete`);
+    ok(`find ${B.scratch}/x -delete 2>&1`);
+    bad(`find ${out} -delete`);                                  // outside
+    bad(`find ${B.scratch}/x ${out} -delete`);                   // one start outside
+    bad(`find ${B.ws} -delete`);                                 // the workspace, not scratch
+    bad(`find ${B.scratch}/../x -delete`);
+    bad(`find -L ${B.scratch}/x -delete`);
+    bad(`find ${B.scratch}/x -follow -delete`);
+    for (const t of ['-exec', '-execdir', '-ok']) {   // never scratch-delete (the old OFF word rule stops at the ; so the class is not asserted)
+      assert.notStrictEqual(dec(agent, `find ${B.scratch}/x ${t} cat {} \\; -delete`, { byAction }).rule, 'scratch-delete', t);
+      bad(`find ${B.scratch}/x -delete ${t} cat {} +`);
+    }
+    bad(`find ${B.scratch}/x -fprint ${B.scratch}/list -delete`);
+    bad(`find ${B.scratch}/link/ -delete`);                     // a link inside scratch that points out
+    bad(`find ${B.scratch}/$(echo x) -delete`);
+    bad(`find $SCRATCH/x -delete`);                              // not the fresh shell: computed
+    bad(`find ${B.scratch}/x -delete; find ${out} -delete`);     // a second find is judged on its own
+    bad(`find ${B.scratch}/x -delete`, agentOf(`${TAG}-find`, null));
+    bad(`find ${B.scratch}/x -delete`, agentOf(`${TAG}-find`, { envPaths: true, appendFiles: [APPEND] }));
+  }
+});
+
+test('appendFiles: &>> counts as an append like >> (both reading modes)', () => {
+  const g = worker({ appendFiles: [APPEND] });
+  for (const byAction of [false, true]) {
+    for (const cmd of [`echo n &>> ${APPEND}`, `echo n &>>${APPEND}`, `echo n >> ${APPEND}`]) {
+      const d = dec(g, cmd, { byAction });
+      assert.strictEqual(d.rule, 'append-file', `${cmd} (${byAction})`);
+      assert.strictEqual(d.decision, 'allow', cmd);
+    }
+    assert.notStrictEqual(dec(g, `echo n &> ${APPEND}`, { byAction }).rule, 'append-file', 'a plain &> overwrites');
+    assert.notStrictEqual(dec(worker(null), `echo n &>> ${APPEND}`, { byAction }).rule, 'append-file', 'not granted');
+  }
 });
