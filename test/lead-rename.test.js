@@ -91,6 +91,46 @@ test('rename: Undo removes the shown name when there was none before', async () 
   assert.equal(agentOf('plain').display, undefined);
 });
 
+test('rename: Undo of a shown-name change is refused when another agent has taken the name since; a clean Undo still works', async () => {
+  reset();
+  const ag = L('agents');
+  // scout is shown as Navigator; scribe is shown as Scribe
+  fs.writeFileSync(AGENTS_FILE, JSON.stringify(JSON.parse(JSON.stringify(BASE)).concat([
+    { name: 'scout', model: 'openai/gpt-5.6', display: 'Navigator', category: 'specialist', owner: admin.id },
+    { name: 'scribe', model: 'openai/gpt-5.6', display: 'Scribe', category: 'specialist', owner: admin.id },
+  ])));
+  ag.getAgentsSync(true);   // the roster was written behind the cache's back: read it fresh
+  // 1) scout: Navigator -> Guide (this change will be undone later)
+  const first = await run({ action: 'set', setting: NAME, agent: 'scout', value: 'Guide', reason: 'asked' }, { typed: 'Set the name shown in the list to Guide for scout' });
+  assert.match(first.out, /^Changed /, first.out);
+  assert.equal(agentOf('scout').display, 'Guide');
+  // 2) in the meantime scribe takes the old name
+  const take = await run({ action: 'set', setting: NAME, agent: 'scribe', value: 'Navigator', reason: 'asked' }, { typed: 'Set the name shown in the list to Navigator for scribe' });
+  assert.match(take.out, /^Changed /, take.out);
+  assert.equal(agentOf('scribe').display, 'Navigator');
+  // 3) undo the first change: scribe is now shown as Navigator, so the Undo is refused and scout stays Guide
+  const scoutEntry = journal.list({ limit: 500 }).find((e) => e.record === NAME && e.key === 'agents.scout.display');
+  assert.ok(scoutEntry, 'the journal kept scout\'s change');
+  const r = journal.restore(scoutEntry.id, { user: admin.id, isAdmin: true, isAdminSession: true });
+  assert.equal(r.ok, false);
+  assert.match(String(r.error), /another agent is already shown as/);
+  assert.equal(agentOf('scout').display, 'Guide');
+  assert.equal(agentOf('scribe').display, 'Navigator');
+  // direct restore path (lib/settings-apply restoreAgentField -> updateAgentFieldSync restoring) is refused too
+  const sa = L('settings-apply');
+  const r2 = sa.restoreAgentField('scout', 'display', 'Navigator', { user: admin.id, isAdmin: true, isAdminSession: true });
+  assert.equal(r2.ok, false);
+  assert.match(String(r2.error), /another agent is already shown as/);
+  assert.equal(agentOf('scout').display, 'Guide');
+  // no clash: scribe gives the name back, then the Undo of scout's change works (the first entry's before-state is display: 'Navigator')
+  const give = await run({ action: 'set', setting: NAME, agent: 'scribe', value: 'Scribe', reason: 'asked' }, { typed: 'Set the name shown in the list to Scribe for scribe' });
+  assert.match(give.out, /^Changed /, give.out);
+  assert.equal(agentOf('scribe').display, 'Scribe');
+  const clean = journal.restore(scoutEntry.id, { user: admin.id, isAdmin: true, isAdminSession: true });
+  assert.equal(clean.ok, true);
+  assert.equal(agentOf('scout').display, 'Navigator');
+});
+
 test('rename: another agent already shown by that name is refused with the uniqueness words; too long and markup are refused', async () => {
   reset();
   const twin = await run({ action: 'set', setting: NAME, agent: 'hazel', value: 'dana', reason: 'asked' });
