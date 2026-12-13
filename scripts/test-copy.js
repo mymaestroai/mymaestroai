@@ -2,7 +2,8 @@
 'use strict';
 /**
  * Throwaway test copy of My Maestro for builders.
- *   node scripts/test-copy.js start [--src DIR] [--minutes N | --seconds N] [--port P] [--owner NAME] [--stand-in URL] [--keep-going] [--json]
+ *   node scripts/test-copy.js start [--src DIR] [--minutes N | --seconds N] [--port P] [--owner NAME] [--stand-in URL] [--existing-install] [--keep-going] [--json]
+ *   (a copy starts with new-install behaviour-change defaults; --existing-install leaves every new feature pending)
  *   node scripts/test-copy.js list [--all] [--owner NAME]
  *   node scripts/test-copy.js stop <id>
  *   node scripts/test-copy.js clean <id>
@@ -348,12 +349,33 @@ function httpReq(method, url, { headers = {}, body } = {}) {
 }
 const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
 
+/** New-install defaults for a copy: the copy's OWN lib/behaviour-changes.js seedNew writes data/behaviour-reviews.json
+ *  inside the copy's app folder, exactly as a real new install gets it (every change on, by 'new-install'). Never
+ *  overwrites an existing state file; refuses any path that is not inside `app`. Returns { seeded, stateFile }. */
+function seedNewInstallDefaults(app) {
+  const root = path.resolve(app);
+  const inside = (p) => p === root || p.startsWith(root + path.sep);
+  const libFile = path.join(root, 'lib', 'behaviour-changes.js');
+  const stateFile = path.join(root, 'data', 'behaviour-reviews.json');
+  const manifestFile = path.join(root, 'templates', 'behaviour-changes.json');
+  for (const p of [libFile, stateFile, manifestFile]) if (!inside(path.resolve(p))) throw fail(`refusing to seed outside the copy: ${p}`);
+  const real = fs.realpathSync(libFile), realRoot = fs.realpathSync(root);
+  if (!(real === realRoot || real.startsWith(realRoot + path.sep))) throw fail(`the copy's lib/behaviour-changes.js resolves outside the copy: ${real}`);
+  const r = require(real).seedNew({ stateFile, manifestFile });
+  return { seeded: !!r.seeded, stateFile };
+}
+/** The start step: new-install defaults unless --existing-install (then nothing is written: every change stays pending). */
+function applyDefaults(app, existingInstall) {
+  return existingInstall ? { seeded: false, stateFile: null } : seedNewInstallDefaults(app);
+}
+
 async function start(flags) {
   const limitSec = limitSeconds({ minutes: flags.minutes, seconds: flags.seconds });
   const srcIn = flags.src ? path.resolve(flags.src) : findSrc();
   const src = checkSrc(srcIn, { allowLive: !!flags['allow-live-looking'] });
   const owner = String(flags.owner || process.env.USER || 'builder').replace(/[^\w.@-]/g, '').slice(0, 40) || 'builder';
   const standIn = flags['stand-in'] && flags['stand-in'] !== true ? String(flags['stand-in']) : '';
+  const existingInstall = !!flags['existing-install'];
   const id = 'tc-' + crypto.randomBytes(4).toString('hex');
   const root = rootFor(id), app = path.join(root, 'app');
   const token = crypto.randomBytes(16).toString('hex');
@@ -368,7 +390,7 @@ async function start(flags) {
     fs.chmodSync(root, 0o700);
     for (const d of ['home', 'out']) fs.mkdirSync(path.join(root, d), { recursive: true });
     const now = Date.now();
-    const mm = { id, owner, src, root, app, port, unit: `mm-testcopy-${id}`, mode: 'systemd', pid: null, nodeModules: 'none', startedAt: new Date(now).toISOString(), limitSec, endsAt: new Date(now + limitSec * 1000).toISOString(), url: url0(port), state: 'starting' };
+    const mm = { id, owner, src, root, app, port, unit: `mm-testcopy-${id}`, mode: 'systemd', pid: null, nodeModules: 'none', defaults: existingInstall ? 'existing-install' : 'new-install', startedAt: new Date(now).toISOString(), limitSec, endsAt: new Date(now + limitSec * 1000).toISOString(), url: url0(port), state: 'starting' };
     writeManifest(mm);
     return mm;
   });
@@ -395,6 +417,9 @@ async function start(flags) {
     try { agents = JSON.parse(fs.readFileSync(path.join(src, 'data', 'agents.example.json'), 'utf8')); } catch {}
     if (standIn) agents = agents.map(a => ({ ...a, model: 'lmstudio/stand-in' }));
     fs.writeFileSync(path.join(app, 'data', 'agents.json'), JSON.stringify(agents, null, 2));
+    // Behaviour changes: a copy starts with the new-install defaults (every change on) unless --existing-install,
+    // which leaves no state file so the server migrates it as an existing install (every change pending).
+    applyDefaults(app, existingInstall);
     // Real keys: lib/sandbox.js reads settings.sandboxDefaults {member, admin}; local models are off by default and
     // their switch is `enabled` in data/local-models.json (lib/local-models.js), not a settings.json key.
     fs.writeFileSync(path.join(app, 'data', 'settings.json'), JSON.stringify({ sandboxDefaults: { member: 'off', admin: 'off' } }, null, 2));
@@ -448,7 +473,7 @@ async function start(flags) {
 
 function printStart(m, asJson) {
   if (asJson) { console.log(JSON.stringify(m, null, 2)); return; }
-  console.log(`test copy ${m.id} is running (node_modules ${m.nodeModules})`);
+  console.log(`test copy ${m.id} is running (node_modules ${m.nodeModules}, defaults ${m.defaults})`);
   console.log(`  url:     ${m.url}`);
   console.log(`  ends at: ${new Date(m.endsAt).toLocaleString()}`);
   console.log(`  files:   ${m.root}/out/cookie-header.txt, ${m.root}/out/storage-state.json`);
@@ -468,11 +493,18 @@ function list(flags) {
   }
 }
 
-const USAGE = 'usage: test-copy.js start|list|stop <id>|clean <id>|clean --expired  (see the header of this file)';
+const USAGE = [
+  'usage: test-copy.js start|list|stop <id>|clean <id>|clean --expired  (see the header of this file)',
+  '  start [--src DIR] [--minutes N | --seconds N] [--port P] [--owner NAME] [--stand-in URL] [--existing-install] [--json]',
+  '    A copy starts with the new-install defaults (every behaviour change on, as a real new install gets it).',
+  '    --existing-install  keep the old behaviour: no defaults are seeded, so every new feature stays pending',
+  '                        (use it to prove the new-features card). The JSON output shows defaults: new-install | existing-install.',
+].join('\n');
 async function main() {
   try {
     const { cmd, args, flags } = parseArgs(process.argv.slice(2));
-    if (cmd === 'start') printStart(await start(flags), !!flags.json);
+    if (flags.help || cmd === 'help') console.log(USAGE);
+    else if (cmd === 'start') printStart(await start(flags), !!flags.json);
     else if (cmd === 'list') list(flags);
     else if (cmd === 'stop') { const r = await stopCopy(args[0]); console.log(`${r.id}: ${r.what}`); }
     else if (cmd === 'clean' && flags.expired) {
@@ -490,5 +522,5 @@ async function main() {
   }
 }
 
-module.exports = { parseArgs, pickPort, copyFilter, limitSeconds, checkId, rootFor, safeRoot, ensureBase, withPortLock, checkListener, launchArgs, nodeModulesPlan, refuseSrc, checkSrc, liveState, takenPorts, stopCopy, cleanCopy, cleanExpired, readManifest, EXCLUDED_PORTS, BASE, LIVE_INSTALL, LOCK_DIR };
+module.exports = { seedNewInstallDefaults, applyDefaults, USAGE, parseArgs, pickPort, copyFilter, limitSeconds, checkId, rootFor, safeRoot, ensureBase, withPortLock, checkListener, launchArgs, nodeModulesPlan, refuseSrc, checkSrc, liveState, takenPorts, stopCopy, cleanCopy, cleanExpired, readManifest, EXCLUDED_PORTS, BASE, LIVE_INSTALL, LOCK_DIR };
 if (require.main === module) main();

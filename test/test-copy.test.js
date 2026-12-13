@@ -331,3 +331,76 @@ test('clean --expired: cleans only ended copies, skips failures and reports each
   assert.match(res[1].error, /EBUSY/);
   assert.deepStrictEqual(removed, ['/tmp/mm-testcopy/' + B]);
 });
+
+// ── new-install defaults for a copy ──
+const fs = require('fs');
+const os = require('os');
+const REPO = path.join(__dirname, '..');
+function fakeApp(parent) {
+  const app = path.join(parent, 'app');
+  fs.mkdirSync(path.join(app, 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(app, 'templates'), { recursive: true });
+  fs.mkdirSync(path.join(app, 'data'), { recursive: true });
+  fs.copyFileSync(path.join(REPO, 'lib', 'behaviour-changes.js'), path.join(app, 'lib', 'behaviour-changes.js'));
+  fs.copyFileSync(path.join(REPO, 'templates', 'behaviour-changes.json'), path.join(app, 'templates', 'behaviour-changes.json'));
+  return app;
+}
+const noAt = (s) => Object.fromEntries(Object.entries(s.entries).map(([k, v]) => [k, { ...v, at: 'x' }]));
+function listAll(dir) { const o = []; for (const n of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, n.name); o.push(p); if (n.isDirectory()) o.push(...listAll(p)); } return o; }
+
+test('default start step seeds the copy\'s state file exactly like seedNew on a temp dir', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-seed-'));
+  try {
+    const app = fakeApp(path.join(tmp, 'copy'));
+    const r = tc.applyDefaults(app, false);
+    assert.strictEqual(r.seeded, true);
+    assert.strictEqual(r.stateFile, path.join(app, 'data', 'behaviour-reviews.json'));
+    const got = JSON.parse(fs.readFileSync(r.stateFile, 'utf8'));
+    const ref = path.join(tmp, 'ref', 'state.json');
+    require('../lib/behaviour-changes.js').seedNew({ stateFile: ref, manifestFile: path.join(REPO, 'templates', 'behaviour-changes.json') });
+    const want = JSON.parse(fs.readFileSync(ref, 'utf8'));
+    assert.ok(Object.keys(want.entries).length > 0);
+    assert.deepStrictEqual(noAt(got), noAt(want));
+    for (const e of Object.values(got.entries)) { assert.strictEqual(e.state, 'on'); assert.strictEqual(e.by, 'new-install'); }
+    // an existing state file is never overwritten
+    fs.writeFileSync(r.stateFile, '{"entries":{"keep":{"state":"off"}}}');
+    assert.strictEqual(tc.applyDefaults(app, false).seeded, false);
+    assert.match(fs.readFileSync(r.stateFile, 'utf8'), /keep/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('--existing-install writes no state file', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-seed-'));
+  try {
+    const app = fakeApp(tmp);
+    const r = tc.applyDefaults(app, true);
+    assert.strictEqual(r.seeded, false);
+    assert.ok(!fs.existsSync(path.join(app, 'data', 'behaviour-reviews.json')));
+    assert.deepStrictEqual(fs.readdirSync(path.join(app, 'data')), []);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('seeding writes only inside the copy root (nothing else in the parent changes)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-seed-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'other'));
+    fs.writeFileSync(path.join(tmp, 'other', 'f'), 'x');
+    const app = fakeApp(path.join(tmp, 'copy'));
+    const before = new Set(listAll(tmp));
+    tc.applyDefaults(app, false);
+    const added = listAll(tmp).filter(p => !before.has(p));
+    assert.deepStrictEqual(added, [path.join(app, 'data', 'behaviour-reviews.json')]);
+    // a copy whose lib/behaviour-changes.js is a link to a file outside the copy is refused
+    const app2 = fakeApp(path.join(tmp, 'copy2'));
+    fs.rmSync(path.join(app2, 'lib', 'behaviour-changes.js'));
+    fs.symlinkSync(path.join(REPO, 'lib', 'behaviour-changes.js'), path.join(app2, 'lib', 'behaviour-changes.js'));
+    assert.throws(() => tc.seedNewInstallDefaults(app2), /outside the copy/);
+    assert.ok(!fs.existsSync(path.join(app2, 'data', 'behaviour-reviews.json')));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('help text and parseArgs show --existing-install', () => {
+  assert.match(tc.USAGE, /--existing-install/);
+  assert.match(tc.USAGE, /new-install \| existing-install/);
+  assert.strictEqual(tc.parseArgs(['start', '--existing-install']).flags['existing-install'], true);
+});
