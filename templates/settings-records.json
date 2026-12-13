@@ -1,5 +1,5 @@
 {
- "version": "ec079ccd9483c0233985b8319b7c4a6554e2263e",
+ "version": "4edd4ccd6bcaee680f7ad3e842d3c35a553d3a83",
  "records": [
   {
    "id": "OPT-0001",
@@ -48,7 +48,7 @@
    "restart": false,
    "danger": "everyday",
    "who": "admin",
-   "lead": "none",
+   "lead": "apply",
    "words": [
     "display name",
     "rename",
@@ -971,7 +971,7 @@
    "restart": false,
    "danger": "everyday",
    "who": "both",
-   "lead": "none",
+   "lead": "apply",
    "words": [
     "speed",
     "faster",
@@ -1750,7 +1750,7 @@
    "restart": false,
    "danger": "care",
    "who": "admin",
-   "lead": "none",
+   "lead": "confirm",
    "words": [
     "reasoning",
     "effort",
