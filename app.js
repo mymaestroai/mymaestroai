@@ -10963,8 +10963,8 @@ document.addEventListener('click', csHealthButtonClick);
       if (!btns.length) return;
       const teams = !!card.querySelector('[data-team-offer]');
       const rec = teams
-        ? { choice: 'Show me the proposal', label: 'Show me the proposal', why: hubRecommend.DEFAULTS.teamOffer }
-        : { choice: 'Add a search service', label: 'Add a search service', why: hubRecommend.DEFAULTS.searchOffer };
+        ? { choice: 'Show me the proposal', label: 'Show me the proposal', why: hubRecommend.DEFAULTS.teamOffer.why }
+        : { choice: 'Add a search service', label: 'Add a search service', why: hubRecommend.DEFAULTS.searchOffer.why };
       const line = hubRecommend.el(rec, document);
       const text = card.querySelector('.question-text');
       if (line && text && text.parentNode) text.parentNode.insertBefore(line, text.nextSibling);

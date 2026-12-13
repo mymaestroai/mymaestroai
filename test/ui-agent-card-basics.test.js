@@ -1140,7 +1140,7 @@ test('Model offer with the page renderer loaded: the line carries the offer\'s o
     assert.ok(btnOf(row, 'Switch').classList.contains('mm-recommended'));
     assert.ok(!btnOf(row, 'Not now').classList.contains('mm-recommended'));
     const d = await openRow({}, 'OPT-0048', 'harbor', (x) => { x.state.offer = Object.assign({}, OFFER_FIX, { why: '' }); });
-    assert.strictEqual(all(rowOf(d.card.el(), 'OPT-0048'), '.mm-rec')[0].textContent, 'Recommended: Switch. ' + RC.DEFAULTS.modelOffer);
+    assert.strictEqual(all(rowOf(d.card.el(), 'OPT-0048'), '.mm-rec')[0].textContent, 'Recommended: Switch. ' + RC.DEFAULTS.modelOffer.why);   // changed on purpose: DEFAULTS entries are {choice, why}
   } finally { if (!had) delete global.hubRecommend; }
 });
 

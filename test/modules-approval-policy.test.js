@@ -386,7 +386,7 @@ function approveRig(o = {}) {
   cx.upsert({ id: 'rc', label: 'Remote computers', kind: 'mcp', command: process.execPath, args: ['x'], module: 'rc', enabled: true, approvals: true, agents: ['sam'] }, { byModule: true });
   const tick = async () => { for (let i = 0; i < 8; i++) await new Promise(rs => setImmediate(rs)); };
   /** Ask once and answer with `answer`; returns what the server was told. */
-  async function ask(answer) {
+  async function ask(answer, extra = {}) {
     const s = (await cx.toolSpecsFor('sam')).find(x => x.connector === 'rc');
     await s.handler({});
     const cl = all[all.length - 1];
@@ -395,7 +395,7 @@ function approveRig(o = {}) {
     const pending = s.handler({}); await tick(); cl.callTool = prev;
     const id = cl.calls[cl.calls.length - 1].args.__call;
     const n = cl.responses.length;
-    cl.emit('request', { id: 100 + n, method: 'hub/approve', params: { call: id, title: 'Open it' } }); await tick();
+    cl.emit('request', { id: 100 + n, method: 'hub/approve', params: { call: id, title: 'Open it', ...extra } }); await tick();
     open[open.length - 1].resolve(answer); await tick();
     release(); await pending;
     return cl.responses[n].result;
@@ -432,6 +432,31 @@ test('hub/approve: the approval request carries the generic recommendation (Appr
     assert.strictEqual(spec.recommend.label, 'Approve');
     assert.ok(spec.recommend.why.startsWith('Approve only if you asked for this.'), spec.recommend.why);
     assert.ok(!/\brc\b|mcp__/.test(spec.recommend.why), 'no tool names');
+  } finally { r.done(); }
+});
+
+test('hub/approve: the card\'s recommendation carries the module\'s own words (name and title), cleaned, cut, never changing the lead sentence', async () => {
+  const clock = { t: Date.UTC(2026, 0, 15, 15, 0) };
+  const r = approveRig({ now: () => clock.t, zone: () => 'America/New_York' });
+  try {
+    await r.ask({ decision: 'allow', by: 'owner' }, { title: 'Open the <b>front</b> door [now](http://x.example)' });
+    clock.t += 16000;
+    await r.ask({ decision: 'allow', by: 'owner' }, { title: 'word '.repeat(40) });   // 80 characters after the hub's own cut
+    const [a, b] = r.specs().map(s => s.recommend);
+    assert.strictEqual(a.why, 'Approve only if you asked for this. It is Remote computers asking: Open the front door now.');
+    assert.strictEqual(a.by, null);
+    assert.strictEqual(a.choice, 'allow');
+    assert.ok(b.why.startsWith('Approve only if you asked for this. It is Remote computers asking: word word'), b.why);
+    assert.ok(b.why.length <= 'Approve only if you asked for this. It '.length + 141, b.why.length);
+    for (const x of [a, b]) assert.ok(!/mcp__|\brc\b|[<>`*]/.test(x.why), x.why);
+  } finally { r.done(); }
+});
+
+test('hub/approve: a title that is only markup keeps the generic recommendation', async () => {
+  const r = approveRig({ now: () => Date.UTC(2026, 0, 15, 15, 0), zone: () => 'America/New_York' });
+  try {
+    await r.ask({ decision: 'allow', by: 'owner' }, { title: '<b></b> ** ' });
+    assert.strictEqual(r.specs()[0].recommend.why, 'Approve only if you asked for this. It asks you a question for an add-on.');
   } finally { r.done(); }
 });
 

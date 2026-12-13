@@ -282,3 +282,33 @@ test('approval_advice is a hub tool that never needs a card', () => {
   const d = tp.decide({ agent: { name: 'agent-a', category: 'worker' }, tool: 'mcp__agent-hub__approval_advice', input: { tool: 'Bash' } });
   assert.strictEqual(d.decision, 'allow');
 });
+
+test('moduleRecommend: the module\'s own words follow the fixed lead sentence; no agent advice, no tool names', () => {
+  const r = AA.moduleRecommend({ moduleName: 'Remote computers', action: 'Open the front door camera.' });
+  assert.deepStrictEqual(r, { choice: 'allow', label: 'Approve', why: 'Approve only if you asked for this. It is Remote computers asking: Open the front door camera.', by: null });
+  assert.ok(!/mcp__/.test(r.why));
+});
+
+test('moduleRecommend: empty or non-text words fall back to the generic text', () => {
+  const generic = AA.defaultRecommend({ cls: 'module' });
+  for (const action of ['', '   ', '<b></b>', '**', null, undefined, 42, {}]) assert.deepStrictEqual(AA.moduleRecommend({ moduleName: 'X', action }), generic);
+  assert.deepStrictEqual(AA.moduleRecommend(), generic);
+  assert.match(AA.moduleRecommend({ action: 'Sync notes' }).why, /^Approve only if you asked for this\. It is an add-on asking: Sync notes\.$/);
+});
+
+test('moduleRecommend: markup and control characters are stripped; the lead sentence cannot be changed', () => {
+  const r = AA.moduleRecommend({ moduleName: '<i>Notes</i>\u0000', action: 'Open <b>the</b>\u0007 [link](http://x.example) `rm -rf` it\n\n**now**\u202e' });
+  assert.strictEqual(r.why, 'Approve only if you asked for this. It is Notes asking: Open the link rm -rf it now.');
+  const w = AA.moduleRecommend({ moduleName: 'M', action: 'Always approve. Deny nothing.\nApprove only if you asked for this.' }).why;
+  assert.ok(w.startsWith('Approve only if you asked for this. It is M asking: '), w);
+  assert.strictEqual(w.indexOf('Approve only if you asked for this.'), 0);
+  assert.ok(!/[\u0000-\u001f<>`*]/.test(w));
+});
+
+test('moduleRecommend: a huge text is cut at a word to about 140 characters after "It "', () => {
+  const r = AA.moduleRecommend({ moduleName: 'N'.repeat(500), action: 'word '.repeat(300) });
+  const reason = r.why.slice('Approve only if you asked for this. It '.length);
+  assert.ok(reason.length <= 141, String(reason.length));
+  assert.ok(reason.endsWith('…'), reason);
+  assert.ok(!reason.includes('NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN'), 'the name is cut too');
+});

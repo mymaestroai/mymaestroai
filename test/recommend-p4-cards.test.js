@@ -20,11 +20,11 @@ test('DEFAULTS: the five hub defaults exist, plain words, at most 200 characters
     assert.doesNotMatch(v, /maestro|harbor|quill|[<>{}]/i, k);
     assert.equal(v, v.replace(/\s+/g, ' ').trim(), k);
   }
-  assert.equal(RC.DEFAULTS.teamOffer, 'It only shows the plan; nothing changes until you approve it.');
-  assert.equal(RC.DEFAULTS.searchOffer, "Without one, agents' web searches come back thin or empty.");
-  assert.equal(RC.DEFAULTS.teamCard, 'Each helper only uses a model when you give it work, and you can remove any of them later.');
-  assert.equal(RC.DEFAULTS.modelOffer, "The suggested model suits this agent's work better.");
-  assert.equal(RC.DEFAULTS.modelGroups, 'The newer model does the same work better.');
+  assert.deepEqual(RC.DEFAULTS.teamOffer, { choice: 'Show me the proposal', why: 'It only shows the plan; nothing changes until you approve it.' });
+  assert.deepEqual(RC.DEFAULTS.searchOffer, { choice: 'Add a search service', why: "Without one, agents' web searches come back thin or empty." });
+  assert.deepEqual(RC.DEFAULTS.teamCard, { choice: 'Create these agents', why: 'Each helper only uses a model when you give it work, and you can remove any of them later.' });
+  assert.deepEqual(RC.DEFAULTS.modelOffer, { choice: 'Switch', why: "The suggested model suits this agent's work better." });
+  assert.deepEqual(RC.DEFAULTS.modelGroups, { choice: 'Upgrade all agents', why: 'The newer model does the same work better.' });
 });
 
 test('oneSentence: the first sentence, cut to 200 characters, else the default', () => {
@@ -56,7 +56,10 @@ for (const [file, needles] of cards) {
 test('the offers do not hard-code the default words (one place: lib/ui-recommend.js)', () => {
   for (const f of ['app.js', 'mobile.js', 'lib/ui-team-card.js', 'lib/ui-agent-card-basics.js', 'lib/ui-model-offer-groups.js']) {
     const src = read(f);
-    for (const v of Object.values(RC.DEFAULTS)) assert.ok(!src.includes(v), f + ': ' + v);
+    for (const v of Object.values(RC.DEFAULTS)) {
+      const why = v && typeof v === 'object' ? v.why : v;   // the words the offer must not hard-code
+      assert.ok(!src.includes(why), f + ': ' + why);
+    }
   }
 });
 
