@@ -104,14 +104,14 @@ async function runRestart({ arg, wallet, confirmAnswer = true }) {
   const mk = () => ({ classList: { add: (c) => seen.classes.push(c), remove() {} }, title: '' });
   const detached = mk();
   const topBtn = arg || null;
-  const f = new Function('fetch', 'globalThis', 'document', 'postRestart', 'pollForRestart', 'restartFailed', 'AbortSignal', 'WALLET_RESTART_LINE', 'setTimeout', 'localStorage',
+  const f = new Function('fetch', 'confirmCard', 'document', 'postRestart', 'pollForRestart', 'restartFailed', 'AbortSignal', 'WALLET_RESTART_LINE', 'setTimeout', 'localStorage',
     `${src}; return restartHub;`);
   const restartHub = f(
     async (u) => {
       if (u === '/api/wallet/status') return { ok: true, json: async () => ({ keystore: { exists: wallet } }) };
       return { ok: true, json: async () => ({ bootId: 'b1' }) };
     },
-    { confirm: (m) => { seen.confirms.push(m); return confirmAnswer; } },
+    async (m, key, rec) => { assert.equal(key, 'restartNow'); assert.equal(rec, 'no'); seen.confirms.push(m); return confirmAnswer; },   // the page's in-page question (confirmCard), recommends Cancel
     { getElementById: () => null, createElement: () => detached },
     async () => { seen.posted = true; return { r: { ok: true }, d: { bootId: 'b1' } }; },
     () => {}, () => {}, { timeout: () => undefined }, WALLET, () => 0, {});

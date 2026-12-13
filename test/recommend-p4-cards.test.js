@@ -12,8 +12,9 @@ const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 
 test('DEFAULTS: the five hub defaults exist, plain words, at most 200 characters, no agent names', () => {
-  assert.deepStrictEqual(Object.keys(RC.DEFAULTS).sort(), ['modelGroups', 'modelOffer', 'searchOffer', 'teamCard', 'teamOffer']);
-  for (const [k, v] of Object.entries(RC.DEFAULTS)) {
+  for (const k of ['modelGroups', 'modelOffer', 'searchOffer', 'teamCard', 'teamOffer']) assert.ok(k in RC.DEFAULTS, k);   // more one-off words are added to the same table (the loop below checks every key)
+  for (const [k, entry] of Object.entries(RC.DEFAULTS)) {
+    const v = entry && typeof entry === 'object' ? entry.why : entry;   // the older keys are plain strings, the one-off prompts are { choice, why }
     assert.equal(typeof v, 'string', k);
     assert.ok(v.length > 10 && v.length <= RC.WHY_MAX, k);
     assert.doesNotMatch(v, /maestro|harbor|quill|[<>{}]/i, k);

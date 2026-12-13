@@ -39,7 +39,7 @@ test('desktop: talks to every /api/files route with the owner and agent query th
   assert.ok(app.includes('xhr.upload.onprogress'), 'upload progress');
   assert.ok(app.includes("if (!me || !me.isAdmin) return '';") && app.includes("v === 'infra' ? 'mine' : v"), 'members omit owner; admins pass the owner view with infra mapped to mine');
   assert.ok(app.includes("credentials: 'include'") && app.includes('xhr.withCredentials = true'), 'cookies carry the session');
-  assert.match(app, /if \(!confirm\(msg\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
+  assert.match(app, /if \(!await confirmCard\(msg, 'fileDelete', 'no', \{[^}]*\}\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
   assert.ok(app.includes("drop.addEventListener('drop'") && app.includes('filesUploadFiles(e.dataTransfer.files)'), 'drag-and-drop uploads into the current folder');
   assert.ok(app.includes('function humanSize('), 'human-readable sizes');
   assert.ok(app.includes('No files yet. Drop files here or use Upload.'), 'empty state');
@@ -98,7 +98,7 @@ test('mobile: a Files menu item for everyone opens a Files sheet with the same a
   assert.ok(mjs.includes("const agent = current || '';") && mjs.includes("if (agent !== filesState.agent) { filesState.agent = agent; filesState.path = ''; filesState.openRow = -1; }"), 'rooted on the open agent (current)');
   assert.ok(mjs.includes("if (!same && $('files-sheet')?.open) filesRefresh();"), 'opening another agent re-fetches the open sheet');
   assert.ok(mjs.includes("$('fs-title').textContent = `${root.label || 'Files'}${filesState.agent ? '' : ' (no chat open)'}`"), 'title is root.label, marked when no chat is open');
-  assert.match(mjs, /if \(!confirm\(q\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
+  assert.match(mjs, /if \(!await confirmCard\(q, 'fileDelete', 'no', \{[^}]*\}\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
   assert.ok(mjs.includes('`[file: ${absPath}]`'), 'Use in chat inserts [file: <absPath>]');
   assert.ok(mjs.includes("if (!hubMe || !hubMe.isAdmin) return null;") && mjs.includes("v === 'infra' ? 'mine' : v"), 'owner query rules');
   assert.ok(mjs.includes("if ($('files-sheet').open) openFilesSheet('');"), 'owner switcher change re-fetches');

@@ -279,7 +279,7 @@ function phoneWorld({ api, status, own = null, o = { turnId: 'T1', hub: true, pr
   const reply = (r) => (typeof r === 'function' ? r() : r);
   const ctx = vm.createContext({ current: 'forge', turnOrigins, openTurns, live: {}, stopFetched: {}, stopping: new Set(), streams, reattaches, AbortSignal, voiceStopPlayback() {},
     ownTurnFor: (a) => streams.has(a) || reattaches.has(a), isBusy: () => true, chatViewTaskTitle: () => 'Weekly plan', displayName: (n) => n,
-    currentTurnOrigin: (a) => turnOrigins[a] || null, confirm: () => true,
+    currentTurnOrigin: (a) => turnOrigins[a] || null, confirm: () => true, confirmCard: () => true,
     api: async (url, opts) => { if (url === '/api/agents/status') { sent.push(['GET', url]); return reply(status); } sent.push(['POST', url, JSON.parse(opts.body)]); return reply(api); },
     finishReattach: (r, text) => stopped.push(['reattach-finished', text]),
     toast: (t) => toasts.push(t), setLive: (a, patch) => lives.push([a, patch]), paintStatus: () => paints.push('s'), paintChatStatus: () => paints.push('c'),
@@ -350,9 +350,9 @@ test('phone: the question opened for the turn keeps its turn id over 24 h', asyn
   w.turnOrigins.forge = { turnId: 'T2', hub: true, origin: {} }; w.openTurns.forge = ['T2'];   // the next turn starts meanwhile
   w.answer(true); await p;
   assert.deepStrictEqual(w.sent, [['POST', '/api/chat/stop', { agent: 'forge', turnId: 'T1' }]]);
-  // the header's Stop (window.confirm) captures the turn as the question opens too
+  // the header's Stop (the in-page question, confirmCard) captures the turn as the question opens too
   const h = phoneWorld({ api: okBody({ ok: true, stopped: true, turnId: 'T1' }) });
-  h.ctx.confirm = () => { h.turnOrigins.forge = { turnId: 'T2', hub: true, origin: {} }; h.openTurns.forge = ['T2']; return true; };
+  h.ctx.confirmCard = () => { h.turnOrigins.forge = { turnId: 'T2', hub: true, origin: {} }; h.openTurns.forge = ['T2']; return true; };
   await vm.runInContext('stopRemoteTurn()', h.ctx);
   assert.deepStrictEqual(h.sent, [['POST', '/api/chat/stop', { agent: 'forge', turnId: 'T1' }]]);
 });

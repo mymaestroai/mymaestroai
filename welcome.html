@@ -7,6 +7,8 @@
 <title>Welcome — My Maestro AI</title>
 <script src="/ui-looks.js"></script>
 <script src="/ui-twofactor.js"></script>
+<script src="/ui-recommend.js"></script>
+<script src="/ui-confirm.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F; --bg-card: #14171F; --bg-input: #040507; --bg-soft: #1B1F29;
@@ -228,7 +230,6 @@
   <!-- Step 1b: two-factor -->
   <section id="s-totp">
     <h2>Protect it with two-factor</h2>
-    <span class="tf-badge" id="tf-recommended"></span>
     <p class="sub" id="tf-offer"></p>
     <p class="sub">Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or similar), add an account, and scan this code. From now on, signing in also needs the six-digit code the app shows.</p>
     <div class="qr"><div class="box" id="qr"></div><div style="flex:1;min-width:200px"><div class="hint">Can't scan? Type this key into the app instead:</div><div class="secret" id="secret"></div></div></div>
@@ -661,6 +662,21 @@
     source.onerror = () => { welcomeAwayCheck(); if (source.readyState === EventSource.CLOSED && ++hubUpdateTries < 10) setTimeout(hubUpdateListen, 30000); };   // refused (no sign-in yet): later again; an open stream reconnects by itself
   }
   hubUpdateListen();
+  // The recommendation line of a decision step (lib/ui-recommend.js; the words are hubRecommend.DEFAULTS[key], the same as on every page):
+  // the line goes just before `anchor`, the button whose text is `choice` (one of `buttons`) is marked. choice null: "No recommendation given".
+  // `label` (optional) is the longer words shown in the line when the button's own text is short.
+  function recLineBefore(anchor, key, choice, buttons, id, label) {
+    if (!anchor || !anchor.parentNode || typeof hubRecommend === 'undefined') return null;
+    const old = document.getElementById(id);
+    if (old) old.remove();
+    const w = hubRecommend.DEFAULTS[key];
+    const rec = choice ? { choice, label: label || choice, why: typeof w === 'string' ? w : (w && w.why) || '' } : null;
+    const line = hubRecommend.el(rec, document);
+    line.id = id;
+    anchor.parentNode.insertBefore(line, anchor);
+    hubRecommend.mark((buttons || []).filter(Boolean), rec);
+    return line;
+  }
   function show(id, step) {
     $('loading').hidden = true;
     document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === id));
@@ -945,8 +961,14 @@
   $('codes-ok').addEventListener('change', () => { $('codes-go').disabled = !$('codes-ok').checked; });
   // Skip for now: the one shared warning (every word from hubTwoFactor.TEXT), then the same next step as after the recovery codes.
   const TF = window.hubTwoFactor;
-  $('tf-recommended').textContent = TF.TEXT.recommended;
   $('tf-offer').textContent = TF.TEXT.offer;
+  // The recommendation (lib/ui-recommend.js) replaces the old "Recommended" badge: turn it on; the words are the same as everywhere.
+  recLineBefore($('f-totp'), 'welcomeTwoFactor', 'Turn on two-factor', [$('f-totp').querySelector('button[type=submit]')], 'rec-totp');
+  // The other steps with a fixed answer: restore or start fresh (Back), the starter team (create it), the setup interview (start it).
+  recLineBefore($('r-back').parentNode, 'welcomeRestore', 'Back', [$('r-back')], 'rec-restore');
+  recLineBefore($('rc-cancel').parentNode, 'welcomeRestore', 'Back', [$('rc-cancel')], 'rec-restore-confirm');
+  recLineBefore($('team-opt'), 'teamCard', 'Create this team when I start', [$('team-opt')], 'rec-team');
+  recLineBefore($('hello'), 'welcomeInterview', 'Start the setup interview', [$('hello')], 'rec-hello');
   $('totp-skip').textContent = TF.TEXT.skipForNow;
   function backToTotp() { show('s-totp', 1); }
   let skipBox = null;
@@ -975,11 +997,22 @@
   });
   // Step 2 is always shown on first run, so the owner chooses what Maestro thinks with and the choice is proven by a
   // real request. Claude Code already on this computer: its card opens with a note.
+  // The recommendation of the AI step follows what was found on this computer: a Claude Code that can sign in, else a ChatGPT client,
+  // else the Claude subscription (the fixed fallback). The line goes above the cards, the recommended card's head is marked.
+  function paintAiRec(p) {
+    const aiRec = p.claude ? ['welcomeAiFound', 'A Claude subscription'] : p.chatgpt ? ['welcomeAiFound', 'A ChatGPT subscription'] : ['welcomeAi', 'A Claude subscription'];
+    const aiHeads = Array.from(document.querySelectorAll('#s-ai .option > button.head'));
+    aiHeads.forEach(h => { const t = h.querySelector('.t'); if (t) h.setAttribute('data-label', t.textContent.trim()); });
+    recLineBefore(document.querySelector('#s-ai .options'), aiRec[0], aiRec[1], aiHeads, 'rec-ai');
+    const claudeTag = document.querySelector('#o-claude .head .tag');   // the old fixed "Recommended" tag only stays on the card the line recommends
+    if (claudeTag) claudeTag.style.display = aiRec[1] === 'A Claude subscription' ? '' : 'none';
+  }
   function startAi() {
     show('s-ai', 2);
     const p = (state && state.providers) || {};
     // The Claude subscription card comes first and is always the one open; the ChatGPT card stays closed.
     $('o-claude').classList.add('open');
+    paintAiRec(p);
     if (p.claude) {
       // Claude Code is on this computer: find out right away whether it is signed in (one tiny question) instead of
       // asking the owner to press Check. Signed out, the answer says what to do; coming back re-checks by itself.
@@ -1370,6 +1403,20 @@
       if (r.dataset.service !== 'perplexity') { const entry = r.querySelector('.sr-entry'); if (entry) entry.hidden = false; }
       if (ready.has(r.dataset.service)) searchMarkDone(r);
     });
+    searchRecPaint();
+  }
+  // The recommendation of the search step (lib/ui-recommend.js), from what the page shows now: a saved Perplexity key -> use it; a service set
+  // up -> Continue; otherwise the recommended service (Perplexity): Test and save.
+  function searchRecPaint() {
+    const row = document.querySelector('#s-search .srow[data-service="perplexity"]');
+    if (!row) return;
+    const reuseBtn = row.querySelector('.sr-reuse button'), saveBtn = row.querySelector('.sr-save');
+    const reuseOn = !row.querySelector('.sr-reuse').hidden;
+    const anyDone = Array.from(document.querySelectorAll('#s-search .sr-done')).some(d => !d.hidden);
+    const btns = [reuseBtn, saveBtn, $('search-go')];
+    if (reuseOn) recLineBefore($('search-inuse'), 'searchOffer', 'Use my Perplexity key for web search', btns, 'rec-search');
+    else if (anyDone) recLineBefore($('search-inuse'), 'welcomeSearchReady', 'Continue', btns, 'rec-search');
+    else recLineBefore($('search-inuse'), 'searchOffer', 'Test and save', [saveBtn], 'rec-search', 'Test and save with Perplexity');
   }
   // A service saved (or already set up): its row says "<Name> is set up." instead of the box and buttons; the foot line and
   // Skip for now go, Continue stays.
@@ -1380,6 +1427,7 @@
     $('search-go').hidden = false;
     $('search-until').hidden = true;
     $('search-skip-line').hidden = true;
+    searchRecPaint();
   }
   // Test and save is the bright button only while its box holds text.
   function searchReady(row) {

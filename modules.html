@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Maestro AI — Data connectors</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-recommend.js"></script>
+<script src="/ui-confirm.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F; --bg-card: #14171F; --bg-input: #040507; --border: #222632; --border-strong: #333846;
@@ -151,6 +153,8 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '
 const STATE_LABEL = { available: 'Not set up', setup: 'Setup in progress', ready: 'On', off: 'Off', attention: 'Needs attention', broken: 'Broken' };
 let current = null;      // module detail
 let selected = null;     // step id on screen
+// The in-page question with the recommendation (lib/ui-confirm.js; words = hubRecommend.DEFAULTS[key]): the drop-in for window.confirm.
+const confirmCard = (question, key, rec, opts) => hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: (hubRecommend.DEFAULTS[key] || {}).why }, opts || {}));
 
 // {{redirectUri}} in a step body: the address the service sends the browser back to, in a copyable box (escaped).
 function redirectUriBox() {
@@ -1075,7 +1079,7 @@ async function showAudit(btn) {
   });
 }
 async function removeModule(btn) {
-  if (!confirm(`Remove ${current.name}? Its key is deleted from your Maestro and no agent can use it. The activity log is kept.`)) return;
+  if (!await confirmCard(`Remove ${current.name}? Its key is deleted from your Maestro and no agent can use it. The activity log is kept.`, 'moduleRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return;
   await busy(btn, async () => { try { await api('DELETE', `/api/modules/${current.id}`); closePanel(); loadList(); } catch (e) { setMsg('err', e.message); } });
 }
 

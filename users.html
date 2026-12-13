@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Maestro AI — Users</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-recommend.js"></script>
+<script src="/ui-confirm.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F;
@@ -226,6 +228,16 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
+  // The in-page question with the recommendation (lib/ui-confirm.js; words = hubRecommend.DEFAULTS[key]): the drop-in for window.confirm.
+  const confirmCard = (question, key, rec, opts) => hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: (hubRecommend.DEFAULTS[key] || {}).why }, opts || {}));
+  // A confirm panel (a question with its own Cancel and confirm buttons): the recommendation line goes above the buttons, Cancel is marked.
+  function panelRec(panel, key) {
+    const cancel = panel.querySelector('#p-cancel'); const row = cancel && cancel.parentNode;
+    if (!row || !row.parentNode) return;
+    const rec = { choice: 'Cancel', label: 'Cancel', why: (hubRecommend.DEFAULTS[key] || {}).why };
+    row.parentNode.insertBefore(hubRecommend.el(rec, document), row);
+    hubRecommend.mark(Array.from(row.querySelectorAll('button')), rec);
+  }
   let users = [];        // from GET /api/users
   let me = null;         // signed-in admin (GET /api/auth/status)
   const usersById = () => Object.fromEntries(users.map(u => [u.id, u]));
@@ -383,6 +395,7 @@
         <div class="hint">Their authenticator and recovery codes stop working. They sign in with the password alone until they enrol again${u.role === 'admin' ? ' (admins are asked to enrol at their next sign-in)' : ''}.</div>
         <div class="row" style="margin-top:8px;"><button class="danger" id="p-confirm">Reset 2FA</button><button id="p-cancel">Cancel</button></div>`);
       p.querySelector('#p-cancel').onclick = closePanel;
+      panelRec(p, 'userTotpReset');
       p.querySelector('#p-confirm').onclick = async (ev) => {
         const out = await act(ev.target, 'users-msg', () => api(`/api/users/${encodeURIComponent(id)}/totp/reset`, { method: 'POST', body: {} }), `Two-factor reset for ${u.name}`);
         if (out) closePanel();
@@ -407,6 +420,7 @@
         <div class="hint">Their sessions end and the account is removed; past audit rows keep their user id. ${n ? `The ${n} agent${n === 1 ? '' : 's'} they own (${esc((u.agents || []).join(', '))}) become infrastructure agents: admin-only, nothing is deleted.` : 'They own no agents.'}</div>
         <div class="row" style="margin-top:8px;"><button class="danger" id="p-confirm">Delete user</button><button id="p-cancel">Cancel</button></div>`);
       p.querySelector('#p-cancel').onclick = closePanel;
+      panelRec(p, 'userDelete');
       p.querySelector('#p-confirm').onclick = async (ev) => {
         const out = await act(ev.target, 'users-msg', () => api(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Deleted ${u.name}`);
         if (out) closePanel();
@@ -630,7 +644,7 @@
     const btn = e.target.closest('button[data-act=revoke]'); if (!btn) return;
     const tr = btn.closest('tr'); const id = tr && tr.dataset.id; if (!id) return;
     const name = tr.querySelector('b') ? tr.querySelector('b').textContent : id;
-    if (!confirm(`Revoke the token "${name}"? Programs using it stop working at once.`)) return;
+    if (!await confirmCard(`Revoke the token "${name}"? Programs using it stop working at once.`, 'tokenRevoke', 'no', { yes: 'Revoke it', no: 'Keep it', danger: true })) return;
     btn.disabled = true;
     try { await api(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }); setMsg('token-msg', `Revoked ${name}.`, 'ok'); }
     catch (err) { setMsg('token-msg', err.message, 'error'); btn.disabled = false; }

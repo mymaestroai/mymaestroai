@@ -400,7 +400,7 @@ function approveRig(o = {}) {
     release(); await pending;
     return cl.responses[n].result;
   }
-  return { cx, ask, done: () => { cx.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { cx, ask, specs: () => open.map(o => o.spec), done: () => { cx.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 const nyMidnight = (y, mo, d) => {   // the instant of 00:00 on y-mo-d in America/New_York, worked out independently of lib/timezone
   for (const h of [4, 5]) { const ms = Date.UTC(y, mo - 1, d, h); const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', day: '2-digit' }).formatToParts(ms); const g = (t) => p.find(x => x.type === t).value; if (g('hour') === '00' && g('minute') === '00' && Number(g('day')) === d) return ms; }
@@ -419,6 +419,19 @@ test('hub/approve: an allow carries dayEnds = the next midnight in the owner zon
     assert.deepStrictEqual(await r.ask({ decision: 'deny', by: 'owner' }), { decision: 'deny' });
     clock.t += 16000;
     assert.deepStrictEqual(await r.ask({ decision: 'deny', by: 'timeout' }), { decision: 'timeout' });
+  } finally { r.done(); }
+});
+
+test('hub/approve: the approval request carries the generic recommendation (Approve, plain words, no tool names)', async () => {
+  const r = approveRig({ now: () => Date.UTC(2026, 0, 15, 15, 0), zone: () => 'America/New_York' });
+  try {
+    await r.ask({ decision: 'allow', by: 'owner' });
+    const spec = r.specs()[0];
+    assert.strictEqual(spec.cls, 'module');
+    assert.strictEqual(spec.recommend.choice, 'allow');
+    assert.strictEqual(spec.recommend.label, 'Approve');
+    assert.ok(spec.recommend.why.startsWith('Approve only if you asked for this.'), spec.recommend.why);
+    assert.ok(!/\brc\b|mcp__/.test(spec.recommend.why), 'no tool names');
   } finally { r.done(); }
 });
 

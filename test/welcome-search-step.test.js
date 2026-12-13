@@ -131,7 +131,7 @@ function load({ setup = null, status = 200, post = { ok: true, count: 5 }, sourc
   const rows = { perplexity: fakeRow('perplexity', 'Perplexity', true), brave: fakeRow('brave', 'Brave Search'), serper: fakeRow('serper', 'Serper'), tavily: fakeRow('tavily', 'Tavily') };
   const steps = Object.keys(rows).map(() => fakeEl({ textContent: 'Come back to this page and press Paste.' }));
   const els = { 'ai-go': fakeEl(), 'search-inuse': fakeEl(), 'search-go': fakeEl({ hidden: true }), 'search-skip': fakeEl(), 's-search': fakeEl(), 'search-until': fakeEl(), 'search-skip-line': fakeEl() };
-  const calls = { meet: 0, show: [], api: [] };
+  const calls = { meet: 0, show: [], api: [], rec: [] };
   const offered = new Map([[source, { models: ['m/one'] }]]);
   const all = (part) => Object.values(rows).map(r => r.parts[part]);
   const ctx = {
@@ -139,9 +139,10 @@ function load({ setup = null, status = 200, post = { ok: true, count: 5 }, sourc
     offered, chosenModel: 'm/one',
     document: {
       querySelector: (s) => s.includes('perplexity') ? rows.perplexity : null,
-      querySelectorAll: (s) => ({ '#s-search .sr-key': all('.sr-key'), '#s-search .sr-msg': all('.sr-msg'), '#s-search .sr-save': all('.sr-save'), '#s-search .srow': Object.values(rows), '#s-search .sr-step-paste': steps }[s] || []),
+      querySelectorAll: (s) => ({ '#s-search .sr-key': all('.sr-key'), '#s-search .sr-msg': all('.sr-msg'), '#s-search .sr-save': all('.sr-save'), '#s-search .sr-done': all('.sr-done'), '#s-search .srow': Object.values(rows), '#s-search .sr-step-paste': steps }[s] || []),
     },
     navigator: { clipboard: clip },
+    recLineBefore: (...a) => { calls.rec.push(a.slice(1, 3)); return null; },   // [key, choice]   // the step's recommendation line (test/recommend-confirms-phone.test.js checks its words)
     startMeet: () => { calls.meet++; },
     show: (id, step) => calls.show.push([id, step]),
     api: async (method, url, body) => {
@@ -200,6 +201,17 @@ test('reuse button only when a Perplexity key is saved', async () => {
   assert.deepStrictEqual(t.calls.api.at(-1), { method: 'POST', url: '/api/search-setup/test-save', body: { service: 'perplexity', useProviderKey: true } });
   assert.strictEqual(t.rows.perplexity.parts['.sr-done'].textContent, 'Perplexity is set up.');
   assert.strictEqual(t.rows.perplexity.parts['.sr-reuse'].hidden, true);
+});
+
+test('the step recommends from what the page shows: a saved key -> use it; none -> Test and save; a service set up -> Continue', async () => {
+  let t = load({ source: 'local', setup: { needed: true, perplexityKeySaved: true } });
+  await t.f.startSearch();
+  assert.deepStrictEqual(t.calls.rec.at(-1), ['searchOffer', 'Use my Perplexity key for web search']);
+  t = load({ source: 'local', setup: { needed: true, perplexityKeySaved: false } });
+  await t.f.startSearch();
+  assert.deepStrictEqual(t.calls.rec.at(-1), ['searchOffer', 'Test and save']);
+  t.f.searchMarkDone(t.rows.perplexity);
+  assert.deepStrictEqual(t.calls.rec.at(-1), ['welcomeSearchReady', 'Continue']);
 });
 
 test('Test and save: the key box is cleared after success and after failure; the right words show', async () => {

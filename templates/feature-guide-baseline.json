@@ -1011,6 +1011,7 @@
   ],
   "tools": [
     "append_memory",
+    "approval_advice",
     "ask_back",
     "ask_linked_agent",
     "ask_user",

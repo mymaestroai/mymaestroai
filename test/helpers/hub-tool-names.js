@@ -19,7 +19,7 @@ function hubToolNames(libDir) {
   add(specs(mod('agent-mail/tools').toolSpecs()));   // mail_search, mail_read, mail_draft (only for an agent with a mailbox)
   add([mod('team-plan').PLAN_TOOL.name, mod('team-plan').SET_TOOL.name]);
   for (const [f, k] of [['model-offer-switch', 'TOOL'], ['behaviour-switch', 'TOOL'], ['connector-access', 'TOOL'], ['research', 'TOOL'], ['settings-tool', 'TOOL'],
-    ['local-model-tool', 'TOOL'], ['net/share-tool', 'TOOL'], ['feature-guide-tool', 'TOOL'], ['project-tool', 'SPEC'], ['disk-space-tool', 'TOOL']]) add(mod(f)[k].name);
+    ['local-model-tool', 'TOOL'], ['net/share-tool', 'TOOL'], ['feature-guide-tool', 'TOOL'], ['project-tool', 'SPEC'], ['disk-space-tool', 'TOOL'], ['approval-advice', 'TOOL']]) add(mod(f)[k].name);
   add(specs(mod('browser-tools').TOOLS));   // the sealed web browser's seven tools (only for an agent with the browser grant)
   add(specs(mod('hand-off-tools').TOOL_SPECS));
   add(specs(mod('jobs').TOOL_SPECS));

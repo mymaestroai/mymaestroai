@@ -159,7 +159,7 @@ test('Settings Stop confirm names the jobs marked Keep running; the panel lists 
   const app = real('app.js');
   assert.match(app, /j\.status === 'running' && j\.keep === true/);
   assert.match(app, /Jobs marked Keep running' \+ \(keptJobs\.length \? ` \(\$\{keptJobs\.length\}: \$\{keptJobs\.map\(\(j\) => j\.name \|\| j\.id\)\.join\(', '\)\}\)` : ''\) \+ ' stay running; everything else stops\.'/);
-  assert.match(app, /if \(!confirm\('Stop ALL agents\?[^\n]*' \+ keptLine\)\) return;/);
+  assert.match(app, /if \(!await confirmCard\('Stop ALL agents\?[^\n]*' \+ keptLine, 'stopAll', 'no', /);
   assert.match(app, /Still finishing: jobs [^\n]*research reports being delivered \$\{esc\(names\(fin\.research/);
 });
 
@@ -206,9 +206,9 @@ test('haltHub shows the confirmation at once: nothing awaited before it, the kee
   const app = real('app.js');
   const i = app.indexOf('async function haltHub()');
   const body = app.slice(i, app.indexOf('async function resumeHub()'));
-  const beforeConfirm = body.slice(0, body.indexOf('confirm('));
+  const beforeConfirm = body.slice(0, body.indexOf('!await confirmCard('));
   assert.ok(!/\bawait\b/.test(beforeConfirm) && !/fetch\(/.test(beforeConfirm), 'no await or fetch before the confirm');
-  assert.ok(body.indexOf('confirm(') < body.indexOf("fetch('/api/hub/halt'"));
+  assert.ok(body.indexOf('confirmCard(') < body.indexOf("fetch('/api/hub/halt'"));
   assert.match(beforeConfirm, /stay running; everything else stops\./);
 });
 

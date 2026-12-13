@@ -49,6 +49,31 @@ let collapsed = loadJson('hub-mobile-collapsed', { experimental: true });
 
 const $ = (id) => document.getElementById(id);
 
+// The in-page question with the recommendation (lib/ui-confirm.js; the words are hubRecommend.DEFAULTS[key], the same as the computer's):
+// the drop-in for window.confirm. rec = 'yes' | 'no' names the recommended button; opts = { yes, no, danger, title, details }.
+function confirmCard(question, key, rec, opts) {
+  return hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: recWords(key) }, opts || {}));
+}
+// The words of one DEFAULTS entry: a plain string, or { choice, why } (the choice at the call site wins).
+function recWords(key) {
+  const w = typeof hubRecommend !== 'undefined' ? hubRecommend.DEFAULTS[key] : '';
+  return typeof w === 'string' ? w : (w && w.why) || '';
+}
+// A question already drawn as a <dialog> or box: the recommendation line goes just above its buttons row (.btns, else the box's end) and
+// the recommended button is marked. recBtn = the button to recommend (null: the line says no recommendation); why = DEFAULTS key or the words.
+function recLine(box, why, recBtn, buttons) {
+  if (!box || typeof hubRecommend === 'undefined') return null;
+  for (const old of box.querySelectorAll('.mm-rec')) old.remove();
+  const words = Object.prototype.hasOwnProperty.call(hubRecommend.DEFAULTS, why) ? recWords(why) : String(why || '');
+  const label = recBtn ? String(recBtn.textContent || '').trim() : '';
+  const rec = recBtn && label ? { choice: label, label, why: words } : null;
+  const line = hubRecommend.el(rec, document);
+  const row = box.querySelector('.btns') || (buttons && buttons[0] ? buttons[0].parentNode : null);
+  if (row && row.parentNode === box) box.insertBefore(line, row); else box.appendChild(line);
+  hubRecommend.mark(Array.from(buttons || (row ? row.querySelectorAll('button') : [])), rec);
+  return line;
+}
+
 function loadJson(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; }
 }
@@ -1235,12 +1260,12 @@ async function testBeforeSwitch(model) {
     // A request the browser cut off (a TypeError: "NetworkError…", "Failed to fetch") is asked once more: the hub
     // joins the test still running or answers the one it just finished. An abort the page made itself is not.
     try { r = await readTest(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; r = await readTest(); }
-  } catch (e) { $('toast').classList.remove('on'); return confirm(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`); }
+  } catch (e) { $('toast').classList.remove('on'); return confirmCard(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`, 'modelSwitchError', 'no', { yes: 'Switch anyway', no: 'Keep the current model' }); }
   _modelListCache = null;   // the picker picks up the new mark (or its absence) when it refills
   const passed = r.ok !== undefined ? r.ok : r.success;   // r.success: the answer of a hub not yet restarted
   if (passed && r.toolCall !== false) { toast(`✓ ${name} works here${r.ms != null ? ` (${(r.ms / 1000).toFixed(1)} s)` : ''}`); return true; }
   $('toast').classList.remove('on');
-  return confirm(`${r.title || `${name} may not work here.`} ${r.what || r.error || ''}\n\nWhat to do: ${r.fix || 'pick another model.'}\n\nSwitch anyway?`);
+  return confirmCard(`${r.title || `${name} may not work here.`} ${r.what || r.error || ''}\n\nWhat to do: ${r.fix || 'pick another model.'}\n\nSwitch anyway?`, 'modelSwitchFailed', 'no', { yes: 'Switch anyway', no: 'Keep the current model' });
 }
 // An agent on Auto (the hub picks the model and effort for each turn) reads "Auto", not the model it happens to be set to.
 const AUTO_PICK = '__auto__';
@@ -2805,7 +2830,7 @@ async function stopRemoteTurn() {
   if (ownTurnFor(current)) return stopOwnTurn(current);
   const agent = current;
   const target = stopTargetFor(agent);   // the turn this question is about, captured as it opens
-  if (!confirm(`Stop ${displayName(agent)}'s current turn?`)) return;
+  if (!await confirmCard(`Stop ${displayName(agent)}'s current turn?`, 'stopTurn', 'no', { yes: 'Stop it', no: 'Keep working' })) return;
   return stopRemoteRun(agent, target);
 }
 // The stop itself (POST /api/chat/stop { agent, turnId } through stopTurn), after any question was answered. agent and target are
@@ -2862,6 +2887,7 @@ function stopTaskAsk(title, back) {
   stopTaskAskOpen = true;
   const text = d.querySelector('#stop-task-ask-text');
   if (text) text.textContent = stopTaskWords(title);
+  recLine(d, 'taskStop', d.querySelector('#stop-task-ask-keep'));   // Recommended: Keep working
   return new Promise((resolve) => {
     d._stAnswer = (yes) => {
       d._stAnswer = null; stopTaskAskOpen = false;
@@ -2964,6 +2990,7 @@ function confirmPacingReset() {
   const why = slowed.length ? ` Your Maestro slowed ${all ? 'them' : 'it'} down after ${slowed.length === 1 ? `a ${pacingReason(slowed[0].reason)}` : 'failures'}; going early may hit it again.` : '';
   $('pacing-text').textContent = `${detail}\n\nResume full parallel for ${all ? 'all of them' : pacingName(pacingTarget)} now?${why}`;
   $('pacing-yes').textContent = all ? 'Resume all' : 'Resume';
+  recLine($('pacing-confirm'), 'pacingResume', slowed.length ? $('pacing-no') : null);   // Recommended: Cancel while a slowdown after failures is on; else no recommendation
   $('pacing-confirm').showModal();
 }
 async function resetPacing() {
@@ -3328,6 +3355,7 @@ function buildTeamAsk(name, back) {
   try { lead = typeof teamSetupLeadDisplay === 'function' ? String(teamSetupLeadDisplay() || '') : ''; } catch { lead = ''; }
   if (lead === 'Your lead') lead = '';   // the helper's no-name fallback: the sentence uses its own words instead
   if (text) text.textContent = `Build a team for ${displayName(name)}? ${lead || 'Your lead agent'} will propose one for you to approve. It counts as one message to ${lead || 'your lead agent'}.`;
+  recLine(d, 'teamOffer', d.querySelector('#build-team-ask-yes'));   // Recommended: Build team (it only shows a plan; nothing changes until approved)
   return new Promise((resolve) => {
     d._btAnswer = (yes) => {
       d._btAnswer = null; buildTeamAskOpen = false;
@@ -3796,7 +3824,7 @@ async function teamSetupUndo(which) {
   const picked = ids ? teamSetup.setups.filter((s) => ids.includes(String(s.id))) : null;
   const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter((s) => s.id === (which && which.id)));
   if (picked && !picked.length) return;
-  if (!confirm(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`)) return;
+  if (!await confirmCard(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`, 'teamLinesRemove', 'no', { yes: 'Remove them', no: 'Keep them' })) return;
   try {
     let kept = 0, problem = '';
     // "Undo all" in the chat's list is ONE request { ids } (the server undoes them newest first, so a failure protects the older lines); a server that answers 400 (does not know ids) gets the one-by-one loop
@@ -17387,6 +17415,19 @@ function paintApprovals() {
   if (!sheet.open) sheet.show();
   if (!approvalsTimer) approvalsTimer = setInterval(paintApprovals, 1000);   // the countdown ticks
 }
+// The card's recommendation (the hub's ev.recommend, lib/approval-advice): "Recommended by <name>: Approve|Deny" + why when the agent advised,
+// else "Recommended: Approve only if you asked for this." + "It ...". The matching button (Approve or Deny, never the 1-hour one) is marked.
+function approvalRecommendDraw(sheet, ev) {
+  try {
+    const H = window.hubRecommend; const CH = window.hubCardHeader;
+    const v = H && CH && typeof CH.approvalRecommend === 'function' ? CH.approvalRecommend(ev && ev.recommend) : null;
+    if (!v) return;
+    const summary = sheet.querySelector('.as');
+    const line = H.el(v.line, document);
+    if (line) { if (summary) summary.after(line); else sheet.appendChild(line); }
+    H.mark(sheet.querySelectorAll('button.deny, button.ok'), v.mark);
+  } catch { /* the card works without the line */ }
+}
 function renderApprovalSheet(sheet, ev, more) {
   sheet.dataset.id = ev.id;
   const rows = approvalDetailRows(ev);
@@ -17403,6 +17444,7 @@ function renderApprovalSheet(sheet, ev, more) {
     '<button class="later" type="button">Decide later</button>' +
     '</div>';
   if (typeof approvalHeaderMount === 'function') approvalHeaderMount(sheet, ev);   // who is asking and why (lib/ui-card-header.js)
+  approvalRecommendDraw(sheet, ev);   // the recommendation under the description; Approve or Deny marked (nothing pre-selected)
   for (const b of sheet.querySelectorAll('button[data-decision]')) b.addEventListener('click', () => answerApproval(ev.id, b.dataset.decision, b.dataset.remember || null));
   sheet.querySelector('.later').addEventListener('click', () => { approvalsHidden = true; paintApprovals(); });
 }
@@ -17435,6 +17477,7 @@ function confirmClear() {
   if (!current) return;
   $('menu').classList.remove('open');
   $('confirm-text').textContent = `Clear the chat with ${displayName(current)} and start a new session? This deletes the saved history.`;
+  recLine($('confirm'), 'newSession', $('confirm-no'));   // Recommended: Cancel
   $('confirm').showModal();
 }
 
@@ -17470,7 +17513,7 @@ async function openUpdateSheet() {
   const asideLabel = asideOnly ? 'Put my changes aside' : 'Put my changes aside and update';
   d.innerHTML = `<h3>Update your Maestro</h3><p>Branch <b>${esc(s.branch)}</b>${s.upToDate ? ' — up to date on this channel' : ''}</p>${ownNote}<div>${radios}</div>${blockers}${force}${incoming}<div class="btns"><button id="upd-close">Cancel</button>${canAside ? `<button id="upd-force">${asideLabel}</button>` : ''}<button id="upd-go" class="go accent" ${s.canUpdate ? '' : 'disabled'}${lc.length ? ' hidden' : ''}>${stayLabel}</button></div>`;
   // Putting the changes aside, then updating (the chosen channel, or only putting aside when already up to date).
-  if (canAside) $('upd-force').addEventListener('click', () => { if (confirm(`Put these ${lc.length} change${lc.length === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`)) runUpdateFromPhone(asideOnly ? null : chosen(), true, asideOnly); });
+  if (canAside) $('upd-force').addEventListener('click', async () => { if (await confirmCard(`Put these ${lc.length} change${lc.length === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`, 'gitAside', 'yes', { yes: 'Put them aside', no: 'Cancel' })) runUpdateFromPhone(asideOnly ? null : chosen(), true, asideOnly); });
   const go = $('upd-go');
   const chosen = () => { const sel = d.querySelector('input[name="upd-channel"]:checked'); return sel && sel.value !== ch.current ? sel.value : null; };
   const refresh = () => {
@@ -17545,7 +17588,16 @@ function paintUpdateCard() {
   card.innerHTML = `${ucBody(s)}<div class="uc-actions">${s.blocked
     ? '<button class="uc-btn" data-uc="later">Later</button><button class="uc-btn uc-primary" data-uc="details">Details</button>'
     : '<button class="uc-btn" data-uc="details">Details</button><button class="uc-btn" data-uc="later">Later</button><button class="uc-btn uc-primary" data-uc="now">Update now</button>'}</div>`;
+  updateRecLine(card, s);
   card.hidden = false;
+}
+// The update question's recommendation, from the data the card already has (same words as the computer's card): your own changes in the
+// way -> Details; a security fix -> Update now; agents working -> Later; nobody working -> Update now.
+function updateRecLine(box, s) {
+  const busy = agents.some(a => isBusy(a.name));
+  const [key, which] = s.blocked ? ['updateCardBlocked', 'details'] : s.security ? ['updateCardSecurity', 'now'] : busy ? ['updateCardBusy', 'later'] : ['updateCardQuiet', 'now'];
+  const btns = Array.from(box.querySelectorAll('[data-uc]'));
+  recLine(box, key, btns.find(b => b.dataset.uc === which) || null, btns);
 }
 // The notification's tap lands here (/mobile?update=1): the card's choice, as a sheet.
 async function openUpdatePrompt() {
@@ -17557,6 +17609,7 @@ async function openUpdatePrompt() {
   d.innerHTML = `${ucBody(s)}<div class="btns">${s.blocked
     ? '<button data-uc="later">Later</button><button class="go accent" data-uc="details">Details</button>'
     : '<button data-uc="later">Later</button><button class="go accent" id="upd-go" data-uc="now">Update now</button>'}</div>`;
+  updateRecLine(d, s);
   if (!d.open) d.showModal();
 }
 async function updateLater(shown) {
@@ -17567,10 +17620,10 @@ async function updateLater(shown) {
   try { const r = await api('/api/update-check/later', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remote: shown || (ucState && ucState.remote) || null }) }); if (r.ok) ucState = await r.json(); } catch { /* back on the next look */ }
   paintUpdateCard();
 }
-function updateNowFromPhone() {
+async function updateNowFromPhone() {
   // Who is working now, not when the card was drawn: the restart cuts their replies short.
   const busy = agents.map(a => a.name).filter(n => isBusy(n));
-  if (busy.length && !confirm(`${busy.map(displayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`)) return;
+  if (busy.length && !await confirmCard(`${busy.map(displayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`, 'updateBusy', 'no', { yes: 'Update now anyway', no: 'Wait' })) return;
   const d = $('update-sheet');
   d.dataset.uc = '';
   d.innerHTML = '<h3>Updating…</h3><p>Getting the new version ready. Your Maestro restarts when it is done.</p><div class="btns"><button id="upd-go" class="go accent" disabled>Updating…</button></div>';
@@ -17794,7 +17847,7 @@ async function walletAct(action, id) {
   if (action === 'pkremove') {
     const known = ((walletStatus && walletStatus.keystore && walletStatus.keystore.passkeys) || []).find(p => p.id === id);
     const label = known ? known.label : 'this passkey';
-    if (!confirm(`Remove "${label}"? It will stop unlocking this wallet. Copies of the wallet file made before now still accept it, protected by that passkey's own Face ID, fingerprint or screen lock.`)) return;
+    if (!await confirmCard(`Remove "${label}"? It will stop unlocking this wallet. Copies of the wallet file made before now still accept it, protected by that passkey's own Face ID, fingerprint or screen lock.`, 'passkeyRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return;
   }
   const passEl = sh && (action === 'unlock' ? sh.querySelector('#wl-pass') : action === 'pkadd' ? sh.querySelector('#wl-pk-pass') : null);
   const run = pkRunStart(sh && sh.querySelector('#wl-confirm-row'), passEl ? [passEl] : []);
@@ -17881,6 +17934,7 @@ function confirmRestart() {
   let text = 'Restart My Maestro AI? Saved chats, memory and notes are kept. Your Maestro is unavailable for about 15 seconds. Work your agents are doing right now is interrupted.';
   if (busy.length) text = `${busy.length} agent${busy.length > 1 ? 's are' : ' is'} still working (${busy.map(displayName).join(', ')}). Restarting now cuts ${busy.length > 1 ? 'those turns' : 'that turn'} short. ` + text;
   $('restart-text').textContent = text;
+  recLine($('restart-confirm'), 'restartNow', $('restart-no'));   // Recommended: Cancel (the same words as the computer's)
   $('restart-confirm').showModal();
   restartWalletLine();   // a wallet set up: the question says the restart locks it
 }
@@ -17894,7 +17948,7 @@ async function restartHub() {
     for (let round = 0; round < 3 && r.status === 409; round++) {
       const d = await r.json().catch(() => null);
       if (!(d && d.needsConfirm)) break;
-      if (!confirm(d.message)) return;
+      if (!await confirmCard(d.message, 'restartBusyJobs', 'no', { yes: 'Restart anyway', no: 'Cancel' })) return;
       r = await api('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: (d.jobs || []).map((j) => j.id) }) });
     }
     if (!r.ok) { toast(`Restart refused: HTTP ${r.status}`); return; }
@@ -18668,7 +18722,7 @@ async function compressNow() {
     : mode === 'dry'
       ? `${displayName(agent)} writes its notes; the session goes on unchanged (notes only).`
       : `Memory tidying is off for ${displayName(agent)}: this writes the notes only, and the session goes on unchanged.`;
-  if (!confirm(`Tidy memory now?\n\n${what}\n\nThis takes a turn of the agent (it can run for minutes).`)) return;
+  if (!await confirmCard(`Tidy memory now?\n\n${what}\n\nThis takes a turn of the agent (it can run for minutes).`, 'agentTidyMemory', 'yes', { yes: 'Tidy now', no: 'Not now' })) return;
   let r, d = {};
   try { r = await api(`/api/agents/${encodeURIComponent(agent)}/compaction/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
   catch (e) { toast(`Could not start: ${e.message}`); return; }
@@ -19774,6 +19828,12 @@ function csConfirm(items, totalBytes) {
     d.setAttribute('class', 'cs-confirm');
     d.style.cssText = 'max-width:640px;width:92vw;margin:auto;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:16px';
     d.innerHTML = csConfirmHtml(items, totalBytes);
+    const csNo = typeof hubRecommend !== 'undefined' && d.querySelector ? d.querySelector('[data-cs-no]') : null;   // the recommendation (lib/ui-recommend.js): Cancel, the list goes for good
+    if (csNo && csNo.parentNode && csNo.parentNode.parentNode) {
+      const rec = { choice: 'Cancel', label: 'Cancel', why: (hubRecommend.DEFAULTS.clearSpace || {}).why };
+      csNo.parentNode.parentNode.insertBefore(hubRecommend.el(rec, document), csNo.parentNode);
+      hubRecommend.mark(Array.from(csNo.parentNode.querySelectorAll('button')), rec);
+    }
     let done = false;
     const end = (yes) => { if (done) return; done = true; try { d.close(); } catch { /* closed */ } d.remove(); resolve(yes); };
     d.addEventListener('click', (e) => {
@@ -20846,7 +20906,7 @@ async function uploadFileForChat(file) {
     let out;
     try { out = await uploadFileToHub(file, '', false, agent); }
     catch (e) {
-      if (e.status !== 409 || !confirm(`"${file.name}" is already in your files. Replace it?`)) throw e;
+      if (e.status !== 409 || !await confirmCard(`"${file.name}" is already in your files. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) throw e;
       out = await uploadFileToHub(file, '', true, agent);
     }
     insertFileTag(out.absPath || filesAbs(out.path || file.name), false);
@@ -21233,8 +21293,16 @@ function shareLinksListHtml(links, admin) {
       <button type="button" class="sec-btn" data-sl-revoke data-id="${escapeHtml(l.id)}">Revoke</button></div>`;
   }).join('');
 }
-// First press arms the button for 3 s ("Revoke?"); a second press inside that time calls revoke(id).
+// With the in-page question (hubConfirm) the press asks "Revoke this link?" and calls revoke(id) on Yes; without it, the first press
+// arms the button for 3 s ("Revoke?") and a second press inside that time calls revoke(id).
 function shareRevokeClick(btn, revoke) {
+  if (typeof hubConfirm !== 'undefined') {
+    const w = (typeof hubRecommend !== 'undefined' && hubRecommend.DEFAULTS && hubRecommend.DEFAULTS.shareLinkRevoke) || {};
+    return (async () => {
+      if (!await hubConfirm.yesNo('Revoke this link?', { yes: 'Revoke', no: 'Keep it', danger: true, recommend: 'no', why: w.why || '' })) return;
+      btn.disabled = true; return revoke(btn.dataset.id);
+    })();
+  }
   if (btn.dataset.armed === '1') { clearTimeout(btn._slTimer); btn.dataset.armed = ''; btn.disabled = true; return revoke(btn.dataset.id); }
   btn.dataset.armed = '1'; btn.textContent = 'Revoke?';
   btn._slTimer = setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Revoke'; }, 3000);
@@ -21560,7 +21628,7 @@ async function onFilesListClick(e) {
   }
   if (act === 'delete') {
     const q = entry.type === 'dir' ? `Delete the folder "${entry.name}" and everything inside it? This cannot be undone.` : `Delete "${entry.name}"? This cannot be undone.`;
-    if (!confirm(q)) return;
+    if (!await confirmCard(q, 'fileDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
     try { await filesApi(filesUrl('', { path: rel }), { method: 'DELETE' }); filesMsg(`Deleted "${entry.name}"`, 'ok'); await filesRefresh(); }
     catch (err) { filesMsg(err.message, 'err'); }
   }
@@ -21582,12 +21650,12 @@ async function filesUpload(fileList) {
     const file = files[k];
     if (filesState.maxUploadBytes && file.size > filesState.maxUploadBytes) { failed.push(`${file.name}: too large (limit ${humanSize(filesState.maxUploadBytes)})`); continue; }
     let overwrite = false;
-    if (existing.has(file.name)) { if (!confirm(`"${file.name}" already exists here. Replace it?`)) continue; overwrite = true; }
+    if (existing.has(file.name)) { if (!await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) continue; overwrite = true; }
     filesMsg(`Uploading ${file.name} (${k + 1} of ${files.length})…`);
     try {
       try { await uploadFileToHub(file, filesState.path, overwrite); }
       catch (e) {
-        if (e.status !== 409 || overwrite || !confirm(`"${file.name}" already exists here. Replace it?`)) throw e;
+        if (e.status !== 409 || overwrite || !await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) throw e;
         await uploadFileToHub(file, filesState.path, true);
       }
       done++;

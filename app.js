@@ -1388,8 +1388,15 @@
         el.textContent = n === null ? 'Signed in on this browser.' : `${n} active session${n === 1 ? '' : 's'}.`;
       } catch (e) { el.textContent = ''; }
     }
+    // The in-page question with the recommendation (lib/ui-confirm.js; the words are hubRecommend.DEFAULTS[key] = { choice, why }):
+    // the drop-in for window.confirm. rec = 'yes' | 'no' names the recommended button (the table's choice, checked by the tests);
+    // opts = { yes, no, danger, title, details }. Resolves true for yes.
+    function confirmCard(question, key, rec, opts) {
+      const w = (hubRecommend.DEFAULTS && hubRecommend.DEFAULTS[key]) || {};
+      return hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: w.why || '' }, opts || {}));
+    }
     async function signOutEverywhere() {
-      if (!confirm('Sign out on every device, including this browser?')) return;
+      if (!await confirmCard('Sign out on every device, including this browser?', 'signOutAll', 'no', { yes: 'Sign out everywhere', no: 'Stay signed in' })) return;
       try { voiceDraftForgetAll(); } catch { /* blocked storage */ }   // kept spoken words leave with the person
       try { await authPost('/api/auth/sessions/revoke'); } catch (e) { /* session may already be gone */ }
       location.href = '/login';
@@ -1597,7 +1604,7 @@
     }
     async function bkFinishRotation(secrets, body, go, msg) {
       const action = (body.querySelector('input[name="bk-rot-act"]:checked') || {}).value || 'reencrypt';
-      if (action === 'delete' && !confirm('Delete every backup that uses the old key, on this computer and in your backup folders?')) return;
+      if (action === 'delete' && !await confirmCard('Delete every backup that uses the old key, on this computer and in your backup folders?', 'backupDeleteOld', 'no', { yes: 'Delete them', no: 'Keep them', danger: true })) return;
       go.disabled = true; msg.textContent = action === 'delete' ? 'Deleting…' : 'Re-encrypting… each new copy is checked before the old file goes.';
       try {
         const a = secrets.auth || {};
@@ -1674,7 +1681,7 @@
         clearInterval(poll);
         if (r.waiting) {
           btn.disabled = false;
-          if (confirm(`Agents are working right now: ${r.working.join(', ')}.\n\nA backup made now may catch their files halfway (the backup names them). Back up anyway?`)) return backUpNow(btn, true);
+          if (await confirmCard(`Agents are working right now: ${r.working.join(', ')}.\n\nA backup made now may catch their files halfway (the backup names them). Back up anyway?`, 'backupBusy', 'no', { yes: 'Back up anyway', no: 'Wait' })) return backUpNow(btn, true);
           return;
         }
       } catch (e) { clearInterval(poll); alert('The backup did not finish: ' + e.message); }
@@ -1704,7 +1711,7 @@
     }
     async function bkDecide(i, action, btn) {
       const h = bkState.recovery.held[i];
-      if (action === 'run' && !confirm(`Run this now?\n\n${h.agent ? h.agent + ': ' : ''}${h.label || BK_KINDS[h.kind] || h.kind}\n\nIt may already have happened before the backup was restored.`)) return;
+      if (action === 'run' && !await confirmCard(`Run this now?\n\n${h.agent ? h.agent + ': ' : ''}${h.label || BK_KINDS[h.kind] || h.kind}\n\nIt may already have happened before the backup was restored.`, 'backupRunHistory', 'no', { yes: 'Run it now', no: 'Cancel' })) return;
       btn.disabled = true;
       try { await bkApi('/api/backups/recovery/decide', { id: h.id, action }); } catch (e) { alert(e.message); }
       loadBackups();
@@ -1881,7 +1888,7 @@
       let d = await r.json().catch(() => null);
       // The confirmation names the jobs this question showed: a job that started since gets a fresh question (a few rounds at most).
       for (let round = 0; round < 3 && r.status === 409 && d && d.needsConfirm; round++) {
-        if (!confirm(d.message)) return { r, d, cancelled: true };
+        if (!await confirmCard(d.message, 'restartBusyJobs', 'no', { yes: 'Restart anyway', no: 'Cancel' })) return { r, d, cancelled: true };
         r = await fetch('/api/restart', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: (d.jobs || []).map((j) => j.id) }) });
         d = await r.json().catch(() => null);
       }
@@ -1901,8 +1908,8 @@
     }
     async function restartHub(btnArg) {
       const walletNote = (await walletIsSetUp()) ? '\n• ' + WALLET_RESTART_LINE : '';
-      const confirm = (m) => globalThis.confirm(m + walletNote);   // the one question below, with the wallet line when a wallet is set up
-      if (!confirm('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output\n• Work your agents are doing right now is interrupted')) return;
+      const askRestart = (m) => confirmCard(m + walletNote, 'restartNow', 'no', { yes: 'Restart', no: 'Cancel' });   // the one question below, with the wallet line when a wallet is set up
+      if (!await askRestart('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output\n• Work your agents are doing right now is interrupted')) return;
       const btn = (btnArg && btnArg.nodeType === 1 ? btnArg : null) || document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep (or is the one pressed at the top of Settings)
       btn.classList.add('restarting');
       btn.title = 'Restarting...';
@@ -2280,7 +2287,7 @@
     async function filesDelete(i) {
       const e = filesState.entries[i]; if (!e) return;
       const msg = e.type === 'dir' ? `Delete the folder "${e.name}" and everything inside it? This cannot be undone.` : `Delete "${e.name}"? This cannot be undone.`;
-      if (!confirm(msg)) return;
+      if (!await confirmCard(msg, 'fileDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
       try { await filesApi(filesUrl('', { path: filesJoin(filesState.path, e.name) }), { method: 'DELETE' }); filesStatus(`Deleted "${e.name}"`, 'ok'); await filesRefresh(); }
       catch (err) { filesStatus(err.message, 'error'); }
     }
@@ -2367,8 +2374,16 @@
           <button type="button" class="sec-btn" data-sl-revoke data-id="${escapeHtml(l.id)}">Revoke</button></div>`;
       }).join('');
     }
-    // First press arms the button for 3 s ("Revoke?"); a second press inside that time calls revoke(id).
+    // With the in-page question (hubConfirm) the press asks "Revoke this link?" and calls revoke(id) on Yes; without it, the first press
+    // arms the button for 3 s ("Revoke?") and a second press inside that time calls revoke(id).
     function shareRevokeClick(btn, revoke) {
+      if (typeof hubConfirm !== 'undefined') {
+        const w = (typeof hubRecommend !== 'undefined' && hubRecommend.DEFAULTS && hubRecommend.DEFAULTS.shareLinkRevoke) || {};
+        return (async () => {
+          if (!await hubConfirm.yesNo('Revoke this link?', { yes: 'Revoke', no: 'Keep it', danger: true, recommend: 'no', why: w.why || '' })) return;
+          btn.disabled = true; return revoke(btn.dataset.id);
+        })();
+      }
       if (btn.dataset.armed === '1') { clearTimeout(btn._slTimer); btn.dataset.armed = ''; btn.disabled = true; return revoke(btn.dataset.id); }
       btn.dataset.armed = '1'; btn.textContent = 'Revoke?';
       btn._slTimer = setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Revoke'; }, 3000);
@@ -2497,7 +2512,7 @@
       for (const file of files) {
         if (filesState.maxUploadBytes && file.size > filesState.maxUploadBytes) { filesStatus(`${file.name}: too large (limit ${humanSize(filesState.maxUploadBytes)})`, 'error'); failed++; continue; }
         let overwrite = false;
-        if (existing.has(file.name)) { if (!confirm(`"${file.name}" already exists here. Replace it?`)) continue; overwrite = true; }
+        if (existing.has(file.name)) { if (!await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) continue; overwrite = true; }
         const row = document.createElement('div');
         row.innerHTML = `<div>${esc(file.name)} <span class="pct">0%</span></div><div class="bar"><i></i></div>`;
         if (box) box.appendChild(row);
@@ -2507,7 +2522,7 @@
           pct.textContent = 'done'; bar.style.width = '100%'; done++;
           setTimeout(() => row.remove(), 1500);
         } catch (e) {
-          if (e.status === 409 && !overwrite && confirm(`"${file.name}" already exists here. Replace it?`)) {
+          if (e.status === 409 && !overwrite && await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) {
             try { await uploadFileToHub(file, dir, { overwrite: true, onProgress: (f) => { pct.textContent = `${Math.round(f * 100)}%`; bar.style.width = `${f * 100}%`; } }); pct.textContent = 'done'; done++; setTimeout(() => row.remove(), 1500); continue; }
             catch (e2) { e = e2; }
           }
@@ -2541,7 +2556,7 @@
         if (document.getElementById('files-list')) filesRefresh();
       } catch (e) {
         if (e.status === 409) {
-          if (confirm(`"${file.name}" is already in your files. Replace it?`)) {
+          if (await confirmCard(`"${file.name}" is already in your files. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) {
             try {
               const out = await uploadFileToHub(file, '', { overwrite: true, agent });
               const abs = out.absPath || filesServerPath(out.path || file.name);
@@ -2900,7 +2915,7 @@
         if (action === 'keep') { await jobsApi('/keep', { id, keep: flag === true }); return refreshJobsSection(); }
         if (action === 'log') { jobsPanelLog = id; return refreshJobsSection(); }
         if (action === 'hidelog') { jobsPanelLog = null; return refreshJobsSection(); }
-        if (action === 'cancel') { if (!confirm('Stop this job? The owner will be told it was cancelled.')) return; const j = await jobsApi('/cancel', { id }); refreshScheduleBadge(); return openSchedulePanel(`Job ${j.id} "${j.name}": ${j.status}.`); }
+        if (action === 'cancel') { if (!await confirmCard('Stop this job? The owner will be told it was cancelled.', 'jobStop', 'no', { yes: 'Stop it', no: 'Keep it running', danger: true })) return; const j = await jobsApi('/cancel', { id }); refreshScheduleBadge(); return openSchedulePanel(`Job ${j.id} "${j.name}": ${j.status}.`); }
       } catch (e) { openSchedulePanel('Error: ' + e.message); }
     }
     // ── Task scheduler: one-off / recurring tasks that wake an agent later (schedule_task + TASKS.md) ──
@@ -3178,10 +3193,10 @@
       try {
         if (action === 'edit') { schedEditId = id; return openSchedulePanel(); }
         if (action === 'canceledit') { schedEditId = null; return openSchedulePanel(); }
-        if (action === 'delete' && !confirm('Delete this task and its run history?')) return;
-        if (action === 'cancel' && !confirm('Cancel this task? It will not run again.')) return;
-        if (action === 'run_now' && !confirm('Wake the agent with this task now?')) return;
-        if (action === 'adopt' && !confirm('Is this task yours? It was saved before an update as "owner", which an agent could also be named. Once you confirm, the agent it wakes treats it as your request.')) return;
+        if (action === 'delete' && !await confirmCard('Delete this task and its run history?', 'taskDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
+        if (action === 'cancel' && !await confirmCard('Cancel this task? It will not run again.', 'taskCancel', 'no', { yes: 'Cancel the task', no: 'Keep it' })) return;
+        if (action === 'run_now' && !await confirmCard('Wake the agent with this task now?', 'taskRunNow', 'yes', { yes: 'Wake the agent', no: 'Not now' })) return;
+        if (action === 'adopt' && !await confirmCard('Is this task yours? It was saved before an update as "owner", which an agent could also be named. Once you confirm, the agent it wakes treats it as your request.', 'taskAdopt', 'no', { yes: 'Yes, it is mine', no: 'Not mine' })) return;
         const t = await schedApi('/action', { id, action });
         return openSchedulePanel(t.deleted ? `Deleted ${t.id}.` : `${t.id} "${t.label}": ${action.replace('_', ' ')} → ${t.status}${t.queued ? ' (delivering)' : ''}.`);
       } catch (e) { openSchedulePanel('Error: ' + e.message); }
@@ -3368,7 +3383,7 @@
       if (pkRun) return;   // one run at a time: this click or Enter is ignored
       if (action === 'pkremove') {
         const known = walletPkList.find(p => p.id === id), label = known ? known.label : 'this passkey';
-        if (!confirm(`Remove "${label}"? It will stop unlocking this wallet. Copies of the wallet file made before now still accept it, protected by that passkey's own Face ID, fingerprint or screen lock.`)) return;
+        if (!await confirmCard(`Remove "${label}"? It will stop unlocking this wallet. Copies of the wallet file made before now still accept it, protected by that passkey's own Face ID, fingerprint or screen lock.`, 'passkeyRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return;
       }
       const passEl = action === 'unlock' ? document.getElementById('w-pass') : action === 'pkadd' ? document.getElementById('pk-pass') : null;
       const run = pkRunStart(document.getElementById('pk-confirm-row'), passEl ? [passEl] : []);
@@ -3447,7 +3462,7 @@
             const agentAddress = v('h-ext-addr').trim(), agentName = v('h-ext-name').trim();
             if (!/^0x[0-9a-fA-F]{40}$/.test(agentAddress)) return alert('Enter the external agent address (0x followed by 40 hex characters).');
             if (!agentName) return alert('Give the external agent a name.');
-            if (!confirm(`Authorize ${agentAddress} ("${agentName}") to TRADE this Hyperliquid account on ${v('h-env')}? It cannot withdraw. This is signed with the main wallet's key.`)) return;
+            if (!await confirmCard(`Authorize ${agentAddress} ("${agentName}") to TRADE this Hyperliquid account on ${v('h-env')}? It cannot withdraw. This is signed with the main wallet's key.`, 'tradeAuthorize', 'no', { yes: 'Authorize it', no: 'Do not authorize', danger: true })) return;
             const r = await walletApi('hl/approve-agent', { passphrase, agentAddress, agentName });
             return openWalletPanel(`External agent "${r.agent.name}" ${r.agent.address} approved on ${r.agent.env}${r.agent.verified === true ? ' and listed by the exchange' : r.agent.verified === false ? ' (not yet in the exchange listing; check again in a minute)' : ''}.`);
           }
@@ -3470,7 +3485,7 @@
         }
         if (action === 'create') {
           const tier = v('w-tier') || 'guarded';
-          if (tier === 'open' && !confirm(`Create an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`)) return;
+          if (tier === 'open' && !await confirmCard(`Create an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`, 'walletOpen', 'no', { yes: 'Create the open wallet', no: 'Cancel', danger: true })) return;
           const r = await walletApi('create', { name: v('w-name'), tier, fundingCapUsd: tier === 'open' ? v('w-cap') : undefined });
           return openWalletPanel(`Created "${r.created.name}" (${r.created.tier === 'open' ? 'OPEN, no signing firewall, cap $' + r.created.fundingCapUsd : 'guarded'}) with a fresh seed phrase. Send ETH on Base to ${r.created.address}. Use "Reveal key" to back up its seed phrase now.`);
         }
@@ -3478,7 +3493,7 @@
           const el = document.getElementById('w-import-secret'); const secret = el ? el.value : ''; if (el) el.value = '';
           if (!secret.trim()) return alert('Paste the private key or seed phrase first.');
           const tier = v('w-tier') || 'guarded';
-          if (tier === 'open' && !confirm(`Import as an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`)) return;
+          if (tier === 'open' && !await confirmCard(`Import as an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`, 'walletOpen', 'no', { yes: 'Import as an open wallet', no: 'Cancel', danger: true })) return;
           const r = await walletApi('import', { name: v('w-import-name'), secret, index: v('w-import-index'), tier, fundingCapUsd: tier === 'open' ? v('w-cap') : undefined });
           return openWalletPanel(`Imported "${r.imported.name}" (${r.imported.source.replace('-', ' ')}${r.imported.tier === 'open' ? ', OPEN, cap $' + r.imported.fundingCapUsd : ''}): ${r.imported.address}`);
         }
@@ -3641,7 +3656,7 @@
       const asideOnly = force === 'aside';
       if (force === true || asideOnly) {
         const n = ((gsStatus && gsStatus.localChanges) || []).length;
-        if (!confirm(`Put these ${n} change${n === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`)) return;
+        if (!await confirmCard(`Put these ${n} change${n === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`, 'gitAside', 'yes', { yes: 'Put them aside', no: 'Cancel' })) return;
       }
       const btnId = force === 'rewrite' ? 'gs-rewrite' : asideOnly ? 'gs-force' : force ? 'gs-force' : 'gs-go';
       const channel = force === 'rewrite' || asideOnly ? null : gsChosenChannel();
@@ -6019,6 +6034,12 @@ function csConfirm(items, totalBytes) {
     d.setAttribute('class', 'cs-confirm');
     d.style.cssText = 'max-width:640px;width:92vw;margin:auto;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:16px';
     d.innerHTML = csConfirmHtml(items, totalBytes);
+    const csNo = typeof hubRecommend !== 'undefined' && d.querySelector ? d.querySelector('[data-cs-no]') : null;   // the recommendation (lib/ui-recommend.js): Cancel, the list goes for good
+    if (csNo && csNo.parentNode && csNo.parentNode.parentNode) {
+      const rec = { choice: 'Cancel', label: 'Cancel', why: (hubRecommend.DEFAULTS.clearSpace || {}).why };
+      csNo.parentNode.parentNode.insertBefore(hubRecommend.el(rec, document), csNo.parentNode);
+      hubRecommend.mark(Array.from(csNo.parentNode.querySelectorAll('button')), rec);
+    }
     let done = false;
     const end = (yes) => { if (done) return; done = true; try { d.close(); } catch { /* closed */ } d.remove(); resolve(yes); };
     d.addEventListener('click', (e) => {
@@ -6203,6 +6224,17 @@ document.addEventListener('click', csHealthButtonClick);
         <div class="uc-actions">${s.blocked
           ? `<button class="uc-btn" id="uc-later" onclick="updateLater()">Later</button><button class="uc-btn uc-primary" onclick="openGitSync()">Details</button>`
           : `<a href="#" class="uc-details" onclick="openGitSync(); return false">Details…</a><button class="uc-btn" id="uc-later" onclick="updateLater()">Later</button><button class="uc-btn uc-primary" id="uc-now" onclick="updateNow()">Update now</button>`}</div>`;
+      // The recommendation line above the buttons, from what this page knows: blocked -> Details; a security fix -> Update now;
+      // agents working -> Later; otherwise Update now. Words: hubRecommend.DEFAULTS.updateCard*.
+      try {
+        const key = s.blocked ? 'updateCardBlocked' : s.security ? 'updateCardSecurity' : busy.length ? 'updateCardBusy' : 'updateCardQuiet';
+        const w = hubRecommend.DEFAULTS[key];
+        const rec = { choice: w.choice, label: { now: 'Update now', later: 'Later', details: 'Details' }[w.choice], why: w.why };
+        const btns = [...card.querySelectorAll('.uc-actions button')];
+        for (const b of btns) b.setAttribute('data-label', { 'Later': 'later', 'Update now': 'now', 'Details': 'details' }[b.textContent.trim()] || b.textContent.trim());
+        card.querySelector('.uc-actions').before(hubRecommend.el(rec, document));
+        hubRecommend.mark(btns, rec);
+      } catch (e) { /* the card works without the line */ }
     }
     async function updateLater() {
       const shown = document.getElementById('hub-update-card')?.dataset.remote || '';
@@ -6214,7 +6246,7 @@ document.addEventListener('click', csHealthButtonClick);
       const now = document.getElementById('uc-now'), later = document.getElementById('uc-later'), msg = document.getElementById('uc-msg');
       // Who is working now, not when the card was drawn: the restart cuts their replies short.
       const busy = busyAgentNames();
-      if (busy.length && !confirm(`${busy.map(agentDisplayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`)) return;
+      if (busy.length && !await confirmCard(`${busy.map(agentDisplayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`, 'updateBusy', 'no', { yes: 'Update now anyway', no: 'Wait' })) return;
       if (now) { now.disabled = true; now.textContent = 'Updating…'; }
       if (later) later.disabled = true;
       let r;
@@ -6667,8 +6699,8 @@ document.addEventListener('click', csHealthButtonClick);
       if (!c) return;
       return cxAction(`${enabled ? 'Enabling' : 'Disabling'} ${id}`, () => cxApi('/api/connectors', 'POST', { id, enabled: !!enabled }));
     }
-    function cxDelete(id) {
-      if (!confirm(`Delete connector "${id}"? Its secrets go with it; files in its data folder stay.`)) return;
+    async function cxDelete(id) {
+      if (!await confirmCard(`Delete connector "${id}"? Its secrets go with it; files in its data folder stay.`, 'connectorDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
       if (cxState.form && cxState.form.id === id) cxState.form = null;
       return cxAction(`Deleting ${id}`, () => cxApi(`/api/connectors/${encodeURIComponent(id)}`, 'DELETE'));
     }
@@ -6693,10 +6725,10 @@ document.addEventListener('click', csHealthButtonClick);
       return cxAction(`Unlocking group ${id}`, () => cxApi(`/api/connector-groups/${encodeURIComponent(id)}/unlock`, 'POST', { passphrase }));
     }
     function cxGroupLock(id) { return cxAction(`Locking group ${id}`, () => cxApi(`/api/connector-groups/${encodeURIComponent(id)}/lock`, 'POST', {})); }
-    function cxGroupDelete(id) {
+    async function cxGroupDelete(id) {
       const passphrase = cxTakePass(`st-cx-gdel-${id}`);
       if (!passphrase) { cxStatus('Deleting a group needs its passphrase.', true); return; }
-      if (!confirm(`Delete group "${id}"? Connectors in it keep their settings but lose the group lock.`)) return;
+      if (!await confirmCard(`Delete group "${id}"? Connectors in it keep their settings but lose the group lock.`, 'groupDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
       return cxAction(`Deleting group ${id}`, () => cxApi(`/api/connector-groups/${encodeURIComponent(id)}`, 'DELETE', { passphrase }));
     }
     function cxGroupNewForm() {
@@ -7150,7 +7182,7 @@ document.addEventListener('click', csHealthButtonClick);
           const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000);
           try { const r = await fetch('/api/settings', { credentials: 'include', signal: ac.signal }); return r.ok ? await r.json() : null; } finally { clearTimeout(timer); }
         },
-        confirm: (t) => confirm(t),
+        confirm: (t) => confirmCard(t, 'settingDestination', 'no', { yes: 'Change it', no: 'Keep it as it is' }),   // a promise: ui-settings-groups awaits it
         toast: (t) => hubToast(t),
         paint: p5cPaint,
       });
@@ -9154,6 +9186,19 @@ document.addEventListener('click', csHealthButtonClick);
       }
       return rows;
     }
+    // The card's recommendation (the hub's ev.recommend, lib/approval-advice): "Recommended by <name>: Approve|Deny" + why when the agent advised,
+    // else "Recommended: Approve only if you asked for this." + "It ...". The matching button (Approve or Deny, never the 1-hour one) is marked.
+    function approvalRecommendDraw(card, ev) {
+      try {
+        const H = window.hubRecommend; const CH = window.hubCardHeader;
+        const v = H && CH && typeof CH.approvalRecommend === 'function' ? CH.approvalRecommend(ev && ev.recommend) : null;
+        if (!v) return;
+        const summary = card.querySelector('.approval-summary');
+        const line = H.el(v.line, document);
+        if (line) { if (summary) summary.after(line); else card.appendChild(line); }
+        H.mark(card.querySelectorAll('.approve, .deny'), v.mark);
+      } catch { /* the card works without the line */ }
+    }
     function approvalStack() {
       let stack = document.getElementById('approval-stack');
       if (!stack) {
@@ -9192,6 +9237,7 @@ document.addEventListener('click', csHealthButtonClick);
         <div class="approval-later-row"><button class="approval-later" type="button">Decide later</button></div>
         <div class="approval-folded"><span>${esc(ev.agentDisplay || agentDisplayName(ev.agent))} needs your approval</span><button class="approval-open" type="button">Open</button></div>`;
       if (typeof approvalHeaderMount === 'function') approvalHeaderMount(card, ev);   // who is asking and why (lib/ui-card-header.js)
+      approvalRecommendDraw(card, ev);   // the recommendation under the description; Approve or Deny marked (nothing pre-selected)
       card.querySelector('.approve').onclick = () => answerApproval(ev.id, 'allow', null);
       const always = card.querySelector('.allow-1h');   // a module's question is asked once: no "remember" choice
       if (always) always.onclick = () => answerApproval(ev.id, 'allow', '1h');
@@ -10102,11 +10148,19 @@ document.addEventListener('click', csHealthButtonClick);
 
       buttons.appendChild(noBtn);
       buttons.appendChild(yesBtn);
+      // The recommendation: resume when there is an agent here to pick the work up, else dismiss (nothing to resume). Words: hubRecommend.DEFAULTS.
+      noBtn.setAttribute('data-label', 'dismiss'); yesBtn.setAttribute('data-label', 'resume');
+      const resumable = !!pending.agent && pending.agent !== 'unknown' && !!AGENTS.find(a => a.name === pending.agent);
+      const resumeRec = resumable
+        ? { choice: 'resume', label: 'Resume', why: hubRecommend.DEFAULTS.resumeAfterRestart.why }
+        : { choice: 'dismiss', label: 'Dismiss', why: hubRecommend.DEFAULTS.resumeNothing.why };
       popup.appendChild(icon);
       popup.appendChild(title);
       popup.appendChild(reason);
       popup.appendChild(message);
+      popup.appendChild(hubRecommend.el(resumeRec, document));
       popup.appendChild(buttons);
+      hubRecommend.mark([noBtn, yesBtn], resumeRec);
       overlay.appendChild(popup);
       document.body.appendChild(overlay);
     }
@@ -11061,7 +11115,7 @@ document.addEventListener('click', csHealthButtonClick);
       const picked = ids ? teamSetup.setups.filter(s => ids.includes(String(s.id))) : null;
       const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter(s => s.id === (which && which.id)));
       if (picked && !picked.length) return;
-      if (!confirm(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`)) return;
+      if (!await confirmCard(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`, 'teamLinesRemove', 'no', { yes: 'Remove them', no: 'Keep them' })) return;
       try {
         let kept = 0, problem = '';
         // "Undo all" in the chat's list is ONE request { ids } (the server undoes them newest first, so a failure protects the older lines); a server that answers 400 (does not know ids) gets the one-by-one loop
@@ -11928,13 +11982,13 @@ document.addEventListener('click', csHealthButtonClick);
         // A request the browser cut off (a TypeError: "NetworkError…", "Failed to fetch") is asked once more: the hub
         // joins the test still running or answers the one it just finished. An abort the page made itself is not.
         try { r = await readTest(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; r = await readTest(); }
-      } catch (e) { hideHubToast(); return confirm(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`); }
+      } catch (e) { hideHubToast(); return confirmCard(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`, 'modelSwitchError', 'no', { yes: 'Switch anyway', no: 'Keep the current model' }); }
       __modelListCache = null;   // the pickers pick up the new mark (or its absence) when they next open
       document.querySelectorAll('select.model-pick[data-filled]').forEach(s => { delete s.dataset.filled; });
       const passed = r.ok !== undefined ? r.ok : r.success;   // r.success: the answer of a hub not yet restarted
       if (passed && r.toolCall !== false) { hubToast(`✓ ${name} works here${r.ms != null ? ` (${(r.ms / 1000).toFixed(1)} s)` : ''}`); return true; }
       hideHubToast();
-      return confirm(`${r.title || `${name} may not work here.`} ${r.what || r.error || ''}\n\nWhat to do: ${r.fix || 'pick another model.'}\n\nSwitch anyway?`);
+      return confirmCard(`${r.title || `${name} may not work here.`} ${r.what || r.error || ''}\n\nWhat to do: ${r.fix || 'pick another model.'}\n\nSwitch anyway?`, 'modelSwitchFailed', 'no', { yes: 'Switch anyway', no: 'Keep the current model' });
     }
 
     // ── OpenRouter: every model, from the chat header's picker ──
@@ -13221,7 +13275,7 @@ document.addEventListener('click', csHealthButtonClick);
       const known = Array.isArray(activeJobList) && activeJobList.length ? activeJobList : (Array.isArray(stLastKeptJobs) ? stLastKeptJobs : []);
       const keptJobs = known.filter((j) => j && j.status === 'running' && j.keep === true);
       const keptLine = '\n\nJobs marked Keep running' + (keptJobs.length ? ` (${keptJobs.length}: ${keptJobs.map((j) => j.name || j.id).join(', ')})` : '') + ' stay running; everything else stops.';
-      if (!confirm('Stop ALL agents?\n\nEvery running turn, worker and research run is stopped and nothing new starts until you press Resume. Scheduled tasks that come due wait and run, one at a time, after Resume.' + keptLine)) return;
+      if (!await confirmCard('Stop ALL agents?\n\nEvery running turn, worker and research run is stopped and nothing new starts until you press Resume. Scheduled tasks that come due wait and run, one at a time, after Resume.' + keptLine, 'stopAll', 'no', { yes: 'Stop all agents', no: 'Keep them running', danger: true })) return;
       try {
         const r = await fetch('/api/hub/halt', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'stopped from the Settings page' }) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -13233,7 +13287,7 @@ document.addEventListener('click', csHealthButtonClick);
     async function resumeHub() {
       let held = 0;
       try { const s = await (await fetch('/api/hub/stop-status', { credentials: 'include' })).json(); held = ((s.waiting && s.waiting.scheduled) || []).length; } catch {}
-      if (!confirm(`Resume all agents?\n\n${held ? `${held} scheduled task${held === 1 ? '' : 's'} that came due while stopped will run now, one at a time, at least 30 seconds apart.` : 'Agents can work again.'}`)) return;
+      if (!await confirmCard(`Resume all agents?\n\n${held ? `${held} scheduled task${held === 1 ? '' : 's'} that came due while stopped will run now, one at a time, at least 30 seconds apart.` : 'Agents can work again.'}`, 'resumeAll', 'yes', { yes: 'Resume all agents', no: 'Not yet' })) return;
       try {
         const r = await fetch('/api/hub/resume', { method: 'POST', credentials: 'include' });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -15855,7 +15909,7 @@ document.addEventListener('click', csHealthButtonClick);
     async function newSession(chatId) {
       const chat = chats[chatId];
       if (!chat || chat.isGroup) return;
-      if (!confirm(`Start a new session for ${chat.agent}? This clears the agent's conversation history.`)) return;
+      if (!await confirmCard(`Start a new session for ${chat.agent}? This clears the agent's conversation history.`, 'newSession', 'no', { yes: 'Start a new session', no: 'Keep the conversation', danger: true })) return;
       // Clear server-side session mapping
       let refused = null;   // the hub said no (a reply is still being recorded): nothing is cleared here either
       try {

@@ -184,7 +184,7 @@ test('every model change from the chat header tests a model the hub has not seen
     assert.match(t, /\/\^\(claude-sdk\|codex-cli\|codex\)\\\/\/\.test\(model\)\) return true;/, 'subscription models are not tested');
     assert.match(t, /if \(h && h\.state === 'ok'\) return true;/, 'a model that answered here is not tested again');
     assert.match(t, /\/api\/models\/test'/);
-    assert.match(t, /return confirm\(`\$\{r\.title \|\| `\$\{name\} may not work here\.`\} \$\{r\.what \|\| r\.error \|\| ''\}\\n\\nWhat to do: \$\{r\.fix \|\| 'pick another model\.'\}\\n\\nSwitch anyway\?`\);/);
+    assert.match(t, /return confirmCard\(`\$\{r\.title \|\| `\$\{name\} may not work here\.`\} \$\{r\.what \|\| r\.error \|\| ''\}\\n\\nWhat to do: \$\{r\.fix \|\| 'pick another model\.'\}\\n\\nSwitch anyway\?`, 'modelSwitchFailed', 'no', \{ yes: 'Switch anyway', no: 'Keep the current model' \}\);/);
     assert.match(t, /const passed = r\.ok !== undefined \? r\.ok : r\.success;/, 'a hub not yet restarted answers in the old shape');
   }
   assert.match(extract(app, 'applyModelChange'), /if \(model !== chat\.model\) \{\n\s*if \(!opts\.tested && !\(await testBeforeSwitch\(model\)\)\) return false;/);

@@ -62,6 +62,7 @@ function desk(over = {}) {
       return res(200, {});
     },
     confirm: (m) => { ctx.confirms.push(m); return over.confirm !== false; },
+    confirmCard: (m) => { ctx.confirms.push(m); return over.confirm !== false; },   // the page's in-page question (lib/ui-confirm.js) replaced window.confirm
     alert: (m) => ctx.alerts.push(m),
     startSoloChat: (n) => ctx.started.push(n),
     loadAgents: async () => { ctx.agentLoads++; },
@@ -303,7 +304,7 @@ function phone(over = {}) {
     store: {}, localStorage: { getItem: (k) => (k in env.store ? env.store[k] : null), setItem: (k, v) => { env.store[k] = String(v); } },
     live: over.live || {}, current: over.current === undefined ? 'lead' : over.current, screen: over.screen || 'chat',
     $: (id) => (id === 'team-offer-slot' ? slot : null), displayName: (n) => (n === 'atlas' ? 'Atlas' : n === 'studio' ? 'Studio' : n),
-    toasts: [], toast: (m) => env.toasts.push(m), confirms: [], confirm: (m) => { env.confirms.push(m); return over.confirm !== false; },
+    toasts: [], toast: (m) => env.toasts.push(m), confirms: [], confirm: (m) => { env.confirms.push(m); return over.confirm !== false; }, confirmCard: (m) => { env.confirms.push(m); return over.confirm !== false; },
     navigated: [], navigate: (...a) => env.navigated.push(a), renders: 0, renderAgents: () => { env.renders++; }, agentLoads: 0, loadAgents: async () => { env.agentLoads++; },
     statusSets: [], setLive: (n, p) => { env.statusSets.push([n, p]); },
     teamsView: () => 'teams', setTimeout: (f) => { env.timers.push(f); return env.timers.length; }, timers: [],

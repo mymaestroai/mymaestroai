@@ -43,6 +43,7 @@ function env(over) {
     isBusy: (n) => !!(e.live[n] && e.live[n].busy), busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m, modelWords: (a) => 'm:' + (a && a.model),
     activeJobTitle: () => '', activeJobLead: () => '', activeJobTail: () => '', workingFilter: false,
     screen: 'agents', document: { querySelectorAll: () => [] },
+    recLine: () => null,   // the recommendation line of a phone dialog (mobile.js recLine; test/recommend-confirms-phone.test.js)
     // the Teams "⚡ Working" line: nobody working unless a test says so
     activeBusyNow: () => ({}), activeLine: (busy, labelOf, max) => require('../lib/ui-active-agents.js').activeLine(busy, labelOf, max),
     // the row's background-work ring (lib/ui-agent-dot.js, the "Working on" change): nobody here has background work

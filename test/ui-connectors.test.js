@@ -92,7 +92,7 @@ test('the form: id read-only when editing, kind toggles mcp vs skill rows, agent
   assert.match(app, /cur\.style\.display = changing \? '' : 'none'/);
   assert.match(app, /data-cx-tool="\$\{hubEsc\(t\.name\)\}"/, 'tool class select');
   assert.match(app, /const CX_CLASSES = \['read', 'write', 'send'\]/);
-  assert.match(app, /confirm\(`Delete connector "\$\{id\}"\?/);
+  assert.match(app, /confirmCard\(`Delete connector "\$\{id\}"\?/);
   assert.match(app, /if \(err\) err\.textContent = m;/, 'errors shown inline');
   assert.match(app, /hubEsc\(c\.label \|\| c\.id\)/, 'text escaped with hubEsc');
 });
