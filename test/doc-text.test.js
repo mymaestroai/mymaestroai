@@ -289,14 +289,13 @@ test('guidance: the .text hint is in the Files folder section only when that fol
 });
 
 // ── one real run against a sealed container from the test image (skipped when it is not there) ──
-const TEST_IMAGE = 'rivet-box-test:pdf';
+const TEST_IMAGE = 'mm-box-test:pdf';
 const hasImage = spawnSync('docker', ['image', 'inspect', TEST_IMAGE], { stdio: 'ignore' }).status === 0;
 const hasPil = spawnSync('python3', ['-I', '-c', 'import PIL'], { stdio: 'ignore' }).status === 0;
-test('REAL run in rivet-box-test:pdf: a text-layer page, a scanned page and a photo get page files', { skip: !(hasImage && hasPil) && 'needs docker, the test image and Pillow', timeout: 240000 }, async () => {
+test('REAL run in mm-box-test:pdf: a text-layer page, a scanned page and a photo get page files', { skip: !(hasImage && hasPil) && 'needs docker, the test image and Pillow', timeout: 240000 }, async () => {
   process.env.HUB_SANDBOX_IMAGE = TEST_IMAGE;
   const { createSandbox } = require('../lib/sandbox');
-  const base = '/tmp/rivet-pdf-b-test'; fs.mkdirSync(base, { recursive: true });
-  const d = fs.mkdtempSync(path.join(base, 'run-'));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-doc-text-'));
   const fx = spawnSync('python3', ['-I', path.join(__dirname, 'doc-text-fixtures.py'), d]);
   assert.equal(fx.status, 0, String(fx.stderr));
   const logs = [];

@@ -19,7 +19,7 @@ test('the registry entry has everything the review turn and the card need, and t
   for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(typeof e[k] === 'string' && e[k].length > 10, k);
   assert.strictEqual(e.leadMay, true, 'not a security or spending change');
   assert.ok(!e.quiet, 'it waits for the owner on an existing install');
-  assert.strictEqual(e.title, 'Calls read stories and explanations in full');
+  assert.strictEqual(e.title, 'Phone and voice calls read stories and explanations in full');
   assert.match(e.changes, /up to about 300 words/);
   assert.match(e.changes, /Lists, tables and code still go to the chat/);
   assert.match(e.changes, /a value someone picked in their voice settings stays as it is/);

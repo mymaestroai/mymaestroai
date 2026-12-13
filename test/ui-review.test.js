@@ -582,10 +582,10 @@ test('C2: a long feature summary is kept whole and the "Cost: ..." line shows, a
   assert.match(app, /rv-text rv-cost">\$\{esc\('Cost: ' \+ f\.cost\)\}/, 'and draws it in the dim rv-text style');
 });
 
-test('features: a summary with no sentence end is cut at 240 characters at a word boundary with an ellipsis; a normal sentence is unchanged', () => {
+test('features: an `on` text with no sentence end is cut at 240 characters at a word boundary with an ellipsis; a normal sentence is unchanged', () => {
   const long = Array.from({ length: 80 }, (_, i) => 'word' + i).join(' ');   // well over 400 characters, no full stop
   assert.ok(long.length > 400);
-  const r = R.build({ changes: { changes: [pending('long', { summary: long }), pending('short', { summary: 'A short one. And more.' }), pending('plain', { summary: 'No stop here' })] }, now: NOW });
+  const r = R.build({ changes: { changes: [pending('long', { on: long }), pending('short', { on: 'A short one. And more.' }), pending('plain', { on: 'No stop here' })] }, now: NOW });
   const t = (id) => r.features.find((f) => f.id === id).text;
   assert.ok(t('long').length <= 241, String(t('long').length));
   assert.ok(t('long').endsWith('…'));

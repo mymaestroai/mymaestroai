@@ -88,7 +88,7 @@ test('ON but the table is empty, missing or unreadable: no line', async () => {
 test('the manifest entry is lead-switchable and new installs get it ON, existing installs get it pending (off)', () => {
   const e = bc.manifest(MANIFEST).find((c) => c.id === ID);
   assert.ok(e && e.leadMay === true);
-  assert.match(e.changes, /^Agents check the shared table of verified figures \(tax limits, rates\) before quoting one, and add figures they verify from an official source\./);
+  assert.match(e.changes, /^Your agents check the shared list of verified figures \(tax limits, benefit amounts, rates\) before quoting one, and add figures they verify from an official government source/);
   const n = tempDir();
   const fresh = { stateFile: path.join(n, 'state.json'), manifestFile: MANIFEST, agentsFile: path.join(n, 'agents.json') };
   assert.strictEqual(bc.seedNew(fresh).seeded, true);

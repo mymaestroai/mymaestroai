@@ -154,7 +154,7 @@ test('lead-follow-through: the word count, the manifest entry and the settings r
   assert.strictEqual(Math.round(n / 10) * 10, 220, `measured ${n}`);
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8')).changes.find((c) => c.id === 'lead-follow-through');
   assert.strictEqual(m.leadMay, true);
-  assert.match(m.costs, /^About 220 words more in the lead's instructions\./);
+  assert.match(m.costs, /^Your lead reads about 220 more words each turn\./);
   const r = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records.find((x) => x.id === 'OPT-1097');
   assert.strictEqual(r.storedAs, 'behaviour:lead-follow-through');
   assert.match(r.risk, /about 220 more words/);
@@ -169,7 +169,7 @@ test('parallel-work: the word counts in the manifest and the settings record mat
   const near = (n, claim) => Math.abs(n - claim) <= claim * 0.15;
   assert.ok(near(core, 220) && near(lead, 260), `core ${core}, lead ${lead}`);
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8')).changes.find((c) => c.id === 'parallel-work');
-  assert.match(m.costs, /^About 220 words more in each primary agent's instructions \(about 260 for the lead\)/);
+  assert.match(m.costs, /^Each main agent reads about 220 more words each turn \(about 260 for your lead\)/);
   assert.strictEqual(m.leadMay, true);
   const r = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records.find((x) => x.id === 'OPT-1083');
   assert.strictEqual(r.storedAs, 'behaviour:parallel-work');
@@ -214,7 +214,7 @@ test('batch-work: the word count, the manifest entry and the settings record mat
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8')).changes.find((c) => c.id === 'batch-work');
   assert.ok(m, 'manifest entry');
   assert.strictEqual(m.leadMay, true);
-  assert.match(m.costs, new RegExp(`^About ${n} words more in each primary agent's instructions\\.`), `measured ${n}`);
+  assert.match(m.costs, new RegExp(`^Each main agent reads about ${n} more words each turn\\.`), `measured ${n}`);
   const r = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records.find((x) => x.storedAs === 'behaviour:batch-work');
   assert.ok(r, 'settings record');
   assert.strictEqual(r.storedAs, 'behaviour:batch-work');

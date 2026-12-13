@@ -16683,9 +16683,9 @@
   {
    "id": "OPT-0545",
    "kind": "setting",
-   "name": "Team advice in agents' instructions",
+   "name": "Your agents get tips on when to hand work to helpers",
    "labels": [
-    "Team advice in agents' instructions"
+    "Your agents get tips on when to hand work to helpers"
    ],
    "what": "Adds a short \"running a team\" section to agents' instructions: when to do a job themselves and when to hand it on, which model suits which job, how to write a brief, and how to get a second opinion.",
    "when": "Turn it on if your agents hand out work. Leave it off if you want their instructions kept short.",
@@ -16716,7 +16716,7 @@
    "kind": "setting",
    "name": "Starter team",
    "labels": [
-    "A starter team: a Challenger and three workers"
+    "Set up a starter team: a Challenger and three helpers"
    ],
    "what": "Offers to create four helper agents: a Challenger that checks important work, Scout for lookups and summaries, Builder for coding and longer jobs, and Researcher for research and writing. Nothing is made until you press Create on the card that appears.",
    "when": "Turn it on if you want ready-made helpers. Leave it off if you prefer to set up your own agents.",
@@ -16748,7 +16748,7 @@
    "kind": "setting",
    "name": "Limit members' helper models",
    "labels": [
-    "A spending limit: members' temporary helpers use only the models members may choose"
+    "A spending limit: helpers of family members' agents use only the models members may choose"
    ],
    "what": "A spending limit on family members' agents. When on, the temporary helpers a member's agent starts may use only that agent's own model and the models you let members choose.",
    "when": "Turn it on if members might spend your money on a costly model you did not allow. Leave it off if you trust them.",
@@ -16780,7 +16780,7 @@
    "kind": "setting",
    "name": "Lead suggests new helpers",
    "labels": [
-    "The lead suggests new workers from how the install is used"
+    "Your lead suggests new helpers once a week"
    ],
    "what": "Once a week the lead looks at how agents were used in the past seven days. If a pattern would be better served by a permanent helper, it proposes one in plain words: its name, job, model and what it would save.",
    "when": "Turn it on to get ideas for saving money or time. Turn it off if you do not want suggestions.",
@@ -16811,7 +16811,7 @@
    "kind": "setting",
    "name": "Main agents ask the lead for helpers",
    "labels": [
-    "Primary agents ask the lead for workers they need"
+    "Your main agents ask your lead when they need a helper they don't have"
    ],
    "what": "Adds a line to main agents' instructions: when they need a helper or specialist they lack, they ask the lead with the job, a name and the kind of model. The lead decides with you.",
    "when": "Turn it on so gaps in your team reach the lead. Turn it off if you want to manage helpers yourself.",
@@ -16842,7 +16842,7 @@
    "kind": "setting",
    "name": "Check-ins on long work",
    "labels": [
-    "Primary agents keep long work on track with check-ins"
+    "Your main agents check in on long jobs by themselves"
    ],
    "what": "When a main agent starts or hands off work that will outlast its reply, it schedules its own check-in. By default every 30 minutes, sooner for short jobs, less often for overnight work, and only one per piece of work.",
    "when": "Turn it on so long work does not stall without anyone noticing. Turn it off if agents already follow up well.",
@@ -16874,7 +16874,7 @@
    "kind": "setting",
    "name": "Main agents suggest better ways",
    "labels": [
-    "Primary agents suggest better ways of working"
+    "Your main agents suggest better ways of working"
    ],
    "what": "When a main agent sees a better way to do your kind of work, it says so in one or two lines and asks. Ideas include a specialist, a project lead, low-cost helpers, a cheaper model, a scheduled task or a saved fact.",
    "when": "Turn it on to learn what is possible without asking. Turn it off if you find suggestions distracting.",
@@ -16906,7 +16906,7 @@
    "kind": "setting",
    "name": "Agents hand off long work",
    "labels": [
-    "Primary agents hand long work to a build partner and stay free to talk"
+    "Your main agents hand long jobs to a partner and stay free to talk"
    ],
    "what": "Main agents hand long work, such as development or long research, to a build partner or another teammate and stay free to talk with you. The other agent keeps a status file, and its report comes back when it is done.",
    "when": "Turn it on if your agents often go quiet during long jobs. Leave it off if you want them to finish each job themselves.",
@@ -16934,9 +16934,9 @@
   {
    "id": "OPT-0553",
    "kind": "setting",
-   "name": "Your lead leaves your Maestro's code alone",
+   "name": "Your lead leaves your Maestro's own program files alone",
    "labels": [
-    "Your lead leaves your Maestro's code alone"
+    "Your lead leaves your Maestro's own program files alone"
    ],
    "what": "Adds a short rule to your lead's instructions: it never edits your Maestro's own program files, tells you what it would change instead, and offers to send the idea to the project. It never puts back changes that were set aside.",
    "when": "Leave it on unless an agent maintains your Maestro's code, as on a developer's install.",
@@ -16968,7 +16968,7 @@
    "kind": "setting",
    "name": "Agents offer deep research",
    "labels": [
-    "Agents offer deep research when a question needs it"
+    "Your agents offer a deep research run when a question needs it"
    ],
    "what": "Gives your agents a deep research tool. When a question needs real research, the agent offers a run and you answer Yes, No, Always yes or Never.",
    "when": "Turn it on if you want better answers to research questions. Turn it off if you never want deep research offered.",
@@ -30944,7 +30944,7 @@
    "kind": "setting",
    "name": "Agents split complex work",
    "labels": [
-    "Primary agents split complex work across parallel workers, never at the cost of quality"
+    "Your main agents split big jobs into parts that run at the same time, without lowering quality"
    ],
    "what": "Main agents split a complex job into independent parts and run them at the same time without being asked, with a fitting model for each part, and check every part before using it. Work that is better done in one thread, such as one piece of writing or a chain of decisions, stays in one thread.",
    "when": "Turn it on if you find yourself asking your agents to work in parallel. Leave it off to keep things as they are: agents still work in parallel when they choose to or when you ask.",
@@ -31122,7 +31122,7 @@
    "kind": "setting",
    "name": "Lead follows through",
    "labels": [
-    "Your lead follows through on its own"
+    "Your lead tells you when work is done and hands out the next job on its own"
    ],
    "what": "Your lead reports finished work at once, starts the next waiting task when an agent becomes free, and keeps a follow-up list your Maestro reminds it of.",
    "when": "Turn it on if finished work has waited before you heard about it, or free agents sat idle.",
@@ -31157,7 +31157,7 @@
    ],
    "what": "Sets how many times a day your Maestro reminds your lead of its follow-up list after one of its hand-offs ends. Each reminder is one short turn in which the lead hands out the next waiting task.",
    "when": "Raise it if the lead has a long list and agents sit idle. Lower it to keep the lead's chat quieter. Enter 0 to turn the reminders off.",
-   "risk": "None. Each reminder uses one short turn of your lead's model. It only applies while Your lead follows through on its own is on.",
+   "risk": "None. Each reminder uses one short turn of your lead's model. It only applies while Your lead tells you when work is done and hands out the next job on its own is on.",
    "def": "Default: 5 a day. 0 turns the reminders off.",
    "restart": false,
    "danger": "everyday",
@@ -31679,7 +31679,7 @@
    "kind": "setting",
    "name": "Small changes checked once per batch",
    "labels": [
-    "Small changes are checked once per batch; risky ones keep full checks"
+    "Small changes are checked together; risky ones are still checked one by one"
    ],
    "what": "When main agents have several small changes made to the same work (code, documents or a setup), they collect them into one batch and check it once: one full test run, one reviewer for the whole batch, and one look at the changed screens on a computer and a phone. Builders hand in each change with its own tests and send no progress messages in between. Changes that touch pairing with other computers, keys or sign-in, permissions, money, data leaving the computer, stopping processes or deleting data keep their own review and proof each time.",
    "when": "Turn it on if many small changes take too long or cost too much because every one gets its own full checks. Leave it off to keep each change checked on its own, as before.",
