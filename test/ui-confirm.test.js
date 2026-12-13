@@ -152,3 +152,19 @@ test('source: served, loaded by both pages right after ui-recommend.js, not in t
     assert.equal(html.slice(a, b).split('<script').length, 2, f + ': right after ui-recommend.js');
   }
 });
+
+test('style: dialog background and colours come from the page theme variables, never a bare white', () => {
+  const HR = require('../lib/ui-recommend.js');
+  const rule = (css, sel) => { const m = css.split('\n').find((l) => l.startsWith(sel + ' {')); assert.ok(m, sel); return m; };
+  const card = rule(HC.CSS, '.mm-confirm-card');
+  assert.match(card, /background: var\(--bg-card, #[0-9A-Fa-f]{6}\)/);
+  assert.match(card, /[^-]color: var\(--text, #[0-9A-Fa-f]{6}\)/);
+  assert.match(rule(HC.CSS, '.mm-confirm-q'), /color: var\(--text,/);
+  assert.match(rule(HC.CSS, '.mm-confirm-buttons button'), /color: var\(--text,/);
+  assert.match(rule(HC.CSS, '.mm-confirm-buttons button.mm-confirm-danger'), /background: var\(--error-fill,.*color: var\(--on-color-text,/);
+  assert.match(rule(HR.CSS, '.mm-rec'), /color: var\(--text-dim,/);
+  for (const css of [HC.CSS, HR.CSS]) {
+    assert.doesNotMatch(css, /background:\s*(#fff(fff)?\b|white\b|Canvas\b)/i);
+    assert.doesNotMatch(css, /(^|[^-])color:\s*(inherit|CanvasText)\b/i);
+  }
+});
