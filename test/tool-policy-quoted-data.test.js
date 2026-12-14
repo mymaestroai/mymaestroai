@@ -52,6 +52,35 @@ test('an unquoted word stays a word in word mode (by action it is an argument of
   assert.equal(r(`printf '%s' reboot >> ${F}`, false).cls, 'destroy');
   assert.equal(r(`printf '%s' reboot >> ${F}`, true).cls, 'write_inside');
 });
+const W = 'reb' + 'oot';
+test('a text written to a file that something else then runs keeps the word rules (allow-list, word mode)', () => {
+  const cases = [
+    `printf '#!/bin/sh\\n${W}\\n' > ${FX}/x.sh; chmod +x ${FX}/x.sh; ${FX}/x.sh`,
+    `printf '${W}' > ${FX}/f; mksh ${FX}/f`,
+    `printf 'all:\\n\\t${W}\\n' > ${FX}/Makefile; make`,
+    `printf '{"scripts":{"x":"${W}"}}' > ${FX}/package.json; npm run x`,
+    `printf '${W}' > ${FX}/f; $SHELL ${FX}/f`,
+  ];
+  for (const cmd of cases) {
+    const x = r(cmd, false);
+    assert.equal(x.cls, 'destroy', `word mode ${cmd}: ${JSON.stringify(x)}`);
+    const y = r(cmd, true);   // by action: whatever it is today, never a plain read
+    assert.ok(y.cls !== 'read', `by action ${cmd}: ${JSON.stringify(y)}`);
+  }
+});
+test('the real-shape append and a plain append plus tail stay writes', () => {
+  both(`printf '%s\\n' '- note: ${W} at 09:55' >> ${F} && tail -c 100 ${F}`, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b}: ${JSON.stringify(x)}`));
+  both(`printf 'x' >> ${F} && tail -c 3 ${F}`, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b}: ${JSON.stringify(x)}`));
+});
+test('a text piped through other programs into a shell is still code', () => {
+  for (const cmd of [`printf '${W}' | cat | sh`, `printf '${W}' | cat | mksh`, `printf '${W}' | (sh)`, `printf '${W}' | cat | busybox sh`]) {
+    both(cmd, (x, b) => assert.equal(x.cls, 'destroy', `byAction ${b} ${cmd}: ${JSON.stringify(x)}`));
+  }
+});
+test('the pipe-into-code check never lowers an admin class', () => {
+  const cmd = `printf 'scp f host:/x' > /etc/hosts | sh`;
+  both(cmd, (x, b) => assert.equal(x.cls, 'admin', `byAction ${b}: ${JSON.stringify(x)}`));
+});
 test('the redirect target is still judged as a write', () => {
   both(`printf 'reboot' >> /etc/qd-notes.md`, (x) => assert.ok(['write_outside', 'admin'].includes(x.cls), JSON.stringify(x)));
 });
