@@ -132,11 +132,12 @@ test('everyday commands that only SEARCH or EDIT with a quoted word are not refu
     `grep 'scheduled ${W} at noon' notes.md > matches.txt`,
   ]) assert.equal(r(cmd, false).cls, 'write_inside', cmd);
 });
-test('known limit: word rules do not join adjacent quotes or expand printf escapes', () => {
-  // known limit: word rules do not join adjacent quotes or expand printf escapes
-  for (const cmd of [`printf 'reb''oot' > f; sh f`, `printf 're\\x62oot' > f; sh f`]) {
+test('the word rules join adjacent quotes and expand printf escapes of a printed text (word mode)', () => {
+  for (const cmd of [`printf 'reb''oot' > f; sh f`, `printf 're\\x62oot' > f; sh f`, `printf "reb"oot > f; sh f`, `printf reb'oot' > f; sh f`,
+    `printf 're\\142oot' > f; sh f`, `printf 're\\u0062oot' > f; sh f`, `echo -e 're\\x62oot' > f; sh f`]) {
     const x = r(cmd, false);
-    assert.equal(x.cls, 'write_inside', `word mode ${cmd}: ${JSON.stringify(x)}`);
+    assert.equal(x.cls, 'destroy', `word mode ${cmd}: ${JSON.stringify(x)}`);
+    assert.equal(x.rule, 'power', cmd);
   }
 });
 test('plain data writes stay writes in both modes', () => {
@@ -146,10 +147,8 @@ test('plain data writes stay writes in both modes', () => {
     `mkdir -p d && printf 'kill switch off' > d/a.txt && cat d/a.txt`,
   ]) both(cmd, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b} ${cmd}: ${JSON.stringify(x)}`));
 });
-test('known conservative refusal: word mode is strict, a non-data command reads the printed text', () => {
-  // by action reads this as a write; word mode refuses it because git is off the data allow-list
-  const x = r(`printf '${W} noted' >> n.md && git status`, false);
-  assert.equal(x.cls, 'destroy', JSON.stringify(x));
+test('a note printed into a file followed by a read-only git command is a write (word mode too)', () => {
+  both(`printf '${W} noted' >> n.md && git status`, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b}: ${JSON.stringify(x)}`));
 });
 test('the real-shape append and a plain append plus tail stay writes', () => {
   both(`printf '%s\\n' '- note: ${W} at 09:55' >> ${F} && tail -c 100 ${F}`, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b}: ${JSON.stringify(x)}`));
