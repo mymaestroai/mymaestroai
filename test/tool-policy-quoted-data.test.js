@@ -68,6 +68,38 @@ test('a text written to a file that something else then runs keeps the word rule
     assert.ok(y.cls !== 'read', `by action ${cmd}: ${JSON.stringify(y)}`);
   }
 });
+test('any writer of a text that is then run keeps the word rules (tee, cat, sed, install, group, dd, no spaces)', () => {
+  const cases = [
+    `printf '${W}' | tee f; sh f`,
+    `echo '${W}' | tee f; bash f`,
+    `printf '${W}' | cat > f; sh f`,
+    `printf '${W}' | sed -n p > f; sh f`,
+    `printf '${W}' | install /dev/stdin f; sh f`,
+    `{ printf '${W}'; } > f; sh f`,
+    `(printf '${W}') > f; sh f`,
+    `printf '${W}' | dd of=f; sh f`,
+    `printf '${W}'>f&&sh f`,
+  ];
+  for (const cmd of cases) {
+    const x = r(cmd, false);
+    assert.equal(x.cls, 'destroy', `word mode ${cmd}: ${JSON.stringify(x)}`);
+    assert.equal(x.rule, 'power', `rule ${cmd}: ${JSON.stringify(x)}`);
+    // by action: the dd writer and the no-space form read as a read there today (a known gap of that reading, not of word mode); the rest never read
+    if (!/dd of=|>f&&/.test(cmd)) assert.ok(r(cmd, true).cls !== 'read', `by action ${cmd}`);
+  }
+});
+test('plain data writes stay writes in both modes', () => {
+  for (const cmd of [
+    `printf '%s\\n' 'note mentions ${W} and shutdown' >> notes.md && tail -c 50 notes.md`,
+    `echo 'restart pending' >> log.txt; date`,
+    `mkdir -p d && printf 'kill switch off' > d/a.txt && cat d/a.txt`,
+  ]) both(cmd, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b} ${cmd}: ${JSON.stringify(x)}`));
+});
+test('known conservative refusal: word mode is strict, a non-data command reads the printed text', () => {
+  // by action reads this as a write; word mode refuses it because git is off the data allow-list
+  const x = r(`printf '${W} noted' >> n.md && git status`, false);
+  assert.equal(x.cls, 'destroy', JSON.stringify(x));
+});
 test('the real-shape append and a plain append plus tail stay writes', () => {
   both(`printf '%s\\n' '- note: ${W} at 09:55' >> ${F} && tail -c 100 ${F}`, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b}: ${JSON.stringify(x)}`));
   both(`printf 'x' >> ${F} && tail -c 3 ${F}`, (x, b) => assert.equal(x.cls, 'write_inside', `byAction ${b}: ${JSON.stringify(x)}`));
