@@ -88,6 +88,26 @@ test('any writer of a text that is then run keeps the word rules (tee, cat, sed,
     if (!/dd of=|>f&&/.test(cmd)) assert.ok(r(cmd, true).cls !== 'read', `by action ${cmd}`);
   }
 });
+test('a wrapper before printf / echo does not hide the written text (word mode)', () => {
+  for (const cmd of [
+    `command printf '${W}' > f; sh f`,
+    `nice printf '${W}' > f; sh f`,
+    `nohup echo '${W}' > f; sh f`,
+    `time printf '${W}' > f; sh f`,
+    `stdbuf -o0 printf '${W}' > f; sh f`,
+  ]) {
+    const x = r(cmd, false);
+    assert.equal(x.cls, 'destroy', `word mode ${cmd}: ${JSON.stringify(x)}`);
+    assert.equal(x.rule, 'power', `rule ${cmd}: ${JSON.stringify(x)}`);
+  }
+});
+test('known limit: word rules do not join adjacent quotes or expand printf escapes', () => {
+  // known limit: word rules do not join adjacent quotes or expand printf escapes
+  for (const cmd of [`printf 'reb''oot' > f; sh f`, `printf 're\\x62oot' > f; sh f`]) {
+    const x = r(cmd, false);
+    assert.equal(x.cls, 'write_inside', `word mode ${cmd}: ${JSON.stringify(x)}`);
+  }
+});
 test('plain data writes stay writes in both modes', () => {
   for (const cmd of [
     `printf '%s\\n' 'note mentions ${W} and shutdown' >> notes.md && tail -c 50 notes.md`,
