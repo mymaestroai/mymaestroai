@@ -112,7 +112,8 @@ test('printed text: adjacent quotes are joined, printf and echo -e escapes expan
   assert.equal(r(`echo 're\\x62oot' >> n.md; date`, false).cls, 'write_inside');
 });
 test('cp / mv / install into a directory: the file lands under its own name there, and running it is admin', () => {
-  for (const cmd of [`cp sample.py build/ && python3 build/sample.py`, `cp -t build sample.py && python3 build/sample.py`, `mv a.sh bin/ && sh bin/a.sh`]) {
+  // the folder may not exist yet when the command is judged (an earlier step creates it): a destination without a trailing / counts too
+  for (const cmd of [`cp sample.py build/ && python3 build/sample.py`, `cp -t build sample.py && python3 build/sample.py`, `mv a.sh bin/ && sh bin/a.sh`, `mkdir newdir-not-there && cp sample.py newdir-not-there && python3 newdir-not-there/sample.py`]) {
     both(cmd, (x, b) => ADMIN_RUN(x, `byAction ${b} ${cmd}`));
   }
   both(`cp a b && ./build.sh`, (x, b) => assert.notEqual(x.rule, 'computed-program', `byAction ${b}: ${JSON.stringify(x)}`));
