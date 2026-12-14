@@ -111,3 +111,16 @@ test('printed text: adjacent quotes are joined, printf and echo -e escapes expan
   // an echo without -e does not expand: the text stays a note
   assert.equal(r(`echo 're\\x62oot' >> n.md; date`, false).cls, 'write_inside');
 });
+test('cp / mv / install into a directory: the file lands under its own name there, and running it is admin', () => {
+  for (const cmd of [`cp sample.py build/ && python3 build/sample.py`, `cp -t build sample.py && python3 build/sample.py`, `mv a.sh bin/ && sh bin/a.sh`]) {
+    both(cmd, (x, b) => ADMIN_RUN(x, `byAction ${b} ${cmd}`));
+  }
+  both(`cp a b && ./build.sh`, (x, b) => assert.notEqual(x.rule, 'computed-program', `byAction ${b}: ${JSON.stringify(x)}`));
+});
+test('git long-option abbreviations of refused options are not plain (word mode)', () => {
+  for (const opt of ['--out=f', '--outp=f', '--ext', '--textc', '--ext-d', '--pag', '--git=x']) {
+    const x = r(`printf '${W} x' >> n.md && git diff ${opt}`, false);
+    assert.equal(x.cls, 'destroy', `${opt}: ${JSON.stringify(x)}`);
+  }
+  assert.equal(r(`printf '${W} x' >> n.md && git diff --stat`, false).cls, 'write_inside');
+});

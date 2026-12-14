@@ -96,6 +96,17 @@ for (const mode of ['global', 'per-wallet']) {
       const r2 = rig({ onSign: () => pause(r2) });
       await assert.rejects(() => send(r2, { to: USDC, data: enc('approve', [ROUTER, 7n]) }), PAUSED); assert.strictEqual(r2.sent.length, 0);
     });
+    it('the token is deactivated and the wallet paused while signing: the exemption is recomputed, refused as paused, nothing sent', async () => {
+      const r = rig({ onSign: () => { r.svc.firewall.deactivate({ address: USDC, chainId: 8453, reason: 'test' }, PASS); pause(r); } });
+      await assert.rejects(() => send(r, { to: USDC, data: enc('approve', [ROUTER, 0n]) }), PAUSED);
+      assert.strictEqual(r.sent.length, 0);
+    });
+    it('a forged _meta.pausePassed does not survive on a firewall-refused row', async () => {
+      const r = rig();
+      await assert.rejects(() => send(r, { to: FAKE_TOKEN, data: enc('approve', [ROUTER, 0n]), _meta: { pausePassed: 'revoke' } }), () => true);
+      const rows = r.audit().filter(x => x.action === 'FIREWALL_REFUSED'); assert.ok(rows.length);
+      for (const row of rows) assert.strictEqual(row.params.pausePassed, undefined);
+    });
   });
 }
 
