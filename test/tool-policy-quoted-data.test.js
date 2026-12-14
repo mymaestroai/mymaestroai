@@ -101,6 +101,37 @@ test('a wrapper before printf / echo does not hide the written text (word mode)'
     assert.equal(x.rule, 'power', `rule ${cmd}: ${JSON.stringify(x)}`);
   }
 });
+test('every wrapper before printf / echo (env, timeout, exec, nohup ...) keeps the written text read (word mode)', () => {
+  for (const cmd of [
+    `command -p printf '${W}' > f; sh f`,
+    `nice -n 5 printf '${W}' > f; sh f`,
+    `nohup echo '${W}' > f; sh f`,
+    `time -p printf '${W}' > f; sh f`,
+    `stdbuf -o0 echo '${W}' > f; sh f`,
+    `exec printf '${W}' > f; sh f`,
+    `env FOO=1 printf '${W}' > f; sh f`,
+    `timeout 5 printf '${W}' > f; sh f`,
+    `builtin echo '${W}' > f; sh f`,
+    `sudo -n printf '${W}' > f; sh f`,
+    `! printf '${W}' > f; sh f`,
+  ]) {
+    const x = r(cmd, false);
+    assert.equal(x.cls, /^sudo/.test(cmd) ? 'admin' : 'destroy', `word mode ${cmd}: ${JSON.stringify(x)}`);
+  }
+});
+test('everyday commands that only SEARCH or EDIT with a quoted word are not refused (word mode)', () => {
+  // each was write_inside before the quoted text of every segment was read (probed)
+  for (const cmd of [
+    `sed -i 's/shutdown/stop/' f`,
+    `grep -n 'kill' src.js > hits.txt`,
+    `jq '.${W}' cfg.json > out.json`,
+    `git log --grep='${W}' > log.txt`,
+    `grep -rn 'shutdown' src > hits.txt && wc -l hits.txt`,
+    `sed -i 's/halt/stop/' a.js && npm test`,
+    `cp a b && git commit -m 'fix kill handling' -a`,
+    `grep 'scheduled ${W} at noon' notes.md > matches.txt`,
+  ]) assert.equal(r(cmd, false).cls, 'write_inside', cmd);
+});
 test('known limit: word rules do not join adjacent quotes or expand printf escapes', () => {
   // known limit: word rules do not join adjacent quotes or expand printf escapes
   for (const cmd of [`printf 'reb''oot' > f; sh f`, `printf 're\\x62oot' > f; sh f`]) {
