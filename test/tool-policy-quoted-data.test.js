@@ -1,0 +1,69 @@
+'use strict';
+// Quoted literal arguments of printf / echo are data in word mode (by-action off): the words in them are no commands. Everything
+// else in the command is judged as before, and by-action never answers laxer. Refusals name the word that matched.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const tp = require('../lib/tool-policy');
+tp.setMemberProviders({ memberDefaults: () => ({}), ownerGrants: () => ({}) });
+
+const FX = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'policy-qd-')));
+const F = path.join(FX, 'notes.md');
+const o = { cwd: FX, roots: [FX], agentName: 'w-qd' };
+const r = (cmd, byAction) => tp.classifyCommand(cmd, { ...o, byAction });
+const both = (cmd, fn) => { for (const b of [false, true]) fn(r(cmd, b), b); };
+const BAD = ['destroy', 'admin', 'send'];
+
+test('a note about a restart, printed into a file, is a write in both modes', () => {
+  const cmd = `printf '%s\\n' '- note: machine reboot at 09:55; watch the journal; it ends without a shutdown target; watchers restarted; ref 123; done at 12:11' >> ${F} && tail -c 100 ${F}`;
+  both(cmd, (x, b) => { assert.equal(x.cls, 'write_inside', `byAction ${b}: ${JSON.stringify(x)}`); });
+});
+test('echo with a quoted text is a write; a $ in a double-quoted text keeps the word rules', () => {
+  both(`echo "machine reboot noted" >> ${F}`, (x) => assert.equal(x.cls, 'write_inside'));
+  both(`echo 'machine shutdown noted' >> ${F}`, (x) => assert.equal(x.cls, 'write_inside'));
+  both(`/usr/bin/printf 'reboot\\n' >> ${F}`, (x) => assert.equal(x.cls, 'write_inside'));
+  both(`builtin echo 'reboot' >> ${F}`, (x) => assert.equal(x.cls, 'write_inside'));
+  // the text has an interpreter-looking word (watch), so the word rules read it all: a $ keeps the double-quoted text visible
+  assert.equal(r(`echo "$HOME reboot, watch" >> ${F}`, false).cls, 'destroy');
+  assert.equal(r(`echo "reboot, watch" >> ${F}`, false).cls, 'write_inside');
+});
+test('anything that could run the text, or any other word, is still judged by the word rules', () => {
+  const cases = [
+    `printf 'x' >> ${F}; reboot`,
+    `printf 'x' >> ${F} && shutdown -h now`,
+    `printf "$(reboot)" >> ${F}`,
+    'printf `reboot` >> ' + F,
+    `printf 'reboot' | sh`,
+    `echo 'reboot' | bash`,
+    `bash -c 'reboot'`,
+    `eval 'reboot'`,
+    `echo 'reboot' >> ${F}; kill 1`,
+    `printf 'mail me' >> ${F}; mail root`,
+  ];
+  for (const cmd of cases) {
+    const x = r(cmd, false), y = r(cmd, true);
+    assert.ok(BAD.includes(x.cls), `word mode ${cmd}: ${JSON.stringify(x)}`);
+    assert.ok(BAD.includes(y.cls), `by action ${cmd}: ${JSON.stringify(y)}`);
+  }
+});
+test('an unquoted word stays a word in word mode (by action it is an argument of printf, an append)', () => {
+  assert.equal(r(`printf '%s' reboot >> ${F}`, false).cls, 'destroy');
+  assert.equal(r(`printf '%s' reboot >> ${F}`, true).cls, 'write_inside');
+});
+test('the redirect target is still judged as a write', () => {
+  both(`printf 'reboot' >> /etc/qd-notes.md`, (x) => assert.ok(['write_outside', 'admin'].includes(x.cls), JSON.stringify(x)));
+});
+test('the refusal names the rule and the matched word', () => {
+  const x = r('reboot', false);
+  assert.equal(x.rule, 'power');
+  const text = tp.denialText({ decision: 'deny', ...x, summary: 'reboot' });
+  assert.ok(text.startsWith('[DENIED BY POLICY: power]'), text);
+  assert.ok(text.includes('the word "reboot"'), text);
+  assert.equal((text.match(/shuts down, restarts or halts this computer/g) || []).length, 1, text);
+  const y = r('reboot', true);
+  assert.ok(tp.denialText({ decision: 'deny', ...y, summary: 'reboot' }).includes('the word "reboot"'));
+  assert.ok(r('mail root', false).reason.includes('the word "mail"'));
+  assert.ok(r('kill 1', false).reason.includes('the word "kill"'));
+});
