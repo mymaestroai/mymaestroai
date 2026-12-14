@@ -156,6 +156,28 @@ describe('wallet_swap: unchanged paths', () => {
   });
 });
 
+describe('wallet_swap: approval errors before vs after broadcast', () => {
+  it('(p1) allowance 1_000_000n, approve simulation reverts (pre-broadcast): nothing sent, original error, no revoke', async () => {
+    const r = rig({ allowance: 1_000_000n }); const pub = r.svc.clients('base').public;
+    pub.call = async tx => { if (tx.to === USDC) { const e = new Error('revert'); e.shortMessage = 'execution reverted: APPROVE'; throw e; } return { data: '0x' }; };
+    await assert.rejects(() => r.svc.swap(SWAP), e => /^Token approval was not sent: /.test(e.message) && /Simulation failed, so nothing was sent/.test(e.message) && /APPROVE/.test(e.message)
+      && !/outcome is unknown|revoke|STILL SET/i.test(e.message) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 0);
+  });
+  it('(p2) trading paused at approval time: no revoke, no STILL SET wording', async () => {
+    const r = rig(); const pub = r.svc.clients('base').public; const call = pub.call;
+    pub.call = async tx => { if (tx.to === USDC) r.svc.setPaused(true); return call(tx); };
+    await assert.rejects(() => r.svc.swap(SWAP), e => /^Token approval was not sent: /.test(e.message) && /PAUSED/.test(e.message)
+      && !/outcome is unknown|revoke|STILL SET/i.test(e.message) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 0);
+  });
+  it('(p3) broadcast attempted, then the RPC throws: unknown outcome, revoke path', async () => {
+    const r = rig({ allowance: 1_000_000n, onSend: (tx, n) => { if (n === 1) throw new Error('rpc dropped'); return 'success'; } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => /outcome is unknown/.test(e.message) && /rpc dropped/.test(e.message) && !/^Token approval was not sent/.test(e.message) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 2); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]);
+  });
+});
+
 describe('wallet_swap: pending receipts and nonce order', () => {
   it('(g) approval receipt pending: revoke sent at once, swap not sent, message has hash, token, router, amount', async () => {
     const r = rig({ onSend: (tx, n) => (n === 1 ? 'pending' : 'success') });
