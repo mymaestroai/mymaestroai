@@ -256,6 +256,17 @@ describe('wallet_swap: only a failed broadcast is flagged (prepare and sign are 
     await assert.rejects(() => r.svc.swap(SWAP), e => (NOT_SENT(e) && /signer locked/.test(e.message) && e.broadcastAttempted === undefined) || assert.fail(e.message));
     assert.strictEqual(r.sent.length, 0); assert.strictEqual(r.prepared.length, 1);
   });
+  it('(r2b) trading paused while signing: swap stops before any submission, no flag, no revoke', async () => {
+    const r = rig({ allowance: 1_000_000n, onSign: () => r.svc.setPaused(true) });
+    await assert.rejects(() => r.svc.swap(SWAP), e => (NOT_SENT(e) && /PAUSED/.test(e.message) && e.broadcastAttempted === undefined) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 0); assert.strictEqual(r.signed.length, 1);
+  });
+  it('(r2c) trading paused while signing a plain sendTransaction: refused with the paused error, nothing submitted', async () => {
+    const r = rig({ onSign: () => r.svc.setPaused(true) });
+    await assert.rejects(() => r.svc.sendTransaction({ agent: 'trader', wallet: 'bot', to: r.svc.walletAddress('bot'), network: 'base' }),
+      e => (/Trading is PAUSED by the owner/.test(e.message) && e.broadcastAttempted === undefined) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 0);
+  });
   it('(r3) sendRawTransaction throws: flagged with the local hash, revoke sent, message names the approval hash', async () => {
     const r = rig({ allowance: 1_000_000n, onSend: (tx, n) => { if (n === 1) throw new Error('rpc dropped'); return 'success'; } });
     await assert.rejects(() => r.svc.swap(SWAP), e => {
