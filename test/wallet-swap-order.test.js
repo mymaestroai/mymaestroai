@@ -134,10 +134,25 @@ describe('wallet_swap: unchanged paths', () => {
     const rev = rig({ allowance: 10n ** 12n, onSend: () => 'reverted' }); const out = await rev.svc.swap(SWAP);
     assert.strictEqual(out.ok, false); assert.strictEqual(rev.sent.length, 1); assert.ok(!out.approvalNote);
   });
-  it('an approval that mined but reverted: the swap is not attempted; a revoke is still sent (harmless) and the message names the approval', async () => {
+  it('(c) an approval that mined but reverted: nothing was approved, so NO revoke is sent and the swap is not attempted', async () => {
     const r = rig({ onSend: (tx, n) => (n === 1 ? 'reverted' : 'success') });
-    await assert.rejects(() => r.svc.swap(SWAP), e => /approval transaction 0xa+1 did not succeed \(reverted\)/.test(e.message) && /Swap not attempted/.test(e.message) || assert.fail(e.message));
-    assert.strictEqual(r.sent.length, 2); assert.strictEqual(r.sent[1].to, USDC); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]);
+    await assert.rejects(() => r.svc.swap(SWAP), e => e.message === 'Token approval reverted; nothing was approved and the swap was not attempted.' || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 1); assert.deepStrictEqual(r.decode(r.sent[0]).args, [ROUTER, RAW]);
+  });
+  it('(d) the approval send throws (answer lost): outcome unknown, revoke sent, error names token/router/amount, revoke outcome and the original error', async () => {
+    const r = rig({ onSend: (tx, n) => { if (n === 1) throw new Error('response lost'); return 'success'; } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => {
+      const m = e.message;
+      assert.match(m, /outcome is unknown/); assert.match(m, /response lost/);
+      assert.ok(m.includes(USDC) && m.includes(ROUTER) && m.includes(String(RAW)), m);
+      assert.match(m, /revoke was sent and confirmed.*0xa+2/); assert.match(m, /Swap not attempted/); return true;
+    });
+    assert.strictEqual(r.sent.length, 2); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]); assert.ok(r.sent.every(t => t.to === USDC));
+    const p = rig({ onSend: (tx, n) => { if (n === 1) throw new Error('response lost'); return 'pending'; } });
+    await assert.rejects(() => p.svc.swap(SWAP), e => /outcome is unknown/.test(e.message) && /but has not confirmed yet/.test(e.message) && /may still stand/.test(e.message) || assert.fail(e.message));
+    const f = rig({ onSend: () => { throw new Error('response lost'); } });
+    await assert.rejects(() => f.svc.swap(SWAP), e => /outcome is unknown/.test(e.message) && /response lost/.test(e.message) && /revoke failed too/.test(e.message) && /person must check/.test(e.message) && /STILL SET/.test(e.message) || assert.fail(e.message));
+    assert.strictEqual(f.sent.length, 2);
   });
 });
 
@@ -148,7 +163,7 @@ describe('wallet_swap: pending receipts and nonce order', () => {
       const m = e.message;
       assert.match(m, /The approval transaction 0xa+1 did not confirm in time; /);
       assert.ok(m.includes(USDC) && m.includes(ROUTER) && m.includes(String(RAW)), m);
-      assert.match(m, /a transaction setting it back to 0 was sent after it \(0xa+2\)\./); assert.match(m, /Swap not attempted/);
+      assert.match(m, /The approval was then set back to 0 \(transaction 0xa+2\)\./); assert.match(m, /Swap not attempted/);
       return true;
     });
     assert.strictEqual(r.sent.length, 2);
@@ -164,8 +179,20 @@ describe('wallet_swap: pending receipts and nonce order', () => {
     const r = rig({ onSend: (tx, n) => (n === 2 ? 'pending' : 'success') });
     const out = await r.svc.swap(SWAP);
     assert.strictEqual(out.ok, true); assert.strictEqual(out.status, 'pending');
-    assert.strictEqual(out.note, 'The swap is still pending; a transaction setting the approval back to 0 was sent after it (0x' + 'a'.repeat(63) + '3), so no approval stays standing either way.');
+    assert.strictEqual(out.note, 'The swap is still pending; the approval was set back to 0 after it (transaction 0x' + 'a'.repeat(63) + '3).');
+    assert.ok(!/either way/.test(out.note)); assert.strictEqual(out.swapTxHash, '0x' + 'a'.repeat(63) + '2'); assert.strictEqual(out.revokeTxHash, '0x' + 'a'.repeat(63) + '3');
     assert.strictEqual(r.sent.length, 3); assert.strictEqual(r.sent[1].to, ROUTER); assert.strictEqual(r.sent[2].to, USDC); assert.deepStrictEqual(r.decode(r.sent[2]).args, [ROUTER, 0n]);
+  });
+  it('(h1) swap pending and the revoke pending too: no "either way" promise, both hashes, may-still-stand wording', async () => {
+    const r = rig({ onSend: (tx, n) => (n >= 2 ? 'pending' : 'success') });
+    const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, true); assert.strictEqual(out.status, 'pending'); assert.ok(!/either way/.test(out.note));
+    assert.strictEqual(out.note, `The swap is still pending; a transaction setting the approval back to 0 was sent after it (0x${'a'.repeat(63)}3) but has not confirmed yet: until it does, the approval of ${RAW} (raw units) of ${USDC} to router ${ROUTER} may still stand.`);
+    assert.strictEqual(out.swapTxHash, '0x' + 'a'.repeat(63) + '2'); assert.strictEqual(out.revokeTxHash, '0x' + 'a'.repeat(63) + '3');
+  });
+  it('(g3) approval pending and the revoke pending too: the message says the revoke has not confirmed and the approval may still stand', async () => {
+    const r = rig({ onSend: () => 'pending' });
+    await assert.rejects(() => r.svc.swap(SWAP), e => /did not confirm in time/.test(e.message) && /A transaction setting it back to 0 was sent after it \(0xa+2\) but has not confirmed yet: until it does, the approval may still stand/.test(e.message) || assert.fail(e.message));
   });
   it('(h2) swap pending after an approval and the revoke send fails: still ok/pending, with the still-set warning', async () => {
     const r = rig({ onSend: (tx, n) => { if (n === 2) return 'pending'; if (n === 3) throw new Error('rpc down'); return 'success'; } });
