@@ -134,8 +134,54 @@ describe('wallet_swap: unchanged paths', () => {
     const rev = rig({ allowance: 10n ** 12n, onSend: () => 'reverted' }); const out = await rev.svc.swap(SWAP);
     assert.strictEqual(out.ok, false); assert.strictEqual(rev.sent.length, 1); assert.ok(!out.approvalNote);
   });
-  it('a failed approval means the swap is not attempted and no revoke is sent', async () => {
-    const r = rig({ onSend: () => 'reverted' });
-    await assert.rejects(() => r.svc.swap(SWAP), /approval did not confirm/); assert.strictEqual(r.sent.length, 1);
+  it('an approval that mined but reverted: the swap is not attempted; a revoke is still sent (harmless) and the message names the approval', async () => {
+    const r = rig({ onSend: (tx, n) => (n === 1 ? 'reverted' : 'success') });
+    await assert.rejects(() => r.svc.swap(SWAP), e => /approval transaction 0xa+1 did not succeed \(reverted\)/.test(e.message) && /Swap not attempted/.test(e.message) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 2); assert.strictEqual(r.sent[1].to, USDC); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]);
+  });
+});
+
+describe('wallet_swap: pending receipts and nonce order', () => {
+  it('(g) approval receipt pending: revoke sent at once, swap not sent, message has hash, token, router, amount', async () => {
+    const r = rig({ onSend: (tx, n) => (n === 1 ? 'pending' : 'success') });
+    await assert.rejects(() => r.svc.swap(SWAP), e => {
+      const m = e.message;
+      assert.match(m, /The approval transaction 0xa+1 did not confirm in time; /);
+      assert.ok(m.includes(USDC) && m.includes(ROUTER) && m.includes(String(RAW)), m);
+      assert.match(m, /a transaction setting it back to 0 was sent after it \(0xa+2\)\./); assert.match(m, /Swap not attempted/);
+      return true;
+    });
+    assert.strictEqual(r.sent.length, 2);
+    assert.deepStrictEqual(r.decode(r.sent[0]).args, [ROUTER, RAW]); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]);
+    assert.ok(r.sent.every(t => t.to === USDC), 'the swap was never sent');
+  });
+  it('(g2) approval pending and the revoke send fails: the still-set warning is in the message', async () => {
+    const r = rig({ onSend: (tx, n) => { if (n === 1) return 'pending'; throw new Error('rpc down'); } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => /did not confirm in time/.test(e.message) && /STILL SET/.test(e.message) && e.message.includes(ROUTER) && e.message.includes(String(RAW)) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 2);
+  });
+  it('(h) swap receipt pending after an approval: revoke sent after the swap; result stays ok/pending with the note', async () => {
+    const r = rig({ onSend: (tx, n) => (n === 2 ? 'pending' : 'success') });
+    const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, true); assert.strictEqual(out.status, 'pending');
+    assert.strictEqual(out.note, 'The swap is still pending; a transaction setting the approval back to 0 was sent after it (0x' + 'a'.repeat(63) + '3), so no approval stays standing either way.');
+    assert.strictEqual(r.sent.length, 3); assert.strictEqual(r.sent[1].to, ROUTER); assert.strictEqual(r.sent[2].to, USDC); assert.deepStrictEqual(r.decode(r.sent[2]).args, [ROUTER, 0n]);
+  });
+  it('(h2) swap pending after an approval and the revoke send fails: still ok/pending, with the still-set warning', async () => {
+    const r = rig({ onSend: (tx, n) => { if (n === 2) return 'pending'; if (n === 3) throw new Error('rpc down'); return 'success'; } });
+    const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, true); assert.strictEqual(out.status, 'pending'); assert.match(out.note, /The swap is still pending\. WARNING.*STILL SET/);
+  });
+  it('(h3) swap pending but no approval was needed: no revoke is sent', async () => {
+    const r = rig({ allowance: 10n ** 12n, onSend: () => 'pending' });
+    const out = await r.svc.swap(SWAP); assert.strictEqual(out.status, 'pending'); assert.strictEqual(r.sent.length, 1); assert.ok(!out.note);
+  });
+  it('(n) nonce order: no transaction (approval, swap or revoke) carries an explicit nonce, so viem takes the PENDING transaction count (blockTag "pending") and the revoke mines after earlier pending ones', async () => {
+    const r = rig({ onSend: (tx, n) => (n === 2 ? 'reverted' : 'success') }); await r.svc.swap(SWAP);
+    assert.strictEqual(r.sent.length, 3);
+    for (const t of r.sent) { assert.strictEqual(t.nonce, undefined); assert.strictEqual(t.nonceManager, undefined); assert.strictEqual(t.blockTag, undefined); }
+    // and the source of the nonce is viem's own default, which reads the pending count
+    const src = fs.readFileSync(require.resolve('viem/actions').replace(/index\.js$/, '') + 'wallet/prepareTransactionRequest.js', 'utf8');
+    assert.match(src, /getTransactionCount[\s\S]{0,200}blockTag: 'pending'/);
   });
 });
