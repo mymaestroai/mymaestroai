@@ -6,6 +6,9 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Wallet swaps check safety before granting spending permission.** A swap checks every wallet safety rule (token, amounts, exchange contract, network) before it lets the exchange spend the token. If it fails after permission was given, your Maestro takes the permission back (sets it to zero) and says so; if that fails, it plainly says the permission is still set.
+- **Quoted words in a note no longer refused.** printf or echo to an agent's own file is no longer refused because the quoted text mentions words like reboot or shutdown. Commands that really run something (after a ; or &&, inside $( ), or piped into a shell) are still refused. Every refusal now names the word that matched.
+
 - **Fixed: two agents saving verified figures at the same moment could lose one.** The shared table of verified figures now keeps every figure when several agents save at once.
 
 - **An agent answering a question for another agent stays in its lane.** While it answers, it can't start helpers or ask a third agent, on every kind of model, and it can schedule only its own reminders.

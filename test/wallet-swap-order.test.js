@@ -1,0 +1,141 @@
+'use strict';
+
+// wallet_swap order: every firewall check on the swap runs BEFORE an approval is signed; an approval that was
+// sent and then not followed by a successful swap is set back to 0, and the result says so (or says it is still set).
+
+process.env.HUB_WALLET_AGENTS = 'trader';
+process.env.HUB_WALLET_OWNER = '0x' + '44'.repeat(20);   // a made-up owner address, built here so no literal address sits in the file
+process.env.HUB_WALLET_OWNER_LABEL = 'owner.eth';
+const { describe, it } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs'), os = require('os'), path = require('path');
+const viem = require('viem');
+const { Keystore } = require('../lib/wallet/keystore');
+const { WalletService, NETWORKS } = require('../lib/wallet/service');
+const { NATIVE, rules } = require('../lib/wallet/firewall');
+const tools = require('../lib/wallet/tools');
+
+const ROUTER = NETWORKS.base.aggregator.router, USDC = NETWORKS.base.tokens.USDC;
+const FAKE_TOKEN = '0x' + '0'.repeat(39) + '1';   // a made-up token, not on the allow-list
+const PASS = 'test passphrase 123';
+
+const swapCalldata = (self, dstToken, amount, minReturnAmount) => viem.encodeFunctionData({ abi: rules().get('0xe21fd0e9').abi, functionName: 'swap', args: [{ callTarget: ROUTER, approveTarget: ROUTER, targetData: '0x',
+  desc: { srcToken: USDC, dstToken, srcReceivers: [], srcAmounts: [], feeReceivers: [], feeAmounts: [], dstReceiver: self, amount, minReturnAmount, flags: 0n, permit: '0x' }, clientData: '0x' }] });
+
+/**
+ * Fake chain + aggregator. `onSend(tx, n)` runs for the n-th signed transaction (1-based): throw to fail at send,
+ * or return a receipt status ('success' by default).
+ */
+function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-'));
+  const ks = new Keystore({ file: path.join(dir, 'ks.json'), kdf: { N: 1024, r: 8, p: 1 }, backupDir: path.join(dir, 'bk') }); ks.init(PASS); const w = ks.createWallet('bot');
+  const sent = []; const statuses = new Map();
+  const pub = {
+    getBalance: async () => 10n ** 18n, getGasPrice: async () => 6_000_000n, estimateGas: async () => 150_000n, call: async () => ({ data: '0x' }),
+    readContract: async ({ functionName }) => functionName === 'decimals' ? 6 : functionName === 'allowance' ? allowance : 5_000_000n,
+    waitForTransactionReceipt: async ({ hash }) => ({ status: statuses.get(hash) || 'success', gasUsed: 120_000n, transactionHash: hash }),
+  };
+  const clientFactory = () => ({ public: pub, walletFor: () => ({ sendTransaction: async tx => {
+    sent.push(tx); const hash = '0x' + String(sent.length).padStart(64, 'a');
+    const st = await onSend(tx, sent.length); if (st) statuses.set(hash, st); return hash; } }) });
+  const fetchImpl = async (url, init) => {
+    let body;
+    if (url.includes('/route/build')) {
+      const { routeSummary: rs, slippageTolerance } = JSON.parse(init.body);
+      body = { code: 0, data: { routerAddress: ROUTER, data: swapCalldata(w.address, dstToken, BigInt(rs.amountIn), BigInt(rs.amountOut) * BigInt(10000 - slippageTolerance) / 10000n), amountOut: '2760000', transactionValue: '0', gasUsd: '0.01' } };
+    } else {
+      const sp = new URL(url).searchParams;
+      body = { code: 0, data: { routerAddress: ROUTER, routeSummary: { tokenIn: sp.get('tokenIn'), amountIn: sp.get('amountIn'), amountOut: '2760000', amountInUsd: 2.76, amountOutUsd: 2.75, gasUsd: '0.01' } } };
+    }
+    return { ok: true, json: async () => body };
+  };
+  const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => 1_700_000_000_000 });
+  const decode = tx => viem.decodeFunctionData({ abi: viem.erc20Abi, data: tx.data });
+  return { svc, sent, decode, ks };
+}
+const SWAP = { agent: 'trader', wallet: 'bot', tokenIn: 'USDC', tokenOut: 'ETH', amountIn: '2.5' };
+const RAW = 2_500_000n;
+
+describe('wallet_swap: firewall before approval', () => {
+  it('(a) a destination token that is not allow-listed: nothing is signed or sent, the firewall refusal comes back', async () => {
+    const r = rig({ dstToken: FAKE_TOKEN });
+    await assert.rejects(() => r.svc.swap(SWAP), /REFUSED \(firewall\).*desc\.dstToken .* is not an allow-listed token on chain 8453/);
+    assert.strictEqual(r.sent.length, 0);
+    // through the tool wrapper the agent sees the same refusal
+    const spec = tools.toolSpecs(() => r.svc).find(s => s.name === 'wallet_swap');
+    const text = await tools.runTool(spec, { wallet: 'bot', tokenIn: 'USDC', tokenOut: 'ETH', amountIn: '2.5' }, 'trader');
+    assert.match(text, /^\[WALLET ERROR\] REFUSED \(firewall\).*dstToken/); assert.strictEqual(r.sent.length, 0);
+  });
+  it('(a2) a refused swap is refused on a dry run too, even while an approval would be needed', async () => {
+    const r = rig({ dstToken: FAKE_TOKEN });
+    await assert.rejects(() => r.svc.swap({ ...SWAP, dryRun: true }), /REFUSED \(firewall\)/); assert.strictEqual(r.sent.length, 0);
+  });
+  it('(b) router not allow-listed (deactivated): nothing is signed or sent', async () => {
+    const r = rig();
+    r.svc.firewall.deactivate({ address: ROUTER, chainId: 8453, reason: 'test' }, PASS);
+    await assert.rejects(() => r.svc.swap(SWAP), /REFUSED \(firewall\).*DEACTIVATED/);
+    assert.strictEqual(r.sent.length, 0);
+  });
+  it('(b2) the aggregator naming another router is refused before anything is sent', async () => {
+    const r = rig(); const orig = r.svc.fetch;
+    r.svc.fetch = async (u, i) => { const res = await orig(u, i); if (!u.includes('/route/build')) return res; const b = await res.json(); b.data.routerAddress = FAKE_TOKEN; return { ok: true, json: async () => b }; };
+    await assert.rejects(() => r.svc.swap(SWAP), /not the pinned router/); assert.strictEqual(r.sent.length, 0);
+  });
+});
+
+describe('wallet_swap: revoke after a failed swap', () => {
+  it('(c1) approval sent, swap refused at send: approve(router, 0) is sent and the error says so', async () => {
+    const r = rig({ onSend: (tx, n) => { if (n === 2) throw new Error('rpc down'); return 'success'; } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => /rpc down/.test(e.message) && /The approval was set back to 0 \(transaction 0xa+3\)/.test(e.message) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 3);
+    const [ap, , rv] = r.sent.map(t => t.to === USDC ? r.decode(t) : null);
+    assert.deepStrictEqual(ap.args, [ROUTER, RAW]); assert.deepStrictEqual(rv.args, [ROUTER, 0n]); assert.strictEqual(r.sent[2].to, USDC);
+  });
+  it('(c2) approval sent, swap reverts on-chain: revoke sent and the result says so', async () => {
+    const r = rig({ onSend: (tx, n) => (n === 2 ? 'reverted' : 'success') });
+    const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, false); assert.match(out.error, /REVERTED/); assert.match(out.error, /The approval was set back to 0 \(transaction 0xa+3\)/);
+    assert.strictEqual(r.sent.length, 3); assert.deepStrictEqual(r.decode(r.sent[2]).args, [ROUTER, 0n]);
+  });
+  it('(c3) swap simulation fails after the approval: the approval is set back to 0', async () => {
+    const r = rig(); let calls = 0; const pub = r.svc.clients('base').public;
+    pub.call = async tx => { calls++; if (tx.to === ROUTER) { const e = new Error('revert'); e.shortMessage = 'execution reverted: STF'; throw e; } return { data: '0x' }; };
+    await assert.rejects(() => r.svc.swap(SWAP), /Simulation failed.*STF.*The approval was set back to 0/s);
+    assert.strictEqual(r.sent.length, 2); assert.deepStrictEqual(r.decode(r.sent[0]).args, [ROUTER, RAW]); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]);
+  });
+  it('(d) the revoke itself fails: the result says the approval is still set, with amount and router', async () => {
+    const r = rig({ onSend: (tx, n) => { if (n === 2) throw new Error('rpc down'); if (n === 3) throw new Error('nonce too low'); return 'success'; } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => /rpc down/.test(e.message) && /setting the approval back to 0 FAILED \(nonce too low\)/.test(e.message)
+      && e.message.includes(String(RAW)) && e.message.includes(ROUTER) && /STILL SET/.test(e.message) || assert.fail(e.message));
+  });
+  it('(d2) the revoke is mined but reverts: the result says the approval may still be set', async () => {
+    const r = rig({ onSend: (tx, n) => (n === 2 ? 'reverted' : n === 3 ? 'reverted' : 'success') });
+    const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, false); assert.match(out.error, /STILL BE SET/); assert.ok(out.error.includes(ROUTER) && out.error.includes(String(RAW)));
+  });
+});
+
+describe('wallet_swap: unchanged paths', () => {
+  it('(e) happy path: approval (exact amount) then swap, nothing else', async () => {
+    const r = rig(); const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, true); assert.strictEqual(r.sent.length, 2);
+    assert.strictEqual(r.sent[0].to, USDC); assert.deepStrictEqual(r.decode(r.sent[0]).args, [ROUTER, RAW]);
+    assert.strictEqual(r.sent[1].to, ROUTER);
+  });
+  it('(e2) dry run with an approval needed: nothing is sent, and it says an approval would come first', async () => {
+    const r = rig(); const out = await r.svc.swap({ ...SWAP, dryRun: true });
+    assert.strictEqual(out.needsApproval, true); assert.strictEqual(r.sent.length, 0);
+  });
+  it('(f) allowance already sufficient: no approval; a failing swap sends no revoke', async () => {
+    const ok = rig({ allowance: 10n ** 12n }); await ok.svc.swap(SWAP); assert.strictEqual(ok.sent.length, 1); assert.strictEqual(ok.sent[0].to, ROUTER);
+    const bad = rig({ allowance: 10n ** 12n, onSend: () => { throw new Error('rpc down'); } });
+    await assert.rejects(() => bad.svc.swap(SWAP), e => /rpc down/.test(e.message) && !/approval/i.test(e.message) || assert.fail(e.message));
+    assert.strictEqual(bad.sent.length, 1);
+    const rev = rig({ allowance: 10n ** 12n, onSend: () => 'reverted' }); const out = await rev.svc.swap(SWAP);
+    assert.strictEqual(out.ok, false); assert.strictEqual(rev.sent.length, 1); assert.ok(!out.approvalNote);
+  });
+  it('a failed approval means the swap is not attempted and no revoke is sent', async () => {
+    const r = rig({ onSend: () => 'reverted' });
+    await assert.rejects(() => r.svc.swap(SWAP), /approval did not confirm/); assert.strictEqual(r.sent.length, 1);
+  });
+});
