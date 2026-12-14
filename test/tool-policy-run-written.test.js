@@ -1,4 +1,5 @@
 'use strict';
+// (Narrowed: only shells count, interpreters and compilers do not; see the tests at the end.)
 // A file written in a command and run by a later segment of the same command: admin (computed-program), in both readings, whatever
 // program wrote it; a file only READ stays a write. Also: read-only git after a printed note, and normalised printed text.
 const { test } = require('node:test');
@@ -28,7 +29,7 @@ test('awk, sed, grep and a here-string write a file that sh then runs: admin in 
     `cp a f && sh f`,
     `mv a f; ./f`,
     `echo x > f; ${FX}/f`,
-    `echo x > f; python3 f`,
+    // (python3 / node reading a written file used to be listed here: narrowed, see the tests at the end of this file)
     `echo x > f; source f`,
     `echo x > f; . f`,
     `echo x > f; sh < f`,
@@ -41,7 +42,7 @@ test('awk, sed, grep and a here-string write a file that sh then runs: admin in 
     `echo x > f; xargs -a f sh -c 'true'`,
     `cd ${FX} && echo x > f && sh ${FX}/f`,
     `echo x >| f; busybox sh f`,
-    `echo x &> f; node f`,
+    `echo x &> f; busybox sh f`,
   ]) both(cmd, (x, b) => {
     if (x.cls === 'destroy') return;   // already stricter where it was destroy
     // awk -f / sed -f already had their own admin rule in word mode: kept
@@ -113,7 +114,7 @@ test('printed text: adjacent quotes are joined, printf and echo -e escapes expan
 });
 test('cp / mv / install into a directory: the file lands under its own name there, and running it is admin', () => {
   // the folder may not exist yet when the command is judged (an earlier step creates it): a destination without a trailing / counts too
-  for (const cmd of [`cp sample.py build/ && python3 build/sample.py`, `cp -t build sample.py && python3 build/sample.py`, `mv a.sh bin/ && sh bin/a.sh`, `mkdir newdir-not-there && cp sample.py newdir-not-there && python3 newdir-not-there/sample.py`]) {
+  for (const cmd of [`cp sample.sh build/ && sh build/sample.sh`, `cp -t build sample.sh && bash build/sample.sh`, `mv a.sh bin/ && sh bin/a.sh`, `mkdir newdir-not-there && cp sample.sh newdir-not-there && sh newdir-not-there/sample.sh`]) {
     both(cmd, (x, b) => ADMIN_RUN(x, `byAction ${b} ${cmd}`));
   }
   both(`cp a b && ./build.sh`, (x, b) => assert.notEqual(x.rule, 'computed-program', `byAction ${b}: ${JSON.stringify(x)}`));
@@ -124,4 +125,29 @@ test('git long-option abbreviations of refused options are not plain (word mode)
     assert.equal(x.cls, 'destroy', `${opt}: ${JSON.stringify(x)}`);
   }
   assert.equal(r(`printf '${W} x' >> n.md && git diff --stat`, false).cls, 'write_inside');
+});
+
+// Narrowed: only a SHELL running a file the command wrote (sh/bash/source/./ ./f) is computed-program. Interpreters and compilers
+// reading a file written in the same command, and a binary a compiler built with -o, are classified by their own rules.
+test('interpreters and compiler output reading or running a file written in the same command are not computed-program', () => {
+  for (const cmd of [
+    `sed -i s/a/b/ x.js && node x.js`,
+    `gcc -o prog main.c && ./prog`,
+    `printf '{}' > w.json && python3 -m json.tool w.json`,
+    `echo 1 > a.py && python3 a.py`,
+  ]) both(cmd, (x, b) => assert.notEqual(x.rule, 'computed-program', `byAction ${b} ${cmd}: ${JSON.stringify(x)}`));
+});
+test('a shell running a file written in the same command, or file contents piped / redirected into a shell, is computed-program', () => {
+  for (const cmd of [
+    `printf 'x' > f.sh && sh f.sh`,
+    `echo x > f && bash f`,
+    `echo x > f && . f`,
+    `echo x > f && source f`,
+    `echo x > f && chmod +x f && ./f`,
+    `cat f | sh`,
+    `cat f | bash -s`,
+    `sh < f`,
+    `bash < f`,
+    `mkdir d && cp f d && ./d/f`,
+  ]) both(cmd, (x, b) => { assert.equal(x.cls, 'admin', `byAction ${b} ${cmd}: ${JSON.stringify(x)}`); assert.equal(x.rule, 'computed-program', `${b} ${cmd}`); });
 });
