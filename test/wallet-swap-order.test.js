@@ -26,7 +26,10 @@ const swapCalldata = (self, dstToken, amount, minReturnAmount) => viem.encodeFun
  * Fake chain + aggregator. `onSend(tx, n)` runs for the n-th signed transaction (1-based): throw to fail at send,
  * or return a receipt status ('success' by default).
  */
-function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success' } = {}) {
+// The service computes each hash itself: keccak256 of the signed bytes. The rig signs the k-th transaction as the 32-byte number k, so H(k) is its hash.
+const ser = k => '0x' + k.toString(16).padStart(64, '0');
+const H = k => viem.keccak256(ser(k));
+function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success', onPrepare = () => {}, onSign = () => {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-'));
   const ks = new Keystore({ file: path.join(dir, 'ks.json'), kdf: { N: 1024, r: 8, p: 1 }, backupDir: path.join(dir, 'bk') }); ks.init(PASS); const w = ks.createWallet('bot');
   const sent = []; const statuses = new Map();
@@ -35,9 +38,15 @@ function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success' } = {
     readContract: async ({ functionName }) => functionName === 'decimals' ? 6 : functionName === 'allowance' ? allowance : 5_000_000n,
     waitForTransactionReceipt: async ({ hash }) => ({ status: statuses.get(hash) || 'success', gasUsed: 120_000n, transactionHash: hash }),
   };
-  const clientFactory = () => ({ public: pub, walletFor: () => ({ sendTransaction: async tx => {
-    sent.push(tx); const hash = '0x' + String(sent.length).padStart(64, 'a');
-    const st = await onSend(tx, sent.length); if (st) statuses.set(hash, st); return hash; } }) });
+  // `sent` holds the request of every transaction that reached sendRawTransaction (the broadcast); prepare/sign calls are counted separately.
+  const prepared = [], signed = []; const bySer = new Map(); let signN = 0;
+  const clientFactory = () => ({ public: pub, walletFor: () => ({
+    sendTransaction: async () => { throw new Error('the service must not call walletClient.sendTransaction'); },
+    prepareTransactionRequest: async req => { prepared.push(req); await onPrepare(req, prepared.length); const p = { ...req, nonce: 7, chainId: 8453, type: 'eip1559' }; bySer.set(p, req); return p; },
+    signTransaction: async p => { signed.push(p); await onSign(p, signed.length); const s = ser(++signN); bySer.set(s, bySer.get(p)); return s; },
+    sendRawTransaction: async ({ serializedTransaction: s }) => {
+      const req = bySer.get(s); sent.push(req); const hash = viem.keccak256(s);
+      const st = await onSend(req, sent.length); if (st) statuses.set(hash, st); return hash; } }) });
   const fetchImpl = async (url, init) => {
     let body;
     if (url.includes('/route/build')) {
@@ -51,7 +60,7 @@ function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success' } = {
   };
   const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => 1_700_000_000_000 });
   const decode = tx => viem.decodeFunctionData({ abi: viem.erc20Abi, data: tx.data });
-  return { svc, sent, decode, ks };
+  return { svc, sent, decode, ks, prepared, signed };
 }
 const SWAP = { agent: 'trader', wallet: 'bot', tokenIn: 'USDC', tokenOut: 'ETH', amountIn: '2.5' };
 const RAW = 2_500_000n;
@@ -86,7 +95,7 @@ describe('wallet_swap: firewall before approval', () => {
 describe('wallet_swap: revoke after a failed swap', () => {
   it('(c1) approval sent, swap refused at send: approve(router, 0) is sent and the error says so', async () => {
     const r = rig({ onSend: (tx, n) => { if (n === 2) throw new Error('rpc down'); return 'success'; } });
-    await assert.rejects(() => r.svc.swap(SWAP), e => /rpc down/.test(e.message) && /The approval was set back to 0 \(transaction 0xa+3\)/.test(e.message) || assert.fail(e.message));
+    await assert.rejects(() => r.svc.swap(SWAP), e => /rpc down/.test(e.message) && e.message.includes(`The approval was set back to 0 (transaction ${H(3)})`) || assert.fail(e.message));
     assert.strictEqual(r.sent.length, 3);
     const [ap, , rv] = r.sent.map(t => t.to === USDC ? r.decode(t) : null);
     assert.deepStrictEqual(ap.args, [ROUTER, RAW]); assert.deepStrictEqual(rv.args, [ROUTER, 0n]); assert.strictEqual(r.sent[2].to, USDC);
@@ -94,7 +103,7 @@ describe('wallet_swap: revoke after a failed swap', () => {
   it('(c2) approval sent, swap reverts on-chain: revoke sent and the result says so', async () => {
     const r = rig({ onSend: (tx, n) => (n === 2 ? 'reverted' : 'success') });
     const out = await r.svc.swap(SWAP);
-    assert.strictEqual(out.ok, false); assert.match(out.error, /REVERTED/); assert.match(out.error, /The approval was set back to 0 \(transaction 0xa+3\)/);
+    assert.strictEqual(out.ok, false); assert.match(out.error, /REVERTED/); assert.ok(out.error.includes(`The approval was set back to 0 (transaction ${H(3)})`));
     assert.strictEqual(r.sent.length, 3); assert.deepStrictEqual(r.decode(r.sent[2]).args, [ROUTER, 0n]);
   });
   it('(c3) swap simulation fails after the approval: the approval is set back to 0', async () => {
@@ -145,7 +154,7 @@ describe('wallet_swap: unchanged paths', () => {
       const m = e.message;
       assert.match(m, /outcome is unknown/); assert.match(m, /response lost/);
       assert.ok(m.includes(USDC) && m.includes(ROUTER) && m.includes(String(RAW)), m);
-      assert.match(m, /revoke was sent and confirmed.*0xa+2/); assert.match(m, /Swap not attempted/); return true;
+      assert.ok(m.includes(`A revoke was sent and confirmed: the approval was set back to 0 (transaction ${H(2)})`), m); assert.match(m, /Swap not attempted/); return true;
     });
     assert.strictEqual(r.sent.length, 2); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]); assert.ok(r.sent.every(t => t.to === USDC));
     const p = rig({ onSend: (tx, n) => { if (n === 1) throw new Error('response lost'); return 'pending'; } });
@@ -183,9 +192,9 @@ describe('wallet_swap: pending receipts and nonce order', () => {
     const r = rig({ onSend: (tx, n) => (n === 1 ? 'pending' : 'success') });
     await assert.rejects(() => r.svc.swap(SWAP), e => {
       const m = e.message;
-      assert.match(m, /The approval transaction 0xa+1 did not confirm in time; /);
+      assert.ok(m.includes(`The approval transaction ${H(1)} did not confirm in time; `), m);
       assert.ok(m.includes(USDC) && m.includes(ROUTER) && m.includes(String(RAW)), m);
-      assert.match(m, /The approval was then set back to 0 \(transaction 0xa+2\)\./); assert.match(m, /Swap not attempted/);
+      assert.ok(m.includes(`The approval was then set back to 0 (transaction ${H(2)}).`), m); assert.match(m, /Swap not attempted/);
       return true;
     });
     assert.strictEqual(r.sent.length, 2);
@@ -201,20 +210,20 @@ describe('wallet_swap: pending receipts and nonce order', () => {
     const r = rig({ onSend: (tx, n) => (n === 2 ? 'pending' : 'success') });
     const out = await r.svc.swap(SWAP);
     assert.strictEqual(out.ok, true); assert.strictEqual(out.status, 'pending');
-    assert.strictEqual(out.note, 'The swap is still pending; the approval was set back to 0 after it (transaction 0x' + 'a'.repeat(63) + '3).');
-    assert.ok(!/either way/.test(out.note)); assert.strictEqual(out.swapTxHash, '0x' + 'a'.repeat(63) + '2'); assert.strictEqual(out.revokeTxHash, '0x' + 'a'.repeat(63) + '3');
+    assert.strictEqual(out.note, `The swap is still pending; the approval was set back to 0 after it (transaction ${H(3)}).`);
+    assert.ok(!/either way/.test(out.note)); assert.strictEqual(out.swapTxHash, H(2)); assert.strictEqual(out.revokeTxHash, H(3));
     assert.strictEqual(r.sent.length, 3); assert.strictEqual(r.sent[1].to, ROUTER); assert.strictEqual(r.sent[2].to, USDC); assert.deepStrictEqual(r.decode(r.sent[2]).args, [ROUTER, 0n]);
   });
   it('(h1) swap pending and the revoke pending too: no "either way" promise, both hashes, may-still-stand wording', async () => {
     const r = rig({ onSend: (tx, n) => (n >= 2 ? 'pending' : 'success') });
     const out = await r.svc.swap(SWAP);
     assert.strictEqual(out.ok, true); assert.strictEqual(out.status, 'pending'); assert.ok(!/either way/.test(out.note));
-    assert.strictEqual(out.note, `The swap is still pending; a transaction setting the approval back to 0 was sent after it (0x${'a'.repeat(63)}3) but has not confirmed yet: until it does, the approval of ${RAW} (raw units) of ${USDC} to router ${ROUTER} may still stand.`);
-    assert.strictEqual(out.swapTxHash, '0x' + 'a'.repeat(63) + '2'); assert.strictEqual(out.revokeTxHash, '0x' + 'a'.repeat(63) + '3');
+    assert.strictEqual(out.note, `The swap is still pending; a transaction setting the approval back to 0 was sent after it (${H(3)}) but has not confirmed yet: until it does, the approval of ${RAW} (raw units) of ${USDC} to router ${ROUTER} may still stand.`);
+    assert.strictEqual(out.swapTxHash, H(2)); assert.strictEqual(out.revokeTxHash, H(3));
   });
   it('(g3) approval pending and the revoke pending too: the message says the revoke has not confirmed and the approval may still stand', async () => {
     const r = rig({ onSend: () => 'pending' });
-    await assert.rejects(() => r.svc.swap(SWAP), e => /did not confirm in time/.test(e.message) && /A transaction setting it back to 0 was sent after it \(0xa+2\) but has not confirmed yet: until it does, the approval may still stand/.test(e.message) || assert.fail(e.message));
+    await assert.rejects(() => r.svc.swap(SWAP), e => /did not confirm in time/.test(e.message) && e.message.includes(`A transaction setting it back to 0 was sent after it (${H(2)}) but has not confirmed yet: until it does, the approval may still stand`) || assert.fail(e.message));
   });
   it('(h2) swap pending after an approval and the revoke send fails: still ok/pending, with the still-set warning', async () => {
     const r = rig({ onSend: (tx, n) => { if (n === 2) return 'pending'; if (n === 3) throw new Error('rpc down'); return 'success'; } });
@@ -232,5 +241,45 @@ describe('wallet_swap: pending receipts and nonce order', () => {
     // and the source of the nonce is viem's own default, which reads the pending count
     const src = fs.readFileSync(require.resolve('viem/actions').replace(/index\.js$/, '') + 'wallet/prepareTransactionRequest.js', 'utf8');
     assert.match(src, /getTransactionCount[\s\S]{0,200}blockTag: 'pending'/);
+  });
+});
+
+describe('wallet_swap: only a failed broadcast is flagged (prepare and sign are not)', () => {
+  const NOT_SENT = e => /^Token approval was not sent: /.test(e.message) && !/outcome is unknown|revoke|STILL SET/i.test(e.message);
+  it('(r1) pending-nonce lookup fails while preparing the approval, allowance 1_000_000n: no flag, no revoke, nothing sent', async () => {
+    const r = rig({ allowance: 1_000_000n, onPrepare: () => { throw new Error('getTransactionCount failed'); } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => (NOT_SENT(e) && /getTransactionCount failed/.test(e.message) && e.broadcastAttempted === undefined) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 0); assert.strictEqual(r.signed.length, 0); assert.strictEqual(r.prepared.length, 1);
+  });
+  it('(r2) signing fails: no flag, no revoke, nothing sent', async () => {
+    const r = rig({ allowance: 1_000_000n, onSign: () => { throw new Error('signer locked'); } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => (NOT_SENT(e) && /signer locked/.test(e.message) && e.broadcastAttempted === undefined) || assert.fail(e.message));
+    assert.strictEqual(r.sent.length, 0); assert.strictEqual(r.prepared.length, 1);
+  });
+  it('(r3) sendRawTransaction throws: flagged with the local hash, revoke sent, message names the approval hash', async () => {
+    const r = rig({ allowance: 1_000_000n, onSend: (tx, n) => { if (n === 1) throw new Error('rpc dropped'); return 'success'; } });
+    await assert.rejects(() => r.svc.swap(SWAP), e => {
+      assert.match(e.message, /outcome is unknown/); assert.ok(e.message.includes(`approval transaction hash ${H(1)}`), e.message); return true;
+    });
+    assert.strictEqual(r.sent.length, 2); assert.deepStrictEqual(r.decode(r.sent[1]).args, [ROUTER, 0n]);
+  });
+  it('(r3b) the flag and hash sit on the error itself, including when a non-object or frozen value is thrown', async () => {
+    for (const thrown of ['plain string', Object.freeze(new Error('frozen'))]) {
+      const r = rig({ allowance: 10n ** 12n, onSend: () => { throw thrown; } });
+      await assert.rejects(() => r.svc.sendTransaction({ agent: 'trader', wallet: 'bot', to: r.svc.walletAddress('bot'), network: 'base' }), e => {
+        assert.strictEqual(e.broadcastAttempted, true); assert.strictEqual(e.txHash, H(1));
+        if (typeof thrown === 'string') { assert.ok(e instanceof Error); assert.strictEqual(e.cause, thrown); assert.match(e.message, /plain string/); }
+        else { assert.notStrictEqual(e, thrown); assert.strictEqual(e.cause, thrown); assert.match(e.message, /frozen/); }
+        return true;
+      });
+    }
+  });
+  it('(r4) happy path: prepare, sign, broadcast in that order; the returned hash is the local hash and is the one the receipt is awaited on', async () => {
+    const order = [], r = rig({ allowance: 10n ** 12n }); const pub = r.svc.clients('base').public; const wf = r.svc._clientFactory;
+    r.svc._clients = {}; r.svc._clientFactory = n => { const c = wf(n); return { public: c.public, walletFor: pk => { const w = c.walletFor(pk); const o = {}; for (const k of ['prepareTransactionRequest', 'signTransaction', 'sendRawTransaction']) o[k] = async (...a) => { order.push(k); return w[k](...a); }; return o; } }; };
+    void pub;
+    const out = await r.svc.sendTransaction({ agent: 'trader', wallet: 'bot', to: r.svc.walletAddress('bot'), network: 'base' });
+    assert.deepStrictEqual(order, ['prepareTransactionRequest', 'signTransaction', 'sendRawTransaction']);
+    assert.strictEqual(out.txHash, H(1)); assert.strictEqual(out.status, 'success');
   });
 });
