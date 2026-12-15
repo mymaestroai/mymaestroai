@@ -3183,10 +3183,30 @@ function teamsReportsToOpen(btn, mode) {
   if (!agent || !window.hubReportsTo) return;
   window.hubReportsTo.open({
     doc: document, win: window, mode, agent, agents, anchor: btn, sheet: true,
+    host: btn.closest ? btn.closest('dialog[open]') : null,   // Simple's agent sheet is a modal dialog: the picker opens inside it
     adminIds: window.hubReportsTo.adminIdsFor(agents, hubMe),
     fetch: (u, i) => api(u, i),
-    onSaved: async () => { await loadAgents(); },   // read the agents again; loadAgents draws the tree
+    onSaved: async (r, moved) => {   // read the agents again; loadAgents draws the tree; the new team is opened so the moved agent's row shows
+      await loadAgents();
+      teamsRevealUnder(moved && moved.boss);
+      if (screen === 'agents' && typeof renderAgents === 'function') renderAgents();
+      if (typeof simpleAgentListsRepaint === 'function' && typeof simpleOn === 'function' && simpleOn()) simpleAgentListsRepaint();
+    },
   });
+}
+// A moved agent's new team must be open or its row (and Change button) is not drawn: unfold the new boss and the boss's own boss chain.
+function teamsRevealUnder(boss) {
+  try {
+    if (!boss) return;
+    let name = boss, steps = 0;
+    while (name && steps++ < 6) {
+      const a = agents.find((x) => x && x.name === name);
+      if (a && window.hubTeams.isMain(a)) teamsOpen[name] = true;
+      delete teamsOpen[teamsFoldKey(name)];
+      name = window.hubReportsTo ? window.hubReportsTo.currentBossOf(name, agents) : null;
+    }
+    saveJson('hub-teams-open', teamsOpen);
+  } catch { /* the tree is drawn as it was */ }
 }
 function teamsSecHeadHtml(s) {
   const open = teamsSecOpen(s.key), title = `${s.title} · ${s.count}`;
@@ -22335,8 +22355,9 @@ function simpleTmPaint(b, line) {
 function simpleAgentRow(a, opts) {
   opts = opts || {};
   const tm = opts.tm || null;
-  const b = document.createElement(tm && tm.pill ? 'div' : 'button');
-  if (tm && tm.pill) { b.setAttribute('role', 'button'); b.setAttribute('tabindex', '0'); } else b.type = 'button';
+  const rtHtml = tm && tm.node && typeof teamsReportsToActions === 'function' ? teamsReportsToActions(tm.node) : '';   // Change / Add to team: the same buttons as the Teams list (admins only)
+  const b = document.createElement(tm && (tm.pill || rtHtml) ? 'div' : 'button');   // a div when the row holds buttons of its own (a button may not hold a button)
+  if (tm && (tm.pill || rtHtml)) { b.setAttribute('role', 'button'); b.setAttribute('tabindex', '0'); } else b.type = 'button';
   b.className = 'sa-row'; if (a.name === current) b.classList.add('sel');
   b.dataset.agent = a.name;
   b.innerHTML = tm
@@ -22365,9 +22386,12 @@ function simpleAgentRow(a, opts) {
     simpleTmPaint(b, simpleTmLine(a.name, tm.rank, !!opts.build));
     b.addEventListener('keydown', (e) => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); b.click(); } });   // a div row: Enter / Space press it like a button
   }
+  if (rtHtml) { const tk = b.querySelector('.sa-tick'); const w = document.createElement('span'); w.innerHTML = rtHtml; if (w.firstChild && tk) tk.parentNode.insertBefore(w.firstChild, tk); }
   b.querySelector('.sa-tick').textContent = opts.blurb && a.name === current ? '✓' : '';
   simpleDotPaint(b.querySelector('.sa-dot'), a.name);
   b.addEventListener('click', (e) => {
+    const rt = e && e.target && e.target.closest ? e.target.closest('[data-rt-change], [data-rt-add]') : null;
+    if (rt) { if (e.stopPropagation) e.stopPropagation(); if (e.preventDefault) e.preventDefault(); teamsReportsToOpen(rt, rt.hasAttribute('data-rt-add') ? 'member' : 'boss'); return; }   // Change / Add to team: the picker, never the chat (and the sheet stays open)
     const bt = e && e.target && e.target.closest ? e.target.closest('[data-build-team]') : null; if (bt) { if (e.stopPropagation) e.stopPropagation(); if (typeof opts.onPick === 'function') opts.onPick(); buildTeamActivate(bt); return; }   // the small Build team link starts the same Build team as the Teams link; the row does not open the chat
     if (typeof opts.onPick === 'function') opts.onPick(); if (a.name !== current || screen !== 'chat') navigate('chat', a.name); });
   return b;

@@ -53,8 +53,7 @@ test('an unknown boss refuses the create and nothing is made', async () => {
   const t = await createTool();
   const before = disk().length;
   const out = textOf(await t.handler({ name: 'orphan', category: 'worker', reports_to: 'nobody', ...files }));
-  assert.match(out, /Failed to create agent/);
-  assert.match(out, /no agent named nobody/);
+  assert.strictEqual(out, "There's no agent called nobody to report to. Pick one from the Teams list.");
   assert.strictEqual(disk().length, before);
   assert.ok(!disk().some(a => a.name === 'orphan'));
   assert.ok(!fs.existsSync(path.join(ISO.inst, 'workspaces', 'orphan')), 'no workspace folder');
@@ -63,7 +62,7 @@ test('an unknown boss refuses the create and nothing is made', async () => {
 test('an agent cannot report to itself', async () => {
   const t = await createTool();
   const out = textOf(await t.handler({ name: 'selfish', category: 'worker', reports_to: 'selfish', ...files }));
-  assert.match(out, /Failed to create agent/);
+  assert.strictEqual(out, "There's no agent called selfish to report to. Pick one from the Teams list.");   // the new name does not exist yet, so the unknown-boss sentence comes first
   assert.ok(!disk().some(a => a.name === 'selfish'));
 });
 

@@ -10714,8 +10714,22 @@ document.addEventListener('click', csHealthButtonClick);
         doc: document, win: window, mode, agent, agents: AGENTS, anchor: btn,
         adminIds: window.hubReportsTo.adminIdsFor(AGENTS, me),
         fetch: (u, i) => fetch(u, i),
-        onSaved: async () => { await loadAgents(); renderTeams(); },   // read the agents again, then draw the tree at once
+        onSaved: async (r, moved) => { await loadAgents(); teamsRevealUnder(moved && moved.boss); renderTeams(); },   // read the agents again, open the team the agent now sits in, then draw the tree at once (the picker then focuses the moved agent's Change button)
       });
+    }
+    // A moved agent's new team must be open or its row (and Change button) is not drawn: unfold the new boss and the boss's own boss chain.
+    function teamsRevealUnder(boss) {
+      try {
+        if (!boss) return;
+        const o = teamsOpenGet(); let name = boss, steps = 0;
+        while (name && steps++ < 6) {
+          const a = (AGENTS || []).find(x => x && x.name === name);
+          if (a && hubTeams.isMain(a)) o[name] = true;
+          delete o['@fold:' + name];
+          name = window.hubReportsTo ? window.hubReportsTo.currentBossOf(name, AGENTS) : null;
+        }
+        localStorage.setItem(TEAMS_OPEN_KEY, JSON.stringify(o));
+      } catch { /* the tree is drawn as it was */ }
     }
     // One leader (or worker, or deeper node) = ONE block: its row, then only its own people in a wrapper with the connector line.
     // Under a main agent the blocks sit in .teams-leaders; under a leader or worker they sit in .teams-kids. A leader's workers show unless its pill was folded.

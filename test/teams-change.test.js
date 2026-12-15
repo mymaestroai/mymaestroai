@@ -154,6 +154,54 @@ test('a refusal shows the hub\'s words in the picker and keeps it open', async (
   R.close();
 });
 
+// ---- Add to team label, Simple mode, agent-settings.html, focus after a save ---------------------------------------------------
+test('the add button reads "Add to team" (one shared function: desktop and phone), aria-label unchanged', () => {
+  const a = R.addButtonHtml(AGENTS[0]);
+  assert.match(a, />Add to team<\/button>$/);
+  assert.doesNotMatch(a, /\+ Add/);
+  assert.match(a, /aria-label="Add an agent to this team: Owner"/);
+  assert.strictEqual(R.TEXT.add, 'Add to team');
+  assert.match(read('lib/ui-reports-to.js'), /white-space: nowrap; flex: none;/, 'the button never wraps; the name truncates');
+});
+
+test('Simple mode (phone): its agent rows use the same shared buttons and click branch, and a press never opens the chat', () => {
+  const mob = read('mobile.js');
+  const i = mob.indexOf('function simpleAgentRow('), j = mob.indexOf('function simpleTeamsModel(');
+  assert.ok(i > 0 && j > i);
+  const body = mob.slice(i, j);
+  assert.match(body, /teamsReportsToActions\(tm\.node\)/, 'the same actions as the Teams list (admin only inside)');
+  assert.match(body, /tm\.pill \|\| rtHtml\) \? 'div' : 'button'/, 'a row with buttons is a div');
+  const click = body.slice(body.indexOf("b.addEventListener('click'"));
+  assert.ok(click.indexOf('[data-rt-change], [data-rt-add]') > 0 && click.indexOf('[data-rt-change], [data-rt-add]') < click.indexOf('navigate('), 'the picker branch comes before the chat opens');
+  assert.match(click, /teamsReportsToOpen\(rt, rt\.hasAttribute\('data-rt-add'\) \? 'member' : 'boss'\); return;/);
+  assert.match(mob, /host: btn\.closest \? btn\.closest\('dialog\[open\]'\) : null/, 'inside the modal sheet the picker opens inside the dialog');
+});
+
+test('agent-settings.html loads ui-reports-to.js after ui-teams.js (as index.html does)', () => {
+  const h = read('agent-settings.html');
+  assert.ok(h.indexOf('<script src="/ui-teams.js"></script>') > 0);
+  assert.ok(h.indexOf('<script src="/ui-reports-to.js"></script>') > h.indexOf('<script src="/ui-teams.js"></script>'));
+});
+
+test('focus after a save goes to the moved agent\'s Change button; a folded team falls back to its fold pill; never throws', () => {
+  const el = (attr, val, visible = true) => ({ getAttribute: (k) => (k === attr ? val : null), offsetParent: visible ? {} : null });
+  const mk = (els) => ({ querySelectorAll: (sel) => els.filter((e) => sel.includes('[' + (e.getAttribute('data-rt-change') !== null ? 'data-rt-change' : 'data-fold') + ']')) });
+  const moved = el('data-rt-change', 'helper-b'), other = el('data-rt-change', 'helper-a');
+  assert.strictEqual(R.focusTarget(mk([other, moved]), 'helper-b', 'lead-a'), moved);
+  const hidden = el('data-rt-change', 'helper-b', false), shown = el('data-rt-change', 'helper-b');
+  assert.strictEqual(R.focusTarget(mk([hidden, shown]), 'helper-b', 'lead-a'), shown, 'a visible one first (desktop list and Simple sheet may both exist)');
+  const pill = el('data-fold', 'lead-a');
+  assert.strictEqual(R.focusTarget(mk([other, pill]), 'helper-b', 'lead-a'), pill, 'folded team: its fold pill');
+  assert.strictEqual(R.focusTarget(mk([other]), 'helper-b', 'lead-a'), null);
+  assert.strictEqual(R.focusTarget({ querySelectorAll() { throw new Error('x'); } }, 'a', 'b'), null);
+  assert.strictEqual(R.focusTarget(null, 'a', 'b'), null);
+  // both pages unfold the new boss's team before the tree is drawn, and the picker passes who moved
+  assert.match(read('lib/ui-reports-to.js'), /onSaved\(r, \{ who, boss \}\)/);
+  assert.match(read('lib/ui-reports-to.js'), /focusTarget\(doc, who, boss\)/);
+  assert.match(read('app.js'), /function teamsRevealUnder\(boss\)/);
+  assert.match(read('mobile.js'), /function teamsRevealUnder\(boss\)/);
+});
+
 // ---- both pages use the one shared helper ----------------------------------------------------------------------------------
 test('the desktop and the phone page call the shared helper; both pages load and serve it after ui-teams.js', () => {
   const app = read('app.js'), mob = read('mobile.js');
@@ -163,9 +211,9 @@ test('the desktop and the phone page call the shared helper; both pages load and
     assert.match(src, /\[data-rt-change\], \[data-rt-add\]/, label + ' routes the two buttons before the row opens the chat');
     assert.match(src, /hubReportsTo\.ensureStyle\(document\)/, label);
   }
-  assert.match(app, /onSaved: async \(\) => \{ await loadAgents\(\); renderTeams\(\); \}/, 'desktop reads the agents again and draws the tree');
+  assert.match(app, /onSaved: async \(r, moved\) => \{ await loadAgents\(\); teamsRevealUnder\(moved && moved\.boss\); renderTeams\(\); \}/, 'desktop reads the agents again, opens the new team and draws the tree');
   assert.match(mob, /sheet: true/, 'on the phone the picker is a sheet from the bottom edge');
-  assert.match(mob, /onSaved: async \(\) => \{ await loadAgents\(\); \}/);
+  assert.match(mob, /onSaved: async \(r, moved\) => \{[^}]*await loadAgents\(\);[^}]*teamsRevealUnder\(moved && moved\.boss\)/);
   for (const f of ['index.html', 'mobile.html']) {
     const h = read(f);
     assert.ok(h.indexOf('<script src="/ui-reports-to.js"></script>') > h.indexOf('<script src="/ui-teams.js"></script>'), f);
