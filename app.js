@@ -10629,6 +10629,8 @@ document.addEventListener('click', csHealthButtonClick);
     function teamsClick(e) {
       const t = e.target && e.target.closest ? e.target : null;
       if (!t) return;
+      const rtBtn = t.closest('[data-rt-change], [data-rt-add]');
+      if (rtBtn && typeof teamsReportsToOpen === 'function') { e.stopPropagation(); teamsReportsToOpen(rtBtn, rtBtn.hasAttribute('data-rt-add') ? 'member' : 'boss'); return; }   // Change / + Add: the picker (not the chat)
       const fold = t.closest('[data-fold]');
       if (fold) {
         e.stopPropagation();
@@ -10691,8 +10693,29 @@ document.addEventListener('click', csHealthButtonClick);
       return `<div class="teams-line rank-${rank}${deep ? ' deep' : ''}${kids ? ' has-kids' : ''}${spec ? ' is-spec' : ''}"><div class="teams-row rank-${rank}${deep ? ' deep' : ''}${spec ? ' is-spec' : ''}${l2 ? ' has-l2' : ''}" role="button" tabindex="0" data-agent="${name}" data-model="${hubEsc(a.model || '')}" data-depth="${n.depth}"${rowTip}>
         <span class="teams-dot ${dot}" title="${hubEsc(dotTip)}">${hubEsc(st.text)}</span>
         <span class="agent-icon">${hubEsc(a.icon || '🤖')}</span>
-        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>
+        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>${typeof teamsReportsToActions === 'function' ? teamsReportsToActions(n) : ''}
       </div></div>`;
+    }
+    // Change (who this agent reports to) and + Add (an agent to this team): real buttons at the end of a row, admins only (the hub refuses the change for anyone else).
+    // The picker, its rules and its save live in lib/ui-reports-to.js (the phone page uses the same file).
+    function teamsReportsToActions(n) {
+      try {
+        if (!window.hubReportsTo || !isHubAdmin()) return '';
+        window.hubReportsTo.ensureStyle(document);   // the buttons' look, before the first picker
+        return window.hubReportsTo.actionsHtml(n, AGENTS);
+      } catch { return ''; }
+    }
+    function teamsReportsToOpen(btn, mode) {
+      const name = mode === 'member' ? btn.dataset.rtAdd : btn.dataset.rtChange;
+      const agent = (AGENTS || []).find(x => x && x.name === name);
+      if (!agent || !window.hubReportsTo) return;
+      const me = window.hubMe;
+      window.hubReportsTo.open({
+        doc: document, win: window, mode, agent, agents: AGENTS, anchor: btn,
+        adminIds: window.hubReportsTo.adminIdsFor(AGENTS, me),
+        fetch: (u, i) => fetch(u, i),
+        onSaved: async () => { await loadAgents(); renderTeams(); },   // read the agents again, then draw the tree at once
+      });
     }
     // One leader (or worker, or deeper node) = ONE block: its row, then only its own people in a wrapper with the connector line.
     // Under a main agent the blocks sit in .teams-leaders; under a leader or worker they sit in .teams-kids. A leader's workers show unless its pill was folded.

@@ -3165,7 +3165,28 @@ function teamsRowHtml(r, secKey) {
   // the working filter shows everything open: the size is then plain text (no button, no arrow), like the section headers
   const pill = r.pill && workingFilter ? `<span class="tm-pill">${teamsPillInner(r, true)}</span>` : r.pill ? `<button type="button" class="tm-pill-btn" data-fold="${esc(r.fold)}" aria-expanded="${r.open}" aria-label="${esc(teamsPillLabel(r))}" title="${esc(teamsPillLabel(r))}"><span class="tm-pill">${teamsPillInner(r)}</span></button>` : '';
   const build = secKey === 'solo' && r.level === 0 && r.rank === 'main' && isAdmin() && !r.node.size && !worksAlone(a.name);   // a works-alone main (same section) has no second line
-  return `<div class="tm-line tm-r-${r.rank} tm-lv${r.level}">${lines}${agentRowHtml(a, { tm: { rank: r.rank, pill, hasPill: r.pill && !workingFilter, build } })}</div>`;
+  const actions = workingFilter || typeof teamsReportsToActions !== 'function' ? '' : teamsReportsToActions(r.node);
+  return `<div class="tm-line tm-r-${r.rank} tm-lv${r.level}">${lines}${agentRowHtml(a, { tm: { rank: r.rank, pill, hasPill: r.pill && !workingFilter, build, actions } })}</div>`;
+}
+// Change (who this agent reports to) and + Add (an agent to this team): real buttons in a row, admins only (the hub refuses the change for anyone else).
+// The picker, its rules and its save live in lib/ui-reports-to.js (the desktop page uses the same file). On the phone the picker is a sheet from the bottom edge.
+function teamsReportsToActions(node) {
+  try {
+    if (!window.hubReportsTo || !isAdmin()) return '';
+    window.hubReportsTo.ensureStyle(document);   // the buttons' look, before the first picker
+    return window.hubReportsTo.actionsHtml(node, agents);
+  } catch { return ''; }
+}
+function teamsReportsToOpen(btn, mode) {
+  const name = mode === 'member' ? btn.dataset.rtAdd : btn.dataset.rtChange;
+  const agent = agents.find((x) => x && x.name === name);
+  if (!agent || !window.hubReportsTo) return;
+  window.hubReportsTo.open({
+    doc: document, win: window, mode, agent, agents, anchor: btn, sheet: true,
+    adminIds: window.hubReportsTo.adminIdsFor(agents, hubMe),
+    fetch: (u, i) => api(u, i),
+    onSaved: async () => { await loadAgents(); },   // read the agents again; loadAgents draws the tree
+  });
 }
 function teamsSecHeadHtml(s) {
   const open = teamsSecOpen(s.key), title = `${s.title} · ${s.count}`;
@@ -3266,13 +3287,14 @@ function agentRowHtml(a, opts) {
   const nameHtml = tm
     ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}${tm.pill || ''}${tmLive}</div>`
     : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}</div>`;
-  const tag = tm && tm.hasPill ? 'div' : 'button';   // the pill is a button: it may not sit inside one
+  const tag = tm && (tm.hasPill || tm.actions) ? 'div' : 'button';   // the pill and the Change / + Add buttons are buttons: they may not sit inside one
   // A Teams row's title and aria-label carry the full status words when it is replying or has background work (nothing is cut short, even where the words are not drawn); idle rows, and the All Agents / Active rows, are as before.
   const statusWords = done || !tm ? '' : working ? (viaWorkers ? 'working' : busyText(a.name).replace(/^⏳\s*/, '')) : bgN ? `Free · ${bgN === 1 ? '1 thing' : bgN + ' things'} in the background` : '';
   const rowTip = statusWords ? ` title="${esc((a.display || a.name) + ': ' + statusWords)}" aria-label="${esc((a.display || a.name) + ': ' + statusWords)}"` : '';
   return `<${tag} ${tag === 'div' ? 'role="button" tabindex="0" ' : ''}class="agent-row${working ? ' is-busy' : ''}${done ? ' active-done' : ''}" data-agent="${esc(a.name)}"${rowTip}>` +
     `<span class="agent-icon">${esc(a.icon || '🤖')}</span>` +
     `<span class="agent-meta">${nameHtml}${sub}</span>` +
+    (tm && tm.actions ? tm.actions : '') +
     `<span class="dot${dotCls}${bgN ? ' ' + AgentDot.CLASS.background : ''}"${linkedDot ? ' data-linked-state="idle"' : ''} title="${esc(bgN ? bgLabel : working && !viaWorkers ? busyText(a.name) : linkedDot ? AgentDot.linkedWords(a, s, statusKnown) : '')}"${bgN ? ` aria-label="${esc(bgLabel)}"` : ''}>${question ? '?' : ''}</span>` +
     (n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : '') +
     `</${tag}>`;
@@ -19407,6 +19429,8 @@ function wire() {
     if (wm) { teamsWorkExpanded = !teamsWorkExpanded; renderAgents(); return; }
     const wa = e.target.closest('[data-working-agent]');   // a name opens that agent's chat, like its row
     if (wa) { navigate('chat', wa.dataset.workingAgent); return; }
+    const rt = e.target.closest('[data-rt-change], [data-rt-add]');
+    if (rt) { teamsReportsToOpen(rt, rt.hasAttribute('data-rt-add') ? 'member' : 'boss'); return; }   // Change / + Add: the picker, never the chat
     const bt = e.target.closest('[data-build-team]');
     if (bt) { buildTeamActivate(bt); return; }   // before the row: a Build button never opens the chat itself
     const f = e.target.closest('[data-fold]');   // the size pill and the section headers

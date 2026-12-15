@@ -184,7 +184,7 @@ test('cloning an agent with recordings is fine, and the clone does not copy the 
 test('server.js: the PATCH route passes an audit callback that writes agent.recordings through hubAuth.audit', () => {
   const i = server.indexOf("const result = await updateAgentField(name, body");
   assert.ok(i > 0);
-  const call = server.slice(i, i + 700);
+  const call = server.slice(i, i + 3000);
   assert.ok(/settingsApply\.agentWriteContext\(/.test(call));   // the audit callback is built in lib/settings-apply agentWriteContext
   assert.ok(/audit: \(action, detail\) => auth\(\)\.audit\(/.test(fs.readFileSync(path.join(REAL, 'lib', 'settings-apply.js'), 'utf8')));
 });
@@ -210,8 +210,11 @@ test('shaping: an agent with no setting shows the defaults and canDownload false
 test('server.js: GET /api/agents uses the shaping, a service call counts as no admin and no user', () => {
   const i = server.indexOf('const recView = ');
   assert.ok(i > 0);
-  const chunk = server.slice(i, i + 700);
+  const chunk = server.slice(i, i + 3000);
   assert.ok(/admin: access\.isAdmin\(req\.hubUser\)/.test(chunk));
   assert.ok(/recordingsForViewer/.test(chunk) && /recordings: recordingsFor\(a, recView\)/.test(chunk));
   assert.ok(!/hubService/.test(chunk.split('\n')[0]), 'the service identity is never treated as an admin for this field');
+  // ownerAdmin is built only when the viewer is an admin (recView.admin), so a service call or member never gets it
+  assert.ok(/adminOwnerIds = recView\.admin \? new Set\(/.test(chunk) && /: null;/.test(chunk), 'ownerAdmin only for admin viewers');
+  assert.ok(!/hubService/.test(chunk.slice(0, chunk.indexOf('return jsonResponse'))), 'no service-call path reaches ownerAdmin');
 });
