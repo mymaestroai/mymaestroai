@@ -196,6 +196,7 @@
       <div class="row" id="token-scopes" style="margin-top:8px;"></div>
       <div class="row" style="margin-top:8px;">
         <label class="dim" style="font-size:12px;"><input type="checkbox" id="token-local" checked> This machine only (refused through a proxy such as Tailscale Serve)</label>
+        <div class="hint" id="token-local-hint">Programs using this token must reach your Maestro at localhost or 127.0.0.1. The computer's own name or any other address is refused.</div>
         <span class="spacer"></span>
         <button class="primary" type="submit">Create token</button>
       </div>

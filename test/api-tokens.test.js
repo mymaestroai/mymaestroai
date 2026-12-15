@@ -122,11 +122,11 @@ test('identify: valid token, unknown / one-char-off / foreign bearer, loopback-o
   assert.deepStrictEqual(auth.identify(bearer('hub_000000000000_nope')), { kind: 'bad-token', reason: 'unknown token' });
   assert.deepStrictEqual(auth.identify(bearer('sk-other-vendor')), { kind: 'bad-token', reason: 'not a Maestro token' });
   assert.strictEqual(auth.identify(bearer(token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a'))).kind, 'bad-token', 'one character off');
-  assert.strictEqual(auth.identify(bearer(token, {}, '10.0.0.5')).reason, 'this token works from the computer your Maestro runs on only');
-  assert.strictEqual(auth.identify(bearer(token, { 'x-forwarded-for': '100.64.0.2' })).reason, 'this token works from the computer your Maestro runs on only', 'through a proxy: refused');
-  assert.strictEqual(auth.identify(bearer(token, { 'tailscale-user-login': 'x@example.com' })).reason, 'this token works from the computer your Maestro runs on only', 'through Tailscale Serve: refused');
+  assert.strictEqual(auth.identify(bearer(token, {}, '10.0.0.5')).reason, 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1');
+  assert.strictEqual(auth.identify(bearer(token, { 'x-forwarded-for': '100.64.0.2' })).reason, 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1', 'through a proxy: refused');
+  assert.strictEqual(auth.identify(bearer(token, { 'tailscale-user-login': 'x@example.com' })).reason, 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1', 'through Tailscale Serve: refused');
   assert.strictEqual(auth.identify(bearer(token, {}, '::ffff:127.0.0.1')).kind, 'token', 'ipv4-mapped loopback');
-  const NOT_HERE = 'this token works from the computer your Maestro runs on only';
+  const NOT_HERE = 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1';
   assert.strictEqual(auth.identify(bearer(token, { host: 'localhost' })).kind, 'token', 'Host localhost, no port');
   assert.strictEqual(auth.identify(bearer(token, { host: '[::1]:8888' }, '::1')).kind, 'token', 'Host [::1]');
   assert.strictEqual(auth.identify(bearer(token, { host: '192.0.2.10:8888' })).reason, NOT_HERE, 'plain TCP relay (socat): loopback peer, LAN Host');
