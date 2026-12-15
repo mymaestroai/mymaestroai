@@ -160,7 +160,7 @@ test('welcome.html: loads both scripts; each decision step carries the line and 
     /\$\('o-claude'\)\.classList\.add\('open'\);\s*\n\s*paintAiRec\(p\);/,
   ]) assert.match(src, re, String(re));
   // the AI step follows what was found: Claude found -> Claude, else ChatGPT found -> ChatGPT, else the fixed fallback (Claude)
-  assert.match(src, /p\.claude \? \['welcomeAiFound', 'A Claude subscription'\] : p\.chatgpt \? \['welcomeAiFound', 'A ChatGPT subscription'\] : \['welcomeAi', 'A Claude subscription'\]/);
+  assert.match(src, /p\.claude \? \['welcomeClaudeFound', 'A Claude subscription'\] : p\.chatgpt \? \['welcomeChatGptFound', 'A ChatGPT subscription'\] : \['welcomeAi', 'A Claude subscription'\]/);
   // the search step follows the page: a saved key -> use it; a set-up service -> Continue; else Test and save
   const s = src.slice(src.indexOf('function searchRecPaint('), src.indexOf('function searchMarkDone('));
   assert.match(s, /'Use my Perplexity key for web search'/);
@@ -179,13 +179,18 @@ test('welcome.html: the two scripts are served before sign-in (the page loads th
 
 test('the words of this part: plain, at most 200 characters, no agent or tool names, and the table says which button', () => {
   const keys = ['stopTurn', 'pacingResume', 'clearSpace', 'localSwapInstall', 'localLlamaBuild', 'localModelRemove', 'moduleRemove', 'userTotpReset', 'userDelete', 'tokenRevoke',
-    'tigerRecordOutcome', 'tigerSessionDelete', 'welcomeTwoFactor', 'welcomeRestore', 'welcomeInterview', 'welcomeAi', 'welcomeAiFound', 'welcomeSearchReady'];
+    'tigerRecordOutcome', 'tigerSessionDelete', 'welcomeTwoFactor', 'welcomeRestore', 'welcomeInterview', 'welcomeAi', 'welcomeClaudeFound', 'welcomeChatGptFound', 'welcomeSearchReady'];
+  // the two client-found lines name the app by design ("The ChatGPT app is already installed here; sign in with your own ChatGPT account."),
+  // so they are the only why's that may say the name
+  const named = new Set(['welcomeClaudeFound', 'welcomeChatGptFound']);
   for (const k of keys) {
     const w = RC.DEFAULTS[k];
     assert.ok(w && typeof w.choice === 'string' && w.choice && typeof w.why === 'string', k);
     assert.ok(w.why.length > 0 && w.why.length <= RC.WHY_MAX, `${k}: ${w.why.length}`);
-    assert.ok(!/\b(Claude|ChatGPT|Codex|Anthropic|OpenAI|Gemini|Perplexity)\b|\bapi\/|[a-z]+_[a-z]+\(/.test(w.why), `${k} names an agent or a tool`);
+    if (!named.has(k)) assert.ok(!/\b(Claude|ChatGPT|Codex|Anthropic|OpenAI|Gemini|Perplexity)\b|\bapi\/|[a-z]+_[a-z]+\(/.test(w.why), `${k} names an agent or a tool`);
   }
+  assert.equal(RC.DEFAULTS.welcomeClaudeFound.why, 'The Claude app is already installed here; sign in with your own Claude account.');
+  assert.equal(RC.DEFAULTS.welcomeChatGptFound.why, 'The ChatGPT app is already installed here; sign in with your own ChatGPT account.');
   // the keys the phone asks with 'yes' / 'no' agree with the table
   for (const [k, c] of [['stopTurn', 'no'], ['localSwapInstall', 'yes'], ['localLlamaBuild', 'no'], ['userDelete', 'no'], ['tokenRevoke', 'no']]) assert.equal(RC.DEFAULTS[k].choice, c, k);
 });

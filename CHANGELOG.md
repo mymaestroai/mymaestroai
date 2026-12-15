@@ -6,6 +6,10 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **The welcome page no longer says your ChatGPT or Claude account is already connected.** When the ChatGPT or Claude app is installed but nobody has signed in, your Maestro now says the app is installed and that you sign in with your own account.
+- **The model endpoint stays closed until the first account exists.** On a brand-new Maestro, the OpenAI-style /v1 endpoint now refuses requests until someone has finished setup on the welcome page.
+- **'This computer only' tokens work only at this computer.** A token limited to this computer is now refused when the request arrives through a relay or proxy on the same machine, such as a network relay or Tailscale Serve.
+- **Sign-in records show when a visit came through a relay.** Sessions and the audit log no longer show every relayed visitor as 127.0.0.1: a visit through Tailscale Serve shows the visitor's address, and one through a plain relay is marked as relayed.
 - **Changing who an agent reports to is now easy to find.** In Teams, each agent has a "Change" button that lists who it can report to (or "Nobody"), and a team's main agent has "+ Add" to bring an existing agent into its team, on the computer and the phone. The agent's settings card shows "Reports to" first, and when your Maestro creates an agent for another agent it can attach it to that agent straight away.
 - **The same team buttons in Simple mode on the phone.** Simple mode on the phone now has the same "Change" and "Add to team" buttons, and the button that brings an agent into a team now reads "Add to team". After a change the keyboard stays on the agent you moved, and when your Maestro is asked to create an agent under a boss that does not exist, it says so plainly and creates nothing.
 - **A trading pause no longer stops a token permission from being taken back.** While trading is paused, your Maestro can still take back a token spending permission (set it to zero) on a token on the allow-list, so a failed swap never leaves a permission standing. Everything else stays blocked during a pause.

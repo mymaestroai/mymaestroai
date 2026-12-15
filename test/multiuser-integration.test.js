@@ -119,7 +119,7 @@ test('server: 2026-10-16 review fixes are wired (static allow-list, hub-only bod
   assert.ok(server.includes("const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn', 'linked_person'];"));   // member_turn (lead-follow-through) is set from the session only
   // Starter team part 6: the memberModels rule moved into lib/member-models (shared with a member's spawn_workers).
   assert.ok(server.includes("const mm = require('./lib/member-models');") && server.includes('if (!mm.memberMayUse(body.model))'));
-  assert.ok(server.includes("!(access.isAdmin(req.hubUser) && !req.hubPendingTotp)"));
+  assert.ok(server.includes('pendingTotp: req.hubPendingTotp') && require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'access.js'), 'utf8').includes('(isAdmin(user) && !pendingTotp)'));   // the /v1 gate now lives in access.v1Refusal
   assert.ok(server.includes("if (req.hubToken && req.hubToken.agents && !req.hubToken.agents.includes(agentName)) return jsonResponse(res, 403, { error: 'token_scope'"));
   assert.ok(server.includes("handleHttpRequest(req, res).catch((err) => {"));
   // the strip moved to lib/settings-apply cleanSettingsPatch (POST /api/settings calls it): test the real function

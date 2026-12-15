@@ -24,7 +24,7 @@ function fresh() {
   return { auth: A.createAuth({ dataDir: dir, now: () => clock.t, log: () => {} }), clock, dir };
 }
 const req = (headers = {}, ip = '127.0.0.1') => ({ headers, socket: { remoteAddress: ip } });
-const bearer = (t, extra = {}, ip) => req({ authorization: `Bearer ${t}`, ...extra }, ip);
+const bearer = (t, extra = {}, ip) => req({ host: '127.0.0.1:3000', authorization: `Bearer ${t}`, ...extra }, ip);   // a call made at the machine names a loopback Host
 const PW = 'correct horse battery staple';
 
 test('createToken: secret shown once and never stored, validation, listing without secrets, audit without the secret', () => {
@@ -126,12 +126,21 @@ test('identify: valid token, unknown / one-char-off / foreign bearer, loopback-o
   assert.strictEqual(auth.identify(bearer(token, { 'x-forwarded-for': '100.64.0.2' })).reason, 'this token works from the computer your Maestro runs on only', 'through a proxy: refused');
   assert.strictEqual(auth.identify(bearer(token, { 'tailscale-user-login': 'x@example.com' })).reason, 'this token works from the computer your Maestro runs on only', 'through Tailscale Serve: refused');
   assert.strictEqual(auth.identify(bearer(token, {}, '::ffff:127.0.0.1')).kind, 'token', 'ipv4-mapped loopback');
+  const NOT_HERE = 'this token works from the computer your Maestro runs on only';
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost' })).kind, 'token', 'Host localhost, no port');
+  assert.strictEqual(auth.identify(bearer(token, { host: '[::1]:8888' }, '::1')).kind, 'token', 'Host [::1]');
+  assert.strictEqual(auth.identify(bearer(token, { host: '192.0.2.10:8888' })).reason, NOT_HERE, 'plain TCP relay (socat): loopback peer, LAN Host');
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost', 'x-forwarded-for': '203.0.113.7' })).reason, NOT_HERE, 'localhost Host but x-forwarded-for');
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost', 'tailscale-user-login': 'p@example.com' })).reason, NOT_HERE, 'localhost Host but tailscale-user-login');
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost', forwarded: 'for=198.51.100.4' })).reason, NOT_HERE, 'localhost Host but Forwarded');
+  const open = auth.createToken({ name: 'anywhere', scopes: 'status', loopbackOnly: false }).token;
+  assert.strictEqual(auth.identify(bearer(open, { host: '192.0.2.10:8888' }, '198.51.100.9')).kind, 'token', 'a normal (any-host) token is unaffected');
   // a bad bearer never falls through to a session cookie; a good one wins over the cookie
   const u = auth.getUser(auth.createUser({ login: 's@x.com', password: PW, role: 'admin' }).user.id);
   const s = auth.createSession(u, { req: req() });
   assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}` })).kind, 'user', 'cookie alone works');
   assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}`, authorization: 'Bearer hub_000000000000_x' })).kind, 'bad-token');
-  assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}`, authorization: `Bearer ${token}` })).kind, 'token');
+  assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}`, host: 'localhost', authorization: `Bearer ${token}` })).kind, 'token');
   // the hub's own service header still comes first
   assert.strictEqual(auth.identify(req({ [A.SERVICE_HEADER]: A.SERVICE_TOKEN, authorization: 'Bearer hub_000000000000_x' })).kind, 'service');
   // expiry
@@ -185,7 +194,7 @@ test('server.js: legacy pair only without accounts and in constant time; token g
   assert.match(server, /function checkAuth\(req\) \{[\s\S]*?timingSafeEqual[\s\S]*?\n\}/, 'constant-time compare');
   assert.ok(!server.includes('user === AUTH_USERNAME && pass === AUTH_PASSWORD'), 'plain === compare gone');
   assert.ok(server.includes("ident.kind === 'bad-token'") && server.includes("{ error: 'token_scope', detail: allow.reason }"), 'token gate: bad token 401, out of scope 403');
-  assert.ok(server.includes("route.kind === 'api'") && server.includes("access.tokenAllows(req.hubToken, pathname, req.method).ok"), '/v1 gate');
+  assert.ok(server.includes("route.kind === 'api'") && server.includes("access.v1Refusal({ hasUsers: hubAuth.hasUsers()") && fs.readFileSync(require('path').join(__dirname, '..', 'lib', 'access.js'), 'utf8').includes('tokenAllows(token, pathname, method).ok'), '/v1 gate (moved into access.v1Refusal so it can be tested; test/v1-before-setup.test.js covers the behaviour)');
   assert.ok(server.includes("req.hubToken = ident && ident.kind === 'token' ? ident.token : null"), 'token identity never becomes hubUser');
   assert.ok(server.includes("pathname === '/api/tokens' && req.method === 'POST'") && server.includes('hubAuth.createToken({ ...b, by: req.hubUser && req.hubUser.id })'), 'create route');
   assert.ok(server.includes('hubAuth.revokeToken(m[1], { by: req.hubUser && req.hubUser.id })'), 'revoke route');

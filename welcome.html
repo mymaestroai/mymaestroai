@@ -1000,7 +1000,7 @@
   // The recommendation of the AI step follows what was found on this computer: a Claude Code that can sign in, else a ChatGPT client,
   // else the Claude subscription (the fixed fallback). The line goes above the cards, the recommended card's head is marked.
   function paintAiRec(p) {
-    const aiRec = p.claude ? ['welcomeAiFound', 'A Claude subscription'] : p.chatgpt ? ['welcomeAiFound', 'A ChatGPT subscription'] : ['welcomeAi', 'A Claude subscription'];
+    const aiRec = p.claude ? ['welcomeClaudeFound', 'A Claude subscription'] : p.chatgpt ? ['welcomeChatGptFound', 'A ChatGPT subscription'] : ['welcomeAi', 'A Claude subscription'];
     const aiHeads = Array.from(document.querySelectorAll('#s-ai .option > button.head'));
     aiHeads.forEach(h => { const t = h.querySelector('.t'); if (t) h.setAttribute('data-label', t.textContent.trim()); });
     recLineBefore(document.querySelector('#s-ai .options'), aiRec[0], aiRec[1], aiHeads, 'rec-ai');

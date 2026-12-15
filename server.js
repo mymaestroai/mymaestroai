@@ -693,11 +693,10 @@ async function handleHttpRequest(req, res) {
   if (ident && ident.kind === 'bad-token' && route.kind !== 'public') return jsonResponse(res, 401, { error: 'unauthorized', detail: ident.reason });
   if (route.kind === 'api') {
     // OpenAI-compatible endpoints (/v1/*): an API token with the openai-api scope, a signed-in admin, or the hub itself.
-    // Open only while the hub has no accounts at all (older single-user installs).
+    // Before the first account only the hub itself or the old HUB_AUTH password login may call it; anyone else is told to finish setup (lib/access v1Refusal).
     // An admin session that still owes its two-factor code is not an admin yet (review F28).
-    if (hubAuth.hasUsers() && !req.hubService && !(access.isAdmin(req.hubUser) && !req.hubPendingTotp) && !(req.hubToken && access.tokenAllows(req.hubToken, pathname, req.method).ok)) {
-      return jsonResponse(res, 401, { error: 'unauthorized', hint: 'use an API token with the openai-api scope (Users page)' });
-    }
+    const v1No = access.v1Refusal({ hasUsers: hubAuth.hasUsers(), service: req.hubService, identKind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, pathname, method: req.method });
+    if (v1No) return jsonResponse(res, v1No.status, v1No.body);
   } else if (route.kind !== 'public' && req.hubToken) {
     // A token may call only what its scopes list, and chat/interject only for its own agents.
     let agentName = route.agent || null;
