@@ -75,7 +75,7 @@ test('app.js: workerPollWanted is also true while a tw- worker card runs', () =>
 });
 
 test('app.js: a late completed / failed result still applies to an ended run', () => {
-  const done = section(app, "if (oc.type === 'worker_completed') {", "// ── Tiger Team Events ──");
+  const done = section(app, "if (oc.type === 'worker_completed') {", "// Events of the retired multi-agent page");
   const failed = section(app, "if (oc.type === 'worker_failed') {", 'const failLabel');
   for (const b of [done, failed]) {
     assert.match(b, /if \(run\.status === 'completed' \|\| run\.status === 'failed'\) return true;/);

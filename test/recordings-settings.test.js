@@ -124,28 +124,35 @@ test('a failing audit never stops the save', async () => {
 // ── admin-only ──
 const server = fs.readFileSync(path.join(REAL, 'server.js'), 'utf8');
 test('server.js: recordings is not member-editable, and a member or the hub\'s own service calls are refused', () => {
-  const m = server.match(/const MEMBER_EDITABLE = new Set\((\[[^\]]*\])\)/);
-  assert.ok(m, 'MEMBER_EDITABLE is still there');
+  // The guard moved from server.js into lib/settings-apply agentFieldAllowed (the lead's settings tool uses it too); the route passes it the facts.
+  const apply = fs.readFileSync(path.join(REAL, 'lib', 'settings-apply.js'), 'utf8');
+  const m = apply.match(/const MEMBER_EDITABLE_AGENT_FIELDS = new Set\((\[[^\]]*\])\)/);
+  assert.ok(m, 'MEMBER_EDITABLE_AGENT_FIELDS is there');
   const set = vm.runInNewContext(m[1]);
   assert.ok(!set.includes('recordings'));
-  const i = server.indexOf("'recordings' in body");
+  const i = apply.indexOf("'recordings' in body");
   assert.ok(i > 0, 'an explicit guard for the field');
-  const guard = server.slice(i - 120, i + 520);
-  assert.ok(/req\.hubService/.test(guard) && /hubAuth\.isOwner\(req\.hubUser\)/.test(guard) && /req\.hubPendingTotp/.test(guard) && /req\.hubToken/.test(guard) && /403/.test(guard), 'only the owner, never a service call or an API token');
+  const guard = apply.slice(i - 120, i + 320);
+  assert.ok(/ctx\.service/.test(apply) && /!ctx\.isOwner/.test(guard) && /ctx\.pendingTotp/.test(apply) && /ctx\.token/.test(apply) && /403/.test(guard), 'only the owner, never a service call or an API token');
   assert.ok(/only the owner can change: recordings/.test(guard), 'the refusal says so');
-  assert.ok(!/only an admin can change: recordings/.test(server), 'no longer "any admin"');
-  assert.ok(i < server.indexOf('const { updateAgentField } = require'), 'the guard runs before the update');
+  assert.ok(!/only an admin can change: recordings/.test(apply + server), 'no longer "any admin"');
+  assert.ok(/service: !!req\.hubService, token: !!req\.hubToken, user: req\.hubUser/.test(server) && /isOwner: !!req\.hubUser && hubAuth\.isOwner\(req\.hubUser\)/.test(server), 'the route hands over who is asking');
+  assert.ok(server.indexOf('settingsApply.agentFieldAllowed(') > 0 && server.indexOf('settingsApply.agentFieldAllowed(') < server.indexOf('const { updateAgentField } = require'), 'the guard runs before the update');
 });
 
-test('server.js: a change of the allowed list sends "Recording access changed" to everyone on the old and the new list', () => {
-  const i = server.indexOf("title: 'Recording access changed'");
+test('a change of the allowed list sends "Recording access changed" to everyone on the old and the new list', () => {
+  // The after-change steps moved from the PATCH route into lib/settings-apply afterAgentChange (shared with the lead's tool and Restore).
+  const applySrc = fs.readFileSync(path.join(REAL, 'lib', 'settings-apply.js'), 'utf8');
+  const i = applySrc.indexOf("title: 'Recording access changed'");
   assert.ok(i > 0, 'the notice is sent');
-  const around = server.slice(i - 900, i + 500);
+  const around = applySrc.slice(i - 900, i + 500);
   assert.ok(/notifyUsers\(/.test(around));
   assert.ok(/\$\{\(rec && rec\.display\) \|\| name\}: the list of people who can download its recordings was changed\./.test(around), 'the body names the agent by its display name');
   assert.ok(/new Set\(\[\.\.\.allowedBefore, \.\.\.allowedAfter\]\)/.test(around), 'old and new list, one notice each');
   assert.ok(/allowedBefore\.some\(id => !allowedAfter\.includes\(id\)\)/.test(around), 'only when the list changed');
-  assert.ok(i > server.indexOf('const result = await updateAgentField(name, body'), 'sent after a successful change');
+  const call = server.indexOf('settingsApply.afterAgentChange(name, body');
+  assert.ok(call > server.indexOf('const result = await updateAgentField(name, body'), 'the route runs the notice after a successful change');
+  assert.ok(/allowedBefore: recordingsChange \? allowedBefore : null/.test(server.slice(call, call + 200)), 'the route hands over the list from before');
 });
 
 // ── agents with recordings can't be renamed or deleted; a clone has none ──
@@ -177,8 +184,9 @@ test('cloning an agent with recordings is fine, and the clone does not copy the 
 test('server.js: the PATCH route passes an audit callback that writes agent.recordings through hubAuth.audit', () => {
   const i = server.indexOf("const result = await updateAgentField(name, body");
   assert.ok(i > 0);
-  const call = server.slice(i, i + 700);
-  assert.ok(/audit: \(action, detail\) => hubAuth\.audit\(/.test(call));
+  const call = server.slice(i, i + 3000);
+  assert.ok(/settingsApply\.agentWriteContext\(/.test(call));   // the audit callback is built in lib/settings-apply agentWriteContext
+  assert.ok(/audit: \(action, detail\) => auth\(\)\.audit\(/.test(fs.readFileSync(path.join(REAL, 'lib', 'settings-apply.js'), 'utf8')));
 });
 
 // ── GET /api/agents shaping ──
@@ -202,8 +210,11 @@ test('shaping: an agent with no setting shows the defaults and canDownload false
 test('server.js: GET /api/agents uses the shaping, a service call counts as no admin and no user', () => {
   const i = server.indexOf('const recView = ');
   assert.ok(i > 0);
-  const chunk = server.slice(i, i + 700);
+  const chunk = server.slice(i, i + 3000);
   assert.ok(/admin: access\.isAdmin\(req\.hubUser\)/.test(chunk));
   assert.ok(/recordingsForViewer/.test(chunk) && /recordings: recordingsFor\(a, recView\)/.test(chunk));
   assert.ok(!/hubService/.test(chunk.split('\n')[0]), 'the service identity is never treated as an admin for this field');
+  // ownerAdmin is built only when the viewer is an admin (recView.admin), so a service call or member never gets it
+  assert.ok(/adminOwnerIds = recView\.admin \? new Set\(/.test(chunk) && /: null;/.test(chunk), 'ownerAdmin only for admin viewers');
+  assert.ok(!/hubService/.test(chunk.slice(0, chunk.indexOf('return jsonResponse'))), 'no service-call path reaches ownerAdmin');
 });

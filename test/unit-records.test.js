@@ -260,8 +260,8 @@ test('unloadable: Records the prompt never loads and never mentions (a dead link
     { name: 'dead.md', kind: 'link', why: 'a link to a file that no longer exists' },
     { name: 'loop-a.md', kind: 'link', why: 'a link that goes round in a circle' },
     { name: 'loop-b.md', kind: 'link', why: 'a link that goes round in a circle' },
-    { name: 'outside.md', kind: 'link', why: 'a link the hub won\'t follow' },
-    { name: long, kind: 'name', why: 'its name has characters or a length the hub can\'t open' }]);
+    { name: 'outside.md', kind: 'link', why: 'a link your Maestro won\'t follow' },
+    { name: long, kind: 'name', why: 'its name has characters or a length your Maestro can\'t open' }]);
   assert.deepStrictEqual(rec.unloadable('nobody'), []);
 });
 

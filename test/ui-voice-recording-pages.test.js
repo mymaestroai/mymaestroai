@@ -401,7 +401,7 @@ for (const [name, file] of [['desktop', 'app.js'], ['phone', 'mobile.js']]) {
     assert.match(src, /if \(document\.hidden\) \{ voiceRecFlushOpen\(\); return; \}|try \{ voiceRecFlushOpen\(\); \} catch/, 'hidden: the open segment is sent (inside the one visibility handler)');
     assert.match(src, /flushOpen\(\)/);
     assert.ok(/'pagehide'[^\n]*(voiceRecFlushOpen|voiceLeaveApp)/.test(src), 'pagehide sends it too');
-    const start = src.slice(src.indexOf(name === 'phone' ? 'function voiceCallStart()' : 'const rec = recCfg.keep'), src.indexOf(name === 'phone' ? 'function voiceCallStart()' : 'const rec = recCfg.keep') + 3500);
+    const start = src.slice(src.indexOf(name === 'phone' ? 'function voiceCallStart()' : 'const rec = recCfg.keep'), src.indexOf(name === 'phone' ? 'function voiceCallStart()' : 'const rec = recCfg.keep') + 4500);   // 4500: the Tap to talk lines sit before the resend in the phone's voiceCallStart
     assert.match(start, /voiceRecResendPending\(/, 'again at the start of a call');
     assert.ok(!/visibilityState === 'hidden'\) (voiceCallRelease|voiceCallHangUp)/.test(src), 'a hidden page does not end the call by this');
   });
@@ -565,26 +565,26 @@ test('VAD adapter, mic unprocessed: a SECOND stream with echo cancellation, nois
   assert.ok(w.nodes.every(n => n.links.length === 0));
 });
 
-test('VAD adapter, mic unprocessed: the second stream fails: the call\'s own microphone is opened again without processing and tapped (call-track)', async () => {
+// (changed with the iPhone echo fixes: the call's own microphone, which the detector hears, is never reopened without echo cancellation; the
+// recorder taps the processed call source instead of the old 'call-track' fallback)
+test('VAD adapter, mic unprocessed: the second stream fails: the recorder taps the call\'s processed source; the call mic is not reopened', async () => {
   const { w, vad } = vadWorld({ seconds: 'fails' });
   await vad.start({});
-  const heard = [];
   const r = await vad.openRecordingTap(true);
-  assert.strictEqual(r.processing, 'call-track');
+  assert.strictEqual(r.processing, 'processed');
   assert.strictEqual(r.node, vad.tapNode());
-  assert.strictEqual(w.opens.length, 3, 'call mic, failed second stream, the call mic reopened');
-  assert.strictEqual(w.opens[2].audio.echoCancellation, false, 'the reopen asks for no processing');
-  assert.strictEqual(heard.length, 0);
+  assert.strictEqual(w.opens.length, 2, 'call mic, failed second stream; no reopen');
   await vad.stop();
 });
 
-test('VAD adapter, mic unprocessed: the second track still says echo cancellation is on: it is let go and the call track is reopened (call-track)', async () => {
+test('VAD adapter, mic unprocessed: the second track still says echo cancellation is on: it is let go and the processed call source is tapped', async () => {
   const { w, vad } = vadWorld({ seconds: 'still-processed' });
   await vad.start({});
   const r = await vad.openRecordingTap(true);
-  assert.strictEqual(r.processing, 'call-track');
+  assert.strictEqual(r.processing, 'processed');
+  assert.strictEqual(r.node, vad.tapNode());
   assert.strictEqual(CALL.voiceLiveTracks() >= 0, true);
-  assert.strictEqual(w.opens.length, 3);
+  assert.strictEqual(w.opens.length, 2);
   await vad.stop();
 });
 
@@ -779,7 +779,7 @@ test('desktop page: voiceCallSpeakLine is true only when the line played to the 
     const ctx = {
       voicePlay: { token: 0, btn: null }, voiceCallS: { linkLost: false }, voiceOfflineHint: 'no offline voice',
       voiceStopPlayback() { ctx.voicePlay.token++; }, voiceSentences: (s) => [s], voiceSpeechText: (s) => String(s || ''),
-      voiceReady: () => ready, voiceDeviceFallback: () => device, hubToast: (m) => toasts.push(m), voicePlayState() {}, voiceSpeedFor: () => 1,
+      voiceReady: () => ready, voiceOffText: () => 'Voice is off. Turn it on in Settings, Voice', voiceDeviceFallback: () => device, hubToast: (m) => toasts.push(m), voicePlayState() {}, voiceSpeedFor: () => 1,
       async voicePlayHub() { if (hub === 'fail') { const e = new Error('tts down'); throw e; } if (hub === 'cut') ctx.voicePlay.token++; },
       async voiceWaitLocalVoice() { return dev === 'novoice' ? null : { lang: 'en-US' }; },
       SpeechSynthesisUtterance: class { constructor(t) { this.text = t; } },

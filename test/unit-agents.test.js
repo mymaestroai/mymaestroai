@@ -60,6 +60,21 @@ test('first run: no agents.json seeds from agents.example.json, else a default m
   assert.strictEqual(b.readJson()[0].name, 'maestro');
 });
 
+test('first run: every seeded agent gets its own box id, so a hand-off of an earlier agent of that name is never taken for it', () => {
+  const a = load({ example: [{ name: 'zed', model: 'm1', box: 'aaaaaaaaaaaa' }, { name: 'abe' }] });   // a template that brings a box id
+  a.ag.getAgentsSync();   // the first read seeds
+  const recs = a.readJson();
+  for (const r of recs) assert.match(String(r.box || ''), /^[0-9a-f]{12}$/, r.name);
+  assert.notStrictEqual(recs[0].box, recs[1].box);
+  assert.notStrictEqual(recs[0].box, 'aaaaaaaaaaaa', 'the template\'s own id is never kept');
+  assert.strictEqual(a.ag.agentIdentity('zed'), `box:${recs[0].box}`);
+  const b = load();
+  b.ag.getAgentsSync();
+  assert.match(String(b.readJson()[0].box || ''), /^[0-9a-f]{12}$/, 'the default maestro too');
+  assert.strictEqual(a.ag.sameAgentIdentity('name:zed', a.ag.agentIdentity('zed')), false, 'not the earlier box-less zed');
+  assert.strictEqual(a.ag.sameAgentIdentity('rec:' + 'b'.repeat(64), a.ag.agentIdentity('zed')), false);
+});
+
 test('a corrupt agents.json is never overwritten: the file is left for a human, the .bak copy is used if present, else an empty list', () => {
   const a = load({ agents: '{ not json' });
   const errs = []; const orig = console.error; console.error = (...x) => errs.push(x.join(' '));
@@ -126,7 +141,8 @@ test('createAgent: validation, duplicates, default files, owner recorded, no mod
   // an underscore is allowed: a member's agents are named <login>_<name> (lib/agent-requests)
   assert.strictEqual((await a.ag.createAgent('owner_helper', 'claude-sdk/x', '', null, 'specialist')).success, true);
   assert.deepStrictEqual(await a.ag.createAgent('maestro'), { success: false, error: 'Agent already exists' });
-  assert.deepStrictEqual(await a.ag.createAgent('kid1', undefined, '', '', 'worker', 'u_7'), { success: true, name: 'kid1' });
+  // createAgent now also returns who the saved agent is (its box id), for Build Team's plan (lib/team-plan noteCreated).
+  { const r = await a.ag.createAgent('kid1', undefined, '', '', 'worker', 'u_7'); assert.match(r.identity, /^box:[0-9a-f]+$/); delete r.identity; assert.deepStrictEqual(r, { success: true, name: 'kid1' }); }
   const rec = a.readJson().find(x => x.name === 'kid1');
   assert.deepStrictEqual([rec.owner, rec.category, rec.model, rec.display, rec.type], ['u_7', 'worker', 'claude-sonnet-4-6', 'Kid1', 'normal']);
   assert.match(fs.readFileSync(path.join(a.ws('kid1'), 'IDENTITY.md'), 'utf8'), /## Name\nKid1\n\n## Role\nA helpful AI assistant\./);
@@ -457,6 +473,8 @@ test('createAgent with the files the lead wrote (AGENT-PLAYBOOK.md): saved as gi
     files: { 'SOUL.md': soul, 'IDENTITY.md': '# IDENTITY.md\n\n## Name\nGarden Coach', 'USER.md': '# USER.md — Sam\n', 'TOOLS.md': '' },
     records: [{ name: 'garden.md', content: '# Garden\n\n## Beds\n(ask)' }, { name: 'frost-dates.md', content: 'Last frost: (ask)\n' }],
   });
+  assert.match(res.identity, /^box:[0-9a-f]+$/);   // who the saved agent is (lib/team-plan noteCreated)
+  delete res.identity;
   assert.deepStrictEqual(res, { success: true, name: 'sage' });
   assert.deepStrictEqual(a.calls, [], 'no model drafted anything');
   const rd = (f) => fs.readFileSync(path.join(a.ws('sage'), f), 'utf8');
@@ -763,6 +781,29 @@ test('deleteAgent keeps everything the agent left in one bundle; its name is fre
   assert.strictEqual(fs.readFileSync(path.join(a.ws('scout'), 'SOUL.md'), 'utf8'), 'new scout\n');
   assert.ok(!fs.existsSync(path.join(a.ws('scout'), 'records')));
   assert.strictEqual(a.bundles().length, 1);
+});
+
+test('deleteAgent removes the agent\'s mailbox record, and a new agent of that name starts without one (also one left behind earlier)', async () => {
+  const a = load({ agents: [{ name: 'maestro' }, { name: 'scout', display: 'Scout', model: 'claude-sdk/x' }] });
+  chatStandIn(a);
+  fs.mkdirSync(a.ws('scout'), { recursive: true }); fs.writeFileSync(path.join(a.ws('scout'), 'SOUL.md'), 's');
+  const am = require(path.join(a.hub, 'lib', 'agent-mail')).getAgentMail();
+  am.store.setApproved('scout', ['sender@example.org']);
+  am.store.setCc('scout', ['copy@example.org']);
+  am.store.setApproved('maestro', ['other@example.org']);
+  const keys = () => Object.keys(JSON.parse(fs.readFileSync(am.store.file, 'utf8')).mailboxes).sort();
+  assert.deepStrictEqual(keys(), ['maestro', 'scout']);
+  const r = await a.ag.deleteAgent('scout');
+  assert.strictEqual(r.success, true, JSON.stringify(r));
+  assert.deepStrictEqual(keys(), ['maestro'], 'the deleted agent\'s mailbox record is gone; another agent\'s stays');
+  assert.deepStrictEqual(am.store.mailboxPublic('maestro').approved, ['other@example.org']);
+  // a record left under the name by an older version is dropped when an agent is made with that name
+  am.store.setApproved('scout', ['leftover@example.org']);
+  const again = await a.ag.createAgent('scout', undefined, '', null, null, null, { files: { 'SOUL.md': 'new scout\n' } });
+  assert.strictEqual(again.success, true, JSON.stringify(again));
+  assert.deepStrictEqual(keys(), ['maestro']);
+  const mb = am.store.mailboxPublic('scout');
+  assert.deepStrictEqual([mb.status, mb.address, mb.approved, mb.cc], ['none', null, [], []]);
 });
 
 test('deleteAgent: an agent at work is not deleted', async () => {

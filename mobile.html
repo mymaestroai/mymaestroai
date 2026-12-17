@@ -67,6 +67,12 @@
       --notice-grey: #8a8a85;
       --on-accent: #fff;
       --on-error: #fff;
+      /* Filled buttons (white text at least 4.5 to 1). --accent stays as it is: it is also the TEXT colour of links and "<Name> is asking" on cards. Looks and Simple set their own. */
+      --accent-fill: #2563EB; --accent-fill-hover: #1D4ED8; --error-fill: #C62828; --error-fill-hover: #B3261E;
+      --voice-listening: #15803d;   /* a Tap to talk call while listening ("Tap to send"): green, white text 5.0:1; never the red of Hang up */
+      --on-voice-listening: #fff;
+      --voice-ready: #F3F4F6;   /* a Tap to talk call while idle ("Tap to talk"): solid ink (the light text colour on this dark page), never the accent, red or green */
+      --on-voice-ready: #090B0F;
       --on-health-notice: #fff;
       --on-pacing: #fff;
       --on-warning: #000;
@@ -91,7 +97,7 @@
       --shadow-sheet: rgba(0,0,0,.6);
       --simple-call-btn-in-call-shadow: rgba(229, 72, 77, .35);
       --simple-effort-sheet-shadow: rgba(0,0,0,.25);
-      --simple-interject-bg: #8b6fd6;
+      --simple-interject-bg: #7556CC;
       --toggle-knob: #fff;
       --toggle-on-bg: #8b6fd6;
       --tool-name-text: #B5CEFF;
@@ -122,6 +128,7 @@
       --wk-stop-border: rgba(212,88,139,.6);
       --wk-tool-text: #9ec5ff;
       --worker-busy: #3987e5;
+      --bg-work-ring: #3987e5;   /* the hollow ring and blue line: free, with work running in the background */
       --worker-busy-glow: rgba(57,135,229,.25);
       --worker-done: #199e70;
       --working-chip-bg: rgba(245, 166, 35, 0.14);
@@ -137,7 +144,7 @@
       font-size: 15px;
       background: var(--bg-dark);
       color: var(--text);
-      height: 100vh; height: 100dvh;
+      height: 100vh; height: 100dvh; height: var(--vvh, 100dvh);   /* --vvh: the visual viewport's height, set by the page: the layout fits the visible area above the keyboard */
       display: flex; flex-direction: column;
       overflow: hidden;
       padding: var(--sat) var(--sar) 0 var(--sal);
@@ -152,6 +159,14 @@
       min-height: 52px; padding: 4px 8px 4px 12px;
       background: var(--bg-card); border-bottom: 1px solid var(--border); flex-shrink: 0;
     }
+    /* The Tasks screen's header (lib/ui-tasks.js): the topbar look, but not a .topbar, so Simple (which hides every .topbar) still shows its back arrow */
+    .tasks-bar { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 8px; flex: none; border-bottom: 1px solid var(--border); }
+    .tasks-bar h1 { font-family: var(--font-heading); font-size: 17px; font-weight: 600; flex: 1; min-width: 0; margin: 0; }
+    #tasks-body { padding: 8px 12px 24px; overflow-x: hidden; }
+    #tasks-body .tv-name { display: none; }   /* the bar above already says Tasks */
+    /* Tasks view (tasks-view-2) in Simple: its font; the chip colours are --tasks-* in Simple's variable blocks (simple-css), the dark defaults in lib/ui-tasks.js */
+    html.mm-simple .tv { font-family: var(--font-simple); }
+    html.mm-simple #tasks-body.tv { font-size: 15px; }   /* Simple's 18 px body: the rows keep the phone sizes of the note */
     .topbar h1 { font-family: var(--font-heading); font-size: 17px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* Agents list header: the product name keeps its width; the owner picker gives way first (narrow phones). */
     #agents-head h1 { flex: 0 0 auto; min-width: 0; }
@@ -171,8 +186,8 @@
     .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(13px); }
     #agents-head.has-mode-toggle { gap: 4px; }
     #agents-head.has-mode-toggle h1 { flex-shrink: 1; min-width: 60px; }
-    #chat-head.has-mode-toggle { gap: 4px; }
-    #chat-head.has-mode-toggle .iconbtn { min-width: 38px; }
+    #chat-head.has-mode-toggle { gap: 2px; }
+    #chat-head.has-mode-toggle .iconbtn { min-width: 36px; }
     .iconbtn.spinning { animation: fspin 0.9s linear infinite; opacity: 0.7; pointer-events: none; }
     .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }   /* vertical only: wide content scrolls inside its message */
 
@@ -199,18 +214,200 @@
     .agent-model { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: transparent; flex-shrink: 0; }
     .dot.idle { background: var(--border-strong); }
+    .dot.idle[data-linked-state="idle"] { background: var(--success); }   /* a linked agent that is up: green like its chat header's Idle */
     .dot.busy { background: var(--warning); animation: pulse 1.2s ease-in-out infinite; }
     .dot.question { width: 18px; height: 18px; background: var(--blue); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--bg-dark), 0 0 0 4px var(--blue); animation: pulse 1.6s ease-in-out infinite; }
     .agent-model.working { color: var(--warning); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }   /* two lines: what it does, then what it waits on */
     .agent-model.working.question { color: var(--accent-hover); }
     #working-chip { display: none; margin: 8px 14px 0; padding: 6px 12px; border-radius: 16px; font-size: 13px; color: var(--warning); background: var(--working-chip-bg); width: fit-content; max-width: calc(100% - 28px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #working-chip.on { display: block; }
+    /* the second chip: free agents with work in the background (blue, never pulsing); sits beside the working chip */
+    #chip-row { display: flex; flex-wrap: wrap; align-items: flex-start; }
+    #bg-chip { display: none; margin: 8px 14px 0; padding: 6px 12px; border: 0; border-radius: 16px; font: inherit; font-size: 13px; color: var(--blue); background: color-mix(in srgb, var(--blue) 14%, transparent); width: fit-content; max-width: calc(100% - 28px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #bg-chip.on { display: block; }
+    /* after the chips, only while one of them shows: opens the Tasks screen (the chips keep their own taps) */
+    #chip-tasks { display: none; margin: 8px 14px 0; padding: 0 12px; min-height: 44px; box-sizing: border-box; border: 0; border-radius: 16px; background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; text-decoration: underline; }
+    #working-chip.on ~ #chip-tasks, #bg-chip.on ~ #chip-tasks { display: block; }
+    #chip-tasks.counted { display: block; }   /* once the Tasks numbers are known ("Tasks: 2 waiting for you · 5 working →") the link always shows */
+    /* the ring: free with work in the background. Hollow, var(--bg-work-ring), 7px + 2px line = 11px, no fill, no pulse; busy and question win */
+    .dot.bg-work:not(.busy):not(.question) { width: 7px; height: 7px; border: 2px solid var(--bg-work-ring); border-radius: 50%; background: transparent; animation: none; box-sizing: content-box; }
+    .agent-bg-line { font-size: 11px; color: var(--bg-work-ring); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
     #working-chip.filtering { background: var(--warning); color: var(--on-warning); }
+    /* All Agents / Teams switch (agent list; the Simple sheet reuses it as .sa-switch) */
+    .view-switch, .sa-switch { display: flex; gap: 4px; margin: 8px 14px 0; padding: 3px; border-radius: 12px; background: var(--bg-card); border: 1px solid var(--border); }
+    .view-switch button, .sa-switch button { flex: 1; min-height: 40px; padding: 0 12px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--text-dim); }
+    .view-switch button.on, .sa-switch button.on { background: var(--accent-fill); color: var(--on-accent); }
+    .sa-switch { flex: none; margin: 0 0 8px; }
+    /* Teams view: indent by depth, fold button, small labels, notes */
+    /* Teams list (phone), as designed in teams-list-design.md. Rows are flat: a boss (main 60px / 16px name; a shared or Other agent 48px / 14px), its
+       people one step in (leader 48px / 14px, worker 36px / 13px grey), a leader's workers one more step. Page x at 390px: main icon 14-50, name 62, dot centre 366;
+       member icon 64-86 name 94; leader icon 64-92 name 102; leader's workers icon 104-126 name 134; joining lines at 32 and 78. The dot stays at the right. */
+    html { --vvh: 100vh; }
+    @supports (height: 100dvh) { html { --vvh: 100dvh; } }   /* JS sets --vvh inline; without dvh the fallback is vh, never an invalid height */
+    .sa-row { --d: 0; }   /* Simple's rows read their depth from --d (set per row inline) */
+    /* The "for you" bar (under the header, every screen, Simple too) and the dot on a Teams row whose agent has something for the person. */
+    #for-you { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; background: var(--bg-card); border-bottom: 1px solid var(--border); color: var(--text); font-size: 14px; line-height: 20px; }   /* same look as the desktop pill: no underline, a pointer; 44px tap area here (36px there) */
+    #for-you.fy-over { position: fixed; top: calc(var(--sat) + 52px); left: 0; right: 0; z-index: 15; box-sizing: border-box; box-shadow: 0 2px 8px var(--shadow-color); max-height: calc(var(--vvh, 100dvh) - 124px); overflow-y: auto; padding: 0 calc(12px + var(--sar, 0px)) 0 calc(12px + var(--sal, 0px)); }   /* over the chat only (its content scrolls): it takes no room, so the chat does not move when it comes or goes; on the list screens it stays in the flow above their fixed controls */
+    #for-you .fy-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+    #for-you .fy-row { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; min-width: 0; }
+    #for-you button { min-height: 44px; min-width: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-dim); font: inherit; cursor: pointer; }
+    #for-you button.fy-text { border-color: transparent; padding: 0; color: var(--text); }
+    #for-you .fy-open { color: var(--accent); border-color: var(--accent); }
+    #for-you .fy-text .fy-open { display: inline-block; padding: 0 10px; border: 1px solid var(--accent); border-radius: 8px; margin-left: 4px; }   /* the Open inside the several-replies toggle: same look as the one-entry Open button */
+    #for-you button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    #for-you .fy-list { flex: 1 1 100%; list-style: none; margin: 0; padding: 0; }
+    #for-you .fy-list li { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+    #for-you .fy-line { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .agent-row.has-for-you .agent-name::after, .sa-row.has-for-you .sa-txt b::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+    .tm-line { position: relative; --tm-h: 60px; --tm-from: 48px; --tm-x1: 32px; --tm-x2: 78px; }
+    .tm-line.tm-r-leader, .tm-line.tm-r-spec { --tm-h: 48px; --tm-from: 38px; }
+    .tm-line.tm-r-worker { --tm-h: 36px; }
+    .tm-line > .agent-row { width: 100%; text-align: left; cursor: pointer; color: inherit; }   /* a div (role=button) when the row holds the pill button */
+    .tm-line > .agent-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .tm-line.tm-r-main > .agent-row { height: 60px; min-height: 60px; padding: 0 19px 0 14px; gap: 12px; }
+    .tm-line.tm-r-main .agent-name { font-size: 16px; line-height: 20px; }
+    .tm-line.tm-r-spec > .agent-row { height: 48px; min-height: 48px; padding: 0 19.5px 0 14px; gap: 12px; }
+    .tm-line.tm-r-spec .agent-icon, .tm-line.tm-r-leader .agent-icon { font-size: 19px; width: 28px; }
+    .tm-line.tm-r-spec .agent-name, .tm-line.tm-r-leader .agent-name { font-size: 14px; }
+    .tm-line.tm-r-leader > .agent-row { height: 48px; min-height: 48px; padding: 0 19.5px 0 64px; gap: 10px; border-bottom: 0; }
+    .tm-line.tm-r-worker > .agent-row { height: 36px; min-height: 36px; padding: 0 20px 0 64px; gap: 8px; border-bottom: 0; }
+    .tm-line.tm-r-worker.tm-lv2 > .agent-row { padding-left: 104px; }
+    .tm-line.tm-r-worker .agent-icon { font-size: 16px; width: 22px; }
+    .tm-line.tm-r-worker .agent-name { font-size: 13px; font-weight: 400; color: var(--text-dim); }
+    .tm-line.tm-r-main .dot { width: 10px; height: 10px; }
+    .tm-line.tm-r-leader .dot, .tm-line.tm-r-spec .dot { width: 9px; height: 9px; }
+    .tm-line.tm-r-worker .dot { width: 8px; height: 8px; }
+    .tm-line .agent-meta { display: flex; flex-direction: column; justify-content: center; }
+    .tm-l1 { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+    .tm-l1 .agent-name { flex: 0 1 auto; min-width: 0; }   /* the name truncates first; the pill never shrinks */
+    .tm-l1 .lead-badge { flex: none; margin-left: 4px; font-size: 12px; }
+    .tm-live { flex: 0 1000 auto; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--warning); }
+    .tm-line.tm-r-main .agent-model, .tm-line.tm-r-main .agent-bg-line { font-size: 12px; line-height: 16px; }
+    .tm-line.tm-r-main .agent-model.working { display: block; white-space: nowrap; }   /* one line: the row keeps its 60px */
+    /* The size pill: 20px tall to look at, a 36px-tall button (at least 36px wide) to hit. The negative margin takes the extra height back, so no row grows. */
+    .tm-pill-btn { flex: none; display: flex; align-items: center; justify-content: flex-start; height: 36px; min-width: 36px; margin: -8px 0 -8px 6px; padding: 0 8px 0 0; background: transparent; color: var(--text-dim); font: inherit; cursor: pointer; }
+    .tm-pill { display: block; height: 20px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 10px; font-size: 11.5px; line-height: 18px; white-space: nowrap; }   /* a block, not a flex box: the spaces inside ('12 agents ▾') stay */
+    .tm-pill-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
+    /* Joining lines: a line down at --tm-x1 / --tm-x2 and a short tick into each row; they run the full row and stop at the middle of the last one */
+    .tm-v { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-strong); pointer-events: none; z-index: 1; }
+    .tm-v.tm-from { top: var(--tm-from); }
+    .tm-v.tm-end { bottom: auto; height: calc(var(--tm-h) / 2); }
+    .tm-tk { position: absolute; top: calc(var(--tm-h) / 2); width: 8px; height: 1px; background: var(--border-strong); pointer-events: none; z-index: 1; }
+    .tm-x1 { left: var(--tm-x1); }
+    .tm-x2 { left: var(--tm-x2); }
+    .tm-note { padding: 2px 14px 8px 62px; font-size: 12px; color: var(--warning); }
+    .tm-nl.tm-lv1 .tm-note { padding-left: 94px; }
+    .tm-nl.tm-lv2 .tm-note { padding-left: 134px; }
+    /* Section headers (Teams · 5, Solo agents · 6, ...): 44px, pinned to the top of the list while it scrolls; a tap folds the section. */
+    .tm-sec-h { position: sticky; top: 0; z-index: 5; height: 44px; min-height: 44px; padding: 0 14px; background: var(--bg-dark); border-bottom: 1px solid var(--border); }
+    .tm-sec-h:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .tm-empty { margin: 12px 14px 0; padding: 12px 14px; border-radius: 12px; background: var(--bg-card); border: 1px solid var(--border); font-size: 14px; line-height: 1.4; color: var(--text-dim); }
+    .tm-empty b { color: var(--text); }
+    /* "⚡ Working: Birch, Hazel +2" at the top of the Teams view: one small dim line, the names in the normal text colour as link-styled buttons (32px tall tap targets); wraps only when expanded. */
+    .tm-working, .sa-list .tm-working { display: flex; flex-wrap: nowrap; align-items: center; gap: 0 4px; margin: 0; padding: 0 14px; min-height: 32px; overflow: hidden; white-space: nowrap; font-size: 12px; color: var(--text-dim); background: none; border: 0; }
+    .tm-working.open { flex-wrap: wrap; white-space: normal; overflow: visible; }
+    .tm-working-name, .tm-working-more { min-height: 32px; padding: 0 2px; font-size: 12px; color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; background: none; border: 0; }
+    .tm-working-more { color: var(--text-dim); }
+    .tm-working-name:focus-visible, .tm-working-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    /* Set up teams: the empty state's button, the line under the Teams list, and the offer / Undo slot above the message box. Text and a real border: visible without a hover. */
+    .tm-setup-btn { display: block; margin-top: 10px; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--accent); font-size: 14px; font-weight: 600; background: transparent; color: var(--accent-hover); }
+    .tm-setup-btn:disabled { opacity: 0.6; }
+    .tm-setup-line { margin: 12px 14px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border); font-size: 13px; color: var(--text-dim); }
+    .tm-setup-undo, .team-undo-btn { min-height: 44px; padding: 0 6px; font: inherit; font-weight: 600; color: var(--accent-hover); text-decoration: underline; background: transparent; }
+    .team-offer-slot { padding: 8px 10px 0; max-height: 25vh; max-height: calc(var(--vvh, 100dvh) * 0.25); overflow-y: auto; }   /* the fallback cap until teamOfferSlotFit (mobile.js) sets an inline max-height from the real room above the box; taller content scrolls inside */
+    .team-offer-collapsed { padding: 0; }
+    .team-offer-expand { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; font-size: 13px; line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; }
+    .team-offer-expand b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .team-offer-head { display: block; width: 100%; min-height: 32px; padding: 0; font: inherit; color: inherit; text-align: left; background: transparent; cursor: pointer; }   /* the open card's title in tight mode: a press folds it again (aria-expanded="true") */
+    .team-offer-more { flex: none; color: var(--accent-hover); text-decoration: underline; }
+    /* Tight (the box has focus or the visible height is short): the "Working on" bar may not push the box */
+    #composer.composer-tight .handoff-cards { max-height: calc(var(--vvh, 100dvh) * 0.2); overflow-y: auto; }
+    /* the Working on panel: its header always shows; only its list is capped (at least one whole row) and scrolls inside */
+    #composer.composer-tight .handoff-cards:has(.ho-strip) { max-height: none; overflow: visible; }
+    #composer.composer-tight .handoff-cards .ho-list { max-height: max(96px, calc(var(--vvh, 100dvh) * 0.2)); }
+    .team-offer-slot .question { margin-bottom: 8px; }
+    /* The web search card (mobile.js searchCardHtml) in the same slot: one row per service; the key box takes the row's width, Paste and Test and save below it (44 px targets) */
+    .search-card .search-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .search-card .search-svc { margin: 8px 0 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+    .search-card .search-rec { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--accent); border-radius: 999px; font-size: 11px; color: var(--accent-hover); }
+    .search-card .search-svc-line { margin-top: 2px; font-size: 12px; color: var(--text-dim); }
+    .search-card .search-getkey { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-hover); text-decoration: underline; font-size: 14px; }
+    .search-card .search-key { display: block; box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text); font-size: 16px; }   /* 16 px: iOS does not zoom the page on focus */
+    .search-card .search-svc-act { display: flex; gap: 8px; margin-top: 8px; }
+    .search-card .search-btn { flex: 1 1 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-dark); color: var(--text); font-size: 14px; }
+    /* Test and save: a plain button while its box is empty, the bright one once the box holds text (mobile.js searchSetupReady) */
+    .search-card .search-btn.search-test-ready { border-color: var(--accent); background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
+    .search-card .search-btn:disabled, .search-card .search-reuse:disabled { opacity: 0.55; }
+    .search-card .search-steps { margin: 0 0 8px; padding-left: 20px; font-size: 13px; line-height: 1.45; color: var(--text-dim); }   /* the numbered steps under Get a key: small, one action per line, readable at 390 px */
+    .search-card .search-steps li { margin: 2px 0; overflow-wrap: anywhere; }
+    .search-card .search-svc-done { margin-top: 6px; font-size: 14px; color: var(--success); }
+    /* The small card: three answers in one row that wraps on a narrow screen; "Add a search service" is the bright one */
+    .search-card .search-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .search-card .search-card-actions button.opt { flex: 1 1 auto; width: auto; margin-top: 0; text-align: center; }
+    .search-card .search-card-actions button.opt.search-open { border-color: var(--accent); background: var(--accent-fill); color: var(--on-accent); }
+    .search-card .search-note { margin-top: 8px; font-size: 13px; color: var(--warning); }
+    .search-card .search-note.ok { color: var(--success); }
+    .search-card .search-other { margin-top: 8px; }
+    .search-card .search-other summary { display: flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--text-dim); cursor: pointer; list-style: none; }
+    /* the flex summary loses its marker: "▸ Other services" closed, "▾ Other services" open, as the desktop page shows it */
+    .search-card .search-other summary::-webkit-details-marker { display: none; }
+    .search-card .search-other summary::before { content: "\25B8"; display: inline-block; width: 1.1em; flex: none; }
+    .search-card .search-other[open] > summary::before { content: "\25BE"; }
+    /* The Undo line: one text line above the "Working on" cards (own row in the same flow), ellipsis when narrow; the list opens below it */
+    .team-undo-line { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; font-size: 13px; line-height: 1.4; color: var(--text-dim); white-space: nowrap; }
+    .team-undo-line[data-team-undo-toggle] { cursor: pointer; }
+    .team-undo-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .team-undo-line .team-undo-btn { flex: none; min-height: 32px; }
+    .team-undo-sep { flex: none; }
+    .team-undo-x { flex: none; margin-left: auto; min-width: 32px; min-height: 32px; padding: 0; font: inherit; font-size: 18px; line-height: 1; color: var(--text-dim); background: transparent; }
+    .team-undo-list { margin-bottom: 4px; padding: 2px 12px; border: 1px solid var(--border); border-radius: 12px; font-size: 13px; color: var(--text-dim); }
+    .team-undo-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    /* Build Team (admins): the "Solo · Build team" line under a row, the Teams button, the menu entry; 44px touch targets */
+    .build-team-link { min-height: 44px; padding: 0 8px; margin-left: -8px; font-size: 13px; font-weight: 600; color: var(--accent-hover); text-decoration: underline; background: transparent; }
+    .build-team-link:disabled, .build-team-btn:disabled { color: var(--text-tertiary); text-decoration: none; opacity: .7; }
+    /* a main agent with no team: "Solo · Build team" is the row's own second line */
+    .agent-build-sub { overflow: visible; white-space: nowrap; text-overflow: clip; line-height: 1.25; }   /* one line, as tall as every other row (All Agents and Teams); Build team stays whole */
+    /* "Build team" is its own small control (a pill, 32px tall), apart from the row: a tap on the row outside it opens the chat; the pill starts a build and asks first (mobile.js buildTeamAsk) */
+    .agent-build-sub .build-team-link { display: inline-flex; align-items: center; vertical-align: middle; box-sizing: border-box; min-height: 32px; padding: 2px 8px; margin: 0 0 0 4px; border: 1px solid var(--accent); border-radius: 10px; font-size: inherit; line-height: 1.2; text-decoration: none; cursor: pointer; }
+    .agent-build-sub .build-team-link[aria-disabled="true"] { color: var(--text-tertiary); border-color: var(--border); text-decoration: none; opacity: .7; }
+    .agent-build-only .build-team-link { margin-left: 0; }   /* the pill alone on a main row's second line: its edge starts at the name's x */
+    .build-team-btn { min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 600; background: var(--accent-fill); color: var(--on-accent); }
+    .question .qchecks { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+    .question .qcheck { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); }
+    .question .qcheck input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+    .question .qcheck strong { display: block; font-size: 15px; color: var(--text); }
+    .question .qcheck small { display: block; margin-top: 2px; font-size: 12px; color: var(--text-dim); }
     .reattach { font-size: 12px; color: var(--warning); margin-top: 6px; }
     /* Provider pacing: slim amber bar under the header of every screen (tap to resume full parallel) */
-    #health-notice { flex-shrink: 0; box-sizing: border-box; width: 100%; padding: 6px 12px; background: var(--health-notice-bg); color: var(--on-health-notice); font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-    #health-notice[hidden] { display: none; }
-    #health-notice a { color: var(--on-accent); text-decoration: underline; }
+    #review-banner { flex-shrink: 0; box-sizing: border-box; width: 100%; padding: 6px 12px; background: var(--health-notice-bg); color: var(--on-health-notice); font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+    #review-banner[hidden] { display: none; }
+    /* The two-factor reminder bar (mobile.js paintTwoFactorReminder): next to the review banner, never blocking, shown in Simple mode too */
+    #mm-2fa-reminder { flex-shrink: 0; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 6px 8px; padding: 6px 12px; background: var(--bg-card); color: var(--text); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.35; }
+    #mm-2fa-reminder .tf-remind-text { grid-column: 1 / -1; overflow-wrap: anywhere; }
+    #mm-2fa-reminder button { min-height: 36px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+    #mm-2fa-reminder .tf-remind-setup { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
+    #security-sheet .tf-password { margin: 8px 0; }
+    #security-sheet .tf-password label { display: block; margin: 8px 0 4px; font-size: 14px; color: var(--text-dim); }
+    #security-sheet .tf-password input { display: block; width: 100%; box-sizing: border-box; min-height: 44px; padding: 8px 10px; font-size: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); color: var(--text); }
+    #security-sheet .tf-warning h2 { margin: 0 0 6px; font-size: 16px; }
+    #security-sheet .tf-warning p { margin: 0 0 6px; font-size: 14px; }
+    #security-sheet .tf-warning-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+    #security-sheet .sec-recommended { margin-right: auto; align-self: center; font-size: 12px; color: var(--success); }
+    html.mm-rvb-cached #review-banner[hidden] { display: block; visibility: hidden; min-height: var(--mm-rvb-h); }   /* its place, empty, from the first paint (lib/ui-looks.js) */
+    @keyframes mm-rvb-enter { from { transform: translateY(-100%); } to { transform: none; } }
+    #review-banner.mm-rvb-enter { animation: mm-rvb-enter .22s ease-out; }
+    @media (prefers-reduced-motion: reduce) { #review-banner.mm-rvb-enter { animation: none; } }
+    #review-banner a { color: var(--on-accent); text-decoration: underline; }
+    #review-banner button.rvb-fix, #review-banner a.rvb-fix { margin-left: 4px; padding: 2px 10px; border-radius: 4px; border: 1px solid var(--on-health-notice); background: transparent; color: var(--on-health-notice); font: inherit; cursor: pointer; }
+    /* the fix as a link (e.g. Open the Welcome page) is a button like the desktop's, never a second run of underlined text */
+    #review-banner a.rvb-fix { display: inline-block; text-decoration: none; max-width: 100%; box-sizing: border-box; white-space: normal; margin-top: 4px; }
+    #review-banner a.rvb-open { white-space: nowrap; }   /* "Open For your review" never splits across two lines */
+    /* thumb-sized tap areas (40 px tall), each within its own control's width; the outline keeps its size. The link's area reaches up
+       from its text and the fix's down from its outline, so when the fix drops below the link (narrow phones) neither covers the other. */
+    #review-banner a.rvb-open, #review-banner .rvb-fix { position: relative; }
+    #review-banner a.rvb-open::after, #review-banner .rvb-fix::after { content: ''; position: absolute; left: 0; right: 0; height: 40px; }
+    #review-banner a.rvb-open::after { bottom: -3px; }
+    #review-banner .rvb-fix::after { top: -3px; }
     .pacing-bar { display: none; width: 100%; flex-shrink: 0; padding: 4px 12px; background: var(--pacing-bar-bg); color: var(--on-pacing); font-size: 12px; font-weight: 600; text-align: left; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #pacing-text { white-space: pre-line; }
     .pacing-bar.on { display: block; }
@@ -220,10 +417,10 @@
     #push-banner.on { display: block; }
     #push-banner .btns { display: flex; gap: 8px; margin-top: 8px; }
     #push-banner .btns button { min-height: 40px; padding: 0 14px; border-radius: 8px; background: var(--border); }
-    #push-banner .btns button.go { background: var(--accent); color: var(--on-accent); }
+    #push-banner .btns button.go { background: var(--accent-fill); color: var(--on-accent); }
     @keyframes pulse { 50% { opacity: .35; } }
     .badge {
-      min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--accent);
+      min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--accent-fill);
       color: var(--on-accent); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
     }
     .empty { padding: 40px 20px; text-align: center; color: var(--text-dim); }
@@ -250,7 +447,21 @@
     #chat-meta .sub-wrap { position: relative; display: flex; min-width: 0; }
     #chat-meta .sub-wrap.pickable::after { content: '\25BE'; flex: none; margin-left: 4px; font-size: 12px; line-height: 1.4; color: var(--accent); }
     #chat-ctx, #chat-plan { flex: 0 0 auto; white-space: nowrap; }
-    #chat-plan.warn { color: var(--caution); } #chat-plan.hot { color: var(--chat-plan-hot-text); } #chat-plan.refused { color: var(--alert); }
+    #chat-meta #chat-plan { background: none; border: 0; padding: 0; margin: 0; font: inherit; font-size: 12px; color: inherit; cursor: pointer; text-align: left; min-height: 36px; display: inline-flex; align-items: center; }
+    /* after the button reset (same weight + a class), so a warning colour is never undone by color: inherit */
+    #chat-plan.warn, #chat-meta #chat-plan.warn { color: var(--caution); } #chat-plan.hot, #chat-meta #chat-plan.hot { color: var(--chat-plan-hot-text); } #chat-plan.refused, #chat-meta #chat-plan.refused { color: var(--alert); }
+    /* it can be pressed: the same ▾ as the model and effort pickers beside it */
+    #chat-meta #chat-plan[aria-haspopup]::after { content: '\25BE'; margin-left: 4px; color: var(--accent); }
+    #chat-meta #chat-plan:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    /* the popup under the Claude usage badge: what the badge shows */
+    .plan-chooser { position: fixed; z-index: 1000; background: var(--bg-card); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px var(--shadow-menu); padding: 4px; font-size: 14px; }
+    .plan-chooser .pc-list { display: flex; flex-direction: column; }
+    .plan-chooser .pc-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px; border-radius: 8px; color: var(--text); cursor: pointer; }
+    .plan-chooser .pc-row.current { color: var(--text); }
+    .plan-chooser .pc-row:active { background: var(--hover-tint); color: var(--text); border-color: var(--accent); }
+    .plan-chooser .pc-row:focus-visible, .plan-chooser .pc-subs:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .plan-chooser .pc-check { flex: none; width: 1em; color: var(--accent); }
+    .plan-chooser .pc-subs { display: block; width: 100%; min-height: 36px; margin-top: 4px; padding: 6px 10px; background: none; color: var(--accent); border: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; font: inherit; text-align: left; cursor: pointer; }
     #chat-ctx.hot { color: var(--warning); }
     #chat-meta .effort-wrap { flex: none; }
     #chat-meta .effort-wrap[hidden] { display: none; }
@@ -258,7 +469,15 @@
     #chat-effort-pick { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; border: 0; background: transparent; color: inherit; cursor: pointer; }
     #chat-effort-pick:disabled { cursor: default; }
     #chat-model-pick { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; border: 0; background: transparent; color: inherit; cursor: pointer; }
-    #chat-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.2; }
+    #chat-title { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.2; }
+    /* the name block takes the free room first; every header button keeps its size (390 px, busy: a 10-character name shows whole) */
+    #chat-head > .iconbtn, #chat-head > .mode-toggle, #chat-head > .agent-icon { flex: none; }
+    #chat-head { gap: 2px; padding: 4px 4px 4px 6px; }
+    #chat-head > .mode-toggle { gap: 3px; padding: 0 2px; font-size: 11px; }
+    #chat-head > .mode-toggle .mt-track { width: 26px; }
+    #chat-head > .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(9px); }
+    #chat-head #chat-name { font-size: 15px; }
+    #chat-head > .iconbtn:not(.stop-remote) { min-width: 36px; padding-left: 4px; padding-right: 4px; }   /* the labelled Stop keeps its own padding */
     #chat-title b { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #messages { padding: 10px 10px 6px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
     .msg { position: relative; min-width: 0; max-width: 92%; padding: 9px 30px 9px 12px; border-radius: 14px; line-height: 1.45; word-wrap: break-word; overflow-wrap: anywhere; }
@@ -271,9 +490,33 @@
     .msg.assistant > .msg-time { left: 4px; }
     .msg.user { align-self: flex-end; background: var(--accent); color: var(--msg-user-text); border-bottom-right-radius: 4px; white-space: pre-wrap; }
     .msg.assistant { align-self: flex-start; background: var(--bg-card); border: 1px solid var(--border); border-bottom-left-radius: 4px; max-width: 100%; }
+    /* A held outside (API / mail-watcher) message: on the agent's side in muted grey, not the person's own coloured bubble */
+    .msg.user.msg-outside { align-self: flex-start; background: var(--bg-card); color: var(--text-dim); border: 1px solid var(--border); border-radius: 18px 18px 18px 4px; }
+    .msg.user.msg-outside > .msg-time { right: auto; left: 4px; }
+    html.mm-simple .msg.user.msg-outside { align-self: flex-start; background: var(--bg-card); color: var(--text-dim); border-radius: 22px 22px 22px 6px; }
     .msg.assistant pre { background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin: 6px 0; overflow-x: auto; font-size: 13px; }
     .msg.assistant code { font-family: var(--font-mono); font-size: 13px; background: var(--bg-input); padding: 1px 4px; border-radius: 3px; }
     .msg.assistant pre code { background: none; padding: 0; }
+    /* A code box: the pre plus its own copy button (lib/ui-code-copy.js). The box carries the pre's outer margin so the button sits at the pre's corner. */
+    .code-box { position: relative; max-width: 100%; }   /* also in the worker sheet, which is not a .msg */
+    .code-box > pre { padding-right: 44px; }   /* room for the 36px tap target, so it never sits over the first line */
+    .msg.assistant .code-box { margin: 6px 0; }
+    .msg.assistant .code-box > pre { margin: 0; padding-right: 44px; }   /* (.msg.assistant pre sets padding: 8px and would win otherwise) */
+    .code-copy {
+      position: absolute; top: 2px; right: 2px; z-index: 2; width: 36px; height: 36px; padding: 0; box-sizing: border-box;
+      display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; -webkit-user-select: none;
+      border: 1px solid var(--border); background: var(--bg-input); color: var(--text-dim); border-radius: 8px; line-height: 1; opacity: 1;   /* always shown on the phone; opaque (the pre's own background, also in Simple mode) so code text that scrolls under it is hidden, not overprinted */
+    }
+    .code-copy .cc-ico { width: 22px; height: 22px; pointer-events: none; }
+    .code-copy .cc-ico-tick { display: none; }
+    .code-copy:active { background: var(--hover-tint); }
+    .code-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .code-copy.copied { opacity: 1; color: var(--success); }
+    .code-copy.copied .cc-ico-copy { display: none; }
+    .code-copy.copied .cc-ico-tick { display: block; }
+    .code-copy.copy-failed { opacity: 1; color: var(--warning); }
+    .code-copy-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+    @media print { .code-copy, .code-copy-live { display: none !important; } }
     .msg.assistant table { border-collapse: collapse; display: block; overflow-x: auto; margin: 6px 0; font-size: 13px; }
     .msg.assistant th, .msg.assistant td { border: 1px solid var(--border-strong); padding: 4px 8px; text-align: left; vertical-align: top; }
     .msg.assistant img { max-width: 100%; border-radius: 6px; }
@@ -336,16 +579,33 @@
     /* Reasoning panel (mobile.js paintReasoning): above the reply, outside its body. Tap the header to open or close it,
        drag the grip for any height, ⤢ for the whole screen. */
     .rsn { margin: 0 0 8px; border: 1px solid var(--rsn-border); border-left: 3px solid var(--rsn-border-2); border-radius: 8px; background: var(--rsn-bg); }
+    .rsn { position: relative; }
+    .rsn-hidden { margin: 0 0 8px; font-size: 12px; color: var(--text-dim); font-style: italic; }   /* the quiet "reasoned but not shared" line (also in Simple) */
+    /* "Newest ↓": over the bottom-right corner of the reasoning body (the panel's and the full-screen sheet's), only while the
+       reasoning is live and the reader has scrolled up (mobile.js rsnNewestSync). */
+    .rsn-newest, .rsn-sheet-newest {
+      position: absolute; z-index: 2; right: 18px; bottom: 28px; min-height: 40px; padding: 6px 16px;
+      border: 1px solid var(--rsn-border); border-radius: 20px; background: var(--bg-dark); color: var(--reasoning);
+      font: inherit; font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px var(--shadow-color);
+    }
+    .rsn-sheet-newest { bottom: calc(16px + var(--sab)); right: 16px; }
+    .rsn-newest:active, .rsn-sheet-newest:active { background: var(--rsn-full-bg); }
+    .rsn-newest:focus-visible, .rsn-sheet-newest:focus-visible { outline: 2px solid var(--reasoning); outline-offset: 2px; }
+    .rsn-newest[hidden], .rsn-sheet-newest[hidden], .rsn.closed .rsn-newest { display: none; }
     .rsn:not(.live) { border-left-color: var(--rsn-border-3); background: var(--rsn-bg-2); }
-    .rsn-head { display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 2px 2px 2px 10px; font-size: 12px; user-select: none; -webkit-user-select: none; cursor: pointer; }
+    .rsn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 36px; padding: 2px 2px 2px 8px; font-size: 12px; user-select: none; -webkit-user-select: none; cursor: pointer; }
     .rsn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--reasoning); opacity: .45; flex-shrink: 0; }
     .rsn.live .rsn-dot, .rsn-sheet.live .rsn-dot { opacity: 1; animation: rsn-pulse 1.4s ease-in-out infinite; }
     @keyframes rsn-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-    .rsn-label { color: var(--reasoning); font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
-    .rsn-count { color: var(--text-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rsn-label { color: var(--reasoning); font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; flex-shrink: 0; }
+    /* The count gives way first: one line tall, and its "N words" never breaks (mobile.js writes it with no-break spaces after a zero-width
+       break), so when it does not fit it drops whole onto the hidden second line instead of being cut; "thinking…" goes before it. */
+    .rsn-count { color: var(--text-dim); flex: 1 1 0; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: normal; word-break: normal; height: 1.4em; line-height: 1.4em; }
     .rsn-full { margin-left: auto; flex-shrink: 0; width: 36px; height: 32px; border-radius: 8px; color: var(--text-dim); font-size: 16px; display: flex; align-items: center; justify-content: center; }
     .rsn-full:active { background: var(--rsn-full-bg); }
     .rsn-chev { flex-shrink: 0; width: 22px; text-align: center; color: var(--text-dim); }
+    .rsn-head .rsn-full { width: 32px; }   /* with Narrate in the header the row still fits a 320 px screen */
+    .rsn-head .rsn-chev { width: 16px; }
     .rsn-body { padding: 0 10px 6px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; font: 12px/1.5 var(--font-mono-sys); color: var(--text-dim); white-space: pre-wrap; word-break: break-word; }
     .rsn-grip { height: 20px; touch-action: none; display: flex; align-items: center; justify-content: center; border-top: 1px solid var(--rsn-grip-border); }
     .rsn-grip::after { content: ''; width: 44px; height: 4px; border-radius: 2px; background: var(--rsn-grip-bg); }
@@ -354,6 +614,10 @@
     /* Workers (mobile.js wkRefresh / wkShow): a chip in the row under the chat's name while workers are listed, and one
        full-screen sheet for the list, a worker, the history and an old run. */
     .wk-chip { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 9px; font-size: 12px; color: var(--text-dim); background: transparent; }
+    .wk-chip { max-width: 100%; box-sizing: border-box; min-width: 0; }   /* never wider than its row: the noun gives way, the counts stay */
+    .wk-chip .wb-label { display: inline-flex; min-width: 0; max-width: 100%; }
+    .wk-chip .wb-noun { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wk-chip .wb-counts { flex: none; white-space: pre; }
     .wk-chip .wb-dot { width: 7px; height: 7px; border-radius: 50%; display: none; }
     .wk-chip.busy { border-color: var(--accent-edge); color: var(--text); }
     .wk-chip.busy .wb-dot { display: inline-block; background: var(--worker-busy); box-shadow: 0 0 0 3px var(--worker-busy-glow); }
@@ -387,6 +651,8 @@
     .subs-actions button, .subs-foot button { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border-strong); color: var(--text); background: transparent; font-size: 14px; }
     .subs-foot { padding: 8px 14px calc(10px + var(--sab)); border-top: 1px solid var(--border); }
     .subs-foot button { width: 100%; }
+    .pf-btn, .ca-btn { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border-strong); color: var(--text); background: transparent; font-size: 14px; }   /* the plan card and the Claude account line (lib/ui-plan-fix.js, lib/ui-claude-account.js): buttons that look like buttons */
+    .pf-shown .ca-different { display: none; }
     .mh-foot { margin-top: 14px; color: var(--text-dim); font-size: 13px; }
     /* Wallet sheet (mobile.js openWalletSheet): reuses the Memory sheet's frame */
     .wl-status { margin: 8px 0; font-size: 16px; font-weight: 600; }
@@ -395,11 +661,11 @@
     .wl-body .sec-hint { font-size: 13px; color: var(--text-dim); }
     .wl-body .sec-msg { min-height: 1em; margin: 6px 0; font-size: 14px; color: var(--error); }
     .wl-body .sec-msg.ok { color: var(--success); }
-    .wl-body input[type="password"], .wl-body input:not([type]) { min-height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 16px; }
+    .wl-body input[type="password"], .wl-body input[data-eye], .wl-body input:not([type]) { min-height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 16px; }
     .wl-body .sec-actions { display: flex; gap: 8px; justify-content: flex-end; }
     .wl-body .sec-actions button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); color: var(--text); }
-    .wl-body .sec-actions button.go { background: var(--accent); color: var(--on-accent); }
-    .wl-body .wl-big { min-height: 52px; padding: 0 16px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; }
+    .wl-body .sec-actions button.go { background: var(--accent-fill); color: var(--on-accent); }
+    .wl-body .wl-big { min-height: 52px; padding: 0 16px; border-radius: 10px; background: var(--accent-fill); color: var(--on-accent); font-size: 16px; font-weight: 600; }
     .wl-body button:disabled, .wl-body input:disabled { opacity: .55; }
     .wl-pk { display: flex; align-items: center; gap: 8px; }
     .wl-pk-info { flex: 1; min-width: 0; display: flex; flex-direction: column; word-break: break-word; }
@@ -453,12 +719,32 @@
     .wk-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
     .wk-more { display: block; margin: 12px auto; }
     .wk-status { color: var(--text-dim); font-size: 13px; padding: 8px 2px; }
+    .wk-scope { color: var(--text-dim); font-size: 13px; padding: 2px 2px 6px; }
+    .wk-scope[hidden] { display: none; }
+    .wk-scope-all { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; }
     .rsn-sheet.open { display: flex; }
     .rsn-sheet-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); }
     .rsn-sheet-title { color: var(--reasoning); font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .rsn-sheet-count { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
     .rsn-sheet-close { margin-left: auto; flex-shrink: 0; min-width: 44px; height: 38px; border-radius: 8px; border: 1px solid var(--border-strong); color: var(--text); font-size: 16px; }
     .rsn-sheet-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; outline: none; padding: 12px 14px calc(16px + var(--sab)); font: 13px/1.55 var(--font-mono-sys); color: var(--text); white-space: pre-wrap; word-break: break-word; }
+    /* Narrate (lib/ui-reason-narrate.js, mobile.js narratePaintAt): a small text button in the reasoning panel's header (before ⤢), the
+       full-screen sheet's header and Simple's thinking box; the speed row under the header while it speaks; the note when voice is not ready.
+       Every button is at least 32px tall for a finger. */
+    .rs-narrate {
+      margin-left: auto; flex-shrink: 0; min-height: 36px; box-sizing: border-box; background: none; border: 1px solid var(--border-strong); border-radius: 8px;
+      color: var(--text-dim); font: inherit; font-size: 12px; letter-spacing: .02em; line-height: 1.3; padding: 4px 7px; cursor: pointer; white-space: nowrap;
+    }
+    .rs-narrate + .rsn-full, .rs-narrate + .rsn-sheet-close { margin-left: 0; }
+    .rs-narrate:active { background: var(--rsn-full-bg); }
+    .rs-narrate:focus-visible, .rs-narrate-rate:focus-visible, .rs-narrate-go:focus-visible { outline: 2px solid var(--reasoning); outline-offset: 1px; }
+    .rs-narrate.on { color: var(--text); border-color: var(--reasoning); background: var(--rsn-full-bg); }
+    .rs-narrate-speed, .rs-narrate-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 12px 8px; font-size: 13px; color: var(--text-dim); }
+    .rs-narrate-rate { min-height: 32px; min-width: 44px; box-sizing: border-box; background: none; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text-dim); font: inherit; padding: 4px 10px; cursor: pointer; }
+    .rs-narrate-rate[aria-pressed="true"] { color: var(--text); border-color: var(--reasoning); background: var(--rsn-full-bg); }
+    .rs-narrate-go { min-height: 32px; background: none; border: none; padding: 0 4px; color: var(--reasoning); font: inherit; text-decoration: underline; cursor: pointer; }
+    html.mm-simple .simple-think .rs-narrate { margin-left: auto; font-size: 13px; }
+    html.mm-simple .simple-think .rs-narrate-speed, html.mm-simple .simple-think .rs-narrate-note { padding: 0 0 6px; font-size: 13px; }
     /* Tool panel (mobile.js paintTools): every tool call and worker of a reply, under its reasoning panel; closed until
        tapped. The header updates in place and a second line says what runs now; ⤢ for the whole screen. */
     .tsn { margin: 0 0 8px; border: 1px solid var(--tsn-border); border-left: 3px solid var(--accent-edge); border-radius: 8px; background: var(--tsn-bg); }
@@ -486,6 +772,21 @@
     .tsn-grip::after { content: ''; width: 44px; height: 4px; border-radius: 2px; background: var(--tsn-grip-bg); }
     .tsn.closed .tsn-body, .tsn.closed .tsn-grip { display: none; }
     .tsn-sheet .rsn-sheet-title { color: var(--tool-text); }
+    /* A run of hub-started turns the main view leaves out: ONE quiet line (a button, 36 px or more) in its place; opens to cards */
+    .run-wrap { align-self: stretch; min-width: 0; }
+    .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0; width: 100%; min-height: 36px; box-sizing: border-box; padding: 4px 8px; border: 0; background: transparent; color: var(--text-tertiary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    .run-chev { flex: 0 0 auto; width: 1em; margin-right: 8px; text-align: center; color: var(--text-dim); }
+    /* the kinds may take two lines (then an ellipsis); the time span is never cut: it sits whole after them or on the second line */
+    .run-kinds { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 1em - 8px); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; }
+    .run-when { flex: 0 0 auto; white-space: pre; }
+    /* a card inside a run: the title shrinks (ellipsis) before the reply's first line does, which keeps about 15 characters */
+    .run-body .auto-label { flex: 0 1 auto; min-width: 0; }
+    .run-body .auto-line { flex: 1 1 0; min-width: 15ch; }
+    .run-more-btn { font: inherit; color: var(--text-dim); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+    .run-body { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 2px 10px; padding-left: 8px; border-left: 1px solid var(--auto-divider); }
+    .run-body[hidden] { display: none; }
+    .run-more, .run-error { padding: 2px 8px; font-size: 12px; color: var(--text-tertiary); }
+    .run-error { color: var(--error); }
     .chat-view-hidden { display: none !important; }
     .chat-busy-card { align-self: stretch; max-width: 100%; box-sizing: border-box; font-size: 12px; color: var(--text-tertiary); text-align: center; padding: 4px 10px; overflow-wrap: anywhere; }   /* wraps: the whole line (what it waits on) stays readable */
     .msg-time .archive-mark { font-size: 10px; opacity: .8; }
@@ -512,9 +813,66 @@
     .question button.opt.selected strong::before { content: "\2713  "; color: var(--accent); }
     .question .qactions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
     .question .qhint { font-size: 12px; color: var(--text-dim); }
-    .question .qsubmit { min-height: 44px; padding: 8px 18px; border: none; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+    .question .qsubmit { min-height: 44px; padding: 8px 18px; border: none; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
     .question .qsubmit:disabled { opacity: 0.45; }
     .question .qbuttons { display: flex; gap: 8px; flex-shrink: 0; }
+    /* The confirm card for a change the lead wants to make: rows, then Cancel and Confirm (no text box) */
+    .question-fixed .qrows { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 8px 0 0; font-size: 14px; }
+    .question-fixed .qrows dt { color: var(--text-dim); }
+    .question-fixed .qrows dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+    .question-fixed .qrows dd.qrow-note { grid-column: 1 / -1; color: var(--text-dim); font-size: 13px; }
+    /* A change's own details (a local model's command, model file, arguments): in full, line breaks kept, long words wrapped */
+    .question-fixed .qrows dd.qrow-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; }
+    .question .qcancel { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); }
+    /* The answers stay in view: while any part of the card is on screen, its answer area sticks to the bottom of the chat's visible
+       area (#chat-scroll; no ancestor between the box and it clips), on the card's own background with a line above it, over the card body.
+       Fixed card: .qactions; choices-only card: .qopts (the option buttons); ask_user / research card: .qactions (Skip / Submit). */
+    .question .qactions, .question .qopts { position: sticky; bottom: 0; z-index: 2; background: var(--bg-card); border-top: 1px solid var(--border-strong); box-shadow: 0 -6px 8px -6px var(--shadow-color); margin-left: -10px; margin-right: -10px; padding: 8px 10px 10px; margin-bottom: -10px; border-radius: 0 0 11px 11px; }
+    .question .qopts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .question .qopts > button.opt { margin-top: 0; min-width: 0; overflow-wrap: anywhere; }
+    /* Two answers (the fixed card's two buttons, a two-option choices-only card) sit side by side, 50% each, text wrapping to two lines; never stacked, also at 320 px */
+    .question .qopts.qopts-two { flex-direction: row; }
+    .question .qopts.qopts-two > button.opt { flex: 1 1 0; width: auto; }
+    .question-fixed .qactions { flex-wrap: nowrap; }
+    .question-fixed .qbuttons { flex: 1 1 100%; flex-shrink: 1; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
+    .question-fixed .qbuttons > button { flex: 1 1 0; min-width: 0; max-width: 100%; padding-left: 10px; padding-right: 10px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+    /* Stop all's yes (change.yesDanger === true) is red */
+    .question .qsubmit.qdanger, html.mm-simple .question .qsubmit.qdanger { background: var(--error-fill); color: var(--on-error); }
+    /* Who is asking and why (lib/ui-card-header.js) on a question box and the approval sheet: icon and "<Name> is asking", then the
+       title (the question, in bold), then the Why line, the wait line and "What is this?" (at least 40 px to tap) with its panel,
+       opened in place; the panel scrolls inside its own box so the answers stay near */
+    .question .qt.cch-question, .cch-question { font-weight: 600; font-size: 1.05em; }
+    .cch-top { margin-bottom: 8px; }
+    .cch-head { display: flex; align-items: center; gap: 8px; }
+    .cch-icon { font-size: 20px; line-height: 1; flex-shrink: 0; }
+    .cch-asking { font-size: 15px; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
+    .cch-why { margin-bottom: 4px; font-size: 14px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+    .cch-bottom { margin: 0 0 8px; font-size: 13px; color: var(--text-dim); }
+    .cch-wait { line-height: 1.4; margin-bottom: 4px; }
+    .cch-more-btn { min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
+    .cch-more-btn[aria-expanded="true"] { border-color: var(--accent); background: var(--bg-input); }
+    .cch-more { margin-top: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); color: var(--text); line-height: 1.45; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; }
+    .cch-more[hidden] { display: none; }
+    .cch-more-h { font-weight: 600; margin-top: 6px; }
+    .cch-more-h:first-child { margin-top: 0; }
+    .cch-more-kind { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+    .cch-more-p, .cch-line { margin: 2px 0 6px; overflow-wrap: anywhere; }
+    .cch-more-set { min-height: 40px; margin: 4px 0 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
+    .cch-more-set[aria-expanded="true"] { border-color: var(--accent); background: var(--bg-input); }
+    .cch-more-extra[hidden] { display: none; }
+    .cch-where { min-height: 40px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
+    .question.cch-flash { box-shadow: 0 0 0 3px var(--accent); transition: box-shadow 0.3s; }
+    #approval-sheet .ah .cch-top { flex: 1; margin-bottom: 0; }
+    #approval-sheet .cch-bottom { margin: 6px 0 0; }
+    /* The strip above the lead's composer: what it changed in the last 24 h, each with Undo; the × dismisses */
+    .change-strip { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 6px 44px 6px 12px; font-size: 13px; color: var(--text-dim); }
+    .change-strip[hidden] { display: none; }
+    .change-strip .change-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .change-strip .change-text { color: var(--text); overflow-wrap: anywhere; }
+    .change-strip .change-undo { min-height: 36px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
+    .change-strip .change-msg:empty { display: none; }
+    .change-strip .change-x { position: absolute; top: 2px; right: 4px; min-width: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-dim); font-size: 20px; line-height: 1; }
+    html.mm-simple .change-strip .change-text { color: var(--text); }
     .question .qskip { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); }
     .question .qcustom textarea { flex: 1; min-height: 76px; max-height: 50vh; resize: vertical; font: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; }
     .question .qcustom textarea:focus { outline: none; border-color: var(--accent); }
@@ -532,21 +890,21 @@
     #previews:empty { display: none; }
     .prev { position: relative; flex-shrink: 0; }
     .prev img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; display: block; }
-    .prev button { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 12px; background: var(--error); color: var(--on-error); font-size: 14px; line-height: 24px; }
+    .prev button { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 12px; background: var(--error-fill); color: var(--on-error); font-size: 14px; line-height: 24px; }
     #composer .row { display: flex; align-items: flex-end; gap: 4px; }
     #msg-input, .qcustom input {
       font-size: 16px; font-family: inherit; color: var(--text); background: var(--bg-input);
       border: 1px solid var(--border-strong); border-radius: 12px; padding: 10px 12px; min-height: 44px; outline: none;
     }
-    #msg-input { flex: 1; min-width: 0; max-height: 140px; resize: none; line-height: 1.3; }
+    #msg-input { flex: 1; min-width: 0; max-height: 140px; max-height: min(140px, calc(var(--vvh, 100dvh) * 0.4)); overflow-y: auto; resize: none; line-height: 1.3; }
     #msg-input:focus { border-color: var(--accent); }
-    #send-btn { min-width: 44px; min-height: 44px; border-radius: 22px; background: var(--accent); color: var(--on-accent); font-size: 18px; }
-    #send-btn.stop { background: var(--error); }
+    #send-btn { min-width: 44px; min-height: 44px; border-radius: 22px; background: var(--accent-fill); color: var(--on-accent); font-size: 18px; }
+    #send-btn.stop { background: var(--error-fill); color: var(--on-error); }
     #send-btn.interject { background: var(--warning); color: var(--on-warning); }
     #send-btn:disabled { opacity: .5; }
     /* A touch on the buttons beside the message box is always a tap, never the start of a scroll. */
     #send-btn { touch-action: none; }
-    .qcustom button { min-height: 44px; padding: 0 14px; border-radius: 8px; background: var(--accent); color: var(--on-accent); }
+    .qcustom button { min-height: 44px; padding: 0 14px; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); }
 
     /* Activity */
     .section-h { padding: 14px 14px 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-tertiary); }
@@ -567,7 +925,7 @@
     #tabbar button { flex: 1; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--text-tertiary); position: relative; }
     #tabbar button .ico { font-size: 20px; line-height: 1; }
     #tabbar button.active { color: var(--accent-hover); }
-    #tabbar .tabdot { position: absolute; top: 6px; left: calc(50% + 8px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 10px; display: none; align-items: center; justify-content: center; }
+    #tabbar .tabdot { position: absolute; top: 6px; left: calc(50% + 8px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); font-size: 10px; display: none; align-items: center; justify-content: center; }
     #tabbar .tabdot.on { display: inline-flex; }
 
     /* Menus and dialogs */
@@ -577,6 +935,17 @@
     #menu.open { display: block; }
     #menu a, #menu button { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 0 16px; text-align: left; color: var(--text); text-decoration: none; font-size: 15px; }
     #menu a:active, #menu button:active { background: var(--border); }
+    #menu .menu-note { padding: 0 16px 8px; font-size: 12px; color: var(--text-dim); }
+    #menu .menu-note[hidden] { display: none; }
+    #menu button:disabled { opacity: 0.5; }
+    #menu .menu-sub { font-size: 12px; color: var(--text-tertiary); }
+    /* The count of things for the owner's review (lib/ui-review.js): a number on Settings in this menu, a dot on the ⋮ button. Only problems take a warning colour. */
+    #menu .rv-count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+    .rv-count.rv-critical, .iconbtn.rv-has.rv-critical::after { background: var(--error-fill); color: var(--on-error); }
+    .rv-count.rv-warn, .iconbtn.rv-has.rv-warn::after { background: var(--warning); color: var(--on-warning); }
+    .rv-count.rv-info, .iconbtn.rv-has.rv-info::after { background: var(--accent-fill); color: var(--on-accent); }
+    .iconbtn.rv-has { position: relative; }
+    .iconbtn.rv-has::after { content: ''; position: absolute; top: 8px; right: 8px; width: 9px; height: 9px; border-radius: 50%; }
     #menu .danger { color: var(--error); }
     #toast { position: fixed; left: 50%; bottom: calc(80px + var(--sab)); transform: translateX(-50%); background: var(--border-strong); color: var(--text); padding: 10px 16px; border-radius: 20px; font-size: 14px; z-index: 30; display: none; max-width: 90%; text-align: center; }
     #toast.on { display: block; }
@@ -585,8 +954,16 @@
     dialog p { margin-bottom: 14px; }
     dialog .btns { display: flex; gap: 8px; justify-content: flex-end; }
     dialog .btns button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); }
-    dialog .btns button.go { background: var(--error); }
-    dialog .btns button.go.accent { background: var(--accent); color: var(--on-accent); }
+    dialog .btns button.go { background: var(--error-fill); color: var(--on-error); }
+    dialog .btns button.go.accent { background: var(--accent-fill); color: var(--on-accent); }
+    /* The Clear space panel and its confirm (mobile.js csOpen / csConfirm): the page has no .st-test-btn rule, so .cs-btn gives
+       "Empty it now", "Remove selected" and the confirm's buttons the phone's normal sheet-button look (#settings-sheet .ssh-btns).
+       The confirm is a centred modal (the page's dialog rule already centres and dims it). */
+    #clear-space-sheet .cs-btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); font-size: 16px; font: inherit; }
+    #clear-space-sheet .cs-btn[disabled] { opacity: 0.55; }
+    .cs-confirm { margin: auto; }
+    .cs-confirm::backdrop { background: var(--overlay-bg); }
+    .cs-confirm .cs-btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--border); color: var(--text); font-size: 16px; font: inherit; }
     #update-sheet h3 { margin: 0 0 6px; font-size: 17px; }
     #update-sheet .upd-ch { display: block; margin: 10px 0; line-height: 1.35; }
     #update-sheet .upd-ch small { color: var(--text-dim); }
@@ -605,7 +982,7 @@
     #update-card .uc-warn, #update-sheet .uc-warn { color: var(--caution); font-size: 13px; margin: 8px 0 0; }
     #update-card .uc-actions { display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end; }
     #update-card .uc-btn { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--uc-btn-border); background: transparent; color: inherit; font-weight: 600; font-size: 14px; }
-    #update-card .uc-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    #update-card .uc-primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
     #menu-update-note { color: var(--tool-text); font-weight: 600; }
     .lead-badge { font-size: 0.85em; filter: drop-shadow(0 0 2px var(--lead-badge-filter)); }
     /* Action approval: a bottom sheet (non-modal dialog) above the tab bar, on every screen */
@@ -626,8 +1003,8 @@
     #approval-sheet .abtns button { min-height: 44px; border-radius: 8px; background: var(--border); font-size: 15px; }
     #approval-sheet .abtns button:disabled { opacity: .5; }
     #approval-sheet .abtns .ok { background: var(--success); color: var(--on-warning); font-weight: 600; }
-    #approval-sheet .abtns .ok1h { border: 1px solid var(--success); color: var(--success); background: var(--bg-dark); }
-    #approval-sheet .abtns .deny { background: var(--error); color: var(--on-error); }
+    #approval-sheet .abtns .ok1h { border: 1px solid var(--success); color: var(--success); background: var(--bg-dark); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }   /* it names its kind: it may wrap to two lines at 320 px, never wider than the card */
+    #approval-sheet .abtns .deny { background: var(--error-fill); color: var(--on-error); }
     #approval-sheet .abtns .later { background: none; color: var(--text-tertiary); min-height: 36px; }
   /* Multi-user: owner switcher, account items in the menu, Security sheet */
   #owner-view { max-width: 40vw; min-height: 36px; padding: 0 8px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; font-size: 13px; }
@@ -651,7 +1028,7 @@
   .menu-version:empty { display: none; }
   /* Activity lives in the menu (it was a bottom tab, easy to hit by accident): its count of new events sits on the right. */
   #menu #menu-activity, #menu #menu-memory { justify-content: space-between; gap: 10px; }
-  #menu .menu-count { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 11px; display: none; align-items: center; justify-content: center; }
+  #menu .menu-count { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--accent-fill); color: var(--on-accent); font-size: 11px; display: none; align-items: center; justify-content: center; }
   #menu .menu-count.on { display: inline-flex; }
   .menu-version.experimental { color: var(--purple); }
   .menu-version.other { color: var(--blue); }
@@ -671,11 +1048,28 @@
   #notify-agent-sheet .sec-hint, #notify-prefs-sheet .sec-hint { font-size: 13px; color: var(--text-dim); }
   #notify-agent-sheet select, #notify-prefs-sheet select { width: 100%; min-height: 44px; padding: 0 12px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; font-size: 16px; }
   #notify-agent-sheet button, #notify-prefs-sheet button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); color: var(--text); }
-  #notify-agent-sheet button.on { background: var(--accent); color: var(--on-accent); }
+  #notify-agent-sheet button.on { background: var(--accent-fill); color: var(--on-accent); }
   #notify-agent-sheet .sec-actions, #notify-prefs-sheet .sec-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  #research-sheet { width: min(94vw, 420px); max-height: 88vh; overflow-y: auto; }
+  #research-sheet h3 { margin-bottom: 8px; }
+  #research-sheet .sec-hint { font-size: 13px; color: var(--text-dim); margin-bottom: 8px; }
+  #research-sheet button { display: block; width: 100%; min-height: 44px; margin-top: 8px; padding: 0 16px; border-radius: 8px; background: var(--border); color: var(--text); text-align: left; }
+  #research-sheet button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
   #notify-prefs-sheet .np-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
   #notify-prefs-sheet .np-row button { min-height: 36px; padding: 0 12px; flex: none; }
   #security-sheet, #profile-sheet { width: min(94vw, 420px); max-height: 88vh; overflow-y: auto; }
+  /* Settings (mobile.js settingsSheetOpen): the desktop page's Settings dialog alone, in a frame that fills the screen */
+  #settings-sheet { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--bg-dark); padding: var(--sat) 0 var(--sab); }
+  #settings-sheet iframe { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: var(--bg-dark); }
+  #settings-sheet .ssh-wait { position: absolute; inset: var(--sat) 0 var(--sab); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; background: var(--bg-dark); color: var(--text); text-align: center; font-size: 16px; }
+  #settings-sheet.ready .ssh-wait { display: none; }
+  #settings-sheet .ssh-btns { display: flex; gap: 10px; }
+  #settings-sheet .ssh-btns[hidden] { display: none; }
+  #settings-sheet .ssh-btns button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); font-size: 16px; }
+  #settings-sheet .ssh-btns .ssh-retry, #settings-sheet .ssh-btns .ssh-wait-more { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
+  #settings-sheet .ssh-bar { display: flex; justify-content: flex-end; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-card); }
+  #settings-sheet .ssh-bar[hidden] { display: none; }
+  #settings-sheet .ssh-done { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--bg-dark); color: var(--text); font-size: 16px; }
   #security-sheet h3, #profile-sheet h3 { margin-bottom: 8px; }
   #security-sheet .sec-section, #profile-sheet .sec-section { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
   #security-sheet .sec-title, #profile-sheet .sec-title { font-weight: 600; }
@@ -684,7 +1078,7 @@
   #profile-sheet select { width: 100%; min-height: 44px; padding: 0 12px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; font-size: 16px; }
   #security-sheet .sec-actions, #profile-sheet .sec-actions { display: flex; gap: 8px; justify-content: flex-end; }
   #security-sheet .sec-actions button, #profile-sheet .sec-actions button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); color: var(--text); }
-  #security-sheet .sec-actions button.go, #profile-sheet .sec-actions button.go { background: var(--accent); color: var(--on-accent); }
+  #security-sheet .sec-actions button.go, #profile-sheet .sec-actions button.go { background: var(--accent-fill); color: var(--on-accent); }
   #security-sheet .sec-actions button.danger, #profile-sheet .sec-actions button.danger { color: var(--error); }
   #security-sheet .sec-msg, #profile-sheet .sec-msg { min-height: 1em; font-size: 13px; color: var(--error); }
   #security-sheet .sec-msg.ok, #profile-sheet .sec-msg.ok { color: var(--success); }
@@ -694,22 +1088,30 @@
   .iconbtn.stop-remote { color: var(--iconbtn-stop-remote-text); font-size: 0.8rem; width: auto; padding: 0 10px; border: 1px solid var(--iconbtn-stop-remote-border); border-radius: 8px; }
   /* Narrow phones: the square alone (red outline, aria-label), so the line under the agent's name keeps room to say
      what the agent is doing. */
-  @media (max-width: 430px) { #chat-stop-btn .stop-label { display: none; } #chat-head .iconbtn.stop-remote { min-width: 40px; padding: 0 8px; } }
+  @media (max-width: 430px) { #chat-stop-btn .stop-label { display: none; } #chat-head .iconbtn.stop-remote { min-width: 36px; padding: 0 4px; } }
   /* "Notify me when done": a bell in the chat header beside Stop while a reply runs, gone when it is done; filled once tapped. */
   #chat-head .notify-chip { flex: none; touch-action: none; font-size: 18px; border: 1px solid var(--accent); color: var(--accent); background: var(--accent-tint-10); cursor: pointer; white-space: nowrap; }
-  #chat-head .notify-chip.on { background: var(--accent); color: var(--on-accent); }
+  #chat-head .notify-chip.on { background: var(--accent-fill); color: var(--on-accent); }
   #chat-head .notify-chip:active { filter: brightness(1.35); }
   #chat-head .notify-chip .nlabel { display: none; }
   #chat-head .notify-chip[hidden] { display: none; }
   /* Voice: the mic beside Send, the level bar above the row while recording, the speaker on a reply, the Voice sheet. */
   #mic-btn { flex: none; touch-action: none; font-size: 20px; }
-  #mic-btn.rec { background: var(--error); color: var(--on-error); border-radius: 22px; padding: 0 12px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; animation: rsn-pulse 1.4s ease-in-out infinite; }
+  #mic-btn.rec { background: var(--error-fill); color: var(--on-error); border-radius: 22px; padding: 0 12px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; animation: rsn-pulse 1.4s ease-in-out infinite; }
+  #mic-btn.listening { background: var(--voice-listening); color: var(--on-voice-listening); border-color: var(--voice-listening); }   /* a Tap to talk call while listening: green, not the red of recording or Hang up */
+  #mic-btn[data-press]:not(.listening) { background: var(--voice-ready); color: var(--on-voice-ready); border-color: var(--voice-ready); }   /* a Tap to talk call, idle: the ready ink (hands-free never sets data-press, so .call stays red) */
   #mic-btn.busy { opacity: .55; pointer-events: none; }
+  /* The one-time hint: a callout above the composer's row, an arrow down at the mic; inside a 390 px screen, never over the box or Send. */
+  .voice-hint { --arrow-x: 60%; position: absolute; right: 8px; z-index: 32; box-sizing: border-box; width: min(250px, calc(100vw - 16px)); display: flex; align-items: flex-start; gap: 6px; padding: 9px 6px 9px 12px; border-radius: 12px;
+    background: var(--bg-card); color: var(--text); border: 1px solid var(--border-strong, var(--border)); box-shadow: 0 -4px 18px var(--shadow-color); font-size: 14px; line-height: 1.35; }
+  .voice-hint > span { flex: 1; }
+  .voice-hint::after { content: ''; position: absolute; top: 100%; left: var(--arrow-x, 60%); width: 10px; height: 10px; margin-top: -6px; background: var(--bg-card); border-right: 1px solid var(--border-strong, var(--border)); border-bottom: 1px solid var(--border-strong, var(--border)); transform: rotate(45deg); }
+  .voice-hint-x { flex: none; min-width: 32px; min-height: 32px; margin: -6px -2px -6px 0; border: 0; background: none; color: var(--text-dim); font-size: 20px; line-height: 1; cursor: pointer; }
   #voice-level { height: 4px; margin: 0 2px 6px; border-radius: 2px; background: var(--border); overflow: hidden; }
   #voice-level[hidden] { display: none; }
   #voice-level i { display: block; height: 100%; width: 0; background: var(--error); transition: width .08s linear; }
   #mic-btn svg { display: block; width: 20px; height: 20px; }
-  #mic-btn.call { background: var(--error); color: var(--on-error); border-radius: 22px; min-width: 48px; }
+  #mic-btn.call { background: var(--error-fill); color: var(--on-error); border-radius: 22px; min-width: 48px; }
   #mic-btn.call svg { width: 22px; height: 22px; }
   /* The call panel: a row of the chat screen between the messages and the composer (never over the send row, the notify chip
      or the tab bar). Touch targets are 48px high for a phone on a car mount. */
@@ -739,10 +1141,10 @@
   /* Compact call panel (short screen or the keyboard open): only the state line, held items and mic trouble stay. */
   /* never inside the call display's drawer (adopted into a .ucd-section), which has room for the whole panel */
   :not(.ucd-section) > #call-panel.compact #cp-activity, :not(.ucd-section) > #call-panel.compact #cp-heard, :not(.ucd-section) > #call-panel.compact .cp-dnd,
-  :not(.ucd-section) > #call-panel.compact .cp-disp, :not(.ucd-section) > #call-panel.compact .cp-actions, :not(.ucd-section) > #call-panel.compact #cp-help { display: none; }
+  :not(.ucd-section) > #call-panel.compact .cp-disp, :not(.ucd-section) > #call-panel.compact .cp-actions, :not(.ucd-section) > #call-panel.compact #cp-help, :not(.ucd-section) > #call-panel.compact #cp-copy-row { display: none; }
   :not(.ucd-section) > #call-panel.compact #cp-mic:not(.cp-mic-lost) { display: none; }
   .voice-chip { min-height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; }
-  .voice-chip.hands { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  .voice-chip.hands { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
   #voice-settings-btn { flex: none; }
   #voice-settings-btn[aria-expanded="true"] { background: var(--border); }
   #voice-panel { position: absolute; left: 6px; right: 6px; bottom: 100%; z-index: 30; max-height: 62vh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px;
@@ -755,7 +1157,7 @@
   #call-ended-bar[hidden] { display: none; }
   #call-ended-bar .ceb-text { flex: 1; }
   #call-ended-bar button { min-height: 44px; border-radius: 10px; font: inherit; font-weight: 600; padding: 0 14px; background: var(--border); color: var(--text); }
-  #call-ended-bar .ceb-again { background: var(--accent); color: var(--on-accent); }
+  #call-ended-bar .ceb-again { background: var(--accent-fill); color: var(--on-accent); }
   #call-panel .cp-top { display: flex; align-items: center; gap: 10px; }
   #cp-state { font-weight: 700; font-size: 17px; min-width: 6.5em; }
   #call-panel[data-state="hearing"] #cp-state { color: var(--success); }
@@ -773,20 +1175,36 @@
   #cp-held .cp-item-text { overflow-wrap: anywhere; }
   #cp-held .cp-item-acts { display: flex; gap: 6px; }
   #cp-held .cp-item-acts button { flex: 1; min-height: 48px; border-radius: 10px; background: var(--border); color: var(--text); font-size: 16px; font-weight: 600; }
-  #cp-held .cp-item-acts button[data-choice="now"] { background: var(--accent); color: var(--on-accent); }
+  #cp-held .cp-item-acts button[data-choice="now"] { background: var(--accent-fill); color: var(--on-accent); }
   #cp-held .cp-item-acts button.on { outline: 2px solid var(--accent); }
   #call-panel .cp-dnd { display: flex; align-items: center; gap: 10px; min-height: 48px; }
   #call-panel .cp-dnd input { width: 26px; height: 26px; accent-color: var(--accent); flex: none; }
   #call-panel .cp-disp { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; font-size: 16px; }
   #call-panel .cp-disp select { flex: 1; max-width: 60%; min-height: 44px; font-size: 16px; border-radius: 10px; background: var(--bg-card); color: var(--text); border: 1px solid var(--border); padding: 0 8px; }
+  /* Call display pickers: Linux WebKit paints a closed select white on white unless colour, background and colour-scheme are explicit (also the option rows) */
+  select#cp-display, select#vp-display, select.ucd-display { color: var(--text); background-color: var(--bg-input); color-scheme: dark; }
+  html.mm-simple.mm-light select#cp-display, html.mm-simple.mm-light select#vp-display, html.mm-simple.mm-light select.ucd-display { color-scheme: light; }
+  select#cp-display option, select#vp-display option, select.ucd-display option { color: var(--text); background-color: var(--bg-input); }
   /* Hang up never needs a scroll: on a short or landscape phone the panel scrolls, and this row stays at its bottom edge on an opaque panel-colored background. */
   #call-panel .cp-actions { display: flex; gap: 8px; position: sticky; bottom: 0; z-index: 2; background: var(--bg-card); padding-top: 8px; }
   /* The Recording badge of a recorded call is the panel's first line, pinned to its top on the same opaque background, so it never scrolls away. */
   #call-panel .cp-actions button { min-height: 52px; border-radius: 12px; font-size: 16px; font-weight: 600; background: var(--border); color: var(--text); padding: 0 16px; }
-  #call-panel .cp-actions .cp-hang { flex: 1; background: var(--error); color: var(--on-error); display: flex; align-items: center; justify-content: center; gap: 8px; }
+  #call-panel .cp-actions .cp-hang { flex: 1; background: var(--error-fill); color: var(--on-error); display: flex; align-items: center; justify-content: center; gap: 8px; }
   #call-panel .cp-actions .cp-hang svg { width: 22px; height: 22px; }
   #call-panel .cp-actions .cp-levels { min-width: 88px; min-height: 52px; font-size: 14px; }
+  #call-panel .cp-actions .cp-stop { min-width: 88px; min-height: 52px; font-size: 16px; font-weight: 700; background: var(--accent-fill); color: var(--on-accent); }
+  #call-panel .cp-actions .cp-stop[hidden] { display: none; }
   #cp-help { margin: 0; font-size: 12px; color: var(--text-dim); }
+  /* Copy call details: a small text link beside its status (own rules: Simple hides #cp-help, never this) */
+  .cd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .cd-row[hidden], .cd-text[hidden], .vs-calllog[hidden] { display: none; }
+  .cd-copy { min-height: 32px; padding: 0 2px; background: none; border: none; color: var(--accent-hover); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .cd-status { font-size: 12px; color: var(--text-dim); }
+  .cd-text { flex-basis: 100%; width: 100%; box-sizing: border-box; font: 11px/1.35 var(--font-mono-sys); color: var(--text); background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px; }
+  .vs-calllog { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
+  #call-ended-bar { flex-wrap: wrap; }
+  #call-ended-bar .cd-row { flex-basis: 100%; }
+  #call-ended-bar .cd-copy { min-height: 44px; padding: 0 6px; background: none; color: var(--accent-hover); font-size: 14px; }
   #call-panel .cp-focus-hint { margin: 0; font-size: 12px; color: var(--text-dim); }
   #call-panel .cp-focus-hint[hidden] { display: none; }
   .vs-seg { display: flex; gap: 8px; }
@@ -798,7 +1216,7 @@
   #cp-mic:empty { display: none; }
   #cp-mic.cp-mic-lost { font-size: 15px; font-weight: 600; color: var(--error-strong); }
   #voice-panel .vp-hint { margin: 0; }
-  #call-panel .cp-retry-mic { min-height: 48px; border-radius: 12px; font-size: 16px; font-weight: 600; background: var(--accent); color: var(--on-accent); padding: 0 16px; }
+  #call-panel .cp-retry-mic { min-height: 48px; border-radius: 12px; font-size: 16px; font-weight: 600; background: var(--accent-fill); color: var(--on-accent); padding: 0 16px; }
   #call-panel .cp-retry-mic[hidden] { display: none; }
   /* the copy button takes the right 30px of a bubble; the speaker sits just left of it, so an assistant reply keeps 58px free on the right */
   body:not(.no-speak) .msg.assistant { padding-right: 58px; }
@@ -813,12 +1231,13 @@
   .vs-enable[hidden], .vs-enable [hidden] { display: none; }
   .vs-enable-text, .vs-progress-line { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg-card); border: 1px solid var(--border); font-size: 14px; }
   .vs-progress { width: 100%; }
+  .vs-enable-text.vs-raw { font-size: 12px; color: var(--text-dim); word-break: break-word; }   /* the raw error for an admin: small text */
   .vs-row { display: flex; justify-content: space-between; align-items: center; }
   .vs-level { width: 100%; min-height: 32px; accent-color: var(--accent); }
   .vs-meter { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
   .vs-meter i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .08s linear; }
   .vs-btn { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border-strong); color: var(--text); font-size: 15px; }
-  .vs-btn[aria-pressed="true"] { background: var(--error); color: var(--on-error); border-color: transparent; }
+  .vs-btn[aria-pressed="true"] { background: var(--error-fill); color: var(--on-error); border-color: transparent; }
   .vs-btn:disabled { opacity: .5; }
   .vs-check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; }
   .vs-check input { width: 22px; height: 22px; flex: none; margin-top: 1px; }
@@ -833,7 +1252,7 @@
   #files-sheet .fs-crumbs .sep { color: var(--text-dim); }
   #files-sheet .fs-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   #files-sheet .fs-tools button, #files-sheet .fs-close button { min-height: 40px; padding: 0 14px; border-radius: 8px; background: var(--border); color: var(--text); }
-  #files-sheet .fs-tools button.go { background: var(--accent); color: var(--on-accent); }
+  #files-sheet .fs-tools button.go { background: var(--accent-fill); color: var(--on-accent); }
   #files-sheet .fs-msg { min-height: 1em; font-size: 13px; color: var(--text-dim); margin-bottom: 6px; white-space: pre-wrap; }
   #files-sheet .fs-msg.err { color: var(--error); }
   #files-sheet .fs-msg.ok { color: var(--success); }
@@ -856,7 +1275,7 @@
   #files-sheet .fs-recent .fr-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #files-sheet .fs-recent .fr-info { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #files-sheet .fs-recent .fr-all { background: none; border: 0; padding: 8px 0; margin: 0; min-height: 44px; font: inherit; font-size: 13px; color: var(--accent); cursor: pointer; }
-  #files-sheet .fs-recent .fr-dl { min-height: 44px; padding: 0 14px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 14px; }
+  #files-sheet .fs-recent .fr-dl { min-height: 44px; padding: 0 14px; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); font-size: 14px; }
   /* Hand-off cards above the message box (lib/ui-hand-off-card.js): full width, text wraps */
   .handoff-cards { display: flex; flex-direction: column; gap: 6px; padding: 0 2px 6px; max-width: 100%; box-sizing: border-box; }
   .handoff-cards[hidden] { display: none; }
@@ -874,17 +1293,49 @@
   .handoff-cards .ho-card.ho-ended { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 13px; }
   .handoff-cards .ho-ended .ho-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
   .handoff-cards .ho-ended .ho-pill, .handoff-cards .ho-ended .ho-status { flex: none; }
-  /* the strip: one compact line that expands into the cards (collapsed: 32 px + 6 px padding = 38 px, under 40) */
+  /* the strip: a compact line that expands into the cards (collapsed: 38 px on one line; on a narrow screen the summary wraps to a second line, about 50 px) */
   .handoff-cards { gap: 4px; }
-  .handoff-cards .ho-strip { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; white-space: nowrap; overflow: hidden; box-sizing: border-box; padding: 6px 10px; font: inherit; font-size: 13px; text-align: left; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; transition: border-color .3s, background-color .3s; }
-  .handoff-cards .ho-sum { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .handoff-cards .ho-strip { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; box-sizing: border-box; padding: 6px 10px; font: inherit; font-size: 13px; text-align: left; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; transition: border-color .3s, background-color .3s; }
+  .handoff-cards .ho-sum { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+  .handoff-cards .ho-next { white-space: nowrap; overflow-wrap: normal; }
   .handoff-cards .ho-chev { flex: none; width: 7px; height: 7px; border-right: 2px solid var(--text-dim); border-bottom: 2px solid var(--text-dim); transform: rotate(45deg); margin-top: -3px; transition: transform .15s; }
   .handoff-cards .ho-strip[aria-expanded="true"] .ho-chev { transform: rotate(-135deg); margin-top: 3px; }
-  .handoff-cards .ho-list { display: flex; flex-direction: column; gap: 4px; }
+  .handoff-cards .ho-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; max-height: 40dvh; min-height: min(96px, 30dvh); overflow-y: auto; overscroll-behavior: contain; }   /* grows up from a header that stays put: it stops growing and scrolls inside, keyboard open too */
   .handoff-cards .ho-list[hidden] { display: none; }
   .handoff-cards .ho-list .ho-card:not(.ho-ended) { padding: 6px 10px; }
   .handoff-cards .ho-strip.ho-flash { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--bg-input)); }
   @media (prefers-reduced-motion: reduce) { .handoff-cards .ho-strip, .handoff-cards .ho-chev { transition: none; } }
+  /* The "Working on" panel (lib/ui-hand-off-card.js renderPanel): the strip header keeps its look, plus the ring and one row per item */
+  .handoff-cards .ho-strip .wo-ring { flex: none; width: 7px; height: 7px; border: 2px solid var(--bg-work-ring); border-radius: 50%; background: transparent; box-sizing: content-box; }
+  .handoff-cards .wo-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: start; min-width: 0; padding: 6px 10px; font-size: 13px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px; box-sizing: border-box; }
+  .handoff-cards .wo-kind { grid-column: 1 / -1; font-size: 11px; color: var(--text-dim); }
+  .handoff-cards .wo-title { grid-column: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .handoff-cards .wo-sub { grid-column: 1; min-width: 0; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+  .handoff-cards .wo-row .ho-status, .handoff-cards .wo-row .wo-stop { grid-column: 2; grid-row: 2 / span 2; align-self: center; min-height: 32px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer; background: transparent; }
+  .handoff-cards .wo-row .ho-status { color: var(--text); border: 1px solid var(--border-strong, var(--border)); text-decoration: none; }
+  .handoff-cards .wo-row .wo-stop { color: var(--pill-failed); border: 1px solid var(--pill-failed); }
+  /* "Stop <title>?": the row's own buttons give way to a question; Keep running first, Stop further along (never under the first Stop). */
+  .handoff-cards .wo-row .wo-ask { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+  .handoff-cards .wo-ask-q { flex: 1 1 100%; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .handoff-cards .wo-ask button { min-height: 36px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer; background: transparent; }
+  .handoff-cards .wo-ask .wo-keep { color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
+  .handoff-cards .wo-ask .wo-stop-yes { color: var(--pill-failed); border: 1px solid var(--pill-failed); margin-left: 16px; }
+  .handoff-cards .wo-all { display: block; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 13px; text-align: left; text-decoration: underline; cursor: pointer; }
+  .handoff-cards .wo-quiet { padding: 6px 10px; font-size: 13px; color: var(--text-dim); border: 1px dashed var(--border); border-radius: 10px; }
+  .research-lines .research-line { cursor: default; white-space: normal; overflow-wrap: anywhere; overflow: visible; min-height: 0; }
+  /* The notice for research an agent started on its own: a card with the words and two real buttons (Stop, Make it thorough) */
+  .research-lines .research-notice { display: flex; flex-direction: column; gap: 2px; }
+  .research-lines .research-head { display: flex; align-items: flex-start; gap: 8px; }
+  .research-lines .research-head .ho-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  /* collapsed: the title is at most two lines; opened it has no research-title-clamp class and shows whole */
+  .research-lines .research-head .ho-title.research-title-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .research-lines .research-q { white-space: normal; overflow-wrap: anywhere; color: var(--text); }
+  .research-lines .research-why, .research-lines .research-cost { color: var(--text-dim); font-size: 13px; overflow-wrap: anywhere; }
+  .research-lines .research-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .research-lines .research-notice button { min-height: 36px; padding: 0 14px; font: inherit; font-size: 13px; border-radius: 8px; background: transparent; cursor: pointer; text-decoration: none; color: var(--text); border: 1px solid var(--border-strong, var(--border)); }
+  .research-lines .research-notice .research-toggle, .research-lines .research-notice .research-x { flex: none; min-width: 36px; padding: 0 9px; border-color: transparent; color: var(--text-dim); }
+  .research-lines .research-notice button.wo-stop { flex: none; color: var(--pill-failed); border-color: var(--pill-failed); }
+  .research-lines .research-notice button:disabled { opacity: .5; cursor: default; }
   /* The hand-off Status sheet (lib/ui-hand-off-card.js openStatus): a bottom sheet at normal reading size */
   .ho-sheet { position: fixed; inset: auto 0 0 0; margin: 0; padding: 0; border: 0; border-top: 1px solid var(--border); border-radius: 14px 14px 0 0; background: var(--bg-secondary, var(--bg-input)); color: var(--text); width: 100%; max-width: 100%; max-height: 85vh; overflow: hidden; box-sizing: border-box; }
   .ho-sheet[open] { display: flex; flex-direction: column; }
@@ -908,7 +1359,7 @@
   .file-card .fc-sub { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
   .file-card .fc-preview { max-height: 160px; max-width: 100%; object-fit: contain; border-radius: 6px; align-self: flex-start; }
   .file-card .fc-preview-link { color: var(--accent); font-size: 14px; padding: 6px 0; align-self: flex-start; }
-  .file-card .fc-download { width: 100%; min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; }
+  .file-card .fc-download { width: 100%; min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); font-size: 16px; font-weight: 600; }
   /* The Save / Share sheet */
   #dl-sheet { width: min(94vw, 380px); }
   #dl-sheet h3 { margin: 0 0 6px; font-size: 16px; overflow-wrap: anywhere; }
@@ -917,7 +1368,7 @@
   #dl-sheet .dl-msg.err { color: var(--error); }
   #dl-sheet .dl-btns { display: flex; flex-direction: column; gap: 8px; }
   #dl-sheet .dl-btns button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); color: var(--text); font-size: 16px; }
-  #dl-sheet .dl-btns button.go { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  #dl-sheet .dl-btns button.go { background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
   #dl-sheet .dl-btns button:disabled { opacity: .6; }
   /* Recall sheet (transcript search for the open agent) */
   #recall-sheet { width: min(94vw, 460px); max-height: 88vh; overflow-y: auto; }
@@ -926,7 +1377,7 @@
   #recall-sheet .rc-tools { display: flex; gap: 8px; margin-bottom: 8px; }
   #recall-sheet .rc-tools input[type="search"] { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 15px; }
   #recall-sheet .rc-tools button, #recall-sheet .rc-close button { min-height: 40px; padding: 0 14px; border-radius: 8px; background: var(--border); color: var(--text); }
-  #recall-sheet .rc-tools button.go { background: var(--accent); color: var(--on-accent); }
+  #recall-sheet .rc-tools button.go { background: var(--accent-fill); color: var(--on-accent); }
   #recall-sheet .rc-kinds { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; color: var(--text-dim); margin-bottom: 8px; }
   #recall-sheet .rc-kinds label { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; }
   #recall-sheet .rc-archive { font-size: 12px; color: var(--text-dim); min-height: 1em; margin-bottom: 4px; }
@@ -999,28 +1450,110 @@
   #share-link-dialog .sec-actions, #share-list-dialog .sec-actions, #sec-share .sec-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
   #sec-share .sec-actions { margin-top: 0; justify-content: flex-start; }
   #share-link-dialog .sec-btn, #share-list-dialog .sec-btn, #sec-share .sec-btn { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); color: var(--text); font-size: 16px; }
-  #share-link-dialog .sl-create, #share-link-dialog .sl-copy, #share-list-dialog .sl-close { background: var(--accent); color: var(--on-accent); }
-  #share-link-dialog .sl-done { background: var(--accent); color: var(--on-accent); }
+  #share-link-dialog .sl-create, #share-link-dialog .sl-copy, #share-list-dialog .sl-close { background: var(--accent-fill); color: var(--on-accent); }
+  #share-link-dialog .sl-done { background: var(--accent-fill); color: var(--on-accent); }
   #share-link-dialog .sl-copy { background: var(--border); color: var(--text); }
   #share-list-dialog .sl-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border); }
   #share-list-dialog .sl-row .sec-title { font-size: 15px; overflow-wrap: anywhere; }
   #share-list-dialog .sl-row .sec-btn { min-height: 40px; padding: 0 14px; flex: none; color: var(--error); }
+  /* The agent card (lib/ui-agent-card.js): a full-screen sheet; its header stays visible while the rows scroll */
+  .ac-panel { position: fixed; inset: 0; z-index: 60; box-sizing: border-box; overflow-y: auto; padding: 0 16px calc(24px + var(--sab)); background: var(--bg-dark); color: var(--text); font-size: 15px; line-height: 1.45; }
+  .ac-panel:focus { outline: none; }
+  .ac-header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: calc(12px + var(--sat)) 0 12px; margin-top: calc(0px - var(--sat)); background: var(--bg-dark); border-bottom: 1px solid var(--border); }
+  .ac-icon { flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; font-size: 26px; }
+  .ac-dot { border-radius: 50%; background: var(--accent); }
+  .ac-titles { flex: 1; min-width: 0; }
+  .ac-title { margin: 0; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+  .ac-role { color: var(--text-dim); font-size: 14px; }
+  .ac-x { flex: none; width: 44px; height: 44px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-card); color: var(--text); font-size: 26px; line-height: 1; }
+  .ac-x:focus-visible, .ac-sec-head:focus-visible, .ac-more-head:focus-visible, .ac-reset:focus-visible, .ac-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ac-sec { margin: 14px 0 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; }
+  .ac-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 14px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; }
+  .ac-sec-title { font-weight: 700; font-size: 17px; flex: none; }
+  .ac-sec-sum { flex: 1 1 100%; color: var(--text-dim); font-size: 14px; overflow-wrap: anywhere; }
+  .ac-shield { margin-left: 6px; color: var(--accent); }
+  .ac-sec-body { border-top: 1px solid var(--border); padding: 4px 14px 12px; }
+  .ac-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .ac-row:last-child { border-bottom: 0; }
+  .ac-main { flex: 1 1 100%; min-width: 0; }
+  .ac-label { font-weight: 600; font-size: 17px; overflow-wrap: anywhere; }
+  .ac-desc, .ac-note, .ac-default { color: var(--text-dim); font-size: 14px; margin-top: 2px; }
+  .ac-note .ac-link { color: var(--accent); }
+  .ac-err { color: var(--error); font-size: 14px; margin-top: 4px; }
+  .ac-ctl { flex: 1 1 100%; }
+  .ac-select, .ac-input { width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text); font: inherit; }
+  .ac-select:disabled, .ac-input:disabled, .ac-action:disabled, .ac-reset:disabled, .ac-seg-b:disabled { opacity: 0.55; }
+  .ac-value { color: var(--text-dim); }
+  .ac-seg { display: flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
+  .ac-seg-b { flex: 1; min-height: 44px; padding: 8px 12px; border: 0; background: var(--bg-input); color: var(--text); font: inherit; }
+  .ac-seg-b.on { background: var(--accent-fill); color: var(--on-accent); }
+  .ac-action, .ac-reset, .ac-more-head { border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
+  .ac-action { min-height: 44px; padding: 8px 14px; }
+  .ac-reset { margin-top: 8px; min-height: 40px; padding: 6px 12px; font-size: 14px; }
+  .ac-bottom { margin-top: 24px; }
+  .ac-bottom .ac-remove { border-color: var(--error); color: var(--error); }
+  .ac-row.ac-editor-open .ac-ctl { flex: 1 1 100%; width: 100%; max-width: none; }
+  .ac-editor { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+  .ac-editor-tools, .ac-editor-bar, .ac-offer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .ac-textarea { width: 100%; box-sizing: border-box; font-family: var(--font-mono); min-height: 50vh; font-size: 14px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px; }
+  .ac-action.ac-delete { border-color: var(--error); color: var(--error); }
+  .ac-checks { display: flex; flex-direction: column; gap: 10px; }
+  .ac-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+  .ac-more-head { display: block; width: 100%; min-height: 44px; margin-top: 8px; padding: 10px 12px; border-style: dashed; color: var(--text-dim); font-size: 14px; text-align: left; overflow-wrap: anywhere; }
+  .ac-row.st-door-hit { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .ac-foot { margin: 16px 0 0; color: var(--text-dim); font-size: 14px; text-align: center; }
+  .ac-folders { display: flex; flex-direction: column; gap: 10px; }
+  .ac-folder-title { color: var(--text-dim); font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; }
+  .ac-folder { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; overflow-wrap: anywhere; }
+  .ac-folder input { width: 22px; height: 22px; flex: none; margin: 0; }
+  .ac-area { display: block; min-height: 88px; resize: vertical; font-family: var(--font-mono); font-size: 15px; }
+  .ac-blocked { font-size: 14px; }
+  .ac-blocked-item { margin: 0 0 8px; }
+  .ac-blocked-when { color: var(--text-dim); }
+  .ac-blocked-what { font-family: var(--font-mono); overflow-wrap: anywhere; }
+  /* The ⓘ help beside a setting (lib/ui-settings-help.js): a round button after the label, at least 32 px to tap; the panel is a bottom sheet here */
+  .st-info { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; box-sizing: border-box; margin: -9px 0 -9px 4px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: transparent; color: var(--text-dim); font: inherit; font-size: 17px; line-height: 1; cursor: pointer; vertical-align: middle; }   /* centred on the text line, never taller than it: the 32 px is for the finger, the negative margin keeps the line its own height */
+  :is(#notify-agent-sheet, #notify-prefs-sheet, #research-sheet, #settings-sheet, #security-sheet, #profile-sheet) button.st-info { min-height: 0; width: 32px; height: 32px; margin: -9px 0 -9px 4px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: transparent; color: var(--text-dim); text-align: center; }   /* outranks the sheets' own "#sheet button" tile rule (an id inside :is counts as an id), so the ⓘ is the same round outline in every sheet */
+  :not(.st-row) > label.st-has-info { display: inline-block; }   /* a label followed by its ⓘ shares its line (the script adds the class only then) */
+  [hidden] + .st-info, [style*="display:none"] + .st-info, [style*="display: none"] + .st-info { display: none; }   /* an ⓘ after a control that is not shown is not shown either */
+  .st-info:focus-visible, .st-help-x:focus-visible, .st-help-ask:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .st-help-panel { position: fixed; z-index: 100; left: 0; right: 0; bottom: 0; top: auto; box-sizing: border-box; max-height: 70vh; overflow-y: auto; padding: 16px 16px calc(16px + var(--sab)); background: var(--bg-card); color: var(--text); border: 1px solid var(--border-strong); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px var(--shadow-sheet); font-size: 15px; line-height: 1.45; }
+  .st-help-panel:focus { outline: none; }
+  .st-help-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+  .st-help-title { flex: 1; font-size: 18px; font-weight: 600; color: var(--text); }
+  .st-help-today { color: var(--text-dim); font-size: 13px; font-weight: 400; }
+  .st-help-x { flex: none; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--text); font-size: 22px; line-height: 1; cursor: pointer; }
+  .st-help-h { margin-top: 10px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+  .st-help-p { margin: 2px 0 0; color: var(--text); }
+  .st-help-ask { display: block; width: 100%; min-height: 44px; margin-top: 14px; padding: 12px 14px; border: 0; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+  .st-help-scrim { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 99; background: var(--overlay-bg); }
+  /* the update bar (hub_update): one slim line at the very top (under the notch), never over the message box */
+  /* top: mobile.js hubUpdatePlace puts it just under the red review banner (#review-banner, in the page's flow at the top of the agents screen) while one shows; var(--sat) otherwise */
+  #hub-update-bar { position: fixed; top: var(--sat); left: 50%; transform: translateX(-50%); z-index: 100000; max-width: calc(100% - 16px); padding: 5px 16px; border: 1px solid var(--border-strong); border-top: 0; border-radius: 0 0 10px 10px; background: var(--bg-card); color: var(--text); font-size: 13px; line-height: 1.3; text-align: center; box-shadow: 0 2px 8px var(--shadow-color); pointer-events: none; }
 </style>
 <style id="simple-css">
 /* Simple mode (phone). Everything is under html.mm-simple; the elements below are only ever created there. */
 #simple-top, #simple-effort-btn, #simple-call-btn, #simple-effort-sheet, .simple-think, .simple-empty { display: none; }
 html.mm-simple {
   --bg-dark: #1a1a19; --bg-card: #232322; --bg-input: #1a1a19; --accent: #8b6fd6; --accent-hover: #a48be6;
+  --accent-fill: #7556CC; --accent-fill-hover: #5B3FAF;   /* filled buttons in Simple (white text 5.3 and 7.6; the light theme inherits them); --error-fill stays the default red */
   --text: #fff; --text-dim: #c3c2b7; --text-tertiary: #8a897f; --border: #2f2f2d; --border-strong: #3d3d3a;
+  --voice-ready: #ffffff; --on-voice-ready: #1a1a19;   /* Tap to talk idle: white ink on the dark Simple page */
   --sp-bubble: #2a2a28; --sp-soft: #232322; --sp-shadow: none;
   --sp-me-bg: #5b46a8; --sp-me-text: #ffffff; --sp-me-code: rgba(255,255,255,.18);
+  --tasks-wait-fg: #c3b3f0; --tasks-wait-bg: rgba(139,111,214,.18);   /* the Tasks view's "Waiting for you" chip (lib/ui-tasks.js) */
   color-scheme: dark;
 }
 html.mm-simple.mm-light {
   --bg-dark: #ffffff; --bg-card: #ffffff; --bg-input: #f6f6f3; --accent-hover: #7a5cc8;
   --text: #1a1a19; --text-dim: #55544c; --text-tertiary: #8a897f; --border: #e4e3dd; --border-strong: #d4d3cc;
+  --voice-ready: #1a1a19; --on-voice-ready: #ffffff;   /* Tap to talk idle: dark ink on the light Simple page */
   --sp-bubble: #f1efe9; --sp-soft: #f6f6f3; --sp-shadow: 0 2px 12px rgba(0,0,0,.08);
   --sp-me-bg: #ebe6fb; --sp-me-text: #1d1640; --sp-me-code: rgba(29,22,64,.10);
+  /* the Tasks view's chips (lib/ui-tasks.js, Easel's light colours; every pair at least 4.5 to 1 on its fill) */
+  --tasks-work-fg: #8a5a00; --tasks-work-bg: rgba(245,166,35,.20); --tasks-wait-fg: #5b46a8; --tasks-wait-bg: rgba(139,111,214,.16);
+  --tasks-idle-fg: #55544c; --tasks-idle-bg: rgba(85,84,76,.10); --tasks-done-fg: #0a7d5a; --tasks-done-bg: rgba(0,211,149,.14);
+  --tasks-fail-fg: #c62828; --tasks-fail-bg: rgba(255,76,76,.12);
   color-scheme: light;
 }
 html.mm-simple body { font: 18px/1.55 var(--font-simple); background: var(--bg-dark); color: var(--text); }
@@ -1029,7 +1562,7 @@ html.mm-simple [hidden] { display: none !important; }
 
 /* Hidden in Simple: the page's own bars and menus, tool rows, worker cards, reasoning panels, badges, chips */
 html.mm-simple .topbar, html.mm-simple #chat-meta, html.mm-simple #tabbar, html.mm-simple #tab-activity, html.mm-simple #menu,
-html.mm-simple .pacing-bar, html.mm-simple #working-chip, html.mm-simple #update-card, html.mm-simple #screen-activity,
+html.mm-simple .pacing-bar, html.mm-simple #working-chip, html.mm-simple #bg-chip, html.mm-simple #chip-tasks, html.mm-simple #update-card, html.mm-simple #screen-activity,
 html.mm-simple .tsn, html.mm-simple .feed, html.mm-simple .frow, html.mm-simple .rsn, html.mm-simple .rsn-sheet, html.mm-simple .tsn-sheet,
 html.mm-simple #chat-workers-btn, html.mm-simple .wk-chip, html.mm-simple #chat-model, html.mm-simple #chat-model-pick, html.mm-simple #chat-effort-wrap,
 html.mm-simple #chat-plan, html.mm-simple #chat-ctx, html.mm-simple #menu-credit, html.mm-simple #menu-version, html.mm-simple #agents-approvals,
@@ -1040,8 +1573,8 @@ html.mm-simple #cp-levels, html.mm-simple .cp-dnd, html.mm-simple .cp-disp, html
 html.mm-simple .simple-wait, html.mm-simple .simple-auto-hide { display: none !important; }
 
 /* Top bar: brand mark, centred pill, avatar */
-html.mm-simple #simple-top { display: flex; align-items: center; gap: 6px; min-height: 64px; padding: 6px 12px; flex: none; }
-html.mm-simple .st-mark { width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: 17px; flex: none; }
+html.mm-simple #simple-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 64px; padding: 6px 12px; flex: none; }
+html.mm-simple .st-mark { width: 34px; height: 34px; border-radius: 50%; background: var(--accent-fill); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: 17px; flex: none; }
 html.mm-simple .st-pill { flex: 1 1 auto; justify-content: center; min-width: 0; max-width: 100%; min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: 24px; border: 1px solid var(--border); background: var(--bg-card); box-shadow: var(--sp-shadow); color: var(--text); font-size: 17px; }
 html.mm-simple .st-pill .st-pic { font-size: 22px; line-height: 1; flex: none; }
 html.mm-simple .st-pill .st-to { color: var(--text-tertiary); flex: none; }
@@ -1051,12 +1584,40 @@ html.mm-simple .st-avatar { flex: none; width: 44px; height: 44px; border-radius
 html.mm-simple .simple-theme-btn[hidden], .mode-toggle[hidden] { display: none !important; }
 html.mm-simple .simple-theme-btn { flex: none; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 22px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-dim); font-size: 14px; white-space: nowrap; }
 html.mm-simple .simple-theme-btn .stb-ic { font-size: 18px; line-height: 1; }
+html.mm-simple .simple-tasks-btn { flex: none; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border-radius: 22px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-dim); font: inherit; font-size: 14px; white-space: nowrap; }
+html.mm-simple .simple-tasks-btn .stk-ic { font-size: 18px; line-height: 1; }
 html.mm-simple .mode-toggle { font-size: 14px; color: var(--text-dim); }
-@media (max-width: 420px) { html.mm-simple .st-pill .st-to, html.mm-simple .simple-theme-btn .stb-lab { display: none; } html.mm-simple .st-pill { padding: 0 10px; gap: 6px; } html.mm-simple .simple-theme-btn { min-width: 44px; justify-content: center; padding: 0 6px; } }
-html.mm-simple #simple-top .st-mark { margin-right: 2px; }
-@media (max-width: 420px) { html.mm-simple #simple-top .st-mark { display: none; } }   /* a narrow phone: the agent's name gets the room */
+html.mm-simple #simple-top .st-mark { margin-inline-end: 2px; }
+/* A phone (under 700px): two rows, whatever the width. Row 1: brand mark, then Simple switch, theme button (icon and words), avatar. Row 2: the 'Talking to: icon name' pill, full width; the name truncates with an ellipsis and never disappears. No word is cut to a bare dot or icon on one screen only. */
+@media (max-width: 699px) {
+  html.mm-simple #simple-top .st-mark { order: 1; margin-inline-end: auto; }
+  html.mm-simple #simple-top .mode-toggle { order: 2; }
+  html.mm-simple #simple-top .simple-theme-btn { order: 3; }
+  html.mm-simple #simple-top .simple-tasks-btn { order: 4; }
+  html.mm-simple #simple-top .st-avatar { order: 5; }
+  html.mm-simple #simple-top .st-pill { order: 6; flex: 1 1 100%; width: 100%; }
+}
+/* The Tasks button always shows its word (measured: mark 34 + switch 89 + Tasks about 88 + avatar 44 + 3 gaps 18 + padding 24 = about 297px, room at 320px). With the theme button's words (121px) row 1 would be about 418px, too tight under 431px, so up to 430px the theme button is not in the bar; the same three choices stay in the settings sheet (Appearance). */
+@media (max-width: 430px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
+/* The Tasks screen has its own bar and is about every agent, not the chat's agent: while it shows, the 'Talking to' pill is not drawn, so nothing sits over or above its first row (row 1 of the top bar stays) */
+html.mm-simple.on-tasks #simple-top .st-pill { display: none; }
 
 /* Agent list screen (only reached when there is no chat to open) */
+html.mm-simple #screen-agents .view-switch { display: none; }
+/* Simple Teams: a direct report starts right of its boss's name. Main row: padding 12 + icon 34 + gap 14 -> name at 60; --sa-step 50 puts a depth-1 icon at 62. The line hangs under the boss's icon centre (29). The wide side list sets its own (40 / 25): padding 12 + icon 26 + gap 10 -> name at 48; depth-1 icon at 52. */
+html.mm-simple { --sa-step: 50px; --sa-bar: 29px; }
+html.mm-simple .sa-row.sa-kid { position: relative; }
+html.mm-simple .sa-row.sa-kid2::after { content: ""; position: absolute; left: var(--sa-bar2); top: 0; bottom: 0; width: 1px; background: var(--border-strong); }   /* a leader's worker: a second line, under the leader's icon centre (sheet: icon 62 + 15 = 77; side list below: 52 + 12 = 64) */
+html.mm-simple .sa-row.sa-kid::before { content: ""; position: absolute; left: var(--sa-bar); top: 0; bottom: 0; width: 1px; background: var(--border-strong); }
+html.mm-simple .sa-row .sa-txt small.sa-sub { display: block; }
+/* Simple: 'Solo · Build team' on a main agent's own second line (no ⋯ menu here). Build team is its own pill (32px tall), apart from the row; the small words may not clip it. */
+html.mm-simple .sa-txt small.sa-sub.sa-build-sub { overflow: visible; }
+html.mm-simple .sa-sub .build-team-link { display: inline-flex; align-items: center; vertical-align: middle; box-sizing: border-box; min-height: 32px; padding: 2px 8px; margin: 0 0 0 4px; border: 1px solid var(--accent); border-radius: 10px; font-size: inherit; font-weight: 600; line-height: 1.2; color: var(--accent-hover); text-decoration: none; background: transparent; cursor: pointer; }
+html.mm-simple .sa-sub .build-team-link[aria-disabled="true"] { color: var(--text-tertiary); border-color: var(--border); text-decoration: none; opacity: .7; }
+html.mm-simple .sa-build-sub .build-team-link { margin-left: 0; }   /* alone on the line: the pill's edge starts at the name's x */
+html.mm-simple #simple-side .sa-txt small.sa-sub { display: block; font-size: 12px; }
+html.mm-simple .sa-fold b { font-weight: 600; font-size: 17px; color: var(--text-dim); }
+html.mm-simple #simple-side .sa-fold b { font-size: 15px; }
 html.mm-simple .agent-row { min-height: 64px; padding: 10px 16px; font-size: 18px; }
 html.mm-simple .agent-row .agent-model { font-size: 14px; color: var(--text-tertiary); }
 
@@ -1074,11 +1635,17 @@ html.mm-simple .msg.assistant pre code { background: none; }
 html.mm-simple .msg.simple-auto { align-self: center; max-width: 100%; padding: 0; background: none; color: var(--text-tertiary); font-size: 14px; }
 html.mm-simple .note { color: var(--text-tertiary); font-size: 14px; }
 html.mm-simple .note.simple-auto-line { margin: -10px 0; }
+html.mm-simple .run-line { color: var(--text-tertiary); font-size: 12.5px; min-height: 44px; }   /* a tap target of at least 44 px; its '›' sign shows, as on the desktop */
+html.mm-simple .run-body { border-left-color: var(--border); }
 /* The running-turn status line ("Agent: running ...") and the orange interjection look are Advanced only: an interjection is an ordinary user bubble */
 html.mm-simple .reattach, html.mm-simple .ij-seg .note.interject { display: none !important; }
 html.mm-simple .ij-seg { margin: 14px 0 14px auto; padding: 12px 18px; width: fit-content; max-width: 86%; border: 0; border-radius: 22px 22px 6px 22px; background: var(--sp-bubble); color: var(--text); font-size: 18px; line-height: 1.55; }
 html.mm-simple .note.interject { color: var(--text-tertiary); font-size: 13px; font-style: normal; }
 html.mm-simple .chat-busy-card { align-self: center; color: var(--text-tertiary); font-size: 14px; background: none; border: 0; }
+/* The working line: its words (a button: Tasks at the task) and a red "Stop" at its end, at least 44 px tall (the red of the Working on panel's Stop) */
+html.mm-simple .chat-busy-card:has(.chat-busy-stop) { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 4px 10px; }   /* one row: the words wrap inside their own box, Stop stays at the end of the line (never alone on a second row); a number and its unit are joined with a no-break space where mobile.js builds the line */
+html.mm-simple .chat-busy-words { flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; text-align: center; overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+html.mm-simple .chat-busy-stop { flex: none; min-height: 44px; min-width: 44px; padding: 0 16px; font: inherit; font-size: 14px; border-radius: 22px; cursor: pointer; background: transparent; color: var(--pill-failed); border: 1px solid var(--pill-failed); }
 
 /* Empty chat: greeting and big stacked starter buttons */
 html.mm-simple .simple-empty { display: flex; flex-direction: column; align-items: center; margin: auto 0; padding: 8px 0 24px; text-align: center; }
@@ -1104,7 +1671,8 @@ html.mm-simple .st-consult { color: var(--text-dim); font-size: 14px; padding-le
 @media (prefers-reduced-motion: reduce) { html.mm-simple .st-dot { animation: none; } }
 
 /* Composer: text on top; + / reasoning level on the left, mic / voice call / send on the right */
-html.mm-simple #composer { position: relative; background: var(--bg-dark); border-top: 0; padding: 8px 12px calc(12px + var(--sab)); }
+html.mm-simple #composer { position: relative; background: var(--bg-dark); border-top: 0; padding: 8px 12px calc(6px + var(--sab)); }   /* under the box: the safe-area inset plus 6px, nothing more (it was 12px: the box rode ~25pt too high in a home-screen app) */
+html.mm-simple body.kbd-up #composer { padding-bottom: 6px; }   /* the ON-SCREEN keyboard is up (box focused and the visible height keyboard-sized shorter): the home indicator is under it, so the inset buys nothing. A hardware keyboard focuses the box with no soft keyboard and keeps the inset (body.kbd alone follows focus) */
 html.mm-simple #composer .row { flex-wrap: wrap; align-items: center; gap: 4px 6px; border: 1px solid var(--border); background: var(--bg-card); border-radius: 28px; padding: 8px 10px 10px; box-shadow: var(--sp-shadow); margin: 0 auto; }
 html.mm-simple #composer .row::after { content: ''; flex: 1 1 0; order: 3; }
 html.mm-simple #msg-input { order: -1; flex: 0 0 100%; min-height: 48px; padding: 10px; font-size: 18px; line-height: 1.4; background: transparent; border: 0; color: var(--text); }
@@ -1112,13 +1680,23 @@ html.mm-simple #msg-input:focus { border: 0; outline: none; }
 html.mm-simple #plus-btn { order: 1; width: 48px; height: 48px; font-size: 28px; color: var(--text-dim); border-radius: 50%; }
 html.mm-simple #simple-effort-btn { order: 2; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 22px; background: var(--sp-soft); color: var(--text-dim); font-size: 16px; white-space: nowrap; }
 html.mm-simple #mic-btn { order: 4; min-width: 48px; min-height: 48px; color: var(--text-dim); }
-html.mm-simple #simple-call-btn { order: 5; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+html.mm-simple #simple-call-btn { order: 5; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--accent-fill); color: var(--on-accent); }
 html.mm-simple #composer .row:has(#mic-btn[hidden]) #simple-call-btn { display: none; }
-html.mm-simple #simple-call-btn.in-call { background: var(--error); box-shadow: 0 0 0 3px var(--simple-call-btn-in-call-shadow); }   /* a call is up: tap to hang up */
+html.mm-simple #simple-call-btn.in-call { background: var(--error-fill); color: var(--on-error); box-shadow: 0 0 0 3px var(--simple-call-btn-in-call-shadow); }   /* a call is up: tap to hang up */
 html.mm-simple #mic-btn.call { display: none; }   /* during a call the red hang-up is #simple-call-btn: one call button */
 html.mm-simple #mic-btn { display: none !important; }   /* no dictation in Simple (the phone keyboard has its own): the call button is the only voice control; its [hidden] still says whether voice is on */
-html.mm-simple #send-btn { order: 6; min-width: 52px; min-height: 52px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 20px; }
-html.mm-simple #send-btn.stop { background: var(--error); }
+html.mm-simple #send-btn { order: 6; min-width: 52px; min-height: 52px; border-radius: 50%; background: var(--accent-fill); color: var(--on-accent); font-size: 20px; }
+/* 320 px: + / chip / call / send must share one line: tighter side padding and gaps, 44px taps, and the chip may shrink (its word stays; it ellipsizes only if it must). After the base rules above, so it wins. */
+@media (max-width: 340px) { /* Simple composer */
+  html.mm-simple #composer { padding-left: 8px; padding-right: 8px; }
+  html.mm-simple #composer .row { gap: 4px 4px; padding: 8px 6px 10px; }
+  html.mm-simple #plus-btn { width: 44px; height: 44px; }
+  html.mm-simple #simple-effort-btn { min-width: 0; flex: 0 1 auto; gap: 4px; padding: 0 10px; }
+  html.mm-simple #simple-effort-btn .lvl-label { overflow: hidden; text-overflow: ellipsis; }
+  html.mm-simple #simple-call-btn { width: 48px; height: 48px; }
+  html.mm-simple #send-btn { min-width: 48px; min-height: 48px; }
+}
+html.mm-simple #send-btn.stop { background: var(--error-fill); color: var(--on-error); }
 html.mm-simple #send-btn.interject { background: var(--simple-interject-bg); color: var(--on-accent); }
 html.mm-simple #plus-sheet { background: var(--bg-card); border-color: var(--border); }
 html.mm-simple #plus-sheet .ps-item { min-height: 52px; font-size: 17px; color: var(--text); }
@@ -1135,16 +1713,30 @@ html.mm-simple .question .qt { font-size: 18px; margin-bottom: 10px; }
 html.mm-simple .question button.opt { min-height: 52px; border-radius: 14px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); font-size: 17px; }
 html.mm-simple .question button.opt.selected { border-color: var(--accent); background: var(--sp-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 html.mm-simple .question button.opt small { font-size: 14px; color: var(--text-tertiary); }
-html.mm-simple .question .qsubmit { min-height: 48px; border-radius: 24px; background: var(--accent); font-size: 17px; }
+html.mm-simple .question .qsubmit { min-height: 48px; border-radius: 24px; background: var(--accent-fill); font-size: 17px; }
 html.mm-simple .question .qskip { min-height: 48px; border-radius: 24px; border-color: var(--border); }
 html.mm-simple .question .qcustom textarea, html.mm-simple .question .qmodel select { font-size: 17px; background: var(--bg-input); border-color: var(--border); color: var(--text); }
+/* Who is asking and why (lib/ui-card-header.js): the same header, larger, in Simple */
+html.mm-simple .question .cch-asking { font-size: 18px; color: var(--text); }
+html.mm-simple .question .cch-why { font-size: 16px; }
+html.mm-simple .question .cch-bottom { font-size: 15px; color: var(--text-tertiary); }
+html.mm-simple .question .cch-more-btn { min-height: 44px; border-radius: 22px; font-size: 16px; }
+html.mm-simple .question .cch-more { border-radius: 14px; background: var(--sp-soft); font-size: 16px; }
 html.mm-simple .question .qhint, html.mm-simple .question .done { font-size: 14px; color: var(--text-tertiary); }
+/* Simple: the web search card in the lead's chat, the same card with Simple's sizes */
+html.mm-simple .search-card .search-title { font-size: 16px; }
+html.mm-simple .search-card .search-svc { border-radius: 14px; padding: 12px; }
+html.mm-simple .search-card .search-svc-line, html.mm-simple .search-card .search-getkey, html.mm-simple .search-card .search-other summary { font-size: 15px; }
+html.mm-simple .search-card .search-key { min-height: 48px; border-radius: 12px; font-size: 17px; }
+html.mm-simple .search-card .search-btn { min-height: 48px; border-radius: 24px; font-size: 16px; }
+html.mm-simple .search-card .search-steps, html.mm-simple .search-card .search-svc-done { font-size: 15px; }
+html.mm-simple .search-card .search-note { font-size: 15px; }
 
 /* Download cards and the save sheet */
 html.mm-simple .file-card { border-radius: 16px; background: var(--bg-card); border-color: var(--border); box-shadow: var(--sp-shadow); padding: 14px; }
 html.mm-simple .file-card .fc-name { font-size: 17px; }
 html.mm-simple .file-card .fc-sub { font-size: 14px; color: var(--text-tertiary); }
-html.mm-simple .file-card .fc-download { min-height: 48px; border-radius: 24px; background: var(--accent); font-size: 17px; }
+html.mm-simple .file-card .fc-download { min-height: 48px; border-radius: 24px; background: var(--accent-fill); font-size: 17px; }
 html.mm-simple .file-card .fc-preview-link { min-height: 44px; display: inline-flex; align-items: center; }
 html.mm-simple #dl-sheet button, html.mm-simple #dl-sheet a { min-height: 48px; }
 
@@ -1158,29 +1750,51 @@ html.mm-simple #call-ended-bar { background: var(--bg-card); color: var(--text-d
 html.mm-simple dialog { border-radius: 24px; width: min(92vw, 420px); padding: 20px; font-size: 17px; background: var(--bg-card); color: var(--text); border-color: var(--border); }
 html.mm-simple dialog h3 { font-size: 20px; margin-bottom: 14px; }
 html.mm-simple dialog .btns button { min-height: 48px; border-radius: 24px; }
+/* The Stop question's red "Stop": red text and a red border on the dialog's own background, as the computer's question (dark ink on the red fill was 2.3 to 1).
+   Light look: --tasks-fail-fg (5.6 to 1 on white); dark look: --error (4.8 to 1 on the card). */
+html.mm-simple #stop-task-ask .btns button.go { background: transparent; color: var(--tasks-fail-fg, var(--error)); border: 1px solid var(--tasks-fail-fg, var(--error)); }
 html.mm-simple #simple-agents-sheet, html.mm-simple #simple-settings-sheet { margin: auto auto 0; margin-bottom: max(12px, var(--sab)); max-height: 80dvh; overflow-y: auto; }
 html.mm-simple .sa-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 60px; padding: 8px 12px; border-radius: 16px; text-align: left; color: var(--text); }
 html.mm-simple .sa-row.sel { background: var(--sp-soft); }
+/* AFTER the base .sa-row padding shorthand above (it used to come before and was overridden: members were drawn left of their boss). A member's icon starts no further left than its boss's NAME (sheet: 12 + 50 = 62 vs name at 12 + 34 + 14 = 60). */
+html.mm-simple .sa-row { padding-left: calc(12px + var(--d, 0) * var(--sa-step)); }
 html.mm-simple .sa-ic { font-size: 26px; width: 34px; text-align: center; flex: none; }
 html.mm-simple .sa-txt { min-width: 0; flex: 1; }
 html.mm-simple .sa-txt b { display: block; font-weight: 600; font-size: 17px; }
 html.mm-simple .sa-txt small { display: block; color: var(--text-tertiary); font-size: 14px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.mm-simple .sa-tick { color: var(--accent); font-weight: 700; flex: none; }
+html.mm-simple .sa-rank-main .sa-txt small { font-size: 0.85rem; }   /* Teams in Simple: three ranks as in the regular Teams view; main is the base row above */
+html.mm-simple .sa-rank-leader { min-height: 54px; }   /* a team leader, one step smaller than a main agent (0.92) */
+html.mm-simple .sa-rank-leader .sa-ic { font-size: 23px; width: 30px; }
+html.mm-simple .sa-rank-leader .sa-txt b { font-size: 15.5px; }
+html.mm-simple .sa-rank-leader .sa-txt small { font-size: 0.8rem; }
+html.mm-simple .sa-rank-worker { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }   /* a worker or a direct report with nobody under it: clearly smaller and quieter */
+html.mm-simple .sa-rank-worker .sa-ic { font-size: 18px; width: 26px; }
+html.mm-simple .sa-rank-worker .sa-txt b { font-size: 14px; font-weight: 500; color: var(--text-dim); }
+html.mm-simple .sa-rank-worker .sa-txt small { font-size: 0.72rem; }
 html.mm-simple .sa-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: transparent; }
 html.mm-simple .sa-dot.busy { background: var(--warning); animation: simple-pulse 1.2s ease-in-out infinite; }
+html.mm-simple .sa-dot.bg-work:not(.busy):not(.question) { width: 7px; height: 7px; border: 2px solid var(--bg-work-ring); background: transparent; animation: none; box-sizing: content-box; }
 html.mm-simple .sa-dot.question { background: var(--blue); animation: simple-pulse 1.6s ease-in-out infinite; }
 html.mm-simple .sa-head { margin: 12px 12px 2px; color: var(--text-tertiary); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+html.mm-simple .sa-fold-arrow { flex: none; display: flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; margin: -8px -4px -8px 0; color: var(--text-tertiary); font-size: 16px; cursor: pointer; }   /* a leader's fold arrow (▸ / ▾), a 36px tap target that does not add height to the row */
 html.mm-simple .sa-more .sa-chev { color: var(--text-tertiary); flex: none; font-size: 15px; }
 html.mm-simple .sa-more b { font-weight: 600; font-size: 17px; color: var(--text-dim); }
 @media (prefers-reduced-motion: reduce) { html.mm-simple .sa-dot { animation: none !important; } }
 html.mm-simple .ss-sec { margin-bottom: 18px; }
 html.mm-simple .ss-title { color: var(--text-tertiary); font-size: 14px; margin-bottom: 8px; }
+html.mm-simple .ss-gh { margin: 18px 0 8px; font-size: 16px; font-weight: 600; color: var(--text); }
 html.mm-simple .ss-seg { display: flex; gap: 6px; }
 html.mm-simple .ss-follow { font-size: 13px; color: var(--text-dim); }
 html.mm-simple .ss-follow[hidden] { display: none; }
 html.mm-simple .ss-seg button { flex: 1; min-height: 48px; border: 1px solid var(--border); border-radius: 24px; color: var(--text-dim); font-size: 16px; padding: 0 8px; }
 html.mm-simple .ss-seg button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); background: var(--sp-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 html.mm-simple .ss-val { font-size: 18px; }
+html.mm-simple .ss-rseg { display: flex; gap: 6px; }
+html.mm-simple .ss-rseg button { flex: 1; min-height: 48px; border: 1px solid var(--border); border-radius: 24px; color: var(--text-dim); font-size: 16px; padding: 0 8px; }
+html.mm-simple .ss-rseg button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); background: var(--sp-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+html.mm-simple .ss-rhint { font-size: 13px; color: var(--text-dim); margin-top: 8px; }
+html.mm-simple .ss-rhint.ss-warn { color: var(--warning); }
 html.mm-simple .ss-row { display: block; width: 100%; min-height: 56px; padding: 10px 14px; border-radius: 16px; text-align: left; color: var(--text); font-size: 17px; }
 html.mm-simple .ss-row:active { background: var(--sp-soft); }
 html.mm-simple .ss-row small { display: block; color: var(--text-tertiary); font-size: 14px; line-height: 1.3; }
@@ -1189,6 +1803,7 @@ html.mm-simple #toast { font-size: 16px; }
 /* Wide screen (an unfolded phone): the agent list on the left, the chat on the right. Below 700px the sidebar stays hidden. */
 html.mm-simple #simple-side { display: none; }
 @media (min-width: 700px) {
+  html.mm-simple #for-you.fy-over { left: calc(260px + var(--sal, 0px)); }
   html.mm-simple body { padding-left: calc(260px + var(--sal)); }
   html.mm-simple #simple-side { display: flex; flex-direction: column; position: fixed; top: 0; bottom: 0; left: 0; width: calc(260px + var(--sal)); z-index: 5; padding: calc(var(--sat) + 14px) 10px calc(10px + var(--sab)) calc(10px + var(--sal)); background: var(--sp-soft); border-right: 1px solid var(--border); overflow: hidden; }
   html.mm-simple .ssd-brand { padding: 4px 12px 14px; font-size: 18px; font-weight: 700; color: var(--text); }
@@ -1200,28 +1815,78 @@ html.mm-simple #simple-side { display: none; }
   html.mm-simple #simple-side .sa-txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   html.mm-simple #simple-side .sa-txt b { font-weight: 500; font-size: 16px; }
   html.mm-simple #simple-side .sa-txt small, html.mm-simple #simple-side .sa-tick { display: none; }
+  html.mm-simple #simple-side .sa-row.sa-rank-leader { min-height: 40px; }
+  html.mm-simple #simple-side .sa-rank-leader .sa-ic { font-size: 18px; width: 24px; }
+  html.mm-simple #simple-side .sa-rank-leader .sa-txt b { font-size: 14.5px; }
+  html.mm-simple #simple-side .sa-row.sa-rank-worker { min-height: 36px; padding-top: 3px; padding-bottom: 3px; }
+  html.mm-simple #simple-side .sa-rank-worker .sa-ic { font-size: 16px; width: 22px; }
+  html.mm-simple #simple-side .sa-rank-worker .sa-txt b { font-size: 13px; }
   html.mm-simple #simple-side .sa-dot { width: 10px; height: 10px; }
   html.mm-simple #simple-side .sa-more b { font-size: 15px; }
   html.mm-simple #simple-side .sa-head { margin: 10px 12px 2px; }
+  html.mm-simple #simple-side { --sa-step: 40px; --sa-bar: 25px; }
+  html.mm-simple #simple-side .sa-row { padding-left: calc(12px + var(--d, 0) * var(--sa-step)); }
+  html.mm-simple #simple-side { --sa-bar2: 64px; }
   html.mm-simple .ssd-me { flex: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 4px 8px; margin-top: 6px; border-top: 1px solid var(--border); border-radius: 12px; text-align: left; color: var(--text); }
   html.mm-simple .ssd-me .st-avatar { width: 36px; height: 36px; font-size: 15px; }
   html.mm-simple .ssd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
   html.mm-simple #simple-top { justify-content: flex-end; }
-  html.mm-simple #simple-top .st-pill, html.mm-simple #simple-top .st-mark, html.mm-simple #simple-top .st-avatar { display: none; }
+  html.mm-simple #simple-top .st-mark, html.mm-simple #simple-top .st-avatar { display: none; }
+  html.mm-simple #simple-top .st-pill { order: 6; flex: 1 1 100%; width: 100%; }
   html.mm-simple #simple-effort-sheet { max-width: 736px; }
   html.mm-simple #approval-sheet { left: 268px; }
   html.mm-simple #toast { left: calc(50% + 130px); }
 }
+/* Simple Teams (phone sheet and wide sidebar), as designed in teams-list-design.md: flat rows, the size pill after the boss's name, one-line members,
+   joining lines. Sheet (page x at 390px, list starts at 36): main icon 54-86 name 101, leader icon 103 name 137, leader's workers icon 139 name 169,
+   member icon 103 name 133, dot centre 346; lines at 70 and 116. The sidebar keeps its own, smaller steps. */
+html.mm-simple { --sa-pl0: 18px; --sa-pl1: 67px; --sa-pl2: 103px; --sa-x1: 34px; --sa-x2: 80px; --sa-hm: 60px; --sa-hl: 50px; --sa-hw: 40px; --sa-fm: 46px; --sa-fl: 38px; --sa-pr: 3px; }
+html.mm-simple #simple-side { --sa-pl0: 12px; --sa-pl1: 52px; --sa-pl2: 92px; --sa-x1: 25px; --sa-x2: 64px; --sa-hm: 48px; --sa-hl: 40px; --sa-hw: 34px; --sa-fm: 37px; --sa-fl: 32px; --sa-pr: 12px; }
+html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm { position: relative; --tm-x1: var(--sa-x1); --tm-x2: var(--sa-x2); --tm-h: var(--sa-hm); --tm-from: var(--sa-fm); padding: 0 var(--sa-pr) 0 var(--sa-pl0); height: var(--sa-hm); min-height: var(--sa-hm); cursor: pointer; text-align: left; color: var(--text); }
+html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm.sa-kid { padding-left: var(--sa-pl1); }
+html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm.sa-kid2 { padding-left: var(--sa-pl2); }
+html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm.sa-kid::before, html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm.sa-kid2::after { content: none; }   /* the old pseudo lines: the .tm-v spans draw them now */
+html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm.sa-rank-leader, html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm.sa-rank-spec { --tm-h: var(--sa-hl); --tm-from: var(--sa-fl); height: var(--sa-hl); min-height: var(--sa-hl); }
+html.mm-simple :is(#simple-agents-sheet, #simple-side) .sa-row.sa-tm.sa-rank-worker { --tm-h: var(--sa-hw); height: var(--sa-hw); min-height: var(--sa-hw); padding-top: 0; padding-bottom: 0; }
+html.mm-simple #simple-agents-sheet .sa-row.sa-tm { gap: 15px; }
+html.mm-simple #simple-agents-sheet .sa-row.sa-tm:is(.sa-rank-leader, .sa-rank-worker) { gap: 8px; }
+html.mm-simple #simple-agents-sheet .sa-row.sa-tm.sa-rank-spec { gap: 12px; }
+html.mm-simple #simple-agents-sheet .sa-rank-main .sa-ic { width: 32px; font-size: 26px; }
+html.mm-simple #simple-agents-sheet .sa-rank-spec .sa-ic, html.mm-simple #simple-agents-sheet .sa-rank-leader .sa-ic { width: 26px; font-size: 20px; }
+html.mm-simple #simple-agents-sheet .sa-rank-worker .sa-ic { width: 22px; font-size: 16px; }
+html.mm-simple #simple-agents-sheet .sa-rank-spec .sa-txt b { font-size: 15.5px; font-weight: 500; }
+html.mm-simple .sa-tm .sa-dot { width: 10px; height: 10px; }
+html.mm-simple .sa-tm.sa-rank-leader .sa-dot, html.mm-simple .sa-tm.sa-rank-spec .sa-dot { width: 9px; height: 9px; }
+html.mm-simple .sa-tm.sa-rank-worker .sa-dot { width: 8px; height: 8px; }
+html.mm-simple .sa-tm .sa-txt { display: flex; flex-direction: column; justify-content: center; }
+html.mm-simple .sa-l1 { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+html.mm-simple .sa-l1 b { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* the name truncates first; the pill never shrinks */
+html.mm-simple .sa-l1 .lead-badge { display: inline-block !important; flex: none; margin-left: 5px; font-size: 13px; }   /* the lead's crown shows on the Maestro row in the Simple sheet too (the general Simple rule hides it elsewhere) */
+html.mm-simple .sa-live { flex: 0 1000 auto; min-width: 0; margin-left: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--warning); }
+html.mm-simple .sa-live:empty { display: none; }
+html.mm-simple .sa-tm .sa-tick:empty { display: none; }
+html.mm-simple .sa-tm .sa-txt small.sa-sub { font-size: 14px; line-height: 18px; }
+html.mm-simple .sa-tm .sa-txt small.sa-sub:empty { display: none; }
+html.mm-simple .sa-sub-busy { color: var(--warning); }
+html.mm-simple .sa-sub-bg { color: var(--bg-work-ring); cursor: pointer; }
+html.mm-simple .sa-tm .tm-pill-btn { margin-left: 3px; color: var(--text-dim); }
+html.mm-simple .sa-tm .tm-pill { font-size: 12px; border-color: var(--border-strong); }
+/* The size pill keeps its words ('12 agents ▾') in the wide sidebar too (the owner 2026-11-24 07:48: "Everything should alwasy be consistent."): the NAME is what gives way (.sa-l1 b: ellipsis). */
+html.mm-simple .sa-sec-h { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; width: 100%; height: 44px; padding: 0 14px 0 18px; background: var(--bg-card); color: var(--text-tertiary); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; text-align: left; }
+html.mm-simple #simple-side .sa-sec-h { padding-left: 12px; background: var(--bg-dark); }
+html.mm-simple .sa-sec-g { letter-spacing: 0; }
+html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, html.mm-simple .tm-pill-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* (above: toasts centred on the chat column, not under the sidebar) */
 </style>
 </head>
 <body>
   <section id="screen-agents" class="screen active">
-    <div id="health-notice" role="status" hidden></div>
-    <div class="topbar" id="agents-head"><h1>My Maestro AI</h1><select id="owner-view" hidden aria-label="Whose agents to show"></select><a class="iconbtn" href="/?desktop=once" title="Full UI" style="text-decoration:none">&#x1F5A5;</a><button type="button" class="mode-toggle" role="switch" aria-checked="false" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button><button class="iconbtn" id="agents-refresh" aria-label="Refresh">&#x21BB;</button><button class="iconbtn" id="agents-menu-btn" aria-label="Menu">&#x22EE;</button></div>
+    <div id="review-banner" role="status" hidden></div>
+    <div class="topbar" id="agents-head"><h1>My Maestro AI</h1><select id="owner-view" hidden aria-label="Whose agents to show"></select><a class="iconbtn" href="/?desktop=once" title="Full UI" style="text-decoration:none">&#x1F5A5;</a><button type="button" class="mode-toggle" role="switch" aria-checked="false" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button><button class="iconbtn" id="agents-refresh" aria-label="Reload" title="Reload">&#x21BB;</button><button class="iconbtn" id="agents-menu-btn" aria-label="Menu">&#x22EE;</button></div>
     <div id="update-card" hidden></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
-    <button id="working-chip" title="Tap to show only the agents that are working"></button>
+    <div id="chip-row"><button id="working-chip" title="Tap to show only the agents that are working"></button><button id="bg-chip" title="Tap to open the first of these agents with its background work"></button><button type="button" id="chip-tasks" aria-label="Open Tasks: what your agents are working on">Tasks &rarr;</button></div>
+    <div class="view-switch" role="tablist" aria-label="Agent list view"><button type="button" data-view="all" role="tab" aria-selected="true">All Agents</button><button type="button" data-view="teams" role="tab" aria-selected="false">Teams</button></div>
     <div class="scroll" id="agents-list"></div>
   </section>
 
@@ -1229,8 +1894,8 @@ html.mm-simple #simple-side { display: none; }
     <div class="topbar" id="chat-head">
       <button class="iconbtn" id="chat-back" aria-label="Back">&#x2190;</button>
       <span class="agent-icon" id="chat-icon"></span>
-      <div id="chat-title"><b id="chat-name">Chat</b><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>
-      <button class="iconbtn" id="chat-resync" aria-label="Re-sync" title="Re-sync with the hub">&#x21BB;</button>
+      <div id="chat-title"><b id="chat-name">Chat</b><span class="refusals-slot" id="chat-refusals"></span><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>
+      <button class="iconbtn" id="chat-resync" aria-label="Reload" title="Reload">&#x21BB;</button>
       <button class="iconbtn notify-chip" id="chat-notify-btn" type="button" aria-haspopup="dialog" aria-label="Notifications for this agent" title="Notifications for this agent"><span class="bicon">&#x1F514;</span><span class="nlabel"> Notify</span></button>
       <button class="iconbtn stop-remote" id="chat-stop-btn" aria-label="Stop this agent" title="Stop this agent's current turn" hidden>&#x25A0;<span class="stop-label"> Stop</span></button>
       <button type="button" class="mode-toggle" role="switch" aria-checked="false" title="Simple view on/off" hidden><span class="mt-lab">Simple</span><span class="mt-track"><span class="mt-knob"></span></span></button>
@@ -1239,35 +1904,42 @@ html.mm-simple #simple-side { display: none; }
     <!-- The model, effort, plan usage and context size get their own thin row, which wraps rather than cutting anything
          off: the model stays in view busy or idle (the bell and Stop buttons leave the name a 46 px column on a 360 px
          phone). Under the name, only what the agent is doing right now, while it works; a tap tells it in full. -->
-    <div id="chat-meta"><span class="sub-wrap"><span class="sub" id="chat-model"></span><select id="chat-model-pick" aria-label="Change this agent's model" hidden></select></span><span class="sub-wrap effort-wrap" id="chat-effort-wrap" hidden><span class="sub" id="chat-effort"></span><select id="chat-effort-pick" aria-label="Reasoning effort"></select></span><span class="sub" id="chat-plan" hidden></span><span class="sub" id="chat-ctx" hidden></span><button type="button" class="wk-chip" id="chat-workers-btn" aria-haspopup="dialog" title="Workers: what is working now, and the history of past workers" hidden><span class="wb-dot" aria-hidden="true"></span><span class="wb-label">Workers</span></button></div>
+    <div id="chat-meta"><span class="sub-wrap"><span class="sub" id="chat-model"></span><select id="chat-model-pick" aria-label="Change this agent's model" hidden></select></span><span class="sub-wrap effort-wrap" id="chat-effort-wrap" hidden><span class="sub" id="chat-effort"></span><select id="chat-effort-pick" aria-label="Thinking effort"></select></span><button type="button" class="sub" id="chat-plan" hidden></button><span class="sub" id="chat-ctx" hidden></span><button type="button" class="wk-chip" id="chat-workers-btn" aria-haspopup="dialog" title="Workers: what is working now, and the history of past workers" hidden><span class="wb-dot" aria-hidden="true"></span><span class="wb-label"><span class="wb-noun">Workers</span><span class="wb-counts"></span></span></button></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
     <div class="scroll" id="chat-scroll"><div id="messages"></div></div>
-    <div id="call-ended-bar" role="status" hidden><span class="ceb-text">The call ended when you left the app</span><button type="button" id="call-again" class="ceb-again">Call again</button><button type="button" id="call-ended-x" class="ceb-x" aria-label="Dismiss">&#x2715;</button></div>
+    <div id="call-ended-bar" role="status" hidden><span class="ceb-text">The call ended when you left the app</span><button type="button" id="call-again" class="ceb-again">Call again</button><button type="button" id="call-ended-x" class="ceb-x" aria-label="Dismiss">&#x2715;</button><div id="ceb-copy-row" class="cd-row" hidden><button type="button" id="ceb-copy" class="cd-copy">Copy call details</button><span id="ceb-copy-status" class="cd-status" role="status" aria-live="polite"></span><textarea id="ceb-copy-text" class="cd-text" readonly hidden rows="6" aria-label="Call details"></textarea></div></div>
     <div id="call-panel" role="region" aria-label="Voice call" hidden>
       <div class="cp-top ucd-dup"><span id="cp-state" role="status" aria-live="polite">Starting</span><div id="cp-meter" aria-hidden="true"><i></i></div></div>
-      <p id="cp-focus-hint" class="cp-focus-hint" role="status" hidden>Music playing? Pause it for a clearer call</p>
+      <p id="cp-focus-hint" class="cp-focus-hint" role="status" hidden>Pause music for a clearer call</p>
       <div id="cp-activity" aria-live="off"></div>
       <div id="cp-heard" aria-live="off"></div>
       <div id="cp-mic"></div>
       <button type="button" id="cp-retry-mic" class="cp-retry-mic" hidden>Try the microphone again</button>
       <div id="cp-held"></div>
       <label class="cp-dnd"><input type="checkbox" id="cp-dnd" role="switch"> <span>Do not disturb</span></label>
-      <label class="cp-disp ucd-dup" for="cp-display"><span>Display</span><select id="cp-display"><option value="follow">Follow agent default</option></select></label>
+      <label class="cp-disp ucd-dup" for="cp-display"><span>Call display</span><select id="cp-display"><option value="follow">Follow agent default</option></select></label>
       <div class="cp-actions">
         <button type="button" id="cp-levels" class="cp-levels">Levels</button>
+        <button type="button" id="cp-stop" class="cp-stop" hidden>Stop</button>
         <button type="button" id="cp-hangup" class="cp-hang ucd-dup" aria-label="Hang up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 15c2-4 16-4 18 0l-3 2.5-3-1.5v-2c-2-.7-4-.7-6 0v2l-3 1.5z"></path></svg><span>Hang up</span></button>
       </div>
-      <p id="cp-help">Hands-free works with the app open and the screen on, also through a car's Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported.</p>
+      <p id="cp-help">Hands-free works with the app open and the screen on, also through a car's Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported. Tap to talk: tap the mic, speak, tap again to send (or hold it while you speak and let go).</p>
+      <div id="cp-copy-row" class="cd-row"><button type="button" id="cp-copy" class="cd-copy">Copy call details</button><span id="cp-copy-status" class="cd-status" role="status" aria-live="polite"></span><textarea id="cp-copy-text" class="cd-text" readonly hidden rows="6" aria-label="Call details"></textarea></div>
     </div>
     <div id="composer">
+      <div id="team-offer-slot" class="team-offer-slot" hidden></div>
       <div id="handoff-cards" class="handoff-cards" hidden></div>
+      <div id="research-lines" class="handoff-cards research-lines" hidden></div>
+      <div id="change-strip" class="change-strip" hidden></div>
       <div id="previews"></div>
       <div id="voice-strip" hidden><button type="button" id="voice-mode-chip" class="voice-chip" aria-label="Talk mode: tap to switch">Tap to talk</button></div>
       <div id="voice-panel" role="dialog" aria-label="Voice settings" hidden>
         <div class="vp-row vp-modes" role="radiogroup" aria-label="Talk mode">
           <label class="vs-opt"><input type="radio" name="vp-mode" value="handsfree"> <span>Hands-free</span></label>
-          <label class="vs-opt"><input type="radio" name="vp-mode" value="tap"> <span>Tap to talk</span></label>
+          <label class="vs-opt"><input type="radio" name="vp-mode" value="press"> <span>Tap to talk</span></label>
+          <label class="vs-opt"><input type="radio" name="vp-mode" value="tap"> <span>Dictation</span></label>
         </div>
+        <div class="vp-display-note" id="vp-mode-help">Hands-free: tap the mic to start a call; it hears you whenever you speak. Tap to talk: a voice call where the agent answers aloud; tap the mic, speak, tap again to send (or hold it while you speak and let go). Dictation: tap the mic to turn what you say into text in the message box.</div>
         <label class="vp-row" for="vp-speed"><span>Voice speed</span><b class="vp-speed-val"></b></label>
         <input type="range" id="vp-speed" class="vs-level" min="0.75" max="1.5" step="0.05">
         <div class="vp-display-note vp-follow" id="vp-follow-voiceSpeed" hidden></div>
@@ -1275,22 +1947,23 @@ html.mm-simple #simple-side { display: none; }
         <select id="vp-loudness" class="vs-btn"><option value="normal">Normal</option><option value="louder">Louder</option><option value="loudest">Loudest</option></select>
         <label class="vp-row" for="vp-loudness-bt"><span>Voice loudness, Bluetooth / car</span></label>
         <select id="vp-loudness-bt" class="vs-btn"><option value="normal">Normal</option><option value="louder">Louder</option><option value="loudest">Loudest</option></select>
-        <label class="vp-row" for="vp-pause"><span>Pause before I&#39;m done</span></label>
+        <label class="vp-row" for="vp-pause"><span>Pause before it answers</span></label>
         <select id="vp-pause" class="vs-btn"></select>
         <div class="vp-display-note vp-follow" id="vp-follow-endPause" hidden></div>
         <label class="vp-row" for="vp-details"><span>Read short extra parts aloud</span></label>
-        <select id="vp-details" class="vs-btn"><option value="0">Off</option><option value="20">Up to 20 words</option><option value="40">Up to 40 words</option><option value="80">Up to 80 words</option></select>
+        <select id="vp-details" class="vs-btn"><option value="0">Off</option><option value="20">Up to 20 words</option><option value="40">Up to 40 words</option><option value="80">Up to 80 words</option><option value="300">All plain speech</option></select>
+        <div class="vp-display-note vp-follow" id="vp-follow-detailsReadWords" hidden></div>
         <label class="vp-row" for="vp-hubcue"><span>When something comes in during a call</span></label>
         <select id="vp-hubcue" class="vs-btn"><option value="off">Off</option><option value="chime">Chime</option><option value="cue">Short cue</option></select>
         <label class="vp-row" for="vp-bgcue"><span>While I finish something in the background</span></label>
         <select id="vp-bgcue" class="vs-btn"><option value="off">Off</option><option value="show">Show it</option><option value="say">Say it</option></select>
-        <label class="vp-row" for="vp-wait"><span>Wait for me to go on</span></label>
+        <label class="vp-row" for="vp-wait"><span>Wait when I pause to think</span></label>
         <select id="vp-wait" class="vs-btn"></select>
         <div class="vp-display-note vp-follow" id="vp-follow-continueWait" hidden></div>
         <label class="vp-row" for="vp-level"><span>Mic level</span><b class="vp-level-val"></b></label>
         <input type="range" id="vp-level" class="vs-level" min="0" max="100" step="1">
         <div id="vp-meter" class="vs-meter vp-room-meter" aria-hidden="true"><i></i></div>
-        <label class="vp-row" for="vp-sens"><span>Interrupt sensitivity</span><b class="vp-sens-val"></b></label>
+        <label class="vp-row" for="vp-sens"><span>How easily I can interrupt it</span><b class="vp-sens-val"></b></label>
         <input type="range" id="vp-sens" class="vs-level" min="0" max="100" step="1">
         <div class="vp-display-note vp-follow" id="vp-follow-interruptSensitivity" hidden></div>
         <label class="vp-row ucd-dup" for="vp-display"><span>Call display</span></label>
@@ -1339,6 +2012,11 @@ html.mm-simple #simple-side { display: none; }
     </div>
   </section>
 
+  <section id="screen-tasks" class="screen">
+    <div class="tasks-bar"><button class="iconbtn" id="tasks-back" aria-label="Back">&#x2190;</button><h1>Tasks</h1></div>
+    <div class="scroll" id="tasks-body"></div>
+  </section>
+
   <section id="screen-activity" class="screen">
     <div class="topbar"><h1>Activity</h1><button class="iconbtn" id="activity-refresh" aria-label="Refresh">&#x21BB;</button></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
@@ -1358,42 +2036,49 @@ html.mm-simple #simple-side { display: none; }
   <div id="menu">
     <div id="menu-credit" hidden></div>
     <div id="menu-2fa-note" hidden>Two-factor is required for admins: set it up under Security</div>
-    <button id="menu-look" aria-expanded="false" aria-controls="menu-look-pick" hidden><span>&#x1F3A8; Interface style</span><span id="menu-look-name" class="menu-version" aria-hidden="true"></span></button>
-    <div id="menu-look-pick" hidden></div>
     <button id="menu-simple">Switch to Simple</button>
-    <button id="menu-notify">&#x1F514; Notifications</button>
     <button id="menu-files">&#x1F4C1; Files</button>
     <button id="menu-reload">&#x21BB; Reload app</button>
     <button id="menu-profile">&#x1F464; Profile</button>
+    <button id="menu-settings">&#x2699; Settings</button>
+    <!-- This device: how this phone shows things and what it does; what you set for the hub is in Settings (admins) -->
+    <div class="menu-group" data-group="device" role="group" aria-labelledby="menu-gt-device">
+      <div class="menu-group-title" id="menu-gt-device">This device</div>
+      <button id="menu-look" aria-expanded="false" aria-controls="menu-look-pick" hidden><span>&#x1F3A8; Look of the interface</span><span id="menu-look-name" class="menu-version" aria-hidden="true"></span></button>
+      <div id="menu-look-pick" hidden></div>
+      <button id="menu-notify">&#x1F514; Notifications</button>
+      <button id="menu-notify-test" hidden>&#x1F4E8; Send a test notification</button>
+      <button id="menu-fold" class="chat-only">&#x21C5; Fold automatic turns: On</button>
+      <button id="menu-active-top">⬆ Active agents at the top: On</button>
+    </div>
     <!-- The Advanced row starts hidden and its items shown: mobile.js reveals the row and folds them, so a page with an older cached mobile.js still shows every item. -->
     <button id="menu-adv-toggle" aria-expanded="true" aria-controls="menu-adv" hidden><span>Advanced</span><span class="menu-adv-end" aria-hidden="true"><span class="menu-adv-dot" hidden></span><span class="menu-adv-chev">&#x25BE;</span></span></button>
     <div id="menu-adv">
     <div class="menu-group" data-group="chat" role="group" aria-labelledby="menu-gt-chat">
       <div class="menu-group-title" id="menu-gt-chat">This chat</div>
       <button id="menu-agentwork" class="chat-only">&#x1F9F0; Show agent work</button>
-      <button id="menu-recall" class="chat-only">&#x1F50E; Recall</button>
+      <button id="menu-recall" class="chat-only">&#x1F50E; Search this chat</button>
       <button id="menu-copy" class="chat-only">&#x29C9; Copy whole chat</button>
-      <button id="menu-fold" class="chat-only">&#x21C5; Fold automatic turns: On</button>
-      <button id="menu-notify-agent" class="chat-only">&#x1F514; Notifications for this agent</button>
-      <button id="menu-compact" class="chat-only">&#x2699; Compress now</button>
+      <button id="menu-compact" class="chat-only">&#x2699; Tidy memory now</button>
+      <div id="menu-compact-note" class="chat-only menu-note" hidden></div>
       <button id="menu-clear" class="danger chat-only">Clear chat / new session</button>
     </div>
     <div class="menu-group" data-group="tools" role="group" aria-labelledby="menu-gt-tools">
       <div class="menu-group-title" id="menu-gt-tools">Tools</div>
       <a id="menu-activity" href="#activity"><span>&#x26A1; Activity</span><span class="menu-count" id="act-unread"></span></a>
+      <button id="menu-tasks">&#x1F4CB; Tasks</button>
       <button id="menu-workers">&#x1F477; Worker history</button>
       <button id="menu-memory" hidden><span>&#x1F9E0; Memory</span><span class="menu-count" id="menu-memory-count"></span></button>
       <button id="menu-subs" hidden>&#x1F4CA; Subscriptions</button>
       <a id="menu-recordings" href="/recordings?from=mobile" hidden>&#x1F399; Recordings</a>
-      <a id="menu-tiger" href="/tiger-team?from=mobile" hidden>&#x1F405; Tiger Teams</a>
       <button id="menu-voice">&#x1F399; Voice</button>
       <button id="menu-wallet" hidden>&#x1F45B; Wallet</button>
     </div>
     <div class="menu-group" data-group="notify" role="group" aria-labelledby="menu-gt-notify">
-      <div class="menu-group-title" id="menu-gt-notify">Notifications and view</div>
+      <div class="menu-group-title" id="menu-gt-notify">Your notifications</div>
       <button id="menu-notify-prefs">&#x1F514; Notification settings&hellip;</button>
-      <button id="menu-notify-test" hidden>&#x1F4E8; Send a test notification</button>
-      <button id="menu-active-top">⬆ Active agents at the top: On</button>
+      <button id="menu-notify-agent" class="chat-only">&#x1F514; Notifications for this agent</button>
+      <button id="menu-research" hidden>Deep research: Ask each time</button>
     </div>
     <div class="menu-group" data-group="account" role="group" aria-labelledby="menu-gt-account">
       <div class="menu-group-title" id="menu-gt-account">Account and help</div>
@@ -1406,8 +2091,8 @@ html.mm-simple #simple-side { display: none; }
       <a id="menu-users" href="/users" hidden>&#x1F465; Users</a>
       <a id="menu-connectors" href="/modules" hidden>&#x1F50C; Data connectors</a>
       <a id="menu-remote" href="/modules#remote-computers" hidden>&#x1F4BB; Remote computers</a>
-      <button id="menu-update">&#x2B07;&#xFE0F; Update hub<span id="menu-update-note"></span></button>
-      <button id="menu-restart" class="danger">&#x21BB; Restart hub</button>
+      <button id="menu-update">&#x2B07;&#xFE0F; Update your Maestro<span id="menu-update-note"></span></button>
+      <button id="menu-restart" class="danger">&#x21BB; Restart your Maestro</button>
     </div>
     <div class="menu-group" data-group="views" role="group" aria-labelledby="menu-gt-views">
       <div class="menu-group-title" id="menu-gt-views">Other views</div>
@@ -1427,6 +2112,7 @@ html.mm-simple #simple-side { display: none; }
   <dialog id="profile-sheet"></dialog>
   <dialog id="notify-agent-sheet" aria-label="Notifications for this agent"></dialog>
   <dialog id="notify-prefs-sheet" aria-label="Notifications"></dialog>
+  <dialog id="research-sheet" aria-label="Deep research" data-no-dirty></dialog>
   <dialog id="security-sheet"></dialog>
   <dialog id="files-sheet" data-no-dirty></dialog>
   <dialog id="dl-sheet" data-no-dirty></dialog>
@@ -1439,9 +2125,39 @@ html.mm-simple #simple-side { display: none; }
   <script src="/ui-face-player.js"></script>
   <script src="/ui-call-display.js"></script>
   <script src="/ui-file-card.js"></script>
+  <script src="/ui-agent-dot.js"></script>
   <script src="/ui-hand-off-card.js"></script>
+  <script src="/ui-tasks.js"></script>
+  <script src="/ui-claude-signin.js"></script>
+  <script src="/ui-codex-signin.js"></script>
+  <script src="/ui-claude-account.js"></script>
+  <script src="/ui-plan-fix.js"></script>
+  <script src="/ui-review.js"></script>
+  <script src="/ui-code-copy.js"></script>
+  <script src="/ui-provider-guide.js"></script>
+  <script src="/ui-reason-narrate.js"></script>
   <script src="/ui-team-card.js"></script>
+  <script src="/ui-feature-card.js"></script>
   <script src="/ui-simple.js"></script>
+  <script src="/ui-twofactor.js"></script>
+  <script src="/ui-restart-wait.js"></script>
+  <script src="/ui-settings-help.js"></script>
+  <script src="/ui-card-header.js"></script>
+  <script src="/ui-recommend.js"></script>
+  <script src="/ui-confirm.js"></script>
+  <script src="/ui-refusals.js"></script>
+  <script src="/ui-step-up-card.js"></script>
+  <script src="/ui-agent-card.js"></script>
+  <script src="/ui-agent-card-basics.js"></script>
+  <script src="/ui-agent-card-more.js"></script>
+  <script src="/ui-agent-card-access.js"></script>
+  <script defer src="/ui-model-offer-groups.js"></script>
+  <script src="/ui-teams.js"></script>
+  <script src="/ui-reports-to.js"></script>
+  <script src="/ui-row-menu.js"></script>
+  <script src="/password-eye.js"></script>
+  <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
   <script src="mobile.js"></script>
+  <script>try { window.hubAgentCard.configure({ guard: typeof dialogGuard !== 'undefined' ? dialogGuard : null }); window.hubAgentCard.cardDoorStart(); } catch (e) { /* the card is optional: the page runs without it */ }</script>
 </body>
 </html>

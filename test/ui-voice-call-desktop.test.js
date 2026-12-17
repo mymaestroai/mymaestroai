@@ -31,22 +31,23 @@ const flush = () => new Promise((r) => setImmediate(r));
 
 test('mic button: hands-free starts a call, tap mode keeps dictation, a call turns the button into Hang up', () => {
   const m = app.slice(app.indexOf('async function voiceMicToggle('), app.indexOf('async function voiceMicStop('));
-  assert.match(m, /if \(voiceCallS\.active \|\| voiceCallS\.starting\) \{ voiceCallHangUp\(\); return; \}/);
-  assert.match(m, /if \(voicePrefsNow\(\)\.mode !== 'tap'\) \{ voiceCallStart\(chatId\); return; \}/);
+  assert.match(m, /if \(voiceCallS\.active \|\| voiceCallS\.starting\) \{\s*if \(voiceCallS\.press\) return;[^\n]*\n\s*voiceCallHangUp\(\); return;/);   // a Tap to talk call: the button is the press button, not Hang up
+  assert.match(m, /if \(voicePrefsNow\(\)\.mode !== 'tap'\) \{ voiceCallStart\(chatId\); if \(held && voiceCallS\.call\) voiceCallS\.idle = true; return; \}/);   // (+ the mark of a call that comes up idle after a held idle mic)
   assert.ok(m.indexOf('voiceReady()') < m.indexOf('voiceCallStart('), 'only when voice is enabled and ready');
   assert.ok(m.indexOf('voiceCallStart(') < m.indexOf('voiceRec.guard.begin()'), 'dictation code is untouched below');
   const w = wiring();
-  assert.match(w, /b\.setAttribute\('aria-label', on \? 'Hang up' : 'Dictate'\)/);
+  assert.match(w, /b\.setAttribute\('aria-label', on \? 'Hang up' : voiceMicIdleLabel\(\)\)/);   // the idle label follows the saved mode (Talk hands-free / Tap to talk / Dictate)
   assert.match(w, /voiceRec\.guard\.cancel\(\); if \(voiceRec\.chatId\) voiceMicStop\(false\);/, 'starting a call ends dictation first');
-  assert.match(w, /voiceStopPlayback\(\);\s*const eff = voiceEffNow\(chat\.agent\);[^\n]*\n\s*const vad = voiceCreateVad\(/);
+  assert.match(w, /voiceStopPlayback\(\);\s*const eff = voiceEffNow\(chat\.agent\);[^\n]*\n\s*const press = voicePrefsNow\(\)\.mode === 'press';[^\n]*\n\s*const vad = voiceCreateVad\(/);
   assert.match(w, /if \(S\.call\) return;/, 'one call at a time');
 });
 
 test('send path: voice: true only for messages that came from a call', () => {
   assert.match(app, /async function sendSoloMessage\(chatId, retryCount = 0, sendOpts = null\)/);
-  assert.match(app, /if \(!retryCount\) chat\.voiceSend = !!\(sendOpts && sendOpts\.voice\);/);
-  assert.match(app, /images: imagesToSend,\s*\.\.\.\(chat\.voiceSend \? \{ voice: true \} : \{\}\)/);
-  assert.match(wiring(), /sendSoloMessage\(chatId, 0, \{ voice: true, onSendResult: accepted \}\)/);
+  // The send keeps its own copy of the flag (a voice send made while a typed message waits for its pictures must not change the typed one).
+  assert.match(app, /const voiceSend = retryCount \? !!chat\.voiceSend : !!\(sendOpts && sendOpts\.voice\);\s*if \(!retryCount\) chat\.voiceSend = voiceSend;/);
+  assert.match(app, /images: imagesToSend,\s*\.\.\.\(voiceSend \? \{ voice: true \} : \{\}\)/);
+  assert.match(wiring(), /sendSoloMessage\(chatId, 0, \{ voice: true, onSendResult: accepted, onTurnId: /);   // changed: + onTurnId, the turn id a waiting message's stream carries (turn_id event)
 });
 
 test('hub events: the call listens to turn, ask and voice events on the one EventSource', () => {
@@ -54,7 +55,7 @@ test('hub events: the call listens to turn, ask and voice events on the one Even
 });
 
 test('settings: Talk mode, Interrupt sensitivity, Room check; the phase-1 hint is replaced', () => {
-  assert.match(app, /id="st-voice-mode"[^`]*Hands-free<\/option><option value="tap"[^`]*Tap to talk/);
+  assert.match(app, /id="st-voice-mode"[^`]*<option value="handsfree"[^`]*>Hands-free<\/option><option value="press"[^`]*>Tap to talk<\/option><option value="tap"[^`]*>Dictation<\/option>/);   // three options: Hands-free, Tap to talk (press), Dictation (tap)
   assert.match(app, /id="st-voice-sens"[^`]*oninput="voiceSettingSensInput\(this\)"/);
   assert.match(app, /id="st-voice-room" type="button" onclick="voiceRoomCheckRun\(\)">Room check</);
   assert.ok(!app.includes('Hands-free conversation comes next'));
@@ -64,7 +65,7 @@ test('settings: Talk mode, Interrupt sensitivity, Room check; the phase-1 hint i
 test('call bar: help line, switch, sliders, buttons and the dark-theme CSS', () => {
   const w = wiring();
   assert.ok(w.includes("Hands-free works with the page open and the screen on, also through a car\\'s Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported."));
-  for (const s of ['Do not disturb', 'Mic level', 'Interrupt sensitivity', 'Hang up', "'Now'", "'Later'", "'Skip'", 'Hearing you', 'Listening', 'Thinking', 'Speaking', 'Starting']) assert.ok(w.includes(s), s);
+  for (const s of ['Do not disturb', 'Mic level', 'How easily I can interrupt it', 'Hang up', "'Now'", "'Later'", "'Skip'", 'Hearing you', 'Listening', 'Thinking', 'Speaking', 'Starting']) assert.ok(w.includes(s), s);
   assert.match(w, /area\.parentNode\.insertBefore\(bar, area\)/, 'above the message box');
   assert.match(w, /voiceCallS\.call\.setMode\(t\.checked \? 'dnd' : 'announce'\)/);
   assert.match(w, /voiceCallS\.call\.decide\(t\.dataset\.id, t\.dataset\.choice\)/);
@@ -100,7 +101,7 @@ function el(extra = {}) {
   const e = Object.assign({
     style: {}, dataset: {}, value: '', textContent: '', innerHTML: '', disabled: false, isConnected: true,
     classList: { toggle(c, on) { if (on) cls.add(c); else cls.delete(c); }, contains: (c) => cls.has(c) },
-    setAttribute(k, v) { attrs[k] = v; }, attrs, title: '',
+    setAttribute(k, v) { attrs[k] = v; }, removeAttribute(k) { delete attrs[k]; }, attrs, title: '',
     remove() { e.removed = true; e.isConnected = false; delete e.registry[e.id]; },
   }, extra);
   return e;
@@ -123,10 +124,10 @@ function makeEnv(opts = {}) {
     return { ok: true, status: 200, json: async () => ({ success: true }) };
   };
   const fakeCall = {
-    callId: 'c-1', started: 0, hung: 0, replies: [], activities: [], asks: [], askDone: [], held: [], heldDone: [], modes: [], decisions: [],
+    callId: 'c-1', started: 0, hung: 0, replies: [], replyIds: [], own: [], activities: [], asks: [], askDone: [], held: [], heldDone: [], modes: [], decisions: [],
     async start() { fakeCall.started++; return opts.startOk !== false; },
     hangUp() { fakeCall.hung++; return Promise.resolve([]); },
-    onReplyText(t, d) { fakeCall.replies.push([t, d]); }, onActivity(i) { fakeCall.activities.push(i); },
+    onReplyText(t, d, id) { fakeCall.replies.push([t, d]); fakeCall.replyIds.push(id); }, onOwnTurn(id, tok) { fakeCall.own.push([id, tok]); }, onActivity(i) { fakeCall.activities.push(i); },
     onAsk(a) { fakeCall.asks.push(a); }, onAskDone(id) { fakeCall.askDone.push(id); },
     onHeld(i, q) { fakeCall.held.push([i, q]); }, onHeldDone(id, choice) { fakeCall.heldDone.push([id, choice]); },
     owners: 0, bgDone: 0, onHubOwner() { fakeCall.owners++; }, backgroundDone() { fakeCall.bgDone++; },   // hub-started turns (test/ui-voice-hub-turns.test.js): the cue, the kept words released
@@ -151,9 +152,13 @@ function makeEnv(opts = {}) {
     stopAgentTurn: (a) => calls.stops.push(a),
     sendSoloMessage: async (c, n, o) => {
       calls.sent.push({ c, n, o: { voice: o.voice }, text: els['input-c1'].value });
+      calls.onQueued = o.onQueued; calls.onStreamEnd = o.onStreamEnd;
+      calls.onTurnId = o.onTurnId;   // the send's own callback for the turn id its stream carries later (a waiting message)
       if (opts.sendFails) o.onSendResult(new Error('HTTP 500: Internal'));
-      else if (opts.sendOk) o.onSendResult(null);
+      else if (opts.sendOk) o.onSendResult(null, opts.sendId ? { turnId: opts.sendId } : undefined);   // the hub's answer names the turn (X-Turn-Id) only with sendId
+      else if (opts.sendHold) calls.hold = o.onSendResult;   // the hub has not answered yet: the test answers it
     },
+    voiceCallTypedBusy: opts.typedBusy ? (a) => opts.typedBusy.has(a) : undefined,   // typed sends in flight per agent (the page's own, app.js before the call wiring): a Set of agents in the test
     voicePrefsNow: () => prefs, voiceEffNow: () => ({ ...require('../lib/ui-voice').VOICE_DEFAULT_PREFS, ...prefs }), voiceSpeedFor: () => prefs.voiceSpeed || 1, voiceFollowLine: () => '', voiceMarkChosen: require('../lib/ui-voice').voiceMarkChosen, voiceIsIOSNav: DEV.voiceIsIOSNav, voiceIsAndroidNav: DEV.voiceIsAndroidNav, voiceEchoHoldOk: DEV.voiceEchoHoldOk, voiceEchoChoices: DEV.voiceEchoChoices, VOICE_DEVICE_DEFAULT_KEYS: DEV.VOICE_DEVICE_DEFAULT_KEYS, voiceMarkDeviceSet: DEV.voiceMarkDeviceSet, voiceDevicePrefs: DEV.voiceDevicePrefs, VOICE_ECHO_HOLD_IOS: DEV.VOICE_ECHO_HOLD_IOS, voiceMarkDeviceChanged: DEV.voiceMarkDeviceChanged, voiceEffectivePrefs: require('../lib/ui-voice').voiceEffectivePrefs, VOICE_AGENT_DEFAULT_KEYS: require('../lib/ui-voice').VOICE_AGENT_DEFAULT_KEYS, VOICE_DEFAULT_PREFS: require('../lib/ui-voice').VOICE_DEFAULT_PREFS, voiceMicLevelNow: () => prefs.micLevel, voiceSensNow: () => prefs.interruptSensitivity,
     // voice fixes 1: pause before done, voice speed (the real ones are in app.js outside the wiring block)
     voiceEndPauseNow: () => prefs.endPause || 1200, voiceSpeedNow: () => prefs.voiceSpeed || 1, voiceSpeedLabel: (v) => Number(v).toFixed(2) + 'x',
@@ -161,7 +166,7 @@ function makeEnv(opts = {}) {
     voicePauseSelectHtml: (id, attrs) => `<select id="${id}" ${attrs}></select>`, VOICE_SPEED_HINT: 'Google voices ignore this setting.',
     voiceSavePrefs: (s, p) => { prefs = p; calls.saved.push(p); },
     voicePrefsCacheSet: null,
-    voiceById: (id) => get(id), voiceReady: () => opts.ready !== false,
+    voiceById: (id) => get(id), voiceReady: () => opts.ready !== false, voiceAgentName: () => 'your agent', voiceOffText: () => 'Voice is off. Turn it on in Settings, Voice', voiceHintDismiss() {}, voiceHintHide() {},
     voiceRec: { guard: { cancel() { calls.recCancel = true; }, pending: false }, chatId: null, busy: false },
     voiceTest: { mic: null, guard: { pending: false } },
     voiceMicStop() {},
@@ -241,7 +246,7 @@ test('start failing (the controller says why) removes the bar and the red button
   assert.strictEqual(fakeCall.started, 1);
   assert.strictEqual(api.voiceCallS.call, null);
   assert.ok(calls.bar.removed);
-  assert.strictEqual(get('mic-c1').attrs['aria-label'], 'Dictate');
+  assert.strictEqual(get('mic-c1').attrs['aria-label'], 'Talk hands-free');   // the saved mode of this harness is hands-free
   assert.ok(!get('mic-c1').classList.contains('call'));
 });
 
@@ -260,13 +265,12 @@ test('deps: send posts with voice: true and keeps the half typed text; interject
   assert.deepStrictEqual(calls.stops, ['alice']);
 });
 
-test('deps: interject finding the turn over is sent as a normal voice message', async () => {
+test('deps: interject finding the turn over is handed back to the controller (nothing sent here: it sends, joined to an unfinished fragment)', async () => {
   const { api, calls } = makeEnv({ fetch: (url) => (url === '/api/chat/interject' ? { ok: false, status: 400, json: async () => ({ error: 'Agent is not currently processing' }) } : null) });
   await api.voiceCallStart('c1');
-  await calls.created[0].interject('late words');
-  assert.strictEqual(calls.sent.length, 1);
-  assert.strictEqual(calls.sent[0].text, 'late words');
-  assert.deepStrictEqual(calls.sent[0].o, { voice: true });
+  const res = await calls.created[0].interject('late words');
+  assert.deepStrictEqual(res, { notRunning: true });
+  assert.strictEqual(calls.sent.length, 0);
 });
 
 test('deps: isTurnRunning follows chat.status and the hub busy flag; stt posts the wav with the agent', async () => {
@@ -417,7 +421,7 @@ test('hang up: controller hung up once, bar and red button removed, wake lock re
   await api.voiceCallHangUp();
   assert.strictEqual(fakeCall.hung, 1);
   assert.ok(calls.bar.removed);
-  assert.strictEqual(get('mic-c1').attrs['aria-label'], 'Dictate');
+  assert.strictEqual(get('mic-c1').attrs['aria-label'], 'Talk hands-free');   // the saved mode of this harness is hands-free
   assert.ok(calls.wake.includes('release'));
   assert.strictEqual(api.voiceCallS.call, null);
   api.voiceCallHubEvent('turn_delta', { agent: 'alice', turnId: 't1', text: 'x' });
@@ -493,9 +497,9 @@ test('P-i: a voice send the hub did not take rejects to the controller; a taken 
 
 test('P-i: sendSoloMessage tells a voice caller whether the hub took the message (accepted, interjected, refused, network error)', () => {
   const s = app.slice(app.indexOf('async function sendSoloMessage('), app.indexOf('// Group chat - free flowing'));
-  assert.match(s, /const notify = \(err\) => \{ if \(notified \|\| !sendOpts \|\| !sendOpts\.onSendResult\) return;/);
+  assert.match(s, /const notify = \(err, info\) => \{ if \(notified \|\| !sendOpts \|\| !sendOpts\.onSendResult\) return;/);
   // changed (voice hub-turns r3): only the hub's busy refusal (409) carries refused: true; any other non-2xx answer (a proxy's 502/503/504 ...) is an uncertain delivery and carries no flag
-  assert.match(s, /throw new Error\(`HTTP \$\{response\.status\}: \$\{response\.statusText\}`\);[^\n]*\s*\}\s*notify\(null\);/, 'accepted');
+  assert.match(s, /throw new Error\(`HTTP \$\{response\.status\}: \$\{response\.statusText\}`\);[^\n]*\s*\}\s*\{ const tid = answerTurnId\(response\); notify\(null, \{ turnId: tid, noTurn: !tid && answerNoTurn\(response\), \.\.\.\(!tid && answerQueued\(response\) \? \{ queued: true \} : \{\}\) \}\); \}/, 'accepted');   // changed: + noTurn (X-Turn-None), + queued (X-Turn-Queued)
   assert.match(s, /\} catch \(err\) \{\s*notify\(err\);/, 'network error or a non-2xx answer');
   assert.match(s, /notify\(Object\.assign\(new Error\('busy'\), \{ refused: true \}\)\);/, 'refused');
 });
@@ -555,4 +559,551 @@ test('room check is refused while a call is up', async () => {
   await api.voiceRoomCheckRun();
   assert.ok(calls.toasts.includes('The microphone is in use.'));
   assert.strictEqual(calls.micOpened, undefined);
+});
+
+// ---- the call's automatic Stop (voiceCallStopTurn): only the fragment's own turn, and only that turn's state is changed ----
+function stopTurnEnv(over) {
+  const w = wiring();
+  const src = w.slice(w.indexOf('async function voiceCallStopTurn('), w.indexOf('async function voiceCallAnswerAsk('));
+  assert.ok(src.length > 200);
+  const log = { stopped: [], cancelled: [] };
+  const S = { call: { id: 1 }, own: new Map(), expecting: true, sendSeq: 1 };
+  const env = Object.assign({
+    voiceCallS: S, chats: { c1: { controller: { id: 'ctlA' }, reattach: undefined } }, stopFetched: {},
+    stopTargetFor: (agent) => ({ agent, turnId: 'tA' }),
+    stopAgentTurn: async (agent, target) => { log.stopped.push(target.turnId); return { stopped: true, turnId: target.turnId }; },
+    cancelLocal: (id) => { log.cancelled.push(id); },
+  }, over);
+  const names = Object.keys(env);
+  return { log, S, env, run: (id) => new Function(...names, src + '\nreturn voiceCallStopTurn;')(...names.map(n => env[n]))('c1', 'bob', id) };
+}
+
+test('voiceCallStopTurn: only the expected turn is stopped (another running turn: nothing is sent to the hub)', async () => {
+  const t = stopTurnEnv({ stopTargetFor: (agent) => ({ agent, turnId: 'tB' }) });
+  t.S.own.set('tB', '');
+  assert.strictEqual(await t.run('tA'), false);
+  assert.deepStrictEqual(t.log.stopped, []);
+  assert.deepStrictEqual([...t.S.own.keys()], ['tB']);
+  assert.strictEqual(await t.run(undefined), false, 'no expected id: no stop');
+});
+
+test('voiceCallStopTurn: a turn B that attached during the stop keeps its id and its stream (no cancelLocal)', async () => {
+  const chats = { c1: { controller: { id: 'ctlA' } } };
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, chats, stopAgentTurn: async (agent, target) => {
+    S.own.set('tB', ''); S.sendSeq = 2; chats.c1.controller = { id: 'ctlB' };   // B attached while the stop was on its way
+    return { stopped: true, turnId: target.turnId };
+  } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual([...S.own.keys()], ['tA', 'tB'], 'a newer own turn attached: nothing is cleaned up at all');
+  assert.strictEqual(S.expecting, true);
+  assert.deepStrictEqual(t.log.cancelled, [], 'B\'s stream is not cancelled');
+});
+
+test('voiceCallStopTurn: a call that ended / was replaced during the stop is left alone', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.call = { id: 2 }; S.own.set('tZ', ''); return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual([...S.own.keys()], ['tA', 'tZ'], 'the newer call\'s ids are not touched');
+});
+
+test('voiceCallStopTurn: the plain case clears its id and cancels this page\'s stream', async () => {
+  const t = stopTurnEnv();
+  t.S.own.set('tA', 'x');
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual([...t.S.own.keys()], []);
+  assert.strictEqual(t.S.expecting, false);
+  assert.deepStrictEqual(t.log.cancelled, ['c1']);
+});
+
+test('the page tells the controller each own turn id and passes the expected id to the Stop', () => {
+  const w = wiring();
+  assert.match(w, /S\.own\.set\(ev\.turnId, ''\); voiceCallOwnTurn\(S, call, ev\.turnId\);/);
+  assert.match(w, /stopTurn: \(turnId\) => voiceCallStopTurn\(chatId, agent, turnId\),/);
+});
+
+// ---- review round 3 ----
+
+test('round 3 fix 2: hang-up and redial during the stop: no cancelLocal, nothing of the new call is touched', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.call = { id: 2 }; S.own = new Map([['tZ', '']]); S.sendSeq = 1; return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true, 'the hub stopped it');
+  assert.deepStrictEqual(t.log.cancelled, [], 'the same chat and stream, but the call changed: no cancel');
+  assert.deepStrictEqual([...S.own.keys()], ['tZ']);
+  assert.strictEqual(S.expecting, true);
+});
+
+test('round 3 fix 2: a new send (sendSeq changed) during the stop: nothing is cleaned up, no cancel', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.sendSeq = 2; return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual(t.log.cancelled, []);
+  assert.deepStrictEqual([...S.own.keys()], ['tA']);
+  assert.strictEqual(S.expecting, true);
+});
+
+test('round 3 fix 2: a newer own turn attached: nothing at all (not even A\'s id)', async () => {
+  const S = { call: { id: 1 }, own: new Map([['tA', 'x']]), expecting: true, sendSeq: 1 };
+  const t = stopTurnEnv({ voiceCallS: S, stopAgentTurn: async (agent, target) => { S.own.set('tB', ''); return { stopped: true, turnId: target.turnId }; } });
+  assert.strictEqual(await t.run('tA'), true);
+  assert.deepStrictEqual(t.log.cancelled, []);
+  assert.deepStrictEqual([...S.own.keys()], ['tA', 'tB']);
+  assert.strictEqual(S.expecting, true);
+});
+
+test('round 3 fix 1: the turn_start of the voice send\'s own request is reported with its token; a typed turn that came while it was pending is not', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const deps = e.calls.created[0];
+  const p = deps.send('give me a', { token: 'tk1' });
+  p.catch(() => {});
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'typed-1', origin: { kind: 'user' } });   // a typed message's turn while the hub has not answered the voice send
+  assert.deepStrictEqual(e.fakeCall.own, [], 'not reported yet: it may be this send\'s or somebody else\'s');
+  e.calls.hold(Object.assign(new Error('busy'), { refused: true }));   // the hub refused the voice send: that turn was not its own
+  await assert.rejects(p);
+  assert.deepStrictEqual(e.fakeCall.own, [['typed-1', undefined]], 'a newer own turn, no token');
+});
+
+test('round 3 fix 1: the turn that started while the send was pending and was then taken carries the token (and only the first)', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't1', origin: { kind: 'user' } });
+  e.calls.hold(null);
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't2', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['t1', 'tk1'], ['t2', undefined]]);
+});
+
+test('round 3 fix 1: a turn_start after the hub took the send carries the token; a typed message begun meanwhile or a hub turn does not', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['t1', 'tk1']]);
+  const e2 = makeEnv({ sendOk: true });
+  await e2.api.voiceCallStart('c1');
+  await e2.calls.created[0].send('give me a', { token: 'tk2' });
+  e2.api.voiceCallS.vtok.typed = true;   // what sendSoloMessage does when a typed message begins
+  e2.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't9', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e2.fakeCall.own, [['t9', undefined]]);
+});
+
+test('round 3 fix 1: a send without a token reports no token; a typed send of the page marks the pending voice send', () => {
+  const s = app.slice(app.indexOf('async function sendSoloMessage('), app.indexOf('// Group chat - free flowing'));
+  assert.match(s, /if \(!retryCount && !\(sendOpts && sendOpts\.voice\) && chat && typeof voiceCallS !== 'undefined' && voiceCallS\.vtok && voiceCallS\.agent === chat\.agent\) voiceCallS\.vtok\.typed = true;/);   // only the call's agent
+  assert.match(wiring(), /send: \(text, o\) => voiceCallSend\(chatId, text, o && o\.token\),/);
+});
+
+test('round 3 fix 3: the page passes each reply\'s turn id to onReplyText', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'tA', origin: { kind: 'user' } });
+  e.api.voiceCallHubEvent('turn_delta', { agent: 'alice', turnId: 'tA', text: 'Hi' });
+  e.api.voiceCallHubEvent('turn_end', { agent: 'alice', turnId: 'tA', ok: true, reply: 'Hi.' });
+  assert.deepStrictEqual(e.fakeCall.replyIds, ['tA', 'tA']);
+});
+
+// ---- the hub's answer names the turn of the send (X-Turn-Id): the id binds, the token + 5 s guess is only the fallback ----
+
+test('turn id in the answer: another device\'s turn_start right after the acceptance is NOT bound; the send\'s own id binds (answer first, own turn_start after)', async () => {
+  const e = makeEnv({ sendOk: true, sendId: 'T1' });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']], 'bound at the answer, before any turn_start');
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // another device's message, right after the acceptance
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1'], ['T2', undefined]], 'T2 without the token; T1 is not reported again (it is not the latest)');
+});
+
+test('turn id in the answer: the other device\'s turn_start comes first, the own turn_start second, then the answer (other order)', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [], 'held until the hub answers');
+  e.calls.hold(null, { turnId: 'T1' });
+  await p;
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']], 'T2 started before the send\'s turn: never taken for it, never the token');
+});
+
+test('turn id in the answer: own turn_start T1 first, then T2 (another device), then the answer: T1 with the token, T2 without', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  e.calls.hold(null, { turnId: 'T1' });
+  await p;
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1'], ['T2', undefined]]);
+});
+
+test('turn id in the answer: a typed message begun meanwhile does not stop the binding', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallS.vtok.typed = true;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T9', origin: { kind: 'user' } });   // the typed message's turn
+  e.calls.hold(null, { turnId: 'T1' });
+  await p;
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']]);
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']]);
+});
+
+test('no id in the answer (an older hub): the token + first own turn_start after the acceptance still binds', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't1', origin: { kind: 'user' } });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't2', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['t1', 'tk1'], ['t2', undefined]]);
+  const e2 = makeEnv({ sendHold: true });
+  await e2.api.voiceCallStart('c1');
+  const p = e2.calls.created[0].send('give me a', { token: 'tk2' });
+  e2.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'u1', origin: { kind: 'user' } });
+  e2.calls.hold(null, {});   // an answer with an empty info: the same
+  await p;
+  assert.deepStrictEqual(e2.fakeCall.own, [['u1', 'tk2']]);
+});
+
+test('a refused send reports the turns that came meanwhile without the token, whatever the answer', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' }); p.catch(() => {});
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  e.calls.hold(Object.assign(new Error('busy'), { refused: true }), { turnId: 'T1' });
+  await assert.rejects(p);
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]]);
+});
+
+test('the page reads the turn id from X-Turn-Id (URL-encoded) of the answer and gives it to the send\'s callback', () => {
+  const s = app.slice(app.indexOf('async function sendSoloMessage('), app.indexOf('// Group chat - free flowing'));
+  assert.match(s, /r\.headers\.get\('X-Turn-Id'\)/);
+  assert.match(s, /decodeURIComponent\(v\)/);
+  assert.match(s, /notify\(null, \{ turnId: tid, noTurn: !tid && answerNoTurn\(response\), \.\.\.\(!tid && answerQueued\(response\) \? \{ queued: true \} : \{\}\) \}\);/);   // changed: + queued (X-Turn-Queued)
+  const line = s.split('\n').find(l => l.includes('const answerTurnId = '));
+  const f = new Function(line.replace('const answerTurnId = ', 'return ') + ';')();
+  const R = (v) => ({ headers: { get: (k) => (k === 'X-Turn-Id' ? v : null) } });
+  assert.strictEqual(f(R(encodeURIComponent('zé agent-1x-ab/c'))), 'zé agent-1x-ab/c');
+  assert.strictEqual(f(R(null)), '', 'no header: no id (an older hub)');
+  assert.strictEqual(f({}), '', 'a response without headers');
+  assert.strictEqual(f(R('%E0%A4%A')), '', 'a malformed value is no id');
+});
+
+// ---- typed sends in flight, per agent (the fallback must never bind a typed turn; a typed message to ANOTHER agent changes nothing) ----
+
+// The wrapper around sendSoloMessage (app.js, before the call wiring): the real text, run against a stand-in body.
+function typedWrapper(chats, body) {
+  const a = app.indexOf('    const typedSendsInFlight = new Map();'), b = app.indexOf('    // ── Hands-free call (voice phase 2)', a);
+  assert.ok(a > 0 && b > a, 'the typed-send wrapper is in app.js');
+  return new Function('chats', 'sendSoloMessage', app.slice(a, b) + '\nreturn { send: (...x) => sendSoloMessage(...x), busy: voiceCallTypedBusy };')(chats, body);
+}
+
+test('typed send in flight to the call\'s agent before the voice ticket exists, no id in the answer, then the typed turn_start: not reported with the token', async () => {
+  const typed = new Set();
+  const e = makeEnv({ sendOk: true, typedBusy: typed });
+  await e.api.voiceCallStart('c1');
+  typed.add('alice');   // a typed message with pictures still preparing: in flight, no ticket yet, no request yet
+  await e.calls.created[0].send('give me a', { token: 'tk1' });   // the voice fragment: its answer carries no turn id (an older hub)
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'typed-1', origin: { kind: 'user' } });   // the typed turn starts first
+  assert.deepStrictEqual(e.fakeCall.own, [['typed-1', undefined]]);
+});
+
+test('a typed send begun after the ticket was made but before the hub answered also keeps the fallback from binding; once it settled, the fallback binds again', async () => {
+  const typed = new Set();
+  const e = makeEnv({ sendHold: true, typedBusy: typed });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  typed.add('alice');
+  e.calls.hold(null, {});
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'typed-1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['typed-1', undefined]]);
+  const e2 = makeEnv({ sendOk: true, typedBusy: typed });
+  await e2.api.voiceCallStart('c1');
+  typed.clear();
+  await e2.calls.created[0].send('give me a', { token: 'tk2' });
+  e2.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'v1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e2.fakeCall.own, [['v1', 'tk2']]);
+});
+
+test('typed send in flight, but the answer carries the turn id: binding by id is unchanged', async () => {
+  const typed = new Set(['alice']);
+  const e = makeEnv({ sendOk: true, sendId: 'V1', typedBusy: typed });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'typed-1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['V1', 'tk1'], ['typed-1', undefined]]);
+});
+
+test('the wrapper counts typed sends per agent from the call to the settle (also a rejection); a voice send and a retry are not counted', async () => {
+  const chats = { c1: { agent: 'alice' }, c2: { agent: 'bob' } };
+  const gates = [], seen = [];
+  const w = typedWrapper(chats, (id, n, o) => new Promise((res, rej) => { gates.push({ res, rej }); seen.push(w.busy('alice')); }));
+  assert.strictEqual(w.busy('alice'), false);
+  const p1 = w.send('c1', 0, null);   // typed, to alice: counted at once, before the body has awaited anything
+  assert.strictEqual(w.busy('alice'), true);
+  assert.strictEqual(w.busy('bob'), false);
+  const p2 = w.send('c1', 0, { fallback: { text: 'x' } });   // a second one (an interjection that fell back)
+  const pv = w.send('c1', 0, { voice: true }); const pr = w.send('c1', 1, null);   // a voice send, a retry: not counted
+  const pb = w.send('c2', 0, null);
+  assert.strictEqual(w.busy('bob'), true);
+  gates[0].res(); await p1;
+  assert.strictEqual(w.busy('alice'), true, 'one typed send to alice is still in flight');
+  gates[1].rej(new Error('boom')); await assert.rejects(p2);
+  assert.strictEqual(w.busy('alice'), false, 'settled by a rejection too');
+  gates[2].res(); gates[3].res(); gates[4].res(); await Promise.all([pv, pr, pb]);
+  assert.strictEqual(w.busy('bob'), false);
+});
+
+test('a typed message marks the pending voice ticket only when it goes to the call\'s agent (real sendSoloMessage body)', async () => {
+  const base = (S, chats) => ({ chats, voiceCallS: S, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, sentAt: 0,
+    document: { getElementById: (id) => (/^input-c[12]$/.test(id) ? { value: 'hi', style: {}, placeholder: '' } : null) },
+    fetch: async () => ({ status: 409, ok: false, statusText: 'Conflict' }),
+    setStatus() {}, sendInterjection: async () => {}, enterReattach() {}, zoneHeader: () => ({}), appendMessage: () => 'm1', appendMessageWithImages() {}, elapsedLabel: () => '' });
+  const load = (b) => {
+    const a = app.indexOf('async function sendSoloMessage(chatId, retryCount = 0, sendOpts = null) {'), z = app.indexOf('async function streamResponseSolo(', a);
+    const scope = new Proxy(b, { has: (t, k) => typeof k === 'string' && (k in t || !(k in globalThis)), get: (t, k) => (k in t ? t[k] : (typeof k === 'string' ? () => undefined : undefined)), set: (t, k, v) => { t[k] = v; return true; } });
+    return new Function('scope', 'with (scope) { ' + app.slice(a, z) + '\nreturn { sendSoloMessage }; }')(scope).sendSoloMessage;
+  };
+  const chats = { c1: { agent: 'alice', status: 'idle', messages: [], pendingImages: [] }, c2: { agent: 'bob', status: 'idle', messages: [], pendingImages: [] } };
+  let S = { agent: 'alice', vtok: { typed: false } };
+  await load(base(S, chats))('c2', 0, null);   // a typed message to ANOTHER agent
+  assert.strictEqual(S.vtok.typed, false, 'another agent: the call\'s ticket is untouched');
+  await load(base(S, chats))('c1', 0, { voice: true });
+  assert.strictEqual(S.vtok.typed, false, 'a voice send never marks');
+  await load(base(S, chats))('c1', 1, null);
+  assert.strictEqual(S.vtok.typed, false, 'a retry never marks');
+  await load(base(S, chats))('c1', 0, null);   // a typed message to the call's agent
+  assert.strictEqual(S.vtok.typed, true);
+});
+
+test('a typed message to another agent while a voice ticket is pending: the voice turn still binds via the fallback', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  e.chats.c2 = { agent: 'bob', status: 'idle', messages: [], pendingImages: [] };
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  const body = { chats: e.chats, voiceCallS: e.api.voiceCallS, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, sentAt: 0,
+    document: { getElementById: (id) => (/^input-c[12]$/.test(id) ? { value: 'hi', style: {}, placeholder: '' } : null) }, fetch: async () => ({ status: 409, ok: false, statusText: 'Conflict' }),
+    setStatus() {}, sendInterjection: async () => {}, enterReattach() {}, zoneHeader: () => ({}), appendMessage: () => 'm1', appendMessageWithImages() {}, elapsedLabel: () => '' };
+  const a = app.indexOf('async function sendSoloMessage(chatId, retryCount = 0, sendOpts = null) {'), z = app.indexOf('async function streamResponseSolo(', a);
+  const scope = new Proxy(body, { has: (t, k) => typeof k === 'string' && (k in t || !(k in globalThis)), get: (t, k) => (k in t ? t[k] : (typeof k === 'string' ? () => undefined : undefined)), set: (t, k, v) => { t[k] = v; return true; } });
+  const real = new Function('scope', 'with (scope) { ' + app.slice(a, z) + '\nreturn { sendSoloMessage }; }')(scope).sendSoloMessage;
+  await real('c2', 0, null);   // the person types to bob meanwhile
+  e.calls.hold(null, {});
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'V1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['V1', 'tk1']]);
+});
+
+// ---- a waiting message gets its id as a turn_id event in its own stream; an answer that starts no turn (X-Turn-None) is never bound ----
+
+test('a queued voice send waiting more than 5 s: no header, the turn_id event in its own stream later binds T1; another device\'s T2 does not', async () => {
+  const e = makeEnv({ sendOk: true });   // the answer comes without X-Turn-Id (the waiting message's headers went out when it began to wait)
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallS.vtok.at -= 6000;   // it waited more than 5 s before it was released
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // another device's turn begins meanwhile
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]], 'T2 is not bound (past the 5 s window)');
+  e.calls.onTurnId('T1');   // the released message's turn_id event, read by ITS stream reader
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined], ['T1', 'tk1']], 'the exact id binds the ticket');
+  e.calls.onTurnId('T3');   // (a second event is ignored: the ticket has its id)
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined], ['T1', 'tk1']], 'T1 is not reported again; nothing else binds');
+});
+
+test('a turn_id event of an older send never binds the call\'s newer ticket; a refused send ignores it', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('one', { token: 'tk1' });
+  const stale = e.calls.onTurnId;
+  e.api.voiceCallS.vtok.at -= 6000;
+  await e.calls.created[0].send('two', { token: 'tk2' });
+  e.api.voiceCallS.vtok.at -= 6000;
+  stale('T1');   // the first send's id comes late: its ticket is no longer the call's
+  assert.deepStrictEqual(e.fakeCall.own, []);
+  e.calls.onTurnId('T2');
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', 'tk2']]);
+});
+
+test('an answer that starts no turn (X-Turn-None): another device\'s turn_start within 5 s is NOT bound; a later id event is ignored', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.hold(null, { turnId: '', noTurn: true });   // an interjection / already_sent / held answer
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // the running turn ended, another device began one within 5 s
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]], 'no token: nothing of this call binds');
+  e.calls.onTurnId('T2');
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]]);
+  assert.strictEqual(e.api.voiceCallS.vtok.noTurn, true);
+  assert.strictEqual(e.api.voiceCallS.vtok.used, false);
+});
+
+test('an answer that starts no turn, with own turns that came before it: replayed without the token', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  e.calls.hold(null, { noTurn: true });
+  await p;
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]]);
+});
+
+test('neither X-Turn-Id nor X-Turn-None (an older hub): the token + 5 s fallback still binds', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.hold(null, { turnId: '', noTurn: false });
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 't1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['t1', 'tk1']]);
+});
+
+// The real sendSoloMessage + streamResponseSolo against a fake answer: what each reads from the answer and the stream.
+async function realSend(answer, bodyText, opts = {}) {
+  const a = app.indexOf('async function sendSoloMessage(chatId, retryCount = 0, sendOpts = null) {'), z = app.indexOf('// Group chat - free flowing', a);
+  const chunks = [Buffer.from(bodyText)];
+  const response = { status: 200, ok: true, statusText: 'OK', headers: { get: (k) => (answer && answer[k] != null ? answer[k] : null) }, body: { getReader: () => ({ read: async () => (chunks.length ? { done: false, value: new Uint8Array(chunks.shift()) } : { done: true }), cancel() {} }) } };
+  const chat = { agent: 'alice', status: 'idle', messages: [], pendingImages: [], display: 'Alice' };
+  const body = { chats: { c1: chat }, voiceCallS: { agent: 'alice', vtok: null }, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, sentAt: 0,
+    document: { getElementById: (id) => (id === 'input-c1' ? { value: 'hi', style: {}, placeholder: '' } : null) },
+    fetch: async () => response, TextDecoder, AbortController, Date, setInterval: () => 0, clearInterval() {},
+    setStatus() {}, zoneHeader: () => ({}), appendMessage: () => 'm1', appendMessageWithImages() {}, elapsedLabel: () => '', ...opts };
+  const scope = new Proxy(body, { has: (t, k) => typeof k === 'string' && (k in t || !(k in globalThis)), get: (t, k) => (k in t ? t[k] : (typeof k === 'string' ? () => undefined : undefined)), set: (t, k, v) => { t[k] = v; return true; } });
+  const s0 = app.indexOf('async function streamResponseSolo(', z), s1 = app.indexOf('async function streamResponseGroup(', s0);
+  assert.ok(a > 0 && z > a && s0 > z && s1 > s0);
+  return new Function('scope', 'with (scope) { ' + app.slice(a, z) + '\n' + app.slice(s0, s1) + '\nreturn { sendSoloMessage }; }')(scope).sendSoloMessage;
+}
+
+test('the real sendSoloMessage: X-Turn-None in the answer reaches the ticket as noTurn (never an id); an id header as turnId; neither as plain', async () => {
+  for (const [hdrs, want] of [[{ 'X-Turn-None': '1' }, { turnId: '', noTurn: true }], [{ 'X-Turn-Id': 'T7' }, { turnId: 'T7', noTurn: false }], [{}, { turnId: '', noTurn: false }]]) {
+    const got = [];
+    const send = await realSend(hdrs, 'data: [DONE]\n\n');
+    await send('c1', 0, { voice: true, onSendResult: (err, info) => got.push([err, info]) }).catch(() => {});
+    assert.deepStrictEqual(got[0], [null, want], JSON.stringify(hdrs));
+  }
+});
+
+test('the real streamResponseSolo: a turn_id event in the stream goes to THIS send\'s onTurnId only, and no event is no call', async () => {
+  const ids = [], other = [];
+  const send = await realSend({}, `data: ${JSON.stringify({ type: 'turn_id', turnId: 'T1' })}\n\ndata: [DONE]\n\n`);
+  await send('c1', 0, { voice: true, onSendResult() {}, onTurnId: (id) => ids.push(id) }).catch(() => {});
+  assert.deepStrictEqual(ids, ['T1']);
+  const send2 = await realSend({}, 'data: [DONE]\n\n');
+  await send2('c1', 0, { voice: true, onSendResult() {}, onTurnId: (id) => other.push(id) }).catch(() => {});
+  assert.deepStrictEqual(other, []);
+});
+
+// ---- a server-side WAITING request: a 'queued' event first, its id later (turn_id); the 5 s heuristic is off for it ----
+
+test('queued, then another device\'s T2 within 5 s, then turn_id T1: T1 binds with the token, T2 is reported without it (never bound)', async () => {
+  const e = makeEnv({ sendOk: true });   // the answer has neither X-Turn-Id nor X-Turn-None
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();   // the 'queued' event of this request's own stream
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // within 5 s
+  assert.deepStrictEqual(e.fakeCall.own, [], 'T2 is held, not bound with the token and not reported yet');
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']], 'T1 binds with the token; T2 (seen before T1\'s own turn_start, so it began before the send) is dropped, not reported');   // changed: was [['T1','tk1'],['T2',undefined]] (every pending id was replayed as newer)
+});
+
+test('queued, the released message\'s own turn_start T1 BEFORE its turn_id T1: binds T1 with the token, is not superseded', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T1', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [], 'held');
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']]);
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T3', origin: { kind: 'user' } });   // a later one is a newer turn
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1'], ['T3', undefined]]);
+});
+
+test('queued, then the stream ends without a turn_id: nothing is bound, the held turns are released without the token', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  e.calls.onStreamEnd();
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined]]);
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T4', origin: { kind: 'user' } });   // the 5 s fallback stays off
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T2', undefined], ['T4', undefined]], 'unbound');
+});
+
+test('the real sendSoloMessage/streamResponseSolo: a queued event calls THIS send\'s onQueued, the end of the request calls onStreamEnd (also on an error)', async () => {
+  const seen = [];
+  const mk = (o) => ({ voice: true, onSendResult() {}, onQueued: () => seen.push('q'), onStreamEnd: () => seen.push('end'), ...o });
+  const send = await realSend({}, `data: ${JSON.stringify({ type: 'queued', position: 1 })}\n\ndata: ${JSON.stringify({ type: 'turn_id', turnId: 'T1' })}\n\ndata: [DONE]\n\n`);
+  await send('c1', 0, mk({ onTurnId: (id) => seen.push(id) })).catch(() => {});
+  assert.deepStrictEqual(seen, ['q', 'T1', 'end']);
+  seen.length = 0;
+  const send2 = await realSend({}, 'data: [DONE]\n\n');
+  await send2('c1', 0, mk({})).catch(() => {});
+  assert.deepStrictEqual(seen, ['end'], 'no queued event, no onQueued');
+});
+
+// ---- X-Turn-Queued: a headerless queued answer is marked by the hub; nothing pending is bound by the 5 s heuristic ----
+
+test('X-Turn-Queued in the answer: another device\'s T2 held in pend before the answer is NOT bound with the token; the later turn_id T1 binds T1', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });   // held in tk.pend (not answered yet)
+  e.calls.hold(null, { turnId: '', noTurn: false, queued: true });   // X-Turn-Queued: 1
+  await p;
+  assert.deepStrictEqual(e.fakeCall.own, [], 'T2 stays held: not bound, not reported');
+  assert.strictEqual(e.api.voiceCallS.vtok.waitId, true);
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']], 'T1 binds; T2 began before it and is dropped');
+});
+
+test('X-Turn-Queued in the answer: a start after the answer is held too', async () => {
+  const e = makeEnv({ sendHold: true });
+  await e.api.voiceCallStart('c1');
+  const p = e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.hold(null, { turnId: '', noTurn: false, queued: true });
+  await p;
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'T2', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, []);
+  e.calls.onTurnId('T1');
+  assert.deepStrictEqual(e.fakeCall.own, [['T1', 'tk1']]);
+});
+
+test('the real sendSoloMessage: X-Turn-Queued in the answer reaches the ticket as queued (no id, not noTurn)', async () => {
+  const got = [];
+  const send = await realSend({ 'X-Turn-Queued': '1' }, 'data: [DONE]\n\n');
+  await send('c1', 0, { voice: true, onSendResult: (err, info) => got.push([err, info]) }).catch(() => {});
+  assert.deepStrictEqual(got[0], [null, { turnId: '', noTurn: false, queued: true }]);
+});
+
+// ---- the id of a queued send arrives before its own turn_start: earlier pending turns are not replayed as newer ----
+
+test('queued; B\'s turn_start held; turn_id A arrives before A\'s own turn_start: A bound with the token, B NOT reported, then A\'s turn_start changes nothing', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'B', origin: { kind: 'user' } });   // began before A (A waited)
+  assert.deepStrictEqual(e.fakeCall.own, [], 'B held');
+  e.calls.onTurnId('A');
+  assert.deepStrictEqual(e.fakeCall.own, [['A', 'tk1']], 'A bound; B is not reported as a newer turn');
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'A', origin: { kind: 'user' } });
+  assert.deepStrictEqual(e.fakeCall.own, [['A', 'tk1']], 'A is not reported again');
+});
+
+test('queued; A\'s own turn_start and a later C held, turn_id A: A bound, C (after A) is reported without the token', async () => {
+  const e = makeEnv({ sendOk: true });
+  await e.api.voiceCallStart('c1');
+  await e.calls.created[0].send('give me a', { token: 'tk1' });
+  e.calls.onQueued();
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'A', origin: { kind: 'user' } });
+  e.api.voiceCallHubEvent('turn_start', { agent: 'alice', turnId: 'C', origin: { kind: 'user' } });
+  e.calls.onTurnId('A');
+  assert.deepStrictEqual(e.fakeCall.own, [['A', 'tk1'], ['C', undefined]]);
 });

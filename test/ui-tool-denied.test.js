@@ -48,8 +48,9 @@ test('the helper is a verbatim copy in lib, app.js and mobile.js', () => {
 
 test('the helper recognises the real denial strings (and the server still produces them)', () => {
   const real = policy.denialText({ decision: 'deny', cls: 'read_outside', role: 'reader', reason: 'reader policy: read_outside = deny', summary: 'Read /etc/passwd' });
-  assert.ok(real.startsWith('[DENIED BY POLICY]'));
-  for (const t of [real, DENIED_POLICY, DENIED_OWNER, NOT_APPROVED, DENIED_PLAIN, `  \n${DENIED_POLICY}`]) assert.strictEqual(lib.toolResultDenied(t), true, t.slice(0, 30));
+  // the server now names the rule in the prefix: [DENIED BY POLICY: read-outside]; the old plain prefix is still recognised
+  assert.ok(real.startsWith('[DENIED BY POLICY: read-outside] reading outside your own folders is not allowed for this agent ('), real);
+  for (const t of [real, DENIED_POLICY, DENIED_POLICY.replace('[DENIED BY POLICY]', '[DENIED BY POLICY: read-outside]'), DENIED_OWNER, NOT_APPROVED, DENIED_PLAIN, `  \n${DENIED_POLICY}`]) assert.strictEqual(lib.toolResultDenied(t), true, t.slice(0, 30));
   assert.ok(policy.denialText({ decision: 'ask', cls: 'web', role: 'r', reason: '', summary: 's' }, { by: 'owner' }).startsWith('[DENIED BY OWNER]'));
   assert.ok(policy.denialText({ decision: 'ask', cls: 'web', role: 'r', reason: '', summary: 's' }, { by: 'timeout' }).startsWith('[NOT APPROVED]'));
 });

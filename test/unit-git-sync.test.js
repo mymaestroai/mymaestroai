@@ -97,7 +97,7 @@ test('ahead / diverged: local commit blocks update and force', async () => {
   assert.deepStrictEqual([r.ahead, r.behind], [1, 1]);
   assert.strictEqual(r.canUpdate, false);
   assert.strictEqual(r.canForce, false);
-  assert.match(r.blockers[0], /^1 local commit not pushed/);
+  assert.match(r.blockers[0], /^This copy has 1 change of its own that aren't on GitHub/);
 });
 
 test('dirty parsing: leading-space status column kept, untracked ignored, staged is its own status', async () => {
@@ -138,7 +138,7 @@ test('runUpdate fast-forwards, reports HEAD, clears the model cache only when pr
   assert.strictEqual(r.installed, false);
   assert.strictEqual(r.head, g(s.work, 'rev-parse', '--short', 'HEAD'));
   assert.strictEqual(g(s.work, 'rev-parse', 'HEAD'), g(s.other, 'rev-parse', 'HEAD'));
-  assert.strictEqual(r.steps[0], 'Updated to 2 new commits');
+  assert.strictEqual(r.steps[0], 'Updated to 2 new changes');
   // The model list is KEPT and marked stale (deleting it left pages with a short probed list until discovery finished).
   assert.match(r.steps[1], /^Model list marked stale/);
   assert.strictEqual(fs.existsSync(cache), true);
@@ -150,7 +150,7 @@ test('runUpdate fast-forwards, reports HEAD, clears the model cache only when pr
   fs.unlinkSync(cache);   // absent cache: nothing to mark
   s.publish('d.txt', 'd\n', 'fourth');
   const r2 = await s.sync.runUpdate();
-  assert.deepStrictEqual(r2.steps, ['Updated to 1 new commit']);   // no cache file -> no second step
+  assert.deepStrictEqual(r2.steps, ['Updated to 1 new change']);   // no cache file -> no second step
 });
 
 test('runForceUpdate (alias of runPutAsideUpdate) puts tracked edits aside, never discards or re-applies them, then updates; refuses when ahead', async () => {
@@ -175,7 +175,7 @@ test('diverged histories: runUpdate refuses on the ahead blocker before attempti
   s.publish('z.txt', 'z\n', 'up');
   const before = g(s.work, 'rev-parse', 'HEAD');
   const r = await s.sync.runUpdate();
-  assert.strictEqual(r.error, 'Cannot update: 1 local commit not pushed — update would not fast-forward.');
+  assert.strictEqual(r.error, "Cannot update: This copy has 1 change of its own that aren't on GitHub, so the update can't be applied over it.");
   assert.strictEqual(g(s.work, 'rev-parse', 'HEAD'), before);
 });
 
@@ -268,7 +268,7 @@ test('a local commit with no copy upstream next to rewritten ones: listed, needs
   assert.match(st.localOnly[0], /my own local fix$/);
   let r = await s.sync.runRewriteUpdate();
   assert.strictEqual(r.success, false);
-  assert.match(r.error, /1 local commit\(s\) are not on GitHub in any form \(\S+ my own local fix\)/);
+  assert.match(r.error, /1 local commit is not on GitHub in any form \(\S+ my own local fix\)/);
   assert.strictEqual(fs.readFileSync(path.join(s.work, 'mine.txt'), 'utf8'), 'my change\n', 'nothing touched');
   r = await s.sync.runRewriteUpdate({ confirmLocalOnly: 2 });
   assert.strictEqual(r.success, false, 'the confirmation must name the count that was shown');
@@ -290,7 +290,7 @@ test('ordinary local work (no rewrite) stays blocked and is listed', async () =>
   assert.match(st.localOnly[0], /my local work$/);
   const r = await s.sync.runRewriteUpdate({ confirmLocalOnly: 1 });
   assert.strictEqual(r.success, false);
-  assert.match(r.error, /local commit not pushed/);
+  assert.match(r.error, /change of its own that aren't on GitHub/);
 });
 
 test('rewritten history with a modified tracked file: recognised but the file must be dealt with first', async () => {
@@ -440,8 +440,8 @@ test('a failed or incomplete install stops the update before anything moves: cod
   let r = await withNpm(npmVars(s, 'fail'), () => s.sync.runUpdate());
   assert.strictEqual(r.success, false);
   assert.strictEqual(r.rolledBack, false, 'nothing had moved, so nothing to put back');
-  assert.match(r.error, /^Update stopped before changing anything: the updated packages could not be installed \(E404: 404 Not Found - GET https:\/\/registry\.example\.invalid\/nope\)\. The hub stays on /);
-  assert.match(r.error, new RegExp(`The hub stays on ${before.slice(0, 7)}, with its packages as they were`));
+  assert.match(r.error, /^Update stopped before changing anything: the updated packages could not be installed \(E404: 404 Not Found - GET https:\/\/registry\.example\.invalid\/nope\)\. Your Maestro stays on /);
+  assert.match(r.error, new RegExp(`Your Maestro stays on ${before.slice(0, 7)}, with its packages as they were`));
   assert.strictEqual(g(s.work, 'rev-parse', 'HEAD'), before, 'the code is back where it was');
   assert.ok(!fs.existsSync(path.join(s.work, 'package.json')));
   assert.strictEqual(fs.readFileSync(path.join(s.work, 'node_modules', '.marker'), 'utf8'), 'old', 'the working packages are untouched');

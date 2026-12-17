@@ -66,7 +66,7 @@ test('ledger: records turns, totals today per agent, estimates cost from the pri
   assert.match(l.overCap('gemini').reason, /gemini is over its daily pay-per-use cap/);
   assert.strictEqual(l.overCap('gp').capped, false);
   capsCfg = { hubDailyUsd: 1 };
-  assert.match(l.overCap('gp').reason, /hub is over its daily pay-per-use cap/);
+  assert.match(l.overCap('gp').reason, /your Maestro is over its daily pay-per-use cap/);
   assert.strictEqual(l.days().length, 1);
   assert.strictEqual(priceFor('claude-sdk/claude-haiku-4-5-20251001')[0], 1);
   assert.strictEqual(estimateCost('openai/gpt-5.4-mini', 1_000_000, 1_000_000), 2.0);

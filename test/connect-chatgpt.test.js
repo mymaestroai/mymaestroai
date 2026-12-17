@@ -35,17 +35,18 @@ function run(home, args, extra = {}) {
 }
 const calls = (home) => { try { return fs.readFileSync(path.join(home, 'calls'), 'utf8').trim(); } catch { return ''; } };
 
-test('only `connect chatgpt` is a command', () => {
-  const r = run(install(), ['claude']);
+test('only `connect chatgpt` and `connect claude` are commands', () => {
+  const r = run(install(), ['other']);
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /Usage: mymaestro connect chatgpt/);
+  assert.match(r.stderr, /mymaestro connect claude/);
 });
 
 test('already signed in: nothing to install or sign in, and it says where to go next', () => {
   const home = install({ signedIn: true });
   const r = run(home, ['chatgpt']);
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.match(r.stdout, /already signed in to ChatGPT/);
+  assert.match(r.stdout, /ChatGPT is already signed in/);
   assert.match(r.stdout, /press Check on the setup page, or in Settings under AI models/);
   assert.strictEqual(calls(home), '');
 });

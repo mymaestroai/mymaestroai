@@ -424,7 +424,7 @@ test('leaving the page with a changed dialog (or edits on an editing page) makes
 
 test('wiring: desktop dialogs close through the guard; old ad-hoc Escape handlers are gone', () => {
   const app = read('app.js');
-  assert.match(app, /const dialogGuard = createDialogGuard\(\{ auto: '\.question-overlay, \.gs-overlay, \.st-overlay, \.dream-overlay, #restart-notify-overlay, #resume-popup-overlay' \}\);/);
+  assert.match(app, /const dialogGuard = createDialogGuard\(\{ auto: '\.question-overlay, \.gs-overlay, \.st-overlay, #restart-notify-overlay, #resume-popup-overlay' \}\);/);
   for (const gone of ["overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') overlay.remove(); });", "ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOrPicker(); });",
     "document.addEventListener('keydown', onKey, true);", "onclick=\"this.closest('.question-overlay').remove()\"", "onclick=\"document.getElementById('st-overlay').remove()\""]) assert.ok(!app.includes(gone), gone);
   assert.ok((app.match(/onclick="dialogRequestClose\(this\)"/g) || []).length >= 6, 'Close / Cancel buttons ask the guard');
@@ -441,9 +441,7 @@ test('wiring: phone sheets, the Back gesture, agent settings and tiger team', ()
   assert.match(m, /dialogGuard\.open\(sh, \{ close: closeToolsSheet \}\)/);
   assert.ok(m.indexOf('const dialogGuard = createDialogGuard') < m.indexOf("window.addEventListener('popstate'"), 'the guard sees Back before the router');
   assert.match(read('mobile.html'), /<dialog id="recall-sheet" data-no-dirty>/);
-  const as = read('agent-settings.html');
-  assert.match(as, /<script src="\/ui-dialog\.js"><\/script>/);
-  assert.match(as, /const pageGuard = createDialogGuard\(\{ pageDirty: true \}\);/);
+  assert.doesNotMatch(read('agent-settings.html'), /ui-dialog|createDialogGuard/, 'the redirect page has no dialog guard (P4-2); the card is guarded through hubAgentCard.configure({ guard })');
   const tt = read('tiger-team.html');
   assert.match(tt, /dialogGuard\.open\(panel, \{ close: closeSavedPanel \}\)/);
   assert.match(tt, /function closeSavedPanel\(\) \{[\s\S]*?dialogGuard\.closed\(panel\);/);
@@ -455,7 +453,7 @@ test('wiring: phone sheets, the Back gesture, agent settings and tiger team', ()
 });
 
 test('review fixes wired in the pages', () => {
-  const app = read('app.js'), m = read('mobile.js'), as = read('agent-settings.html');
+  const app = read('app.js'), m = read('mobile.js');
   assert.match(app, /const gsClose = `<button class="gs-btn secondary" onclick="dialogRequestClose\(this\)">Close<\/button>`;/, 'footer Close = header ✕');
   assert.match(app, /dialogGuard\.markLoaded\(\['sec-pw-current', 'sec-pw-new', 'sec-pw-new2'\]\.map\(id => document\.getElementById\(id\)\)\);/, 'desktop: password changed');
   assert.match(m, /dialogGuard\.markLoaded\(\['sec-pw-current', 'sec-pw-new', 'sec-pw-new2'\]\.map\(\$\)\);/, 'phone: password changed');
@@ -471,9 +469,6 @@ test('review fixes wired in the pages', () => {
     assert.match(body, /const saved = dialogGuard\.savePoint\(/, fn);
     assert.match(body, /saved\(\);/, fn);
   }
-  assert.match(as, /const SAVES = \[/);
-  assert.match(as, /\['saveCurrentFile', 'file-status', \(\) => \[document\.getElementById\(`editor-\$\{currentFile\}`\)\]\],/, 'Save File settles only its own file');
-  assert.match(as, /function showStatus\(id, type, msg\) \{\n\s*settleSave\(id, type\);/);
   const lib = read('lib/ui-dialog.js');
   assert.ok(!/function rebase\(|res\.ok\) rebase/.test(lib), 'no automatic settling from a response');
 });
@@ -545,17 +540,17 @@ test('review 2: the pages\' own reloads (hub restarted, new version) wait while 
   const app = read('app.js'), m = read('mobile.js');
   // each loop waits while busy, and checks once more just before reloading (an edit may start in those 800 ms)
   const busyGo = /\{ if \(busy\(\)\) \{ setTimeout\(go, 2000\); return; \}(?: toast\('Updating to the new version…'\);)? setTimeout\(\(\) => \{ if \(busy\(\)\) go\(\); else location\.reload\(\); \}, 800\); \}/g;
-  assert.match(app, /const busy = \(\) => Object\.values\(chats\)\.some\(c => c && c\.controller\) \|\| dialogGuard\.hasChanges\(\);/, 'desktop: hub restarted');
+  assert.match(app, /const busy = \(\) => Object\.values\(chats\)\.some\(c => c && c\.controller\) \|\| dialogGuard\.hasChanges\(\) \|\| hubDraftExists\(\);/, 'desktop: hub restarted');
   assert.strictEqual((app.match(busyGo) || []).length, 1);
-  assert.match(m, /const busy = \(\) => streams\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\);/, 'phone: hub restarted');
-  assert.match(m, /const busy = \(\) => streams\.size \|\| reattaches\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\);/, 'phone: new version');
+  assert.match(m, /const busy = \(\) => streams\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\) \|\| hubDraftExists\(\);/, 'phone: hub restarted');
+  assert.match(m, /const busy = \(\) => streams\.size \|\| reattaches\.size \|\| \(typingNow\(\) && Date\.now\(\) - since < 600000\) \|\| dialogGuard\.hasChanges\(\) \|\| hubDraftExists\(\);/, 'phone: new version');
   assert.strictEqual((m.match(busyGo) || []).length, 2);
 });
 
 test('review 2: web search keys: only a key saved as typed is cleared; a newer one and a failed save keep what was typed', async () => {
   const app = read('app.js');
-  const a = app.indexOf('    async function saveWebSearch() {'), b = app.indexOf('    async function tryWebSearch(');
-  const src = app.slice(a, b);
+  const a = app.indexOf('    async function saveWebSearch(opts = {}) {'), b = app.indexOf('    async function tryWebSearch(');
+  const src = app.slice(app.indexOf('    // ── save fetch (begin) ──'), app.indexOf('    // ── save fetch (end) ──')) + '\n' + app.slice(a, b);
   const run = async (answer, during) => {
     const els = {};
     for (const id of ['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-ws-state']) els[id] = { id, value: '', placeholder: '', textContent: '' };
@@ -605,104 +600,268 @@ test('review 2: a panel beside the page (a <dialog> opened with show(), the phon
   assert.strictEqual(ui.dialogIsModal({ matches() { throw new SyntaxError(':modal'); } }), true, 'no :modal support: covering');
 });
 
-test('review 2: agent settings: one save per section at a time; a change during a save goes next, a Save button press is refused', async () => {
-  const as = read('agent-settings.html');
-  const a = as.indexOf('  const SAVES_ON_CHANGE = new Set(['), b = as.indexOf('\n  }\n', as.indexOf('  function settleSave(')) + 4;
-  assert.ok(a > 0 && b > a);
-  const src = as.slice(a, b);
-  const onChange = [...new Set([...as.matchAll(/onchange="(save[A-Za-z]+)\(\)"/g)].map(m => m[1]))].sort();
-  assert.deepStrictEqual([...new Function('window', 'SAVES', 'pageGuard', 'showStatus', src + '\nreturn SAVES_ON_CHANGE;')({}, [], null, null)].sort(), onChange, 'the list matches the page\'s onchange saves');
-  const make = (fn) => {
-    const log = [], waiting = [], sent = [], shown = [];
-    let running = 0, most = 0, settle = null;
-    const field = { value: 'v0' };
-    const pageGuard = { savePoint: () => { const snap = field.value; return () => log.push('commit ' + snap); }, markLoaded: () => log.push('loaded') };
-    const win = { [fn]: () => { sent.push(field.value); most = Math.max(most, ++running); return new Promise((ok, no) => waiting.push((fail) => { running--; if (fail) no(new Error('network')); else ok(); })); } };
-    const showStatus = (id, type, msg) => { shown.push(type + ': ' + msg); if (settle) settle(id, type); };
-    const api = new Function('window', 'SAVES', 'pageGuard', 'showStatus', src + '\nreturn { settleSave };')(win, [[fn, 's-status', () => [field]]], pageGuard, showStatus);
-    settle = api.settleSave;
-    return { log, field, sent, shown, most: () => most, press: () => win[fn](), status: (t) => showStatus('s-status', t, t), answer: async (fail) => { waiting.shift()(fail); await flush(); } };
-  };
-  let t = make('saveSandbox');                       // alone: its first verdict settles it, once
-  t.field.value = 'one'; t.press();
-  t.status('success'); t.status('error');
-  await t.answer();
-  assert.deepStrictEqual(t.log, ['commit one'], 'the first verdict is the save\'s');
-  t = make('saveSandbox');                           // a failure, then a later success message: still a failure
-  t.field.value = 'one'; t.press();
-  t.status('error'); t.status('success');
-  await t.answer();
-  assert.deepStrictEqual(t.log, []);
-  t = make('saveSandbox');                           // changed again while it runs: saved after it, with the newest value
-  t.field.value = 'one'; t.press();
-  t.field.value = 'two'; t.press();
-  t.field.value = 'three'; t.press();
-  assert.deepStrictEqual(t.sent, ['one'], 'nothing overlaps');
-  t.status('success'); await t.answer();
-  assert.deepStrictEqual(t.sent, ['one', 'three'], 'one more save, with the newest value');
-  t.status('success'); await t.answer();
-  assert.deepStrictEqual(t.log, ['commit one', 'commit three']);
-  assert.strictEqual(t.most(), 1);
-  t = make('saveSandbox');                           // the first saved, the one after it failed: only "one" counts as saved
-  t.field.value = 'one'; t.press();
-  t.field.value = 'two'; t.press();
-  t.status('success'); await t.answer();
-  t.status('error'); await t.answer();
-  assert.deepStrictEqual(t.log, ['commit one']);
-  t = make('saveSandbox');                           // a save that fails without a message settles nothing; the next one works
-  t.field.value = 'one'; t.press();
-  await t.answer(true);
-  t.field.value = 'two'; t.press();
-  t.status('success'); await t.answer();
-  assert.deepStrictEqual(t.log, ['commit two']);
-  t = make('saveBlurb');                             // a Save button pressed during its save: refused, later edits stay unsaved
-  t.field.value = 'A'; t.press();
-  t.field.value = 'B'; t.press();
-  assert.deepStrictEqual(t.sent, ['A']);
-  assert.ok(t.shown.includes('info: Still saving. Press Save again when it is done.'), t.shown.join('|'));
-  t.field.value = 'C';                               // typed, Save not pressed
-  t.status('success'); await t.answer();
-  assert.deepStrictEqual(t.sent, ['A'], 'nothing else was sent');
-  assert.deepStrictEqual(t.log, ['commit A'], 'C was never saved, so it stays a change');
-  t.press(); t.status('success'); await t.answer();
-  assert.deepStrictEqual(t.sent, ['A', 'C']); assert.deepStrictEqual(t.log, ['commit A', 'commit C']);
-  assert.strictEqual(t.most(), 1);
-  t = make('saveBlurb');                             // the hub answered, the page still finishing its own work: a press starts at once
-  t.field.value = 'A'; t.press();
-  t.status('success');
-  t.field.value = 'B'; t.press();
-  assert.deepStrictEqual(t.sent, ['A', 'B']);
-  assert.ok(!t.shown.some(m => m.startsWith('info:')), 'no "Still saving" over a save that already answered');
-  await t.answer();                                  // A's own work ends: it must not end B's slot
-  t.field.value = 'B2'; t.press();
-  assert.deepStrictEqual(t.sent, ['A', 'B'], 'B is still running: refused');
-  t.status('success'); await t.answer();
-  assert.deepStrictEqual(t.log, ['commit A', 'commit B']);
+// removed (P4-2): the two 'review 2: agent settings: ...' tests ran the old agent-settings.html's own save queue (SAVES_ON_CHANGE / settleSave, one save per section at a time,
+// a wrapped save never writing its status after success). The page is a redirect now; the card has its own save handling: one save per row at a time and the value put back on a
+// refusal (test/ui-agent-card.test.js, section 4 "saving"). The page-dirty guard itself (createDialogGuard) keeps its own tests in this file.
+
+// ── guard.changed(scope) and the main Save of the Settings dialog ──
+
+test('guard.changed(scope): an unchanged field is false, a typed one true, a saved one false again; containers, removed fields and null entries', () => {
+  const p = dialogPage();
+  const other = p.el('input', { id: 'other' }, p.box); other.value = 'x';
+  assert.strictEqual(typeof p.g.changed, 'function');
+  assert.strictEqual(p.g.changed(p.name), false, 'nothing typed');
+  p.typeInto(p.name, 'Changed');
+  assert.strictEqual(p.g.changed(p.name), true, 'typed');
+  assert.strictEqual(p.g.changed([p.notes, other]), false, 'other fields are not touched');
+  assert.strictEqual(p.g.changed([null, undefined, p.notes, p.name]), true, 'null entries ignored, a changed one found');
+  assert.strictEqual(p.g.changed([null, undefined]), false);
+  assert.strictEqual(p.g.changed(null), false);
+  assert.strictEqual(p.g.changed(p.box), true, 'a container of fields');
+  p.g.savePoint(p.name)();
+  assert.strictEqual(p.g.changed(p.name), false, 'typed, then committed');
+  assert.strictEqual(p.g.changed(p.box), false);
+  p.typeInto(other, 'y');
+  assert.strictEqual(p.g.changed(p.box), true);
+  other.remove();
+  assert.strictEqual(p.g.changed(other), false, 'a removed field no longer counts');
+  assert.strictEqual(p.g.changed(p.box), false);
+  const unseen = p.el('input', { id: 'unseen' }, p.box); unseen.value = 'q';
+  assert.strictEqual(p.g.changed(unseen), false, 'no baseline yet: never touched');
 });
 
-test('review 2: agent settings: a wrapped save never writes its status after it reported success (a press may start the next save then)', () => {
-  const as = read('agent-settings.html');
-  const fnBody = (name) => { const m = as.match(new RegExp(`\\n  (?:async )?function ${name}\\(`)); if (!m) return null; const a = m.index; return as.slice(a, as.indexOf('\n  }\n', a)); };
-  const HELPERS = ['showStatus', 'recordsStatus', 'compactionStatus'];
-  const statusCall = /\b(?:showStatus|recordsStatus|compactionStatus)\(/;
-  const saves = [...as.matchAll(/\['(save[A-Za-z]+)', '[\w-]+-status',/g)].map(m => m[1]);
-  assert.strictEqual(saves.length, 27);   // the 20th is saveCallDisplay, the 21st saveVoiceDefaults, the 22nd saveRecordings (call recordings); then saveTier (speed and price), saveTeamGuidance and saveTeamRole (team guidance), saveModelPinned (model suggestions) and saveBuildPartner (hand-offs)
-  for (const fn of saves) {
-    let body = fnBody(fn);
-    const own = fn === 'savePolicy' ? ['patchPolicy'] : [];   // savePolicy reports through patchPolicy
-    for (const h of own) body += fnBody(h);
-    // 1. Status lines are written only by the save itself: no page function it calls (awaited or not) writes one.
-    for (const m of body.matchAll(/\b([a-zA-Z]\w*)\(/g)) {
-      if (HELPERS.includes(m[1]) || own.includes(m[1]) || m[1] === fn) continue;
-      const callee = fnBody(m[1]);
-      if (callee) assert.ok(!statusCall.test(callee), `${fn} calls ${m[1]}, which writes a status line`);
+// The pieces of the main Save, lifted out of app.js: the registry and saveSettings (one slice), saveWebSearch (another).
+function mainSavePage({ answers = {}, hlIds = [], scIds = [] } = {}) {
+  const app = read('app.js');
+  const a = app.indexOf('    // ── save fetch (begin) ──'), b = app.indexOf('    // A ChatGPT subscription runs');
+  const c = app.indexOf('    async function saveWebSearch('), e = app.indexOf('    async function tryWebSearch(');
+  assert.ok(a > 0 && b > a && c > 0 && e > c, 'the main Save code is found in app.js');
+  const d = makeDom();
+  const guard = ui.createDialogGuard({ doc: d.doc, win: d.win });
+  const ov = d.el('div', { id: 'st-overlay' });
+  const box = d.el('div', {}, ov);
+  const f = {};
+  for (const id of ['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-hw-minutes', 'st-cap-agent', 'st-cap-hub']) f[id] = d.el('input', { id }, box);
+  f['st-wf-jina'] = d.el('input', { id: 'st-wf-jina', type: 'checkbox' }, box);
+  f['st-ws-state'] = d.el('div', { id: 'st-ws-state' }, box);
+  f['st-saved'] = d.el('div', { id: 'st-saved' }, box);
+  f['st-hw-minutes'].value = '5';
+  const fetchLog = [], alerts = [];
+  const fetch = async (url, init) => {
+    const body = init && init.body ? JSON.parse(init.body) : null;
+    fetchLog.push({ url, method: (init && init.method) || 'GET', body });
+    const ans = answers[url] || { ok: true };
+    const ok = ans.httpOk !== false;
+    return { ok, status: ok ? 200 : 500, json: async () => ans };
+  };
+  // The fake DOM's selector matcher knows no attribute prefixes or descendant selectors: those queries find nothing here.
+  const document = Object.create(d.doc);
+  document.querySelectorAll = (sel) => (sel.includes('^=') || sel.includes(' .') ? [] : d.doc.querySelectorAll(sel));
+  const calls = { saveCredit: 0 };
+  const src = `${app.slice(a, b)}\n${app.slice(c, e)}\nreturn { saveSettings, ST_SECTION_SAVES, saveWebSearch };`;
+  const api = new Function('document', 'fetch', 'dialogGuard', 'PROVIDERS', 'workersAtOnceFromPage', 'loadWebSearchStatus', 'alert', 'setTimeout', 'hlFieldEls', 'scFieldEls',
+    'saveClassifier', 'saveMemberPolicy', 'saveSandboxDefaults', 'saveLockboxDefault', 'savePlanWarn', 'saveSpendCaps', 'saveCredit', 'saveHealthSettings', 'saveSelfCheckSettings', src)(
+    document, fetch, guard, [], () => undefined, () => {}, (m) => alerts.push(m), () => 0, () => [], () => [],
+    async () => true, async () => true, async () => true, async () => true, async () => true, async () => true, async () => { calls.saveCredit++; return true; }, async () => true, async () => true);
+  guard.open(ov);
+  return { d, guard, ov, f, fetchLog, alerts, api, calls };
+}
+const typeKey = (p, id, v) => p.d.typeInto(p.f[id], v);
+const cfgCalls = (p) => p.fetchLog.filter(x => x.url === '/api/websearch/config');
+
+test('main Save: a key typed in "Web search and fetch" is sent, the dialog is clean afterwards, the field says "set"', async () => {
+  const p = mainSavePage();
+  typeKey(p, 'st-ws-key-brave', 'brave-test-1');
+  assert.strictEqual(p.guard.isDirty(p.ov), true, 'the guard sees the typed key');
+  await p.api.saveSettings();
+  const cfg = cfgCalls(p);
+  assert.strictEqual(cfg.length, 1, 'POST /api/websearch/config');
+  assert.strictEqual(cfg[0].method, 'POST');
+  assert.strictEqual(cfg[0].body.keys.brave, 'brave-test-1');
+  assert.strictEqual(p.guard.isDirty(p.ov), false, 'Close would not ask "Discard changes?"');
+  assert.strictEqual(p.f['st-ws-key-brave'].value, '');
+  assert.strictEqual(p.f['st-ws-key-brave'].placeholder, 'set');
+  assert.deepStrictEqual(p.alerts, []);
+  assert.deepStrictEqual(p.fetchLog.map(x => x.url).sort(), ['/api/settings', '/api/websearch/config']);
+});
+
+test('main Save: a section nothing was typed in sends nothing', async () => {
+  const p = mainSavePage();
+  p.f['st-ws-order'].value = 'brave,serper';   // shown by the page, not typed
+  await p.api.saveSettings();
+  assert.strictEqual(cfgCalls(p).length, 0, 'no web search request');
+  assert.deepStrictEqual(p.fetchLog.map(x => x.url), ['/api/settings']);
+  assert.strictEqual(p.calls.saveCredit, 0, 'no other section ran either');
+  assert.deepStrictEqual(p.alerts, []);
+});
+
+test('main Save: a section that fails shows ONE message naming it, keeps what was typed and stays changed', async () => {
+  const p = mainSavePage({ answers: { '/api/websearch/config': { ok: false, error: 'nope' } } });
+  typeKey(p, 'st-ws-key-brave', 'brave-test-1');
+  await p.api.saveSettings();
+  assert.strictEqual(p.f['st-ws-key-brave'].value, 'brave-test-1', 'the typed key stays');
+  assert.strictEqual(p.guard.isDirty(p.ov), true);
+  assert.strictEqual(p.alerts.length, 1, 'one alert');
+  assert.match(p.alerts[0], /Web search and fetch: nope/);
+  assert.match(p.alerts[0], /^Not saved: /);
+  assert.ok(!p.f['st-saved'].classList.contains('show'), 'no "Saved" note after a failure');
+});
+
+test('main Save: the settings POST failing does not stop the sections; every failure is in the one alert', async () => {
+  const p = mainSavePage({ answers: { '/api/settings': { httpOk: false }, '/api/websearch/config': { ok: false, error: 'nope' } } });
+  typeKey(p, 'st-ws-key-brave', 'brave-test-1');
+  await p.api.saveSettings();
+  assert.strictEqual(cfgCalls(p).length, 1, 'the section still ran');
+  assert.strictEqual(p.alerts.length, 1);
+  assert.match(p.alerts[0], /Settings: HTTP 500; Web search and fetch: nope/);
+});
+
+test('main Save: a changed hand-off minutes field is clean afterwards', async () => {
+  const p = mainSavePage();
+  typeKey(p, 'st-hw-minutes', '9');
+  assert.strictEqual(p.guard.isDirty(p.ov), true);
+  await p.api.saveSettings();
+  assert.strictEqual(p.fetchLog[0].body.handOffWaitMinutes, 9);
+  assert.strictEqual(p.guard.isDirty(p.ov), false);
+});
+
+test('main Save: the section saves run one at a time, in registry order, quietly', async () => {
+  const p = mainSavePage();
+  const order = [];
+  // swap in recording saves: the registry calls entry.save({ quiet: true })
+  for (const e of p.api.ST_SECTION_SAVES) e.save = async (o) => { order.push(`${e.label}:${o && o.quiet}`); return e.label === 'Spend caps' ? 'Caps must be a dollar amount, or blank for unlimited.' : true; };
+  typeKey(p, 'st-ws-key-brave', 'brave-test-1');
+  typeKey(p, 'st-cap-agent', 'abc');
+  await p.api.saveSettings();
+  assert.deepStrictEqual(order, ['Web search and fetch:true', 'Spend caps:true']);
+  assert.deepStrictEqual(p.alerts, ['Not saved: Spend caps: Caps must be a dollar amount, or blank for unlimited.']);
+});
+
+test('main Save registry: eleven sections, each naming an existing function, every field in the dialog markup', () => {
+  const app = read('app.js');
+  const between = (x, y) => { const i = app.indexOf(x), j = app.indexOf(y); assert.ok(i > 0 && j > i, x); return app.slice(i + x.length, j); };
+  const HL = between('// ── health page (begin) ──', '// ── health page (end) ──');
+  const SC = between('// ── self-check page (begin) ──', '// ── self-check page (end) ──');
+  const a = app.indexOf('    const ST_SECTION_SAVES = ['), b = app.indexOf('    async function saveSettings() {');
+  assert.ok(a > 0 && b > a);
+  const reg = app.slice(a, b);
+  const ids = [];
+  const sels = [];
+  const document = { getElementById: (id) => { ids.push(id); return { id }; }, querySelectorAll: (sel) => { sels.push(sel); return [{ id: 'pick' }]; } };
+  const esc = (s) => String(s), stSum = () => {};
+  const out = new Function('document', 'esc', 'stSum', 'window', 'dialogGuard', `${HL}\n${SC}\n${reg}\nreturn { ST_SECTION_SAVES, hlFieldEls, scFieldEls };`)(document, esc, stSum, {}, {});
+  assert.deepStrictEqual(out.ST_SECTION_SAVES.map(e => e.label), ['Web search and fetch', 'Auto model classifier', 'Member defaults', 'Sandbox defaults', 'Command lockbox default', 'Plan usage warning', 'Spend caps', 'API credit', 'System health', 'Self-check', 'OpenRouter models']);
+  for (const entry of out.ST_SECTION_SAVES) {
+    ids.length = 0;
+    const els = entry.fields();
+    if (entry.label === 'OpenRouter models') {
+      assert.deepStrictEqual(sels, ['#st-or-list .st-or-pick']);
+      assert.ok(app.includes('<div id="st-or-list"') && app.includes('class="st-or-pick"'), 'the ticked-model boxes are in the OpenRouter box');
+      continue;
     }
-    // 2. In the save itself, nothing awaited after the success message is followed by another status.
-    const i = body.search(/\b(?:showStatus\('[\w-]+', 'success'|recordsStatus\('success'|compactionStatus\('success')/);
-    assert.ok(i > 0, fn + ': reports success');
-    //    That includes else and catch branches: a rejected await after success would report through its catch.
-    const rest = body.slice(i).replace(/^[^;]*;/, '');
-    assert.ok(!/\bawait\b[\s\S]*\b(?:showStatus|recordsStatus|compactionStatus)\(/.test(rest), fn + ': a status after an await that follows success');
-    assert.ok(!/\.then\(/.test(body.slice(i)), fn + ': no callbacks after success');
+    assert.ok(els.length > 0 && ids.length === els.length, `${entry.label}: fields() reads elements by id`);
+    for (const id of ids) {
+      const direct = app.includes(`id="${id}"`) || new RegExp(`\\$\\{\\w+\\('${id}'`).test(app), templated = app.includes('id="' + id.slice(0, id.lastIndexOf('-') + 1) + '${');
+      assert.ok(direct || templated, `${entry.label}: #${id} is in the dialog markup`);
+    }
   }
+  for (const m of reg.matchAll(/save: \(o\) => (\w+)\(o\)/g)) assert.match(app, new RegExp(`async function ${m[1]}\\(opts = \\{\\}\\)`), `${m[1]} exists and takes opts`);
+  assert.strictEqual([...reg.matchAll(/save: \(o\) =>/g)].length, 11);
+  assert.match(reg, /save: \(o\) => saveOpenRouter\(true, o\)/);
+  assert.match(app, /function saveOpenRouter\(withModels, opts = \{\}\) \{[\s\S]{0,600}?return postOpenRouter\(\{ privacy, models: \[\.\.\.keep\] \}/, 'saveOpenRouter returns the save result');
+  // Find and "show models without tools" are view filters: never counted as edits.
+  assert.match(app, /id="st-or-q" data-no-dirty/);
+  assert.match(app, /id="st-or-all" data-no-dirty/);
+  // the health and self-check saves use the same lists as the registry
+  assert.match(HL, /const fields = hlFieldEls\(\)[^\n]*\n[\s\S]{0,400}?hlFillSettings\(s\);\n\s*dialogGuard\.savePoint\(fields\)\(\);/);
+  assert.match(SC, /const fields = scFieldEls\(\)[^\n]*\n[\s\S]{0,400}?scFillSettings\(s\);\n\s*dialogGuard\.savePoint\(fields\)\(\);/);
+});
+
+test('main Save: a second press while it saves does nothing; an edit made after the press waits for the next Save', async () => {
+  const p = mainSavePage();
+  const order = [];
+  for (const e of p.api.ST_SECTION_SAVES) e.save = async () => { order.push(e.label); return true; };
+  typeKey(p, 'st-ws-key-brave', 'brave-test-1');
+  const first = p.api.saveSettings();
+  // while the first press is still saving: type a cap and press Save again
+  typeKey(p, 'st-cap-agent', '5');
+  await p.api.saveSettings();
+  await first;
+  assert.deepStrictEqual(order, ['Web search and fetch'], 'only the section changed at the press; the second press ran nothing');
+  assert.strictEqual(p.fetchLog.filter(x => x.url === '/api/settings').length, 1, 'one settings request');
+  assert.strictEqual(p.guard.changed(p.f['st-cap-agent']), true, 'the cap typed after the press is still unsaved');
+});
+
+test('spend box repaint (a credit saved, the periodic refresh) keeps a cap typed but not saved', async () => {
+  const app = read('app.js');
+  const a = app.indexOf('    async function paintSpendSettings('), b = app.indexOf('    async function saveSpendCaps(');
+  assert.ok(a > 0 && b > a);
+  const d = makeDom();
+  const guard = ui.createDialogGuard({ doc: d.doc, win: d.win });
+  const ov = d.el('div', { id: 'st-overlay' });
+  const f = {};
+  for (const id of ['st-cap-agent', 'st-cap-hub']) f[id] = d.el('input', { id }, ov);
+  d.el('div', { id: 'st-spend' }, ov);
+  guard.open(ov);
+  const spendToday = { paidTurns: 0, total: 0, caps: { perAgentDailyUsd: 3, hubDailyUsd: 10 }, credits: [] };
+  const paint = new Function('document', 'dialogGuard', 'spendToday', 'refreshSpendToday', 'stSum', 'usd', 'esc', 'agentDisplayName', 'creditLine', 'creditLabel', 'cap', 'fillCreditInputs',
+    `${app.slice(a, b)}\nreturn paintSpendSettings;`)(d.doc, guard, spendToday, async () => {}, () => {}, (n) => '$' + n, String, String, String, String, String, () => {});
+  await paint(false);
+  assert.strictEqual(f['st-cap-agent'].value, '3', 'unchanged caps show the saved values');
+  d.typeInto(f['st-cap-agent'], '7');
+  d.el('input', {}, ov).focus();   // focus elsewhere, as after pressing a button
+  await paint(false);
+  assert.strictEqual(f['st-cap-agent'].value, '7', 'a typed cap stays');
+  assert.strictEqual(f['st-cap-hub'].value, '10');
+  assert.strictEqual(guard.changed(f['st-cap-agent']), true);
+});
+
+test('main Save: the dialog\'s buttons wait while it saves (a section Save cannot run beside it), then come back as they were', async () => {
+  const p = mainSavePage();
+  const sectionBtn = p.d.el('button', {}, p.ov), offBtn = p.d.el('button', {}, p.ov);
+  offBtn.disabled = true;
+  typeKey(p, 'st-ws-key-brave', 'brave-test-1');
+  const run = p.api.saveSettings();
+  assert.strictEqual(sectionBtn.disabled, true, 'held while the Save runs');
+  assert.strictEqual(p.ov.inert, true, 'no typing or clicks in the dialog while it saves');
+  await run;
+  assert.strictEqual(sectionBtn.disabled, false, 'back afterwards');
+  assert.strictEqual(p.ov.inert, false);
+  assert.strictEqual(offBtn.disabled, true, 'a button that was off stays off');
+  assert.strictEqual(cfgCalls(p).length, 1);
+});
+
+test('main Save: while a section\'s own save is still waiting for the hub, it sends nothing and says so once', async () => {
+  const p = mainSavePage();
+  const btn = p.d.el('button', {}, p.ov);
+  p.guard.saving = () => true;   // a section's Save pressed a moment ago, not answered yet
+  typeKey(p, 'st-ws-key-brave', 'brave-test-1');
+  await p.api.saveSettings();
+  assert.deepStrictEqual(p.fetchLog, [], 'nothing sent');
+  assert.deepStrictEqual(p.alerts, ['A save in Settings is still running. Press Save again when it is done.']);
+  assert.ok(!btn.disabled, 'buttons untouched');
+  assert.ok(!p.ov.inert);
+  assert.strictEqual(p.guard.changed(p.f['st-ws-key-brave']), true, 'the typed key is still unsaved');
+  p.guard.saving = () => false;
+  await p.api.saveSettings();
+  assert.strictEqual(cfgCalls(p).length, 1, 'the next press saves');
+});
+
+test('guard.saving: a POST to /api/ right after a click in a layer counts until the hub answers', async () => {
+  const d = makeDom();
+  let answer;
+  d.win.fetch = () => new Promise(r => { answer = r; });
+  d.win.location = d.win.location || { href: 'http://127.0.0.1/' };
+  const g = ui.createDialogGuard({ doc: d.doc, win: d.win, auto: '.st-overlay' });
+  const ov = d.el('div', { class: 'st-overlay' });
+  const btn = d.el('button', {}, ov);
+  g.open(ov);
+  assert.strictEqual(g.saving(ov), false);
+  d.dispatch(btn, 'pointerdown');
+  const req = d.win.fetch('/api/settings', { method: 'POST' });
+  assert.strictEqual(g.saving(ov), true, 'answered not yet');
+  answer({ ok: true });
+  await req; await flush();
+  assert.strictEqual(g.saving(ov), false, 'answered');
+  assert.strictEqual(g.saving(d.el('div')), false, 'outside any layer');
 });

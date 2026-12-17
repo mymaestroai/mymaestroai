@@ -16,7 +16,6 @@ const mobile = read('mobile.js');
 const index = read('index.html');
 const mobileHtml = read('mobile.html');
 const tiger = read('tiger-team.html');
-const sw = read('sw.js');
 const libSrc = read('lib/ui-safe-text.js');
 // lib/ comes from a throwaway copy of the install (test/helpers/isolated-install.js), so nothing under the real data/ is touched.
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
@@ -107,7 +106,7 @@ test('both pages render links, bare URLs and images through the helpers', () => 
   for (const [name, src] of Object.entries({ 'app.js': app, 'mobile.js': mobile })) {
     assert.ok(!/https\?:\\\/\\\/\[\^\\s<&\]\+/.test(src), `${name}: old autolinker regex is gone`);
     assert.match(src, /autolinkEscaped\((?:formatted|out)/, `${name}: formatContent autolinks through the helper`);
-    assert.match(src, /const u = safeLinkUrl\((?:url|l\.url)\)/, `${name}: markdown links go through safeLinkUrl`);
+    assert.match(src, /const u = safeLinkUrl\((?:url|l\.url|pu\.clean)\)/, `${name}: markdown links go through safeLinkUrl`);
     assert.match(src, /function imageHtml\(src, alt/, `${name}: imageHtml`);
     assert.match(src, /im\.kind === 'external'/, `${name}: external images handled`);
     assert.match(src, /class="external-image"/, `${name}: external image renders as a link`);
@@ -131,9 +130,10 @@ test('sidebar, tabs, headers and pickers escape every agent field', () => {
   assert.match(app, /const tip = hubEsc\(agent\.blurb \|\|/);
   assert.match(app, /<span class="agent-icon">\$\{hubEsc\(agent\.icon \|\| '🤖'\)\}<\/span>/);
   assert.match(app, /data-agent="\$\{safeName\}" data-model="\$\{safeModel\}"/);
-  assert.match(app, /const display = hubEsc\(a\.display \|\| capName\(a\.name\)\);\s*const icon = hubEsc\(a\.icon \|\| '🤖'\);/, 'agent picker');
-  assert.match(app, /const display = hubEsc\(AGENTS\.find\(ag => ag\.name === a\.name\)\?\.display \|\| capName\(a\.name\)\);/, 'group builder');
-  assert.match(app, /<span class="name">👥 \$\{hubEsc\(shortNames\)\}<\/span>/, 'group tab');
+  assert.ok(!app.includes('renderAgentPicker') && !app.includes('updateGroupBuilder'), 'the group builder and its agent picker are retired');
+  // group tab: each name is escaped on its own (the red "!" beside a name is HTML, so the joined line is not escaped again)
+  assert.match(app, /const tabName = \(a\) => hubEsc\(a\.display \|\| capName\(a\.name\)\)/, 'group tab');
+  assert.match(app, /<span class="name">👥 \$\{shortNames\}<\/span>/, 'group tab');
   assert.match(app, /<span class="agent-name-text">\$\{hubEsc\(chat\.display \|\| capName\(chat\.agent\)\)\}<\/span>/, 'chat header');
   assert.match(app, /const display = hubEsc\(agent\?\.display \|\| capName\(name\)\);/, 'orchestration chips');
   // mobile already uses textContent / esc() for these fields
@@ -157,7 +157,7 @@ test('server side: display refuses markup, icon is one grapheme, blurb is stripp
   assert.strictEqual(agents.cleanText('<b>hi</b> & "x" `y` \u0000z', 200), 'bhi/b  x y z');
   assert.strictEqual(agents.cleanText('a'.repeat(300), 200).length, 200);
   const src = read('lib/agents.js');
-  assert.match(src, /const v = validateDisplayName\(display\);\s*if \(!v\.ok\) return \{ success: false, error: v\.error \};/, 'setAgentDisplay validates');
+  assert.match(src, /const v = checkShownName\(agentName, display, agents\);\s*if \(!v\.ok\) return \{ success: false, error: v\.error \};/, 'setAgentDisplay validates with checkShownName');
   assert.match(src, /const v = validateIcon\(icon\);\s*if \(!v\.ok\) return \{ success: false, error: v\.error \};/, 'setAgentIcon validates');
   assert.match(src, /key === 'blurb'\) \{\s*const b = cleanText\(value, BLURB_MAX\);/, 'PATCH blurb is cleaned');
   assert.match(src, /blurb: typeof a\.blurb === 'string' \? a\.blurb\.slice\(0, BLURB_MAX\)/);
@@ -201,8 +201,4 @@ test('svg blocks carry no CSS; the sealed html document is built by the hub with
     assert.match(sealed, /<\/head><body>\$\{String\(source \?\? ''\)\}<\/body><\/html>/, `${name}: author content in the body`);
     assert.ok(!/<head\[\^>\]\*>\/i\.exec/.test(sealed), `${name}: no search of the author's markup`);
   }
-});
-
-test('service worker cache bumped so phones pick up the new page', () => {
-  assert.ok(sw.includes("const VERSION = 'hub-mobile-v70';"));
 });

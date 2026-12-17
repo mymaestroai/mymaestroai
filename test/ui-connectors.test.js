@@ -15,7 +15,7 @@ test('Settings has a Custom connectors (advanced) section with a plain-language 
   const at = app.indexOf('id="st-cx-section"');
   const hint = app.slice(at, at + 1500);
   assert.match(hint, /passphrase/);
-  assert.match(hint, /connectorsUnlockMinutes, default 240/);
+  assert.match(hint, /Connector unlock time, default 240/);
   assert.match(hint, /open to the lead agents always and to the other agents you name/);
   assert.match(app, /setTimeout\(loadConnectors, 0\);/, 'box loads after the modal opens');
   assert.match(app, /onclick="cxLockAll\(\)">Lock everything<\/button>/);
@@ -74,7 +74,7 @@ test('every passphrase input is type=password, read once and cleared, never echo
 
 test('the form: id read-only when editing, kind toggles mcp vs skill rows, agents checkbox list, tool class override', () => {
   assert.match(app, /id="st-cx-f-id" value="\$\{hubEsc\(c\.id \|\| ''\)\}"[^>]*\$\{editing \? 'readonly' : ''\}/);
-  assert.match(app, /<option value="mcp"|\[\['mcp', 'mcp: a stdio MCP server the hub starts'\], \['skill', 'skill: a built-in skill'\]\]/);
+  assert.match(app, /<option value="mcp"|\[\['mcp', 'mcp: a stdio MCP server your Maestro starts'\], \['skill', 'skill: a built-in skill'\]\]/);
   assert.match(app, /mcp\.style\.display = kind === 'mcp' \? '' : 'none'/);
   assert.match(app, /skill\.style\.display = kind === 'skill' \? '' : 'none'/);
   assert.ok(!app.includes('id="st-cx-f-all"') && !/> all agents</.test(app), 'no "all agents" option');
@@ -92,7 +92,7 @@ test('the form: id read-only when editing, kind toggles mcp vs skill rows, agent
   assert.match(app, /cur\.style\.display = changing \? '' : 'none'/);
   assert.match(app, /data-cx-tool="\$\{hubEsc\(t\.name\)\}"/, 'tool class select');
   assert.match(app, /const CX_CLASSES = \['read', 'write', 'send'\]/);
-  assert.match(app, /confirm\(`Delete connector "\$\{id\}"\?/);
+  assert.match(app, /confirmCard\(`Delete connector "\$\{id\}"\?/);
   assert.match(app, /if \(err\) err\.textContent = m;/, 'errors shown inline');
   assert.match(app, /hubEsc\(c\.label \|\| c\.id\)/, 'text escaped with hubEsc');
 });
@@ -106,9 +106,9 @@ test('index.html carries the connector styles', () => {
   for (const cls of ['.cx-row', '.cx-badge', '.cx-form', '.cx-checks', '.cx-secret-row', '.cx-table']) assert.ok(index.includes(cls + ' {'), cls);
 });
 
-test('agent sandboxes: Settings box with defaults and build, per-agent selector on the agent page', () => {
+test('agent sandboxes: Settings box with defaults and build, per-agent selector on the agent card (OPT-0053)', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-  const page = fs.readFileSync(path.join(__dirname, '..', 'agent-settings.html'), 'utf8');
-  for (const s of ['<h4>Agent sandboxes</h4>', 'async function loadSandboxStatus()', 'async function saveSandboxDefaults()', 'async function buildSandboxImage()', "'/api/sandbox/status'", "'/api/sandbox/build'"]) assert.ok(app.includes(s), s);
-  for (const s of ['id="sandbox-mode"', 'async function saveSandbox()', "JSON.stringify({ sandbox: v })", "sbSel.value = agent?.sandbox || 'inherit'"]) assert.ok(page.includes(s), s);
+  const page = fs.readFileSync(path.join(__dirname, '..', 'lib', 'ui-agent-card-access.js'), 'utf8');
+  for (const s of ['<h4>Agent sandboxes</h4>', 'async function loadSandboxStatus()', 'async function saveSandboxDefaults(', 'async function buildSandboxImage()', "'/api/sandbox/status'", "'/api/sandbox/build'"]) assert.ok(app.includes(s), s);
+  for (const s of ["'OPT-0053'", '/api/sandbox/status', 'sandbox:']) assert.ok(page.includes(s), s);
 });

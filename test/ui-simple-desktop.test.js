@@ -33,7 +33,7 @@ test('index.html: ONE Simple style block, after the existing styles, every rule 
   const sels = [];
   let depth = 0, cur = '';
   for (const ch of body) {
-    if (ch === '{') { if (!/^\s*@(media|keyframes)/.test(cur) && depth <= 1) sels.push(cur); depth++; cur = ''; }
+    if (ch === '{') { if (!/^\s*@(media|keyframes|container)/.test(cur) && depth <= 1) sels.push(cur); depth++; cur = ''; }
     else if (ch === '}') { depth--; cur = ''; }
     else cur += ch;
   }
@@ -44,7 +44,7 @@ test('index.html: ONE Simple style block, after the existing styles, every rule 
 
 test('index.html: Simple hides what the spec lists, and has the light theme', () => {
   for (const sel of ['#hub-version', '#plan-warn', '#credit-meter', '#spend-today', '.tool-stream', '.reason-stream', '#worker-tabs', '.main-header',
-    '.sidebar .tabs', '#group-chat-panel', '#guide-panel', '.group-action-btn', '.agent-group-title', '.live-activity', '.context-info-box', '[id^="panel-worker-"]', '.compaction-line'])
+    '.sidebar .tabs', '#guide-panel', '.group-action-btn', '.agent-group-title', '.live-activity', '.context-info-box', '[id^="panel-worker-"]', '.compaction-line'])
     assert.ok(cssBlock.includes(sel), 'hidden: ' + sel);
   assert.match(cssBlock, /display: none !important/);
   assert.match(cssBlock, /html\.mm-simple\.mm-light \{/);
@@ -71,7 +71,7 @@ test('app.js: hook points are in place', () => {
   assert.match(app, /if \(delta\) \{\n\s+if \(typeof simpleOn === 'function' && simpleOn\(\)\) simpleFirstReply\(chatId, msgId\);/);   // first reply text
   assert.match(app, /simpleThinkPaint\(msgId, st\);/);   // paintReasoning
   assert.match(app, /function handleWorkerEvent\(chatId, oc\) \{\n\s+if \(typeof simpleConsultNote === 'function'\) simpleConsultNote\(chatId, oc\);/);   // consult line
-  assert.match(app, /await streamResponseSolo\(response, msgId, chatId, chat\.agent\);\n\s+if \(typeof simpleThinkClear === 'function'\) simpleThinkClear\(chatId\);/);   // turn end
+  assert.match(app, /await streamResponseSolo\(response, msgId, chatId, chat\.agent(?:, [^\n]*)?\);\n\s+if \(typeof simpleThinkClear === 'function'\) simpleThinkClear\(chatId\);/);   // turn end
   assert.match(app, /notify\(err\);[^\n]*\n\s+if \(typeof simpleThinkClear === 'function'\) simpleThinkClear\(chatId\);/);   // error / stop
   assert.match(app, /simpleComposerInit\(chatId\);/);   // composer button
   assert.match(app, /simpleSwitchMode\('simple'\)/);   // Advanced settings: Switch to Simple
@@ -86,7 +86,7 @@ test('app.js: the existing lines next to the hooks are unchanged and no helper b
     "const r = await fetch('/api/me', { credentials: 'include' });",
     "if (window.hubMe && window.hubMe.user) setTimeout(() => { try { voiceRecResendPending(",
     "const response = await fetch('/api/chat/stream', {",
-    "...(chat.voiceSend ? { voice: true } : {}),",
+    "...(voiceSend ? { voice: true } : {}),",   // the send's own copy of the voice flag (attach-sync review round 4)
     "const delta = parsed.choices?.[0]?.delta?.content;",
     "if (rsnFullFor === msgId) paintReasoningFull();",
     "function finishReasoning(msgId) {",
@@ -104,7 +104,7 @@ test('app.js: the existing lines next to the hooks are unchanged and no helper b
 // ── the pure helpers, run for real ──
 const helperSrc = (() => {
   const a = app.indexOf('    // Pure helpers (tested in test/ui-simple-desktop.test.js)');
-  const b = app.indexOf('    // The reasoning box:', a);
+  const b = app.indexOf('    // The working box:', a);
   assert.ok(a > 0 && b > a);
   return app.slice(a, b);
 })();
@@ -179,7 +179,7 @@ test('Simple hides the old "Thinking..." placeholder (the box replaces it)', () 
 
 // ── the Thinking box: reasoning lines before the first reply text, consults by worker id, run on a tiny fake DOM ──
 const boxSrc = (() => {
-  const a = app.indexOf('    // The reasoning box:');
+  const a = app.indexOf('    // The working box:');
   const b = app.indexOf('    // The reasoning level in the composer');
   assert.ok(a > 0 && b > a);
   return app.slice(a, b);
@@ -199,7 +199,7 @@ function boxWorld() {
   const doc = {
     getElementById: (id) => els[id] || null,
     createElement: () => {
-      const box = { className: '', classList: { contains: () => false }, parentNode: null, parts: { '.st-body': { textContent: '' }, '.st-consult': { textContent: '' } } };
+      const box = { className: '', classList: { contains: () => false }, parentNode: null, parts: { '.st-body': { textContent: '' }, '.st-consult': { textContent: '' }, '.st-word': { textContent: 'Working…' } } };
       box.querySelector = (sel) => box.parts[sel];
       box.remove = () => { if (box.parentNode) { const k = box.parentNode.kids; k.splice(k.indexOf(box), 1); box.parentNode = null; } };
       return box;
@@ -214,14 +214,17 @@ function boxWorld() {
   const box = () => room.kids.find((k) => k.className === 'simple-think') || null;
   const body = () => (box() ? box().parts['.st-body'].textContent : null);
   const consult = () => (box() ? box().parts['.st-consult'].textContent : null);
-  return { api, room, host, box, body, consult };
+  const word = () => (box() ? box().parts['.st-word'].textContent : null);
+  return { api, room, host, box, body, consult, word };
 }
 const startEvt = (id, name) => ({ type: 'worker_started', worker_id: id, agent_type: 'agent-' + name, description: 'Worker: Agent ' + name });
 
-test('the Thinking box: reasoning shows before the first reply text, never again for that reply', () => {
+test('the Working box: up while the turn reasons before the first reply text (never its raw text), never again for that reply', () => {
   const w = boxWorld();
   w.api.simpleThinkPaint('msg-1', { live: true, text: 'one\ntwo' });
-  assert.strictEqual(w.body(), 'one\ntwo');
+  assert.ok(w.box(), 'the box is up');
+  assert.strictEqual(w.body(), '', 'the raw reasoning is never shown');
+  assert.strictEqual(w.word(), 'Working…');
   w.api.simpleFirstReply('c1', 'msg-1');
   assert.strictEqual(w.box(), null, 'gone at the first reply text');
   w.api.simpleThinkPaint('msg-1', { live: true, text: 'late reasoning' });
@@ -242,11 +245,11 @@ test('the Thinking box: consults are a map by worker_id; a completed one does no
   w.api.simpleConsultNote('c1', { type: 'worker_completed', worker_id: 'nobody' });
   assert.strictEqual(w.consult(), 'Asking Health Helper…', 'an unknown id changes nothing');
   w.api.simpleThinkPaint('msg-1', { live: true, text: 'thinking about it' });
-  assert.strictEqual(w.body(), 'thinking about it');
+  assert.strictEqual(w.body(), '', 'no raw reasoning');
   assert.strictEqual(w.consult(), 'Asking Health Helper…');
   w.api.simpleConsultNote('c1', { type: 'worker_failed', worker_id: 'w1' });
   assert.strictEqual(w.consult(), '');
-  assert.strictEqual(w.box() !== null, true, 'reasoning lines keep it up');
+  assert.strictEqual(w.box() !== null, true, 'the turn\'s reasoning keeps it up');
   w.api.simpleFirstReply('c1', 'msg-1');
   assert.strictEqual(w.box(), null, 'no reasoning and no consult: gone');
 });
@@ -265,7 +268,7 @@ test('the Thinking box: turn end, error and stop clear everything (consults too)
 
 // ── hub-started turns in Simple; the reasoning level refreshes at the moments that matter ──
 const bootSrc = (() => {
-  const a = app.indexOf('      // Simple shows hub-started turns as short ordinary messages');
+  const a = app.indexOf('      // Simple shows the main view: hub-started turns stay out of the chat');
   const b = app.indexOf('      // Open the first agent so there is always a chat', a);
   assert.ok(a > 0 && b > a);
   return app.slice(a, b);
@@ -281,13 +284,14 @@ function bootRun() {
   vm.runInContext(bootSrc, ctx);
   return { ctx, refreshed, off: () => { on = false; } };
 }
-test('Simple reads the chat view as "all" and writes nothing; Advanced keeps the stored choice', () => {
-  const st = { v: 'main', setItem() { throw new Error('written'); } };
+test('Simple reads the chat view as "main" and writes nothing; Advanced keeps the stored choice', () => {
+  const st = { v: 'all', setItem() { throw new Error('written'); } };
   const { ctx, off } = bootRun();
-  assert.strictEqual(ctx.chatViewGet(st), 'all');
+  assert.strictEqual(ctx.chatViewGet(st), 'main', 'Simple: the main view even when Agent work was chosen in Advanced');
+  assert.strictEqual(ctx.chatViewGet({ v: 'main' }), 'main');
   off();
-  assert.strictEqual(ctx.chatViewGet(st), 'main');
-  assert.strictEqual(ctx.chatViewGet({ v: 'all' }), 'all');
+  assert.strictEqual(ctx.chatViewGet(st), 'all', 'Advanced: the stored choice');
+  assert.strictEqual(ctx.chatViewGet({ v: 'main' }), 'main');
 });
 test('the reasoning level refreshes on chat open, model pick change and agent list reload, with no poll', async () => {
   assert.ok(!/setInterval\(\(\) => \{ for \(const id of Object\.keys\(chats\)\) simpleLvlRefresh/.test(app));
@@ -326,7 +330,7 @@ test('r3: the play and copy buttons sit below a reply / beside a user bubble in 
 
 test('r3: while a turn runs, Interject and Cancel use the Simple colours (accent / neutral), both themes via variables', () => {
     // looks-vars: the value is unchanged; index.html/app.js now spell it as a variable (defined in index.html :root)
-  assert.match(cssBlock, /html\.mm-simple \.input-area \[id\^="send-"\]\[style\*="--warning"\] \{ background: var\(--brand-violet\) !important; color: var\(--on-color-text\) !important; \}/);
+  assert.match(cssBlock, /html\.mm-simple \.input-area \[id\^="send-"\]\[style\*="--warning"\] \{ background: var\(--accent-fill\) !important; color: var\(--on-color-text\) !important; \}/);
   assert.match(cssBlock, /html\.mm-simple \.chat-actions \[id\^="cancel-"\] \{ background: var\(--sm-raised\) !important; color: var\(--sm-sec\) !important; border: 1px solid var\(--sm-border\) !important/);
   assert.match(app, /sendBtn\.style\.background = 'var\(--warning\)'/);   // the page's inline orange is what the selector matches
 });

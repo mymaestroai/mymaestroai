@@ -23,6 +23,7 @@ function load(env = {}) {
   const names = ['escapeHtml', 'fetch', 'navigator', 'location', 'document', 'setTimeout', 'clearTimeout'];
   const vals = [escapeHtml, wrapped, env.navigator || { clipboard: { writeText: async () => {} } }, { origin: 'https://hub.example' }, env.document || { execCommand: () => true },
     (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, () => {}];
+  if (env.hubConfirm) { names.push('hubConfirm', 'hubRecommend'); vals.push(env.hubConfirm, require('../lib/ui-recommend')); }
   const api = new Function(...names, `${block(env.src || app)}
     return { shareLinkWhen, shareLinksState, shareLinkLabel, shareLinkDefaultHours, shareLinksLoad, shareLinksOn, shareLinkRequest, shareLinkFormHtml, shareLinkResultHtml, shareLinkCopy, shareLinkWire, shareLinksListHtml, shareRevokeClick, shareLinksListFill, shareSettingsHtml, shareSettingsSave, shareSettingsMount };`)(...vals);
   return { api, calls, timers };
@@ -181,6 +182,21 @@ test('Revoke needs two presses within 3 s; the first only turns the button into 
   timers[0].fn(); assert.strictEqual(btn.textContent, 'Revoke'); assert.strictEqual(btn.dataset.armed, '');
   api.shareRevokeClick(btn, (id) => revoked.push(id)); assert.deepStrictEqual(revoked, []);
   api.shareRevokeClick(btn, (id) => revoked.push(id)); assert.deepStrictEqual(revoked, ['a1']);
+});
+test('with hubConfirm, Revoke asks the question (recommend Keep it) and revokes only on Yes', async () => {
+  for (const answer of [false, true]) {
+    const asked = [];
+    const { api, timers } = load({ hubConfirm: { yesNo: async (q, o) => { asked.push({ q, o }); return answer; } } });
+    const btn = { dataset: { id: 'a1' }, textContent: 'Revoke' };
+    const revoked = [];
+    await api.shareRevokeClick(btn, (id) => revoked.push(id));
+    assert.strictEqual(asked.length, 1);
+    assert.strictEqual(asked[0].o.yes, 'Revoke'); assert.strictEqual(asked[0].o.no, 'Keep it');
+    assert.strictEqual(asked[0].o.danger, true); assert.strictEqual(asked[0].o.recommend, 'no');
+    assert.ok(asked[0].o.why.length > 0);
+    assert.strictEqual(btn.textContent, 'Revoke'); assert.strictEqual(timers.length, 0);
+    assert.deepStrictEqual(revoked, answer ? ['a1'] : []);
+  }
 });
 test('the list dialog posts the revoke on the second press and removes the row, then says "No shared links."', async () => {
   const lo = load({ fetch: async (url) => ({ ok: true, json: async () => (url === '/api/share-links' ? { links: [{ id: 'a1', name: 'a', expiresAt: '2026-11-18T10:00:00Z', downloads: 0, mine: true, creator: { name: 'Ann' } }], settings: SETTINGS } : { ok: true }) }) });

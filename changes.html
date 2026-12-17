@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Changes waiting for your decision</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-recommend.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F;
@@ -44,7 +45,7 @@
   button:hover { border-color: var(--accent); }
   select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text); }
   button:disabled { opacity: .5; cursor: wait; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
   button.primary:hover { background: var(--accent-hover); }
   a.link { color: var(--accent); font-size: 13px; }
   .err { color: var(--error); font-size: 13px; min-height: 0; }
@@ -101,7 +102,7 @@
     el.appendChild(para('Costs', c.costs));
     el.appendChild(para('When on', c.on));
     el.appendChild(para('When off', c.off));
-    if (c.leadMay !== true) el.appendChild(para('Who can switch it', 'Only you, on this page.'));
+    if (c.leadMay !== true) el.appendChild(para('Who can switch it', 'Only you: here or on the card in your lead\'s chat.'));
     const actions = document.createElement('div'); actions.className = 'actions';
     const err = document.createElement('div'); err.className = 'err'; err.setAttribute('role', 'alert');
     const btns = [];
@@ -116,6 +117,13 @@
     else add('Turn on', 'on', true);
     if (c.id === 'starter-team' && c.state === 'on') {
       const a = document.createElement('a'); a.className = 'link'; a.href = '/?team=setup'; a.textContent = 'Set up your team now'; actions.appendChild(a);
+    }
+    // The advice for a change that waits for a decision (the review's, else the template's): its line above the buttons, the matching button marked
+    if (c.state === 'pending' && typeof hubRecommend !== 'undefined') {
+      const rec = c.recommend === 'on' || c.recommend === 'off' ? { choice: c.recommend, label: c.recommend === 'on' ? 'Turn on' : 'Leave off', why: String(c.recommendWhy || '') } : null;
+      el.appendChild(hubRecommend.el(rec, document));
+      for (const b of btns) b.setAttribute('data-choice', b.textContent === 'Turn on' ? 'on' : 'off');
+      hubRecommend.mark(btns, rec);
     }
     el.appendChild(actions);
     el.appendChild(err);

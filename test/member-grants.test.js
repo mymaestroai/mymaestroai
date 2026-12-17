@@ -12,10 +12,11 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const member = (over = {}) => ({ name: 'kidbot', owner: 'm1', ...over });
 const isMemberOwned = (a) => a.owner === 'm1';
 
-test('a member agent with no grants: everything decided is denied', () => {
+test('a member agent with no grants: the web is allowed (the owner asked for it, 2026-11-28), everything else decided is denied', () => {
   const pol = P.policyFor(member(), { isMemberOwned, memberDefaults: () => ({}), ownerGrants: () => ({}) });
   assert.strictEqual(pol.role, 'member');
-  for (const k of ['web', 'read_outside', 'write_outside', 'send', 'admin', 'destroy', 'money']) assert.strictEqual(pol.rules[k], 'deny', k);
+  assert.strictEqual(pol.rules.web, 'allow');
+  for (const k of ['read_outside', 'write_outside', 'send', 'admin', 'destroy', 'money']) assert.strictEqual(pol.rules[k], 'deny', k);
 });
 
 test('three layers, each overriding the one before, with the source of every rule', () => {
@@ -37,8 +38,9 @@ test('hub change, destruction and money are never grantable to member agents, at
     ownerGrants: () => ({ policy: { money: 'allow', admin: 'ask' } }),
   });
   for (const k of ['admin', 'destroy', 'money']) assert.strictEqual(pol.rules[k], 'deny', k);
-  const bad = P.policyFor(member(), { isMemberOwned, memberDefaults: () => ({ web: 'sure' }), ownerGrants: () => ({}) });
-  assert.strictEqual(bad.rules.web, 'deny', 'invalid decisions are ignored');
+  const bad = P.policyFor(member(), { isMemberOwned, memberDefaults: () => ({ send: 'sure', web: 'sure' }), ownerGrants: () => ({}) });
+  assert.strictEqual(bad.rules.send, 'deny', 'invalid decisions are ignored');
+  assert.strictEqual(bad.rules.web, 'allow', 'invalid decisions are ignored: the role default stays');
 });
 
 test('admin-side agents ignore member defaults and keep their own overrides', () => {
@@ -48,15 +50,15 @@ test('admin-side agents ignore member defaults and keep their own overrides', ()
   assert.deepStrictEqual([pol.rules.send, pol.source.send], ['ask', 'agent']);
 });
 
-test('decide() applies a member grant: web allowed, then denied again when the grant goes', () => {
-  const providers = { memberDefaults: () => ({}), ownerGrants: () => ({ policy: { web: 'allow' } }) };
+test('decide() applies a member grant: web refused for one member, allowed again when the refusal goes', () => {
+  const providers = { memberDefaults: () => ({}), ownerGrants: () => ({ policy: { web: 'deny' } }) };
   P.setMemberProviders(providers);
   try {
     let d = P.decide({ agent: member(), tool: 'WebSearch', input: { query: 'ACR 2013 criteria' }, isMemberOwned });
-    assert.deepStrictEqual([d.cls, d.decision], ['web', 'allow']);
+    assert.deepStrictEqual([d.cls, d.decision], ['web', 'deny']);
     providers.ownerGrants = () => ({});
     d = P.decide({ agent: member(), tool: 'WebFetch', input: { url: 'https://example.org/' }, isMemberOwned });
-    assert.deepStrictEqual([d.cls, d.decision], ['web', 'deny']);
+    assert.deepStrictEqual([d.cls, d.decision], ['web', 'allow']);
   } finally { P.setMemberProviders(null); }
 });
 
@@ -74,23 +76,25 @@ test('consultGrantsFor reads the owner grant; admin-side or unowned agents have 
 
 test('wiring: member edits limited, grants sanitised and audited, consult widened, three admin surfaces', () => {
   const server = read('server.js');
-  assert.match(server, /const MEMBER_EDITABLE = new Set\(\['blurb', 'maxContextMessages', 'maxOutputTokens', 'contextBudget', 'compaction', 'minimalContext'\]\);/);
-  assert.match(server, /if \(refused\.length\) return jsonResponse\(res, 403, \{ error: `only an admin can change: \$\{refused\.join\(', '\)\}` \}\);/);
+  const applySrc = read('lib/settings-apply.js');   // the member guard and the memberPolicy cleaner moved from server.js into lib/settings-apply
+  assert.match(applySrc, /const MEMBER_EDITABLE_AGENT_FIELDS = new Set\(\['blurb', 'maxContextMessages', 'maxOutputTokens', 'contextBudget', 'compaction', 'minimalContext'\]\);/);
+  assert.match(applySrc, /if \(refused\.length\) return \{ ok: false, status: 403, error: `only an admin can change: \$\{refused\.join\(', '\)\}` \};/);
   assert.match(server, /if \(b\.grants !== undefined\) b\.grants = require\('\.\/lib\/tool-policy'\)\.sanitizeGrants\(b\.grants\);/);
-  assert.match(server, /patch\.memberPolicy = require\('\.\/lib\/tool-policy'\)\.sanitizeGrants\(\{ policy: patch\.memberPolicy \}\)\.policy \|\| \{\};/);
+  assert.match(applySrc, /patch\.memberPolicy = require\('\.\/tool-policy'\)\.sanitizeGrants\(\{ policy: patch\.memberPolicy \}\)\.policy \|\| \{\};/);
   assert.match(read('lib/auth.js'), /audit\(by \|\| id, 'user\.grants'/);
   const sdk = read('lib/sdk-chat.js');
   assert.match(sdk, /return \(await consultGrantsOf\(coordinatorName\)\)\.includes\(String\(target\)\.toLowerCase\(\)\);/);
-  assert.match(sdk, /return peers\.concat\(agents\.filter\(a => extra\.has\(a\.name\) && !have\.has\(a\.name\)\)\);/);
+  assert.match(sdk, /return peers\.concat\(agents\.filter\(a => extra\.has\(a\.name\) && !have\.has\(a\.name\) && !isIsolated\(a\)\)\);/);   // isolated agents (lib/isolation) add: an agent kept to itself is never granted
   const users = read('users.html');
   assert.match(users, /data-act="grants"/);
   assert.match(users, /body: \{ grants: \{ policy, consult \} \}/);
-  assert.match(users, /Everyone with the <b>admin<\/b> role manages this hub with you/);
+  assert.match(users, /Everyone with the <b>admin<\/b> role manages your Maestro with you/);
   const app = read('app.js');
   assert.match(app, /<div class="st-section" id="st-mp-section"><h4>Member agents: permissions<\/h4>/);
   assert.match(app, /body: JSON\.stringify\(\{ memberPolicy \}\)/);
-  const page = read('agent-settings.html');
-  assert.match(page, /const MEMBER_GRANTABLE = \['web', 'read_outside', 'write_outside', 'send'\];/);
-  assert.match(page, /member: \{ web: 'deny', read_outside: 'deny', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny', money: 'deny' \},/);
-  assert.match(page, /never for member agents/);
+  // ported (P4-2): the old page's MEMBER_GRANTABLE / member role defaults now live in the card's access rows
+  const access = require('../lib/ui-agent-card-access.js');
+  assert.deepStrictEqual(access.MEMBER_GRANTABLE, ['web', 'read_outside', 'write_outside', 'send']);
+  assert.deepStrictEqual(access.ROLE_DEFAULTS.member, { web: 'allow', read_outside: 'deny', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny' }, 'the web is allowed and every other class the card shows is denied by default for a member agent (money is not an agent-card row)');
+  assert.match(read('lib/ui-agent-card-access.js'), /memberOwned\(ctx\) && !MEMBER_GRANTABLE\.includes\(cls\)/, 'the others are never open for a member agent');
 });

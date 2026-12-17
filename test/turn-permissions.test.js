@@ -238,25 +238,27 @@ function extractFn(src, header) {
   }
   throw new Error('unbalanced');
 }
-const pageFns = {
-  'app.js hubOriginLabel': new Function(`${extractFn(read('app.js'), 'function hubOriginLabel(origin)')}; return hubOriginLabel;`)(),
-  'mobile.js originLabel': new Function(`${extractFn(read('mobile.js'), 'function originLabel(origin)')}; return originLabel;`)(),
-};
+// The page's own lookups are passed in: app.js reads the AGENTS list, mobile.js calls displayName(id); with none the id stays.
+const makeLabels = (agents) => ({
+  'app.js hubOriginLabel': new Function('AGENTS', `${extractFn(read('app.js'), 'function hubOriginLabel(origin)')}; return hubOriginLabel;`)(agents),
+  'mobile.js originLabel': new Function('displayName', `${extractFn(read('mobile.js'), 'function originLabel(origin)')}; return originLabel;`)(agents ? (id) => (agents.find((a) => a.name === id) || {}).display || id : undefined),
+});
+const pageFns = makeLabels(undefined);
 for (const [name, label] of Object.entries(pageFns)) {
   test(`labels (${name}): schedule, task, alert, job notice, and the old shapes`, () => {
     // the owner's scheduler identity is '@owner' (lib/scheduled-tasks); a plain 'owner' is an agent of that name
     assert.strictEqual(label({ kind: 'schedule', by: '@owner', from: 'Morning check' }), 'scheduled task set by you: Morning check');
     assert.strictEqual(label({ kind: 'schedule', by: 'owner', from: 'Morning check' }), 'scheduled task set by owner: Morning check');
-    assert.strictEqual(label({ kind: 'hand_off', from: 'lead' }), 'hand-off from lead');
+    assert.strictEqual(label({ kind: 'hand_off', from: 'lead' }), 'task from lead');   // the owner's wording (11-20): a hand-off reads "task" on screen
     assert.strictEqual(label({ kind: 'schedule', by: 'peer-a', from: 'Nightly' }), 'scheduled task set by peer-a: Nightly');
     assert.strictEqual(label({ kind: 'schedule', by: 'TASKS.md', from: 'cleanup' }), 'scheduled task set by TASKS.md: cleanup');
     assert.strictEqual(label({ kind: 'schedule', by: 'peer-a' }), 'scheduled task set by peer-a');
     assert.strictEqual(label({ kind: 'schedule', from: 'Nightly' }), 'scheduled task: Nightly', 'old origin without by');
     assert.strictEqual(label({ kind: 'schedule' }), 'scheduled task');
     assert.strictEqual(label({ kind: 'task', from: 'member-bot', label: 'queued task', taskId: '4' }), 'queued task from member-bot');
-    assert.strictEqual(label({ kind: 'task', from: 'hub', label: 'condense memory' }), 'hub: condense memory');
-    assert.strictEqual(label({ kind: 'task', label: 'condense memory' }), 'hub: condense memory');
-    assert.strictEqual(label({ kind: 'task', from: 'hub' }), 'hub turn');
+    assert.strictEqual(label({ kind: 'task', from: 'hub', label: 'condense memory' }), 'your Maestro: condense memory');
+    assert.strictEqual(label({ kind: 'task', label: 'condense memory' }), 'your Maestro: condense memory');
+    assert.strictEqual(label({ kind: 'task', from: 'hub' }), 'turn from your Maestro');
     assert.strictEqual(label({ kind: 'alert', from: 'disk monitor' }), 'alert from disk monitor');
     assert.strictEqual(label({ kind: 'alert' }), 'alert from a monitor');
     assert.strictEqual(label({ kind: 'job_notice', jobName: 'backup' }), 'your job finished: backup');
@@ -265,12 +267,42 @@ for (const [name, label] of Object.entries(pageFns)) {
     assert.strictEqual(label({ kind: 'consultation', from: 'peer-a' }), 'consulted by peer-a');
     assert.strictEqual(label({ kind: 'comms' }), 'message from a messaging channel');
     assert.strictEqual(label({ kind: 'user' }), 'replying to you');
-    assert.strictEqual(label(null), 'hub turn');
+    assert.strictEqual(label(null), 'turn from your Maestro');
   });
 }
 
+for (const [name, label] of Object.entries(makeLabels([{ name: 'asker', display: 'Asker Prime' }, { name: 'helper', display: 'Helper One' }]))) {
+  test(`labels (${name}): a stopped, failed, timed-out or lost job says so; agents show their display names`, () => {
+    const job = (jobStatus) => label({ kind: 'job_notice', jobName: 'backup', ...(jobStatus ? { jobStatus } : {}) });
+    assert.strictEqual(job('cancelled'), 'your job stopped: backup');
+    assert.strictEqual(job('failed'), 'your job failed: backup');
+    assert.strictEqual(job('timed_out'), 'your job timed out: backup');
+    assert.strictEqual(job('lost'), 'your job was lost: backup');
+    assert.strictEqual(job('finished'), 'your job finished: backup');
+    assert.strictEqual(job(), 'your job finished: backup', 'an old turn has no status');
+    assert.strictEqual(label({ kind: 'job_notice', jobStatus: 'cancelled' }), 'your job stopped');
+    assert.strictEqual(label({ kind: 'consultation', from: 'asker' }), 'consulted by Asker Prime');
+    assert.strictEqual(label({ kind: 'hand_off', from: 'helper' }), 'task from Helper One');
+    assert.strictEqual(label({ kind: 'hand_off_report', from: 'helper' }), 'task finished: Helper One');
+    assert.strictEqual(label({ kind: 'job_report', from: 'helper', jobName: 'x' }), 'job report from Helper One (x)');
+    assert.strictEqual(label({ kind: 'task', from: 'helper' }), 'queued task from Helper One');
+    assert.strictEqual(label({ kind: 'alert', from: 'helper' }), 'alert from Helper One');
+    assert.strictEqual(label({ kind: 'consultation', from: 'stranger' }), 'consulted by stranger', 'an unknown agent keeps its id');
+    assert.strictEqual(label({ kind: 'consultation' }), 'consulted by another agent');
+  });
+}
+
+test('the job status travels: wake-up meta, origin, log allow-list', () => {
+  const sdk = read('lib/sdk-chat.js');
+  const logOriginOf = new Function(`${extractFn(sdk, 'function logOriginOf(origin)')}; return logOriginOf;`)();
+  assert.deepStrictEqual(logOriginOf({ kind: 'job_notice', jobName: 'x', jobStatus: 'cancelled' }), { kind: 'job_notice', jobName: 'x', jobStatus: 'cancelled' });
+  assert.match(extractFn(sdk, 'function wakeAgent(agentName, message, onReply, meta = null)'), /meta\?\.jobStatus \? \{ jobStatus: String\(meta\.jobStatus\) \}/);
+  assert.match(read('lib/jobs.js'), /jobStatus: j\.status/);
+});
+
 test('pages show the label as text, never as HTML', () => {
-  assert.match(read('app.js'), /function appendSystemNotice\(chatId, text, variant\) \{[\s\S]*?\} else \{\s*div\.textContent = text;/);
+  assert.match(read('app.js'), /function appendSystemNotice\(chatId, text, variant\) \{[\s\S]*?div\.textContent = text;/);
+  assert.doesNotMatch(read('app.js').match(/function appendSystemNotice\(chatId, text, variant\) \{[\s\S]*?\n    \}\n/)[0], /innerHTML/, 'the notice text is never put in as HTML');
   assert.match(read('mobile.js'), /function addNote\(text\) \{[\s\S]*?d\.textContent = text;/);
   assert.match(read('mobile.js'), /act-origin">\$\{esc\(originLabel\(a\.origin\)\)\}/);
 });
@@ -286,7 +318,7 @@ test('logOriginOf keeps by and label; wakeAgent passes them; schedule sources se
   const wake = extractFn(sdk, 'function wakeAgent(agentName, message, onReply, meta = null)');
   assert.match(wake, /\.\.\.\(meta\?\.by \? \{ by: meta\.by \} : \{\}\), \.\.\.\(meta\?\.label \? \{ label: meta\.label \} : \{\}\)/);
   // member origin (test/member-origin.test.js): scheduled and queued tasks made in a member's turn also carry member
-  assert.match(read('lib/scheduled-tasks.js'), /\{ kind: 'schedule', from: t\.label, taskId: t\.id, by: t\.createdBy, \.\.\.\(t\.member === true \? \{ member: true \} : \{\}\), \.\.\.\(t\.handOff \? \{ handOff: t\.handOff \} : \{\}\) \}/);
+  assert.match(read('lib/scheduled-tasks.js'), /\{ kind: 'schedule', from: t\.label, taskId: t\.id, by: t\.createdBy, \.\.\.\(t\.member === true \? \{ member: true \} : \{\}\), \.\.\.\(t\.handOff \? \{ handOff: t\.handOff \} : \{\}\)(?:, \.\.\.\(p\.resume \? \{ expectModel: p\.resume\.model \} : \{\}\))? \}/);   // resume-2: a resumed task also sets expectModel (in process, not the origin's identity)
   assert.match(read('lib/scheduler.js'), /origin: \{ kind: 'schedule', from: taskId, by: 'TASKS\.md' \}/);
   assert.match(read('lib/task-queue.js'), /origin: \{ kind: 'task', from: task\.creator_agent, label: `queued task from \$\{task\.creator_agent\}`, taskId: String\(task\.id\), \.\.\.\(Number\(task\.member\) === 1 \? \{ member: true \} : \{\}\) \}/);
 });

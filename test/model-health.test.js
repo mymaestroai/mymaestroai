@@ -57,6 +57,16 @@ const toolChunks = [
   { choices: [], usage: { prompt_tokens: 120, completion_tokens: 9, cost: 0.000054 } },
 ];
 
+test('the test of a model on another computer is a probe (linkedProbe, no agent); any other model is tested as the agent "model-test"', async () => {
+  const h = createModelHealth({ file: tmpFile(), now }); const gw = fakeGateway({ chunks: toolChunks });
+  await h.test('linked/lk-6fb9da798e24c0ae/local/qwen3.8-27b', { gateway: gw, ledger: { record: () => {} } });
+  assert.strictEqual(gw.calls[0].opts.linkedProbe, true);
+  assert.strictEqual(gw.calls[0].opts.agent, undefined);
+  await h.test('openrouter/nvidia/nemotron-3.5-super-vl', { gateway: gw, ledger: { record: () => {} } });
+  assert.strictEqual(gw.calls[1].opts.agent, 'model-test');
+  assert.strictEqual(gw.calls[1].opts.linkedProbe, undefined);
+});
+
 test('the test: one tiny request with one tool, through the agents\' own route; a tool call means it works', async () => {
   const h = createModelHealth({ file: tmpFile(), now }); const gw = fakeGateway({ chunks: toolChunks }); const booked = [];
   const r = await h.test('openrouter/nvidia/nemotron-3.5-super-vl', { gateway: gw, ledger: { record: (x) => booked.push(x) } });
@@ -108,7 +118,7 @@ test('the reply path: real replies record health, the spend log books a failed r
   assert.match(chat, /const modelHealth = require\('\.\/model-health'\)\.getModelHealth\(\);/);
   assert.match(chat, /const stopped = !!terminalError && \(terminalError\.name === 'AbortError' \|\| String\(terminalError\.message \|\| ''\)\.includes\('aborted'\)\);\n\s*const failed = !!terminalError && !stopped;/);
   assert.match(chat, /durationMs: Date\.now\(\) - ledgerStartedAt, ok: !failed,/, 'no more ok:true for every reply');
-  assert.match(chat, /if \(!stopped && typeof model === 'string'\) \{ try \{ modelHealth\.record\(model, failed \? \{ ok: false, kind: turnErrorInfo && turnErrorInfo\.kind/);
+  assert.match(chat, /if \(!stopped && !monthlyRefused && typeof model === 'string'\) \{ try \{ modelHealth\.record\(model, failed \? \{ ok: false, kind: turnErrorInfo && turnErrorInfo\.kind/);
 });
 
 test('an agent that consults a failing agent gets the plain explanation, not the raw provider text', () => {
@@ -130,7 +140,7 @@ test('the model test route: one route for the Test button and the pickers; admin
   assert.match(srv, /health: require\('\.\/lib\/model-health'\)\.getModelHealth\(\)\.view\(\),/);
   const { classifyRoute } = L('access');
   assert.strictEqual(classifyRoute('/api/models/test', 'POST').kind, 'admin');
-  assert.match(read('agent-settings.html'), /if \(result\.success && result\.toolCall === false\) \{/, 'the Test button says when a model answered without using the tool');
+  assert.match(read('lib/ui-agent-card-basics.js'), /if \(r\.ok && j\.success && j\.toolCall === false\) \{/, 'the card\'s Test button says when a model answered without using the tool (P4-2: the old page is gone)');
 });
 
 // The pages: the same warnings for an OpenRouter row on the phone and the desktop, the mark in the pickers, and the
@@ -155,7 +165,7 @@ for (const [label, f] of pages) {
     assert.deepStrictEqual(w({ id: 'nvidia/nemotron-3.5-super-vl:free', tools: true, context: 1000000 }), ['block: ⛔ Blocked by your privacy setting; paid version: nvidia/nemotron-3.5-super-vl']);
     assert.deepStrictEqual(w({ id: 'acme/solo:free', tools: true, context: 64000 }), ['block: ⛔ Blocked by your privacy setting']);
     assert.deepStrictEqual(w({ id: 'acme/solo:free', tools: true, context: 64000 }, false), ['warn: Free version: may train on your prompts; low rate limits']);
-    assert.deepStrictEqual(w({ id: 'gryphe/mythomax', tools: false, context: 4096 }), ["warn: ⚠ Can't use tools", "warn: ⚠ Small context window (4K): the hub's instructions alone take about 18K tokens"]);
+    assert.deepStrictEqual(w({ id: 'gryphe/mythomax', tools: false, context: 4096 }), ["warn: ⚠ Can't use tools", "warn: ⚠ Small context window (4K): your Maestro's instructions alone take about 18K tokens"]);
     assert.deepStrictEqual(w({ id: 'x-ai/grok-4.7', tools: true, context: 500000 }), ['warn: ⚠ Last check here: out of credit']);
     assert.deepStrictEqual(w({ id: 'deepseek/deepseek-v4.1-flash', tools: true, context: 1000000 }), ['ok: ✓ Works here']);
     assert.deepStrictEqual(w({ id: 'new/model', tools: true, context: 200000 }), []);
@@ -174,7 +184,7 @@ test('every model change from the chat header tests a model the hub has not seen
     assert.match(t, /\/\^\(claude-sdk\|codex-cli\|codex\)\\\/\/\.test\(model\)\) return true;/, 'subscription models are not tested');
     assert.match(t, /if \(h && h\.state === 'ok'\) return true;/, 'a model that answered here is not tested again');
     assert.match(t, /\/api\/models\/test'/);
-    assert.match(t, /return confirm\(`\$\{r\.title \|\| `\$\{name\} may not work here\.`\} \$\{r\.what \|\| r\.error \|\| ''\}\\n\\nWhat to do: \$\{r\.fix \|\| 'pick another model\.'\}\\n\\nSwitch anyway\?`\);/);
+    assert.match(t, /return confirmCard\(`\$\{r\.title \|\| `\$\{name\} may not work here\.`\} \$\{r\.what \|\| r\.error \|\| ''\}\\n\\nWhat to do: \$\{r\.fix \|\| 'pick another model\.'\}\\n\\nSwitch anyway\?`, 'modelSwitchFailed', 'no', \{ yes: 'Switch anyway', no: 'Keep the current model' \}\);/);
     assert.match(t, /const passed = r\.ok !== undefined \? r\.ok : r\.success;/, 'a hub not yet restarted answers in the old shape');
   }
   assert.match(extract(app, 'applyModelChange'), /if \(model !== chat\.model\) \{\n\s*if \(!opts\.tested && !\(await testBeforeSwitch\(model\)\)\) return false;/);

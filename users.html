@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Maestro AI — Users</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-recommend.js"></script>
+<script src="/ui-confirm.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F;
@@ -49,16 +51,16 @@
   button { font: inherit; font-size: 12px; padding: 5px 9px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: transparent; color: var(--text); cursor: pointer; white-space: nowrap; }
   button:hover { border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: wait; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
   button.primary:hover { background: var(--accent-hover); }
   button.danger { color: var(--error); border-color: rgba(255, 76, 76, .5); }
   button.danger:hover { background: rgba(255, 76, 76, .12); border-color: var(--error); }
-  input[type="text"], input[type="email"], input[type="password"], select {
+  input[type="text"], input[type="email"], input[type="password"], input[data-eye], select {
     font: inherit; font-size: 13px; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); color: var(--text); outline: none; min-width: 0;
   }
   input:focus, select:focus { border-color: var(--accent); }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .row input[type="text"], .row input[type="email"], .row input[type="password"] { flex: 1 1 160px; }
+  .row input[type="text"], .row input[type="email"], .row input[type="password"], .row input[data-eye] { flex: 1 1 160px; }
   .msg { display: none; margin-top: 10px; padding: 8px 10px; border-radius: var(--radius); font-size: 13px; white-space: pre-wrap; line-height: 1.4; }
   .msg.on { display: block; }
   .msg.error { background: rgba(255, 76, 76, .1); border: 1px solid rgba(255, 76, 76, .35); color: var(--error); }
@@ -81,18 +83,35 @@
     th.opt, td.opt { display: none; }
     main { padding: 10px; }
   }
+  /* The ⓘ help beside a setting (lib/ui-settings-help.js) */
+  .st-info { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; margin-left: 6px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; vertical-align: middle; }
+  :not(.st-row) > label.st-has-info { display: inline-block; }   /* a label followed by its ⓘ shares its line */
+  [hidden] + .st-info, [style*="display:none"] + .st-info, [style*="display: none"] + .st-info { display: none; }   /* an ⓘ after a control that is not shown is not shown either */
+  .st-info:hover { color: var(--text); border-color: var(--text-dim); }
+  .st-info:focus-visible, .st-help-x:focus-visible, .st-help-ask:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .st-help-panel { position: fixed; z-index: 1000; width: 360px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 14px 16px; background: var(--bg-card); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; font-size: 13px; line-height: 1.45; }
+  .st-help-panel:focus { outline: none; }
+  .st-help-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+  .st-help-title { flex: 1; font-size: 15px; font-weight: 600; }
+  .st-help-today { color: var(--text-dim); font-size: 12px; font-weight: 400; }
+  .st-help-x { flex: none; width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; }
+  .st-help-h { margin-top: 10px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+  .st-help-p { margin: 2px 0 0; }
+  .st-help-ask { margin-top: 14px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: var(--bg-dark); font: inherit; font-weight: 600; cursor: pointer; }
+  .st-help-scrim { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999; }
+  .st-help-sheet { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; max-height: 70vh; border-radius: 14px 14px 0 0; font-size: 15px; }
 </style>
 </head>
 <body>
 <div class="top">
-  <a href="/" id="back">← Back to hub</a>
+  <a href="/" id="back">← Back to your Maestro</a>
   <h1>Users</h1>
   <span class="me" id="me"></span>
 </div>
 <main>
   <section id="users-section">
     <h2>Users <span class="spacer"></span><button id="users-refresh">Refresh</button></h2>
-    <div class="hint">Everyone with the <b>admin</b> role manages this hub with you: settings, users, every agent, approvals. Add as many admins as you like (invite or Edit → admin); the hub never lets the last admin be demoted, disabled or deleted. Each admin needs two-factor. Every change is in the audit log below.</div>
+    <div class="hint">Everyone with the <b>admin</b> role manages your Maestro with you: settings, users, every agent, approvals. Add as many admins as you like (invite or Edit → admin); your Maestro never lets the last admin be demoted, disabled or deleted. Each admin needs two-factor. Every change is in the audit log below.</div>
     <table>
       <thead><tr>
         <th>Name</th><th>Login</th><th>Role</th><th>2FA</th><th>Status</th><th class="opt">Last login</th><th>Agents</th><th class="opt">Shared</th><th>Actions</th>
@@ -135,6 +154,9 @@
     <div id="invite-result" style="display:none;">
       <div class="linkbox"><input type="text" id="invite-link" readonly><button id="invite-copy">Copy</button></div>
       <div class="hint" id="invite-expires"></div>
+      <div class="hint" id="invite-open-with"></div>
+      <div id="invite-address-wrap" style="display:none;" class="hint"><label class="dim" for="invite-address-select">The link points at</label> <select id="invite-address-select"></select></div>
+      <div class="hint" id="invite-local-warning" style="display:none;border-left:3px solid #d95926;padding-left:10px"></div>
     </div>
 
     <h2 style="margin-top:16px;">Pending invites</h2>
@@ -150,15 +172,15 @@
       <input type="email" id="create-login" placeholder="email (their login)" autocomplete="off" required>
       <input type="text" id="create-name" placeholder="name" autocomplete="off">
       <select id="create-role"><option value="member">member</option><option value="admin">admin</option></select>
-      <input type="password" id="create-password" placeholder="password (12+ characters)" autocomplete="new-password" required>
+      <input type="password" id="create-password" data-eye placeholder="password (12+ characters)" autocomplete="new-password" required>
       <button class="primary" type="submit">Create user</button>
     </form>
-    <div class="hint">For accounts you set up in person. Tell them the password out of band; they can change it from the hub's security dialog.</div>
+    <div class="hint">For accounts you set up in person. Tell them the password out of band; they can change it from your Maestro's security dialog.</div>
     <div id="create-msg" class="msg"></div>
   </section>
 
   <section id="tokens-section">
-    <h2>API tokens for scripts <span class="dim" style="text-transform:none;letter-spacing:0;">programs that call the hub without a person signed in</span><span class="spacer"></span><button id="tokens-refresh">Refresh</button></h2>
+    <h2>API tokens for scripts <span class="dim" style="text-transform:none;letter-spacing:0;">programs that call your Maestro without a person signed in</span><span class="spacer"></span><button id="tokens-refresh">Refresh</button></h2>
     <table>
       <thead><tr><th>Name</th><th>Scopes</th><th>Agents</th><th class="opt">Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
       <tbody id="token-rows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
@@ -168,16 +190,18 @@
       <div class="row">
         <input type="text" id="token-name" placeholder="name (e.g. trading-bots)" autocomplete="off" required maxlength="60">
         <input type="text" id="token-agents" placeholder="agents it may talk to (comma separated)" autocomplete="off">
+        <input type="text" id="token-models" placeholder="models it may use through /v1 (blank = any)" autocomplete="off">
         <input type="text" id="token-expires" placeholder="expires in days (blank = never)" autocomplete="off" inputmode="numeric" style="flex:0 1 220px">
       </div>
       <div class="row" id="token-scopes" style="margin-top:8px;"></div>
       <div class="row" style="margin-top:8px;">
         <label class="dim" style="font-size:12px;"><input type="checkbox" id="token-local" checked> This machine only (refused through a proxy such as Tailscale Serve)</label>
+        <div class="hint" id="token-local-hint">Programs using this token must reach your Maestro at localhost or 127.0.0.1. The computer's own name or any other address is refused.</div>
         <span class="spacer"></span>
         <button class="primary" type="submit">Create token</button>
       </div>
     </form>
-    <div class="hint">The token is shown once. A program sends it as <span class="mono">Authorization: Bearer hub_…</span>. It can call only the routes its scopes list, and chat / interject only for its agents. Revoke it here when the program is retired. The same from the terminal: <span class="mono">node scripts/hub-token.js</span>.</div>
+    <div class="hint">The token is shown once. A program sends it as <span class="mono">Authorization: Bearer hub_…</span>. It can call only the routes its scopes list, and chat / interject only for its agents. With a models list, an openai-api token may use only those models (provider/* allows every model of a provider). Revoke it here when the program is retired. The same from the terminal: <span class="mono">node scripts/hub-token.js</span>.</div>
     <div id="token-msg" class="msg"></div>
     <div id="token-result" style="display:none;">
       <div class="linkbox"><input type="text" id="token-secret" readonly><button id="token-copy">Copy</button></div>
@@ -197,10 +221,24 @@
   </section>
 </main>
 
+<script src="/password-eye.js"></script>
+<script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
+<script src="/ui-settings-help.js"></script>
+<script>window.addEventListener('load', function () { try { hubSettingsHelp.mount(document, 'users'); } catch (e) { /* the page works without help */ } });</script>
 <script>
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
+  // The in-page question with the recommendation (lib/ui-confirm.js; words = hubRecommend.DEFAULTS[key]): the drop-in for window.confirm.
+  const confirmCard = (question, key, rec, opts) => hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: (hubRecommend.DEFAULTS[key] || {}).why }, opts || {}));
+  // A confirm panel (a question with its own Cancel and confirm buttons): the recommendation line goes above the buttons, Cancel is marked.
+  function panelRec(panel, key) {
+    const cancel = panel.querySelector('#p-cancel'); const row = cancel && cancel.parentNode;
+    if (!row || !row.parentNode) return;
+    const rec = { choice: 'Cancel', label: 'Cancel', why: (hubRecommend.DEFAULTS[key] || {}).why };
+    row.parentNode.insertBefore(hubRecommend.el(rec, document), row);
+    hubRecommend.mark(Array.from(row.querySelectorAll('button')), rec);
+  }
   let users = [];        // from GET /api/users
   let me = null;         // signed-in admin (GET /api/auth/status)
   const usersById = () => Object.fromEntries(users.map(u => [u.id, u]));
@@ -234,7 +272,7 @@
     if (opts.body !== undefined && typeof opts.body !== 'string') { init.body = JSON.stringify(opts.body); init.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }; }
     let r;
     try { r = await fetch(url, init); }
-    catch (e) { throw new Error('Could not reach the hub. Check your connection and try again.'); }
+    catch (e) { throw new Error('Could not reach your Maestro. Check your connection and try again.'); }
     if (r.status === 401) { location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`; throw new Error('Signed out'); }
     if (r.status === 403) throw new Error('This page needs an admin account.');
     let data = {};
@@ -299,7 +337,7 @@
 
   // One inline panel at a time under the table (edit / password / team / delete confirmations).
   function openPanel(html) { const p = $('users-panel'); p.innerHTML = `<div class="inline-form">${html}</div>`; const f = p.querySelector('input,select'); if (f) f.focus(); return p; }
-  function closePanel() { $('users-panel').innerHTML = ''; }
+  function closePanel() { if (typeof PasswordEye !== 'undefined') PasswordEye.hideAll($('users-panel')); $('users-panel').innerHTML = ''; }
 
   $('users-rows').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-act]'); if (!btn) return;
@@ -322,9 +360,9 @@
       // (agent settings page). Changing the hub, destroying things and moving money are never grantable.
       const g = u.grants || {}; const pol = g.policy || {};
       const CLASSES = [['web', 'Web search and fetch'], ['read_outside', 'Read files outside their own folders'], ['write_outside', 'Write outside their own folders'], ['send', 'Send anything off this machine (email, messages, uploads)']];
-      const sel = (k) => `<select data-grant="${k}"><option value="">hub default</option>${['allow', 'ask', 'deny'].map(v => `<option value="${v}"${pol[k] === v ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
+      const sel = (k) => `<select data-grant="${k}"><option value="">default for your Maestro</option>${['allow', 'ask', 'deny'].map(v => `<option value="${v}"${pol[k] === v ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
       const p = openPanel(`<div class="row"><b>Agent permissions for ${esc(u.name)}</b></div>
-        <div class="hint">Applies to every agent ${esc(u.name)} owns, on top of the hub default (Settings → Member agents). <b>ask</b> puts an approval card on an admin's screen. Changing the hub, destructive actions and money are never allowed for member agents.</div>
+        <div class="hint">Applies to every agent ${esc(u.name)} owns, on top of your Maestro's default (Settings → Member agents). <b>ask</b> puts an approval card on an admin's screen. Changing your Maestro, destructive actions and money are never allowed for member agents.</div>
         ${CLASSES.map(([k, l]) => `<div class="row"><span style="flex:0 0 330px">${l}</span>${sel(k)}</div>`).join('')}
         <div class="row"><span style="flex:0 0 330px">May also consult (agent names, comma-separated)</span><input type="text" id="p-consult" value="${esc((g.consult || []).join(', '))}" placeholder="e.g. maestro" style="flex:1"></div>
         <div class="hint">Their agents can always consult each other. Names here are outside agents they may consult as well, for example maestro to ask for a new specialist.</div>
@@ -342,8 +380,8 @@
       await act(btn, 'users-msg', () => api(`/api/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: { disabled } }), `${u.name} ${disabled ? 'disabled: their sessions end and they cannot sign in' : 'enabled'}`);
     } else if (act_ === 'password') {
       const p = openPanel(`<div class="row"><b>New password for ${esc(u.name)}</b></div>
-        <div class="row"><input type="password" id="p-pw" placeholder="at least 12 characters" autocomplete="new-password">
-        <input type="password" id="p-pw2" placeholder="again" autocomplete="new-password">
+        <div class="row"><input type="password" id="p-pw" data-eye placeholder="at least 12 characters" autocomplete="new-password">
+        <input type="password" id="p-pw2" data-eye placeholder="again" autocomplete="new-password">
         <button class="primary" id="p-save">Set password</button><button id="p-cancel">Cancel</button></div>
         <div class="hint">Their other sessions are signed out. Tell them the new password out of band.</div>`);
       p.querySelector('#p-cancel').onclick = closePanel;
@@ -358,6 +396,7 @@
         <div class="hint">Their authenticator and recovery codes stop working. They sign in with the password alone until they enrol again${u.role === 'admin' ? ' (admins are asked to enrol at their next sign-in)' : ''}.</div>
         <div class="row" style="margin-top:8px;"><button class="danger" id="p-confirm">Reset 2FA</button><button id="p-cancel">Cancel</button></div>`);
       p.querySelector('#p-cancel').onclick = closePanel;
+      panelRec(p, 'userTotpReset');
       p.querySelector('#p-confirm').onclick = async (ev) => {
         const out = await act(ev.target, 'users-msg', () => api(`/api/users/${encodeURIComponent(id)}/totp/reset`, { method: 'POST', body: {} }), `Two-factor reset for ${u.name}`);
         if (out) closePanel();
@@ -382,6 +421,7 @@
         <div class="hint">Their sessions end and the account is removed; past audit rows keep their user id. ${n ? `The ${n} agent${n === 1 ? '' : 's'} they own (${esc((u.agents || []).join(', '))}) become infrastructure agents: admin-only, nothing is deleted.` : 'They own no agents.'}</div>
         <div class="row" style="margin-top:8px;"><button class="danger" id="p-confirm">Delete user</button><button id="p-cancel">Cancel</button></div>`);
       p.querySelector('#p-cancel').onclick = closePanel;
+      panelRec(p, 'userDelete');
       p.querySelector('#p-confirm').onclick = async (ev) => {
         const out = await act(ev.target, 'users-msg', () => api(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Deleted ${u.name}`);
         if (out) closePanel();
@@ -523,9 +563,46 @@
     if (!out) return;
     $('invite-link').value = out.link || '';
     $('invite-expires').textContent = `Invite for ${out.login || body.login}${out.expiresAt ? `, expires ${when(out.expiresAt)}` : ''}. Send this link to them.`;
+    renderInviteAddresses(out);
     $('invite-result').style.display = 'block';
     $('invite-login').value = ''; $('invite-name').value = '';
     $('invite-link').focus(); $('invite-link').select();
+  });
+  // The server may send the addresses the invitee can reach (Part B of the invite-url spec).
+  // The token is the same for every address; the select only swaps the base of the shown link.
+  let inviteSuffix = '';
+  function inviteLinkFor(base) {
+    return (String(base || '').replace(/\/+$/, '')) + (inviteSuffix || '');
+  }
+  function renderInviteAddresses(out) {
+    const ow = $('invite-open-with'), wrap = $('invite-address-wrap'), sel = $('invite-address-select'), warn = $('invite-local-warning');
+    ow.textContent = ''; wrap.style.display = 'none'; warn.style.display = 'none'; sel.innerHTML = '';
+    const link = out.link || ''; if (!link) return;
+    let suffix = '';
+    try {
+      const u = new URL(link, location.origin); suffix = u.pathname + u.search;
+      ow.innerHTML = `The person you invite will open: ${esc(u.origin)}`;
+    } catch { suffix = link; ow.textContent = `The person you invite will open: ${link}`; }
+    inviteSuffix = suffix;
+    if (out.localOnly === true) {
+      const to = out.addressSetting || '/?settings=1';
+      warn.innerHTML = `This link only works on this computer. Open My Maestro from the address others use (for example your Tailscale address) and make the invite there, or set that address in <a href="${esc(to)}">Settings</a>.`;
+      warn.style.display = 'block';
+    }
+    const addresses = Array.isArray(out.addresses) ? out.addresses.filter(a => a && a.url) : [];
+    if (addresses.length > 1) {
+      sel.innerHTML = addresses.map((a, i) => `<option value="${esc(a.url)}"${i === 0 ? ' selected' : ''}>${esc(a.label || a.url)}: ${esc(a.url)}</option>`).join('');
+      wrap.style.display = 'block';
+    }
+  }
+  $('invite-address-select').addEventListener('change', (e) => {
+    const base = e.target.value; if (!base) return;
+    const next = inviteLinkFor(base);
+    try {
+      const u = new URL(next, location.origin);
+      $('invite-open-with').innerHTML = `The person you invite will open: ${esc(u.origin)}`;
+      $('invite-link').value = u.href;
+    } catch { $('invite-link').value = next; }
   });
   $('invite-copy').addEventListener('click', async () => {
     const text = $('invite-link').value; if (!text) return;
@@ -556,10 +633,10 @@
     catch (e) { setMsg('token-msg', e.message, 'error'); return; }
     if (data.scopes && !Object.keys(tokenScopes).length) { tokenScopes = data.scopes; renderScopeBoxes(); }
     const rows = (data.tokens || []).filter(t => !t.revokedAt);
-    if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">No tokens. A bot, dashboard or other program needs one to call the hub.</td></tr>'; return; }
+    if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">No tokens. A bot, dashboard or other program needs one to call your Maestro.</td></tr>'; return; }
     tb.innerHTML = rows.map(t => `<tr data-id="${esc(t.id)}">
       <td><b>${esc(t.name)}</b><div class="mono dim">${esc(t.id)}${t.loopbackOnly ? ' · this machine only' : ' · any host'}</div></td>
-      <td class="mono">${esc((t.scopes || []).join(', '))}</td><td class="mono">${t.agents ? esc(t.agents.join(', ')) : '—'}</td>
+      <td class="mono">${esc((t.scopes || []).join(', '))}</td><td class="mono">${t.agents ? esc(t.agents.join(', ')) : '—'}${t.models ? `<div class="dim">models: ${esc(t.models.join(', '))}</div>` : ''}</td>
       <td class="opt dim">${when(t.createdAt)}</td><td class="dim">${t.lastUsed ? ago(t.lastUsed) : 'never'}</td>
       <td class="dim">${t.expiresAt ? (Date.parse(t.expiresAt) < Date.now() ? 'expired ' : '') + when(t.expiresAt) : 'never'}</td>
       <td><button class="danger" data-act="revoke">Revoke</button></td></tr>`).join('');
@@ -568,7 +645,7 @@
     const btn = e.target.closest('button[data-act=revoke]'); if (!btn) return;
     const tr = btn.closest('tr'); const id = tr && tr.dataset.id; if (!id) return;
     const name = tr.querySelector('b') ? tr.querySelector('b').textContent : id;
-    if (!confirm(`Revoke the token "${name}"? Programs using it stop working at once.`)) return;
+    if (!await confirmCard(`Revoke the token "${name}"? Programs using it stop working at once.`, 'tokenRevoke', 'no', { yes: 'Revoke it', no: 'Keep it', danger: true })) return;
     btn.disabled = true;
     try { await api(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }); setMsg('token-msg', `Revoked ${name}.`, 'ok'); }
     catch (err) { setMsg('token-msg', err.message, 'error'); btn.disabled = false; }
@@ -579,7 +656,7 @@
     const btn = e.target.querySelector('button[type=submit]');
     $('token-result').style.display = 'none';
     const scopes = [...document.querySelectorAll('#token-scopes input[name=scope]:checked')].map(i => i.value);
-    const body = { name: $('token-name').value.trim(), scopes, agents: $('token-agents').value.trim() || null, loopbackOnly: $('token-local').checked, expiresDays: $('token-expires').value.trim() || null };
+    const body = { name: $('token-name').value.trim(), scopes, agents: $('token-agents').value.trim() || null, models: $('token-models').value.trim() || null, loopbackOnly: $('token-local').checked, expiresDays: $('token-expires').value.trim() || null };
     btn.disabled = true; setMsg('token-msg', '');
     let out = null;
     try { out = await api('/api/tokens', { method: 'POST', body }); }
@@ -588,9 +665,9 @@
     if (!out) return;
     $('token-secret').value = out.token || '';
     const t = out.record || {};
-    $('token-made').textContent = `Token "${t.name}" (${t.id}): scopes ${(t.scopes || []).join(', ')}${t.agents ? `; agents ${t.agents.join(', ')}` : ''}; ${t.loopbackOnly ? 'this machine only' : 'any host'}; expires ${t.expiresAt ? when(t.expiresAt) : 'never'}. Copy it now: it is not shown again.`;
+    $('token-made').textContent = `Token "${t.name}" (${t.id}): scopes ${(t.scopes || []).join(', ')}${t.agents ? `; agents ${t.agents.join(', ')}` : ''}${t.models ? `; models ${t.models.join(', ')}` : ''}; ${t.loopbackOnly ? 'this machine only' : 'any host'}; expires ${t.expiresAt ? when(t.expiresAt) : 'never'}. Copy it now: it is not shown again.`;
     $('token-result').style.display = 'block';
-    $('token-name').value = ''; $('token-agents').value = ''; $('token-expires').value = '';
+    $('token-name').value = ''; $('token-agents').value = ''; $('token-models').value = ''; $('token-expires').value = '';
     document.querySelectorAll('#token-scopes input[name=scope]').forEach(i => { i.checked = false; });
     $('token-secret').focus(); $('token-secret').select();
     await loadTokens(); loadAudit();

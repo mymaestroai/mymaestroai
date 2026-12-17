@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Maestro AI — Local models</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-recommend.js"></script>
+<script src="/ui-confirm.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F; --bg-card: #14171F; --bg-input: #040507; --border: #222632; --border-strong: #333846;
@@ -31,7 +33,7 @@
   button { font: inherit; font-size: 12px; padding: 5px 9px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: transparent; color: var(--text); cursor: pointer; white-space: nowrap; }
   button:hover { border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: wait; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
   button.danger { color: var(--error); border-color: rgba(255, 76, 76, .5); }
   input[type="text"], input[type="number"], select, textarea { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text); }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); outline: none; }
@@ -64,9 +66,9 @@
     <div class="row" style="margin-top:12px">
       <button id="btn-start" class="primary">Start</button><button id="btn-stop">Stop</button><button id="btn-restart">Restart</button><button id="btn-apply">Apply config</button><button id="btn-unload-all">Unload all</button>
       <span class="spacer"></span>
-      <button id="btn-install-swap">Install llama-swap</button><button id="btn-build-llama">Build llama.cpp</button><button id="btn-discover">Refresh hub model list</button>
+      <button id="btn-install-swap">Install llama-swap</button><button id="btn-build-llama">Build llama.cpp</button><button id="btn-discover">Refresh model list</button>
     </div>
-    <div class="hint">Start and Stop act on the proxy only; models load on first request. Apply config rewrites the proxy's config file after edits (the proxy watches it; a port change needs Restart). Build llama.cpp compiles llama-server for this machine in the background (5 to 15 minutes; CUDA when present, Homebrew on a Mac). Refresh hub model list makes new <span class="mono">local/…</span> ids appear in every model picker.</div>
+    <div class="hint">Start and Stop act on the proxy only; models load on first request. Apply config rewrites the proxy's config file after edits (the proxy watches it; a port change needs Restart). Build llama.cpp compiles llama-server for this machine in the background (5 to 15 minutes; CUDA when present, Homebrew on a Mac). Refresh model list makes new <span class="mono">local/…</span> ids appear in every model picker.</div>
     <div id="engine-msg" class="msg"></div>
   </section>
 
@@ -93,8 +95,9 @@
         <label class="f-llama">Draft arguments</label><input type="text" id="f-draftArgs" class="f-llama mono" placeholder="optional, e.g. --spec-type draft-dflash --spec-draft-n-max 15">
         <label class="f-llama">GPU layers (-ngl)</label><input type="number" id="f-ngl" class="f-llama" value="99" min="0">
         <label class="f-cmd">Command</label><input type="text" id="f-cmd" class="f-cmd mono" placeholder="my-server --port ${PORT} --model …">
-        <label>Context window (tokens)</label><input type="number" id="f-ctx" min="0" placeholder="e.g. 32768; 0 = engine default">
+        <label>Size of its working memory</label><input type="number" id="f-ctx" min="0" placeholder="in tokens, e.g. 32768; 0 = engine default">
         <label>Max output tokens</label><input type="number" id="f-maxOutput" min="0" placeholder="optional">
+        <label>Thinking effort</label><select id="f-effort"><option value="">Default (the model's own)</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option></select>
         <label>Idle unload (seconds)</label><input type="number" id="f-ttl" min="0" placeholder="blank = global setting; 0 = never">
         <label>Aliases</label><input type="text" id="f-aliases" placeholder="comma separated, optional">
         <label>Extra arguments</label><input type="text" id="f-extraArgs" class="mono" placeholder="appended to the engine command">
@@ -108,7 +111,7 @@
   <section id="settings">
     <h2>Settings</h2>
     <div class="grid2">
-      <label>Local models</label><label><input type="checkbox" id="s-enabled"> enabled (the hub lists local/… models and watches the proxy)</label>
+      <label>Local models</label><label><input type="checkbox" id="s-enabled"> enabled (your Maestro lists local/… models and watches the proxy)</label>
       <label>Proxy port</label><input type="number" id="s-port" min="1024" max="65535">
       <label>First engine port</label><input type="number" id="s-startPort" min="1024" max="65535">
       <label>Idle unload, global (seconds)</label><input type="number" id="s-globalTTL" min="0">
@@ -130,13 +133,16 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
+  // The in-page question with the recommendation (lib/ui-confirm.js; words = hubRecommend.DEFAULTS[key]): the drop-in for window.confirm.
+  const confirmCard = (question, key, rec, opts) => hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: (hubRecommend.DEFAULTS[key] || {}).why }, opts || {}));
+  const plural = (n, one, many) => `${n} ${Number(n) === 1 ? one : (many === undefined ? one + 's' : many)}`;   // '1 model' / '3 models'
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   let status = null; let editing = null;
   function setMsg(id, text, kind) { const el = $(id); el.textContent = text || ''; el.className = 'msg' + (text ? ' ' + (kind || 'info') : ''); if (text && kind === 'ok') setTimeout(() => { if (el.textContent === text) el.className = 'msg'; }, 6000); }
   async function api(url, opts = {}) {
     const init = { credentials: 'include', ...opts };
     if (opts.body !== undefined && typeof opts.body !== 'string') { init.body = JSON.stringify(opts.body); init.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }; }
-    let r; try { r = await fetch(url, init); } catch { throw new Error('Could not reach the hub.'); }
+    let r; try { r = await fetch(url, init); } catch { throw new Error('Could not reach your Maestro.'); }
     if (r.status === 401) { location.href = `/login?next=${encodeURIComponent(location.pathname)}`; throw new Error('Signed out'); }
     if (r.status === 403) throw new Error('This page needs an admin account.');
     let data = {}; try { data = await r.json(); } catch {}
@@ -187,9 +193,9 @@
   $('btn-restart').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/restart', { method: 'POST' }), 'Proxy restarted.'));
   $('btn-apply').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/apply', { method: 'POST' }), (r) => `Config written${r.problems && r.problems.length ? ' with problems: ' + r.problems.join('; ') : ''}.`));
   $('btn-unload-all').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/unload', { method: 'POST', body: {} }), 'Unloaded.'));
-  $('btn-install-swap').addEventListener('click', (e) => { if (!confirm('Download the pinned llama-swap release from GitHub (about 25 MB, checksum verified)?')) return; act(e.target, 'engine-msg', () => api('/api/local-models/install/llama-swap', { method: 'POST' }), (r) => `Installed llama-swap v${r.version}.`); });
-  $('btn-build-llama').addEventListener('click', (e) => { if (!confirm('Build llama.cpp from source in the background (git, cmake, compiler; 5 to 15 minutes)? On a Mac this runs brew install llama.cpp.')) return; act(e.target, 'engine-msg', () => api('/api/local-models/install/llama-cpp', { method: 'POST' }), (r) => `Build started as job ${r.jobId}; watch the jobs panel or come back in ten minutes and press Refresh.`); });
-  $('btn-discover').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/discover', { method: 'POST' }), (r) => `Hub model list refreshed: ${r.count} local model(s) listed.`));
+  $('btn-install-swap').addEventListener('click', async (e) => { const btn = e.target; if (!await confirmCard('Download the pinned llama-swap release from GitHub (about 25 MB, checksum verified)?', 'localSwapInstall', 'yes', { yes: 'Download', no: 'Cancel' })) return; act(btn, 'engine-msg', () => api('/api/local-models/install/llama-swap', { method: 'POST' }), (r) => `Installed llama-swap v${r.version}.`); });
+  $('btn-build-llama').addEventListener('click', async (e) => { const btn = e.target; if (!await confirmCard('Build llama.cpp from source in the background (git, cmake, compiler; 5 to 15 minutes)? On a Mac this runs brew install llama.cpp.', 'localLlamaBuild', 'no', { yes: 'Build it', no: 'Cancel' })) return; act(btn, 'engine-msg', () => api('/api/local-models/install/llama-cpp', { method: 'POST' }), (r) => `Build started as job ${r.jobId}; watch the jobs panel or come back in ten minutes and press Refresh.`); });
+  $('btn-discover').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/discover', { method: 'POST' }), (r) => `Model list refreshed: ${plural(r.count, 'local model', 'local models')} listed.`));
   $('btn-logs').addEventListener('click', loadLogs);
 
   // model rows
@@ -197,7 +203,7 @@
     const btn = e.target.closest('button[data-act]'); if (!btn) return;
     const id = btn.closest('tr').dataset.id; const actn = btn.dataset.act;
     if (actn === 'edit') { const m = (status.models || []).find(x => x.id === id); if (m) fillForm(m); window.scrollTo({ top: $('add').offsetTop - 60, behavior: 'smooth' }); return; }
-    if (actn === 'remove') { if (!confirm(`Remove "${id}" from the registry? The model file is not deleted.`)) return; return act(btn, 'models-msg', () => api(`/api/local-models/models/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Removed ${id}.`); }
+    if (actn === 'remove') { if (!await confirmCard(`Remove "${id}" from the registry? The model file is not deleted.`, 'localModelRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return; return act(btn, 'models-msg', () => api(`/api/local-models/models/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Removed ${id}.`); }
     if (actn === 'unload') return act(btn, 'models-msg', () => api('/api/local-models/unload', { method: 'POST', body: { id } }), `Unloaded ${id}.`);
     if (actn === 'load') { setMsg('models-msg', `Loading ${id}… (big models take a while)`, 'info'); return act(btn, 'models-msg', () => api('/api/local-models/load', { method: 'POST', body: { id } }), (r) => `${id} loaded in ${(r.ms / 1000).toFixed(1)} s.`); }
     if (actn === 'test') { const prompt = window.prompt('Test prompt', 'Reply with one short sentence: what model are you?'); if (prompt == null) return; setMsg('models-msg', `Asking ${id}…`, 'info'); return act(btn, 'models-msg', () => api('/api/local-models/test', { method: 'POST', body: { id, prompt } }), (r) => `${id} answered in ${(r.ms / 1000).toFixed(1)} s${r.tokensPerSec ? `, ${r.tokensPerSec} tok/s` : ''}: ${r.text}`); }
@@ -205,7 +211,7 @@
 
   // scan
   $('btn-scan').addEventListener('click', async (e) => {
-    const out = await act(e.target, 'models-msg', () => api('/api/local-models/scan', { method: 'POST', body: {} }), (r) => `${r.found.length} file(s) found in ${r.dirs.length} folder(s).`);
+    const out = await act(e.target, 'models-msg', () => api('/api/local-models/scan', { method: 'POST', body: {} }), (r) => `${plural(r.found.length, 'file', 'files')} found in ${plural(r.dirs.length, 'folder', 'folders')}.`);
     if (!out) return;
     $('scan-box').classList.remove('hidden');
     const known = new Set((status.models || []).map(m => m.path));
@@ -229,7 +235,7 @@
     editing = m.id && (status.models || []).some(x => x.id === m.id) ? m.id : null;
     $('form-title').textContent = editing ? `Edit model: ${editing}` : 'Add a model';
     $('btn-cancel-edit').classList.toggle('hidden', !editing);
-    for (const k of ['id', 'name', 'path', 'mmproj', 'draft', 'draftArgs', 'cmd', 'ctx', 'maxOutput', 'ttl', 'extraArgs', 'notes']) $('f-' + k).value = m[k] == null ? '' : m[k];
+    for (const k of ['id', 'name', 'path', 'mmproj', 'draft', 'draftArgs', 'cmd', 'ctx', 'maxOutput', 'effort', 'ttl', 'extraArgs', 'notes']) $('f-' + k).value = m[k] == null ? '' : m[k];
     $('f-engine').value = m.engine || 'llama.cpp'; $('f-ngl').value = m.ngl == null ? 99 : m.ngl;
     $('f-aliases').value = (m.aliases || []).join(', '); $('f-env').value = (m.env || []).join('\n');
     showEngineFields();
@@ -238,7 +244,7 @@
   $('model-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
-    const body = { id: $('f-id').value.trim(), engine: $('f-engine').value, name: $('f-name').value, path: $('f-path').value, mmproj: $('f-mmproj').value, draft: $('f-draft').value, draftArgs: $('f-draftArgs').value, ngl: $('f-ngl').value, cmd: $('f-cmd').value, ctx: $('f-ctx').value, maxOutput: $('f-maxOutput').value, ttl: $('f-ttl').value, aliases: $('f-aliases').value, extraArgs: $('f-extraArgs').value, env: $('f-env').value, notes: $('f-notes').value };
+    const body = { id: $('f-id').value.trim(), engine: $('f-engine').value, name: $('f-name').value, path: $('f-path').value, mmproj: $('f-mmproj').value, draft: $('f-draft').value, draftArgs: $('f-draftArgs').value, ngl: $('f-ngl').value, cmd: $('f-cmd').value, ctx: $('f-ctx').value, maxOutput: $('f-maxOutput').value, effort: $('f-effort').value, ttl: $('f-ttl').value, aliases: $('f-aliases').value, extraArgs: $('f-extraArgs').value, env: $('f-env').value, notes: $('f-notes').value };
     const out = await act(btn, 'form-msg', () => api('/api/local-models/models', { method: 'POST', body }), (r) => `Saved ${r.model.id}${r.running ? ' (proxy config updated)' : ''}. ${r.problems && r.problems.length ? 'Config problems: ' + r.problems.join('; ') : ''}`);
     if (out) fillForm({});
   });

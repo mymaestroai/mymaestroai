@@ -162,7 +162,7 @@ test('a refusal: plan_limit says whether anything switches, and the push goes ou
   const ev = { status: 'rejected', rateLimitType: 'seven_day_overage_included', resetsAt: Math.floor(Date.parse(later) / 1000) };
   pu.noteEvent(ev, 'claude-fable-5-1', 'doc'); pu.noteEvent(ev, 'claude-fable-5-1', 'writer');
   assert.deepStrictEqual(published.filter(p => p.t === 'plan_limit').map(p => p.d.autoSwitch), [false, false]);
-  assert.strictEqual(pushed.length, 1); assert.match(pushed[0].title, /Claude plan stopped Fable/); assert.match(pushed[0].body, /need another model/);
+  assert.strictEqual(pushed.length, 1); assert.match(pushed[0].title, /Claude plan stopped Fable/); assert.match(pushed[0].body, /sign in with a different Claude account, use an API key instead, or wait/);   // the push offers the fix (plan-used-up card)
   assert.strictEqual(pu.fallbackFor('claude-sdk/claude-fable-5-1', {}), null, 'and nothing switches by itself');
 });
 
@@ -257,7 +257,7 @@ test('a refusal with extra usage out of credit says why', () => {
   assert.strictEqual(pu.snapshot().windows.seven_day.rejected, true);
   assert.ok(published.some(p => p.t === 'plan_limit'));
   assert.strictEqual(pushed.length, 1);
-  assert.strictEqual(pushed[0].body, `Until ${whenText(CAPTURED_RESET)}. The extra-usage credit is used up; the extra-usage period resets ${dateText(CAPTURED_OVERAGE_RESET)}. Agents on Opus need another model: choose them in Settings → Claude plan, or in each chat header.`);
+  assert.strictEqual(pushed[0].body, `Until ${whenText(CAPTURED_RESET)}. The extra-usage credit is used up; the extra-usage period resets ${dateText(CAPTURED_OVERAGE_RESET)}. Open this to sign in with a different Claude account, use an API key instead, or wait.`);
   assert.strictEqual(pu.snapshot().overage.inUse, false);
   assert.strictEqual(pu.snapshot().overage.disabledReason, 'out_of_credits');
 });
@@ -268,7 +268,7 @@ test('an old refusal without overage fields reads exactly as before', () => {
   assert.strictEqual(pu.snapshot().windows.seven_day.rejected, true); assert.strictEqual(pu.snapshot().models.opus.rejected, true);
   assert.ok(published.some(p => p.t === 'plan_limit'));
   assert.strictEqual(pushed[0].title, 'Claude plan stopped Opus');
-  assert.strictEqual(pushed[0].body, `Until ${whenText(CAPTURED_RESET)}. Agents on Opus need another model: choose them in Settings → Claude plan, or in each chat header.`);
+  assert.strictEqual(pushed[0].body, `Until ${whenText(CAPTURED_RESET)}. Open this to sign in with a different Claude account, use an API key instead, or wait.`);
   assert.strictEqual(pu.snapshot().overage, null);
 });
 
@@ -401,7 +401,7 @@ test('refusal text: a date only for a limit that resets', () => {
   const { pu, pushed } = rig({ settings: {} });
   pu.noteEvent({ ...REFUSED_OOC, overageDisabledReason: 'org_level_disabled' }, OPUS, 'lead');
   assert.doesNotMatch(pushed[0].body, /extra-usage period|comes back/);
-  assert.ok(pushed[0].body.includes('Extra usage is turned off for this account. Agents on Opus'));
+  assert.ok(pushed[0].body.includes('Extra usage is turned off for this account. Open this to sign in with a different Claude account'));
 });
 
 test('a refusal is lifted when extra usage is carrying requests again, and a later poll keeps it lifted', async () => {

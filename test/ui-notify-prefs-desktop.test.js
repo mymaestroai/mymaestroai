@@ -183,7 +183,7 @@ test('four kinds in order, labels and hints; the agent kinds are the first three
   assert.strictEqual(h.NOTIFY_KINDS[0][2], 'When an agent needs your answer or approval');
   assert.strictEqual(h.NOTIFY_KINDS[1][2], 'Things you asked an agent to tell you about, and replies you asked to hear about');
   assert.strictEqual(h.NOTIFY_KINDS[2][2], 'Reports and other notices');
-  assert.strictEqual(h.NOTIFY_KINDS[3][2], 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub, health problems (a full disk)');
+  assert.strictEqual(h.NOTIFY_KINDS[3][2], 'Sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro, health problems (a full disk)');
   assert.deepStrictEqual([...h.NOTIFY_AGENT_KINDS.map(k => k[0])], ['questions', 'requested', 'other']);
 });
 
@@ -210,7 +210,7 @@ test('bell icon with three kinds: muted only when all three are off; security do
 test('security off shows one plain warning line; on and away show none', () => {
   const h = lift();
   const w = h.notifySecurityWarning('off');
-  assert.ok(w.includes("You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub or health problems such as a full disk."));
+  assert.ok(w.includes("You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro or health problems such as a full disk."));
   assert.strictEqual(h.notifySecurityWarning('on'), '');
   assert.strictEqual(h.notifySecurityWarning('away'), '');
   assert.strictEqual(h.notifySecurityWarning(undefined), '');
@@ -230,9 +230,11 @@ test('settings rows come from the four kinds; overrides and the bell menu list o
 });
 
 test('the household reminder row is "Question reminders"; no second "Questions" label in the section', () => {
-  const a = app.indexOf('id="st-notify-section"');
-  const b = app.indexOf('id="st-chat-section"');
+  const from = app.indexOf('async function openSettings() {');   // the admin dialog (a member's one-group dialog is drawn before it and has no household row)
+  const a = app.indexOf('id="st-notify-section"', from);
+  const b = app.indexOf('id="st-chat-section"', a);
   const sec = app.slice(a, b);
+  assert.ok(from > 0 && a > from && b > a);
   assert.match(sec, /<label>Question reminders<\/label>\s*<select id="st-question-after" onchange="saveQuestionAfter\(this\.value\)"/);
   assert.doesNotMatch(sec, /<label[^>]*>Questions<\/label>/);
   // the per-person rows are labelled from NOTIFY_KINDS, so "Questions" appears there once
@@ -246,13 +248,18 @@ test('the bell menu closes when the visible chat tab changes', () => {
   assert.ok(body.indexOf('notifyBellClose(false)') < body.indexOf("classList.add('active')"));
 });
 
-test('the ⋯ menu has "Notifications for this agent", which opens the bell menu of the visible chat', () => {
+test('Settings → Notifications has "For an agent" (the bell menu of an agent, the visible chat first); the ⋯ menu points there', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  const menu = html.slice(html.indexOf('id="more-menu"'), html.indexOf('id="more-menu"') + 3000);
-  assert.match(menu, /id="notify-agent-item" class="more-item" role="menuitem"[^>]*onclick="closeMoreMenu\(\); notifyBellOpenVisible\(\)">🔔 Notifications for this agent<\/button>/);
-  const f = app.slice(app.indexOf('function notifyBellOpenVisible'), app.indexOf('// Presence: tells the hub'));
-  assert.match(f, /activeChat/);
-  assert.match(f, /notifyBellToggle\(id\)/);
+  // menu split (gear = what you set, ⋯ = what you do): #notify-agent-item left the ⋯ menu; its last line opens Settings at the For an agent row
+  assert.ok(!html.includes('notify-agent-item') && !html.includes('id="more-menu"') && !html.includes('more-moved-item'), 'no ⋯ menu pointer any more (P4-11)');
+  const n = app.slice(app.indexOf('id="st-notify-section"'), app.indexOf('setTimeout(loadNotifySettings'));
+  assert.match(n, /<div class="st-row" id="st-notify-agent" data-no-dirty><label for="st-nb-agent">For an agent<\/label><select id="st-nb-agent" onchange="stNotifyAgentPaint\(\)"><\/select><\/div>/);
+  assert.match(n, /<div id="st-nb-agent-box" class="st-nb-box" data-no-dirty><\/div>/);
+  assert.match(app, /stModal\(html\);\s*stTuningMount\(\); stNotifyAgentFill\(\);/);
+  const f = app.slice(app.indexOf('function stNotifyAgentFill'), app.indexOf('// Presence: tells the hub'));
+  assert.match(f, /activeChat/);   // the chat on screen first
+  assert.match(f, /notifyBellMenuHtml\(agent, display\)/);   // the bell's own choices
+  assert.match(f, /notifyPrefsRequest\('PUT', \{ agent: who, prefs: /);   // and its own save
 });
 
 // Round 4: the Notify me toast follows the "Requests you made" setting.

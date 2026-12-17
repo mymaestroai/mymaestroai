@@ -1,0 +1,16 @@
+{
+  "checked": "2026-12-02",
+  "urls": {
+    "https://claude.com/pricing": "ok",
+    "https://learn.chatgpt.com/docs/pricing": "ok",
+    "https://platform.claude.com/settings/keys": "ok",
+    "https://platform.openai.com/api-keys": "ok",
+    "https://aistudio.google.com/apikey": "ok",
+    "https://openrouter.ai/settings/keys": "ok",
+    "https://console.perplexity.ai": "ok",
+    "https://elevenlabs.io/app/settings/api-keys": "ok",
+    "https://api-dashboard.search.brave.com/app/keys": "ok",
+    "https://serper.dev": "ok",
+    "https://app.tavily.com/home": "ok"
+  }
+}

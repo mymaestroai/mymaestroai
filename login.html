@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#090B0F">
 <title>My Maestro AI — Sign in</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-twofactor.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F;
@@ -35,13 +36,14 @@
   }
   .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
   .brand .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .brand img.logo { background: none; object-fit: cover; }
   .brand h1 { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
   h2 { font-size: 19px; font-weight: 600; margin-bottom: 4px; }
   .sub { color: var(--text-dim); font-size: 13px; margin-bottom: 18px; line-height: 1.4; }
   form { display: none; }
   form.on { display: block; }
   label { display: block; font-size: 12px; color: var(--text-dim); margin: 12px 0 5px; }
-  input[type="text"], input[type="email"], input[type="password"] {
+  input[type="text"], input[type="email"], input[type="password"], input[data-eye] {
     width: 100%; padding: 11px 12px; border: 1px solid var(--border); border-radius: 8px;
     background: var(--bg-input); color: var(--text); font-size: 16px; outline: none;
   }
@@ -52,7 +54,7 @@
   .check input { width: 18px; height: 18px; accent-color: var(--accent); }
   button.primary {
     width: 100%; margin-top: 18px; padding: 12px; border: none; border-radius: 8px;
-    background: var(--accent); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
+    background: var(--accent); color: var(--on-accent, #fff); font-size: 15px; font-weight: 600; cursor: pointer;
   }
   button.primary:hover { background: var(--accent-hover); }
   button.primary:disabled { opacity: .55; cursor: wait; }
@@ -63,13 +65,24 @@
   .error.on { display: block; }
   .error.warn { background: rgba(245, 166, 35, .1); border-color: rgba(245, 166, 35, .35); color: var(--warning); }
   .error.ok { background: rgba(0, 211, 149, .1); border-color: rgba(0, 211, 149, .35); color: var(--success); }
+  .forgot { margin-top: 8px; font-size: 12px; color: var(--text-dim); line-height: 1.4; }
+  .forgot code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-word; }
   .foot { margin-top: 16px; font-size: 12px; color: var(--text-dim); text-align: center; }
   #loading { color: var(--text-dim); font-size: 13px; }
+  .tf-badge { display: inline-block; margin-bottom: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(0, 211, 149, .12); border: 1px solid rgba(0, 211, 149, .35); color: var(--success); }
+  .tf-skiprow { text-align: center; }
+  .tf-warning h2 { font-size: 19px; font-weight: 600; margin-bottom: 8px; color: var(--warning); }
+  .tf-warning p { font-size: 13px; line-height: 1.45; color: var(--text-dim); margin-bottom: 8px; }
+  .tf-password { margin: 8px 0; }
+  .tf-password label { margin: 8px 0 5px; }
+  .tf-password input { display: block; width: 100%; box-sizing: border-box; }
+  .tf-warning-buttons { display: flex; flex-direction: column; gap: 4px; }
+  .tf-warning-buttons .secondary { width: 100%; margin-top: 8px; padding: 11px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; cursor: pointer; }
 </style>
 </head>
 <body>
 <div class="card">
-  <div class="brand"><div class="logo">🧠</div><h1>My Maestro AI</h1></div>
+  <div class="brand"><img class="logo" src="/icons/hub-192.png" alt="My Maestro AI" width="30" height="30"><h1>My Maestro AI</h1></div>
   <div id="loading">Loading…</div>
 
   <!-- (a) Sign in -->
@@ -79,7 +92,8 @@
     <label for="login-email">Email</label>
     <input type="email" id="login-email" name="username" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required>
     <label for="login-password">Password</label>
-    <input type="password" id="login-password" name="password" autocomplete="current-password" required>
+    <input type="password" id="login-password" name="password" autocomplete="current-password" data-eye required>
+    <div class="forgot" id="login-forgot">Forgot it? On the computer that runs your Maestro, run: <code>mymaestro reset-password &lt;your email&gt;</code></div>
     <button class="primary" type="submit">Sign in</button>
     <div class="error" id="login-error"></div>
   </form>
@@ -106,23 +120,42 @@
     <label for="invite-name">Your name</label>
     <input type="text" id="invite-name" name="name" autocomplete="name" required>
     <label for="invite-password">Password (at least 12 characters)</label>
-    <input type="password" id="invite-password" name="new-password" autocomplete="new-password" minlength="12" required>
+    <input type="password" id="invite-password" name="new-password" autocomplete="new-password" data-eye minlength="12" required>
     <label for="invite-password2">Password again</label>
-    <input type="password" id="invite-password2" autocomplete="new-password" minlength="12" required>
+    <input type="password" id="invite-password2" autocomplete="new-password" data-eye minlength="12" required>
     <button class="primary" type="submit">Create my account</button>
     <div class="error" id="invite-error"></div>
+  </form>
+
+  <!-- (c2) Admin invitee: two-factor is recommended, skipping asks first -->
+  <form id="f-invite-2fa" autocomplete="off">
+    <h2 id="tf-heading">Protect your account with two-factor</h2>
+    <span class="tf-badge" id="tf-recommended"></span>
+    <div class="sub" id="tf-offer"></div>
+    <button class="primary" type="button" id="tf-setup"></button>
+    <p class="tf-skiprow"><button class="link" type="button" id="tf-skip"></button></p>
+    <div class="error" id="tf-error"></div>
+  </form>
+
+  <!-- (c3) The skip warning -->
+  <form id="f-invite-2fa-warn" autocomplete="off">
+    <div id="tf-warn-slot"></div>
+    <div class="error" id="tf-warn-error"></div>
   </form>
 
   <!-- Dead invite link -->
   <form id="f-invite-bad">
     <h2>Invitation not available</h2>
     <div class="error on" id="invite-bad-error"></div>
-    <div class="foot">Ask the hub administrator for a new invitation link.</div>
+    <div class="foot">Ask the administrator of your Maestro for a new invitation link.</div>
     <button class="link" type="button" onclick="location.href = '/login'">Go to sign in</button>
   </form>
   <div class="foot"><a href="/help#trouble" style="color:var(--accent);text-decoration:none">Trouble signing in? Help</a></div>
 </div>
 
+<script src="/ui-restart-wait.js"></script>
+<script src="/password-eye.js"></script>
+<script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
 <script>
 (function () {
   'use strict';
@@ -156,17 +189,83 @@
     el.className = 'error' + (msg ? ' on' : '') + (kind ? ' ' + kind : '');
   }
 
+  // While My Maestro is away (no answer, or 503 { restarting }) every request here waits and goes again (1 s, 2 s, 4 s ...
+  // at most 10 s apart, no limit): the page says "Restarting… this takes a few seconds." only when a reliable signal says so (a 502/503/504 answer),
+  // else "Can't reach your Maestro…" (RW.WORDS.unreachable); the pressed button says "Restarting…, one moment" or "Trying again…",
+  // and nothing typed is lost (lib/ui-restart-wait.js).
+  const RW = window.HubRestartWait || null;
+  const bar = RW ? RW.makeBar(document) : null;
+  let awayBtn = null, awayBtnText = '', awayLoadingText = null;
+  function awayClear() {
+    if (bar) bar.hide();
+    const l = $('loading');
+    if (l && awayLoadingText !== null) { l.textContent = awayLoadingText; awayLoadingText = null; }
+    if (awayBtn) { if (RW.isAwayButtonWords(awayBtn.textContent)) awayBtn.textContent = awayBtnText; awayBtn = null; }
+  }
+  // o.noResend: a one-time request (sign-in, two-factor code, invite): after a network error (or a 502 / 504 from a proxy) it is NEVER sent again,
+  // the server may have done it and only the answer was lost (afterNetworkError asks where things stand). A 503 { restarting } (not received) is still waited out and sent again.
+  function hubFetch(url, init, o) {
+    if (!RW) return fetch(url, init);
+    return RW.retryFetch(url, init, {
+      noResend: !!(o && o.noResend),
+      onProbe(info) {   // each failed try: the words follow what is known (restarting only from a reliable signal, else "Can't reach your Maestro…")
+        const words = RW.awayWords(info);
+        bar.show(words);
+        const l = $('loading');
+        if (l && l.style.display !== 'none') { if (awayLoadingText === null) awayLoadingText = l.textContent; l.textContent = words; }
+        const b = awayBtn || document.querySelector('form.on button.primary');
+        if (b && b.disabled) { if (!awayBtn) { awayBtn = b; awayBtnText = b.textContent; } b.textContent = RW.awayButtonWords(words); }
+      },
+      onBack: awayClear,
+    });
+  }
+
   // POST JSON; resolves to { status, body }. Network errors become a readable message.
-  async function post(url, body) {
+  // once: a one-time request, never sent again after a network error; the result then has netError: true (the caller runs afterNetworkError).
+  async function post(url, body, once) {
     let r;
     try {
-      r = await fetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      r = await hubFetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { noResend: !!once });
     } catch (e) {
-      return { status: 0, body: { error: 'Could not reach the hub. Check your connection and try again.' } };
+      return { status: 0, netError: !!once, body: { error: 'Could not reach your Maestro. Check your connection and try again.' } };
     }
     let data = {};
-    try { data = await r.json(); } catch { data = {}; }
+    try { data = await r.json(); } catch { if (once) return { status: 0, netError: true, body: { error: 'Could not reach your Maestro. Check your connection and try again.' } }; data = {}; }   // a one-time answer cut in the middle is as ambiguous as no answer
     return { status: r.status, body: data };
+  }
+
+  // A one-time request ended without a usable answer: the server may or may not have done it. Wait until My Maestro answers again
+  // (the "Restarting…" bar stays), ask where things stand, and never send it twice. kind: 'login' | 'totp' | 'invite'.
+  const RESTARTED_SENTENCE = 'Your Maestro restarted while you were signing in. Please try again.';
+  const NO_RECORD_SENTENCE = 'Your Maestro restarted while you were signing in. If your account was created, sign in below; if not, ask for a new invitation.';
+  async function afterNetworkError(kind) {
+    let st = null;
+    try { const r = await hubFetch('/api/auth/status', { credentials: 'include', cache: 'no-store' }); if (r.ok) st = await r.json(); } catch { st = null; }
+    let inviteUsed = false;   // only an answer that clearly says "used up" (404 with used: true) counts; any other answer or failure is "cannot tell"
+    if (kind === 'invite' && !(st && st.signedIn && !st.pendingTotp)) {
+      try { const r = await hubFetch(`/api/auth/invite?token=${encodeURIComponent(token)}`, { credentials: 'include' }); let d = null; try { d = await r.json(); } catch { d = null; } inviteUsed = !!(r.status === 404 && d && d.used === true); } catch { inviteUsed = false; }
+    }
+    awayClear();
+    const signedIn = !!(st && st.signedIn);
+    if (signedIn && !st.pendingTotp) {
+      // The lost invite answer carried the two-factor offer: an admin without two-factor is still offered it before carrying on.
+      // Whether two-factor is still required for admins is read from /api/me (admin2faRequired, the field the other pages use); when it cannot be read it counts as required,
+      // so the skip button makes the same skip call as after a successful invitation (needsTotpEnrol there), never a bare redirect.
+      if (kind === 'invite' && st.user && st.user.role === 'admin' && !st.user.totpEnabled) {
+        let required = true;
+        try { const r = await hubFetch('/api/me', { credentials: 'include', cache: 'no-store' }); if (r.ok) { const me = await r.json(); required = !(me && me.admin2faRequired === false); } } catch { required = true; }
+        tfAlreadyOptional = !required; showTwoFactorOffer(); return;
+      }
+      location.href = destination(); return;   // it went through: carry on as after a successful sign-in
+    }
+    if (kind === 'login' && signedIn && st.pendingTotp) { show('f-totp'); return; }
+    if (kind === 'invite') {
+      if (inviteUsed && st) { show('f-login'); setError('login-error', NO_RECORD_SENTENCE, 'warn'); return; }   // no record is left: accepted OR revoked, so the words do not claim the account exists
+      setError('invite-error', RESTARTED_SENTENCE); return;
+    }
+    if (kind === 'totp' && st && !signedIn) { show('f-login'); setError('login-error', RESTARTED_SENTENCE); return; }
+    setError(kind === 'totp' ? 'totp-error' : 'login-error', RESTARTED_SENTENCE);
+    if (kind === 'totp') $('totp-code').select();
   }
 
   function errorText(res, fallback) {
@@ -195,7 +294,8 @@
   onSubmit('f-login', 'login-error', async () => {
     const login = $('login-email').value.trim(), password = $('login-password').value;
     if (!login || !password) { setError('login-error', 'Enter your email and password.'); return; }
-    const res = await post('/api/auth/login', { login, password });
+    const res = await post('/api/auth/login', { login, password }, true);
+    if (res.netError) { await afterNetworkError('login'); return; }
     if (res.status !== 200 || !res.body.ok) { setError('login-error', errorText(res)); return; }
     if (res.body.needsTotp) { show('f-totp'); return; }
     location.href = destination();
@@ -205,7 +305,8 @@
   onSubmit('f-totp', 'totp-error', async () => {
     const code = $('totp-code').value.trim();
     if (!code) { setError('totp-error', 'Enter the code.'); return; }
-    const res = await post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked });
+    const res = await post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked }, true);   // a code (or recovery code) works once: never sent again after a network error
+    if (res.netError) { await afterNetworkError('totp'); return; }
     if (res.status === 401 && res.body && /sign in first/i.test(res.body.error || '')) { show('f-login'); setError('login-error', 'Your session expired. Sign in again.'); return; }
     if (res.status !== 200 || !res.body.ok) { setError('totp-error', errorText(res, 'That code was not accepted.')); $('totp-code').select(); return; }
     if (res.body.recovery) {
@@ -231,16 +332,53 @@
     const name = $('invite-name').value.trim();
     const password = $('invite-password').value, again = $('invite-password2').value;
     if (password !== again) { setError('invite-error', 'The two passwords do not match.'); $('invite-password2').focus(); return; }
-    const res = await post('/api/auth/invite/accept', { token, password, name });
+    const res = await post('/api/auth/invite/accept', { token, password, name }, true);   // the invite is used up by it: never sent again after a network error
+    if (res.netError) { await afterNetworkError('invite'); return; }
     if (res.status !== 200 || !res.body.ok) { setError('invite-error', errorText(res, 'Could not accept the invitation.')); return; }
-    // Admin invitees must enrol a second factor: the hub page opens its security dialog.
-    location.href = res.body.needsTotpEnrol ? '/?security=1' : destination();
+    // Admin invitees are offered a second factor (recommended); "Set it up" opens the hub's security dialog, skipping asks first.
+    // Every new admin without two-factor is offered it (offerTotpEnrol), also once it is optional for admins (needsTotpEnrol false).
+    if (res.body.needsTotpEnrol || res.body.offerTotpEnrol) { tfAlreadyOptional = res.body.needsTotpEnrol !== true; showTwoFactorOffer(); return; }
+    location.href = destination();
   });
+  let tfAlreadyOptional = false;
+
+  // (c2) Two-factor offer for an admin invitee; every word comes from hubTwoFactor.TEXT.
+  const TF = window.hubTwoFactor;
+  function goSetUp() { location.href = '/?security=1'; }
+  function showTwoFactorOffer() {
+    $('tf-recommended').textContent = TF.TEXT.recommended;
+    $('tf-offer').textContent = TF.TEXT.offer;
+    $('tf-setup').textContent = TF.TEXT.setUp;
+    $('tf-skip').textContent = TF.TEXT.skipForNow;
+    show('f-invite-2fa');
+    $('tf-setup').focus();
+  }
+  $('tf-setup').addEventListener('click', goSetUp);
+  $('tf-skip').addEventListener('click', () => {
+    const slot = $('tf-warn-slot');
+    setError('tf-warn-error', '');
+    const box = skipBox = TF.buildWarning(document, { onSetup: goSetUp, onSkip: skipTwoFactor, alreadyOptional: tfAlreadyOptional });
+    slot.replaceChildren(box);
+    show('f-invite-2fa-warn');
+    box.focusFirst();
+  });
+  let skipBox = null;
+  async function skipTwoFactor(password) {
+    setError('tf-warn-error', '');
+    if (tfAlreadyOptional) { location.href = destination(); return; }   // nothing to change: two-factor is already optional
+    const payload = { confirm: true };
+    if (typeof password === 'string') payload.password = password;
+    const res = await post('/api/security/admin-2fa/skip', payload);
+    const outcome = TF.skipOutcome(res.status, res.body);
+    if (outcome.kind === 'ok') { location.href = destination(); return; }
+    if (outcome.kind === 'password') { if (skipBox) skipBox.askPassword(outcome.why); return; }
+    setError('tf-warn-error', TF.TEXT.skipFailed, 'warn');
+  }
 
   async function loadInvite() {
     let r, data = {};
-    try { r = await fetch(`/api/auth/invite?token=${encodeURIComponent(token)}`, { credentials: 'include' }); }
-    catch { show('f-invite-bad'); $('invite-bad-error').textContent = 'Could not reach the hub. Check your connection and reload.'; return; }
+    try { r = await hubFetch(`/api/auth/invite?token=${encodeURIComponent(token)}`, { credentials: 'include' }); }
+    catch { show('f-invite-bad'); $('invite-bad-error').textContent = 'Could not reach your Maestro. Check your connection and reload.'; return; }
     try { data = await r.json(); } catch { data = {}; }
     if (!r.ok || !data.ok || !data.invite) { show('f-invite-bad'); $('invite-bad-error').textContent = data.error || 'This invite link is invalid or has expired'; return; }
     const inv = data.invite;
@@ -254,8 +392,8 @@
     if (token) return loadInvite();
     if (location.pathname === '/invite') { show('f-invite-bad'); $('invite-bad-error').textContent = 'This invite link is missing its token. Open the full link you were sent.'; return; }
     let status = null;
-    try { const r = await fetch('/api/auth/status', { credentials: 'include' }); if (r.ok) status = await r.json(); } catch {}
-    if (!status) { show('f-login'); setError('login-error', 'Could not reach the hub. Check your connection and reload.'); return; }
+    try { const r = await hubFetch('/api/auth/status', { credentials: 'include' }); if (r.ok) status = await r.json(); } catch {}
+    if (!status) { show('f-login'); setError('login-error', 'Could not reach your Maestro. Check your connection and reload.'); return; }
     if (status.setupNeeded) { location.replace('/welcome' + location.search); return; }   // first account: the Welcome page
     if (status.signedIn && status.pendingTotp) return show('f-totp');
     if (status.signedIn) { location.replace(destination()); return; }

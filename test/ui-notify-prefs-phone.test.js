@@ -99,7 +99,11 @@ test('the toggle itself is unchanged: same API call, notifyArmed and the no-devi
 
 test('the ⋮ menu: a Notifications item next to the test item opens the defaults sheet with the per-agent list and Reset', () => {
   const i = html.indexOf('id="menu-notify-test"'), j = html.indexOf('id="menu-notify-prefs"');
-  assert.ok(i > 0 && j > 0 && Math.abs(j - i) < 300, 'next to Send a test notification');   // phone-menu reorder: Notification settings now comes just before the test item in the same group
+  // menu split (gear = what you set, ⋯ = what you do): the test item moved to the "This device" group (right after Notifications); Notification settings stays in "Your notifications", the next group with a title
+  const dev = html.indexOf('data-group="device"'), notifyG = html.indexOf('data-group="notify"');
+  assert.ok(dev > 0 && i > dev && html.indexOf('id="menu-notify"') > dev && html.indexOf('id="menu-notify"') < i, 'Send a test notification follows Notifications in This device');
+  assert.ok(notifyG > i && j > notifyG && j - notifyG < 300, 'Notification settings opens the Your notifications group');
+  assert.ok(html.includes('id="menu-gt-notify">Your notifications<'));
   assert.ok(html.includes('<dialog id="notify-prefs-sheet"'));
   assert.ok(js.includes("$('menu-notify-prefs')?.addEventListener('click'") && js.includes('openNotifyPrefsSheet()'));
   const paint = fn('paintNotifyPrefsSheet');
@@ -281,7 +285,7 @@ test('the defaults sheet: a plain warning under Security and access only when it
   assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), 'four rows in order');
   ctx.notifyPrefs = { default: { questions: 'on', requested: 'on', other: 'on', security: 'off' }, agents: {} };
   ctx.paint();
-  const w = "You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted hub or health problems such as a full disk.";
+  const w = "You won't be told about sign-in and passkey changes, wallet locks, failed backups, access changes, a halted Maestro or health problems such as a full disk.";
   assert.ok(el.innerHTML.includes(w), 'warning shown');
   assert.ok(el.innerHTML.indexOf(w) > el.innerHTML.indexOf('data-nd="security"') && el.innerHTML.indexOf(w) < el.innerHTML.indexOf('Agents with their own setting'), 'right under the security row');
   ctx.notifyPrefs = { default: { security: 'away' }, agents: {} };

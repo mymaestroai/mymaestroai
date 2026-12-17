@@ -90,7 +90,7 @@ test('caps: hub cap counts pay-per-use only; the reason says so', () => {
   l.record({ agent: 'scout', model: 'openai/gpt-5', costUsd: 6 });
   o = l.overCap('maestro');
   assert.strictEqual(o.capped, true);
-  assert.match(o.reason, /^the hub is over its daily pay-per-use cap \(\$7\.24 of \$5\)$/);
+  assert.match(o.reason, /^your Maestro is over its daily pay-per-use cap \(\$7\.24 of \$5\)$/);
 });
 
 test('caps: per-agent cap counts that agent\'s pay-per-use only', () => {
@@ -127,7 +127,7 @@ test('desktop source: the chip hides below half a cent and never prints planValu
   assert.ok(set.includes("'Restart your Maestro to see pay-per-use spend.'"), 'an older hub answer gets a restart line, not a figure');
   assert.ok(set.includes("'less than $0.01'") && set.includes('with no known price'), 'sub-cent and unpriced calls are said, not hidden');
   assert.ok(set.includes('pay-per-use caps:'));
-  assert.ok(app.includes('Daily pay-per-use cap per agent ($)') && app.includes('Daily pay-per-use cap, whole hub ($)'));
+  assert.ok(app.includes('Daily pay-per-use cap per agent ($)') && app.includes('Daily pay-per-use cap, your whole Maestro ($)'));
   assert.ok(app.includes('Caps count pay-per-use spend only (API keys and paid cloud voices), never plan use.'));
   const tag = html.match(/<span id="spend-today"[^>]*>/)[0];
   assert.ok(!/API-equivalent/.test(tag));
@@ -198,5 +198,5 @@ test('Settings on an older hub answer: no figure, but caps and credits are still
   const set = app.slice(app.indexOf('async function paintSpendSettings'), app.indexOf('async function saveSpendCaps'));
   assert.ok(set.includes("const legacy = typeof t.paidTurns !== 'number';"));
   assert.ok(!/paidTurns !== 'number'\)[^\n]*return;/.test(set), 'the older-hub path must not return before the cap inputs are filled');
-  assert.ok(set.indexOf("box.textContent = 'Restart your Maestro to see pay-per-use spend.'") < set.indexOf("agentInp.value = caps.perAgentDailyUsd"));
+  assert.ok(set.indexOf("box.textContent = 'Restart your Maestro to see pay-per-use spend.'") < set.indexOf("capLoaded(agentInp, caps.perAgentDailyUsd"));   // the caps are now filled through capLoaded (it keeps a typed value), not by assigning .value
 });

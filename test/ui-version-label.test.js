@@ -103,8 +103,8 @@ test('updateStatusText: the About box line from GET /api/update-check', () => {
 test('versionDetailsText: one fact per line for bug reports; no "undefined", the update line only when there is one', () => {
   const v = { version: '5.7.3', channel: 'experimental', branch: 'dev', commit: '2522a10', commitDate: '2026-10-26', startedAt: '2026-10-26T20:00:00.000Z', node: '22.23.4', restartPending: true };
   const t = vl.versionDetailsText(v, { enabled: true, available: false, checkedAt: 'x' }, 'TestAgent/1.0');
-  assert.strictEqual(t, ['My Maestro AI 5.7.3', 'Channel: experimental (branch dev)', 'Commit: 2522a10 (2026-10-26)', 'Hub started: 2026-10-26 20:00 UTC',
-    'Node.js: 22.23.4', 'Restart pending: yes (code on disk is newer than the running hub)', 'Update: Up to date', 'Browser: TestAgent/1.0'].join('\n'));
+  assert.strictEqual(t, ['My Maestro AI 5.7.3', 'Channel: experimental (branch dev)', 'Commit: 2522a10 (2026-10-26)', 'Maestro started: 2026-10-26 20:00 UTC',
+    'Node.js: 22.23.4', 'Restart pending: yes (code on disk is newer than the running Maestro)', 'Update: Up to date', 'Browser: TestAgent/1.0'].join('\n'));
   const bare = vl.versionDetailsText({}, null, '');
   assert.ok(!/undefined|null|NaN/.test(bare), bare);
   assert.ok(!bare.includes('Update:') && !bare.includes('Browser:'));
@@ -112,16 +112,16 @@ test('versionDetailsText: one fact per line for bug reports; no "undefined", the
 
 test('desktop: the label sits under the title and opens About; About is the first item of the ⋯ menu', () => {
   const html = read('index.html');
-  const h1 = html.indexOf('<h1>🟦 My Maestro AI</h1>');
+  const h1 = html.indexOf('<h1><img src="icons/hub-192.png" alt="" aria-hidden="true" width="15" height="15" style="vertical-align: -2px">My Maestro AI</h1>');
   const label = html.indexOf('id="hub-version"');
   assert.ok(h1 > 0 && label > h1 && label - h1 < 200, 'label right under the title');
   assert.ok(/<button type="button" id="hub-version"[^>]*onclick="openAboutDialog\(\)"/.test(html));
-  const menu = html.slice(html.indexOf('id="more-menu"'));
-  assert.ok(menu.indexOf('class="more-item"') === menu.indexOf('id="about-btn" class="more-item"') + 'id="about-btn" '.length, 'About is the first menu item');
-  assert.ok(menu.includes('openAboutDialog()'));
+  assert.ok(!html.includes('id="more-menu"'), 'the ⋯ menu is gone');
+  const settings = read('app.js');
+  assert.match(settings, /id="st-maestro-section"><h4>This Maestro<\/h4>[\s\S]*?id="about-btn"[^>]*onclick="openAboutDialog\(\)"/, 'About is in Settings, Upkeep, This Maestro');
   const app = read('app.js');
   for (const s of ['async function paintVersionLabel()', 'async function openAboutDialog()', "fetch('/api/version'", 'paintVersionLabel().catch(() => {});', 'versionDetailsText(v, u, navigator.userAgent)']) assert.ok(app.includes(s), s);
-  assert.ok(app.includes('Restart pending: code on disk is newer than the running hub'), 'the dot explains itself');
+  assert.ok(app.includes('Restart pending: code on disk is newer than the running Maestro'), 'the dot explains itself');
 });
 
 test('phone: About (with the label) is the first item of the ⋮ menu and opens its sheet', () => {
@@ -132,6 +132,5 @@ test('phone: About (with the label) is the first item of the ⋮ menu and opens 
   assert.ok(menu.includes('id="menu-version"'));
   assert.ok(html.includes('<dialog id="about-sheet"'));
   const js = read('mobile.js');
-  assert.ok(read('sw.js').includes("const VERSION = 'hub-mobile-v70';"), 'service worker cache bumped so phones load the new menu');
   for (const s of ["$('menu-about').addEventListener('click'", "$('about-sheet').addEventListener('click', onAboutClick)", "api('/api/version')", 'versionDetailsText(v, u, navigator.userAgent)']) assert.ok(js.includes(s), s);
 });

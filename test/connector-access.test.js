@@ -8,7 +8,10 @@ const path = require('path');
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
 const ISO = makeIsolatedInstall('connector-access-iso-');
 const L = (p) => require(path.join(ISO.lib, p));
-const { createConnectorAccess, runTool, OWNER_ONLY } = L('connector-access');
+const { createConnectorAccess, runTool: runToolRaw, OWNER_ONLY } = L('connector-access');
+// updated on purpose (confirm-card context): grant and revoke need the lead's reason now (shown on the card); these tests give one
+// unless they set reason themselves (the refusal is tested in test/confirm-card-context.test.js)
+const runTool = (access, args, ...rest) => runToolRaw(access, args && (args.action === 'grant' || args.action === 'revoke') && !('reason' in args) ? { ...args, reason: 'the owner asked for it' } : args, ...rest);
 
 const YES = async () => true;
 // A stand-in for agents.agentStamp over a test roster: the box id, else the whole record (as the real one digests it).
@@ -134,7 +137,9 @@ test('owner turns: only a signed-in admin\'s own message marks a turn, and the m
   const sdk = fs2.readFileSync(p.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(server, /const HUB_ONLY_CHAT_FIELDS = \[[^\]]*'owner_turn'/, 'programs cannot send owner_turn themselves');
   assert.match(server, /body\.owner_turn = req\.hubIdentKind === 'user' && !req\.hubPendingTotp && !req\.hubToken && !req\.hubService && access\.isAdmin\(req\.hubUser\)/);
-  assert.match(sdk, /const ownerTurn = owner_turn === true && !ephemeral && !tiger_team && !consulted_by && !\(origin && typeof origin === 'object' && origin\.kind\)/);
+  // Build Team: the one hub-started origin that is still an owner turn, and only when the route marked a trusted admin session (ctx.buildTeam).
+  // changed: Set up teams (origin team_setup) is a second hub-started owner turn, with the same guard: only when the route marked a trusted admin session (ctx.teamSetup -> trustedTeamSetup). Every other condition is unchanged.
+  assert.match(sdk, /const ownerTurn = owner_turn === true && !ephemeral && !tiger_team && !consulted_by && \(!\(origin && typeof origin === 'object' && origin\.kind\) \|\| \(origin\.kind === 'build_team' && trustedBuildTeam\) \|\| \(origin\.kind === 'team_setup' && trustedTeamSetup\)\)/);
   assert.match(sdk, /if \(ownerTurn\) ownerTurnAgents\.add\(agent\);/);
   assert.match(sdk, /finally \{[\s\S]{0,400}if \(ownerTurn\) ownerTurnAgents\.delete\(agent\);/);
 });
@@ -212,7 +217,10 @@ test('the handlers re-check the offer and ask the owner through ask_user', () =>
   assert.match(body, /if \(!connectorAccessOffered\(agentName, consultationDepth\)\) return CONNECTOR_ACCESS_NOT_OFFERED;/);
   assert.match(sdk, /const CONNECTOR_ACCESS_NOT_OFFERED = 'This can only be done in a turn the owner started\.';/);
   assert.match(body, /const confirm = async \(question, yesLabel\) =>/);
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[yesLabel, other\], header: 'Data connector access', adminOnly: true \}, \{ consultationDepth, signal \}\)/);
+  // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
+  // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
+  // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \[other, yesLabel\], yesLabel, header: 'Data connector access', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'connector_access', reason: args && args\.reason, reasonFrom: 'agent', recommend: recommendArgsLib\.forCard\(args, \{ yes: yesLabel, no: other, options: \[other, yesLabel\] \}\) \}, \{ consultationDepth, signal \}\)/);   // updated on purpose (recommend cards)
   assert.match(body, /yesLabel === 'Allow' \? "Don't allow" : 'Keep access'/);
   assert.match(body, /answer === yesLabel/);
   assert.match(body, /const stillAllowed = \(\) => connectorAccessOffered\(agentName, consultationDepth\) && !\(signal && signal\.aborted\);/);

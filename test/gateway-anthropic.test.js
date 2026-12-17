@@ -87,7 +87,7 @@ test('the stream adapter emits usage (input incl. cache, output) and maps max_to
 
 test('OpenAI and Google streams ask for usage; the gateway loop books provider tokens in the ledger', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'gateway-client.js'), 'utf8');
-  assert.match(src, /const STREAM_USAGE_PROVIDERS = new Set\(\['openai', 'google'\]\);/);
+  assert.match(src, /if \(transport\.api !== 'responses' && STREAM_USAGE_PROVIDERS\.has\(provider\) && !streamUsageRefusedNow\(usageKey\)\) body\.stream_options/);
   assert.match(src, /body\.stream_options = \{ include_usage: true \}/);
   const chat = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(chat, /if \(chunk\.usage && typeof chunk\.usage === 'object'\) callUsage = chunk\.usage;/);

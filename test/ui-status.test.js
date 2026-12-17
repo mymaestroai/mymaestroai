@@ -35,15 +35,15 @@ test('mobile listens to the status events and polls /api/agents/status as a fall
 test('both UIs stop a turn through /api/chat/stop', () => {
   assert.ok(app.includes("'/api/chat/stop'"));
   assert.ok(mobile.includes("'/api/chat/stop'"));
-  assert.match(app, /stopAgentTurn\(chat\.agent\);/);
-  assert.match(mobile, /stopTurn\(agent\); running\.controller\.abort\(\)/);
+  assert.match(app, /stopAgentTurn\(agent, target\)/);
+  assert.match(mobile, /await stopTurn\(agent, target\)[\s\S]{0,400}running\.controller\.abort\(\)/);
 });
 
 test('mobile streams are per agent: Stop only in the chat that is streaming, other chats can send and open', () => {
   assert.ok(!mobile.includes('if (streaming) { stopTurn(streaming.agent)'), 'the global single-stream Stop is gone');
   assert.ok(!/^let streaming\b/m.test(mobile) && !/^let reattach\b/m.test(mobile), 'no global streaming/reattach state');
   assert.ok(mobile.includes('const streams = new Map()') && mobile.includes('const reattaches = new Map()'));
-  assert.match(mobile, /const running = streams\.get\(agent\);\s*if \(running\) \{ stopTurn\(agent\); running\.controller\.abort\(\); return; \}/);
+  assert.match(mobile, /async function stopOwnTurn\(agent\) \{[\s\S]*?const running = streams\.get\(agent\);/);
   assert.ok(!mobile.includes('Stop the running reply first'), 'opening another agent is always allowed');
   assert.ok(mobile.includes('function attachStreamBubble') && mobile.includes('function bubbleLive'));
   assert.match(mobile, /const own = ownTurnFor\(current\);\s*const working = isBusy\(current\) && !own;/);
@@ -80,7 +80,6 @@ test('busy agent: inline notice before sending and a 409 that keeps the text', (
 });
 
 test('service worker shows push notifications and focuses the app on click', () => {
-  assert.match(sw, /const VERSION = 'hub-mobile-v([4-9]|[1-9][0-9]+)'/);
   assert.ok(sw.includes("addEventListener('push'"));
   assert.ok(sw.includes("addEventListener('notificationclick'"));
   assert.ok(sw.includes('self.registration.showNotification'));

@@ -229,7 +229,7 @@ test('warnings: 75 then 90 once each, never repeated, again after the window res
   assert.strictEqual(notified[0].url, '/mobile');
   assert.strictEqual(notified[0].tag, 'plan-chatgpt-codex');
   assert.ok(notified[0].body.includes(`Resets <${RESET_ISO}>.`));
-  assert.ok(notified[0].body.includes('1 agent(s) run on ChatGPT (Codex).'));
+  assert.ok(notified[0].body.includes('1 agent runs on ChatGPT (Codex).'));
   const ev = published.filter(p => p.type === 'plan_warning');
   assert.deepStrictEqual(ev[0].data, { provider: 'chatgpt', window: 'chatgpt:codex', label: 'ChatGPT', family: null, utilization: 76, level: 75, resetsAt: RESET_ISO, agents: ['cx'], autoSwitch: false });
   u.noteSnapshot(weekly(80));
@@ -371,7 +371,7 @@ test('readNow: one at a time, a second caller gets the same promise', async () =
 
 test('readNow errors become plain sentences and never throw', async () => {
   const cases = [
-    [Object.assign(new Error('account/rateLimits/read: codex account authentication required to read rate limits'), { code: -32600, rpcMessage: 'codex account authentication required to read rate limits' }), "Codex isn't signed in to ChatGPT."],
+    [Object.assign(new Error('account/rateLimits/read: codex account authentication required to read rate limits'), { code: -32600, rpcMessage: 'codex account authentication required to read rate limits' }), "ChatGPT isn't signed in."],
     [new Error('ENOENT codex'), "Codex isn't installed."],
     // an older Codex without the request: not "isn't installed"
     [Object.assign(new Error('account/rateLimits/read: Method not found'), { code: -32601, rpcMessage: 'Method not found' }), "This Codex version can't report the plan's usage; a newer one can."],
@@ -688,9 +688,9 @@ test('readAtStart skips without reading: off, no Codex agent, not signed in, an 
   const cases = [
     [{ settings: { subscriptionUsage: false } }, 'off'],
     [{ agents: [{ name: 'cl', model: 'claude-sdk/claude-opus-5-5' }] }, 'no Codex agents'],
-    [{ signedIn: async () => ({ installed: true, loggedIn: false, mode: null }) }, 'Codex is not signed in to ChatGPT'],
-    [{ signedIn: async () => ({ installed: true, loggedIn: true, mode: 'apikey' }) }, 'Codex is not signed in to ChatGPT'],
-    [{ signedIn: async () => { throw new Error('boom'); } }, 'Codex is not signed in to ChatGPT'],
+    [{ signedIn: async () => ({ installed: true, loggedIn: false, mode: null }) }, "ChatGPT isn't signed in."],
+    [{ signedIn: async () => ({ installed: true, loggedIn: true, mode: 'apikey' }) }, "ChatGPT isn't signed in."],
+    [{ signedIn: async () => { throw new Error('boom'); } }, "ChatGPT isn't signed in."],
   ];
   for (const [o, why] of cases) {
     let reads = 0;

@@ -89,7 +89,9 @@ test('turning on needs no password, and is audited as required', () => {
   const r = rig({ settings: { requireAdmin2fa: false } });
   assert.deepStrictEqual(r.a.setRequired({ actorId: 'u1', isAdmin: true, want: true, ip: '10.0.0.1' }), { ok: true, required: true, changed: true });
   assert.deepStrictEqual(r.calls.logins, []);
-  assert.deepStrictEqual(r.calls.writes, [{ requireAdmin2fa: true }]);
+  assert.strictEqual(r.calls.writes.length, 1);
+  assert.strictEqual(r.calls.writes[0].requireAdmin2fa, true);
+  assert.ok(Number.isFinite(r.calls.writes[0].requireAdmin2faSince), 'when it was turned back on, in the same write (accounts made before it need the password to skip)');
   assert.deepStrictEqual(r.calls.audits, [['u1', 'security.admin2fa', 'required', '10.0.0.1']]);
   assert.match(r.calls.notices[0].title, /required for admins again/);
 });
@@ -105,7 +107,10 @@ const between = (s, a, b) => { const i = s.indexOf(a); assert.ok(i >= 0, a); con
 
 test('server: POST /api/settings can never change requireAdmin2fa', () => {
   const route = between(server, "pathname === '/api/settings' && req.method === 'POST'", 'hubSettings.updateSettings(patch)');
-  assert.ok(route.includes("'requireAdmin2fa' in patch") && route.includes('delete patch.requireAdmin2fa'));
+  // the dropped-keys list moved from the route into lib/settings-apply (cleanSettingsPatch, which the route calls before it saves)
+  assert.ok(route.includes("require('./lib/settings-apply').cleanSettingsPatch(patch,"));
+  const apply = fs.readFileSync(path.join(__dirname, '..', 'lib', 'settings-apply.js'), 'utf8');
+  assert.ok(/DROPPED_KEYS = \{[^}]*\brequireAdmin2fa: '\[settings\] ignored requireAdmin2fa in \/api\/settings patch/.test(apply) && apply.includes('delete patch[key]'));
 });
 
 test('server: /api/security/admin-2fa is for a signed-in admin only, checked before setRequired', () => {

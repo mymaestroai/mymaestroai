@@ -2,6 +2,7 @@
 // Tiger Team batch 2, Part S: a member on a voice call is busy (S1), a member runs on its own speed tier (S2), the
 // stream journal is written in batches (S3). lib/sdk-chat.js is never required: the functions under test are
 // extracted from its source and run in a vm with stubs for everything around them.
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

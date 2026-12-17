@@ -178,13 +178,13 @@ test('a person cutting in while the extra sentences wait: the cut sentences are 
   assert.strictEqual(h.spoken.filter(s => /in the chat/.test(s)).length, 0);
 });
 
-test('voiceLoadPrefs: detailsReadWords defaults to 40; 20, 80 and 0 are kept; anything else gives 40', () => {
+test('voiceLoadPrefs: detailsReadWords defaults to 40; 20, 80, 300 (All plain speech) and 0 are kept; anything else gives 40', () => {
   const store = (o) => ({ getItem: () => (o === undefined ? null : JSON.stringify(o)) });
-  assert.deepStrictEqual(V.VOICE_DETAILS_READ_WORDS, [0, 20, 40, 80]);
+  assert.deepStrictEqual(V.VOICE_DETAILS_READ_WORDS, [0, 20, 40, 80, 300]);
   assert.strictEqual(V.VOICE_DEFAULT_PREFS.detailsReadWords, 40);
   assert.strictEqual(voiceLoadPrefs(store()).detailsReadWords, 40);
   assert.strictEqual(voiceLoadPrefs(store({})).detailsReadWords, 40);
-  for (const n of [20, 80, 0, 40]) assert.strictEqual(voiceLoadPrefs(store({ detailsReadWords: n })).detailsReadWords, n);
+  for (const n of [20, 80, 0, 40, 300]) assert.strictEqual(voiceLoadPrefs(store({ detailsReadWords: n })).detailsReadWords, n);
   for (const bad of [33, -1, '20', null, true, 1000]) assert.strictEqual(voiceLoadPrefs(store({ detailsReadWords: bad })).detailsReadWords, 40, JSON.stringify(bad));
 });
 
@@ -201,7 +201,7 @@ test('the page copies carry the same code, the notes and the settings controls',
   const lib = read('lib/ui-voice-call.js'), app = read('app.js'), mob = read('mobile.js');
   for (const [name, src] of [['app.js', app], ['mobile.js', mob]]) {
     for (const s of ['function voiceRestAnalysis(rest, extra, readWords, openTail, extraRaw) {', 'function voiceReplySentences(markdown, done, readWords, full) {',
-      'const VOICE_NOTE_LIST = ', 'const VOICE_NOTE_TABLE = ', 'const VOICE_NOTE_CODE = ', 'const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80];', 'detailsReadWords: 40, hubCue: \'cue\', backgroundCue: \'say\' };',
+      'const VOICE_NOTE_LIST = ', 'const VOICE_NOTE_TABLE = ', 'const VOICE_NOTE_CODE = ', 'const VOICE_DETAILS_READ_WORDS = [0, 20, 40, 80, 300];', 'detailsReadWords: 40, hubCue: \'cue\', backgroundCue: \'say\' };',
       'Read short extra parts aloud', 'voiceReplySentences(withToolBreak(lastText), !!done, readWords(), readFull)', 'enqueue(readOffer ? r.note : voicePlainNote(r.note), \'reply\', null, null, false, true)', '!i.note)',
       'Longer lists, tables and code stay in the chat.']) assert.ok(src.includes(s), name + ': ' + s);
     assert.ok(!src.includes('Longer parts, lists, tables and code stay in the chat.'), name + ': the old help text (lists stay in the chat) is gone');

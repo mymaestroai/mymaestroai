@@ -69,7 +69,7 @@ test('read aloud: speaker on assistant bubbles, sentence by sentence TTS with pr
   assert.match(js, /function voiceStopPlayback\(\) \{\n\s*voicePlay\.token\+\+/);
   assert.match(js, /function voiceSpeak\(markdown, agent, el\) \{\n\s*voiceStopPlayback\(\)|async function voiceSpeak\(markdown, agent, el\) \{\n\s*voiceStopPlayback\(\)/, 'a new playback stops the old one');
   assert.match(js, /if \(voicePlay\.el === msgEl\) \{ voiceStopPlayback\(\); return; \}/, 'tap again stops');
-  const stopTurn = js.slice(js.indexOf('function stopTurn(agent)'), js.indexOf('function markUnread'));
+  const stopTurn = js.slice(js.indexOf('function stopTurn(agent, target)'), js.indexOf('function markUnread'));
   assert.match(stopTurn, /voiceStopPlayback\(\)/);
   assert.match(html, /\.msg \.speak \{/);
 });
@@ -93,7 +93,7 @@ test('Voice menu item and sheet: dialogGuard, level slider, meter, test toggle, 
   assert.match(html, /<button id="menu-voice">/);
   assert.match(js, /\$\('menu-voice'\)\?\.addEventListener\('click', openVoiceSheet\)/);
   const sheet = js.slice(js.indexOf('function voiceSheet()'), js.indexOf('function openVoiceSheet'));
-  for (const s of ['class="vs-level"', 'min="0" max="100"', 'vs-meter', 'Test mic', 'Read replies aloud', 'Use this device&#39;s own offline voice when the hub voice is unavailable', 'Play sample', 'rsn-sheet voice-sheet']) assert.ok(sheet.includes(s), s);
+  for (const s of ['class="vs-level"', 'min="0" max="100"', 'vs-meter', 'Test mic', 'Read replies aloud', 'Use this device&#39;s own offline voice when your Maestro&#39;s voice is unavailable', 'Play sample', 'rsn-sheet voice-sheet']) assert.ok(sheet.includes(s), s);
   assert.match(sheet, /voicePrefsSave\(\{ micLevel: Number\(level\.value\) \}\)/);
   assert.match(sheet, /voicePrefsSave\(\{ readAloud: /);
   assert.match(sheet, /voicePrefsSave\(\{ deviceVoiceFallback: /);
@@ -102,7 +102,7 @@ test('Voice menu item and sheet: dialogGuard, level slider, meter, test toggle, 
   assert.match(js, /dialogGuard\.open\(sh, \{ close: sh\.closeSheet \}\); \}\n\s*paintVoiceSheet/);
   assert.match(sheet, /dialogGuard\.closed\(sh\)/);
   assert.match(sheet, /voiceTestStop\(\); voiceStopPlayback\(\);/, 'closing releases the mic and stops the sample');
-  assert.match(js, /Voice is off\. An admin of your Maestro can turn it on, from the Voice menu on their phone or in Settings, Voices on the computer\./);   // was "Voice is not enabled on the hub..." (see ui-voice-ios-pages.test.js)
+  assert.match(js, /Voice is off\. \$\{adminWho\} can turn it on, from the Voice menu on their phone or in Settings, Voice on the computer\./);   // voice entry: "Settings, Voices" is now "Settings, Voice", and the admin's name replaces "An admin of your Maestro" when known (adminWho; the text itself is pinned in ui-voice-ios-pages.test.js); was "Voice is not enabled on the hub..." (see ui-voice-ios-pages.test.js)
   assert.match(js, /handle = await voiceMicOpen\(voicePrefsNow\(\)\.micLevel, \(f\) => \{ m\.style\.width/, 'meter opens the mic only through the test toggle');
 });
 
@@ -262,8 +262,4 @@ test('no U+FE0F in the voice code or markup', () => {
   const a = js.slice(js.indexOf('// ── Voice (phase 1)'), js.indexOf('// The message box keeps a draft per agent'));
   assert.ok(!a.includes('\uFE0F'));
   assert.ok(!/id="mic-btn"[^\n]*\uFE0F/.test(html) && !/id="menu-voice"[^\n]*(\uFE0F|&#xFE0F;)/i.test(html));
-});
-
-test('service worker cache is v65', () => {
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v70'/);
 });

@@ -122,7 +122,7 @@ test('desktop: facePack goes with the message only while a character with reacti
   d = desktop({ prefs: { choice: 'orb' } }); d.api.voiceDispBegin('c1', 'bob'); await tick(); assert.deepStrictEqual(d.api.voiceFacePackBody(), {});
   d = desktop({ prefs: { choice: 'pack:ghost' } }); d.api.voiceDispBegin('c1', 'bob'); await tick(); assert.deepStrictEqual(d.api.voiceFacePackBody(), {}, 'a missing pack: no tag request');
   assert.strictEqual(JSON.parse(d.storage.m.get(CD.DISPLAY_STORE_KEY)).choice, 'pack:ghost', 'and the saved choice is untouched');
-  assert.ok(/\.\.\.\(chat\.voiceSend && typeof voiceFacePackBody === 'function' \? voiceFacePackBody\(\) : \{\}\)/.test(app), 'the send body carries it only for voice sends');
+  assert.ok(/\.\.\.\(voiceSend && typeof voiceFacePackBody === 'function' \? voiceFacePackBody\(\) : \{\}\)/.test(app), 'the send body carries it only for voice sends');   // the send's own copy of the voice flag
   assert.ok(/\.\.\.\(fallback && fallback\.voice && typeof voiceFacePackBody === 'function' \? voiceFacePackBody\(\) : \{\}\)/.test(mob), 'and on the phone');
 });
 
@@ -470,7 +470,7 @@ test('phone: hang-up with the REAL controller: it reports ended synchronously in
   const vc = { agent: 'bob', vad: { start() {}, stop() { log.push('vad.stop'); return Promise.resolve(); }, setPlaybackActive() {} }, wake: null, callTurns: new Set(), hubTurns: new Map(), asks: new Map() };
   const env = { voiceThinkingDeps: () => null, voicePrefsNow: () => ({}), voiceCallStt() {}, isBusy: () => false, ownTurnFor: () => false, voiceCallSend() {}, voiceCallInterject() {}, stopTurn() {}, voiceCallSpeak() {}, voiceStopPlayback() {},
     voiceCallAnswerAsk() {}, voiceCallServer: () => ({ start: async () => ({ callId: 'k', held: [] }), heartbeat: async () => ({ callId: 'k', held: [] }), mode: async () => {}, end: async () => ({ held: [] }), decide: async () => {} }),
-    voiceCallPaintState() {}, voiceCallPaintMeter() {}, voiceCallPaintHeld() {}, voiceCallPanel: (on) => log.push('panel:' + on), voiceMicPaint() {}, voiceMediaSession() {}, voiceThinkingClose() {}, $: () => null, toast() {}, chatOpenFor: () => false, addNote() {}, scrollChat() {},
+    voiceCallPaintState() {}, voiceCallPaintMeter() {}, voiceCallPaintHeld() {}, voiceCallPanel: (on) => log.push('panel:' + on), voiceMicPaint() {}, voiceMediaSession() {}, voiceThinkingClose() {}, voiceCallPressDetach() {}, $: () => null, toast() {}, chatOpenFor: () => false, addNote() {}, scrollChat() {},
     voiceDisp: p.api.voiceDisp, voiceDispEnd: p.api.voiceDispEnd, voiceDisplayHook: p.api.voiceDisplayHook, VOICE_CALL_STATE_TEXT: {}, voiceCallWake() {}, Date, setTimeout, clearTimeout };
   const names = Object.keys(env);
   const f = new Function('holder', ...names, hangSrc.replace(/\bvoiceCall\b(?!\w)/g, 'holder.voiceCall') + src.replace(/\bvoiceCall\b(?!\w)/g, 'holder.voiceCall') + '\nreturn { voiceCallHangUp, voiceCallDeps };')(holder, ...names.map(n => env[n]));

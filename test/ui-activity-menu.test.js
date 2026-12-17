@@ -18,7 +18,7 @@ function extract(name) {
 function page() {
   const cls = () => { const set = new Set(); return { toggle: (c, on) => { if (on === undefined ? !set.has(c) : on) set.add(c); else set.delete(c); }, remove: (c) => set.delete(c), contains: (c) => set.has(c) }; };
   const els = {};
-  for (const id of ['screen-agents', 'screen-chat', 'screen-activity', 'tab-agents', 'tab-chat', 'menu', 'act-unread', 'chat-unread', 'agents-approvals']) els[id] = { id, textContent: '', classList: cls() };
+  for (const id of ['screen-agents', 'screen-chat', 'screen-activity', 'screen-tasks', 'tab-agents', 'tab-chat', 'menu', 'act-unread', 'chat-unread', 'agents-approvals']) els[id] = { id, textContent: '', classList: cls() };
   const calls = [];
   const make = new Function('$', 'unread', 'approvals', 'renderAgents', 'renderActivity', 'loadActivityExtras', `
     let screen = 'agents', actUnseen = 0;

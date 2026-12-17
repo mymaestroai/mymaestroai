@@ -294,7 +294,7 @@ test('the resolver never reaches lead lists, members or the hub brief: a check a
 
 // ── 6. Reserved names ─────────────────────────────────────────────────────────
 test('names: create, rename and clone refuse the selfcheck- prefix', async () => {
-  const msg = /Names starting with selfcheck- are kept for the hub's own checks\./;
+  const msg = /Names starting with selfcheck- are kept for your Maestro's own checks\./;
   for (const n of ['selfcheck-x', 'selfcheck-lead', 'SelfCheck-Y']) {
     const c = await agentsLib.createAgent(n, 'claude-sonnet-4-6', 'p', [], 'specialist');
     assert.strictEqual(c.success, false); assert.match(c.error, msg, `create ${n}`);
@@ -326,7 +326,7 @@ test('tools: the disallow list for the Claude client and the hands server leave 
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /twVirtual && twVirtual\.selfCheck === true\) for \(const t of temporalWorkers\.selfCheckSdkDisallowed\(\)\) if \(!blockedTools\.includes\(t\)\) blockedTools\.push\(t\)/);
   assert.match(src, /queryOptions\.disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), \.\.\.blockedTools\]\)\]/);
-  assert.match(src, /buildHandsMcpServer\(sdk, hands\.tools, \{ blocked: blockedTools/);
+  assert.match(src, /buildHandsMcpServer\(sdk, hands\.tools, { blocked: clientSearch \? \[\.\.\.blockedTools, 'WebSearch'\] : blockedTools/);   // member-web-2: the hub's WebSearch is left out when the client's own is kept
   // ...and the client's built-in set itself is exactly the six (ToolSearch alone on hub hands), so a preset tool the
   // disallow list doesn't name can't reach a check agent
   assert.match(src, /twVirtual && twVirtual\.selfCheck === true\) queryOptions\.tools = hubHands \? \['ToolSearch'\] : \[\.\.\.temporalWorkers\.SELFCHECK_TOOLS\]/);

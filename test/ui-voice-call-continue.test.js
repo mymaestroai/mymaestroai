@@ -92,10 +92,10 @@ test('a long next piece is not cut off by the wait: the first piece waits for it
   assert.deepStrictEqual(h.sent, ['please look at the disk usage and tell me which folder is the biggest.']);
 });
 
-test('an unfinished sentence that gets nothing more is sent once, when the wait ends (3 s by default)', async () => {
+test('an unfinished sentence that gets nothing more is sent once, when the wait ends (twice the 3 s default: 6 s)', async () => {
   const h = await started();
   await h.say(OWNER_A1);
-  await h.advance(2900);
+  await h.advance(5900);
   assert.deepStrictEqual(h.sent, []);
   await h.advance(200);
   assert.deepStrictEqual(h.sent, [OWNER_A1]);
@@ -103,14 +103,18 @@ test('an unfinished sentence that gets nothing more is sent once, when the wait 
   assert.strictEqual(h.sent.length, 1);
 });
 
-test('the wait follows the setting: 1.5 s and 5 s', async () => {
+test('the wait follows the setting: an unfinished piece waits twice 1.5 s and twice 5 s (capped at 16 s)', async () => {
   let h = await started({}, { continueWait: 1500 });
   await h.say('and then we');
-  await h.advance(1400); assert.deepStrictEqual(h.sent, []);
+  await h.advance(2900); assert.deepStrictEqual(h.sent, []);
   await h.advance(200); assert.deepStrictEqual(h.sent, ['and then we']);
   h = await started({}, { continueWait: 5000 });
   await h.say('and then we');
-  await h.advance(4900); assert.deepStrictEqual(h.sent, []);
+  await h.advance(9900); assert.deepStrictEqual(h.sent, []);
+  await h.advance(200); assert.deepStrictEqual(h.sent, ['and then we']);
+  h = await started({}, { continueWait: 12000 });
+  await h.say('and then we');
+  await h.advance(15900); assert.deepStrictEqual(h.sent, [], 'twice 12 s is capped at 16 s');
   await h.advance(200); assert.deepStrictEqual(h.sent, ['and then we']);
   h = await started({}, { continueWait: 0 });
   await h.say('and then we');
@@ -145,7 +149,7 @@ test('a false start while waiting: the waiting text is sent after the wait, not 
   await h.advance(500);
   h.handlers.onSpeechBegin(); await tick();
   h.handlers.onMisfire(); await tick();
-  await h.advance(4000);
+  await h.advance(7000);   // the wait for an unfinished piece is 6 s
   assert.deepStrictEqual(h.sent, ['please open the file and']);
 });
 
@@ -555,8 +559,8 @@ test('a cough during the continue wait does not cut the wait short: the rest of 
   h.handlers.onSpeechBegin(); await tick();
   await h.advance(100);
   h.handlers.onMisfire(); await tick();
-  await h.advance(2000);
-  assert.deepStrictEqual(h.sent, [], 'still waiting (2.6 s of 3 s)');
+  await h.advance(5000);
+  assert.deepStrictEqual(h.sent, [], 'still waiting (5.6 s of 6 s)');
   await h.advance(500);
   assert.deepStrictEqual(h.sent, ['please open the file and']);
 });
@@ -830,7 +834,7 @@ test('thinking sound pulse(event): a suspended or closed context claims nothing:
     assert.strictEqual(ev.at, 5020);
     assert.strictEqual(ctx.nodes.length, 0, 'nothing scheduled, no master made');
     assert.strictEqual(s.playing, false, 'not claimed');
-    assert.strictEqual(resumed, state === 'suspended' ? 1 : 0);
+    assert.strictEqual(resumed, state === 'closed' ? 0 : 1, 'suspended and iOS interrupted are resumed; closed is not');
     ctx.state = 'running';   // resumed: the next cluster plays
     assert.strictEqual(s.pulse(ev), ev); assert.strictEqual(oscStarts(ctx).length, ev.pops.length); assert.ok(Math.abs(ev.at - 5220) < 1e-6);
   }

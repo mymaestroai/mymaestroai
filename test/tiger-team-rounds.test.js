@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,18 +24,21 @@ function harness(respond, toolHandlers = {}, team = {}) {
     setInterval: () => 1, clearInterval() {}, setTimeout: cb => { cb(); return 1; },
     INCREMENTAL_SAVE_INTERVAL_MS: 3000, HEARTBEAT_INTERVAL_MS: 15000,
     makeProgressTicker: () => 1, sendSSEHeartbeat() {},
-    contextBudget: require('../lib/context-budget'), effectiveOutputTokens: require('../lib/output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 }, compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },   // elastic context + compression are no-ops here
+    contextBudget: require('../lib/context-budget'), turnBudget: require('../lib/turn-budget'), effectiveOutputTokens: require('../lib/output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 }, compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },   // elastic context + compression are no-ops here
     trimConversation: x => x, annotateForContext: x => x, capOutputTokens: () => 500,
     gate: { check: async () => ({ allowed: true }) }, ledger: { record() {} },   // tool policy + ledger are no-ops in this sandbox
     sendSSE: (res, event) => events.push(event), makeChunk: (content, model, gateway) => ({ content, model, gateway }),
     MAX_TOOL_TURNS: 12, MAX_TRUNCATION_RESUMES: 3, MAX_LENGTH_CONTINUATIONS: 3, REASON_FLUSH_MS: 250,
+    autoContinueLib: { limit: () => 0 }, autoContinueLine: (n) => `_Still working: picked up again after ${n} steps._\n\n`, autoContinueStoppedText: (n) => `\n\n**Stopped after ${n} automatic continuations.**`, autoContinueTellOwner() {},   // automatic continuation at the step limit: off in this sandbox
     drainInterjections: () => [], interjectionQueues: new Map(),
     retryUnloggedInterjections() {}, activityForFlush: () => undefined,   // interjection history helpers (lib/sdk-chat): no-ops here
     sdkInterject: { takeUndelivered: () => [], formatCarried: () => '', carriedImages: () => [], stashUndelivered() {} },   // no carried interjections in this sandbox
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // ...so nothing to settle
     providerPacing: require('../lib/provider-pacing'),   // the gateway catch emits a typed turn_error for the pacing layer
     errorHelp: require('../lib/error-help'),   // ...and the error in plain words for the reply text
     modelHealth: { record() {} },   // model health marks are a no-op in this sandbox
     tierLib: require('../lib/tier'),   // speed/price tier: pure
+    callUsageFallback: require('../lib/call-usage').callUsageFallback,   // usage of a call the provider reported none for: pure
     chatCompletionStream: async (messages, opts) => {
       requests.push(structuredClone(messages));
       assert.equal(opts.noRetries, true);
@@ -46,15 +50,17 @@ function harness(respond, toolHandlers = {}, team = {}) {
       state.sawDone = response.done !== false;
     },
     modelTelemetry: { recordRequest() {}, recordToolCall() {} },
+    wrapToolResultForModel: (name, args, result) => result,   // outside-data markers (lib/untrusted): off in this sandbox
     executeToolCallsBatched: require('../lib/tool-concurrency').executeToolCallsBatched, isReadOnlyTool: () => false,
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
     temporalWorkers: { isVirtual: () => false }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '' },   // lib/timezone: the person's zone and the TIME section
-    checkpointTeam: () => saves.push(structuredClone(state)), ttRecovery: recovery,
+    checkpointTeam: () => saves.push(structuredClone(state)), ttRecovery: recovery, ttOffered: () => true,
     ttArtifacts: require('../lib/tiger-team-artifacts'), ttLive: require('../lib/tiger-team-live'),
     accumulateToolCallDelta: require('../lib/tool-call-deltas').accumulateToolCallDelta,
     ttStore: { append(id, st, ev) { (st.events ||= []).push(ev); }, artifact() { return { hash: 'test-artifact' }; } },
     sendSSEDone() {}, safeEnd: res => res.end(),
+    turnRecover: require('../lib/turn-recover'), require: (p) => { if (p === './settings') return { getSetting: (k, d) => d }; throw new Error('no require in the harness: ' + p); },   // in-turn recovery, autoRecover on by default
     pendingToolConfirms: new Map(),
     // a saved reply's paragraph break after a tool call and its activity (lib/sdk-chat), as the module defines them
     paragraphAfterTool: (t) => (t && !/\n\s*$/.test(t) ? '\n\n' : ''), activityMeta: (agent, text, extra) => extra,
@@ -119,7 +125,7 @@ test('a participant (not the coordinator) never counts a round', async () => {
 
 /** The consult_agent handler exactly as lib/sdk-chat.js defines it, with its collaborators faked. */
 function consultHandler(calls, { tigerTeamId = 'tt' } = {}) {
-  const start = source.indexOf('handler: async ({ agent, prompt: rawPrompt, images }, recoveryMeta = {}) => {');
+  const start = source.indexOf('handler: async (consultArgs, recoveryMeta = {}) => {');
   const endMark = 'return pacing.failureText(e, agent);\n        }\n      }';
   const end = source.indexOf(endMark, start) + endMark.length;
   assert.ok(start > 0 && end > start, 'consult_agent handler found');
@@ -133,6 +139,7 @@ function consultHandler(calls, { tigerTeamId = 'tt' } = {}) {
     activeTigerTeams: new Map([['tt', state]]), coordinatorToTigerTeam: new Map(), checkpointTeam() {},
     consultViaHub: async () => 'sam result', ttMustStop: () => false, ttMemberFailureText: () => 'failed', ttMemberFailureWhy: () => 'why',
     isStoppedResult: () => false, pacing: { failureText: () => 'x' },
+    consultDepthRefusal: require('../lib/consult-depth').consultDepthRefusal, handOffOfTurn: () => null,
   };
   vm.createContext(ctx);
   const handler = vm.runInContext('(' + source.slice(start + 'handler: '.length, end) + ')', ctx);
@@ -275,8 +282,10 @@ test('review r2: the challenger bonus round is granted once per challenge (a Res
 test('review r2: Max Rounds 0 survives agent-started and staged launches (?? instead of ||)', () => {
   const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   const page = fs.readFileSync(path.join(__dirname, '../tiger-team.html'), 'utf8');
-  assert.equal((app.match(/max_rounds \?\? 5\)\.toString\(\)/g) || []).length, 4);
+  // the screen builders in app.js that launched a team are gone (the feature is hidden): no launch path there may fall back with ||
   assert.ok(!/max_rounds \|\| 5\)\.toString\(\)/.test(app));
+  assert.doesNotMatch(app, /max_rounds \?\? 5\)\.toString\(\)/, 'the app.js launch builders are gone');
+  assert.match(page, /max_rounds: maxRounds/, 'the page launch sends the chosen number as is (0 stays 0)');
   assert.match(page, /maxRounds = data\.max_rounds \?\? maxRounds;/);
 });
 

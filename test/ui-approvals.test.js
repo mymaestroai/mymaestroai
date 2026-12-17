@@ -12,7 +12,6 @@ const app = read('app.js');
 const html = read('index.html');
 const mobile = read('mobile.js');
 const mhtml = read('mobile.html');
-const settings = read('agent-settings.html');
 
 test('both UIs follow approval_request / approval_resolved on /api/events and read approvals from the status snapshot', () => {
   for (const ev of ['approval_request', 'approval_resolved']) {
@@ -49,8 +48,11 @@ test('both UIs answer through POST /api/approvals/<id> with allow / deny and off
 
 test('cards read in plain words with a readable detail block and a countdown', () => {
   for (const src of [app, mobile]) {
-    assert.ok(src.includes("send: 'send off this machine'") && src.includes("write_outside: 'write outside its folders'"));
-    assert.ok(src.includes("admin: 'change hub data / another agent'") && src.includes("money: 'move money'"));
+    // changed on purpose (confirm-card polish 2): the kinds' words are one table in lib/ui-card-header.js, read through approvalKindOf
+    assert.ok(src.includes('function approvalKindOf(cls)') && src.includes('approvalKindOf(ev.cls).label'));
+    const lib = read('lib/ui-card-header.js');
+    assert.ok(lib.includes("send: { label: 'send something outside this computer'") && lib.includes("write_outside: { label: 'write outside its folders'"));
+    assert.ok(lib.includes(`admin: { label: "change your Maestro's data / another agent"`) && lib.includes("money: { label: 'move money'"));
     assert.ok(src.includes('wants to ${'), 'agent display name + what it wants');
     assert.ok(src.includes("command: 'Command'") && src.includes("to: 'To'") && src.includes("path: 'Path'"), 'detail keys become labels');
     assert.ok(src.includes('function approvalCountdown(expiresAt)'));
@@ -75,28 +77,21 @@ test('mobile: one bottom sheet for every screen, badge on the Agents tab, servic
   assert.match(mobile, /ap\.classList\.toggle\('on', approvals\.size > 0\)/);
   assert.ok(mobile.includes('sheet.show()'), 'non-modal: the rest of the app stays usable');
   assert.ok(mobile.includes("api('/api/approvals'"), 'pending list fetched on poll / foreground');
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v70'/);
 });
 
-test('agent settings: tool policy section reads /api/policy/<agent> and PATCHes policy (empty = role defaults)', () => {
-  assert.ok(settings.includes('fetch(`/api/policy/${encodeURIComponent(agentName)}`'));
-  assert.ok(settings.includes('body: JSON.stringify({ policy })'));
-  assert.ok(settings.includes("await patchPolicy({}, 'Back to role defaults')"), 'Reset to role defaults sends policy: {}');
-  for (const cls of ['write_outside', 'send', 'admin', 'destroy']) assert.ok(settings.includes(`'${cls}'`), cls);
-  assert.ok(settings.includes('id="policy-roots"'), 'extra writable folders textarea');
-  assert.ok(settings.includes('role default ('), 'select offers role default / allow / ask / deny');
-  assert.ok(/<b>ask<\/b> pauses it on an approval card \(desktop, mobile and push\)/.test(settings), 'one line explains ask');
-});
+// removed (P4-2): 'agent settings: tool policy section reads /api/policy/<agent> and PATCHes policy' pinned the old page's source; the card's Access rows
+// (OPT-0008..0013, 0017, 0018) read and PATCH {policy} - test/ui-agent-card-access.test.js. (The old page's line "ask pauses it on an approval card" is not on the card.)
 
 test('desktop: spend readout and caps come from /api/ledger', () => {
   assert.ok(app.includes("fetch('/api/ledger/today'"));
-  assert.match(app, /fetch\('\/api\/ledger\/caps', \{ method: 'POST'/);
-  assert.ok(app.includes('JSON.stringify({ perAgentDailyUsd, hubDailyUsd })'));
+  assert.match(app, /stSaveFetch\('\/api\/ledger\/caps', \{ method: 'POST'/);
+  // Save now sends only the caps the person changed (the `send` object), still in the one POST shared with the monthly cap.
+  assert.ok(app.includes('body: JSON.stringify(send)') && app.includes('send.monthlyUsd =') && app.includes('send.monthlyResetDay ='));
   assert.ok(html.includes('id="spend-today"'), 'sidebar readout');
   assert.ok(app.includes('`spent today ${usd(t.total)}`'));
   assert.match(app, /const show = !!t && typeof t\.paidTurns === 'number' && \(t\.total \|\| 0\) >= 0\.005/, 'hidden below half a cent of pay-per-use spend, and on an older hub answer');
   assert.match(app, /const SPEND_REFRESH_MS = 60000/);
   assert.match(app, /'turn_end'[^\n]*scheduleSpendRefresh\(\)/, 'refreshed after each turn_end');
   assert.ok(app.includes('id="st-cap-agent"') && app.includes('id="st-cap-hub"') && app.includes('placeholder="unlimited"'));
-  assert.ok(app.includes('switch to ask for the rest of the day'));
+  assert.ok(app.includes('ask you first for the rest of the day'));
 });

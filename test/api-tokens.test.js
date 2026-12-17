@@ -24,7 +24,7 @@ function fresh() {
   return { auth: A.createAuth({ dataDir: dir, now: () => clock.t, log: () => {} }), clock, dir };
 }
 const req = (headers = {}, ip = '127.0.0.1') => ({ headers, socket: { remoteAddress: ip } });
-const bearer = (t, extra = {}, ip) => req({ authorization: `Bearer ${t}`, ...extra }, ip);
+const bearer = (t, extra = {}, ip) => req({ host: '127.0.0.1:3000', authorization: `Bearer ${t}`, ...extra }, ip);   // a call made at the machine names a loopback Host
 const PW = 'correct horse battery staple';
 
 test('createToken: secret shown once and never stored, validation, listing without secrets, audit without the secret', () => {
@@ -63,6 +63,47 @@ test('createToken: secret shown once and never stored, validation, listing witho
   assert.ok(!row.detail.includes(random), 'audit never carries the secret');
 });
 
+test('createToken models: needs the openai-api scope, validates entries, dedupes, shows in publicToken and the audit line; old tables gain the column', () => {
+  const { auth, dir } = fresh();
+  assert.throws(() => auth.createToken({ name: 'x', scopes: 'status', models: 'local/a' }), /the models list applies to the openai-api scope/);
+  for (const bad of ['gpt-5', 'local/', '/a', 'local/a b', 'a*/b', 'local/a*', `local/${'x'.repeat(200)}`, 'local/*/x']) {
+    assert.throws(() => auth.createToken({ name: 'x', scopes: 'openai-api', models: bad }), /models: model ids such as local\/name, or provider\/\* for every model of a provider, comma separated/, bad);
+  }
+  assert.strictEqual(auth.listTokens().length, 0, 'refused creations leave nothing behind');
+  const r = auth.createToken({ name: 'api-client', scopes: 'openai-api', models: ' local/a, openai/*, local/a ,' });
+  assert.deepStrictEqual(r.record.models, ['local/a', 'openai/*']);
+  assert.deepStrictEqual(auth.getToken(r.record.id).models, ['local/a', 'openai/*']);
+  assert.deepStrictEqual(auth.createToken({ name: 'b', scopes: 'openai-api', models: ['local/*'] }).record.models, ['local/*']);
+  for (const blank of [null, '', '  ', [], undefined]) assert.strictEqual(auth.createToken({ name: 'c', scopes: 'openai-api', models: blank }).record.models, null);
+  assert.strictEqual(auth.createToken({ name: 'd', scopes: 'status' }).record.models, null);
+  const rows = auth.auditRecent(20).filter(x => x.action === 'token.create');
+  assert.ok(rows.some(x => / models=local\/a\+openai\/\* /.test(x.detail)), 'audit names the list');
+  assert.ok(rows.filter(x => !/api-client|"b"/.test(x.detail)).every(x => !/models=/.test(x.detail)), 'no models= without a list');
+  assert.strictEqual(auth.identify(bearer(r.token)).token.models.length, 2);
+
+  // an old tokens table (made before the column) gains it and its tokens read models null
+  const Database = require('better-sqlite3');
+  const old = fs.mkdtempSync(path.join(TMP, 'old-'));
+  const d = new Database(path.join(old, 'auth.db'));
+  d.exec(`CREATE TABLE tokens (id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, scopes TEXT NOT NULL, agents TEXT, loopback_only INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, expires_at TEXT, last_used TEXT, revoked_at TEXT);
+    INSERT INTO tokens (id, name, hash, scopes) VALUES ('abc', 'older', 'h1', '["openai-api"]');`);
+  d.close();
+  const a2 = A.createAuth({ dataDir: old, now: () => T0, log: () => {} });
+  assert.strictEqual(a2.getToken('abc').models, null);
+  assert.deepStrictEqual(a2.createToken({ name: 'newer', scopes: 'openai-api', models: 'local/a' }).record.models, ['local/a']);
+});
+
+test('modelAllowedFor: no token or no list allows; exact and provider wildcard; case-insensitive; no prefix confusion', () => {
+  const f = A.modelAllowedFor;
+  assert.equal(f({ models: ['local/*'] }, 'local/'), false);   // a wildcard needs a model after the prefix
+  assert.strictEqual(typeof f, 'function');
+  assert.ok(f(null, 'x/y')); assert.ok(f(undefined, 'x/y')); assert.ok(f({ models: null }, 'anything')); assert.ok(f({}, 'anything'));
+  const t = { models: ['local/*', 'openai/gpt-5.4-mini'] };
+  assert.ok(f(t, 'local/x')); assert.ok(f(t, 'openai/gpt-5.4-mini'));
+  assert.ok(!f(t, 'localx/y')); assert.ok(!f(t, 'local')); assert.ok(!f(t, 'openai/gpt-5')); assert.ok(!f(t, ''));  assert.ok(!f(t, undefined));
+  assert.ok(f(t, 'LOCAL/Qwen')); assert.ok(f(t, 'OpenAI/GPT-5.4-MINI')); assert.ok(f({ models: ['Local/*'] }, 'local/a'));
+});
+
 test('identify: valid token, unknown / one-char-off / foreign bearer, loopback-only vs network and proxies, last used, expiry, revoke, any-host', () => {
   const { auth, clock } = fresh();
   const { token, record } = auth.createToken({ name: 'bots', scopes: 'status' });
@@ -79,18 +120,27 @@ test('identify: valid token, unknown / one-char-off / foreign bearer, loopback-o
   clock.t = T0 + 61000; auth.identify(bearer(token));
   assert.strictEqual(auth.getToken(record.id).lastUsed, new Date(T0 + 61000).toISOString());
   assert.deepStrictEqual(auth.identify(bearer('hub_000000000000_nope')), { kind: 'bad-token', reason: 'unknown token' });
-  assert.deepStrictEqual(auth.identify(bearer('sk-other-vendor')), { kind: 'bad-token', reason: 'not a hub token' });
+  assert.deepStrictEqual(auth.identify(bearer('sk-other-vendor')), { kind: 'bad-token', reason: 'not a Maestro token' });
   assert.strictEqual(auth.identify(bearer(token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a'))).kind, 'bad-token', 'one character off');
-  assert.strictEqual(auth.identify(bearer(token, {}, '10.0.0.5')).reason, 'this token works from the hub machine only');
-  assert.strictEqual(auth.identify(bearer(token, { 'x-forwarded-for': '100.64.0.2' })).reason, 'this token works from the hub machine only', 'through a proxy: refused');
-  assert.strictEqual(auth.identify(bearer(token, { 'tailscale-user-login': 'x@example.com' })).reason, 'this token works from the hub machine only', 'through Tailscale Serve: refused');
+  assert.strictEqual(auth.identify(bearer(token, {}, '10.0.0.5')).reason, 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1');
+  assert.strictEqual(auth.identify(bearer(token, { 'x-forwarded-for': '100.64.0.2' })).reason, 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1', 'through a proxy: refused');
+  assert.strictEqual(auth.identify(bearer(token, { 'tailscale-user-login': 'x@example.com' })).reason, 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1', 'through Tailscale Serve: refused');
   assert.strictEqual(auth.identify(bearer(token, {}, '::ffff:127.0.0.1')).kind, 'token', 'ipv4-mapped loopback');
+  const NOT_HERE = 'this token works only on the computer your Maestro runs on, at localhost or 127.0.0.1';
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost' })).kind, 'token', 'Host localhost, no port');
+  assert.strictEqual(auth.identify(bearer(token, { host: '[::1]:8888' }, '::1')).kind, 'token', 'Host [::1]');
+  assert.strictEqual(auth.identify(bearer(token, { host: '192.0.2.10:8888' })).reason, NOT_HERE, 'plain TCP relay (socat): loopback peer, LAN Host');
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost', 'x-forwarded-for': '203.0.113.7' })).reason, NOT_HERE, 'localhost Host but x-forwarded-for');
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost', 'tailscale-user-login': 'p@example.com' })).reason, NOT_HERE, 'localhost Host but tailscale-user-login');
+  assert.strictEqual(auth.identify(bearer(token, { host: 'localhost', forwarded: 'for=198.51.100.4' })).reason, NOT_HERE, 'localhost Host but Forwarded');
+  const open = auth.createToken({ name: 'anywhere', scopes: 'status', loopbackOnly: false }).token;
+  assert.strictEqual(auth.identify(bearer(open, { host: '192.0.2.10:8888' }, '198.51.100.9')).kind, 'token', 'a normal (any-host) token is unaffected');
   // a bad bearer never falls through to a session cookie; a good one wins over the cookie
   const u = auth.getUser(auth.createUser({ login: 's@x.com', password: PW, role: 'admin' }).user.id);
   const s = auth.createSession(u, { req: req() });
   assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}` })).kind, 'user', 'cookie alone works');
   assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}`, authorization: 'Bearer hub_000000000000_x' })).kind, 'bad-token');
-  assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}`, authorization: `Bearer ${token}` })).kind, 'token');
+  assert.strictEqual(auth.identify(req({ cookie: `${A.SESSION_COOKIE}=${s.token}`, host: 'localhost', authorization: `Bearer ${token}` })).kind, 'token');
   // the hub's own service header still comes first
   assert.strictEqual(auth.identify(req({ [A.SERVICE_HEADER]: A.SERVICE_TOKEN, authorization: 'Bearer hub_000000000000_x' })).kind, 'service');
   // expiry
@@ -144,7 +194,7 @@ test('server.js: legacy pair only without accounts and in constant time; token g
   assert.match(server, /function checkAuth\(req\) \{[\s\S]*?timingSafeEqual[\s\S]*?\n\}/, 'constant-time compare');
   assert.ok(!server.includes('user === AUTH_USERNAME && pass === AUTH_PASSWORD'), 'plain === compare gone');
   assert.ok(server.includes("ident.kind === 'bad-token'") && server.includes("{ error: 'token_scope', detail: allow.reason }"), 'token gate: bad token 401, out of scope 403');
-  assert.ok(server.includes("route.kind === 'api'") && server.includes("access.tokenAllows(req.hubToken, pathname, req.method).ok"), '/v1 gate');
+  assert.ok(server.includes("route.kind === 'api'") && server.includes("access.v1Refusal({ hasUsers: hubAuth.hasUsers()") && fs.readFileSync(require('path').join(__dirname, '..', 'lib', 'access.js'), 'utf8').includes('tokenAllows(token, pathname, method).ok'), '/v1 gate (moved into access.v1Refusal so it can be tested; test/v1-before-setup.test.js covers the behaviour)');
   assert.ok(server.includes("req.hubToken = ident && ident.kind === 'token' ? ident.token : null"), 'token identity never becomes hubUser');
   assert.ok(server.includes("pathname === '/api/tokens' && req.method === 'POST'") && server.includes('hubAuth.createToken({ ...b, by: req.hubUser && req.hubUser.id })'), 'create route');
   assert.ok(server.includes('hubAuth.revokeToken(m[1], { by: req.hubUser && req.hubUser.id })'), 'revoke route');
@@ -188,7 +238,7 @@ test('readiness: warns about the old password login once accounts exist, not bef
 test('users.html: API tokens section (list, create with scope boxes and agents, show once with Copy, revoke)', () => {
   const html = read('users.html');
   for (const s of ['id="tokens-section"', "api('/api/tokens')", "api('/api/tokens', { method: 'POST', body })", "api(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' })",
-    'id="token-secret"', 'id="token-copy"', 'name="scope"', 'id="token-local"', 'id="token-agents"', 'await loadTokens();', 'Copy it now: it is not shown again']) assert.ok(html.includes(s), s);
+    'id="token-secret"', 'id="token-copy"', 'name="scope"', 'id="token-local"', 'id="token-agents"', 'id="token-models"', "$('token-models').value = ''", 'models it may use through /v1 (blank = any)', 'provider/* allows every model of a provider', 'await loadTokens();', 'Copy it now: it is not shown again']) assert.ok(html.includes(s), s);
   assert.ok(html.indexOf('id="tokens-section"') < html.indexOf('id="audit-section"'), 'above the audit log');
 });
 
@@ -208,6 +258,10 @@ test('scripts/hub-token.js: creates (to a 600 file), lists and revokes against a
   const printed = run('create', '--name', 'shown', '--scopes', 'status', '--any-host', '--expires-days', '2');
   assert.match(printed, /Copy it now; it is not shown again:\n\nhub_[a-f0-9]{12}_/);
   assert.match(printed, /any host; expires 20/);
+  const withModels = run('create', '--name', 'api-client', '--scopes', 'openai-api', '--models', 'local/a,openai/*', '--out', path.join(dir, 'tok2'));
+  assert.match(withModels, /models local\/a, openai\/\*;/);
+  assert.match(run('list'), /api-client\s+openai-api\s+agents=-  models=local\/a,openai\/\*  local/);
+  assert.throws(() => run('create', '--name', 'x', '--scopes', 'status', '--models', 'local/a'), /the models list applies to the openai-api scope/);
   assert.throws(() => run('create', '--name', 'x', '--scopes', 'nope'), /unknown scope "nope"/);
   // the hub's own auth module sees the CLI's token
   const auth = A.createAuth({ dataDir: dir, log: () => {} });

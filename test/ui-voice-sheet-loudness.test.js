@@ -18,11 +18,11 @@ const OPTIONS = new Function(optsSrc + '\nreturn VOICE_LOUDNESS_OPTIONS;')();
 const forFn = between(mob, 'function voiceLoudnessFor(', '\nfunction ', 0);
 
 // The sheet's html is a string concatenation: evaluate just the template part with the constants it needs.
-function sheetHtml() {
+function sheetHtml(canStayHidden = false) {
   const start = sheetSrc.indexOf("sh.innerHTML = ") + 'sh.innerHTML = '.length;
   const end = sheetSrc.indexOf("</button></div>';", start) + "</button></div>'".length;
   const expr = sheetSrc.slice(start, end);
-  const consts = { voiceRouteHtml: () => '', VOICE_LOUDNESS_OPTIONS: OPTIONS, VOICE_INTERRUPT_HINT: '', VOICE_END_PAUSES: [800, 1200, 2000], VOICE_SPEED_HINT: '', voiceEchoOptionsHtml: () => '<option value="600">0.6 s</option>', VOICE_KEEPALIVE_HINT: '', VOICE_ECHO_HINT: '' };
+  const consts = { voiceRouteHtml: () => '', VOICE_LOUDNESS_OPTIONS: OPTIONS, VOICE_INTERRUPT_HINT: '', VOICE_END_PAUSES: [800, 1200, 2000], VOICE_SPEED_HINT: '', voiceEchoOptionsHtml: () => '<option value="600">0.6 s</option>', VOICE_KEEPALIVE_HINT: '', VOICE_ECHO_HINT: '', voiceCanStayHidden: () => canStayHidden };   // voiceCanStayHidden: the 'Keep a call waiting for' row's wrapper asks it
   return new Function(...Object.keys(consts), 'return ' + expr + ';')(...Object.values(consts));
 }
 const selectOf = (h, id) => { const m = h.match(new RegExp('<select id="' + id + '"[^>]*>(.*?)</select>')); assert.ok(m, id + ' select'); return m[1]; };
@@ -30,6 +30,11 @@ const optionsOf = (inner) => [...inner.matchAll(/<option value="([^"]+)">([^<]+)
 const WANT = [['normal', 'Normal'], ['louder', 'Louder'], ['loudest', 'Loudest']];
 
 test('the Voice sheet has both loudness selects, labelled like #voice-panel, with Normal / Louder / Loudest', () => {
+  for (const stay of [true, false]) {   // whether or not a page can stay hidden (only the hold row's wrapper differs), the loudness selects are the same
+    const hs = sheetHtml(stay);
+    assert.deepStrictEqual(optionsOf(selectOf(hs, 'vs-loudness')), WANT);
+    assert.deepStrictEqual(optionsOf(selectOf(hs, 'vs-loudness-bt')), WANT);
+  }
   const h = sheetHtml();
   assert.ok(h.includes('<label class="vs-row" for="vs-loudness"><span>Voice loudness, speaker</span></label>'));
   assert.ok(h.includes('<label class="vs-row" for="vs-loudness-bt"><span>Voice loudness, Bluetooth / car</span></label>'));
@@ -48,8 +53,8 @@ function paint(prefs) {
   const sel = (id) => (els[id] = els[id] || { value: '', id });
   const dummy = new Proxy({}, { get: (t, k) => (k === 'classList' ? { toggle() {}, contains: () => true } : k === 'querySelector' ? () => dummy : k === 'textContent' || k === 'value' || k === 'checked' ? t[k] : t[k]), set: (t, k, v) => { t[k] = v; return true; } });
   const sh = { classList: { contains: () => true }, querySelector: (s) => (s === '#vs-loudness' ? sel('vs-loudness') : s === '#vs-loudness-bt' ? sel('vs-loudness-bt') : s === '#vs-interrupt' ? null : dummy), querySelectorAll: () => [] };
-  const fn = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'voiceStatus', 'VOICE_CALL_HELP', 'voiceLoudnessFor', 'hubMe', 'setTimeout', 'clearTimeout',
-    paintSrc + '\nreturn paintVoiceSheet;')((id) => (id === 'voice-sheet' ? sh : null), () => prefs, () => 1200, () => 1, () => '1x', { activeElement: null }, undefined, () => true, {}, '', (p, k) => voiceLoudnessForReal(p, k), null, () => 0, () => {});
+  const fn = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'voiceStatus', 'VOICE_CALL_HELP', 'voiceLoudnessFor', 'hubMe', 'setTimeout', 'clearTimeout', 'voiceEffNow', 'current', 'voiceDetailsFollowText',
+    paintSrc + '\nreturn paintVoiceSheet;')((id) => (id === 'voice-sheet' ? sh : null), () => prefs, () => 1200, () => 1, () => '1x', { activeElement: null }, undefined, () => true, {}, '', (p, k) => voiceLoudnessForReal(p, k), null, () => 0, () => {}, () => ({ detailsReadWords: 40, ...prefs }), 'alex', () => '');   // voiceEffNow: the person's prefs over the install default (not what this test is about)
   fn();
   return els;
 }

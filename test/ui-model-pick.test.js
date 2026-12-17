@@ -28,7 +28,7 @@ test('the list comes from /api/models once, grouped by provider, with the curren
   assert.match(app, /function fillModelPick\(chatId\) \{[\s\S]*?sel\.dataset\.filled === 'done'\) return Promise\.resolve\(\);\s*if \(!modelPickFilling\[chatId\]\) modelPickFilling\[chatId\] = fillModelPickNow\(chatId, sel\)/);
   assert.match(app, /async function fillModelPickNow\(chatId, sel\) \{[\s\S]*?sel\.dataset\.filled = 'pending';[\s\S]*?sel\.innerHTML = html; sel\.value = cur;\s*paintAutoPick\(chatId\);[^\n]*\n\s*sel\.dataset\.filled = 'done';\s*\} catch \(e\) \{ delete sel\.dataset\.filled;/);
   assert.match(app, /<optgroup label="\$\{esc\(label\)\}">/, 'groups are vendor + route; the route is in each option too');
-  assert.match(app, /\(current; not in the hub's list\)/);
+  assert.match(app, /\(current; not in your Maestro's list\)/);
 });
 
 test('a change posts to the same route the settings page uses and reverts the select on failure', () => {

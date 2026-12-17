@@ -21,10 +21,11 @@ const body = (src, head) => {
   return head + (m < 0 ? rest : rest.slice(0, m));
 };
 
-test('Settings has a Security group after Status with the st-security-section', () => {
-  assert.match(app, /\{ id: 'security', title: '🔐 Security', sections: \['st-security-section'\] \}/);
-  assert.ok(app.indexOf("id: 'status'") < app.indexOf("id: 'security'"));
-  assert.ok(app.indexOf("id: 'security'") < app.indexOf("id: 'backups'"));
+test('Settings keeps the st-security-section (two-factor and share links) in People and safety', () => {
+  const G = require('../lib/ui-settings-groups.js');
+  assert.deepStrictEqual(G.groupOfSection('st-security-section'), { group: 'safety', more: false });
+  assert.ok(G.GROUPS.findIndex((g) => g.id === 'review') < G.GROUPS.findIndex((g) => g.id === 'safety'));
+  assert.ok(G.GROUPS.findIndex((g) => g.id === 'safety') < G.GROUPS.findIndex((g) => g.id === 'upkeep'));
   assert.ok(app.includes('id="st-security-section"'));
   assert.ok(app.includes('Require two-factor sign-in for admins'));
   assert.ok(app.includes('Opening My Maestro directly to your network still needs an admin with two-factor. Members choose for themselves.'));
@@ -98,7 +99,7 @@ test('mobile.js has the same rules', () => {
   assert.match(dis, /authPost\('\/api\/auth\/totp\/disable', body\)/);
   assert.match(dis, /await loadMe\(\)/);
   assert.equal(mobile.split('totpEnabled && hubMe.admin2faRequired !== false)').length - 1, 2, 'both menu-note spots');
-  assert.doesNotMatch(mobile, /admin-2fa/, 'the phone has no Settings toggle');
+  assert.doesNotMatch(mobile, /admin-2fa'/, 'the phone has no Settings toggle (only the skip, /admin-2fa/skip)');
 });
 
 test('Users page disables the own-row Reset 2FA', () => {

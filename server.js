@@ -20,11 +20,19 @@ let restoredAtBoot = { state: 'none' };
 try { restoredAtBoot = require('./lib/backup/apply').applyAtBoot({ root: __dirname, log: (m) => console.log(m) }); }
 catch (e) { console.error(`[restore] the restore could not be finished or rolled back, so My Maestro AI stops here to keep your data safe: ${e.message}`); process.exit(1); }
 
+// A newer Claude client staged while nobody was working (lib/client-staging, lib/component-watch) goes in now, before
+// anything loads the SDK. Never blocks a start: a failed move puts the old client back.
+try { require('./lib/client-staging').applyStaged({ installDir: __dirname }); } catch { /* never blocks a start */ }
+
+// The hub is the one process that may run the real Claude client, its installer and its supervised worker (lib/claude-signin-guard).
+require('./lib/claude-signin-guard').allowRealEffects();
+
 // Load .env BEFORE any other requires — skill-manager reads env at import time
 // Secret values (keys, tokens, passwords) go to a private in-memory store (lib/hub-secrets), not process.env, so no
 // child process the hub starts carries them in its start environment.
 const hubSecrets = require('./lib/hub-secrets');
 try { hubSecrets.loadEnvFile(path.join(__dirname, '.env')); } catch {}
+try { require('./lib/env-file'); } catch {}   // notes what the hub started with, so Settings can say which saved startup values wait for a restart
 
 // Agents' boxes a backup paused and couldn't let go (the process stopped mid-copy): let them go now, after .env (it may say
 // how to reach Docker). Their record sits in .restore/, which a restore never moves; it stays until each box is let go.
@@ -41,15 +49,15 @@ if (restoredAtBoot.state === 'applied') {
 }
 
 const {
-  getAgents, getAgentFiles, saveAgentFile, createAgent, cloneAgent,
+  getAgents, getAgentFiles, saveAgentFile, createAgent, cloneAgent, agentBusy,
   deleteAgent, renameAgent, getAvailableModels, setAgentModel, setAgentDisplay, setAgentIcon, EDITABLE_FILES,
 } = require('./lib/agents');
 const {
-  handleChatStream, handleChat, handleAskResponse, handleInterjection, handleAlert, ensureAlertSecret, resolveToolConfirm, stopAgentTurn, haltHub, resumeHub, getAgentStatuses, getJobRunner, getScheduledTasks, getPacing, getApprovals, getLedger, getAllowances, getEffectivePolicy, getAgentRequests, getCompaction,
+  handleChatStream, handleChat, handleAskResponse, handleInterjection, handleAlert, ensureAlertSecret, resolveToolConfirm, stopAgentTurn, haltHub, resumeHub, stopStatus, getAgentStatuses, getJobRunner, getScheduledTasks, getPacing, getApprovals, getLedger, getAllowances, getEffectivePolicy, getAgentRequests, getCompaction,
   cancelWorker, loadConversationLog, clearConversationLog,
   clearConversation, flushActiveResponses, runTigerTeam, runRoundtable,
   continueTigerTeam, resumeTigerTeam, getTigerTeamState, reconstituteTigerTeam, stopTigerTeam, listTigerTeams,
-  activeTigerTeams, isAgentActive, wakeAgent,
+  activeTigerTeams, isAgentActive, wakeAgent, startBuildTeam, teamModelFacts, buildTeamRuns, startTeamSetup, teamSetupRuns,
 } = require('./lib/sdk-chat');
 const { serveImage } = require('./lib/images');
 // Tell open pages that an agent's settings changed (model, name, icon, category...) so their open chats follow
@@ -61,6 +69,26 @@ async function publishAgentUpdate(name, changed = []) {
     if (!a) return;
     require('./lib/hub-events').events.publish('agent_updated', { agent: name, model: a.model || null, display: a.display || null, icon: a.icon || null, category: a.category || null, autoModel: !!a.autoModel, effort: a.effort || 'default', changed: Array.isArray(changed) ? changed : [] });
   } catch { /* events are best effort */ }
+}
+
+// The set of agents changed (created, cloned, deleted, renamed, owner / sharing / display / icon / category): open pages re-fetch
+// /api/agents. One event for a burst (a Build Team creating five agents), no names in it.
+{
+  let rosterTimer = null;
+  require('./lib/agents').onRosterChange(() => {
+    if (rosterTimer) clearTimeout(rosterTimer);
+    rosterTimer = setTimeout(() => {
+      rosterTimer = null;
+      try { require('./lib/hub-events').events.publish('agents_changed', { at: Date.now() }, { keep: false }); } catch { /* events are best effort */ }
+    }, 300);
+  });
+}
+
+let modelOfferGroups;
+function groupedModelOffers() {
+  return modelOfferGroups ||= require('./lib/model-offer-groups').createModelOfferGroups({
+    setModel: (name, model, guard, token) => setAgentModel(name, model, guard, token, publishAgentUpdate),
+  });
 }
 const { chatCompletion } = require('./lib/gateway-client');
 const { isMythosModel, mythosCompletion } = require('./lib/mythos-client');
@@ -84,6 +112,46 @@ const ttGetDurableState = id => getTigerTeamState(id);
 // A run writes to its own stream, not to the page that started it: pages attach, drop and replay (lib/tiger-team-live).
 const ttLive = require('./lib/tiger-team-live');
 const ttNewStream = () => new ttLive.TeamStream({ store: ttStore, getState: id => activeTigerTeams.get(id) || null });
+// The sandbox image build as a detached job (the Settings button and the automatic rebuild after an update both start it here).
+// The image name always comes from the sandbox (HUB_SANDBOX_IMAGE or agent-hub-sandbox:latest). Returns the job record.
+// One build at a time: both callers go through the guard, a second ask gets the running job back ({ ...job, alreadyRunning: true }).
+// Created on first use, not at module load: tests that run slices of server.js with their own require cannot resolve './lib/sandbox'.
+let sandboxBuildStarter = null;
+const makeSandboxBuildStarter = () => require('./lib/sandbox').createBuildStarter({
+  runningJob: () => { try { return getJobRunner().list('maestro').find((j) => j.name === SANDBOX_BUILD_JOB && j.status === 'running') || null; } catch { return null; } },
+  launch: (o) => launchSandboxBuildJob(o),
+});
+async function startSandboxBuildJob({ version = '' } = {}) {
+  if (!sandboxBuildStarter) sandboxBuildStarter = makeSandboxBuildStarter();
+  const r = await sandboxBuildStarter({ version });
+  return r.job ? { ...r.job, alreadyRunning: r.alreadyRunning } : r.job;
+}
+async function launchSandboxBuildJob({ version = '' } = {}) {
+  const sb = require('./lib/sandbox').getSandbox();
+  const runner = getJobRunner();
+  const job = await runner.run({ owner: 'maestro', name: SANDBOX_BUILD_JOB, command: sb.buildCommand({ version, root: __dirname }), cwd: __dirname, timeoutMinutes: 30 });
+  // The job runner has no per-job exit callback/promise (run() returns the start record; the exit code is only
+  // recorded later by the runner's own poller). So watch the build job's status record in the background: when it
+  // finishes with exit 0, make sure the codex box image is present too. Fire-and-forget; this must never delay or
+  // break the caller, and nothing happens when the build fails.
+  if (job && job.id) {
+    const watch = async () => {
+      let st;
+      for (let i = 0; i < 300; i++) {   // up to ~30 min (the job's own bound), checked every 6 s
+        await new Promise((r) => setTimeout(r, 6000));
+        try { st = runner.status(job.id, 'maestro'); } catch { st = null; break; }   // gone (restart/cleaned): stop
+        if (st.status === 'finished' || st.status === 'failed') break;
+      }
+      if (st && st.status === 'finished' && st.exitCode === 0) {
+        try { Promise.resolve(require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'sandbox-image' })).catch(() => {}); } catch {}
+      }
+    };
+    try { watch().catch(() => {}); } catch {}
+  }
+  return job;
+}
+const SANDBOX_BUILD_JOB = 'build sandbox image';
+
 /** The team a war-room request is about: its tiger_team_id, else the team of the session that started it (older pages). */
 function ttTeamOf(body) {
   if (body && typeof body.tiger_team_id === 'string' && ttValidId(body.tiger_team_id)) return body.tiger_team_id;
@@ -110,7 +178,29 @@ function isSetupNeeded() {
 
 // ── Persistent Settings ──────────────────────────────────────────────────
 const hubSettings = require('./lib/settings');
-const hubAuth = require('./lib/auth').getAuth();          // accounts, sessions, TOTP, invites (lib/auth)
+require('./lib/mem-limit').setSettingsReader(hubSettings.getSetting);   // the memory limit (jobs, agents' commands) reads its setting through this; without it the limit is automatic
+const hubAuth = require('./lib/auth').startAuthOrExit();   // accounts, sessions, TOTP, invites (lib/auth); an unreadable .env prints one line and exits
+// First-account setup (and the Welcome-page restore) is only for a hub that truly has no accounts. While the accounts file can't be
+// read, or is missing while agents still have owners, no setup code is made and no first admin can be created: otherwise anyone
+// with a fresh code could take over a hub whose accounts file broke (member-fail-closed).
+async function accountsUnestablished() {
+  let why = null;
+  try { why = hubAuth.accountsProblem(); } catch { return true; }
+  if (why === 'unreadable') return true;
+  if (why === 'missing') { try { return (await getAgents()).some((a) => a && a.owner); } catch { return true; } }
+  return false;
+}
+const ACCOUNTS_UNREADABLE_DETAIL = "Your Maestro can't read its accounts file, so no new account can be made here. Restore data/users.json from a backup, or fix its owner and permissions, then reload.";
+// The old password login (HUB_AUTH_USERNAME/PASSWORD in .env) works whenever there are no accounts, so it is also the owner's way
+// back in while the accounts file can't be read. It is kept; one log line per spell says it is being used for that reason.
+let legacyWhileUnreadableLogged = false;
+function noteLegacyWhileUnreadable() {
+  let why = null; try { why = hubAuth.accountsProblem(); } catch { why = 'unreadable'; }
+  if (!why) { legacyWhileUnreadableLogged = false; return; }
+  if (legacyWhileUnreadableLogged) return;
+  legacyWhileUnreadableLogged = true;
+  console.log("[auth] Signed in with the password from .env (HUB_AUTH_USERNAME) because the accounts file can't be read.");
+}
 const admin2fa = require('./lib/admin-2fa').createAdmin2fa({   // "Require two-factor sign-in for admins" (lib/admin-2fa)
   getSetting: hubSettings.getSetting, updateSettings: hubSettings.updateSettings, auth: hubAuth,
   notify: (p) => require('./lib/push').getPush().notify(p, { adminsOnly: true, kind: 'security' }), log: (m) => console.log(m),   // a security notice (the person's Security and access setting)
@@ -129,16 +219,7 @@ const access = require('./lib/access');                   // route classes + age
 const temporalWorkersLib = require('./lib/temporal-workers');
 
 function loadSettings() { /* handled by lib/settings.js at require time */ }
-function saveSettings() {
-  hubSettings.updateSettings({
-    cavemanMode: !!global.__cavemanMode,
-    prescanTools: !!global.__prescanToolsEnabled,
-    confirmTools: !!global.__confirmToolsEnabled,
-    lazyTools: global.__lazyToolsEnabled !== false,
-    maxCompletionTokens: global.__maxCompletionTokens || 32000,
-    maxContextMessages: global.__maxContextMessages || 40,
-  });
-}
+// (the six one-value routes save through setGlobalSetting in lib/settings-apply: each writes only its own key)
 
 // ── Crash Handlers ──────────────────────────────────────────────────────
 
@@ -165,11 +246,17 @@ process.on('unhandledRejection', (reason) => {
 // Graceful shutdown — flush in-flight responses so they survive restarts
 function gracefulShutdown(signal, code = 0) {
   console.log(`[shutdown] ${signal} received, flushing active responses...${code ? ` (exit ${code}: restart requested)` : ''}`);
+  // a running local picture program is told to stop first (SIGTERM, returns at once), so it winds down while the flush
+  // steps below run; just before the exit the hub waits for it, KILLs what is left, and waits again: 3 s + 1 s because
+  // scripts/restart.sh force-stops the hub 5 s after its own stop signal (anything still alive is handled at the next start)
+  try { require('./lib/image-gen').stopLocalJobs({ termOnly: true, log: console.log }); } catch {}
   try { flushActiveResponses(); } catch (e) { console.error('[shutdown] flush error:', e.message); }
   try { shutdownSkills(); } catch {}
   try { require('./lib/connectors').getConnectors().shutdown(); } catch {}
   try { stopTaskQueue(); } catch {}
   try { getCompaction().flush(); } catch {}   // context readings waiting to be written (lib/memory-health reads them)
+  try { require('./lib/sdk-chat').flushFollowUps(); } catch {}   // a given follow-up reminder whose save failed is written before the exit
+  try { require('./lib/image-gen').stopLocalJobs({ killAfterMs: 3000, finalWaitMs: 1000, log: console.log }); } catch {}
   process.exit(code);
 }
 
@@ -210,10 +297,43 @@ function componentWatch() {
   if (!_componentWatch) {
     _componentWatch = require('./lib/component-watch').createComponentWatch({
       codexInUse: () => require('./lib/sdk-chat').codexInUse(),
+      hasUsers: () => hubAuth.hasUsers(),   // no account yet: the first component check is 60 s after the start
+      port: PORT,
+      // A deep research run under way (running or delivering) for any agent; an error counts as busy.
+      researchBusy: () => { const sc = require('./lib/sdk-chat'); return require('./lib/agents').getAgentsSync().some((a) => a && sc.researchStatusFor(a.name).length > 0); },
+      // Jobs that would stop with a restart: not quiet (the Restart button asks the person; by itself nothing is stopped).
+      restartBlocked: () => !!require('./lib/jobs').restartGate(getJobRunner(), {}),
+      // The Restart button's way: jobs refused until this process exits, answers flushed, then the one restart request.
+      requestRestart: (o) => {
+        const attempt = require('crypto').randomUUID();
+        getJobRunner().refuseNewJobs(attempt);
+        try { flushActiveResponses(); } catch (e) { console.error('[Server] Flush error before restart:', e.message); }
+        const r = require('./lib/restart').requestRestart({ projectDir: __dirname, port: PORT, reason: (o && o.reason) || 'Claude client update', by: 'component-watch' });
+        if (r && r.error) getJobRunner().allowNewJobs(attempt);
+        return r;
+      },
       claudeOffered: () => require('./lib/claude-offered').claudeOffered({ root: __dirname, updateStatus: () => require('./lib/update-check').getUpdateCheck().status(null) }),
     });
   }
   return _componentWatch;
+}
+/** The ChatGPT sign-in routes' admin check (lib/codex-signin-routes asks it again before start and cancel): the account and session as
+ *  they are NOW, not as the request began: the session still stands, the account exists, is enabled, is an admin and not a link account. */
+function liveAdminSession(req) {
+  if (!req || !req.hubUser || !req.hubSessionId) return false;
+  const u = hubAuth.getUser(req.hubUser.id);
+  return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req) && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id);
+}
+/** The person at their own browser session NOW (for the agent mailbox's "waiting for your OK" list): { id, isAdmin } when a signed-in, enabled,
+ *  non-link account holds a live session (a program's token or a service account never counts); on a hub without accounts the one person ('owner').
+ *  null otherwise. The id is the one the mail card was addressed to (lib/sdk-chat mailCardPerson). */
+function livePersonSession(req) {
+  if (!req || req.hubToken || req.hubService) return null;
+  if (!hubAuth.hasUsers()) return { id: 'owner', isAdmin: true };
+  if (!req.hubUser || !req.hubSessionId || req.hubPendingTotp || req.hubIdentKind !== 'user') return null;
+  const u = hubAuth.getUser(req.hubUser.id);
+  if (!u || u.disabled || hubAuth.isLinkUser(u) || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return null;
+  return { id: String(u.id), isAdmin: u.role === 'admin' };
 }
 /** The step-up: this signed-in account's password (and two-factor code when the account has it) from a request body.
  *  Returns null when right, else the message to show. Used by the backup routes and the module permission routes. */
@@ -284,6 +404,13 @@ function agentFromQuery(req) {
   try { return new URL(req.url, 'http://x').searchParams.get('agent') || String(req.headers['x-agent'] || '') || null; } catch { return null; }
 }
 
+// The monthly spending cap's figures for the Settings page: this month's pay-per-use total against the cap, the window as ISO times.
+function monthlyView(l) {
+  const m = l.monthlySpend();
+  return { total: m.total, unpriced: m.unpriced, turns: m.turns, cap: m.cap, pct: m.pct == null ? null : Math.round(m.pct), over: m.over, resetDay: m.resetDay, zone: m.zone,
+    since: new Date(m.start).toISOString(), until: new Date(m.end).toISOString() };
+}
+
 function jsonResponse(res, code, data) {
   res.writeHead(code, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(data));
@@ -316,9 +443,10 @@ let serverReady = false;
 // Chat body fields the hub sets for its own loopback turns (consults, workers, bridges). A browser or a token may not
 // set them: image_files reads any image on the host, consulted_by/origin forge provenance, override skips the kill
 // switch, ephemeral hides a turn from the transcript (review F08/F35).
-const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn'];
+const HUB_ONLY_CHAT_FIELDS = ['image_files', 'consulted_by', 'origin', 'owner_turn', 'member_turn', 'linked_person'];   // member_turn: lead-follow-through, set from the session only
 const ADMIN_ONLY_CHAT_FIELDS = ['override', 'ephemeral', 'tiger_team', 'consultation_depth'];
 function stripHubOnlyChatFields(body, req) {
+  if (body && typeof body === 'object' && body.origin && typeof body.origin === 'object') { delete body.origin.forOwner; delete body.origin.forOwnerWhy; }   // lead-follow-through: never from a request, the hub service included
   if (!body || typeof body !== 'object' || req.hubService) return body;
   for (const k of HUB_ONLY_CHAT_FIELDS) delete body[k];
   if (!access.isAdmin(req.hubUser)) for (const k of ADMIN_ONLY_CHAT_FIELDS) delete body[k];
@@ -429,6 +557,21 @@ function receivers() {
   }
   return _receivers;
 }
+// A module's admin page and actions (manifest.ui): /modules/<id>/ui/ and POST /api/modules/<id>/action/<name> (lib/modules/ui).
+let _uiRoutes = null;
+function uiRoutes() {
+  if (!_uiRoutes) {
+    _uiRoutes = require('./lib/modules/ui').createUiRoutes({
+      uiOf: (id) => require('./lib/modules').getModules().uiOf(id),
+      request: (...a) => require('./lib/connectors').getConnectors().request(...a),
+      getSetting: hubSettings.getSetting,
+      port: PORT,
+      isAdmin: (u) => access.isAdmin(u),
+      log: (m) => console.log(m),
+    });
+  }
+  return _uiRoutes;
+}
 // Passkey (Face ID / fingerprint) unlock of the wallet keystore (lib/wallet/passkey-routes).
 let _pkRoutes = null;
 const passkeyRoutes = () => _pkRoutes || (_pkRoutes = require('./lib/wallet/passkey-routes').createPasskeyRoutes({ svc: require('./lib/wallet/service').getWalletService(), getSetting: (k) => hubSettings.getSetting(k), notify: (p) => require('./lib/push').getPush().notifyEach(p, { adminsOnly: true, urgency: 'high', kind: 'security' }) }));   // passkey added/removed: a security notice
@@ -451,13 +594,39 @@ function notices() {
 }
 try { require('./lib/connectors').getConnectors().setNotifyHandler((id, params) => notices().deliver(id, params)); }
 catch (e) { console.error('[modules] notify handler:', e.message); }
+/** agentChangeRefused(req, name) -> true when the person asking may use this agent but not change it: a member it is shared with
+ *  but who does not own it (lib/access mayChangeAgent). A hub without accounts, the hub's own service calls and admins are not
+ *  refused here (their existing rules apply). Every route that changes an agent's files, Records, name, icon, model, settings or
+ *  compression, or deletes it, asks this first; the central gate (memberMayUse) still decides use and reads. */
+async function agentChangeRefused(req, name) {
+  const user = req.hubUser;
+  if (!user || req.hubService || access.isAdmin(user)) return false;
+  let n = String(name || ''); try { n = decodeURIComponent(n); } catch {}
+  let rec = null; try { rec = (await getAgents()).find((a) => a && a.name === n) || null; } catch {}
+  return !access.mayChangeAgent(user, rec);
+}
+/** The agent a non-GET path would change when it is one of the agent-changing routes (settings, files, Records, memory, model, display,
+ *  icon, compression, delete), else null. The caller refuses it when that agent is a linked one. */
+function linkedChangeTarget(pathname) {
+  const m = /^\/api\/agents\/([^/]+)(?:\/(?:files|model|display|icon|records|compaction)(?:\/|$))?$/.exec(pathname)
+    || /^\/api\/agents\/([^/]+)\/(?:files|model|display|icon|records|compaction)(?:\/|$)/.exec(pathname)
+    || /^\/api\/memory\/([^/]+)\/(?!stats$)/.exec(pathname);
+  if (!m || ['create', 'clone', 'rename', 'reload', 'status'].includes(m[1])) return null;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+/** The 409 words when this name is a linked agent, else ''. */
+function linkedChangeRefusal(name) {
+  try { const A = require('./lib/agents'); return A.isLinkedAgent(name) ? A.linkedRefusal(name) : ''; } catch { return ''; }
+}
+function ownerOnlyChange(res) { return jsonResponse(res, 403, { success: false, ok: false, error: access.OWNER_ONLY_CHANGE, detail: access.OWNER_ONLY_CHANGE, code: 'owner_only' }); }
+
 async function handleHttpRequest(req, res) {
   const hookHit = receivers().match(String(req.url || '').split('?')[0]);
   if (hookHit) return receivers().handle(req, res, hookHit);
   // Tailnet identity gate (HUB_TAILNET_USERS): only listed Tailscale logins may use the hub via Serve.
   if (!isTailnetUserAllowed(req, PORT)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
-    res.end('Forbidden: this Tailscale user is not allowed on this hub.');
+    res.end('Forbidden: this Tailscale user is not allowed on your Maestro.');
     return;
   }
   // Baseline headers on every response (review F33): no MIME sniffing, no referrer leakage, framing only by the hub's
@@ -469,6 +638,12 @@ async function handleHttpRequest(req, res) {
   res.setHeader('Content-Security-Policy', "base-uri 'self'; form-action 'self'; object-src 'none'");
 
   const { pathname } = parseUrl(req.url);
+
+  // Tiger Team is no longer offered (lib/tiger-team-offered): its page and every /api/tiger-team route answer the
+  // not-found answer of an unknown path, before sign-in is looked at. The code behind them stays.
+  if ((pathname === '/tiger-team' || pathname === '/tiger-team.html' || pathname.startsWith('/api/tiger-team')) && !require('./lib/tiger-team-offered').offered()) {
+    return jsonResponse(res, 404, { error: 'Not found' });
+  }
 
   // No CORS: the UI is same-origin. Requests another website makes from a
   // tailnet browser are refused (lib/origin-guard.js).
@@ -498,19 +673,30 @@ async function handleHttpRequest(req, res) {
   // session (any user), agent-scoped (the user must be allowed that agent) or admin.
   const route = access.classifyRoute(pathname, req.method);
   const ident = hubAuth.identify(req, { legacyCheck: (r) => !!AUTH_USERNAME && !hubAuth.hasUsers() && checkAuth(r) });
+  if (ident && ident.kind === 'legacy') noteLegacyWhileUnreadable();   // the owner's own way back in while the accounts file can't be read: kept, and said
   req.hubService = !!(ident && ident.kind === 'service');
   req.hubToken = ident && ident.kind === 'token' ? ident.token : null;   // a program's API token (lib/auth tokens, lib/access tokenAllows)
   req.hubUser = ident && (ident.kind === 'user' || ident.kind === 'legacy') ? ident.user : null;
   req.hubPendingTotp = !!(ident && ident.kind === 'user' && ident.pendingTotp);
   req.hubIdentKind = ident ? ident.kind : null;
+  req.hubSessionId = ident && ident.kind === 'user' && ident.session ? ident.session.id : null;   // the session row's id (a hash of the cookie, never the cookie): lets a held message ask later whether this sign-in still stands
+  // The settings journal (lib/settings-journal) names who made a change: the signed-in person, or the hub's own service. The body
+  // listeners are bound too (an http request's 'data' and 'end' callbacks otherwise run outside this request's context).
+  {
+    const sj = require('./lib/settings-journal');
+    sj.enterActor(req.hubUser && !req.hubPendingTotp ? { kind: 'person', user: req.hubUser.id } : req.hubToken ? { kind: 'person', user: `token:${req.hubToken.id || req.hubToken.name || ''}` } : { kind: 'hub' });
+    sj.bindRequest(req);
+  }
+  // A link account (another install or device on the key-authenticated channel) never reaches this port as a person: identify() gives
+  // no user for it. Defense in depth: if one is here anyway, every route but the public ones is refused.
+  if (req.hubUser && access.isLinkUser(req.hubUser) && route.kind !== 'public') return jsonResponse(res, 403, { error: 'link_account' });
   if (ident && ident.kind === 'bad-token' && route.kind !== 'public') return jsonResponse(res, 401, { error: 'unauthorized', detail: ident.reason });
   if (route.kind === 'api') {
     // OpenAI-compatible endpoints (/v1/*): an API token with the openai-api scope, a signed-in admin, or the hub itself.
-    // Open only while the hub has no accounts at all (older single-user installs).
+    // Before the first account only the hub itself or the old HUB_AUTH password login may call it; anyone else is told to finish setup (lib/access v1Refusal).
     // An admin session that still owes its two-factor code is not an admin yet (review F28).
-    if (hubAuth.hasUsers() && !req.hubService && !(access.isAdmin(req.hubUser) && !req.hubPendingTotp) && !(req.hubToken && access.tokenAllows(req.hubToken, pathname, req.method).ok)) {
-      return jsonResponse(res, 401, { error: 'unauthorized', hint: 'use an API token with the openai-api scope (Users page)' });
-    }
+    const v1No = access.v1Refusal({ hasUsers: hubAuth.hasUsers(), service: req.hubService, identKind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, pathname, method: req.method });
+    if (v1No) return jsonResponse(res, v1No.status, v1No.body);
   } else if (route.kind !== 'public' && req.hubToken) {
     // A token may call only what its scopes list, and chat/interject only for its own agents.
     let agentName = route.agent || null;
@@ -539,17 +725,27 @@ async function handleHttpRequest(req, res) {
     }
   }
 
+  // An agent that lives on another install (lib/net/linked-agents) is never changed here: its files, Records, memory, name, model, icon,
+  // settings and compression are the other install's. Reading its chat and history stays allowed. One check for every such route.
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const lm = linkedChangeTarget(pathname);
+    if (lm && linkedChangeRefusal(lm)) return jsonResponse(res, 409, { error: linkedChangeRefusal(lm) });
+  }
+
   try {
     // ── Share links (lib/share-links, lib/share-links-routes): /api/share-links*, /s/<token>. A person on a browser session only. ──
     if (pathname.startsWith('/api/share-links') || pathname.startsWith('/s/')) {
       if (await shareLinkRoutes().handle(req, res, pathname)) return;
     }
     // ── OpenAI-Compatible Routes ────────────────────────────────────
+    // Who is calling /v1 (booked with every call; a token's models list limits the models it may use).
+    const v1Caller = () => req.hubToken ? { kind: 'token', id: req.hubToken.id, models: req.hubToken.models || null }
+      : req.hubService ? { kind: 'service', id: 'hub' } : { kind: 'person', id: req.hubUser ? req.hubUser.id : null };
     if (pathname === '/v1/chat/completions' && req.method === 'POST') {
-      return openaiCompat.handleChatCompletion(req, res);
+      return openaiCompat.handleChatCompletion(req, res, { caller: v1Caller() });
     }
     if (pathname === '/v1/models' && req.method === 'GET') {
-      return openaiCompat.handleModels(req, res);
+      return openaiCompat.handleModels(req, res, { caller: v1Caller() });
     }
     if (pathname === '/health') {
       return openaiCompat.handleHealth(req, res);
@@ -557,8 +753,12 @@ async function handleHttpRequest(req, res) {
 
     // ── Accounts: sign-in, two-factor, invites, self-service (lib/auth) ──
     const authJson = async () => { try { return JSON.parse((await readBody(req)) || '{}') || {}; } catch { return null; } };
+    // null when the account changed between the password check and the session (deleted, turned off, or a new password set from the
+    // terminal): no cookie, and the caller answers that sign-in failed.
     const finishSignIn = (user, { totpOk }) => {
-      const sess = hubAuth.createSession(user, { req, totpOk });
+      let sess;
+      try { sess = hubAuth.createSession(user, { req, totpOk }); }
+      catch (e) { if (e && e.message === 'the account changed; sign in again') return null; throw e; }
       res.setHeader('Set-Cookie', sess.cookie);
       return sess;
     };
@@ -587,8 +787,13 @@ async function handleHttpRequest(req, res) {
         if ((pathname === '/api/local-models/load' || pathname === '/api/local-models/test') && req.method === 'POST') {
           const id = String(b.id || ''); if (!lm.models.get(id)) return jsonResponse(res, 404, { error: 'no such model' });
           const test = pathname.endsWith('/test'); const t0 = Date.now();
-          const r = await fetch(`${lm.baseUrl()}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer local' }, body: JSON.stringify({ model: id, messages: [{ role: 'user', content: test ? String(b.prompt || 'Say hello in one short sentence.') : 'hi' }], max_tokens: test ? 1024 : 1, stream: false }), signal: AbortSignal.timeout((lm.state().healthCheckTimeout + 60) * 1000) });
-          const j = await r.json().catch(() => ({})); const ms = Date.now() - t0;
+          const endLocal = require('./lib/local-inflight').begin();   // a request to a local model: counted until its answer is read (the engine update waits for none)
+          let r, j;
+          try {
+            r = await fetch(`${lm.baseUrl()}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer local' }, body: JSON.stringify({ model: id, messages: [{ role: 'user', content: test ? String(b.prompt || 'Say hello in one short sentence.') : 'hi' }], max_tokens: test ? 1024 : 1, stream: false }), signal: AbortSignal.timeout((lm.state().healthCheckTimeout + 60) * 1000) });
+            j = await r.json().catch(() => ({}));
+          } finally { endLocal(); }
+          const ms = Date.now() - t0;
           if (!r.ok) return jsonResponse(res, 502, { error: `proxy answered HTTP ${r.status}: ${JSON.stringify(j).slice(0, 300)}` });
           const msg = ((j.choices || [])[0] || {}).message || {};   // thinking models may spend the budget before answering: show that, not a blank
           const text = msg.content || ((msg.reasoning_content || msg.reasoning) ? `[thinking only, no final answer within ${test ? 1024 : 1} tokens] ${String(msg.reasoning_content || msg.reasoning).slice(0, 200)}` : ''); const out = (j.usage || {}).completion_tokens;
@@ -620,6 +825,7 @@ async function handleHttpRequest(req, res) {
       // the installer printed (data/setup-token; `mymaestro setup-link` shows it again), so no other program on this
       // machine can claim the hub before its owner does.
       if (hubAuth.hasUsers()) return jsonResponse(res, 403, { error: 'setup already done' });
+      if (await accountsUnestablished()) return jsonResponse(res, 409, { error: 'accounts_unreadable', detail: ACCOUNTS_UNREADABLE_DETAIL });
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
       const welcome = require('./lib/welcome').getWelcome();
       if (!welcome.checkSetupToken(b.setupToken)) return jsonResponse(res, 403, { error: 'setup_code', detail: 'Open the setup link the installer printed, or run "mymaestro setup-link" on this computer to see it again.' });
@@ -627,7 +833,7 @@ async function handleHttpRequest(req, res) {
       if (!r.ok) return jsonResponse(res, 400, r);
       welcome.clearSetupToken();
       welcome.markStarted();   // "/" brings this admin back to /welcome until setup is finished or skipped
-      finishSignIn(hubAuth.getUser(r.user.id), { totpOk: true });
+      if (!finishSignIn(hubAuth.getUser(r.user.id), { totpOk: true })) return jsonResponse(res, 409, { ok: false, error: 'The account changed a moment ago; sign in again.' });
       return jsonResponse(res, 200, { ok: true, user: r.user });
     }
     // ── First-run setup (the Welcome page; lib/welcome) ──
@@ -639,10 +845,15 @@ async function handleHttpRequest(req, res) {
       const accounts = hubAuth.hasUsers();
       const admin = access.isAdmin(req.hubUser) && !req.hubPendingTotp;
       const out = { ok: true, product: welcome.PRODUCT, accounts, signedIn: !!req.hubUser && !req.hubPendingTotp, isAdmin: admin };
-      if (!accounts) out.codeOk = welcome.checkSetupToken(q.get('token'));
+      const unestablished = !accounts && await accountsUnestablished();   // a broken accounts file: no setup form, a plain reason instead
+      if (unestablished) { out.accountsUnreadable = true; out.codeOk = false; out.detail = ACCOUNTS_UNREADABLE_DETAIL; }
+      else if (!accounts) out.codeOk = welcome.checkSetupToken(q.get('token'));
+      // 'ask' (default) keeps two-factor in first run; 'later' goes from the account straight to connecting an AI (the reminder bar offers it afterwards). Nothing server-side blocks the owner for lack of two-factor during first run.
+      out.firstRunTwoFactor = require('./lib/welcome').firstRunTwoFactor(hubSettings.getSetting('firstRunTwoFactor', 'ask'));
       if (admin) {
         const u = hubAuth.getUser(req.hubUser.id);
         out.totp = !!(u && u.totp && u.totp.enabled);
+        out.admin2faRequired = admin2fa.required();
         out.providers = welcome.providerSummary();
         out.hasProvider = welcome.hasProvider();
         out.unfinished = welcome.unfinished();
@@ -689,6 +900,10 @@ async function handleHttpRequest(req, res) {
       let cadence = 'weekly'; try { cadence = require('./lib/settings').getSetting('workerProposals', 'weekly') === 'off' ? 'off' : 'weekly'; } catch { /* default */ }
       return jsonResponse(res, 200, { ok: true, changes, workerProposals: cadence, ...(changes.some((c) => c.unreadable) ? { unreadable: true } : {}) });
     }
+    // The one card for features that arrive switched off (lib/feature-card): admin only, like the list above (lib/access: not public, not a session route).
+    if (pathname === '/api/behaviour-changes/card' && req.method === 'GET') {
+      return jsonResponse(res, 200, require('./lib/feature-card').cardState({ isOwner: !!(req.hubUser && !req.hubService && !req.hubPendingTotp && hubAuth.isOwner(req.hubUser)) }));
+    }
     // How often the lead looks at how the install is used (worker-proposals): saves the setting, then makes the weekly task match.
     if (pathname === '/api/behaviour-changes/worker-proposals/cadence' && req.method === 'POST') {
       // Only the owner decides: a signed-in admin's own browser session (never the hub's service identity, a token or an agent).
@@ -708,17 +923,38 @@ async function handleHttpRequest(req, res) {
         // Only the owner decides: a signed-in admin's own browser session (never the hub's service identity, a token or an agent).
         if (!require('./lib/access').isAdminSession(req)) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to decide this.' });
         const b = (await authJson()) || {};
-        if (b.decision !== 'on' && b.decision !== 'off') return jsonResponse(res, 400, { ok: false, error: 'decision must be "on" or "off"' });
+        if (b.decision !== 'on' && b.decision !== 'off' && b.decision !== 'snooze' && b.decision !== 'seen' && b.decision !== 'reopen') return jsonResponse(res, 400, { ok: false, error: 'decision must be "on", "off", "snooze", "seen" or "reopen"' });
         const bc = require('./lib/behaviour-changes');
         if (!bc.manifest().some((e) => e.id === m[1])) return jsonResponse(res, 404, { ok: false, error: 'no such change' });
+        // A change the lead may not switch (spending, security) is the install's owner's alone; any other admin's own session still decides the rest.
+        const refused = bc.ownerRefusal(m[1], { isOwner: !!(req.hubUser && !req.hubService && !req.hubPendingTotp && hubAuth.isOwner(req.hubUser)) });
+        if (refused) return jsonResponse(res, 403, { ok: false, error: refused });
+        // expect: the state the page drew this row from; checked inside the write lock, a stale second device gets 409 'already decided'.
+        const expect = b.expect === 'pending' || b.expect === 'on' || b.expect === 'off' ? b.expect : undefined;
+        // rev: the row's revision (bc.revOf: phrase plus write counter) the page drew it from; compared inside the lock, so a stale device never undoes a fresh snooze.
+        const expectRev = typeof b.rev === 'string' && b.rev.length <= 80 ? b.rev : undefined;
+        if (b.decision === 'reopen' && expectRev === undefined) return jsonResponse(res, 400, { ok: false, error: 'rev is needed to undo' });
+        const who = req.hubUser && req.hubUser.id;
         try {
-          await bc.decide(m[1], b.decision, { user: req.hubUser && req.hubUser.id });
-          console.log(`[behaviour] ${m[1]} turned ${b.decision} by ${(req.hubUser && req.hubUser.id) || 'unknown'}`);
+          // Run as the person who pressed: the change journal (Recent changes, Restore) names them.
+          // done: the entry as written inside the lock, so the rev answered is this press's own, never a later device's
+          const done = await require('./lib/settings-journal').withActor({ kind: 'person', user: who }, async () => {
+            if (b.decision === 'snooze') return bc.snooze(m[1], { user: who, expect, expectRev });
+            if (b.decision === 'reopen') return bc.reopen(m[1], { user: who, expectRev });
+            if (b.decision === 'seen') return bc.markSeen(m[1], { user: who, expect, expectRev });
+            return bc.decide(m[1], b.decision, { user: who, expect, expectRev });
+          });
+          const doneRev = done && typeof done.rev === 'string' ? done.rev : bc.revOf(done);
+          console.log(`[behaviour] ${m[1]} ${b.decision === 'on' || b.decision === 'off' ? `turned ${b.decision}` : b.decision === 'snooze' ? 'snoozed for a week' : b.decision === 'reopen' ? 'put back to waiting' : 'notice seen'} by ${who || 'unknown'}`);
           if (m[1] === 'worker-proposals') {
             try { await require('./lib/behaviour-review').syncProposalsTask(); } catch (e) { console.warn('[behaviour] could not update the weekly team review:', e.message); }
           }
-          return jsonResponse(res, 200, { ok: true, change: bc.list().find((c) => c.id === m[1]) });
-        } catch (e) { return jsonResponse(res, 409, { ok: false, error: e && e.message ? e.message : String(e) }); }
+          return jsonResponse(res, 200, { ok: true, change: bc.list().find((c) => c.id === m[1]), rev: doneRev });
+        } catch (e) {
+          const msg = e && e.message ? e.message : String(e);
+          if (msg === 'already decided') return jsonResponse(res, 409, { ok: false, error: 'already decided' });
+          return jsonResponse(res, 409, { ok: false, error: msg });
+        }
       }
     }
     if (pathname === '/api/team/card/answer' && req.method === 'POST') {
@@ -737,7 +973,12 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 200, await require('./lib/welcome').getWelcome().checkChatGPT());
     }
     if (pathname === '/api/welcome/chatgpt-status' && req.method === 'GET') {
-      return jsonResponse(res, 200, await require('./lib/welcome').getWelcome().chatgptStatus());
+      const cgStatus = await require('./lib/welcome').getWelcome().chatgptStatus();
+      // The ChatGPT account goes only to a person who is an admin right now (looked at again after the wait above).
+      const cgId = req.hubUser && req.hubUser.id;
+      const cgFresh = cgId && hubAuth.getUser(cgId);
+      const cgAdmin = access.isAdminSession(req) && !!cgFresh && cgFresh.role === 'admin' && !cgFresh.disabled && !hubAuth.isLinkUser(cgFresh) && !!req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, cgId);
+      return jsonResponse(res, 200, require('./lib/welcome').withChatgptAccount(cgStatus, cgAdmin));
     }
     if (pathname === '/api/welcome/local' && req.method === 'GET') {
       return jsonResponse(res, 200, { ok: true, engines: await require('./lib/welcome').getWelcome().findLocal() });
@@ -752,7 +993,7 @@ async function handleHttpRequest(req, res) {
       if (!r.ok) return jsonResponse(res, r.locked ? 429 : 401, { ok: false, error: r.error });
       const cookies = hubAuth.parseCookies(req);
       const trusted = r.needsTotp && hubAuth.isTrusted(r.user, cookies[hubAuth.TRUST_COOKIE]);
-      finishSignIn(r.user, { totpOk: !r.needsTotp || trusted });
+      if (!finishSignIn(r.user, { totpOk: !r.needsTotp || trusted })) return jsonResponse(res, 401, { ok: false, error: 'Wrong login or password' });
       return jsonResponse(res, 200, { ok: true, needsTotp: r.needsTotp && !trusted, user: hubAuth.publicUser(r.user) });
     }
     if (pathname === '/api/auth/totp/verify' && req.method === 'POST') {
@@ -780,15 +1021,16 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/auth/invite' && req.method === 'GET') {
       const token = new URL(req.url, 'http://x').searchParams.get('token') || '';
       const inv = hubAuth.getInvite(token);
-      return inv ? jsonResponse(res, 200, { ok: true, invite: inv }) : jsonResponse(res, 404, { ok: false, error: 'This invite link is invalid or has expired' });
+      return inv ? jsonResponse(res, 200, { ok: true, invite: inv }) : jsonResponse(res, 404, { ok: false, used: hubAuth.inviteUsedUp(token), error: 'This invite link is invalid or has expired' });   // used: no record is left (accepting removes it); an expired invite is not "used"
     }
     if (pathname === '/api/auth/invite/accept' && req.method === 'POST') {
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
       const r = hubAuth.acceptInvite(b.token, { password: b.password, name: b.name });
       if (!r.ok) return jsonResponse(res, 400, r);
       if (r.user.role === 'member') require('./lib/teams').createDefaultAssistant(r.user).then(a => { if (!a || !a.ok) console.error('[users] default assistant not made:', a && a.error); }, e => console.error('[users] default assistant:', e.message));
-      finishSignIn(r.user, { totpOk: true });
-      return jsonResponse(res, 200, { ok: true, user: hubAuth.publicUser(r.user), needsTotpEnrol: r.user.role === 'admin' && admin2fa.required() });
+      if (!finishSignIn(r.user, { totpOk: true })) return jsonResponse(res, 409, { ok: false, error: 'The account changed a moment ago; sign in again.' });
+      // needsTotpEnrol: an admin while two-factor is required. offerTotpEnrol: every new admin is offered two-factor (recommended), also once it is optional.
+      return jsonResponse(res, 200, { ok: true, user: hubAuth.publicUser(r.user), needsTotpEnrol: r.user.role === 'admin' && admin2fa.required(), offerTotpEnrol: r.user.role === 'admin' && !(r.user.totp && r.user.totp.enabled) });
     }
     // Self-service (any signed-in user)
     if (pathname === '/api/auth/totp/begin' && req.method === 'POST') {
@@ -800,6 +1042,23 @@ async function handleHttpRequest(req, res) {
       const r = hubAuth.totpConfirm(req.hubUser.id, b.code);
       if (r.ok) { const cookies = hubAuth.parseCookies(req); const sess = hubAuth.getSession(cookies[hubAuth.SESSION_COOKIE]); if (sess) hubAuth.markTotpOk(sess.id); }
       return jsonResponse(res, r.ok ? 200 : 400, r);
+    }
+    // New recovery codes while two-factor stays on: the password AND a current authenticator code (a recovery code is not accepted), the same lock as disable.
+    if (pathname === '/api/auth/totp/recovery-codes' && req.method === 'POST') {
+      const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
+      // the browser session is checked again after the body arrived: a session signed out or revoked meanwhile changes nothing
+      if (req.hubIdentKind !== 'user' || !req.hubUser || req.hubPendingTotp || req.hubToken || req.hubService
+        || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'Sign in again.' });
+      const u = hubAuth.getUser(req.hubUser.id);
+      if (!u) return jsonResponse(res, 401, { error: 'password check failed' });
+      if (!u.totp || !u.totp.enabled) return jsonResponse(res, 409, { error: 'Two-factor is not on for this account.' });
+      if (!hubAuth.login(u.login, b.password).ok) return jsonResponse(res, 401, { error: 'password check failed' });
+      const code = String(b.code || '').replace(/\s+/g, '');
+      if (/^[0-9a-fA-F]{4}-[0-9a-fA-F]{4}$/.test(code)) return jsonResponse(res, 403, { error: 'Enter a code from your authenticator app, not a recovery code.' });
+      const t = hubAuth.totpCheck(u.id, code);
+      if (!t || !t.ok) return jsonResponse(res, (t && t.locked) ? 429 : 403, { error: (t && t.locked) ? t.error : 'That two-factor code is not right.' });
+      const r = hubAuth.totpNewRecoveryCodes(u.id);
+      return jsonResponse(res, r.ok ? 200 : 409, r);
     }
     if (pathname === '/api/auth/totp/disable' && req.method === 'POST') {
       const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
@@ -833,13 +1092,18 @@ async function handleHttpRequest(req, res) {
       // accounts: false = no admin account exists yet (an updated older install): no login, multi-user features off.
       const out = { user: u, isAdmin, accounts: hubAuth.hasUsers() };
       if (req.hubUser) out.admin2faRequired = admin2fa.required();
+      // The "set up two-factor" reminder: an admin's own browser session, no two-factor on the account, not dismissed within 30 days.
+      if (req.hubUser && req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && isAdmin) {
+        const rec = hubAuth.getUser(req.hubUser.id);
+        if (rec && require('./lib/admin-2fa').reminderDue({ isAdmin: rec.role === 'admin', totpEnabled: !!(rec.totp && rec.totp.enabled), remindedAt: rec.twoFactorReminderAt })) out.twoFactorReminder = true;
+      }
       out.isOwner = !!(req.hubUser && !req.hubService && !req.hubPendingTotp && hubAuth.isOwner(req.hubUser));
       if (isAdmin) { const oe = access.ownerEntries(await getAgents(), hubAuth.listUsers()); out.owners = oe.owners; out.infraCount = oe.infraCount; }
       out.timeZone = u ? require('./lib/timezone').zoneForUser(u.id) : require('./lib/timezone').hubZone();   // what this person's agents use
       // This person's look (Simple mode): the saved choice, else by role (a member starts in Simple, an admin in Advanced).
       out.uiMode = (u && u.uiMode) || (isAdmin ? 'advanced' : 'simple');
       out.theme = (u && u.theme) || 'auto';
-      { const rec = req.hubUser ? hubAuth.getUser(req.hubUser.id) : null; if (rec && rec.look) out.look = rec.look; }   // this person's default look (the pages call HubLooks.rememberDefault); absent for accounts made before looks existed
+      { const rec = req.hubUser ? hubAuth.getUser(req.hubUser.id) : null; if (rec && rec.look) out.look = rec.look; if (rec && rec.planBadge) out.planBadge = rec.planBadge; }   // this person's default look (the pages call HubLooks.rememberDefault); absent for accounts made before looks existed
       return jsonResponse(res, 200, out);
     }
     // This person's page mode and theme: { uiMode?: 'simple'|'advanced', theme?: 'light'|'dark'|'auto' }. A signed-in
@@ -848,9 +1112,39 @@ async function handleHttpRequest(req, res) {
       if (!req.hubUser || req.hubService || req.hubToken || req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
       let body = {};
       try { body = JSON.parse(await readBody(req) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
-      const r = hubAuth.setPrefs(req.hubUser.id, { uiMode: body.uiMode, theme: body.theme });
+      const r = hubAuth.setPrefs(req.hubUser.id, { uiMode: body.uiMode, theme: body.theme, planBadge: body.planBadge });
       if (!r.ok) return jsonResponse(res, 400, { error: r.error });
-      return jsonResponse(res, 200, { ok: true, uiMode: r.user.uiMode || (access.isAdmin(req.hubUser) ? 'advanced' : 'simple'), theme: r.user.theme || 'auto' });
+      return jsonResponse(res, 200, { ok: true, uiMode: r.user.uiMode || (access.isAdmin(req.hubUser) ? 'advanced' : 'simple'), theme: r.user.theme || 'auto', planBadge: (hubAuth.getUser(req.hubUser.id) || {}).planBadge || null });
+    }
+    // This person's deep research choice (lib/research-prefs): ask | always | never, theirs only. on: the behaviour change
+    // 'deep-research' is on. A signed-in person's own session ('owner' on an install with no accounts); never a token or the hub.
+    if (pathname === '/api/research-pref' && (req.method === 'GET' || req.method === 'POST')) {
+      if (req.hubService || req.hubToken || req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+      const key = hubAuth.hasUsers()
+        ? (req.hubUser && req.hubIdentKind === 'user' && req.hubUser.id != null ? String(req.hubUser.id).slice(0, 64) : null)
+        : 'owner';
+      if (!key) return jsonResponse(res, 401, { error: 'Sign in first' });
+      const prefs = require('./lib/research-prefs').getResearchPrefs();
+      let on = false;
+      try { on = require('./lib/behaviour-changes').isOn('deep-research'); } catch { on = false; }
+      if (req.method === 'GET') return jsonResponse(res, 200, { on, choice: prefs.choiceOf(key), alwaysLevel: prefs.alwaysLevelOf(key) });
+      if (!on) return jsonResponse(res, 403, { error: 'Deep research is off on this Maestro.' });
+      let body = {};
+      try { body = JSON.parse(await readBody(req) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
+      // each part is checked before anything is saved; choice and alwaysLevel may come together
+      const hasChoice = body && body.choice !== undefined, hasLevel = body && body.alwaysLevel !== undefined;
+      if (!hasChoice && !hasLevel) return jsonResponse(res, 400, { error: 'choice or alwaysLevel is required' });
+      const prefsMod = require('./lib/research-prefs');
+      if (hasChoice && !prefsMod.CHOICES.includes(body.choice)) return jsonResponse(res, 400, { error: `choice must be one of: ${prefsMod.CHOICES.join(', ')}` });
+      if (hasLevel && !prefsMod.LEVELS.includes(body.alwaysLevel)) return jsonResponse(res, 400, { error: `alwaysLevel must be one of: ${prefsMod.LEVELS.join(', ')}` });
+      try {
+        // both together: one write, so a failure saves neither
+        if (hasChoice && hasLevel) prefs.setChoiceAndLevel(key, body.choice, body.alwaysLevel);
+        else if (hasChoice) prefs.setChoice(key, body.choice);
+        else prefs.setAlwaysLevel(key, body.alwaysLevel);
+        return jsonResponse(res, 200, { ok: true, choice: prefs.choiceOf(key), alwaysLevel: prefs.alwaysLevelOf(key) });
+      }
+      catch (e) { return jsonResponse(res, e && e.code === 'bad_request' ? 400 : 500, { error: e && e.code === 'bad_request' ? e.message : 'Could not save that' }); }
     }
     // This person's time zone (lib/timezone): the page in use reports its own ({tz, auto: true}; the zone follows the
     // device unless pinned); the Profile pins one ({tz, pinned: true}) or follows the device again ({tz, pinned: false}).
@@ -874,8 +1168,9 @@ async function handleHttpRequest(req, res) {
       if (b.invite) {
         const r = hubAuth.createInvite({ login: b.login, name: b.name, role: b.role, by: req.hubUser.id });
         if (!r.ok) return jsonResponse(res, 400, r);
-        const base = `${(String(req.headers['x-forwarded-proto'] || '').split(',')[0] || (req.socket.encrypted ? 'https' : 'http'))}://${req.headers.host}`;
-        return jsonResponse(res, 200, { ok: true, login: r.login, expiresAt: r.expiresAt, link: `${base}/invite?token=${r.token}` });
+        // The link starts with the address others can reach (lib/share-address): the Settings address, a Tailscale address, or the one this request came in on; loopback only when nothing else is found.
+        const shared = await require('./lib/share-address').shareAddresses({ req, publicUrl: hubSettings.getSetting('publicUrl'), port: PORT, bindHost: HOST });
+        return jsonResponse(res, 200, { ok: true, login: r.login, expiresAt: r.expiresAt, link: `${shared.addresses[0].url}/invite?token=${r.token}`, addresses: shared.addresses, localOnly: shared.localOnly, addressSetting: '/#settings-for=OPT-1120' });
       }
       const r = hubAuth.createUser({ login: b.login, name: b.name, role: b.role, password: b.password });
       if (r.ok && r.user.role === 'member') require('./lib/teams').createDefaultAssistant(hubAuth.getUser(r.user.id)).then(a => { if (!a || !a.ok) console.error('[users] default assistant not made:', a && a.error); }, e => console.error('[users] default assistant:', e.message));
@@ -939,6 +1234,16 @@ async function handleHttpRequest(req, res) {
           const ctx = { agents: await getAgents(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) };
           turn = access.redactTurnForViewer(turn, (n) => access.canAccessAgent(who, n, ctx));
         }
+        // A question made for one person (a hub-built card with forUser, as local_model's): only that person's page gets it, admins
+        // included, by the rule the event stream uses for onlyPerson (lib/push personKeyMatches; an API token or a session still owing
+        // its code is nobody's account). lib/push requestIsPerson refuses a token, the hub's service and a session owing its code before
+        // any key is matched: on a hub without accounts a missing viewer would otherwise count as the owner.
+        {
+          const ident = { kind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, service: req.hubService };
+          turn = access.questionForPerson(turn, (key) => require('./lib/push').requestIsPerson(key, ident, !hubAuth.hasUsers()));
+          // forOwner (the agent marked this reply for the person) is kept only for the person the mark was made for (none named = everyone)
+          turn = access.forOwnerForPerson(turn, (key) => require('./lib/push').requestIsPerson(key, ident, !hubAuth.hasUsers()));
+        }
         return jsonResponse(res, 200, { ok: true, agent: agentName, active: !!(turn && turn.active), turn });
       }
     }
@@ -995,6 +1300,7 @@ async function handleHttpRequest(req, res) {
           return jsonResponse(res, r.success ? 200 : 400, { ...r, ...(r.success ? comp.get(agentName) : {}) });
         }
         if (req.method === 'POST' && cm[2] === 'run') {
+          if (await agentChangeRefused(req, agentName)) return ownerOnlyChange(res);
           // The agent's compression turn takes minutes: start it, answer at once, progress on /api/events.
           const st = comp.get(agentName);
           if (st.running) return jsonResponse(res, 409, { error: 'already running' });
@@ -1008,6 +1314,7 @@ async function handleHttpRequest(req, res) {
         const records = require('./lib/records');
         if (req.method === 'GET' && !file) return jsonResponse(res, 200, { ok: true, agent: agentName, folder: records.folderFor(agentName), records: records.list(agentName), maxBytes: records.maxBytesFor(agentName, { agentRecord: (await getAgents()).find(a => a.name === agentName) || null }) });
         if (req.method === 'GET' && file) { const c = records.read(agentName, file); return c == null ? jsonResponse(res, 404, { error: 'no such record' }) : jsonResponse(res, 200, { ok: true, name: file, content: c }); }
+        if ((req.method === 'PUT' || req.method === 'DELETE') && file && await agentChangeRefused(req, agentName)) return ownerOnlyChange(res);
         if (req.method === 'PUT' && file) { const b = await authJson(); if (!b || typeof b.content !== 'string') return jsonResponse(res, 400, { error: 'content required' }); return jsonResponse(res, 200, { ok: true, result: records.write(agentName, file, b.content, { append: !!b.append }) }); }
         if (req.method === 'DELETE' && file) { const gone = records.remove(agentName, file); return jsonResponse(res, gone ? 200 : 404, gone ? { ok: true } : { ok: false, error: 'no such record' }); }
       }
@@ -1125,6 +1432,7 @@ async function handleHttpRequest(req, res) {
         const r = await files.saveStream(target, req);
         if (!r.ok) return fail(r);
         console.log(`[files] ${who.id} uploaded ${target.rel} (${r.entry && r.entry.size} bytes) to ${own.ownerId === 'mine' ? 'share' : own.ownerId}`);
+        require('./lib/doc-text').enqueue(target.abs);   // a text copy of a PDF or a photo of a document, made later in the background (lib/doc-text)
         return jsonResponse(res, 200, r);
       }
       if (pathname === '/api/files/download' && req.method === 'GET') {
@@ -1222,10 +1530,19 @@ async function handleHttpRequest(req, res) {
       // Who confirmed a cloud engine, and when, is for admins only.
       const isAdm = !!req.hubService || access.isAdmin(req.hubUser);
       const stripVoice = (a) => require('./lib/voice/cloud').publicAgentVoice(a, isAdm);
+      // reportsTo / buildPartner naming an agent this viewer cannot see are left out (a signed-in admin and the hub's own service see all).
+      const seeAll = !!req.hubService || (access.isAdmin(req.hubUser) && !req.hubPendingTotp);
+      const visibleNames = new Set(agents.map(x => x && x.name));
+      const hideUnseen = (a) => seeAll ? {} : {
+        ...(a.reportsTo && !visibleNames.has(a.reportsTo) ? { reportsTo: undefined } : {}),
+        ...(a.buildPartner && !visibleNames.has(a.buildPartner) ? { buildPartner: undefined } : {}),
+      };
       // Call recordings: a signed-in admin sees the whole setting; everybody else (members, the hub's own service calls that agents' tools use) gets it without the allowed list. canDownload: is this caller on the list.
       const recView = { admin: access.isAdmin(req.hubUser) && !req.hubPendingTotp, userId: req.hubUser && !req.hubPendingTotp ? String(req.hubUser.id) : '' };
       const recordingsFor = require('./lib/recordings/settings').recordingsForViewer;
-      return jsonResponse(res, 200, { agents: agents.map(a => ({ ...stripVoice(a), ...(recView.admin ? {} : { envKeep: undefined }), recordings: recordingsFor(a, recView), keptOnBox: kept(a, hubSettings.getSetting), effortUltra: require('./lib/effort').ultraFor(a.model), tierOptions: require('./lib/tier').tiersFor(a.model), tierLabels: require('./lib/tier').labelsFor(a.model), ...(status[a.name] || idle) })) });
+      // ownerAdmin: this agent's owner is an admin (the same side the Reports to rules treat as one). Admin viewers only; a member never gets it.
+      const adminOwnerIds = recView.admin ? new Set(hubAuth.admins().map(u => String(u.id))) : null;
+      return jsonResponse(res, 200, { agents: agents.map(a => ({ ...stripVoice(a), ...hideUnseen(a), ...(adminOwnerIds ? (a.owner ? { ownerAdmin: adminOwnerIds.has(String(a.owner)) } : {}) : { ownerAdmin: undefined }), ...(recView.admin ? {} : { envKeep: undefined }), recordings: recordingsFor(a, recView), keptOnBox: kept(a, hubSettings.getSetting), effortUltra: require('./lib/effort').ultraFor(a.model), tierOptions: require('./lib/tier').tiersFor(a.model), tierLabels: require('./lib/tier').labelsFor(a.model), ...(/^linked\//.test(String(a.model || '')) ? { modelName: require('./lib/billing').billingOf(a.model).name } : {}), ...(status[a.name] || idle) })) });
     }
 
     if (pathname === '/api/agents/status' && req.method === 'GET') {
@@ -1260,7 +1577,8 @@ async function handleHttpRequest(req, res) {
       const id = decodeURIComponent(pathname.slice('/api/approvals/'.length));
       let body = {};
       try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'invalid JSON' }); }
-      const r = getApprovals().resolve(id, body.decision, { remember: ['1h', 'session'].includes(body.remember) ? body.remember : null });
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
+      const r = getApprovals().resolve(id, body.decision, { remember: ['1h', 'session'].includes(body.remember) ? body.remember : null, user: req.hubUser || null });
       return jsonResponse(res, r.ok ? 200 : 404, r);
     }
     if (pathname === '/api/approvals/allowances' && req.method === 'DELETE') {
@@ -1276,7 +1594,7 @@ async function handleHttpRequest(req, res) {
     }
     if (pathname === '/api/ledger/today' && req.method === 'GET') {
       const l = getLedger();
-      return jsonResponse(res, 200, { ...l.today(), caps: l.caps(), credits: l.credits() });
+      return jsonResponse(res, 200, { ...l.today(), caps: l.caps(), credits: l.credits(), monthly: monthlyView(l) });
     }
     // Monthly API credit per provider (e.g. the API credit with a Claude Max plan): { provider, monthlyUsd, resetDay }.
     if (pathname === '/api/ledger/credits' && req.method === 'POST') {
@@ -1299,8 +1617,23 @@ async function handleHttpRequest(req, res) {
       let body = {};
       try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'invalid JSON' }); }
       const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
-      hubSettings.updateSettings({ ledger: { perAgentDailyUsd: num(body.perAgentDailyUsd), hubDailyUsd: num(body.hubDailyUsd) } });
-      return jsonResponse(res, 200, { caps: getLedger().caps() });
+      // The monthly cap (settings.ledger.monthlyUsd / monthlyResetDay): sent together with the daily caps or on its own.
+      const hasMonthly = body.monthlyUsd !== undefined || body.monthlyResetDay !== undefined;
+      // A key that is not in the request leaves that stored cap as it is; only an explicit blank or 0 clears one.
+      const before = hubSettings.getSetting('ledger', {}) || {};
+      let monthly = { monthlyUsd: before.monthlyUsd ?? null, monthlyResetDay: before.monthlyResetDay ?? 1 };
+      if (hasMonthly) {
+        try { monthly = require('./lib/ledger').cleanMonthly({ monthlyUsd: body.monthlyUsd !== undefined ? body.monthlyUsd : monthly.monthlyUsd, monthlyResetDay: body.monthlyResetDay !== undefined ? body.monthlyResetDay : monthly.monthlyResetDay }); }
+        catch (e) { return jsonResponse(res, 400, { error: e.message }); }
+      }
+      hubSettings.updateSettings({ ledger: {
+        perAgentDailyUsd: body.perAgentDailyUsd !== undefined ? num(body.perAgentDailyUsd) : num(before.perAgentDailyUsd),
+        hubDailyUsd: body.hubDailyUsd !== undefined ? num(body.hubDailyUsd) : num(before.hubDailyUsd),
+        monthlyUsd: monthly.monthlyUsd, monthlyResetDay: monthly.monthlyResetDay } });
+      return jsonResponse(res, 200, { caps: getLedger().caps(), monthly: monthlyView(getLedger()) });
+    }
+    if (pathname === '/api/ledger/month' && req.method === 'GET') {
+      return jsonResponse(res, 200, monthlyView(getLedger()));
     }
     if (pathname === '/api/hub/pacing/reset' && req.method === 'POST') {
       let body = {};
@@ -1318,11 +1651,16 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/hub/halt' && req.method === 'POST') {
       let body = {};
       try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'invalid JSON' }); }
-      const r = haltHub(typeof body.reason === 'string' ? body.reason : null);
+      const r = haltHub(typeof body.reason === 'string' ? body.reason : null, { by: req.hubUser ? (req.hubUser.name || req.hubUser.login || req.hubUser.id) : null });
       return jsonResponse(res, 200, r);
     }
     if (pathname === '/api/hub/resume' && req.method === 'POST') {
       return jsonResponse(res, 200, resumeHub());
+    }
+    // What the last Stop all agents stopped, what is still finishing, what waits, what was kept (admins).
+    if (pathname === '/api/hub/stop-status' && req.method === 'GET') {
+      if (!access.isAdmin(req.hubUser || { role: 'admin' })) return jsonResponse(res, 403, { error: 'admin_only' });
+      return jsonResponse(res, 200, stopStatus());
     }
 
     if (pathname === '/api/agents/reload' && req.method === 'POST') {
@@ -1337,7 +1675,34 @@ async function handleHttpRequest(req, res) {
       if (req.method === 'POST') await pu.refresh();
       // Every agent on the Claude client, with its model family, so the Settings box can offer a picker per agent.
       const agentsOnPlan = (await getAgents()).filter(a => /^claude-sdk\//.test(String(a.model || ''))).map(a => ({ name: a.name, display: a.display || null, icon: a.icon || null, model: a.model, family: pu.familyOf(a.model) }));
-      return jsonResponse(res, 200, { ok: true, ...pu.snapshot(), agents: agentsOnPlan });
+      // the API-key fallback: on or off, and whether a key is saved (never the key itself)
+      let keySaved = false; try { keySaved = !!hubSettings.getProviderKey('anthropic'); } catch { /* none */ }
+      // the monthly spending cap the key's turns count against (null = none set) and this month's pay-per-use spend so far
+      let monthly = null; try { const l = require('./lib/ledger').peekLedger(); const m = l && l.monthlySpend ? l.monthlySpend() : null; if (m) monthly = { cap: Number.isFinite(Number(m.cap)) && Number(m.cap) > 0 ? Number(m.cap) : null, spent: Math.round((Number(m.total) || 0) * 100) / 100 }; } catch { /* no ledger */ }
+      return jsonResponse(res, 200, { ok: true, ...pu.snapshot(), agents: agentsOnPlan, viaKey: pu.policy().viaKey, keySaved, monthly });
+    }
+    // Claude agents keep working on the saved Anthropic API key while the plan is used up (planFallback.viaKey; lib/sdk-chat
+    // viaKeyFor). On costs money: an admin in their own browser, a key saved, and the account check (password, and the
+    // code with two-factor). Off needs neither the key nor the check. Body { on, password?, code? }.
+    if (pathname === '/api/plan-usage/via-key' && req.method === 'POST') {
+      if (!access.isAdminSession(req)) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });
+      const b = await authJson(); if (!b) return jsonResponse(res, 400, { ok: false, error: 'invalid JSON' });
+      // the account as it is NOW (not as the request began): an enabled admin, never a link account
+      const liveAdmin = () => { const u = req.hubUser && hubAuth.getUser(req.hubUser.id); return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req) && !!req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id); };
+      if (!liveAdmin()) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });
+      const on = b.on === true;
+      if (on) {
+        let keySaved = false; try { keySaved = !!hubSettings.getProviderKey('anthropic'); } catch { /* none */ }
+        if (!keySaved) return jsonResponse(res, 409, { ok: false, error: 'Save an Anthropic API key first.', noKey: true });
+        const no = accountStepUp(req.hubUser, b, req.socket.remoteAddress);
+        if (no) return jsonResponse(res, 403, { ok: false, error: no, stepUp: true });
+        if (!liveAdmin()) return jsonResponse(res, 403, { ok: false, error: 'Sign in with an admin account in your browser to change this.' });   // still an admin after the check
+      }
+      const pu = require('./lib/plan-usage');
+      const next = pu.cleanPolicy({ viaKey: on }, hubSettings.getSetting('planFallback'));
+      hubSettings.updateSettings({ planFallback: Object.keys(next).length ? next : null });
+      console.log(`[plan-usage] API-key fallback turned ${on ? 'on' : 'off'} by ${req.hubUser && req.hubUser.login ? 'an admin' : 'the page'}`);
+      return jsonResponse(res, 200, { ok: true, viaKey: pu.getPlanUsage().policy().viaKey });
     }
 
     // The ChatGPT plan's usage as Codex reports it (lib/codex-usage; admins). POST .../refresh asks Codex now (no turn,
@@ -1420,7 +1785,7 @@ async function handleHttpRequest(req, res) {
         } else {
           const result = await chatCompletion(
             [{ role: 'user', content: 'Reply with exactly: OK' }],
-            { model, max_tokens: 10 }
+            { model, max_tokens: 10, ...(String(model).startsWith('linked/') ? { linkedProbe: true } : {}) }   // a linked model's test sends only this fixed text
           );
           text = result.choices?.[0]?.message?.content || '';
         }
@@ -1473,30 +1838,44 @@ async function handleHttpRequest(req, res) {
     // Return the current discovery cache (no network calls)
     if (pathname === '/api/models/discovered' && req.method === 'GET') {
       const cache = loadDiscoveryCache();
-      return jsonResponse(res, 200, cache || { status: 'no_cache' });
+      if (!cache) return jsonResponse(res, 200, { status: 'no_cache' });
+      const { offerSources, ...models } = cache;
+      return jsonResponse(res, 200, models);
     }
 
     if (pathname === '/api/agents/create' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
+      if (linkedChangeRefusal(body.name)) return jsonResponse(res, 409, { error: linkedChangeRefusal(body.name) });
       const result = await createAgent(body.name, body.model, body.personality, body.skills, body.category, body.owner || null);
-      return jsonResponse(res, result.success ? 200 : 400, result);
+      const { identity: _identity, ...shown } = result;   // the box id stays on the server (lib/team-plan uses it)
+      return jsonResponse(res, result.success ? 200 : 400, shown);
     }
 
     if (pathname === '/api/agents/clone' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
+      for (const n of [body.source, body.name]) if (linkedChangeRefusal(n)) return jsonResponse(res, 409, { error: linkedChangeRefusal(n) });
       const result = await cloneAgent(body.source, body.name);
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
     if (pathname === '/api/agents/rename' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
+      for (const n of [body.oldName, body.newName]) if (linkedChangeRefusal(n)) return jsonResponse(res, 409, { error: linkedChangeRefusal(n) });
       const result = await renameAgent(body.oldName, body.newName);
+      if (result.success) {
+        try { const la = require('./lib/net/linked-agents'); if (la.mayAsk(String(body.oldName))) { la.setMayAsk(String(body.oldName), false); la.setMayAsk(String(body.newName), true); } } catch { /* best effort */ }
+        // The agent card (open on the old name) listens for this and closes; the pages reload their lists. The event names only the OLD
+        // name (renamed:true, never the new one: a listener that could see the old agent must not learn the new name from it). The person
+        // who renamed reopens the card on the new name from the response of their own request.
+        try { require('./lib/hub-events').events.publish('agent_updated', { agent: String(body.oldName), oldName: String(body.oldName), renamed: true, changed: ['name'] }); } catch { /* events are best effort */ }
+      }
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
     // /api/agents/:name/model
     if (/^\/api\/agents\/([^/]+)\/model$/.test(pathname) && req.method === 'POST') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       // The model decides which code path and which hands an agent gets (a Codex model is a host shell on this box),
       // so a member may only pick from the admin's list, settings.memberModels (review F22/F35).
@@ -1511,6 +1890,15 @@ async function handleHttpRequest(req, res) {
       const result = await setAgentModel(name, body.model);
       if (result.success) await publishAgentUpdate(name, ['model']);
       return jsonResponse(res, result.success ? 200 : 400, result);
+    }
+
+    if (pathname === '/api/model-offer-groups' || pathname === '/api/model-offer-groups/answer') {
+      const out = await require('./lib/model-offer-group-routes').routeModelOfferGroups({
+        req, pathname, readBody, identify: (request) => hubAuth.identify(request), isBusy: name => agentBusy(name, true),
+        getService: groupedModelOffers,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      return jsonResponse(res, out.status, out.body);
     }
 
     // /api/agents/:name/model-offer: the newer (or stronger) model on offer for this agent, or null (lib/model-offers-service)
@@ -1538,6 +1926,7 @@ async function handleHttpRequest(req, res) {
     // /api/agents/:name/display
     if (/^\/api\/agents\/([^/]+)\/display$/.test(pathname) && req.method === 'POST') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       const result = await setAgentDisplay(name, body.display);
       if (result.success) await publishAgentUpdate(name, ['display']);
@@ -1547,59 +1936,153 @@ async function handleHttpRequest(req, res) {
     // /api/agents/:name/icon
     if (/^\/api\/agents\/([^/]+)\/icon$/.test(pathname) && req.method === 'POST') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       const result = await setAgentIcon(name, body.icon);
       if (result.success) await publishAgentUpdate(name, ['icon']);
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
+    // POST /api/agents/:name/build-team: start the lead's Build Team turn for a main agent (lib/team-plan, lib/sdk-chat startBuildTeam).
+    // Only an admin's own signed-in browser session (the same test as owner_turn in /api/chat); the cross-origin refusal applies to every /api route.
+    if (/^\/api\/agents\/([^/]+)\/build-team$/.test(pathname) && req.method === 'POST') {
+      let name; try { name = decodeURIComponent(pathname.split('/')[3]); } catch { return jsonResponse(res, 400, { error: 'bad agent name' }); }
+      const teamPlanLib = require('./lib/team-plan'), agentsLib = require('./lib/agents');
+      const out = await teamPlanLib.routeBuildTeam({
+        adminSession: req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser),
+        name, agents: await getAgents(), ownerLeadNames: agentsLib.ownerLeadNames, defaultLeadAgent: agentsLib.defaultLeadAgent,
+        runs: buildTeamRuns, halted: () => require('./lib/hub-halt').getHubHalt().isHalted(), isBusy: isAgentActive,
+        makeMessage: async (primary, all) => teamPlanLib.buildMessage({ primary, agentsList: all, adminIds: new Set(hubAuth.admins().map(u => String(u.id))),
+          counts: teamPlanLib.transcriptCounts(30), models: await teamModelFacts(), tierOf: require('./lib/model-tiers').tierOf, ...teamPlanLib.historySources() }),
+        start: startBuildTeam, userId: req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : null,
+      });
+      return jsonResponse(res, out.status, out.body);
+    }
+
+    // Set up teams (lib/team-setup): GET /api/team-setup, POST /api/team-setup/offer | start | undo. Only an admin's own signed-in browser
+    // session (the build-team gate); the cross-origin refusal applies to every /api route.
+    if (/^\/api\/team-setup(\/(offer|start|undo))?$/.test(pathname) && (req.method === 'POST' || (req.method === 'GET' && pathname === '/api/team-setup'))) {
+      const teamSetupLib = require('./lib/team-setup'), teamPlanLib = require('./lib/team-plan'), agentsLib = require('./lib/agents');
+      const action = req.method === 'GET' ? 'get' : pathname.split('/')[3];
+      let body = {}; if (req.method === 'POST') { try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return jsonResponse(res, 400, { error: 'bad JSON' }); } }
+      const out = await teamSetupLib.routeTeamSetup(action, {
+        adminSession: req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser),
+        svc: teamSetupLib.getTeamSetup(), agents: await getAgents(), body,
+        ownerLeadNames: agentsLib.ownerLeadNames, defaultLeadAgent: agentsLib.defaultLeadAgent,
+        running: () => teamSetupRuns.size > 0, halted: () => require('./lib/hub-halt').getHubHalt().isHalted(), isBusy: isAgentActive,
+        makeMessage: async (all) => teamSetupLib.setupMessage({ agentsList: all, adminIds: new Set(hubAuth.admins().map(u => String(u.id))),
+          tierOf: require('./lib/model-tiers').tierOf, ...teamPlanLib.historySources() }),
+        start: startTeamSetup, userId: req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : null,
+      });
+      return jsonResponse(res, out.status, out.body);
+    }
+
+    // Works alone (lib/team-setup): GET /api/team-alone -> { alone: { name: { at, reason } } }, POST /api/team-alone { agent, reason }, DELETE /api/team-alone/:agent.
+    // The Set up teams gate: only an admin's own signed-in browser session; any other caller (a member, a token, a service) gets 403 and never an entry.
+    if (/^\/api\/team-alone(\/[^/]+)?$/.test(pathname) && ((req.method === 'GET' || req.method === 'POST') ? pathname === '/api/team-alone' : req.method === 'DELETE' && pathname !== '/api/team-alone')) {
+      const teamSetupLib = require('./lib/team-setup');
+      const action = req.method === 'GET' ? 'get' : req.method === 'POST' ? 'set' : 'clear';
+      let body = {}; if (req.method === 'POST') { try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return jsonResponse(res, 400, { error: 'bad JSON' }); } }
+      let agent = ''; if (req.method === 'DELETE') { try { agent = decodeURIComponent(pathname.split('/')[3]); } catch { return jsonResponse(res, 400, { error: 'bad agent name' }); } }
+      const out = await teamSetupLib.routeTeamAlone(action, {
+        adminSession: req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser),
+        svc: teamSetupLib.getTeamSetup(), agents: await getAgents(), adminIds: new Set(hubAuth.admins().map(u => String(u.id))), body, agent,
+        userId: req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : null,
+      });
+      return jsonResponse(res, out.status, out.body);
+    }
+
+    // Web search set-up (lib/search-setup): GET /api/search-setup, POST /api/search-setup/test-save | offer. Only an admin's own signed-in
+    // browser session (the team-setup gate). A key is tested with one search before it is saved; it is never logged or returned.
+    if (/^\/api\/search-setup(\/(test-save|offer))?$/.test(pathname) && (req.method === 'POST' ? pathname !== '/api/search-setup' : req.method === 'GET' && pathname === '/api/search-setup')) {
+      const searchSetupLib = require('./lib/search-setup');
+      const action = req.method === 'GET' ? 'get' : pathname.split('/')[3];
+      let body = {}; if (req.method === 'POST') { try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return jsonResponse(res, 400, { error: 'bad JSON' }); } }
+      const out = await searchSetupLib.routeSearchSetup(action, {
+        adminSession: req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser),
+        agents: await getAgents(), ws: require('./lib/web-search').getWebSearch(), svc: searchSetupLib.getOfferStore(), body,
+        getSetting: (k) => hubSettings.getSetting(k), getProviderKey: (p) => hubSettings.getProviderKey(p), getProviderUrl: (p) => hubSettings.getProviderUrl(p),
+        updateSettings: (patch) => hubSettings.updateSettings(patch),
+        userId: req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : null,
+        // Asked again right before a key is saved (the test search takes seconds): the sign-in still stands (not signed out,
+        // revoked, expired or owing a code) and the account, read fresh from the user store, still exists, is not disabled and is an admin.
+        stillAdmin: () => {
+          try {
+            if (!req.hubUser || req.hubUser.id == null || !req.hubSessionId) return false;
+            if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return false;
+            const fresh = hubAuth.getUser(req.hubUser.id);
+            return !!(fresh && !fresh.disabled && access.isAdmin(fresh));
+          } catch { return false; }
+        },
+      });
+      return jsonResponse(res, out.status, out.body);
+    }
+
+    // POST /api/agents/:name/optimize-team: start the review of a main agent's team (lib/team-review, lib/sdk-chat startOptimizeTeam).
+    // The same gate as build-team: only an admin's own signed-in browser session. The lead runs it, or the boss itself when its content stays on its own service.
+    // GET /api/agents/:name/optimize-team/estimate: the counts the menu entry shows ({ days, turns, handOffs }), same gate.
+    if (/^\/api\/agents\/([^/]+)\/optimize-team(\/estimate)?$/.test(pathname) && (req.method === 'POST' || req.method === 'GET')) {
+      const isEstimate = pathname.endsWith('/estimate');
+      if (isEstimate !== (req.method === 'GET')) return jsonResponse(res, 405, { error: 'method not allowed' });
+      let name; try { name = decodeURIComponent(pathname.split('/')[3]); } catch { return jsonResponse(res, 400, { error: 'bad agent name' }); }
+      const reviewLib = require('./lib/team-review'), agentsLib = require('./lib/agents'), sdkChatLib = require('./lib/sdk-chat');
+      const adminSession = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser);
+      const adminIdSet = () => new Set(hubAuth.admins().map(u => String(u.id)));
+      // When the team was built: the same for the review and its menu estimate.
+      const teamBuiltAtFor = (boss, all) => {
+        let setups = [], audit = [];
+        try { setups = require('./lib/team-setup').getTeamSetup().list(); } catch { /* no setups */ }
+        try { audit = reviewLib.readReportsToAudit(); } catch { /* no audit */ }
+        return reviewLib.teamBuiltAt({ boss, agentsList: all, setups, audit });
+      };
+      if (isEstimate) {
+        const out = reviewLib.routeOptimizeEstimate({
+          adminSession, name, agents: await getAgents(),
+          makeEstimate: (boss, all) => reviewLib.estimate({ builtAt: teamBuiltAtFor(boss, all), boss, agentsList: all, transcript: require('./lib/transcript').getTranscript(), handOffs: sdkChatLib.handOffRecordsNow }),
+        });
+        return jsonResponse(res, out.status, out.body);
+      }
+      const out = await reviewLib.routeOptimizeTeam({
+        adminSession, name, agents: await getAgents(), ownerLeadNames: agentsLib.ownerLeadNames, defaultLeadAgent: agentsLib.defaultLeadAgent,
+        runs: sdkChatLib.optimizeTeamRuns, halted: () => require('./lib/hub-halt').getHubHalt().isHalted(), isBusy: isAgentActive,
+        keepOnBox: (rec) => sdkChatLib.researchKeptOnBox(rec),
+        makeMessage: async (boss, all, own) => reviewLib.reviewMessage(reviewLib.reviewFacts({
+          builtAt: teamBuiltAtFor(boss, all),
+          boss, agentsList: all, adminIds: adminIdSet(), transcript: require('./lib/transcript').getTranscript(), handOffs: sdkChatLib.handOffRecordsNow,
+          telemetryRows: require('./lib/team-usage').readRows(reviewLib.REVIEW_DAYS * 24), models: await teamModelFacts(), tierOf: require('./lib/model-tiers').tierOf,
+          now: Date.now(), keepOnBox: own === true,
+        })),
+        start: sdkChatLib.startOptimizeTeam, userId: req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : null,
+      });
+      return jsonResponse(res, out.status, out.body);
+    }
+
     // PATCH /api/agents/:name — update agent fields (category, etc.)
     if (/^\/api\/agents\/([^/]+)$/.test(pathname) && req.method === 'PATCH') {
       const name = decodeURIComponent(pathname.split('/')[3]);
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
-      // A member may tune their own agent's conversation settings, never its permissions, folders, sandbox, tools,
-      // owner or sharing: those are admin decisions (member grants: Users page, Settings page, agent settings page).
-      // Call recordings are switched and shared by a signed-in admin only: never a member (not in MEMBER_EDITABLE below) and never the hub's own service calls (agents' tools).
-      // Only the owner (the earliest admin) does: who may download a family's recordings is not any admin's call.
+      // Who may change which field (recordings: the owner; envKeep and reportsTo: a signed-in admin; the command lockbox: an admin's own browser
+      // session; a member only their own conversation settings, never permissions, folders, sandbox, tools, owner or sharing) lives in
+      // lib/settings-apply agentFieldAllowed: the lead's settings tool is held to the same guards. The value check stays in updateAgentField.
       const recordingsChange = !!body && typeof body === 'object' && 'recordings' in body;
-      if (recordingsChange && (req.hubService || req.hubToken || !req.hubUser || !hubAuth.isOwner(req.hubUser) || req.hubPendingTotp)) return jsonResponse(res, 403, { error: 'only the owner can change: recordings' });
-      // Which environment variables an agent's commands keep is a signed-in admin's call: never a member, and never the hub's own service calls (an agent could widen itself).
-      if (body && typeof body === 'object' && 'envKeep' in body && (req.hubService || req.hubToken || !req.hubUser || !access.isAdmin(req.hubUser) || req.hubPendingTotp)) return jsonResponse(res, 403, { error: 'only an admin can change: envKeep' });
+      const settingsApply = require('./lib/settings-apply');
+      const allowed = settingsApply.agentFieldAllowed(body, { service: !!req.hubService, token: !!req.hubToken, user: req.hubUser, isAdmin: access.isAdmin(req.hubUser),
+        isOwner: !!req.hubUser && hubAuth.isOwner(req.hubUser), pendingTotp: !!req.hubPendingTotp, ownSession: require('./lib/lockbox/settings').isAdminSession(req) });
+      if (!allowed.ok) return jsonResponse(res, allowed.status, { error: allowed.error });
       const recSettings = require('./lib/recordings/settings');
       const allowedBefore = recordingsChange ? recSettings.recordingsOf((await getAgents()).find(a => a.name === name)).allowed : [];
-      if (!req.hubService && !access.isAdmin(req.hubUser)) {
-        const MEMBER_EDITABLE = new Set(['blurb', 'maxContextMessages', 'maxOutputTokens', 'contextBudget', 'compaction', 'minimalContext']);
-        const refused = Object.keys(body || {}).filter(k => !MEMBER_EDITABLE.has(k));
-        if (refused.length) return jsonResponse(res, 403, { error: `only an admin can change: ${refused.join(', ')}` });
-      }
       const { updateAgentField } = require('./lib/agents');
       // Voice: a cloud engine for an agent kept on this computer needs the owner (the earliest admin), not just any admin.
-      const result = await updateAgentField(name, body, { isOwner: !req.hubService && !!req.hubUser && hubAuth.isOwner(req.hubUser), userId: req.hubUser ? String(req.hubUser.id) : '',
-        // Changes to the call-recordings setting are audited (agent.recordings): who, which agent, keep on/off, the allowed ids, the mic.
-        audit: (action, detail) => hubAuth.audit(req.hubUser ? String(req.hubUser.id) : null, action, detail, hubAuth.clientIp(req)) });
-      if (!result.success && result.status) return jsonResponse(res, result.status, { error: result.error });
-      // Handing a head agent to a member: it introduces itself in its (still empty) chat.
-      if (result.success && body && body.owner) { const u = hubAuth.getUser(String(body.owner)); if (u && u.role === 'member') require('./lib/teams').greetIfFresh(name, u).catch(() => {}); }
-      // A change of who may download this agent's recordings is told to everybody on the old and the new list.
-      if (result.success && recordingsChange) {
-        try {
-          const rec = (await getAgents()).find(a => a.name === name);
-          const allowedAfter = recSettings.recordingsOf(rec).allowed;
-          if (allowedBefore.length !== allowedAfter.length || allowedBefore.some(id => !allowedAfter.includes(id))) {
-            await require('./lib/push').getPush().notifyUsers({
-              title: 'Recording access changed',
-              body: `${(rec && rec.display) || name}: the list of people who can download its recordings was changed.`,
-              tag: `rec-access-${name}`,
-            }, [...new Set([...allowedBefore, ...allowedAfter])], { kind: 'security' });
-          }
-        } catch {}
-      }
+      // The audit line (recordings) and the lockbox and team notices are built in lib/settings-apply agentWriteContext.
+      const result = await updateAgentField(name, body, settingsApply.agentWriteContext({ isOwner: !req.hubService && !!req.hubUser && hubAuth.isOwner(req.hubUser), user: req.hubUser, ip: hubAuth.clientIp(req) }));
+      if (!result.success && result.status) return jsonResponse(res, result.status, result.status === 409 ? { ok: false, error: result.error } : { error: result.error });
+      // The steps after a saved change are one shared function (lib/settings-apply afterAgentChange), also run by the lead's tool and by Restore:
+      // a head agent handed to a member introduces itself; a change of who may download the recordings is told to the old and the new list;
+      // folders, sandbox mode or hands changed: the container is rebuilt on the agent's next turn (removed when the sandbox was switched off).
+      // Open pages are told here (publishAgentUpdate, just below).
+      if (result.success) await settingsApply.afterAgentChange(name, body, { allowedBefore: recordingsChange ? allowedBefore : null, publish: false });
       if (result.success) await publishAgentUpdate(name, Object.keys(body || {}));
-      // Folders, sandbox mode or hands changed: the container is rebuilt with the new mounts on the agent's next turn
-      // (and removed when the sandbox was switched off). The session volume stays.
-      if (result.success && body && ['policy', 'sandbox', 'tools'].some(k => k in body)) {
-        try { const rec = (await getAgents()).find(a => a.name === name); if (rec) require('./lib/sandbox').getSandbox().remove(rec).catch(() => {}); } catch {}
-      }
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
@@ -1660,6 +2143,7 @@ async function handleHttpRequest(req, res) {
       const parts = pathname.split('/');
       const name = parts[3];
       const file = parts[5];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
       const result = await saveAgentFile(name, file, body.content);
       // Reload scheduler if TASKS.md was updated
@@ -1672,7 +2156,9 @@ async function handleHttpRequest(req, res) {
     // DELETE /api/agents/:name
     if (/^\/api\/agents\/([^/]+)$/.test(pathname) && req.method === 'DELETE') {
       const name = pathname.split('/')[3];
+      if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const result = await deleteAgent(name);
+      if (result.success) { try { require('./lib/net/linked-agents').setMayAsk(name, false); } catch { /* best effort */ } }
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
@@ -1685,36 +2171,78 @@ async function handleHttpRequest(req, res) {
       const body = stripHubOnlyChatFields(JSON.parse(await readBody(req)), req);
       // The owner's own message (same test as /api/chat below): lets connector_access be offered in this turn.
       if (body && typeof body === 'object') body.owner_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser);
+      // A member's own typed message (lead-follow-through: report_to_owner): the same test with a member in place of the admin.
+      if (body && typeof body === 'object') body.member_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && !!req.hubUser && !access.isAdmin(req.hubUser);
       // Identity comes only from the authenticated session (req.hubUser), never from the body.
-      return handleChatStream(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser) });
+      // A waiting message (queue_behind_consult) checks access again when it is released (lib/sdk-chat pumpOwnerWaiters): the person's
+      // account must still exist, not be disabled, and still may use this agent (the same test as the AGENT_BODY rule above).
+      const askedUserId = (req.hubUser && req.hubUser.id) || null;
+      const sessionIsUser = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService;
+      const freshUser = () => (askedUserId ? hubAuth.getUser(askedUserId) : null);
+      const sessionId = req.hubSessionId || null;
+      const recheck = () => {
+        if (!askedUserId) return !hubAuth.hasUsers();
+        // The sign-in itself must still stand (not signed out, revoked, expired, or waiting for a TOTP code), not only the account.
+        if (!sessionId || !hubAuth.sessionStillValid(sessionId, askedUserId)) return false;
+        const u = freshUser();
+        if (!u || u.disabled) return false;
+        if (access.isAdmin(u)) return true;
+        const agentName = body && body.agent;
+        return !!agentName && access.canAccessAgent(u, agentName, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) });
+      };
+      const ownerTurnNow = () => { const u = freshUser(); return sessionIsUser && !!u && !u.disabled && access.isAdmin(u); };
+      const memberTurnNow = () => { const u = freshUser(); return sessionIsUser && !!u && !u.disabled && !access.isAdmin(u); };
+      // At release the whole context is rebuilt from the account as it is then (an admin demoted meanwhile runs as a member).
+      const refresh = () => (askedUserId ? { userId: askedUserId, accounts: hubAuth.hasUsers(), admin: access.isAdmin(freshUser()) } : {});
+      return handleChatStream(body, res, { userId: askedUserId, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), person: !req.hubToken && !req.hubService, token: !!req.hubToken && !req.hubService, tokenId: req.hubToken && !req.hubService && req.hubToken.id != null ? String(req.hubToken.id).slice(0, 80) : null, browser: !req.hubToken && !req.hubService, recheck, ownerTurnNow, memberTurnNow, refresh });   // person: a browser session, not a program (queue_behind_consult is for people only)
+    }
+
+    // Owner takeover: the person's message is waiting behind another agent's consultation of this agent; pause that consultation now.
+    if (pathname === '/api/chat/takeover' && req.method === 'POST') {
+      if (req.hubToken || req.hubService) return jsonResponse(res, 403, { ok: false, error: 'Only a person at the browser can pause a consultation.' });
+      const body = JSON.parse(await readBody(req));
+      return jsonResponse(res, 200, require('./lib/sdk-chat').takeoverConsultation(String(body?.agent || ''), { clientId: body?.client_id, userId: req.hubUser ? req.hubUser.id : '' }));
     }
 
     if (pathname === '/api/chat' && req.method === 'POST') {
       const body = stripHubOnlyChatFields(JSON.parse(await readBody(req)), req);
       // The owner's own message: a signed-in admin's browser session (never an API token, the hub itself or legacy credentials).
       if (body && typeof body === 'object') body.owner_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser);
+      // A member's own typed message (lead-follow-through: report_to_owner): the same test with a member in place of the admin.
+      if (body && typeof body === 'object') body.member_turn = req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && !!req.hubUser && !access.isAdmin(req.hubUser);
       // Same trusted identity as the stream route (never from the body), so the voice call match works here too.
-      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser) });
+      return handleChat(body, res, { userId: (req.hubUser && req.hubUser.id) || null, service: !!req.hubService, accounts: hubAuth.hasUsers(), admin: access.isAdmin(req.hubUser), token: !!req.hubToken && !req.hubService, tokenId: req.hubToken && !req.hubService && req.hubToken.id != null ? String(req.hubToken.id).slice(0, 80) : null, browser: !req.hubToken && !req.hubService });   // browser: no API token, not the hub service (an install without accounts: the owner's own turn, report_to_owner only); token: a program's API token (its message is held during an update restart)
     }
 
     // Stop button: a browser disconnect no longer ends a turn, so stopping is explicit.
     if (pathname === '/api/chat/stop' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      const result = stopAgentTurn(String(body?.agent || ''));
+      // turnId: the exact turn the page saw (see stopAgentTurn); an odd value is ignored. No turnId: the turn running now (internal callers, old pages).
+      const result = stopAgentTurn(String(body?.agent || ''), {
+        ...(typeof body?.turnId === 'string' && body.turnId ? { turnId: body.turnId.slice(0, 200) } : {}),
+      });
       return jsonResponse(res, 200, result);
     }
 
     if (pathname === '/api/ask_response' && req.method === 'POST') {
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
       const body = JSON.parse(await readBody(req));
-      const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser) });
+      // a card that needs the password (and two-factor code) for its yes button (net_share): checked here, body.stepUp never goes further
+      const gate = require('./lib/sdk-chat').askStepUpGate(body, (b) => accountStepUp(req.hubUser, b, req.socket && req.socket.remoteAddress));
+      if (!gate.ok) return jsonResponse(res, 403, { success: false, error: gate.error, stepUp: true });
+      // personKey: the account answering (as lib/sdk-chat records the person of a turn), for cards only one person may answer
+      const personKey = !hubAuth.hasUsers() ? 'owner' : (req.hubUser && req.hubIdentKind === 'user' && !req.hubPendingTotp && req.hubUser.id != null ? String(req.hubUser.id).slice(0, 64) : null);
+      const result = handleAskResponse(body, { isAdmin: access.isAdmin(req.hubUser), personKey });   // a link account was refused above
       return jsonResponse(res, result.success ? 200 : 400, result);
     }
 
     // Operator interjection - inject a message into a running agent turn
     if (pathname === '/api/chat/interject' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      const result = handleInterjection(body);
-      return jsonResponse(res, result.success ? 200 : 400, result);
+      if (req.hubToken) require('./lib/sdk-chat').__settingsTool.noteTokenInterjection(body && body.agent);   // a program's token is text from outside: the running turn can no longer change settings at once
+      const result = await handleInterjection(body, { person: !req.hubToken && !req.hubService, userId: (req.hubUser && req.hubUser.id) || null, admin: access.isAdmin(req.hubUser), service: !!req.hubService, accounts: hubAuth.hasUsers() });   // who is asking: a member's refusal is redacted like the rest
+      // A successful interjection starts no turn: marked so a page never binds a voice fragment to some other turn (X-Turn-None, noNewTurn).
+      return require('./lib/sdk-chat').answerInterjection(res, result);
     }
 
     // Emergency alert from a local monitor: fixed id + shared secret, hub-composed
@@ -1728,12 +2256,10 @@ async function handleHttpRequest(req, res) {
     // Global max_completion_tokens setting
     if (pathname === '/api/max_completion_tokens' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      const val = parseInt(body.value, 10);
-      if (!val || val < 256 || val > 128000) {
-        return jsonResponse(res, 400, { error: 'value must be between 256 and 128000' });
+      const set = require('./lib/settings-apply').setGlobalSetting('maxCompletionTokens', body.value);   // checks the value, sets the global, saves only this key
+      if (!set.ok) {
+        return jsonResponse(res, 400, { error: set.error });
       }
-      global.__maxCompletionTokens = val;
-      saveSettings();
       return jsonResponse(res, 200, { value: global.__maxCompletionTokens });
     }
     if (pathname === '/api/max_completion_tokens' && req.method === 'GET') {
@@ -1745,7 +2271,7 @@ async function handleHttpRequest(req, res) {
     // ── Call recordings (lib/recordings): uploads from the person on the call, and list/play/download/delete for the allowed users only ──
     if (pathname === '/api/recordings' || pathname.startsWith('/api/recordings/')) return require('./lib/recordings/routes').handle(pathname, req, res, { readBody, jsonResponse, getAgents });
     // ── Voice: local speech-to-text and text-to-speech (lib/voice) ─────────────────────────
-    if (pathname.startsWith('/api/voice/')) return require('./lib/voice/routes').handle(pathname, req, res, { readBody, jsonResponse, getAgents, getSetting: hubSettings.getSetting, updateSettings: hubSettings.updateSettings });
+    if (pathname.startsWith('/api/voice/')) return require('./lib/voice/routes').handle(pathname, req, res, { readBody, jsonResponse, getAgents, getSetting: hubSettings.getSetting, updateSettings: hubSettings.updateSettings, adminName: () => require('./lib/claude-signin-routes').adminDisplayName(hubAuth) });
     // ── Character packs for the call face view (lib/faces; packs live in <hub home>/faces) ──
     if (pathname === '/api/faces' || pathname.startsWith('/api/faces/')) return require('./lib/faces/routes').handle(pathname, req, res, { readBody, jsonResponse });
 
@@ -1934,6 +2460,13 @@ async function handleHttpRequest(req, res) {
       if (id) { try { return jsonResponse(res, 200, runner.status(id, null, { tailLines: Number(params.get('tail') || 40) })); } catch (e) { return jsonResponse(res, 404, { error: e.message }); } }
       return jsonResponse(res, 200, { mode: runner.mode(), jobs: runner.list(null) });
     }
+    // An admin marks a job "keep running when all agents are stopped" (or clears it).
+    if (pathname === '/api/jobs/keep' && req.method === 'POST') {
+      if (!access.isAdmin(req.hubUser || { role: 'admin' })) return jsonResponse(res, 403, { error: 'admin_only' });
+      let body = {};
+      try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'invalid JSON' }); }
+      try { return jsonResponse(res, 200, getJobRunner().setKeep(body.id, body.keep === true)); } catch (e) { return jsonResponse(res, 404, { error: e.message }); }
+    }
     if (pathname === '/api/jobs/cancel' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       try { return jsonResponse(res, 200, getJobRunner().cancel(body.id, null)); } catch (e) { return jsonResponse(res, 404, { error: e.message }); }
@@ -1983,12 +2516,10 @@ async function handleHttpRequest(req, res) {
     // Context messages setting
     if (pathname === '/api/max_context_messages' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      const val = parseInt(body.value, 10);
-      if (!val || val < 5 || val > 200) {
-        return jsonResponse(res, 400, { error: 'value must be between 5 and 200' });
+      const set = require('./lib/settings-apply').setGlobalSetting('maxContextMessages', body.value);
+      if (!set.ok) {
+        return jsonResponse(res, 400, { error: set.error });
       }
-      global.__maxContextMessages = val;
-      saveSettings();
       return jsonResponse(res, 200, { value: global.__maxContextMessages });
     }
     if (pathname === '/api/max_context_messages' && req.method === 'GET') {
@@ -1998,8 +2529,7 @@ async function handleHttpRequest(req, res) {
     // Caveman mode toggle — ultra-terse responses
     if (pathname === '/api/caveman_mode' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      global.__cavemanMode = !!body.enabled;
-      saveSettings();
+      require('./lib/settings-apply').setGlobalSetting('cavemanMode', body.enabled);
       return jsonResponse(res, 200, { enabled: global.__cavemanMode });
     }
     if (pathname === '/api/caveman_mode' && req.method === 'GET') {
@@ -2009,8 +2539,7 @@ async function handleHttpRequest(req, res) {
     // Pre-scan toggle — use cheap model to filter tools per prompt
     if (pathname === '/api/prescan_tools' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      global.__prescanToolsEnabled = !!body.enabled;
-      saveSettings();
+      require('./lib/settings-apply').setGlobalSetting('prescanTools', body.enabled);
       return jsonResponse(res, 200, { enabled: global.__prescanToolsEnabled });
     }
     if (pathname === '/api/prescan_tools' && req.method === 'GET') {
@@ -2020,8 +2549,7 @@ async function handleHttpRequest(req, res) {
     // Global confirm-tools toggle — frontend can update mid-stream
     if (pathname === '/api/confirm_tools_toggle' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      global.__confirmToolsEnabled = !!body.enabled;
-      saveSettings();
+      require('./lib/settings-apply').setGlobalSetting('confirmTools', body.enabled);
       return jsonResponse(res, 200, { enabled: global.__confirmToolsEnabled });
     }
     if (pathname === '/api/confirm_tools_toggle' && req.method === 'GET') {
@@ -2031,8 +2559,7 @@ async function handleHttpRequest(req, res) {
     // Lazy tools toggle
     if (pathname === '/api/lazy_tools' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
-      global.__lazyToolsEnabled = !!body.enabled;
-      saveSettings();
+      require('./lib/settings-apply').setGlobalSetting('lazyTools', body.enabled);
       return jsonResponse(res, 200, { enabled: global.__lazyToolsEnabled });
     }
     if (pathname === '/api/lazy_tools' && req.method === 'GET') {
@@ -2045,7 +2572,8 @@ async function handleHttpRequest(req, res) {
       if (!request_id) {
         return jsonResponse(res, 400, { error: 'Missing request_id' });
       }
-      resolveToolConfirm(request_id, !!approved);
+      if (access.isLinkUser(req.hubUser)) return jsonResponse(res, 403, { error: 'link_account' });   // a link account answers no card
+      resolveToolConfirm(request_id, !!approved, { user: req.hubUser || null });
       return jsonResponse(res, 200, { success: true });
     }
 
@@ -2125,11 +2653,8 @@ async function handleHttpRequest(req, res) {
       if (pathname === '/api/sandbox/build' && req.method === 'POST') {
         // The image build takes minutes: run it as a detached job so the owner can watch it in the jobs list.
         const b = JSON.parse((await readBody(req)) || '{}');
-        const ver = b.version ? String(b.version).replace(/[^0-9A-Za-z.-]/g, '') : '';
-        const runner = getJobRunner();
-        const cmd = `cd ${JSON.stringify(__dirname)} && docker build${ver ? ` --build-arg CLAUDE_CODE_VERSION=${ver}` : ''} -t ${sb.IMAGE} sandbox/ 2>&1 | tail -30 && docker images ${sb.IMAGE.split(':')[0]} --format '{{.Repository}}:{{.Tag}} {{.Size}}'`;
-        const job = await runner.run({ owner: 'maestro', name: 'build sandbox image', command: cmd, cwd: __dirname, timeoutMinutes: 30 });
-        return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null });
+        const job = await startSandboxBuildJob({ version: b.version });
+        return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null, ...(job && job.alreadyRunning ? { alreadyRunning: true } : {}) });
       }
       // "Move now" on Settings -> Status (admins only, like every /api/sandbox route): one try of a home move that failed
       const mh = pathname.match(/^\/api\/sandbox\/agents\/([^/]+)\/move-home$/);
@@ -2137,7 +2662,7 @@ async function handleHttpRequest(req, res) {
         let nm; try { nm = decodeURIComponent(mh[1]); } catch { nm = mh[1]; }
         const a = (await getAgents()).find(x => x.name === nm);
         if (!a) return jsonResponse(res, 404, { error: 'unknown agent' });
-        const r = await sb.moveHomeNow(a, { busy: () => temporalWorkersLib.listVirtual().some(v => v && v.parent === a.name) });
+        const r = await sb.moveHomeNow(a, { busy: () => temporalWorkersLib.listVirtual({ includeModuleTurns: true }).some(v => v && v.parent === a.name) });   // a module turn running for the agent also waits for its home to stay put
         return jsonResponse(res, r.ok ? 200 : 409, r);
       }
       const m = pathname.match(/^\/api\/sandbox\/agents\/([^/]+)\/(reset|stop)$/);
@@ -2150,6 +2675,16 @@ async function handleHttpRequest(req, res) {
       }
       return jsonResponse(res, 404, { error: 'unknown sandbox route' });
     }
+    // ── Command lockbox (lib/lockbox): host state with each agent's mode, and the latest would-block lines. Admin session only. ──
+    if (pathname.startsWith('/api/lockbox/')) {
+      const handled = await require('./lib/lockbox/settings').handle(pathname, req, res, {
+        jsonResponse, getAgents, getSetting: (k) => hubSettings.getSetting(k), lockbox: require('./lib/lockbox'),
+        sandboxedOf: (a) => require('./lib/sandbox').getSandbox().isSandboxed(a),
+        handsOf: (a) => require('./lib/hub-tools').modeFor(a, (k) => hubSettings.getSetting(k)),
+      });
+      if (handled) return;
+      return jsonResponse(res, 404, { error: 'unknown lockbox route' });
+    }
     // ── Readiness (lib/readiness): what this machine is missing and what to do about it; admin-only. ──
     if (pathname === '/api/readiness' && req.method === 'GET') {
       const r = await require('./lib/readiness').getReadiness({ exposed: () => !!BIND.exposed, setupNeeded: () => isSetupNeeded() }).check();
@@ -2161,12 +2696,114 @@ async function handleHttpRequest(req, res) {
       const r = await securityCheck().latest({ maxAgeMs: 60 * 60 * 1000 });
       return jsonResponse(res, 200, { ok: true, ...r });
     }
+    // ── MyMaestroNet links screen (lib/net/links-routes): answers /api/net/links[/...] itself; any other path falls through. ──
+    if (require('./lib/net/links-routes').handle(req, res, {
+      pathname, readBody, jsonResponse,
+      net: (() => { try { return require('./lib/net').getNet(); } catch { return null; } })(),   // the connection core: live state on the list, pause closes the open connection
+      isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+      accountStepUp,   // resuming a link stopped for safety asks for the account check; so does a model share that widens
+      // models the Links screen can offer: this computer's own (the route keeps the local ones)
+      localModels: () => require('./lib/agents').getAvailableModels(),
+      // what this link used of this computer's models (today, last 7 days), from the spend ledger
+      modelUse: (linkId, sinceMs) => require('./lib/ledger').getLedger().netModelUse(linkId, sinceMs),
+      // which of them cannot load here (a missing model file): the screen greys them out and a share cannot add them
+      modelAvailability: (ids) => require('./lib/net/model-availability').forServer(ids),
+      // a fresh look at the account and session, as the share-changes undo route does after reading the body
+      sessionLive: (q) => {
+        try {
+          const fresh = hubAuth.getUser(q.hubUser.id);
+          return !!fresh && !fresh.disabled && access.isAdmin(fresh) && !!q.hubSessionId && !!hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id);
+        } catch { return false; }
+      },
+      personKey: (q) => (!hubAuth.hasUsers() ? 'owner' : (q.hubUser && q.hubUser.id != null ? String(q.hubUser.id).slice(0, 64) : null)),   // as /api/ask answers and lib/sdk-chat record the person
+      // the share tool, as the undo route makes it; the notice text names agents by display name
+      shareTool: () => require('./lib/net/share-tool').createShareTool({
+        agentLabel: (n) => { try { const a = (require('./lib/agents').getAgentsSync() || []).find((x) => x && x.name === n); if (a && a.display) return String(a.display); } catch { /* the plain name */ } return String(n); },
+      }),
+      // the same page event the lead's turn publishes after a share change (lib/sdk-chat runNetShare)
+      onShareDone: (r) => {
+        if (!r || typeof r.linkId !== 'string') return;
+        const clean = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '');
+        require('./lib/hub-events').events.publish('net_share_done', { agent: 'owner', requestId: null, linkId: r.linkId, text: clean(r.text, 240), undoId: typeof r.undoId === 'string' ? r.undoId : null }, { keep: false });
+      },
+    })) return;
+    // ── Claude sign-in (lib/claude-signin-routes): GET is for any signed-in person (members only learn who to ask); the three
+    // POSTs are admin routes and refuse anything but an admin's own browser session first (no token, service identity, half-signed-in 2FA). ──
+    if (pathname === '/api/claude-signin' || pathname.startsWith('/api/claude-signin/')) {
+      const csi = require('./lib/claude-signin');
+      const r = await require('./lib/claude-signin-routes').handle({
+        method: req.method, pathname, req, res,
+        isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
+        readBody, auth: hubAuth, signIn: () => csi.getSignIn(), words: csi.WORDS,
+        hasSignIn: () => require('./lib/claude-auth').hasSignIn(),
+        // Sign out (lib/claude-signout): the client's own logout with the agent turns' HOME and config folder, the sign-in file
+        // copied aside first, a settings-file token set aside (never deleted); Claude agents stop until someone signs in again.
+        signOut: async () => {
+          const c = csi.findClient({ env: process.env });
+          return require('./lib/claude-signout').signOut({
+            env: require('./lib/billing').clientEnvWithoutApiKey(process.env), bin: c && c.bin,
+            run: (bin, args, env) => csi.runClient({ bin, args, env }),
+            hasEnvToken: (() => { try { return require('./lib/hub-secrets').has('CLAUDE_CODE_OAUTH_TOKEN') || !!process.env.CLAUDE_CODE_OAUTH_TOKEN; } catch { return false; } })(),
+          });
+        },
+        tokenInfo: () => ({ held: (() => { try { return require('./lib/hub-secrets').has('CLAUDE_CODE_OAUTH_TOKEN') || !!process.env.CLAUDE_CODE_OAUTH_TOKEN; } catch { return false; } })(), aside: require('./lib/claude-signout').tokenAside() }),
+        // after a sign-in, the hub's own health view catches up now (claude-auth's token cache is cleared by the engine)
+        onDone: () => {
+          const sh = require('./lib/system-health/wire').getSystemHealth();
+          if (sh.settings().enabled) Promise.resolve().then(() => sh.run({ trigger: 'signin', full: false })).catch(() => {});
+        },
+      });
+      if (res.destroyed) return;
+      if (r) return jsonResponse(res, r.status, r.body);
+    }
+    // ── Mail for agents (lib/agent-mail/routes): the Google client and each agent's mailbox sign-in. Admin own browser session
+    // only, on GET too (a member, a token or a service account gets 403); an unknown agent is a 404. ──
+    if (pathname === '/api/agent-mail' || pathname.startsWith('/api/agent-mail/')) {
+      const r = await require('./lib/agent-mail/routes').handle({
+        method: req.method, pathname, req,
+        isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
+        personSession: livePersonSession,   // the two outbox routes (messages waiting for the owner's OK) are for the person signed in, not only admins
+        readBody, service: require('./lib/agent-mail').getAgentMail(),
+        actorUser: req.hubUser && !req.hubPendingTotp ? req.hubUser.id : null,   // the change history's "who" for a settings change
+        agents: () => (require('./lib/agents').getAgentsSync() || []).filter(a => a && typeof a.name === 'string' && !(a.owner && !hubAuth.admins().some(u => String(u.id) === String(a.owner)))).map(a => ({ name: a.name, display: a.display || a.name })),
+      });
+      if (res.destroyed) return;
+      if (r) return jsonResponse(res, r.status, r.body);
+    }
+    // ── ChatGPT sign-in (lib/codex-signin-routes): the same shape as the Claude block above. GET tells only an admin's own
+    // browser session anything; start and cancel refuse everything else. The device sign-in finishes by itself (nothing is pasted back). ──
+    if (pathname === '/api/codex-signin' || pathname.startsWith('/api/codex-signin/')) {
+      const r = await require('./lib/codex-signin-routes').handle({
+        method: req.method, pathname, req,
+        isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
+        readBody, signIn: () => require('./lib/codex-signin').getSignIn(),
+        signedIn: async () => {
+          const ci = require('./lib/codex-cli');
+          const env = ci.withNode(process.env);
+          const bin = ci.resolveBinary(env);
+          if (!bin) return false;
+          const s = await ci.loginStatus({ bin, env });
+          return !!(s && s.loggedIn && s.mode === 'chatgpt');
+        },
+        // after a sign-in, the hub's own health view catches up now
+        onDone: () => {
+          const sh = require('./lib/system-health/wire').getSystemHealth();
+          if (sh.settings().enabled) Promise.resolve().then(() => sh.run({ trigger: 'signin', full: false })).catch(() => {});   // queued even while a run is going (as the Claude block)
+        },
+      });
+      if (res.destroyed) return;
+      if (r) return jsonResponse(res, r.status, r.body);
+    }
     // ── Health check (lib/system-health): admin-only (the route class above, checked again in the handler). GET the last
     // result, POST /run checks now in the background, PUT /settings saves the systemHealth settings. ──
     if (pathname === '/api/system-health' || pathname.startsWith('/api/system-health/')) {
-      const hlBody = req.method === 'PUT' ? await authJson() : {};
+      const hlBody = req.method === 'PUT' || (req.method === 'POST' && pathname.startsWith('/api/system-health/disk-space')) ? await authJson() : {};
       const r = await require('./lib/system-health/routes').handle({
         method: req.method, pathname, admin: !!req.hubService || (access.isAdmin(req.hubUser) && !req.hubPendingTotp), body: hlBody,
+        // Clear space (lib/disk-space): only a signed-in admin's own session, checked again live (never a service or a token)
+        liveAdmin: () => !req.hubService && !req.hubPendingTotp && liveAdminSession(req),
+        sessionId: req.hubSessionId, by: req.hubUser ? (req.hubUser.login || req.hubUser.id) : null,
+        diskSpace: () => require('./lib/system-health/wire').getDiskSpace(),
         health: () => require('./lib/system-health/wire').getSystemHealth(),
         validateSettings: (o) => require('./lib/system-health').validateSettings(o),
         saveSettings: (v) => hubSettings.updateSettings({ systemHealth: v }),
@@ -2276,7 +2913,14 @@ async function handleHttpRequest(req, res) {
       }
       if (pathname === '/api/websearch/searxng/start' && req.method === 'POST') {
         const b = JSON.parse((await readBody(req)) || '{}');
-        const port = Math.max(1024, Math.min(Number(b.port) || ws.searxng.port, 65535));
+        // Never the hub's own port or one in use: a given port is checked, none given picks the first free one from 8890 to 8999.
+        // The port the hub's own container holds counts as free (the start command removes that container first), but only while
+        // that container is running and only the port Docker publishes for it (lib/web-search searxngOwnPort); any other port must be free.
+        const wsLib = require('./lib/web-search');
+        let ownPort = 0; try { ownPort = wsLib.searxngOwnPort(await ws.searxng.status()); } catch { ownPort = 0; }
+        const pick = await wsLib.pickSearxngPort({ port: b.port, hubPort: PORT, isFree: (p) => (ownPort && p === ownPort ? Promise.resolve(true) : wsLib.portFree(p)) });
+        if (!pick.ok) return jsonResponse(res, 400, { ok: false, error: pick.error });
+        const port = pick.port;
         const runner = getJobRunner();
         const job = await runner.run({ owner: 'maestro', name: 'start SearXNG search container', command: ws.searxng.startCommand(port), cwd: __dirname, timeoutMinutes: 15 });
         const cur = hubSettings.getSetting('webSearch') || {};
@@ -2288,13 +2932,25 @@ async function handleHttpRequest(req, res) {
       }
       return jsonResponse(res, 404, { error: 'unknown websearch route' });
     }
+    // ── The links switch on Settings → Links (lib/net/enabled-route): an admin's own browser session turns MyMaestroNet on or off.
+    // Before the gate below on purpose: it must answer while the switch is off. The cross-origin refusal above covers it. ──
+    if (pathname === '/api/net/enabled' && await require('./lib/net/enabled-route').handle(req, res, { pathname, readBody, jsonResponse,
+      isAdminSession: (q) => require('./lib/access').isAdminSession(q),
+      stillAdmin: (q) => !!(q.hubSessionId && q.hubUser && hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id) && (() => { const u = hubAuth.getUser(q.hubUser.id); return !!u && u.role === 'admin' && !u.disabled; })()),
+      applyNet: () => require('./lib/net').getNet().applySettings() })) return;
+    // ── MyMaestroNet (lib/net): pairing and live confirmation; admin session only, 404 while the network switch is off ──
+    // (the sharing-changes routes further below are not the core's: without this line the core would answer them 404)
+    if (pathname.startsWith('/api/net/') && !pathname.startsWith('/api/net/share-changes') && await require('./lib/net/routes').handle(req, res, { pathname, isAdminSession: (q) => require('./lib/access').isAdminSession(q), stillAdmin: (q) => !!(q.hubSessionId && q.hubUser && hubAuth.sessionStillValid(q.hubSessionId, q.hubUser.id) && (() => { const u = hubAuth.getUser(q.hubUser.id); return !!u && u.role === 'admin' && !u.disabled; })()), accountStepUp, readBody, jsonResponse, net: require('./lib/net').getNet() })) return;
     // ── Data connectors (lib/connectors): admin-only (every /api route not listed in lib/access is admin). ──
+    // ── A module's admin page (manifest.ui): static files for a signed-in admin's browser session only (lib/modules/ui checks it) ──
+    { const uiHit = uiRoutes().matchPage(pathname); if (uiHit) return uiRoutes().handlePage(req, res, uiHit); }
     // ── Modules: optional capabilities with a guided setup (lib/modules, modules/<id>/) ──
     if (pathname === '/api/modules' || pathname.startsWith('/api/modules/')) {
+      { const am = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/action\/([a-z][a-z0-9_]{0,40})$/); if (am) return uiRoutes().handleAction(req, res, { id: am[1], name: am[2] }); }
       const mods = require('./lib/modules').getModules();
       const bodyJson = async () => { try { return JSON.parse((await readBody(req)) || '{}'); } catch { return {}; } };
       const userHasTotp = () => !!(req.hubUser && ((req.hubUser.totp && req.hubUser.totp.enabled) || req.hubUser.totpEnabled));
-      const fail = (e) => jsonResponse(res, [403, 409, 500].includes(e.status) ? e.status : 400, { error: e.message, ...(e.check ? { check: e.check } : {}), ...(e.needsAck ? { needsAck: true } : {}), ...(e.needsStepUp ? { needsStepUp: true, totp: e.totp !== undefined ? !!e.totp : userHasTotp() } : {}) });
+      const fail = (e) => jsonResponse(res, [403, 409, 500].includes(e.status) ? e.status : 400, { error: e.message, ...(e.check ? { check: e.check } : {}), ...(e.choose ? { choose: e.choose } : {}), ...(e.admin ? { admin: e.admin } : {}), ...(e.needsAck ? { needsAck: true } : {}), ...(e.needsStepUp ? { needsStepUp: true, totp: e.totp !== undefined ? !!e.totp : userHasTotp() } : {}) });
       // Asking less needs the account password (and code) in the body. They are taken out before the module sees the input; steppedUp comes only from this check.
       const takeStepUp = (b) => {
         const input = b && typeof b === 'object' && !Array.isArray(b) ? { ...b } : b;
@@ -2377,6 +3033,14 @@ async function handleHttpRequest(req, res) {
           if (list) out.computers = list; else out.computersError = 'Could not load the computers.';
           return jsonResponse(res, 200, out);
         }
+        // Facts about the computer the hub runs on (the precheck, the suggested settings): a signed-in admin only, never the hub's service identity or a member, and never offered to anyone else.
+        m = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/(?:precheck\/([A-Za-z0-9_-]{1,40})|suggestions)$/);
+        if (m && req.method === 'GET') {
+          if (req.hubService || (req.hubUser && !access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'Only a signed-in admin can see this.' });
+          // ?fresh=1 (the "Check again" button) looks again instead of using the answer kept for a few seconds.
+          if (m[2] !== undefined) return jsonResponse(res, 200, await mods.precheck(m[1], m[2], { fresh: new URL(req.url, 'http://x').searchParams.get('fresh') === '1' }));
+          return jsonResponse(res, 200, { suggestions: await mods.suggestions(m[1]) });
+        }
         m = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/help$/);
         if (m && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return jsonResponse(res, 200, mods.help(m[1], { step: q.get('step') || '', error: q.get('error') || '' })); }
         m = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/(step|check|settings|enable|disable|audit)$/);
@@ -2397,7 +3061,7 @@ async function handleHttpRequest(req, res) {
                   }
                 }
               }
-              const saved = mods.saveSettings(id, b.values || {});
+              const saved = await mods.saveSettings(id, b.values || {});
               sweepRemoteDesktop(id);
               return jsonResponse(res, 200, { ok: true, module: saved });
             }
@@ -2460,11 +3124,32 @@ async function handleHttpRequest(req, res) {
         return jsonResponse(res, 403, { error: 'forbidden_origin' });
       }
       res.removeHeader('Access-Control-Allow-Origin');
-      if (req.hubService) return require('./lib/hub-events').events.subscribe(req, res);
+      // The hub's own stream gets everything but an event made for one person (onlyPerson): the service is never that person.
+      if (req.hubService) return require('./lib/hub-events').events.subscribe(req, res, null, { personEvents: false });
       const allAgents = await getAgents();
       const isAdmin = access.isAdmin(req.hubUser);
       const visible = (name) => isAdmin || access.canAccessAgent(req.hubUser, name, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) });
-      return require('./lib/hub-events').events.subscribe(req, res, { isAdmin, visibleAgent: visible, statusView: (m) => isAdmin ? m : access.statusForViewer(req.hubUser, m, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }), filter: (ev) => visible(ev.agent) });
+      // isPerson: an event that names one person (onlyPerson) goes only to that person's pages, by the rule push uses for devices. A session
+      // still owing its TOTP code, and an API token, are nobody's account: they match no account key (only 'owner' on a hub without accounts).
+      const streamUser = (req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken) || req.hubIdentKind === 'legacy' ? req.hubUser : null;
+      // Decided again for every person-scoped event, at delivery and on replay, never from what was true at connect: the sign-in must
+      // still stand (hubAuth.sessionStillValid: not signed out, revoked, expired, account gone or disabled), the account is read now
+      // (an admin demoted since is checked as a member), a member must still be allowed the event's agent in the roster as it is now,
+      // and then the person key must match. Any error is no. The legacy password identity has no revocation (its credentials are
+      // checked per request, and an open stream makes none), and a hub without accounts has no session: those keep the connect-time rule.
+      const streamSessionId = req.hubIdentKind === 'user' ? req.hubSessionId : null;
+      const streamIdent = { kind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, service: req.hubService };
+      const personAtDelivery = (key, ev) => {
+        try {
+          if (req.hubIdentKind !== 'user') return require('./lib/push').requestIsPerson(key, streamIdent, !hubAuth.hasUsers());   // a token (or anything but a session or the legacy sign-in) is nobody
+          if (!streamUser || !streamSessionId || !hubAuth.sessionStillValid(streamSessionId, streamUser.id)) return false;
+          const current = hubAuth.getUser(streamUser.id);
+          if (!current || current.disabled) return false;
+          if (!access.isAdmin(current) && !(ev && ev.agent && access.canAccessAgent(current, ev.agent, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }))) return false;
+          return require('./lib/push').personKeyMatches(key, current, !hubAuth.hasUsers());
+        } catch { return false; }
+      };
+      return require('./lib/hub-events').events.subscribe(req, res, { isAdmin, isPerson: personAtDelivery, visibleAgent: visible, redact: isAdmin ? null : (ev) => access.redactTeamTurn(ev), statusView: (m) => isAdmin ? m : access.statusForViewer(req.hubUser, m, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) }), filter: (ev) => ev.type === 'background' ? require('./lib/background-work').backgroundEventVisible(req.hubUser, ev, { agents: require('./lib/agents').getAgentsSync(), resolveVirtual: (n) => temporalWorkersLib.getVirtual(n), access }) : visible(ev.agent), eventFilter: (ev) => require('./lib/sdk-chat').researchEventVisible(ev, req.hubUser, isAdmin) });
     }
 
     // ── Worker Routes ───────────────────────────────────────────────
@@ -2482,8 +3167,144 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/hand-offs' && req.method === 'GET') {
       const name = agentFromQuery(req);
       if (!name || !(await getAgents()).some(a => a.name === name)) return jsonResponse(res, 404, { error: 'unknown agent' });
-      const handOffs = require('./lib/sdk-chat').getHandOffRunner().list(name, { includeDone: false, withStatus: false });
+      // listShown: only this agent's own hand-offs, and no target's words where it may no longer reach that target
+      const handOffs = await require('./lib/sdk-chat').getHandOffRunner().listShown(name, { includeDone: false, withStatus: false });
       return jsonResponse(res, 200, { ok: true, handOffs });   // no folderLink: the Files panel has no link that opens a folder
+    }
+
+    // Tasks view (lib/tasks-view): the hand-offs people asked for, with the work under each, and other running work. Any signed-in
+    // person (lib/access SESSION_EXACT); the handler filters: an admin sees every person's tasks with the asker, a member only their
+    // own and only agents they may see, names of jobs, workers and scheduled tasks withheld, never another person's words.
+    if (pathname === '/api/tasks' && req.method === 'GET') {
+      try {
+        const tvAgents = await getAgents();
+        const tvAdmin = !!req.hubService || access.isAdmin(req.hubUser);
+        const tvKey = hubAuth.hasUsers() ? (req.hubUser && req.hubUser.id != null ? String(req.hubUser.id) : '') : 'owner';
+        const tvOwner = !!req.hubUser && !req.hubService && hubAuth.isOwner(req.hubUser);
+        const tasksLib = require('./lib/tasks-view');
+        const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(req.hubUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+        // version 3 (projects; contract-v3.md): the work grouped into the projects people asked for, plus housekeeping (admins only)
+        return jsonResponse(res, 200, tasksLib.buildProjects({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps }));
+      } catch (e) { return jsonResponse(res, 500, { error: 'could not list tasks' }); }
+    }
+    // Stop what is open in one project (lib/tasks-view stopProject): signed in; the project is worked out again for this viewer, an
+    // admin may stop any, a member their own; each open piece stops through its own existing cancel path. { id } -> { ok, stopped, failed }.
+    if (pathname === '/api/tasks/stop' && req.method === 'POST') {
+      if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+      let body = {};
+      try { body = JSON.parse(await readBody(req) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
+      let tvAgents;
+      try { tvAgents = await getAgents(); } catch { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
+      // The body and the agent list were awaited (nothing is awaited after this): the sign-in and the account are read again now (as stillAdmin does), so a session signed out or
+      // revoked, or an account demoted or disabled meanwhile, stops nothing. The account is read fresh, never req.hubUser.
+      let tvUser = req.hubUser;
+      if (req.hubUser && !req.hubService && hubAuth.hasUsers()) {
+        let fresh = null;
+        try {
+          if (req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) fresh = hubAuth.getUser(req.hubUser.id);
+        } catch { fresh = null; }
+        if (!fresh || fresh.disabled) return jsonResponse(res, 403, { error: 'Sign in first.' });
+        tvUser = fresh;
+      }
+      const tvAdmin = !!req.hubService || access.isAdmin(tvUser);
+      if (!tvAdmin && !tvUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+      try {
+        const tvKey = hubAuth.hasUsers() ? (tvUser && tvUser.id != null ? String(tvUser.id) : '') : 'owner';
+        const tvOwner = !!tvUser && !req.hubService && hubAuth.isOwner(tvUser);
+        const tasksLib = require('./lib/tasks-view');
+        const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(tvUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+        const out = tasksLib.stopProject({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps, id: typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '' });
+        if (out.status === 200) tasksLib.poke('stop');
+        return jsonResponse(res, out.status, out.body);
+      } catch (e) { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
+    }
+
+    // A question waiting for the person that needs no answer (lib/tasks-view notNeeded): signed in; the project is looked at the way the
+    // Tasks view lists it (an admin any, a member their own). 200 { ok:true } | 404 unknown | 403 not theirs.
+    {
+      const nm = pathname.match(/^\/api\/projects\/(pj-[0-9a-f]{8})\/not-needed$/);
+      if (nm && req.method === 'POST') {
+        if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+        let tvAgents;
+        try { tvAgents = await getAgents(); } catch { return jsonResponse(res, 500, { error: 'Could not do that just now.' }); }
+        let tvUser = req.hubUser;
+        if (req.hubUser && !req.hubService && hubAuth.hasUsers()) {
+          let fresh = null;
+          try { if (req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) fresh = hubAuth.getUser(req.hubUser.id); } catch { fresh = null; }
+          if (!fresh || fresh.disabled) return jsonResponse(res, 403, { error: 'Sign in first.' });
+          tvUser = fresh;
+        }
+        const tvAdmin = !!req.hubService || access.isAdmin(tvUser);
+        if (!tvAdmin && !tvUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+        try {
+          const tvKey = hubAuth.hasUsers() ? (tvUser && tvUser.id != null ? String(tvUser.id) : '') : 'owner';
+          const tvOwner = !!tvUser && !req.hubService && hubAuth.isOwner(tvUser);
+          const tasksLib = require('./lib/tasks-view');
+          const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(tvUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+          const out = tasksLib.notNeeded({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps, id: nm[1] });
+          if (out.status === 200) tasksLib.poke('not-needed');
+          return jsonResponse(res, out.status, out.body);
+        } catch (e) { return jsonResponse(res, 500, { error: 'Could not do that just now.' }); }
+      }
+    }
+
+    // Background work of one agent (lib/background-work): hand-offs it gave, its jobs (named for admins only), its temporary
+    // workers, and the next check. Access is the route's (lib/access AGENT_PATH): an admin any agent, a member their own or shared.
+    {
+      const wm = pathname.match(/^\/api\/agents\/([^/]+)\/working-on$/);
+      if (wm && req.method === 'GET') {
+        let name = ''; try { name = decodeURIComponent(wm[1]); } catch {}
+        // isAdmin from the trusted session (as /api/cancel-worker has it), never from the request
+        const woAgents = await getAgents();
+        const woAdmin = !!req.hubService || access.isAdmin(req.hubUser);
+        // canSee: the hub's own rule for this person (a member reads only the words of agents they may see)
+        const r = await require('./lib/background-work').workingOnResponse(name, { agentNames: woAgents.map(a => a.name), viewer: { isAdmin: woAdmin, canSee: (n) => woAdmin || access.canAccessAgent(req.hubUser, n, { agents: woAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) } });
+        return jsonResponse(res, r.status, r.body);
+      }
+    }
+
+    // Deep research progress (lib/sdk-chat researchStatusFor): the active runs of ONE agent, for the line above its chat.
+    // Signed-in only (the gate above); a person who may not see that agent gets the same 404 as an unknown one.
+    if (pathname === '/api/research/status' && req.method === 'GET') {
+      const name = agentFromQuery(req);
+      const allAgents = await getAgents();
+      if (!name || !allAgents.some(a => a.name === name)) return jsonResponse(res, 404, { error: 'unknown agent' });
+      if (!req.hubService && !access.isAdmin(req.hubUser) && !access.canAccessAgent(req.hubUser, name, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) })) return jsonResponse(res, 404, { error: 'unknown agent' });
+      let runs = [];
+      try { const fn = require('./lib/sdk-chat').researchStatusFor; if (typeof fn === 'function') runs = fn(name); } catch { runs = []; }
+      return jsonResponse(res, 200, { runs: Array.isArray(runs) ? runs : [] });
+    }
+    // Stop a deep research run, or make an agent-started quick run thorough (lib/sdk-chat researchStop / researchUpgrade). Signed-in
+    // by a person (the hub's own service calls are refused: 403); a run that does not exist and a run on an agent the person may
+    // not use both answer the same 404. { ok, run } / { ok, run, newId }.
+    if ((pathname === '/api/research/stop' || pathname === '/api/research/upgrade') && req.method === 'POST') {
+      if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+      if (!req.hubUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+      let body = {};
+      try { body = JSON.parse(await readBody(req) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
+      const id = typeof body.id === 'string' ? body.id.trim() : '';
+      if (!/^dr-[0-9a-f]{8}$/.test(id)) return jsonResponse(res, 400, { error: 'id must be the id of a research run' });
+      const sdkChat = require('./lib/sdk-chat');
+      const runAgent = sdkChat.researchRunAgent(id);
+      if (!runAgent) return jsonResponse(res, 404, { error: 'No such research run.' });
+      const allAgents = await getAgents();
+      if (!access.isAdmin(req.hubUser) && !access.canAccessAgent(req.hubUser, runAgent, { agents: allAgents, resolveVirtual: (n) => temporalWorkersLib.getVirtual(n) })) return jsonResponse(res, 404, { error: 'No such research run.' });
+      const by = req.hubUser.id != null ? String(req.hubUser.id).slice(0, 64) : 'person';
+      const out = pathname === '/api/research/stop' ? sdkChat.researchStop(id, by) : sdkChat.researchUpgrade(id, by);
+      if (!out.ok) return jsonResponse(res, out.status === 404 ? 404 : out.status === 409 ? 409 : 500, { error: out.error });
+      return jsonResponse(res, 200, pathname === '/api/research/stop' ? { ok: true, run: out.run } : { ok: true, run: out.run, newId: out.newId });
+    }
+    // The daily limits on runs agents start without a person's yes, and today's count (admin only: the default class of this path).
+    if (pathname === '/api/research/caps' && req.method === 'GET') {
+      const sdkChat = require('./lib/sdk-chat');
+      let out;
+      try { out = sdkChat.researchCapsToday(); } catch {
+        // the day's count can't be read: say so, never zeros
+        let caps = { perAgent: 3, install: 10 };
+        try { caps = sdkChat.researchAgentCaps(); } catch { /* the defaults */ }
+        out = { caps, today: null, error: 'Could not read today\'s count.' };
+      }
+      return jsonResponse(res, 200, out);
     }
 
     // ── Session/History Routes ──────────────────────────────────────
@@ -2492,6 +3313,24 @@ async function handleHttpRequest(req, res) {
       const hq = new URL(req.url, 'http://x').searchParams;
       if (hq.has('view') || hq.has('limit') || hq.has('before')) {
         // Paged, filtered history (lib/chat-history): the whole chat log, then the transcript archive behind it.
+        if (hq.get('view') === 'run') {
+          // One run of hub-started turns (the summary line's body): the same entries the all view shows for that time.
+          const hubEvR = require('./lib/hub-events');
+          const trR = require('./lib/transcript').getTranscript();
+          try {
+            const run = require('./lib/chat-history').runPage({
+              logEntries: loadConversationLog(name, 0),
+              archive: { rowsBefore: (o) => trR.rowsBefore(name, o), forOwnerTurns: (ids) => trR.forOwnerTurns(name, ids), lastMarkTs: (tool) => trR.lastMarkTs(name, tool) },
+              from: hq.get('from'), to: hq.get('to'), rank: hq.get('rank'), turn: hq.has('turn') ? hq.get('turn') : null, simple: hq.get('simple') === '1',
+              inProgressMark: (entries) => hubEvR.markInProgress(entries, hubEvR.events.turnFor(name)),
+            });
+            return jsonResponse(res, 200, run.incomplete ? { history: [], more: false, incomplete: true } : { history: run.history, more: run.more, ...(run.partial ? { partial: true } : {}) });
+          } catch (e) {
+            if (e && e.message === 'bad_range') return jsonResponse(res, 400, { error: 'bad_range' });
+            if (e && e.message === 'bad_turn') return jsonResponse(res, 400, { error: 'bad_turn' });
+            throw e;
+          }
+        }
         const view = hq.get('view') === 'all' ? 'all' : 'main';
         const before = hq.get('before') || null;
         if (before !== null && !require('./lib/chat-history').parseCursor(before)) return jsonResponse(res, 400, { error: 'bad_cursor' });
@@ -2500,7 +3339,7 @@ async function handleHttpRequest(req, res) {
         const page = require('./lib/chat-history').historyPage({
           logEntries: loadConversationLog(name, 0),
           archive: { rowsBefore: (o) => tr.rowsBefore(name, o), forOwnerTurns: (ids) => tr.forOwnerTurns(name, ids), lastMarkTs: (tool) => tr.lastMarkTs(name, tool) },
-          view, before, limit: hq.get('limit'),
+          view, before, limit: hq.get('limit'), simple: hq.get('simple') === '1',
           inProgressMark: (entries) => hubEv.markInProgress(entries, hubEv.events.turnFor(name)),
         });
         return jsonResponse(res, 200, { history: page.history, next: page.next, view });
@@ -2515,7 +3354,10 @@ async function handleHttpRequest(req, res) {
 
     if (/^\/api\/session\/([^/]+)$/.test(pathname) && req.method === 'DELETE') {
       const name = pathname.split('/')[3];
-      clearConversation(name);
+      // A refusal (a reply that answered held messages is still being recorded) comes back with its own status and words.
+      try { clearConversation(name); }
+      catch (e) { if (e && e.code === 'new_session_busy') return jsonResponse(res, e.status || 409, { error: e.message, code: e.code, retry: true }); throw e; }
+      try { const la = require('./lib/net/linked-agents'); if (la.isLinked(name)) la.clearContexts(name); } catch { /* best effort */ }   // the next message starts a new conversation on the other install
       return jsonResponse(res, 200, { success: true });
     }
 
@@ -2689,24 +3531,6 @@ async function handleHttpRequest(req, res) {
 
 
 
-    // ── Agent Dreaming ─────────────────────────────────────────────
-    if (pathname === '/api/dream' && req.method === 'POST') {
-      const { runDreamCycle, getDreamStatus } = require('./lib/dream');
-      const currentStatus = getDreamStatus();
-      if (currentStatus.status === 'running') {
-        return jsonResponse(res, 409, { error: 'Dream cycle already running', status: currentStatus });
-      }
-      const agents = await getAgents();
-      // Don't await — run async, client polls status
-      runDreamCycle(agents).catch(e => console.error('[dream] Error:', e.message));
-      return jsonResponse(res, 202, { status: 'started', message: 'Dream cycle initiated' });
-    }
-
-    if (pathname === '/api/dream/status' && req.method === 'GET') {
-      const { getDreamStatus } = require('./lib/dream');
-      return jsonResponse(res, 200, getDreamStatus());
-    }
-
     // ── System Status ───────────────────────────────────────────────
     // ── Pending Restart Action ─────────────────────────────────────
     // ── Health check (for restart polling) ──
@@ -2722,6 +3546,71 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 200, s);
     }
 
+    // Provider sign-up guides (templates/provider-guides.json): words only, no secrets. Public (lib/access PUBLIC_EXACT) because the
+    // first-run page shows them before anyone has signed in. Read-only, GET only.
+    if (pathname === '/api/provider-guides' && req.method === 'GET') {
+      return jsonResponse(res, 200, require('./lib/provider-guides').all());
+    }
+
+    // The settings records (templates/settings-records.json): every option's help and who may change it. Signed-in people;
+    // members get only the records a member may see, and never the facts note or storage key (lib/settings-records).
+    if (pathname === '/api/settings-records' && req.method === 'GET') {
+      const isAdmin = access.isAdmin(req.hubUser) || !hubAuth.hasUsers();   // a hub without accounts has one person: the owner
+      try { return jsonResponse(res, 200, require('./lib/settings-records').routeBody(req.hubUser || null, { isAdmin })); }
+      catch (e) { console.warn('[settings-records]', e.message); return jsonResponse(res, 500, { error: 'settings records unavailable' }); }
+    }
+
+    // The settings journal (lib/settings-journal): every change to settings, agents and preferences, newest first. Admins see all of it;
+    // a member sees only their own preferences and the agents they own. Secrets are never in it (a key shows as set / replaced / removed).
+    if (pathname === '/api/settings-journal' && req.method === 'GET') {
+      const sj = require('./lib/settings-journal');
+      const isAdmin = access.isAdmin(req.hubUser) || !hubAuth.hasUsers();
+      const me = req.hubUser && req.hubUser.id;
+      if (!isAdmin && !me) return jsonResponse(res, 403, { error: 'admin_only' });
+      const q = new URL(req.url, 'http://x').searchParams;
+      // ?by=lead&since=<ms>: only what the lead's settings tool changed (who.kind "lead"), at or after since: the chat's change strip.
+      const byLead = q.get('by') === 'lead';
+      const since = /^\d{1,16}$/.test(q.get('since') || '') ? Number(q.get('since')) : 0;
+      const filter = byLead || since ? ((e) => (!byLead || (e.who && e.who.kind === 'lead')) && e.at >= since) : null;
+      const allAgents = require('./lib/agents').getAgentsSync();
+      const raw = sj.listFor({ user: me || null, isAdmin, agents: isAdmin ? [] : allAgents, limit: q.get('limit') || 50, before: q.get('before') || null, filter });
+      // Each entry as the pages show it: name (the record's name or the key), agentName (display name), before and after as display text
+      // (secrets masked), undoUntil (at + 24 h), putBack (a later restore undid it).
+      const put = sj.restoredIds(raw.length ? raw[raw.length - 1].at : 0);
+      const entries = raw.map((e) => ({ ...sj.viewEntry(e, allAgents), putBack: put.has(e.id) }));
+      return jsonResponse(res, 200, { ok: true, entries, next: raw.length ? raw[raw.length - 1].id : null });
+    }
+    // Put one value back: an admin (any entry that still holds its new value; a change that touches a protection only from the admin's
+    // own browser session), or a member for their own preferences and for everyday settings of agents they own.
+    {
+      const rm = pathname.match(/^\/api\/settings-journal\/(sj-[0-9a-f]{10})\/restore$/);
+      if (rm && req.method === 'POST') {
+        const sj = require('./lib/settings-journal');
+        const isAdmin = access.isAdmin(req.hubUser) || (!hubAuth.hasUsers() && !req.hubToken);
+        const me = req.hubUser && req.hubUser.id;
+        const r = sj.restoreFor(rm[1], { user: me || null, isAdmin, isAdminSession: access.isAdminSession(req), isOwner: !!(req.hubUser && !req.hubService && !req.hubPendingTotp && hubAuth.isOwner(req.hubUser)), agents: isAdmin ? [] : require('./lib/agents').getAgentsSync() });
+        return jsonResponse(res, r.ok ? 200 : (r.status || 400), r);
+      }
+    }
+
+    // An admin skips two-factor at sign-up (no password or code: they have none), or says "Not now" to the reminder. Same gate as below.
+    if (pathname === '/api/security/admin-2fa/skip' && req.method === 'POST') {
+      if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
+      const b = await authJson(); if (!b) return jsonResponse(res, 400, { error: 'invalid JSON' });
+      if (b.confirm !== true) return jsonResponse(res, 400, { error: 'confirm_required' });
+      // the sign-in must still stand now (it could have been signed out or revoked while the body arrived)
+      if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'admin_only' });
+      const r = admin2fa.skip({ actorId: req.hubUser.id, isAdmin: true, ip: req.socket && req.socket.remoteAddress, password: typeof b.password === 'string' ? b.password : undefined });
+      return jsonResponse(res, r.status, r.body);
+    }
+    if (pathname === '/api/security/2fa-reminder/dismiss' && req.method === 'POST') {
+      if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
+      if (!hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'admin_only' });
+      const now = Date.now();
+      const r = hubAuth.setTwoFactorReminder(req.hubUser.id, now);
+      if (!r || !r.ok) return jsonResponse(res, 400, { error: (r && r.error) || 'Could not save that.' });
+      return jsonResponse(res, 200, { ok: true, until: now + require('./lib/ui-twofactor').REMIND_DAYS * 86400000 });
+    }
     // "Require two-factor sign-in for admins": a signed-in admin's own browser session only (no token, no service, no half-signed-in session).
     if (pathname === '/api/security/admin-2fa' && req.method === 'POST') {
       if (!(req.hubIdentKind === 'user' && !req.hubPendingTotp && !req.hubToken && !req.hubService && access.isAdmin(req.hubUser))) return jsonResponse(res, 403, { error: 'admin_only' });
@@ -2736,62 +3625,45 @@ async function handleHttpRequest(req, res) {
       req.on('end', () => {
         try {
           const patch = JSON.parse(body, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype') ? undefined : v);   // never a key that reaches a prototype
-          // The wallet-agent list is not a UI setting: widening it hands signing tools to another agent. Owner edits data/settings.json by hand.
-          // Backups (key, folders) change only through /api/backups/*, which asks for the password and two-factor code again.
-          if (patch && typeof patch === 'object' && 'backup' in patch) { console.warn('[settings] ignored backup in /api/settings patch (use Settings → Backups)'); delete patch.backup; }
-          if (patch && typeof patch === 'object' && 'walletAgents' in patch) { console.warn('[settings] ignored walletAgents in /api/settings patch (edit data/settings.json directly)'); delete patch.walletAgents; }
-          // The owner's receiving address decides where wallet value may go: not a UI setting either (review F10). HUB_WALLET_OWNER in .env, or data/settings.json by hand.
-          if (patch && typeof patch === 'object' && 'walletOwner' in patch) { console.warn('[settings] ignored walletOwner in /api/settings patch (set HUB_WALLET_OWNER or edit data/settings.json directly)'); delete patch.walletOwner; }
-          // The admin two-factor rule changes only through /api/security/admin-2fa, which asks for the password (and code) again.
-          if (patch && typeof patch === 'object' && 'requireAdmin2fa' in patch) { console.warn('[settings] ignored requireAdmin2fa in /api/settings patch (use Settings → Security)'); delete patch.requireAdmin2fa; }
-          // receiverAliases makes paths public (lib/modules/receivers): set only by hand in data/settings.json.
-          if (patch && typeof patch === 'object' && 'receiverAliases' in patch) { console.warn('[settings] ignored receiverAliases in /api/settings patch (edit data/settings.json directly)'); delete patch.receiverAliases; }
-          // Hub default for every member agent: grantable classes and valid decisions only (lib/tool-policy).
-          if (patch && patch.memberPolicy !== undefined) patch.memberPolicy = require('./lib/tool-policy').sanitizeGrants({ policy: patch.memberPolicy }).policy || {};
-          // Per-class approval cards: known class names only (lib/policy-gate APPROVAL_CLASSES).
-          if (patch && patch.approvalClasses !== undefined) { const ok = require('./lib/policy-gate').APPROVAL_CLASSES; patch.approvalClasses = Array.isArray(patch.approvalClasses) ? [...new Set(patch.approvalClasses.map(String).filter(c => ok.includes(c)))] : []; }
-          // The look a new member starts with: one of the registry's ids (lib/ui-looks); anything else is refused.
-          if (patch && typeof patch === 'object' && patch.lookDefaultForNewMembers !== undefined && !require('./lib/ui-looks').byId(patch.lookDefaultForNewMembers)) return jsonResponse(res, 400, { error: 'lookDefaultForNewMembers must be one of: ' + require('./lib/ui-looks').LOOKS.map(l => l.id).join(', ') });
-          // Claude plan: warning levels, and the optional automatic switch (merged onto the stored policy, so its map survives).
-          if (patch && patch.planWarn !== undefined) patch.planWarn = require('./lib/plan-usage').cleanWarn(patch.planWarn);
-          if (patch && patch.notify !== undefined) patch.notify = require('./lib/push').cleanNotifySettings(patch.notify);
-          if (patch && patch.openrouter !== undefined) patch.openrouter = require('./lib/openrouter').cleanOpenRouterSettings(patch.openrouter);
-          if (patch && patch.planFallback !== undefined) patch.planFallback = require('./lib/plan-usage').cleanPolicy(patch.planFallback, hubSettings.getSetting('planFallback'));
-          // The reasoning panel (lib/sdk-chat showReasoning): on unless turned off.
-          // Share links: enabled, defaultHours, maxHours (hard maximum 168), merged onto the stored value (lib/share-links cleanSettings).
-          if (patch && patch.shareLinks !== undefined) patch.shareLinks = require('./lib/share-links').cleanSettings(patch.shareLinks, hubSettings.getSetting('shareLinks'));
-          if (patch && patch.showReasoning !== undefined) patch.showReasoning = patch.showReasoning !== false;
-          if (patch && patch.modelOffers !== undefined) patch.modelOffers = patch.modelOffers !== false;
-          // Subscription usage (lib/codex-usage, Settings → Subscriptions): on unless turned off.
-          if (patch && patch.subscriptionUsage !== undefined) patch.subscriptionUsage = patch.subscriptionUsage !== false;
-          if (patch && patch.componentUpdates !== undefined) patch.componentUpdates = { codex: ['auto', 'notify', 'off'].includes(patch.componentUpdates && patch.componentUpdates.codex) ? patch.componentUpdates.codex : 'auto' };
-          if (patch && patch.walletLockedNotice !== undefined) patch.walletLockedNotice = patch.walletLockedNotice !== false;
-          // Workers allowed at once per AI service: integers 1..32 only (lib/provider-pacing); applied to the running hub below.
-          if (patch && patch.workersAtOnce !== undefined) patch.workersAtOnce = require('./lib/provider-pacing').cleanWorkersAtOnce(patch.workersAtOnce);
-          // Long waits on workers (lib/long-waits): minutes 0..240 (0 = off, junk = the default 10); the lead notice is on unless false.
-          if (patch && patch.handOffWaitMinutes !== undefined) patch.handOffWaitMinutes = require('./lib/long-waits').cleanMinutes(patch.handOffWaitMinutes);
-          if (patch && patch.buildPartnerNotice !== undefined) patch.buildPartnerNotice = patch.buildPartnerNotice !== false;
-          // Voice: known keys only, merged onto the stored value (lib/voice/manifest cleanVoiceSettings). "enabled" changes
-          // only through /api/voice/enable and /disable, which also install the engines and stop or resume the worker.
-          if (patch && patch.voice !== undefined) {
-            const storedVoice = hubSettings.getSetting('voice');
-            patch.voice = require('./lib/voice/manifest').cleanVoiceSettings(patch.voice, storedVoice);
-            patch.voice.enabled = !!(storedVoice && storedVoice.enabled === true);
-          }
+          // The guards and per-key cleaners of this route live in lib/settings-apply (cleanSettingsPatch): the lead's settings tool uses the same ones.
+          const cleaned = require('./lib/settings-apply').cleanSettingsPatch(patch, { ownSession: access.isAdminSession(req), who: req.hubUser ? (req.hubUser.name || req.hubUser.login || req.hubUser.id) : '', getSetting: (k) => hubSettings.getSetting(k) });
+          if (cleaned.errors.length) return jsonResponse(res, cleaned.status, { error: cleaned.errors[0] });
+          const lockboxChange = cleaned.lockboxChange;
           const providersChanged = !!(patch && patch.providers);
           hubSettings.updateSettings(patch);
-          if (patch && patch.workersAtOnce !== undefined) getPacing().setCaps(hubSettings.getSetting('workersAtOnce'));
-          // A new key or URL changes which models exist — rediscover now
-          // rather than waiting for the 6-hour cycle.
-          if (providersChanged) {
-            runDiscovery({ again: true }).catch(e => console.error('[settings] Rediscovery failed:', e.message));
+          if (lockboxChange) {
+            try { hubAuth.audit(String(req.hubUser.id), 'settings.lockboxDefault', lockboxChange, hubAuth.clientIp(req)); } catch {}
+            try { Promise.resolve(require('./lib/push').getPush().notify({ title: 'Command lockbox changed', body: lockboxChange, tag: 'lockbox-change' }, { adminsOnly: true, kind: 'security' })).catch(() => {}); } catch {}
           }
+          // The new worker caps reach the running hub; a new key or URL changes which models exist, so rediscover now rather than waiting for the 6-hour cycle.
+          require('./lib/settings-apply').afterSettingsWrite(patch, { providersChanged, getPacing, runDiscovery });
           return jsonResponse(res, 200, { ok: true });
         } catch (e) {
           return jsonResponse(res, 400, { error: e.message });
         }
       });
       return;
+    }
+
+    // The startup file (.env) values the Settings page shows and, for an allow-list, changes (lib/env-file). Admins only, from a signed-in
+    // browser or the owner of an install with no accounts. A change is journaled (Settings > Recent changes, with Restore) and takes
+    // effect after a restart; a secret is only ever "set" / "not set".
+    if (pathname === '/api/settings/env' && (req.method === 'GET' || req.method === 'POST')) {
+      const isAdmin = (access.isAdmin(req.hubUser) || (!hubAuth.hasUsers() && !req.hubToken)) && !req.hubPendingTotp;
+      if (!isAdmin) return jsonResponse(res, 403, { error: 'admin_only' });
+      if (req.method === 'GET') {
+        const r = require('./lib/env-file').read();
+        return jsonResponse(res, 200, r.error ? { rows: r.rows, error: r.error } : { rows: r.rows });
+      }
+      let b;
+      try { b = JSON.parse((await readBody(req)) || '{}'); } catch { return jsonResponse(res, 400, { error: 'invalid JSON' }); }
+      if (!b || typeof b !== 'object' || Array.isArray(b) || typeof b.key !== 'string') return jsonResponse(res, 400, { error: 'key is needed' });
+      if (!Object.prototype.hasOwnProperty.call(b, 'value')) return jsonResponse(res, 400, { error: 'value is needed (null or empty to go back to the default)' });
+      // expect (optional): the value the page showed; a save that arrives after the file changed is refused with 409
+      const expect = Object.prototype.hasOwnProperty.call(b, 'expect') ? (b.expect === null || b.expect === '' ? null : String(b.expect)) : undefined;
+      const w = require('./lib/settings-apply').setEnv(b.key, b.value, { expect });
+      if (!w.ok) return jsonResponse(res, w.conflict ? 409 : 400, { error: w.error });
+      return jsonResponse(res, 200, { ok: true, key: w.key, value: w.after, restartNeeded: true });
     }
 
     if (pathname === '/api/settings/test-provider' && req.method === 'POST') {
@@ -2843,6 +3715,8 @@ async function handleHttpRequest(req, res) {
           }
 
           if (provider === 'perplexity') {
+            const capText = require('./lib/spend-gate').refusal({ provider: 'perplexity', model: 'perplexity/sonar' });   // monthly spending cap: this test sends a paid request
+            if (capText) return jsonResponse(res, 200, { ok: false, error: capText });
             const r = await fetch('https://api.perplexity.ai/chat/completions', {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${testKey}`, 'Content-Type': 'application/json' },
@@ -2892,7 +3766,7 @@ async function handleHttpRequest(req, res) {
       try {
         // { channel: 'stable' | 'experimental' } switches branches first (the Update dialog asks every time).
         let body = {}; try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch {}
-        return jsonResponse(res, 200, await runUpdate({ channel: body && body.channel ? String(body.channel) : null }));
+        return jsonResponse(res, 200, await require('./lib/settings-journal').withActor({ kind: 'update', user: req.hubUser && req.hubUser.id, why: 'hub update' }, () => runUpdate({ channel: body && body.channel ? String(body.channel) : null })));   // anything the update writes to settings is journaled as "update"
       } catch (e) {
         return jsonResponse(res, 500, { success: false, error: e.message });
       }
@@ -2903,7 +3777,7 @@ async function handleHttpRequest(req, res) {
       const { runPutAsideUpdate } = require('./lib/git-sync');
       try {
         let body = {}; try { body = JSON.parse((await readBody(req)) || '{}') || {}; } catch {}
-        return jsonResponse(res, 200, await runPutAsideUpdate({ channel: body && body.channel ? String(body.channel) : null }));
+        return jsonResponse(res, 200, await require('./lib/settings-journal').withActor({ kind: 'update', user: req.hubUser && req.hubUser.id, why: 'hub update' }, () => runPutAsideUpdate({ channel: body && body.channel ? String(body.channel) : null })));
       } catch (e) {
         return jsonResponse(res, 500, { success: false, error: e.message });
       }
@@ -2941,6 +3815,84 @@ async function handleHttpRequest(req, res) {
     if (pathname === '/api/update-check' && req.method === 'GET') {
       try { return jsonResponse(res, 200, await require('./lib/update-check').getUpdateCheck().status(req.hubUser)); }
       catch (e) { return jsonResponse(res, 500, { error: e.message }); }
+    }
+
+    // ── Linked agents: who may use one (admin only) and which of this install's agents may ask linked agents (lib/net/linked-agents) ──
+    {
+      const lp = /^\/api\/net\/linked-agents\/([^/]+)\/people$/.exec(pathname);
+      if (lp && (req.method === 'GET' || req.method === 'POST')) {
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+        let alias; try { alias = decodeURIComponent(lp[1]); } catch { alias = lp[1]; }
+        const la = require('./lib/net/linked-agents');
+        if (!la.isLinked(alias)) return jsonResponse(res, 404, { error: 'No linked agent with that name.' });
+        if (req.method === 'GET') return jsonResponse(res, 200, { sharedWith: la.sharedWith(alias) });
+        let b; try { b = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'bad_json' }); }
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        if (!Array.isArray(b.sharedWith) || b.sharedWith.length > 500 || b.sharedWith.some((x) => typeof x !== 'string' || !x || x.length > 100)) return jsonResponse(res, 400, { error: 'sharedWith must be a list of account ids.' });
+        const ids = [...new Set(b.sharedWith)].filter((id) => { try { const u = hubAuth.getUser(id); return !!u && !hubAuth.isLinkUser(u); } catch { return false; } });
+        try { la.setSharedWith(alias, ids); } catch (e) { if (e && e.code === 'save_failed') return jsonResponse(res, 500, { error: 'Could not save the change; nothing changed.' }); throw e; }
+        return jsonResponse(res, 200, { sharedWith: la.sharedWith(alias) });
+      }
+      if (pathname === '/api/net/linked-agents/may-ask' && req.method === 'GET') {
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        return jsonResponse(res, 200, { agents: require('./lib/net/linked-agents').mayAskList() });
+      }
+      const ma = /^\/api\/agents\/([^/]+)\/may-ask-linked$/.exec(pathname);
+      if (ma && req.method === 'POST') {
+        const la = require('./lib/net/linked-agents');
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        let name; try { name = decodeURIComponent(ma[1]); } catch { name = ma[1]; }
+        let b; try { b = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'bad_json' }); }
+        if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'admin_only' });
+        if (typeof b.allow !== 'boolean') return jsonResponse(res, 400, { error: 'allow must be true or false.' });
+        if (linkedChangeRefusal(name)) return jsonResponse(res, 409, { error: linkedChangeRefusal(name) });
+        let known = false; try { known = (await getAgents()).some((a) => a && a.name === name); } catch { /* unknown */ }
+        if (!known) return jsonResponse(res, 404, { error: 'No agent named "' + name + '".' });
+        if (b.allow) {   // turning it on widens what the agent may reach: the password (and code) again
+          const bad = accountStepUp(req.hubUser, b, req.socket && req.socket.remoteAddress);
+          if (bad) return jsonResponse(res, 403, { stepUp: true, error: bad });
+        }
+        try { la.setMayAsk(name, b.allow); } catch (e) { if (e && e.code === 'save_failed') return jsonResponse(res, 500, { error: 'Could not save the change; nothing changed.' }); throw e; }   // its own file (lib/net/linked-agents), not a hub setting
+        const next = la.mayAskList();
+        return jsonResponse(res, 200, { ok: true, allow: b.allow, mayAskLinked: next });
+      }
+    }
+
+    // ── Sharing changes made by the lead (lib/net/share-tool): admin only (classifyRoute: an /api path not listed is admin-only), net on ──
+    if ((pathname === '/api/net/share-changes' && req.method === 'GET') || (pathname === '/api/net/share-changes/undo' && req.method === 'POST')) {
+      if (!access.isAdmin(req.hubUser) || req.hubPendingTotp || req.hubService || req.hubToken) return jsonResponse(res, 403, { error: 'admin_only' });
+      if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+      try {
+        if (req.method === 'GET') {   // the last 50 lines of <net folder>/share-changes.jsonl, newest last
+          const file = require('path').join(require('./lib/net/shares').netDir(), 'share-changes.jsonl');
+          let lines = [];
+          try { lines = require('fs').readFileSync(file, 'utf8').split('\n').filter(Boolean); } catch { lines = []; }
+          const entries = [];
+          for (const l of lines.slice(-50)) { try { entries.push(JSON.parse(l)); } catch { /* a damaged line is skipped */ } }
+          // words (the card's words for each change) and canUndo (advice for the page; undo() decides) are added, every field kept
+          const display = (n) => { try { const a = (require('./lib/agents').getAgentsSync() || []).find((x) => x && x.name === n); if (a && a.display) return String(a.display); } catch { /* the plain name */ } return String(n); };
+          return jsonResponse(res, 200, { entries: require('./lib/net/share-tool').createShareTool({ agentLabel: display }).annotate(entries) });
+        }
+        const tool = require('./lib/net/share-tool').createShareTool({});
+        const b = JSON.parse((await readBody(req)) || '{}');
+        const stepGiven = b && typeof b.password === 'string' ? { password: b.password, code: b.code } : null;   // the account step-up for an undo that widens a lot
+        if (b && typeof b === 'object') { delete b.password; delete b.code; }
+        // the body was awaited: the session may have changed meanwhile, so check again
+        if (!access.isAdmin(req.hubUser) || req.hubPendingTotp || req.hubService || req.hubToken) return jsonResponse(res, 403, { error: 'admin_only' });
+        { let fresh = null; try { fresh = hubAuth.getUser(req.hubUser.id); } catch { fresh = null; } if (!fresh || fresh.disabled || !access.isAdmin(fresh)) return jsonResponse(res, 403, { error: 'admin_only' }); }   // the account as it is now, not as the request began
+        if (!req.hubSessionId || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return jsonResponse(res, 403, { error: 'Sign in again.' });
+        if (!require('./lib/net/enabled').isOn()) return jsonResponse(res, 404, { error: 'net_off' });
+        let steppedUp = false;
+        if (stepGiven) {
+          const no = accountStepUp(req.hubUser, stepGiven, req.socket && req.socket.remoteAddress);
+          if (no) return jsonResponse(res, 403, { error: no, stepUp: true });
+          steppedUp = true;
+        }
+        const r = await tool.undo(String(b && b.id || ''), { person: String(req.hubUser.id), steppedUp });
+        if (r && r.needsStepUp) return jsonResponse(res, 403, { error: r.text, stepUp: true });
+        return r && r.ok ? jsonResponse(res, 200, { ok: true, text: r.text }) : jsonResponse(res, 409, { error: (r && r.text) || 'could not undo' });
+      } catch (e) { return jsonResponse(res, 500, { error: e.message }); }
     }
 
     // ── Backups (lib/backup): admin only. Restoring, undoing and downloading ask for the password and two-factor code
@@ -3032,8 +3984,10 @@ async function handleHttpRequest(req, res) {
     if (pathname.startsWith('/api/welcome/restore/') && req.method === 'POST') {
       const welcome = require('./lib/welcome').createWelcome({ dataDir: path.join(__dirname, 'data') });
       if (hubAuth.hasUsers()) return jsonResponse(res, 403, { error: 'This My Maestro is already set up. Restore from Settings → Backups instead.' });
-      // the setup code comes in a header and is checked before any body is read
-      if (!welcome.checkSetupToken(String(req.headers['x-setup-token'] || ''))) return jsonResponse(res, 403, { error: 'setup_code' });
+      if (await accountsUnestablished()) return jsonResponse(res, 409, { error: 'accounts_unreadable', detail: ACCOUNTS_UNREADABLE_DETAIL });
+      // the setup code comes in a header and is checked before any body is read, on every step
+      const sentToken = String(req.headers['x-setup-token'] || '');
+      if (!welcome.checkSetupToken(sentToken)) return jsonResponse(res, 403, { error: 'setup_code' });
       const svc = backupService();
       try {
         if (pathname === '/api/welcome/restore/upload') {
@@ -3077,6 +4031,13 @@ async function handleHttpRequest(req, res) {
 
     // ── Manual restart via UI button ──
     if (pathname === '/api/restart' && req.method === 'POST') {
+      // Jobs that would stop with the restart (no systemd scope): without { confirm: true } answer with the list, restart nothing.
+      let restartBody = {}; try { restartBody = JSON.parse((await readBody(req)) || '{}') || {}; } catch {}
+      const gate = require('./lib/jobs').restartGate(getJobRunner(), restartBody);
+      if (gate) return jsonResponse(res, 409, gate);
+      // The confirmation covered the jobs running now: no new job may start until this process exits.
+      const attempt = require('crypto').randomUUID();   // admission belongs to this attempt: an earlier one never re-opens a later one
+      getJobRunner().refuseNewJobs(attempt);
       console.log('[Server] Manual restart triggered via UI button');
       // Flush all active agent responses to disk before restarting
       try {
@@ -3087,7 +4048,8 @@ async function handleHttpRequest(req, res) {
       }
       // systemd installs: the process exits with code 75 and systemd restarts it; others: safe-restart.sh with a visible log.
       const r = require('./lib/restart').requestRestart({ projectDir: __dirname, port: PORT, reason: 'UI button', by: 'owner' });
-      if (r.error) return jsonResponse(res, 500, { error: r.error });
+      if (r.error) { getJobRunner().allowNewJobs(attempt); return jsonResponse(res, 500, { error: r.error }); }
+      // Admission stays closed until this process exits; no timer re-opens it.
       return jsonResponse(res, 200, { status: 'restarting', bootId: require('./lib/hub-events').BOOT_ID, pid: process.pid, ...r });
     }
     // The page shows this when a restart left the same process running (boot id unchanged): what the relauncher
@@ -3172,7 +4134,9 @@ async function handleHttpRequest(req, res) {
         try { const found = (await getAgents()).find(a => a.name === target); if (found && found.display) display = found.display; } catch {}
         addressee = display;
       }
-      for (const agent of live) { const r = ttInterject({ agent, message: `[Interjection from the war room, addressed to ${addressee}]: ${message}` }); if (r.success) delivered.push({ agent, how: 'live' }); }
+      // Who sent it, as /api/chat/interject decides: a person at a page, or a program (an agent's token, the hub service) that interjectionSender files as 'agent'
+      const ttSender = { person: !req.hubToken && !req.hubService };
+      for (const agent of live) { const r = ttInterject({ agent, message: `[Interjection from the war room, addressed to ${addressee}]: ${message}` }, ttSender); if (r.success) delivered.push({ agent, how: 'live' }); }
       try { ttStore.append(ttId, state, { type: 'tt_interjection', message, target, delivered, at: new Date().toISOString() }); } catch {}
       console.log(`[tiger-team] interjection for ${ttId} (${target}): ${delivered.map(d => `${d.agent}:${d.how}`).join(', ') || 'nobody'}`);
       // Every page on this team sees the interjection (and a page that replays later draws it too).
@@ -3713,6 +4677,10 @@ async function handleHttpRequest(req, res) {
       filePath = path.join(__dirname, 'help.html');
     } else if (pathname === '/login' || pathname === '/invite') {
       filePath = path.join(__dirname, 'login.html');
+    } else if (pathname === '/links') {
+      // a sharing notice's link (/links#<change id>): Settings > Links at that change; the browser keeps the #<id> across the move,
+      // and a phone moves on to /mobile (lib/ui-phone-layout.js keeps the query and the hash)
+      res.writeHead(302, { Location: '/?links=1', 'Cache-Control': 'no-store' }); return res.end();
     } else if (pathname === '/users') {
       filePath = path.join(__dirname, 'users.html');
     } else if (pathname === '/changes') {
@@ -3794,10 +4762,6 @@ async function handleHttpRequest(req, res) {
 
 // ── Start ───────────────────────────────────────────────────────────────
 
-// "Protect your Maestro's own code" (lib/code-protect): the policy asks this server's instance, which reads the owner's
-// choice (behaviour change 'protect-own-code'). Registered before any agent can run.
-try { require('./lib/tool-policy').setCodeProtectProvider(() => require('./lib/code-protect').getCodeProtect()); }
-catch (e) { console.error('[code-protect] could not register:', e.message); }
 
 // Leaked-key detector: if ETH leaves a trading wallet and the hub sent nothing, say so loudly.
 setInterval(() => {
@@ -3826,8 +4790,39 @@ server.listen(PORT, HOST, () => {
   // Only now: this process holds the port, so no older hub on it is still writing; and first, before any turn can
   // write (lib/transcript splitCombined; the old file is kept as transcript.db.pre-split).
   try { require('./lib/transcript').getTranscript().migrate(); } catch (e) { console.error('[transcript] split not run:', e.message); }
+  // A local picture program an earlier run of this install left behind (proven by its job record) is stopped and its work folder removed.
+  try { require('./lib/image-gen').cleanupLocalLeftovers({ log: console.log }).then(s => { if (s && (s.folders || s.skipped)) console.log(`[image] start-up clean-up: ${s.folders} leftover picture folder(s) removed, ${s.stopped} program group(s) stopped, ${s.notOurs} not proven ours, ${s.skipped || 0} left to another running hub`); }).catch(() => {}); } catch {}
+  // MyMaestroNet task store: opened only while the network is turned on (settings.net.enabled); off means no file, no timer.
+  try { if (require('./lib/net/enabled').isOn()) { require('./lib/net/tasks').getTasks().init(); console.log('[net] task store opened'); } } catch (e) { console.error('[net] task store not opened:', e.message); }
+  // Once a minute: a stamp watch of the protected files that have no per-key change journal (accounts, connectors, modules, local models,
+  // research / voice / push preferences, behaviour reviews, wallet files). A change the hub did not make is journaled as an outside edit
+  // (file level, no values) and told to the admins in the batched notice (lib/settings-journal startWatch). The hub's own writes stay quiet.
+  try {
+    const sjw = require('./lib/settings-journal');
+    const dataW = path.join(__dirname, 'data');
+    // An account folder moved with HUB_AUTH_DIR (a relative value as lib/auth reads it) holds users.json and the wallet files: the watch
+    // covers it too, once: the same folder by two paths (a link) is watched one time. Its entries go to the install's journal.
+    // An unreadable .env makes the account folder unknown: the hub still watches data/ and says why (it read its own .env at start).
+    let authW = null;
+    try { authW = require('./lib/auth').resolveAuthDir(); } catch (e) { console.warn('[settings-journal] not watching the account folder:', e.message); }
+    sjw.startWatches(authW ? [dataW, authW] : [dataW]);
+  } catch (e) { console.error('[settings-journal] file watch not started:', e.message); }
+  // A change whose file was written but whose commit line was not (a crash, a full disk) is still pending in the journal: it gets its commit
+  // line when the live value is the entry's "after", else a failed line (lib/settings-journal reconcile).
+  try { require('./lib/consult-ask-back').getStore().start(); } catch (e) { console.error('[ask-back] waiting questions not restored:', e.message); }   // questions waiting for an answer get their timers back
+  try { require('./lib/settings-journal').reconcile(); } catch (e) { console.error('[settings-journal] pending entries not reconciled:', e.message); }
+  // MyMaestroNet (lib/net): does nothing while the network switch is off
+  try { require('./lib/net').getNet().start().catch((e) => console.error('[mmnet] not started:', e.message)); } catch (e) { console.error('[mmnet] not started:', e.message); }
   // A hub restart during the voice download leaves the setting on and nothing installing: pick the install up again.
-  setTimeout(() => { try { require('./lib/voice/routes').resumeIfNeeded({ getSetting: hubSettings.getSetting, log: (m) => console.log(m) }); } catch (e) { console.error('[voice] resume:', e.message); } }, 10000).unref();
+  setTimeout(() => { try { if (process.env.NODE_TEST_CONTEXT || process.env.MM_TEST_NO_REAL_CLAUDE === '1' || process.env.MM_VOICE_NO_AUTO_INSTALL === '1') return; require('./lib/voice/routes').resumeIfNeeded({ getSetting: hubSettings.getSetting, log: (m) => console.log(m) }); } catch (e) { console.error('[voice] resume:', e.message); } }, 10000).unref();
+  // Voice is on by default: about 20 s after the start, fetch the speech engines when they are missing (never under tests; never when voice was turned off).
+  setTimeout(() => {
+    try {
+      if (process.env.NODE_TEST_CONTEXT || process.env.MM_TEST_NO_REAL_CLAUDE === '1' || process.env.MM_VOICE_NO_AUTO_INSTALL === '1') return;
+      const vr = require('./lib/voice/routes');
+      vr.ensureEngines({ engine: vr.getVoice().engine, getSetting: hubSettings.getSetting, now: Date.now, log: (m) => console.log(m) });
+    } catch (e) { console.error('[voice] auto install:', e.message); }
+  }, 20000).unref();
   // After a restart the Remote computers module may still hold desktop sessions this hub no longer knows; they block agent input until ended.
   // Once, 30 s after the start (the module is up by then), only while the module is on; never throws.
   setTimeout(() => {
@@ -3835,6 +4830,15 @@ server.listen(PORT, HOST, () => {
       if (!require('./lib/modules').getModules().detail('remote-computers').enabled) return;
       remoteDesktop().reconcile().catch(() => {});
     } catch { /* the Computers box ends them when it is opened */ }
+  }, 30000).unref();
+  // npm installs both the glibc and the musl Claude client on Linux and only one is ever used: once, 30 s after the start, the
+  // unused copy in this install's node_modules goes (catches a manual npm install and an update run by an older git-sync copy).
+  // Never under tests; never throws (lib/trim-platform-deps logs one line, only when it removed something or failed).
+  setTimeout(() => {
+    try {
+      if (process.env.NODE_TEST_CONTEXT || process.env.MM_TEST_NO_REAL_CLAUDE === '1' || require('./lib/claude-signin-guard').underTest()) return;
+      require('./lib/trim-platform-deps').trimPlatformDeps(__dirname, { log: (m) => console.log(m) });
+    } catch (e) { console.error('[trim]', e.message); }
   }, 30000).unref();
   // A restored setup that has run for 30 s counts as healthy: its 7-day undo clock starts (lib/backup/apply).
   setTimeout(() => { try { if (require('./lib/backup/apply').markHealthy({ root: __dirname })) console.log('[restore] the restored setup started fine; it can be undone for 7 days'); } catch (e) { console.error('[restore]', e.message); } }, 30000).unref();
@@ -3851,16 +4855,18 @@ server.listen(PORT, HOST, () => {
   // here, once this process owns the port, so a second copy started on the same data never gets this far; it is
   // synchronous, so no request is handled before it finishes.
   try {
-    if (require('./lib/agents').ensureMaestroLead().changed) console.log('[agents] marked maestro as the lead agent (no agent was marked)');
+    const bootActor = (fn) => require('./lib/settings-journal').withActor({ kind: 'hub', why: 'start-up' }, fn);   // the settings journal names these writes "hub, start-up"
+    if (bootActor(() => require('./lib/agents').ensureMaestroLead()).changed) console.log('[agents] marked maestro as the lead agent (no agent was marked)');
   } catch (e) { console.warn('[agents] could not mark the lead agent:', e.message); }
   // Team guidance (lib/team-guidance): agents that existed before this update keep their old prompt (switched off once); lead agents get it.
   try {
-    const tg = require('./lib/agents').migrateTeamGuidance();
+    const tg = require('./lib/settings-journal').withActor({ kind: 'hub', why: 'start-up' }, () => require('./lib/agents').migrateTeamGuidance());
     if (tg.changed > 0) console.log(`[agents] team guidance switched off for ${tg.changed} agents that existed before this update (lead agents keep it)`);
   } catch (e) { console.warn('[agents] could not migrate team guidance:', e.message); }
   // Behaviour changes (lib/behaviour-changes): on an install that already has agents each one waits, off, for the owner's decision.
   try {
-    const bm = require('./lib/behaviour-changes').migrate({ agentsFile: path.join(__dirname, 'data', 'agents.json') });
+    const bm = require('./lib/settings-journal').withActor({ kind: 'hub', why: 'start-up' }, () => require('./lib/behaviour-changes').migrate({ agentsFile: path.join(__dirname, 'data', 'agents.json') }));
+    if (bm.quiet && bm.quiet.length) console.log(`[behaviour] ${bm.quiet.length} quiet change(s) turned on by themselves, with a notice on the card: ${bm.quiet.join(', ')}`);
     if (bm.added && bm.added.length) console.log(`[behaviour] ${bm.added.length} change(s) waiting for the owner's decision: ${bm.added.join(', ')}`);
   } catch (e) { console.warn('[behaviour] could not check the behaviour changes:', e.message); }
   console.log(`\n  My Maestro AI v${require('./package.json').version} (multi-provider)`);
@@ -3871,12 +4877,13 @@ server.listen(PORT, HOST, () => {
 
   // First run: no account yet. The Welcome page needs the one-time setup code (lib/welcome), which the installer
   // also prints; `mymaestro setup-link` shows the link again. The log file is readable by this user only.
-  if (!hubAuth.hasUsers()) {
+  if (!hubAuth.hasUsers()) accountsUnestablished().then((blocked) => {
+    if (blocked) { console.log(`  The accounts file can't be read: no first-time setup is offered. ${ACCOUNTS_UNREADABLE_DETAIL}\n`); return; }
     try {
       const code = require('./lib/welcome').getWelcome().ensureSetupToken();
       console.log(`  First-time setup: http://localhost:${PORT}/welcome?token=${code}\n`);
     } catch (e) { console.warn(`[welcome] could not create the setup code: ${e.message}`); }
-  }
+  }).catch(() => {});
 
   // Local models: bring the proxy up when it is switched on (it runs detached, so it may already be up from before).
   try { const lm = localModels(); if (lm.state().enabled) lm.start().then(r => { if (!r.ok) console.warn('[local-models] proxy did not come up; see data/local-models/llama-swap.log'); }).catch(e => console.warn(`[local-models] ${e.message}`)); } catch (e) { console.warn(`[local-models] ${e.message}`); }
@@ -3893,6 +4900,10 @@ server.listen(PORT, HOST, () => {
   // the nightly check off (Check now still works).
   try { if (process.env.HUB_MEMORY_HEALTH !== 'off') require('./lib/memory-health').getMemoryHealth().schedule(); }
   catch (e) { console.warn(`[memory-health] ${e.message}`); }
+  // Removed model files (lib/model-files): an hourly look; a file the lead's remove_file moved into the 'removed' folder beside the
+  // models folder is deleted once it has been there removedKeepDays days (Local models settings, default 7). Nothing else is ever deleted.
+  try { require('./lib/model-files').schedule(); }
+  catch (e) { console.warn(`[model-files] ${e.message}`); }
   // Health check (lib/system-health): the computer itself (disk, memory, databases, backups, sign-ins...) a minute after
   // each start and each night; it only reports. The backup facts come from this server's backup service and scheduler.
   try {
@@ -3905,6 +4916,7 @@ server.listen(PORT, HOST, () => {
         return { enabled: !!(st.schedule && st.schedule.enabled), lastOkAt: lastOk ? new Date(lastOk).toISOString() : null, setUpAt: st.key.createdAt || null };
       },
       backupFolders: () => (backupService().status().folders || []).map(f => (typeof f === 'string' ? f : f && f.dir)).filter(Boolean),
+      backupSchedule: () => backupService().status().schedule,   // the keep rule Clear space (lib/disk-space) uses for old backups
     }).start();
   } catch (e) { console.warn(`[health] ${e.message}`); }
   // Self-check: real turns on hidden check agents 60 s after start and each night (Settings → Status → Self-check);
@@ -3934,12 +4946,65 @@ server.listen(PORT, HOST, () => {
   // Detached jobs: reconcile jobs that ended while the hub was down, announce them, start polling.
   try { const jr = getJobRunner().start(); console.log(`[jobs] runner started (${jr.mode()}; ${jr.list(null).filter(j => j.status === 'running').length} running)`); }
   catch (e) { console.error('[jobs] runner failed to start:', e.message); }
+  // A local engine update that was built and tested but waiting for the local models to be idle when the hub stopped: wait for idle again (lib/engine-update).
+  try { require('./lib/engine-update').resume(); }
+  catch (e) { console.warn(`[engine-update] ${e.message}`); }
 
   // Scheduled tasks: queue anything that came due while the hub was down (fires once, marked late), start polling.
   try { const st = getScheduledTasks().start(); st.prune(30); console.log(`[sched-tasks] started (${st.list(scheduledTasksLib.OWNER).filter(t => t.status === 'active').length} active, ${st.pending.length} due now)`); }
   catch (e) { console.error('[sched-tasks] failed to start:', e.message); }
+  // Agent mailboxes (lib/agent-mail/watcher): new mail from an agent's approved senders starts a turn (or joins the running one).
+  // The tick reads the store each time, so a mailbox connected later is picked up within one interval; it starts only when one is connected now.
+  try {
+    const am = require('./lib/agent-mail').getAgentMail();
+    const sdkChat = require('./lib/sdk-chat');
+    const watcher = require('./lib/agent-mail/watcher').createWatcher({
+      service: am,
+      startTurn: (agent, text, opts) => sdkChat.startHubTurn(agent, text, opts),   // rejects with err.status 409 (busy; message 'on_voice_call' on a call)
+      interject: (agent, text) => sdkChat.handleInterjection({ agent, message: text }, { source: 'agent', from: 'hub' }),   // { success } for a running turn
+      isBusy: (agent) => isAgentActive(agent),
+      onVoiceCall: (agent) => { try { return require('./lib/voice/call').onCall(agent) === true; } catch { return true; } },   // nothing is delivered to an agent on a call (an unreadable call state counts as on a call)
+      // opts.capped: the notice that a mailbox's 2-day window was too big to check in full (not a forgery notice)
+      notifyOwner: (agent, text, opts) => (opts && opts.capped
+        ? require('./lib/push').getPush().notify({ title: 'Email window too big', body: text.slice(0, 300), url: '/', tag: `mail-capped-${agent}` }, { adminsOnly: true, urgency: 'normal', kind: 'other' })
+        : require('./lib/push').getPush().notify({ title: 'Possible forged email', body: text.slice(0, 300), url: '/', tag: `mail-forged-${agent}` }, { adminsOnly: true, urgency: 'high', kind: 'security' })),
+      ownerName: () => { try { const o = hubAuth.ownerUser(); return (o && (o.name || o.login)) || 'the owner'; } catch { return 'the owner'; } },
+      agentDisplay: (agent) => { try { const a = require('./lib/agents').getAgentsSync().find((x) => x.name === agent); return (a && (a.display || a.name)) || agent; } catch { return agent; } },
+    });
+    watcher.start();
+    console.log(`[agent-mail] watcher started (${am.store.watchable().length} mailbox(es) to watch now)`);
+  } catch (e) { console.error('[agent-mail] watcher failed to start:', e.message); }
   // Hand-offs (lib/hand-offs): a hand-off whose turn died with the restart is reported to its caller as interrupted.
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
+  // MyMaestroNet (off unless settings.net.enabled): removal steps of a removed link that failed earlier run again now (lib/net/removal, ruling R17).
+  try { if (require('./lib/net/enabled').isOn()) { require('./lib/net/accounts'); require('./lib/net/removal').retryPending().then(r => { if (r.retried) console.log(`[net] link removal: ${r.retried} step(s) run again, ${r.failed.length} still failing`); }).catch(e => console.error('[net] link removal retry:', e.message)); } } catch (e) { console.error('[net] link removal retry:', e.message); }
+  // work boxes left by a crash or a hard stop (one container per task, label mm.link) are removed at start
+  // (also with the net off: boxes a failed removal left, listed in data/net/link-box-pending.json, still go)
+  try { Promise.resolve(require('./lib/net/link-box').getLinkBox().ensureSweptWithRetry()).catch(e => console.error('[net] work box sweep:', e.message)); } catch (e) { console.error('[net] work box sweep:', e.message); }
+  // The sealed ChatGPT box image (mm-codex-box:<host Codex version>): built in the background when Docker and the sandbox image are there and it is not. Never blocks start.
+  try { const t = setTimeout(() => { try { require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
+  // The sealed browser image (mm-browser-box) and its networks/proxy: built in the background 10 s after start, only when an agent has the browser grant and Docker answers.
+  try { const t = setTimeout(() => { try { require('./lib/browser-box').ensureForGrants({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
+  // After an update that changed sandbox/Dockerfile: the sandbox image is rebuilt once, 2 minutes after start, when it exists but is out of date,
+  // Docker answers, an agent works in a box and no build is running. One try per start; a failure leaves the readiness warning.
+  try {
+    const t = setTimeout(() => {
+      const sbLib = require('./lib/sandbox');
+      sbLib.maybeAutoRebuild({
+        sandbox: sbLib.getSandbox(),
+        agents: () => getAgents(),
+        buildRunning: () => { try { return getJobRunner().list('maestro').some((j) => j.name === SANDBOX_BUILD_JOB && j.status === 'running'); } catch { return false; } },
+        start: () => startSandboxBuildJob(),
+      }).catch((e) => console.error('[sandbox] automatic rebuild:', e.message));
+    }, 2 * 60 * 1000);
+    if (t.unref) t.unref();
+  } catch { /* the readiness warning stays */ }
+  // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
+  try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
+  // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.
+  try { require('./lib/sdk-chat').resumeHeldInterjections(); } catch (e) { console.error('[compaction] could not resume held messages:', e.message); }
+  // Deep research (lib/research): a run the restart cut short is reported to its agent.
+  try { require('./lib/sdk-chat').startResearch(); } catch (e) { console.error('[research] could not start:', e.message); }
   // Behaviour changes waiting for the owner: the lead is asked to review them (one task, never twice for an entry), and the weekly
   // team review follows the worker-proposals decision. After the scheduler exists; the hub creates these, the owner decides on /changes.
   (async () => {
@@ -3986,6 +5051,10 @@ server.listen(PORT, HOST, () => {
       console.error('[task-queue] Failed to start:', e.message);
     }
     try {
+      require('./lib/model-offer-group-discovery').startGroupDiscovery({
+        file: path.join(__dirname, 'data', 'discovered-models.json'),
+        scan: () => groupedModelOffers().list(),
+      });
       startDiscovery();
       // Subscription usage windows (5-hour, 7-day, per-model weekly) polled through the Claude client; drives the plan-limit fallback.
       try { require('./lib/plan-usage').getPlanUsage().start(); } catch (e) { console.error('[plan-usage] not started:', e.message); }

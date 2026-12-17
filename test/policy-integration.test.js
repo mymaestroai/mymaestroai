@@ -31,7 +31,7 @@ test('gate: allow passes, deny returns policy text, ask waits for the owner and 
   assert.strictEqual((await g.check({ agentName: 'gp', tool: 'Read', input: { file_path: '/x' } })).allowed, true);
   const deny = await g.check({ agentName: 'gp', tool: 'Bash', input: { command: 'rm -rf /tmp/x' } });
   assert.strictEqual(deny.allowed, false);
-  assert.match(deny.text, /^\[DENIED BY POLICY\] a destructive action/);
+  assert.match(deny.text, /^\[DENIED BY POLICY: delete-recursive\] a destructive action/);
   const notes = [];
   const p = g.check({ agentName: 'gp', tool: 'comms_send', input: { channel: 'telegram', to: 'owner', text: 'hi' }, notify: (e) => notes.push(e) });
   await new Promise(r => setImmediate(r));
@@ -98,15 +98,16 @@ test('Codex bridge runs beforeCall before a hub tool and returns its refusal as 
 
 test('sdk-chat: hook in SDK query options, gate in the gateway pre-step, Codex bridge + approvals, ledger on every path, stop cancels approvals', () => {
   // Security R2: the client never runs in a box (no sandboxOpts.cwd any more) and the hook is told whether the agent is boxed.
-  assert.ok(sdk.includes("hooks: { PreToolUse: [{ hooks: [gate.sdkHook({ agentName, cwd: hubHands ? hands.tools.cwd : process.cwd(), boxed: !!hands.sandboxed, origin: options.origin || null"), 'SDK hook');
+  assert.ok(sdk.includes("const policyHook = gate.sdkHook({ agentName, cwd: hubHands ? hands.tools.cwd : process.cwd(), boxed: !!hands.sandboxed, origin: options.origin || null"), 'SDK hook');
+  assert.ok(sdk.includes("hooks: { PreToolUse: [{ hooks: [(input) => readOnlyHelper && input?.tool_name === 'mcp__hub__Bash' ? {} : policyHook(input)]"));
   assert.ok(sdk.includes("timeout: Math.ceil(approvals.timeoutMs / 1000) + 120"), 'hook timeout follows the approval window');
   assert.ok(sdk.includes("getSetting('approvalTimeoutMinutes', 60)"), 'approval window configurable, default an hour');
   assert.ok(sdk.includes("const verdict = await gate.check({ agentName, tool: toolName, input: parsedArgs, cwd: (handlers && handlers.__cwd) || process.cwd(), boxed: !!(handlers && handlers.__boxed), origin: options.origin || null"), 'gateway pre-step, same working directory as the hands (review F23), and the turn\'s boxed flag (security R2)');
   assert.ok(!sdk.includes("const confirmEnabled = global.__confirmToolsEnabled ?? confirmTools;"), 'old confirm_tools prompt removed');
-  assert.ok(sdk.includes("beforeCall: (name, args) => gate.check({ agentName, tool: name, input: args"), 'Codex bridge gated');
+  assert.ok(sdk.includes("beforeCall: (name, args) => { noteToolForSettings(agentName, name); return readOnlyHelper && name === 'Bash' ? { allowed: true } : gate.check({ agentName, tool: name, input: args"), 'Codex bridge gated');
   assert.ok(sdk.includes("onServerRequest: (method, params) => gate.codexServerRequest("), 'Codex approvals handled');
   assert.ok(sdk.includes("approvalPolicy: codexCli.approvalPolicyFor()"));
-  assert.strictEqual((sdk.match(/ledger\.record\(\{/g) || []).length, 3, 'SDK, Codex and gateway turns are recorded');
+  assert.strictEqual((sdk.match(/ledger\.record\(\{/g) || []).length, 4, 'SDK, Codex and gateway turns are recorded, and every call through the API-key proxy (lib/key-proxy book)');
   assert.ok(sdk.includes("try { approvals.cancelFor(agent); } catch {}"));
   assert.ok(sdk.includes("hubEvents.events.setApprovalsProvider(() => approvals.list())"));
   assert.strictEqual((sdk.match(/      origin: turnOrigin,\n/g) || []).length, 3, 'origin reaches all three stream paths');
@@ -126,7 +127,7 @@ test('server routes, status_snapshot approvals, push notice, agents.json policy 
   assert.deepStrictEqual(snap.approvals, [{ id: 'ap_1', agent: 'gp', cls: 'send' }]);
   assert.ok(read('lib/push.js').includes("ev.type === 'approval_request'"));
   const agents = read('lib/agents.js');
-  assert.match(agents, /const allowedFields = \[[^\]]*'policy'/);
+  assert.match(agents, /const (?:allowedFields|AGENT_PATCH_FIELDS) = \[[^\]]*'policy'/);
   assert.ok(agents.includes("} else if (key === 'policy') {"));
 });
 
@@ -195,7 +196,7 @@ test('gate: per-class cards (settings.approvalClasses) raise a card for the list
   assert.strictEqual(audit[2].agent, 'gp');
   // wiring: sdk-chat passes the setting, server.js sanitises it, the Settings page offers the checkboxes
   assert.ok(sdk.includes("approvalClasses: () => { try { const a = require('./settings').getSetting('approvalClasses', []);"));
-  assert.ok(read('server.js').includes("patch.approvalClasses = Array.isArray(patch.approvalClasses)"));
+  assert.ok(read('lib/settings-apply.js').includes("patch.approvalClasses = Array.isArray(patch.approvalClasses)"));   // the route's cleaners moved from server.js to lib/settings-apply
   assert.ok(read('app.js').includes('id="st-approval-classes"') && read('app.js').includes('async function saveApprovalClasses()'));
   assert.deepStrictEqual(L('policy-gate').APPROVAL_CLASSES.slice(0, 3), ['sudo', 'destroy', 'money']);
 });

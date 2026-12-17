@@ -58,6 +58,49 @@ test('reconnect with Last-Event-ID replays only what was missed', () => {
   assert.match(fresh.out[1], /"lastId":3/);
 });
 
+test('eventFilter: applied to every delivered event, live and from the replay buffer, after the other filters; an error drops the event', () => {
+  const hub = createHubEvents();
+  hub.publish('research_progress', { agent: 'a', id: 'old-run' });
+  hub.publish('research_progress', { agent: 'a', id: 'cur-run' });
+  hub.publish('turn_start', { agent: 'a' });
+  const seen = [];
+  const eventFilter = (ev) => { seen.push(ev.seq); if (ev.id === 'boom') throw new Error('x'); return !(ev.type === 'research_progress' && ev.id === 'old-run'); };
+  // replay: the first event is dropped by eventFilter, the rest pass
+  const r = fakeClient({ 'last-event-id': '0' });
+  hub.subscribe(r.req, r.res, { isAdmin: false, filter: () => true, eventFilter });
+  assert.equal(parseFrames(r.out).length, 0, 'last-event-id 0 is a fresh client');
+  const r2 = fakeClient();
+  r2.req.url = '/api/events?since=1';
+  hub.subscribe(r2.req, r2.res, { isAdmin: false, filter: () => true, eventFilter });
+  assert.deepEqual(parseFrames(r2.out).map(f => f.id), ['cur-run', 3], 'replay goes through eventFilter');
+  const r3 = fakeClient();
+  r3.req.url = '/api/events?since=0.5';
+  hub.subscribe(r3.req, r3.res, { isAdmin: false, filter: () => true, eventFilter });
+  // the replay that does reach the dropped event (seq 1): only eventFilter keeps it out (review r4)
+  assert.deepEqual(parseFrames(r3.out).map(f => f.id), ['cur-run', 3], 'replay drops the event eventFilter refuses');
+  // live
+  const c = fakeClient();
+  hub.subscribe(c.req, c.res, { isAdmin: false, filter: () => true, eventFilter });
+  hub.publish('research_progress', { agent: 'a', id: 'old-run' });
+  hub.publish('research_progress', { agent: 'a', id: 'boom' });
+  hub.publish('research_progress', { agent: 'a', id: 'cur-run' });
+  assert.deepEqual(parseFrames(c.out).map(f => f.id), ['cur-run'], 'live events go through eventFilter; a throwing one is dropped');
+  // the other filters still come first: an event the member's filter refuses never reaches eventFilter
+  const calls = [];
+  const d = fakeClient();
+  hub.subscribe(d.req, d.res, { isAdmin: false, filter: () => false, eventFilter: (ev) => { calls.push(ev.seq); return true; } });
+  hub.publish('turn_start', { agent: 'zz' });
+  assert.deepEqual(calls, []);
+  // a subscriber without opts, and one without an eventFilter, are unchanged
+  const plain = fakeClient();
+  hub.subscribe(plain.req, plain.res);
+  const noF = fakeClient();
+  hub.subscribe(noF.req, noF.res, { isAdmin: false, filter: () => true });
+  hub.publish('research_progress', { agent: 'a', id: 'old-run' });
+  assert.equal(parseFrames(plain.out).length, 1);
+  assert.equal(parseFrames(noF.out).length, 1);
+});
+
 test('tapTurn broadcasts start, throttled text snapshots and the final reply, then restores res.write', async () => {
   const hub = createHubEvents();
   const c = fakeClient();
@@ -109,31 +152,34 @@ test('wiring: chat handler taps hub-initiated turns and every hub caller tags it
   const chat = read('lib/sdk-chat.js');
   assert.match(chat, /const hubEvents = require\('\.\/hub-events'\)/);
   assert.match(chat, /consulted_by, origin, turn_link(, owner_turn)?(, voice)? \} = body;/);
-  assert.match(chat, /hubEvents\.events\.tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt \}\)/);
+  assert.match(chat, /hubEvents\.events\.tapTurn\(res, \{ agent, origin: turnOrigin, message, turnId, startedAt, images: uploadedPaths, by: liveBy(, starter)? \}\)/);   // changed: the hub's own by mark rides on the live turn (test/simple-program-turn.test.js); changed on purpose (MyMaestroNet package A: starter on every turn)
   assert.match(chat, /tap\.finish\(!turnError && !stopped, turnError \? turnError\.message : stopped \? 'stopped' : null\)/);
   // member origin (test/member-origin.test.js): what a member's turn starts carries member
   assert.match(chat, /origin: \{ kind: opts\.temporal \? 'task' : 'consultation', from: coordinatorName \|\| null, \.\.\.\(consultMember \? \{ member: true \} : \{\}\) \}/);
   assert.match(chat, /function wakeAgent\(agentName, message, onReply, meta = null\)/);
   // hand-offs (lib/hand-offs): a wake-up in a hand-off runs at consult depth; the hand-off's own turns add body fields
-  assert.match(chat, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink\)/);
-  assert.match(chat, /handleChatStream\(\{ agent: agentName, message, origin, \.\.\.\(extraBody \|\| \{\}\) \}, sink\)/);
+  // resume-2: wakeCtx also carries expectModel (a resumed scheduled task; in process only, 409 when the model changed)
+  assert.match(chat, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\), \.\.\.\(typeof meta\?\.expectModel === 'string' && meta\.expectModel \? \{ expectModel: meta\.expectModel \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
+  // startHubTurn also hands on an optional trusted context (Build Team: ctx.buildTeam, set only by lib/sdk-chat startBuildTeam; test/build-team-turn.test.js)
+  assert.match(chat, /handleChatStream\(\{ agent: agentName, message, origin, \.\.\.\(extraBody \|\| \{\}\) \}, sink, ctx\)/);
   const jobs = read('lib/jobs.js');
   assert.match(jobs, /kind: p\.kind === 'report' \? 'job_report' : 'job_notice'/);
   const sched = read('lib/scheduler.js');
   assert.match(sched, /origin: \{ kind: 'schedule', from: taskId, by: 'TASKS\.md' \}/);   // names who started it (R6)
   const server = read('server.js');
   assert.match(server, /pathname === '\/api\/events' && req\.method === 'GET'/);
-  assert.match(server, /require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res\)/);
+  // the hub's own (service) stream: everything but events made for one person (onlyPerson)
+  assert.match(server, /require\('\.\/lib\/hub-events'\)\.events\.subscribe\(req, res, null, \{ personEvents: false \}\)/);
 });
 
 test('wiring: UI subscribes, opens one window per agent, and lands hub turns in it', () => {
   const app = read('app.js');
   assert.match(app, /new EventSource\('\/api\/events'/);
   assert.match(app, /startHubEventMonitor\(\);/);
-  assert.match(app, /if \(existing\) \{ if \(!background\) switchToChat\(existing\.id\); return existing\.id; \}/);
+  assert.match(app, /if \(existing\) \{ switchToChat\(existing\.id\); return existing\.id; \}/);
   assert.match(app, /chats\[chatId\]\.historyLoaded = soloHistoryLoad\(chatId\)/);
-  assert.match(app, /HUB_AUTO_OPEN = new Set\(\['job_notice', 'job_report', 'schedule'\]\)/);
-  assert.match(app, /startSoloChat\(ev\.agent, [^)]*\{ background: true \}\)/, 'a job or scheduled turn opens its window in the background');
+  assert.doesNotMatch(app, /HUB_AUTO_OPEN/, 'a hub-started turn never opens a tab');
+  assert.doesNotMatch(app, /startSoloChat\(ev\.agent, [^)]*\{ background: true \}\)/, 'no background open of a window from a turn start');
   assert.doesNotMatch(app, /kind === 'job_report'\) switchToChat/, 'a job report no longer takes the screen');
   assert.match(app, /classList\.remove\('unread'\)/);
   assert.match(read('index.html'), /\.chat-tab\.unread \.name::after/);

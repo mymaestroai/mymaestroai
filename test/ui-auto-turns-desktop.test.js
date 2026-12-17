@@ -31,12 +31,15 @@ test('app.js carries the helpers byte for byte', () => {
 
 test('history: folding on goes through autoGroupHistory; entries, cards and stacks are drawn', () => {
   const loop = block(app, 'if (foldAutoOn()) {', '// Scroll to bottom after loading history');
-  assert.match(loop, /autoGroupHistory\(history\)/);
+  assert.match(loop, /autoGroupHistory\(history, 0, \{ simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);   // the page passes the Simple state; the shared block never asks for it
   assert.match(loop, /draw\(item\.index\)/);
   assert.match(loop, /item\.type === 'entry'/);
   assert.match(loop, /item\.type === 'card'/);
   assert.match(loop, /foldRenderHistoryStack\(/);
-  assert.match(loop, /history\.entries\(\)/, 'folding off keeps every entry in full');
+  // tidy-followups: the loop is an index loop now so a finished memory tidying (its prompt and reply) can be drawn as ONE line (autoTidyRun);
+  // every other entry is still drawn in full by draw(i).
+  assert.match(loop, /autoTidyRun\(history, i, \{ simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);
+  assert.match(loop, /\n\s*draw\(i\);/, 'folding off keeps every entry in full');
   assert.match(app, /document\.getElementById\(`messages-\$\{chatId\}`\);\s*if \(panel && !keepScroll\) setTimeout\(\(\) => panel\.scrollTop = panel\.scrollHeight, 100\)/, 'still lands at the bottom');
 });
 
@@ -155,11 +158,12 @@ test('for_owner event: subscribed, and the reply moves out of the card with the 
 test('setting: key hub-fold-auto, default on, Chat section in Settings', () => {
   assert.match(app, /function foldAutoOn\(\) \{ try \{ return localStorage\.getItem\('hub-fold-auto'\) !== 'off'; \} catch \{ return true; \} \}/);
   assert.match(app, /localStorage\.setItem\('hub-fold-auto', on \? 'on' : 'off'\)/);
-  assert.match(app, /sections: \[[^\]]*'st-chat-section'\]/);
+  // menu split (gear = what you set, ⋯ = what you do): the agents group now ends with 'st-tuning-section', right after 'st-chat-section'
+  assert.deepStrictEqual(require('../lib/ui-settings-groups.js').groupOfSection('st-chat-section'), { group: 'you', more: false });
   const sec = block(app, 'id="st-chat-section"', 'id="st-emergency-section"');
   assert.match(sec, /<h4>Chat<\/h4>/);
   assert.match(sec, /type="checkbox"/);
-  assert.match(sec, /Fold consultations, scheduled tasks and hub notices into cards/);
+  assert.match(sec, /Fold consultations, scheduled tasks and notices from your Maestro into cards/);
   assert.match(sec, /This browser only\. Turn it off to show every automatic turn in full\./);
 });
 
@@ -197,7 +201,8 @@ test('the remembered card carries the prompt time', () => {
 test('chat.messages never holds an inProgress entry, so onHubTurnStart `last` is a saved entry', () => {
   const load = block(app, 'for (const msg of history) {', 'const draw = (i,');
   assert.match(load, /if \(msg\.inProgress\) \{[^}]*\}[^}]*\}?\s*continue;\s*\}/);
-  assert.match(app, /for \(const \[i, msg\] of history\.entries\(\)\) \{\s*if \(!msg\.inProgress\) draw\(i\);/);
+  // tidy-followups: the folding-off loop is an index loop (a finished memory tidying is one line); it still skips inProgress entries
+  assert.match(app, /for \(let i = 0; i < history\.length; i\+\+\) \{\s*if \(history\[i\]\.inProgress\) continue;/);
   assert.match(block(app, 'async function onHubTurnStart(', 'function onHubTurnDelta('), /never holds an inProgress entry/);
 });
 

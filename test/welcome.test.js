@@ -90,7 +90,7 @@ test('the Claude check reads the client\'s own answer: signed out, limit, missin
   const w = createWelcome({ dataDir: tmp(), env: {}, settings: fakeSettings(), claudeAuth: noClaude });
   assert.strictEqual(w.classifyClaude('Invalid API key · Please run /login').state, 'signed-out');
   assert.strictEqual(w.classifyClaude('Claude AI usage limit reached|1760000000').state, 'limit');
-  assert.strictEqual(w.classifyClaude('spawn claude ENOENT').state, 'missing');
+  assert.strictEqual(w.classifyClaude('spawn claude ENOENT').state, 'broken', 'found on this computer but could not start: broken (it was missing before)');
   assert.strictEqual(w.classifyClaude('getaddrinfo ENOTFOUND api.anthropic.com').state, 'network');
   let seen = null;
   const sdkOk = { loadSdk: async () => ({ query: ({ options }) => { seen = options; return (async function* () { yield { type: 'result', is_error: false, result: 'OK' }; })(); } }), cliOptions: () => ({}) };
@@ -116,19 +116,28 @@ test('version ranking ignores dates and snapshot numbers', () => {
 });
 
 test('a failed Claude turn caused by the sign-in gets the fix in plain words; other failures do not', () => {
-  for (const t of ['Invalid API key · Please run /login', 'OAuth token has expired. Please obtain a new token or refresh your existing token.', 'authentication_error', 'Not logged in']) {
-    assert.match(claudeAuth.signInFixText(t), /type `claude`[\s\S]*sign in[\s\S]*`\/exit`[\s\S]*No restart is needed/, t);
+  for (const t of ['Invalid API key · Please run /login', 'Failed to authenticate: OAuth session expired and could not be refreshed', 'Login expired · Please run /login', 'Not logged in · Please run /login']) {
+    const fix = claudeAuth.signInFixText(t);
+    assert.match(fix, /Claude is signed out on the computer that runs your Maestro/, t);
+    assert.doesNotMatch(fix, /mymaestro connect|terminal/i, t);
+    assert.match(fix, /An admin can press \*\*Sign in again\*\* \(under this message, in the banner at the top, or in Settings → Status\) and follow the steps on the page\./, t);
+    assert.match(fix, /No restart is needed/, t);
+    assert.doesNotMatch(fix, /CLAUDE_CODE_OAUTH_TOKEN|setup-token|`\/exit`|type `claude`/, t);
+    assert.strictEqual(fix, claudeAuth.SIGN_IN_HELP, 'one text for every caller');
   }
-  for (const t of ['API Error: 529 overloaded', 'Claude AI usage limit reached', 'context window exceeded', '']) assert.strictEqual(claudeAuth.signInFixText(t), '', t);
+  for (const t of ['API Error: 529 overloaded', 'Claude AI usage limit reached', 'context window exceeded', 'Your account is on hold', 'Could not refresh your login because another Claude Code process is refreshing it', '',
+    'Invalid API key', 'Unauthorized', '401 Unauthorized from MCP server x', 'request reached its time limit']) assert.strictEqual(claudeAuth.signInFixText(t), '', t);
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  assert.match(src, /signInFixText\(msg\.result\); if \(fix\) \{ sendSSE\(res, makeChunk\(fix, sdkModel\)\); fullResponse \+= fix; \}/, 'a failed result shows and keeps the fix');
-  assert.match(src, /signInFixText\(err\.message\); if \(fix\) sendSSE\(res, makeChunk\(fix, sdkModel\)\);/, 'so does a crashed client');
+  assert.match(src, /if \(resultSignIn \|\| signInRaised\) \{\s*raiseSignIn\(msg\.result \|\| sdkErrorSeen \|\| ''\);[^\n]*\n\s*\} else \{\s*const cls = providerPacing\.classify/, 'a failed result with the sign-in sentence shows the help once, and no raw error event');
+  assert.match(src, /const signedOutCrash = signInRaised \|\| isSignInFailure\(err\.message, sdkErrorSeen\);[\s\S]*?if \(signedOutCrash\) \{\s*raiseSignIn\(err\.message\);/, 'so does a crashed client, without the "stopped unexpectedly" sentence');
+  assert.match(src, /\{ type: 'claude_signin', detail: signInDetail \}/, 'the page gets one claude_signin event');
+  assert.match(src, /\{ claudeSignin: true, claudeSigninDetail: signInDetail \}/, 'the saved row says so');
 });
 
 test('server: the first account needs the setup code; the code is printed at start while no account exists', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(src, /if \(!welcome\.checkSetupToken\(b\.setupToken\)\) return jsonResponse\(res, 403, \{ error: 'setup_code'/);
-  assert.match(src, /welcome\.clearSetupToken\(\);\s*\n\s*welcome\.markStarted\(\);[^\n]*\n\s*finishSignIn\(hubAuth\.getUser\(r\.user\.id\), \{ totpOk: true \}\);/);
+  assert.match(src, /welcome\.clearSetupToken\(\);\s*\n\s*welcome\.markStarted\(\);[^\n]*\n\s*if \(!finishSignIn\(hubAuth\.getUser\(r\.user\.id\), \{ totpOk: true \}\)\) return jsonResponse\(res, 409, /);
   assert.match(src, /First-time setup: http:\/\/localhost:\$\{PORT\}\/welcome\?token=\$\{code\}/);
   assert.match(src, /function isSetupNeeded\(\) \{[\s\S]*?if \(!hubAuth\.hasUsers\(\)\) return true;\s*\n\s*return !require\('\.\/lib\/welcome'\)\.getWelcome\(\)\.hasProvider\(\);/);
   assert.ok(!src.includes("'/api/setup/save'") && !src.includes("'/api/setup/test-gateway'"), 'the old wizard routes (one rewrote .env wholesale) are gone');
@@ -166,8 +175,8 @@ test('resume: "/" sends an admin with unfinished setup back to /welcome; the pag
   assert.ok(!/'\/api\/welcome\/finish'/.test(access), 'finish is not public: admins only, like the other Welcome writes');
 
   const page = fs.readFileSync(path.join(root, 'welcome.html'), 'utf8');
-  assert.ok(page.includes('<p class="resume" id="resume" hidden>Bookmark this page. If it gets closed or replaced, open <b class="origin">'), 'how to get back, on every setup step');
-  assert.ok(page.includes("Claude's sign-in opens in your browser and may take over this page."), 'the warning in the Claude card');
+  assert.ok(page.includes('<p class="resume" id="resume" hidden>If this page gets closed, open the <b>My Maestro AI</b> shortcut on your Desktop, or go to <b class="origin">'), 'how to get back, on every setup step');
+  assert.ok(!page.includes('may take over this page'), 'the one-button sign-in no longer takes over this page: the warning is gone');
   assert.ok(page.includes("window.addEventListener('pageshow', (e) => { if (e.persisted) route(); });"), 'Back after the sign-in: the hub decides the step');
   assert.match(page, /const check = checkForOpenCard\(\); if \(leftForSignIn && check\) \{ leftForSignIn = false; check\(\); \}/, 'checks by itself on return');
   assert.ok(page.includes("await finishSetup('done');   // the interview has started"), 'finished at the first answer');
@@ -200,10 +209,11 @@ test('Claude counts as ready only when really signed in or a Welcome check passe
 
 test('the Welcome page checks Claude by itself when Claude Code is found (no Check press needed)', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8');
-  assert.match(page, /if \(p\.claude\) \{[\s\S]{0,400}claudeCheck\('Claude Code is on this computer: checking that it is signed in…'\);/);
-  assert.ok(page.includes("$('claude-check').addEventListener('click', () => claudeCheck());"), 'the button passes no event as the message');
+  assert.match(page, /if \(p\.claude\) \{[\s\S]{0,400}claudeCheck\('Claude Code is on this computer: checking that it is signed in…', true\);/);
+  assert.ok(!page.includes("$('claude-check').addEventListener"), 'the Check button is gone from the first-run page: the check runs by itself');
   assert.ok(!page.includes('Press Check to confirm it is signed in'), 'the old "press Check" note is gone');
-  assert.ok(page.includes("say('claude-msg', adviceText(res, 'Claude did not answer.')") && page.includes("say('key-msg', adviceText(res, 'The key did not work.')"), 'a failed check shows the advice, the raw text under Details');
+  // The Claude check's advice goes through checkAdvice (no commands on this page; it points to the card's button), the raw text under Details.
+  assert.ok(page.includes("say('claude-msg', checkAdvice(res, 'Claude', 'Claude did not answer.')") && page.includes("say('key-msg', adviceText(res, 'The key did not work.')"), 'a failed check shows the advice, the raw text under Details');
   assert.match(page, /function adviceText\(res, fallback\) \{ return \(res\.body && \(res\.body\.error \|\| res\.body\.detail\)\) \|\| fallback; \}/);
 });
 
@@ -246,13 +256,13 @@ test('ChatGPT check: each way it can fail says what to do, and none counts as co
     [{ loginStatus: async () => ({ installed: false, loggedIn: false }) }, 'missing', /not on this computer/],
     [{ loginStatus: async () => ({ installed: true, loggedIn: false, detail: 'Not logged in' }) }, 'signed-out', /not signed in/],
     [{ loginStatus: async () => ({ installed: true, loggedIn: true, mode: 'apikey', detail: 'Logged in using an API key' }) }, 'api-key', /API key, not your ChatGPT/],
-    [{ discoverModels: async () => [] }, 'no-models', /lists no models/],
+    [{ discoverModels: async () => [] }, 'no-models', /ChatGPT is signed in but isn't ready yet/],
     [{ askOneWord: async () => ({ ok: false, timedOut: true, error: 'timed out' }) }, 'timeout', /too long/],
     [{ askOneWord: async () => ({ ok: false, error: 'You have hit your usage limit' }) }, 'limit', /usage limit is reached/],
     [{ askOneWord: async () => ({ ok: false, error: '401 Unauthorized: refresh token expired' }) }, 'signed-out', /stopped working/],
     [{ askOneWord: async () => ({ ok: false, error: 'stream disconnected before completion' }) }, 'network', /internet connection/],
     [{ askOneWord: async () => ({ ok: false, error: 'something odd' }) }, 'error', /answered with an error/],
-    [{ discoverModels: async () => { throw new Error('spawn codex ENOENT'); } }, 'missing', /could not start/],
+    [{ discoverModels: async () => { throw new Error('spawn codex ENOENT'); } }, 'broken', /ChatGPT isn't working on this computer yet\. Press the blue Sign in with ChatGPT button to fix it\./],
   ];
   for (const [over, state, says] of cases) {
     const { w, s } = chatgptWelcome(fakeCodex(over));
@@ -299,7 +309,7 @@ test('Claude check: offers the models the client lists (default first, no duplic
   let discovered = 0;
   const w = claudeWelcome({ deps: { sdkModels: async () => [{ id: 'opus' }, { id: 'default' }, { id: 'opus' }, { id: 'claude-opus-5-5' }], runDiscovery: () => { discovered++; } } });
   const r = await w.checkClaude({ timeoutMs: 5000 });
-  assert.deepStrictEqual(r, { ok: true, state: 'ready', model: 'claude-sdk/default', suggested: 'claude-sdk/default', models: ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5'] });
+  assert.deepStrictEqual(r, { ok: true, state: 'ready', model: 'claude-sdk/default', suggested: 'claude-sdk/claude-opus-5-5', models: ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5'] });
   assert.strictEqual(discovered, 1);
   const w2 = claudeWelcome({ deps: { sdkModels: async () => [{ id: 'default' }, { id: 'opus' }, { id: 'claude-opus-5-5' }], runDiscovery: () => {} } });
   assert.deepStrictEqual((await w2.checkClaude({ timeoutMs: 5000 })).models, ['claude-sdk/default', 'claude-sdk/opus', 'claude-sdk/claude-opus-5-5']);
@@ -322,4 +332,63 @@ test('Claude check: a failed check refreshes nothing and offers no models', asyn
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.models, undefined);
   assert.deepStrictEqual([discovered, asked], [0, 0]);
+});
+
+test('Claude check, probeOnly: answers ready with no bookkeeping (no remembered check, no model list, no discovery)', async () => {
+  let discovered = 0, asked = 0;
+  const w = claudeWelcome({ deps: { sdkModels: async () => { asked++; return []; }, runDiscovery: () => { discovered++; } } });
+  const r = await w.checkClaude({ timeoutMs: 5000, probeOnly: true });
+  assert.deepStrictEqual(r, { ok: true, state: 'ready', model: 'claude-sdk/default' });
+  assert.deepStrictEqual([discovered, asked], [0, 0]);
+  assert.strictEqual(w.progress().claudeOkAt, undefined, 'nothing remembered');
+  // a failed probe is classified as before
+  const bad = claudeWelcome({ fail: true });
+  const f = await bad.checkClaude({ timeoutMs: 5000, probeOnly: true });
+  assert.strictEqual(f.ok, false);
+  assert.strictEqual(f.state, 'signed-out');
+});
+
+test('Claude check: an abort signal stops the query; the answer is cancelled and neither the remembered check nor discovery nor the model list runs', async () => {
+  let discovered = 0, asked = 0, entered, seenSignal, inside;
+  // an iterator that waits for its own abort controller, then throws like a killed client would
+  const sdk = { query: ({ options }) => (async function* () {
+    seenSignal = options.abortController.signal;
+    entered();
+    await new Promise((resolve, reject) => { seenSignal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }); });
+    yield { type: 'result', is_error: false, result: 'OK' };
+  })() };
+  for (const probeOnly of [false, true]) {
+    discovered = 0; asked = 0; seenSignal = null;
+    inside = new Promise((r) => { entered = r; });
+    const w = createWelcome({ dataDir: tmp(), env: {}, settings: fakeSettings(), claudeAuth: noClaude, sdkLoader: { loadSdk: async () => sdk, cliOptions: () => ({}) }, clientEnv: (e) => e, sdkModels: async () => { asked++; return []; }, runDiscovery: () => { discovered++; } });
+    const ac = new AbortController();
+    const p = w.checkClaude({ timeoutMs: 5000, signal: ac.signal, probeOnly });
+    await inside;
+    ac.abort();
+    assert.deepStrictEqual(await p, { ok: false, state: 'cancelled' });
+    assert.strictEqual(seenSignal.aborted, true, 'the client\'s own controller was aborted');
+    assert.deepStrictEqual([discovered, asked], [0, 0]);
+    assert.strictEqual(w.progress().claudeOkAt, undefined);
+  }
+  // already aborted: the query is never made
+  let queried = 0;
+  const w2 = createWelcome({ dataDir: tmp(), env: {}, settings: fakeSettings(), claudeAuth: noClaude, sdkLoader: { loadSdk: async () => ({ query: () => { queried++; return (async function* () {})(); } }), cliOptions: () => ({}) }, clientEnv: (e) => e });
+  assert.deepStrictEqual(await w2.checkClaude({ signal: AbortSignal.abort() }), { ok: false, state: 'cancelled' });
+  assert.strictEqual(queried, 0);
+  // a result that arrives after the abort is not trusted
+  const ac3 = new AbortController();
+  const late = { query: () => (async function* () { ac3.abort(); yield { type: 'result', is_error: false, result: 'OK' }; })() };
+  let disc3 = 0;
+  const w3 = createWelcome({ dataDir: tmp(), env: {}, settings: fakeSettings(), claudeAuth: noClaude, sdkLoader: { loadSdk: async () => late, cliOptions: () => ({}) }, clientEnv: (e) => e, sdkModels: async () => [], runDiscovery: () => { disc3++; } });
+  assert.deepStrictEqual(await w3.checkClaude({ signal: ac3.signal }), { ok: false, state: 'cancelled' });
+  assert.strictEqual(disc3, 0);
+  assert.strictEqual(w3.progress().claudeOkAt, undefined);
+});
+
+test('the account step names no phone step: one plain sign-in sentence (the same page on the computer, the phone and the kiosk)', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'welcome.html'), 'utf8');
+  const m = /<section id="s-account">([\s\S]*?)<form id="f-account"/.exec(page);
+  assert.ok(m, 'the account step and its form are on the page');
+  assert.match(m[1], /<p class="sub">You will be the administrator\. You sign in to My Maestro AI with your email address and this password\.<\/p>/);
+  assert.doesNotMatch(m[1], /phone/i);
 });

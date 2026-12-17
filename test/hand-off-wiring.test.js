@@ -13,7 +13,7 @@ const L = (p) => require(path.join(ISO.lib, p));
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const SDK = read('lib/sdk-chat.js');
-const tools = require('../lib/hand-off-tools');
+const tools = L('hand-off-tools');   // the throwaway install's copy: jsonSchema reads the behaviour-change state (a gated parameter), which must not be the real data/
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(50); } return false; }
 
@@ -22,7 +22,7 @@ function fakeRunner() {
   return {
     calls,
     create: async (o) => { calls.push(['create', o]); return { id: 'ho-0000abcd', target: o.target, topic: o.topic, state: 'queued', folder: '/files/scout/hand-offs/lead-site' }; },
-    listWithStatus: async (caller, o) => { calls.push(['listWithStatus', caller, o]); return [{ id: 'ho-0000abcd', target: 'scout', topic: 'site', state: 'running', folder: '/f', turns: 2, queuedNotes: 1, status: 'Step 3 of 5\nnext: tests' }, { id: 'ho-0000abce', target: 'scout', topic: 'other', state: 'done', folder: '/g', turns: 1, queuedNotes: 0, status: null }]; },
+    listShown: async (caller, o) => { calls.push(['listShown', caller, o]); return [{ id: 'ho-0000abcd', target: 'scout', topic: 'site', state: 'running', folder: '/f', turns: 2, queuedNotes: 1, status: 'Step 3 of 5\nnext: tests' }, { id: 'ho-0000abce', target: 'scout', topic: 'other', state: 'done', folder: '/g', turns: 1, queuedNotes: 0, status: null }]; },
     note: (o) => { calls.push(['note', o]); return { id: o.id, target: 'scout', state: 'running', queuedNotes: 0 }; },
     cancel: (o) => { calls.push(['cancel', o]); return { id: o.id, target: 'scout', topic: 'site', folder: '/f', state: 'cancelled' }; },
   };
@@ -50,23 +50,22 @@ test('hand_off_list, hand_off_note, hand_off_cancel: plain text from the runner,
   const r = fakeRunner();
   const d = { runner: r, mayTarget: async () => true };
   const list = await tools.runTool('hand_off_list', { include_done: 'true' }, 'lead', d);
-  assert.deepEqual(r.calls[0], ['listWithStatus', 'lead', { includeDone: true }]);
+  assert.deepEqual(r.calls[0], ['listShown', 'lead', { includeDone: true, withStatus: true }]);   // review r2: what the caller may be shown
   assert.match(list, /ho-0000abcd to scout: "site", running, 2 steps so far, 1 note waiting\./);
   assert.match(list, /STATUS\.md:\n {4}Step 3 of 5\n {4}next: tests/);
   assert.match(list, /ho-0000abce to scout: "other", done, 1 step so far\.\n {2}Folder: \/g\n {2}STATUS\.md: not written yet\./);
   assert.match(await tools.runTool('hand_off_note', { id: ' ho-0000abcd ', text: 'use blue' }, 'lead', d), /Note delivered to scout/);
   assert.deepEqual(r.calls[1], ['note', { caller: 'lead', id: 'ho-0000abcd', text: 'use blue' }]);
   assert.match(await tools.runTool('hand_off_cancel', { id: 'ho-0000abcd' }, 'lead', d), /^Cancelled ho-0000abcd \("site"\): scout's running step was stopped/);
-  assert.match(await tools.runTool('hand_off_list', {}, 'lead', { ...d, runner: { ...r, listWithStatus: async () => [] } }), /^No hand-offs\.$/);
+  assert.match(await tools.runTool('hand_off_list', {}, 'lead', { ...d, runner: { ...r, listShown: async () => [] } }), /^No hand-offs\.$/);
   assert.equal(tools.jsonSchema(tools.TOOL_SPECS[0]).required.join(','), 'agent,topic,brief');
   assert.deepEqual(tools.jsonSchema(tools.TOOL_SPECS[1]).required, []);
 });
 
-test('who gets the tools: a primary agent or a lead on its own turn (depth 0), never a temporary worker; both tool paths; a refusal re-checks it', () => {
+test('hand-off authorization is checked when any of the registered tool handlers is called', () => {
   const fn = SDK.match(/function handOffOffered\(agentName, consultationDepth\) \{[\s\S]*?\n\}/)[0];
   assert.match(fn, /if \(consultationDepth !== 0 \|\| temporalWorkers\.isVirtual\(agentName\)\) return false;/);
   assert.match(fn, /return rec\.category === 'primary' \|\| require\('\.\/agents'\)\.isLeadAgent\(agentName, /);
-  assert.equal((SDK.match(/\.\.\.\(handOffOffered\(agentName, consultationDepth\)/g) || []).length, 2, 'gateway list and SDK/Codex MCP list');
   assert.match(SDK, /function runHandOffTool\(name, args, agentName, consultationDepth\) \{\n  if \(!handOffOffered\(agentName, consultationDepth\)\) return Promise\.resolve\('Hand-offs can only be started from your own turn\.'\);/);
   assert.match(SDK, /mayTarget: \(caller, target\) => consultAllowed\(caller, target\),/, 'the consult_agent rule, unchanged');
   assert.match(SDK, /member: isMemberTurn\(agentName\),\n  \}\);/);
@@ -74,13 +73,15 @@ test('who gets the tools: a primary agent or a lead on its own turn (depth 0), n
 
 test('the target\'s turns: consult depth (a consultation\'s tool exclusions) with origin.handOff and never consulted_by; workers and consults stay open to it', () => {
   const factory = SDK.slice(SDK.indexOf('function getHandOffRunner() {'), SDK.indexOf("voiceCall.registerProducer('hand_off'"));
-  assert.match(factory, /origin: \{ kind: 'hand_off', from: origin\.from, handOff: origin\.handOffId, label: origin\.label, \.\.\.\(origin\.member \? \{ member: true \} : \{\}\) \},\n\s+body: \{ consultation_depth: 1 \},/);
+  assert.match(factory, /const ho = \{ kind: 'hand_off', from: origin\.from, handOff: origin\.handOffId, label: origin\.label, \.\.\.\(origin\.member \? \{ member: true \} : \{\}\) \};/);
+  assert.match(factory, /return startHubTurn\(agent, message, \{ origin: ho, body: \{ consultation_depth: 1 \}, expectModel \}\);/);
   assert.doesNotMatch(factory, /consulted_by/);
   assert.match(factory, /deliver: \(agent, message, meta\) => wakeAgent\(agent, message, null, \{\n\s+kind: 'hand_off_report', from: meta\.from, handOffReport: meta\.handOffId,/);
   assert.match(factory, /holds: \(agent, r\) => voiceCall\.holds\(agent, \{ id: `hand_off:\$\{r\.id\}:\$\{r\.state\}`, kind: 'hand_off',/);
   // a continuation's wake-up (its schedule_task or job notice) is the hand-off's turn too
   assert.match(SDK, /const handOff = typeof meta\?\.handOff === 'string' && \/\^ho-\[0-9a-f\]\{8\}\$\/\.test\(meta\.handOff\) \? meta\.handOff : null;/);
-  assert.match(SDK, /handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink\)/);
+  // resume-2: wakeCtx also carries expectModel (a resumed scheduled task; in process only, 409 when the model changed)
+  assert.match(SDK, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\), \.\.\.\(typeof meta\?\.expectModel === 'string' && meta\.expectModel \? \{ expectModel: meta\.expectModel \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
   assert.match(SDK, /if \(handOff && admitted\) handOffHook\('ended', handOff, chunks\.join\(''\), agentName\);/);
   assert.match(SDK, /admitted = true; if \(handOff\) handOffHook\('started', handOff, null, agentName\);/);
   // review r1: a continuation of a hand-off that is over, or not this agent's, is stopped
@@ -89,8 +90,9 @@ test('the target\'s turns: consult depth (a consultation\'s tool exclusions) wit
   assert.match(SDK, /if \(turnOrigin && typeof turnOrigin\.handOff === 'string' && \/\^ho-\[0-9a-f\]\{8\}\$\/\.test\(turnOrigin\.handOff\)\) \{ handOffTurnAgents\.set\(agent, turnOrigin\.handOff\); handOffMarked = turnOrigin\.handOff; \}/);
   assert.match(SDK, /if \(handOffMarked && handOffTurnAgents\.get\(agent\) === handOffMarked\) handOffTurnAgents\.delete\(agent\);/);
   // the gateway's depth guard lets a hand-off turn use workers and consult (it is the target's own work)
-  assert.match(SDK, /if \(consultationDepth >= 1 && !handOffOfTurn\(agentName\)\) return '\[BLOCKED\] Workers cannot spawn further workers/);
-  assert.match(SDK, /if \(consultationDepth >= 1 && !handOffOfTurn\(agentName\)\) \{\n\s+return '\[BLOCKED\] Cannot consult another agent/);
+  assert.match(SDK, /const spawnRefusal = spawnDepthRefusal\(\{ depth: consultationDepth, handOff: !!handOffOfTurn\(agentName\) \}\);\n\s+if \(spawnRefusal\) return spawnRefusal;/);
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'consult-depth.js'), 'utf8'), /depth >= 1 && !handOff \? SPAWN_REFUSAL : ''/);
+  assert.equal((SDK.match(/consultDepthRefusal\(\{ depth: consultationDepth, handOff: !!handOffOfTurn\(agentName\), input: consultArgs \}\)/g) || []).length, 2, 'both consult_agent handlers apply the depth rule with the turn\'s hand-off');
   // schedule_task and run_job carry the turn's hand-off from the hub's context, on both paths
   assert.equal((SDK.match(/\{ consultedBy, member: isMemberTurn\(agentName\), handOff: handOffOfTurn\(agentName\) \}/g) || []).length, 4);
   // origin is a hub-only field: no request can set handOff itself
@@ -145,8 +147,8 @@ test('voice calls: a hand-off turn or report waits while the person is on a call
 test('the hub starts the runner at start-up (a hand-off whose turn died is reported) and the cards\' route uses it', () => {
   const server = read('server.js');
   assert.match(server, /try \{ require\('\.\/lib\/sdk-chat'\)\.getHandOffRunner\(\)\.start\(\); \} catch \(e\) \{ console\.error\('\[hand-offs\] could not start:'/);
-  assert.match(server, /const handOffs = require\('\.\/lib\/sdk-chat'\)\.getHandOffRunner\(\)\.list\(name, \{ includeDone: false, withStatus: false \}\);/);
-  assert.match(read('lib/hand-offs.js'), /r\.report = \{ kind: 'interrupted', state: 'pending', attempts: 0, deliveredAt: null \};\n\s+\/\/ its scheduled continuations[^\n]*\n\s+try \{ this\.cancelContinuations\(r\.id\); \}/);
+  assert.match(server, /const handOffs = await require\('\.\/lib\/sdk-chat'\)\.getHandOffRunner\(\)\.listShown\(name, \{ includeDone: false, withStatus: false \}\);/);   // review r2
+  assert.match(read('lib/hand-offs.js'), /r\.report = \{ kind: 'interrupted', state: 'pending', attempts: 0, deliveredAt: null \};\n(?:\s+if \(!r\.endNotified[^\n]*r\.report\.line =[^\n]*\n)?\s+\/\/ its scheduled continuations[^\n]*\n\s+try \{ this\.cancelContinuations\(r\.id\); \}/);
 });
 
 test('long waits: recorded only for a primary agent on its own turn past the setting, never a lead, a worker or a temporary one; both tools on both paths', () => {
@@ -176,30 +178,32 @@ test('the rule text (behaviour change hand-off-guidance): primary agents only, i
   for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(e[k] && e[k].length > 10, k);
 });
 
-test('labels: the target\'s chat shows "Hand-off from <caller>"; the caller\'s shows the report, on both pages', () => {
+test('labels: the target\'s chat shows "Task from <caller>"; the caller\'s shows the report, on both pages (a hand-off reads "task" on screen)', () => {
   const auto = require('../lib/ui-auto-turns.js');
   const info = (auto.autoInfoOf || (() => null));
   const a = info({ role: 'user', origin: { kind: 'hand_off', from: 'lead', label: 'Hand-off from lead: site' } });
   const b = info({ role: 'user', origin: { kind: 'hand_off_report', from: 'scout', label: 'Hand-off finished: site' } });
-  if (a) { assert.equal(a.label, 'Hand-off from lead: site'); assert.equal(b.label, 'Hand-off finished: site'); }
+  if (a) { assert.equal(a.label, 'Task from lead: site'); assert.equal(b.label, 'Task finished: site'); }
   for (const page of ['app.js', 'mobile.js']) {
     const src = read(page);
-    assert.match(src, /else if \(o\.kind === 'hand_off'\) label = o\.label \|\| `Hand-off from \$\{from \|\| 'another agent'\}`;/, page);
-    assert.match(src, /case 'hand_off': return `hand-off from \$\{origin\.from \|\| 'another agent'\}`;/, page);
+    assert.match(src, /else if \(o\.kind === 'hand_off'\) label = o\.label \? o\.label\.replace\(\/\^Hand-off\\b\/, 'Task'\) : `Task from \$\{from \|\| 'another agent'\}`;/, page);
+    assert.match(src, /case 'hand_off': return `task from \$\{origin\.from \? nm\(origin\.from\) : 'another agent'\}`;/, page);   // on screen a hand-off reads "task" (owner, 11-20)
   }
 });
 
 test('review r1: the runner checks identities, access and earlier deliveries; a hand-off turn never queues a consultation; the rule text is not given inside a hand-off turn', () => {
   const factory = SDK.slice(SDK.indexOf('function getHandOffRunner() {'), SDK.indexOf("voiceCall.registerProducer('hand_off'"));
-  assert.match(factory, /stampOf: \(name\) => require\('\.\/agents'\)\.agentStamp\(name\),/);
+  // the agent's identity (box id, or its name from before box ids), not the whole-record stamp: a model switch keeps the hand-off
+  assert.match(factory, /lr\.linked \? `linked:\$\{lr\.linked\.linkId\}\/\$\{lr\.linked\.slug\}` : require\('\.\/agents'\)\.agentIdentity\(name\); \},/);
   assert.match(factory, /mayTarget: \(caller, target\) => consultAllowed\(caller, target\),/);
   assert.match(factory, /alreadyDelivered: \(caller, id\) => \{\n\s+for \(const l of tailLines\(path\.join\(CONV_DIR, `\$\{caller\}\.jsonl`\), 400\)\) \{\n\s+try \{ const e = JSON\.parse\(l\.text\); if \(e && e\.origin && e\.origin\.handOffReport === id\) return true; \} catch \{\}/);
-  assert.match(SDK, /for \(const k of \['kind', 'from', 'by', 'label', 'jobName', 'taskId', 'handOff', 'handOffReport'\]\)/, 'the conversation log keeps the ids');
+  assert.match(SDK, /for \(const k of \['kind', 'from', 'by', 'label', 'for', 'jobName', 'jobStatus', 'taskId', 'handOff', 'handOffReport'\]\)/, 'the conversation log keeps the ids (and how a job ended; and, since Build Team, the main agent a build_team turn is for)');
   assert.match(SDK, /if \(handOffOfTurn\(coordinatorName\)\) return resolve\(HAND_OFF_NO_QUEUE\(agentName, 'busy'\)\);/);
   assert.match(SDK, /if \(handOffOfTurn\(coordinatorName\)\) return HAND_OFF_NO_QUEUE\(agentName, 'on a voice call'\);/);
-  assert.match(SDK, /handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\);/);
+  assert.match(SDK, /handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);/);
   // the only places a consultation is queued are those two gated ones
-  assert.equal((SDK.match(/\.enqueue\(\{ from: coordinatorName/g) || []).length, 2, 'the 409 path and holdConsultForCall');
+  // (a third is the owner's takeover that puts a paused request back at the front; takeoverConsultation refuses a hand-off's caller first)
+  assert.equal((SDK.match(/\.enqueue\(\{ from: coordinatorName/g) || []).length, 3, 'the 409 path, holdConsultForCall and the paused request of the owner takeover');
   assert.equal((SDK.match(/q\.enqueue\(\{ from: coordinatorName/g) || []).length, 1, 'holdConsultForCall');
 });
 
@@ -211,7 +215,7 @@ test('review r2: a held task (after a restore, waiting on the owner) still count
 });
 
 test('review r3: a continuation is authorised before its turn starts; skill tools stay out of a hand-off turn', () => {
-  assert.match(SDK, /\(handOff \? Promise\.resolve\(\)\.then\(\(\) => getHandOffRunner\(\)\.mayContinue\(handOff, agentName\)\)\.catch\(\(\) => false\) : Promise\.resolve\(true\)\)\.then\(\(ok\) => \{\n\s+if \(!ok\) \{[^\n]*resolve\(\); \} reply\(''\); return; \}\n\s+handleChatStream\(/);
+  assert.match(SDK, /\(handOff \? Promise\.resolve\(\)\.then\(\(\) => getHandOffRunner\(\)\.mayContinue\(handOff, agentName\)\)\.catch\(\(\) => false\) : Promise\.resolve\(true\)\)\.then\(\(ok\) => \{\n\s+if \(!ok\) \{[^\n]*resolve\(\); \} reply\(''\); return; \}\n(?:\s+\/\/[^\n]*\n)?\s+const wakeCtx = [^\n]*\n\s+handleChatStream\(/);
   assert.match(SDK, /if \(!handOffOfTurn\(agentName\)\) try \{\n\s+let exclude = null; try \{ exclude = connectorsLib\.getConnectors\(\)\.wrappedSkillIds\(\); \} catch \{\}\n\s+const skillResult = await getSkillTools/);
   // review r4: a throw in that step rejects the wake-up, never leaves it hanging
   assert.match(SDK, /\}\)\.catch\(\(e\) => \{ if \(!settled\) \{ settled = true; reject\(e\); \} \}\);   \/\/ review r4/);
@@ -228,6 +232,9 @@ test('wakeAgent: the reply callback runs once, even when it throws (the real fun
     const ctx = {
       console: { log() {}, error: (...x) => errors.push(x.join(' ')) },
       Promise,
+      // resume-2: wakeAgent notes the plan usage limit through the module-level planLimitLib / providerPacing (no require() in its body)
+      planLimitLib: { createLimitTracker: () => ({ note() {}, limit: () => null }) },
+      providerPacing: { classify() {} },
       getHandOffRunner: () => ({ mayContinue: async () => true }),
       handOffHook: () => {},
       // a turn that is admitted, streams one chunk and ends

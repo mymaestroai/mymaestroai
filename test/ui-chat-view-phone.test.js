@@ -30,14 +30,14 @@ function mkEl(box) {
 // ── history load and Load earlier ──
 test('openChat fetches the history of the stored view with chatViewHistoryUrl and remembers next; the reread keeps to the view', () => {
   const oc = cut('async function openChat(name)', 'function attachStreamBubble(');
-  assert.match(oc, /api\(chatViewHistoryUrl\(name, \{ view: viewNow\(\) \}\)\)/);
+  assert.match(oc, /api\(chatViewHistoryUrl\(name, \{ view: viewNow\(\), simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)\)/);
   assert.match(oc, /loadedNext = d && d\.next != null \? d\.next : null;/);
   assert.match(oc, /chatHistory = loadedHist; chatNext = loadedNext;/);
   assert.doesNotMatch(oc, /api\(`\/api\/history\//, 'no bare history call any more');
   assert.match(oc, /openSeq !== chatOpenSeq\) return;/, 'a late answer of an older load is dropped');
   const rr = cut('async function rereadHistory(', 'function reasoningEnd(');
-  assert.match(rr, /chatViewHistoryUrl\(agent, \{ view: viewNow\(\), limit: 50 \}\)/);
-  assert.match(rr, /chatHistory = older\.length \? chatViewMergeOlder\(older, hist\) : hist;[\s\S]*histGen\+\+;\s*return true;/);
+  assert.match(rr, /chatViewHistoryUrl\(agent, \{ view: viewNow\(\), limit: 50, simple: typeof simpleOn === 'function' && simpleOn\(\) \}\)/);
+  assert.match(rr, /chatHistory = older\.length \? chatViewMergeRuns\(chatViewMergeOlder\(older, hist\)\) : hist;[\s\S]*histGen\+\+;\s*return true;/);
   // the re-attach read-back keeps the bare form
   assert.match(cut('async function reattachCheck(', 'const ui = ra.text'), /api\(`\/api\/history\/\$\{encodeURIComponent\(ra\.agent\)\}`/);
   const vn = new Function('chatViewGet', 'localStorage', `${cut('function viewNow()', 'function paintViewMenu()')}; return viewNow;`)(V.chatViewGet, store('all'));
@@ -64,10 +64,10 @@ function loadEarlierHarness({ pages, current = 'forge', chatNext = 'log:100', ch
     const p = pages.shift();
     return { ok: true, json: async () => p };
   };
-  const mod = new Function('api', 'viewNow', 'chatEl', '$', 'chatViewHistoryUrl', 'chatViewMergeOlder', 'renderHistory', 'toast', 'streams', 'reattaches', 'followedHubTurn',
+  const mod = new Function('api', 'viewNow', 'chatEl', '$', 'chatViewHistoryUrl', 'chatViewMergeOlder', 'chatViewMergeRuns', 'renderHistory', 'toast', 'streams', 'reattaches', 'followedHubTurn',
     `let current = ${JSON.stringify(current)}, chatNext = ${JSON.stringify(chatNext)}, chatHistory = ${JSON.stringify(chatHistory)}, chatLoadingOlder = false, chatOpenSeq = 1, histGen = 0, stick = true;
      ${src}; return { loadEarlier, get: () => ({ chatNext, chatHistory, chatLoadingOlder, stick, histGen }) };`)(
-    api, () => 'main', () => ({ querySelector: () => btn }), () => scroller, V.chatViewHistoryUrl, V.chatViewMergeOlder,
+    api, () => 'main', () => ({ querySelector: () => btn }), () => scroller, V.chatViewHistoryUrl, V.chatViewMergeOlder, V.chatViewMergeRuns,
     () => { calls.render++; scroller.scrollHeight = 1600; }, (m) => calls.toasts.push(m), streams, new Map(), () => followed);
   return { mod, calls, btn, scroller };
 }
@@ -125,10 +125,10 @@ test('Load earlier: a reply that began while the page was fetched (stream, re-at
       if (kind === 'stream') streams.set('forge', {}); else if (kind === 'reattach') reattaches.set('forge', {}); else followed = true;
       return { ok: true, json: async () => ({ history: [{ ts: '1', role: 'user', content: 'a' }], next: 'log:60' }) };
     };
-    const mod = new Function('api', 'viewNow', 'chatEl', '$', 'chatViewHistoryUrl', 'chatViewMergeOlder', 'renderHistory', 'toast', 'streams', 'reattaches', 'followedHubTurn',
+    const mod = new Function('api', 'viewNow', 'chatEl', '$', 'chatViewHistoryUrl', 'chatViewMergeOlder', 'chatViewMergeRuns', 'renderHistory', 'toast', 'streams', 'reattaches', 'followedHubTurn',
       `let current = 'forge', chatNext = 'log:100', chatHistory = [{ ts: '3', role: 'user', content: 'c' }], chatLoadingOlder = false, chatOpenSeq = 1, histGen = 0, stick = true;
        ${src}; return { loadEarlier, get: () => ({ chatNext, chatHistory, histGen, chatLoadingOlder }) };`)(
-      api, () => 'main', () => ({ querySelector: () => btn }), () => scroller, V.chatViewHistoryUrl, V.chatViewMergeOlder, () => { calls.render++; }, (m) => calls.toasts.push(m), streams, reattaches, () => followed);
+      api, () => 'main', () => ({ querySelector: () => btn }), () => scroller, V.chatViewHistoryUrl, V.chatViewMergeOlder, V.chatViewMergeRuns, () => { calls.render++; }, (m) => calls.toasts.push(m), streams, reattaches, () => followed);
     await mod.loadEarlier();
     const st = mod.get();
     assert.deepStrictEqual(calls.toasts, ['Load earlier once the reply is done'], kind);
@@ -192,20 +192,20 @@ function turnHarness({ view = 'main', fold = true, forOwnerPending = {} } = {}) 
   const src = cut('function onTurnStart(ev) {', 'function onTurnDelta(ev) {');
   const unhide = cut('function unhideHubTurn(', 'function onTurnStart(ev) {');
   const box = mkBox();
-  const hubTurns = {}, moved = [];
+  const hubTurns = {}, moved = [], runLives = [];
   const mkCard = () => ({ wrap: mkEl(box), body: mkEl(), line: { textContent: '' } });
   const f = new Function('activeTurnStart', 'openTurns', 'hubTurns', 'setLive', 'noteTurnOrigin', 'ownTurnFor', 'chatOpenFor', 'streams', 'chatHistory', 'samePrompt', 'foldAutoOn',
     'autoKindOfOrigin', 'autoInfoOf', 'reattaches', 'promptRecent', 'cardIsLast', 'makeFoldHeader', 'chatEl', 'timeLabel', 'addNote', 'addUserBubble', 'setBubbleTime', 'msgTimeLabel',
     'addAssistantBubble', 'withRenderTarget', 'originLabel', 'forOwnerPending', 'moveReplyOut', 'catchUpOpenAgent', 'scrollChat', 'paintStatus', 'viewNow', 'chatViewIsHubOrigin',
-    'autoCardKind', 'reasoningEnd', 'paintChatStatus', 'busyCardEl',
+    'autoCardKind', 'reasoningEnd', 'paintChatStatus', 'busyCardEl', 'savedImageUrls', 'runLive',
     `let lastHistoryCard = null; ${unhide}; ${src}; return { onTurnStart, unhideHubTurn };`)(
     () => {}, {}, hubTurns, () => {}, () => {}, () => false, () => true, new Map(), [], () => false, () => fold,
     () => 'consultation', () => ({ kind: 'consultation', label: 'Consultation from Forge', firstLine: 'hi' }), new Map(), () => true, () => false,
     () => mkCard(), () => box, () => 't', () => mkEl(box), () => mkEl(box), () => {}, () => 't', () => { const el = mkEl(box); return { el, body: mkEl() }; },
     (el, fn) => fn(), () => 'x', forOwnerPending, (t) => { moved.push(t); f2.unhideHubTurn(t); }, () => {}, () => {}, () => {}, () => view, V.chatViewIsHubOrigin,
-    () => 'consultation', () => {}, () => {}, null);
+    () => 'consultation', () => {}, () => {}, null, () => [], (ev) => { runLives.push(ev.turnId); });
   const f2 = f;
-  return { f, box, hubTurns, moved };
+  return { f, box, hubTurns, moved, runLives };
 }
 const consult = { turnId: 'T1', agent: 'forge', origin: { kind: 'consultation', from: 'anvil' }, message: 'Question?', startedAt: '2026-11-14T10:00:00Z' };
 
@@ -329,7 +329,7 @@ test('busy card: removed at turn_end, in the all view, when the chat closes; the
   assert.match(te, /delete turnOrigins\[ev\.agent\]/);
   assert.match(te, /paintStatus\(\);/);
   assert.match(cut('function paintChatStatus()', '// ── "Notify me when done"'), /setSendMode\(own\);\s*paintBusyCard\(\);/);
-  assert.match(cut('function onTurnStart(ev) {', 'function onTurnDelta('), /noteTurnOrigin\(ev\.agent, ev\.turnId, ev\.origin, ev\.startedAt\);/);
+  assert.match(cut('function onTurnStart(ev) {', 'function onTurnDelta('), /noteTurnOrigin\(ev\.agent, ev\.turnId, ev\.origin, ev\.startedAt(, ev\.by)?\);/);   // changed: the hub's by mark is passed too
 });
 
 test('a hub-started turn this page never followed does not draw its reply into the main chat at turn_end', () => {
@@ -343,12 +343,12 @@ function turnEndHarness({ turnOrigins = {}, hubTurns = {}, streams = new Map(), 
   const calls = { reread: [], render: 0, bubbles: 0 };
   const hist = { cur: [{ ts: 1, role: 'user', content: 'hi' }] };   // what the re-read puts into chatHistory
   const scroll = { scrollHeight: 1000, scrollTop: 100, clientHeight: 300 };
-  const names = ['rrImpl', 'activeTurnEnd', 'openTurns', 'setLive', 'wkSettleAgent', 'notifyArmed', 'refreshCtx', 'pollStatusSoon', 'hubTurns', 'turnOrigins', 'chatViewIsHubOrigin', 'streams', 'recentOwn', 'reattaches', 'reasoningEnd', 'chatOpenFor', 'setReplyText', 'feedEnd', 'promptCardLine', 'autoFirstLine', 'setBubbleTime', 'msgTimeLine', 'scrollChat', 'finishReattach', 'reattachCheck', 'viewNow', 'forOwnerPending', 'addAssistantBubble', 'msgTimeLabel', 'markUnread', 'activity', 'ACTIVITY_MAX', 'saveJson', 'renderActivity', 'paintStatus', 'updateDots', 'renderHistory', 'setTimeout', '$', 'hist', 'repaintNotifyAgentSheet', 'turnSteps', 'chatViewStepsEndTurn', 'repaintAgentStatus'];
+  const names = ['rrImpl', 'activeTurnEnd', 'openTurns', 'setLive', 'wkSettleAgent', 'notifyArmed', 'refreshCtx', 'pollStatusSoon', 'hubTurns', 'turnOrigins', 'chatViewIsHubOrigin', 'streams', 'recentOwn', 'reattaches', 'reasoningEnd', 'chatOpenFor', 'setReplyText', 'feedEnd', 'promptCardLine', 'autoFirstLine', 'setBubbleTime', 'msgTimeLine', 'scrollChat', 'finishReattach', 'reattachCheck', 'viewNow', 'forOwnerPending', 'ownerMarked', 'addAssistantBubble', 'msgTimeLabel', 'markUnread', 'activity', 'ACTIVITY_MAX', 'saveJson', 'renderActivity', 'paintStatus', 'updateDots', 'renderHistory', 'setTimeout', '$', 'hist', 'repaintNotifyAgentSheet', 'turnSteps', 'chatViewStepsEndTurn', 'repaintAgentStatus'];
   const impl = {
     activeTurnEnd: () => !lastTurn, openTurns: {}, setLive: setLive || (() => {}), wkSettleAgent() {}, notifyArmed: {}, refreshCtx() {}, pollStatusSoon() {}, hubTurns, turnOrigins,
     chatViewIsHubOrigin: V.chatViewIsHubOrigin, streams, recentOwn: new Map(), reattaches, reasoningEnd() {}, chatOpenFor: () => open, setReplyText() {}, feedEnd() {},
     promptCardLine() {}, autoFirstLine() {}, setBubbleTime() {}, msgTimeLine() {}, scrollChat() {}, finishReattach() {}, reattachCheck() {}, viewNow: () => view,
-    forOwnerPending: {}, addAssistantBubble: () => { calls.bubbles++; return { el: {} }; }, msgTimeLabel() {}, markUnread() {}, activity: [], ACTIVITY_MAX: 50, saveJson() {},
+    forOwnerPending: {}, ownerMarked: new Set(), addAssistantBubble: () => { calls.bubbles++; return { el: {} }; }, msgTimeLabel() {}, markUnread() {}, activity: [], ACTIVITY_MAX: 50, saveJson() {},
     renderActivity() {}, paintStatus() {}, updateDots() {}, setTimeout() {},
     rrImpl: async (a) => { calls.reread.push(a); if (reread && changes) hist.cur = hist.cur.concat([{ ts: 2, role: 'assistant', content: 'owner reply' }]); return reread; },
     renderHistory: () => { calls.render++; scroll.scrollHeight = 1500; },

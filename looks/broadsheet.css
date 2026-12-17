@@ -129,6 +129,11 @@ html[data-look="broadsheet"]:not(.mm-simple) {
   /* accents and status */
   --accent: #9B2928;
   --accent-hover: #7F1F1E;
+  /* filled buttons: the same colours as the accent and error here (white text 7.66, 9.92, 7.35, 9.03) */
+  --accent-fill: #9B2928;
+  --accent-fill-hover: #7F1F1E;
+  --error-fill: #A32620;
+  --error-fill-hover: #8C1F1A;
   --success: #1F6B45;
   --warning: #8A5A00;
   --error: #A32620;
@@ -273,6 +278,7 @@ html[data-look="broadsheet"]:not(.mm-simple) {
   --wk-hitem-open-bg: rgba(155,41,40,0.06);
   --wk-stop-border: rgba(158,42,85,0.6);
   --worker-busy: #2A5C9A;
+  --bg-work-ring: #2A5C9A;   /* the hollow ring and blue line: free, with work running in the background */
   --worker-busy-glow: rgba(42,92,154,0.25);
   --worker-done: #1F6B45;
 
@@ -321,7 +327,6 @@ html[data-look="broadsheet"]:not(.mm-simple) {
   --status-info: #2A5C9A;
   --bk-modal-bk-info-border: rgba(42,92,154,0.4);
   --bk-modal-bk-restore-border: rgba(163,38,32,0.55);
-  --dream-modal-border: rgba(106,76,156,0.4);
   --gs-blocker-border: rgba(163,38,32,0.4);
   --gs-ok-border: rgba(31,107,69,0.4);
   --hub-update-card-border: rgba(155,41,40,0.6);
@@ -358,6 +363,10 @@ html[data-look="broadsheet"]:not(.mm-simple) {
   --meter-warn: #B58900;
   --meter-ok: #2E7D4F;
   --mic-rec: #B42318;
+  --voice-listening: #1F6B45;   /* the look's own green (--success): white text 6.47:1 */
+  --on-voice-listening: #FFFFFF;
+  --voice-ready: #1C1B18;   /* a Tap to talk call while idle: the look's ink on paper, not the accent red */
+  --on-voice-ready: #F6F1E7;
   --more-btn-more-badge-bg: rgba(155,41,40,0.14);
   --more-btn-more-badge-border: rgba(155,41,40,0.5);
   --plan-warn-border: rgba(125,95,0,0.4);
@@ -377,12 +386,6 @@ html[data-look="broadsheet"]:not(.mm-simple) {
   --system-notice-notice-round-bg: rgba(106,76,156,0.07);
   --system-notice-notice-round-border: rgba(106,76,156,0.35);
   --system-notice-notice-round-text: #6A4C9C;
-  --system-notice-notice-tiger-team-bg: rgba(166,75,20,0.1);
-  --system-notice-notice-tiger-team-border: rgba(166,75,20,0.45);
-  --system-notice-notice-tiger-team-text: #A64B14;
-  --system-notice-notice-tiger-working-bg: rgba(138,90,0,0.07);
-  --system-notice-notice-tiger-working-border: rgba(138,90,0,0.35);
-  --system-notice-notice-tiger-working-text: #8A5A00;
   --system-notice-notice-working-border: rgba(138,90,0,0.4);
   --update-chip-bg: rgba(155,41,40,0.1);
   --update-chip-sec-bg: rgba(125,95,0,0.12);
@@ -549,6 +552,10 @@ html[data-look="broadsheet"].mm-simple.mm-light {
   color-scheme: light;
   --bg-dark: #F6F1E7; --bg-card: #ECE4D5; --bg-input: #FBF9F4; --bg-tertiary: #ECE4D5;
   --accent: #9B2928; --accent-hover: #7F1F1E; --purple: #6A4C9C;
+  --accent-fill: #9B2928; --accent-fill-hover: #7F1F1E; --error-fill: #A32620; --error-fill-hover: #8C1F1A;   /* filled buttons, as the Advanced block */
+  --on-color-text: #FFFFFF; --on-accent: #FFFFFF; --on-error: #FFFFFF; --approval-actions-approve-text: #FFFFFF;   /* the Advanced block's on-colours (Approve white on #1F6B45 = 6.47; without these it fell through to #090b0f = 3.05) */
+  --voice-listening: #1F6B45; --on-voice-listening: #FFFFFF;   /* the look's own green in Simple mode too */
+  --voice-ready: #1C1B18; --on-voice-ready: #F6F1E7;   /* Tap to talk idle: the look's ink on paper, not the accent red */
   --text: #1C1B18; --text-primary: #1C1B18; --text-dim: #575248; --text-secondary: #575248; --text-tertiary: #665F52;
   --border: #CBC1AE; --border-strong: #8C826F;
   --sm-page: #F6F1E7; --sm-side: #ECE4D5; --sm-raised: #FBF9F4; --sm-border: #CBC1AE;
@@ -580,6 +587,8 @@ html[data-look="broadsheet"].mm-simple #toast { background: var(--text); color: 
 @keyframes broadsheet-simple-dot-shrink { 50% { opacity: .8; transform: scale(.7); } }
 html[data-look="broadsheet"].mm-simple #agent-list .agent-btn .agent-status.live-busy,
 html[data-look="broadsheet"].mm-simple #agent-list .agent-btn .agent-status.live-question,
+html[data-look="broadsheet"].mm-simple #teams-list .teams-dot.live-busy,
+html[data-look="broadsheet"].mm-simple #teams-list .teams-dot.live-question,
 html[data-look="broadsheet"].mm-simple #agent-list .simple-more .sm-dot { animation-name: broadsheet-simple-dot; }
 html[data-look="broadsheet"].mm-simple .sa-dot.busy,
 html[data-look="broadsheet"].mm-simple .sa-dot.question { animation-name: broadsheet-simple-dot-shrink; }

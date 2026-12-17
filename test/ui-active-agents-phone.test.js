@@ -36,7 +36,7 @@ function oldRow(a, env) {
 function rowEnv(over) {
   const env = {
     unread: { carol: 120, dave: 3 }, live: { bob: { busy: true }, erin: { busy: true, pendingQuestion: true } },
-    isBusy: (n) => n === 'bob' || n === 'erin', statusKnown: true, busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m, esc,
+    AgentDot: require('../lib/ui-agent-dot.js'), bgCountOf: () => 0, bgStateOf: () => 'free', isBusy: (n) => n === 'bob' || n === 'erin', statusKnown: true, busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m, modelWords: (a) => 'm:' + (a && a.model), esc,
   };
   Object.assign(env, over || {});
   const names = Object.keys(env);
@@ -78,7 +78,7 @@ test('done rows carry active-done, "✓ done", no is-busy and an idle dot', () =
 
 test('the old inline row code is gone from the loop; it calls agentRowHtml', () => {
   const body = RENDER();
-  assert.ok(body.includes('html += agentRowHtml(a, { job: activeJobs[a.name] });'), 'changed: normal group rows pass the agent\'s job (none: the same markup as before)');
+  assert.ok(body.includes('html += agentRowHtml(a, { job: activeJobs[a.name], build: noTeam.has(a.name) });'), 'changed: normal group rows pass the agent\'s job (none: the same markup as before)');
   assert.ok(!body.includes('class="agent-row'));
 });
 
@@ -97,9 +97,9 @@ function renderEnv(over) {
   const o = over || {};
   const list = { innerHTML: '', querySelector: () => null, addEventListener() {} };
   const env = {
-    $: (id) => (id === 'agents-list' ? list : null), renderWorkingChip() {}, agents: o.agents || [], GROUPS: [{ key: 'worker', title: 'Workers' }],
+    $: (id) => (id === 'agents-list' ? list : null), renderWorkingChip() {}, renderBgChip() {}, AgentDot: require('../lib/ui-agent-dot.js'), bgCountOf: () => 0, bgStateOf: () => 'free', agents: o.agents || [], GROUPS: [{ key: 'worker', title: 'Workers' }],
     esc, collapsed: o.collapsed || {}, workingFilter: !!o.workingFilter, isBusy: (n) => !!(o.busy || []).includes(n),
-    live: o.live || {}, streams: new Map(), unread: {}, statusKnown: true, busyText: () => 'busy', shortModel: (m) => m,
+    live: o.live || {}, streams: new Map(), unread: {}, statusKnown: true, busyText: () => 'busy', shortModel: (m) => m, modelWords: (a) => a && a.model,
     activeInitial: () => ({ rows: [] }), activeBusyFrom: (l, s, v) => { env.calls.push(['busyFrom', l, s, v]); return {}; },
     activeStep: (st, inp) => { env.calls.push(['step', inp]); return o.state || { rows: [] }; }, activeTitle: (s) => 'Active ' + s.rows.length,
     activeTopOn: () => true, screen: 'agents', matchMedia: () => ({ matches: false }), setInterval: () => 1, clearInterval() {},
@@ -107,6 +107,10 @@ function renderEnv(over) {
     // changed: renderAgents and agentRowHtml now also read the jobs helpers and state (stubbed: no jobs)
     activeJobsFrom: () => ({}), activeJobLabel: () => '', activeJobTitle: () => '', activeJobsSync() {}, activeJobsNow: () => ({}),
     activeJobsRelabel() {}, activeJobs: {}, activeJobsTick: null,
+    // changed: renderAgents now asks which list view is chosen (All Agents here; the Teams view has its own test file)
+    teamsView: () => 'agents', teamsPaintSwitch() {},
+    // changed: renderAgents now asks which main agents lack a team (Build line); stubbed as not an admin, so no Build line and the markup is as before
+    isAdmin: () => false, window: {},
   };
   const names = Object.keys(env).filter((n) => n !== 'calls');
   const src = ROW() + '\nlet activeState = activeInitial();\nfunction activeWireHold() {}\n' + slice('function activeBusyNow()', '// The finger left') + RENDER();

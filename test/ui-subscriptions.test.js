@@ -162,7 +162,7 @@ for (const [name, src] of [['app.js', app], ['mobile.js', mjs]]) {
     s.limits[0].windows.push({ minutes: 300, label: '5-hour', usedPercent: 50, short: true, weekly: false, resetsAt: iso(30) });
     assert.strictEqual(C.codexBadge(s, lv, NOW).text, 'ChatGPT 42%');
     s.limits[0].windows[1].usedPercent = 51;
-    assert.strictEqual(C.codexBadge(s, lv, NOW).text, 'ChatGPT 42% · 5h 51%');
+    assert.strictEqual(C.codexBadge(s, lv, NOW).text, 'ChatGPT 42% · 5-hour 51%');
     // no weekly: the longest window with its label
     s = proSnap();
     s.limits[0].windows = [{ minutes: 300, label: '5-hour', usedPercent: 40, short: true, weekly: false, resetsAt: iso(30) }];
@@ -198,7 +198,7 @@ test('the helper blocks of app.js and mobile.js are the same code', () => {
 });
 
 test('desktop source: the Subscriptions section is listed before st-plan-section and built before the Claude plan', () => {
-  assert.ok(app.includes("'st-or-section', 'st-subs-section', 'st-plan-section'"));
+  assert.ok(require('../lib/ui-settings-groups.js').GROUPS.find((g) => g.id === 'money').sections.join(',').includes('st-subs-section,st-plan-section,st-spend-section'), 'P4-7 order: subscriptions and plan usage, then spend, then keys');
   const a = app.indexOf('id="st-subs-section"'), b = app.indexOf('id="st-plan-section"');
   assert.ok(a > 0 && b > a, 'section built before the Claude plan section');
   assert.ok(app.includes('<h4>Subscriptions</h4>') && app.includes('id="st-subs-on"'));
@@ -250,10 +250,10 @@ for (const [name, src] of [['app.js', app], ['mobile.js', mjs]]) {
   test(`${name}: codexPendingBadge says "reading…" while one is awaited, "no reading" with the reason after a failure`, () => {
     assert.strictEqual(C.codexPendingBadge(null).text, 'ChatGPT: reading…');
     assert.strictEqual(C.codexPendingBadge({ readAt: null, error: null }).text, 'ChatGPT: reading…');
-    assert.strictEqual(C.codexPendingBadge({ error: "Codex isn't signed in to ChatGPT.", reading: true }).text, 'ChatGPT: reading…', 'a read under way');
-    const f = C.codexPendingBadge({ error: "Codex isn't signed in to ChatGPT.", reading: false });
+    assert.strictEqual(C.codexPendingBadge({ error: "ChatGPT isn't signed in.", reading: true }).text, 'ChatGPT: reading…', 'a read under way');
+    const f = C.codexPendingBadge({ error: "ChatGPT isn't signed in.", reading: false });
     assert.strictEqual(f.text, 'ChatGPT: no reading');
-    assert.match(f.title, /Codex isn't signed in to ChatGPT\./);
+    assert.match(f.title, /ChatGPT isn't signed in\./);
   });
   test(`${name}: codexShouldRead: loaded and on, nothing running, missing or older than 30 minutes, once a minute per page`, () => {
     assert.strictEqual(C.codexShouldRead(null, NOW, 0), false, 'not loaded yet: the GET comes first');
@@ -302,8 +302,8 @@ for (const [name, src] of [['app.js', app], ['mobile.js', mjs]]) {
     // a good answer replaces; the hub's own stored reason is kept as it is; nothing loaded and no snapshot: unchanged
     const good = { ...empty, readAt: iso(0) };
     assert.strictEqual(C.codexAfterAsk(empty, { ok: true, snapshot: good }), good);
-    const own = { ...empty, error: "Codex isn't signed in to ChatGPT." };
-    assert.strictEqual(C.codexAfterAsk(empty, { ok: false, error: "Codex isn't signed in to ChatGPT.", snapshot: own }).error, "Codex isn't signed in to ChatGPT.");
+    const own = { ...empty, error: "ChatGPT isn't signed in." };
+    assert.strictEqual(C.codexAfterAsk(empty, { ok: false, error: "ChatGPT isn't signed in.", snapshot: own }).error, "ChatGPT isn't signed in.");
     assert.strictEqual(C.codexAfterAsk(null, { ok: false, error: 'x' }), null);
   });
 }

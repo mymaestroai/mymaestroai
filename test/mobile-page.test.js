@@ -38,6 +38,13 @@ test('manifest parses and starts at /mobile with both icons present', () => {
   assert.deepStrictEqual(m.icons.map(i => i.sizes).sort(), ['192x192', '512x512']);
 });
 
+test('the phone cache name has the form hub-mobile-v<number>', () => {
+  const match = /^const VERSION = 'hub-mobile-v([0-9]+)';$/m.exec(read('sw.js'));
+  assert.ok(match, 'expected the phone cache version declaration');
+  const version = Number(match[1]);
+  assert.ok(Number.isInteger(version) && version >= 163);
+});
+
 test('service worker has a version and never caches /api/', () => {
   const sw = read('sw.js');
   assert.match(sw, /const VERSION = '[^']+'/);
@@ -71,7 +78,6 @@ test('mobile composer interjects into a running turn; Stop moves to the header; 
   assert.match(js, /stopBtn\.hidden = !working && !own/, 'header Stop also covers a stream this phone started');
   assert.ok(js.includes('function stopOwnTurn') && js.includes('function sendInterjection'));
   assert.ok(html.includes('#send-btn.interject') && html.includes('.note.interject'));
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v70'/);
   assert.ok(js.includes("addEventListener('controllerchange'"), 'a new build reloads the installed app once it takes control');
 });
 
@@ -96,7 +102,7 @@ test('mobile push: the phone re-registers when the hub no longer knows its subsc
   const js = read('mobile.js'), html = read('mobile.html');
   assert.ok(js.includes("api('/api/push/status?endpoint=' + encodeURIComponent(sub.endpoint))"), 'asks the hub');
   assert.ok(js.includes("return again.ok ? 'on' : 'lost';"), 're-registers, else reports lost');
-  assert.ok(js.includes("lost: '🔕 Notifications: the hub lost this phone"), 'menu names the lost state');
+  assert.ok(js.includes("lost: '🔕 Notifications: your Maestro lost this phone"), 'menu names the lost state');
   assert.ok(html.includes('id="menu-notify-test"') && js.includes("$('menu-notify-test')?.addEventListener('click', testPush)"), 'test item wired');
   assert.ok(js.includes("api('/api/push/test', { method: 'POST'"), 'test item calls the hub');
 });
@@ -104,7 +110,6 @@ test('mobile push: the phone re-registers when the hub no longer knows its subsc
 test('service worker: a forced (test) push shows its banner even when the app is open in front', () => {
   const sw = read('sw.js');
   assert.ok(sw.includes("if (!data.force && list.some(c => c.focused && c.visibilityState === 'visible')) return;"));
-  assert.match(sw, /const VERSION = 'hub-mobile-v70'/);
 });
 
 test('ask_user dialogs: a click only highlights the choice and a Submit button sends it (desktop and phone)', () => {
@@ -114,15 +119,19 @@ test('ask_user dialogs: a click only highlights the choice and a Submit button s
   assert.ok(m.includes("else { b.classList.add('selected'); selected[i] = opt.label; }") && m.includes('<button class="qsubmit" disabled>Submit</button>'), 'phone selects then submits');
   assert.ok(app.includes('if (was) delete selected[qi];') && m.includes('if (was) delete selected[i];'), 'a second click on the highlighted option clears it');
   assert.ok(ih.includes('.question-option.selected {') && mh.includes('.question button.opt.selected {'), 'selected styles on both pages');
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v70'/);
 });
 
 test('a pending ask_user question is re-shown from the hub event stream and on turn catch-up, on both pages (dedup by request id)', () => {
   const app = read('app.js'), m = read('mobile.js');
   const sdk = fs.readFileSync(path.join(root, 'lib', 'sdk-chat.js'), 'utf8');
-  assert.ok(sdk.includes("hubEvents.events.setQuestion(agentName, { request_id: requestId, questions: event.questions })"), 'server remembers the question');
+  // changed: the remembered question now also carries adminOnly (spread after questions) so the turn/catch-up view can hide an admin-only question from members.
+  // changed: and forUser (a card made for one person: GET .../turn serves it only to that person, access.questionForPerson)
+  // changed on purpose (confirm cards say who and why, server side): the remembered question also carries the card context (agent, agentDisplay, reason, ...)
+  // changed on purpose (confirm-card polish): a hub choices-only card is remembered with choicesOnly, so a catch-up draws it the same way
+  assert.ok(sdk.includes("hubEvents.events.setQuestion(agentName, { request_id: requestId, ...cardContext, questions: event.questions, ...(fixed ? { fixed: true, change } : {}), ...(choicesOnly ? { choicesOnly: true } : {}), ...(args.adminOnly === true ? { adminOnly: true } : {}), ...(askForUser ? { forUser: askForUser } : {}) })"), 'server remembers the question');
   assert.ok(sdk.includes("questions: event.questions });") && sdk.includes("hubEvents.events.setQuestion(agentName, null)"), 'full question on the event stream; cleared when done');
-  assert.ok(app.includes("source.addEventListener('ask_user_done'") && app.includes("showQuestionModal({ request_id: ev.request_id, questions: ev.questions, agent: ev.agent }"), 'desktop shows it from the event stream');
+  // changed on purpose (confirm cards say who and why): the card's header fields (agentDisplay, reason, waitSeconds...) are passed too
+  assert.ok(app.includes("source.addEventListener('ask_user_done'") && app.includes("showQuestionModal({ request_id: ev.request_id, questions: ev.questions, agent: ev.agent, ...(ev.fixed === true ? { fixed: true, change: ev.change } : {}), ...(typeof cardHeaderFields === 'function' ? cardHeaderFields(ev) : {}) }"), 'desktop shows it from the event stream (a hub-built change card keeps fixed and change, and the header fields)');
   assert.ok(app.includes("if (turn.question && turn.question.request_id && !turn.ended) showQuestionModal(turn.question, chatId)"), 'desktop shows it on catch-up');
   assert.ok(app.includes("if (shownQuestions.has(request_id)) return resolve();"), 'desktop dedups');
   assert.ok(m.includes("if (chatOpenFor(ev.agent)) showQuestion(q);") && m.includes("pendingQuestionsByAgent.set(ev.agent, q);"), 'phone shows or parks it');
@@ -136,8 +145,8 @@ test('a pending ask_user question is re-shown from the hub event stream and on t
   assert.ok(m.includes("const parked = pendingQuestionsByAgent.get(name);\n  if (parked) { pendingQuestionsByAgent.delete(name); showQuestion(parked); }"), 'opening the chat shows a parked question');
   assert.ok(m.includes("const pq = pendingQuestionsByAgent.get(rec.agent);") && !m.includes("const pq = pendingQuestionsByAgent.get(name);"), 'own-stream path looks up its own agent');
   assert.ok(m.includes("on('ask_user_done'") && m.includes("if (shownQuestions.has(request_id)) {"), 'phone closes and dedups');
-  assert.ok(m.includes("if (old && !old.isConnected) { chatEl().appendChild(old); scrollChat(); }"), 'an unanswered question survives the chat being closed and reopened');
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v70'/);
+  // changed on purpose (confirm card design pass P4): putting the box back also repaints the suggestion card and the "for you" bar
+  assert.ok(m.includes("if (old && !old.isConnected) { chatEl().appendChild(old); scrollChat(); if (typeof questionCardFoldSync === 'function') questionCardFoldSync(); }"), 'an unanswered question survives the chat being closed and reopened');
 });
 
 test('after a hub restart both pages reload themselves: hello carries the boot id, a changed id triggers a reload once nothing streams', () => {
@@ -150,8 +159,7 @@ test('after a hub restart both pages reload themselves: hello carries the boot i
   assert.ok(writes.some(w => w.includes('"boot":"boot-test-1"')), writes.join('|').slice(0, 300));
   const app = read('app.js'), m = read('mobile.js');
   assert.ok(app.includes("ev.boot !== window.__hubBoot") && app.includes("Object.values(chats).some(c => c && c.controller)") && app.includes('location.reload()'), 'desktop reloads when idle');
-  assert.ok(m.includes("ev.boot !== window.__hubBoot") && m.includes("const busy = () => streams.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges();") && m.includes("const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };"), 'phone reloads when idle and not typing');
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v70'/);
+  assert.ok(m.includes("ev.boot !== window.__hubBoot") && m.includes("const busy = () => streams.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists();") && m.includes("const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };"), 'phone reloads when idle and not typing');
 });
 
 test('a pasted image with no words is a valid chat message (no HTTP 400)', () => {
@@ -160,7 +168,7 @@ test('a pasted image with no words is a valid chat message (no HTTP 400)', () =>
   assert.ok(sdk.includes("'Type a message or attach an image'"));
 });
 
-test('phone: Update hub in the menu (admins only) asks the channel like the desktop dialog, posts it, then restarts', () => {
+test('phone: Update your Maestro in the menu (admins only) asks the channel like the desktop dialog, posts it, then restarts', () => {
   const html = read('mobile.html'), js = read('mobile.js');
   assert.ok(html.includes('<button id="menu-update">') && html.includes('<dialog id="update-sheet"></dialog>'));
   assert.ok(js.includes('async function openUpdateSheet()') && js.includes("$('menu-update').addEventListener('click', openUpdateSheet);"));
@@ -206,11 +214,12 @@ test('the message box keeps a draft per agent: saved as you type, restored when 
   assert.ok(js.includes("const DRAFTS_KEY = 'hub-mobile-drafts';") && js.includes('function saveDraft(agent, text)') && js.includes('function restoreDraft(agent)'));
   assert.ok(js.includes('saveDraft(current, input.value); });'), 'every keystroke is kept');
   assert.ok(js.includes('if (!same) restoreDraft(name);'), 'opening a chat brings its draft back (also after a reload)');
-  // 2000: sendMessage grew (a call's onSendResult report, hub-started-turns change); the draft clear is still in its first part
-  const send = js.slice(js.indexOf('async function sendMessage('), js.indexOf('async function sendMessage(') + 2000);
+  // The whole of sendMessage (to its closing brace at the start of a line), so the check does not break as the function grows.
+  const sendStart = js.indexOf('async function sendMessage(');
+  const send = js.slice(sendStart, js.indexOf('\n}\n', sendStart) + 2);
   assert.ok(send.includes("input.style.height = 'auto';\n    saveDraft(agent, '');"), 'a send clears the draft');
   assert.ok(js.includes("input.value = text;\n        saveDraft(agent, text);"), 'a refused send (409) puts the text back and keeps it');
-  const inter = js.slice(js.indexOf('async function sendInterjection('), js.indexOf('async function sendInterjection(') + 3200);
+  const inter = js.slice(js.indexOf('async function sendInterjection('), js.indexOf('async function sendInterjection(') + 3800);   // (window widened: the refused-by-a-consultation branch was added at the top of the result handling)
   assert.ok(inter.includes("saveDraft(agent, '');") && inter.includes('{ input.value = text; saveDraft(agent, text); }'), 'interjections too');
 });
 
@@ -218,10 +227,14 @@ test('the app does not reload itself while the message box is in use (focused or
   const js = read('mobile.js');
   assert.ok(js.includes("function typingNow() { const i = $('msg-input'); return !!i && (document.activeElement === i || !!i.value.trim()); }"));
   const reloads = js.split('location.reload()').length - 1;
-  assert.strictEqual(reloads, 4, 'four reload sites: hub back after Restart, hub restarted, new app version, and ⋮ → Reload app (only when the person presses it; the draft is saved first)');
-  assert.ok(js.includes("go: () => { if (current && $('msg-input')) saveDraft(current, $('msg-input').value); location.reload(); },"), 'Reload app saves the draft right before reloading');
-  assert.ok(js.includes("const busy = () => streams.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges();\n        const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };"), 'after a hub restart');
-  assert.ok(js.includes("const busy = () => streams.size || reattaches.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges();\n      const go = () => { if (busy()) { setTimeout(go, 2000); return; } toast('Updating to the new version…'); setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };"), 'after a new app version');
+  // changed on purpose (restart pick-up): a fifth site, the page loaded while your Maestro was away loads again once it is back, never under a draft or while typing
+  assert.strictEqual(reloads, 5, 'five reload sites: hub back after Restart, hub restarted, new app version, ⋮ → Reload app (only when the person presses it; the draft is saved first), and a page loaded while away once it is back');
+  // changed on purpose (restart pick-up review): the away reload uses the same busy test as the boot-id reload (hubAwayBusy), and only a first check that found My Maestro away reloads
+  assert.ok(js.includes("if (hubAwayBusy(since)) { setTimeout(go, 2000); return; } window.__hubReloading = true; location.reload();"), 'the away reload waits while a reply streams, the box is in use or holds a draft');
+  assert.ok(js.includes("function hubAwayBusy(since) { return streams.size || reattaches.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists(); }"));
+  assert.ok(js.includes("go: () => { if (current && $('msg-input')) saveDraft(current, $('msg-input').value); if (reloadKeepChat) reloadStash(); reloadKeepChat = false; location.reload(); },"), 'Reload app saves the draft right before reloading (and, from the ↻ arrows, the open chat)');
+  assert.ok(js.includes("const busy = () => streams.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists();\n        const go = () => { if (busy()) { setTimeout(go, 2000); return; } setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };"), 'after a hub restart');
+  assert.ok(js.includes("const busy = () => streams.size || reattaches.size || (typingNow() && Date.now() - since < 600000) || dialogGuard.hasChanges() || hubDraftExists();\n      const go = () => { if (busy()) { setTimeout(go, 2000); return; } toast('Updating to the new version…'); setTimeout(() => { if (busy()) go(); else location.reload(); }, 800); };"), 'after a new app version');
 });
 
 test('the ⋮ menu never runs past the bottom of the screen: it is capped to the screen and scrolls inside itself', () => {

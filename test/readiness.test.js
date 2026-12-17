@@ -25,7 +25,7 @@ test('a fresh Mac install updated from before multi-user: no account, no Docker,
   assert.match(byId(r, 'docker').fix, /Docker Desktop for Mac/);
   assert.match(byId(r, 'poppler').fix, /brew install poppler/);
   assert.match(byId(r, 'browser-render').fix, /playwright install firefox/);
-  assert.strictEqual(byId(r, 'search').level, 'info');
+  assert.strictEqual(byId(r, 'search').level, 'warn', 'DuckDuckGo alone is the thin fallback: a warning now, not advice');
   assert.match(byId(r, 'supervisor').title, /no launchd service/);
   assert.strictEqual(byId(r, 'provider').level, 'ok');
   assert.strictEqual(r.critical, 1);
@@ -42,7 +42,7 @@ test('a Mac with a member and no Docker: critical, with the consequence spelled 
   }).check();
   const d = byId(r, 'docker');
   assert.strictEqual(d.level, 'critical');
-  assert.match(d.title, /Docker is missing and 1 agent\(s\) need a sandbox/);
+  assert.match(d.title, /Docker is missing and 1 agent needs a sandbox/);
   assert.match(d.detail, /get NO shell or file tools/);
   assert.strictEqual(byId(r, 'tools-default').level, 'warn');
   assert.match(byId(r, 'tools-default').fix, /set to hub/);
@@ -52,7 +52,7 @@ test('a Mac with a member and no Docker: critical, with the consequence spelled 
   assert.strictEqual(byId(r, 'supervisor').level, 'ok');
 });
 
-test('Docker present but no image: a one-click build action; sign-in missing for Claude agents is critical with the login command', async () => {
+test('Docker present but no image: a one-click build action; sign-in missing for Claude agents is critical with the button sentence and no command', async () => {
   const r = await createReadiness({
     platform: 'linux', hasUsers: () => true, listUsers: () => [{ login: 'a', role: 'admin', totpEnabled: false }],
     agents: async () => [{ name: 'w', model: 'claude-sdk/claude-sonnet-5-5', sandbox: 'container' }], hasSdkCredentials: () => false,
@@ -61,7 +61,8 @@ test('Docker present but no image: a one-click build action; sign-in missing for
   assert.strictEqual(byId(r, 'sandbox-image').level, 'critical');
   assert.deepStrictEqual(byId(r, 'sandbox-image').action, { label: 'Build the sandbox image', api: '/api/sandbox/build', method: 'POST' });
   assert.strictEqual(byId(r, 'claude-signin').level, 'critical');
-  assert.match(byId(r, 'claude-signin').fix, /claude login/);
+  assert.match(byId(r, 'claude-signin').fix, /Press Sign in again in Settings → Status and follow the steps on the page\. No restart is needed\./);
+  assert.doesNotMatch(byId(r, 'claude-signin').fix, /mymaestro connect|terminal/i);
   assert.strictEqual(byId(r, 'totp').level, 'warn');
   assert.match(byId(r, 'supervisor').title, /Supervised by systemd/);
   assert.strictEqual(r.critical, 2);
@@ -88,9 +89,10 @@ test('wiring: admin route, Settings checklist, admin banner, Users page note, ch
   const app = read('app.js');
   assert.match(app, /<div class="st-section" id="st-ready-section"><h4>Setup checklist<\/h4>/);
   assert.match(app, /setTimeout\(loadReadiness, 0\);/);
-  for (const fn of ['loadReadiness', 'readinessAction', 'paintReadinessBanner']) assert.match(app, new RegExp(`async function ${fn}\\(`), fn);
-  assert.match(app, /paintNoAccountsNotice\(\);\s*\n\s*paintReadinessBanner\(\)\.catch/);
-  assert.match(app, /i\.level === 'critical' && i\.id !== 'accounts' && i\.id !== 'provider'/, 'the two states with their own banners are not doubled');
+  for (const fn of ['loadReadiness', 'readinessAction']) assert.match(app, new RegExp(`async function ${fn}\\(`), fn);
+  assert.doesNotMatch(app, /paintReadinessBanner|hub-readiness-notice/, 'the setup banner is gone: a critical checklist item is a Fix now item in the one banner (P4-15)');
+  const R = require('../lib/ui-review.js').build({ readiness: { items: [{ id: 'claude-signin', level: 'critical', title: 'Claude is not signed in' }, { id: 'accounts', level: 'critical', title: 'No admin' }, { id: 'provider', level: 'critical', title: 'No provider' }] }, setup: { setupNeeded: true } });
+  assert.deepStrictEqual(R.fix.map((p) => p.id), ['provider', 'ready:claude-signin'], 'the two states with their own lines (accounts, provider) are not doubled when their own source supplied them');
   const users = read('users.html');
   assert.match(users, /id="invite-readiness"/);
   assert.match(users, /fetch\('\/api\/readiness'/);
@@ -106,8 +108,10 @@ test('agents on ChatGPT with Codex signed out: critical, with the command that f
   const agents = async () => [{ name: 'maestro', model: 'codex-cli/gpt-x' }];
   const out = await createReadiness({ ...base, agents, hasCodexSignIn: async () => false }).check();
   assert.strictEqual(byId(out, 'chatgpt-signin').level, 'critical');
-  assert.match(byId(out, 'chatgpt-signin').title, /1 agent\(s\) use ChatGPT through Codex/);
-  assert.match(JSON.stringify(byId(out, 'chatgpt-signin')), /mymaestro connect chatgpt/);
+  assert.match(byId(out, 'chatgpt-signin').title, /1 agent uses ChatGPT through Codex/);
+  assert.strictEqual(byId(out, 'chatgpt-signin').action, 'chatgpt-signin');
+  assert.strictEqual(byId(out, 'chatgpt-signin').fix, 'Press Sign in to ChatGPT and follow the steps on the page. No restart is needed.');
+  assert.doesNotMatch(JSON.stringify(byId(out, 'chatgpt-signin')), /mymaestro|terminal/);
   assert.strictEqual(byId(await createReadiness({ ...base, agents, hasCodexSignIn: async () => true }).check(), 'chatgpt-signin'), undefined);
   assert.strictEqual(byId(await createReadiness({ ...base, agents: async () => [{ name: 'a', model: 'claude-sdk/x' }], hasCodexSignIn: () => false }).check(), 'chatgpt-signin'), undefined);
 });
@@ -119,8 +123,10 @@ test('agents on ChatGPT with Codex itself missing (a Node.js update took it): cr
   const out = await createReadiness({ ...base, agents, hasCodexBinary: () => false, hasCodexSignIn: async () => { asked++; return false; } }).check();
   const item = byId(out, 'chatgpt-signin');
   assert.strictEqual(item.level, 'critical');
-  assert.match(item.title, /2 agent\(s\) use ChatGPT through Codex but Codex is not installed/);
-  assert.match(JSON.stringify(item), /mymaestro connect chatgpt/);
+  assert.match(item.title, /2 agents use ChatGPT through Codex but Codex is not installed/);
+  assert.strictEqual(item.action, 'chatgpt-signin');
+  assert.strictEqual(item.fix, 'Press Sign in to ChatGPT and follow the steps on the page. No restart is needed.');
+  assert.doesNotMatch(JSON.stringify(item), /mymaestro|terminal/);
   assert.strictEqual(asked, 0, 'the sign-in is not asked of a program that is not there');
   assert.strictEqual(byId(await createReadiness({ ...base, agents: async () => [{ name: 'a', model: 'claude-sdk/x' }], hasCodexBinary: () => false }).check(), 'chatgpt-signin'), undefined, 'no ChatGPT agents: quiet');
 });
@@ -155,7 +161,22 @@ test('admin two-factor optional: the totp warning becomes an info item; required
   for (const v of [undefined, true, 'false', null]) {
     const r = await mk([off], v);
     assert.strictEqual(byId(r, 'totp').level, 'warn');
-    assert.strictEqual(byId(r, 'totp').title, '1 admin account(s) without two-factor');
+    assert.strictEqual(byId(r, 'totp').title, '1 admin account without two-factor');
     assert.strictEqual(byId(r, 'admin-2fa-optional'), undefined);
   }
+});
+
+test('an agent kept to itself counts as boxed even when it says sandbox off (the same rule as lib/sandbox mode()); the admin default counts too', async () => {
+  const base = {
+    platform: 'linux', hasUsers: () => true, listUsers: () => [{ login: 'a', role: 'admin', totpEnabled: true }],
+    hasSdkCredentials: () => true, sandboxStatus: async () => ({ docker: false, imageReady: false }),
+    fetchStatus: async () => ({ renderer: true, pdftotext: true }), searchChain: () => ['brave', 'duckduckgo'], supervisor: () => 'systemd',
+  };
+  const kept = await createReadiness({ ...base, agents: async () => [{ name: 'k', model: 'openai/gpt-5.6', sandbox: 'off', isolated: true }] }).check();
+  assert.strictEqual(byId(kept, 'docker').level, 'critical', 'Docker missing matters: the kept agent needs its box');
+  assert.match(byId(kept, 'docker').title, /1 agent needs a sandbox/);
+  const plain = await createReadiness({ ...base, agents: async () => [{ name: 'p', model: 'openai/gpt-5.6', sandbox: 'off' }] }).check();
+  assert.strictEqual(byId(plain, 'docker').level, 'info', 'an ordinary agent outside a box: Docker is not needed yet');
+  const adminDefault = await createReadiness({ ...base, getSetting: (k) => (k === 'sandboxDefaults' ? { admin: 'container' } : undefined), agents: async () => [{ name: 'p', model: 'openai/gpt-5.6' }] }).check();
+  assert.strictEqual(byId(adminDefault, 'docker').level, 'critical', 'an admin-side agent boxed by the default needs Docker too');
 });

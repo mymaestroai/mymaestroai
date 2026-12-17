@@ -50,7 +50,7 @@ function callEnv(over) {
 }
 
 test('help text: the call help names Bluetooth hands-free in a car or speaker (app, phone page)', () => {
-  const want = 'Hands-free works with the app open and the screen on, also through a car\'s Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported.';
+  const want = 'Hands-free works with the app open and the screen on, also through a car\'s Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported. Tap to talk: tap the mic, speak, tap again to send (or hold it while you speak and let go).';   // the Tap to talk sentence was added with the press mode
   assert.ok(js.includes("const VOICE_CALL_HELP = '" + want.replace(/'/g, "\\'") + "';"), 'VOICE_CALL_HELP');
   assert.ok(html.includes('<p id="cp-help">' + want.replace(/'/g, '&#39;') + '</p>') || html.includes('<p id="cp-help">' + want + '</p>'), 'cp-help in the html');
 });
@@ -407,7 +407,17 @@ test('car check: the old method is gone from the page; voiceMicOpen is exactly w
   for (const name of ['voiceCarSlice', 'VOICE_CAR_SLICE', 'VOICE_CAR_WINDOW', 'playbackTime', 'VOICE_CAR_AT', 'VOICE_CAR_END']) assert.ok(!own.includes(name), name + ' is gone from the page code');
   assert.ok(/voiceCarAnalyse\(/.test(own) && /voiceCarRecord\(/.test(own));
   const fn = (s) => { const i = s.indexOf('async function voiceMicOpen('); return s.slice(i, s.indexOf('function voiceMeterPaint', i)); };
-  if (baseJs !== null) assert.strictEqual(fn(js), fn(baseJs));
+  // the microphone guidance marks errors of the capture itself (voiceMicMark): those lines are the only change since the base
+  const marked = [
+    ["  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw voiceMicMark(new Error('This browser cannot use the microphone here (it needs https)'));   // no capture: the guidance\n  if (!AC) throw new Error('This browser cannot use the microphone here (it needs https)');   // no audio: its own words\n",
+     "  if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser cannot use the microphone here (it needs https)');\n"],
+    ["catch (e) { try { ctx.close(); } catch { /* closed */ } throw voiceMicMark(e); }", "catch (e) { try { ctx.close(); } catch { /* closed */ } throw e; }"],
+  ];
+  if (baseJs !== null) {
+    let now = fn(js);
+    for (const [n, o] of marked) { assert.ok(now.includes(n), 'the marked capture lines'); now = now.replace(n, o); }
+    assert.strictEqual(now, fn(baseJs));
+  }
   assert.match(sliceBetween('async function voiceRoomRun()', '// ── Voice sheet (menu, Voice) ──'), /voiceCar\.running/);
   assert.match(sliceBetween('async function voiceTestToggle()', '// ── Car or Bluetooth check'), /voiceCar\.running/);
 });
@@ -415,8 +425,10 @@ test('car check: the old method is gone from the page; voiceMicOpen is exactly w
 // ── things that must not change ──
 const fnSrc = (text, name) => { const i = text.indexOf('function ' + name + '('); assert.ok(i > 0, name); const j = text.indexOf('\nfunction voiceCallStalled(', i); assert.ok(j > i); return text.slice(i, j); };
 test('Media Session code is unchanged against the base commit', { skip: baseJs === null }, () => {
-  assert.strictEqual(fnSrc(js, 'voiceMediaSession'), fnSrc(baseJs, 'voiceMediaSession'));
-  assert.ok(js.includes("for (const a of ['pause', 'stop']) { try { ms.setActionHandler(a, () => voiceCallHangUp()); }"));
+  // the call log (Copy call details) adds ONE thing to the handlers: it records media.action and says which action hung up; nothing else changed
+  const logged = "ms.setActionHandler(a, () => { typeof voiceLog === 'function' && voiceLog('media.action', { action: a }); voiceCallHangUp('media.' + a); }); }";
+  assert.ok(fnSrc(js, 'voiceMediaSession').includes(logged));
+  assert.strictEqual(fnSrc(js, 'voiceMediaSession').replace(logged, "ms.setActionHandler(a, () => voiceCallHangUp()); }"), fnSrc(baseJs, 'voiceMediaSession'));
 });
 
 test('the call panel has the microphone line and the "Try the microphone again" button, hidden to begin with', () => {
@@ -445,5 +457,5 @@ test('voiceCallDeps(vc): deps.vad passes setPlaybackActive(on, now) with both ar
 test('round 2: the phone check passes the Mic level to the recorder; a failed Tap to talk says so', () => {
   const mob = read('mobile.js');
   assert.ok(/voiceCarRecord\(\{[^}]*micLevel: voicePrefsNow\(\)\.micLevel/.test(mob), 'Mic level passed');
-  assert.ok(mob.includes("vc.call.retryMic()).then((ok) => { if (!ok && voiceCall === vc) toast('Still no microphone.'); }"), 'failed retry toasts');
+  assert.ok(mob.includes("toast(err ? voiceErr(err) : 'Still no microphone.', 10000); }; Promise.resolve(vc.call.retryMic()).then((ok) => { if (!ok) again(); }, again);"), 'a failed retry toasts, with the reason when it is known');
 });

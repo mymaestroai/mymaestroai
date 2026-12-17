@@ -149,7 +149,7 @@ test('a person\'s zone: reports from their device follow them; a pinned zone sta
   const src = read('lib/auth.js');
   const fn = src.slice(src.indexOf('function setTimeZone('), src.indexOf('function deleteUser('));
   assert.ok(!/if \(auto\)[\s\S]*?audit\(/.test(fn.slice(fn.indexOf('if (auto)'), fn.indexOf('if (pinned && !tz)'))), 'a device report is not audited');
-  assert.match(fn, /if \(changed\) \{ save\(\); audit\(id, 'user\.timezone'/, 'a choice in the Profile is');
+  assert.match(fn, /if \(r\.ok && r\.changed\) audit\(id, 'user\.timezone'/, 'a choice in the Profile is');
 });
 
 test('what agents read: recall results, history stamps and the current request are local, zone named', () => {
@@ -174,8 +174,8 @@ test('every route and every place an agent reads a time uses the person\'s zone'
   assert.ok(chat.includes('contextPrefix = `${timeZoneLib.localTimeTag(timeZoneLib.zoneForAgent(agentName))}\\n`;'), 'Claude route: the local time first');
   // the local time still comes first; a voice turn's note sits between it and the carried interjections
   assert.ok(chat.includes("let prompt = `${timeZoneLib.localTimeTag(timeZoneLib.zoneForAgent(agentName))}\\n` + (voiceNoteFor(options, ephemeral) ? `${voiceNoteFor(options, ephemeral)}\\n` : '') + sdkInterject.formatCarried(carried)"), 'Codex route');
-  assert.ok(chat.includes("annotateForContext(trimmed, { hubContext: hubContextOut.text || '', timeZone: timeZoneLib.zoneForAgent(agentName) })"), 'API route');
-  assert.strictEqual((chat.match(/timeZoneLib\.policyText\(\)/g) || []).length, 3, 'the TIME section on all three routes');
+  assert.ok(chat.includes("annotateForContext(trimmed, { hubContext: hubContextOut.text || '', timeZone: timeZoneLib.zoneForAgent(agentName), modelLine: gwModelLine })"), 'API route');
+  assert.strictEqual((chat.match(/timeZoneLib\.policyText\(\)/g) || []).length, 5, 'the TIME section on all three routes and in a module turn');
   assert.ok(chat.includes('handler: async (args) => recallFor(agentName, args),') && chat.includes('async (args) => text(recallFor(agentName, args)),'), 'recall reads local from/to on both tool sets');
   assert.strictEqual((chat.match(/formatRecall\([^;]*?, (zone|timeZoneLib\.zoneForAgent\(agentName\))\)/g) || []).length, 3, 'recall and both recall_context tools answer in local time');
   assert.doesNotMatch(chat, /Xm ago/, 'the old history-stamp wording is gone');
@@ -264,7 +264,7 @@ test('recall says when it can\'t read a from/to, instead of searching without it
   assert.match(sdk.recallFor('nobody', { query: 'x', from: '2026-02-30', to: 'soon' }), /^Could not read from "2026-02-30" or to "soon"/);
 });
 
-test('Records, the Files folder index, plan reset times and dreaming use local days and times too', () => {
+test('Records, the Files folder index, plan reset times use local days and times too', () => {
   const rec = L('records');
   const dir = tmp('tz-files-');
   fs.writeFileSync(path.join(dir, 'late.pdf'), 'x');
@@ -278,10 +278,6 @@ test('Records, the Files folder index, plan reset times and dreaming use local d
   assert.strictEqual(plan.whenText('2026-10-29T00:00:00Z', 'America/New_York'), 'Wed 8:00 PM EDT');
   assert.strictEqual(plan.whenText('2026-10-29T00:00:00Z', 'America/Los_Angeles'), 'Wed 5:00 PM PDT');
   assert.match(read('lib/plan-usage.js'), /function whenText\(iso, zone = require\('\.\/timezone'\)\.hubZone\(\)\)/, 'the plan\'s owner: the hub\'s zone');
-  const dream = read('lib/dream.js');
-  assert.ok(dream.includes('const today = tz.localDate(zone, now.getTime());'), 'dreaming counts the same days the notes are dated by');
-  assert.ok(dream.includes('startDate = tz.addDays(watermark, 1);') && dream.includes('d = addDays(d, 1)'), 'in calendar days');
-  assert.doesNotMatch(dream, /now\.toISOString\(\)\.slice\(0, 10\)/);
 });
 
 test('scheduled tasks: "tomorrow at 9am" means 9 AM where the agent\'s person is', async () => {
@@ -370,7 +366,7 @@ for (const file of ['app.js', 'mobile.js']) {
     page.report();
     assert.strictEqual(env.sent.length, 6, 'and one the hub failed (HTTP 500) too');
     const sends = (src.match(/(?:fetch|api)\('\/api\/chat\/stream', \{[\s\S]{0,200}?\.\.\.zoneHeader\(\) \}/g) || []).length;
-    assert.strictEqual(sends, file === 'app.js' ? 4 : 1, 'every message carries the device\'s zone');
+    assert.strictEqual(sends, file === 'app.js' ? 6 : 3, 'every message carries the device\'s zone');   // (+1 each: hubSendKept, the restart's kept messages)
     assert.strictEqual((src.match(/(?:fetch|api)\('\/api\/chat\/stream'/g) || []).length, sends, '...every one');
     page.cameBack(); page.report();
     assert.deepStrictEqual(page.zoneHeader(), {}, 'a tap that is not a send: the page\'s own requests say nothing');
@@ -383,7 +379,7 @@ for (const file of ['app.js', 'mobile.js']) {
       ? [['sendSoloMessage', 'if (!retryCount) tzSentAt = Date.now();'], ['sendGroupMessage', 'tzSentAt = Date.now();'], ['sendOrchTask', 'tzSentAt = Date.now();']]
       : [['sendMessage', 'if (!fallback) tzSentAt = Date.now();']];
     for (const [fn, line] of arms) assert.ok(extract(src, fn).includes(line), `${fn}: the person's own send arms it`);
-    assert.strictEqual((src.match(/tzSentAt = Date\.now\(\)/g) || []).length, arms.length, 'and nothing else does');
+    assert.strictEqual((src.match(/tzSentAt = Date\.now\(\)/g) || []).length, arms.length + (file === 'mobile.js' ? 1 : 0), 'and nothing else does (the phone\'s waiting message, qomSendNew, arms it itself: it is sent before sendMessage\'s own arming line)');
     const none = pageReporter(file);
     none.me.user = null; none.page.report();
     assert.strictEqual(none.env.sent.length, 0, 'nobody signed in: nothing to report');

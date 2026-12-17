@@ -15,7 +15,7 @@ test('the model line carries a transparent native select (16px so iOS does not z
 
 test('filled from /api/models, grouped by vendor and who pays; admins only; refreshed on open and on agent_updated', () => {
   assert.match(js, /async function fillModelPick\(\)/);
-  assert.match(js, /if \(!a \|\| !isAdmin\(\)\) \{ sel\.hidden = true;/);
+  assert.match(js, /if \(!a \|\| !isAdmin\(\) \|\| !canChangeAgent\(a\)\) \{ sel\.hidden = true;/);
   assert.match(js, /const key = v === 'Local' \? 'Local' : `\$\{v\} · \$\{mpRoute\(m, true\)\}`;/);
   assert.match(js, /await api\('\/api\/models'\)/);
   assert.match(js, /\$\(.chat-model.\)\.textContent = modelText\(a\);\n  fillModelPick\(\); fillEffortPick\(\);/);

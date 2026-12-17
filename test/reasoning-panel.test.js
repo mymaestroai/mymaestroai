@@ -87,11 +87,12 @@ test('Claude client: summarized thinking is asked for on the models that think a
   for (const m of yes) assert.strictEqual(sdkChat.adaptiveThinking(m), true, m);
   for (const m of no) assert.strictEqual(sdkChat.adaptiveThinking(m), false, String(m));
   const src = read('lib/sdk-chat.js');
-  assert.match(src, /showReasoning\(\) && adaptiveThinking\(sdkModel\) \? \{ thinking: \{ type: 'adaptive', display: 'summarized' \} \}/);
+  assert.match(src, /\.\.\.\(adaptiveThinking\(sdkModel\) \? \{ thinking: \{ type: 'adaptive', display: 'summarized' \} \} : \{\}\),/);
+  assert.ok(!/showReasoning\(/.test(src), 'no setting any more: the thinking is always asked for');
   // its thinking deltas reach the page as reasoning events, a sub-agent's never
   assert.match(src, /evt\.delta\?\.type === 'thinking_delta'\) \{\s*if \(evt\.delta\.thinking && !sdkWorkers\.workerFor\(msg\)\)/);
-  // the setting turns all of it off (no request, no events)
-  assert.match(src, /function sendReasoning\(res, model, text\) \{ if \(typeof text === 'string' && text && showReasoning\(\)\)/);
+  // always shown when it arrives: no setting gates the event
+  assert.match(src, /function sendReasoning\(res, model, text\) \{ if \(typeof text === 'string' && text\) sendSSE/);
 });
 
 test('Claude on the API: the adapter passes thinking on as reasoning, never as reply text', async () => {
@@ -167,12 +168,30 @@ test('Codex: reasoning summaries stream as reasoning actions; a summary only see
   assert.ok(!codexCli.buildArgs({ model: 'm', cwd: '/w', sandbox: 'read-only' }).some(a => a.startsWith('model_reasoning_summary')));
 });
 
-test('settings: showReasoning is a plain on/off, on unless turned off', () => {
-  const server = read('server.js');
-  assert.match(server, /if \(patch && patch\.showReasoning !== undefined\) patch\.showReasoning = patch\.showReasoning !== false;/);
+test('settings: no switch any more; a stored showReasoning=false changes nothing', () => {
   const app = read('app.js');
-  assert.match(app, /id="st-reasoning" \$\{data\.showReasoning !== false \? 'checked' : ''\} onchange="saveReasoningToggle\(this\.checked\)"/);
-  assert.match(app, /body: JSON\.stringify\(\{ showReasoning: !!on \}\)/);
+  assert.ok(!app.includes('st-reasoning') && !app.includes('saveReasoningToggle') && !app.includes('showReasoning'), 'the desktop Settings screen has no Reasoning switch');
+  assert.ok(!read('mobile.js').includes('showReasoning') && !read('mobile.html').includes('st-reasoning'), 'the phone has none either');
+  assert.ok(!read('lib/settings-apply.js').includes('showReasoning'), 'no cleaner for it in the settings route');
+  assert.ok(!read('templates/settings-records.json').includes('showReasoning'), 'the settings catalogue does not offer it');
+  assert.ok(!read('lib/ui-settings-groups.js').includes('st-reasoning'));
+  // the server code never reads it
+  for (const f of ['lib/sdk-chat.js', 'lib/gateway-client.js', 'lib/openrouter.js', 'lib/gateway-reasoning.js', 'lib/codex-cli/app-server.js', 'lib/codex-cli/index.js']) assert.ok(!/getSetting\('showReasoning'/.test(read(f)), f);
+});
+
+test('Codex: the reasoning summary is always asked for', () => {
+  const src = read('lib/sdk-chat.js');
+  assert.strictEqual((src.match(/reasoningSummary: 'auto'/g) || []).length, 2, 'app-server thread and the CLI args');
+  assert.ok(!/reasoningSummary: showReasoning/.test(src));
+});
+
+test('pages: a reasoning event shows whatever an old stored showReasoning says (the server sends it, the page paints it)', () => {
+  // The server side: sendReasoning writes the event with no check of any setting; a stored false is never read.
+  const sdk = require('fs').readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
+  assert.ok(!/getSetting\('showReasoning'/.test(sdk));
+  // The pages paint on the event alone.
+  assert.ok(read('app.js').includes("oc.type === 'reasoning'"));
+  assert.ok(read('mobile.js').includes("'reasoning'"));
 });
 
 test('desktop page: the panel survives message rewrites, follows turns from anywhere and shows saved reasoning', () => {
@@ -183,9 +202,10 @@ test('desktop page: the panel survives message rewrites, follows turns from anyw
     assert.match(body(fn), /setMessageHtml\(el, /, fn);
     assert.doesNotMatch(body(fn), /\bel\.innerHTML = /, fn);
   }
-  assert.match(body('setMessageHtml'), /const box = el\.querySelector\(':scope > \.reason-stream'\);\s*el\.innerHTML = html;\s*if \(box\) placeReasoningPanel\(el, box\);/);
+  assert.match(body('setMessageHtml'), /const box = el\.querySelector\(':scope > \.reason-stream'\);[\s\S]*el\.innerHTML = html;\s*if \(box\) placeReasoningPanel\(el, box\);/);
   // text only
-  assert.match(body('paintReasoning'), /body\.textContent = /);
+  assert.match(body('rsnSetText'), /b\.textContent = shown;/);   // the one place the text is written
+  assert.match(body('paintReasoning'), /rsnSetText\(body, st, st\.live\);/);
   assert.doesNotMatch(body('paintReasoning'), /\.innerHTML = [^'`]*st\.text/);
   // own streams (single chat, rounds, group), turns followed through hub events, catch-up, saved replies, re-attach
   assert.strictEqual((app.match(/appendReasoning\(msgId, chatId, oc\d?\)/g) || []).length, 3);
@@ -220,7 +240,8 @@ test('phone: the panel sits outside the reply body, follows every holder and sho
   assert.match(m, /case 'reasoning': reasoningAdd\(rec, g\.text\); break;/);
   assert.match(m, /on\('turn_reasoning', onTurnReasoning\);/);
   assert.match(m, /el\.insertBefore\(box, el\.querySelector\(':scope > \.tsn'\) \|\| \(holder\.bubble\.body && holder\.bubble\.body\.parentNode === el \? holder\.bubble\.body : el\.firstChild\)\);/, 'above the tool panel, outside the reply body');
-  assert.match(m, /body\.textContent = rsnText\(r\);/);
+  assert.match(m, /b\.textContent = shown;/);   // rsnSetText, the one place the text is written
+  assert.match(m, /rsnSetText\(body, r, r\.live\);/);
   assert.match(m, /ra\.rsn = rec\.rsn;/, 'a lost stream\'s reasoning carries over to the re-attach');
   assert.match(m, /if \(rec\.rsn\) paintReasoning\(rec\);/, 'a reopened chat repaints its stream\'s panel');
   assert.match(m, /if \(r\.rsn\) paintReasoning\(r\);/, 'and its re-attach\'s');

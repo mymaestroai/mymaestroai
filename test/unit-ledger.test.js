@@ -121,7 +121,7 @@ test('overCap: caps off never caps; per-agent first, then hub; limits are inclus
   assert.strictEqual(l.overCap('small').capped, false);
   assert.strictEqual(l.overCap('never-seen').agentSpend, 0);
   c = { hubDailyUsd: 4 };
-  assert.strictEqual(l.overCap('small').reason, 'the hub is over its daily pay-per-use cap ($4.00 of $4)');
+  assert.strictEqual(l.overCap('small').reason, 'your Maestro is over its daily pay-per-use cap ($4.00 of $4)');
   assert.strictEqual(l.overCap('never-seen').capped, true, 'hub cap applies to agents with no spend');
   c = { perAgentDailyUsd: 3, hubDailyUsd: 4 };
   assert.match(l.overCap('big').reason, /^big is over/, 'agent reason wins when both apply');
@@ -157,7 +157,12 @@ test('approvals: request returns id + pending promise; list/get/pendingFor expos
   const { id, promise } = a.request(spec({ detail: 'd', role: 'r', origin: 'chat', secret: 'hidden', input: { command: 'rm x' } }));
   assert.match(id, /^ap_[0-9a-z]+_[0-9a-f]{6}$/);
   const v = a.get(id);
-  assert.deepStrictEqual(Object.keys(v).sort(), ['agent', 'allowKey', 'argsHash', 'cls', 'createdAt', 'detail', 'expiresAt', 'id', 'origin', 'role', 'summary', 'tool']);
+  // updated on purpose (confirm-card context): the card's header fields (who asks, the real wait, no answer = denied) are public too
+  // recommend added on purpose (recommend cards): the card shows it
+  assert.deepStrictEqual(Object.keys(v).sort(), ['agent', 'agentDisplay', 'agentIcon', 'allowKey', 'argsHash', 'cls', 'createdAt', 'detail', 'expiresAt', 'id', 'onNoAnswer', 'origin', 'recommend', 'role', 'summary', 'tool', 'waitSeconds']);
+  assert.ok(!('secret' in v) && !('input' in v), 'private fields stay out of the public view');
+  assert.strictEqual(v.waitSeconds, DEFAULT_TIMEOUT_MS / 1000);
+  assert.strictEqual(v.onNoAnswer, 'denied');
   assert.strictEqual(v.argsHash, hashArgs('Bash', { command: 'rm x' }));
   assert.strictEqual(new Date(v.expiresAt) - new Date(v.createdAt), DEFAULT_TIMEOUT_MS);
   assert.strictEqual(a.list().length, 1); assert.strictEqual(a.pendingFor('a1').length, 1); assert.strictEqual(a.pendingFor('zz').length, 0);

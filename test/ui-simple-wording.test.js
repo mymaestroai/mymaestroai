@@ -39,6 +39,7 @@ test('phone: setSendMode calls the Simple look and both bubbles pass through ask
   const m = read('mobile.js');
   assert.match(m, /if \(typeof simpleSendLook === 'function'\) simpleSendLook\(b, input, interject\);/);
   assert.match(m, /function simpleSendLook\(b, input, interject\) \{\n\s+if \(!simpleOn\(\) \|\| !interject\) return;/);
-  assert.match(m, /function addUserBubble\(text, images\) \{\n\s+if \(typeof simpleAskText === 'function'\) text = simpleAskText\('user', text\);/);
+  // changed (Simple provenance): a third argument, auto, says whether Simple may match the line by its text
+  assert.match(m, /function addUserBubble\(text, images, auto\) \{\n\s+if \(typeof simpleAskText === 'function'\) text = simpleAskText\('user', text\);/);
   assert.match(m, /function addAssistantBubble\(content\) \{\n\s+if \(typeof simpleAskText === 'function'\) content = simpleAskText\('assistant', content\);/);
 });

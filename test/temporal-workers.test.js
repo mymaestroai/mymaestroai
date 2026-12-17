@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(false); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
@@ -29,6 +30,9 @@ describe('temporal workers: virtual agents', () => {
     assert.match(ro, /READ-ONLY/); assert.match(ro, /cannot delegate/); assert.match(ro, /"maestro"/); assert.match(ro, /scan logs/);
     assert.match(tw.workerContext({ parent: 'x', toolScope: 'full' }), /may read, write and run commands/);
     assert.match(tw.workerContext({ parent: 'x', toolScope: 'none' }), /no tools/);
+    for (const toolScope of ['none', 'read', 'full']) {
+      assert.ok(tw.workerContext({ parent: 'x', toolScope }).includes('Use absolute paths, or `cd /abs/dir && command` (not `cd dir; command`).'));
+    }
   });
 });
 
@@ -102,7 +106,9 @@ describe('temporal workers: tool scope', () => {
     }
   });
   it('read scope blocks writing; full scope does not', () => {
-    for (const t of ['Bash', 'Write', 'Edit']) { assert.ok(tw.gatewayExcludesFor('read').includes(t)); assert.ok(tw.sdkDisallowedFor('read').includes(t)); assert.ok(!tw.gatewayExcludesFor('full').includes(t)); assert.ok(!tw.sdkDisallowedFor('full').includes(t)); }
+    assert.ok(!tw.gatewayExcludesFor('read').includes('Bash'), 'gateway offers the helper stub');
+    assert.ok(tw.sdkDisallowedFor('read').includes('Bash'), 'client Bash remains blocked');
+    for (const t of ['Write', 'Edit']) { assert.ok(tw.gatewayExcludesFor('read').includes(t)); assert.ok(tw.sdkDisallowedFor('read').includes(t)); assert.ok(!tw.gatewayExcludesFor('full').includes(t)); assert.ok(!tw.sdkDisallowedFor('full').includes(t)); }
     assert.ok(!tw.sdkDisallowedFor('read').includes('Read')); assert.ok(tw.sdkDisallowedFor('none').includes('Read'));
   });
 });
@@ -130,6 +136,17 @@ describe('temporal workers: running', () => {
     assert.strictEqual(tw.listVirtual().filter(v => v.parent === 'm').length, 0, 'failed worker is released too');
   });
 
+  it('a job the limiter gives up on reports its real wall time, not 0', async () => {
+    // The stub limiter runs the attempt (which itself took ~120 ms and failed) and then
+    // throws a non-transient error, so runWorkers' outer catch builds the fallback result.
+    const gaveUp = { run: async (p, attempt) => { await attempt(); const e = new Error('limiter gave up'); e.pacing = { kind: 'down', transient: false, final: true, attempts: 1 }; throw e; } };
+    const res = await tw.runWorkers([job(1, 'openai')], { parent: 'm', limiter: gaveUp,
+      runOne: async () => { await sleep(120); throw new Error('provider exploded'); } });
+    assert.strictEqual(res[0].ok, false);
+    assert.match(res[0].text, /\[FAILED\]/);
+    assert.ok(res[0].secs >= 0.1, `failed job that ran ~120 ms must report its wall time, got ${res[0].secs}`);
+  });
+
   it('caps concurrency per provider: a local server runs one at a time, hosted ones overlap', async () => {
     let localNow = 0, localPeak = 0, hostedNow = 0, hostedPeak = 0;
     const jobs = [job(1, 'lmstudio'), job(2, 'lmstudio'), job(3, 'lmstudio'), job(4, 'openai'), job(5, 'openai'), job(6, 'openai')];
@@ -146,7 +163,7 @@ describe('temporal workers: running', () => {
       { label: 'scan', model: 'google/gemini-2.5-pro', toolScope: 'read', ok: true, secs: 3.21, text: 'found 2 issues' },
       { label: 'review', model: 'codex/gpt-5', toolScope: 'none', ok: false, secs: 1, text: 'FAILED: timeout', note: 'codex/gpt-5 cannot use tools; running text-only', defaulted: false },
     ]);
-    assert.match(out, /^2 temporary worker\(s\) finished: 1 succeeded, 1 failed/);
+    assert.match(out, /^2 temporary workers finished: 1 succeeded, 1 failed/);
     assert.match(out, /===== scan \| google\/gemini-2.5-pro \| tools: read \| ok \| 3.2s =====\nfound 2 issues/);
     assert.match(out, /FAILED \| 1.0s =====\n\[note: codex/);
   });

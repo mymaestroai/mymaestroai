@@ -9,6 +9,16 @@ const B = require('../lib/billing');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
+test('plainModelName: Claude ids read as "Opus 5.5"; other ids keep the part after the provider', () => {
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-opus-5-5'), 'Opus 5.5');
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-sonnet-4-6[1m]'), 'Sonnet 4.6');
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-opus-5'), 'Opus 5');
+  assert.strictEqual(B.plainModelName('claude-sdk/claude-haiku-4-5-20251001'), 'Haiku 4.5');
+  assert.strictEqual(B.plainModelName('claude-sdk/default'), 'Claude (default)');
+  assert.strictEqual(B.plainModelName('local/qwen3.8-27b'), 'qwen3.8-27b');
+  assert.strictEqual(B.plainModelName('openrouter/vendor/m'), 'vendor/m');
+});
+
 test('billingOf by prefix', () => {
   assert.deepStrictEqual(B.billingOf('claude-sdk/claude-fable-5-1'), { kind: 'subscription', via: 'Claude sign-in', label: 'subscription', long: B.KINDS.subscription.long, vendor: 'Anthropic', route: 'Subscription', name: 'claude-fable-5-1', display: 'claude-fable-5-1 · Subscription (Claude sign-in)', short: 'claude-fable-5-1 · Subscription' });
   assert.strictEqual(B.billingOf('anthropic/claude-opus-5-5').display, 'claude-opus-5-5 · API');
@@ -51,10 +61,6 @@ test('wiring: the Claude client env has no API key; /api/models carries billing;
   assert.match(app, /selected>\$\{chat\.autoModel \? 'Auto' : esc\(billingDisplay\(chat\.model, true\)\)\}<\/option>/, 'the header shows model then route before the list loads');
   assert.match(app, /class="cyber-tag billing-api" title="This agent runs on a provider API key/, 'agent list badge');
   assert.match(app, /sel\.innerHTML = groupModels\(models\)\.map\(\(\[label, rows\]\) =>/, 'create-agent select uses the same groups');
-  const page = read('agent-settings.html');
-  assert.match(page, /function billingDisplay\(modelId\)/);
-  assert.match(page, /opt\.textContent = `✅ \$\{billingDisplay\(m\)\} \(\$\{health\.latency\}ms\)`;/);
-  assert.match(page, /const FAMILY_ORDER = \['Anthropic · Subscription \(Claude sign-in\)', 'Anthropic · API \$', 'OpenAI · Subscription \(ChatGPT\)', 'OpenAI · API \$', 'Google · API \$', 'Perplexity · API \$', 'OpenRouter · API \$', 'Local'\];/);
-  assert.match(page, /return `\$\{vendor\} · \$\{route\}`;/, 'settings page families are vendor + route');
+  // (P4-2: the old agent-settings.html's billingDisplay / FAMILY_ORDER are gone; the card's Model row labels "Model · route" - test/ui-agent-card-basics.test.js)
   assert.match(read('index.html'), /\.cyber-tag\.billing-api \{/);
 });

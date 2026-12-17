@@ -170,7 +170,8 @@ test('welcome.html: the box is built from text nodes only; the Change link is en
   assert.ok(!/innerHTML/.test(boxCode), 'no innerHTML in the team box');
   assert.ok(!/insertAdjacentHTML|outerHTML|document\.write/.test(boxCode));
   assert.match(boxCode, /e\.textContent = text/);
-  assert.match(boxCode, /a\.href = '\/agent-settings\.html\?agent=' \+ encodeURIComponent\(e\.name\)/);
+  assert.match(boxCode, /a\.href = '\/#agent-card=' \+ encodeURIComponent\(e\.name\); a\.target = '_blank'/, 'the Change link opens the card, in a new tab so the welcome flow stays');
+  assert.doesNotMatch(boxCode, /agent-settings\.html/);
   assert.match(boxCode, /if \(!\$\('team-create'\)\.checked\) \{\n\s+const r = await api\('POST', '\/api\/welcome\/team\/skip'\)/);
   assert.match(boxCode, /api\('POST', '\/api\/welcome\/team', body\)/);
   // Review r1: the create sends what was shown (expect) and the offered models.
@@ -179,7 +180,7 @@ test('welcome.html: the box is built from text nodes only; the Change link is en
   // the start button: after the lead's model is set, before the interview; a failure never stops it
   const hello = welcome.slice(welcome.indexOf("$('hello').addEventListener('click'"));
   assert.ok(hello.indexOf("/model`, { model }") < hello.indexOf('await setUpTeam()') && hello.indexOf('await setUpTeam()') < hello.indexOf("'/api/chat'"));
-  assert.match(hello, /try \{ await setUpTeam\(\); \} catch \{/);
+  assert.match(hello, /try \{ (?:teamOutcome = )?await setUpTeam\(\); \} catch \{/);
   assert.match(boxCode, /out\.textContent = 'The team could not be created just now/);
 });
 
@@ -191,7 +192,7 @@ test('help.html: the "Your team" section sits under Agents after "Create an agen
   // Part 5: the Set up your team card sentence is part of the first paragraph, so the count stays 4.
   assert.strictEqual((sec.match(/<p>/g) || []).length, 4);
   assert.ok(sec.includes('shows a one-time Set up your team card; to see it again, open your Maestro with ?team=setup at the end of its address.'));
-  for (const s of ['starter team', 'Challenger', 'Scout', 'Builder', 'Researcher', 'asks the Challenger to check important work', 'A starter you delete is not set up again', 'Full, Light or Off in the More menu (Team guidance)']) assert.ok(sec.includes(s), s);
+  for (const s of ['starter team', 'Challenger', 'Scout', 'Builder', 'Researcher', 'asks the Challenger to check important work', 'A starter you delete is not set up again', 'Full, Light or Off in Settings → Agents → Tuning (Team guidance)']) assert.ok(sec.includes(s), s);   // menu split (gear = what you set, ⋯ = what you do): was "in the More menu (Team guidance)"
   assert.doesNotMatch(welcome + help, /\uFE0F/u);
 });
 

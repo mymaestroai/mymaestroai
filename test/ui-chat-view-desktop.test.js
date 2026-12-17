@@ -22,7 +22,7 @@ function extract(name) {
   return src.slice(at, i + 1);
 }
 const storage = (v) => ({ v, getItem() { return this.v; }, setItem(k, x) { this.v = x; } });
-const chatViewLib = { chatViewGet: V.chatViewGet, chatViewSet: V.chatViewSet, chatViewHistoryUrl: V.chatViewHistoryUrl, chatViewIsHubOrigin: V.chatViewIsHubOrigin, chatViewBusyText: V.chatViewBusyText, chatViewElapsed: V.chatViewElapsed, chatViewMergeOlder: V.chatViewMergeOlder };
+const chatViewLib = { chatViewGet: V.chatViewGet, chatViewSet: V.chatViewSet, chatViewHistoryUrl: V.chatViewHistoryUrl, chatViewIsHubOrigin: V.chatViewIsHubOrigin, chatViewBusyText: V.chatViewBusyText, chatViewElapsed: V.chatViewElapsed, chatViewMergeOlder: V.chatViewMergeOlder, chatViewMergeRuns: V.chatViewMergeRuns };
 
 // a tiny DOM: elements with children, className, textContent, :scope > .class lookups
 function el(cls) {
@@ -89,14 +89,14 @@ function earlierPage(pages, { controller = null, raw = null, fresh = null, hubTu
   const chats = { c1: chat };
   const painted = [];
   const body = `${extract('soloHistoryCurrent')}\n${extract('soloHistoryEarlier')}\nreturn soloHistoryEarlier;`;
-  const fn = new Function('chats', 'hubToast', 'chatViewGet', 'localStorage', 'soloEarlierPaint', 'soloHistoryFetch', 'chatViewMergeOlder', 'soloHistoryDraw', 'document', 'userScrolledUp', 'hubTurns', body)(
+  const fn = new Function('chats', 'hubToast', 'chatViewGet', 'localStorage', 'soloEarlierPaint', 'soloHistoryFetch', 'chatViewMergeOlder', 'chatViewMergeRuns', 'soloHistoryDraw', 'document', 'userScrolledUp', 'hubTurns', body)(
     chats, (m) => toasts.push(m), V.chatViewGet, storage(null), (id) => painted.push(chat.histBusy), async (agent, view, before) => {
       if (before === null) { freshFetches.push(view); if (onFresh) onFresh(chat); return { history: (fresh || rawHistory).slice(), next: 'ignored' }; }
       fetched.push(before);
       const p = pages.shift();
       if (p instanceof Error) throw p;
       return p;
-    }, V.chatViewMergeOlder, (id, list, next, view, o) => { draws.push({ list, next, view, o }); panel.scrollHeight = 1500; chat.rawHistory = list; chat.histNext = next; },
+    }, V.chatViewMergeOlder, V.chatViewMergeRuns, (id, list, next, view, o) => { draws.push({ list, next, view, o }); panel.scrollHeight = 1500; chat.rawHistory = list; chat.histNext = next; },
     { getElementById: () => panel }, new WeakMap(), hubTurns);
   return { fn, fetched, draws, toasts, panel, chat, painted, freshFetches };
 }
@@ -165,10 +165,12 @@ test('the Load earlier button: shown at the top while next is not null (Loading�
 // ── hub-started live turns in the main view ─────────────────────────────────────────────────────────
 test('a hub-started live turn in the main view: its card wrapper gets chat-view-hidden; the all view is as before', () => {
   const start = src.slice(src.indexOf('async function onHubTurnStart('), src.indexOf('function onHubTurnDelta('));
-  assert.match(start, /const hubMain = chatViewGet\(localStorage\) === 'main' && chatViewIsHubOrigin\(ev\.origin\);/);
+  // changed (Set up teams): a set-up turn stays in the main view like build_team
+  assert.match(start, /const hubMain = chatViewGet\(localStorage\) === 'main' && chatViewIsHubOrigin\(ev\.origin\) && ev\.origin\.kind !== 'build_team' && ev\.origin\.kind !== 'team_setup' && ev\.origin\.kind !== 'optimize_team';/);
   assert.match(start, /card = foldBuildCard\(panel, \{[^}]*\}\);\s*if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\); card\.hiddenMsgs = \[\]; \}/);
   assert.match(start, /foldAutoOn\(\) \|\| hubMain \? autoKindOfOrigin\(ev\.origin\)/, 'the card is built even with folding off: it is how the turn stays hideable');
-  assert.ok(!/chat-view-hidden/.test(start.replace(/if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '')), 'only the hubMain branch hides');
+  // changed: Simple's program turn (turn_start by: 'program', test/ui-simple-program-turn.test.js) is the one other branch that hides its card
+  assert.ok(!/chat-view-hidden/.test(start.replace(/if \(hubMain\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '').replace(/else if \(progTurn\) \{ card\.wrap\.classList\.add\('chat-view-hidden'\)/, '')), 'only the hubMain branch (and Simple\'s program turn) hides');
   assert.match(html, /\.chat-view-hidden \{ display: none !important; \}/);
 });
 
@@ -267,9 +269,10 @@ test('busy card: never for an own turn (turn_start origin user), removed when th
 
 test('busy card: wired to turn_start (origin kept per agent), turn_end (cleared), the status feed, and the list\'s appenders', () => {
   const start = src.slice(src.indexOf('async function onHubTurnStart('), src.indexOf('function onHubTurnDelta('));
-  assert.match(start, /busyRun\[ev\.agent\] = \{ turnId: ev\.turnId, origin: ev\.origin, since: Date\.parse\(ev\.startedAt\) \|\| Date\.now\(\), own: !chatViewIsHubOrigin\(ev\.origin\) \};/);
+  assert.match(start, /busyRun\[ev\.agent\] = \{ turnId: ev\.turnId, origin: ev\.origin, since: Date\.parse\(ev\.startedAt\) \|\| Date\.now\(\), own: !progTurn && \(!chatViewIsHubOrigin\(ev\.origin\) \|\| \(typeof chatViewAnswersPerson === 'function' && chatViewAnswersPerson\(ev\.origin\)\)\), \.\.\.\(progTurn \? \{ prog: true \} : \{\}\) \};/);   // changed (review r2): a turn answering the person's held messages is theirs; (r8) a Simple program turn is not (own false, prog true: one assignment)
   assert.match(start, /busyCardKeepLast\([^)]*\)\);\s*busyCardRefresh\(chat\);/);
-  const end = src.slice(src.indexOf('function onHubTurnEnd('), src.indexOf('Context compression'));
+  // tidy-followups: the page's auto-turn helpers now carry the words "Context compression" earlier in the file (the tidying prompt's marker), so the end is the section heading
+  const end = src.slice(src.indexOf('function onHubTurnEnd('), src.indexOf('Context compression (agent-authored'));
   assert.match(end, /delete busyRun\[ev\.agent\];\s*\{ const c = findSoloChat\(ev\.agent\); if \(c\) busyCardRefresh\(c\); \}/);
   assert.match(extract('setAgentLive'), /busyCardRefresh\(c\)/);
   assert.match(extract('appendMessage'), /busyCardKeepLast\(container\)/);
@@ -305,7 +308,7 @@ test('reattachIfIdle: main view skips a running hub-started turn (busy card inst
 // ── the toggle ───────────────────────────────────────────────────────────────────────────────────
 test('the Agent work toggle stores the view, repaints the button (aria-pressed) and reloads the open chat in the new view', () => {
   const store = storage(null);
-  const btn = { textContent: 'Agent work', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+  const btn = { textContent: 'Show agent work', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
   const reloads = [];
   const chats = { c1: { id: 'c1', agent: 'a', viewLoaded: 'main' }, c2: { id: 'c2', agent: 'b', viewLoaded: 'main' }, g: { id: 'g', isGroup: true } };
   const body = `${extract('soloViewToggle')}\n${extract('soloViewReload')}\n${extract('soloViewPaint')}\nreturn { soloViewToggle };`;
@@ -313,11 +316,11 @@ test('the Agent work toggle stores the view, repaints the button (aria-pressed) 
     V.chatViewGet, V.chatViewSet, store, { querySelectorAll: () => [btn] }, chats, 'c1', (id) => { reloads.push(id); return Promise.resolve(); }, () => {});
   assert.strictEqual(soloViewToggle(), 'all');
   assert.strictEqual(store.v, 'all', 'stored');
-  assert.strictEqual(btn.textContent, 'Agent work ✓');
+  assert.strictEqual(btn.textContent, 'Show agent work ✓');
   assert.strictEqual(btn.attrs['aria-pressed'], 'true');
   assert.deepStrictEqual(reloads, ['c1'], 'the visible chat reloads now; the other when it comes to the front');
   assert.strictEqual(soloViewToggle(), 'main');
-  assert.strictEqual(btn.textContent, 'Agent work');
+  assert.strictEqual(btn.textContent, 'Show agent work');
   assert.strictEqual(btn.attrs['aria-pressed'], 'false');
   // lazy reload of a chat that was behind
   assert.match(src, /opened\.viewLoaded !== undefined\) soloViewReload\(opened\);/);
@@ -325,7 +328,7 @@ test('the Agent work toggle stores the view, repaints the button (aria-pressed) 
 
 test('toolbar markup and CSS: the button sits next to Recall; archived entries are marked; styles exist', () => {
   const tb = src.slice(src.indexOf('id="recall-btn-${chatId}"'));
-  assert.match(tb.slice(0, 700), /id="view-btn-\$\{chatId\}"[^>]*aria-pressed="false"[^>]*title="Show the turns the hub started \(consultations, scheduled tasks, job notices\)">Agent work<\/button>/);
+  assert.match(tb.slice(0, 700), /id="view-btn-\$\{chatId\}"[^>]*aria-pressed="false"[^>]*title="Show the turns your Maestro started \(consultations, scheduled tasks, job notices\)">Show agent work<\/button>/);
   assert.match(src, /soloViewPaint\(\);\s*\/\/ the "Agent work" toggle/);
   assert.match(src, /\$\{times\[i\]\} · from the archive/);
   assert.match(src, /classList\.add\('msg-archived'\)/);
@@ -470,8 +473,8 @@ function turnEndPage({ view = null, run = null, followed = false, chat = {}, ori
   const busyRun = run ? { forge: run } : {};
   const hubTurns = followed ? { t1: { chatId: 'c-none' } } : {};
   const body = `const agentSteps = {}, chatViewStepsEndTurn = () => false, turnStepRepaintNow = () => {};\n${extract('onHubTurnEnd')}\nreturn onHubTurnEnd;`;
-  const fn = new Function('activeTurnEnd', 'openTurns', 'setAgentLive', 'notifyArmed', 'paintNotifyBtns', 'findSoloChat', 'setTimeout', 'compactionRefresh', 'busyRun', 'busyCardRefresh', 'scheduleWorkerStatusPoll', 'hubTurns', 'chatViewIsHubOrigin', 'chatViewGet', 'localStorage', 'soloHistoryRefresh', 'finishReattach', 'reattachCheck', 'chats', body)(
-    () => true, {}, () => {}, {}, () => {}, () => chats.c1, () => {}, () => {}, busyRun, () => {}, () => {}, hubTurns, V.chatViewIsHubOrigin, V.chatViewGet, storage(view), (id) => { loads.push(id); return Promise.resolve(); }, () => {}, () => {}, chats);
+  const fn = new Function('activeTurnEnd', 'openTurns', 'setAgentLive', 'notifyArmed', 'paintNotifyBtns', 'findSoloChat', 'setTimeout', 'compactionRefresh', 'busyRun', 'busyCardRefresh', 'scheduleWorkerStatusPoll', 'hubTurns', 'chatViewIsHubOrigin', 'chatViewGet', 'localStorage', 'soloHistoryRefresh', 'finishReattach', 'reattachCheck', 'chats', 'hubOwnerMarked', body)(
+    () => true, {}, () => {}, {}, () => {}, () => chats.c1, () => {}, () => {}, busyRun, () => {}, () => {}, hubTurns, V.chatViewIsHubOrigin, V.chatViewGet, storage(view), (id) => { loads.push(id); return Promise.resolve(); }, () => {}, () => {}, chats, new Set());
   return { end: (ev) => fn(Object.assign({ turnId: 't1', agent: 'forge', ok: true, reply: 'r', origin }, ev)), loads, chats };
 }
 

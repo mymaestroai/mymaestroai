@@ -1,0 +1,179 @@
+{
+  "checked": "2026-12-02",
+  "providers": [
+    {
+      "id": "claude",
+      "kind": "subscription",
+      "name": "Claude subscription",
+      "oneLine": "A monthly Claude plan: Pro $20, Max $100 or Ultra $200 a month. Your Maestro's Claude agents work with any of them.",
+      "steps": [
+        "Open the Claude pricing page.",
+        "Click Try Claude under Pro, Max or Ultra.",
+        "Sign in or create a Claude account.",
+        "Choose billing and enter a card."
+      ],
+      "url": "https://claude.com/pricing",
+      "urlLabel": "Open Claude plans",
+      "back": "Come back here and press Sign in with Claude."
+    },
+    {
+      "id": "chatgpt",
+      "kind": "subscription",
+      "name": "ChatGPT subscription",
+      "oneLine": "ChatGPT Plus ($20 a month) includes Codex; Pro and Business cost more.",
+      "steps": [
+        "Open the ChatGPT pricing page.",
+        "Click Get Plus (or Get Pro / Get Business).",
+        "Finish the ChatGPT checkout."
+      ],
+      "url": "https://learn.chatgpt.com/docs/pricing",
+      "urlLabel": "Open ChatGPT plans",
+      "back": "Come back here and press Sign in with ChatGPT."
+    },
+    {
+      "id": "anthropic",
+      "kind": "key",
+      "name": "Anthropic API key",
+      "oneLine": "Pay per use with prepaid credits from the Claude Console; no free credits for new accounts.",
+      "steps": [
+        "Open the Claude Console and sign in or create an account.",
+        "Open Settings, then Billing.",
+        "Click Buy credits and confirm.",
+        "Open Settings, then API keys.",
+        "Click Create key.",
+        "Give it a name and click Create.",
+        "Copy the key (shown once, starts with sk-ant-)."
+      ],
+      "url": "https://platform.claude.com/settings/keys",
+      "urlLabel": "Open the Claude Console",
+      "back": "Paste the key into the Anthropic box in Settings and press Test (on the first-run page: press Connect)."
+    },
+    {
+      "id": "openai",
+      "kind": "key",
+      "name": "OpenAI API key",
+      "oneLine": "Pay per use with prepaid credits from the OpenAI API platform.",
+      "steps": [
+        "Open the OpenAI API platform and sign up or log in.",
+        "Open Billing and add payment details.",
+        "Buy credits.",
+        "Open API keys.",
+        "Create a new secret key.",
+        "Copy it (shown only once)."
+      ],
+      "url": "https://platform.openai.com/api-keys",
+      "urlLabel": "Open OpenAI API keys",
+      "back": "Paste the key into the OpenAI box in Settings and press Test (on the first-run page: press Connect)."
+    },
+    {
+      "id": "google",
+      "kind": "key",
+      "name": "Google Gemini API key",
+      "oneLine": "A Gemini API key from Google AI Studio, free to start with no card and pay as you go above it.",
+      "steps": [
+        "Open Google AI Studio's API key page.",
+        "Sign in with a Google account.",
+        "Accept the terms if asked.",
+        "Click Create API key.",
+        "Choose a project if asked.",
+        "Copy the key."
+      ],
+      "url": "https://aistudio.google.com/apikey",
+      "urlLabel": "Open Google AI Studio",
+      "back": "Paste the key into the Google (Gemini) box in Settings and press Test (on the first-run page: press Connect)."
+    },
+    {
+      "id": "openrouter",
+      "kind": "key",
+      "name": "OpenRouter key",
+      "oneLine": "One key for many vendors' models, pay per use with credits (a fee is added when you buy); some models are free.",
+      "steps": [
+        "Open OpenRouter and sign up.",
+        "Open Settings, then Credits, and add credits.",
+        "Open Settings, then Keys.",
+        "Create a key.",
+        "Copy it."
+      ],
+      "url": "https://openrouter.ai/settings/keys",
+      "urlLabel": "Open OpenRouter keys",
+      "back": "Paste the key into the OpenRouter box in Settings and press Test (on the first-run page: press Connect)."
+    },
+    {
+      "id": "perplexity",
+      "kind": "key",
+      "name": "Perplexity API key",
+      "oneLine": "Pay as you go with API credits; your Maestro uses it for web search and no subscription is needed.",
+      "steps": [
+        "Open the Perplexity API console and sign in.",
+        "Create or select a project.",
+        "Buy API credits under Billing.",
+        "Open API Keys.",
+        "Click Generate API Key.",
+        "Copy it (shown only once)."
+      ],
+      "url": "https://console.perplexity.ai",
+      "urlLabel": "Open the Perplexity console",
+      "back": "Paste the key into the Perplexity box in Settings and press Test (on the first-run page: press Connect)."
+    },
+    {
+      "id": "elevenlabs",
+      "kind": "key",
+      "name": "ElevenLabs API key",
+      "oneLine": "A voice key with a free plan to start and pay per use above it.",
+      "steps": [
+        "Open ElevenLabs and create an account.",
+        "Click Developers in the left sidebar.",
+        "Open the API Keys tab.",
+        "Create a key and allow text to speech.",
+        "Copy it (shown only once)."
+      ],
+      "url": "https://elevenlabs.io/app/settings/api-keys",
+      "urlLabel": "Open ElevenLabs API keys",
+      "back": "Paste the key into the ElevenLabs box in Settings and save."
+    },
+    {
+      "id": "brave",
+      "kind": "key",
+      "name": "Brave Search API key",
+      "oneLine": "A Brave Search API key: you activate a plan first, then create the key.",
+      "steps": [
+        "Open the Brave Search API dashboard and sign up or log in.",
+        "Choose and activate a plan.",
+        "Open API Keys.",
+        "Create a key.",
+        "Copy it."
+      ],
+      "url": "https://api-dashboard.search.brave.com/app/keys",
+      "urlLabel": "Open the Brave Search API dashboard",
+      "back": "Paste the key into the Brave box under web search and press Test and save."
+    },
+    {
+      "id": "serper",
+      "kind": "key",
+      "name": "Serper API key",
+      "oneLine": "Google search results for your Maestro; free queries to start with no card, then prepaid packs.",
+      "steps": [
+        "Open serper.dev.",
+        "Sign up.",
+        "Copy your API key from the dashboard."
+      ],
+      "url": "https://serper.dev",
+      "urlLabel": "Open Serper",
+      "back": "Paste the key into the Serper box under web search and press Test and save."
+    },
+    {
+      "id": "tavily",
+      "kind": "key",
+      "name": "Tavily API key",
+      "oneLine": "1,000 free API credits a month, no card needed.",
+      "steps": [
+        "Open Tavily and click Sign up.",
+        "Create an account.",
+        "Copy your API key from the dashboard (starts with tvly-)."
+      ],
+      "url": "https://app.tavily.com/home",
+      "urlLabel": "Open Tavily",
+      "back": "Paste the key into the Tavily box under web search and press Test and save."
+    }
+  ]
+}

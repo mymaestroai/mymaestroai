@@ -10,15 +10,15 @@ const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const login = read('login.html');
 const users = read('users.html');
-const settings = read('agent-settings.html');
 
 test('login.html: sign-in, two-factor, first-admin setup and invite acceptance all talk to /api/auth', () => {
-  assert.ok(login.includes("fetch('/api/auth/status'"), 'reads the auth status to pick the mode');
-  assert.ok(login.includes("post('/api/auth/login', { login, password })"));
-  assert.ok(login.includes("post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked })"), 'code step sends trust');
+  assert.ok(login.includes("hubFetch('/api/auth/status'"), 'reads the auth status to pick the mode');   // changed on purpose (restart pick-up): through the retry while My Maestro is away
+  // changed on purpose (restart pick-up review): the one-time calls (sign-in, code, invite) pass true = never sent again after a network error
+  assert.ok(login.includes("post('/api/auth/login', { login, password }, true)"));
+  assert.ok(login.includes("post('/api/auth/totp/verify', { code, trust: $('totp-trust').checked }, true)"), 'code step sends trust');
   assert.ok(!login.includes("/api/auth/setup"), 'the first account is created on the Welcome page, with the setup code');
   assert.ok(login.includes("if (status.setupNeeded) { location.replace('/welcome' + location.search); return; }"), 'a fresh hub sends sign-in to the Welcome page');
-  assert.ok(login.includes("post('/api/auth/invite/accept', { token, password, name })"));
+  assert.ok(login.includes("post('/api/auth/invite/accept', { token, password, name }, true)"));
   assert.ok(login.includes('/api/auth/invite?token='), 'invite details come from the token');
   assert.ok(login.includes("credentials: 'include'"), 'cookies carry the session');
   for (const id of ['f-login', 'f-totp', 'f-invite', 'f-invite-bad']) assert.ok(login.includes(`id="${id}"`), `form ${id}`);
@@ -30,7 +30,8 @@ test('login.html: needsTotp shows the code step, recovery codes widen the input,
   assert.ok(login.includes('id="totp-recovery"') && login.includes("inp.placeholder = 'ab12-cd34'"), 'recovery link widens the input');
   assert.ok(login.includes("params.get('next')"));
   assert.ok(!/Android\|iPhone/.test(login) && !login.includes("'/mobile' : '/'"), 'the destination does not test the user agent: the phone-layout script on "/" moves phones');
-  assert.ok(login.includes("needsTotpEnrol ? '/?security=1'"), 'admin invitees enrol a second factor');
+  assert.ok(login.includes('if (res.body.needsTotpEnrol || res.body.offerTotpEnrol) { tfAlreadyOptional = res.body.needsTotpEnrol !== true; showTwoFactorOffer(); return; }'), 'admin invitees are offered a second factor, not sent straight to it');
+  assert.ok(login.includes("location.href = '/?security=1'"), 'Set it up opens the security dialog');
   assert.ok(login.includes('at least 12 characters') && login.includes('minlength="12"'));
   assert.match(login, /btn\.disabled = true;[\s\S]*finally \{ btn\.disabled = false; \}/, 'submit disabled while a request is in flight');
   assert.ok(login.includes("if (res.body && res.body.error) return res.body.error;"), 'server error text shown as is');
@@ -54,7 +55,7 @@ test('users.html: lists users and invites, runs every per-user action and shows 
   assert.ok(users.includes('id="audit-refresh"') && users.includes('.slice(0, 200)'), 'last 200 newest first with a Refresh button');
   assert.ok(users.includes('id="invite-link"') && users.includes('id="invite-copy"') && users.includes('navigator.clipboard.writeText'), 'invite link + Copy');
   assert.ok(users.includes('become infrastructure agents'), 'delete explains what happens to their agents');
-  assert.ok(users.includes('← Back to hub'));
+  assert.ok(users.includes('← Back to your Maestro'));
   assert.ok(!users.includes('alert('), 'errors are shown inline');
   assert.ok(users.includes("location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`"), '401 goes to login');
   assert.match(users, /await loadUsers\(\);\s*loadAudit\(\);/, 'table reloads after every action');
@@ -71,16 +72,8 @@ test('users.html: Requests section lists pending agent requests and approves or 
   assert.ok(usersIdx < reqIdx && reqIdx < invIdx, 'Requests sits between the Users table and the Invite form');
 });
 
-test('agent-settings.html: owner select and shared-with checkboxes PATCH the agent and read /api/users', () => {
-  assert.ok(settings.includes('id="owner-section"') && settings.includes('id="agent-owner"') && settings.includes('id="agent-shared"'));
-  assert.ok(settings.includes("fetch('/api/users', { credentials: 'include' })"));
-  assert.ok(settings.includes('body: JSON.stringify({ owner })'), 'PATCH { owner }');
-  assert.ok(settings.includes('body: JSON.stringify({ sharedWith })'), 'PATCH { sharedWith }');
-  assert.ok(settings.includes("Infrastructure (no owner)"));
-  assert.ok(settings.includes("u.role === 'member'"), 'only members get a sharing checkbox');
-  assert.ok(settings.includes('loadOwnership(agent)'), 'owner/sharedWith come from the agent record the page already loads');
-  assert.ok(settings.includes('id="owner-status"') && settings.includes('id="shared-status"'), 'status lines like the other fields');
-});
+// removed (P4-2): 'agent-settings.html: owner select and shared-with checkboxes PATCH the agent and read /api/users' pinned the old page's source; the card's Owner and
+// Shared with rows (OPT-0006, OPT-0007) read /api/users and PATCH {owner} / {sharedWith} - test/ui-agent-card-basics.test.js (owner and sharing under More).
 
 test('vendor/qrcode.min.js ships with the pages', () => {
   const p = path.join(root, 'vendor', 'qrcode.min.js');
@@ -95,7 +88,9 @@ test('server: the Welcome page takes over "/" only while the hub has no accounts
   assert.ok(server.includes("} else if (pathname === '/setup' || pathname === '/setup-admin') {") && server.includes("res.writeHead(302, { Location: '/welcome' + qs }); return res.end();"));
   assert.ok(!fs.existsSync(path.join(__dirname, '..', 'setup.html')), 'the old provider wizard is gone');
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-  assert.ok(app.includes("id = 'hub-setup-notice'") && app.includes('href="/welcome"'), 'the hub page tells an admin when no provider is configured');
+  assert.ok(!app.includes('hub-setup-notice'), 'the old no-provider banner is gone (P4-15)');
+  const review = require('../lib/ui-review.js').build({ setup: { setupNeeded: true } });
+  assert.deepStrictEqual(review.fix.map((p) => [p.id, p.title, p.fix.href]), [['provider', 'No AI provider is connected', '/welcome']], 'the hub page tells an admin when no provider is configured: a Fix now item with the Welcome link');
 });
 
 // destination() cut out of login.html and run with a stubbed location: only a same-site path is followed.

@@ -44,18 +44,22 @@ function loadAlertModule() {
     codexSteerChannels: new Map(),
     activeResponses: new Map(),
     pendingChatRequests: new Set(),
+    linkedTurns: new Map(),   // handleInterjection and isAgentActive look here for a linked agent's turn (none in these tests)
     // queueInterjection writes the interjection's history line when it is sent (and journals it in the hub's turn view)
     appendConversationLog: (...a) => { convLog.push(a); return true; },
     hubEvents: { events: { noteInterjection: (agent, ij) => { noted.push([agent, ij]); return null; } } },
     sdkInterject,
     hubHalt: { getHubHalt: () => ({ isHalted: () => false, status: () => ({ halted: false }), refusal: () => null }) },
+    // resume-2: the real wakeAgent (run in this VM) reads planLimitLib / providerPacing from the module top, not through require()
+    planLimitLib: { createLimitTracker: () => ({ note() {}, limit: () => null }) },
+    providerPacing: { classify() {} },
     wakeAgent: async () => { throw new Error('wakeAgent should be stubbed via opts.runTurn'); },
     handleChatStream: null,
   };
   vm.createContext(ctx);
   const code = [
     slice('async function handleChat(body, res, ctx) {', '\nfunction handleAskResponse('),
-    slice('function handleInterjection(body) {', '\n// ── Exports'),
+    slice('function handleInterjection(body, ctx) {', '\n// ── Exports'),
     slice('function isAgentActive(agentName) {', '\n// ── Detached jobs (run_job)'),
   ].join('\n');
   vm.runInContext(code + '\nthis.api = { handleChat, handleInterjection, handleAlert, ensureAlertSecret, ALERT_IDS, alertMessage, drainInterjections };', ctx);
@@ -343,6 +347,7 @@ function loadRealWakeAndIdentity({ caller = { kind: 'user', id: 'user-a' } } = {
     voiceCall: calls,
     facePacks: { getPack: () => ({ manifest: { clips: [{ name: 'r', state: 'reaction' }] } }) },
     consulted_by: null,
+    module: { exports: {} },   // the sliced span now holds the linked-agents block, which sets module.exports.__linked
   });
   vm.runInContext([
     slice('function wakeAgent(', '\n// A hub-started turn an admin asked for'),
@@ -392,7 +397,7 @@ describe('alert identity: no trusted person, never a personal live call', () => 
     assert.strictEqual(r.status, 200);
     assert.strictEqual(r.body.path, 'turn');
     assert.strictEqual(seen.length, 1, 'the real wakeAgent reached handleChatStream once');
-    assert.strictEqual(seen[0].argc, 2, 'wakeAgent passes (body, sink) only');
+    assert.ok(seen[0].argc <= 3, 'wakeAgent passes (body, sink) and at most a third, undefined, slot (the owner-report context, absent for an alert)');
     assert.strictEqual(seen[0].ctx, undefined, 'no trusted context');
     const b = seen[0].body;
     assert.strictEqual(b.agent, 'trader');

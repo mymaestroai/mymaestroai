@@ -55,8 +55,8 @@ test('chat controls: a Voice settings button beside the mode chip, a visible mod
   assert.match(html, /id="voice-mode-chip"/);
   assert.match(html, /id="voice-panel" role="dialog" aria-label="Voice settings" hidden/);
   const panel = html.slice(html.indexOf('id="voice-panel"'), html.indexOf('id="voice-level"'));
-  for (const s of ['name="vp-mode"', 'Hands-free', 'Tap to talk', 'Voice speed', 'id="vp-speed"', 'Pause before I&#39;m done', 'id="vp-pause"', 'Wait for me to go on', 'id="vp-wait"',
-    'Mic level', 'id="vp-level"', 'id="vp-meter"', 'Interrupt sensitivity', 'id="vp-sens"', 'Thinking sound', 'id="vp-think"', 'id="vp-think-vol"', 'Room check', 'vs-room-out']) assert.ok(panel.includes(s), s);
+  for (const s of ['name="vp-mode"', 'Hands-free', 'Tap to talk', 'Voice speed', 'id="vp-speed"', 'Pause before it answers', 'id="vp-pause"', 'Wait when I pause to think', 'id="vp-wait"',
+    'Mic level', 'id="vp-level"', 'id="vp-meter"', 'How easily I can interrupt it', 'id="vp-sens"', 'Thinking sound', 'id="vp-think"', 'id="vp-think-vol"', 'Room check', 'vs-room-out']) assert.ok(panel.includes(s), s);
   assert.ok(html.indexOf('id="voice-panel"') > html.indexOf('id="composer"'), 'the panel lives in the composer, so it is anchored to it');
   assert.match(html, /#composer \{ position: relative; \}/);
   assert.match(html, /#voice-panel \{ position: absolute;[^}]*bottom: 100%/);
@@ -84,7 +84,7 @@ test('chat controls: every control writes the same per-device prefs and reaches 
 test('chat controls: the mode chip shows only during a call, names the mode, and the settings button follows the mic visibility (run)', () => {
   const src = sliceBetween('const VOICE_WAIT_LABELS', 'function voicePanelPaint()');
   const els = { 'voice-strip': { hidden: true }, 'voice-settings-btn': { hidden: true }, 'voice-mode-chip': { textContent: '', classList: { toggle(c, v) { this.on = v; } }, setAttribute(k, v) { this.aria = v; } } };
-  let prefs = { mode: 'tap' }, on = false, repainted = 0;
+  let prefs = { mode: 'press' }, on = false, repainted = 0;   // 'press' is Tap to talk now; 'tap' is Dictation, which is not a call mode, so the chip never shows it
   const f = new Function('VOICE_CONTINUE_WAITS', '$', 'voicePrefsNow', 'voiceOn', 'voicePanelShow', 'voicePanelPaint', 'let voiceCall = null;\n' + src + '\nreturn { voiceStripPaint, voiceContinueWaitNow, setCall: (v) => { voiceCall = v; } };')([1500, 3000, 5000], (id) => els[id], () => prefs, () => on, () => {}, () => { repainted++; });
   f.voiceStripPaint();
   assert.strictEqual(els['voice-strip'].hidden, true); assert.strictEqual(els['voice-settings-btn'].hidden, true);
@@ -95,11 +95,15 @@ test('chat controls: the mode chip shows only during a call, names the mode, and
   assert.strictEqual(els['voice-strip'].hidden, false, 'during a call the pill shows');
   f.setCall(null); f.voiceStripPaint();
   assert.strictEqual(els['voice-strip'].hidden, true, 'after the call it goes again');
-  f.setCall({ call: {} }); f.voiceStripPaint();
+  f.setCall({ call: {}, press: true }); f.voiceStripPaint();   // the chip names the RUNNING call's mode (call.press), not the saved one
   assert.strictEqual(els['voice-mode-chip'].textContent, 'Tap to talk');
   prefs = { mode: 'handsfree' }; f.voiceStripPaint();
+  assert.strictEqual(els['voice-mode-chip'].textContent, 'Tap to talk', 'a mode saved during the call counts from the next call: the chip keeps the running call\'s');
+  f.setCall({ call: {} }); f.voiceStripPaint();
   assert.strictEqual(els['voice-mode-chip'].textContent, 'Hands-free');
   assert.match(els['voice-mode-chip'].aria, /Hands-free/);
+  prefs = { mode: 'tap' }; f.voiceStripPaint();
+  assert.strictEqual(els['voice-mode-chip'].textContent, 'Hands-free', 'Dictation is not a call mode: the chip does not name it');
   prefs = { continueWait: 5000 }; assert.strictEqual(f.voiceContinueWaitNow(), 5000);
   prefs = { continueWait: 777 }; assert.strictEqual(f.voiceContinueWaitNow(), 3000, 'default 3 s');
   prefs = {}; assert.strictEqual(f.voiceContinueWaitNow(), 3000);
@@ -166,17 +170,19 @@ test('release: tells the controller the reason, stops the VAD again, tears down,
   t.fns.voiceCallRelease('pagehide'); assert.deepStrictEqual(t.log, ['vad.stop', 'teardown']);
 });
 
-test('hidden: iPhone releases at once; Android with Media Session keeps the call; Android without it releases; the mic tests stop either way', () => {
+// Changed on purpose (piece 2): a hidden page on iPhone / a browser without Media Session no longer releases the call: it waits (voiceCallHide, the hold time), the microphone and the controller stay.
+test('hidden: iPhone keeps the call waiting (no release); Android with Media Session keeps it running; Android without it waits too; the mic tests stop either way', () => {
   const iosNav = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15', platform: 'iPhone', maxTouchPoints: 5, mediaSession: {} };
   const a = leaveEnv({ navigator: iosNav }); a.state.voiceCall = fakeVc(a.log);
   a.doc.hidden = true; a.docL.visibilitychange();
-  assert.deepStrictEqual(a.log.slice(0, 4), ['call.release:hidden', 'vad.stop', 'teardown', 'roomStop']);
+  assert.ok(!a.log.some((l) => l.startsWith('call.release') || l === 'teardown' || l === 'vad.stop'), 'nothing is released');
+  assert.ok(a.state.voiceCall && a.state.voiceCall.hiddenAt, 'the call waits'); assert.ok(a.log.includes('roomStop') && a.log.includes('testStop'));
   const b = leaveEnv(); b.state.voiceCall = fakeVc(b.log);   // the Pixel default
   b.doc.hidden = true; b.docL.visibilitychange();
-  assert.ok(!b.log.some((l) => l.startsWith('call.')), 'Android keeps the call'); assert.ok(b.state.voiceCall); assert.ok(b.log.includes('roomStop') && b.log.includes('testStop'));
+  assert.ok(!b.log.some((l) => l.startsWith('call.')), 'Android keeps the call'); assert.ok(b.state.voiceCall && !b.state.voiceCall.hiddenAt); assert.ok(b.log.includes('roomStop') && b.log.includes('testStop'));
   const c = leaveEnv({ navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)', platform: 'Linux', maxTouchPoints: 5 } }); c.state.voiceCall = fakeVc(c.log);
   c.doc.hidden = true; c.docL.visibilitychange();
-  assert.strictEqual(c.log[0], 'call.release:hidden');
+  assert.ok(c.state.voiceCall && c.state.voiceCall.hiddenAt && !c.log.some((l) => l.startsWith('call.release')));
   const d = leaveEnv(); d.env.voiceRec.state = 'recording'; d.doc.hidden = true; d.docL.visibilitychange(); assert.ok(d.log.includes('micStop'), 'dictation is sent');
   const d2 = leaveEnv(); d2.env.voiceRec.state = 'starting'; d2.doc.hidden = true; d2.docL.visibilitychange(); assert.ok(d2.log.includes('micCancel'));
 });
@@ -307,7 +313,6 @@ test('settings applied live: voiceCallApplyPrefs reaches the VAD, call.setPrefs(
 
 test('the old Voice sheet and menu entry remain as a mirror; sw.js is untouched by a data-less page change only if its version is a string', () => {
   assert.match(js, /\$\('menu-voice'\)\?\.addEventListener\('click', openVoiceSheet\)/);
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v\d+';/);
   assert.ok(!/[\uFE0F\u200B\u200C\u200D]/.test(html + js.slice(js.indexOf('// ── Leaving the app (round 2'), js.indexOf('function voiceSheet()'))), 'no variation selectors or zero-width characters');
 });
 

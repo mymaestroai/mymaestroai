@@ -248,7 +248,7 @@ test('check_codex runs codex-check --repair --quiet with the install\'s Node.js 
     const run = () => spawnSync('bash', ['-c', `MM_INSTALLER_FUNCTIONS_ONLY=1 . "${SH}"; DIR="${dir}"; NODE="${process.execPath}"; DRY=0; check_codex; echo "after:$?"`], { env: { PATH: '/usr/bin:/bin', HOME: root }, encoding: 'utf8', timeout: 30000 });
     const r = run();
     assert.match(r.stdout, /after:0/, 'the install goes on');
-    assert.strictEqual(fs.readFileSync(log, 'utf8'), 'codex-check --repair --quiet');
+    assert.strictEqual(fs.readFileSync(log, 'utf8'), 'codex-check --repair --install-missing --quiet');
     assert.strictEqual((r.stdout.match(/mymaestro connect chatgpt/g) || []).length, 1, 'one message, from the check itself');
     fs.writeFileSync(path.join(dir, 'scripts', 'hub-cli.js'), '// an older version without the command\nprocess.exit(3);\n');
     fs.writeFileSync(log, 'not run');

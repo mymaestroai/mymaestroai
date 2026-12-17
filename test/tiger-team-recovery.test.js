@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -68,7 +69,7 @@ function harness(run = async () => 'A confirmed result.  '.repeat(20)) {
   const ctx = {
     require, console: { log() {}, warn() {}, error() {} }, AbortController, Date, Map, Set,
     setInterval: () => 1, clearInterval() {},
-    ttRecovery: recovery, activeTigerTeams: new Map(), coordinatorToTigerTeam: new Map(), pendingChatRequests: new Set(),
+    ttRecovery: recovery, ttOffered: () => true, activeTigerTeams: new Map(), coordinatorToTigerTeam: new Map(), pendingChatRequests: new Set(),
     ttStore: { read: () => null, list: () => [] },
     checkpointTeam() {},
     getAgents: async () => ['coord', 'part', 'critic'].map(name => ({ name, display: name })),
@@ -318,7 +319,7 @@ test('a team with Claude-subscription members says they run on the API key, or t
   assert.deepEqual(notes(), ['Claude agents in this team (Sonnet, Haiku) are answered through your Anthropic API key, not your Claude subscription. Their use counts as API spend (Settings → Spend).']);
   ctx.res.events.length = 0; ctx.anthropicKey = '';
   await ctx.runRoundtable({ objective: 'test', coordinator: 'coord', participants: ['part'], max_rounds: 1 }, ctx.res);
-  assert.match(notes()[0], /^Sonnet is set to your Claude subscription, but a Tiger Team answers Claude agents through the Anthropic API and this hub has no Anthropic API key, so it will fail\./);
+  assert.match(notes()[0], /^Sonnet is set to your Claude subscription, but a Tiger Team answers Claude agents through the Anthropic API and your Maestro has no Anthropic API key, so it will fail\./);
   ctx.res.events.length = 0;
   ctx.getAgents = async () => [{ name: 'coord', display: 'Gemini', model: 'google/gemini-4-argon' }, { name: 'part', display: 'Qwen', model: 'local/qwen' }];
   await ctx.runTigerTeam({ coordinator: 'coord', participants: ['part'], objective: 'Test' }, ctx.res, 'test');

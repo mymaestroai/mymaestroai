@@ -157,7 +157,8 @@ test('disk: growth estimate over the last 7 days makes a roomy disk a warning', 
   h.clock.now += 5 * DAY; setFree(h, 50, 50 * GB);
   let it = item(await manual(h), DISK);
   assert.strictEqual(it.level, 'warn');
-  assert.match(it.detail, /At the last 7 days' rate, full in about 5 days/);
+  assert.match(it.detail, /full in about 5 days at this week's rate\./);   // no 30-day rate yet (only two days of history): no bracket
+  assert.doesNotMatch(it.detail, /month's rate|one-off/);
   // slower growth: 45 days left, beyond fullInDays (14)
   const g = make();
   setFree(g, 50, 100 * GB); await manual(g);
@@ -190,6 +191,41 @@ test('disk: growth needs readings 2 days apart, from the last 7 days; one readin
   // 30 days kept
   c.clock.now += 40 * DAY; await manual(c);
   assert.deepStrictEqual(raw(c).readings.disk['data+workspaces'].map(r => r.date), ['2026-12-27']);
+});
+
+// free space per date, one run per date at noon New York (T0 is already 07:00 on Nov 17 New York)
+const runDays = async (h, seq) => { for (const [day, g] of seq) { h.clock.now = T0 + (day - 17) * DAY; setFree(h, 50, g * GB); await manual(h); } };
+
+test('disk: a steady 7-day fill gets the new text, no month bracket (nothing older than 7 days)', async () => {
+  const h = make();
+  // Nov 11 .. Nov 17, losing 10 GB a day; week rate 10 GB/day, 40 GB left -> 4 days
+  await runDays(h, [[11, 100], [12, 90], [13, 80], [14, 70], [15, 60], [16, 50], [17, 40]]);
+  const it = item(h.sh.view(), DISK);
+  assert.strictEqual(it.level, 'warn');
+  assert.match(it.detail, /full in about 4 days at this week's rate\./);
+  assert.doesNotMatch(it.detail, /month's rate|one-off/);
+});
+
+test('disk: a single 60 GB drop among small daily drops is left out of both rates and named', async () => {
+  const h = make();
+  // filling 2-6 GB a day from Nov 8; on Nov 12 one 60 GB write (86 -> 26); 2 GB a day again through Nov 17 (16 GB left).
+  const seq = [[8, 96], [9, 94], [10, 88], [11, 86], [12, 26], [13, 24], [14, 22], [15, 20], [16, 18], [17, 16]];
+  await runDays(h, seq);
+  const it = item(h.sh.view(), DISK);
+  assert.strictEqual(it.level, 'warn');
+  // week (Nov 10..17, span 7): kept drops 2 + (60 out) + 2+2+2+2+2 = 12 / 7 GB/day -> 16 / (12/7) = 9.33 -> 9 days
+  // month (Nov 8..17, span 9): 2+6+2 + (60 out) + 2+2+2+2+2 = 20 / 9 GB/day -> 16 / (20/9) = 7.2 -> 7 days
+  assert.match(it.detail, /full in about 9 days at this week's rate \(about 7 days at this month's rate\); a one-off 60 GB write on Nov 12 is not counted\./);
+});
+
+test('disk: the 30-day rate is missing (and the bracket omitted) when no reading is older than 7 days', async () => {
+  const h = make();
+  // Nov 10 .. Nov 17 only: the week and month series are the same 7 readings; nothing older than the week
+  await runDays(h, [[10, 90], [11, 85], [12, 80], [13, 75], [14, 70], [15, 65], [16, 60], [17, 55]]);
+  const it = item(h.sh.view(), DISK);
+  assert.strictEqual(it.level, 'warn');
+  assert.match(it.detail, /full in about 11 days at this week's rate\./);
+  assert.doesNotMatch(it.detail, /month's rate/);
 });
 
 test('disk: the local date uses the zone (a run at 23:30 and one at 00:30 New York are two dates)', async () => {
@@ -968,13 +1004,14 @@ test('readinessItems / briefItems / bannerItems', async () => {
   h.cfg.signIns = [{ id: 'claude', name: 'Claude', agents: 2, signedIn: false }];
   await manual(h);
   const r = h.sh.readinessItems();
-  assert.deepStrictEqual(r.map(i => i.id).sort(), [DISK, 'health-clock'].sort(), 'no sign-in items');
-  assert.deepStrictEqual(Object.keys(r[0]).sort(), ['detail', 'fix', 'id', 'level', 'title']);
+  assert.deepStrictEqual(r.map(i => i.id).sort(), [DISK, 'health-clock', 'health-claude-signedout'].sort(), 'no health-signin-* items; the Claude signed-out item passes');
+  assert.deepStrictEqual(Object.keys(r[0]).sort(), ['action', 'detail', 'fix', 'id', 'level', 'title']);
   const b = h.sh.briefItems();
-  assert.deepStrictEqual(b.map(i => i.id).sort(), [DISK, 'health-clock', 'health-signin-claude'].sort());
+  assert.deepStrictEqual(b.map(i => i.id).sort(), [DISK, 'health-clock', 'health-signin-claude', 'health-claude-signedout'].sort());
   assert.deepStrictEqual(Object.keys(b[0]).sort(), ['detail', 'fix', 'id', 'level', 'since', 'title']);
   assert.ok(b.every(i => i.since));
-  assert.deepStrictEqual(h.sh.bannerItems().map(i => i.id), [DISK], 'critical only, no sign-ins');
+  assert.deepStrictEqual(h.sh.bannerItems().map(i => i.id).sort(), [DISK, 'health-claude-signedout'].sort(), 'critical only, no health-signin-* (the Claude signed-out item carries the Sign in again action)');
+  assert.strictEqual(h.sh.bannerItems().find(i => i.id === 'health-claude-signedout').action, 'claude-signin');
   assert.ok(![...r, ...b].some(i => i.level === 'ok' || i.level === 'info' || i.level === 'unknown'));
 });
 
@@ -1060,4 +1097,22 @@ test('scheduler options: label and slotField (health / checkAt) fire at checkAt 
   assert.deepStrictEqual(runs, ['nightly']);
   assert.deepStrictEqual(lines, ['[health] nightly run failed: boom']);
   sched.stop();
+});
+
+test('setExternalProblem: an item can carry the "restart" action (a Restart your Maestro button); any other action is dropped; the view and the checklist pass it on', () => {
+  const { setExternalProblem, clearExternalProblem, listExternalProblems } = require('../lib/system-health');
+  const h = make();
+  try {
+    assert.ok(setExternalProblem('health-x-restart', { level: 'warn', title: 'T', detail: 'D.', action: 'restart' }));
+    assert.ok(setExternalProblem('health-x-other', { level: 'warn', title: 'T2', action: 'format-disk' }));
+    const ext = listExternalProblems();
+    assert.strictEqual(ext.find(i => i.id === 'health-x-restart').action, 'restart');
+    assert.ok(!('action' in ext.find(i => i.id === 'health-x-other')), 'not a known action: none');
+    const v = h.sh.view();
+    assert.strictEqual(item(v, 'health-x-restart').action, 'restart');
+    assert.ok(!('action' in item(v, 'health-x-other')));
+    assert.strictEqual(h.sh.readinessItems().find(i => i.id === 'health-x-restart').action, 'restart');
+  } finally {
+    clearExternalProblem('health-x-restart'); clearExternalProblem('health-x-other');
+  }
 });

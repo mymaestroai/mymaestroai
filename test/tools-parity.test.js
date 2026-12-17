@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Parity of the hands across the three model paths: the gateway's built-in tool list, the "hub" MCP server the
 // Claude client gets with tools=hub, and the Codex bridge list all carry the same eight tools with the same schemas;
 // the Claude client's own built-ins are switched off in that mode; images reach the model on every path; the
@@ -61,7 +62,7 @@ test('Claude client path: tools=hub disallows the client built-ins, allows only 
   assert.match(sdk, /allowedTools: hubHands \? \['mcp__agent-hub__\*', 'mcp__hub__\*'\] : sandboxWithheld \? \['mcp__agent-hub__\*'\] : \[/);
   assert.match(sdk, /\.\.\.\(hubHands \|\| sandboxWithheld \? \{ disallowedTools: \[\.\.\.hubToolsLib\.CLIENT_BUILTINS\] \} : \{\}\),/);
   assert.match(sdk, /queryOptions\.disallowedTools = \[\.\.\.new Set\(\[\.\.\.\(queryOptions\.disallowedTools \|\| \[\]\), \.\.\.blockedTools\]\)\];/, 'scope blocks merge instead of overwriting');
-  assert.match(sdk, /if \(hubHands && !sandboxWithheld\) \{\s*\n\s*queryOptions\.mcpServers\.hub = buildHandsMcpServer\(sdk, hands\.tools, \{ blocked: blockedTools, signal: abortController\.signal \}\);/);
+  assert.match(sdk, /if \(hubHands && !sandboxWithheld\) \{\s*\n\s*queryOptions\.mcpServers\.hub = buildHandsMcpServer\(sdk, hands\.tools, { blocked: clientSearch \? \[\.\.\.blockedTools, 'WebSearch'\] : blockedTools, signal: abortController\.signal, readOnlyHelper \}\);/);
   assert.match(sdk, /append: agentContext \+ workerPolicyText \+ jobsPolicyText \+ visualsText \+ handsNote \+ `/);
   assert.match(sdk, /## YOUR HANDS\nYour shell, file and web tools are the hub's/);
   // Security R2: the client never runs in a box, so there is no in-box client branch any more (it used sb.prepare and copied the
@@ -71,7 +72,7 @@ test('Claude client path: tools=hub disallows the client built-ins, allows only 
 });
 
 test('Codex path: tools=hub appends the hands to the bridge list, confines its own shell to read-only, and says so', () => {
-  assert.match(sdk, /const hubHands = hands\.mode === 'hub' && !hands\.withheld;\s*\n\s*if \(hubHands\) \{\s*\n\s*const h = buildHandsMcpServer\(codexBridge\.collectingSdk, hands\.tools, \{ blocked: twVirtual \? temporalWorkers\.sdkDisallowedFor\(twVirtual\.toolScope\) : \[\], signal: abortController\.signal \}\);\s*\n\s*for \(const t of h\.tools\) hubTools\.push\(t\);/);
+  assert.match(sdk, /const hubHands = hands\.mode === 'hub' && !hands\.withheld;\s*const readOnlyHelper = twVirtual\?\.toolScope === 'read';\s*if \(hubHands\) \{\s*\n\s*const h = buildHandsMcpServer\(codexBridge\.collectingSdk, hands\.tools, \{ blocked: twVirtual \? temporalWorkers\.sdkDisallowedFor\(twVirtual\.toolScope\) : \[\], signal: abortController\.signal, readOnlyHelper \}\);\s*\n\s*for \(const t of h\.tools\) hubTools\.push\(t\);/);
   assert.match(sdk, /const sandbox = hubHands \? 'read-only' : codexCli\.sandboxFor\(/);
   assert.match(sdk, /your own shell is read-only here/);
 });
@@ -82,21 +83,28 @@ test('gateway path: one hands instance per turn, withheld tools dropped, images 
   assert.match(sdk, /handlers\.__images = \[\];/);
   assert.match(sdk, /if \(r\.images && r\.images\.length\) handlers\.__images\.push\(\{ tool: name, images: r\.images \}\);/);
   assert.match(sdk, /const imgs = handlers\.__images \? handlers\.__images\.splice\(0\) : \[\];\s*\n\s*if \(imgs\.length\) \{[\s\S]*?if \(supportsImages\(model\)\) \{[\s\S]*?parts\.push\(\{ type: 'image_url', image_url: \{ url: `data:\$\{x\.mime\};base64,\$\{x\.base64\}` \} \}\);[\s\S]*?requestMessages\.push\(\{ role: 'user', content: parts \}\);/);
-  assert.match(sdk, /does not support vision\)` \}\);/);
+  // the label text is outside data: wrapped with untrusted.wrap(..., { tool: 'image_labels' }) on both branches
+  assert.match(sdk, /text: untrusted\.wrap\(`Images from [^\n]*?\$\{labels\}`, \{ tool: 'image_labels' \}\) \}\];/);
+  assert.match(sdk, /does not support vision\)`, \{ tool: 'image_labels' \}\) \}\);/);
+  const { strip, hasMatchedMarkers } = require('./helpers/untrusted-strip');
+  untrustedLib.setEnabledForTest(true);
+  const wrapped = untrustedLib.wrap('Images from read_file: page 1', { tool: 'image_labels' });
+  assert.ok(hasMatchedMarkers(wrapped), 'the label is wrapped in matching markers when enabled');
+  assert.match(wrapped, /source="image_labels"/);
+  assert.strictEqual(strip(wrapped), 'Images from read_file: page 1');
   const at = sdk.indexOf('const imgs = handlers.__images');
   const batchEnd = sdk.lastIndexOf('await executeToolCallsBatched(assistantMsg.tool_calls, {', at);
   assert.ok(batchEnd > 0 && at > batchEnd, 'the flush comes after the batch, never between tool results');
 });
 
-test('the agent field, the hub default and both settings pages exist', () => {
+test('the agent field, the hub default, the agent card row and the Settings control exist', () => {
   const agents = read('lib/agents.js');
   assert.match(agents, /tools: a\.tools \|\| 'inherit',/);
   assert.match(agents, /if \(!\['inherit', 'client', 'hub'\]\.includes\(v\)\) return \{ ok: false, error: 'tools must be inherit, client or hub' \};/);
-  const page = read('agent-settings.html');
-  assert.match(page, /<select id="tools-mode" onchange="saveToolsMode\(\)"/);
-  assert.match(page, /body: JSON\.stringify\(\{ tools: v \}\)/);
-  assert.match(page, /toolsSel\.value = agent\?\.tools \|\| 'inherit';/);
-  assert.match(page, /const clientModel = \/\^\(claude-sdk\|codex-cli\)\\\/\/\.test\(/, 'the row shows only for client models');
+  const page = read('lib/ui-agent-card-more.js');   // P4-2: the agent card's Tools row (OPT-0064) replaces the old page's select
+  assert.match(page, /save: \(agent, value, ctx\) => ctx\.patch\(\{ tools: String\(value \|\| 'inherit'\) \}\)/);
+  assert.match(page, /const v = agent\.tools \|\| 'inherit'/);
+  assert.match(page, /const clientModel = \(a\) => \/\^\(claude-sdk\|codex-cli\)\\\/\/\.test\(/, 'the row shows only for client models');
   const app = read('app.js');
   assert.match(app, /selSb\('st-tools-default', \[\['client'/);
   assert.match(app, /toolsDefault: \(document\.getElementById\('st-tools-default'\) \|\| \{\}\)\.value === 'hub' \? 'hub' : 'client'/);

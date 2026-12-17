@@ -47,8 +47,8 @@ const makeVc = (extra) => Object.assign({ thinkCtx: { closed: false, close() { t
 
 test('voiceCallStart gives voiceCreateVad micChoice: voiceMicChoiceId; the id comes from the prefs micDevice', () => {
   const start = sliceBetween('function voiceCallStart()', 'function voiceCallWire()');
-  assert.match(start, /voiceCreateVad\(\{[^}]*micChoice: voiceMicChoiceId[^}]*\}\)/);
-  assert.match(start, /voiceCreateVad\(\{[^}]*bluetoothFirst: voiceIsAndroidNav\(navigator\)[^}]*\}\)/);
+  assert.match(start, /voiceCreateVad\(\{[^}]*micChoice: voiceMicChoiceId[^}]*(?:\} : \{\}\) )?\}\)/);   // (a Tap to talk call adds ...(press ? { manual: true } : {}) at the end)
+  assert.match(start, /voiceCreateVad\(\{[^}]*bluetoothFirst: voiceIsAndroidNav\(navigator\)[^}]*(?:\} : \{\}\) )?\}\)/);
   const t = env({ prefsNow: () => ({ micDevice: { id: 'dev-a', label: 'Mic A' } }) });
   assert.strictEqual(t.fns.voiceMicChoiceId(), 'dev-a');
   assert.strictEqual(env({ prefsNow: () => ({}) }).fns.voiceMicChoiceId(), null);
@@ -207,7 +207,7 @@ function routeEnv(over) {
     voicePrefsSave: (p) => log.push(['save', p]),
     voiceRouteList: async () => { log.push('list'); },
     voiceRoutePaint: () => log.push('paint'),
-    voiceRoute: { busy: false, last: null },
+    voiceRoute: { busy: false, last: null, gen: 0 },   // as on the page (voiceRoute.gen)
     voiceAudioRoutes: (l, id) => ({ inputs: l.map((d) => ({ id: d.deviceId, label: d.label, bluetooth: /bluetooth/i.test(d.label), pseudo: d.deviceId === 'default', inUse: d.deviceId === id })) }),
     voiceMicChoiceId: () => o.chosen || null,
     document: undefined,

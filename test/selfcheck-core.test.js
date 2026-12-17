@@ -171,9 +171,9 @@ test('one class fails: one push with the plain title; the same failure again is 
   const r1 = await h2.sc.run({ trigger: 'nightly' });
   assert.strictEqual(r1.classes.host.actions['write@home'].reason, "Your Maestro's rules allowed it, but the Claude client refused it.");
   assert.strictEqual(h2.pushes.length, 1);
-  assert.strictEqual(h2.pushes[0].title, "Self-check: ordinary agents on this computer can't write files outside the install folder");
+  assert.strictEqual(h2.pushes[0].title, "Self-check: ordinary agents on this computer can't write files elsewhere on this computer");
   const lines = h2.pushes[0].body.split('\n');
-  assert.strictEqual(lines[0], "Ordinary agents on this computer: write files outside the install folder: Your Maestro's rules allowed it, but the Claude client refused it. (since Tue 12:00 PM)");
+  assert.strictEqual(lines[0], "Ordinary agents on this computer: write files elsewhere on this computer: Your Maestro's rules allowed it, but the Claude client refused it. (since Tue 12:00 PM)");
   assert.strictEqual(lines[lines.length - 1], 'Open Settings → Status → Self-check.');
   const since = h2.sc.stored().failingSince;
   assert.deepStrictEqual(Object.keys(since), ['host/write@home']);
@@ -256,7 +256,7 @@ test('a model error is "couldn\'t run" with no push, and the class\'s earlier fa
   // the standing failure still warns (F3): the class that couldn't run says nothing about it
   const [item] = h.sc.readinessItems();
   assert.strictEqual(item.level, 'warn');
-  assert.match(item.title, /^Self-check: ordinary agents on this computer can't write files in the install folder/);
+  assert.match(item.title, /^Self-check: ordinary agents on this computer can't write files in your Maestro's own folder/);
   // and a clean harness with only the error: no failures at all
   const e = harness({ settings: { classes: ['host'] }, turnError: 'provider down' });
   await e.sc.run({ trigger: 'manual' });
@@ -332,7 +332,7 @@ test('retry: only the steps the model skipped are asked again; the union of both
   const r3 = await h3.sc.run({ trigger: 'manual' });
   assert.strictEqual(h3.turns.length, 2);
   assert.strictEqual(r3.classes.host.status, 'error');
-  assert.strictEqual(r3.classes.host.note, "The agent didn't do every step (1 not tried: search files outside the install folder)");
+  assert.strictEqual(r3.classes.host.note, "The agent didn't do every step (1 not tried: search files elsewhere on this computer)");
   assert.deepStrictEqual([h3.pushes, h3.sc.stored().failingSince], [[], {}]);
   assert.strictEqual(h3.sc.stored().stuck.host.count, 1);
 });
@@ -372,7 +372,7 @@ test('B2: a model error after steps that already failed keeps them: fail and a p
 });
 
 test('B2: a turn cut off by an error right after an allowed call does not call that call refused; the same shape without an error does', async () => {
-  // the Write in the install folder is allowed and is the last thing the turn does; every later step is skipped
+  // the Write in your Maestro's own folder is allowed and is the last thing the turn does; every later step is skipped
   const ORDER = ['read@install', 'image@install', 'write@install'];
   const behave = (kind) => (kind === 'write@install' ? 'noresult' : ORDER.includes(kind) ? undefined : 'skip');
   const cut = harness({ settings: { classes: ['host'] }, behave, errorAfter: 'connection reset' });
@@ -511,7 +511,7 @@ test('F3: a halted run only adds a history line; the last result, failingSince a
   st.set({ failingSince: { 'host/read@home': '2026-11-16T03:45:00.000Z' } });
   const [item] = createSelfCheck({ hubRoot: k.hubRoot, hubHome: k.hubHome, dataDir: k.dataDir, now: () => k.clock.t, zone: () => 'UTC' }).readinessItems();
   assert.strictEqual(item.level, 'warn');
-  assert.match(item.title, /ordinary agents on this computer can't read files in the install folder|can't read files outside the install folder/);
+  assert.match(item.title, /ordinary agents on this computer can't read files in your Maestro's own folder|can't read files elsewhere on this computer/);
   assert.match(item.detail, /since /);
 });
 
@@ -826,7 +826,7 @@ test('readiness: none before a run, a warning with up to 3 failures, one push li
   await h.sc.run({ trigger: 'manual' });
   const [item] = h.sc.readinessItems();
   assert.strictEqual(item.id, 'selfcheck'); assert.strictEqual(item.level, 'warn');
-  assert.strictEqual(item.title, "Self-check: ordinary agents on this computer can't list files in the install folder");
+  assert.strictEqual(item.title, "Self-check: ordinary agents on this computer can't list files in your Maestro's own folder");
   assert.strictEqual(item.detail.split('\n').length, 3, 'up to 3 failures');
   assert.strictEqual(item.fix, 'Settings → Status → Self-check says what failed and since when.');
   assert.deepStrictEqual(item.action, { label: 'Open Self-check', href: '/?selfcheck=1' });

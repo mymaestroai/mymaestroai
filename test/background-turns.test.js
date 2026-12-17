@@ -28,8 +28,9 @@ const solo = bodyOf('startSoloChat');
 const turnStart = bodyOf('onHubTurnStart');
 const turnEnd = bodyOf('onHubTurnEnd');
 
-test('onHubTurnStart opens the window in the background and never switches', () => {
-  assert.match(turnStart, /startSoloChat\([^)]*\{\s*background:\s*true\s*\}\s*\)/);
+test('onHubTurnStart never opens a window and never switches (an already open window still follows the turn)', () => {
+  assert.doesNotMatch(turnStart, /startSoloChat\(/);
+  assert.match(turnStart, /if \(!chat\) return;/);
   assert.doesNotMatch(turnStart, /switchToChat\(/);
 });
 
@@ -39,24 +40,18 @@ test('the hub-turn end handler never switches (job reports included)', () => {
   assert.match(turnEnd, /markTabUnread\(/);
 });
 
-test('startSoloChat takes the screen only when not in the background', () => {
-  assert.match(solo, /\{\s*background\s*=\s*false\s*\}\s*=\s*\{\}/);
-  // Ranges covered by `if (!background) { ... }` blocks.
-  const blocks = [];
-  const re = /if\s*\(\s*!background\s*\)\s*\{/g;
-  let m;
-  while ((m = re.exec(solo))) blocks.push([m.index, matchingBrace(solo, m.index + m[0].length - 1)]);
-  const guarded = (at) => {
-    if (blocks.some(([a, b]) => at > a && at < b)) return true;
-    const line = solo.slice(solo.lastIndexOf('\n', at) + 1, solo.indexOf('\n', at));   // or a one-line `if (!background) call();`
-    return /if\s*\(\s*!background\s*\)/.test(line.slice(0, at - (solo.lastIndexOf('\n', at) + 1)));
-  };
-  const risky = [/switchToChat\(/g, /closeSidebarOnMobile\(/g, /getElementById\('empty-state'\)/g];
-  for (const pattern of risky) {
-    const hits = [...solo.matchAll(pattern)];
-    assert.ok(hits.length > 0, `${pattern} no longer appears in startSoloChat: update this test`);
-    for (const h of hits) assert.ok(guarded(h.index), `${pattern} at offset ${h.index} is not under if (!background)`);
-  }
+test('startSoloChat has no background option: it always takes the screen', () => {
+  assert.match(src, /function startSoloChat\(agentName, model\) \{/);
+  assert.doesNotMatch(solo, /background/);
+  for (const pattern of [/switchToChat\(/, /closeSidebarOnMobile\(/, /getElementById\('empty-state'\)/]) assert.match(solo, pattern);
+});
+
+test('no background open anywhere; onHubForOwner never calls startSoloChat (a notice tells the person instead)', () => {
+  assert.doesNotMatch(src, /startSoloChat\([^;]*\{ background: true \}\)/);
+  assert.doesNotMatch(src, /forOwnerOpened|openedForOwner/);
+  assert.doesNotMatch(bodyOf('onHubForOwner'), /startSoloChat\(/);
+  assert.doesNotMatch(bodyOf('onHubTurnStart'), /startSoloChat/);
+  assert.match(bodyOf('onHubTurnEnd'), /if \(hubStarted && chat && chatViewGet\(localStorage\) === 'main' && !chat\.controller && !chat\.reattach\) soloHistoryRefresh\(chat\.id\);/);
 });
 
 test('a tab that changed while it was not on screen opens at its newest message', () => {

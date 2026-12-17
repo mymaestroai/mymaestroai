@@ -1,0 +1,25 @@
+/* System colour keywords only: the page follows the browser's own light or dark scheme. */
+:root { color-scheme: light dark; }
+body { margin: 0; font-family: system-ui, sans-serif; background: Canvas; color: CanvasText; }
+main { max-width: 960px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.4rem; margin: 0 0 4px 0; }
+h2 { font-size: 1.1rem; }
+.muted { color: GrayText; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th, td { text-align: left; padding: 8px; border-top: 1px solid GrayText; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+th { white-space: nowrap; }
+#trials td:first-child { white-space: nowrap; }
+/* long model ids may break anywhere; everything else breaks only between words */
+#trials td:nth-child(3) { overflow-wrap: anywhere; min-width: 12em; }
+@media (max-width: 600px) {
+  /* The models column gives way (the scorecard names them) so the verdict and Show stay on screen. */
+  #trials { table-layout: auto; }
+  #trials th:nth-child(3), #trials td:nth-child(3) { display: none; }
+}
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+button { font: inherit; }
+.sample { margin: 0 0 16px 0; }
+.request { padding: 8px; border-left: 4px solid GrayText; margin: 0 0 6px 0; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answers { display: flex; flex-wrap: wrap; gap: 8px; }
+.answer { flex: 1 1 280px; min-width: 280px; box-sizing: border-box; padding: 8px; border-top: 1px solid GrayText; overflow-wrap: anywhere; }

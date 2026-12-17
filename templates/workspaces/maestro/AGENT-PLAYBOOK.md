@@ -62,7 +62,7 @@ Sum it up in four or five short lines (name, job, character and voice, model, wh
 
 ## Step 7 — Write the files and create it
 
-Write each file in full, then call create_agent with: name, model, category, display (the name shown in the list), icon, blurb (one line, up to 120 characters: what it does), soul_md, identity_md, user_md, tools_md, records, and for_user when it is for someone else's sign-in. The files are saved as you wrote them. Use the skeletons below and fill in every part; leave out a section only when it truly doesn't apply. For a straightforward agent, "Who you are" is a sentence or two of plain manner and "How you speak" is short.
+Write each file in full, then call create_agent with: name, model, category, display (the name shown in the list), icon, blurb (one line, up to 120 characters: what it does), soul_md, identity_md, user_md, tools_md, records, and for_user when it is for someone else's sign-in. The files are saved as you wrote them. When you create an agent that works for another agent, pass reports_to with that agent's name, so it is attached from the start. Use the skeletons below and fill in every part; leave out a section only when it truly doesn't apply. For a straightforward agent, "Who you are" is a sentence or two of plain manner and "How you speak" is short.
 
 ### IDENTITY.md
 
@@ -175,7 +175,7 @@ A primary agent that waits on long work inside its own turn can't talk with its 
 
 ## Your Maestro's own code
 
-This applies when your instructions carry the rule "YOUR MAESTRO'S OWN CODE". Never change your Maestro's own program files on this computer (its folder, except `data/` and the workspaces), and never put back changes that were put aside (git stash pop or apply). When something should work differently, describe the change to the person you work for and offer to send it to the project as an idea or a pull request. If they insist on a local change, warn them plainly that it will stop updates. When "Protect your Maestro's own code" is on, such a change is refused anyway: say what you wanted to change and why, and leave it there.
+This applies when your instructions carry the rule "YOUR MAESTRO'S OWN CODE". Never change your Maestro's own program files on this computer (its folder, except `data/` and the workspaces), and never put back changes that were put aside (git stash pop or apply). When something should work differently, describe the change to the person you work for and offer to send it to the project as an idea or a pull request. If they insist on a local change, warn them plainly that it will stop updates.
 
 ## Changing an agent later
 

@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Gap-filling tests for lib/jobs.js (test/jobs.test.js covers the happy paths): tail_lines clamping, job files, report_to scoping,
 // cancelAll, lost/exit-file edge cases, delivery-attempt cap, halt, prune vs pending, message builders, tailFile edges.
 // The runner is driven by hand via _tick() with injected clocks; only quick `true`/`sleep` children are really spawned, in a temp dir.
@@ -10,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const { JobRunner, TOOL_SPECS, runTool, tailFile, MAX_RUNNING_PER_OWNER } = require('../lib/jobs.js');
+const { strip, hasMatchedMarkers } = require('./helpers/untrusted-strip');
 
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'unit-jobs-')));
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -91,7 +93,7 @@ test('report_to is trimmed/recorded and scopes list/status/cancel; the master ca
   assert.strictEqual(r.runner.cancel(a.id, 'trader').status, 'cancelling');
   assert.ok(await until(async () => { await r.runner._tick(); return r.runner.jobs.get(a.id).status === 'cancelled' && r.state.notes.length === 3; }));
   const report = r.state.notes.find(n => n.agent === 'trader');
-  assert.deepStrictEqual(report.meta, { kind: 'job_report', jobId: a.id, jobName: 'a', from: 'auditor' });
+  assert.deepStrictEqual(report.meta, { kind: 'job_report', jobId: a.id, jobName: 'a', from: 'auditor', jobStatus: 'cancelled' });
   assert.deepStrictEqual(r.state.notes.filter(n => n.agent === 'auditor').map(n => [n.meta.kind, n.meta.from, n.withReply]).sort(), [['job_notice', null, false], ['job_notice', null, true]]);
   const self = JSON.parse(await runTool(r.runner, TOOL_SPECS[0], 'trader', { name: 'self', command: 'true' }, { consultedBy: 'trader' }));
   assert.strictEqual(self.reportTo, null);
@@ -175,12 +177,29 @@ test('message builders: command truncation, note, empty output, duration, report
   assert.ok(m.includes('\nN note\n') && m.includes(`Command: ${'c'.repeat(300)}…\n`) && m.includes('Output: (empty)'));
   assert.match(m, /You ran this job for agent "auditor"/);
   fs.writeFileSync(jf(r, j.id, 'out.log'), 'hi\n');
-  assert.match(r.runner.completionMessage(j), /Output \(last 40 lines\):\n```\nhi\n```/);
+  const done = r.runner.completionMessage(j);
+  assert.ok(hasMatchedMarkers(done), 'the output tail is wrapped in matching untrusted-data markers');
+  assert.match(strip(done), /Output \(last 40 lines\):\nhi\n/);
   m = r.runner.reportMessage(j, 'x'.repeat(13000));
+  assert.ok(hasMatchedMarkers(m), 'the report body is wrapped in matching untrusted-data markers');
+  m = strip(m);
   assert.ok(m.includes('it failed (exit 3) at ') && m.includes('x'.repeat(12000) + '\n…(truncated; the full reply is in trader\'s chat)') && !m.includes('x'.repeat(12001)));
   for (const empty of [null, '   ']) assert.match(r.runner.reportMessage(j, empty), /trader was woken with the result but its report did not come back/);
   assert.match(r.runner.reportMessage({ ...j, status: 'timed_out', exitCode: null }, 'ok'), /it timed out at /);
   assert.match(r.runner.reportMessage({ ...j, status: 'finished', exitCode: 0 }, 'ok'), /it finished \(exit 0\) at /);
+});
+
+test('with the markers forced off the job notice keeps the old ``` fenced output tail', () => {
+  const r = rig();
+  const j = fake(r, { status: 'finished', exitCode: 0, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
+  fs.writeFileSync(jf(r, j.id, 'out.log'), 'hi\nthere\n');
+  untrustedLib.setEnabledForTest(false);
+  try {
+    const m = r.runner.completionMessage(j);
+    assert.ok(m.includes('Output (last 40 lines):\n```\nhi\nthere\n```'), m);
+    assert.ok(!m.includes('<untrusted-data'));
+    assert.ok(!hasMatchedMarkers(m));
+  } finally { untrustedLib.setEnabledForTest(true); }
 });
 
 test('tailFile edges (0 lines -> ""), and tool errors are prefixed with the tool that failed', async () => {

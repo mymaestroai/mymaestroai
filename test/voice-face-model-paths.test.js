@@ -109,6 +109,8 @@ function baseExplicit(run, extra) {
     HEARTBEAT_INTERVAL_MS: 15000, INCREMENTAL_SAVE_INTERVAL_MS: 3000,
     activeResponses: new Map(), turnRegistry: new Map(),
     ledger: { record() {} }, modelHealth: { record() {} },
+    callUsageFallback: require('../lib/call-usage').callUsageFallback,
+    turnRecover: require('../lib/turn-recover'),   // the turn's in-turn recovery (the autoRecover setting read falls back to on)
   }, extra);
 }
 function loadInto(ctx, ...sources) {
@@ -207,7 +209,8 @@ test('faceMoodFor: a raw client flag or prompt is never the decision: other fiel
 test('the three provider calls get the checked boolean, not the request\'s own value', () => {
   const h = SRC.slice(SRC.indexOf('async function handleChatStreamReserved('), SRC.indexOf('async function handleChat('));
   assert.match(h, /const faceMood = faceMoodFor\(body, \{ agent, turnOrigin, ephemeral: !!ephemeral, tigerTeam: !!tiger_team, consultedBy: consulted_by, userId: trustedUserId, service: trustedService, accounts: trustedAccounts \}\);/);
-  for (const fn of ['streamViaCodex', 'streamViaSdk', 'streamViaGateway']) {
+  // the Claude client's turn goes through streamViaSdkReply (it runs streamViaSdk once per leg: automatic continuation)
+  for (const fn of ['streamViaCodex', 'streamViaSdkReply', 'streamViaGateway']) {
     const call = h.slice(h.indexOf(`await ${fn}(`));
     assert.match(call.slice(0, call.indexOf('});')), /voice: !!voice,\n\s+faceMood,\n/, `${fn} is passed the validated faceMood`);
   }
@@ -234,7 +237,7 @@ function gatewayRun({ calls, options, abortAfterFirstCall, model, extra }) {
     buildAllTools: async () => ({ openaiTools: [], handlers: new Map([['Echo', async () => 'echoed']]) }),
     visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '',
     peerAgents: async () => [], workerPolicy: { buildRoster: () => [], platformPolicyText: () => '' },
-    contextBudget: L('context-budget'), effectiveOutputTokens: L('output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 },
+    contextBudget: L('context-budget'), turnBudget: L('turn-budget'), effectiveOutputTokens: L('output-cap').effectiveOutputTokens, records: { maxBytesFor: () => 262144 },
     compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },
     trimConversation: x => x, annotateForContext: x => x, capOutputTokens: () => 500, stableTrim: x => x,
     gate: { check: async () => ({ allowed: true }) },
@@ -242,11 +245,12 @@ function gatewayRun({ calls, options, abortAfterFirstCall, model, extra }) {
     modelTelemetry: { recordRequest() {}, recordToolCall() {} },
     executeToolCallsBatched: L('tool-concurrency').executeToolCallsBatched, isReadOnlyTool: () => false,
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
-    temporalWorkers: { isVirtual: () => false, getVirtual: () => null }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
+    temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false, getVirtual: () => null }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '', localTimeTag: () => '[time]' },
     accumulateToolCallDelta: L('tool-call-deltas').accumulateToolCallDelta,
     activityMeta: (agent, text, extra) => extra, history: [], interjectionQueues: new Map(), drainInterjections: () => [],
     sdkInterject: { takeUndelivered: () => [], formatCarried: () => '', carriedImages: () => [], stashUndelivered() {} },   // no carried interjections in this sandbox
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // ...so nothing to settle
     MAX_TOOL_TURNS: 12, MAX_TRUNCATION_RESUMES: 3, MAX_LENGTH_CONTINUATIONS: 3, REASON_FLUSH_MS: 250,
     pendingToolConfirms: new Map(), isStoppedResult: () => false, raceStop: (p) => p,
     chatCompletionStream: async (messages, opts) => {
@@ -280,6 +284,11 @@ const ceilingExpect = (o, messages) => {
   const E = L('context-budget').estimateTokens;
   return Math.max(32000, 65536 - (E(o.system) + E(JSON.stringify(o.tools || [])) + E(JSON.stringify(messages))) - 1024);
 };
+// lib/turn-budget also keeps 6% of the window free (and counts the prompt its own way): the reply is the old ceiling minus about that margin.
+const assertCeiling = (o, messages, label) => {
+  const want = ceilingExpect(o, messages);
+  assert.ok(o.max_tokens <= want && o.max_tokens >= want - 4500, `${label}: ${o.max_tokens} vs ${want}`);
+};
 const echoTool = { type: 'function', function: { name: 'Echo', description: 'echo', parameters: { type: 'object', properties: {} } } };
 
 test('gateway output ceiling: a local model gets the room its window leaves, measured at each call', async () => {
@@ -294,7 +303,7 @@ test('gateway output ceiling: a local model gets the room its window leaves, mea
   await g.exec();
   assert.equal(g.opts.length, 2);
   for (let i = 0; i < 2; i++) {
-    assert.equal(g.opts[i].max_tokens, ceilingExpect(g.opts[i], g.requests[i]), `call ${i + 1}`);
+    assertCeiling(g.opts[i], g.requests[i], `call ${i + 1}`);
     assert.ok(g.opts[i].max_tokens > 32000, `call ${i + 1} is above the floor`);
   }
   assert.ok(g.opts[1].max_tokens < g.opts[0].max_tokens, 'the second call has less room: the messages grew');
@@ -324,7 +333,7 @@ test('gateway output ceiling: tools loaded mid-turn by lazy loading are counted 
   assert.ok(g.opts[1].tools.length > g.opts[0].tools.length, 'the tool set grew');
   const grew = JSON.stringify(g.opts[1].tools).length - JSON.stringify(g.opts[0].tools).length;
   assert.ok(grew >= 20000, `grew by ${grew} chars`);
-  for (let i = 0; i < 2; i++) assert.equal(g.opts[i].max_tokens, ceilingExpect(g.opts[i], g.requests[i]), `call ${i + 1}`);
+  for (let i = 0; i < 2; i++) assertCeiling(g.opts[i], g.requests[i], `call ${i + 1}`);
   assert.ok(g.opts[1].max_tokens < g.opts[0].max_tokens);
 });
 
@@ -333,7 +342,7 @@ test('gateway output ceiling: hosted models never use the window', async () => {
     const g = gatewayRun({
       model,
       calls: [[toolCall('c1', 'Echo')], chunksOf(['Done.'])],
-      extra: { getAgents: ceilingAgent(model) },
+      extra: { getAgents: async () => [{ name: 'ada', model, minimalContext: true, maxOutputTokens: 100000, contextWindow: 1000000 }] },   // a hosted window that holds the whole ceiling
     });
     await g.exec();
     assert.equal(g.opts.length, 2, model);
@@ -559,7 +568,7 @@ function sdkRun({ messages, options, throwAfter, abortAt }) {
     require: (m) => (m === './claude-auth' ? L('claude-auth') : stub()),   // anything else the slice requires inline (billing, ...) does nothing
     peerAgents: async () => [], visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '',
     ownerOfAgent: async () => null, adminIdSet: () => new Set(),
-    temporalWorkers: { isVirtual: () => false, getVirtual: () => null, sdkDisallowedFor: () => [] },
+    temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false, getVirtual: () => null, sdkDisallowedFor: () => [] },
     records: { maxBytesFor: () => 262144 },
     contextRefresh: { getContextRefresh: () => ({ plan: () => ({ block: '', summary: '', commit() {} }), forget() {} }) },
     promptCounts: new Map(), sdkInterjectChannels: new Map(),
@@ -570,6 +579,7 @@ function sdkRun({ messages, options, throwAfter, abortAt }) {
     drainInterjections: () => [], interjectionQueues: new Map(),
     getAgentSessionId: () => null, setAgentSessionId() {},
     sdkInterject: { ...L('sdk-interject'), takeUndelivered: () => [], stashUndelivered() {} },   // the stash lives on disk: faked
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // no carried items: nothing to settle
     contextWindow: L('context-window'),
     compaction: { compactedAt: () => null, noteUsage: () => null, settingsFor: () => ({ mode: 'off' }) },
     handsForTurn: async () => ({ mode: 'client', withheld: false, agent: null }),
@@ -724,7 +734,7 @@ const cxTool = () => ({ kind: 'tool_start', id: 'x1', tool: 'shell', input: 'ls'
 const execMsg = text => ({ type: 'item.completed', item: { id: 'i' + Math.random(), type: 'agent_message', text } });
 const execTool = () => ({ type: 'item.started', item: { id: 'x1', type: 'command_execution', command: 'ls' } });
 
-function codexRun({ transport, items, options, throwAfter, abortAt, status }) {
+function codexRun({ transport, items, options, throwAfter, abortAt, status, launcher }) {
   const run = newRun();
   const prompts = [];
   const abort = new AbortController();
@@ -747,7 +757,7 @@ function codexRun({ transport, items, options, throwAfter, abortAt, status }) {
   };
   const codexCli = {
     ...L('codex-cli'),
-    modelId: (m) => String(m).replace(/^codex-cli\//, ''), resolveBinary: () => '/fake/codex', getSession: () => null, setSession() {}, clearSession() {},
+    modelId: (m) => String(m).replace(/^codex-cli\//, ''), resolveBinary: () => launcher?.bin || '/fake/codex', getSession: () => null, setSession() {}, clearSession() {},
     sandboxFor: () => 'read-only', buildArgs: () => [], approvalPolicyFor: () => 'never', MAX_INSTRUCTIONS_ARG: 1e9,
   };
   const explicit = baseExplicit(run, {
@@ -757,12 +767,16 @@ function codexRun({ transport, items, options, throwAfter, abortAt, status }) {
     codexCli,
     appServer: {
       transportFor: () => (transport === 'app-server' ? 'app-server' : 'exec'),
-      CodexAppSession: { open: async () => fakeSession },
+      CodexAppSession: { open: async opts => {
+        launcher?.run(opts);
+        return fakeSession;
+      } },
       SteerPump: class { start() {} async finish() { return []; } onUserMessage() {} undelivered() { return []; } },
       turnInput: (p) => p,
     },
     codexBridge: { register: () => ({ file: '/none', release() {} }), collectingSdk: {} },
-    runCodexProcess: async ({ input, onEvent }) => {
+    runCodexProcess: async ({ bin, env, input, onEvent }) => {
+      launcher?.run({ bin, env });
       prompts.push(String(input));
       feed(onEvent);
       return { code: 0, stderrTail: '' };
@@ -770,11 +784,12 @@ function codexRun({ transport, items, options, throwAfter, abortAt, status }) {
     codexTurns: new Set(), codexSteerChannels: new Map(), buildHubMcpServer: async () => ({ tools: [] }),
     workerPolicy: { buildRoster: () => [], platformPolicyText: () => '', disallowedToolsFor: () => [], getMode: () => 'off', policyText: () => '' },
     peerAgents: async () => [], visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '',
-    temporalWorkers: { isVirtual: () => false, getVirtual: () => null, gatewayExcludesFor: () => [], sdkDisallowedFor: () => [] },
+    temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false, getVirtual: () => null, gatewayExcludesFor: () => [], sdkDisallowedFor: () => [] },
     jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '', localTimeTag: () => '[time]' },
     handsForTurn: async () => ({ mode: 'client', withheld: false, agent: null }),
     sdkInterject: { ...L('sdk-interject'), takeUndelivered: () => [], stashUndelivered() {}, formatCarried: () => '' },
+    carriedSettler: () => ({ acked: true, settled: true, received: false, ack: () => true, settle: async () => 'none' }),   // no carried items: nothing to settle
     drainInterjections: () => [], requeueInterjections() {}, ownerOfAgent: async () => null, adminIdSet: () => new Set(),
     providerPacing: L('provider-pacing'), errorHelp: L('error-help'),
     reasoningForSave: () => undefined, showReasoning: () => false, sendReasoning() {},
@@ -790,6 +805,27 @@ const TRANSPORTS = ['app-server', 'exec'];
 // A reply as the transport sends it: app-server = text_begin + the pieces as deltas; exec = whole messages.
 const codexReply = (transport, pieces) => (transport === 'app-server' ? [cxBegin(), ...pieces.map(cxDelta)] : [execMsg(pieces.join(''))]);
 const codexTool = transport => (transport === 'app-server' ? cxTool() : execTool());
+
+test('codex: both transport entrypoints launch a shebang client with the verified Node PATH', { skip: process.platform === 'win32' }, async t => {
+  const fakePath = path.join(ISO.home, 'other-bin');
+  fs.mkdirSync(fakePath);
+  fs.writeFileSync(path.join(fakePath, 'node'), '#!/bin/sh\nexit 78\n', { mode: 0o700 });
+  const bin = path.join(ISO.home, 'explicit-codex');
+  fs.writeFileSync(bin, '#!/usr/bin/env node\nconsole.log(JSON.stringify([process.execPath, process.env.PATH]))\n', { mode: 0o700 });
+  const previous = process.env.PATH;
+  process.env.PATH = fakePath;
+  t.after(() => { process.env.PATH = previous; });
+  const expected = L('codex-cli').withNode({ PATH: fakePath }).PATH;
+  for (const transport of TRANSPORTS) {
+    const launches = [];
+    const launcher = { bin, run(opts) {
+      const output = require('node:child_process').execFileSync(opts.bin, [transport], { env: opts.env, encoding: 'utf8' });
+      launches.push(JSON.parse(output));
+    } };
+    await codexRun({ transport, launcher, items: codexReply(transport, ['ok']) }).exec();
+    assert.deepEqual(launches, [[process.execPath, expected]], transport);
+  }
+});
 
 test('codex: smoke: a plain reply reaches the reply on both transports', async () => {
   for (const transport of TRANSPORTS) {
@@ -1040,7 +1076,7 @@ test('handleChatStream takes the account id only from the route\'s own argument,
 test('the three provider calls also get the checked moodStrip boolean; the mood prompt still follows faceMood alone', () => {
   const h = SRC.slice(SRC.indexOf('async function handleChatStreamReserved('), SRC.indexOf('async function handleChat('));
   assert.match(h, /const moodStrip = faceMood \|\| voiceStripFor\(body, \{ agent, turnOrigin, ephemeral: !!ephemeral, tigerTeam: !!tiger_team, consultedBy: consulted_by, userId: trustedUserId, service: trustedService, accounts: trustedAccounts \}\);/);
-  for (const fn of ['streamViaCodex', 'streamViaSdk', 'streamViaGateway']) {
+  for (const fn of ['streamViaCodex', 'streamViaSdkReply', 'streamViaGateway']) {
     const call = h.slice(h.indexOf(`await ${fn}(`));
     assert.match(call.slice(0, call.indexOf('});')), /faceMood,\n\s+moodStrip,\n/, `${fn} is passed moodStrip`);
   }
@@ -1144,4 +1180,81 @@ test('sdk: prompt: the mood note rides the per-turn voice note only when faceMoo
     assert.equal(textOf(off.run.events), '[proud] Hi', label);
     assert.deepEqual(moodsOf(off.run.events), [], label);
   }
+});
+
+// ── gateway: automatic continuation at the step limit (MAX_TOOL_TURNS; setting autoContinueLimit) ──
+function stepLimitRun(limit, toolCalls) {
+  const saved = [];
+  const calls = [];
+  for (let i = 0; i < toolCalls; i++) calls.push([toolCall(`c${i}`, 'Echo')]);
+  calls.push(chunksOf(['All done.']));
+  const g = gatewayRun({
+    calls,
+    extra: {
+      MAX_TOOL_TURNS: 3,
+      autoContinueLib: { limit: () => limit },
+      autoContinueLine: (n) => `_Still working: picked up again after ${n} steps._\n\n`,
+      autoContinueStoppedText: (n) => `\n\n**Stopped after ${n} automatic continuations.** press Continue to carry on.`,
+      autoContinueTellOwner() {},
+      buildAllTools: async () => ({ openaiTools: [echoTool], handlers: new Map([['Echo', async () => 'echoed']]) }),
+      appendConversationLog: (agent, role, text, overwrite, meta) => { saved.push({ role, text, meta }); return true; },
+      withDeliveredHeld: (m) => m,
+    },
+  });
+  return { g, saved };
+}
+const stepText = (run) => run.events.map(e => (e && typeof e.content === 'string' ? e.content : (e && e.choices && e.choices[0] && e.choices[0].delta && e.choices[0].delta.content) || '')).join('');
+const stepEvents = (run) => JSON.stringify(run.events);
+
+test('gateway step limit: carried on by itself with the quiet line, then finished; no "Hit turn limit"', async () => {
+  const { g, saved } = stepLimitRun(10, 7);   // 7 tool steps at 3 per leg: two joins, then the answer
+  await g.exec();
+  assert.equal(g.requests.length, 8, 'every call ran: 7 tool calls and the answer');
+  const all = stepText(g.run) + saved.map(s => s.text).join('');
+  assert.match(all, /Still working: picked up again after 3 steps/);
+  assert.match(all, /Still working: picked up again after 6 steps/);
+  assert.match(all, /All done\./);
+  assert.doesNotMatch(all + stepEvents(g.run), /Hit turn limit|Send another message/);
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
+});
+
+test('gateway step limit: the guard stops after N continuations, says so, sends the event and saves the count', async () => {
+  const { g, saved } = stepLimitRun(2, 20);
+  await g.exec();
+  assert.equal(g.requests.length, 9, '3 legs of 3 steps, then stopped');
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /Stopped after 2 automatic continuations/);
+  assert.equal(last.meta && last.meta.autoContinueStopped, 2);
+  assert.match(stepEvents(g.run), /"type":"auto_continue_stopped","count":2/);
+});
+
+test('gateway step limit: with the setting at 0 it stops at the limit with Continue (count 0), not the old warning', async () => {
+  const { g, saved } = stepLimitRun(0, 20);
+  await g.exec();
+  assert.equal(g.requests.length, 3);
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /Stopped at the step limit\.\*\* .*press Continue to carry on\./);
+  assert.equal(last.meta && last.meta.autoContinueStopped, 0);
+  assert.doesNotMatch(last.text, /Hit turn limit/);
+});
+
+test('gateway step limit: a reply that ends by itself on exactly the last step gets no stop words and no Continue', async () => {
+  const { g, saved } = stepLimitRun(0, 2);   // MAX_TOOL_TURNS 3 here: two tool calls, then the answer on call 3
+  await g.exec();
+  assert.equal(g.requests.length, 3);
+  const last = saved.filter(s => s.role === 'assistant').pop();
+  assert.match(last.text, /All done\./);
+  assert.doesNotMatch(last.text, /Stopped at the step limit|Stopped after/);
+  assert.ok(!(last.meta && 'autoContinueStopped' in last.meta));
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
+});
+
+test('gateway step limit: a reply that needs one more call than the limit carries on as before', async () => {
+  const { g, saved } = stepLimitRun(10, 3);   // three tool calls fill the 3 steps; the answer comes on call 4
+  await g.exec();
+  assert.equal(g.requests.length, 4);
+  const all = stepText(g.run) + saved.map(s => s.text).join('');
+  assert.match(all, /Still working: picked up again after 3 steps/);
+  assert.match(all, /All done\./);
+  assert.doesNotMatch(stepEvents(g.run), /auto_continue_stopped/);
 });

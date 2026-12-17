@@ -255,7 +255,7 @@ test('code flow start: authorize URL with state and PKCE, redirect URI from the 
   assert.strictEqual(u.searchParams.get('code_challenge'), 'CHALLENGE-FAKE');
   assert.ok(!out.authorizeUrl.includes('client-secret-1') && !out.authorizeUrl.includes('V'.repeat(43)));
   await assert.rejects(r.mods.signinStart('fakecode', { origin: 'not a url', userId: 'u1' }), /usual address/);
-  await assert.rejects(r.mods.signinStart('fakecode', { origin: ORIGIN }), /Sign in to the hub/);
+  await assert.rejects(r.mods.signinStart('fakecode', { origin: ORIGIN }), /Sign in to your Maestro/);
 });
 
 test('code flow callback: success saves the refresh token, marks the step, and the exchange gets the verifier and redirect URI', async (t) => {
@@ -450,7 +450,7 @@ test('signinStart: a failed start (bad origin or no user) leaves the pending sig
   const first = await r.mods.signinStart('fakecode', { origin: ORIGIN, userId: 'u1' });
   await assert.rejects(r.mods.signinStart('fakecode', { origin: 'not a url', userId: 'u1' }), /usual address/);
   await assert.rejects(r.mods.signinStart('fakecode', { origin: 'ftp://hub.example.test', userId: 'u1' }), /usual address/);
-  await assert.rejects(r.mods.signinStart('fakecode', { origin: ORIGIN }), /Sign in to the hub/);
+  await assert.rejects(r.mods.signinStart('fakecode', { origin: ORIGIN }), /Sign in to your Maestro/);
   assert.strictEqual(await r.mods.signinCallback('fakecode', { code: 'C', state: stateOfUrl(first.authorizeUrl) }, { userId: 'u1' }).then(x => x.ok), true, 'the first sign-in still works');
   assert.strictEqual(refreshSaved(r), REFRESH_TOKEN_IN);
 });

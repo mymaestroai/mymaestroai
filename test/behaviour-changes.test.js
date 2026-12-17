@@ -32,10 +32,12 @@ const setup = () => {
 const put = (f, doc) => fs.writeFileSync(f, typeof doc === 'string' ? doc : JSON.stringify(doc));
 const ent = (state, by = 'owner') => ({ state, by, at: '2026-01-01T00:00:00.000Z' });
 
-test('manifest: the shipped file has the ten entries with every field; invalid ids are dropped', () => {
+test('manifest: the shipped file has the twenty entries with every field; invalid ids are dropped', () => {
   const real = bc.manifest(path.join(REAL, 'templates', 'behaviour-changes.json'));
-  // Owner, 06:09: work-check-ins and work-suggestions joined the five.
-  assert.deepStrictEqual(real.map((e) => e.id), ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'protect-own-code', 'own-code-guidance']);   // ten entries: protect-own-code and own-code-guidance (lib/code-protect) joined the eight;   // hand-offs (lib/hand-offs): the rule to hand long work to a build partner
+  // Owner, 06:09: work-check-ins and work-suggestions joined the five. deep-research (lib/research) joined the ten. research-own-work joined the eleven (agents' own quick research; leadMay false: it spends). parallel-work joined the twelve (primary agents split complex work; leadMay true: guidance like work-check-ins, not a limit).
+  assert.deepStrictEqual(real.map((e) => e.id), ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'parallel-work', 'batch-work', 'own-code-guidance', 'deep-research', 'research-own-work', 'lead-follow-through', 'project-titles', 'calls-read-plain-speech', 'consult-ask-back', 'command-check-by-action', 'verified-figures-guidance', 'outside-data-markers']);   // verified-figures-guidance (agents check the table of verified figures) joined last   // consult-ask-back (a consulted agent may ask one question back) joined; command-check-by-action (the command checker judges the action, not the words; leadMay false: security) joined last   // protect-own-code was removed (its stored decision is ignored: test/behaviour-retired.test.js)
+  assert.equal(real.find((e) => e.id === 'research-own-work').leadMay, false);
+  assert.equal(real.find((e) => e.id === 'command-check-by-action').leadMay, false);
   for (const e of real) for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(e[k], `${e.id}.${k}`);
   assert.deepStrictEqual(bc.manifest(setup().manifestFile).map((e) => e.id), ['alpha', 'beta-two']);
   assert.deepStrictEqual(bc.manifest(path.join(tempDir(), 'nope.json')), []);
@@ -188,7 +190,8 @@ const grab = (head) => {
 };
 
 test('gate team-guidance: teamGuidanceTextFor is empty for every agent, the lead included, unless the entry is on', async () => {
-  assert.match(grab('async function teamGuidanceTextFor('), /^async function teamGuidanceTextFor\(agentName\) \{\n\s+try \{\n[^\n]*\n\s+if \(!require\('\.\/behaviour-changes'\)\.isOn\('team-guidance'\)\) return '';/);
+  // isolated agents (lib/isolation) add: an early `if (isIsolatedTurn(agentName)) return '';` before the try
+  assert.match(grab('async function teamGuidanceTextFor('), /^async function teamGuidanceTextFor\(agentName\) \{\n\s+if \(isIsolatedTurn\(agentName\)\) return '';[^\n]*\n\s+try \{\n[^\n]*\n\s+if \(!require\('\.\/behaviour-changes'\)\.isOn\('team-guidance'\)\) return '';/);
   let on = false;
   const ctx = {
     require: (p) => {
@@ -197,6 +200,7 @@ test('gate team-guidance: teamGuidanceTextFor is empty for every agent, the lead
       throw new Error('unexpected ' + p);
     },
     temporalWorkers: { isVirtual: () => false },
+    isIsolatedTurn: () => false,   // isolated agents (lib/isolation): none of these test agents is kept to itself
     getAgents: async () => [{ name: 'maestro', lead: true }, { name: 'sam' }],
     adminIdSet: () => new Set(), isLeadAgent: (n) => n === 'maestro',
   };
@@ -254,7 +258,7 @@ test('routes: both behaviour-changes routes and the page are admin only; the pag
   assert.match(server, /pathname === '\/api\/behaviour-changes' && req\.method === 'GET'/);
   assert.match(server, /pathname\.match\(\/\^\\\/api\\\/behaviour-changes\\\/\(\[a-z\]\[a-z0-9-\]\{1,40\}\)\$\/\)/);
   assert.match(server, /pathname === '\/changes'\) \{\n\s+filePath = path\.join\(__dirname, 'changes\.html'\)/);
-  assert.match(server, /\[behaviour\] \$\{m\[1\]\} turned \$\{b\.decision\} by /);
+  assert.match(server, /\[behaviour\] \$\{m\[1\]\} \$\{b\.decision === 'on'/);
   for (const code of ['400', '404', '409']) assert.ok(server.includes(`jsonResponse(res, ${code}, `) );
   const sf = L('static-files');
   assert.strictEqual(sf.resolve('/changes.html', REAL), fs.realpathSync(path.join(REAL, 'changes.html')));
@@ -306,10 +310,11 @@ test('changes.html: pending first, then decided; each entry has the change id an
   });
 });
 
-test('Settings: the admin quick links carry the Changes link, counted when something is waiting', () => {
+test('Settings: the "Go to" line and its Changes link are gone (P4-3); the pending changes are the new features in For your review', () => {
   const app = read('app.js');
-  assert.match(app, /id="st-quick-links"[^\n]*<a href="\/changes" id="st-changes-link"[^\n]*>Changes to how agents behave<\/a>/);
-  assert.match(app, /fetch\('\/api\/behaviour-changes'\)[\s\S]{0,300}c\.state === 'pending'[\s\S]{0,200}Changes waiting for your decision \(\$\{n\}\)/);
+  assert.ok(!/st-quick-links|st-changes-link|Changes waiting for your decision/.test(app));
+  assert.match(app, /RV\.merge\(RV\.build\(input\), extra, before\)/);
+  assert.match(read('lib/ui-review.js'), /changes: '\/api\/behaviour-changes'/, 'the review reads the same answer');
 });
 
 // Review r1 (Sonnet F1; GPT-6 B3; GPT-6 B1 / Sentinel F1).

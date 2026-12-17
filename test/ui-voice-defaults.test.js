@@ -153,9 +153,9 @@ test('desktop: every place the person changes one of the four settings marks it 
 });
 
 test('desktop: a call, the push-to-talk and VAD paths and the speech use the agent\'s effective prefs', () => {
-  assert.match(app, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\)\); \}/);
+  assert.match(app, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\), voiceInstallDefaults\(voiceStatus\)\); \}/);
   assert.match(app, /prefs: \(\) => voiceEffNow\(agent\),/, 'the call controller\'s prefs() dependency');
-  assert.match(app, /const eff = voiceEffNow\(chat\.agent\);[^\n]*\n\s*const vad = voiceCreateVad\(\{[^}]*interruptSensitivity: eff\.interruptSensitivity, endPause: eff\.endPause/, 'the VAD options');
+  assert.match(app, /const eff = voiceEffNow\(chat\.agent\);[^\n]*\n\s*(?:const press = [^\n]*\n\s*)?const vad = voiceCreateVad\(\{[^}]*interruptSensitivity: eff\.interruptSensitivity, endPause: eff\.endPause/, 'the VAD options');
   assert.match(app, /const body = \{ agent, text, speed: voiceSpeedFor\(agent\) \};/, 'the speed sent with /api/voice/tts');
   assert.match(app, /u\.rate = voiceSpeedFor\(agent\)/, 'the device voice');
   assert.match(app, /Following \$\{hubEsc\(name\)\}'s default: \$\{label\}/, 'the plain line under a control');
@@ -167,7 +167,7 @@ test('desktop: a call, the push-to-talk and VAD paths and the speech use the age
 
 test('phone: the person\'s changes are marked chosen, and a call, its VAD and its speech use the agent\'s effective prefs', () => {
   assert.match(mob, /function voicePrefsSave\(patch\) \{[\s\S]*?voiceMarkChosen\(p, changed\)[\s\S]*?voiceSavePrefs\(localStorage, p\)/);
-  assert.match(mob, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\)\); \}/);
+  assert.match(mob, /function voiceEffNow\(agent\) \{ return voiceEffectivePrefs\(voicePrefsNow\(\), voiceAgentDefaultsOf\(agent\), voiceInstallDefaults\(voiceStatus\)\); \}/);
   assert.match(mob, /prefs: \(\) => voiceEffNow\(agent\),/, 'the call controller\'s prefs() dependency');
   assert.match(mob, /const prefs = voiceEffNow\(agent\);[^\n]*\n\s*voiceEndedBar\(false\)/, 'the call start');
   assert.match(mob, /interruptSensitivity: prefs\.interruptSensitivity, endPause: prefs\.endPause/, 'the VAD options');
@@ -184,12 +184,6 @@ test('the choices "Very long (4 s)" and "Very long (8 s)" are offered on both pa
   assert.ok(mob.includes("'Very long (4 s)'") && mob.includes("'Very long (8 s)'"), 'phone');
 });
 
-test('agent settings page: the Voice defaults row, its three choices, the custom controls and the sentence', () => {
-  const page = read('agent-settings.html');
-  assert.ok(page.includes('id="voice-defaults"'));
-  for (const s of ['>None<', 'Patient listener (waits 4 s before replying, 8 s for you to go on, harder to interrupt, speaks a little slower)', '>Custom<',
-    'id="vd-pause"', 'id="vd-wait"', 'id="vd-sens"', 'id="vd-speed"', 'Very long (4 s)', 'Very long (8 s)',
-    'Devices follow these unless the person changed that setting on that device.']) assert.ok(page.includes(s), s);
-  assert.match(page, /body: JSON\.stringify\(\{ voiceDefaults: body \}\)/, 'saved through the existing PATCH');
-  assert.match(page, /\['saveVoiceDefaults', 'voice-defaults-status'/);
-});
+// removed (P4-2): 'agent settings page: the Voice defaults row, its three choices, the custom controls and the sentence' pinned the old page's markup; the card's
+// Call timing rows (OPT-0028 the preset, 0029-0032 the four numbers) offer None / Patient / Custom and the very long choices, saved through PATCH {voiceDefaults}
+// (test/ui-agent-card-basics.test.js: 'Call timing: Patient saves the preset, Custom the four numbers' and 'R3-4: the pause and wait rows ... lib/ui-voice lists').

@@ -8,7 +8,6 @@ const path = require('path');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const app = read('app.js');
 const html = read('index.html');
-const as = read('agent-settings.html');
 const L = require('../lib/ui-voice');
 
 // The shared device helpers of the library (the real ones) and the page's own voiceMarkDeviceChanged, taken from app.js.
@@ -29,12 +28,15 @@ function voiceBlock() {
 }
 
 test('settings: Voices section in the tools group, admin controls and per-device prefs', () => {
-  assert.match(app, /\{ id: 'tools', title: '[^']+', sections: \[[^\]]*'st-voice-section'[^\]]*\] \}/);
+  // voice entry: Voice is a group of its own (after Appearance), no longer part of Tools and data
+  const G = require('../lib/ui-settings-groups.js');
+  assert.deepStrictEqual(G.GROUPS.find((x) => x.id === 'voice').sections, ['st-voice-section']);
+  assert.ok(!G.GROUPS.find((x) => x.id === 'tools').sections.includes('st-voice-section'));
   assert.ok(app.includes('html += voiceSettingsHtml(data);'));
   const b = voiceBlock();
-  assert.match(b, /id="st-voice-section"><h4>Voices<\/h4>/);
+  assert.match(b, /id="st-voice-section"><h4>Voice<\/h4>/);
   assert.match(b, /const admin = isHubAdmin\(\);/);
-  assert.match(b, /Enable voice/);
+  assert.match(b, /On for everyone on this Maestro/);   // was "Enable voice" (voice entry)
   assert.match(b, /`\/api\/voice\/\$\{on \? 'enable' : 'disable'\}`/);
   assert.match(b, /method: 'POST'/);
   assert.match(b, /setTimeout\(voiceSettingsRefresh, 2000\)/, 'polls every 2 s while installing');
@@ -48,11 +50,11 @@ test('settings: Voices section in the tools group, admin controls and per-device
   assert.match(b, /start a hands-free call/);
   assert.match(b, /id="st-voice-mic" value=/);
   assert.match(b, /Read replies aloud/);
-  assert.match(b, /Use this device's own offline voice when the hub voice is unavailable/);
+  assert.match(b, /Use this device's own offline voice when your Maestro's voice is unavailable/);
   assert.match(b, /voiceSavePrefs\(localStorage, prefs\)/);
   assert.match(b, /dialogGuard\.savePoint\(/);
   // the default voice and the play sample are admin only
-  const admin = b.slice(b.indexOf('if (admin) {'), b.indexOf('On this device only'));
+  const admin = b.slice(b.indexOf('if (admin) {'), b.indexOf("row('Mic level'"));
   assert.match(admin, /st-voice-default/);
   assert.match(admin, /st-voice-sample/);
   // the meter moves only while the test mic is open
@@ -61,7 +63,7 @@ test('settings: Voices section in the tools group, admin controls and per-device
 });
 
 test('composer: mic button next to attach, shown only when voice is enabled and ready', () => {
-  assert.match(app, /id="mic-\$\{chatId\}" class="mic-btn" style="display:none"[^>]*title="Talk \(tap to start, tap to stop\)"/);
+  assert.match(app, /id="mic-\$\{chatId\}" class="mic-btn" style="display:none"[^>]*title="\$\{hubEsc\(voiceMicIdleTitle\(chatId\)\)\}"/);   // the title follows the saved mode and names the chat's agent (voice entry)
   assert.match(app, /onclick="voiceMicToggle\('\$\{chatId\}'\)"/);
   const at = app.indexOf('id="mic-${chatId}"');
   assert.ok(app.indexOf('document.getElementById(\'file-input-${chatId}\').click()') < at, 'after the attach button');
@@ -90,7 +92,7 @@ test('read aloud: speaker button on assistant bubbles, TTS sentence by sentence,
   assert.match(b, /new SpeechSynthesisUtterance\(/);
   assert.match(b, /window\.speechSynthesis\.speak\(u\)/);
   assert.match(b, /voicePlay\.btn === b\) \{ voiceStopPlayback\(\)/, 'tap again stops');
-  assert.match(app, /function stopAgentTurn\(agentName\) \{\s*try \{ voiceStopPlayback\(\); \} catch \{\}/);
+  assert.match(app, /function stopAgentTurn\(agentName, target\) \{\s*try \{ voiceStopPlayback\(\); \} catch \{\}/);
   assert.match(app, /if \(!retryCount\) \{ chat\.voiceTurn = !!chat\.voiceDictated; chat\.voiceDictated = false; \}/);
   assert.match(app, /if \(!partial && chat\.voiceTurn\) \{ chat\.voiceTurn = false; voiceAutoRead\(chat, msgId, fullResponse\); \}/);
   assert.match(b, /if \(!voicePrefsNow\(\)\.readAloud \|\| /);
@@ -104,20 +106,12 @@ test('css: mic button states, meter, speaker button (dark theme variables)', () 
   assert.match(html, /\.message > \.msg-speak \{[^}]*var\(--bg-card\)/);
 });
 
-test('agent settings: Voice row, saved through the agent PATCH, with its SAVES row', () => {
-  assert.match(as, /<select id="voice-select" onchange="saveAgentVoice\(\)"/);
-  assert.match(as, /<option value="">Hub default<\/option>/);
-  assert.match(as, /onclick="playAgentVoiceSample\(\)"/);
-  assert.match(as, /\['saveAgentVoice', 'voice-status', byId\('voice-select', 'voice-stt', 'voice-tts', 'voice-cloud-select', 'voice-cloud-id'\)\],/);   // phase 3: the SAVES row watches the engine fields too
-  assert.match(as, /SAVES_ON_CHANGE = new Set\(\[[^\]]*'saveAgentVoice'\]\)/);
-  assert.match(as, /method: 'PATCH'[^\n]*JSON\.stringify\(\{ voice: body \}\)/);   // phase 3: the body carries the chosen engines (see test/ui-voice-cloud.test.js)
-  assert.match(as, /apiFetch\('\/api\/voice\/status'\)/);
-  assert.match(as, /fetch\('\/api\/voice\/tts'/);
-});
+// The old 'agent settings: Voice row' test pinned the old page's markup; the card's Voice rows are tested in
+// test/ui-agent-card-basics.test.js (the 'Voice: ...' tests: PATCH {voice}, the voice list from /api/voice/status).
 
 test('no variation selector U+FE0F in the new voice code', () => {
   assert.ok(!voiceBlock().includes('\uFE0F'));
-  assert.ok(!as.slice(as.indexOf('id="voice-section"'), as.indexOf('id="compaction-section"')).includes('\uFE0F'));
+  assert.ok(!read('lib/ui-agent-card-basics.js').includes('\uFE0F'));
   const css = html.slice(html.indexOf('/* Voice: mic button'), html.indexOf('.input-area button.secondary'));
   assert.ok(!css.includes('\uFE0F'));
 });
@@ -171,7 +165,7 @@ function makeEnv(opts = {}) {
     fetch: fetchFn,
     hubToast: (t) => calls.toasts.push(t),
     chats, activeChat: 'c1', rawMessageText: new WeakMap(),
-    isHubAdmin: () => true, hubEsc: String, dialogGuard: { savePoint: () => () => {}, markLoaded() {} },
+    isHubAdmin: () => !opts.member, openVoiceSettings: () => { calls.openedSettings = (calls.openedSettings || 0) + 1; }, stSum() {}, capName: (s) => s, questionOverlays: {}, hubEsc: String, dialogGuard: { savePoint: () => () => {}, markLoaded() {} },
     autoGrowTextarea() {},
     SpeechSynthesisUtterance: class { constructor(t) { this.text = t; } },
     voiceLoadPrefs: () => ({ micLevel: 80, mode: 'tap', readAloud: true, deviceVoiceFallback: !!opts.fallback, echoHold: 0, loudness: 'louder', loudnessBt: 'normal' }),   // the two device defaults are already the stored values, so a save that keeps them marks nothing as chosen (the page marks `set` only for a changed device default)   // 'tap': these tests are the phase-1 dictation path (hands-free is the default since phase 2)
@@ -184,8 +178,8 @@ function makeEnv(opts = {}) {
     voiceSentences: (t) => t.split(/(?<=\.)\s+/).filter(Boolean),
     voiceSpeechText: (t) => t,
     voiceCleanSpeed: L.voiceCleanSpeed, voiceSpeedLabel: L.voiceSpeedLabel, VOICE_END_PAUSES: L.VOICE_END_PAUSES, VOICE_DETAILS_READ_WORDS: L.VOICE_DETAILS_READ_WORDS,
-    voiceEffectivePrefs: L.voiceEffectivePrefs, voiceMarkChosen: L.voiceMarkChosen, voiceIsIOSNav: DEV.voiceIsIOSNav, voiceEchoHoldOk: DEV.voiceEchoHoldOk, voiceEchoHoldLabel: DEV.voiceEchoHoldLabel, VOICE_ECHO_HOLDS: DEV.VOICE_ECHO_HOLDS, voiceEchoChoices: DEV.voiceEchoChoices, VOICE_DEVICE_DEFAULT_KEYS: DEV.VOICE_DEVICE_DEFAULT_KEYS, voiceMarkDeviceSet: DEV.voiceMarkDeviceSet, voiceDevicePrefs: DEV.voiceDevicePrefs, VOICE_ECHO_HOLD_IOS: DEV.VOICE_ECHO_HOLD_IOS, voiceMarkDeviceChanged: DEV.voiceMarkDeviceChanged, VOICE_AGENT_DEFAULT_KEYS: L.VOICE_AGENT_DEFAULT_KEYS, VOICE_DEFAULT_PREFS: L.VOICE_DEFAULT_PREFS, AGENTS: [], capName: (n) => n,   // agent voice defaults (part 6)   // voice fixes 1: speed and end-of-turn pause
-    voiceMicGuard: L.voiceMicGuard, voiceWaitLocalVoice: L.voiceWaitLocalVoice, voicePickLocalVoice: L.voicePickLocalVoice,
+    voiceEffectivePrefs: L.voiceEffectivePrefs, voiceMarkChosen: L.voiceMarkChosen, VOICE_CHOSEN_KEYS: L.VOICE_CHOSEN_KEYS, voiceInstallDefaults: L.voiceInstallDefaults, voiceDetailsChosen: L.voiceDetailsChosen, voiceDetailsFollowText: () => '', voiceDetailsFollowPaint: () => {}, voiceIsIOSNav: DEV.voiceIsIOSNav, voiceEchoHoldOk: DEV.voiceEchoHoldOk, voiceEchoHoldLabel: DEV.voiceEchoHoldLabel, VOICE_ECHO_HOLDS: DEV.VOICE_ECHO_HOLDS, voiceEchoChoices: DEV.voiceEchoChoices, VOICE_DEVICE_DEFAULT_KEYS: DEV.VOICE_DEVICE_DEFAULT_KEYS, voiceMarkDeviceSet: DEV.voiceMarkDeviceSet, voiceDevicePrefs: DEV.voiceDevicePrefs, VOICE_ECHO_HOLD_IOS: DEV.VOICE_ECHO_HOLD_IOS, voiceMarkDeviceChanged: DEV.voiceMarkDeviceChanged, VOICE_AGENT_DEFAULT_KEYS: L.VOICE_AGENT_DEFAULT_KEYS, VOICE_DEFAULT_PREFS: L.VOICE_DEFAULT_PREFS, AGENTS: [], capName: (n) => n,   // agent voice defaults (part 6)   // voice fixes 1: speed and end-of-turn pause
+    voiceMicGuard: L.voiceMicGuard, voiceWaitLocalVoice: L.voiceWaitLocalVoice, voicePickLocalVoice: L.voicePickLocalVoice, VOICE_PRESS_HOLD_MS: L.VOICE_PRESS_HOLD_MS,   // (voiceMicToggle tells a tap from a hold of the idle mic)
   };
   if (opts.gum) stubs.navigator.mediaDevices.getUserMedia = opts.gum(calls);
   const names = Object.keys(stubs);
@@ -238,7 +232,12 @@ test('mic: off voice is refused with a message; a 409 voice_off from the hub sho
   await off.api.voiceRefreshStatus();
   await off.api.voiceMicToggle('c1');
   assert.strictEqual(off.calls.gum.length, 0, 'no microphone when voice is off');
-  assert.match(off.calls.toasts[0], /Voice is off/);
+  assert.match(off.calls.toasts[0], /Voice is off/);   // the microphone is hidden until ready, so this is only a guard; its words are the voice-entry words
+  const member = makeEnv({ status: { enabled: false, ready: false, adminName: 'Sam' }, member: true });
+  await member.api.voiceRefreshStatus();
+  await member.api.voiceMicToggle('c1');
+  assert.strictEqual(member.calls.gum.length, 0);
+  assert.strictEqual(member.calls.toasts[0], 'Voice is off on this Maestro. Ask Sam to turn it on.');
   const e = makeEnv({ stt: async () => ({ ok: false, status: 409, json: async () => ({ error: 'voice_off' }) }) });
   await e.api.voiceRefreshStatus();
   await e.api.voiceMicToggle('c1');
@@ -300,8 +299,8 @@ test('settings: members get no enable switch, default voice or sample; admins do
   assert.match(admin, /st-voice-default/);
   assert.match(admin, /Play sample/);
   const stubsSrc = voiceBlock().replace('const admin = isHubAdmin();', 'const admin = false;');
-  const member = new Function('document', 'window', 'localStorage', 'voiceLoadPrefs', 'voiceGainFromSlider', 'chats', 'dialogGuard', 'voiceMicGuard', 'voiceCleanSpeed', 'voiceSpeedLabel', 'VOICE_END_PAUSES', 'VOICE_ECHO_HOLDS', 'voiceLoudnessSelectHtml', 'voiceLoudnessNow', 'VOICE_LOUDNESS', 'voiceLoudnessFor', 'voiceIsIOSNav', 'voiceEchoHoldOk', 'voiceEchoHoldLabel', 'voiceEchoChoices', 'VOICE_DEVICE_DEFAULT_KEYS', 'voiceMarkDeviceSet', 'voiceDevicePrefs', 'voiceMarkDeviceChanged', 'VOICE_ECHO_HOLD_IOS', 'VOICE_DETAILS_READ_WORDS',
-    stubsSrc + '\nreturn voiceSettingsHtml({});')({ getElementById() {}, body: { classList: {} }, addEventListener() {} }, { addEventListener() {} }, {}, () => ({ micLevel: 50 }), (v) => v, {}, {}, L.voiceMicGuard, L.voiceCleanSpeed, L.voiceSpeedLabel, L.VOICE_END_PAUSES, [0, 600, 1000, 1500], () => '', () => 'louder', { normal: 0, louder: 9, loudest: 14 }, () => 'louder', DEV.voiceIsIOSNav, DEV.voiceEchoHoldOk, DEV.voiceEchoHoldLabel, DEV.voiceEchoChoices, DEV.VOICE_DEVICE_DEFAULT_KEYS, DEV.voiceMarkDeviceSet, DEV.voiceDevicePrefs, DEV.voiceMarkDeviceChanged, DEV.VOICE_ECHO_HOLD_IOS, L.VOICE_DETAILS_READ_WORDS);
+  const member = new Function('document', 'window', 'localStorage', 'voiceLoadPrefs', 'voiceGainFromSlider', 'chats', 'dialogGuard', 'voiceMicGuard', 'voiceCleanSpeed', 'voiceSpeedLabel', 'VOICE_END_PAUSES', 'VOICE_ECHO_HOLDS', 'voiceLoudnessSelectHtml', 'voiceLoudnessNow', 'VOICE_LOUDNESS', 'voiceLoudnessFor', 'voiceIsIOSNav', 'voiceEchoHoldOk', 'voiceEchoHoldLabel', 'voiceEchoChoices', 'VOICE_DEVICE_DEFAULT_KEYS', 'voiceMarkDeviceSet', 'voiceDevicePrefs', 'voiceMarkDeviceChanged', 'VOICE_ECHO_HOLD_IOS', 'VOICE_DETAILS_READ_WORDS', 'voiceEffectivePrefs', 'voiceInstallDefaults', 'voiceDetailsChosen', 'VOICE_CHOSEN_KEYS',
+    stubsSrc + '\nreturn voiceSettingsHtml({});')({ getElementById() {}, body: { classList: {} }, addEventListener() {} }, { addEventListener() {} }, {}, () => ({ micLevel: 50 }), (v) => v, {}, {}, L.voiceMicGuard, L.voiceCleanSpeed, L.voiceSpeedLabel, L.VOICE_END_PAUSES, [0, 600, 1000, 1500], () => '', () => 'louder', { normal: 0, louder: 9, loudest: 14 }, () => 'louder', DEV.voiceIsIOSNav, DEV.voiceEchoHoldOk, DEV.voiceEchoHoldLabel, DEV.voiceEchoChoices, DEV.VOICE_DEVICE_DEFAULT_KEYS, DEV.voiceMarkDeviceSet, DEV.voiceDevicePrefs, DEV.voiceMarkDeviceChanged, DEV.VOICE_ECHO_HOLD_IOS, L.VOICE_DETAILS_READ_WORDS, L.voiceEffectivePrefs, L.voiceInstallDefaults, L.voiceDetailsChosen, L.VOICE_CHOSEN_KEYS);
   assert.doesNotMatch(member, /st-voice-enabled|st-voice-default|Play sample/);
   assert.match(member, /st-voice-status/);
   assert.match(member, /id="st-voice-mic"/);
@@ -414,8 +413,6 @@ test('default voice picker: starts at the hub default, saves only defaultVoice, 
   await api.voiceSettingDefaultVoice();
   const post = calls.fetch.find(c => c.url === '/api/settings');
   assert.deepStrictEqual(JSON.parse(post.o.body), { voice: { defaultVoice: 'a' } });
-  // the phone has no voice list of its own; agent settings shows the label as it is
-  assert.doesNotMatch(as, /escapeHtml\(v\.label \|\| v\.id\)\}\$\{v\.accent/);
 });
 
 test('Voices settings: both checkboxes sit in the value column (text may wrap there, inside the dialog), ids kept', () => {
@@ -425,15 +422,16 @@ test('Voices settings: both checkboxes sit in the value column (text may wrap th
     assert.doesNotMatch(h, new RegExp(`white-space:nowrap[^"]*"><input type="checkbox" id="${id}"`), id);
   }
   assert.match(h, /<label style="flex:0 0 auto;[^"]*white-space:nowrap"><input type="checkbox" id="st-voice-enabled"/);
-  assert.match(h, /Use this device's own offline voice when the hub voice is unavailable/);
+  assert.match(h, /Use this device's own offline voice when your Maestro's voice is unavailable/);
 });
 
 test('mic icon is an inline SVG, not the U+1F399 emoji; Dictate label; recording is the red .rec state', () => {
-  assert.match(app, /id="mic-\$\{chatId\}" class="mic-btn" style="display:none" aria-pressed="false" aria-label="Dictate" title="[^"]+">\$\{VOICE_MIC_SVG\}<\/button>/);
+  assert.match(app, /id="mic-\$\{chatId\}" class="mic-btn" style="display:none" aria-pressed="false" aria-label="\$\{voiceMicIdleLabel\(\)\}" title="[^"]+">\$\{VOICE_MIC_SVG\}<\/button>/);   // the label follows the saved mode; 'Dictate' is the Dictation label (voiceMicIdleLabel)
   const b = voiceBlock();
   assert.match(b, /const VOICE_MIC_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"[^']*aria-hidden="true"/);
   assert.ok(!b.includes('\u{1F399}') && !/&#127897;/.test(app.slice(app.indexOf('id="mic-${chatId}"'), app.indexOf('id="mic-${chatId}"') + 400)));
-  assert.match(b, /b\.setAttribute\('aria-label', state === 'rec' \? 'Stop dictation' : 'Dictate'\)/);
+  assert.match(b, /b\.setAttribute\('aria-label', state === 'rec' \? 'Stop dictation' : voiceMicIdleLabel\(\)\)/);
+  assert.match(app, /function voiceMicIdleLabel\(\) \{ const m = voicePrefsNow\(\)\.mode; return m === 'press' \? 'Tap to talk' : m === 'tap' \? 'Dictate' : 'Talk hands-free'; \}/);
     // looks-vars: the value is unchanged; index.html/app.js now spell it as a variable (defined in index.html :root)
   assert.match(html, /\.input-area \.mic-btn\.rec \{[^}]*var\(--mic-rec\)/);
   assert.match(html, /--mic-rec:\s*#ef4444;/);

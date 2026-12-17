@@ -10,7 +10,6 @@ const { listFolders, resolveRoots } = require('../lib/folders');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const server = read('server.js');
-const page = read('agent-settings.html');
 const app = read('app.js');
 
 const AGENTS = [
@@ -43,7 +42,8 @@ test('listFolders: never a member tree, never data/, nothing for a member-owned 
 });
 
 test('resolveRoots expands ~ and resolves, keeping order (the page matches extraRoots[i] to granted[i])', () => {
-  assert.deepStrictEqual(resolveRoots(['~/x', '/a/../b', 'rel/p'], '/home/me'), ['/home/me/x', '/b', path.resolve('rel/p')]);
+  // a root with a .. part is never granted (lib/hub-home expandRoot): it keeps its place, as typed
+  assert.deepStrictEqual(resolveRoots(['~/x', '/a/../b', 'rel/p'], '/home/me'), ['/home/me/x', '/a/../b', path.resolve('rel/p')]);
   assert.deepStrictEqual(resolveRoots(undefined), []);
 });
 
@@ -58,28 +58,14 @@ test('server.js: GET /api/folders wired before the sandbox routes, admin-side by
   assert.deepStrictEqual(access.classifyRoute('/api/folders'), { kind: 'admin' });
 });
 
-test('agent-settings.html: Shared folders picker grouped by kind, pre-ticked from policy.roots, textarea for the rest, save joins both', () => {
-  assert.match(page, /<label>Shared folders<\/label>/);
-  assert.match(page, /A sandboxed agent sees exactly these folders \(plus its own workspace and Files folder\); changing them rebuilds its container on its next turn\./);
-  assert.match(page, /<div id="policy-folders" class="folder-picker">/);
-  assert.match(page, /<label>Other folders \(one path per line, <code>~<\/code> allowed\)<\/label>/);
-  assert.match(page, /const FOLDER_GROUPS = \[\['common', 'Common'\], \['files', 'Files folders'\], \['team', 'Team folders'\], \['workspace', 'Workspaces'\]\];/);
-  assert.match(page, /apiFetch\(`\/api\/folders\?agent=\$\{encodeURIComponent\(agentName\)\}`\)/);
-  assert.match(page, /const checked = new Set\(granted\.filter\(p => shown\.has\(p\)\)\);/, 'pre-ticked by resolved absolute path');
-  assert.match(page, /ta\.value = \(extraRoots \|\| \[\]\)\.filter\(\(r, i\) => !shown\.has\(granted\[i\]\)\)\.join\('\\n'\);/, 'checkbox paths kept out of the textarea');
-  assert.match(page, /<input type="checkbox" data-folder="\$\{escapeHtml\(f\.path\)\}"/);
-  assert.match(page, /await loadFolderPicker\(p\.extraRoots \|\| \[\]\);/, 'loaded from the same policy response as the hint');
-  assert.match(page, /const roots = \[\.\.\.new Set\(\[\.\.\.pickedFolders\(\), \.\.\.typed\]\)\];/, 'save: checked + typed, deduped');
-  assert.match(page, /if \(roots\.length\) policy\.roots = roots;/, 'sent as before');
-  assert.match(page, /body: JSON\.stringify\(\{ policy \}\)/, 'PATCH /api/agents/<name> with the policy object');
-  assert.match(page, /\.folder-picker \{/);
-});
+// removed (P4-2): 'agent-settings.html: Shared folders picker ...' pinned the old page's source; the card's Shared folders and Other folders rows (OPT-0017, OPT-0018)
+// read GET /api/folders?agent=, pre-tick from policy.roots and PATCH {policy} - test/ui-agent-card-access.test.js.
 
 test('Settings page: the sandbox box states who runs on the host and what the defaults mean', () => {
   assert.match(app, /function sandboxNowText\(sbd, toolsDefault\)/);
   assert.match(app, /filter\(a => a && a\.sandbox === 'off'\)\.map\(a => a\.name\)/);
   assert.match(app, /On the host \(no sandbox\): \$\{/);
-  assert.match(app, /const hands = toolsDefault === 'hub' \? 'hub hands' : 'client tools \(Claude\/Codex agents\)';/);
+  assert.match(app, /const hands = toolsDefault === 'hub' \? "your Maestro's own tools" : 'client tools \(Claude\/Codex agents\)';/);
   assert.match(app, /const adminWord = \(sbd && sbd\.admin\) === 'container' \? 'sandboxed' : 'on the host';/);
   assert.match(app, /<span id="st-sb-now"[^>]*>\$\{hubEsc\(sandboxNowText\(sbd, data && data\.toolsDefault\)\)\}<\/span>/);
   // The existing controls are untouched.

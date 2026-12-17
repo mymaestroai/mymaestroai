@@ -1,6 +1,7 @@
 'use strict';
 // Batch 2, review round 1: model_chunk records are batched (no fsync per chunk), save() never runs ahead of the journal,
 // and the war-room page keeps approval cards addressable (settled cards, redraws).
+require('../lib/tiger-team-offered')._setOfferedForTests(true);   // Tiger Team is not offered by default; this test exercises the engine
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -21,7 +21,7 @@ test('Settings has a Web search and fetch section with the backend order, keys, 
   assert.match(box, /type="password" id="st-ws-key-\$\{id\}"/, 'key fields are password inputs that never echo the saved key');
   for (const k of ['brave', 'serper', 'tavily']) assert.match(box, new RegExp(`\\$\\{keyRow\\('${k}', `), k);
   assert.match(box, /uses the Perplexity provider key above/);
-  assert.match(box, /id="st-ws-searxng"[^>]*placeholder="http:\/\/127\.0\.0\.1:8888"/);
+  assert.match(box, /id="st-ws-searxng"[^>]*placeholder="http:\/\/127\.0\.0\.1:8890"/);   // 8888 is the Maestro's own port on MaestroOS: SearXNG starts from 8890
   assert.match(box, /onclick="searxngStart\(\)">Run SearXNG here \(Docker\)<\/button>/);
   assert.match(box, /selWs\('st-wf-private', \[\['admin'/); assert.match(box, /selWs\('st-wf-render', \[\['auto'/); assert.match(box, /id="st-wf-jina"/);
   assert.match(box, /onclick="saveWebSearch\(\)">Save web settings<\/button>/);
@@ -32,7 +32,7 @@ test('Settings has a Web search and fetch section with the backend order, keys, 
 test('the box functions exist and talk to the websearch routes; key fields are cleared after saving', () => {
   for (const fn of ['loadWebSearchStatus', 'saveWebSearch', 'tryWebSearch', 'tryWebFetch', 'searxngStart', 'searxngStop']) assert.match(app, new RegExp(`async function ${fn}\\(`), fn);
   assert.match(app, /fetch\('\/api\/websearch\/status', \{ credentials: 'include' \}\)/);
-  assert.match(app, /fetch\('\/api\/websearch\/config', \{ method: 'POST'/);
+  assert.match(app, /stSaveFetch\('\/api\/websearch\/config', \{ method: 'POST'/);
   assert.match(app, /fetch\('\/api\/websearch\/test', \{ method: 'POST'/);
   assert.match(app, /fetch\('\/api\/websearch\/fetch-test', \{ method: 'POST'/);
   assert.match(app, /fetch\('\/api\/websearch\/searxng\/start', \{ method: 'POST'/);

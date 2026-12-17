@@ -17,6 +17,7 @@ function el(id) {
   return {
     id, textContent: '', hidden: false,
     classList: { toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }, contains: (c) => classes.has(c), add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
+    querySelector: () => null,
     setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null),
   };
 }
@@ -42,6 +43,7 @@ function world(o = {}) {
     ownTurnFor(n) { return ctx.streams.has(n); },
     busyText(n) { const s = ctx.live[n] || {}; return s.pendingQuestion ? '❓ waiting for your answer · 2m' : `⏳ ${s.activity || 'working'} · 2m`; },
     turnOrigins: {}, openTurns: {}, turnSteps: {}, chatViewStepsNewest: require('../lib/ui-chat-view').chatViewStepsNewest, chatViewWaiting: require('../lib/ui-chat-view').chatViewWaiting, chatViewStep: require('../lib/ui-chat-view').chatViewStep, chatViewBusyText: require('../lib/ui-chat-view').chatViewBusyText, turnOriginFetch() {},
+    stopping: new Set(),
     elapsed: (since) => (since ? '2m' : ''),
     chatViewElapsed(since, t) { return `${Math.floor((t - since) / 60000)} min`; },
     toast(text, ms) { toasts.push({ text, ms }); },
@@ -108,12 +110,12 @@ test('a tap on the name or the status: who, what and how long, in full; nothing 
   assert.strictEqual(own.toasts.length, 0);
   // In every view the same words (no longer only where the busy card shows).
   const other = world({ live: { sam: { ...busyNow, activity: 'hand-off' } } });
-  assert.strictEqual(other.chatStatusFull('sam'), 'Sam the long-named agent: Working on a hand-off · 2 min');
+  assert.strictEqual(other.chatStatusFull('sam'), 'Sam the long-named agent: Working on a task · 2 min');
   assert.match(js, /\$\('chat-title'\)\?\.addEventListener\('click', showChatStatus\);/);
 });
 
 test('markup: the model picker leads the row under the header; under the name only the status button', () => {
-  assert.ok(html.includes('<div id="chat-title"><b id="chat-name">Chat</b><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>'));
+  assert.ok(html.includes('<div id="chat-title"><b id="chat-name">Chat</b><span class="refusals-slot" id="chat-refusals"></span><span class="sub-row"><button type="button" class="sub" id="chat-busy" hidden></button></span></div>'));
   assert.ok(html.includes('<div id="chat-meta"><span class="sub-wrap"><span class="sub" id="chat-model"></span><select id="chat-model-pick" aria-label="Change this agent\'s model" hidden></select></span><span class="sub-wrap effort-wrap" id="chat-effort-wrap" hidden>'));
   assert.ok(!/id="chat-title"[^\n]*chat-model/.test(html), 'the model is no longer under the name');
 });

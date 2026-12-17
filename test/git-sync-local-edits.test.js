@@ -143,7 +143,7 @@ test('runPutAsideUpdate: the edit is in git stash list, the tree is at the new c
   assert.match(rec[0].name, /^local edits before /);
   assert.ok(rec[0].at && 'reason' in rec[0]);
   assert.match(r.steps[0], /^Put 1 changed file aside as "local edits before .*"; they are not put back automatically\. To see them: git stash list$/);
-  assert.ok(r.steps.some(x => /^Updated to 1 new commit/.test(x)));
+  assert.ok(r.steps.some(x => /^Updated to 1 new change/.test(x)));
 });
 
 test('runPutAsideUpdate with a channel switches to it; local commits are refused as before; up to date is refused without a channel', async () => {
@@ -242,7 +242,7 @@ test('source: the server routes and both pages', () => {
     assert.ok(src.includes('Put my changes aside'), `${file}: Put my changes aside`);
     assert.ok(src.includes("Your Maestro's own files were changed on this computer"), `${file}: the box title`);
     assert.ok(src.includes('An update would stop on them, or they may break after one.'), `${file}: the meaning`);
-    assert.ok(/Your Maestro won't put them back; you can find them with git stash list\./.test(src), `${file}: the confirm`);
+    assert.ok(/Your Maestro won't put them back by itself; ask your Maestro if you need them again\./.test(src), `${file}: the confirm`);
   }
 });
 

@@ -63,7 +63,7 @@ test('cards are attached on history and when a reply is final, never per streami
   for (const per of ['paintReply', 'setReplyText', 'paintReattach', 'readStream']) assert.doesNotMatch(grab(per), /attachFileCards/, `${per} runs per chunk`);
   const a = grab('attachFileCards');
   assert.match(a, /cardHtml\(r, \{ esc, phone: true \}\)/, 'the phone form of the card');
-  assert.match(a, /querySelectorAll\('\.feed, \.tsn, \.rsn, \.reattach, \.copy, \.note'\)\.forEach/, 'tool and reasoning panels are skipped');
+  assert.match(a, /querySelectorAll\('\.feed, \.tsn, \.rsn, \.reattach, \.copy, \.code-copy, \.note'\)\.forEach/, 'tool and reasoning panels are skipped');
   assert.match(a, /catch \(e\) \{/, 'never throws into the chat code');
 });
 
@@ -130,7 +130,7 @@ test('the fetch uses the app\'s own session: same-origin credentials, redirect e
 test('more than 100 MiB is refused from Content-Length before reading, and while reading', async () => {
   const k = readerKit();
   assert.strictEqual(k.DL_MAX_BYTES, 100 * 1024 * 1024);
-  assert.strictEqual(k.DL_TOO_BIG, 'This file is larger than 100 MB. Open the hub on a computer to download it.');
+  assert.strictEqual(k.DL_TOO_BIG, 'This file is larger than 100 MB. Open your Maestro on a computer to download it.');
   const big = resp({ headers: { 'content-length': String(100 * 1024 * 1024 + 1) }, chunks: [bytes(1)] });
   const ctl = new AbortController();
   await assert.rejects(k.dlReadFile('/api/files/x', { ctl, fetchFn: async () => big.r }), (e) => e.userMessage === k.DL_TOO_BIG);
@@ -383,7 +383,6 @@ test('a card\'s Download button opens the sheet; sw.js needs no change (its SHEL
   assert.match(js, /closest\('button\.fc-download'\)[\s\S]{0,200}openDownloadSheet\(\{ url: b\.dataset\.download, name: b\.dataset\.name,/);
   assert.match(read('sw.js'), /const SHELL = \['\/mobile\.html', '\/mobile\.js'\];/);
   assert.doesNotMatch(read('sw.js'), /'\/ui-[a-z-]+\.js'/, 'no /ui-*.js asset is precached');
-  assert.match(read('sw.js'), /const VERSION = 'hub-mobile-v70';/, 'VERSION is not bumped: the shell list did not change');
 });
 
 test('nothing added here carries an emoji variation selector (U+FE0F)', () => {

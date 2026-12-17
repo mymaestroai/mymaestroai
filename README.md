@@ -57,7 +57,6 @@ agents, models, reminders, the phone app, and what to do when something is wrong
 | **Agent delegation** | Agents delegate to named worker agents inside the platform, with a live roster of who is free |
 | **Temporal workers** | Agents spawn parallel, ephemeral workers and **choose the model for each** — Claude, OpenAI, Gemini, local — so delegation is not tied to one vendor |
 | **Interjection** | Type while an agent is working; it takes your message into account mid-turn (Claude SDK and gateway agents) |
-| **Tiger Team recovery** | Durable checkpoints: multi-agent runs resume after a crash, disconnect or restart without redoing finished work |
 | **Tool confirmation** | Toggle auto-approve vs manual confirmation for mutating operations |
 | **Multi-provider LLM** | Route to Anthropic, OpenAI, Google, Perplexity, OpenRouter (one key, hundreds of models from many vendors), LM Studio, Ollama |
 | **Claude SDK** | Direct Claude SDK integration via OAuth for Claude Pro/Max subscribers; always loads the newest SDK installed |
@@ -317,7 +316,7 @@ question entirely.
 | Issue | Fix |
 |-------|-----|
 | The page won't load | `mymaestro status`, then `mymaestro restart`; `mymaestro logs` shows why it stopped |
-| A Claude agent says "not signed in", "authentication" or "expired" | In a terminal: `claude`, sign in, `/exit`. Send the message again; no restart. `mymaestro doctor` tests the sign-in |
+| A Claude agent says "not signed in", "authentication" or "expired" | An admin presses **Sign in again** (under the message, in the banner, or in Settings → Status) and follows the steps on the page; Settings → Subscriptions has **Sign in with a different account**. Send the message again; no restart |
 | "Usage limit reached" | Wait for the plan to reset, or switch the agent's model from the chat header |
 | An API key is refused | Settings → LLM Providers: paste a fresh key |
 | Lost the phone with the two-factor app | Sign in with a recovery code, or `mymaestro reset-2fa you@example.com` on the hub's computer |

@@ -89,15 +89,15 @@ test('agent field: ultra is accepted, the error text names it, members cannot ch
   const agents = read('lib/agents.js');
   assert.match(agents, /require\('\.\/effort'\)\.LEVELS\.includes\(v\)/);
   assert.match(agents, /effort must be default, low, medium, high, xhigh, max or ultra/);
-  const server = read('server.js');
-  const m = server.match(/const MEMBER_EDITABLE = new Set\(\[([^\]]*)\]\)/);
-  assert.ok(m, 'MEMBER_EDITABLE found');
+  const server = read('lib/settings-apply.js');   // the member guard moved from server.js into lib/settings-apply
+  const m = server.match(/const MEMBER_EDITABLE_AGENT_FIELDS = new Set\(\[([^\]]*)\]\)/);
+  assert.ok(m, 'MEMBER_EDITABLE_AGENT_FIELDS found');
   assert.ok(!/effort/.test(m[1]), 'effort is not member-editable');
 });
 
 test('members never send Ultra: the server passes admin, the turn marks memberTurn, Codex maps ultra to max', () => {
   const server = read('server.js');
-  assert.match(server, /return handleChatStream\(body, res, \{ userId: [^\n]*accounts: hubAuth\.hasUsers\(\), admin: access\.isAdmin\(req\.hubUser\) \}\);/);
+  assert.match(server, /return handleChatStream\(body, res, \{ userId: [^\n]*accounts: hubAuth\.hasUsers\(\), admin: access\.isAdmin\(req\.hubUser\)(?:, person: [^\n]*?)? \}\);/);   // the stream route also passes person (owner queue)
   const chat = read('lib/sdk-chat.js');
   assert.match(chat, /const trustedAdmin = !!\(ctx && typeof ctx === 'object' && ctx\.admin === true\);/);
   assert.match(chat, /const memberTurn = !!\(trustedUserId && !trustedAdmin\);/);
@@ -166,8 +166,8 @@ test('review r1: Simple turns never run Ultra (both pages mark every Simple turn
 
 test('review r1: both chat routes pass the admin flag', () => {
   const server = read('server.js');
-  assert.match(server, /return handleChatStream\(body, res, \{ [^}]*admin: access\.isAdmin\(req\.hubUser\) \}\);/);
-  assert.match(server, /return handleChat\(body, res, \{ [^}]*admin: access\.isAdmin\(req\.hubUser\) \}\);/);
+  assert.match(server, /return handleChatStream\(body, res, \{ [^}]*admin: access\.isAdmin\(req\.hubUser\)[^}]* \}\);/);
+  assert.match(server, /return handleChat\(body, res, \{ [^}]*admin: access\.isAdmin\(req\.hubUser\)[^}]* \}\);/);
 });
 
 test('review r1: only an error about Ultra or the effort level falls back (not usage limits or sandbox refusals)', () => {

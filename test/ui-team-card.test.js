@@ -89,7 +89,7 @@ test('the card shows the title, the sentence, a row per entry, "billed per use" 
   assert.strictEqual(per[0].textContent, 'billed per use');
   assert.strictEqual(p.button('Create these agents').hidden, false);
   assert.strictEqual(p.button('Not now').hidden, false);
-  assert.ok(p.card().find((n) => n.tag === 'button' && n.attrs['aria-label'] === 'Close').length === 1, 'a close button');
+  assert.ok(p.card().find((n) => n.tag === 'button' && n.attrs['aria-label'] === 'Close').length === 2, 'a close button in the header and one in the folded line (only one is shown at a time)');
   // style rules: warning colour for the per-use one, a bottom sheet on narrow screens, the page's variables
   const css = p.card().find((n) => n.tag === 'style')[0].textContent;
   assert.match(css, /tc-per-use \{ color: var\(--warning\); font-weight: 600/);
@@ -118,7 +118,8 @@ test('Create sends the roles and models shown (and no model list), disables the 
   assert.strictEqual(p.button('Not now').disabled, true);
   await p.answer('/api/welcome/team', 200, { ok: true, created: [PLAN[0], PLAN[1]], skipped: [{ ...PLAN[2] }, { ...PLAN[3], reason: 'failed', action: 'skip', error: 'disk busy' }] });
   const links = p.card().find((n) => n.tag === 'a');
-  assert.deepStrictEqual(links.map((a) => a.href), ['/agent-settings.html?agent=challenger', '/agent-settings.html?agent=scout']);
+  assert.deepStrictEqual(links.map((a) => a.href), ['/#agent-card=challenger', '/#agent-card=scout']);
+  assert.ok(links.every((a) => !a.target), 'same tab: no target=_blank');
   assert.ok(p.card().text.includes('Created.') && p.card().text.includes('disk busy'));
   assert.strictEqual(go.disabled, false);
   assert.strictEqual(go.hidden, true, 'done: no Create button');

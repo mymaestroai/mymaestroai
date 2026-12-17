@@ -9,13 +9,16 @@
  *   mymaestro open                   open it in the browser, or print the address
  *   mymaestro setup-link             the first-run Welcome link (until the first account exists)
  *   mymaestro connect chatgpt        use your ChatGPT subscription: installs Codex and signs it in (--device-auth: sign in with a code)
+ *   mymaestro connect claude         sign Claude in on this computer (its own sign-in: a link, then paste the code) and check it answers
  *   mymaestro codex-check [--repair] is Codex where this install needs it? --repair reinstalls it (the installer runs this)
+ *   mymaestro clients --latest       install the newest Claude client into node_modules and Codex when missing (the installer runs this)
  *   mymaestro update [--channel stable|experimental] [--put-aside]   newest version of the channel, then restart (the Update button); --put-aside: first put changed files aside (git stash, never put back)
  *   mymaestro doctor                 security and setup checks (scripts/security-check.js)
  *   mymaestro backup [--to <dir>]    an encrypted backup of everything that makes this install yours (--setup: choose the backup password)
  *   mymaestro backups                list the backups on this computer and in your backup folders
  *   mymaestro restore <file|latest>  put a backup back: its password, what changes, then RESTORE (--recovery-key; --undo: the setup before)
  *   mymaestro reset-2fa <email>      turn off two-factor for an account (lost phone); it is set up again at next sign-in
+ *   mymaestro reset-password <email>   set a new password for an account (forgotten password); asks for it twice, hidden
  *   mymaestro service install|remove start by itself at boot (Linux) or login (Mac)
  *   mymaestro move-home [--yes]      move shared folders (share/, users/...) out of your home folder into the install; --yes does it
  *   mymaestro face install <folder|owl> [--id <slug>]   add a character pack (the voice call face) from a folder, or download one (owl)
@@ -34,6 +37,29 @@ const DIR = path.join(__dirname, '..');
 const PRODUCT = 'My Maestro AI';
 const argv = process.argv.slice(2);
 const cmd = argv[0] || 'help';
+// Everything this command writes to settings, agents or preferences is journaled as "cli" (lib/settings-journal, the same journal
+// file as the running hub's). After each write the store leaves a marker with the file's new stamp, so the running hub, which sees
+// the file change, does not journal the same change again as an outside edit.
+// An install's .env that exists but cannot be read: the account folder is not known. Nothing below opens or marks a store then, and the
+// command stops with the message (see the bottom of this file); help and version still work.
+let authDirError = null;
+try { require(path.join(__dirname, '..', 'lib', 'auth')).resolveAuthDir(); } catch (e) { if (e && e.path) authDirError = e; }
+// Only the commands that open the account store (auth()/createAuth, directly or through setupLink/resetPassword) stop for it.
+const STORE_COMMANDS = new Set(['reset-password', 'reset-2fa', 'restore', 'open', 'setup-link']);
+try {
+  const sj = require(path.join(__dirname, '..', 'lib', 'settings-journal'));
+  sj.enterActor({ kind: 'cli', why: `command line: ${String(cmd).replace(/[^\w-]/g, '').slice(0, 30)}` });
+  // The files the hub's stamp watch covers (users.json, connectors.json, modules.json, ...) get a marker line after each write of this
+  // command too, so the running hub does not report the command's own write as an outside edit.
+  // The account folder (lib/auth resolveAuthDir) is marked too, in the install's one journal; the same folder by two paths once.
+  // With the account folder unknown (unreadable .env) no marking starts: it would have to guess a folder.
+  if (!authDirError && typeof sj.startCliMarking === 'function') {
+    const dataC = path.join(__dirname, '..', 'data');
+    const acctC = require(path.join(__dirname, '..', 'lib', 'auth')).resolveAuthDir();
+    sj.startCliMarking({ dataDir: dataC });
+    if (!sj.sameFolder(dataC, acctC)) sj.startCliMarking({ dataDir: acctC });
+  }
+} catch { /* an older install without the journal */ }
 const arg = (name, dflt = null) => { const i = argv.indexOf(`--${name}`); return i > 0 && i + 1 < argv.length ? argv[i + 1] : dflt; };
 const flag = (...names) => names.some(n => argv.includes(n));
 const svc = () => require(path.join(DIR, 'lib', 'service-manager')).createServiceManager({ dir: DIR });
@@ -47,6 +73,257 @@ function askHidden(q) {
     rl._writeToOutput = (str) => { if (str.includes(q)) process.stdout.write(q); };
     rl.question(q, (a) => { rl.close(); process.stdout.write('\n'); resolve(a); });
   });
+}
+
+// Reads one line from the terminal without echoing it: raw mode, Enter ends, Backspace edits, Ctrl-C restores the terminal and exits 130.
+// The typed characters are never written anywhere. Only for a real terminal (the caller checks); tests inject their own reader.
+// Raw mode goes on BEFORE the prompt is printed and stays on between prompts (so nothing typed ahead is echoed); endHidden() puts the terminal
+// back. SIGTERM, SIGHUP, SIGINT, SIGQUIT and a normal exit all restore it.
+let hiddenSignals = null;
+function endHidden() {
+  try { process.stdin.setRawMode(false); } catch { /* not a terminal any more */ }
+  try { process.stdin.pause(); } catch { /* closed */ }
+  if (!hiddenSignals) return;
+  process.removeListener('exit', endHidden);
+  for (const [sig, h] of hiddenSignals) process.removeListener(sig, h);
+  hiddenSignals = null;
+}
+function beginHidden() {
+  if (hiddenSignals) return;
+  const stop = (code) => () => { endHidden(); process.stdout.write('\n'); process.exit(code); };
+  hiddenSignals = [['SIGTERM', stop(143)], ['SIGHUP', stop(129)], ['SIGINT', stop(130)], ['SIGQUIT', stop(131)]];
+  for (const [sig, h] of hiddenSignals) process.on(sig, h);
+  process.on('exit', endHidden);
+  process.stdin.setEncoding('utf8');
+  process.stdin.setRawMode(true);
+}
+function readHidden(q) {
+  return new Promise((resolve) => {
+    const stdin = process.stdin;
+    let chars = [];
+    beginHidden();
+    function onData(chunk) {
+      // Arrow keys and other escape sequences arrive as one chunk starting with ESC: they are not part of the password.
+      const text = String(chunk).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b[@-~]?/g, '');
+      for (const ch of Array.from(text)) {
+        if (ch === '\r' || ch === '\n') { stdin.removeListener('data', onData); try { stdin.pause(); } catch { /* closed */ } process.stdout.write('\n'); resolve(chars.join('')); return; }
+        if (ch === '\u0003') { endHidden(); process.stdout.write('\n'); process.exit(130); }
+        if (ch === '\u001c') { endHidden(); process.stdout.write('\n'); process.exit(131); }   // Ctrl-\ (quit)
+        if (ch === '\u007f' || ch === '\b') { chars.pop(); continue; }
+        if (ch === '\t' || ch >= ' ') chars.push(ch);   // a tab is part of the password
+      }
+    }
+    process.stdout.write(q);
+    stdin.resume();
+    stdin.on('data', onData);
+  });
+}
+
+// The refusal line for a person running as root (sudo) on an install whose data folder belongs to someone else: root would leave
+// root-owned files (users.json, auth.db-wal, auth.db-shm) the hub cannot use. Null when there is nothing to refuse.
+function rootOwnerNote({ getuid = process.getuid ? process.getuid.bind(process) : null, stat = fs.statSync, dataDir = path.join(DIR, 'data') } = {}) {
+  if (typeof getuid !== 'function' || getuid() !== 0) return null;
+  let st; try { st = stat(dataDir); } catch { return null; }
+  if (st.uid === 0) return null;
+  return `Run this without sudo, as the user that runs your Maestro (user id ${st.uid}).`;
+}
+
+// While the terminal is in the hidden (raw) mode and nobody is reading yet, Ctrl-C is only a typed character. This watches for it
+// (and Ctrl-\) and calls onCtrlC; everything else typed is kept and handed back to the next reader when the returned release() runs.
+function watchCtrlC(onCtrlC, { keepInput = true } = {}) {
+  const stdin = process.stdin;
+  const kept = [];
+  const onData = (chunk) => {
+    const text = String(chunk);
+    if (text.includes('\u0003') || text.includes('\u001c')) {
+      onCtrlC();
+      return;
+    }
+    if (keepInput) kept.push(text);
+  };
+  stdin.on('data', onData);
+  stdin.resume();
+  return () => {
+    stdin.removeListener('data', onData);
+    try { stdin.pause(); } catch { /* closed */ }
+    const text = kept.join('');
+    kept.length = 0;
+    if (text) { try { stdin.unshift(text); } catch { /* closed */ } }
+  };
+}
+const realHidden = { begin: beginHidden, end: endHidden, watch: watchCtrlC };
+
+// The default check of `connect claude`: a check turn through the real client (it reaches the network). Refused under node --test.
+function defaultCheck({ signal } = {}) {
+  require(path.join(DIR, 'lib', 'claude-signin-guard')).guardProgram();
+  return require(path.join(DIR, 'lib', 'welcome')).getWelcome().checkClaude({
+    timeoutMs: 90000, signal, probeOnly: true
+  });
+}
+
+// `mymaestro connect claude`: signs the Claude client in on this computer through the same engine as the page
+// (lib/claude-signin.js): the engine runs the client's `auth login --claudeai` with its output captured, this command prints the
+// link, reads the code with the hidden reader (readHidden: echo off, never written anywhere, never on a command line) and hands
+// it to the engine, then proves Claude answers. Returns the exit code (0 = done, 1 = failed, 130 = Ctrl-C).
+// The code is read from a terminal only: sudo, then a stdin that is not a terminal, are refused FIRST, before the client is found or
+// installed or anything else with a side effect. Nothing in this command changes behaviour from an environment variable of its own.
+// Right after the refusals the terminal goes into the hidden mode (raw, no echo) and stays there until the code is read and the
+// command ends (done, failed, Ctrl-C, exception), so nothing typed ahead is ever echoed.
+// The config folder is the install's, not the terminal's: the install's .env CLAUDE_CONFIG_DIR wins; without one the terminal's is dropped.
+// Never prints or logs a code or token. Injectable for tests: say, sayErr, rootNote, env, signin, verify, read, isTTY, envFile, pollMs,
+// platform, hidden ({begin, end, watch}), exit.
+async function connectClaude({ say = out, sayErr = (s) => process.stderr.write(s + '\n'), rootNote = rootOwnerNote, env: env0 = process.env, signin = null, verify = null, read = null, isTTY = !!process.stdin.isTTY, envFile = path.join(DIR, '.env'), pollMs = 200, platform = process.platform, hidden = null, exit = (c) => process.exit(c) } = {}) {
+  const refuse = rootNote(); if (refuse) { sayErr(refuse); return 1; }   // the sign-in must belong to the user that runs the hub
+  if (!isTTY) { sayErr('connect claude asks for the code in a terminal; run it in a terminal on the computer that runs your Maestro.'); return 1; }
+  const hid = hidden || (read ? { begin() {}, end() {}, watch: null } : realHidden);   // an injected reader never touches the real terminal
+  let engine = null, attempt = null, release = null, ended = false;
+  const stopEngine = () => { try { if (engine) engine.cancel(attempt); } catch { /* nothing running */ } };
+  const endTerminal = () => { if (ended) return; ended = true; if (release) { try { release(); } catch { /* closed */ } release = null; } try { hid.end(); } catch { /* not a terminal any more */ } };
+  const cliAbort = new AbortController();
+  const onSignal = () => {
+    cliAbort.abort();
+    stopEngine();
+    endTerminal();
+    say('');
+    exit(130);
+  };
+  process.on('exit', stopEngine);   // Ctrl-C in raw mode ends the process from readHidden: the client is stopped here
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try {
+    hid.begin();   // no echo from here on
+    if (hid.watch) release = hid.watch(onSignal);   // Ctrl-C is a typed character in this mode: watch for it until the reader takes over
+    const si = signin || require(path.join(DIR, 'lib', 'claude-signin'));
+    const W = si.WORDS;
+    const cliDone =
+      'Signed in. Claude answered using this installation\'s CLI settings. ' +
+      'If your Maestro service uses a custom account or Claude folder, ' +
+      'use Sign in again on its page to check that service. Otherwise, send your message again.';
+    const env = { ...env0 };
+    const fileDir = typeof si.configDirFromEnvFile === 'function' ? si.configDirFromEnvFile(envFile) : null;
+    const termDir = env.CLAUDE_CONFIG_DIR || null;
+    if (fileDir) {
+      if (termDir && termDir !== fileDir) say(`Using the Claude folder your Maestro uses: ${fileDir} (this terminal's CLAUDE_CONFIG_DIR is not used).`);
+      env.CLAUDE_CONFIG_DIR = fileDir;
+      if (env0 === process.env) process.env.CLAUDE_CONFIG_DIR = fileDir;   // the check turn (welcome.checkClaude) reads process.env: same folder as the sign-in
+    } else if (termDir) {
+      say("Using the default Claude folder, as your Maestro does (this terminal's CLAUDE_CONFIG_DIR is not used).");
+      delete env.CLAUDE_CONFIG_DIR;
+      if (env0 === process.env) delete process.env.CLAUDE_CONFIG_DIR;
+    }
+    const check = verify || defaultCheck;
+    const macSsh = platform === 'darwin' && !!env0.SSH_CONNECTION;
+    const fail = (line) => {
+      sayErr(line);
+      if (macSsh) sayErr("Over SSH a Mac's keychain can be locked. Run this in Terminal on the Mac itself, or press Sign in again on your Maestro's page.");
+      return 1;
+    };
+    const find = () => si.findClient({ env });
+    const found = find();
+    const cenv = si.clientEnv(env);
+
+    if (found) {
+      const status = await si.authStatus({
+        bin: found.bin, env: cenv, signal: cliAbort.signal
+      });
+      if (cliAbort.signal.aborted) return 130;
+      if (status.loggedIn === true) {
+        say(W.checking);
+        let v;
+        try { v = await check({ signal: cliAbort.signal }); }
+        catch { v = { ok: false, state: 'error' }; }
+        if (cliAbort.signal.aborted) return 130;
+        if (v && v.ok) { say(cliDone); return 0; }
+        const reason = si.reasonFromVerify(v);
+        if (reason !== 'account') return fail(W.failed[reason] || W.failed.error);
+        // signed in for the client, but the login does not work (expired): sign in once more, then the check decides
+      }
+    }
+
+    // A missing client is installed by the engine itself (its findClient returns null), under its cancellation.
+    engine = si.createSignIn({
+      env: () => cenv,
+      findClient: find,
+      existingClient: typeof si.existingClient === 'function' ? () => si.existingClient() : undefined,   // the same "usable client" rule as the page's engine
+      verify: check
+    });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const failedLine = (st) => (st && st.message) || W.failed.error;
+    say(W.signedOut);
+    const started = await engine.start({ signal: cliAbort.signal });
+    if (cliAbort.signal.aborted) return 130;
+    if (!started || !started.ok) return fail(W.failed[started && started.reason] || W.failed.error);
+    attempt = started.id;
+    let st = engine.state();
+    let saidInstalling = false;
+    while (st.state === 'starting' || st.state === 'installing') {   // the engine's own timeout ends this
+      if (st.state === 'installing' && !saidInstalling) { say('Claude Code is not on this computer. Installing it…'); saidInstalling = true; }
+      await sleep(pollMs); st = engine.state();
+    }
+    if (st.state !== 'link') return fail(failedLine(st));
+    say(W.openLink);
+    say('  ' + st.link);
+    say('Paste the code below and press Enter. It is not shown as you paste it.');
+    const rd = read || readHidden;
+    if (release) { release(); release = null; }   // the reader takes over; what was typed ahead goes to it
+    let submitted = false;
+    for (let tries = 0; tries < 3 && !submitted; tries++) {
+      let code = await rd('> ');
+      const res = engine.submitCode(code, attempt);
+      code = null;   // the code is not kept
+      if (res.ok) { submitted = true; break; }
+      if (res.reason === 'format') { say("That doesn't look like the whole code. Copy all of it and paste it again."); continue; }
+      return fail(failedLine(engine.state()));
+    }
+    if (!submitted) { engine.cancel(attempt); return fail('Too many tries. The sign-in was stopped.'); }
+    // The code reader is done: Ctrl-C is a typed character again, so watch for it while the check runs. Nothing typed is kept.
+    if (hid.watch) release = hid.watch(onSignal, { keepInput: false });
+    let saidChecking = false;
+    st = engine.state();
+    while (st.state === 'link' || st.state === 'checking') {
+      if (st.state === 'checking' && !saidChecking) { say(W.checking); saidChecking = true; }
+      await sleep(pollMs);
+      st = engine.state();
+    }
+    if (st.state === 'done') { if (!saidChecking) say(W.checking); say(cliDone); return 0; }
+    return fail(failedLine(st));
+  } finally {
+    process.removeListener('exit', stopEngine);
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    endTerminal();   // the terminal is back to normal
+    stopEngine();
+  }
+}
+
+// `mymaestro reset-password <email>`: returns the exit code (0 = the password was set). `readHidden` can be injected for tests.
+async function resetPassword(login, { a = null, read = readHidden, interactive = !!(process.stdin.isTTY && process.stdout.isTTY), say = out, sayErr = (s) => process.stderr.write(s + '\n'), policy = null, rootNote = rootOwnerNote } = {}) {
+  if (!login) { sayErr('Usage: mymaestro reset-password <email>'); return 1; }
+  const refuse = rootNote(); if (refuse) { sayErr(refuse); return 1; }   // before anything is opened or read
+  if (!interactive) { sayErr('reset-password asks for the new password in a terminal; run it in a terminal on the computer that runs your Maestro.'); return 1; }
+  a = a || auth();
+  const check = policy || require(path.join(DIR, 'lib', 'auth')).passwordPolicy;
+  const u = a.findByLogin(login);
+  if (!u) { sayErr(`No account "${login}".`); return 1; }
+  let pw = null;
+  try {
+    for (let tries = 0; tries < 3 && pw === null; tries++) {
+      const first = await read('New password: ');
+      const problem = check(first);
+      if (problem) { say(problem); continue; }
+      const second = await read('Type it again: ');
+      if (first !== second) { say('The two passwords are not the same. Try again.'); continue; }
+      pw = first;
+    }
+  } finally { endHidden(); }   // the terminal is back to normal before anything else is said
+  if (pw === null) { sayErr('Too many tries. The password was not changed.'); return 1; }
+  let r;
+  try { r = a.setPassword(u.id, pw, { by: 'cli' }); } catch (e) { sayErr(e.message); return 1; }   // e.g. users.json cannot be read: nothing was saved
+  if (!r.ok) { sayErr(r.error); return 1; }
+  a.clearFailures(u.login);
+  say(`Password set for ${u.login}. Every other sign-in of this account was signed out. Sign in with the new password; if the phone with two-factor is lost too, run: mymaestro reset-2fa ${u.login}`);
+  if (u.disabled) say('This account is turned off; an admin can turn it back on on the Users page (account menu → Users → Enable).');
+  return 0;
 }
 
 function ask(q) {
@@ -108,7 +385,7 @@ function version() {
   const channel = branch === 'main' ? 'stable' : branch === 'dev' ? 'experimental' : branch || 'unknown';
   return { v, commit, branch, channel };
 }
-function auth() { return require(path.join(DIR, 'lib', 'auth')).createAuth({ log: () => {}, dataDir: path.join(DIR, 'data') }); }
+function auth() { const a = require(path.join(DIR, 'lib', 'auth')); return a.createAuth({ log: () => {}, dataDir: a.resolveAuthDir() }); }
 // Folders where a `codex` link may sit: the one the installer put the mymaestro command in, and ~/.local/bin.
 function binDirsForCodex() {
   const dirs = [path.join(os.homedir(), '.local', 'bin')];
@@ -183,7 +460,12 @@ const commands = {
   // installer replaces), where the hub looks for it, then runs Codex's own sign-in in this terminal. The hub never sees
   // the sign-in.
   async connect() {
-    if (argv[1] !== 'chatgpt') fail('Usage: mymaestro connect chatgpt [--device-auth]');
+    if (argv[1] === 'claude') {
+      require(path.join(DIR, 'lib', 'claude-signin-guard')).allowRealEffects();   // the command run by a person: the one place besides server.js
+      process.exitCode = await connectClaude();
+      return;
+    }
+    if (argv[1] !== 'chatgpt') fail('Usage: mymaestro connect chatgpt [--device-auth]\n       mymaestro connect claude');
     const codex = require(path.join(DIR, 'lib', 'codex-cli'));
     const setup = require(path.join(DIR, 'lib', 'codex-cli', 'setup'));
     const env = codex.withNode(process.env);
@@ -196,7 +478,7 @@ const commands = {
     }
     const before = await codex.loginStatus({ bin, env });
     if (before.loggedIn && before.mode === 'chatgpt') {
-      out('Codex is already signed in to ChatGPT.');
+      out('ChatGPT is already signed in.');
     } else {
       // No desktop here (an SSH session, a server): the browser sign-in has nothing to open, so sign in with a code.
       const noDesktop = !!process.env.SSH_CONNECTION || (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);
@@ -215,7 +497,7 @@ const commands = {
     const setup = require(path.join(DIR, 'lib', 'codex-cli', 'setup'));
     const quiet = flag('--quiet');
     if (flag('--repair') && !quiet) out('Checking Codex…');
-    const r = setup.checkCodex({ env: process.env, dataDir: path.join(DIR, 'data'), binDirs: binDirsForCodex(), nodeDirs: nodeDirsForCodex(), repair: flag('--repair') });
+    const r = setup.checkCodex({ env: process.env, dataDir: path.join(DIR, 'data'), binDirs: binDirsForCodex(), nodeDirs: nodeDirsForCodex(), repair: flag('--repair'), installMissing: flag('--install-missing') });
     for (const l of r.relinked) out(`Codex link ${l} now points at ${path.join(setup.codexPrefix(), 'bin', 'codex')}.`);
     if (r.installed) out(`Codex reinstalled in ${setup.codexPrefix()}.`);
     if (!r.needed) { if (!quiet) out(r.bin ? `Codex: ${r.bin}` : 'Codex: not used by this install.'); return; }
@@ -224,6 +506,19 @@ const commands = {
     if (!r.inUse) { if (!quiet) out(`Codex (the ChatGPT client) is not installed. To let your agents use your ChatGPT plan: ${r.fix}`); return; }
     out(`Codex is not installed, and this install uses it (an agent on ChatGPT). Fix: ${r.fix}`);
     process.exitCode = 1;
+  },
+  // The installer's step after the packages: the newest Claude client straight into node_modules (the hub is not running,
+  // so nothing is staged), and Codex when it is missing. One line each; a failure is said and never stops the install.
+  async clients() {
+    if (!flag('--latest')) fail('Usage: mymaestro clients --latest');
+    const cs = require(path.join(DIR, 'lib', 'client-staging'));
+    const r = await cs.installLatestDirect({ installDir: DIR, run: cs.defaultRun });   // run by a person or the installer: the real npm is passed in on purpose
+    out(r.ok ? `Claude client ${r.version}${r.from && r.from === r.version ? ' (already the newest)' : ''} is installed.` : `Claude client: could not install the newest (${r.error}); the version that came with this release is used.`);
+    const codex = require(path.join(DIR, 'lib', 'codex-cli'));
+    const setup = require(path.join(DIR, 'lib', 'codex-cli', 'setup'));
+    if (codex.resolveBinary(codex.withNode(process.env))) { out('Codex (the ChatGPT client) is already installed.'); return; }
+    const c = setup.checkCodex({ env: process.env, dataDir: path.join(DIR, 'data'), binDirs: binDirsForCodex(), nodeDirs: nodeDirsForCodex(), repair: true, installMissing: true });
+    out(c.installed ? `Codex (the ChatGPT client) is installed in ${setup.codexPrefix()}.` : `Codex (the ChatGPT client): could not install it now; it is retried when your Maestro runs, or run: ${setup.FIX_COMMAND}`);
   },
   async update() {
     const gs = require(path.join(DIR, 'lib', 'git-sync'));
@@ -244,6 +539,8 @@ const commands = {
       return;
     }
     for (const step of r.steps || []) out(`  ${step}`);
+    // The unit's memory drop-in (systemd-oomd avoids the hub): written here for installs older than it; the restart below picks it up.
+    try { const o = svc().ensureOomDropIn(); if (o && o.warning) out(`  warning: ${o.warning}; the update goes on`); } catch (e) { out(`  warning: could not set up the memory drop-in (${e.message}); the update goes on`); }
     await commands.restart();
   },
   async doctor() {
@@ -353,9 +650,15 @@ const commands = {
   },
   'reset-2fa'() {
     const login = argv[1]; if (!login) fail('Usage: mymaestro reset-2fa <email>');
+    const refuse = rootOwnerNote(); if (refuse) fail(refuse);   // before auth.db is opened or users.json read
     const a = auth(); const u = a.findByLogin(login); if (!u) fail(`No account "${login}".`);
-    const r = a.totpDisable(u.id, { by: 'cli' }); if (!r.ok) fail(r.error);
+    let r; try { r = a.totpDisable(u.id, { by: 'cli' }); } catch (e) { fail(e.message); }   // e.g. users.json cannot be read: nothing was saved
+    if (!r.ok) fail(r.error);
     out(`Two-factor is off for ${u.login}. Sign in with the password, then set up two-factor again (account menu → Security).`);
+  },
+  async 'reset-password'() {
+    const code = await resetPassword(argv[1]);
+    if (code) process.exit(code);
   },
   service() {
     const sub = argv[1];
@@ -522,12 +825,15 @@ const commands = {
     out(unfinished ? `To create the missing ones, open ${URL_BASE}/welcome on this computer.` : `To add them, open ${URL_BASE}/?team=setup on this computer and choose Set up your team.`);
   },
   version() { const { v, commit, channel } = version(); out(`${PRODUCT} ${v} (${commit}, ${channel} channel)`); },
-  // The help is the comment block at the top of this file: lines 4 to 26 (one more than before `team` was listed).
-  help() { out(fs.readFileSync(__filename, 'utf8').split('\n').slice(3, 26).map(l => l.replace(/^ \* ?/, '')).join('\n')); },
+  // The help is the comment block at the top of this file: everything from line 4 to the closing star-slash, so a new command line needs no count changed.
+  help() { const L = fs.readFileSync(__filename, 'utf8').split('\n'); out(L.slice(3, L.indexOf(' */')).map(l => l.replace(/^ \* ?/, '')).join('\n')); },
 };
 
-(async () => {
+module.exports = { resetPassword, connectClaude, defaultCheck, readHidden, endHidden, rootOwnerNote };   // for tests: the command's logic with an injectable password reader
+
+if (require.main === module) (async () => {
   const fn = commands[cmd] || (cmd === '--help' || cmd === '-h' ? commands.help : null);
   if (!fn) { out(`Unknown command "${cmd}".\n`); commands.help(); process.exit(2); }
+  if (authDirError && STORE_COMMANDS.has(cmd)) fail(authDirError.message, 1);   // before any store is opened; other commands run normally
   await fn();
 })().catch(e => fail(`Error: ${e.message}`));

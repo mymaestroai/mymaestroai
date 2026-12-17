@@ -49,6 +49,7 @@ function setup({ enabled = true, ready = true, voices, defaultVoice = 'af_heart'
     resume: () => { calls.resume++; },
   };
   const deps = {
+    callDetailsDefault: () => 40,   // the install default for call details, fixed: the real one reads the install's data/ (lib/behaviour-changes)
     jsonResponse: (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); },
     readBody: (req) => new Promise((resolve) => { let s = ''; req.on('data', c => { s += c; }); req.on('end', () => resolve(s)); }),
     getSetting: (k, d) => (settings[k] !== undefined ? settings[k] : d),
@@ -92,7 +93,7 @@ test('GET status: engine status with enabled taken from the voice setting', asyn
   assert.strictEqual(r.statusCode, 200);
   const j = r.json();
   assert.strictEqual(j.enabled, true); assert.strictEqual(j.ready, true); assert.strictEqual(j.voices.length, 6);
-  assert.deepStrictEqual(Object.keys(j).sort(), ['cloud', 'enabled', 'error', 'failed', 'installing', 'platformSupported', 'progress', 'ready', 'step', 'stt', 'tts', 'voices']);
+  assert.deepStrictEqual(Object.keys(j).sort(), ['adminName', 'callDetailsDefault', 'cloud', 'enabled', 'error', 'failReason', 'failed', 'installing', 'nextRetryAt', 'platformSupported', 'progress', 'ready', 'step', 'stt', 'tts', 'voices']);   // + adminName, failReason, nextRetryAt (voice entry: Settings tells the truth until ready)
   const off = setup({ enabled: false });
   assert.strictEqual((await off.call(fakeReq('GET', '/api/voice/status'))).json().enabled, false);
   t.cleanup(); off.cleanup();
@@ -162,8 +163,23 @@ test('POST stt: 400 without an agent, 415 for other content types, 409 voice_off
   assert.strictEqual(r.statusCode, 413); assert.strictEqual(t.calls.stt.length, 0);
   r = await send('/api/voice/stt?agent=maestro', { 'content-type': 'audio/wav' }, []);
   assert.strictEqual(r.statusCode, 400);
-  assert.strictEqual(routes.MAX_AUDIO_BYTES, 10 * 1024 * 1024, 'default cap is 10 MB');
+  assert.strictEqual(routes.MAX_AUDIO_BYTES, 32 * 1024 * 1024, 'default cap is 32 MiB (a 15-minute press is about 28.8 MB)');
   t.cleanup(); off.cleanup(); notReady.cleanup();
+});
+
+test('POST stt: a 30 MB WAV (a long Tap to talk press) is accepted whole with the default cap; one over 32 MiB is refused with 413 before it is read', async () => {
+  const t = setup();
+  const big = wavBytes(30 * 1000 * 1000 - 44), chunks = [];
+  for (let i = 0; i < big.length; i += 1024 * 1024) chunks.push(big.subarray(i, i + 1024 * 1024));
+  let r = await t.call(fakeReq('POST', '/api/voice/stt?agent=maestro', { headers: { 'content-type': 'audio/wav', 'content-length': String(big.length) }, body: chunks }));
+  assert.strictEqual(r.statusCode, 200, r.body().toString().slice(0, 200)); assert.deepStrictEqual(t.calls.stt, [big.length], 'the engine got all 30 MB');
+  r = await t.call(fakeReq('POST', '/api/voice/stt?agent=maestro', { headers: { 'content-type': 'audio/wav', 'content-length': String(32 * 1024 * 1024 + 1) }, body: wavBytes(10) }));
+  assert.strictEqual(r.statusCode, 413);
+  const over = wavBytes(32 * 1024 * 1024 + 1000 - 44), oc = [];   // a body that lies about its length (none declared)
+  for (let i = 0; i < over.length; i += 1024 * 1024) oc.push(over.subarray(i, i + 1024 * 1024));
+  r = await t.call(fakeReq('POST', '/api/voice/stt?agent=maestro', { headers: { 'content-type': 'audio/wav' }, body: oc }));
+  assert.strictEqual(r.statusCode, 413); assert.strictEqual(t.calls.stt.length, 1, 'the oversize body never reached the engine');
+  t.cleanup();
 });
 
 test('POST stt: unreadable audio is a 400 with the reason; an engine failure is a 500 that does not leak details', async () => {
@@ -484,11 +500,13 @@ test('the routes hand the client a cancellation check that turns true when the c
 
 // ── resume an interrupted install ──
 test('resumeIfNeeded: installs when enabled and not ready; does nothing when disabled, ready or already installing; never throws', async () => {
-  const mk = (settingsVoice, st) => { const calls = []; const logs = []; return { calls, logs, deps: { getSetting: () => settingsVoice, getVoice: () => ({ engine: { status: () => st, install: (o) => { calls.push(o); return Promise.resolve(); } } }), log: (m) => logs.push(m) } }; };
+  const mk = (settingsVoice, st) => { const calls = []; const logs = []; return { calls, logs, deps: { callDetailsDefault: () => 40, getSetting: () => settingsVoice, getVoice: () => ({ engine: { status: () => st, install: (o) => { calls.push(o); return Promise.resolve(); } } }), log: (m) => logs.push(m) } }; };
   let x = mk({ enabled: true, sttModel: 'small.en' }, { ready: false, installing: false });
   assert.strictEqual(routes.resumeIfNeeded(x.deps), true); assert.deepStrictEqual(x.calls, [{ sttModel: 'small.en' }]);
   x = mk({ enabled: true }, { ready: false, installing: false }); routes.resumeIfNeeded(x.deps); assert.deepStrictEqual(x.calls, [{ sttModel: undefined }]);
-  for (const [sv, st] of [[{ enabled: false }, { ready: false, installing: false }], [undefined, { ready: false, installing: false }], [{ enabled: true }, { ready: true, installing: false }], [{ enabled: true }, { ready: false, installing: true }]]) {
+  // voice is on by default: nothing stored counts as on
+  x = mk(undefined, { ready: false, installing: false }); assert.strictEqual(routes.resumeIfNeeded(x.deps), true); assert.strictEqual(x.calls.length, 1);
+  for (const [sv, st] of [[{ enabled: false }, { ready: false, installing: false }], [{ enabled: true }, { ready: true, installing: false }], [{ enabled: true }, { ready: false, installing: true }]]) {
     x = mk(sv, st); assert.strictEqual(routes.resumeIfNeeded(x.deps), false); assert.strictEqual(x.calls.length, 0);
   }
   // a failing install is logged on one line, not thrown (sync or async)

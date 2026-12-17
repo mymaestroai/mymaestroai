@@ -12,6 +12,19 @@ const os = require('os');
 const tp = require('../lib/tool-policy');
 tp.setMemberProviders({ memberDefaults: () => ({}), ownerGrants: () => ({}) });
 
+test('path hint appears only on outside path policy refusals', () => {
+  const hint = 'Use absolute paths, or `cd /abs/dir && command` (not `cd dir; command`).';
+  for (const cls of tp.CLASSES) {
+    const dec = { cls, reason: 'test policy', summary: 'test action' };
+    if (cls === 'read_outside' || cls === 'write_outside') {
+      assert.ok(tp.denialText(dec).endsWith('\n' + hint), cls);
+      for (const by of ['owner', 'timeout']) assert.ok(!tp.denialText(dec, { by }).includes(hint));
+    } else {
+      assert.ok(!tp.denialText(dec).includes(hint), cls);
+    }
+  }
+});
+
 const HUB = tp.HUB_ROOT;
 const worker = { name: 'haiku', category: 'worker' };
 // Team membership is data: an agent is on the medical team when its own folder grants include medical/.
@@ -31,7 +44,7 @@ test('roles and defaults: worker denies, head asks, lead asks incl. destroy, wal
   assert.deepStrictEqual(tp.policyFor(lead).rules, { read_outside: 'allow', web: 'allow', write_outside: 'ask', send: 'ask', admin: 'ask', destroy: 'ask', money: 'deny' });
   const member = { name: 'sam_doc', category: 'primary', owner: 'u_sam' };
   assert.strictEqual(tp.roleOf(member, { isMemberOwned: () => true }), 'member');
-  assert.deepStrictEqual(tp.policyFor(member, { isMemberOwned: () => true }).rules, { read_outside: 'deny', web: 'deny', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny', money: 'deny' });
+  assert.deepStrictEqual(tp.policyFor(member, { isMemberOwned: () => true }).rules, { read_outside: 'deny', web: 'allow', write_outside: 'deny', send: 'deny', admin: 'deny', destroy: 'deny', money: 'deny' });   // web allowed for members since 2026-11-28 (owner's request)
   assert.strictEqual(tp.policyFor(trader, { isWalletAgent: isWallet }).rules.money, 'firewall');
   // overrides from agents.json, only valid values
   const p = tp.policyFor({ ...worker, policy: { overrides: { send: 'ask', destroy: 'bogus' }, roots: ['~/scratch'] } });
@@ -88,19 +101,6 @@ test('classifyCommand: reads, inside writes, outside writes, sends, destroys', (
     assert.strictEqual(c(`cat ${f}`), 'admin', `nor with cat: ${p.join('/')}`);
     assert.strictEqual(tp.classifyTool({ tool: 'Read', input: { file_path: f }, agentName: 'gp', policy: tp.policyFor(head), cwd: cwd(head) }).cls, 'admin', `nor with Read: ${p.join('/')}`);
   }
-  // module homes and connector/module settings are secrets too
-  const modPaths = [['modules', 'remote-computers', 'mesh', 'meshcentral-data', 'agentserver-cert-private.key'], ['modules', 'remote-computers', 'accounts.json'], ['modules'], ['connectors.json'], ['modules.json']];
-  for (const p of modPaths) {
-    const f = path.join(HUB, 'data', ...p);
-    for (const cmd of [`cat ${f}`, `head -c 100 ${f}`, `node -e "require('fs').readFileSync('${f}')"`, `cp ${f} /tmp/x`, `tar czf /tmp/x.tgz ${f}`]) {
-      assert.strictEqual(tp.classifyCommand(cmd, o).cls, 'admin', `${cmd}`);
-    }
-    assert.strictEqual(tp.classifyTool({ tool: 'Read', input: { file_path: f }, agentName: 'gp', policy: tp.policyFor(head), cwd: cwd(head) }).cls, 'admin', `Read ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: worker, tool: 'Read', input: { file_path: f }, cwd: cwd(worker) }).decision, 'deny', `worker ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: worker, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd(worker) }).decision, 'deny', `worker cat ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: head, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd(head) }).decision, 'ask', `head ${p.join('/')}`);
-    assert.strictEqual(tp.decide({ agent: lead, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd(lead) }).decision, 'ask', `the lead keeps access (on approval) ${p.join('/')}`);
-  }
   assert.strictEqual(c('echo hi > notes.txt'), 'write_inside');
   assert.strictEqual(c(`mkdir -p "${PAT}/x" && cp a.pdf "${PAT}/x/"`), 'write_inside');
   assert.strictEqual(c('cp report.md ~/Desktop/report.md'), 'write_outside');
@@ -110,7 +110,8 @@ test('classifyCommand: reads, inside writes, outside writes, sends, destroys', (
   assert.strictEqual(c('git add -A && git commit -m x && git push origin main'), 'send');
   assert.strictEqual(c('curl -s -X POST https://api.example.com/v1 -d @payload.json'), 'send');
   assert.strictEqual(c('curl -s -X POST http://127.0.0.1:9999/api/chat -d @t.json'), 'write_inside', 'local hub API is inside');
-  assert.strictEqual(c('curl -s https://example.com/page'), 'read', 'GET is a read (web class is for WebFetch/WebSearch)');
+  assert.strictEqual(c('curl -s https://example.com/page'), 'web', 'a download from the internet is web, like WebFetch (a refused web must hold for a shell too)');
+  assert.strictEqual(c('curl -s http://127.0.0.1:8790/health'), 'read', 'a local GET is a read');
   assert.strictEqual(c('scp report.pdf owner@laptop:/tmp/'), 'send');
   assert.strictEqual(c('rsync -av ./out/ backup:/srv/'), 'send');
   assert.strictEqual(c('rm -rf /tmp/build'), 'destroy');
@@ -126,6 +127,35 @@ test('classifyCommand: reads, inside writes, outside writes, sends, destroys', (
   assert.strictEqual(c('ls && rm -rf build'), 'destroy');
 });
 
+
+// module homes and connector/module settings are secrets too. Judged by a tool-policy loaded from a throwaway install: the policy
+// follows links on the paths it is given (inModuleKeys), and this install's own data/ is not the tests' to touch (the data guard).
+test('module homes and connector/module settings are secrets too', () => {
+  const { makeIsolatedInstall } = require('./helpers/isolated-install');
+  const keepHome = process.env.HUB_HOME, keepAuth = process.env.HUB_AUTH_DIR;
+  const iso = makeIsolatedInstall('tool-policy-mod-');
+  let tp2;
+  try { tp2 = require(path.join(iso.lib, 'tool-policy')); }
+  finally {   // the rest of this file keeps the environment it started with
+    if (keepHome === undefined) delete process.env.HUB_HOME; else process.env.HUB_HOME = keepHome;
+    if (keepAuth === undefined) delete process.env.HUB_AUTH_DIR; else process.env.HUB_AUTH_DIR = keepAuth;
+  }
+  const HUB2 = tp2.HUB_ROOT;
+  const cwd2 = (a) => path.join(HUB2, 'workspaces', a.name);
+  const o = { cwd: cwd2(head), roots: tp2.policyFor(head).roots, agentName: 'gp' };
+  const modPaths = [['modules', 'remote-computers', 'mesh', 'meshcentral-data', 'agentserver-cert-private.key'], ['modules', 'remote-computers', 'accounts.json'], ['modules'], ['connectors.json'], ['modules.json']];
+  for (const p of modPaths) {
+    const f = path.join(HUB2, 'data', ...p);
+    for (const cmd of [`cat ${f}`, `head -c 100 ${f}`, `node -e "require('fs').readFileSync('${f}')"`, `cp ${f} /tmp/x`, `tar czf /tmp/x.tgz ${f}`]) {
+      assert.strictEqual(tp2.classifyCommand(cmd, o).cls, 'admin', `${cmd}`);
+    }
+    assert.strictEqual(tp2.classifyTool({ tool: 'Read', input: { file_path: f }, agentName: 'gp', policy: tp2.policyFor(head), cwd: cwd2(head) }).cls, 'admin', `Read ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: worker, tool: 'Read', input: { file_path: f }, cwd: cwd2(worker) }).decision, 'deny', `worker ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: worker, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd2(worker) }).decision, 'deny', `worker cat ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: head, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd2(head) }).decision, 'ask', `head ${p.join('/')}`);
+    assert.strictEqual(tp2.decide({ agent: lead, tool: 'Bash', input: { command: `cat ${f}` }, cwd: cwd2(lead) }).decision, 'ask', `the lead keeps access (on approval) ${p.join('/')}`);
+  }
+});
 test('classifyCommand: regex literals, comparisons and quoted text are not writes (the false positives that parked the lead)', () => {
   const roots = tp.policyFor(head).roots;
   const o = { cwd: cwd(head), roots, agentName: 'gp' };
@@ -192,7 +222,8 @@ test('decide: always-allowed classes, role rules, wallet firewall, allowances, c
   assert.strictEqual(d(memberAgent, 'Read', { file_path: path.join(tp.HUB_HOME, 'medical/patients/pat.md') }, asMember).decision, 'deny', 'the admin\'s patient files');
   assert.strictEqual(d(memberAgent, 'Bash', { command: 'cat ' + path.join(tp.HUB_HOME, 'medical/patients/pat.md') }, asMember).decision, 'deny');
   assert.strictEqual(d(memberAgent, 'Bash', { command: 'cat ' + path.join(HUB, '.env') }, asMember).decision, 'deny');
-  assert.strictEqual(d(memberAgent, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'deny', 'web is a grant, off by default');
+  assert.strictEqual(d(memberAgent, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'allow', 'web is on by default for members since 2026-11-28');
+  assert.strictEqual(d({ ...memberAgent, policy: { overrides: { web: 'deny' } } }, 'WebFetch', { url: 'https://example.com' }, asMember).decision, 'deny', 'an owner can still refuse it');
   assert.strictEqual(d(memberAgent, 'slack__slack_list_channels', {}, asMember).decision, 'deny');
   assert.strictEqual(d(memberAgent, 'consult_agent', { agent: 'sam_labs', prompt: 'x' }, asMember).decision, 'allow');
   assert.strictEqual(d(memberAgent, 'read_shared_memory', {}, asMember).decision, 'allow', 'their own pool');

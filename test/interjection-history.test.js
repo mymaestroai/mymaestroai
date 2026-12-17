@@ -456,7 +456,7 @@ test('gateway: a model without vision gets the text with a line about the pictur
   const m = gwSeen[1].filter(x => x.role === 'user').pop();
   assert.strictEqual(typeof m.content, 'string', 'plain text: no picture parts for a model that cannot see');
   assert.match(m.content, /^\[OPERATOR INTERJECTION\]: hurry\n\(The operator attached 2 pictures that this model cannot see\.\)$/);
-  assert.match(res.written.join(''), /2 image\(s\) removed — model `[^`]*perplexity\/sonar[^`]*` does not support vision/);
+  assert.match(res.written.join(''), /2 images removed — model `[^`]*perplexity\/sonar[^`]*` does not support vision/);
 });
 
 // ── F3: data URLs only on the interjection route; no files left behind; the gateway carries a late one ─────────
@@ -550,7 +550,8 @@ test('F3-6 gateway: an interjection (with a picture) that arrives after the last
   assert.ok(underUploads(stashed[0].images[0]), 'the picture is kept');
   assert.strictEqual(gwSeen.length, 1, 'the model never saw it in that turn');
 
-  gwScripts = [async function* () { yield txt('Got it.'); yield stop; }];
+  // gwCalls from 0 again: the turn really streams (a call that throws before any chunk now puts what it carried back: carriedSettler)
+  gwCalls = 0; gwScripts = [async function* () { yield txt('Got it.'); yield stop; }];
   await sdkChat.handleChatStream({ agent, message: 'next question' }, browserRes());
   assert.strictEqual(gwSeen.length, 2);
   const last = gwSeen[1].filter(x => x.role === 'user').pop();
@@ -561,7 +562,7 @@ test('F3-6 gateway: an interjection (with a picture) that arrives after the last
   assert.match(last.content[1].text, /next question\n<\/current_request>$/);
   assert.deepStrictEqual(sdkInterject.peekUndelivered(agent), [], 'taken');
 
-  gwScripts = [async function* () { yield txt('Again.'); yield stop; }];
+  gwCalls = 0; gwScripts = [async function* () { yield txt('Again.'); yield stop; }];
   await sdkChat.handleChatStream({ agent, message: 'third' }, browserRes());
   const third = gwSeen[2].filter(x => x.role === 'user').pop();
   assert.strictEqual(typeof third.content, 'string', 'no picture parts the third time');

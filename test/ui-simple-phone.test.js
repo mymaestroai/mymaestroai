@@ -58,8 +58,10 @@ test('hook points: each existing function got its one added line, which tolerate
   assert.match(js, /if \(holder\.replyText && typeof simpleThinkEnd === 'function'\) simpleThinkEnd\(holder, true\);/);
   assert.match(js, /addNote\('No messages yet'\);\n  if \(typeof simpleEmptyPaint === 'function'\) simpleEmptyPaint\(/);
   assert.match(js, /if \(typeof simpleHubEntry === 'function' && simpleHubEntry\(m, time\)\) return;/);
-  assert.match(js, /if \(typeof simpleUserBubbleHook === 'function'\) simpleUserBubbleHook\(d, text\);[^\n]*\n  return d;/);
-  assert.match(js, /const route = routeFromHash\(\);\n  if \(typeof simpleRoute === 'function'\) simpleRoute\(route\);/);
+  // changed (Simple provenance): the hook is told whether the line may be matched by its text (auto, hub or unknown origin only)
+  assert.match(js, /if \(typeof simpleUserBubbleHook === 'function'\) simpleUserBubbleHook\(d, text, auto === true\);[^\n]*\n  return d;/);
+  // changed (tonight): the start route comes through reloadResume (the ↻ arrows); the Simple hook is still its one line right after it
+  assert.match(js, /const route = resumed\.route;\n  if \(typeof simpleRoute === 'function'\) simpleRoute\(route\);/);
   assert.match(js, /function foldAutoOn\(\) \{\n  if \(typeof simpleOn === 'function' && simpleOn\(\)\) return false;/);
 });
 
@@ -93,7 +95,9 @@ test('mobile.html: the script tag, the Switch to Simple item and one Simple styl
   assert.ok(a > html.indexOf('<script src="/ui-file-card.js"></script>'));
   assert.ok(a < html.indexOf('<script src="mobile.js"></script>'));
   assert.strictEqual(html.split('<style id="simple-css">').length, 2);
-  assert.match(html, /<div id="menu-look-pick" hidden><\/div>\n    <button id="menu-simple">Switch to Simple<\/button>\n/);   // phone-menu reorder: near the top, right after the Look row
+  // menu split (gear = what you set, ⋯ = what you do): the Look row is in the This device group, so Switch to Simple stays near the top (first item) and Look's picker is followed by the device items
+  assert.match(html, /<div id="menu-2fa-note" hidden>[^\n]*<\/div>\n    <button id="menu-simple">Switch to Simple<\/button>\n/);
+  assert.match(html, /<div id="menu-look-pick" hidden><\/div>\n      <button id="menu-notify">[^\n]*<\/button>\n      <button id="menu-notify-test" hidden>[^\n]*<\/button>\n      <button id="menu-fold" class="chat-only">[^\n]*<\/button>\n      <button id="menu-active-top">/);
 });
 
 function simpleCss() {
@@ -144,14 +148,20 @@ function sandbox(extra = {}) {
   return { ctx, h: ctx.__h, classes, store };
 }
 
-test('simpleThinkModel: the last five reasoning lines and the consult line', () => {
+// changed (simple traffic): the box never shows the raw reasoning, only "Working…" with the time in whole minutes, and the consult line
+test('simpleThinkModel: "Working…" with the time from the first minute on, and the consult line; no reasoning lines', () => {
   const { h } = sandbox();
-  const text = ['one', 'two', '', 'three', 'four', 'five', 'six', '**Heading** here'].join('\n');
-  const m = h.simpleThinkModel(text, 'Asking Agent A…');
-  assert.deepStrictEqual(Array.from(m.lines), ['three', 'four', 'five', 'six', 'Heading here']);
+  const t0 = Date.parse('2026-11-29T12:00:00Z');
+  const m = h.simpleThinkModel(t0, t0 + 30000, 'Asking Agent A…');
+  assert.strictEqual(m.head, 'Working…');
   assert.strictEqual(m.consult, 'Asking Agent A…');
-  assert.deepStrictEqual(Array.from(h.simpleThinkModel('', null).lines), []);
-  assert.strictEqual(h.simpleThinkModel('x').consult, null);
+  assert.strictEqual(m.lines, undefined);
+  // changed: a no-break space joins each number and its unit ('3\xa0min') so the line never wraps between them
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 3 * 60000 + 59000, null).head, 'Working… 3\xa0min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 125 * 60000, null).head, 'Working… 2\xa0h\xa05\xa0min');
+  assert.strictEqual(h.simpleThinkModel(t0, t0 + 120 * 60000, null).head, 'Working… 2\xa0h');
+  assert.strictEqual(h.simpleThinkModel(0, t0).head, 'Working…');
+  assert.strictEqual(h.simpleThinkModel(t0, t0).consult, null);
 });
 
 test('simpleAutoOf: label, hide, or null for an ordinary message', () => {
@@ -206,11 +216,16 @@ test('Advanced is untouched: without mm-simple, or without hubSimple, the gate i
 });
 
 // ── hub-started turns, one mic and one call button ──
-test('Simple reads the chat view as "all" without writing localStorage; Advanced keeps the stored choice', () => {
+// changed (simple traffic): Simple uses the main view (hub turns are run lines and the busy card, not raw messages), even when Advanced stored 'all'
+test('Simple reads the chat view as "main" without writing localStorage; Advanced keeps the stored choice', () => {
   const chatViewGet = (st) => (st && st.getItem('hub-chat-view') === 'all' ? 'all' : 'main');
   const { ctx, classes, store } = sandbox({ chatViewGet });
-  assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'all');
+  assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'main');
   assert.strictEqual(store.size, 0, 'nothing was written');
+  store.set('hub-chat-view', 'all');
+  assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'main', 'a stored Agent work choice does not apply in Simple');
+  assert.strictEqual(store.get('hub-chat-view'), 'all', 'and it is kept for Advanced');
+  store.clear();
   classes.delete('mm-simple');
   assert.strictEqual(ctx.chatViewGet(ctx.window.localStorage), 'main');
   store.set('hub-chat-view', 'all');
@@ -283,7 +298,7 @@ test('simple think: after the first reply text a consult still shows (alone), re
   h.simpleConsultSet(hd, 'Asking Health Helper…', 'w1');
   assert.ok(w.box(), 'a consult that starts after intro text shows');
   assert.strictEqual(w.box().parts['.st-consult'].textContent, 'Asking Health Helper…');
-  assert.strictEqual(w.box().parts['.st-lines'].textContent, '', 'no reasoning lines');
+  assert.ok(!/st-lines/.test(w.box().innerHTML), 'no reasoning lines (changed, simple traffic: the box never has them)');
   h.simpleConsultSet(hd, null, 'w1');
   assert.strictEqual(w.box(), null, 'consult over, box gone');
 });
@@ -332,11 +347,19 @@ test('call and effort buttons use onComposerTap; the call button has an in-call 
   assert.match(js, /onComposerTap\(eb, \(\) => simpleEffortSheet\(sheet\.hidden\)\)/);
   assert.match(js, /onComposerTap\(cb, \(\) => \{ if \(typeof voiceCall/);
   assert.ok(!/eb\.addEventListener\('click'/.test(block) && !/cb\.addEventListener\('click'/.test(block));
-  const cl = new Set(); const cb = { classList: { toggle: (c, on) => (on ? cl.add(c) : cl.delete(c)) }, setAttribute() {}, title: '' };
-  const w = sandbox({ voiceCall: null });
+  const cl = new Set(); const attrs = {};
+  const cb = { classList: { toggle: (c, on) => (on ? cl.add(c) : cl.delete(c)) }, setAttribute(k, v) { attrs[k] = v; }, title: '', dataset: { icon: 'wave' }, innerHTML: 'WAVE' };
+  const w = sandbox({ voiceCall: null, VOICE_HANGUP_SVG: 'HANGUP', SIMPLE_CALL_WAVE_SVG: 'WAVE', current: 'household', agents: [{ name: 'household', display: 'Household Operations Coordinator' }] });
   w.ctx.document.getElementById = (id) => (id === 'simple-call-btn' ? cb : null);
   w.h.simpleCallPaint(); assert.ok(!cl.has('in-call'));
+  assert.strictEqual(attrs['aria-label'], 'Talk to Household Operations Coordinator', 'the same words as the computer\'s Simple call button');
+  assert.strictEqual(cb.innerHTML, 'WAVE');
   vm.runInContext('voiceCall = {};', w.ctx); w.h.simpleCallPaint(); assert.ok(cl.has('in-call'));
+  assert.strictEqual(attrs['aria-label'], 'End the call');
+  assert.strictEqual(cb.innerHTML, 'HANGUP', 'in a call the sign changes too, not only the colour');
+  vm.runInContext('voiceCall = null;', w.ctx); w.h.simpleCallPaint();
+  assert.strictEqual(cb.innerHTML, 'WAVE', 'and back to the sound wave after the call');
+  assert.match(js, /const SIMPLE_CALL_WAVE_SVG = '<svg[^']*M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4/);
   const css = /<style id="simple-css">([\s\S]*?)<\/style>/.exec(html)[1];
   assert.match(css, /html\.mm-simple #simple-call-btn\.in-call \{/);
 });
@@ -346,6 +369,7 @@ test('r3: Simple hides the running-turn status line and shows an interjection as
   assert.match(css, /html\.mm-simple \.reattach, html\.mm-simple \.ij-seg \.note\.interject \{ display: none !important; \}/);
   assert.match(css, /html\.mm-simple \.ij-seg \{[^}]*border: 0[^}]*background: var\(--sp-bubble\)/);
   assert.match(js, /className = 'reattach'/);   // the element the rule hides
-  assert.match(js, /if \(ij && typeof simpleOn === 'function' && simpleOn\(\)\) \{ const ijNote = bubbleHost\(\)\.lastElementChild;[^}]*simple-auto-hide/);
+  // tidy-followups: a held outside message (no "⤵ interjection" note at all) is skipped here via `!held`
+  assert.match(js, /if \(ij && !held && typeof simpleOn === 'function' && simpleOn\(\)\) \{ const ijNote = bubbleHost\(\)\.lastElementChild;[^}]*simple-auto-hide/);
   assert.match(html, /\.ij-seg \{ margin: 6px 0; padding: 6px 10px; border-left: 3px solid var\(--warning\)/);   // Advanced unchanged
 });

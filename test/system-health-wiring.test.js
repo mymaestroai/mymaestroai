@@ -87,7 +87,7 @@ test('wire.js paths: the folders it measures, and SQLite files in data/ one leve
   const W = require(path.join(ISO.lib, 'system-health', 'wire'));
   const p = W.paths();
   const labels = p.disk.map((d) => d.label);
-  for (const l of ['install', 'data', 'hub home', 'Claude', 'Codex', 'temp']) assert.ok(labels.includes(l), l);
+  for (const l of ['install', 'data', 'Maestro home', 'Claude', 'Codex', 'temp']) assert.ok(labels.includes(l), l);
   for (const l of ['data', 'workspaces', 'backups', 'share', 'Claude projects']) assert.ok(p.bigFolders.some((f) => f.label === l), l);
   fs.mkdirSync(path.join(ISO.data, 'sub', 'deeper'), { recursive: true });
   for (const f of ['a.db', 'a.db-wal', 'a.db-shm', 'b.sqlite', 'notes.txt', 'sub/c.db', 'sub/deeper/d.db']) fs.writeFileSync(path.join(ISO.data, f), '');

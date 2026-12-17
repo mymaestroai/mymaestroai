@@ -115,6 +115,7 @@ test('watchdog: no timer is left after hangUp, nor after the piece ended', async
   assert.deepStrictEqual(h.toasts, []); assert.strictEqual(count(h, 'endPiece'), 0);
 });
 
+// Mute itself ends the piece at the tap (one endPiece, so what was said so far is sent); the watchdog is cleared and adds no toast or endPiece of its own.
 test('watchdog: muting clears it', async () => {
   const h = await started();
   const dogs = () => h.timers.filter(x => x.ms === 500).length;
@@ -123,7 +124,7 @@ test('watchdog: muting clears it', async () => {
   h.call.setMuted(true);
   assert.strictEqual(dogs(), 0);
   await advance(h, 5000);
-  assert.deepStrictEqual(h.toasts, []); assert.strictEqual(count(h, 'endPiece'), 0);
+  assert.deepStrictEqual(h.toasts, []); assert.strictEqual(count(h, 'endPiece'), 1, 'only the one Mute asked for');
 });
 
 test('watchdog: no endPiece on the detector -> the piece is dropped, back to listening, nothing sent; the microphone is still reopened', async () => {
@@ -150,7 +151,7 @@ test('watchdog: an endPiece that delivers nothing leaves the piece dropped, and 
 });
 
 // ── the adapter: endPiece, and nothing reaches the call after a stop ──
-function track() { const t = { enabled: true, readyState: 'live', label: 'Mic', getSettings: () => ({}), stop() { t.readyState = 'ended'; }, addEventListener() {}, removeEventListener() {} }; return t; }
+function track() { const t = { enabled: true, readyState: 'live', label: 'Mic', getSettings: () => ({ echoCancellation: true }), stop() { t.readyState = 'ended'; }, addEventListener() {}, removeEventListener() {} }; return t; }
 function stream() { const t = track(); return { getTracks: () => [t], getAudioTracks: () => [t] }; }
 function vadWorld(extra) {
   const w = { calls: [], newOpts: null, inst: null, ctxState: 'running', resumes: 0, setOpts: [], emitOnPause: null };
@@ -264,12 +265,16 @@ test('adapter: a detector endPiece left paused (its start failed) is started aga
 
 // ── stricter talk-over ──
 function thr(w) { const x = w.setOpts[w.setOpts.length - 1]; return { positiveSpeechThreshold: x.positiveSpeechThreshold, negativeSpeechThreshold: x.negativeSpeechThreshold, minSpeechFrames: x.minSpeechMs / 32 }; }
+// The strict thresholds while playing: the capped sensitivity with its normal frames. (The iPhone echo fixes had raised strictTalkOver to 12 frames;
+// review r1 took that back: iOS's echo cancellation is on and 384 ms made a real "stop" slow. Only a track without echo cancellation needs
+// VOICE_NOEC_MIN_FRAMES (9); these tracks report it on.)
+const strictThr = (s) => voiceVadThresholds(s, true);
 
 test('strictTalkOver: while a reply plays sensitivity 50 acts as 20', async () => {
   const { w, vad } = vadWorld({ strictTalkOver: true, interruptSensitivity: 50 });
   await vad.start({});
   vad.setPlaybackActive(true);
-  assert.deepStrictEqual(thr(w), voiceVadThresholds(20, true));
+  assert.deepStrictEqual(thr(w), strictThr(20));
   assert.notDeepStrictEqual(thr(w), voiceVadThresholds(50, true));
   vad.setPlaybackActive(false, true);   // not playing: as always
   assert.deepStrictEqual(thr(w), voiceVadThresholds(50, false));
@@ -280,7 +285,7 @@ test('strictTalkOver: a sensitivity below 20 stays as it is', async () => {
   const { w, vad } = vadWorld({ strictTalkOver: true, interruptSensitivity: 10 });
   await vad.start({});
   vad.setPlaybackActive(true);
-  assert.deepStrictEqual(thr(w), voiceVadThresholds(10, true));
+  assert.deepStrictEqual(thr(w), strictThr(10));
   await vad.stop();
 });
 
@@ -292,7 +297,7 @@ test('strictTalkOver: off (the default) leaves the thresholds as before; a later
   const b = vadWorld({ strictTalkOver: true, interruptSensitivity: 10 });
   await b.vad.start({}); b.vad.setPlaybackActive(true);
   b.vad.setInterruptSensitivity(90);
-  assert.deepStrictEqual(thr(b.w), voiceVadThresholds(20, true));
+  assert.deepStrictEqual(thr(b.w), strictThr(20));
   await b.vad.stop();
 });
 

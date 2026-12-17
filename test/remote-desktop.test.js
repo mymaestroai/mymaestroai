@@ -716,7 +716,8 @@ test('server.js wiring: stillAdmin reads the current account; sweeps after setti
   const s = read('server.js');
   assert.match(s, /stillAdmin: \(userId\) => \{[\s\S]*?hubAuth\.getUser\(String\(userId\)\)[\s\S]*?!u\.disabled && access\.isAdmin\(u\)/);
   assert.match(s, /function sweepRemoteDesktop\(moduleId\) \{\s*if \(moduleId !== 'remote-computers' \|\| !_remoteDesktop\) return;/);
-  assert.match(s, /const saved = mods\.saveSettings\(id, b\.values \|\| \{\}\);\s*sweepRemoteDesktop\(id\);/);
+  // the save is awaited: a changed private-network address is checked against this computer's own before it is saved
+  assert.match(s, /const saved = await mods\.saveSettings\(id, b\.values \|\| \{\}\);\s*sweepRemoteDesktop\(id\);/);
   assert.match(s, /const changed = mods\.setEnabled\(id, act === 'enable'\);\s*sweepRemoteDesktop\(id\);/);
   const at = s.indexOf('server.listen(PORT, HOST, () => {');
   const rec = s.indexOf('remoteDesktop().reconcile()');
@@ -1137,7 +1138,7 @@ test('desktop page: a forbidden request (member) and a refused tailnet user get 
   assert.strictEqual(anon.res.code, 302, 'the login redirect is unchanged');
   st.tailnet = false;
   const tn = await call(rd, { url: `/remote-desktop/${SID}/`, who: 'owner' });
-  assert.strictEqual(tn.res.code, 403); NOSNIFF_HTML(tn); assert.ok(tn.res.body.includes('Forbidden: this Tailscale user is not allowed on this hub.'));
+  assert.strictEqual(tn.res.code, 403); NOSNIFF_HTML(tn); assert.ok(tn.res.body.includes('Forbidden: this Tailscale user is not allowed on your Maestro.'));
   st.tailnet = true; st.enabled = false;
   const off = await call(rd, { url: `/remote-desktop/${SID}/`, who: 'owner' });
   assert.strictEqual(off.res.code, 404); NOSNIFF_HTML(off);

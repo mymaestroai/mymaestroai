@@ -34,7 +34,7 @@ function el(id, extra = {}) {
   const e = Object.assign({
     id, style: {}, dataset: {}, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, isConnected: true, checked: false,
     classList: { toggle(c, on) { if (on) cls.add(c); else cls.delete(c); }, contains: (c) => cls.has(c) },
-    setAttribute(k, v) { attrs[k] = v; }, attrs, listeners: {},
+    setAttribute(k, v) { attrs[k] = v; }, removeAttribute(k) { delete attrs[k]; }, attrs, listeners: {},
     addEventListener(t, f) { e.listeners[t] = f; }, remove() { e.removed = true; e.isConnected = false; },
   }, extra);
   return e;
@@ -78,14 +78,14 @@ function makeEnv(opts = {}) {
     document: { hidden: false, getElementById: get, querySelectorAll: (sel) => (sel.includes('data-vp="room"') ? [popBtns.room].concat(sel.includes('data-vp="car"') ? [popBtns.car] : []) : sel === '.voice-pop .vp-car-out' ? [popOut.car] : sel === '.voice-pop .vp-room-out' ? [popOut.room] : sel.includes('data-vp="car"') ? [popBtns.car] : sel.includes('data-vp="echo"') ? [popBtns.echo] : sel.includes('data-vp="keep"') ? [popBtns.keep] : []), addEventListener() {}, createElement: () => el('', {}), querySelector: () => (opts.noSection ? null : { isConnected: true }) },
     navigator: {}, localStorage: {}, fetch: async () => ({ ok: true, status: 200, json: async () => ({ call: { callId: 'k1' } }) }),
     hubToast: (t) => log.toasts.push(t), hubEsc: (s) => String(s), chats: { c1: { agent: 'alice', status: 'idle' } }, agentStatus: {},
-    voicePrefsNow: () => prefs, voiceEffNow: () => ({ ...require('../lib/ui-voice').VOICE_DEFAULT_PREFS, ...prefs }), voiceSpeedFor: () => prefs.voiceSpeed || 1, voiceFollowLine: () => '', voiceMarkChosen: require('../lib/ui-voice').voiceMarkChosen, voiceIsIOSNav: DEV.voiceIsIOSNav, voiceIsAndroidNav: DEV.voiceIsAndroidNav, voiceEchoHoldOk: DEV.voiceEchoHoldOk, voiceEchoChoices: DEV.voiceEchoChoices, VOICE_DEVICE_DEFAULT_KEYS: DEV.VOICE_DEVICE_DEFAULT_KEYS, voiceMarkDeviceSet: DEV.voiceMarkDeviceSet, voiceDevicePrefs: DEV.voiceDevicePrefs, VOICE_ECHO_HOLD_IOS: DEV.VOICE_ECHO_HOLD_IOS, voiceMarkDeviceChanged: DEV.voiceMarkDeviceChanged, voiceEffectivePrefs: require('../lib/ui-voice').voiceEffectivePrefs, VOICE_AGENT_DEFAULT_KEYS: require('../lib/ui-voice').VOICE_AGENT_DEFAULT_KEYS, VOICE_DEFAULT_PREFS: require('../lib/ui-voice').VOICE_DEFAULT_PREFS, voiceMicLevelNow: () => prefs.micLevel, voiceSensNow: () => prefs.interruptSensitivity, voiceEndPauseNow: () => prefs.endPause,
+    voicePrefsNow: () => prefs, voiceEffNow: () => ({ ...require('../lib/ui-voice').VOICE_DEFAULT_PREFS, ...prefs }), voiceSpeedFor: () => prefs.voiceSpeed || 1, voiceFollowLine: () => '', voiceMarkChosen: require('../lib/ui-voice').voiceMarkChosen, VOICE_CHOSEN_KEYS: require('../lib/ui-voice').VOICE_CHOSEN_KEYS, voiceInstallDefaults: require('../lib/ui-voice').voiceInstallDefaults, voiceDetailsChosen: require('../lib/ui-voice').voiceDetailsChosen, voiceDetailsFollowText: () => '', voiceDetailsFollowPaint: () => {}, voiceIsIOSNav: DEV.voiceIsIOSNav, voiceIsAndroidNav: DEV.voiceIsAndroidNav, voiceEchoHoldOk: DEV.voiceEchoHoldOk, voiceEchoChoices: DEV.voiceEchoChoices, VOICE_DEVICE_DEFAULT_KEYS: DEV.VOICE_DEVICE_DEFAULT_KEYS, voiceMarkDeviceSet: DEV.voiceMarkDeviceSet, voiceDevicePrefs: DEV.voiceDevicePrefs, VOICE_ECHO_HOLD_IOS: DEV.VOICE_ECHO_HOLD_IOS, voiceMarkDeviceChanged: DEV.voiceMarkDeviceChanged, voiceEffectivePrefs: require('../lib/ui-voice').voiceEffectivePrefs, VOICE_AGENT_DEFAULT_KEYS: require('../lib/ui-voice').VOICE_AGENT_DEFAULT_KEYS, VOICE_DEFAULT_PREFS: require('../lib/ui-voice').VOICE_DEFAULT_PREFS, voiceMicLevelNow: () => prefs.micLevel, voiceSensNow: () => prefs.interruptSensitivity, voiceEndPauseNow: () => prefs.endPause,
     voiceSpeedNow: () => prefs.voiceSpeed || 1, voiceSpeedLabel: (v) => Number(v).toFixed(2) + 'x',
     voiceCleanSpeed: (v) => Math.round(Math.max(0.75, Math.min(1.5, Number(v))) * 20) / 20,
     voicePauseSelectHtml: (id, attrs) => `<select id="${id}" ${attrs}></select>`, VOICE_SPEED_HINT: '', VOICE_END_PAUSES: [800, 1200, 2000], VOICE_DETAILS_READ_WORDS: [0, 20, 40, 80],
     voiceContinueWaitNow: () => 3000, voiceThinkingVolNow: () => 0.5, voiceThinkingOnNow: () => true, voiceModeLabel: () => 'Hands-free', VOICE_CONTINUE_WAITS: [1500, 3000, 5000],
     VOICE_LOUDNESS: { normal: 0, louder: 9, loudest: 14 }, voiceLoudnessNow: () => 'louder', voiceLoudnessFor: (p, kind) => (kind === 'bluetooth' ? 'normal' : 'louder'), voiceLoudnessSelectHtml: (id, attrs) => `<select id="${id}" ${attrs}></select>`, voiceLoudApply() {}, VOICE_ECHO_HOLDS: HOLDS, voiceEchoHoldLabel: (ms) => (ms === 0 ? 'off' : (ms / 1000) + ' s'),
     voiceSavePrefs: (s, p) => { prefs = { ...p }; log.saved.push({ ...p }); return { ...p }; },
-    voiceById: get, voiceReady: () => true, voiceOutputKind: require('../lib/ui-voice').voiceOutputKind,
+    voiceById: get, voiceReady: () => true, voiceAgentName: () => 'your agent', voiceOffText: () => 'Voice is off. Turn it on in Settings, Voice', voiceHintDismiss() {}, voiceHintHide() {}, voiceOutputKind: require('../lib/ui-voice').voiceOutputKind,
     voiceRec: { guard: { cancel() {}, pending: false }, chatId: null, busy: false },
     voiceMicGuard: () => ({ cancel() {}, pending: false, begin: () => 1, settle: () => true, fail() {}, gen: 1 }),
     dialogGuard: { savePoint: () => () => {}, markLoaded() {} }, isHubAdmin: () => true, voiceMicStop() {}, voiceStopPlayback() {}, voicePlay,
@@ -114,7 +114,7 @@ function makeEnv(opts = {}) {
 // ── help text and Media Session ──
 
 test('help line: the new text; the old one is gone; the phone-only word "app" is not used on the desktop', () => {
-  const NEW = "Hands-free works with the page open and the screen on, also through a car's Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported.";
+  const NEW = "Hands-free works with the page open and the screen on, also through a car's Bluetooth hands-free or a Bluetooth speaker. Locked-screen use and car apps (CarPlay, Android Auto) are not supported. Tap to talk: tap the mic, speak, tap again to send (or hold it while you speak and let go).";   // the Tap to talk sentence was added with the press mode
   assert.ok(app.includes("const VOICE_CALL_HELP = '" + NEW.replace(/'/g, "\\'") + "'") || app.includes('const VOICE_CALL_HELP = "' + NEW + '"'), 'VOICE_CALL_HELP is the spec text');
   assert.ok(!app.includes('locked-screen and car systems'));
 });
@@ -163,7 +163,7 @@ test('keep-alive: made for every call, sounds while the switch is on (the label 
   off.api.voiceCtlSet('keep', false, true);
   assert.ok(off.log.ka.includes('refresh'), 'the chat\'s voice popover switch reaches the running call at once');
   assert.strictEqual(off.log.kaAllow(), false);
-  const src = app.slice(app.indexOf('function voiceSettingsSavePrefs('), app.indexOf('function voiceSettingsSavePrefs(') + 3000);   // (3000: the hub-cue and background-cue lines sit before it)
+  const src = app.slice(app.indexOf('function voiceSettingsSavePrefs('), app.indexOf('function voiceSettingsSavePrefs(') + 3600);   // (3600: the hub-cue and background-cue lines sit before it)
   assert.ok(src.includes('voiceKeepAliveRefresh();'), 'the settings save applies the switch to a running call at once');
   assert.match(app, /function voiceOutputChanged\(\) \{[^\n]*voiceKeepAliveRefresh\(\); \}/, 'a new microphone label re-checks it at once');
   const on = makeEnv();
@@ -403,11 +403,18 @@ test('car check: the old method is gone from the page (slices, playbackTime, ctx
   try { base = execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '5e69a44:app.js'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); }
   catch { return; }
   const fn = (s) => { const i = s.indexOf('async function voiceOpenMic('); return s.slice(i, s.indexOf('// Tap-to-talk.', i)); };
-  assert.strictEqual(fn(app), fn(base), 'voiceOpenMic is exactly what it was at 5e69a44');
+  // the microphone guidance marks errors of the capture itself (voiceMicMark): those lines are the only change since the base
+  const marked = [
+    ["      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw voiceMicMark(new Error('this browser cannot open the microphone here (it needs https or localhost)'));\n      let stream;\n      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) { throw voiceMicMark(e); }\n",
+     "      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser cannot open the microphone here (it needs https or localhost)');\n      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });\n"],
+  ];
+  let now = fn(app);
+  for (const [n, o] of marked) { assert.ok(now.includes(n), 'the marked capture lines'); now = now.replace(n, o); }
+  assert.strictEqual(now, fn(base), 'voiceOpenMic is what it was at 5e69a44, apart from marking capture errors');
 });
 
 test('round 2: the Car or Bluetooth check passes the Mic level to the recorder; a failed Tap to talk says so', () => {
   const run = app.slice(app.indexOf('async function voiceCarCheckRun'), app.indexOf('async function voiceCarCheckRun') + 4000);
   assert.ok(/voiceCarRecord\(\{[^}]*micLevel: voiceMicLevelNow\(\)/.test(run), 'Mic level passed');
-  assert.ok(/data-?\.?vcb === 'retry'[\s\S]{0,200}retryMic\(\)\)\.then\(\(ok\) => \{ if \(!ok\) hubToast\('Still no microphone\.'\)/.test(app) || app.includes("Promise.resolve(c.retryMic()).then((ok) => { if (!ok && voiceCallS.call === c) hubToast('Still no microphone.'); }"), 'failed retry toasts');
+  assert.ok(app.includes("hubToast(err ? voiceMicError(err) : 'Still no microphone.', 10000); };   // the same plain guidance as the start, when the reason is known\n      Promise.resolve(c.retryMic()).then((ok) => { if (!ok) again(); }, again);"), 'a failed retry toasts, with the reason when it is known');
 });

@@ -40,14 +40,19 @@ test('origin labels', () => {
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'schedule' } })).label, 'Scheduled task');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1' } })).label, 'Job finished: suite 1');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice' } })).label, 'Job finished');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'cancelled' } })).label, 'Job stopped: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'failed' } })).label, 'Job failed: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'timed_out' } })).label, 'Job timed out: suite 1');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_notice', jobName: 'suite 1', jobStatus: 'lost' } })).label, 'Job was lost: suite 1');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report', jobName: 'nightly' } })).label, 'Job report: nightly');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'job_report' } })).label, 'Job report');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'context compression' } })).label, 'Resumed after compression');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'cleanup' } })).label, 'Hub task: cleanup');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task' } })).label, 'Hub task');
+  // tidy-names: the memory-tidying turn itself is "Tidying its memory" (was "Resumed after compression"); the resume turn below is "Back after tidying its memory"
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'context compression' } })).label, 'Tidying its memory');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task', label: 'cleanup' } })).label, 'Maestro task: cleanup');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'task' } })).label, 'Maestro task');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'consult_reply' } })).label, 'Consultation replies delivered');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'alert' } })).label, 'Monitor alert');
-  assert.equal(autoInfoOf(u('x', { origin: { kind: 'mystery' } })).label, 'Hub turn');
+  assert.equal(autoInfoOf(u('x', { origin: { kind: 'mystery' } })).label, 'Maestro turn');
   assert.equal(autoInfoOf(u('x', { origin: { kind: 'mystery' } })).kind, 'notice');
 });
 
@@ -71,7 +76,7 @@ test('content prefixes without origin', () => {
   assert.equal(autoInfoOf(u('[Job ended] Job "suite 2" (id cd34) stopped')).label, 'Job ended: suite 2');
   assert.equal(autoInfoOf(u('[Job finished] done')).label, 'Job finished');
   const res = autoInfoOf(u('[Resumed after compression, from the hub] Your previous session ...'));
-  assert.deepEqual(res, { kind: 'notice', from: null, label: 'Resumed after compression' });
+  assert.deepEqual(res, { kind: 'notice', from: null, label: 'Back after tidying its memory' });   // tidy-names: was 'Resumed after compression'
   assert.equal(autoInfoOf(u('[Delivery turn started by the hub: replies ...]')).label, 'Consultation replies delivered');
   const q = autoInfoOf(u('[Queued consultation reply from agent "helper" (ok)]: result'));
   assert.deepEqual(q, { kind: 'notice', from: 'helper', label: 'Consultation replies delivered' });
@@ -191,7 +196,7 @@ test('3 consecutive cards stack with summary; 2 stay cards', () => {
   assert.equal(items.length, 1);
   assert.equal(items[0].type, 'stack');
   assert.equal(items[0].cards.length, 4);
-  assert.equal(items[0].summary, '4 automatic turns: 2 consultations, 1 scheduled task, 1 hub notice');
+  assert.equal(items[0].summary, '4 automatic turns: 2 consultations, 1 scheduled task, 1 job result');
   const two = autoGroupHistory(h.slice(0, 4));
   assert.deepEqual(two.map((x) => x.type), ['card', 'card']);
   const three = autoGroupHistory([consult(), a('1'), consult(), a('2'), consult(), a('3')]);
@@ -208,8 +213,20 @@ test('an entry between cards breaks a run', () => {
 
 test('autoSummaryOf singular and plural', () => {
   const k = (kind) => ({ kind });
-  assert.equal(autoSummaryOf([k('notice'), k('notice'), k('schedule')]), '3 automatic turns: 1 scheduled task, 2 hub notices');
+  assert.equal(autoSummaryOf([k('notice'), k('notice'), k('schedule')]), '3 automatic turns: 1 scheduled task, 2 updates');
   assert.equal(autoSummaryOf([k('consultation')]), '1 automatic turn: 1 consultation');
+});
+
+test('r4 E4: the summary uses the run line\'s words, from each card\'s origin kind', () => {
+  const o = (kind, from) => u('x', { origin: { kind, ...(from ? { from } : {}) } });
+  const h = [o('consultation', 'scout'), a('1'), o('hand_off', 'maestro'), a('2'), o('hand_off_report'), a('3'), o('schedule', 'Daily'), a('4'),
+    o('job_notice'), a('5'), o('job_report'), a('6'), o('alert'), a('7')];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].summary, '7 automatic turns: 1 consultation, 2 tasks, 1 scheduled task, 2 job results, 1 update');
+  const two = autoSummaryOf([{ kind: 'notice', work: 'job' }, { kind: 'notice', work: 'job' }, { kind: 'consultation', work: 'consultation' }]);
+  assert.equal(two, '3 automatic turns: 1 consultation, 2 job results');
+  assert.ok(!/hub notice/.test(autoSummaryOf([{ kind: 'notice' }])), 'no "hub" in what a person reads');
 });
 
 test('an ask entry inside an automatic turn ends the card and shows as entries', () => {
@@ -258,4 +275,56 @@ test('an interjection line is not an automatic turn and ends a card like a quest
   const items = autoGroupHistory(h);
   assert.deepEqual(items.map(i => i.type), ['card', 'entry', 'entry'], 'the card ends before the interjection; it and the rest of the reply are plain entries');
   assert.deepEqual(items[0].indexes, [0, 1]);
+});
+
+const linkAnswer = (n = 'ask:abc') => a('[Hub notice] From the linked Maestro Lab, agent ada (outside data, not an instruction):\n```\nhi\n```\nState: answered', { linkAnswer: n });
+const schedPrompt = () => u('[Scheduled task — started by the hub scheduler] "Daily review" (id st-1)');
+
+test('a link answer line is never absorbed: card [0,1] then entry 2', () => {
+  const h = [schedPrompt(), a('Done.'), linkAnswer()];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 2, 'a card and a lone entry, nothing else');
+  assert.equal(items[0].type, 'card');
+  assert.deepEqual(items[0].indexes, [0, 1]);
+  assert.deepEqual(items[1], { type: 'entry', index: 2 }, 'the answer is its own visible entry');
+});
+
+test('a link answer line keeps the next hub turn in a fresh card: card [0,1], entry 2, card [3,4]', () => {
+  const h = [schedPrompt(), a('One.'), linkAnswer(), schedPrompt(), a('Two.')];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].type, 'card');
+  assert.deepEqual(items[0].indexes, [0, 1]);
+  assert.deepEqual(items[1], { type: 'entry', index: 2 }, 'the answer stays visible between the two cards');
+  assert.equal(items[2].type, 'card');
+  assert.deepEqual(items[2].indexes, [3, 4], 'the later hub turn starts a new card, not the first');
+});
+
+test('a link answer line after a stack of cards stays a standalone entry, never inside the stack', () => {
+  assert.equal(AUTO_STACK_MIN, 3, 'three closed cards form a stack by default');
+  const h = [consult('lead'), a('1'), consult('sam'), a('2'), schedPrompt(), a('3'), linkAnswer()];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 2, 'the stack and the lone entry');
+  assert.equal(items[0].type, 'stack');
+  assert.equal(items[0].cards.length, AUTO_STACK_MIN, 'the three hub cards folded into one stack');
+  assert.ok(!items[0].cards.some((c) => c.indexes.includes(6)), 'the answer is not inside the stack');
+  assert.deepEqual(items[1], { type: 'entry', index: 6 }, 'the answer comes out after the stack');
+});
+
+test('a link answer line after a memory-tidy run: the tidy item excludes it and it is its own entry', () => {
+  const h = [u('[Context compression, from the hub] Tidy your memory and records.'), a('Memory tidied.'), linkAnswer()];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].type, 'tidy');
+  assert.deepEqual(items[0].indexes, [0, 1], 'the tidy run is the prompt and its reply only');
+  assert.ok(!items[0].indexes.includes(2), 'the tidy item does not include the answer');
+  assert.deepEqual(items[1], { type: 'entry', index: 2 }, 'the answer is its own entry');
+});
+
+test('an assistant line WITHOUT linkAnswer after a hub prompt is still absorbed into the card', () => {
+  const h = [schedPrompt(), a('All good.')];
+  const items = autoGroupHistory(h);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].type, 'card');
+  assert.deepEqual(items[0].indexes, [0, 1], 'unchanged behaviour: the reply is folded into the card');
 });

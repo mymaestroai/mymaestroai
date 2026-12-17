@@ -90,7 +90,9 @@ test('stopAgentTurn aborts a running turn, attached or detached, and reports it'
   await tick(20);
   res.disconnect();
   assert.strictEqual(seen.signal.aborted, false);
-  assert.deepStrictEqual(sdkChat.stopAgentTurn(agent), { ok: true, stopped: true });
+  const stopAns = sdkChat.stopAgentTurn(agent);
+  assert.strictEqual(typeof stopAns.turnId, 'string', 'the answer names the turn it stopped');
+  assert.deepStrictEqual({ ...stopAns, turnId: undefined }, { ok: true, stopped: true, turnId: undefined });
   assert.strictEqual(seen.signal.aborted, true);
   await run;
   assert.deepStrictEqual(sdkChat.stopAgentTurn(agent), { ok: false, error: 'not running' });
@@ -123,7 +125,7 @@ test('getAgentStatuses: busy, busySince, activity and pendingQuestion', async ()
   const user = sdkChat.handleChatStream({ agent: AGENTS[3], message: 'm' }, res);
   await tick(20);
   let st = sdkChat.getAgentStatuses()[AGENTS[3]];
-  assert.deepStrictEqual(Object.keys(st).sort(), ['activity', 'busy', 'busySince', 'pendingQuestion']);
+  assert.deepStrictEqual(Object.keys(st).sort(), ['activity', 'busy', 'busySince', 'pendingQuestion', 'turnId']);
   assert.strictEqual(st.busy, true);
   assert.strictEqual(st.activity, 'replying to you');
   assert.ok(!isNaN(Date.parse(st.busySince)));
