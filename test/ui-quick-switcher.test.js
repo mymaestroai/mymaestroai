@@ -534,7 +534,7 @@ test('keys in the search box: ↓/↑ and Ctrl+N/P wrap, an input method composi
 test('styles and the CHANGELOG entry', () => {
   assert.match(index, /\.gs-overlay\.qs-overlay \{/);
   assert.match(index, /\.qs-status:empty \{ display: none; \}/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8'), /\*\*⌘K jumps to any agent\.\*\*/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8'), /\*\*Press Ctrl\+K \(Command-K on a Mac\) to jump to any agent\.\*\*/);
 });
 
 // ── The voice call's display (lib/ui-call-display.js, the real code) and anything else shown with aria-modal ──

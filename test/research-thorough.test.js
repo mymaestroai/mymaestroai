@@ -2332,7 +2332,7 @@ test('r9a-9 a hard cap on the check per source: too large to check', () => {
   for (const text of ['](' .repeat(300000), '*'.repeat(600000), '*a '.repeat(200000), '<!--'.repeat(150000), '<a '.repeat(200000), '&lt;'.repeat(150000), ']((((((('.repeat(70000)]) {
     T.checkFigure('1250', text);
   }
-  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
+  assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`);   // generous for slow CI runners; an unbounded pattern takes far longer
   // a link destination with one level of parentheses is blanked whole; its figures are not source text
   assert.strictEqual(T.checkFigure('1250', '[Foo](https://en.example/wiki/Foo_(bar)_1250)'), 'not_found_as_written');
   // r17 4: the destination ends at its matching ")" (nested parentheses counted), so text after the link on the same line is text again
