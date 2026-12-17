@@ -253,7 +253,7 @@ test('Meet Maestro is one screen: the team offer is ticked by default, Start cre
   const meet = page.slice(page.indexOf('<section id="s-meet">'), page.indexOf('<section id="s-done">'));
   assert.ok(meet.includes('id="team-create" checked') && meet.includes('id="team-skip"') && meet.includes('id="hello"'));
   assert.ok(script.includes("if (!$('team-create').checked) {") && script.includes('return createTeamNow();'));
-  assert.ok(script.includes('try { await setUpTeam(); }'), 'Start runs the team step');
+  assert.ok(script.includes('try { teamOutcome = await setUpTeam(); }'), 'Start runs the team step');
 });
 
 test("kiosk: ?kiosk=1 (remembered as 'mm-kiosk') uses the same window flow, no QR-first layout, with the way back", () => {

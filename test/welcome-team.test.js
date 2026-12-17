@@ -180,7 +180,7 @@ test('welcome.html: the box is built from text nodes only; the Change link is en
   // the start button: after the lead's model is set, before the interview; a failure never stops it
   const hello = welcome.slice(welcome.indexOf("$('hello').addEventListener('click'"));
   assert.ok(hello.indexOf("/model`, { model }") < hello.indexOf('await setUpTeam()') && hello.indexOf('await setUpTeam()') < hello.indexOf("'/api/chat'"));
-  assert.match(hello, /try \{ await setUpTeam\(\); \} catch \{/);
+  assert.match(hello, /try \{ (?:teamOutcome = )?await setUpTeam\(\); \} catch \{/);
   assert.match(boxCode, /out\.textContent = 'The team could not be created just now/);
 });
 

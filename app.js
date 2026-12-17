@@ -10968,7 +10968,7 @@ document.addEventListener('click', csHealthButtonClick);
       return `<button type="button" class="team-offer-fold" data-team-offer-expand aria-expanded="${open ? 'true' : 'false'}"><b>${lead} has a suggestion</b><span class="team-offer-more">Click to open</span></button>`
         + `<div class="question-modal team-offer-card" role="group" aria-label="${lead} has a suggestion"><h3>${lead} has a suggestion</h3>`
         + `<div class="question-header">Teams</div>`
-        + `<p class="question-text">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</p>`
+        + `<p class="question-text">${lead} can propose who reports to whom among your existing agents, for the Teams tab. This creates no new agents, and nothing changes in how your agents work unless you approve it.</p>`
         + `<div class="question-options">${btn('show', 'Show me the proposal')}${btn('not_now', 'Not now')}${btn('never', "Don't ask again")}</div></div>`;
     }
     // Setups recorded this session (the lead's confirmation just came), or within the last half hour on a fresh page: "Undo this team".

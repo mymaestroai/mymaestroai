@@ -279,3 +279,39 @@ test('r2: createAgent throws but the agent is there: it counts as created', asyn
   assert.strictEqual(r.created.length, 1);
   assert.strictEqual(st.readLedger(LEDGER).roles.scout.status, 'created');
 });
+
+const lead = (extra = {}) => ({ name: 'maestro', model: 'claude-sdk/default', display: 'Maestro', category: 'primary', ...extra });
+
+test('every created agent reports to the lead it was made for, and the Set up your team offer is not pending after', async () => {
+  seed([lead()]);
+  agentsLib.getAgents(true);
+  const r = await st.createTeam({ available: AVAILABLE, lead: LEAD, deps: DEPS() });
+  assert.deepStrictEqual(r.created.map(e => e.role), ROLE_NAMES);
+  const list = onDisk();
+  for (const n of ROLE_NAMES) assert.strictEqual(list.find(a => a.name === n).reportsTo, 'maestro', n);
+  assert.strictEqual(list.find(a => a.name === 'maestro').reportsTo, undefined);
+  const TS = L('team-setup');
+  const svc = TS.createTeamSetup({ setupsFile: path.join(INST, 'data', 'ts-a.json'), offerFile: path.join(INST, 'data', 'ts-b.json'), aloneFile: path.join(INST, 'data', 'ts-c.json'), agents: () => list, adminIds: () => new Set() });
+  assert.strictEqual(svc.offerState(list), null);
+  // the same set without lines is what used to raise the question
+  assert.strictEqual(svc.offerState(list.map(({ reportsTo, ...a }) => a)), 'pending');
+});
+
+test('roles that are kept (skipped) are not changed; only created ones get the line', async () => {
+  seed([lead(), other({ name: 'scout', display: 'Mine' })]);
+  agentsLib.getAgents(true);
+  const r = await st.createTeam({ available: AVAILABLE, lead: LEAD, deps: DEPS() });
+  assert.strictEqual(r.skipped.find(e => e.role === 'scout').reason, 'name taken');
+  const list = onDisk();
+  assert.strictEqual(list.find(a => a.name === 'scout').reportsTo, undefined);
+  assert.strictEqual(list.find(a => a.name === 'builder').reportsTo, 'maestro');
+});
+
+test('a refused line never fails the creation: the agent is made without it', async () => {
+  const calls = [];
+  const createAgent = async (name, model, a, b, c, d, extra) => { calls.push({ name, line: extra.reportsTo }); return extra.reportsTo ? { success: false, error: 'reportsTo: refused' } : { success: true, name }; };
+  const deps = { ledgerFile: LEDGER, templatesDir: TEMPLATES, getAgents: async () => [lead()], createAgent };
+  const r = await st.createTeam({ available: AVAILABLE, lead: LEAD, only: ['scout'], deps });
+  assert.strictEqual(r.created.length, 1);
+  assert.deepStrictEqual(calls, [{ name: 'scout', line: 'maestro' }, { name: 'scout', line: undefined }]);
+});

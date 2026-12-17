@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Skipping the setup interview no longer loses your team.** When you skip the setup interview, the team you chose on the welcome page is now created, and its helpers report to Maestro. Right after setup, a Maestro working alone no longer asks a question about teams. If the suggested team changed during setup (for example because your AI models changed), the welcome page shows the new team and asks you to press again instead of quietly skipping it.
 - **Your agents see clearly what came from outside.** Web pages, files, emails, command output and other agents' replies now reach your agents inside clearly labelled markers with a random code, so a web page or email cannot pass itself off as instructions. New installs have it on; on an existing Maestro you can turn it on from the card that offers it.
 - **One ⋮ button per agent in Teams instead of a row of buttons.** On the computer, the phone and in Simple mode, each agent in Teams now shows its name, its status and one ⋮ button; press it for Change who it reports to, Add an agent to this team (on main agents and team leaders) and Build team.
 - **The welcome page no longer says your ChatGPT or Claude account is already connected.** When the ChatGPT or Claude app is installed but nobody has signed in, your Maestro now says the app is installed and that you sign in with your own account.

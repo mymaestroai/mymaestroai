@@ -151,6 +151,34 @@ test('undoAll takes back every setup and empties the record', async (t) => {
 });
 
 // ── the one-time offer ──
+test('offerState: a lone lead is never offered a team; the lead plus one other agent with no lines still is', (t) => {
+  const m = make(); t.after(m.cleanup);
+  const lead = { name: 'lead', display: 'Atlas Lead', category: 'primary', lead: true, model: 'm-top' };
+  const helper = { name: 'helper_a', display: 'Helper A', category: 'worker', model: 'm-cheap' };
+  assert.equal(m.svc.offerState([lead]), null);
+  assert.equal(m.svc.offerState([lead, helper]), 'pending');
+});
+test('offerState: agents the proposal cannot place (a member\'s) do not count toward the two needed', (t) => {
+  const m = make(); t.after(m.cleanup);
+  const svc = TS.createTeamSetup({
+    setupsFile: path.join(m.dir, 's.json'), offerFile: path.join(m.dir, 'o.json'), aloneFile: path.join(m.dir, 'a.json'), identitiesOf: identities(m.list),
+    agents: () => m.list, adminIds: () => new Set(['u-admin']), publish() {}, now: () => 1 });
+  const lead = { name: 'lead', display: 'Lead', category: 'primary', lead: true, model: 'm-top' };
+  const memberAgent = { name: 'sam_helper', display: 'Sam Helper', category: 'worker', owner: 'u-member', model: 'm-cheap' };
+  const adminAgent = { name: 'helper_a', display: 'Helper A', category: 'worker', owner: 'u-admin', model: 'm-cheap' };
+  assert.equal(svc.offerState([lead, memberAgent]), null);
+  assert.equal(svc.offerState([lead, adminAgent]), 'pending');
+});
+test('POST offer show when nothing is pending (an agent was removed elsewhere) reserves nothing and starts no turn', async (t) => {
+  const m = make({ roster: [{ name: 'lead', display: 'Atlas Lead', category: 'primary', lead: true, model: 'm-top' }] }); t.after(m.cleanup);
+  const a = routeDeps(m, { body: { choice: 'show' } });
+  const r = await TS.routeTeamSetup('offer', a.d);
+  assert.deepEqual([r.status, r.body], [200, { offer: null }]);
+  assert.equal(a.started.length, 0);
+  assert.equal(fs.existsSync(path.join(m.dir, 'team-setup.json')), false, 'nothing stored');
+  m.list.push({ name: 'helper_a', display: 'Helper A', category: 'worker', model: 'm-cheap' });
+  assert.equal(m.svc.offerState(m.list), 'pending', 'no reservation was left behind');
+});
 test('offerState: pending only with no answer, a main agent and no reporting line anywhere; a stored answer wins', (t) => {
   const m = make(); t.after(m.cleanup);
   const lines = (l) => l.map(x => (x.name === 'writer' ? { ...x, reportsTo: 'studio' } : x));

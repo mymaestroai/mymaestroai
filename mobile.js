@@ -3721,7 +3721,7 @@ function teamSetupOfferHtml() {
   // Tight mode, opened from its one line: the title is the control that folds it again, and it says the card is open (aria-expanded="true")
   const head = folds ? `<button type="button" class="team-offer-head" data-team-offer-expand aria-expanded="true"><b>${lead} has a suggestion</b></button>` : `<b>${lead} has a suggestion</b>`;
   return `<div class="question team-offer-card" role="group" aria-label="${lead} has a suggestion"><div class="qh">${head}</div>` +
-    `<div class="qt">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</div>` +
+    `<div class="qt">${lead} can propose who reports to whom among your existing agents, for the Teams tab. This creates no new agents, and nothing changes in how your agents work unless you approve it.</div>` +
     `${btn('show', 'Show me the proposal')}${btn('not_now', 'Not now')}${btn('never', "Don't ask again")}</div>`;
 }
 function teamSetupUndoRows() {

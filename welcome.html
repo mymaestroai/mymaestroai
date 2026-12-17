@@ -747,9 +747,24 @@
     if (res && res.status === 200) return true;
     return !(await settledAfterResend(res, 'POST', '/api/welcome/finish'));
   }
+  // One guard for Skip and Start: set before the first await, so neither can run while the other (or itself) is going.
+  let finishing = false;
+  function setFinishing(on) {
+    finishing = on;
+    document.querySelectorAll('[data-skip]').forEach(x => { x.disabled = on; });
+    const h = $('hello'); if (h) h.disabled = on;
+  }
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-skip]'); if (!b) return;
-    b.disabled = true; if (await finishSetup('skip')) location.href = '/';
+    if (finishing) return;
+    // Every Skip button and Start go off while this runs, so a double click cannot create the team twice or start the interview.
+    setFinishing(true);
+    // Skip honours the team choice like Start: create the team (box ticked) or record the skip, then finish. A failure never blocks the owner.
+    let teamOutcome = 'failed';
+    try { teamOutcome = await setUpTeam(); } catch { try { $('team-result').textContent = 'The team could not be set up just now.'; renderTeam(); } catch { /* the app opens anyway */ } }
+    // A changed plan is never accepted without a look: stay here, the new plan is shown; a second press creates it.
+    if (teamOutcome === 'changed') { holdChangedTeam(); setFinishing(false); return; }
+    if (await finishSetup('skip')) location.href = '/'; else setFinishing(false);
   });
   // Back from the page where a restored tab left off (Back button after Claude's sign-in replaced this page): ask the
   // hub where setup stands instead of showing what this tab last drew.
@@ -1588,21 +1603,22 @@
   async function setUpTeam() {
     // Once only: a second press of Start (after a failed first chat) never creates or skips again; from then on only the
     // "Create the team" button does, so a changed plan is never accepted without a look.
-    if (teamStarted || teamDone) return;
+    // Returns 'created' | 'skipped' | 'changed' | 'failed' | 'none' so Skip and Start can tell what happened.
+    if (teamStarted || teamDone) return 'none';
     teamStarted = true;
     if (teamLoading) await Promise.race([teamLoading, new Promise(r => setTimeout(r, 15000))]);
-    if (!teamPlan) { $('team-result').textContent = 'The team could not be shown just now. When it appears here, press Create the team.'; return renderTeam(); }
-    if (!teamToCreate().length) return renderTeam();
+    if (!teamPlan) { $('team-result').textContent = 'The team could not be shown just now. When it appears here, press Create the team.'; renderTeam(); return 'none'; }
+    if (!teamToCreate().length) { renderTeam(); return 'none'; }
     if (!$('team-create').checked) {
       const r = await api('POST', '/api/welcome/team/skip');
       if (r.status === 200) {
         teamDone = true;   // recorded: the controls go, since they could no longer do anything here
         $('team-opt').hidden = true; $('team-skip-row').hidden = true; $('team-create-now').hidden = true;
         $('team-result').textContent = 'Skipped. The team is not set up.';
-        return;
+        return 'skipped';
       }
       $('team-result').textContent = 'Could not record that you skipped the team: it will be offered again.';
-      return renderTeam();
+      renderTeam(); return 'failed';
     }
     return createTeamNow();
   }
@@ -1614,13 +1630,13 @@
     if (r.status === 409 && r.body && r.body.changed && Array.isArray(r.body.plan)) {
       teamPlan = r.body.plan; renderTeam();
       out.textContent = teamToCreate().length ? 'The team changed since it was shown (a model or an agent). Check it above, then press Create the team.' : 'The team changed since it was shown: nothing is left to set up.';
-      return;
+      return 'changed';
     }
-    if (r.status !== 200 || !r.body || !Array.isArray(r.body.created)) { out.textContent = 'The team could not be created just now. Press Create the team to try again.'; return renderTeam(); }
+    if (r.status !== 200 || !r.body || !Array.isArray(r.body.created)) { out.textContent = 'The team could not be created just now. Press Create the team to try again.'; renderTeam(); return 'failed'; }
     const failed = (r.body.skipped || []).filter(e => e.reason === 'failed');
     if (!r.body.created.length && failed.length) {   // nothing made, only failures: the button stays for another try
       out.textContent = `The team could not be created: ${failed[0].error || 'an error'}. Press Create the team to try again.`;
-      return renderTeam();
+      renderTeam(); return 'failed';
     }
     teamDone = true;
     const rows = $('team-rows'); rows.replaceChildren();
@@ -1635,23 +1651,34 @@
     for (const e of (r.body.skipped || [])) rows.appendChild(teamRow(e, e.reason === 'failed' ? tEl('div', 'why err', skipReason(e)) : null));   // a skipped one shows its reason or error
     $('team-opt').hidden = true; $('team-skip-row').hidden = true; $('team-create-now').hidden = true;
     out.textContent = '';
+    return 'created';
   }
   // </team-box>
+  // Skip or Start found the plan changed (createTeamNow showed the new plan): stay on this step. Re-arm setUpTeam so the
+  // next press of Skip or Start POSTs the plan now shown (the server accepts it: it matches), and say so in one line.
+  function holdChangedTeam() {
+    if (teamDone || !teamToCreate().length) return;   // nothing left to create: the page says so, the next press goes on
+    teamStarted = false; renderTeam();
+    $('team-result').textContent = 'The suggested team changed because your AI models changed. Check it, then press Skip again or start the interview.';
+  }
   $('hello').addEventListener('click', async () => {
+    if (finishing) return;
     const lead = (state && state.lead) || { name: 'maestro', display: 'Maestro' };
     const model = $('m-model').value;
-    $('hello').disabled = true; clear('meet-msg'); $('reply').replaceChildren();
+    setFinishing(true); clear('meet-msg'); $('reply').replaceChildren();
     if (model && model !== lead.model) {
       const r = await api('POST', `/api/agents/${encodeURIComponent(lead.name)}/model`, { model });
-      if (r.status !== 200 || !(r.body && r.body.success)) { $('hello').disabled = false; return say('meet-msg', errText(r, 'Could not set the model.')); }
+      if (r.status !== 200 || !(r.body && r.body.success)) { setFinishing(false); return say('meet-msg', errText(r, 'Could not set the model.')); }
       lead.model = model;
     }
-    try { await setUpTeam(); } catch { $('team-result').textContent = 'The team could not be set up just now.'; try { renderTeam(); } catch { /* the interview goes on */ } }
+    let teamOutcome = 'failed';
+    try { teamOutcome = await setUpTeam(); } catch { $('team-result').textContent = 'The team could not be set up just now.'; try { renderTeam(); } catch { /* the interview goes on */ } }
+    // A changed plan is never accepted without a look: no interview message yet; a second press of Start creates the new plan.
+    if (teamOutcome === 'changed') { holdChangedTeam(); setFinishing(false); return; }
     busy('meet-msg', `${lead.display || lead.name} is thinking… the first answer can take up to a minute.`);
     const res = await api('POST', '/api/chat', { agent: lead.name, message: '[First-time setup] Hello! I just installed My Maestro AI and connected my first AI. Please start the setup interview.' });
-    $('hello').disabled = false;
     const text = res.body && (res.body.response || res.body.text);
-    if (res.status !== 200 || !text) return say('meet-msg', errText(res, `${lead.display || lead.name} did not answer. Check the AI connection and try again.`), 'err', res.body && res.body.error ? String(res.body.error) : '');
+    if (res.status !== 200 || !text) { setFinishing(false); return say('meet-msg', errText(res, `${lead.display || lead.name} did not answer. Check the AI connection and try again.`), 'err', res.body && res.body.error ? String(res.body.error) : ''); }
     clear('meet-msg');
     const box = document.createElement('div'); box.className = 'reply';
     const who = document.createElement('span'); who.className = 'who'; who.textContent = lead.display || lead.name;
