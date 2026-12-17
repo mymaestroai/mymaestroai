@@ -3165,20 +3165,40 @@ function teamsRowHtml(r, secKey) {
   // the working filter shows everything open: the size is then plain text (no button, no arrow), like the section headers
   const pill = r.pill && workingFilter ? `<span class="tm-pill">${teamsPillInner(r, true)}</span>` : r.pill ? `<button type="button" class="tm-pill-btn" data-fold="${esc(r.fold)}" aria-expanded="${r.open}" aria-label="${esc(teamsPillLabel(r))}" title="${esc(teamsPillLabel(r))}"><span class="tm-pill">${teamsPillInner(r)}</span></button>` : '';
   const build = secKey === 'solo' && r.level === 0 && r.rank === 'main' && isAdmin() && !r.node.size && !worksAlone(a.name);   // a works-alone main (same section) has no second line
-  const actions = workingFilter || typeof teamsReportsToActions !== 'function' ? '' : teamsReportsToActions(r.node);
-  return `<div class="tm-line tm-r-${r.rank} tm-lv${r.level}">${lines}${agentRowHtml(a, { tm: { rank: r.rank, pill, hasPill: r.pill && !workingFilter, build, actions } })}</div>`;
+  const menu = workingFilter || typeof teamsRowMenuHtml !== 'function' ? '' : teamsRowMenuHtml(a);   // the row's ⋮ (Change, Add an agent to this team, Build team)
+  return `<div class="tm-line tm-r-${r.rank} tm-lv${r.level}">${lines}${agentRowHtml(a, { tm: { rank: r.rank, pill, hasPill: r.pill && !workingFilter, build, menu } })}</div>`;
 }
-// Change (who this agent reports to) and + Add (an agent to this team): real buttons in a row, admins only (the hub refuses the change for anyone else).
-// The picker, its rules and its save live in lib/ui-reports-to.js (the desktop page uses the same file). On the phone the picker is a sheet from the bottom edge.
-function teamsReportsToActions(node) {
+// The ⋮ at the end of a Teams row (lib/ui-row-menu.js): one menu with Change who it reports to, Add an agent to this team and Build team (admins only; the hub refuses the change for anyone else).
+// The picker, its rules and its save live in lib/ui-reports-to.js (the desktop page uses the same files). On the phone the menu and the picker are sheets from the bottom edge.
+const meIsAdmin = () => !!(hubMe && hubMe.isAdmin === true);   // strict: an identity that did not load (/api/me failed) is not an admin here, unlike isAdmin()
+function teamsRowMenuCtx(a) {
+  const admin = meIsAdmin();
+  return { isAdmin: admin, canBuild: admin && !!window.hubTeams && window.hubTeams.isMain(a) && !window.hubTeams.hasTeam(a.name, agents) && !worksAlone(a.name), building: buildingTeam(a.name) || buildTeamPending.has(a.name) };
+}
+function teamsRowMenuHtml(a) {
   try {
-    if (!window.hubReportsTo || !isAdmin()) return '';
-    window.hubReportsTo.ensureStyle(document);   // the buttons' look, before the first picker
-    return window.hubReportsTo.actionsHtml(node, agents);
+    if (!window.hubRowMenu || !window.hubReportsTo) return '';
+    window.hubRowMenu.ensureStyle(document);
+    window.hubReportsTo.ensureStyle(document);   // the picker's look, before the first one
+    return window.hubRowMenu.buttonFor(a, agents, teamsRowMenuCtx(a));
   } catch { return ''; }
 }
+// extra.beforeBuild: Simple's sheet closes before a team is built (the chat opens), like its old Build team link
+function teamsRowMenuOpen(btn, extra) {
+  const agent = agents.find((x) => x && x.name === btn.dataset.rowMenu);
+  if (!agent || !window.hubRowMenu || !meIsAdmin()) return;
+  window.hubRowMenu.open({
+    doc: document, win: window, anchor: btn, agent, agents, ctx: teamsRowMenuCtx(agent), sheet: true,
+    host: btn.closest ? btn.closest('dialog[open]') : null,   // Simple's agent sheet is a modal dialog: the menu opens inside it
+    run: {
+      change: (an) => teamsReportsToOpen(an, 'boss'),
+      add: (an) => teamsReportsToOpen(an, 'member'),
+      build: () => { if (extra && typeof extra.beforeBuild === 'function') extra.beforeBuild(); buildTeamStart(agent.name); },
+    },
+  });
+}
 function teamsReportsToOpen(btn, mode) {
-  const name = mode === 'member' ? btn.dataset.rtAdd : btn.dataset.rtChange;
+  const name = btn.dataset.rowMenu || (mode === 'member' ? btn.dataset.rtAdd : btn.dataset.rtChange);
   const agent = agents.find((x) => x && x.name === name);
   if (!agent || !window.hubReportsTo) return;
   window.hubReportsTo.open({
@@ -3279,7 +3299,7 @@ function agentRowHtml(a, opts) {
   const tmSub = tmMain
     ? (working ? `<div class="agent-model working${question ? ' question' : ''}">${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</div>`
       : bgN ? `<div class="agent-bg-line" role="button" title="${esc(bgLabel)}">${esc(AgentDot.bgLine(bgN))}</div>`
-      : tm.build ? `<div class="agent-model agent-build-sub agent-build-only">${buildTeamBtnHtml(a.name, 'build-team-link', 'Build team', true)}</div>` : '')
+      : tm.build ? `<div class="agent-model agent-build-sub agent-build-only">${buildTeamBtnHtml(a.name, 'build-team-link', 'Build team', true)}</div>` : '')   // the small text link of the second line stays; the ⋮ menu offers Build team too
     : '';
   const sub = tm ? tmSub : (done
     ? '<div class="agent-model working">✓ done</div>'
@@ -3307,16 +3327,16 @@ function agentRowHtml(a, opts) {
   const nameHtml = tm
     ? `<div class="tm-l1"><span class="agent-name">${esc(a.display || a.name)}</span>${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}${tm.pill || ''}${tmLive}</div>`
     : `<div class="agent-name">${esc(a.display || a.name)}${typeof refusalsMark === 'function' ? refusalsMark(a, true) : ''}${a.lead ? ' <span class="lead-badge" title="Lead agent">👑</span>' : ''}${offlineBadge}</div>`;
-  const tag = tm && (tm.hasPill || tm.actions) ? 'div' : 'button';   // the pill and the Change / + Add buttons are buttons: they may not sit inside one
+  const tag = tm && (tm.hasPill || tm.menu) ? 'div' : 'button';   // the pill and the ⋮ are buttons: they may not sit inside one
   // A Teams row's title and aria-label carry the full status words when it is replying or has background work (nothing is cut short, even where the words are not drawn); idle rows, and the All Agents / Active rows, are as before.
   const statusWords = done || !tm ? '' : working ? (viaWorkers ? 'working' : busyText(a.name).replace(/^⏳\s*/, '')) : bgN ? `Free · ${bgN === 1 ? '1 thing' : bgN + ' things'} in the background` : '';
   const rowTip = statusWords ? ` title="${esc((a.display || a.name) + ': ' + statusWords)}" aria-label="${esc((a.display || a.name) + ': ' + statusWords)}"` : '';
   return `<${tag} ${tag === 'div' ? 'role="button" tabindex="0" ' : ''}class="agent-row${working ? ' is-busy' : ''}${done ? ' active-done' : ''}" data-agent="${esc(a.name)}"${rowTip}>` +
     `<span class="agent-icon">${esc(a.icon || '🤖')}</span>` +
     `<span class="agent-meta">${nameHtml}${sub}</span>` +
-    (tm && tm.actions ? tm.actions : '') +
     `<span class="dot${dotCls}${bgN ? ' ' + AgentDot.CLASS.background : ''}"${linkedDot ? ' data-linked-state="idle"' : ''} title="${esc(bgN ? bgLabel : working && !viaWorkers ? busyText(a.name) : linkedDot ? AgentDot.linkedWords(a, s, statusKnown) : '')}"${bgN ? ` aria-label="${esc(bgLabel)}"` : ''}>${question ? '?' : ''}</span>` +
     (n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : '') +
+    (tm && tm.menu ? tm.menu : '') +
     `</${tag}>`;
 }
 
@@ -19449,8 +19469,8 @@ function wire() {
     if (wm) { teamsWorkExpanded = !teamsWorkExpanded; renderAgents(); return; }
     const wa = e.target.closest('[data-working-agent]');   // a name opens that agent's chat, like its row
     if (wa) { navigate('chat', wa.dataset.workingAgent); return; }
-    const rt = e.target.closest('[data-rt-change], [data-rt-add]');
-    if (rt) { teamsReportsToOpen(rt, rt.hasAttribute('data-rt-add') ? 'member' : 'boss'); return; }   // Change / + Add: the picker, never the chat
+    const rm = e.target.closest('[data-row-menu]');
+    if (rm) { teamsRowMenuOpen(rm); return; }   // the row's ⋮: its menu, never the chat
     const bt = e.target.closest('[data-build-team]');
     if (bt) { buildTeamActivate(bt); return; }   // before the row: a Build button never opens the chat itself
     const f = e.target.closest('[data-fold]');   // the size pill and the section headers
@@ -22334,7 +22354,7 @@ function simpleTmLine(name, rank, build) {
   if (rank === 'main') {
     if (busy) return { sub: words, cls: 'busy', tip };
     if (n) return { sub: AgentDot.bgLine(n), cls: 'bg', tip };
-    return build ? { sub: '', build: name } : { sub: '' };
+    return build ? { sub: '', build: name } : { sub: '' };   // the small text link stays on the second line; the ⋮ menu offers Build team too
   }
   return { sub: '', live: words ? '· ' + words : '', tip };
 }
@@ -22355,7 +22375,7 @@ function simpleTmPaint(b, line) {
 function simpleAgentRow(a, opts) {
   opts = opts || {};
   const tm = opts.tm || null;
-  const rtHtml = tm && tm.node && typeof teamsReportsToActions === 'function' ? teamsReportsToActions(tm.node) : '';   // Change / Add to team: the same buttons as the Teams list (admins only)
+  const rtHtml = tm && typeof teamsRowMenuHtml === 'function' ? teamsRowMenuHtml(a) : '';   // the ⋮: the same menu as the Teams list (admins only)
   const b = document.createElement(tm && (tm.pill || rtHtml) ? 'div' : 'button');   // a div when the row holds buttons of its own (a button may not hold a button)
   if (tm && (tm.pill || rtHtml)) { b.setAttribute('role', 'button'); b.setAttribute('tabindex', '0'); } else b.type = 'button';
   b.className = 'sa-row'; if (a.name === current) b.classList.add('sel');
@@ -22386,12 +22406,12 @@ function simpleAgentRow(a, opts) {
     simpleTmPaint(b, simpleTmLine(a.name, tm.rank, !!opts.build));
     b.addEventListener('keydown', (e) => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); b.click(); } });   // a div row: Enter / Space press it like a button
   }
-  if (rtHtml) { const tk = b.querySelector('.sa-tick'); const w = document.createElement('span'); w.innerHTML = rtHtml; if (w.firstChild && tk) tk.parentNode.insertBefore(w.firstChild, tk); }
+  if (rtHtml) { const w = document.createElement('span'); w.innerHTML = rtHtml; if (w.firstChild) b.appendChild(w.firstChild); }   // after the dot: icon, name, dot, ⋮
   b.querySelector('.sa-tick').textContent = opts.blurb && a.name === current ? '✓' : '';
   simpleDotPaint(b.querySelector('.sa-dot'), a.name);
   b.addEventListener('click', (e) => {
-    const rt = e && e.target && e.target.closest ? e.target.closest('[data-rt-change], [data-rt-add]') : null;
-    if (rt) { if (e.stopPropagation) e.stopPropagation(); if (e.preventDefault) e.preventDefault(); teamsReportsToOpen(rt, rt.hasAttribute('data-rt-add') ? 'member' : 'boss'); return; }   // Change / Add to team: the picker, never the chat (and the sheet stays open)
+    const rm = e && e.target && e.target.closest ? e.target.closest('[data-row-menu]') : null;
+    if (rm) { if (e.stopPropagation) e.stopPropagation(); if (e.preventDefault) e.preventDefault(); teamsRowMenuOpen(rm, { beforeBuild: opts.onPick }); return; }   // the ⋮: its menu, never the chat (and the sheet stays open)
     const bt = e && e.target && e.target.closest ? e.target.closest('[data-build-team]') : null; if (bt) { if (e.stopPropagation) e.stopPropagation(); if (typeof opts.onPick === 'function') opts.onPick(); buildTeamActivate(bt); return; }   // the small Build team link starts the same Build team as the Teams link; the row does not open the chat
     if (typeof opts.onPick === 'function') opts.onPick(); if (a.name !== current || screen !== 'chat') navigate('chat', a.name); });
   return b;

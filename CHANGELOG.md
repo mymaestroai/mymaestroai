@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **One ⋮ button per agent in Teams instead of a row of buttons.** On the computer, the phone and in Simple mode, each agent in Teams now shows its name, its status and one ⋮ button; press it for Change who it reports to, Add an agent to this team (on main agents and team leaders) and Build team.
 - **The welcome page no longer says your ChatGPT or Claude account is already connected.** When the ChatGPT or Claude app is installed but nobody has signed in, your Maestro now says the app is installed and that you sign in with your own account.
 - **The model endpoint stays closed until the first account exists.** On a brand-new Maestro, the OpenAI-style /v1 endpoint now refuses requests until someone has finished setup on the welcome page.
 - **'This computer only' tokens work only at this computer.** A token limited to this computer is now refused when the request arrives through a relay or proxy on the same machine, such as a network relay or Tailscale Serve. Programs using one must reach your Maestro at localhost or 127.0.0.1, and the Users page now says so.

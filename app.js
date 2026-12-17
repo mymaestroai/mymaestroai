@@ -10629,8 +10629,8 @@ document.addEventListener('click', csHealthButtonClick);
     function teamsClick(e) {
       const t = e.target && e.target.closest ? e.target : null;
       if (!t) return;
-      const rtBtn = t.closest('[data-rt-change], [data-rt-add]');
-      if (rtBtn && typeof teamsReportsToOpen === 'function') { e.stopPropagation(); teamsReportsToOpen(rtBtn, rtBtn.hasAttribute('data-rt-add') ? 'member' : 'boss'); return; }   // Change / + Add: the picker (not the chat)
+      const rowMenuBtn = t.closest('[data-row-menu]');
+      if (rowMenuBtn && typeof teamsRowMenuOpen === 'function') { e.stopPropagation(); teamsRowMenuOpen(rowMenuBtn); return; }   // the row's ⋮: its menu (never the chat)
       const fold = t.closest('[data-fold]');
       if (fold) {
         e.stopPropagation();
@@ -10682,7 +10682,7 @@ document.addEventListener('click', csHealthButtonClick);
       if (isMain) {
         if (busyLine) l2 = `<span class="teams-sub busy">${hubEsc(busyLine)}</span>`;
         else if (bgState === 'background') l2 = `<span class="teams-sub teams-bg-line" title="${hubEsc(dotTip)}">${hubEsc(AgentDot.bgLine(bgN))}</span>`;   // the same words as the phone and Simple (AgentDot.bgLine); the full sentence is the tooltip
-        else if (sec === 'solo' && !n.children.length && agentCanBuildTeam(a, true) && !agentWorksAlone(a.name)) l2 = `<span class="teams-sub teams-sub-build">${buildTeamCtlHtml(a, 'link', 'span')}</span>`;
+        else if (sec === 'solo' && !n.children.length && agentCanBuildTeam(a, true) && !agentWorksAlone(a.name)) l2 = `<span class="teams-sub teams-sub-build">${buildTeamCtlHtml(a, 'link', 'span')}</span>`;   // the small text link of the second line stays; the ⋮ menu offers Build team too
       }
       const live = !isMain && busyLine ? `<span class="teams-live" title="${hubEsc(busyLine)}">· ${hubEsc(busyLine)}</span>` : '';
       const kids = foldable && open;
@@ -10693,25 +10693,43 @@ document.addEventListener('click', csHealthButtonClick);
       return `<div class="teams-line rank-${rank}${deep ? ' deep' : ''}${kids ? ' has-kids' : ''}${spec ? ' is-spec' : ''}"><div class="teams-row rank-${rank}${deep ? ' deep' : ''}${spec ? ' is-spec' : ''}${l2 ? ' has-l2' : ''}" role="button" tabindex="0" data-agent="${name}" data-model="${hubEsc(a.model || '')}" data-depth="${n.depth}"${rowTip}>
         <span class="teams-dot ${dot}" title="${hubEsc(dotTip)}">${hubEsc(st.text)}</span>
         <span class="agent-icon">${hubEsc(a.icon || '🤖')}</span>
-        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>${typeof teamsReportsToActions === 'function' ? teamsReportsToActions(n) : ''}
+        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>${typeof teamsRowMenuHtml === 'function' ? teamsRowMenuHtml(a) : ''}
       </div></div>`;
     }
-    // Change (who this agent reports to) and + Add (an agent to this team): real buttons at the end of a row, admins only (the hub refuses the change for anyone else).
-    // The picker, its rules and its save live in lib/ui-reports-to.js (the phone page uses the same file).
-    function teamsReportsToActions(n) {
+    // The ⋮ at the end of a Teams row (lib/ui-row-menu.js): one menu with Change who it reports to, Add an agent to this team and Build team (admins only; the hub refuses the change for anyone else).
+    // The picker, its rules and its save live in lib/ui-reports-to.js (the phone page uses the same files).
+    function teamsRowMenuCtx(a) {
+      const admin = isHubAdmin();
+      return { isAdmin: admin, canBuild: admin && agentCanBuildTeam(a, true) && !agentWorksAlone(a.name), building: teamBuilding(a.name) };
+    }
+    function teamsRowMenuHtml(a) {
       try {
-        if (!window.hubReportsTo || !isHubAdmin()) return '';
-        window.hubReportsTo.ensureStyle(document);   // the buttons' look, before the first picker
-        return window.hubReportsTo.actionsHtml(n, AGENTS);
+        if (!window.hubRowMenu || !window.hubReportsTo) return '';
+        window.hubRowMenu.ensureStyle(document);
+        window.hubReportsTo.ensureStyle(document);   // the picker's look, before the first one
+        return window.hubRowMenu.buttonFor(a, AGENTS, teamsRowMenuCtx(a));
       } catch { return ''; }
     }
+    function teamsRowMenuOpen(btn) {
+      const agent = (AGENTS || []).find(x => x && x.name === btn.dataset.rowMenu);
+      if (!agent || !window.hubRowMenu) return;
+      window.hubRowMenu.open({
+        doc: document, win: window, anchor: btn, agent, agents: AGENTS, ctx: teamsRowMenuCtx(agent),
+        host: btn.closest ? btn.closest('dialog[open]') : null,   // inside an open modal dialog the menu must be its child
+        run: {
+          change: (a) => teamsReportsToOpen(a, 'boss'),
+          add: (a) => teamsReportsToOpen(a, 'member'),
+          build: (a) => buildTeamStart(agent.name, { stopPropagation() {}, preventDefault() {}, currentTarget: a }),
+        },
+      });
+    }
     function teamsReportsToOpen(btn, mode) {
-      const name = mode === 'member' ? btn.dataset.rtAdd : btn.dataset.rtChange;
+      const name = btn.dataset.rowMenu || (mode === 'member' ? btn.dataset.rtAdd : btn.dataset.rtChange);
       const agent = (AGENTS || []).find(x => x && x.name === name);
       if (!agent || !window.hubReportsTo) return;
       const me = window.hubMe;
       window.hubReportsTo.open({
-        doc: document, win: window, mode, agent, agents: AGENTS, anchor: btn,
+        doc: document, win: window, mode, agent, agents: AGENTS, anchor: btn, host: btn.closest ? btn.closest('dialog[open]') : null,
         adminIds: window.hubReportsTo.adminIdsFor(AGENTS, me),
         fetch: (u, i) => fetch(u, i),
         onSaved: async (r, moved) => { await loadAgents(); teamsRevealUnder(moved && moved.boss); renderTeams(); },   // read the agents again, open the team the agent now sits in, then draw the tree at once (the picker then focuses the moved agent's Change button)
