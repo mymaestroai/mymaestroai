@@ -1,5 +1,5 @@
 'use strict';
-// PR #170 review (Jeff): the microphone guidance on the paths around the Sound route and the checks.
+// PR #170 review (owner): the microphone guidance on the paths around the Sound route and the checks.
 // 1. a microphone chosen during a call that does not open says why (phone here; the computer's page in ui-voice-bt-route-desktop);
 // 2. no mediaDevices at all (plain http): the phone's list says so, never an empty list with the Nearby devices hint;
 // 3. the default-microphone fallback reports the plain try's own error, not the dropped constraint;
