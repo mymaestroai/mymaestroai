@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(false); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

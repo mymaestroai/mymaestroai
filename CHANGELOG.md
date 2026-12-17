@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Your agents see clearly what came from outside.** Web pages, files, emails, command output and other agents' replies now reach your agents inside clearly labelled markers with a random code, so a web page or email cannot pass itself off as instructions. New installs have it on; on an existing Maestro you can turn it on from the card that offers it.
 - **One ⋮ button per agent in Teams instead of a row of buttons.** On the computer, the phone and in Simple mode, each agent in Teams now shows its name, its status and one ⋮ button; press it for Change who it reports to, Add an agent to this team (on main agents and team leaders) and Build team.
 - **The welcome page no longer says your ChatGPT or Claude account is already connected.** When the ChatGPT or Claude app is installed but nobody has signed in, your Maestro now says the app is installed and that you sign in with your own account.
 - **The model endpoint stays closed until the first account exists.** On a brand-new Maestro, the OpenAI-style /v1 endpoint now refuses requests until someone has finished setup on the welcome page.

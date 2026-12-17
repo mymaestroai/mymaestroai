@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(false); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Round-2 review fixes of the agent mailboxes, each with a test that fails on the code before the fix:
 //  1. an attachment is written through a handle on the checked folder (a swap of the folder's name cannot redirect the write)
 //  2. identity is strict (no stored identity, or an agent that cannot be told just now, is not "connected"; sign-in needs both)

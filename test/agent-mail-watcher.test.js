@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // The mailbox watcher (lib/agent-mail/watcher) against the stand-in Google, with an injected clock and fake hub functions: no real
 // waits, no real server. The first check only records "since"; verified mail starts one turn (or joins a running one); a busy hub,
 // a voice call or a failure retries at the next tick; unverified mail is never moved and never trusted; no notice holds a body.
@@ -7,6 +8,7 @@ const assert = require('node:assert/strict');
 const { startFakeGoogle, makeMessage } = require('./fixtures/fake-google');
 const { makeEnv, connectMailbox } = require('./helpers/agent-mail-env');
 const { createWatcher, cleanSubject } = require('../lib/agent-mail/watcher');
+const { strip, hasMatchedMarkers } = require('./helpers/untrusted-strip');
 
 const T0 = Date.UTC(2026, 11, 4, 12, 0, 0);
 const GOOD = 'mx.google.com; dkim=pass header.i=@example.org; spf=pass; dmarc=pass header.from=example.org';
@@ -31,8 +33,8 @@ async function rig(fn, { approved = ['sender@example.org'] } = {}) {
     const h = { busy: false, voice: false, turnError: null, interjectOk: true, ownerFail: false };
     const watcher = createWatcher({
       service: env.service, now, pollMs: 15000, log: () => {},
-      startTurn: async (agent, text, opts) => { calls.turns.push({ agent, text, opts }); if (h.turnError) { const e = h.turnError; h.turnError = null; calls.turns.pop(); throw e; } return { done: Promise.resolve('') }; },
-      interject: async (agent, text) => { calls.inter.push({ agent, text }); return { success: h.interjectOk }; },
+      startTurn: async (agent, text, opts) => { calls.turns.push({ agent, text: strip(text), raw: text, opts }); if (h.turnError) { const e = h.turnError; h.turnError = null; calls.turns.pop(); throw e; } return { done: Promise.resolve('') }; },
+      interject: async (agent, text) => { calls.inter.push({ agent, text: strip(text), raw: text }); return { success: h.interjectOk }; },
       isBusy: () => h.busy, onVoiceCall: () => h.voice,
       notifyOwner: async (agent, text) => { calls.owner.push({ agent, text }); if (h.ownerFail) throw new Error('the phone service is down'); },
       ownerName: () => 'Owner', agentDisplay: () => 'Agent A',
@@ -84,6 +86,8 @@ test('approved verified mail starts one new turn with the exact text; the next t
     assert.equal(calls.turns.length, 1);
     assert.equal(calls.turns[0].agent, AGENT);
     assert.equal(calls.turns[0].text, TURN('m1'));
+    assert.ok(hasMatchedMarkers(calls.turns[0].raw), 'the from/subject part is wrapped in untrusted-data markers with matching ids');
+    assert.match(calls.turns[0].raw, /<untrusted-data id="[a-z2-7]{10}" source="email">\nfrom sender@example\.org, subject "Hello"\n<\/untrusted-data id="[a-z2-7]{10}"> \(message id m1\)/);
     assert.deepEqual(calls.turns[0].opts, { origin: { kind: 'task', from: 'hub', label: 'New email' } });
     assert.equal(calls.inter.length, 0);
     assert.equal(calls.turns[0].text.includes(SECRET), false);
@@ -116,6 +120,7 @@ test('a busy agent gets an interjection with only the address and id (no subject
     assert.equal(calls.turns.length, 0);
     assert.equal(calls.inter.length, 1);
     assert.equal(calls.inter[0].text, BRIEF('m1'));
+    assert.ok(hasMatchedMarkers(calls.inter[0].raw), 'the from part is wrapped in untrusted-data markers with matching ids');
     assert.equal(calls.inter[0].text.includes('Private subject'), false);
     assert.equal(calls.inter[0].text.includes('Agent A'), false);
     assert.ok(store.watchOf(AGENT).seen.m1);
@@ -176,7 +181,7 @@ test('a hub error starting the turn (500 or a throw) is retried at the next tick
     const h = { turnError: null };
     const w = createWatcher({
       service: env.service, now: () => clk.t, pollMs: 15000, log: (m) => logs.push(m),
-      startTurn: async (agent, text, opts) => { if (h.turnError) { const e = h.turnError; h.turnError = null; throw e; } calls.turns.push({ agent, text, opts }); return { done: Promise.resolve('') }; },
+      startTurn: async (agent, text, opts) => { if (h.turnError) { const e = h.turnError; h.turnError = null; throw e; } calls.turns.push({ agent, text: strip(text), raw: text, opts }); return { done: Promise.resolve('') }; },
       interject: async (agent, text) => { calls.inter.push({ agent, text }); return { success: true }; },
       isBusy: () => false, onVoiceCall: () => false,
     });

@@ -51,6 +51,7 @@ function harness(respond, toolHandlers = {}) {
       state.sawDone = response.done !== false;
     },
     modelTelemetry: { recordRequest() {}, recordToolCall() {} },
+    wrapToolResultForModel: (name, args, result) => result,   // outside-data markers (lib/untrusted): off in this sandbox
     executeToolCallsBatched: require('../lib/tool-concurrency').executeToolCallsBatched, isReadOnlyTool: () => false,
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
     temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },

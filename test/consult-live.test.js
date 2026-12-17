@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(false); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Questions agents asked each other that were being answered when the hub went down: the live store, the start-up decision, and the
 // queue fields a resumed question carries (lib/consult-live.js, lib/consult-queue.js).
 const { describe, it } = require('node:test');

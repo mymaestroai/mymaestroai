@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(false); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Memory limit for background jobs (lib/mem-limit + lib/jobs.js): the scope properties on the systemd-run argv, how a memory kill is
 // read (wrapper marker, scope Result), and the watchdog that stands in for the kernel where there is no systemd.
 // Nothing real is started: a fake spawn records the argv, ps and systemctl answers are injected.

@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Detached jobs (run_job): the hub runs commands that outlive an agent's turn and wakes the
 // agent when they end. Runs with the setsid launcher so it works without a systemd user bus.
 const { describe, it, before, after } = require('node:test');
@@ -7,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { JobRunner, policyText, TOOL_SPECS, runTool, tailFile, MAX_RUNNING_PER_OWNER } = require('../lib/jobs');
+const { strip, hasMatchedMarkers } = require('./helpers/untrusted-strip');
 // jsonSchema / zodShape read the behaviour-change state (a gated parameter): from a throwaway install's copy, never the real data/
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
 const ISO = makeIsolatedInstall('jobs-iso-');
@@ -70,7 +72,9 @@ describe('run_job: a job outlives the caller and the owner is woken with the res
     assert.equal(agent, 'trader'); assert.equal(withReply, false, 'no master to report to');
     assert.match(message, /^\[Job finished\] Job "hello" \(id [0-9a-f]{8}\), which you started at /);
     assert.match(message, /finished \(exit 0\) after \d+s/);
-    assert.match(message, /Output \(last 40 lines\):\n```\none\ntwo\nthree\n```/);
+    assert.ok(hasMatchedMarkers(message), 'the output tail is wrapped in untrusted-data markers with matching ids');
+    assert.match(message, /<untrusted-data id="[a-z2-7]{10}" source="job_output">\none\ntwo\nthree\n<\/untrusted-data id="[a-z2-7]{10}">/);
+    assert.match(strip(message), /Output \(last 40 lines\):\none\ntwo\nthree\n/);
     assert.match(message, /Full output: .*out\.log/);
     assert.match(message, /report to the user in this chat/);
     const st = r.runner.status(j.id, 'trader', { tailLines: 2 });
@@ -93,7 +97,8 @@ describe('run_job: a job outlives the caller and the owner is woken with the res
     assert.match(wake.message, /You ran this job for agent "trader"[\s\S]*AS YOUR REPORT TO trader[\s\S]*do not consult it yourself/);
     assert.equal(report.agent, 'trader'); assert.equal(report.withReply, false);
     assert.match(report.message, /^\[Job report\] Agent "auditor" ran job "audit-07 run" \(id [0-9a-f]{8}\) for you; it finished \(exit 0\) at /);
-    assert.match(report.message, /Here is auditor's report:\n\nVERDICT: fine/); assert.match(report.message, /Raw output: .*out\.log/);
+    assert.ok(hasMatchedMarkers(report.message), 'the reply is wrapped in untrusted-data markers with matching ids');
+    assert.match(strip(report.message), /Here is auditor's report:\n\nVERDICT: fine/); assert.match(report.message, /Raw output: .*out\.log/);
     const st = r.runner.status(j.id, 'trader');
     assert.ok(st.notifiedAt && st.replyAt && st.reportedAt, 'all three stamps set');
     assert.equal(st.id, j.id, 'the master can see it');
